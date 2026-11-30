@@ -1,0 +1,20 @@
+name: AXIOM Linux verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: axiom-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  headless-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Memory tests
+        run: make -C axiom_memory test
+      - name: Native engine and fixture tests
+        run: make -C axiom_adapter test
+      - name: Compile and execute AXIOM-C regression tests
+        run: env -u DISPLAY python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
