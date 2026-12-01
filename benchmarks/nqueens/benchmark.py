@@ -32,9 +32,9 @@ def main():
         assert reference(n) == COUNTS[n]
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        for variant in ("scan","eliminate"):
+        for variant in ("masks",):
             source = (HERE / (variant + ".axc")).read_text()
-            for n in COUNTS:
+            for n in (0,1,2,3,4,8,10,12,15):
                 axc, binary, stats = tmp/"test.axc", tmp/"test.axiom", tmp/"time.txt"
                 axc.write_text(source + '\nmain =\n  >Out enc(Dec,nqueens('+str(n)+'))++"\\n"\n')
                 t = time.perf_counter()
@@ -47,13 +47,13 @@ def main():
                     failed = True
                     break
                 t = time.perf_counter()
-                result = subprocess.run(["/usr/bin/time","-f","%M","-o",str(stats),"timeout","45s",str(ROOT/"axiom_adapter/axiom-host"),str(binary)],capture_output=True,text=True)
+                result = subprocess.run(["/usr/bin/time","-f","%M","-o",str(stats),"timeout",("180s" if n==15 else "20s"),str(ROOT/"axiom_adapter/axiom-host"),str(binary)],capture_output=True,text=True)
                 row.update(native_s=round(time.perf_counter()-t,4),peak_rss_kib=int(stats.read_text().splitlines()[-1]))
                 if result.returncode == 124:
                     row["status"]="timeout"
                     rows.append(row)
                     print(json.dumps(row),flush=True)
-                    if n <= 8:
+                    if n <= 12:
                         failed = True
                     break
                 if result.returncode or result.stdout.strip()!=str(COUNTS[n]):
