@@ -48,7 +48,9 @@ typedef struct {
     int (*net_recv)(void *context, unsigned port, unsigned char **data, size_t *n);
     /* Optional DHMP host services. 1 success, 0 I/O, -1 denied, -2 range,
        -3 timeout, -4 incompatible/malformed. Handles are host-local logical IDs.
-       Receive writes at most capacity bytes and returns the actual size. */
+       Receive writes at most capacity bytes and returns the actual size on success.
+       Buffers are borrowed only for the synchronous callback; no retention.
+       Receive storage is unpublished and its contents on failure are unspecified. */
     int (*dh_open)(void *, const uint32_t args[8], const unsigned char schema[16], uint32_t *handle);
     int (*dh_send)(void *, uint32_t handle, const unsigned char *, size_t);
     int (*dh_recv)(void *, uint32_t handle, unsigned timeout, unsigned char *, size_t capacity, size_t *n);
