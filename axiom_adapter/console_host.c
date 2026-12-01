@@ -290,8 +290,9 @@ static void configure_relay(AxHost *host) {
     const char *me=getenv("AXIOM_DHMP_ME"), *peer=getenv("AXIOM_DHMP_PEER");
     if (*root && label_ok(me) && label_ok(peer) && strcmp(me,peer)!=0 && strlen(root)<900) {
         memset(&relay_host,0,sizeof relay_host);
-        snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",root,me);
-        snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",root,peer);
+        int no=snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",root,me);
+        int ni=snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",root,peer);
+        if (no<0 || (size_t)no>=sizeof relay_host.out || ni<0 || (size_t)ni>=sizeof relay_host.in) return;   /* never a truncated path */
         host->mb_open=mb_open; host->mb_send=mb_send; host->mb_recv=mb_recv;
     }
 }
