@@ -36,3 +36,9 @@ test-dhmp-carrier: libdhmp-test.so
 .PHONY: test-dhmp-session
 test-dhmp-session: libdhmp-test.so
 	python3 tools/test_dhmp_session.py ./libdhmp-test.so
+
+# Optional OpenSSL 3 security regression; not required for base runtime.
+.PHONY: test-dhmp-psk
+test-dhmp-psk:
+	$(CC) $(CFLAGS) axiom_dhmp_psk.c test_dhmp_psk.c -o test_dhmp_psk -lcrypto
+	./test_dhmp_psk
