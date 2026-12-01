@@ -35,6 +35,9 @@ typedef struct {
     AxReadLine read_secret;   /* like read_line, but typing is not shown */
     /* write_file: replace the whole file at path (UTF-8, NUL-free) with the bytes; 1 ok, 0 I/O failure, -1 denied */
     int (*write_file)(void *context, const char *path, const unsigned char *bytes, size_t length);
+    /* Optional loopback message services: 1 success, 0 I/O failure, -1 denied. */
+    int (*net_send)(void *context, unsigned port, const unsigned char *data, size_t n);
+    int (*net_recv)(void *context, unsigned port, unsigned char **data, size_t *n);
 } AxHost;
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
