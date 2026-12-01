@@ -1271,7 +1271,7 @@ class Compiler:
         else:
             self.err(e.pos, "grow element domain keeps growing (manual 8c): annotate the initial list, e.g. [] : Seq[N]")
         code = sc.code
-        out = code.reg(); code.emit('MOVE', out, xs0.reg); i = code.reg(); code.emit('LINT', i, 0)
+        out = code.reg(); code.emit('MOVE', out, xs0.reg); self.drop_temp(xs0.reg, sc); i = code.reg(); code.emit('LINT', i, 0)
         one = code.reg(); code.emit('LINT', one, 1)
         top, done, bound = code.label(), code.label(), code.label(); code.place(top)
         c = code.reg(); code.emit('CALL', c, pc.reg, [out]); code.emit('JT', c, done)
@@ -1280,6 +1280,11 @@ class Compiler:
         code.emit('ADD', i, i, one); code.emit('JMP', top)
         code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
         return R(out, st, xs0.F | m.F | pc.F | fc.F | {'Bound'}, xs0.E | m.E | pc.E | fc.E)
+    def drop_temp(self, r, sc):
+        """The loop of grow/scatter/amend/settle took r's value with MOVE. When r is a temporary (the
+        initial table was built right there, not named by a binding), clear it, so the loop's register is
+        the table's only owner and the first write is in place instead of copying the whole table."""
+        if r is not None and all(b.reg != r for b in sc.env.values()): sc.code.emit('LINT', r, 0)
     def b_scatter(self, e, sc):
         """scatter(t0, xs, g, f): a table that later steps write into. For each x in xs in order, every index i
         in g(t, x) gets t[i] = f(t[i], x). g borrows the current table (a sieve tests t[p]). The loop owns
@@ -1304,7 +1309,7 @@ class Compiler:
         else:
             self.err(e.pos, "scatter table domain keeps growing (manual 8c): annotate the initial table, e.g. t0 : Seq[I]")
         code = sc.code
-        out = code.reg(); code.emit('MOVE', out, t0.reg)
+        out = code.reg(); code.emit('MOVE', out, t0.reg); self.drop_temp(t0.reg, sc)
         n = code.reg(); code.emit('LEN', n, xs.reg); i = code.reg(); code.emit('LINT', i, 0)
         one = code.reg(); code.emit('LINT', one, 1)
         top, end, itop, iend = code.label(), code.label(), code.label(), code.label()
@@ -1363,7 +1368,7 @@ class Compiler:
         code = sc.code
         def reg(op, *a):
             r = code.reg(); code.emit(op, r, *a); return r
-        t = reg('MOVE', t0.reg); s = reg('MOVE', s0.reg)
+        t = reg('MOVE', t0.reg); self.drop_temp(t0.reg, sc); s = reg('MOVE', s0.reg)
         n = reg('LEN', xs.reg); j = reg('LINT', 0); one = reg('LINT', 1)
         top, end, wtop, wend = code.label(), code.label(), code.label(), code.label()
         code.place(top)
@@ -1426,7 +1431,7 @@ class Compiler:
         code = sc.code
         def reg(op, *a):
             r = code.reg(); code.emit(op, r, *a); return r
-        t = reg('MOVE', t0.reg)
+        t = reg('MOVE', t0.reg); self.drop_temp(t0.reg, sc)
         hk, hs, hi = reg('SEQ', []), reg('SEQ', []), reg('SEQ', [])   # heap: keys, push order, indices
         hn, cnt, calls = reg('LINT', 0), reg('LINT', 0), reg('LINT', 0)
         zero, one, two = reg('LINT', 0), reg('LINT', 1), reg('LINT', 2)
