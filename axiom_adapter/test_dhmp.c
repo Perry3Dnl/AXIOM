@@ -17,6 +17,8 @@ int main(void) {
     b=a; b.schema[0]^=1; assert(ax_dhmp_evaluate(&a,&b)==3);
     b=a; b.receive_limit=31; assert(ax_dhmp_evaluate(&a,&b)==4);
     b=a; b.type=AX_DHMP_ACCEPT; assert(ax_dhmp_evaluate(&a,&b)==5);
+    b=a; b.receive_limit=0; assert(!ax_dhmp_encode(buf,&b));
+    memcpy(buf,wire,32); buf[10]=0; buf[11]=0; assert(!ax_dhmp_decode(&b,buf,32));
     assert(!ax_dhmp_decode(&b,wire,31));
     memcpy(buf,wire,32); buf[0]=0; assert(!ax_dhmp_decode(&b,buf,32));
     memcpy(buf,wire,32); memset(buf+28,0,4); assert(!ax_dhmp_decode(&b,buf,32));
