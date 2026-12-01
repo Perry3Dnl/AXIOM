@@ -244,7 +244,6 @@ static int dh_close(void *context,uint32_t handle) {
     if(!h->session||handle!=h->active) return -2;
     ax_dhmp_session_close(h->session); h->session=NULL; h->active=0; return 1;
 }
-#ifndef _WIN32   /* the mailbox is POSIX-only for now */
 /* Relay mailbox authority: AXIOM_DHMP_MAILBOX=<root>, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (lowercase labels).
    The program never names a path: out is <root>/<me>, in is <root>/<peer>. */
 #define MB_MAX 8
@@ -276,7 +275,26 @@ static int mb_recv(void *context,uint32_t handle,unsigned char *p,size_t cap,siz
     (void)context; AxMboxRelay *r=mb_get(handle);
     return r ? mb_result(ax_mbox_recv(r,p,cap,n)) : -2;
 }
+/* This is a configuration probe only: it does not create a directory or packet. */
+static void configure_relay(AxHost *host) {
+    char root[1024];
+#ifdef _WIN32
+    const wchar_t *wroot=_wgetenv(L"AXIOM_DHMP_MAILBOX");
+    if (!wroot || !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wroot,-1,
+                                       root,(int)sizeof root,NULL,NULL)) return;
+#else
+    const char *mroot=getenv("AXIOM_DHMP_MAILBOX");
+    if (!mroot || strlen(mroot)>=sizeof root) return;
+    strcpy(root,mroot);
 #endif
+    const char *me=getenv("AXIOM_DHMP_ME"), *peer=getenv("AXIOM_DHMP_PEER");
+    if (*root && label_ok(me) && label_ok(peer) && strcmp(me,peer)!=0 && strlen(root)<900) {
+        memset(&relay_host,0,sizeof relay_host);
+        snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",root,me);
+        snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",root,peer);
+        host->mb_open=mb_open; host->mb_send=mb_send; host->mb_recv=mb_recv;
+    }
+}
 static int report(const char *issue,size_t instruction) {
     if(!issue) issue="F_SEMANTIC_FAILURE";
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
@@ -309,14 +327,7 @@ static int run_file(FILE *file,TraceOptions trace) {
     AxHost host=console_host();
     DhmpHost dhmp={0};
     host.context=&dhmp;              /* DHMP services keep their state here; the others ignore context */
-#ifndef _WIN32
-    const char *mroot=getenv("AXIOM_DHMP_MAILBOX"), *me=getenv("AXIOM_DHMP_ME"), *peer=getenv("AXIOM_DHMP_PEER");
-    if(mroot&&*mroot&&label_ok(me)&&label_ok(peer)&&strcmp(me,peer)!=0&&strlen(mroot)<900) {
-        snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",mroot,me);
-        snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",mroot,peer);
-        host.mb_open=mb_open; host.mb_send=mb_send; host.mb_recv=mb_recv;
-    }
-#endif
+
     const char *enable_dhmp=getenv("AXIOM_DHMP_LOOPBACK");
     if(enable_dhmp&&strcmp(enable_dhmp,"1")==0) {
         host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;
@@ -366,6 +377,7 @@ static AxHost console_host(void) {
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
+    configure_relay(&host);
     return host;
 }
 static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
@@ -394,14 +406,16 @@ static int describe(void) {
            "\"In.secret\":{\"offered\":%s,\"hidden\":%s},"
            "\"File\":{\"offered\":%s,\"write\":true,\"read\":false},"
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
-           "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"}},"
+           "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
+           "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"}},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
            os,ax_run2_opcode_limit()-1,4ul*1024*1024,256ul*1024*1024,
            json_bool(ax_host_offers(&host,AX_SERVICE_OUT)),json_bool(ax_host_offers(&host,AX_SERVICE_RND)),
            json_bool(ax_host_offers(&host,AX_SERVICE_IN)),json_bool(tty),
            json_bool(ax_host_offers(&host,AX_SERVICE_IN_SECRET)),json_bool(tty),
            json_bool(ax_host_offers(&host,AX_SERVICE_FILE)),
-           json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built));
+           json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built),
+           json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)));
     return fflush(stdout)==0 ? 0 : 1;
 }
 #define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"

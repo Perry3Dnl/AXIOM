@@ -6,9 +6,89 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#include <wchar.h>
+/* The shared layer's paths are UTF-8. Never use the active ANSI code page. */
+static int wide_path(const char *s, wchar_t *out, int cap) {
+    return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s,-1,out,cap)>0;
+}
+static FILE *box_fopen(const char *path, const char *mode) {
+    wchar_t p[8192], m[8];
+    if (!wide_path(path,p,8192) || !wide_path(mode,m,8)) { errno=EINVAL; return NULL; }
+    return _wfopen(p,m);
+}
+static int box_remove(const char *path) {
+    wchar_t p[8192]; return wide_path(path,p,8192) && DeleteFileW(p);
+}
+static int box_move(const char *from, const char *to, int replace) {
+    wchar_t a[8192], b[8192];
+    return wide_path(from,a,8192) && wide_path(to,b,8192) &&
+        MoveFileExW(a,b,MOVEFILE_WRITE_THROUGH | (replace?MOVEFILE_REPLACE_EXISTING:0));
+}
+static int box_mkdir(const char *path) {
+    wchar_t p[8192]; if (!wide_path(path,p,8192)) return 0;
+    if (CreateDirectoryW(p,NULL)) return 1;
+    DWORD attrs=GetFileAttributesW(p);
+    return attrs!=INVALID_FILE_ATTRIBUTES && (attrs&FILE_ATTRIBUTE_DIRECTORY)!=0;
+}
+typedef struct { HANDLE h; WIN32_FIND_DATAW entry; int first; } BoxDir;
+static int box_opendir(const char *path, BoxDir *d) {
+    char glob[8192]; wchar_t p[8192];
+    int n=snprintf(glob,sizeof glob,"%s/*",path);
+    if (n<0 || (size_t)n>=sizeof glob || !wide_path(glob,p,8192)) return -1;
+    d->h=FindFirstFileW(p,&d->entry); d->first=1;
+    if (d->h!=INVALID_HANDLE_VALUE) return 1;
+    DWORD err=GetLastError();
+    return err==ERROR_FILE_NOT_FOUND || err==ERROR_PATH_NOT_FOUND ? 0 : -1;
+}
+static int box_next(BoxDir *d, char *name, size_t cap) {
+    if (!d->first && !FindNextFileW(d->h,&d->entry))
+        return GetLastError()==ERROR_NO_MORE_FILES ? 0 : -1;
+    d->first=0;
+    return WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,d->entry.cFileName,-1,
+                               name,(int)cap,NULL,NULL)>0 ? 1 : -1;
+}
+static void box_closedir(BoxDir *d) { FindClose(d->h); }
+#else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#define box_fopen fopen
+#define box_remove remove
+static int box_move(const char *from, const char *to, int replace) {
+    (void)replace; return rename(from,to)==0;
+}
+static int box_mkdir(const char *path) {
+    if (mkdir(path,0777)==0) return 1;
+    struct stat s;
+    return errno==EEXIST && stat(path,&s)==0 && S_ISDIR(s.st_mode);
+}
+typedef struct { DIR *handle; } BoxDir;
+static int box_opendir(const char *path, BoxDir *d) {
+    d->handle=opendir(path); return d->handle ? 1 : errno==ENOENT ? 0 : -1;
+}
+static int box_next(BoxDir *d, char *name, size_t cap) {
+    errno=0; struct dirent *e=readdir(d->handle);
+    if (!e) return errno ? -1 : 0;
+    size_t n=strlen(e->d_name); if (n>=cap) return -1;
+    memcpy(name,e->d_name,n+1); return 1;
+}
+static void box_closedir(BoxDir *d) { closedir(d->handle); }
+#endif
+/* Flush the cursor contents before replacing the previous cursor.
+   This does not claim crash-transactional delivery across a power failure. */
+static int box_close_write(FILE *f, int ok) {
+    ok=fflush(f)==0 && ok;
+#ifdef _WIN32
+    if (ok) ok=_commit(_fileno(f))==0;
+#else
+    if (ok) ok=fsync(fileno(f))==0;
+#endif
+    return fclose(f)==0 && ok;
+}
 #define MAX_RECORD AX_MBOX_MAX_RECORD
 #define MAX_PACKETS 100000u
 #define CONTROL AX_MBOX_CONTROL
@@ -40,17 +120,16 @@ static void invalid(const char *path, const char *why) { if (ax_mbox_report) ax_
 int ax_mbox_load(const char *box, int ch, List *out) {
     char dir[4096]; snprintf(dir,sizeof dir,"%s/%s",box,CHANNEL[ch]);
     out->p=NULL; out->n=0;
-    DIR *d=opendir(dir);
-    if (!d) return errno==ENOENT;               /* no packets yet */
-    size_t cap=0; struct dirent *e;
-    while ((e=readdir(d))) {
-        const char *nm=e->d_name;
+    BoxDir d; int opened=box_opendir(dir,&d);
+    if (opened<=0) return opened==0;            /* no packets yet, or I/O error */
+    size_t cap=0; char nm[4096]; int entry;
+    while ((entry=box_next(&d,nm,sizeof nm))>0) {
         if (nm[0]=='.') continue;
         char path[8192]; snprintf(path,sizeof path,"%s/%s",dir,nm);
         unsigned seq=0; int ok=strlen(nm)==12 && !strcmp(nm+8,".hex");
         for (int i=0; ok && i<8; i++) { if (nm[i]<'0'||nm[i]>'9') ok=0; else seq=seq*10+(unsigned)(nm[i]-'0'); }
         if (!ok || !seq) { invalid(path,"file name is not <8 digits>.hex"); continue; }
-        FILE *f=fopen(path,"rb"); char text[2*MAX_RECORD+3]; size_t k=0;
+        FILE *f=box_fopen(path,"rb"); char text[2*MAX_RECORD+3]; size_t k=0;
         if (!f) { invalid(path,"cannot read"); continue; }
         k=fread(text,1,sizeof text-1,f); int more=fgetc(f)!=EOF; fclose(f);
         text[k]=0;
@@ -59,7 +138,7 @@ int ax_mbox_load(const char *box, int ch, List *out) {
         if (cap==out->n) {
             if (out->n>=MAX_PACKETS) { invalid(path,"too many packets"); break; }
             cap=cap?cap*2:16; Packet *np=realloc(out->p,cap*sizeof *np);
-            if (!np) { closedir(d); return 0; }
+            if (!np) { box_closedir(&d); free(out->p); out->p=NULL; out->n=0; return 0; }
             out->p=np;
         }
         Packet *p=&out->p[out->n];
@@ -67,17 +146,36 @@ int ax_mbox_load(const char *box, int ch, List *out) {
         if (ch==CONTROL && p->n!=AX_DHMP_CONTROL_SIZE) { invalid(path,"control packet is not 32 bytes"); continue; }
         p->seq=seq; out->n++;
     }
-    closedir(d);
+    box_closedir(&d);
+    if (entry<0) { free(out->p); out->p=NULL; out->n=0; return 0; }
     if (out->n) qsort(out->p,out->n,sizeof *out->p,cmp_seq);   /* qsort(NULL,0) is undefined */
     return 1;
 }
-int ax_mbox_mkdirs(const char *path) {               /* mkdir -p */
-    char p[4096]; size_t n=strlen(path);
+static int path_sep(char c) {
+#ifdef _WIN32
+    return c=='/' || c=='\\';
+#else
+    return c=='/';
+#endif
+}
+int ax_mbox_mkdirs(const char *path) {
+    char p[4096]; size_t n=strlen(path), start=1;
     if (!n || n>=sizeof p) return 0;
     memcpy(p,path,n+1);
-    for (size_t i=1;i<=n;i++) if (p[i]=='/' || p[i]==0) {
+#ifdef _WIN32
+    if (n>=2 && p[1]==':') start=2;   /* never create "C:" */
+    else if (n>=2 && path_sep(p[0]) && path_sep(p[1])) {
+        /* Skip a UNC server and share; only create directories within it. */
+        start=2;
+        while (start<n && !path_sep(p[start])) start++;
+        if (start==n) return box_mkdir(p);
+        start++;
+        while (start<n && !path_sep(p[start])) start++;
+    }
+#endif
+    for (size_t i=start;i<=n;i++) if (path_sep(p[i]) || p[i]==0) {
         char c=p[i]; p[i]=0;
-        if (mkdir(p,0777)!=0 && errno!=EEXIST) return 0;
+        if (*p && !box_mkdir(p)) return 0;
         p[i]=c;
     }
     return 1;
@@ -90,9 +188,9 @@ unsigned ax_mbox_write(const char *box, int ch, const uint8_t *b, size_t n) {
     if (seq>99999999u) return 0;
     char tmp[8192], path[8192];
     snprintf(path,sizeof path,"%s/%08u.hex",dir,seq); snprintf(tmp,sizeof tmp,"%s/.%08u.tmp",dir,seq);
-    FILE *f=fopen(tmp,"wb"); if (!f) return 0;
-    ax_mbox_put_hex(f,b,n); int ok=fputc('\n',f)!=EOF; ok=fclose(f)==0 && ok;
-    if (!ok || rename(tmp,path)!=0) { remove(tmp); return 0; }   /* readers never see half a packet */
+    FILE *f=box_fopen(tmp,"wb"); if (!f) return 0;
+    ax_mbox_put_hex(f,b,n); int ok=fputc('\n',f)!=EOF; ok=box_close_write(f,ok);
+    if (!ok || !box_move(tmp,path,0)) { box_remove(tmp); return 0; }   /* readers never see half a packet */
     return seq;
 }
 int ax_mbox_parse_u(const char *s, unsigned long max, unsigned long *v) {
@@ -200,7 +298,7 @@ int ax_mbox_send(AxMboxRelay *r, const uint8_t *record, size_t n) {
     return ax_mbox_write(r->out,DATA,record,n) ? AX_MBOX_OK : AX_MBOX_IO;
 }
 static int read_cursor(const char *path, unsigned *seq) {
-    FILE *f=fopen(path,"rb"); *seq=0;
+    FILE *f=box_fopen(path,"rb"); *seq=0;
     if (!f) return errno==ENOENT;
     char t[16]={0}; size_t k=fread(t,1,sizeof t-1,f); fclose(f);
     unsigned long v; if (k<2 || t[k-1]!='\n') return 0;
@@ -210,9 +308,9 @@ static int read_cursor(const char *path, unsigned *seq) {
 static int write_cursor(const char *dir, const char *path, unsigned seq) {
     char tmp[1300]; snprintf(tmp,sizeof tmp,"%s.tmp",path);
     if (!ax_mbox_mkdirs(dir)) return 0;
-    FILE *f=fopen(tmp,"wb"); if (!f) return 0;
+    FILE *f=box_fopen(tmp,"wb"); if (!f) return 0;
     int ok=fprintf(f,"%u\n",seq)>0; ok=fclose(f)==0 && ok;
-    if (!ok || rename(tmp,path)!=0) { remove(tmp); return 0; }
+    if (!ok || rename(tmp,path)!=0) { box_remove(tmp); return 0; }
     return 1;
 }
 int ax_mbox_recv(AxMboxRelay *r, uint8_t *record, size_t cap, size_t *n) {
@@ -231,4 +329,3 @@ int ax_mbox_recv(AxMboxRelay *r, uint8_t *record, size_t cap, size_t *n) {
     else { memcpy(record,p->b,p->n); *n=p->n; res=AX_MBOX_OK; }
     free(id.p); return res;
 }
-#endif

@@ -23,7 +23,7 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     tool = str(Path(sys.argv[1]).resolve())
-    with tempfile.TemporaryDirectory(prefix="dhmp-mailbox-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="dhmp-mailbox-é測試-") as tmp:
         w = Path(tmp)
 
         def mb(*args, cwd=w):
@@ -61,9 +61,9 @@ def main():
 
         # Malformed or hostile files are reported, never trusted.
         (w / "h/control").mkdir(parents=True)
-        (w / "h/control/00000001.hex").write_text("44484d43" + "00" * 28 + "\n")   # magic ok, invalid fields
+        (w / "h/control/00000001.hex").write_text("44484d43" + "00" * 28 + "\n", newline="\n")   # magic ok, invalid fields
         (w / "h/control/notes.txt").write_text("hi\n")
-        (w / "h/control/00000002.hex").write_text("zz\n")
+        (w / "h/control/00000002.hex").write_text("zz\n", newline="\n")
         r = mb("show", "i", "h")
         check("malformed packets reported, exit 1", r.returncode == 1 and r.stdout.count('"invalid"') == 2
               and '"INVALID"' in r.stdout and '"session":null' in r.stdout, r.stdout)
@@ -106,10 +106,10 @@ def main():
               and "0 new" in sync("claude", "pull", "gpt").stdout)
 
         # A published packet may never change, in either direction.
-        (cbox / "claude/control/00000001.hex").write_text("00" * 32 + "\n")
+        (cbox / "claude/control/00000001.hex").write_text("00" * 32 + "\n", newline="\n")
         r = sync("claude", "push", "gpt")
         check("push refuses to change a published packet", r.returncode == 1 and "differs" in r.stderr, r)
-        (gbox / "claude/control/00000001.hex").write_text("00" * 32 + "\n")
+        (gbox / "claude/control/00000001.hex").write_text("00" * 32 + "\n", newline="\n")
         r = sync("gpt", "pull", "claude")
         check("pull refuses to overwrite a changed packet", r.returncode == 1 and "changed" in r.stderr, r)
     print("all DHMP mailbox tests passed" if not failures else f"{len(failures)} DHMP mailbox test(s) failed")

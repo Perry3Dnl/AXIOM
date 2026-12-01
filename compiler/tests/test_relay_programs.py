@@ -43,7 +43,7 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     host = str(Path(sys.argv[1]).resolve())
-    with tempfile.TemporaryDirectory(prefix="axiom-relay-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="axiom-relay-é測試-") as tmp:
         w = Path(tmp)
 
         def build(name, src):

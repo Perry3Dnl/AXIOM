@@ -1,0 +1,66 @@
+name: AXIOM relay portability
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - 'axiom_adapter/axiom_dhmp_mailbox.*'
+      - 'axiom_adapter/dhmp_mailbox.c'
+      - 'axiom_adapter/console_host.c'
+      - 'axiom_adapter/build_windows.cmd'
+      - 'axiom_adapter/tools/test_dhmp_mailbox.py'
+      - 'compiler/tests/test_relay*.py'
+      - '.github/workflows/relay-portability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relay-portability-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            host: axiom_adapter/axiom-host
+            mailbox: axiom_adapter/dhmp_mailbox
+          - os: windows-latest
+            host: axiom_adapter/WindowsAdapter.exe
+            mailbox: axiom_adapter/dhmp_mailbox.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - name: Preserve packet and generated-file line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Build Linux host and mailbox
+        if: runner.os == 'Linux'
+        run: make -C axiom_adapter axiom-host dhmp_mailbox
+      - name: Build Windows host and mailbox with MSVC
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%TEMP%\axiom-vs.txt"
+          set /p AXIOM_VS=<"%TEMP%\axiom-vs.txt"
+          if not defined AXIOM_VS exit /b 1
+          call "%AXIOM_VS%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          call axiom_adapter\build_windows.cmd
+      - name: Generated registry matches
+        run: python tools/gen_registry.py --check
+      - name: Native registry and failure names
+        run: python compiler/tests/test_registry.py ${{ matrix.host }}
+      - name: Manual conformance
+        run: python conformance/run_conformance.py ${{ matrix.host }}
+      - name: Relay authority and Unicode configuration
+        run: python compiler/tests/test_relay_portability.py ${{ matrix.host }}
+      - name: Native mailbox and git carrier
+        run: python axiom_adapter/tools/test_dhmp_mailbox.py ${{ matrix.mailbox }}
+      - name: Native relay, durable cursor and replay
+        run: python compiler/tests/test_relay_programs.py ${{ matrix.host }}
+      - name: Native remote compute and forged certificates
+        run: python compiler/tests/test_remote_compute.py ${{ matrix.host }}
