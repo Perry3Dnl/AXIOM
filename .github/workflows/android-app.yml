@@ -19,6 +19,9 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      ANDROID_USER_HOME: ${{ runner.temp }}/axiom-android
+      ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-android/avd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,7 +31,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
           log-accepted-android-sdk-licenses: 'false'
@@ -41,8 +44,11 @@ jobs:
       - name: Boot hosted Android emulator
         run: |
           sudo chmod 666 /dev/kvm
-          echo no | avdmanager create avd --name axiom --package "system-images;android-29;default;x86_64" --device pixel --force
-          "$ANDROID_HOME/emulator/emulator" -avd axiom -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager --verbose create avd --name axiom --package "system-images;android-29;default;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom.avd" --force
+          avdmanager list avd
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          "$ANDROID_HOME/emulator/emulator" -avd axiom -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
           emulator_pid=$!
           for i in $(seq 1 90); do
             if ! kill -0 "$emulator_pid" 2>/dev/null; then
