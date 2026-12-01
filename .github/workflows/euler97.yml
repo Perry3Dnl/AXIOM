@@ -1,0 +1,21 @@
+name: AXIOM Euler 97
+on:
+  pull_request:
+    branches: [main]
+    paths: ['challenges/euler97/**', '.github/workflows/euler97.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host
+      - run: python3 compiler/axc.py challenges/euler97/solve.axc -o /tmp/euler97.axiom
+      - name: Execute AXIOM and independently verify
+        run: |
+          timeout 30s ./axiom_adapter/axiom-host /tmp/euler97.axiom > /tmp/euler97.out
+          cat /tmp/euler97.out
+          python3 -c 'from pathlib import Path; expected=(28433*(1<<7830457)+1)%10**10; actual=int(Path("/tmp/euler97.out").read_text()); assert actual==expected,(actual,expected); print("PASS independent full-integer oracle:",expected)'
