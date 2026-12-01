@@ -187,8 +187,8 @@ typedef struct {
     size_t size;
 } DhmpHost;
 static int dh_result(int r) {
-    return r==AX_DHMP_OK?1:r==AX_DHMP_TIMEOUT?-3:r==AX_DHMP_INCOMPATIBLE?-4:
-        r==AX_DHMP_BAD_RECORD||r==AX_DHMP_INVALID?-2:0;
+    return r==AX_DHMP_OK?1:r==AX_DHMP_TIMEOUT?-3:(r==AX_DHMP_INCOMPATIBLE||r==AX_DHMP_BAD_RECORD)?-4:
+        r==AX_DHMP_INVALID?-2:0;
 }
 static int dh_open(void *context,const uint32_t a[8],const unsigned char schema[16],uint32_t *handle) {
     DhmpHost *h=context;
