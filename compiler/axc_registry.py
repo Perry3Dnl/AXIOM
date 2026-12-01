@@ -68,6 +68,11 @@ OPS = {
     'BUDGET': (65, 'rrrrru'),
     'COST': (66, 'rrrr'),
     'SETX': (67, 'rrrr'),
+    'BAND': (68, 'rrr'),
+    'BOR': (69, 'rrr'),
+    'BXOR': (70, 'rrr'),
+    'SHL': (71, 'rrr'),
+    'SHR': (72, 'rrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -82,7 +87,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '7a005e85fea9dfb985270db569a59c6b7c0af67e9c58b87a944c0539267427db'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'dcaaaae4c6b8a497eb04fbb07e47660fe80356c964d9d114c422446c09baeb02'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -105,6 +110,8 @@ SERVICES = {
     'Relay': 9,
 }
 BUILTINS = frozenset({
+    'band',
+    'bor',
     'budget',
     'cost',
     'dhmp_close',
@@ -124,12 +131,17 @@ BUILTINS = frozenset({
     'sample',
     'scan',
     'scatter',
+    'shl',
+    'shr',
     'shuffle',
     'sort',
     'until',
+    'xor',
 })
 # Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.
 BUILTIN_SIGS = {
+    'band': ('band(a:I, b:I) : I', (), (), "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"),
+    'bor': ('bor(a:I, b:I) : I', (), (), "bitwise or, infinite two's complement; N if both are N"),
     'budget': ('budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T', ('Budget',), (), 'with ms: also !Deny and @Clock'),
     'cost': ('cost(f:() -> T) : {value: T, steps: N, cells: N}', (), (), 'F and E of f; steps and peak cells as budget counts them'),
     'dhmp_close': ('dhmp_close(h:N) : B', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
@@ -149,9 +161,12 @@ BUILTIN_SIGS = {
     'sample': ('sample(xs:Seq[T], n:N) : Seq[T]', ('Empty', 'Deny'), ('@Rnd',), ''),
     'scan': ('scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]', (), (), '[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output'),
     'scatter': ('scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]', ('Oob',), (), 'for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)'),
+    'shl': ('shl(a:I, k:N) : I', (), (), 'a * 2^k; N if a is N'),
+    'shr': ('shr(a:I, k:N) : I', (), (), 'floor(a / 2^k), so shr(-1, k) = -1; N if a is N'),
     'shuffle': ('shuffle(xs:Seq[T]) : Seq[T]', ('Deny',), ('@Rnd',), ''),
     'sort': ('sort(key:T -> K, xs:Seq[T]) : Seq[T]', (), (), ''),
     'until': ('until(p:S -> B, step:S -> S, s0:S, m:N) : S', ('Bound',), (), ''),
+    'xor': ('xor(a:I, b:I) : I', (), (), "bitwise exclusive or, infinite two's complement; N if both are N"),
 }
 FORMS = [
     ('@In.line', '@In.line : Text', ('Deny', 'Empty', 'Parse'), ('@In',), ''),

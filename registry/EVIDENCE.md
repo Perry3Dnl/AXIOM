@@ -6,45 +6,45 @@ Claimed level from `registry/registry.json`; "run by" is measured by running the
 
 | Code | Mnemonic | Evidence | Run by |
 |---:|---|---|---|
-| 1 | LINT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 2 | LTXT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 3 | LBOOL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku |
-| 4 | MOVE | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 5 | ADD | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 6 | SUB | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 7 | MUL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 1 | LINT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_rangefacts, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 2 | LTXT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 3 | LBOOL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku |
+| 4 | MOVE | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 5 | ADD | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 6 | SUB | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 7 | MUL | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
 | 8 | DIV | tested | conformance, run_module_tests, run_tests, test_annex, test_sudoku, test_trace |
-| 9 | IDIV | tested | conformance, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scatter, test_sudoku |
+| 9 | IDIV | tested | conformance, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scatter, test_sudoku |
 | 10 | MOD | tested | conformance, native_smoke, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku |
 | 11 | NEG | tested | run_tests |
-| 12 | EQ | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 13 | LT | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 12 | EQ | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 13 | LT | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
 | 14 | LE | tested | conformance, run_tests, test_annex, test_ginor, test_remote_compute, test_scatter |
 | 15 | NOT | tested | conformance, run_tests, test_annex, test_ginor, test_remote_compute, test_sudoku |
-| 16 | JMP | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 17 | JF | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 18 | JT | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_registry, test_relay_programs, test_remote_compute, test_scatter, test_sudoku, test_trace |
-| 19 | SEQ | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 20 | LEN | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 21 | IDX | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 22 | CAT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 23 | PUSH | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 24 | RANGE | tested | conformance, run_module_tests, test_annex, test_budget, test_ginor, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 16 | JMP | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 17 | JF | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 18 | JT | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_registry, test_relay_programs, test_remote_compute, test_scatter, test_sudoku, test_trace |
+| 19 | SEQ | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 20 | LEN | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 21 | IDX | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 22 | CAT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 23 | PUSH | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 24 | RANGE | tested | conformance, run_module_tests, test_annex, test_bitwise, test_budget, test_ginor, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
 | 25 | REC | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku |
 | 26 | GET | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 27 | CLOS | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 28 | CALL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 29 | CALLF | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_offers, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 30 | RET | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
-| 31 | FAIL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_registry, test_relay_programs, test_remote_compute, test_scatter, test_sudoku, test_trace |
+| 27 | CLOS | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 28 | CALL | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_rangefacts, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 29 | CALLF | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_offers, test_rangefacts, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 30 | RET | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_rangefacts, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 31 | FAIL | tested | conformance, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_ginor, test_grow, test_registry, test_relay_programs, test_remote_compute, test_sudoku, test_trace |
 | 32 | RAISE | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scatter, test_trace |
 | 33 | TRYF | tested | conformance, run_module_tests, run_tests, test_annex, test_budget, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scatter, test_trace |
 | 34 | ASN | tested | conformance, test_annex, test_budget, test_grow, test_remote_compute, test_sudoku |
 | 35 | ASU8 | tested | conformance, run_tests, test_annex |
 | 36 | ASI | tested | conformance, test_annex |
-| 37 | ENC | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_dhmp_programs, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 37 | ENC | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_dhmp_programs, test_ginor, test_grow, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
 | 38 | DEC | tested | conformance, run_module_tests, run_tests, test_annex, test_dhmp_programs, test_relay_programs, test_remote_compute, test_sudoku |
-| 39 | OUT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
+| 39 | OUT | tested | conformance, native_smoke, run_module_tests, run_tests, test_annex, test_bitwise, test_budget, test_dhmp_programs, test_ginor, test_grow, test_network, test_offers, test_rangefacts, test_registry, test_relay_programs, test_remote_compute, test_scan, test_scatter, test_sudoku, test_trace |
 | 40 | RND | tested | test_trace |
 | 41 | SBEG | tested | test_trace |
 | 42 | SREG | tested | test_trace |
@@ -59,7 +59,7 @@ Claimed level from `registry/registry.json`; "run by" is measured by running the
 | 51 | INLINE | tested | native_smoke, test_remote_compute, test_sudoku, test_trace |
 | 52 | INSECRET | tested | test_annex, test_trace |
 | 53 | FWRITE | tested | native_smoke, test_trace |
-| 54 | JSON | tested | conformance, test_annex, test_grow |
+| 54 | JSON | tested | conformance, test_annex, test_bitwise, test_grow, test_rangefacts |
 | 55 | NETSEND | tested | test_network |
 | 56 | NETRECV | tested | test_network |
 | 57 | OFFERS | tested | test_offers |
@@ -72,4 +72,9 @@ Claimed level from `registry/registry.json`; "run by" is measured by running the
 | 64 | MBRECV | tested | test_relay_programs, test_remote_compute |
 | 65 | BUDGET | tested | test_budget, test_grow, test_remote_compute, test_scatter |
 | 66 | COST | tested | test_budget, test_grow, test_scan |
-| 67 | SETX | tested | test_scatter |
+| 67 | SETX | tested | test_rangefacts, test_scatter |
+| 68 | BAND | tested | test_bitwise |
+| 69 | BOR | tested | test_bitwise |
+| 70 | BXOR | tested | test_bitwise |
+| 71 | SHL | tested | test_bitwise |
+| 72 | SHR | tested | test_bitwise |

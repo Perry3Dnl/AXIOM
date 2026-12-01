@@ -1024,6 +1024,43 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(line,n); free(line);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 68: case 69: case 70: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc);   /* BAND BOR BXOR: two's complement */
+                   Val va=R(a), vb=R(b), v=unit();
+                   if (!is_intv(va)||!is_intv(vb)) { x=bad_type(vm); goto out; }
+                   if (va.k==K_INT && vb.k==K_INT)   /* int64 is two's complement: exact, always fits */
+                       v=mk_int(op==68 ? (va.u.i&vb.u.i) : op==69 ? (va.u.i|vb.u.i) : (va.u.i^vb.u.i));
+                   else {
+                       AxBig p,q,r; bool ok;
+                       if (!big_of(va,&p)) { x=oom(vm); goto out; }
+                       if (!big_of(vb,&q)) { axb_free(&p); x=oom(vm); goto out; }
+                       ok=axb_bitop(&r,&p,&q,op==68?AXB_AND:op==69?AXB_OR:AXB_XOR);
+                       axb_free(&p); axb_free(&q);
+                       if (!ok || !int_result(&r,&v)) { x=oom(vm); goto out; }
+                   }
+                   SET(d,v); break; }
+        case 71: case 72: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc);   /* SHL a*2^k, SHR floor(a/2^k); k >= 0 */
+                   Val va=R(a), vk=R(b), v=unit();
+                   if (!is_intv(va)||!is_intv(vk)) { x=bad_type(vm); goto out; }
+                   bool kneg = vk.k==K_INT ? vk.u.i<0 : ((BigObj*)vk.u.o)->v.neg;
+                   if (kneg) { x=bad_type(vm); goto out; }           /* the checker requires k : N */
+                   bool zero = va.k==K_INT && va.u.i==0;
+                   bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
+                   uint64_t k = vk.k==K_INT ? (uint64_t)vk.u.i : UINT64_MAX;   /* a big k is beyond any value */
+                   if (zero) v=mk_int(0);
+                   else if (op==72 && va.k==K_INT) v=mk_int(k>=63 ? (aneg?-1:0) : va.u.i>>k);   /* arithmetic: floor */
+                   else if (op==72 && k==UINT64_MAX) v=mk_int(aneg?-1:0);
+                   else if (op==71 && va.k==K_INT && k<62 && va.u.i>=-(INT64_C(1)<<(62-k)) && va.u.i<(INT64_C(1)<<(62-k)))
+                       v=mk_int((int64_t)((uint64_t)va.u.i<<k));
+                   else {
+                       /* a result of 2^32 bits or more, or past a cells budget, is resource exhaustion like a huge '*' */
+                       if (op==71 && (k>=(UINT64_C(1)<<32) || !cells_fit(k/32))) { x=oom(vm); goto out; }
+                       AxBig p,r; bool ok;
+                       if (!big_of(va,&p)) { x=oom(vm); goto out; }
+                       ok = op==71 ? axb_shl(&r,&p,k) : axb_shr(&r,&p,k);
+                       axb_free(&p);
+                       if (!ok || !int_result(&r,&v)) { x=oom(vm); goto out; }
+                   }
+                   SET(d,v); break; }
         case 67: { uint64_t d=rd(&pc), a=rd(&pc), i=rd(&pc), v=rd(&pc);   /* SETX: d = a with a[i] = v */
                    SeqObj *p=as_seq(R(a)); size_t k;
                    if (!p||!is_intv(R(i))) { x=bad_type(vm); goto out; }

@@ -69,7 +69,12 @@
     {"code": 64, "name": "MBRECV", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "fails": true},
     {"code": 65, "name": "BUDGET", "operands": "rrrrru", "group": "budget", "status": "provisional", "evidence": "tested", "source": "#16", "defs": [0], "calls": [1], "observes": "@Clock", "fails": true},
     {"code": 66, "name": "COST", "operands": "rrrr", "group": "budget", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-dnkhf4", "defs": [0, 1, 2], "calls": [3]},
-    {"code": 67, "name": "SETX", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-5tt18e", "defs": [0], "fails": true}
+    {"code": 67, "name": "SETX", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-5tt18e", "defs": [0], "fails": true},
+    {"code": 68, "name": "BAND", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
+    {"code": 69, "name": "BOR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
+    {"code": 70, "name": "BXOR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
+    {"code": 71, "name": "SHL", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
+    {"code": 72, "name": "SHR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -107,6 +112,8 @@
     {"code": 9, "name": "Relay", "c_name": "AX_SERVICE_RELAY"}
   ],
   "builtins": [
+    {"name": "band", "sig": "band(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"},
+    {"name": "bor", "sig": "bor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise or, infinite two's complement; N if both are N"},
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},
     {"name": "cost", "sig": "cost(f:() -> T) : {value: T, steps: N, cells: N}", "fails": [], "effects": [], "note": "F and E of f; steps and peak cells as budget counts them"},
     {"name": "dhmp_close", "sig": "dhmp_close(h:N) : B", "fails": ["Deny", "Io", "Range", "Empty", "Parse"], "effects": ["@Net"]},
@@ -126,9 +133,12 @@
     {"name": "sample", "sig": "sample(xs:Seq[T], n:N) : Seq[T]", "fails": ["Empty", "Deny"], "effects": ["@Rnd"]},
     {"name": "scan", "sig": "scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]", "fails": [], "effects": [], "note": "[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output"},
     {"name": "scatter", "sig": "scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]", "fails": ["Oob"], "effects": [], "note": "for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)"},
+    {"name": "shl", "sig": "shl(a:I, k:N) : I", "fails": [], "effects": [], "note": "a * 2^k; N if a is N"},
+    {"name": "shr", "sig": "shr(a:I, k:N) : I", "fails": [], "effects": [], "note": "floor(a / 2^k), so shr(-1, k) = -1; N if a is N"},
     {"name": "shuffle", "sig": "shuffle(xs:Seq[T]) : Seq[T]", "fails": ["Deny"], "effects": ["@Rnd"]},
     {"name": "sort", "sig": "sort(key:T -> K, xs:Seq[T]) : Seq[T]", "fails": [], "effects": []},
-    {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []}
+    {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []},
+    {"name": "xor", "sig": "xor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise exclusive or, infinite two's complement; N if both are N"}
   ],
   "forms": [
     {"form": "@In.line", "sig": "@In.line : Text", "fails": ["Deny", "Empty", "Parse"], "effects": ["@In"]},

@@ -25,6 +25,11 @@ bool axb_from_zigzag(AxBig *r, const unsigned char *p, size_t len);
 bool axb_to_decimal(const AxBig *a, char **out, size_t *len);
 /* Parse -?[0-9]+ (caller has verified the grammar). */
 bool axb_from_decimal(AxBig *r, const char *s, size_t len);
+/* Bitwise and/or/xor in infinite two's complement (-1 is all ones); the result is exact. */
+enum { AXB_AND, AXB_OR, AXB_XOR };
+bool axb_bitop(AxBig *r, const AxBig *a, const AxBig *b, int op);
+bool axb_shl(AxBig *r, const AxBig *a, uint64_t k);     /* a * 2^k */
+bool axb_shr(AxBig *r, const AxBig *a, uint64_t k);     /* floor(a / 2^k) */
 static inline bool axb_is_zero(const AxBig *a) { return a->n == 0; }
 static inline bool axb_is_odd(const AxBig *a) { return a->n && (a->d[0] & 1u); }
 #endif
