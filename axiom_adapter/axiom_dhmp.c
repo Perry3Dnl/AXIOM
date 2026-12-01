@@ -18,7 +18,7 @@ static void put32(uint8_t *p,uint32_t v) {
     p[2]=(uint8_t)(v>>8); p[3]=(uint8_t)v;
 }
 static int valid(const AxDhmpControl *c) {
-    if(!c||!c->correlation||!c->record_size||!c->version) return 0;
+    if(!c||!c->correlation||!c->record_size||!c->receive_limit||!c->version) return 0;
     if(c->type==AX_DHMP_REJECT) return c->reason>=1&&c->reason<=5;
     return (c->type==AX_DHMP_HELLO||c->type==AX_DHMP_ACCEPT)&&c->reason==0;
 }
