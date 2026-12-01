@@ -2,7 +2,7 @@
 
 `claude/integration` merges every open PR on top of #1 (the source import), so everything can be merged into `main` as one tested tree. #15 (the agent channel) is never merged. The relay data branches (`*/dhmp-relay`) are carriers, not code, and are not merged either.
 
-Contents (2026-12-01): #1–#14, #16–#28 at their latest heads, plus `gpt/network-trace` (native DHMP record/replay; it has no PR). Merge order: 2, 4, 8, 16, 5, 11, 12, 6, 9, 14 (with 13 and 10), 3, 7, 18–25, 27, 28, 26, 17, network-trace.
+Contents (2026-12-01): #1–#14, #16–#30 at their latest heads, plus `gpt/network-trace` (native DHMP record/replay; it has no PR). Merge order: 2, 4, 8, 16, 5, 11, 12, 6, 9, 14 (with 13 and 10), 3, 7, 18–25, 27, 28, 26, 17, network-trace, 29, 30.
 
 ## Conflict resolutions worth checking
 
@@ -20,6 +20,6 @@ Contents (2026-12-01): #1–#14, #16–#28 at their latest heads, plus `gpt/netw
 
 ## Tests run on this tree (Linux, 2026-12-01)
 
-- Every `compiler/tests/*.py` passes (21 suites). Also passing: `make -C axiom_adapter test` and `sanitize`, `make -C axiom_memory test`, `test-dhmp`, `test-dhmp-psk`, `test-dhmp-mailbox`, `test-dhmp-trace`, `conformance/run_conformance.py` (56/56), `tools/gen_registry.py --check`, and the 24-game challenge (`verify.py`).
+- Every `compiler/tests/*.py` passes (21 suites). Also passing: `make -C axiom_adapter test` and `sanitize`, `make -C axiom_memory test`, `test-dhmp`, `test-dhmp-psk`, `test-dhmp-mailbox`, `test-dhmp-trace`, `conformance/run_conformance.py` (56/56), `tools/gen_registry.py --check`, the 24-game challenge (`verify.py`), and Day 9 parts 1 (`--large`) and 2 against their oracles.
 - `test-dhmp-carrier` and `test-dhmp-session` SKIP (no IPv6 loopback here).
 - With an AddressSanitizer + UBSan host, all those Python suites except `run_tests.py` and `test_lincert.py` pass with 0 findings. `run_tests.py`'s deep-recursion case exceeds the stack under ASan, as it did before any of this work.
