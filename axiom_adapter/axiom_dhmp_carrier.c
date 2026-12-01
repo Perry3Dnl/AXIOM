@@ -17,6 +17,7 @@ static void cleanup(void) { WSACleanup(); }
 static int nonblocking(Sock s) { u_long v=1; return ioctlsocket(s,FIONBIO,&v)==0; }
 #else
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/select.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -128,7 +129,8 @@ static int monotonic_ms(uint64_t *v) {
     *v=(uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u; return 1;
 #endif
 }
-int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_ms) {
+static int recv_record(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_ms,int private_dest) {
+    (void)private_dest;
     if(!c||!p||n!=c->size||timeout_ms>60000u) return AX_DHMP_BAD_RECORD;
 #ifndef _WIN32
     if(c->socket<0||c->socket>=FD_SETSIZE) return AX_DHMP_IO;
@@ -145,8 +147,27 @@ int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_m
         int ready=select(c->socket+1,&readset,NULL,NULL,&tv);
 #endif
         if(ready<=0) return ready==0?AX_DHMP_TIMEOUT:AX_DHMP_IO;
-        /* Extra byte detects oversize even on truncating POSIX datagram reads. */
+        /* DHMP direct-write contract: Linux raw data may land in private
+           destination storage. MSG_TRUNC detects packets longer than the
+           exact record capacity; failed writes are never published.
+           Public receive, UDP, control and other platforms keep staging. */
         uint8_t tmp[1241];
+#if defined(__linux__)
+        int direct=private_dest && c->mode==AX_DHMP_RAW6 && !c->control;
+        int truncated=0;
+        ssize_t k;
+        if(direct) {
+            struct iovec iov={p,n};
+            struct msghdr msg={0}; msg.msg_iov=&iov; msg.msg_iovlen=1;
+            k=recvmsg(c->socket,&msg,0);
+            truncated=(msg.msg_flags&MSG_TRUNC)!=0;
+        } else k=recv(c->socket,tmp,n+1,0);
+        if(k<0) return AX_DHMP_IO;
+        if((size_t)k==n && !truncated) {
+            if(!direct) memcpy(p,tmp,n);
+            return AX_DHMP_OK;
+        }
+#else
 #ifdef _WIN32
         int k=recv(c->socket,(char*)tmp,(int)(n+1),0);
         if(k<0&&WSAGetLastError()==WSAEMSGSIZE) return AX_DHMP_BAD_RECORD;
@@ -155,6 +176,7 @@ int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_m
 #endif
         if(k<0) return AX_DHMP_IO;
         if((size_t)k==n) { memcpy(p,tmp,n); return AX_DHMP_OK; }
+#endif
         /* Native V1 data: ignore a whole wrong-sized packet before publication.
            Control remains fail-closed; UDP keeps its explicit malformed outcome.
            Dropping a packet never resets the caller's single receive deadline. */
@@ -163,6 +185,12 @@ int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_m
         if(now-start>=timeout_ms) return AX_DHMP_TIMEOUT;
         left=(unsigned)(timeout_ms-(now-start));
     }
+}
+int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_ms) {
+    return recv_record(c,p,n,timeout_ms,0);
+}
+int ax_dhmp_carrier_recv_private(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_ms) {
+    return recv_record(c,p,n,timeout_ms,1);
 }
 void ax_dhmp_carrier_close(AxDhmpCarrier *c) {
     if(c) { close_sock(c->socket); free(c); cleanup(); }
