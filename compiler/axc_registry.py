@@ -112,6 +112,7 @@ SERVICES = {
     'Relay': 9,
 }
 BUILTINS = frozenset({
+    'amend',
     'band',
     'bor',
     'budget',
@@ -144,6 +145,7 @@ BUILTINS = frozenset({
 })
 # Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.
 BUILTIN_SIGS = {
+    'amend': ('amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}', ('Oob',), (), 'fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)'),
     'band': ('band(a:I, b:I) : I', (), (), "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"),
     'bor': ('bor(a:I, b:I) : I', (), (), "bitwise or, infinite two's complement; N if both are N"),
     'budget': ('budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T', ('Budget',), (), 'with ms: also !Deny and @Clock'),
