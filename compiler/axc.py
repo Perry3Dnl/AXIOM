@@ -1325,6 +1325,68 @@ class Compiler:
         code.emit('ADD', i, i, one); code.emit('JMP', top)
         code.place(end)
         return R(out, st, t0.F | xs.F | gc.F | fc.F | {'Oob'}, t0.E | xs.E | gc.E | fc.E)
+    def b_amend(self, e, sc):
+        """amend(t0, s0, xs, f): a fold that owns a table (union-find, in-place DP, simulations). For each x in xs
+        in order, r = f(t, s, x) with r : {s, w}; then s = r.s and each write {i, v} of r.w, in order, sets t[i] = v.
+        Returns {s, t}. The meaning is the plain fold over {t, s} that rebuilds t from the writes; f only borrows
+        t and hands its writes back as a value. The loop owns the table, so each write is one SETX in place:
+        linear in len(t0) + len(xs) + all writes. Index outside the table: !Oob. Compiler-only (no opcode)."""
+        self.need_args(e, 4)
+        t0 = self.expr(e.args[0], sc); s0 = self.expr(e.args[1], sc); xs = self.expr(e.args[2], sc)
+        fv = self.fnarg(e.args[3], sc)
+        if not (isinstance(t0.t, tuple) and t0.t[0] == 'Seq'):
+            self.err(e.pos, f"amend writes into a table: the initial value must be a sequence, got {show(t0.t)}")
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"amend runs over a sequence, got {show(xs.t)}")
+        def writes(t):
+            """The value domain of a write list's domain (None for an empty list), or a compile error."""
+            if isinstance(t, tuple) and t[0] == 'Seq':
+                if t[1] == 'Any': return None
+                w = t[1]
+                if isinstance(w, tuple) and w[0] == 'Rec' and [n for n, _ in w[1]] == ['i', 'v'] and isint(dict(w[1])['i']):
+                    return dict(w[1])['v']
+            self.err(e.pos, f"amend's writes must be a sequence of {{i: N, v: T}} records, got {show(t)}")
+        tt, st = t0.t, s0.t; mark = len(sc.code.ins)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            c = self.call_lifted(fv, [tt, st, xs.t[1]], sc, arg_ranges=[None, None, self.range_bounds(e.args[2], sc)])
+            if not (isinstance(c.t, tuple) and c.t[0] == 'Rec' and [n for n, _ in c.t[1]] == ['s', 'w']):
+                self.err(e.pos, f"amend's step must return a record {{s: S, w: Seq[{{i: N, v: T}}]}}, got {show(c.t)}")
+            cs, cw = dict(c.t[1])['s'], dict(c.t[1])['w']
+            v = writes(cw)
+            ntt = tt if v is None else join(tt, ('Seq', v)); nst = join(st, cs)
+            if ntt == tt and nst == st: break
+            tt, st = ntt, nst
+        else:
+            self.err(e.pos, "amend's table or state domain keeps growing (manual 8c): annotate t0 : Seq[T] and s0 : S")
+        if isinstance(tt, tuple) and tt[0] == 'Union' or isinstance(st, tuple) and st[0] == 'Union':
+            self.err(e.pos, f"amend's table and state must keep one domain each, got {show(tt)} and {show(st)}")
+        code = sc.code
+        def reg(op, *a):
+            r = code.reg(); code.emit(op, r, *a); return r
+        t = reg('MOVE', t0.reg); s = reg('MOVE', s0.reg)
+        n = reg('LEN', xs.reg); j = reg('LINT', 0); one = reg('LINT', 1)
+        top, end, wtop, wend = code.label(), code.label(), code.label(), code.label()
+        code.place(top)
+        x = reg('LT', j, n); code.emit('JF', x, end)
+        xv = reg('IDX', xs.reg, j)
+        r = reg('CALL', c.reg, [t, s, xv])
+        code.emit('GET', s, r, self.const('s')); ws = reg('GET', r, self.const('w'))
+        code.emit('LINT', r, 0)            # drop the step's record: only s and the write list stay alive
+        wn = reg('LEN', ws); k = reg('LINT', 0)
+        code.place(wtop)
+        code.emit('LT', x, k, wn); code.emit('JF', x, wend)
+        we = reg('IDX', ws, k)
+        wi, wv = reg('GET', we, self.const('i')), reg('GET', we, self.const('v'))
+        code.emit('LINT', we, 0)
+        code.emit('SETX', t, t, wi, wv); code.emit('LINT', wv, 0)
+        code.emit('ADD', k, k, one); code.emit('JMP', wtop)
+        code.place(wend)
+        code.emit('LINT', ws, 0)            # the write list may hold the table; drop it before the next step
+        code.emit('ADD', j, j, one); code.emit('JMP', top)
+        code.place(end)
+        out = reg('REC', [(self.const('s'), s), (self.const('t'), t)])
+        code.emit('LINT', t, 0); code.emit('LINT', s, 0)
+        return R(out, ('Rec', (('s', st), ('t', tt))), t0.F | s0.F | xs.F | c.F | {'Oob'}, t0.E | s0.E | xs.E | c.E)
     def b_settle(self, e, sc):
         """settle(t0, q0, g, m): a priority-queue loop that owns its table and its heap (Dijkstra, BFS, A*).
         t0 is the table of best keys. An offer {k, i} is taken only if k < t[i]: then t[i] = k and it is queued.

@@ -1,0 +1,62 @@
+# Project Euler 107: Minimal network. All of it runs in AXIOM, including reading the file.
+# The network file is an n x n adjacency matrix, one row per line, comma-separated: a weight, or '-' for no
+# edge. Find the largest saving from removing edges while every vertex stays connected: the total weight
+# of the network minus the weight of a minimum spanning tree.
+
+# The matrix as rows of weights, -1 for no edge. Tab, CR and space are dropped and empty lines skipped, so
+# LF and CRLF files both parse. A field that is neither '-' nor digits is !Parse.
+e107trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 13 and b != 32])
+e107cell(s:Text) : I = s == "-" ? true → 0 - 1 | false → dec(Dec, s) as N
+e107rows(t:Text) = [[e107cell(s) | s <- split(r, ',')] | r <- split(e107trim(t), '\n'), len(r) > 0]
+
+# The edges {w, a, b} with a < b, in row order. No rows is !Empty; a matrix that is not square, not
+# symmetric, or has an edge on its diagonal is !Range.
+e107edges(m:Seq[Seq[I]]) =
+  n = len(m);
+  need n >= 1 !Empty;
+  need len([r | r <- m, len(r) != n]) == 0 !Range;
+  need len([i | i <- 0..n - 1, j <- 0..n - 1, m[i][j] != m[j][i]]) == 0 !Range;
+  need len([i | i <- 0..n - 1, m[i][i] >= 0]) == 0 !Range;
+  {n: n, m: m, es: [{w: m[i][j] as N, a: i, b: j} | i <- 0..n - 1, j <- 0..n - 1, i < j, m[i][j] >= 0]}
+
+# Union-find in one table t: t[x] < 0 means x is a root, of a set of -t[x] vertices; otherwise t[x] is
+# x's parent. The path from x up to its root, x first and the root last.
+e107root(p:Seq[N]) = need len(p) >= 1 !Empty; p[len(p) - 1]
+e107path(t:Seq[I], x:N) = grow(p -> t[e107root(p)] < 0, p -> t[e107root(p)] as N, [x], len(t))
+
+# One Kruskal step with amend: the edge e joins two sets or not. Every vertex on either path is pointed
+# at its root (path compression); if the roots differ, the smaller set's root goes under the larger's
+# (union by size) and the edge's weight counts. s is {w: tree weight so far, k: edges taken}.
+e107join(t:Seq[I], s, e) =
+  pa = e107path(t, e.a); pb = e107path(t, e.b);
+  ra = e107root(pa); rb = e107root(pb);
+  flat = [{i: y, v: ra} | y <- pa, y != ra] ++ [{i: y, v: rb} | y <- pb, y != rb];
+  ra == rb ? true → {s: s, w: flat}
+           | false → (sa = 0 - t[ra]; sb = 0 - t[rb];
+                      sa >= sb ? true → {s: {w: s.w + e.w, k: s.k + 1}, w: flat ++ [{i: rb, v: ra}, {i: ra, v: 0 - sa - sb}]}
+                               | false → {s: {w: s.w + e.w, k: s.k + 1}, w: flat ++ [{i: ra, v: rb}, {i: rb, v: 0 - sa - sb}]})
+
+# Kruskal: the edges by weight, each joined in turn. A network that is not connected is !Range.
+e107mst(g) =
+  r = amend([0 - 1 | v <- 0..g.n - 1], {w: 0, k: 0}, sort(e -> e.w, g.es), (t, s, e) -> e107join(t, s, e));
+  need r.s.k + 1 == g.n !Range;
+  r.s.w
+e107saving(g) = sum([e.w | e <- g.es]) - e107mst(g)
+e107file(path:Text) = e107saving(e107edges(e107rows(@File[path])))
+
+# Cross-check without union-find (Prim, dense): grow one tree from vertex 0. d[i] is the lightest edge
+# from the tree to i (-1 for none yet); each round adds the outside vertex with the least d (lowest index
+# on ties). A round with no reachable vertex left is !Range (not connected).
+e107pick(s) =
+  fold({v: 0 - 1, d: 0 - 1}, 0..len(s.d) - 1,
+       (b, i) -> (not s.inn[i] and s.d[i] >= 0 and (b.v < 0 or s.d[i] < b.d)) ? true → {v: i, d: s.d[i]} | false → b)
+e107add(m:Seq[Seq[I]], s) =
+  b = e107pick(s); need b.v >= 0 !Range; v = b.v as N;
+  inn = [i == v or s.inn[i] | i <- 0..len(s.inn) - 1];
+  d = [(not inn[i] and m[v][i] >= 0 and (s.d[i] < 0 or m[v][i] < s.d[i])) ? true → m[v][i] | false → s.d[i] | i <- 0..len(s.d) - 1];
+  {inn: inn, d: d, tot: s.tot + (b.d as N), k: s.k + 1}
+e107prim(g) =
+  s0 = {inn: [false | i <- 0..g.n - 1], d: [i == 0 ? true → 0 | false → 0 - 1 | i <- 0..g.n - 1], tot: 0, k: 0};
+  r = until(s -> s.k == g.n, s -> e107add(g.m, s), s0, g.n);
+  sum([e.w | e <- g.es]) - r.tot
+e107primfile(path:Text) = e107prim(e107edges(e107rows(@File[path])))

@@ -114,6 +114,7 @@
     {"code": 9, "name": "Relay", "c_name": "AX_SERVICE_RELAY"}
   ],
   "builtins": [
+    {"name": "amend", "sig": "amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}", "fails": ["Oob"], "effects": [], "note": "fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)"},
     {"name": "band", "sig": "band(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"},
     {"name": "bor", "sig": "bor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise or, infinite two's complement; N if both are N"},
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},
