@@ -66,7 +66,7 @@ Opcode **65 BUDGET** `d fn steps cells ms mask` (format 2; allocated in AGENT_CO
 - Time is a sampled limit, not a real-time deadline: the clock is checked every 1024 steps, so a computation that spends long in one built-in (a huge `sort` with a cheap key, a large `enc(Json, …)`) can overrun its `ms` before the next check. Long loops are always checked.
 - A time budget with a recorded trace adds one event per 1024 steps (about 12 bytes). A run of 10^9 steps under a time budget adds about 12 MB of trace.
 - Peak host memory is not limited by `cells` (built-in scratch buffers are outside it). `cells` limits the values the program builds.
-- Not yet tied to the module system's exported signatures (PR #5 is a separate branch). There, an exported definition that uses a budget lists `!Budget` (and `!Deny @Clock` for time) in its signature like any other failure or effect. No special rule is needed.
+- Module system (PR #5): tested on a local merge of all open PRs. An exported definition that uses a budget lists `!Budget` (and `!Deny @Clock` for time) in its signature like any other failure or effect. No special rule is needed.
 
 ## Tests
 
@@ -75,4 +75,4 @@ make -C axiom_adapter
 python3 compiler/tests/test_budget.py "$PWD/axiom_adapter/axiom-host"
 ```
 
-36 checks: derived step counts at both edges for `until` (also the manual's §8a example), `fold` and comprehensions; computed and over-64-bit limits; unhandled `!Budget`; nesting (outer exhaustion passes inner `!_`, inner exhaustion handled inside, inner steps charged to the outer budget); inner failures unchanged; cells (fits / does not fit, freed memory reusable, engine limit vs `!Budget`); inferred types (`!Budget`, and `!Deny`/`@Clock` only for `ms`); five compile errors; time (runs out, records `clk`, exact replay, edited clock is divergence, no clock is `!Deny`); same result every run and no clock read for steps.
+36 checks (39 with the module system): derived step counts at both edges for `until` (also the manual's §8a example), `fold` and comprehensions; computed and over-64-bit limits; unhandled `!Budget`; nesting (outer exhaustion passes inner `!_`, inner exhaustion handled inside, inner steps charged to the outer budget); inner failures unchanged; cells (fits / does not fit, freed memory reusable, engine limit vs `!Budget`); inferred types (`!Budget`, and `!Deny`/`@Clock` only for `ms`); five compile errors; time (runs out, records `clk`, exact replay, edited clock is divergence, no clock is `!Deny`); same result every run and no clock read for steps.

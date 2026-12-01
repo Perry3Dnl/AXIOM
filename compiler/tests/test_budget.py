@@ -171,6 +171,27 @@ def main():
         check("steps: same result every run", len(outs) == 1 and outs == {b"-1"}, outs)
         check("steps: no clock is read", "clk " not in (work / "s.tr").read_text())
 
+        # Budgets in a module's exported signature (needs the module system, PR #5; skipped without it).
+        if (AXC.parent / "axc_modules.py").exists():
+            (work / "bmod.axc").write_text(COUNT + (
+                "export bounded(n:N, k:N) : N !Bound !Budget = budget({steps: k}, () -> count(n))\n"
+                "export timed(n:N) : N !Bound !Budget !Deny @Clock = budget({ms: 60000}, () -> count(n))\n"), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(AXC), "--interface", str(work / "bmod.axc")],
+                               capture_output=True, timeout=60, check=False)
+            check("modules: exported signatures carry !Budget and @Clock", r.returncode == 0
+                  and "export timed(n:N) : N !Bound !Budget !Deny @Clock" in r.stdout.decode(), r.stdout + r.stderr)
+            s, r = out_of('use "bmod.axc" (bounded, timed)\n'
+                          'main = >Out enc(Dec, bounded(10, 100)) ++ " " ++ enc(Dec, bounded(10, 3) ? !Budget → 0 | v → v)'
+                          ' ++ " " ++ enc(Dec, timed(5) ? !Budget → 0 | !Deny → 1 | v → v)\n')
+            check("modules: !Budget from an imported definition is matched by the caller", s == "10 0 5", s + r.stderr.decode())
+            (work / "bad.axc").write_text(COUNT + "export quiet(n:N) : N !Bound = budget({steps: 5}, () -> count(n))\n", encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(AXC), "--interface", str(work / "bad.axc")],
+                               capture_output=True, timeout=60, check=False)
+            check("modules: a signature without !Budget is rejected", r.returncode != 0
+                  and "!Budget, which its signature does not declare" in r.stderr.decode(), r.stderr)
+        else:
+            print("modules: SKIPPED (module system not on this branch)")
+
     print("all budget tests passed" if not failures else f"{len(failures)} budget test(s) failed: {', '.join(failures)}")
     return 1 if failures else 0
 
