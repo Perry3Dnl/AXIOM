@@ -585,7 +585,7 @@ class Compiler:
             t = 'I' if isint(a.t) and isint(b.t) else 'Q'; sc.code.emit('SUB', r, a.reg, b.reg)
         elif op == '/':
             t = 'Q'; sc.code.emit('DIV', r, a.reg, b.reg)
-            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}
+            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "divisor of '/' is not proven != 0")
         else:
             if not (isint(a.t) and isint(b.t)): self.err(e.pos, f"'{op}' needs integers, got {show(a.t)} and {show(b.t)}")
             if op == '//': t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I'; sc.code.emit('IDIV', r, a.reg, b.reg)
@@ -596,8 +596,10 @@ class Compiler:
                     sc.facts.add_ge(m)
                     if sc.facts.ge0(lb - const(1)): sc.facts.add_ge(lb - const(1) - m)
                     elif sc.facts.ge0(lb.scale(-1) - const(1)): sc.facts.add_ge(lb.scale(-1) - const(1) - m)
-            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}
+            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', f"divisor of '{op}' is not proven != 0")
         return R(r, self.refine(t, e, sc), F, E)
+    def open_check(self, sc, pos, fail, what):
+        if PROBE[0]: PROBE[0].obligation(sc, pos=pos, kind='check', fail=fail, text=what)
     def x_cmp(self, e, sc):
         if e.op in ('==', '!=') and e.a.kind == 'bin' and e.a.op == '%' and e.a.b.kind == 'int' and e.a.b.value == 2 and e.b.kind == 'int':
             self.warn(e.pos, "rebuilds the indexed capability even(n) (manual 10/11): use even(...)")
@@ -664,7 +666,8 @@ class Compiler:
         if i.t == 'I' and not sc.facts.ge0(li): self.err(e.pos, "index is I and not proven >= 0 (manual 3: needs a fact or as N)")
         F = a.F | i.F
         ext = self.extent(e.a, sc)
-        if not (li is not None and ext is not None and sc.facts.ge0(li) and sc.facts.ge0(ext - li - const(1))): F |= {'Oob'}
+        if not (li is not None and ext is not None and sc.facts.ge0(li) and sc.facts.ge0(ext - li - const(1))):
+            F |= {'Oob'}; self.open_check(sc, e.pos, 'Oob', "index is not proven within 0 .. len - 1")
         r = sc.code.reg(); sc.code.emit('IDX', r, a.reg, i.reg)
         return R(r, a.t[1], F, a.E | i.E)
     def x_range(self, e, sc):
@@ -687,17 +690,18 @@ class Compiler:
         if sub(a.t, t): return R(a.reg, a.t if t != 'Q' else a.t, a.F, a.E)
         l = self.lin(e.a, sc); F = set(a.F)
         r = sc.code.reg()
-        if t == 'I': sc.code.emit('ASI', r, a.reg); F.add('Range')
+        if t == 'I': sc.code.emit('ASI', r, a.reg); F.add('Range'); self.open_check(sc, e.pos, 'Range', "'as I' of a Q needs an integral value")
         elif t == 'N':
-            if a.t == 'Q': sc.code.emit('ASI', r, a.reg); sc.code.emit('ASN', r, r); F.add('Range')
+            if a.t == 'Q': sc.code.emit('ASI', r, a.reg); sc.code.emit('ASN', r, r); F.add('Range'); self.open_check(sc, e.pos, 'Range', "'as N' of a Q needs an integral value >= 0")
             else:
                 sc.code.emit('ASN', r, a.reg)
-                if not sc.facts.ge0(l): F.add('Range')
+                if not sc.facts.ge0(l): F.add('Range'); self.open_check(sc, e.pos, 'Range', "'as N' value is not proven >= 0")
         else:
             src = a.reg
             if a.t == 'Q': sc.code.emit('ASI', r, a.reg); src = r
             sc.code.emit('ASU8', r, src)
-            if a.t == 'Q' or not (sc.facts.ge0(l) and sc.facts.ge0(const(255) - l if l else None)): F.add('Range')
+            if a.t == 'Q' or not (sc.facts.ge0(l) and sc.facts.ge0(const(255) - l if l else None)):
+                F.add('Range'); self.open_check(sc, e.pos, 'Range', "'as U8' value is not proven within 0 .. 255")
         return R(r, t, F, a.E)
     def x_assert(self, e, sc):
         a = self.expr(e.a, sc); t = self.tyann(e.t, e.pos)
@@ -1281,7 +1285,7 @@ class Compiler:
                 proven = self.in_bounds(e.sel[0], e.sel[0], WH - const(1), inner)
             else: self.err(e.pos, "a flat selection is a sequence of indices")
         code.emit('SEND')
-        if not proven: F.add('Oob')
+        if not proven: F.add('Oob'); self.open_check(sc, e.pos, 'Oob', "screen selection is not proven within the device")
         return R(r, t, F, E)
     def in_bounds(self, lo, hi, maxv, sc):
         a, b = self.lin(lo, sc), self.lin(hi, sc)

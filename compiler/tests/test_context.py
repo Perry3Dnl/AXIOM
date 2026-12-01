@@ -97,6 +97,12 @@ def main():
         _, d, _ = at('main = >Out "x"\nhelper(a:N) = a + 1\nunused(b) = b\n', "3:13")
         check("an uncompiled definition says why", d["instances"] == [] and "not compiled" in d.get("note", ""), d)
 
+        checks = "f(xs:Seq[N], i:I, d:N) =\n  a = xs[0];\n  b = i as N;\n  need d > 0 !Zero;\n  c = a // d;\n  xs[b] + c / i\nmain = >Out enc(Dec, f([1, 2], 1, 3))\n"
+        _, d, _ = at(checks, "6:3")
+        got = [(o["kind"], o["fail"], o["line"]) for o in d["instances"][0]["open"]]
+        check("unproven builtin checks are open: index, 'as N', division; a proven divisor is not",
+              got == [("check", "Oob", 2), ("check", "Range", 3), ("need", "Zero", 4), ("check", "Oob", 6), ("check", "Div0", 6)], got)
+
         mod = (HERE / "modules" / "report.axc").read_text(encoding="utf-8")
         f = HERE / "modules" / "report.axc"
         r = subprocess.run([sys.executable, "-I", str(AXC), str(f), "--at=6:1"], capture_output=True, text=True)
