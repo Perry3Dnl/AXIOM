@@ -85,6 +85,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 73 | FREAD | `rr` | effect | provisional (claude/project-thread-px62vt) | tested |
 | 74 | SLICE | `rrrr` | sequence | provisional (claude/project-thread-px62vt) | tested |
 | 75 | POWMOD | `rrrr` | arithmetic | provisional (claude/project-thread-1q4a97) | tested |
+| 76 | BITLEN | `rr` | arithmetic | provisional (claude/project-thread-ksqmks) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -152,6 +153,7 @@ User-named failures are numbered from 16.
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
+| `bitlen(n:N) : N` |  (number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
@@ -187,6 +189,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`06380097cbdb6dcd4bcc43f7e0b5028adc75662d44d5b9fe15d87a63bea72f1d`
+`c8b255361d624fffac49a5d0e245f0d7d908a9640fefd132835427a167b167df`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

@@ -1168,6 +1168,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
         case 75: { uint64_t d=rd(&pc), b=rd(&pc), e=rd(&pc), m=rd(&pc); Val v=unit();   /* POWMOD */
                    x=powmod(vm,R(b),R(e),R(m),&v); if (x!=X_OK) goto out;
                    SET(d,v); break; }
+        case 76: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* BITLEN: binary digits of n >= 0, bitlen(0) = 0 */
+                   if (!is_intv(va)) { x=bad_type(vm); goto out; }
+                   bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
+                   if (aneg) { x=bad_type(vm); goto out; }               /* the checker requires n : N */
+                   int64_t r=0;
+                   if (va.k==K_INT) { uint64_t u=(uint64_t)va.u.i; while (u) { ++r; u>>=1; } }
+                   else r=(int64_t)axb_bit_length(&((BigObj*)va.u.o)->v);   /* below 2^32 * 32: fits */
+                   SET(d,mk_int(r)); break; }
         case 74: { uint64_t d=rd(&pc), a=rd(&pc), lo=rd(&pc), hi=rd(&pc); SeqObj *p=as_seq(R(a));   /* slice(xs, a, b) */
                    Val vl=R(lo), vh=R(hi);
                    if (!p || !is_intv(vl) || !is_intv(vh)) { x=bad_type(vm); goto out; }

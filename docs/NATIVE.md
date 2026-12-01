@@ -18,7 +18,7 @@ after the run: F functions the engine may enter natively, E entries from the int
 
 `axnative.py` reads the program's bytecode (not the source) and translates each function whose every
 instruction is one of `LINT LBOOL MOVE ADD SUB MUL IDIV MOD NEG EQ LT LE NOT EVEN JMP JF JT CALLF RET FAIL
-ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD REC GET CLOS CALL RANGE LEN IDX`, and which calls only other
+ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD BITLEN REC GET CLOS CALL RANGE LEN IDX`, and which calls only other
 translated functions. A kind analysis over the bytecode must prove the kind of every register the function reads
 (registers that may be unset on some path get a definedness flag). The kinds are:
 
@@ -58,6 +58,7 @@ outcome that the interpreter would decide differently, because of one rule: **an
   that keeps bailing costs at most one wasted native attempt per function.
 - `powmod(b, e, m)` on int64 arguments always fits (the result is below |m| ≤ 2^63) and uses 128-bit
   products, so it bails only where the interpreter fails or rejects: `m = 0` (`!Div0`) and `e < 0`.
+- `bitlen(n)` on an int64 always fits (at most 63); it bails only on `n < 0`, which the checker rejects.
 - The engine enters a native function only when every argument has the compiled kind (an integer that
   fits int64, or a Boolean). A big integer argument is interpreted.
 - Steps are counted exactly as the interpreter counts them: one per function entry and one per backward

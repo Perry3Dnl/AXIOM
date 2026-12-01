@@ -76,6 +76,7 @@ OPS = {
     'FREAD': (73, 'rr'),
     'SLICE': (74, 'rrrr'),
     'POWMOD': (75, 'rrrr'),
+    'BITLEN': (76, 'rr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -90,7 +91,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '06380097cbdb6dcd4bcc43f7e0b5028adc75662d44d5b9fe15d87a63bea72f1d'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'c8b255361d624fffac49a5d0e245f0d7d908a9640fefd132835427a167b167df'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -125,6 +126,7 @@ BUILTINS = frozenset({
     'even',
     'fold',
     'grow',
+    'bitlen',
     'len',
     'mbox_open',
     'mbox_recv',
@@ -159,6 +161,7 @@ BUILTIN_SIGS = {
     'even': ('even(n:I) : B', (), (), ''),
     'fold': ('fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S', (), (), ''),
     'grow': ('grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]', ('Bound',), (), 'until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list'),
+    'bitlen': ('bitlen(n:N) : N', (), (), "number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n"),
     'len': ('len(xs:Seq[T]) : N', (), (), ''),
     'mbox_open': ('mbox_open(role:N, size:N, schema:Bytes, corr:N) : N', ('Deny', 'Range', 'Io'), ('@Relay',), ''),
     'mbox_recv': ('mbox_recv(h:N) : Bytes', ('Deny', 'Range', 'Io', 'Parse', 'Pending'), ('@Relay',), ''),
