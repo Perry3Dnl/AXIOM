@@ -55,7 +55,14 @@ class Loader:
         if real and real in self.by_path: return self.by_path[real]
         base = self.next_base; self.next_base += len(src) + 1
         if root: self.home = os.path.dirname(real) if real else os.getcwd()
-        label = '' if root else f"{os.path.relpath(path, self.home)}: "
+        if root:
+            label = ''
+        else:
+            try:
+                label_path = os.path.relpath(path, self.home)
+            except ValueError:       # Windows: module and program can be on different drives.
+                label_path = os.path.abspath(path)
+            label = f"{label_path}: "
         source = Source(base, src, label); self.sources.append(source)
         parser, (defs, types) = parse_module(src, base, label)
         here = os.path.dirname(real) if real else os.getcwd()

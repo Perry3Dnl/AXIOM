@@ -11,6 +11,8 @@ on:
       - 'axiom_adapter/tools/test_dhmp_mailbox.py'
       - 'compiler/tests/test_relay*.py'
       - 'compiler/tests/test_describe.py'
+      - 'compiler/tests/test_remote_compute.py'
+      - 'compiler/axc_modules.py'
       - 'axiom_adapter/axiom_vm2.c'
       - '.github/workflows/relay-portability.yml'
   workflow_dispatch:
