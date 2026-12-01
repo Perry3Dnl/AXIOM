@@ -1,0 +1,2 @@
+loop(n:N) = n ? 0 → 0 | m → 1 + loop(m - 1)
+main = >Out enc(Dec, loop(1000)) ++ " "; >Out enc(Dec, loop(1000000))

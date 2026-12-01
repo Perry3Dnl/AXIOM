@@ -1,0 +1,20 @@
+CC ?= cc
+CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
+SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c console_host.c ../axiom_memory/axiom_memory.c
+
+.PHONY: test sanitize clean
+axiom-host: $(SOURCES) axiom_runtime.h axiom_num.h ../axiom_memory/axiom_memory.h
+	$(CC) $(CFLAGS) -I../axiom_memory $(SOURCES) -o $@
+# Screen support on Linux/X11: make axiom-host-x11
+axiom-host-x11: $(SOURCES) axiom_runtime.h axiom_num.h ../axiom_memory/axiom_memory.h
+	$(CC) $(CFLAGS) -DAX_X11 -I../axiom_memory $(SOURCES) -o $@ -lX11
+test_runtime: axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c
+	$(CC) $(CFLAGS) -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o $@
+test: axiom-host test_runtime
+	./test_runtime
+	python3 tools/make_fixtures.py --test ./axiom-host
+sanitize:
+	$(CC) -std=c11 -g -O1 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o test_runtime_sanitize
+	./test_runtime_sanitize
+clean:
+	rm -f axiom-host axiom-host-x11 test_runtime test_runtime_sanitize

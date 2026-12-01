@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+/axiom_adapter/axiom-host
+/axiom_adapter/axiom-host-x11
+/axiom_adapter/test_runtime
+/axiom_adapter/test_runtime_sanitize
+/axiom_memory/test_memory
+/axiom_memory/test_memory_sanitize

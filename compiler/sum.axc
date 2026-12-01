@@ -1,0 +1,11 @@
+# computed integers: values flow through slots, evenness and decimal text of computed results
+main =
+  a = 340282366920938463463374607431768211456;        # 2^128
+  b = a + -1;
+  c = b + b + 2;
+  >Out "2^128 - 1 = ";      >Out enc(Dec, b);
+  >Out "\n2*(2^128-1)+2 = "; >Out enc(Dec, c);
+  >Out "\neven(b)? ";        >Out enc(BoolText, even(b));
+  >Out "\neven(c)? ";        >Out enc(BoolText, even(c));
+  >Out "\n-7 + 3 = ";        >Out enc(Dec, -7 + 3);
+  >Out "\n"

@@ -1,0 +1,5 @@
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+main = >Out password() ++ "\n" ++ sample("0123456789", 2000) ++ "\n"

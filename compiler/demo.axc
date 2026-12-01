@@ -1,0 +1,8 @@
+# bindings, negative and huge literals, reuse of a binding
+main =
+  big = 340282366920938463463374607431768211457;   # 2^128 + 1
+  r = even(big);
+  >Out "2^128+1 even? ";  >Out enc(BoolText, r);
+  >Out "\n-2026 even? ";  >Out enc(BoolText, even(-2026));
+  >Out "\nr again: ";     >Out enc(BoolText, r);
+  >Out "\n👋 done\n"
