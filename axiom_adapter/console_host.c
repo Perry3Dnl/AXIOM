@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE   /* getrandom, ssize_t under -std=c11 */
 #endif
 #include "axiom_runtime.h"
+#include "axiom_dhmp_session.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -180,6 +181,45 @@ static int write_text(void *context,const unsigned char *bytes,size_t length) {
 }
 #endif
 
+typedef struct {
+    AxDhmpSession *session;
+    uint32_t next, active;
+    size_t size;
+} DhmpHost;
+static int dh_result(int r) {
+    return r==AX_DHMP_OK?1:r==AX_DHMP_TIMEOUT?-3:r==AX_DHMP_INCOMPATIBLE?-4:
+        r==AX_DHMP_BAD_RECORD||r==AX_DHMP_INVALID?-2:0;
+}
+static int dh_open(void *context,const uint32_t a[8],const unsigned char schema[16],uint32_t *handle) {
+    DhmpHost *h=context;
+    if(h->session||h->next==UINT32_MAX||a[0]<1||a[0]>2||a[5]>1232||!a[5]||a[7]>60000||!a[7]) return -2;
+    AxDhmpSessionConfig c={0};
+    c.mode=AX_DHMP_UDP; c.local="::1"; c.remote="::1";
+    c.local_data_port=a[1]; c.remote_data_port=a[2];
+    c.local_control_port=a[3]; c.remote_control_port=a[4];
+    c.record_size=(uint16_t)a[5]; memcpy(c.schema,schema,16); c.allow_plaintext=1;
+    unsigned reason=0;
+    int r=ax_dhmp_session_open(&h->session,&c,(int)a[0],a[6],a[7],&reason);
+    if(r!=AX_DHMP_OK) return dh_result(r);
+    h->active=++h->next; h->size=c.record_size; *handle=h->active; return 1;
+}
+static int dh_send(void *context,uint32_t handle,const unsigned char *p,size_t n) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active||n!=h->size) return -2;
+    return dh_result(ax_dhmp_session_send(h->session,p,n));
+}
+static int dh_recv(void *context,uint32_t handle,unsigned ms,unsigned char *p,size_t cap,size_t *n) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active||cap<h->size) return -2;
+    int r=ax_dhmp_session_recv(h->session,p,h->size,ms);
+    if(r==AX_DHMP_OK) *n=h->size;
+    return dh_result(r);
+}
+static int dh_close(void *context,uint32_t handle) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active) return -2;
+    ax_dhmp_session_close(h->session); h->session=NULL; h->active=0; return 1;
+}
 static int report(const char *issue,size_t instruction) {
     if(!issue) issue="F_SEMANTIC_FAILURE";
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
@@ -196,11 +236,17 @@ static int run_file(FILE *file) {
     if(!bytes) {fclose(file);return report("F_MEMORY_UNAVAILABLE",0);}
     if(fread(bytes,1,n,file)!=n) {fclose(file);free(bytes);return report("F_PROGRAM_READ",0);}
     fclose(file);
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file};
+    DhmpHost dhmp={0};
+    AxHost host={write_text,&dhmp,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,NULL,NULL,NULL,NULL};
+    const char *enable_dhmp=getenv("AXIOM_DHMP_LOOPBACK");
+    if(enable_dhmp&&strcmp(enable_dhmp,"1")==0) {
+        host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;
+    }
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
     AxRunResult result=ax_run(bytes,n,host);
+    ax_dhmp_session_close(dhmp.session);
     free(bytes);
     if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
