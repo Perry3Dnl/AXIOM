@@ -44,6 +44,10 @@ def main():
         require(not lib.ax_dhmp_carrier_open(*args, 0, 0), "plaintext not gated")
         require(not lib.ax_dhmp_carrier_open(2, loop, 0, loop, 0, 32, 1, 0),
                 "raw experimental mode not gated")
+        require(not lib.ax_dhmp_carrier_open(1, loop, local, b"::ffff:127.0.0.1",
+                    remote, 32, 1, 0), "IPv4-mapped peer accepted")
+        require(not lib.ax_dhmp_carrier_open(1, b"::", local, loop,
+                    remote, 32, 1, 0), "wildcard local address accepted")
         c = lib.ax_dhmp_carrier_open(*args, 1, 0)
         require(c, "carrier open failed")
         try:
