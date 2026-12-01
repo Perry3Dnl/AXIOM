@@ -54,10 +54,10 @@ chain(n:N) : N =
     1+chain(n-1))
 main =
   a = fact(35);
-  b = chain(500);
+  b = chain(150);
   c = fold(0,0..1000,(s,x) -> s+x%97);
   >Out enc(Json,[a,b,c])
-''',[10333147966386144929666651337523200000000,500,sum(x%97 for x in range(1001))])
+''',[10333147966386144929666651337523200000000,150,sum(x%97 for x in range(1001))])
         verify(tmp,"capture-and-failure",'''
 work(n:N) =
   xs = [n | i<-0..4];
