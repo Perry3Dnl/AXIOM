@@ -83,7 +83,9 @@ static AxDhmpCarrier *open_channel(int mode,int control,const char *local,unsign
     }
 #endif
     int one=1;
-    if(setsockopt(s,IPPROTO_IPV6,IPV6_V6ONLY,(const char*)&one,sizeof one)!=0) goto fail;
+    /* Raw IPv6 is already constrained by AF_INET6 and numeric endpoint validation.
+       IPV6_V6ONLY is a UDP setting here; Linux raw sockets can reject it. */
+    if(mode==AX_DHMP_UDP && setsockopt(s,IPPROTO_IPV6,IPV6_V6ONLY,(const char*)&one,sizeof one)!=0) goto fail;
 #ifdef _WIN32
     if(setsockopt(s,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(const char*)&one,sizeof one)!=0) goto fail;
 #endif

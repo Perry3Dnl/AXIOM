@@ -190,7 +190,7 @@ def main():
                 started = time.monotonic()
                 r = subprocess.run(command, env=env(), capture_output=True, timeout=5)
                 out, err = p.communicate(timeout=5)
-                require(p.returncode == 0, (case, out, err))
+                require(p.returncode == 0, (case, r, out, err))
                 if case in ("echo", "maximum"):
                     require(r.returncode == 0 and r.stdout == reply(size), (case, r))
                 else:
