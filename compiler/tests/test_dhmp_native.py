@@ -34,6 +34,11 @@ def payload(size):
 def reply(size):
     return REPLY if size == 32 else b"R" * size
 
+def byte_expr(values):
+    if all(32 <= b < 127 for b in values):
+        return "enc(Utf8, " + json.dumps(values.decode("ascii")) + ")"
+    return "[" + ", ".join(f"{b} as U8" for b in values) + "]"
+
 def raw(protocol, local, remote):
     s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, protocol)
     s.setsockopt(socket.IPPROTO_IPV6, 23, 2)   # IPV6_MTU_DISCOVER, PMTUDISC_DO
@@ -108,14 +113,14 @@ def main():
         def compile_(name, size=32, role=1, ports="0, 0, 0, 0"):
             src, binary = work/(name+".axc"), work/(name+".axiom")
             if role == 1:
-                body = f'''sent = dhmp_send(h, dec(Hex2, "{payload(size).hex()}"));
+                body = f'''sent = dhmp_send(h, {byte_expr(payload(size))});
   got = dhmp_recv(h, 500);
   closed = dhmp_close(h);
   >Out dec(Utf8, got)'''
             else:
                 body = f'''got = dhmp_recv(h, 1000);
-  need got == dec(Hex2, "{payload(size).hex()}") !Bad;
-  sent = dhmp_send(h, dec(Hex2, "{reply(size).hex()}"));
+  need got == {byte_expr(payload(size))} !Bad;
+  sent = dhmp_send(h, {byte_expr(reply(size))});
   closed = dhmp_close(h);
   >Out "verified request"'''
             src.write_text(f'''main =
