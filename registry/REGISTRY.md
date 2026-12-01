@@ -160,6 +160,7 @@ User-named failures are numbered from 16.
 | `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
 | `scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]` |  ([s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output) |
 | `scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]` | !Oob (for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)) |
+| `settle(t0:Seq[I], q0:Seq[{k:I, i:N}], g:(Seq[I], I, N) -> Seq[{k:I, i:N}], m:N) : Seq[I]` | !Oob !Bound (priority-queue loop (Dijkstra, BFS, A*): offer {k, i} sets t[i] = k and queues it iff k < t[i]; pop the smallest key (ties first in, first out), skip stale, offer g(t, k, i); at most m calls of g; the loop owns its table and heap (compiler-only)) |
 | `shl(a:I, k:N) : I` |  (a * 2^k; N if a is N) |
 | `shr(a:I, k:N) : I` |  (floor(a / 2^k), so shr(-1, k) = -1; N if a is N) |
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
