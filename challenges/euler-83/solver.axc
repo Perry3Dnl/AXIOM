@@ -1,0 +1,46 @@
+# Project Euler 83: Path sum: four ways. All of it runs in AXIOM, including reading the file.
+# The matrix file has one row per line, comma-separated positive integers. A path goes from the top-left
+# cell to the bottom-right one, moving up, down, left or right; its sum is the sum of every cell it
+# visits, both ends included. Find the minimal path sum.
+
+# The rows of a matrix file. Tab, CR and space are dropped and empty lines skipped, so LF and CRLF files
+# both parse. A field that is not digits is !Parse (dec), a negative one is !Range (as N).
+e83trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 13 and b != 32])
+e83rows(t:Text) = [[dec(Dec, s) as N | s <- split(r, ',')] | r <- split(e83trim(t), '\n'), len(r) > 0]
+
+# The matrix as one list in row order, cell (r, c) at r * w + c. No rows is !Empty, rows of different
+# lengths are !Range.
+e83grid(rows:Seq[Seq[N]]) =
+  need len(rows) >= 1 !Empty;
+  w = len(rows[0]);
+  need len([r | r <- rows, len(r) != w]) == 0 !Range;
+  {w: w, h: len(rows), cells: [x | r <- rows, x <- r]}
+
+# The cells next to cell i: up, down, left, right, those inside the w x h matrix.
+e83nb(w:N, h:N, i:N) =
+  need w >= 1 !Range;
+  r = i // w; c = i % w;
+  [i - w | x <- [0], i >= w] ++ [i + w | x <- [0], r + 1 < h] ++
+  [i - 1 | x <- [0], c >= 1 and i >= 1] ++ [i + 1 | x <- [0], c + 1 < w]
+
+# Dijkstra with settle: t[i] is the least sum of a path from cell 0 to cell i, start cell included.
+# Settling cell i at sum k offers k + cells[j] to every neighbour j. Every step adds a positive cell,
+# so each cell settles once: at most len(cells) calls. big is more than any path sum.
+e83dist(g) =
+  cells = g.cells; big = sum(cells) + 1;
+  settle([big | x <- cells], [{k: cells[0], i: 0}],
+         (t, k, i) -> [{k: k + cells[j], i: j} | j <- e83nb(g.w, g.h, i)], len(cells))
+e83last(t:Seq[N]) = need len(t) >= 1 !Empty; t[len(t) - 1]
+e83min(g) = e83last(e83dist(g))
+e83file(path:Text) = e83min(e83grid(e83rows(@File[path])))
+
+# Cross-check without a queue (Bellman-Ford): start from the start cell alone and relax every cell
+# against its neighbours, sweep after sweep, until a sweep changes nothing.
+e83relax(g, t:Seq[N]) =
+  [fold(t[i], e83nb(g.w, g.h, i), (a, j) -> (v = t[j] + g.cells[i]; v < a ? true → v | false → a)) | i <- 0..len(t) - 1]
+e83sweeps(g) =
+  cells = g.cells; big = sum(cells) + 1;
+  t0 = [i == 0 ? true → cells[0] | false → big | i <- 0..len(cells) - 1];
+  r = until(s -> s.done, s -> (u = e83relax(g, s.t); {t: u, done: u == s.t}), {t: t0, done: false}, len(cells));
+  e83last(r.t)
+e83sweepsfile(path:Text) = e83sweeps(e83grid(e83rows(@File[path])))
