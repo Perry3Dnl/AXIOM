@@ -101,7 +101,7 @@ def decode_code(data, start, end, ops):
             if k in 'rcufj':
                 args.append(r.uv())
             elif k == 'i':
-                r.uv(); args.append(None)
+                z = r.uv(); args.append(z >> 1 if not z & 1 else -((z + 1) >> 1))
             elif k == 'L':
                 args.append([r.uv() for _ in range(r.uv())])
             elif k == 'P':
@@ -189,15 +189,85 @@ def regions(ins):
     return out
 
 
+UNKNOWN = object()
+
+
+def constants(ins, ctx):
+    """Registers holding one known Boolean or integer literal in every definition (flow-insensitive)."""
+    val = {i: c for i, c in enumerate(ctx) if c is not None}
+    for _ in range(len(ins) + 2):
+        defs = {}
+        for _, e, args in ins:
+            name = e['name']
+            for d in e['defs']:
+                if name in ('LBOOL', 'LINT'):
+                    v = bool(args[1]) if name == 'LBOOL' else args[1]
+                elif name == 'MOVE':
+                    v = val.get(args[1], UNKNOWN)
+                elif name == 'EQ' and args[1] in val and args[2] in val:
+                    v = val[args[1]] == val[args[2]]
+                elif name == 'NOT' and isinstance(val.get(args[1]), bool):
+                    v = not val[args[1]]
+                else:
+                    v = UNKNOWN
+                defs.setdefault(args[d], []).append(v)
+        new = {i: c for i, c in enumerate(ctx) if c is not None and i not in defs}
+        for r, vs in defs.items():
+            if r >= len(ctx) and all(v is not UNKNOWN and v == vs[0] and type(v) is type(vs[0]) for v in vs):
+                new[r] = vs[0]
+        if new == val:
+            break
+        val = new
+    return val
+
+
+def reachable(ins, val):
+    """Instruction offsets reachable from the start when known-constant conditions decide branches."""
+    index = {a: k for k, (a, _, _) in enumerate(ins)}
+    seen, todo = set(), [0] if ins else []
+    while todo:
+        k = todo.pop()
+        if k in seen or k >= len(ins):
+            continue
+        seen.add(k)
+        at, e, args = ins[k]
+        name = e['name']
+        if name in ('RET', 'FAIL', 'RAISE'):
+            continue
+        if name == 'JMP':
+            todo.append(index.get(args[0], len(ins))); continue
+        if name in ('JF', 'JT'):
+            c = val.get(args[0], UNKNOWN)
+            if isinstance(c, bool):
+                jump = (not c) if name == 'JF' else c
+                todo.append(index.get(args[1], len(ins)) if jump else k + 1)
+                continue
+            todo.append(index.get(args[1], len(ins)))
+        todo.append(k + 1)
+    return {ins[k][0] for k in seen}
+
+
 def analyse(funcs, entry, consts):
     closure_targets = sorted({args[1] for _, ins in funcs for _, e, args in ins if e['name'] == 'CLOS'})
-    summ = [dict(ret=BOTTOM, emits={}, decide=frozenset(), fails=frozenset()) for _ in funcs]
+    # Summaries are per (function, context): the context holds the known literal value of each
+    # parameter (or None), so a call like ask(q, false) is analysed without the branch it never takes.
+    summ = {}
+    EMPTY = dict(ret=BOTTOM, emits={}, decide=frozenset(), fails=frozenset())
 
-    def run(fi):
-        nparams, ins = funcs[fi]
+    def summary(t, ctx):
+        key = (t, ctx)
+        if key not in summ:
+            summ[key] = EMPTY
+        return summ[key]
+
+    def run(fi, ctx):
+        nparams, all_ins = funcs[fi]
+        val = constants(all_ins, ctx)
+        live = reachable(all_ins, val)
+        ins = [x for x in all_ins if x[0] in live]
         regs = {i: (frozenset({(f'#p{i}', False)}), None) for i in range(nparams)}
         get = lambda r: regs.get(r, BOTTOM)
-        branches = regions(ins)
+        branches = [b for b in regions(all_ins) if b[3] in live and not isinstance(val.get(b[0], UNKNOWN), bool)]
         loops = [(args[0], a) for a, e, args in ins if e['name'] == 'JMP' and args[0] <= a]
         fail_points = {}
         changed = True
@@ -246,10 +316,13 @@ def analyse(funcs, entry, consts):
                     targets = [args[i]] if kinds[i] == 'f' else closure_targets
                     for t in targets:
                         if direct:
-                            ps = [get(x) for k, a in zip(kinds, args) if k == 'L' for x in a]
+                            argregs = [x for k, a in zip(kinds, args) if k == 'L' for x in a]
+                            ps = [get(x) for x in argregs]
+                            sub_ctx = tuple(val.get(x) for x in argregs)
                         else:                       # closure or budgeted call: every parameter may see every input
                             ps = [(frozenset(reads), None)] * funcs[t][0]
-                        s = summ[t]
+                            sub_ctx = (None,) * funcs[t][0]
+                        s = summary(t, sub_ctx)
                         r = subst_value(s['ret'], ps, pc)
                         value = join(value, r) if direct else plus(value, flat(r))
                         for sink, lab in s['emits'].items():
@@ -279,18 +352,19 @@ def analyse(funcs, entry, consts):
         return dict(ret=ret or BOTTOM, emits={k: frozenset(v) for k, v in emits.items()},
                     decide=frozenset(decide), fails=frozenset(ctl(failing)))
 
-    for _ in range(200):
-        stable = True
-        for fi in range(len(funcs)):
-            s = run(fi)
-            if s != summ[fi]:
-                summ[fi] = s; stable = False
-        if stable:
+    summary(entry, ())
+    for _ in range(500):
+        stable, known = True, len(summ)
+        for key in sorted(summ, key=repr):
+            s = run(*key)
+            if s != summ[key]:
+                summ[key] = s; stable = False
+        if stable and len(summ) == known:
             break
     else:
         raise FormatError('flow analysis did not converge')
     report = {}
-    for sink, labels in summ[entry]['emits'].items():
+    for sink, labels in summ[(entry, ())]['emits'].items():
         real = {(n, c) for n, c in labels if not n.startswith('#')}
         report[sink] = {n: ('data' if (n, False) in real else 'control') for n, _ in sorted(real)}
     return report

@@ -39,6 +39,15 @@ CASES = [
      {">File": {"@Rnd": "data"}}, 1),
     ("--allow removes the default rule", 'main = s = @In.secret; >Out s', ["--allow", "@In.secret:*"],
      {">Out": {"@In.secret": "data"}}, 0),
+    ("a literal argument prunes the branch it never takes",
+     'ask(q:Text, hidden:B) = >Out q; (hidden ? true → @In.secret | false → @In.line)\nmain = n = ask("name", false); >Out n', [],
+     {">Out": {"@In": "data"}}, 0),
+    ("the same function with the other literal",
+     'ask(q:Text, hidden:B) = >Out q; (hidden ? true → @In.secret | false → @In.line)\nmain = n = ask("pw", true); >Out n', [],
+     {">Out": {"@In.secret": "data"}}, 1),
+    ("an unknown argument keeps both branches",
+     'ask(q:Text, hidden:B) = >Out q; (hidden ? true → @In.secret | false → @In.line)\nmain = h = @In.line; n = ask("x", len(h) > 3); >Out n', [],
+     {">Out": {"@In": "data", "@In.secret": "data"}}, 1),
     ("closures are followed", 'main = s = @In.secret; >Out fold("", s, (a, c) -> a ++ [c])', [],
      {">Out": {"@In.secret": "data"}}, 1),
 ]
@@ -76,6 +85,8 @@ def main():
                 continue
             r = subprocess.run([sys.executable, "-I", str(FLOW), str(prog)], capture_output=True, text=True, timeout=120)
             check(f"example {ex.name} analyses", r.returncode in (0, 1), r.stderr)
+            if ex.name == "form.axc":
+                check("form.axc: the password is not reported as saved", "violation" not in r.stdout, r.stdout)
 
     print(f"{len(failures)} failure(s)" if failures else "all flow tests passed")
     return 1 if failures else 0
