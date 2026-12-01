@@ -1,0 +1,26 @@
+name: AXIOM 24 Game
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [claude/integration]
+    paths: ['challenges/24-game/**', '.github/workflows/challenge-24-game.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-challenge:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'gpt/challenge-24-game'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native engine
+        run: make -C axiom_adapter axiom-host
+      - name: Compile AXIOM source
+        run: python3 compiler/axc.py challenges/24-game/solve.axc -o /tmp/game.axiom
+      - name: Execute native AXIOM
+        run: |
+          timeout 60s ./axiom_adapter/axiom-host /tmp/game.axiom > /tmp/game.out
+          cat /tmp/game.out
+      - name: Independently verify output
+        run: python3 challenges/24-game/verify.py /tmp/game.out
