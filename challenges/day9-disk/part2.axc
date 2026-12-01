@@ -1,0 +1,81 @@
+D9Gap = {st:N, rm:N}
+D9Two = {f:I, pos:I, gaps:Seq[Seq[D9Gap]], maxes:Seq[N], total:I}
+D9Run = {k:N, s:N}
+
+p2series(p:N, k:N) =
+  k*(2*p+k-1)//2
+
+p2max(xs:Seq[N]) =
+  fold(0, xs, (m, x) -> m >= x ? true → m | false → x)
+
+p2chain(ds:Seq[N], g:N, nfile:N) =
+  r0 = {k:g, s:ds[2*g+1]} : D9Run;
+  r = until(r -> not (r.k+2 < nfile and ds[2*r.k+2] == 0),
+            r -> {k:r.k+1, s:r.s+ds[2*r.k+3]},
+            r0, nfile);
+  r.s
+
+p2head(ds:Seq[N], g:N, nfile:N) =
+  g >= 1 and ds[2*g] == 0 ? true → 0 | false → p2chain(ds, g, nfile)
+
+p2table(ds:Seq[N], nfile:N, bs:N) =
+  ngap = (nfile-1) as N;
+  nb = (ngap+bs-1)//bs;
+  sums = [sum([ds[k as N] | k <- 2*b*bs..2*b*bs+2*bs-1, k < len(ds)]) | b <- 0..nb-1];
+  base = [sum([sums[c as N] | c <- 0..b-1]) | b <- 0..nb-1];
+  [[{st:base[b as N]+sum([ds[k as N] | k <- 2*b*bs..2*g]), rm:p2head(ds, g as N, nfile)} : D9Gap
+     | g <- b*bs..b*bs+bs-1, g < ngap]
+   | b <- 0..nb-1]
+
+p2put(xs:Seq[D9Gap], i:N, v:D9Gap) =
+  [k == i ? true → v | false → xs[k as N] | k <- 0..len(xs)-1]
+
+p2setmax(ms:Seq[N], i:N, v:N) =
+  [k == i ? true → v | false → ms[k as N] | k <- 0..len(ms)-1]
+
+p2keep(s:D9Two, ds:Seq[N], f:N, size:N) : D9Two =
+  {f:s.f-1, pos:s.pos-ds[(2*f-1) as N]-ds[(2*f-2) as N], gaps:s.gaps, maxes:s.maxes,
+   total:s.total+f*p2series(s.pos as N, size)}
+
+p2last(s:D9Two, ds:Seq[N], f:N, size:N) : D9Two =
+  {f:-1, pos:0, gaps:s.gaps, maxes:s.maxes, total:s.total+f*p2series(s.pos as N, size)}
+
+p2stay(s:D9Two, ds:Seq[N], f:N, size:N) : D9Two =
+  f == 0 ? true → p2last(s, ds, f, size) | false → p2keep(s, ds, f, size)
+
+p2move(s:D9Two, ds:Seq[N], f:N, size:N, b:N, i:N) : D9Two =
+  blk = s.gaps[b];
+  e = blk[i];
+  nblk = p2put(blk, i, {st:e.st+size, rm:(e.rm-size) as N});
+  {f:s.f-1, pos:s.pos-ds[(2*f-1) as N]-ds[(2*f-2) as N],
+   gaps:p2putb(s.gaps, b, nblk), maxes:p2setmax(s.maxes, b, p2max([x.rm | x <- nblk])),
+   total:s.total+f*p2series(e.st, size)}
+
+p2putb(xs:Seq[Seq[D9Gap]], i:N, v:Seq[D9Gap]) =
+  [k == i ? true → v | false → xs[k as N] | k <- 0..len(xs)-1]
+
+p2inblock(s:D9Two, ds:Seq[N], f:N, size:N, b:N, bs:N) : D9Two =
+  blk = s.gaps[b];
+  hits = [k | k <- 0..len(blk)-1, blk[k as N].rm >= size];
+  i = hits[0] as N;
+  b*bs+i < f ? true → p2move(s, ds, f, size, b, i) | false → p2stay(s, ds, f, size)
+
+p2file(s:D9Two, ds:Seq[N], f:N, bs:N) : D9Two =
+  size = ds[2*f];
+  blocks = [b | b <- 0..len(s.maxes)-1, s.maxes[b as N] >= size];
+  size == 0 or len(blocks) == 0 ? true → p2stay(s, ds, f, size)
+    | false → p2inblock(s, ds, f, size, blocks[0] as N, bs)
+
+p2run(ds:Seq[N]) =
+  nfile = (len(ds)+1)//2;
+  bs = 64;
+  last = (nfile-1) as N;
+  g = p2table(ds, nfile, bs);
+  s0 = {f:last, pos:sum([ds[k as N] | k <- 0..2*last-1]), gaps:g,
+        maxes:[p2max([x.rm | x <- blk]) | blk <- g], total:0} : D9Two;
+  s = until(x -> x.f < 0, x -> p2file(x, ds, x.f as N, bs), s0, nfile+1);
+  s.total
+
+part2(t:Text) =
+  ds = [dec(Dec,[c]) as N | c <- t];
+  len(ds) == 0 ? true → 0 | false → p2run(ds)
