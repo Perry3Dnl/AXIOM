@@ -1,0 +1,14 @@
+queens(n:N,cols:Seq[N],down:Seq[I],up:Seq[I],r:N,
+       remaining:N) : N =
+  remaining ?
+    0 → 1
+    | k → sum([
+        queens(n,[x | x<-cols,x!=c],
+          down++[r+c],up++[r-c],r+1,(k-1) as N)
+        | c<-cols,
+          len([d | d<-down,d==r+c])==0,
+          len([u | u<-up,u==r-c])==0
+      ])
+
+nqueens(n:N) =
+  queens(n,[c as N | c<-0..n-1],[],[],0,n)
