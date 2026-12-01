@@ -1,0 +1,21 @@
+name: AXIOM N-Queens benchmark
+on:
+  pull_request:
+    branches: [main]
+    paths: ['benchmarks/nqueens/**', '.github/workflows/nqueens.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host
+      - run: python3 benchmarks/nqueens/benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nqueens-results
+          path: nqueens-results.json
