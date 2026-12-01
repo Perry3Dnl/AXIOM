@@ -67,6 +67,10 @@ int ax_dhmp_session_open(AxDhmpSession **out,const AxDhmpSessionConfig *c,
         if(now-start>=timeout_ms) {result=AX_DHMP_TIMEOUT; goto finish;}
         result=ax_dhmp_carrier_recv(control,bytes,sizeof bytes,(unsigned)(timeout_ms-(now-start)));
         if(result!=AX_DHMP_OK) goto finish;
+        if(!clock_ms(&now)) {result=AX_DHMP_IO; goto finish;}
+        if(now-start>=timeout_ms) {result=AX_DHMP_TIMEOUT; goto finish;}
+        /* Fail closed on malformed control input from the configured peer,
+           as the reference Control V1 contract specifies. */
         if(!ax_dhmp_decode(&incoming,bytes,sizeof bytes)) {result=AX_DHMP_BAD_RECORD; goto finish;}
         if(role==AX_DHMP_INITIATE) {
             if(incoming.correlation!=correlation) continue;
