@@ -5,7 +5,7 @@ E684Fib = {a:I, b:I, total:I}
 
 e684powstep(s:E684Pow) : E684Pow =
   {e:s.e//2, base:(s.base*s.base)%1000000007,
-   value:(s.e%2 == 1 ? true -> (s.value*s.base)%1000000007 | false -> s.value)}
+   value:(not even(s.e) ? true -> (s.value*s.base)%1000000007 | false -> s.value)}
 
 # Domain 0 <= e < 2^64. Larger exponents fail explicitly instead of hanging.
 e684pow10(e:I) =
