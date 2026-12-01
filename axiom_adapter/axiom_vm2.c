@@ -778,6 +778,67 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (w<0) { x=fail(vm,F_DENY); goto out; }
             if (w==0) { x=fail(vm,F_IO); goto out; }
             break; }
+        case 58: case 59: case 60: case 61: {
+            uint64_t d=rd(&pc);
+            unsigned char bytes[1240]; size_t n=0; int status=-1;
+            uint32_t handle=0;
+            if(op==58) {
+                uint32_t args[8];
+                for(size_t i=0;i<6;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    args[i]=(uint32_t)a.u.i;
+                }
+                SeqObj *schema=as_seq(R(rd(&pc)));
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) {
+                    size_t b;
+                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b;
+                }
+                for(size_t i=6;i<8;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    args[i]=(uint32_t)a.u.i;
+                }
+                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,args,bytes,&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==59) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    for(size_t i=0;i<seq->n;i++) {
+                        size_t b;
+                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b;
+                    }
+                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else if(op==60) {
+                    size_t ms;
+                    if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
+                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
+                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        SET(d,seq_val(seq));
+                    }
+                } else {
+                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
+                    if(status==1) SET(d,mk_bool(true));
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto out;}
+            break; }
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -813,7 +874,7 @@ out:
 static const char *const SPEC[] = {
     NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
     "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
-    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc"
+    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",NULL,NULL,NULL,"rrrrrrrrrr","rrr","rrr","rr"
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
@@ -839,7 +900,7 @@ static bool validate_func(const VM *vm, const Func *f) {
     Rd r={f->code,f->end}; bool ok=true; unsigned last=0;
     while (ok && r.p<r.end) {
         start[r.p-f->code]=1;
-        uint64_t op; if (!vu(&r,&op) || op==0 || op>=NOPS) { ok=false; break; }
+        uint64_t op; if (!vu(&r,&op) || op==0 || op>=NOPS || !SPEC[op]) { ok=false; break; }
         last=(unsigned)op;
         uint64_t fidx=UINT64_MAX, listn=0;
         for (const char *s=SPEC[op]; ok && *s; s++) {
