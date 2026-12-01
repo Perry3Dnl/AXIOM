@@ -8,11 +8,12 @@ safe(c:N,placed:Seq[N]) =
 queens(n:N,placed:Seq[N],remaining:N) : N =
   remaining ?
     0 → 1
-    | k → sum([
-        queens(n,placed++[c as N],(k-1) as N)
+    | k → (need remaining > 0 !Range;
+        sum([
+        queens(n,placed++[c as N],remaining-1)
         | c<-0..n-1,
           safe(c as N,placed)
-      ])
+      ]))
 
 nqueens(n:N) =
   queens(n,[],n)
