@@ -1,0 +1,307 @@
+"""Native realization (compiler/axnative.py, docs/NATIVE.md): differential tests against the interpreter.
+
+Usage: python3 compiler/tests/test_native.py path/to/axiom-host [--fuzz N] [--seed S]
+
+Every program runs twice on the same engine, interpreted and with its native library (--native), and
+must give byte-identical stdout, stderr and exit status. Checked:
+- targeted programs: int64 overflow to big integers, Euclidean // and %, shifts past 63 bits, Booleans as
+  parameters and results, mutual recursion, need/!Div0/user failures (also caught with a match), cost()
+  step counts, step budgets that run out at the same step, time budgets, the depth limit;
+- that native code really ran where it should (entries and bails from AXIOM_NATIVE_STATS);
+- random integer programs (--fuzz, default 60) with literals near 2^63, so results cross int64 often;
+- every conformance case (conformance/cases.json) that compiles, and the challenge solvers;
+- a library made from other program bytes is refused (F_NATIVE_MISMATCH).
+"""
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+AXC = ROOT / 'compiler' / 'axc.py'
+AXN = ROOT / 'compiler' / 'axnative.py'
+TIMEOUT = 120
+failures = []
+
+
+def check(name, ok, detail=''):
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + ('' if ok else f': {detail}'))
+    if not ok:
+        failures.append(name)
+
+
+def build(src, work, name):
+    axc, prog, lib = work / f'{name}.axc', work / f'{name}.axiom', work / f'{name}.so'
+    axc.write_text(src + '\n', encoding='utf-8')
+    c = subprocess.run([sys.executable, str(AXC), str(axc), '-o', str(prog)], capture_output=True, text=True,
+                       timeout=TIMEOUT)
+    if c.returncode != 0:
+        return None, None, c.stderr
+    n = subprocess.run([sys.executable, str(AXN), str(prog), '-o', str(lib)], capture_output=True, text=True,
+                       timeout=TIMEOUT)
+    if n.returncode != 0:
+        return prog, None, n.stderr
+    return prog, lib, ''
+
+
+def run(host, prog, lib=None, stats=False):
+    env = dict(os.environ)
+    env.pop('AXIOM_NATIVE_STATS', None)
+    if stats:
+        env['AXIOM_NATIVE_STATS'] = '1'
+    cmd = [host] + (['--native', str(lib)] if lib else []) + [str(prog)]
+    r = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, env=env)
+    native = None
+    err = r.stderr
+    if stats:
+        keep = []
+        for line in err.decode('utf-8', 'replace').splitlines(keepends=True):
+            if line.startswith('{"native"'):
+                native = json.loads(line)['native']
+            else:
+                keep.append(line)
+        err = ''.join(keep).encode('utf-8')
+    return (r.returncode, r.stdout, err), native
+
+
+def differential(host, src, work, name, want_native=None, want_bails=None, show=True):
+    """Interpreted and native runs must agree. want_native: require at least this many native entries."""
+    prog, lib, err = build(src, work, name)
+    if prog is None or lib is None:
+        check(name, False, 'does not build: ' + err.strip()[:300])
+        return None
+    a, _ = run(host, prog)
+    b, st = run(host, prog, lib, stats=True)
+    ok = a == b
+    detail = '' if ok else f'interpreted {a!r}\n      native {b!r}'
+    if ok and want_native is not None and (st is None or st['entries'] < want_native):
+        ok, detail = False, f'expected native entries >= {want_native}, got {st}'
+    if ok and want_bails is not None and (st is None or st['bails'] != want_bails):
+        ok, detail = False, f'expected {want_bails} bails, got {st}'
+    if show or not ok:
+        check(name, ok, detail)
+    if os.environ.get('AXN_VERBOSE'):
+        print('     ', a, st)
+    return ok, a, st
+
+
+TARGETED = [
+    ('overflow-to-big', '''
+fact(n:N) = n ? 0 -> 1 | m -> m * fact(m - 1)
+main = >Out enc(Dec, fact(20)) ++ " " ++ enc(Dec, fact(21)) ++ " " ++ enc(Dec, fact(30))''', 1, None),
+    ('fib-steps-and-cost', '''
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+main = c = cost(() -> fib(18)); >Out enc(Json, [c.value, c.steps, fib(25)])''', 1, 0),
+    ('euclid', '''
+dm(a:I, b:I) = [a // b, a % b]
+q(a:I, b:I) = a // b * 1000 + a % b
+main = >Out enc(Json, [q(-7, 2), q(7, -2), q(-7, -2), q(7, 2), q(0, -3), q(-9223372036854775807 - 1, 3), q(-9223372036854775807 - 1, -1)])''', 1, None),
+    ('shifts', '''
+sh(a:I, k:N) = [shl(a, k), shr(a, k)]
+s(a:I, k:N) = shl(a, k) - shr(a, k)
+main = >Out enc(Json, [s(-5, 3), s(3, 61), s(3, 62), s(3, 70), s(-3, 70), s(0, 1000), s(-1, 63), s(1, 62), shr(-9, 100)])''', 1, None),
+    ('bitwise', '''
+b(x:I, y:I) = band(x, y) + bor(x, y) * 3 - xor(x, y)
+low(x:N) = band(x, 0 - x)
+main = >Out enc(Json, [b(12, 10), b(-12, 10), b(-1, -1), low(40), low(0), b(4611686018427387904, 4611686018427387904)])''', 1, None),
+    ('booleans', '''
+mult3(n:N) : B = n % 3 == 0
+pick(b:B, x:N) : N = b ? true -> x | false -> x + 1
+both(a:B, b:B) : B = a and not b
+useb(n:N) : N = pick(mult3(n), n) + (both(mult3(n), n > 5) ? true -> 100 | false -> 0)
+main = >Out enc(Json, [useb(3), useb(9), useb(10), useb(0)])''', 1, None),
+    ('mutual-recursion', '''
+ev(n:N) = n ? 0 -> true | m -> od(m - 1)
+od(n:N) = n ? 0 -> false | m -> ev(m - 1)
+main = >Out enc(BoolText, ev(51)) ++ enc(BoolText, od(51))''', 1, None),
+    ('gcd', '''
+gcd(a:N, b:N) : N = b ? 0 -> a | c -> gcd(c, a % c)
+main = >Out enc(Json, [gcd(1071, 462), gcd(0, 5), gcd(9223372036854775807, 3), gcd(123456789012345678901234567890, 987654321)])''', 1, None),
+    ('need-failure', '''
+chk(n:N) = need n < 100 !Range; n * 2
+main = >Out enc(Dec, chk(5)) ++ " "; >Out enc(Dec, chk(500))''', 1, 1),
+    ('div0-failure', '''
+d(a:I, b:I) = a // b + 1
+main = >Out enc(Dec, d(7, 2)) ++ " "; >Out enc(Dec, d(1, 0))''', 1, 1),
+    ('user-failure-caught', '''
+f(n:N) = need n % 2 == 0 !Odd; n // 2
+g(n:N) = f(n) ? !Odd -> 1000 + n | v -> v
+main = >Out enc(Json, [g(4), g(7), g(10), g(13)])''', None, None),
+    ('failure-match', '''
+f(n:I) = 100 // n
+main = >Out enc(Json, [(f(x) ? !Div0 -> -1 | v -> v) | x <- -3..3])''', 1, None),
+    ('step-budget-exact', '''
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+main = s = cost(() -> fib(16)).steps;
+  need s >= 1 !Range;
+  less = s - 1;
+  >Out enc(Dec, s) ++ " ";
+  >Out enc(Dec, budget({steps: s}, () -> fib(16))) ++ " ";
+  >Out enc(Dec, budget({steps: less}, () -> fib(16)))''', 1, None),
+    ('step-budget-caught', '''
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+try(k:N) = budget({steps: k}, () -> fib(15)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, [try(k) | k <- 1970..1976])''', None, None),
+    ('time-budget', '''
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+main = >Out enc(Dec, budget({ms: 1000000}, () -> fib(15)))''', None, None),
+    ('depth-limit', '''
+deep(n:N) : N = n == 0 ? true -> 0 | false -> 1 + deep(n - 1)
+main = >Out enc(Dec, deep(100)) ++ " "; >Out enc(Dec, deep(30000))''', 1, None),
+    ('loops-until', '''
+collatz(n:N) = until(x -> x == 1, x -> even(x) ? true -> x // 2 | false -> 3 * x + 1, n, 1000)
+main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),
+]
+
+
+def gen_expr(rng, depth, nparams, callables):
+    if depth <= 0 or rng.random() < 0.2:
+        r = rng.random()
+        if r < 0.45:
+            return f'p{rng.randrange(nparams)}'
+        if r < 0.75:
+            return str(rng.choice([0, 1, 2, 3, 7, 100, -1, -5, 255, 65536]))
+        v = rng.choice([1 << 31, 1 << 32, (1 << 62) - 1, 1 << 62, (1 << 63) - 1, 1 << 63, 3 << 61])
+        return str(v) if rng.random() < 0.6 else f'(0 - {v})'
+    sub = lambda: gen_expr(rng, depth - 1, nparams, callables)
+    r = rng.random()
+    if r < 0.40:
+        op = rng.choice(['+', '-', '*', '//', '%'])
+        return f'({sub()} {op} {sub()})'
+    if r < 0.55:
+        return f'{rng.choice(["band", "bor", "xor"])}({sub()}, {sub()})'
+    if r < 0.65:
+        return f'{rng.choice(["shl", "shr"])}({sub()}, {rng.choice([0, 1, 5, 31, 61, 62, 63, 64, 70])})'
+    if r < 0.82:
+        c = f'{sub()} {rng.choice(["<", "<=", "==", "!=", ">", ">="])} {sub()}'
+        return f'({c} ? true -> {sub()} | false -> {sub()})'
+    if r < 0.90 and callables:
+        name, k = rng.choice(callables)
+        return f'{name}(' + ', '.join(sub() for _ in range(k)) + ')'
+    if r < 0.95:
+        return f'(need {sub()} >= {sub()} !Range; {sub()})'
+    return f'(0 - {sub()})'
+
+
+def gen_program(rng):
+    defs, callables = [], []
+    for k in range(rng.randrange(2, 6)):
+        n = rng.randrange(1, 4)
+        params = ', '.join(f'p{i}:I' for i in range(n))
+        defs.append(f'f{k}({params}) = {gen_expr(rng, 4, n, callables)}')
+        callables.append((f'f{k}', n))
+    vals = [0, 1, -1, 2, 7, -13, 1000, 1 << 40, -(1 << 40), (1 << 62), (1 << 63) - 1, -(1 << 63)]
+    calls = []
+    for _ in range(12):
+        name, n = rng.choice(callables)
+        args = ', '.join(str(rng.choice(vals)) if rng.random() < 0.8 else str(rng.randrange(-50, 50)) for _ in range(n))
+        calls.append(f'({name}({args}) ? !_ -> "fail" | v -> enc(Json, v))')
+    main = 'main = >Out ' + ' ++ " " ++ '.join(calls)
+    return '\n'.join(defs + [main])
+
+
+def challenge_programs():
+    """Each challenge solver with a small harness of its own functions."""
+    exprs = {
+        'euler-14': ['e14table(300)', 'e14best(1000)'],
+        'euler-72': ['e72phi(200)', '[e72count(n) | n <- 0..50]'],
+        'euler-78': ['e78table(1000, 300)'],
+        'euler-301': ['[e301count(n) | n <- 0..300]', '[e301lose(n) | n <- 0..300]', 'e301(30)', 'e301brute(70000)'],
+        'euler-83': ['e83min(e83grid(e83rows("131,673,234\\n201,96,342\\n630,803,746\\n")))'],
+        'euler-639': None, 'euler-684': None, 'euler-59': None,   # 59 reads files; 639/684 have own drivers
+    }
+    out = []
+    for d in sorted((ROOT / 'challenges').iterdir()):
+        src = d / 'solver.axc'
+        if not src.exists() or exprs.get(d.name) is None:
+            continue
+        calls = ' ++ "\\n" ++ '.join(f'enc(Json, {e})' for e in exprs[d.name])
+        out.append((d.name, src.read_text(encoding='utf-8') + '\nmain = >Out ' + calls))
+    return out
+
+
+NQUEENS = '''
+nqrow(m:N,full:N,cols:N,left:N,right:N,rows:N) : N =
+  rows == 0 ? true -> 1 | false -> (
+    need m > 0 !Range;
+    free = band(full,0-1-bor(bor(cols,left),right));
+    nqchoices(m-1,full,cols,left,right,rows,free))
+nqchoices(m:N,full:N,cols:N,left:N,right:N,rows:N,free:N) : N =
+  free == 0 ? true -> 0 | false -> (
+    need m > 0 !Range;
+    need rows > 0 !Range;
+    b = band(free,0-free);
+    nqrow(m-1,full,bor(cols,b),band(full,shl(bor(left,b),1)),shr(bor(right,b),1),rows-1)
+      + nqchoices(m-1,full,cols,left,right,rows,band(free,free-1)))
+nqueens(n:N) : N =
+  t = shl(1,n);
+  need t >= 1 !Range;
+  full = t - 1;
+  m = n*n+n+1;
+  h = shl(1, n // 2);
+  need h >= 1 !Range;
+  s = nqchoices(m,full,0,0,0,n,h - 1);
+  n % 2 == 1 ? true -> 2*s + nqchoices(m,full,0,0,0,n,h) | false -> 2*s
+'''
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    host = str(Path(argv[1]).resolve())
+    nfuzz = int(argv[argv.index('--fuzz') + 1]) if '--fuzz' in argv else 60
+    seed = int(argv[argv.index('--seed') + 1]) if '--seed' in argv else 20261201
+    with tempfile.TemporaryDirectory(prefix='axiom-native-') as tmp:
+        work = Path(tmp)
+        for name, src, want, bails in TARGETED:
+            differential(host, src.strip(), work, name, want, bails)
+
+        # N-Queens: the known counts, natively, with no bail
+        known = {1: 1, 4: 2, 5: 10, 6: 4, 8: 92, 10: 724, 11: 2680}
+        src = NQUEENS + '\nmain = >Out enc(Json, [' + ', '.join(f'nqueens({n})' for n in known) + '])'
+        res = differential(host, src, work, 'nqueens-differential', 1, 0)
+        if res and res[0]:
+            check('nqueens-counts', json.loads(res[1][1]) == list(known.values()), res[1][1])
+
+        # a library from other bytes is refused
+        p1, lib1, _ = build('f(n:N) = n + 1\nmain = >Out enc(Dec, f(1))', work, 'mm1')
+        p2, _, _ = build('f(n:N) = n + 2\nmain = >Out enc(Dec, f(1))', work, 'mm2')
+        r, _ = run(host, p2, lib1)
+        check('mismatch-refused', r[0] != 0 and b'F_NATIVE_MISMATCH' in r[2] and r[1] == b'', repr(r))
+
+        rng = random.Random(seed)
+        bad, entries, bails = 0, 0, 0
+        for i in range(nfuzz):
+            src = gen_program(rng)
+            res = differential(host, src, work, f'fuzz-{seed}-{i}', show=False)
+            if not res or not res[0]:
+                bad += 1
+                print('--- program:\n' + src)
+            elif res[2]:
+                entries += res[2]['entries']; bails += res[2]['bails']
+        check(f'fuzz {nfuzz} random integer programs (seed {seed}; {entries} native entries, {bails} bails)',
+              bad == 0 and entries > 0, f'{bad} differ')
+
+        cases = json.loads((ROOT / 'conformance' / 'cases.json').read_text(encoding='utf-8'))['cases']
+        ran = same = 0
+        for case in cases:
+            if case['expect']['status'] == 'compile_error':
+                continue
+            res = differential(host, case['source'], work, 'conf-' + case['id'], show=False)
+            ran += 1
+            same += bool(res and res[0])
+        check(f'conformance: {same}/{ran} runnable cases identical with --native', same == ran)
+
+        for name, src in challenge_programs():
+            differential(host, src, work, 'challenge-' + name)
+    print(f"{'ALL PASS' if not failures else f'{len(failures)} FAILED: ' + ', '.join(failures)}")
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
