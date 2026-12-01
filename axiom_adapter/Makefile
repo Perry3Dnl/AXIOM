@@ -36,3 +36,10 @@ test-dhmp-carrier: libdhmp-test.so
 .PHONY: test-dhmp-session
 test-dhmp-session: libdhmp-test.so
 	python3 tools/test_dhmp_session.py ./libdhmp-test.so
+
+# DHMP over a store-and-forward mailbox (docs/DHMP_RELAY.md); POSIX, no sockets.
+.PHONY: test-dhmp-mailbox
+dhmp_mailbox: dhmp_mailbox.c axiom_dhmp.c axiom_dhmp.h
+	$(CC) $(CFLAGS) axiom_dhmp.c dhmp_mailbox.c -o $@
+test-dhmp-mailbox: dhmp_mailbox
+	python3 tools/test_dhmp_mailbox.py ./dhmp_mailbox
