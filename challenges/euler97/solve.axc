@@ -1,0 +1,21 @@
+modpow(a:N,n:N,m:N) =
+  need m > 0 !Div0;
+  n ?
+    0 → 1 % m
+    | k → powstep(a,k,m)
+
+powstep(a:N,n:N,m:N) =
+  need n > 0 !Range;
+  need m > 0 !Div0;
+  h = modpow(a,n//2,m);
+  r = (h*h)%m;
+  even(n) ?
+    true → r
+    | false → (r*(a%m))%m
+
+euler97() =
+  m = 10000000000;
+  (28433*modpow(2,7830457,m)+1)%m
+
+main =
+  >Out enc(Dec,euler97())++"\n"
