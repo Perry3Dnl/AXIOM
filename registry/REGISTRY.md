@@ -75,6 +75,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 63 | MBSEND | `rrr` | network | provisional (#14) | tested |
 | 64 | MBRECV | `rr` | network | provisional (#14) | tested |
 | 65 | BUDGET | `rrrrru` | budget | provisional (#16) | tested |
+| 66 | COST | `rrrr` | budget | provisional (claude/project-thread-dnkhf4) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -131,6 +132,7 @@ User-named failures are numbered from 16.
 | Signature | Failures, effects |
 |---|---|
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
+| `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
 | `dhmp_close(h:N) : B` | !Deny !Io !Range !Empty !Parse @Net |
 | `dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net |
 | `dhmp_recv(h:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty !Parse @Net |
@@ -163,6 +165,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`0f38fd3023d633e20e6b3efeb51c25b2aae0ca68cddc717abff567218f026b98`
+`d978df02afaf3727199279e5b90c3b2a6b8640481c53a3d147370790872e1652`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

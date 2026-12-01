@@ -30,15 +30,24 @@ typedef struct Obj { uint32_t rc; uint8_t kind; uint32_t cells; } Obj;
    live_cells counts the cells of all objects alive now; it is deterministic for a given program
    (reference counting, single thread). cell_cap is the tightest active cells budget. */
 static int64_t live_cells, cell_cap=INT64_MAX;
-static bool cell_trip; static uint64_t cell_need;
+/* cell_trip: an allocation was refused; cell_want is the live count it would have reached (saturated),
+   recorded at the refusal, because a partly built object is released before the failure is reported. */
+static bool cell_trip; static int64_t cell_want;
 static bool cells_fit(uint64_t k) {
     if (cell_cap==INT64_MAX) return true;
-    if (k > (uint64_t)INT64_MAX || live_cells > cell_cap-(int64_t)k) { cell_trip=true; cell_need=k; return false; }
+    if (k > (uint64_t)INT64_MAX || live_cells > cell_cap-(int64_t)k) {
+        cell_trip=true;
+        cell_want = k > (uint64_t)(INT64_MAX-live_cells) ? INT64_MAX : live_cells+(int64_t)k;
+        return false;
+    }
     return true;
 }
+/* cost(): while one is measuring (track_depth > 0), live_peak is the highest live_cells reached. */
+static int track_depth; static int64_t live_peak;
+#define NOTE_PEAK() do { if (track_depth && live_cells>live_peak) live_peak=live_cells; } while (0)
 static bool charge(Obj *o, uint64_t k) {      /* false: a cells budget would be exceeded */
     if (!cells_fit(k)) return false;
-    live_cells+=(int64_t)k; o->cells+=(uint32_t)k; return true;
+    live_cells+=(int64_t)k; o->cells+=(uint32_t)k; NOTE_PEAK(); return true;
 }
 static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; free(o); }   /* object never published */
 typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
@@ -70,7 +79,7 @@ static Val mk_bool(bool b) { Val v=unit(); v.k=K_BOOL; v.u.b=b; return v; }
 static Val mk_ch(uint32_t c) { Val v=unit(); v.k=K_CH; v.u.ch=c; return v; }
 static void *new_obj(size_t size, Kind k) {
     if (!cells_fit(1)) return NULL;
-    Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; o->cells=1; live_cells++; }
+    Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; o->cells=1; live_cells++; NOTE_PEAK(); }
     return o;
 }
 
@@ -105,7 +114,7 @@ static Exit oom(VM *vm) {
     if (cell_trip) {
         cell_trip=false;
         for (int i=vm->nbud-1;i>=0;i--)
-            if ((vm->bud[i].mask&B_CELLS) && (cell_need>(uint64_t)INT64_MAX || live_cells>vm->bud[i].cell_end-(int64_t)cell_need))
+            if ((vm->bud[i].mask&B_CELLS) && cell_want>vm->bud[i].cell_end)
                 return out_of_budget(vm,i);
     }
     return env(vm, AX_RUN_MEMORY);
@@ -1015,6 +1024,20 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(line,n); free(line);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 66: { uint64_t dv=rd(&pc), ds=rd(&pc), dc=rd(&pc), fn=rd(&pc);   /* cost(() -> e) */
+            /* Same counting as budget: budget({steps: n}, f) succeeds iff steps <= n, and
+               budget({cells: n}, f) iff cells (peak growth of live cells) <= n. */
+            int64_t saved_peak=live_peak, base=live_cells; uint64_t steps0=vm->steps;
+            live_peak=live_cells; track_depth++;
+            Val result=unit();
+            Exit cx=call_fn(vm,R(fn),NULL,0,&result);
+            track_depth--;
+            int64_t peak=live_peak-base; uint64_t used=vm->steps-steps0;
+            live_peak = saved_peak>live_peak ? saved_peak : live_peak;
+            if (cx!=X_OK) { x=cx; goto out; }
+            if (used>(uint64_t)INT64_MAX) used=(uint64_t)INT64_MAX;
+            SET(dv,result); SET(ds,mk_int((int64_t)used)); SET(dc,mk_int(peak>0?peak:0));
+            break; }
         case 65: { uint64_t d=rd(&pc), fn=rd(&pc), sr=rd(&pc), cr=rd(&pc), mr=rd(&pc), mask=rd(&pc);   /* budget */
             if (mask==0 || mask>7) { x=bad_type(vm); goto out; }
             if (vm->nbud==MAX_BUDGETS) { x=env(vm,AX_RUN_LIMIT); goto out; }
@@ -1133,7 +1156,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
-    live_cells=0; cell_trip=false; budget_caps(&vm);
+    live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
     if (!vu(&r,&rev) || (rev!=2 && rev!=3)) return result;    /* 3 = 2 plus an annex after entry (FORMAT.md) */

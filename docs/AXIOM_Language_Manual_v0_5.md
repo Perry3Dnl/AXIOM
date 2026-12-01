@@ -101,6 +101,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - **ms** (not deterministic): monotonic wall-clock milliseconds, checked every 1024 steps. Recording a run stores the clock readings, and replay reproduces the same outcome at the same step (`axiom_adapter/TRACE.md`).
 - Nesting: every step and cell counts for all active budgets; an inner budget cannot extend an outer one. Exhaustion unwinds to the owning `budget` expression. No handler inside, not even `!_`, can intercept it. When several run out at once, the innermost fails first. Effects performed before remain.
 - Engine limits (recursion depth, sequence size limit, real memory) stay environmental; a budget never disables them.
+- `cost(() -> e)` : `{value: T, steps: N, cells: N}`, with F and E of `e`. It is the value of `e` with the steps and peak cells it used, counted as above, so `budget({steps: n}, f)` succeeds iff `cost(f).steps ≤ n` (likewise cells). It is deterministic, so it adds no effect.
 - Example: `budget({steps: 32}, () -> until(s -> s == 10, s -> s + 1, 0, 10))` = 10 (the call 1, plus 3·10 + 1 for `until`), and with `steps: 31` it is `!Budget`. Details and limits: `axiom_adapter/BUDGETS.md`.
 
 ## 9. Computational resolution priorities (normative order)
@@ -148,6 +149,7 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `len` | Seq[T] → N | core |
 | `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
 | `@`, `>` on Scr, Out, Rnd, In, File | §7 | core effects |
+| `cost(f)` | () -> T !F @E → {value: T, steps: N, cells: N} !F @E | f() with its measured steps and peak cells (§8a) |
 | `budget(limits, f)` | {steps?, cells?, ms? : N}, () -> T !F @E → T !F !Budget @E (with ms: also !Deny @Clock) | f() under the named limits; running out is `!Budget` (§8a) |
 | `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
 | `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |

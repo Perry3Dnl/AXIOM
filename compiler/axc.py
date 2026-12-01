@@ -1197,6 +1197,19 @@ class Compiler:
         F, E = set(lim.F | c.F) | {'Budget'}, set(lim.E | c.E)
         if 'ms' in fields: F.add('Deny'); E.add('@Clock')   # wall-clock time: not determined by the program
         return R(out, c.t, F, E)
+    def b_cost(self, e, sc):
+        """cost(() -> e): {value, steps, cells}, e's value with the steps and peak cells it used (BUDGETS.md)."""
+        self.need_args(e, 1)
+        fv = self.fnarg(e.args[0], sc)
+        if fv.lam is not None and fv.lam.params: self.err(e.pos, "cost measures a function value without arguments: () -> …")
+        c = self.call_lifted(fv, [], sc)
+        code = sc.code
+        v, st, ce = code.reg(), code.reg(), code.reg()
+        code.emit('COST', v, st, ce, c.reg)
+        out = code.reg()
+        code.emit('REC', out, [(self.const('cells'), ce), (self.const('steps'), st), (self.const('value'), v)])
+        t = ('Rec', tuple(sorted([('cells', 'N'), ('steps', 'N'), ('value', c.t)])))
+        return R(out, t, c.F, c.E)                  # counting is deterministic: no effect added
     def b_sample(self, e, sc):
         self.need_args(e, 2); xs = self.expr(e.args[0], sc); n = self.expr(e.args[1], sc)
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"sample needs a sequence, got {show(xs.t)}")

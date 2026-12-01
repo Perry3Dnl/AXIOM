@@ -67,7 +67,8 @@
     {"code": 62, "name": "MBOPEN", "operands": "rrrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "emits": ">Relay", "fails": true},
     {"code": 63, "name": "MBSEND", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "emits": ">Relay", "fails": true},
     {"code": 64, "name": "MBRECV", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "fails": true},
-    {"code": 65, "name": "BUDGET", "operands": "rrrrru", "group": "budget", "status": "provisional", "evidence": "tested", "source": "#16", "defs": [0], "calls": [1], "observes": "@Clock", "fails": true}
+    {"code": 65, "name": "BUDGET", "operands": "rrrrru", "group": "budget", "status": "provisional", "evidence": "tested", "source": "#16", "defs": [0], "calls": [1], "observes": "@Clock", "fails": true},
+    {"code": 66, "name": "COST", "operands": "rrrr", "group": "budget", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-dnkhf4", "defs": [0, 1, 2], "calls": [3]}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -106,6 +107,7 @@
   ],
   "builtins": [
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},
+    {"name": "cost", "sig": "cost(f:() -> T) : {value: T, steps: N, cells: N}", "fails": [], "effects": [], "note": "F and E of f; steps and peak cells as budget counts them"},
     {"name": "dhmp_close", "sig": "dhmp_close(h:N) : B", "fails": ["Deny", "Io", "Range", "Empty", "Parse"], "effects": ["@Net"]},
     {"name": "dhmp_open", "sig": "dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N", "fails": ["Deny", "Io", "Range", "Empty", "Parse"], "effects": ["@Net"]},
     {"name": "dhmp_recv", "sig": "dhmp_recv(h:N, timeoutMs:N) : Bytes", "fails": ["Deny", "Io", "Range", "Empty", "Parse"], "effects": ["@Net"]},
