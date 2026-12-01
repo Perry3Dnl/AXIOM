@@ -14,6 +14,12 @@ def require(ok, message):
 
 
 def main():
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.bind(("::1", 0))
+    except OSError as exc:
+        print(f"DHMP UDP carrier: SKIP (IPv6 loopback unavailable: {exc})")
+        return
     lib = C.CDLL(str(Path(sys.argv[1]).resolve()))
     ptr = C.c_void_p
     lib.ax_dhmp_carrier_open.argtypes = [C.c_int, C.c_char_p, C.c_uint,
