@@ -1,0 +1,24 @@
+Order = {id:N, qty:N, price:Q}
+avg(xs:Seq[Q]) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+totals(os:Seq[Order]) = sort(r -> -r.t, [{id:o.id, t:o.qty*o.price} | o <- os, o.qty > 0])
+hex(t:Text) =
+  p = split(t, ',');
+  need len(p) == 3 !Shape;
+  c = [dec(Dec, s) as U8 | s <- p];
+  "#" ++ join([enc(Hex2, v) | v <- c], "")
+first_is_one(xs:Seq[I]) = len(xs) > 0 and xs[0] == 1
+safe_div(xs:Seq[I]) = [100 // x | x <- xs, x != 0]
+nums(xs) = join([enc(Dec, x) | x <- xs], ", ")
+try_hex(t) = >Out "hex(\"" ++ t ++ "\") = "; (hex(t) ? v → >Out v | !Shape → >Out "!Shape" | !Parse → >Out "!Parse" | !Range → >Out "!Range"); >Out "\n"
+main =
+  >Out "avg([1, 2]) = " ++ enc(Dec, avg([1, 2])) ++ "\n";
+  >Out "sum of U8 [200, 100] = " ++ enc(Dec, sum([200 as U8, 100 as U8])) ++ "\n";
+  ts = totals([{id:1, qty:2, price:3/2}, {id:2, qty:0, price:9}, {id:3, qty:1, price:5}, {id:4, qty:5, price:1}]);
+  >Out "totals ids = " ++ nums([t.id | t <- ts]) ++ "   totals = " ++ nums([t.t | t <- ts]) ++ "\n";
+  try_hex("255,0,16"); try_hex("0010,0,0"); try_hex("1,2,3,4"); try_hex("10,x,300"); try_hex("-1,0,0"); try_hex("1 ,2,3");
+  >Out "first_is_one([]) = " ++ enc(BoolText, first_is_one([])) ++ "   first_is_one([1,5]) = " ++ enc(BoolText, first_is_one([1, 5])) ++ "\n";
+  >Out "safe_div([0, 3, -7, 0, 50]) = " ++ nums(safe_div([0, 3, -7, 0, 50])) ++ "\n";
+  >Out "split = [" ++ join(split("a,,b", ','), "|") ++ "]  len(\"👋\") = " ++ enc(Dec, len("👋")) ++ "  utf8 bytes = " ++ enc(Dec, len(enc(Utf8, "👋"))) ++ "\n";
+  >Out "even indices of 0..9 by 2 = " ++ nums(0..9 by 2) ++ "   [i*i | i <- 1..5, even(i)] = " ++ nums([i*i | i <- 1..5, even(i)]) ++ "\n";
+  >Out "avg([]) → "; show_fail(avg([]))
+show_fail(x) = x ? v → >Out enc(Dec, v) | !Empty → >Out "!Empty\n"

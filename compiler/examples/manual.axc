@@ -1,0 +1,33 @@
+# Reference examples from the AXIOM-C manual and the design conversation.
+Order = {id:N, qty:N, price:Q}
+
+scale(n:I) = n % 50 == 0 ? true → n*3 | false → n*2
+avg(xs:Seq[Q]) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+totals(os:Seq[Order]) = sort(r -> -r.t, [{id:o.id, t:o.qty*o.price} | o <- os, o.qty > 0])
+balance(start:N, tx:Seq[I]) = fold(start, tx, (b, t) -> need b + t >= 0 !Overdraft; b + t)
+hex(t:Text) =
+  p = split(t, ',');
+  need len(p) == 3 !Shape;
+  c = [dec(Dec, s) as U8 | s <- p];
+  "#" ++ join([enc(Hex2, v) | v <- c], "")
+ev(n:N) = n ? 0 → true  | m → od(m - 1)
+od(n:N) = n ? 0 → false | m → ev(m - 1)
+fact(n:N) = n ? 0 → 1 | m → m * fact(m - 1)
+collatz(n:N) =
+  need n > 0 !Domain;
+  r = until(s -> s.v == 1,
+            s -> {v: (s.v % 2 == 0 ? true → s.v // 2 | false → 3*s.v + 1), k: s.k + 1},
+            {v:n, k:0}, 10000);
+  r.k
+first_is_one(xs:Seq[I]) = len(xs) > 0 and xs[0] == 1
+safe_div(xs:Seq[I]) = [100 // x | x <- xs, x != 0]
+lum(c:Rgb) = (c.r*299 + c.g*587 + c.b*114) / 1000
+evenpx(s:Scr) = @s[0..s.w*s.h-1 by 2]
+spot(s:Scr, x:N, y:N) = mean([lum(c) | c <- @s[x..x+2, y..y+2]])
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+rnd_digits(n:N) = sample("0123456789", n)
+rnd_number(n:N) = need n > 0 !Empty; sample("123456789", 1) ++ sample("0123456789", n - 1)
+main = >Out "ok"

@@ -1,0 +1,1175 @@
+#!/usr/bin/env python3
+"""axc - AXIOM-C (manual v0.4.4) compiler to AXIOM engine binary format 2.
+
+Host tooling: it analyses (domains, failures, effects, facts) and translates; it never evaluates
+programs. Usage: axc.py source.axc -o program.axiom [--review]
+"""
+import sys, os
+from fractions import Fraction
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from axc_parse import parse, Node, CompileError, where
+
+# ====================================================================== types
+NUM = ['U8', 'N', 'I', 'Q']
+TEXT = ('Seq', 'Ch'); BYTES = ('Seq', 'U8')
+RGB = ('Rec', (('b', 'U8'), ('g', 'U8'), ('r', 'U8')))
+def isnum(t): return t in NUM
+def isint(t): return t in ('U8', 'N', 'I')
+def nmax(a, b): return NUM[max(NUM.index(a), NUM.index(b))]
+def show(t):
+    if t is None: return 'Never'
+    if t == TEXT: return 'Text'
+    if t == BYTES: return 'Bytes'
+    if t == RGB: return 'Rgb'
+    if isinstance(t, tuple):
+        if t[0] == 'Seq': return f"Seq[{show(t[1])}]"
+        if t[0] == 'Rec': return '{' + ', '.join(f"{n}:{show(x)}" for n, x in t[1]) + '}'
+        if t[0] == 'Dev': return t[1]
+        if t[0] == 'Fn': return 'Fn'
+        if t[0] == 'Union': return ' | '.join(sorted(show(x) for x in t[1]))
+    return str(t)
+def join(a, b):
+    if a is None: return b
+    if b is None or a == b: return a
+    if isnum(a) and isnum(b): return nmax(a, b)
+    if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0] == 'Seq':
+        if a[1] == 'Any': return b
+        if b[1] == 'Any': return a
+        j = join(a[1], b[1])
+        if not (isinstance(j, tuple) and j[0] == 'Union'): return ('Seq', j)
+    if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0] == 'Rec' and [n for n, _ in a[1]] == [n for n, _ in b[1]]:
+        return ('Rec', tuple((n, join(x, y)) for (n, x), (_, y) in zip(a[1], b[1])))
+    ua = a[1] if isinstance(a, tuple) and a[0] == 'Union' else {a}
+    ub = b[1] if isinstance(b, tuple) and b[0] == 'Union' else {b}
+    return ('Union', frozenset(ua) | frozenset(ub))
+def sub(a, b):
+    """a's values are all values of b."""
+    if a == b or a is None: return True
+    if isnum(a) and isnum(b): return NUM.index(a) <= NUM.index(b)
+    if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0] == 'Seq':
+        return a[1] == 'Any' or sub(a[1], b[1])
+    if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0] == 'Rec':
+        return [n for n, _ in a[1]] == [n for n, _ in b[1]] and all(sub(x, y) for (_, x), (_, y) in zip(a[1], b[1]))
+    return False
+
+# ====================================================================== linear facts
+class Lin:
+    """Sum of integer coefficients times atoms, plus a constant."""
+    __slots__ = ('c', 'k')
+    def __init__(self, c=None, k=0): self.c, self.k = {a: v for a, v in (c or {}).items() if v}, Fraction(k)
+    def __add__(s, o): d = dict(s.c); [d.__setitem__(a, d.get(a, 0) + v) for a, v in o.c.items()]; return Lin(d, s.k + o.k)
+    def scale(s, f): return Lin({a: v * f for a, v in s.c.items()}, s.k * f)
+    def __sub__(s, o): return s + o.scale(-1)
+    def single(s): return next(iter(s.c)) if len(s.c) == 1 and s.k == 0 and next(iter(s.c.values())) == 1 else None
+    def key(s): return (tuple(sorted(s.c.items(), key=repr)), s.k)
+def atom(a): return Lin({a: 1})
+def const(k): return Lin({}, k)
+
+def fm_infeasible(cons):
+    """Fourier-Motzkin: is the conjunction of (Lin >= 0) infeasible over the rationals?"""
+    cons = [(dict(l.c), l.k) for l in cons]
+    for _ in range(40):
+        if any(not c and k < 0 for c, k in cons): return True
+        atoms = {a for c, _ in cons for a in c}
+        if not atoms: return False
+        a = min(atoms, key=lambda x: sum(1 for c, _ in cons if x in c))
+        pos = [x for x in cons if x[0].get(a, 0) > 0]; neg = [x for x in cons if x[0].get(a, 0) < 0]
+        rest = [x for x in cons if not x[0].get(a, 0)]
+        for pc, pk in pos:
+            for nc, nk in neg:
+                fp, fn = -nc[a], pc[a]
+                c = {}
+                for at in set(pc) | set(nc):
+                    v = pc.get(at, 0) * fp + nc.get(at, 0) * fn
+                    if v: c[at] = v
+                rest.append((c, pk * fp + nk * fn))
+        if len(rest) > 600: return False
+        cons = rest
+    return False
+
+class Facts:
+    def __init__(self, ge=(), ne=()): self.ge, self.ne = list(ge), list(ne)
+    def copy(self): return Facts(self.ge, self.ne)
+    def ge0(self, l):                      # prove l >= 0 (integer atoms)
+        if l is None: return False
+        if not l.c: return l.k >= 0
+        return fm_infeasible(self.ge + [l.scale(-1) + const(-1)])
+    def ne0(self, l):
+        if l is None: return False
+        if not l.c: return l.k != 0
+        if self.ge0(l + const(-1)) or self.ge0(l.scale(-1) + const(-1)): return True
+        ks = {l.key(), l.scale(-1).key()}
+        return any(n.key() in ks for n in self.ne)
+    def add_ge(self, l):
+        if l is not None: self.ge.append(l)
+    def add_eq(self, l):
+        if l is not None: self.ge += [l, l.scale(-1)]
+    def add_ne(self, l):
+        if l is None: return
+        if self.ge0(l): self.ge.append(l + const(-1))
+        elif self.ge0(l.scale(-1)): self.ge.append(l.scale(-1) + const(-1))
+        else: self.ne.append(l)
+
+# ====================================================================== code building
+OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
+ 'LINT':(1,'ri'),'LTXT':(2,'rc'),'LBOOL':(3,'ru'),'MOVE':(4,'rr'),'ADD':(5,'rrr'),'SUB':(6,'rrr'),'MUL':(7,'rrr'),
+ 'DIV':(8,'rrr'),'IDIV':(9,'rrr'),'MOD':(10,'rrr'),'NEG':(11,'rr'),'EQ':(12,'rrr'),'LT':(13,'rrr'),'LE':(14,'rrr'),
+ 'NOT':(15,'rr'),'JMP':(16,'j'),'JF':(17,'rj'),'JT':(18,'rj'),'SEQ':(19,'rL'),'LEN':(20,'rr'),'IDX':(21,'rrr'),
+ 'CAT':(22,'rrr'),'PUSH':(23,'rrr'),'RANGE':(24,'rrrr'),'REC':(25,'rP'),'GET':(26,'rrc'),'CLOS':(27,'rfL'),
+ 'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
+ 'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
+ 'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc')}
+BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8}
+REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
+DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
+
+def uv(n):
+    out = bytearray()
+    while True:
+        b, n = n & 127, n >> 7
+        if n: out.append(b | 128)
+        else: out.append(b); return bytes(out)
+def zz(n): return uv(2 * n if n >= 0 else -2 * n - 1)
+
+class FnCode:
+    def __init__(self, nparams):
+        self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
+    def reg(self): self.nregs += 1; return self.nregs - 1
+    def label(self): return object()
+    def place(self, l): self.labels[l] = len(self.ins)
+    def emit(self, op, *a): self.ins.append((op, a))
+    def assemble(self):
+        offs = [0] * (len(self.ins) + 1)
+        for _ in range(20):
+            out, new = [], []
+            for op, a in self.ins:
+                new.append(sum(map(len, out)))
+                out.append(self.encode(op, a, offs))
+            new.append(sum(map(len, out)))
+            if new == offs: return b''.join(out)
+            offs = new
+        raise CompileError("internal: jump layout did not converge")
+    def encode(self, op, a, offs):
+        code, spec = OPS[op]; b = bytearray(uv(code)); a = list(a)
+        for s in spec:
+            v = a.pop(0)
+            if s == 'i': b += zz(v)
+            elif s == 'j': b += uv(offs[self.labels[v]])
+            elif s == 'L': b += uv(len(v)) + b''.join(uv(x) for x in v)
+            elif s == 'P': b += uv(len(v)) + b''.join(uv(c) + uv(r) for c, r in v)
+            else: b += uv(v)
+        return bytes(b)
+
+# ====================================================================== analysis + generation
+class Bind:
+    __slots__ = ('t', 'reg', 'atom', 'fn')
+    def __init__(self, t, reg, atom=None, fn=None): self.t, self.reg, self.atom, self.fn = t, reg, atom, fn
+class FnVal:
+    """A function value known at compile time: a lambda (with its defining scope) or a definition."""
+    def __init__(self, lam=None, scope=None, defn=None): self.lam, self.scope, self.defn = lam, scope, defn
+class ParamFn:
+    """A function value received as a parameter: a closure in a register, compiled for one signature."""
+    def __init__(self, key): self.key = key
+class Scope:
+    def __init__(self, comp, code, owner, env=None, facts=None, dims=None):
+        self.comp, self.code, self.owner = comp, code, owner
+        self.env = dict(env or {}); self.facts = facts.copy() if facts else Facts(); self.dims = dims
+    def child(self): return Scope(self.comp, self.code, self.owner, self.env, self.facts, self.dims)
+class Spec:
+    def __init__(self, fid): self.fid, self.result, self.F, self.E, self.pre, self.code, self.done = fid, None, frozenset(), frozenset(), [], None, False
+
+class R:                                   # result of analysing an expression
+    __slots__ = ('reg', 't', 'F', 'E', 'fn')
+    def __init__(self, reg, t, F=frozenset(), E=frozenset(), fn=None): self.reg, self.t, self.F, self.E, self.fn = reg, t, frozenset(F), frozenset(E), fn
+
+PRELUDE = r'''
+sum(xs) = fold(0, xs, (s, x) -> s + x)
+mean(xs) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+split(t, c) =
+  r = fold({parts: [], cur: ""}, t, (s, x) -> x == c ? true → {parts: s.parts ++ [s.cur], cur: ""} | false → {parts: s.parts, cur: s.cur ++ [x]});
+  r.parts ++ [r.cur]
+join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
+'''
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle'}
+
+class Compiler:
+    def __init__(self, src):
+        self.src = src
+        pdefs, _ = parse(PRELUDE)
+        udefs, self.aliases = parse(src)
+        self.defs = {}
+        for d in pdefs + udefs:
+            if d.name in BUILTINS: self.err(d.pos, f"'{d.name}' is a built-in capability")
+            if d.name in self.defs and d not in pdefs: self.err(d.pos, f"'{d.name}' defined twice")
+            self.defs[d.name] = d
+        self.user = {d.name for d in udefs}
+        self.specs, self.order = {}, []
+        self.funcs = []                       # FnCode or None, by fid
+        self.consts, self.cidx = [], {}
+        self.fails = {}                       # user failure name -> code
+        self.warnings = []
+        self.fnvals, self.demand = {}, {}     # function-value key -> FnVal / (fid, argument types)
+        self.uniq = 0
+        self.recursive_calls = []             # (caller def, callee def, [arg Lin], facts, scope atoms of caller params)
+        self.scc = self.sccs()
+    def err(self, pos, msg): raise CompileError(f"{where(self.src, pos) if pos < len(self.src) else 'prelude'}: {msg}")
+    def warn(self, pos, msg):
+        w = f"{where(self.src, pos)}: {msg}"
+        if w not in self.warnings: self.warnings.append(w)
+    def const(self, s):
+        if s not in self.cidx: self.cidx[s] = len(self.consts); self.consts.append(s)
+        return self.cidx[s]
+    def fcode(self, name):
+        if name in BUILTIN_FAIL: return BUILTIN_FAIL[name]
+        if name not in self.fails: self.fails[name] = 16 + len(self.fails)
+        return self.fails[name]
+    def fresh(self, base='v'): self.uniq += 1; return (base, self.uniq)
+    # ------------------------------------------------------------ call graph for recursion
+    def sccs(self):
+        def calls(n, out):
+            if isinstance(n, Node):
+                if n.kind == 'call' and n.fn in self.defs: out.add(n.fn)
+                if n.kind == 'name' and n.name in self.defs: out.add(n.name)
+                for v in n.f.values(): calls(v, out)
+            elif isinstance(n, (list, tuple)):
+                for v in n: calls(v, out)
+            return out
+        g = {k: calls(d.body, set()) for k, d in self.defs.items()}
+        comp, idx, low, st, on, n = {}, {}, {}, [], set(), [0]
+        def visit(v):
+            idx[v] = low[v] = n[0]; n[0] += 1; st.append(v); on.add(v)
+            for w in g[v]:
+                if w not in idx: visit(w); low[v] = min(low[v], low[w])
+                elif w in on: low[v] = min(low[v], idx[w])
+            if low[v] == idx[v]:
+                group = set()
+                while True:
+                    w = st.pop(); on.discard(w); group.add(w)
+                    if w == v: break
+                rec = len(group) > 1 or v in g[v]
+                for w in group: comp[w] = frozenset(group) if rec else None
+        sys.setrecursionlimit(10000)
+        for v in g:
+            if v not in idx: visit(v)
+        return comp
+    # ------------------------------------------------------------ types from annotations
+    def tyann(self, t, pos):
+        if t is None: return None
+        if t[0] == 'RecT': return ('Rec', tuple(sorted((n, self.tyann(x, pos)) for n, x in t[1])))
+        if t[0] == 'SeqT':
+            if t[1] != 'Seq': self.err(pos, f"unknown type constructor {t[1]}")
+            return ('Seq', self.tyann(t[2], pos))
+        n = t[1]
+        base = {'N': 'N', 'I': 'I', 'Q': 'Q', 'U8': 'U8', 'B': 'B', 'Ch': 'Ch', 'Text': TEXT, 'Bytes': BYTES, 'Rgb': RGB}
+        if n in base: return base[n]
+        if n in DEVICES: return ('Dev', n)
+        if n in self.aliases: return self.tyann(self.aliases[n], pos)
+        self.err(pos, f"unknown type '{n}'")
+    # ------------------------------------------------------------ specializations
+    def spec(self, name, argtypes, pos):
+        d = self.defs[name]
+        if len(argtypes) != len(d.params): self.err(pos, f"{name} takes {len(d.params)} argument(s), got {len(argtypes)}")
+        pts = []
+        for (pn, ann, ppos), at in zip(d.params, argtypes):
+            t = self.tyann(ann, ppos)
+            if t is not None:
+                if not sub(at, t): self.err(pos, f"{name}: argument {pn} must be {show(t)}, got {show(at)}")
+                pts.append(t)
+            else: pts.append(at)
+        key = (name, tuple(pts))
+        sp = self.specs.get(key)
+        if sp is None:
+            sp = self.specs[key] = Spec(len(self.funcs)); self.funcs.append(None); self.order.append(key)
+            sp.busy = False
+        if sp.done or sp.busy: return sp, pts
+        sp.busy = True
+        summary = lambda: (sp.result, sp.F, sp.E, tuple((n, tuple(g.key() for g in ge), tuple(x.key() for x in ne)) for n, ge, ne in sp.pre))
+        for _ in range(12):
+            before = summary()
+            self.gen_def(d, pts, sp)
+            if summary() == before: break
+        else:
+            self.err(d.pos, f"{name}: result domain does not stabilize; annotate it")
+        sp.busy = False; sp.done = True
+        return sp, pts
+    def gen_def(self, d, pts, sp):
+        code = FnCode(len(pts)); sc = Scope(self, code, d.name)
+        params = []
+        for i, ((pn, _, _), t) in enumerate(zip(d.params, pts)):
+            a = ('p', d.name, i)
+            fnv = ParamFn(t[1]) if isinstance(t, tuple) and t[0] == 'Fn' and len(t) == 2 else None
+            sc.env[pn] = Bind(t, i, a, fnv); params.append(a)
+            self.domain_facts(sc, t, atom(a))
+        lead, F_lead, rest = [], set(), list(d.body)
+        while rest and rest[0].kind == 'need' and self.only_params(rest[0].cond, {p[0] for p in d.params}):
+            lead.append(rest.pop(0))
+        pre = []
+        for nd in lead:
+            ge, ne = self.cond_facts(nd.cond, sc, True)
+            pre.append((nd.fail, tuple(ge), tuple(ne)))
+        r, F_rest = self.body(d.body, sc, lead_skip=len(lead))
+        code.emit('RET', r.reg)
+        sp.code, sp.result, sp.E, sp.pre = code, r.t, r.E, pre
+        sp.F = frozenset(r.F)
+        sp.Fall = frozenset(F_rest | {p[0] for p in pre})
+        self.funcs[sp.fid] = code
+    def only_params(self, n, names):
+        if isinstance(n, Node):
+            if n.kind == 'name' and n.name not in names: return False
+            if n.kind == 'call' and n.fn != 'len': return False
+            return all(self.only_params(v, names) for v in n.f.values())
+        if isinstance(n, (list, tuple)): return all(self.only_params(v, names) for v in n)
+        return True
+    def domain_facts(self, sc, t, l):
+        if t in ('N', 'U8'): sc.facts.add_ge(l)
+        if t == 'U8': sc.facts.add_ge(const(255) - l)
+    # ------------------------------------------------------------ bodies
+    def body(self, items, sc, lead_skip=0):
+        F, E = set(), set()
+        last = None
+        for k, it in enumerate(items):
+            if it.kind == 'need':
+                r = self.expr(it.cond, sc)
+                if r.t != 'B': self.err(it.pos, f"need expects a condition (B), got {show(r.t)}")
+                proven = self.cond_true(it.cond, sc)
+                F |= r.F; E |= r.E
+                if not proven:
+                    ok = sc.code.label(); sc.code.emit('JT', r.reg, ok); sc.code.emit('FAIL', self.fcode(it.fail)); sc.code.place(ok)
+                    if k >= lead_skip: F.add(it.fail)
+                ge, ne = self.cond_facts(it.cond, sc, True)
+                for g in ge: sc.facts.add_ge(g)
+                for n in ne: sc.facts.add_ne(n)
+            elif it.kind == 'bind':
+                if it.name in BUILTINS or it.name in self.defs: self.err(it.pos, f"'{it.name}' names a capability")
+                r = self.expr(it.expr, sc)
+                F |= r.F; E |= r.E
+                b = Bind(r.t, r.reg, self.fresh(), r.fn)
+                sc.env[it.name] = b
+                self.bind_facts(sc, b, it.expr)
+            else:
+                r = self.expr(it.expr, sc)
+                F |= r.F; E |= r.E
+                last = r
+        return R(last.reg, last.t, F | last.F, E | last.E), F
+    def bind_facts(self, sc, b, e):
+        if isint(b.t):
+            self.domain_facts(sc, b.t, atom(b.atom))
+            sc.facts.add_eq(self.lin(e, sc) - atom(b.atom) if self.lin(e, sc) is not None else None)
+        if isinstance(b.t, tuple) and b.t[0] == 'Seq':
+            ln = atom(('len', b.atom)); sc.facts.add_ge(ln)
+            ext = self.extent(e, sc)
+            if ext is not None: sc.facts.add_eq(ext - ln)
+    # ------------------------------------------------------------ linear views
+    def lin(self, e, sc):
+        k = e.kind
+        if k == 'int': return const(e.value)
+        if k == 'name':
+            b = sc.env.get(e.name)
+            return atom(b.atom) if b and isint(b.t) and b.atom else None
+        if k == 'neg':
+            a = self.lin(e.a, sc); return a.scale(-1) if a else None
+        if k == 'bin' and e.op in '+-*':
+            a, b = self.lin(e.a, sc), self.lin(e.b, sc)
+            if a is None or b is None: return None
+            if e.op == '+': return a + b
+            if e.op == '-': return a - b
+            if not a.c: return b.scale(a.k)
+            if not b.c: return a.scale(b.k)
+            x, y = a.single(), b.single()
+            return atom(('mul',) + tuple(sorted([x, y], key=repr))) if x and y else None
+        if k == 'bin' and e.op == '%':           # the remainder as its own atom; its bounds are facts (x_bin)
+            a, b = self.lin(e.a, sc), self.lin(e.b, sc)
+            return atom(('mod', a.key(), b.key())) if a is not None and b is not None else None
+        if k == 'call' and e.fn == 'len' and len(e.args) == 1: return self.extent(e.args[0], sc)
+        if k == 'field' and e.a.kind == 'name' and sc.dims and e.a.name == sc.dims[0] and e.name in ('w', 'h'):
+            return atom(('dim', sc.dims[1], e.name))
+        return None
+    def extent(self, e, sc):
+        k = e.kind
+        if k == 'seq': return const(len(e.items))
+        if k == 'text': return const(len(e.value))
+        if k == 'name':
+            b = sc.env.get(e.name)
+            return atom(('len', b.atom)) if b and b.atom and isinstance(b.t, tuple) and b.t[0] == 'Seq' else None
+        if k == 'range' and e.step is None:
+            lo, hi = self.lin(e.lo, sc), self.lin(e.hi, sc)
+            if lo is not None and hi is not None and sc.facts.ge0(hi - lo + const(1)): return hi - lo + const(1)
+            return None
+        if k == 'bin' and e.op == '++':
+            a, b = self.extent(e.a, sc), self.extent(e.b, sc)
+            return a + b if a is not None and b is not None else None
+        if k == 'comp' and len(e.clauses) == 1 and e.clauses[0][0] == 'gen':
+            return self.extent(e.clauses[0][2], sc)
+        if k == 'call' and e.fn == 'sample' and len(e.args) == 2: return self.lin(e.args[1], sc)
+        if k == 'call' and e.fn in ('shuffle',) and len(e.args) == 1: return self.extent(e.args[0], sc)
+        if k == 'call' and e.fn == 'sort' and len(e.args) == 2: return self.extent(e.args[1], sc)
+        if k == 'observe' and len(e.sel) == 2:
+            inner = sc.child(); inner.dims = (e.dev, 'probe')
+            xs, ys = self.extent(e.sel[0], inner), self.extent(e.sel[1], inner)
+            if xs is not None and ys is not None:
+                if not xs.c: return ys.scale(xs.k)
+                if not ys.c: return xs.scale(ys.k)
+        return None
+    def cond_facts(self, e, sc, truth):
+        k = e.kind
+        if k == 'not': return self.cond_facts(e.a, sc, not truth)
+        if k == 'and' and truth or k == 'or' and not truth:
+            g1, n1 = self.cond_facts(e.a, sc, truth); g2, n2 = self.cond_facts(e.b, sc, truth)
+            return g1 + g2, n1 + n2
+        if k == 'cmp':
+            a, b = self.lin(e.a, sc), self.lin(e.b, sc)
+            if a is None or b is None: return [], []
+            op = e.op if truth else {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}[e.op]
+            if op == '>=': return [a - b], []
+            if op == '>': return [a - b - const(1)], []
+            if op == '<=': return [b - a], []
+            if op == '<': return [b - a - const(1)], []
+            if op == '==': return [a - b, b - a], []
+            return [], [a - b]
+        return [], []
+    def cond_true(self, e, sc):
+        ge, ne = self.cond_facts(e, sc, True)
+        if not ge and not ne: return False
+        if e.kind not in ('cmp', 'and'): return False
+        return all(sc.facts.ge0(g) for g in ge) and all(sc.facts.ne0(n) for n in ne)
+    def refine(self, t, e, sc):
+        if t == 'I' and sc.facts.ge0(self.lin(e, sc)): return 'N'
+        return t
+    # ------------------------------------------------------------ expressions
+    def expr(self, e, sc):
+        m = getattr(self, 'x_' + e.kind, None)
+        if m is None: self.err(e.pos, f"'{e.kind}' is not supported")
+        return m(e, sc)
+    def x_int(self, e, sc):
+        r = sc.code.reg(); sc.code.emit('LINT', r, e.value); return R(r, 'N' if e.value >= 0 else 'I')
+    def x_bool(self, e, sc):
+        r = sc.code.reg(); sc.code.emit('LBOOL', r, int(e.value)); return R(r, 'B')
+    def x_text(self, e, sc):
+        r = sc.code.reg(); sc.code.emit('LTXT', r, self.const(e.value)); return R(r, TEXT)
+    def x_char(self, e, sc):
+        r = sc.code.reg(); sc.code.emit('LCH', r, ord(e.value)); return R(r, 'Ch')
+    def x_name(self, e, sc):
+        b = sc.env.get(e.name)
+        if b: return R(b.reg, b.t, fn=b.fn)
+        if e.name == 'scr0':
+            r = sc.code.reg(); sc.code.emit('DEV', r, DEVICES['Scr']); return R(r, ('Dev', 'Scr'))
+        if e.name in self.defs: return R(None, ('Fn',), fn=FnVal(defn=e.name))
+        self.err(e.pos, f"unknown name '{e.name}'")
+    def x_neg(self, e, sc):
+        a = self.expr(e.a, sc)
+        if not isnum(a.t): self.err(e.pos, f"'-' expects a number, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('NEG', r, a.reg)
+        return R(r, self.refine('Q' if a.t == 'Q' else 'I', e, sc), a.F, a.E)
+    def x_not(self, e, sc):
+        a = self.expr(e.a, sc)
+        if a.t != 'B': self.err(e.pos, f"not expects B, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('NOT', r, a.reg); return R(r, 'B', a.F, a.E)
+    def x_bin(self, e, sc):
+        a = self.expr(e.a, sc); b = self.expr(e.b, sc)
+        F, E = a.F | b.F, a.E | b.E
+        r = sc.code.reg(); op = e.op
+        if op == '++':
+            if not (isinstance(a.t, tuple) and a.t[0] == 'Seq' and isinstance(b.t, tuple) and b.t[0] == 'Seq'):
+                self.err(e.pos, f"'++' joins sequences, got {show(a.t)} and {show(b.t)}")
+            t = join(a.t, b.t)
+            if t[0] == 'Union': self.err(e.pos, f"'++' of {show(a.t)} and {show(b.t)}")
+            sc.code.emit('CAT', r, a.reg, b.reg); return R(r, t, F, E)
+        if a.t is None or b.t is None:           # a recursive result not known yet (fixpoint pass)
+            known = a.t if b.t is None else b.t
+            sc.code.emit({'+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV', '//': 'IDIV', '%': 'MOD'}[op], r, a.reg, b.reg)
+            return R(r, None if known is None else ('Q' if op == '/' else known), F, E)
+        if not (isnum(a.t) and isnum(b.t)): self.err(e.pos, f"'{op}' expects numbers, got {show(a.t)} and {show(b.t)}")
+        if op in '+*':
+            t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I' if isint(a.t) and isint(b.t) else 'Q'
+            sc.code.emit('ADD' if op == '+' else 'MUL', r, a.reg, b.reg)
+        elif op == '-':
+            t = 'I' if isint(a.t) and isint(b.t) else 'Q'; sc.code.emit('SUB', r, a.reg, b.reg)
+        elif op == '/':
+            t = 'Q'; sc.code.emit('DIV', r, a.reg, b.reg)
+            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}
+        else:
+            if not (isint(a.t) and isint(b.t)): self.err(e.pos, f"'{op}' needs integers, got {show(a.t)} and {show(b.t)}")
+            if op == '//': t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I'; sc.code.emit('IDIV', r, a.reg, b.reg)
+            else:
+                t = 'N'; sc.code.emit('MOD', r, a.reg, b.reg)
+                m, lb = self.lin(e, sc), self.lin(e.b, sc)
+                if m is not None:                   # manual 2, Euclidean: 0 <= a % b < |b|
+                    sc.facts.add_ge(m)
+                    if sc.facts.ge0(lb - const(1)): sc.facts.add_ge(lb - const(1) - m)
+                    elif sc.facts.ge0(lb.scale(-1) - const(1)): sc.facts.add_ge(lb.scale(-1) - const(1) - m)
+            if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}
+        return R(r, self.refine(t, e, sc), F, E)
+    def x_cmp(self, e, sc):
+        if e.op in ('==', '!=') and e.a.kind == 'bin' and e.a.op == '%' and e.a.b.kind == 'int' and e.a.b.value == 2 and e.b.kind == 'int':
+            self.warn(e.pos, "rebuilds the indexed capability even(n) (manual 10/11): use even(...)")
+        a = self.expr(e.a, sc); b = self.expr(e.b, sc)
+        if a.t is not None and b.t is not None:
+            j = join(a.t, b.t)
+            same = isnum(a.t) and isnum(b.t) or not (isinstance(j, tuple) and j[0] == 'Union')
+            if e.op in ('==', '!='): ok = same
+            else: ok = isnum(a.t) and isnum(b.t) or a.t == b.t == 'Ch' or (same and isinstance(j, tuple) and j[0] == 'Seq')
+            if not ok or 'Unit' in (a.t, b.t) or (isinstance(j, tuple) and j[0] in ('Fn', 'Dev')):
+                self.err(e.pos, f"cannot compare {show(a.t)} with {show(b.t)}")
+        r = sc.code.reg(); op = e.op
+        if op == '==': sc.code.emit('EQ', r, a.reg, b.reg)
+        elif op == '!=': sc.code.emit('EQ', r, a.reg, b.reg); sc.code.emit('NOT', r, r)
+        elif op == '<': sc.code.emit('LT', r, a.reg, b.reg)
+        elif op == '<=': sc.code.emit('LE', r, a.reg, b.reg)
+        elif op == '>': sc.code.emit('LT', r, b.reg, a.reg)
+        else: sc.code.emit('LE', r, b.reg, a.reg)
+        return R(r, 'B', a.F | b.F, a.E | b.E)
+    def x_and(self, e, sc, is_or=False):
+        a = self.expr(e.a, sc)
+        if a.t != 'B': self.err(e.pos, f"{'or' if is_or else 'and'} expects B, got {show(a.t)}")
+        r = sc.code.reg(); end = sc.code.label()
+        sc.code.emit('MOVE', r, a.reg); sc.code.emit('JT' if is_or else 'JF', r, end)
+        inner = sc.child()
+        ge, ne = self.cond_facts(e.a, sc, not is_or)
+        for g in ge: inner.facts.add_ge(g)
+        for n in ne: inner.facts.add_ne(n)
+        b = self.expr(e.b, inner)
+        if b.t != 'B': self.err(e.pos, f"{'or' if is_or else 'and'} expects B, got {show(b.t)}")
+        sc.code.emit('MOVE', r, b.reg); sc.code.place(end)
+        return R(r, 'B', a.F | b.F, a.E | b.E)
+    def x_or(self, e, sc): return self.x_and(e, sc, True)
+    def x_seq(self, e, sc):
+        rs = [self.expr(x, sc) for x in e.items]
+        t = None
+        for x in rs: t = join(t, x.t)
+        if t is not None and isinstance(t, tuple) and t[0] == 'Union': self.err(e.pos, "sequence elements must share one domain")
+        r = sc.code.reg(); sc.code.emit('SEQ', r, [x.reg for x in rs])
+        return R(r, ('Seq', t if t is not None else 'Any'), frozenset().union(*[x.F for x in rs]), frozenset().union(*[x.E for x in rs]))
+    def x_rec(self, e, sc):
+        names = [n for n, _ in e.fields]
+        if len(set(names)) != len(names): self.err(e.pos, "duplicate record field")
+        rs = [(n, self.expr(x, sc)) for n, x in e.fields]
+        r = sc.code.reg(); sc.code.emit('REC', r, [(self.const(n), x.reg) for n, x in rs])
+        t = ('Rec', tuple(sorted((n, x.t) for n, x in rs)))
+        return R(r, t, frozenset().union(*[x.F for _, x in rs]), frozenset().union(*[x.E for _, x in rs]))
+    def x_field(self, e, sc):
+        if sc.dims and e.a.kind == 'name' and e.a.name == sc.dims[0] and e.name in ('w', 'h'):
+            return R(sc.dims[2] if e.name == 'w' else sc.dims[3], 'N')
+        a = self.expr(e.a, sc)
+        if isinstance(a.t, tuple) and a.t[0] == 'Dev':
+            self.err(e.pos, f"device dimensions are observations: write @{e.a.name if e.a.kind == 'name' else 's'}.{e.name}, or use them inside @…[…]")
+        if not (isinstance(a.t, tuple) and a.t[0] == 'Rec'): self.err(e.pos, f"'.{e.name}' needs a record, got {show(a.t)}")
+        ft = dict(a.t[1]).get(e.name)
+        if ft is None: self.err(e.pos, f"record {show(a.t)} has no field '{e.name}'")
+        r = sc.code.reg(); sc.code.emit('GET', r, a.reg, self.const(e.name))
+        return R(r, ft, a.F, a.E)
+    def x_index(self, e, sc):
+        a = self.expr(e.a, sc); i = self.expr(e.i, sc)
+        if not (isinstance(a.t, tuple) and a.t[0] == 'Seq'): self.err(e.pos, f"indexing needs a sequence, got {show(a.t)}")
+        if not isint(i.t): self.err(e.pos, f"index must be an integer, got {show(i.t)}")
+        li = self.lin(e.i, sc)
+        if i.t == 'I' and not sc.facts.ge0(li): self.err(e.pos, "index is I and not proven >= 0 (manual 3: needs a fact or as N)")
+        F = a.F | i.F
+        ext = self.extent(e.a, sc)
+        if not (li is not None and ext is not None and sc.facts.ge0(li) and sc.facts.ge0(ext - li - const(1))): F |= {'Oob'}
+        r = sc.code.reg(); sc.code.emit('IDX', r, a.reg, i.reg)
+        return R(r, a.t[1], F, a.E | i.E)
+    def x_range(self, e, sc):
+        lo = self.expr(e.lo, sc); hi = self.expr(e.hi, sc)
+        F, E = lo.F | hi.F, lo.E | hi.E
+        if not (isint(lo.t) and isint(hi.t)): self.err(e.pos, "range bounds must be integers")
+        if e.step is not None:
+            k = self.expr(e.step, sc)
+            if not isint(k.t): self.err(e.pos, "range step must be an integer")
+            if not sc.facts.ge0(self.lin(e.step, sc) - const(1) if self.lin(e.step, sc) else None):
+                self.err(e.pos, "range step must be proven > 0 (manual 3)")
+            F, E, kreg = F | k.F, E | k.E, k.reg
+        else:
+            kreg = sc.code.reg(); sc.code.emit('LINT', kreg, 1)
+        r = sc.code.reg(); sc.code.emit('RANGE', r, lo.reg, hi.reg, kreg)
+        return R(r, ('Seq', 'I'), F, E)
+    def x_as(self, e, sc):
+        a = self.expr(e.a, sc); t = self.tyann(e.t, e.pos)
+        if not (isnum(a.t) and isnum(t)): self.err(e.pos, f"'as' narrows numbers, got {show(a.t)} as {show(t)}")
+        if sub(a.t, t): return R(a.reg, a.t if t != 'Q' else a.t, a.F, a.E)
+        l = self.lin(e.a, sc); F = set(a.F)
+        r = sc.code.reg()
+        if t == 'I': sc.code.emit('ASI', r, a.reg); F.add('Range')
+        elif t == 'N':
+            if a.t == 'Q': sc.code.emit('ASI', r, a.reg); sc.code.emit('ASN', r, r); F.add('Range')
+            else:
+                sc.code.emit('ASN', r, a.reg)
+                if not sc.facts.ge0(l): F.add('Range')
+        else:
+            src = a.reg
+            if a.t == 'Q': sc.code.emit('ASI', r, a.reg); src = r
+            sc.code.emit('ASU8', r, src)
+            if a.t == 'Q' or not (sc.facts.ge0(l) and sc.facts.ge0(const(255) - l if l else None)): F.add('Range')
+        return R(r, t, F, a.E)
+    def x_assert(self, e, sc):
+        a = self.expr(e.a, sc); t = self.tyann(e.t, e.pos)
+        if not sub(a.t, t): self.err(e.pos, f"assertion failed: {show(a.t)} is not provably {show(t)}")
+        return a
+    def json_desc(self, t, pos):
+        if t == TEXT: return 't'
+        if isint(t): return 'n'
+        if t == 'Q': return 'q'
+        if t == 'B': return 'b'
+        if t == 'Ch': return 'c'
+        if t == 'Any': return 'a'
+        if isinstance(t, tuple) and t[0] == 'Seq': return '[' + self.json_desc(t[1], pos) + ']'
+        if isinstance(t, tuple) and t[0] == 'Rec': return '{' + ','.join(f"{n}:{self.json_desc(x, pos)}" for n, x in t[1]) + '}'
+        self.err(pos, f"{show(t)} has no JSON form")
+    def x_enc(self, e, sc, is_dec=False):
+        if e.rep == 'Json':
+            if is_dec: self.err(e.pos, "dec(Json, …) is not available yet (reading JSON back needs a target domain)")
+            a = self.expr(e.a, sc)
+            r = sc.code.reg(); sc.code.emit('JSON', r, a.reg, self.const(self.json_desc(a.t, e.pos)))
+            return R(r, TEXT, a.F, a.E)
+        if e.rep not in REPS: self.err(e.pos, f"unknown representation '{e.rep}'")
+        a = self.expr(e.a, sc)
+        sig = {('enc', 'Dec'): (lambda t: isnum(t), TEXT), ('enc', 'Hex2'): (lambda t: t == 'U8', TEXT),
+               ('enc', 'Utf8'): (lambda t: t == TEXT, BYTES), ('enc', 'BoolText'): (lambda t: t == 'B', TEXT),
+               ('dec', 'Dec'): (lambda t: t == TEXT, 'I'), ('dec', 'Hex2'): (lambda t: t == TEXT, 'U8'),
+               ('dec', 'Utf8'): (lambda t: sub(t, BYTES), TEXT), ('dec', 'BoolText'): (lambda t: t == TEXT, 'B')}
+        okf, rt = sig[('dec' if is_dec else 'enc', e.rep)]
+        if not okf(a.t): self.err(e.pos, f"{'dec' if is_dec else 'enc'}({e.rep}, …) does not accept {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('DEC' if is_dec else 'ENC', r, REPS[e.rep], a.reg)
+        return R(r, rt, a.F | ({'Parse'} if is_dec else set()), a.E)
+    def x_dec(self, e, sc): return self.x_enc(e, sc, True)
+    def x_write(self, e, sc):
+        if e.dev == 'File':
+            if e.target is None: self.err(e.pos, ">File needs a path: >File[\"name.json\"] text")
+            p = self.expr(e.target, sc); a = self.expr(e.value, sc)
+            if p.t != TEXT: self.err(e.pos, f">File[path] needs a Text path, got {show(p.t)}")
+            if a.t != TEXT: self.err(e.pos, f">File writes Text, got {show(a.t)} (use enc(Json, …) for structured data)")
+            sc.code.emit('FWRITE', p.reg, a.reg)
+            return R(sc.code.reg(), 'Unit', p.F | a.F | {'Io', 'Deny'}, p.E | a.E | {'>File'})
+        if e.dev != 'Out': self.err(e.pos, f"'>' writes to Out or File, not {e.dev}")
+        if e.target is not None: self.err(e.pos, ">Out takes no target")
+        a = self.expr(e.value, sc)
+        if a.t != TEXT: self.err(e.pos, f">Out expects Text, got {show(a.t)}")
+        sc.code.emit('OUT', a.reg)
+        return R(sc.code.reg(), 'Unit', a.F | {'Io'}, a.E | {'>Out'})
+    def x_block(self, e, sc):
+        r, _ = self.body(e.items, sc.child()); return r
+    def x_lam(self, e, sc):
+        return R(None, ('Fn',), fn=FnVal(lam=e, scope=sc))
+    # ------------------------------------------------------------ comprehension
+    def x_comp(self, e, sc, count_only=False):
+        gens = [c for c in e.clauses if c[0] == 'gen']
+        if not gens: self.err(e.pos, "a comprehension needs a generator")
+        for c in e.clauses:
+            if c[0] == 'pred' and c[1].kind == 'call' and c[1].fn == 'even' and gens and gens[0][2].kind == 'range' and gens[0][2].step is None:
+                self.warn(e.pos, "filter over a contiguous range is a stride: use 'a..b by 2' (manual 9)")
+        out = sc.code.reg()
+        if count_only:                        # only the number of elements is used: count, build nothing
+            sc.code.emit('LINT', out, 0); one_c = sc.code.reg(); sc.code.emit('LINT', one_c, 1)
+        else: sc.code.emit('SEQ', out, [])
+        F, E = set(), set()
+        elem = [None]
+        def level(i, s):
+            nonlocal F, E
+            if i == len(e.clauses):
+                mark = len(s.code.ins)
+                h = self.expr(e.head, s); F |= h.F; E |= h.E
+                elem[0] = join(elem[0], h.t)
+                if count_only:
+                    if not h.F and not h.E: del s.code.ins[mark:]   # cannot fail, no effect: not evaluated
+                    s.code.emit('ADD', out, out, one_c)
+                else: s.code.emit('PUSH', out, out, h.reg)
+                return
+            c = e.clauses[i]
+            if c[0] == 'pred':
+                p = self.expr(c[1], s); F |= p.F; E |= p.E
+                if p.t != 'B': self.err(c[3], f"comprehension predicate must be B, got {show(p.t)}")
+                skip = s.code.label(); s.code.emit('JF', p.reg, skip)
+                inner = s.child(); ge, ne = self.cond_facts(c[1], s, True)
+                for g in ge: inner.facts.add_ge(g)
+                for n in ne: inner.facts.add_ne(n)
+                level(i + 1, inner); s.code.place(skip); return
+            _, name, src, pos = c
+            sr = self.expr(src, s); F |= sr.F; E |= sr.E
+            if not (isinstance(sr.t, tuple) and sr.t[0] == 'Seq'): self.err(pos, f"generator needs a sequence, got {show(sr.t)}")
+            n = s.code.reg(); s.code.emit('LEN', n, sr.reg)
+            i_r = s.code.reg(); s.code.emit('LINT', i_r, 0)
+            one = s.code.reg(); s.code.emit('LINT', one, 1)
+            top, end, cont = s.code.label(), s.code.label(), s.code.label()
+            s.code.place(top); c_r = s.code.reg(); s.code.emit('LT', c_r, i_r, n); s.code.emit('JF', c_r, end)
+            x = s.code.reg(); s.code.emit('IDX', x, sr.reg, i_r)
+            inner = s.child(); et = sr.t[1]
+            b = Bind(et, x, self.fresh()); inner.env[name] = b
+            if isint(et):
+                if src.kind == 'range':
+                    lo, hi = self.lin(src.lo, s), self.lin(src.hi, s)
+                    if lo is not None: inner.facts.add_ge(atom(b.atom) - lo)
+                    if hi is not None: inner.facts.add_ge(hi - atom(b.atom))
+                self.domain_facts(inner, et, atom(b.atom))
+                if et == 'I' and inner.facts.ge0(atom(b.atom)): b.t = 'N'
+            level(i + 1, inner)
+            s.code.place(cont); s.code.emit('ADD', i_r, i_r, one); s.code.emit('JMP', top); s.code.place(end)
+        level(0, sc)
+        if count_only: return R(out, 'N', F, E)
+        return R(out, ('Seq', elem[0] if elem[0] is not None else 'Any'), F, E)
+    # ------------------------------------------------------------ match
+    def x_match(self, e, sc):
+        has_fail = any(p[0][0] == 'fail' for p in e.arms)
+        code = sc.code
+        if has_fail:
+            fv, caps = self.lift_thunk(e.subject, sc)
+            s = self.call_lifted(fv, [], sc, thunk=True)
+            subj_t, subjF, subjE = s.t, s.F, s.E
+            val, ok = s.reg, s.ok
+        else:
+            s = self.expr(e.subject, sc); subj_t, subjF, subjE, val, ok = s.t, s.F, s.E, s.reg, None
+        res = code.reg(); end = code.label()
+        F, E = set(subjF), set(subjE); rt = None
+        handled, value_cover, seen_lits = set(), False, []
+        catch_all_fail = False
+        # failure arms
+        if has_fail:
+            vals = code.label(); code.emit('JT', ok, vals)
+            for pat, body, pos in e.arms:
+                if pat[0] != 'fail': continue
+                if catch_all_fail: self.err(pos, "unreachable arm after !_")
+                if pat[1] is None:
+                    catch_all_fail = True; handled |= set(subjF)
+                    a = self.expr_scope(body, sc.child()); F |= a.F; E |= a.E; rt = join(rt, a.t)
+                    code.emit('MOVE', res, a.reg); code.emit('JMP', end); break
+                if pat[1] not in subjF: self.err(pos, f"unreachable arm: the subject cannot fail !{pat[1]} (its failures: {sorted('!'+f for f in subjF) or 'none'})")
+                handled.add(pat[1])
+                t = code.reg(); code.emit('LINT', t, self.fcode(pat[1])); code.emit('EQ', t, t, val)
+                nxt = code.label(); code.emit('JF', t, nxt)
+                a = self.expr_scope(body, sc.child()); F |= a.F; E |= a.E; rt = join(rt, a.t)
+                code.emit('MOVE', res, a.reg); code.emit('JMP', end); code.place(nxt)
+            if not catch_all_fail: code.emit('RAISE', val)
+            code.place(vals)
+        F -= handled
+        # value arms
+        for pat, body, pos in e.arms:
+            kind = pat[0]
+            if kind == 'fail': continue
+            if value_cover: self.err(pos, "unreachable arm after a catch-all pattern")
+            inner = sc.child()
+            if kind in ('lit', 'litch'):
+                v = pat[1]
+                if kind == 'litch': lt = 'Ch'
+                elif isinstance(v, bool): lt = 'B'
+                elif isinstance(v, int): lt = 'N' if v >= 0 else 'I'
+                else: lt = TEXT
+                if not (sub(lt, subj_t) or (isnum(lt) and isnum(subj_t))) or (isint(subj_t) and lt == 'I' and subj_t in ('N', 'U8')):
+                    self.err(pos, f"pattern {v!r} is outside the subject's domain {show(subj_t)}")
+                if (kind, v) in seen_lits: self.err(pos, f"duplicate pattern {v!r}")
+                seen_lits.append((kind, v))
+                t = code.reg()
+                if lt == 'B': code.emit('LBOOL', t, int(v))
+                elif lt == 'Ch': code.emit('LCH', t, ord(v))
+                elif lt == TEXT: code.emit('LTXT', t, self.const(v))
+                else: code.emit('LINT', t, v)
+                c = code.reg(); code.emit('EQ', c, val, t); nxt = code.label(); code.emit('JF', c, nxt)
+                if lt == 'B' and e.subject.kind in ('cmp', 'and', 'or', 'not'):
+                    ge, ne = self.cond_facts(e.subject, sc, v)
+                    for g in ge: inner.facts.add_ge(g)
+                    for n in ne: inner.facts.add_ne(n)
+                a = self.expr_scope(body, inner); F |= a.F; E |= a.E; rt = join(rt, a.t)
+                code.emit('MOVE', res, a.reg); code.emit('JMP', end); code.place(nxt)
+                if subj_t == 'B' and {('lit', True), ('lit', False)} <= set(seen_lits): value_cover = True
+            else:
+                if kind == 'var':
+                    b = Bind(subj_t, val, self.fresh(), None); inner.env[pat[1]] = b
+                    if isint(subj_t):
+                        sl = self.lin(e.subject, sc)
+                        self.domain_facts(inner, subj_t, atom(b.atom))
+                        if sl is not None: inner.facts.add_eq(sl - atom(b.atom))
+                        for kk, v in seen_lits:
+                            if isinstance(v, int) and not isinstance(v, bool): inner.facts.add_ne(atom(b.atom) - const(v))
+                a = self.expr_scope(body, inner); F |= a.F; E |= a.E; rt = join(rt, a.t)
+                code.emit('MOVE', res, a.reg); code.emit('JMP', end); value_cover = True
+        if not value_cover:
+            self.err(e.pos, f"match does not cover all values of {show(subj_t)}: add a variable or '_' arm")
+        code.place(end)
+        return R(res, rt, F, E)
+    def expr_scope(self, body, sc):
+        return self.expr(body, sc)
+    # ------------------------------------------------------------ calls
+    def x_call(self, e, sc):
+        fn = e.fn
+        if fn in BUILTINS: return getattr(self, 'b_' + fn)(e, sc)
+        b = sc.env.get(fn)
+        if b is not None:
+            if b.fn is None: self.err(e.pos, f"'{fn}' is not a function")
+            args = [self.expr(a, sc) for a in e.args]
+            if isinstance(b.fn, ParamFn): return self.call_param(b, args, sc, e.pos)
+            return self.call_fnval(b.fn, args, sc, e.pos)
+        if fn not in self.defs: self.err(e.pos, f"unknown capability '{fn}' (not in the capability index)")
+        args = [self.expr(a, sc) for a in e.args]
+        types = []
+        for a in args:
+            if a.fn is None: types.append(a.t)
+            else:
+                key = a.fn.key if isinstance(a.fn, ParamFn) else self.fnkey(a.fn, sc)
+                types.append(('Fn', key))
+        sp, pts = self.spec(fn, types, e.pos)
+        for k, a in enumerate(args):              # function arguments: closures built here, compiled as the callee uses them
+            if a.fn is None or isinstance(a.fn, ParamFn): continue
+            d = self.demand.get(types[k][1])
+            if d is None:
+                a.reg = sc.code.reg(); sc.code.emit('LBOOL', a.reg, 0)     # never called by the callee
+            else:
+                fid, caps = d[0], self.captures(a.fn, sc)
+                a.reg = sc.code.reg(); sc.code.emit('CLOS', a.reg, fid, [b.reg for b in caps])
+        F = set().union(*[a.F for a in args]) | set(sp.F)
+        for name, ge, ne in sp.pre:
+            if not self.precondition_holds(fn, ge, ne, e.args, sc): F.add(name)
+        grp = self.scc.get(sc.owner)
+        if grp and fn in grp:
+            self.recursive_calls.append((sc.owner, fn, [self.lin(a, sc) for a in e.args], sc.facts.copy(), e.pos))
+        r = sc.code.reg(); sc.code.emit('CALLF', r, sp.fid, [a.reg for a in args])
+        return R(r, sp.result, F, set().union(*[a.E for a in args]) | set(sp.E))
+    def precondition_holds(self, fn, ge, ne, args, sc):
+        sub_map = {}
+        for i, a in enumerate(args):
+            sub_map[('p', fn, i)] = self.lin(a, sc)
+            sub_map[('len', ('p', fn, i))] = self.extent(a, sc)
+        def subst(l):
+            out = const(l.k)
+            for at, v in l.c.items():
+                rep = sub_map.get(at)
+                if rep is None: return None
+                out = out + rep.scale(v)
+            return out
+        for g in ge:
+            s = subst(g)
+            if s is None or not sc.facts.ge0(s): return False
+        for n in ne:
+            s = subst(n)
+            if s is None or not sc.facts.ne0(s): return False
+        return bool(ge or ne)
+    # lambdas are compiled as separate engine functions whose first parameters are their captures
+    def free_names(self, lam):
+        bound = set(lam.params); out = []
+        def walk(n, bound):
+            if isinstance(n, Node):
+                if n.kind == 'name' and n.name not in bound and n.name not in out: out.append(n.name)
+                if n.kind == 'call' and n.fn not in bound and n.fn not in out: out.append(n.fn)
+                if n.kind == 'lam': walk(n.body, bound | set(n.params)); return
+                if n.kind == 'comp':
+                    b2 = set(bound)
+                    for c in n.clauses:
+                        if c[0] == 'gen': walk(c[2], b2); b2.add(c[1])
+                        else: walk(c[1], b2)
+                    walk(n.head, b2); return
+                if n.kind == 'match':
+                    walk(n.subject, bound)
+                    for pat, body, _ in n.arms: walk(body, bound | ({pat[1]} if pat[0] == 'var' else set()))
+                    return
+                for v in n.f.values(): walk(v, bound)
+            elif isinstance(n, list):
+                b2 = set(bound)
+                for it in n:
+                    if isinstance(it, Node) and it.kind == 'bind': walk(it.expr, b2); b2.add(it.name)
+                    else: walk(it, b2)
+            elif isinstance(n, tuple):
+                for v in n: walk(v, bound)
+        walk(lam.body, bound)
+        return out
+    def lift_thunk(self, expr, sc):
+        lam = Node('lam', expr.pos, params=[], body=[Node('stmt', expr.pos, expr=expr)])
+        return FnVal(lam=lam, scope=sc), None
+    def call_lifted(self, fv, arg_types, sc, thunk=False, arg_regs=None):
+        """Compile fv for these argument types; return R with .reg holding the closure (or, for a thunk,
+        the TRYF result with .ok set)."""
+        if fv.defn is not None:
+            sp, _ = self.spec(fv.defn, arg_types, sc.code and 0)
+            r = sc.code.reg(); sc.code.emit('CLOS', r, sp.fid, [])
+            return R(r, sp.result, sp.Fall, sp.E)
+        lam, home = fv.lam, fv.scope
+        if home.code is not sc.code: self.err(lam.pos, "a function value must be used in the function that defines it")
+        caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
+        cap_binds = [home.env[n] for n in caps]
+        if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
+        code = FnCode(len(caps) + len(arg_types))
+        inner = Scope(self, code, sc.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, home.dims)
+        for i, (n, b) in enumerate(zip(caps, cap_binds)):
+            inner.env[n] = Bind(b.t, i, b.atom, b.fn)
+        for j, (p, t) in enumerate(zip(lam.params, arg_types)):
+            b = Bind(t, len(caps) + j, self.fresh()); inner.env[p] = b
+            if isint(t): self.domain_facts(inner, t, atom(b.atom))
+        if home.dims: self.err(lam.pos, "function values inside an observation selection are not supported")
+        r, _ = self.body(lam.body, inner)
+        code.emit('RET', r.reg)
+        fid = len(self.funcs); self.funcs.append(code)
+        if thunk:
+            out, ok = sc.code.reg(), sc.code.reg()
+            sc.code.emit('TRYF', out, ok, fid, [b.reg for b in cap_binds])
+            res = R(out, r.t, r.F, r.E); res.__class__ = R; res2 = type('T', (), {})()
+            res2.reg, res2.ok, res2.t, res2.F, res2.E = out, ok, r.t, r.F, r.E
+            return res2
+        out = sc.code.reg(); sc.code.emit('CLOS', out, fid, [b.reg for b in cap_binds])
+        return R(out, r.t, r.F, r.E)
+    def fnkey(self, fv, sc):
+        if fv.defn is not None: key = ('def', fv.defn)
+        else:
+            caps = [n for n in self.free_names(fv.lam) if n in fv.scope.env and fv.scope.env[n].reg is not None]
+            key = ('lam', id(fv.lam), tuple(fv.scope.env[n].t if not isinstance(fv.scope.env[n].t, tuple) or fv.scope.env[n].t[0] != 'Fn' else fv.scope.env[n].t for n in caps))
+        self.fnvals[key] = fv
+        return key
+    def captures(self, fv, sc):
+        if fv.defn is not None: return []
+        if fv.scope.code is not sc.code: self.err(fv.lam.pos, "a function value must be passed on in the function that defines it")
+        return [fv.scope.env[n] for n in self.free_names(fv.lam) if n in fv.scope.env and fv.scope.env[n].reg is not None]
+    def lift(self, fv, arg_types):
+        """Compile a function value for these argument types without building a closure: (fid, R)."""
+        if fv.defn is not None:
+            sp, _ = self.spec(fv.defn, arg_types, 0)
+            return sp.fid, R(None, sp.result, sp.Fall, sp.E)
+        mark = None
+        lam, home = fv.lam, fv.scope
+        caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
+        if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
+        code = FnCode(len(caps) + len(arg_types))
+        inner = Scope(self, code, home.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, None)
+        for i, n in enumerate(caps):
+            b = home.env[n]; inner.env[n] = Bind(b.t, i, b.atom, b.fn)
+        for j, (p, t) in enumerate(zip(lam.params, arg_types)):
+            b = Bind(t, len(caps) + j, self.fresh()); inner.env[p] = b
+            if isint(t): self.domain_facts(inner, t, atom(b.atom))
+        r, _ = self.body(lam.body, inner)
+        code.emit('RET', r.reg)
+        fid = len(self.funcs); self.funcs.append(code)
+        return fid, r
+    def call_param(self, b, args, sc, pos):
+        fv = self.fnvals[b.fn.key]
+        types = tuple(a.t for a in args)
+        fid, r = self.lift(fv, list(types))
+        old = self.demand.get(b.fn.key)
+        if old is not None and old[1] != types:
+            self.err(pos, "a function value passed to a definition must always be called with the same argument domains")
+        self.demand[b.fn.key] = (fid, types)
+        out = sc.code.reg(); sc.code.emit('CALL', out, b.reg, [a.reg for a in args])
+        return R(out, r.t, set(r.F).union(*[a.F for a in args]), set(r.E).union(*[a.E for a in args]))
+    def call_fnval(self, fv, args, sc, pos):
+        c = self.call_lifted(fv, [a.t for a in args], sc)
+        r = sc.code.reg(); sc.code.emit('CALL', r, c.reg, [a.reg for a in args])
+        return R(r, c.t, set(c.F).union(*[a.F for a in args]), set(c.E).union(*[a.E for a in args]))
+    def fnarg(self, e, sc):
+        a = self.expr(e, sc)
+        if a.fn is None: self.err(e.pos, "expected a function value (x -> …)")
+        return a.fn
+    # ------------------------------------------------------------ built-in capabilities
+    def need_args(self, e, n):
+        if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
+    def b_even(self, e, sc):
+        self.need_args(e, 1); a = self.expr(e.args[0], sc)
+        if not isint(a.t): self.err(e.pos, f"even expects an integer, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('EVEN', r, a.reg); return R(r, 'B', a.F, a.E)
+    def b_len(self, e, sc):
+        self.need_args(e, 1)
+        if e.args[0].kind == 'comp': return self.x_comp(e.args[0], sc, count_only=True)
+        a = self.expr(e.args[0], sc)
+        if not (isinstance(a.t, tuple) and a.t[0] == 'Seq'): self.err(e.pos, f"len expects a sequence, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('LEN', r, a.reg); return R(r, 'N', a.F, a.E)
+    def b_fold(self, e, sc):
+        self.need_args(e, 3)
+        s0 = self.expr(e.args[0], sc); xs = self.expr(e.args[1], sc); fv = self.fnarg(e.args[2], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"fold runs over a sequence, got {show(xs.t)}")
+        st = s0.t; mark = len(sc.code.ins); nf = len(self.funcs)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            c = self.call_lifted(fv, [st, xs.t[1]], sc)
+            nst = join(st, c.t)
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "fold state domain keeps growing (manual 8c): annotate the initial state with s0 : T")
+        code = sc.code
+        s = code.reg(); code.emit('MOVE', s, s0.reg)
+        n = code.reg(); code.emit('LEN', n, xs.reg); i = code.reg(); code.emit('LINT', i, 0)
+        one = code.reg(); code.emit('LINT', one, 1)
+        top, end = code.label(), code.label(); code.place(top)
+        t = code.reg(); code.emit('LT', t, i, n); code.emit('JF', t, end)
+        x = code.reg(); code.emit('IDX', x, xs.reg, i)
+        code.emit('CALL', s, c.reg, [s, x]); code.emit('ADD', i, i, one); code.emit('JMP', top); code.place(end)
+        return R(s, st, s0.F | xs.F | c.F, s0.E | xs.E | c.E)
+    def b_until(self, e, sc):
+        self.need_args(e, 4)
+        pv = self.fnarg(e.args[0], sc); sv = self.fnarg(e.args[1], sc)
+        s0 = self.expr(e.args[2], sc); m = self.expr(e.args[3], sc)
+        if not sub(m.t, 'N'): self.err(e.pos, f"until's maximum must be N, got {show(m.t)}")
+        st = s0.t; mark = len(sc.code.ins); nf = len(self.funcs)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            pc = self.call_lifted(pv, [st], sc)
+            if pc.t != 'B': self.err(e.pos, f"until's condition must return B, got {show(pc.t)}")
+            stc = self.call_lifted(sv, [st], sc)
+            nst = join(st, stc.t)
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "until state domain keeps growing (manual 8c): annotate the initial state")
+        code = sc.code
+        s = code.reg(); code.emit('MOVE', s, s0.reg); i = code.reg(); code.emit('LINT', i, 0)
+        one = code.reg(); code.emit('LINT', one, 1)
+        top, done, bound = code.label(), code.label(), code.label(); code.place(top)
+        c = code.reg(); code.emit('CALL', c, pc.reg, [s]); code.emit('JT', c, done)
+        q = code.reg(); code.emit('EQ', q, i, m.reg); code.emit('JT', q, bound)
+        code.emit('CALL', s, stc.reg, [s]); code.emit('ADD', i, i, one); code.emit('JMP', top)
+        code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
+        return R(s, st, s0.F | m.F | pc.F | stc.F | {'Bound'}, s0.E | m.E | pc.E | stc.E)
+    def b_sort(self, e, sc):
+        self.need_args(e, 2)
+        kv = self.fnarg(e.args[0], sc); xs = self.expr(e.args[1], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"sort needs a sequence, got {show(xs.t)}")
+        k = self.call_lifted(kv, [xs.t[1]], sc)
+        if not (isnum(k.t) or k.t == TEXT or k.t == 'Ch'): self.err(e.pos, f"sort keys must be numbers or Text, got {show(k.t)}")
+        r = sc.code.reg(); sc.code.emit('SORT', r, k.reg, xs.reg)
+        return R(r, xs.t, xs.F | k.F, xs.E | k.E)
+    def b_sample(self, e, sc):
+        self.need_args(e, 2); xs = self.expr(e.args[0], sc); n = self.expr(e.args[1], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"sample needs a sequence, got {show(xs.t)}")
+        if not sub(n.t, 'N'): self.err(e.pos, f"sample count must be N, got {show(n.t)}")
+        F = set(xs.F | n.F | {'Deny'})
+        ext = self.extent(e.args[0], sc)
+        if not (ext is not None and sc.facts.ge0(ext - const(1))) and not (self.lin(e.args[1], sc) is not None and not self.lin(e.args[1], sc).c and self.lin(e.args[1], sc).k == 0):
+            F.add('Empty')
+        r = sc.code.reg(); sc.code.emit('SAMP', r, xs.reg, n.reg)
+        return R(r, xs.t, F, xs.E | n.E | {'@Rnd'})
+    def b_shuffle(self, e, sc):
+        self.need_args(e, 1); xs = self.expr(e.args[0], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"shuffle needs a sequence, got {show(xs.t)}")
+        r = sc.code.reg(); sc.code.emit('SHUF', r, xs.reg)
+        return R(r, xs.t, xs.F | {'Deny'}, xs.E | {'@Rnd'})
+    # ------------------------------------------------------------ observation
+    def x_obsdim(self, e, sc):
+        if e.dev == 'In':
+            if e.dim not in ('line', 'secret'): self.err(e.pos, f"@In observes .line or .secret, not .{e.dim}")
+            r = sc.code.reg(); sc.code.emit('INLINE' if e.dim == 'line' else 'INSECRET', r)
+            return R(r, TEXT, {'Deny', 'Empty', 'Parse'}, {'@In'})
+        if e.dim not in ('w', 'h'): self.err(e.pos, f"devices have dimensions w and h, not {e.dim}")
+        self.device(e.dev, sc, e.pos, 'Scr')
+        w, h = sc.code.reg(), sc.code.reg(); sc.code.emit('SBEG', w, h); sc.code.emit('SEND')
+        return R(w if e.dim == 'w' else h, 'N', {'Deny'}, {'@Scr'})
+    def device(self, name, sc, pos, want=None):
+        if name == 'Rnd': kind = 'Rnd'
+        elif name == 'scr0': kind = 'Scr'
+        else:
+            b = sc.env.get(name)
+            if not b or not (isinstance(b.t, tuple) and b.t[0] == 'Dev'): self.err(pos, f"'{name}' is not a device")
+            kind = b.t[1]
+        if want and kind != want: self.err(pos, f"expected a {want} device, got {kind}")
+        return kind
+    def x_observe(self, e, sc):
+        kind = self.device(e.dev, sc, e.pos)
+        code = sc.code
+        if kind == 'Rnd':
+            if len(e.sel) != 1: self.err(e.pos, "@Rnd[n] takes a count")
+            n = self.expr(e.sel[0], sc)
+            if not sub(n.t, 'N'): self.err(e.pos, f"@Rnd[n] needs n : N, got {show(n.t)}")
+            r = code.reg(); code.emit('RND', r, n.reg); return R(r, BYTES, n.F | {'Deny'}, n.E | {'@Rnd'})
+        if kind != 'Scr': self.err(e.pos, f"cannot observe {kind}")
+        w, h = code.reg(), code.reg(); code.emit('SBEG', w, h)
+        snap = self.fresh('snap')
+        inner = sc.child(); inner.dims = (e.dev, snap, w, h)
+        W, H = atom(('dim', snap, 'w')), atom(('dim', snap, 'h'))
+        inner.facts.add_ge(W); inner.facts.add_ge(H); inner.facts.add_ge(atom(('mul',) + tuple(sorted([('dim', snap, 'w'), ('dim', snap, 'h')], key=repr))))
+        parts = [self.expr(p, inner) for p in e.sel]
+        F = set().union(*[p.F for p in parts]) | {'Deny'}; E = set().union(*[p.E for p in parts]) | {'@Scr'}
+        r = code.reg(); proven = False
+        if len(parts) == 2:
+            seqs = [isinstance(p.t, tuple) and p.t[0] == 'Seq' for p in parts]
+            if all(seqs):
+                if not all(e.sel[k].kind == 'range' and e.sel[k].step is None for k in (0, 1)):
+                    self.err(e.pos, "a region selection is two ranges a..b, c..d")
+                regs = []
+                for k in (0, 1):
+                    lo = self.expr(e.sel[k].lo, inner); hi = self.expr(e.sel[k].hi, inner); regs += [lo.reg, hi.reg]
+                code.emit('SREG', r, *regs)
+                proven = all(self.in_bounds(e.sel[k].lo, e.sel[k].hi, (W if k == 0 else H) - const(1), inner) for k in (0, 1))
+                t = ('Seq', RGB)
+            elif not any(seqs) and all(isint(p.t) for p in parts):
+                one = code.reg()
+                tmp = code.reg(); code.emit('SREG', tmp, parts[0].reg, parts[0].reg, parts[1].reg, parts[1].reg)
+                zero = code.reg(); code.emit('LINT', zero, 0); code.emit('IDX', r, tmp, zero)
+                proven = self.in_bounds(e.sel[0], e.sel[0], W - const(1), inner) and self.in_bounds(e.sel[1], e.sel[1], H - const(1), inner)
+                t = RGB
+            else: self.err(e.pos, "a selection is a region (two ranges), a position (x, y), or one index sequence")
+        else:
+            p = parts[0]
+            WH = atom(('mul',) + tuple(sorted([('dim', snap, 'w'), ('dim', snap, 'h')], key=repr)))
+            if isinstance(p.t, tuple) and p.t[0] == 'Seq' and isint(p.t[1]):
+                code.emit('SIDX', r, p.reg); t = ('Seq', RGB)
+                s = e.sel[0]
+                if s.kind == 'range': proven = self.in_bounds(s.lo, s.hi, WH - const(1), inner)
+            elif isint(p.t):
+                tmp = code.reg(); code.emit('SEQ', tmp, [p.reg]); code.emit('SIDX', tmp, tmp)
+                zero = code.reg(); code.emit('LINT', zero, 0); code.emit('IDX', r, tmp, zero); t = RGB
+                proven = self.in_bounds(e.sel[0], e.sel[0], WH - const(1), inner)
+            else: self.err(e.pos, "a flat selection is a sequence of indices")
+        code.emit('SEND')
+        if not proven: F.add('Oob')
+        return R(r, t, F, E)
+    def in_bounds(self, lo, hi, maxv, sc):
+        a, b = self.lin(lo, sc), self.lin(hi, sc)
+        return a is not None and b is not None and sc.facts.ge0(a) and sc.facts.ge0(maxv - b)
+    # ------------------------------------------------------------ recursion measures
+    def check_measures(self):
+        by_group = {}
+        for caller, callee, args, facts, pos in self.recursive_calls:
+            by_group.setdefault(self.scc[caller], []).append((caller, callee, args, facts, pos))
+        for grp, calls in by_group.items():
+            n = min(len(self.defs[d].params) for d in grp)
+            ok_pos = None
+            for p in range(n):
+                good = True
+                for caller, callee, args, facts, pos in calls:
+                    a = args[p]; P = atom(('p', caller, p))
+                    if a is None or not facts.ge0(a) or not facts.ge0(P - a - const(1)): good = False; break
+                if good: ok_pos = p; break
+            if ok_pos is None:
+                caller, callee, _, _, pos = calls[0]
+                self.err(pos, f"recursion through {', '.join(sorted(grp))} has no strictly decreasing N measure (manual 8): use until")
+    # ------------------------------------------------------------ program
+    def compile(self):
+        if 'main' not in self.user: raise CompileError("no 'main' definition")
+        if self.defs['main'].params: self.err(self.defs['main'].pos, "main takes no parameters")
+        self.spec('main', [], 0)
+        for name in sorted(self.user):          # check every fully typed definition, used or not
+            d = self.defs[name]
+            if name != 'main' and all(ann is not None for _, ann, _ in d.params):
+                self.spec(name, [self.tyann(ann, p) for _, ann, p in d.params], d.pos)
+        self.check_measures()
+        main_fid = self.specs[('main', ())].fid
+        out = bytearray(b'AXM\x02') + uv(2)
+        funcs = [f.assemble() for f in self.funcs]
+        names = {n: self.const('!' + n) for n in self.fails}
+        out += uv(len(self.consts))
+        for s in self.consts:
+            b = s.encode('utf-8'); out += uv(len(b)) + b
+        out += uv(len(self.fails)) + b''.join(uv(c) + uv(names[n]) for n, c in self.fails.items())
+        out += uv(len(funcs))
+        for f, code in zip(self.funcs, funcs):
+            out += uv(f.nparams) + uv(f.nregs) + uv(len(code)) + code
+        out += uv(main_fid)
+        return bytes(out)
+    def review(self):
+        lines = []
+        for key in self.order:
+            name, pts = key
+            if name not in self.user: continue
+            sp = self.specs[key]
+            F = sorted('!' + f for f in sp.F) + [f"!{n} (unless the call proves its need)" for n, _, _ in sp.pre if n not in sp.F]
+            lines.append(f"  {name}({', '.join(show(t) for t in pts)}) : {show(sp.result)}   F {{{', '.join(F)}}}   E {{{', '.join(sorted(sp.E))}}}")
+        return lines
+
+def main(argv):
+    args = [a for a in argv[1:] if not a.startswith('--')]
+    if len(args) != 3 or args[1] != '-o':
+        print("usage: axc.py source.axc -o program.axiom [--review]", file=sys.stderr); return 2
+    src = open(args[0], encoding='utf-8').read()
+    try:
+        c = Compiler(src); code = c.compile()
+    except CompileError as e:
+        print(f"{args[0]}: {e}", file=sys.stderr); return 1
+    open(args[2], 'wb').write(code)
+    for w in c.warnings: print(f"{args[0]}: warning: {w}", file=sys.stderr)
+    if '--review' in argv:
+        print('\n'.join(c.review())); print(f"  {len(code)} bytes, {len(c.funcs)} engine functions")
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

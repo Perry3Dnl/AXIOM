@@ -23,10 +23,18 @@ typedef int (*AxEntropy)(void *context, unsigned char *buffer, size_t length);
 typedef int (*AxScreenBegin)(void *context, size_t *width, size_t *height);
 typedef int (*AxScreenRead)(void *context, size_t x, size_t y, size_t w, size_t h, unsigned char *rgb);
 typedef void (*AxScreenEnd)(void *context);
+/* read_line: read one line of user input (without its line ending) into a malloc'ed buffer.
+   Return 1 with the line, 0 at end of input, -1 if input is not available. Output written so far
+   must be visible before the host waits (flush). */
+typedef int (*AxReadLine)(void *context, unsigned char **line, size_t *length);
 typedef struct {
     AxWriteText write_text; void *context;
     AxEntropy entropy;
     AxScreenBegin screen_begin; AxScreenRead screen_read; AxScreenEnd screen_end;
+    AxReadLine read_line;
+    AxReadLine read_secret;   /* like read_line, but typing is not shown */
+    /* write_file: replace the whole file at path (UTF-8, NUL-free) with the bytes; 1 ok, 0 I/O failure, -1 denied */
+    int (*write_file)(void *context, const char *path, const unsigned char *bytes, size_t length);
 } AxHost;
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */

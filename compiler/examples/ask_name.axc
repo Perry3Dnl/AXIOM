@@ -1,0 +1,4 @@
+main =
+  >Out "What's your name? ";
+  name = @In.line;
+  >Out "Hello " ++ name ++ "!\n"

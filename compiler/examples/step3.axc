@@ -1,0 +1,21 @@
+lum(c:Rgb) = (c.r*299 + c.g*587 + c.b*114) / 1000
+evenpx(s:Scr) = @s[0..s.w*s.h-1 by 2]
+spot(s:Scr, x:N, y:N) = mean([lum(c) | c <- @s[x..x+2, y..y+2]])
+px(s:Scr, x:N, y:N) = @s[x, y]
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+rnd_number(n:N) = need n > 0 !Empty; sample("123456789", 1) ++ sample("0123456789", n - 1)
+show(x) = >Out enc(Dec, x)
+main =
+  p = evenpx(scr0);
+  >Out "screen " ++ enc(Dec, @scr0.w) ++ "x" ++ enc(Dec, @scr0.h) ++ "   evenpx count = " ++ enc(Dec, len(p));
+  >Out "   sum r = " ++ enc(Dec, sum([c.r | c <- p])) ++ "  sum g = " ++ enc(Dec, sum([c.g | c <- p])) ++ "  sum b = " ++ enc(Dec, sum([c.b | c <- p])) ++ "\n";
+  q = px(scr0, 5, 7);
+  >Out "px(5,7) = " ++ enc(Dec, q.r) ++ "," ++ enc(Dec, q.g) ++ "," ++ enc(Dec, q.b) ++ "   spot(10,20) = " ++ enc(Dec, spot(scr0, 10, 20)) ++ "\n";
+  (spot(scr0, 62, 0) ? v → >Out "?" | !Oob → >Out "spot(62,0) = !Oob (region leaves the 64-wide screen)\n");
+  >Out "password: " ++ password() ++ "\n";
+  >Out "password: " ++ password() ++ "\n";
+  >Out "rnd_number(20): " ++ rnd_number(20) ++ "\n";
+  >Out "@Rnd[8] bytes: " ++ join([enc(Dec, b) | b <- @Rnd[8]], " ") ++ "\n"

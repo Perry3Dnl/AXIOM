@@ -1,0 +1,25 @@
+scale(n:I) = n % 50 == 0 ? true → n*3 | false → n*2
+balance(start:N, tx:Seq[I]) = fold(start, tx, (b, t) -> need b + t >= 0 !Overdraft; b + t)
+fact(n:N) = n ? 0 → 1 | m → m * fact(m - 1)
+ev(n:N) = n ? 0 → true  | m → od(m - 1)
+od(n:N) = n ? 0 → false | m → ev(m - 1)
+collatz(n:N) =
+  need n > 0 !Domain;
+  r = until(s -> s.v == 1,
+            s -> {v: (s.v % 2 == 0 ? true → s.v // 2 | false → 3*s.v + 1), k: s.k + 1},
+            {v:n, k:0}, 10000);
+  r.k
+show(x) = >Out enc(Dec, x); >Out "\n"
+main =
+  >Out "scale(100) = ";  show(scale(100));
+  >Out "scale(7) = ";    show(scale(7));
+  >Out "scale(-100) = "; show(scale(-100));
+  >Out "fact(25) = ";    show(fact(25));
+  >Out "ev(3) = ";       >Out enc(BoolText, ev(3)); >Out "\n";
+  >Out "collatz(6) = ";  show(collatz(6));
+  >Out "collatz(27) = "; show(collatz(27));
+  >Out "balance(10, [-5, 3, 4]) = "; show(balance(10, [-5, 3, 4]));
+  >Out "1/3 + 1/6 = ";   show(1/3 + 1/6);
+  >Out "-7 // 2, -7 % 2 = "; >Out enc(Dec, -7 // 2); >Out ", "; show(-7 % 2);
+  balance(10, [-5, 3, -9]) ? v → show(v) | !Overdraft → >Out "balance(10, [-5, 3, -9]) = !Overdraft (caught)\n";
+  >Out "now uncaught: "; show(balance(10, [-5, 3, -9]))

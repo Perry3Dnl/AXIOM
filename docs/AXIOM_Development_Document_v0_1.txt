@@ -1,0 +1,403 @@
+AXIOM Development Document
+
+Version 0.1   |   30 November 2026
+
+AXIOM is a proposed programming and execution system for an AI trained specifically to use it. Programs will be represented directly through machine-oriented instructions and contracts, with consistent execution across supported platforms. Human-readable source code is not a required intermediate representation.
+
+This document records the project direction and remaining foundation work. Native prototypes now implement scattered-block memory, a loader, a small capability registry, typed validation, and shared instruction execution. Experimental binary format 1 executes unchanged application bytes. Windows adapter source is available but unverified; general arithmetic, collections, compilation, and trained AI integration remain unfinished.
+
+Purpose and motivation
+
+The starting observation was repeated work across websites and programs. Different source files often express the same capabilities and structures. The goal is to avoid repeatedly generating those implementations and to investigate a representation that is efficient for AI generation and machine execution.
+
+Compressing files, reducing source characters, reducing model tokens, and reducing execution work are different goals. A smaller numeric encoding does not by itself demonstrate faster generation or execution. AXIOM must measure these separately.
+
+Design commitments
+
+The target author is an AI trained on AXIOM. Human naming conventions and familiar syntax are optional.
+
+Programs are expressed directly in AXIOM. Generating C#, JavaScript, or Lua and translating it is not the intended authoring path.
+
+Numeric operation identities have precise semantics. Renaming existing syntax is insufficient as a design method.
+
+Choose useful computational units from the required behavior. Do not assume that existing loops, statements, or arithmetic expressions are compulsory units.
+
+Do not introduce execution schedules, wrappers, loops, or functions unless the requested behavior requires them.
+
+Use portable platform adapters and explicit instruction contracts. Avoid unnecessary chains of abstractions.
+
+Decision status
+
+Agreed direction means a principle accepted in the discussion. Proposed means a mechanism suggested for development but still subject to review. Provisional means a starting inventory rather than a frozen specification. Illustrative numeric IDs from earlier examples are not assigned opcodes.
+
+Architecture and instruction contracts
+
+The agreed architecture uses one virtual processor with an extensible instruction set. Platform-specific implementations preserve AXIOM semantics. These are responsibilities within the system, not a requirement for a stack of nested source languages.
+
+Component	Responsibility
+
+AXIOM Core	Execution rules, value handling, memory ownership, and platform integration.
+
+Virtual processor	Accept programs, maintain execution state, validate instructions, dispatch work, and report completion or faults.
+
+AXIOM Instructions	The supported operation identities and their precise contracts.
+
+Platform adapter or backend	Implement supported operations and external services for a target processor and operating system.
+
+
+
+Instruction definitions
+
+An instruction definition identifies an operation independently of its implementation. The registry associates its ID with the contract and an executable implementation or compilation route.
+
+Contract field	Required information
+
+Permanent ID	A numeric identity whose existing meaning remains stable.
+
+Inputs and outputs	Accepted and produced value types and relevant constraints.
+
+Effects	Memory mutation, ownership changes, control flow, and external effects.
+
+Behavior and faults	Exact results and defined failure conditions.
+
+Lifetime rules	Borrowed access, allocation ownership, and any ownership transfer.
+
+Compatibility	Required capabilities or instruction-set version.
+
+
+
+Program records reference instructions and provide the inputs, destinations, and choices that vary. Predictable information belongs in the contract and should not be repeated at every invocation. The exact binary layout and whether programs use streams, graphs, or a mixture remain open.
+
+Portability and extension
+
+The AI need not emit human-readable assembly. A backend may translate AXIOM directly into native machine instructions, or a runtime may execute it. The choice remains open. Files, networking, graphics, and input also require defined platform interfaces.
+
+Adding an instruction within the existing execution model should not require redesigning the dispatcher. A capability that changes that model may require a core extension. Unsupported capabilities must be detected rather than silently misinterpreted.
+
+Current feature inventory
+
+The following base inventory is provisional. It records available design candidates; it does not require every higher behavior to be expanded into these operations in the generated program. No opcode widths or numeric assignments are final.
+
+Feature	Intended behavior
+
+Constant	Supply a literal value.
+
+Copy	Copy a value between working locations; ownership effects still need definition.
+
+Load and Store	Read or write valid managed memory.
+
+Add and Subtract	Perform numeric addition and subtraction.
+
+Multiply and Divide	Perform numeric multiplication and division.
+
+Compare	Test equality and numeric ordering.
+
+Evenness	Directly test whether an integer is even.
+
+Bit operations	AND, OR, XOR, and shifts; encoding remains open.
+
+Jump and Branch	Change execution position unconditionally or conditionally, where required.
+
+Call and Return	Invoke an operation sequence and return its result, where required.
+
+Allocate and Free	Reserve and release memory under enforced lifetime rules.
+
+Host call	Request a defined external service such as file access or networking.
+
+Halt	End execution.
+
+
+
+Evenness as a direct feature
+
+Evenness was explicitly accepted as a useful direct capability. It accepts an integer and produces a Boolean. Zero and negative even integers are included. It requires no externally visible effects, ownership transfer, or separate heap allocation for its result.
+
+The AI should select this feature when the task calls for it, without rebuilding an evenness test from remainder and equality instructions. A constant input may also permit the execution system to determine the result before runtime.
+
+Features not yet adopted
+
+Collection-wide application, reductions, ordered state transitions, instruction graphs, and periodic scaling were explored. They remain proposals, not approved additions. In particular, the periodic-scaling instruction and the node-by-node arithmetic translation did not resolve the underlying representation question.
+
+Memory allocation and reuse
+
+The agreed memory direction is to release storage logically: mark it reusable without erasing its old contents, and overwrite it when new data is written. AXIOM must implement this policy and its ownership rules; it does not rely on an existing managed framework to provide them.
+
+Availability bitmap
+
+For a fixed-size allocation unit, one bit can record availability: 0 means available and 1 means allocated. Larger allocations may occupy multiple units. Allocation sizes, owners, allocation boundaries, and reference validity need separate metadata.
+
+The bitmap records reusable blocks. An ordered block map preserves each allocation's logical order even when its blocks are scattered. Ownership establishes when storage can be released. A free-block stack avoids scanning the full bitmap to find space. No tracing collection pass is required for ordinary resize or release.
+
+Declared lifetimes
+
+Lifetime category	Release boundary
+
+Operation	When the operation finishes, unless ownership has been transferred.
+
+Scope	When a defined group of operations ends.
+
+Transferred	The recipient becomes responsible for the allocation.
+
+Persistent	When its explicit owner releases it; this does not imply disk persistence.
+
+
+
+Lifetime information can accompany an operation or allocation when needed. Fixed contract rules should supply defaults. Long-lived and short-lived are insufficient on their own: a lifetime needs an enforceable boundary or owner.
+
+Safe reuse
+
+Data that escapes an operation must survive that operation. AXIOM must transfer ownership, allocate into the destination lifetime, copy the data, or reject the escape. It must prevent an old reference from accessing a block after reassignment.
+
+The prototype enforces write-before-read with initialization metadata. New or re-exposed bytes cannot be read until written, even though payload bytes are not erased. This costs one bit per payload byte in the prototype, separately from block availability. External interfaces may require additional initialization guarantees.
+
+Unresolved allocation work
+
+The prototype supports configurable blocks, scattered byte allocations, local resize, and defined pool-exhaustion failures. Growth does not require contiguous free space, but partial blocks and metadata still cost space. Region ownership, arena expansion, shared ownership, numeric storage, and performance remain open. Concurrent execution is deferred.
+
+Values references and ownership
+
+Stable allocation identities and ordered scattered blocks are now the adopted memory direction. A native prototype exercises handles, generation checks, byte access, and resize. Contract-driven ownership and the value layer remain proposals. Performance has not been benchmarked.
+
+Values and working slots
+
+Small values such as integers and Booleans should travel directly or through working slots, rather than requiring individual heap allocations. Collections, strings, and larger structures use managed allocations. The numeric type system and representations remain open.
+
+Allocation references
+
+A managed reference identifies an allocation entry and its generation. That entry maps logical offsets to ordered physical blocks. Growing or shrinking the same live allocation preserves the handle and retained block locations. Releasing and reusing the identity changes its generation, allowing stale references to be rejected.
+
+The prototype validates bounds and initialization and retires an identity rather than wrapping an exhausted generation counter. Handles are scoped to one pool. Subrange lifetimes and static elimination of proven-redundant checks remain open; concurrency is deferred.
+
+Ownership and access
+
+Relationship	Permission or responsibility
+
+Owner	Controls lifetime and may transfer ownership under defined rules.
+
+Read access	Observes data during an allowed lifetime.
+
+Write access	Modifies data under defined exclusivity or synchronization rules.
+
+
+
+Passing an input does not automatically transfer ownership. An operation receives the access it needs. The exact treatment of multiple readers, writers, aliases, and shared owners is still to be designed.
+
+Temporary regions and escaping results
+
+Scattered-block allocations can grow and shrink independently. Ownership boundaries must still determine when allocations expire. Grouping them into operation or scope regions is optional and remains open; escaping results must retain or transfer the correct allocation without keeping unrelated data alive.
+
+Proposed lifecycle
+
+Reserve blocks and mark them allocated. Associate the allocation with an owner. Validate accesses and ownership transfers. At the end of the enforced lifetime, invalidate old references and mark eligible blocks available. Reuse storage without erasure, while enforcing initialization before reading.
+
+Reference invalidation, metadata changes, and reuse must have a defined ordering. Concurrent execution must not observe a partially released or reassigned allocation.
+
+Design lessons from the worked examples
+
+Requested behavior determines scope
+
+Hello-world comparisons showed that source length depends on syntax, formatting, boilerplate, and string content. Character counts do not establish runtime efficiency or model token cost. Those comparisons were exploratory rather than a specification for AXIOM.
+
+The later numeric example required doubling a number, except that exact multiples of 50 are tripled. The final C# expression was:
+
+number *= number % 50 == 0 ? 3 : 2;
+
+No loop, method wrapper, invocation schedule, or logging was required. The earlier interpretation of "50-ish" as a tolerance range was replaced by exact divisibility. This correction must carry forward into future examples.
+
+Behavior before encoding
+
+Replacing each arithmetic symbol with a numeric opcode is one encoding strategy, but it does not establish that those symbols are the right computational units for AXIOM. Likewise, a compact special instruction for one example is not automatically a useful foundation.
+
+The evenness discussion established a concrete case for a direct capability. The complete representation of the conditional scaling example remains unresolved; it should not be presented as a settled periodic-scaling primitive or a settled arithmetic graph.
+
+Iteration is also a design question
+
+A foreach-like traversal must not be introduced merely because another language has it. Examine the task: independent outputs, an accumulated result, ordered state changes, and external side effects impose different requirements. Dependencies and observable ordering cannot be erased by changing syntax.
+
+Neither a collection map nor a dependency graph has been adopted as the universal program model. These are candidates to evaluate. The execution system still needs sufficient computational information to carry out the requested behavior without guessing an unspecified algorithm.
+
+Representation and training must be evaluated together
+
+The target model would be trained on AXIOM. Existing language-model familiarity should not dictate its format. Numeric IDs, tokenizer design, output constraints, and training examples must be considered together. Short decimal strings are not necessarily compact model tokens, and binary compactness is a separate measurement.
+
+Human explanations are useful during development. A human-readable translation is not required in the program execution path. Automated validation, tests, and structured faults remain necessary regardless of whether humans inspect the underlying representation.
+
+Open decisions and development sequence
+
+Decision	What must be established
+
+Computational units	Which behavior families merit direct instructions and which remain compositions.
+
+Program representation	Stream, graph, or mixed structure; dependency and effect encoding.
+
+Binary format	Instruction IDs, field lengths, constants, references, byte order, and compatibility.
+
+Numeric semantics	Types, overflow, division, conversions, and floating-point rules.
+
+Execution semantics	Evaluation order, termination, faults, concurrency, and cancellation.
+
+Memory specification	Ownership, sharing, initialization, regions, allocation layout, and reuse.
+
+Platform strategy	First target; interpreter, compiler, or both; host service contracts.
+
+AI integration	Training vocabulary, data, generation format, and repair feedback.
+
+
+
+Proposed first implementation
+
+Specify integer and Boolean values, working references, and a minimal instruction contract.
+
+Implement a single-target processor accepting a constant, invoking evenness, and returning its Boolean result. This validates dispatch and value flow; it does not exercise managed allocation.
+
+Add one separate allocation test covering ownership transfer, logical release, stale references, and reuse without reading previous contents.
+
+Use measured results to revise the format before broadening the instruction set or adding targets.
+
+Measurements and acceptance
+
+Check semantic correctness and defined fault behavior first. Separately measure encoded program size, model output tokens, generation latency, repair rate, execution time, and memory overhead. Compare against meaningful baselines using the same task and behavior.
+
+A direct instruction may improve program representation without becoming a single hardware instruction. Any claim of speed, reliability, or compression improvement remains unproven until measured. The design should retain the freedom to change when evidence disagrees with a proposal.
+
+Continuation checkpoint
+
+AXIOM has an agreed purpose, a portable architecture direction, provisional instructions including evenness, and an adopted scattered-block memory direction with a tested native prototype. A precise value layer, lifetime engine, and calculator division contract remain next. Earlier numeric opcode examples remain illustrative.
+
+Stack flow and implementation outlook
+
+Blue boxes show the design direction or unverified host work. Green identifies locally tested memory and execution prototypes; amber shows future work. Gray identifies the existing platform. The complete language remains unfinished. Arrows show responsibilities and flow, not source translation layers.
+
+Solid arrows show the main program path. Dashed arrows show supporting contracts or service relationships. The dotted link marks tentative extensions, not required execution stages.
+
+Memory and a minimal instruction processor now run together. The Linux console host is tested. Windows adapter source and a build script are provided; Windows compilation and execution remain unverified. Next are Windows verification, numeric arithmetic, and executable collection definitions. Multiprocessing is deferred.
+
+Scattered block memory design update
+
+Adopted direction on 30 November 2026: each allocation has a stable identity and an ordered map of blocks. Physical adjacency is optional. Other live allocations do not have to move when one value grows or shrinks.
+
+Growth and shrink
+
+Growth claims enough free blocks and appends them to the allocation map. Existing payload blocks remain in place. The map metadata itself may need more capacity and may move. Shrinking releases whole trailing blocks immediately by updating availability metadata and the free stack. A partially occupied final block remains owned.
+
+Shrinking updates logical length. Removed bytes in a retained block are marked uninitialized, so growing the allocation again cannot reveal its old truncated contents. Payload bytes are not erased. New blocks likewise begin logically uninitialized.
+
+No collection pass during resize
+
+The allocator already knows which blocks belong to the allocation. It touches those blocks and its own bookkeeping rather than discovering dead objects across all allocations. Free-block and free-slot stacks avoid a whole-pool search during normal allocation. Explicit pool construction and destruction may traverse metadata; they are not liveness collection.
+
+Stable identity and safe access
+
+A logical byte offset selects a block-map entry and an offset inside that block. Generation checks reject a released handle after its identity has been reused. Bounds and initialization checks prevent invalid access and exposure of old bytes. No raw payload pointer is exposed by the prototype API.
+
+Only checks justified by uncertainty belong in execution. The prototype checks each public access because no static contract validator exists yet. A future validator may remove checks whose safety is proven, while preserving the same behavior.
+
+Tradeoffs retained
+
+Scattering avoids requiring a contiguous run of free blocks. It does not eliminate internal fragmentation, metadata costs, indirection, cache effects, or memory exhaustion. Native interfaces may require temporary contiguous buffers. Choosing block size and small-value storage still requires measurement.
+
+Native memory prototype and verification
+
+The source package contains axiom_memory.h, axiom_memory.c, test_memory.c, a Makefile, and a README. It uses native C11 to implement one runtime subsystem. It does not make C an intermediate source language for future AXIOM programs.
+
+Implemented behavior
+
+A fixed configurable arena with an occupancy bitmap, free-block stack, allocation table, free-slot stack, and ordered block maps.
+
+Allocate, resize, release, byte read and write, length lookup, stable handles, and generation validation.
+
+Initialization tracking independent of payload contents, including safe shrink and regrowth inside partial blocks.
+
+Pool-exhaustion failures preserve the old allocation. Reads validate the entire range before modifying output. Numeric AXIOM F-code assignments remain open.
+
+Verification completed
+
+The normal C11 build passed with warnings treated as errors. Tests passed for nonadjacent growth, cross-block access, preservation of unrelated allocations, partial and whole-block shrink, empty values, stale references, reused storage, bounds checks, and failed growth. A separate reference model checked 10000 deterministic operations and block accounting.
+
+AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled. LeakSanitizer could not run in this execution environment because of its tracing restrictions; no leak-check result is claimed. Host metadata-allocation failure is handled in code but has not been fault-injected.
+
+Implementation boundaries
+
+The host provides the arena and metadata through ordinary native allocation primitives. No tracing GC is used. Pool size, allocation-slot count, block size, host address width, and a finite generation counter are backend constraints, not language-wide number widths.
+
+The prototype is single-threaded and byte-oriented. Callers explicitly release allocations. Automatic owner and scope release, typed values, instruction dispatch, numeric arithmetic, pool expansion, platform service contracts, and trained-model integration remain unimplemented. No performance advantage is claimed yet.
+
+Calculator values and division checkpoint
+
+AXIOM does not impose a single bit width on all values. Ordinary integers are intended to preserve exact values and grow subject to resource limits. Users should not have to select 32-bit or 64-bit storage for ordinary calculations. Explicit widths remain relevant at file or hardware boundaries.
+
+Finite decimals and approximation
+
+The working proposal represents an exact finite decimal with an integer coefficient and decimal scale. For example, 123.456 can use coefficient 123456 with scale 3. Coefficient storage can grow; this representation is not yet implemented. Arbitrary precision permits any supported finite size, not infinite storage.
+
+Storage capacity, a resource limit, and approximation precision are separate settings. The working approximation default is 34 significant decimal digits, configurable when needed. It does not cap the digits of exact values. A rounding rule still needs agreement; ties-to-even is a candidate, not an adopted requirement.
+
+Result outcomes
+
+Value means a result was produced; zero, false, and empty collections are values. Null means expected absence without error, where permitted by a contract. Failure carries a numeric issue identity and optional structured details. The earlier F3 memory example was illustrative, not an assigned code.
+
+The framework contains supported failures and stops dependent work safely. Normal programs describe intended operations without defensive branches around every instruction. Explicit recovery is supplied only when requested behavior requires it. This is not a guarantee against arbitrary native runtime bugs or process termination.
+
+Division remains the next contract decision
+
+Working proposal: preserve an exact result. Whole results remain integers; terminating fractional results can be exact decimals; nonterminating decimal results remain exact fractions until approximation is requested. A canonical representation and exactness-preserving conversions still need specification.
+
+Examples: 10 divided by 2 gives integer 5; 5 divided by 2 gives exact decimal 2.5; 1 divided by 3 can remain exact fraction 1/3. An approximation request applies its precision and rounding settings. Division by zero is a framework failure, not Null. An unavailable allocation is also a failure; the calculator must preserve inputs on failure.
+
+The proposed calculator test accepts two numeric values and an operation identity, returning a value or a framework failure. It needs no interface, text parser, loop, or calling schedule. Arbitrary-precision division and the calculator have not yet been implemented. Multiprocessing remains out of scope.
+
+Capability collections and direct access
+
+Adopted rule: a capability is referenced directly where it is defined. A higher collection does not need to repeat every operation available below it. An absent forwarding method is intentional, not a missing capability. The AI selects the existing operation from the available contracts.
+
+Terminology and purpose
+
+Use Capability Collection for a related group of instruction contracts. The first grouping is the AXIOM Math Collection. Math.Collection is an optional development label, not a namespace prefix that must appear in executable programs. Collections support discovery, distribution, and compatibility without automatically adding execution layers.
+
+No redundant wrappers
+
+Use the core addition instruction directly when it already supplies the required behavior. Do not introduce a Math wrapper that only forwards to core addition.
+
+Add a collection capability when it supplies distinct behavior or guarantees, such as exact rational division or a defined decimal approximation policy.
+
+Do not add aliases, forwarding chains, or presentation-oriented structure solely to make the interface look complete.
+
+Direct access is resolved during generation or preparation. It does not require a failed higher-layer lookup or a runtime fallback search.
+
+Access without source imports
+
+AXIOM requires no human-style import statements or namespace-qualified calls. Programs reference registered numeric operation identities. Collection membership is metadata, separate from operation identity; it does not change the operation or add an invocation step.
+
+The system still needs a reliable way to establish availability. The proposed preparation stage derives required capabilities from program references, resolves compatible definitions and implementations, and validates them before execution. It need not load every collection. Missing or incompatible capabilities produce structured feedback.
+
+Identity and discovery
+
+The registry must prevent identity collisions and preserve the meaning of existing contracts. Registration, distribution, and version encoding remain open. Removing textual namespaces does not remove the need for unambiguous identities. The AI must receive or be able to discover the active capability catalogue and contracts; training alone does not prove that a feature is installed.
+
+Math Collection checkpoint
+
+Core arithmetic and evenness remain directly accessible without duplicates in Math. Exact division, decimal approximation, and rounding are candidate collection capabilities whose detailed contracts are still being settled. This update defines organization and access rules; it does not implement the registry, loader, or calculator.
+
+Windows adapter execution milestone
+
+The Windows Adapter is a native executable host for AXIOM programs. It loads and executes the original instruction bytes. It does not translate application definitions into Windows-specific source, rewrite the program file, or generate another executable from each program. Windows-specific console access stays at the host boundary.
+
+Implemented shared path
+
+Experimental format 1 supplies a versioned header, UTF-8 constants, working slots, capability requirements, and length-prefixed records. A hardcoded revision-1 registry binds four prototype-local IDs: 1 evenness, 2 Boolean text formatting, 3 host text output, and 4 finish. Other earlier IDs remain illustrative or unassigned.
+
+The loader and validator check the complete straight-line program before external output. The shared processor executes registered contracts. Text allocations use the scattered-block memory subsystem; replaced results and final program allocations are released. Integer literals can exceed native integer widths for the evenness operation. General arithmetic is not implemented.
+
+Host behavior
+
+The Windows source uses a wide-character entry point for filenames, WriteConsoleW for an attached console, and unchanged UTF-8 bytes for redirected output. A Linux host callback exercises the same instruction engine and binary examples. Completion returns exit status 0; supported failures produce structured issue feedback and a nonzero exit status. External output may partially complete before failure.
+
+Verification and availability
+
+The shared C11 engine and Linux host passed 97 CLI cases and 10000 deterministic malformed-input checks. Cases cover signed integers beyond 128 bits, UTF-8 output, truncated files, capability requirements, operand types, output before failure prevention, and repeated temporary replacement. AddressSanitizer and UndefinedBehaviorSanitizer passed for the runtime unit tests with leak detection disabled; no leak-check result is claimed.
+
+The development environment has no Windows compiler or runner. WindowsAdapter.exe has not been built or executed. The source package provides build_windows.cmd for an x64 MSVC Native Tools prompt and three unchanged AXIOM example binaries. The source package also includes the memory subsystem, tests, the exact experimental format, and a capability inventory.
+
+Remaining foundations
+
+Windows build and console verification; exact arithmetic and division; composite operation definitions and collection loading; extensible registration; general ownership validation; native compilation; richer host services; and trained AI authoring remain to implement. Current resource limits and the prototype registry are documented in the package. This milestone does not introduce multiprocessing.

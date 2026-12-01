@@ -1,5 +1,5 @@
 # AXIOM-C Language Manual v0.5 — consolidated
-v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
+v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
 Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
 Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
 
@@ -21,7 +21,7 @@ Behavior of any program in this manual is derivable by reading; no execution is 
 - Function domain `A -> B !F @E`: failures F and effects E are part of the type.
 - Literals: `7 : N`, `-7 : I`, `[] : Seq[T]` for any T. No fractional literals (write `3/2`).
 - Text literal escapes: `\n` newline, `\t` tab, `\"` quote, `\\` backslash; any other escape is a compile error. A raw line break inside quotes is also part of the text.
-- Devices (§7): `Scr` (pixel domain Rgb, dimensions w×h), `Out` (accepts Text), `Rnd` (entropy source).
+- Devices (§7): `Scr` (pixel domain Rgb, dimensions w×h), `Out` (accepts Text), `Rnd` (entropy source), `In` (user input), `File` (files, written by path).
 - Join of domains: least common domain on the chain, otherwise union.
 
 ## 2. Arithmetic (exact, never wraps)
@@ -40,13 +40,14 @@ Behavior of any program in this manual is derivable by reading; no execution is 
 | `x = e; body` | binding (scope, not sequencing); F(e) counts even if x unused |
 | `need p !F; body` | p false → `!F`; in body p is a fact |
 | `p and q` / `p or q` | q evaluated only if p true / false (its failures and effects only then); in q, p / not p is a fact. `not` total |
-| `e ? arm \| arm ...` | match, arms top-down. `pat ::= literal \| v \| _ \| !F \| !_`. `v`,`_` match values only; values must be covered (B: true+false); unreachable arm = compile error; unmatched failures propagate; arm results join |
+| `e ? arm \| arm ...` | match, arms top-down. `pat ::= literal \| v \| _ \| !F \| !_`. `v`,`_` match values only; values must be covered (B: true+false); unreachable arm = compile error; unmatched failures propagate; arm results join | Failure arms handle failures of the subject `e` only; a failure inside an arm propagates (handle it where it happens).
 | `[e1, e2, ...]` | sequence literal |
 | `xs[i]` | i : N, zero-based, `!Oob` if i ≥ len(xs); i : I is a compile error unless a fact refines it |
 | `a..b` | Seq[I], a to b inclusive; empty if a > b |
 | `a..b by k` | k : N, k > 0; a, a+k, a+2k, … ≤ b; empty if a > b; k = 0 is a compile error unless a fact proves k > 0 |
 | `[e \| x<-xs, p, y<-ys, q]` | generators and predicates left to right; per combination in order, a predicate is evaluated when reached; if false, the rest of that combination (including e) is not evaluated; a passed predicate is a fact afterwards |
-| `x -> e`, `(a,b) -> e` | function values; captures immutable. The body is one expression, or a full body with `;` when it starts with `need` or a binding. Function values may be passed to `fold`, `until`, `sort` (not to user definitions) |
+| `x -> e`, `(a,b) -> e` | function values; captures immutable. The body is one expression, or a full body with `;` when it starts with `need` or a binding. Function values may be passed to `fold`, `until`, `sort` and to definitions; a definition receiving one is specialized per function value, and must call it with one set of argument domains. `() -> e` takes no arguments |
+| `( item; item; e )` | block: bindings, guards and effects in order; its value is the last expression (e.g. two steps inside one match arm) |
 
 Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - ++` · `..`/`by` · comparisons · `not` · `and` · `or` · `?` · `->` · `;`
 
@@ -67,6 +68,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
   - `Hex2` U8 ↔ Text: enc 2 uppercase digits; dec exactly 2 hex digits, either case.
   - `Utf8` Text ↔ Bytes: dec rejects overlong forms, surrogates, values > U+10FFFF.
   - `BoolText` B ↔ Text: `"true"` / `"false"`.
+  - `Json` (enc only): any record, list, Text, character, number or Boolean → indented JSON text. Record fields appear in alphabetical order; integers as numbers; non-integral Q as the exact string `"n/d"` (default D5); empty lists `[]`, empty Text `""` (the compiler passes the static shape). `dec(Json, …)` is not available yet.
 - Extents: `len(t)` = scalar count; `len(enc(Utf8, t))` = byte count. Grapheme clusters are not modelled.
 
 ## 7. Effects and structured observation
@@ -77,6 +79,8 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - `>d e` — write; `!Io`.
 - **Entropy**: `@Rnd[n]` (n : N) returns n fresh bytes, Seq[U8], each uniform and independent, unpredictable (cryptographic grade). F {!Deny}. Every observation consumes fresh entropy: two observations are never assumed equal, and no snapshot is shared between them. `@Rnd[0]` = `[]` (authorization still required, as for every observation).
 - Any capability that observes `Rnd` carries the effect `@Rnd` in its type; callers inherit it. A model reading code must be able to see that a call can return a different result each time.
+- **Files**: `>File[path] text` replaces the whole file with the text (UTF-8), atomically: a temporary file is written and flushed, then renamed over the target, so the file is never half-written. F {!Io, !Deny}: !Io when it cannot be written (e.g. the folder does not exist), !Deny when access is refused. E {>File}.
+- **Input**: `@In.line` reads one line of user input (without its line ending) as Text. F {!Deny, !Empty, !Parse}: !Empty when input has ended, !Parse for invalid UTF-8. E {@In}. Output written before it is visible before the program waits. `@In.secret` is the same, but typing is not shown (terminal echo off for that line, always restored).
 - Effects occur exactly once, in canonical order, only after their prerequisites succeed; never rolled back.
 
 ## 8. Recursion and recurrence — three separate guarantees
@@ -130,7 +134,11 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `sort(key, xs)` | → Seq[T] | by property: the unique stable permutation of xs ordered by key |
 | `len` | Seq[T] → N | core |
 | `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
-| `@`, `>` on Scr, Out, Rnd | §7 | core effects |
+| `@`, `>` on Scr, Out, Rnd, In, File | §7 | core effects |
+| `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
+| `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |
+| `>File[path] text` | Text, Text → () !Io !Deny >File | replaces the whole file atomically (temporary file, then rename) |
+| `enc(Json, v)` | record, Seq, Text, Ch, number, B → Text | indented JSON; fields alphabetical; non-integral Q as `"n/d"` (D5); no `dec(Json, …)` yet |
 | `sample(xs, n)` | Seq[T], N → Seq[T] !Empty !Deny @Rnd | by property: n elements, each independently and exactly uniformly chosen over the *positions* of xs (duplicates in xs weigh more); `!Empty` if xs = [] and n > 0 |
 | `shuffle(xs)` | Seq[T] → Seq[T] !Deny @Rnd | by property: a permutation of xs, exactly uniform over the len(xs)! position orderings. Ensures: same len, same multiplicity of every element (facts usable downstream) |
 
@@ -140,13 +148,14 @@ Library rule: define by expression when the definition is the natural meaning; s
 
 ### 11c. Format-2 realization (2026-11-30)
 Every construct in §§1–10 and every capability in §11b is realized by `compiler/axc.py` + engine format 2 (`axiom_vm2.c`, `axiom_num.c`); the format-1 rows of §11a remain valid. Evidence (Linux, this date): the reference examples in §12 compile and produce the values derived in this manual (`compiler/tests/run_tests.py`: step1, step2 exact output; screen values against an independently computed X11 test pattern; 100 passwords satisfy the rules, digit distribution chi-square within bounds); exact-number library 4,000 differential cases; 3,000 mutated format-2 programs under AddressSanitizer/UBSan/LeakSanitizer with 0 findings; all format-1 suites unchanged.
-Checker behaviour now enforced: domain closure and fact refinement (I→N), failure and effect inference, preconditions of leading `need`s discharged at call sites, linear facts by Fourier–Motzkin (sound; integer-incomplete), recursion measures (N parameter only; `len` measures not yet), exhaustive and reachable match arms, `even` rebuild and stride warnings (§9).
+Checker behaviour now enforced: domain closure and fact refinement (I→N), failure and effect inference, preconditions of leading `need`s discharged at call sites, linear facts by Fourier–Motzkin (sound; integer-incomplete), recursion measures (N parameter only; `len` measures not yet), exhaustive and reachable match arms, `even` rebuild and stride warnings (§9). Every `a % b` contributes the facts 0 ≤ a % b and, where b ≥ 1 (or b ≤ −1) is proven, a % b ≤ |b| − 1 (so Euclid-style recursion such as `gcd(m, a % m)` is accepted). `len([e | …])` counts without building the sequence; `e` is still evaluated when it can fail or has an effect, so the meaning is unchanged.
 Defaults chosen by the implementer, changeable by the owner:
 - **D1** sampling is exactly uniform by rejection with no fixed retry bound (§13 issue 9).
 - **D2** `enc(Dec, q)` for non-integral Q is exact `n/d`, reduced, sign on the numerator (§13 issue 2).
 - **D3** lists, records and closures use reference counting on host heap memory, not the block pool.
 - **D4** facts beyond linear arithmetic are not proven; the failure stays visible.
-Known limits: recursion depth is bounded by a measured stack budget (environmental `F_RESOURCE_LIMIT`); `(@d)[sel]` whole-device form not implemented; `e : T` assertions only where unambiguous; function values cannot be passed to user definitions.
+- **D5** JSON writes non-integral rationals as exact strings `"n/d"`, never as rounded decimals.
+Known limits: recursion depth is bounded by a measured stack budget (environmental `F_RESOURCE_LIMIT`); `(@d)[sel]` whole-device form not implemented; `e : T` assertions only where unambiguous.
 
 ## 12. Reference examples (derived by reading)
 ```text

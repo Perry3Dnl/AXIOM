@@ -1,0 +1,5 @@
+gcd(a:N, b:N) =
+  b ? 0 → a | m → gcd(m, a % m)
+
+main =
+  >Out enc(Dec, gcd(48, 18)) ++ "\n"

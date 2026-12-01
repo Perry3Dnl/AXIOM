@@ -1,0 +1,19 @@
+scale(n:I) = n % 50 == 0 ? true → n*3 | false → n*2
+balance(start:N, tx:Seq[I]) = fold(start, tx, (b, t) -> need b + t >= 0 !Overdraft; b + t)
+ev(n:N) = n ? 0 → true  | m → od(m - 1)
+od(n:N) = n ? 0 → false | m → ev(m - 1)
+fact(n:N) = n ? 0 → 1 | m → m * fact(m - 1)
+collatz(n:N) =
+  need n > 0 !Domain;
+  r = until(s -> s.v == 1,
+            s -> {v: (even(s.v) ? true → s.v // 2 | false → 3*s.v + 1), k: s.k + 1},
+            {v:n, k:0}, 10000);
+  r.k
+show(x:I) = >Out enc(Dec, x) ; >Out " "
+main =
+  show(scale(100)); show(scale(7)); show(scale(-100)); >Out "\n";
+  show(balance(10, [-5, 3, 4])); >Out "\n";
+  >Out enc(BoolText, ev(3)); >Out " "; >Out enc(BoolText, ev(10)); >Out "\n";
+  show(fact(5)); show(fact(25)); >Out "\n";
+  show(collatz(6)); show(collatz(1)); show(collatz(27)); >Out "\n";
+  balance(10, [-5, 3, -9]) ? b → show(b) | !Overdraft → >Out "overdraft caught\n"

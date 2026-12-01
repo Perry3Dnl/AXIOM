@@ -1,5 +1,8 @@
 """AXIOM-C language tests: compile every example with axc and run it on the engine.
-Usage: python3 run_tests.py path/to/axiom-host-x11   (screen test needs DISPLAY showing the paint.c pattern)"""
+Usage: python3 run_tests.py path/to/axiom-host-x11
+Screen test: start `Xvfb :77 -screen 0 64x48x24 -noreset` (-noreset keeps the painted pattern after
+clients disconnect), run `DISPLAY=:77 ./paint`, then run this with DISPLAY=:77. Expected screen values
+are computed independently from the paint.c pattern, not taken from program output."""
 import subprocess, sys, os, collections, tempfile
 here = os.path.dirname(os.path.abspath(__file__)); host = sys.argv[1]; axc = os.path.join(here, '..', 'axc.py')
 work = tempfile.mkdtemp()

@@ -1,0 +1,233 @@
+How to Use AXIOM
+
+AI authoring guide   |   Version 0.1   |   30 November 2026
+
+Instructions for AI authors
+
+AXIOM is designed for AI authors. Before generating or changing program definitions, establish how the existing system works. Preserve its own representation and execution model. These instructions govern authoring and maintenance alongside the additive development rules that follow.
+
+Index before coding. Build an index of all available capabilities, collections, contracts, program formats, and platform interfaces. Include operation identities, versions, implementation status, inputs, outputs, effects, lifetime rules, failures, and dependencies. Mark unavailable or unspecified information explicitly. Do not assume that a discussed feature is implemented.
+
+Understand the existing system. Read the project specification and relevant implementations. Use the index to find direct capabilities and reusable combinations. Maintain the index as definitions are added or changed. A large catalogue may use a compact full inventory plus on-demand definition retrieval; it must not silently omit available entries.
+
+Prevent language drift. Express requested behavior through AXIOM contracts and operation definitions. Do not mechanically translate JavaScript, C#, or another language, invent a familiar-language layer, or copy its classes, import conventions, namespaces, wrappers, loops, or exception structure. Include sequencing, decisions, and repetition only when the behavior requires them.
+
+Extend additively. Reuse existing capabilities directly. Create a new composition only when it supplies useful behavior or guarantees. Parameterize changing choices. Keep shared contracts stable and validate persistent additions before registration. Do not redesign the foundation for one program.
+
+Remove accidental foreign code. If accidental JavaScript, C#, or other foreign-language application code or a translation layer is found in AXIOM program or collection sources, replace its required behavior with valid AXIOM definitions, verify that behavior, and remove the foreign source and obsolete references. Do not leave it as a second application implementation. Preserve unrelated work and dependencies until replacements are verified.
+
+Respect the implementation boundary. Native platform adapters, runtime components, tests, and build tools may require host languages; identify them explicitly and keep them outside AXIOM application definitions. The existing C11 memory prototype is a runtime subsystem, not AXIOM application code. Historical examples in design documents are explanatory, not executable definitions.
+
+Verify each change. Check the index, contracts, dependencies, and source boundaries before accepting a change. Report missing foundations rather than disguising foreign-language code as AXIOM. Use machine validation where available; document checks that remain manual. The full indexer and validator are not implemented yet.
+
+Build additively from existing capabilities
+
+Treat AXIOM as a growing programming system. Build each program from the capabilities already available, and extend the system when a new behavior is needed. Do not reinvent or restructure the foundation merely to make one program work. Each created program can contribute validated, reusable improvements for future programs.
+
+Reuse first. Inspect the available contracts and use an existing capability when its behavior fits. Reference it directly in the layer where it is defined. A missing higher-layer wrapper is intentional, not a missing feature.
+
+Compose when needed. Create a new operation when combining existing operations supplies useful additional behavior or guarantees. Avoid aliases and methods that only forward to an existing operation.
+
+Parameterize differences. Supply changing values and settings as inputs. Do not create a separate capability for every constant, customer, or individual program.
+
+Preserve shared contracts. Keep the meaning of registered capabilities stable. An implementation may improve under the same identity only when its observable contract is preserved. Incompatible behavior needs a new identity or explicitly distinct contract version.
+
+Allow local definitions. The AI may create and revise program-local operations during development. Once shared, a contract becomes a compatibility commitment. Local helpers need not become permanent collection entries.
+
+Promote reusable work. Propose useful local operations for persistent collections. Validate their behavior, dependencies, and compatibility before registering them for future programs. Permission to define an operation does not bypass validation.
+
+Measure improvement. Favor demonstrated reuse, correctness, and useful efficiency. Adding more operations is not itself evidence that the system improved.
+
+Capability collections
+
+A Capability Collection groups reusable executable operation definitions and their contracts. A definition may combine several existing operations and be invoked as one capability. Collection membership does not require source imports, namespace-qualified calls, or extra forwarding steps. Names in this guide are development labels; operation identities and encoding rules belong to the specification.
+
+Apply the rules while building a program
+
+Identify the requested result, effects, and guarantees. Do not introduce a loop, interface, schedule, or wrapper unless the task requires it.
+
+Resolve existing capabilities from the active catalogue and inspect their contracts. Training alone does not establish that an implementation is installed.
+
+Connect existing operations directly. Where a missing behavior remains, define the smallest useful local operation with explicit inputs, outputs, effects, lifetime rules, and failures.
+
+Record required capability identities and compatibility information. The preparation system resolves implementations; no human-style import statements are required.
+
+Validate and test the behavior. Where static guarantees establish safety, avoid redundant runtime checks. Keep checks where uncertainty remains.
+
+Evaluate whether new definitions are reusable beyond this program. Promote suitable definitions through the persistent collection registration process; keep incidental helpers local.
+
+Values and framework outcomes
+
+Ordinary integers are intended to preserve exact values without requiring a user-selected bit width. Finite decimals and exact fractions are part of the numeric design direction. Approximation precision is separate from storage capacity; rounding must follow the applicable contract.
+
+Distinguish Value, Null, and Failure. Zero, false, and an empty collection are values. Null is expected absence where allowed. Failures carry structured issue identities and optional details. The framework manages supported failure containment; explicit recovery belongs in a program only when its required behavior calls for it. Do not surround every normal instruction with defensive branches.
+
+Use shared memory management
+
+Use the framework for allocation, references, ownership, growth, shrinking, and reuse. Do not recreate those mechanisms inside a math or other collection. Provide lifetime or destination-owner choices only where the instruction contract requires them. Small scalar results need not be heap allocations.
+
+The memory design uses stable allocation identities and ordered, potentially scattered blocks. Growth can append blocks; shrinking can release whole trailing blocks without erasing their contents or relocating other live allocations. Access and initialization rules still apply.
+
+Current implementation boundary
+
+Native prototypes now implement scattered-block memory and a small loader, registry, validator, and instruction processor. A Linux host executes the unchanged example files. Windows adapter source and a build script are supplied, but Windows compilation and execution are unverified. General arithmetic, executable collections, persistent registration, a full indexer, and trained AI integration remain unfinished. The package capability inventory records prototype-local IDs and supported contracts. This guide establishes authoring policy; multiprocessing is deferred.
+
+Executable instruction reference
+
+Use this reference for experimental format 1 and prototype registry revision 1. The following operations are implemented in the shared execution engine. Development labels explain their numeric identities; labels are not serialized. Windows build and execution remain unverified.
+
+ID	Capability	Inputs	Outputs
+
+1	core.even	Exact integer literal	Boolean in one slot
+
+2	text.boolean	Boolean literal or initialized slot	Owned UTF-8 text in one slot
+
+3	host.write_text	Text constant or initialized slot	Completion; no data destination
+
+4	core.finish	None	Ends execution
+
+
+
+Every capability has contract revision 1. These are prototype-local assignments, not a finalized global registry. Declare every used capability in the file requirements. Addition, subtraction, multiplication, division, decimals, and fractions do not yet have executable contracts.
+
+Instruction record
+
+[body byte length] [capability ID] [output slots] [inputs]
+
+The contract determines counts and types. The body length excludes its own encoding. All destination and reference indices begin at zero. Inputs are read before replacing destinations. Each record must end exactly after its fields; finish must be the last record.
+
+Input tag	Following data
+
+00	Working-slot index; must already be initialized
+
+01	Exact signed integer literal using zigzag varint
+
+02	Constant-pool index; current pool supports UTF-8 text
+
+03 / 04	Boolean false / true; no following payload
+
+05	Null; no current capability accepts it
+
+
+
+Variable length numeric encoding
+
+Unsigned fields use seven payload bits per byte, least-significant group first. The high bit means another byte follows. A multibyte value must end with a nonzero payload group. Signed literals map nonnegative n to twice n, and negative n to minus twice n minus one, before unsigned encoding.
+
+Examples in hexadecimal: integer 0 encodes as 00; 1 as 02; -1 as 01; 42 as 54; 128 as 80 02. Structural sizes and indices must fit the backend resource limits. Integer literals can exceed the native word width within the program-size limit.
+
+Write and run a text output program
+
+This complete 34-byte program writes Hello, AXIOM! followed by a newline. The hexadecimal display is an inspection view: the .axiom file must contain the actual bytes, not these printed characters. The example passed on the shared Linux host.
+
+41 58 4D 01 01 00 01 01 0E
+48 65 6C 6C 6F 2C 20 41 58 49 4F 4D 21 0A
+02 03 01 04 01
+03 03 02 00
+01 04
+
+Bytes or field	Meaning
+
+41 58 4D 01	Magic AXM and format version 1
+
+01 00 01	Registry revision 1; zero working slots; one constant
+
+01 0E then 14 text bytes	Constant tag UTF-8; length 14; Hello, AXIOM! and newline
+
+02 03 01 04 01	Two requirements: ID 3 revision 1, ID 4 revision 1
+
+03 03 02 00	Body length 3; write text; constant-reference tag; index 0
+
+01 04	Body length 1; finish
+
+
+
+Host authoring helper
+
+If a binary-writing tool is needed, this Python snippet writes the bytes verbatim. It is host tooling, not AXIOM application code or a translation of application logic. Python is not required to execute the finished program.
+
+from pathlib import Path
+program = bytes.fromhex("""
+41 58 4D 01 01 00 01 01 0E
+48 65 6C 6C 6F 2C 20 41 58 49 4F 4D 21 0A
+02 03 01 04 01 03 03 02 00 01 04
+""")
+Path("hello_text.axiom").write_bytes(program)
+
+Execute through a native host
+
+WindowsAdapter.exe hello_text.axiom
+./axiom-host hello_text.axiom
+
+Use the first command on Windows after building the adapter with build_windows.cmd from an x64 MSVC Native Tools prompt. Use the second on Linux after make. The application bytes do not change between hosts. The supplied package also contains examples/hello.axiom with a longer greeting and evenness demonstration.
+
+Connect existing capabilities directly
+
+This complete 32-byte program checks whether 42 is even, formats the Boolean, writes true without a newline, and finishes. It uses two working slots and no constants. This example also passed on the shared Linux host.
+
+41 58 4D 01 01 02 00
+04 01 01 02 01 03 01 04 01
+04 01 00 01 54
+04 02 01 00 00
+03 03 00 01
+01 04
+
+Record	Behavior
+
+Header and requirements	Format 1, registry revision 1, two slots, no constants; require IDs 1, 2, 3, 4 at revision 1
+
+04 01 00 01 54	Evenness of literal 42; write Boolean to slot 0
+
+04 02 01 00 00	Format Boolean from slot 0; write text to slot 1
+
+03 03 00 01	Write text from slot 1
+
+01 04	Finish
+
+
+
+Change behavior through inputs
+
+To check 43, replace the signed literal byte 54 with 56; output becomes false. No new capability or collection entry is needed. To check 128, replace the evenness record with the following; the body grows to five bytes because the literal uses two bytes:
+
+05 01 00 01 80 02
+
+Use existing core evenness directly. There is no Math wrapper, import, or runtime fallback lookup. Boolean formatting is a distinct capability because it changes the result representation.
+
+Results and framework failures
+
+A Boolean or text value is ordinary data. Null is an explicit absence value and is rejected by these contracts. Failures stop affected execution through the framework. Current symbolic issue names include F_PROGRAM_FORMAT, F_CAPABILITY_UNAVAILABLE, F_VALUE_TYPE, F_MEMORY_UNAVAILABLE, F_HOST_OUTPUT, and F_RESOURCE_LIMIT. Numeric F-code assignments remain open.
+
+The validator checks the full sequence before external output. Runtime output failure may occur after earlier output was written; external writes are not rolled back. A successful process exits 0, a load/runtime failure exits 1, and incorrect CLI usage exits 2.
+
+Add reusable operations without language drift
+
+The current prototype can call registered capabilities but cannot yet define or load a new operation body from an AXIOM collection file. No executable collection-definition syntax exists. Do not invent one and present it as supported, or hide a C#, JavaScript, or other application implementation behind a new identity.
+
+The intended AXIOM extension procedure
+
+Index existing capabilities and verify that the desired behavior is missing. Prefer direct reuse and parameter changes before creating an operation.
+
+Define the new contract: parameter types, outputs, effects, allocation ownership, permitted Null outcomes, failures, and required capabilities.
+
+Express the operation body as AXIOM records referencing existing capability identities. Identify parameter bindings, internal working values, and returned values. Keep intermediate state internal unless the contract exposes it.
+
+Validate the composition and test its behavior and resource lifecycle. Keep it local until reuse beyond the current task justifies a persistent addition.
+
+Register a new stable identity and compatible contract revision. Publish its definition, body, and dependencies, and update the capability index. Preserve existing contracts.
+
+These steps describe the target extension workflow. Parameter bindings, call frames, return bindings, collection-definition encoding, and registration/loading are still required before they can be executed by the current processor.
+
+A concrete candidate composition
+
+An operation taking an integer and returning its evenness as text would compose existing ID 1 with ID 2. Its contract would declare one integer input, one text output, temporary Boolean state, owned result storage, and a possible allocation failure. Calling its future registered identity could replace those two records in a program. This is a composition example, not a registered feature or an invented opcode.
+
+Native prototype maintenance today
+
+Adding a native primitive currently requires editing the explicit host boundary: extend the contract registry, ID resolver, requirement validation and storage limits, instruction decoding, and execution implementation together in axiom_runtime.c. The current engine supports zero or one input and zero or one output per operation. A two-input arithmetic operation requires decoder and contract-model work; adding a registry row alone is insufficient.
+
+Keep native changes confined to runtime infrastructure and update FORMAT.md, CAPABILITIES.md, and tests. Run make test and the supported sanitizer checks. Compile and verify the Windows adapter separately on Windows. This maintenance path must not become a requirement to write every future collection operation in C.
+
+Next language foundation
+
+Implement collection definitions and a composite executor so the intended extension workflow becomes real AXIOM authoring. Until then, use the verified binary call examples above and label prospective definitions as proposals. General calculator arithmetic and exact division remain to implement.
