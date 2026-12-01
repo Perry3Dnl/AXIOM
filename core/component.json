@@ -1,0 +1,19 @@
+{
+  "name": "axiom-core",
+  "layout_status": "staged; implementation remains at existing paths",
+  "implementation_paths": [
+    "axiom_adapter",
+    "axiom_memory",
+    "compiler",
+    "registry",
+    "conformance"
+  ],
+  "depends_on_ui": false,
+  "proposed_target_paths": [
+    "core/engine",
+    "core/memory",
+    "core/compiler",
+    "core/registry",
+    "core/conformance"
+  ]
+}
