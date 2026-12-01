@@ -43,3 +43,8 @@ dhmp_mailbox: dhmp_mailbox.c axiom_dhmp_mailbox.c axiom_dhmp_mailbox.h axiom_dhm
 	$(CC) $(CFLAGS) axiom_dhmp.c axiom_dhmp_mailbox.c dhmp_mailbox.c -o $@
 test-dhmp-mailbox: dhmp_mailbox
 	python3 tools/test_dhmp_mailbox.py ./dhmp_mailbox
+# Optional OpenSSL 3 security regression; not required for base runtime.
+.PHONY: test-dhmp-psk
+test-dhmp-psk:
+	$(CC) $(CFLAGS) axiom_dhmp_psk.c test_dhmp_psk.c -o test_dhmp_psk -lcrypto
+	./test_dhmp_psk
