@@ -147,6 +147,7 @@ User-named failures are numbered from 16.
 | `net_send(port:N, message:Text) : B` | !Deny !Io !Range @Net |
 | `offers(service:Text literal) : B` | @Env |
 | `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
+| `scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]` |  ([s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output) |
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
