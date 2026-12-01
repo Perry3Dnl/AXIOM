@@ -9,7 +9,7 @@ HOST = ROOT/"axiom_adapter/axiom-host"
 SOURCE = (HERE/"solver.axc").read_text()
 rows = []
 
-def run(cmd, limit=30, stats=False, unfused=False, generic=False, nofill=False):
+def run(cmd, limit=30, stats=False, unfused=False, generic=False, nofill=False, switches=None):
     env = dict(os.environ)
     env.pop("AXIOM_NATIVE_STATS",None)
     env.pop("AXIOM_VM_NO_FUSION",None)
@@ -18,6 +18,9 @@ def run(cmd, limit=30, stats=False, unfused=False, generic=False, nofill=False):
     if generic: env["AXIOM_VM_NO_COMPACT"]="1"
     if nofill: env["AXIOM_VM_NO_FILL"]="1"
     if unfused: env["AXIOM_VM_NO_FUSION"]="1"
+    for key in ("AXIOM_VM_NO_FRAMES","AXIOM_VM_NO_DIRECT_BYTES","AXIOM_VM_NO_CURSOR"):
+        env.pop(key,None)
+    if switches: env.update(switches)
     if stats: env["AXIOM_NATIVE_STATS"]="1"
     t=time.perf_counter()
     p=subprocess.run([str(x) for x in cmd],capture_output=True,text=True,timeout=limit,env=env)
@@ -54,6 +57,53 @@ def measure(cmd, tmp, expected, stats=False, unfused=False, generic=False, nofil
 
 def trial_count(n):
     return sum(all(i%p for p in range(2,isqrt(i)+1)) for i in range(2,n+1))
+
+# Pinned, verified compact-sequence engine preceding this PR. No different solver
+# or compiler is used for the comparison. Build both hosts on this runner.
+BASELINE="44771b01b5437ad0530ab0c349591dc94cd01bc9"
+
+def compare_engines(tmp):
+    old=tmp/"baseline"
+    # Actions checkout is normally shallow. Fetch only the known project commit.
+    p=subprocess.run(["git","-C",str(ROOT),"fetch","--no-tags","--depth=1","origin",BASELINE],
+                     capture_output=True,text=True,timeout=30)
+    if p.returncode: raise RuntimeError(p.stderr)
+    subprocess.run(["git","-C",str(ROOT),"worktree","add","--detach",str(old),BASELINE],
+                   check=True,timeout=30)
+    try:
+        subprocess.run(["make","-C",str(old/"axiom_adapter"),"axiom-host"],check=True,timeout=60)
+        off={"AXIOM_VM_NO_FRAMES":"1","AXIOM_VM_NO_DIRECT_BYTES":"1","AXIOM_VM_NO_CURSOR":"1"}
+        for n in (1000000,10000000):
+            want=COUNTS[n]
+            bc,lib,_,_=build(SOURCE+"\nmain = >Out enc(Dec, odd("+str(n)+"))\n",tmp,"compare"+str(n))
+            # Expose isolated contributions in both execution modes; native ABI
+            # and program bytes must match. Rotate order to limit thermal bias.
+            for native in (False,True):
+                args=["--native",lib,bc] if native else [bc]
+                modes=[
+                    ("previous",old/"axiom_adapter/axiom-host",{}),
+                    ("new-all-off",HOST,off),
+                    ("new-cursor-only",HOST,{k:v for k,v in off.items() if k!="AXIOM_VM_NO_CURSOR"}),
+                    ("new-frames-only",HOST,{k:v for k,v in off.items() if k!="AXIOM_VM_NO_FRAMES"}),
+                    ("new-direct-only",HOST,{k:v for k,v in off.items() if k!="AXIOM_VM_NO_DIRECT_BYTES"}),
+                    ("new-all-on",HOST,{})]
+                samples={name:[] for name,_,_ in modes}
+                for iteration in range(5):
+                    order=modes[iteration%len(modes):]+modes[:iteration%len(modes)]
+                    for name,host,switches in order:
+                        p,t=run([host,*args],switches=switches)
+                        if p.returncode or p.stdout.strip()!=str(want):
+                            raise RuntimeError((name,n,p.stdout,p.stderr))
+                        samples[name].append(t)
+                med={k:statistics.median(v) for k,v in samples.items()}
+                record={"comparison":"same-runner","baseline":BASELINE,"n":n,
+                        "execution":"native" if native else "interpreter","expected":want,
+                        "samples_s":samples,"median_s":med}
+                print(json.dumps(record),flush=True)
+                rows.append(record)
+    finally:
+        subprocess.run(["git","-C",str(ROOT),"worktree","remove","--force",str(old)],
+                       check=True,timeout=30)
 
 def main():
     print(subprocess.check_output(["lscpu"],text=True),flush=True)
@@ -98,6 +148,8 @@ def main():
                     rows.append(row);print(json.dumps(row),flush=True)
                     Path("prime-count-results.json").write_text(json.dumps(rows,indent=2))
                     if status!="pass" and (status!="timeout" or n<=1000000):failed=True
+        if os.environ.get("GITHUB_ACTIONS")=="true" and not failed:
+            compare_engines(tmp)
     return 1 if failed else 0
 if __name__=="__main__":
     try: sys.exit(main())
