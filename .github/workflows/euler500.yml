@@ -1,0 +1,22 @@
+name: AXIOM Euler 500
+on:
+  pull_request:
+    branches: [main]
+    paths: ['challenges/euler500/**', '.github/workflows/euler500.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host
+      - run: python3 compiler/axc.py challenges/euler500/solve.axc -o /tmp/euler500.axiom
+      - name: Native solve (elapsed time and peak RSS)
+        run: |
+          /usr/bin/time -v timeout 220s ./axiom_adapter/axiom-host /tmp/euler500.axiom > /tmp/euler500.out
+          cat /tmp/euler500.out
+      - name: Independent reference
+        run: python3 challenges/euler500/verify.py /tmp/euler500.out
