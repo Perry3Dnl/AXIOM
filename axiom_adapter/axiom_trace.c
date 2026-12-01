@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_TOKENS 8
+#define MAX_TOKENS 12
 
 struct AxTrace {
     int replay;
@@ -98,6 +98,36 @@ static int rec_mbr(void *c, uint32_t handle, unsigned char *b, size_t capacity, 
     if (r==1) *n=k;
     fprintf(t->out,"mbr %d %lu ",r,(unsigned long)handle); put_hex(t,b,r==1?k:0); end_line(t);
     return r;
+}
+/* Native DHMP trace: plaintext experimental service only. */
+static int dh_status(int r) { return r>=-4 && r<=1 ? r : 0; }
+static int rec_dho(void *c, const uint32_t args[8], const unsigned char schema[16], uint32_t *handle) {
+    AxTrace *t=c; uint32_t h=0;
+    int r=t->real.dh_open ? dh_status(t->real.dh_open(t->real.context,args,schema,&h)) : -1;
+    if(r==1 && !h) r=0;
+    if(r==1) *handle=h;
+    fprintf(t->out,"dho %d",r);
+    for(size_t i=0;i<8;i++) fprintf(t->out," %lu",(unsigned long)args[i]);
+    fputc(' ',t->out); put_hex(t,schema,16);
+    fprintf(t->out," %lu",(unsigned long)(r==1?h:0)); end_line(t);
+    return r;
+}
+static int rec_dhs(void *c,uint32_t h,const unsigned char *p,size_t n) {
+    AxTrace *t=c; int r=t->real.dh_send ? dh_status(t->real.dh_send(t->real.context,h,p,n)) : -1;
+    fprintf(t->out,"dhs %d %lu ",r,(unsigned long)h); put_hex(t,p,n); end_line(t);
+    return r;
+}
+static int rec_dhr(void *c,uint32_t h,unsigned timeout,unsigned char *p,size_t cap,size_t *n) {
+    AxTrace *t=c; size_t k=0;
+    int r=t->real.dh_recv ? dh_status(t->real.dh_recv(t->real.context,h,timeout,p,cap,&k)) : -1;
+    if(r==1 && k>cap) r=0;
+    if(r==1) *n=k;
+    fprintf(t->out,"dhr %d %lu %u %zu ",r,(unsigned long)h,timeout,cap);
+    put_hex(t,p,r==1?k:0); end_line(t); return r;
+}
+static int rec_dhc(void *c,uint32_t h) {
+    AxTrace *t=c; int r=t->real.dh_close ? dh_status(t->real.dh_close(t->real.context,h)) : -1;
+    fprintf(t->out,"dhc %d %lu",r,(unsigned long)h); end_line(t); return r;
 }
 static void rec_send(void *c) {
     AxTrace *t=c; if (t->real.screen_end) t->real.screen_end(t->real.context);
@@ -255,6 +285,48 @@ static int rep_mbr(void *c, uint32_t handle, unsigned char *b, size_t capacity, 
     free(p); if (r==1) *n=pn;
     return r;   /* served from the recording; the mailbox and its cursor are not touched */
 }
+static int parse_dh_status(AxTrace *t,const char *s,int *r) {
+    static const char *const values[]={"-4","-3","-2","-1","0","1"};
+    for(int i=0;i<6;i++) if(!strcmp(s,values[i])) {*r=i-4;return 1;}
+    return diverge(t,"F_TRACE_FORMAT","bad DHMP status");
+}
+static int rep_dho(void *c,const uint32_t args[8],const unsigned char schema[16],uint32_t *handle) {
+    AxTrace *t=c; int r; uint32_t v,h;
+    if(!next_event(t,"dho",12)||!parse_dh_status(t,t->tok[1],&r)) return 0;
+    for(size_t i=0;i<8;i++){
+        if(!parse_u32(t->tok[2+i],&v)) return diverge(t,"F_TRACE_FORMAT","bad DHMP argument");
+        if(v!=args[i]) return diverge(t,"F_REPLAY_DIVERGED","DHMP open argument differs");
+    }
+    if(!same_bytes(t,t->tok[10],schema,16,"DHMP schema differs")) return 0;
+    if(!parse_u32(t->tok[11],&h)||(r==1)!=(h!=0)) return diverge(t,"F_TRACE_FORMAT","bad DHMP handle");
+    if(r==1) *handle=h;
+    return r;
+}
+static int rep_dhs(void *c,uint32_t h,const unsigned char *p,size_t n) {
+    AxTrace *t=c; int r; uint32_t v;
+    if(!next_event(t,"dhs",4)||!parse_dh_status(t,t->tok[1],&r)) return 0;
+    if(!parse_u32(t->tok[2],&v)) return diverge(t,"F_TRACE_FORMAT","bad DHMP handle");
+    if(v!=h) return diverge(t,"F_REPLAY_DIVERGED","DHMP handle differs");
+    return same_bytes(t,t->tok[3],p,n,"DHMP payload differs")?r:0;
+}
+static int rep_dhr(void *c,uint32_t h,unsigned timeout,unsigned char *b,size_t cap,size_t *n) {
+    AxTrace *t=c; int r; uint32_t v; size_t tm,k,pn; unsigned char *p;
+    if(!next_event(t,"dhr",6)||!parse_dh_status(t,t->tok[1],&r)) return 0;
+    if(!parse_u32(t->tok[2],&v)||!parse_size(t->tok[3],&tm)||!parse_size(t->tok[4],&k))
+        return diverge(t,"F_TRACE_FORMAT","bad DHMP receive argument");
+    if(v!=h||tm!=timeout||k!=cap) return diverge(t,"F_REPLAY_DIVERGED","DHMP receive arguments differ");
+    if(!parse_hex(t,t->tok[5],&p,&pn)) return 0;
+    if(r==1?pn>cap:pn!=0){free(p);return diverge(t,"F_TRACE_FORMAT","bad DHMP receive length");}
+    if(r==1){if(pn) memcpy(b,p,pn);*n=pn;}
+    free(p);return r;
+}
+static int rep_dhc(void *c,uint32_t h) {
+    AxTrace *t=c; int r; uint32_t v;
+    if(!next_event(t,"dhc",3)||!parse_dh_status(t,t->tok[1],&r)) return 0;
+    if(!parse_u32(t->tok[2],&v)) return diverge(t,"F_TRACE_FORMAT","bad DHMP handle");
+    if(v!=h) return diverge(t,"F_REPLAY_DIVERGED","DHMP close handle differs");
+    return r;
+}
 static void rep_send(void *c) { (void)next_event(c,"send",1); }
 
 AxTrace *ax_trace_replay(const unsigned char *trace, size_t trace_length, AxHost display,
@@ -281,10 +353,12 @@ AxHost ax_trace_host(AxTrace *t) {
     h.context=t;
     if (t->replay) { h.write_text=rep_out; h.entropy=rep_rnd; h.screen_begin=rep_sbeg; h.screen_read=rep_sread;
                      h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file;
-                     h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr; }
+                     h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr;
+                     h.dh_open=rep_dho; h.dh_send=rep_dhs; h.dh_recv=rep_dhr; h.dh_close=rep_dhc; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
            h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file;
-           h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr; }
+           h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr;
+           h.dh_open=rec_dho; h.dh_send=rec_dhs; h.dh_recv=rec_dhr; h.dh_close=rec_dhc; }
     return h;   /* every service offered: a missing real service is recorded as its denial */
 }
 
