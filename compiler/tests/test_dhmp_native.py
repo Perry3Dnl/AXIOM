@@ -69,7 +69,20 @@ def peer(case, size):
         # A stale ACCEPT must not complete the negotiation or reset its deadline.
         control.send(wire(size, 2, corr=12346))
         control.send(wire(size, 2))
-        received = data.recv(4096)
+        try:
+            received = data.recv(4096)
+        except TimeoutError:
+            frames = []
+            capture.setblocking(False)
+            while True:
+                try:
+                    packet = capture.recv(8192)
+                except BlockingIOError:
+                    break
+                if len(packet) >= 54 and packet[20] in (253, 254):
+                    frames.append((packet[20], socket.inet_ntop(socket.AF_INET6, packet[22:38]),
+                                   socket.inet_ntop(socket.AF_INET6, packet[38:54]), packet[54:].hex()))
+            raise AssertionError(("native data absent", control.getsockname(), control.getpeername(), frames))
         require(received == payload(size), "253 payload is not the exact application record")
         # Observe an actual Ethernet/IPv6 packet, not just a socket API result.
         while True:
@@ -176,6 +189,12 @@ def main():
                 ip("-n", ns, "link", "set", "lo", "up")
                 ip("-n", ns, "-6", "addr", "add", address+"/64", "dev", "dhmp0", "nodad")
                 ip("-n", ns, "link", "set", "dhmp0", "mtu", "1280", "up")
+
+            # Finish IPv6 neighbor discovery before measuring a one-shot handshake.
+            # This is fixture setup, not a DHMP retry or delivery guarantee.
+            for ns, remote in ((na, B), (nb, A)):
+                subprocess.run(inside(ns, ["ping", "-6", "-c", "1", "-W", "2", remote]),
+                               check=True, capture_output=True, timeout=5)
 
             for case in ("echo", "reject", "malformed-control", "stale-only", "bad-data-only", "maximum"):
                 size = 1240 if case == "maximum" else 32

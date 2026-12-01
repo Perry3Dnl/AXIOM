@@ -357,7 +357,7 @@ static const AxNatModule *native_module;
 static int load_native(const wchar_t *path) {
     HMODULE h=LoadLibraryW(path);
     FARPROC f=h?GetProcAddress(h,AXN_SYMBOL):NULL;
-    AxNatModuleFn get; if(f) memcpy(&get,&f,sizeof get);
+    AxNatModuleFn get=NULL; if(f) memcpy(&get,&f,sizeof get);
     native_module=f?get():NULL;
     return native_module!=NULL;
 }
@@ -365,7 +365,7 @@ static int load_native(const wchar_t *path) {
 static int load_native(const char *path) {
     void *h=dlopen(path,RTLD_NOW|RTLD_LOCAL);
     void *f=h?dlsym(h,AXN_SYMBOL):NULL;
-    AxNatModuleFn get; if(f) memcpy(&get,&f,sizeof get);   /* object to function pointer, without a cast ISO C forbids */
+    AxNatModuleFn get=NULL; if(f) memcpy(&get,&f,sizeof get);   /* object to function pointer, without a cast ISO C forbids */
     native_module=f?get():NULL;
     return native_module!=NULL;
 }
