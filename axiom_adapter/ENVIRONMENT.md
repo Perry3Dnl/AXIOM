@@ -49,8 +49,10 @@ main = >Out "screen: " ++ yn(offers("Scr")) ++ "\n"
 | `"In.secret"` | 5 | hidden input is offered (when stdin is not a terminal, typing is not hidden; `--describe` shows this) |
 | `"File"` | 6 | file writing is offered |
 | — | 7 | reserved for Net (#9/#10) |
+| `"Clock"` | 8 | a monotonic millisecond clock is offered, so `budget({ms: …}, …)` will not fail with `!Deny` |
+| `"Relay"` | 9 | the relay mailbox is configured (`AXIOM_DHMP_MAILBOX`, `AXIOM_DHMP_ME`, `AXIOM_DHMP_PEER`, docs/DHMP_RELAY.md). It says nothing about whether the peer has answered: `mbox_*` can still give `!Pending` |
 
-How it works: format-2 opcode **57 OFFERS** (`ru`: destination, service id), allocated provisionally in the AGENT_COORDINATION.md table. The engine answers `false` when the host lacks the service's callbacks. Otherwise it asks the optional `AxHost.offers` callback, which must have no visible effect. The console host's callback runs the same probes as `--describe`, so a program and `--describe` give the same answers (this is tested).
+How it works: format-2 opcode **57 OFFERS** (`ru`: destination, service id), allocated provisionally in the AGENT_COORDINATION.md table. The engine answers `false` when the host lacks the service's callbacks. Otherwise it asks the optional `AxHost.offers` callback, which must have no visible effect. The console host's callback runs the same probes as `--describe`, so a program and `--describe` give the same answers for services 1–6 (this is tested). `--describe` does not list Relay yet.
 
 The answer is an observation, so `--record` stores it as an `env <id> <0|1>` event, and `--replay` serves the recorded answer. A program recorded with a display therefore replays its "screen available" path on a host without one.
 

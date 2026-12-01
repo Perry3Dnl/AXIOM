@@ -123,6 +123,8 @@ User-named failures are numbered from 16.
 | 5 | In.secret | baseline |
 | 6 | File | baseline |
 | 7 | Net | reserved (#9) |
+| 8 | Clock | baseline |
+| 9 | Relay | baseline |
 
 ## Builtins
 
@@ -161,6 +163,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`656ad847d0fbc86de30b96e219ed77042574b737c8bc1f72e119a617c4c4a6db`
+`0f38fd3023d633e20e6b3efeb51c25b2aae0ca68cddc717abff567218f026b98`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.
