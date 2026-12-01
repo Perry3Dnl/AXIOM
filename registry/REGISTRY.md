@@ -127,3 +127,9 @@ User-named failures are numbered from 16.
 ## Builtin names
 
 `budget`, `dhmp_close`, `dhmp_open`, `dhmp_recv`, `dhmp_send`, `even`, `fold`, `len`, `mbox_open`, `mbox_recv`, `mbox_send`, `net_recv`, `net_send`, `offers`, `sample`, `shuffle`, `sort`, `until`
+
+## Numbering digest
+
+`656ad847d0fbc86de30b96e219ed77042574b737c8bc1f72e119a617c4c4a6db`
+
+SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

@@ -102,6 +102,20 @@ def validate(reg):
     unique('builtins', 'name', reg['builtins'])
 
 
+def digest(reg):
+    """SHA-256 of the numbering alone (what a compiled program depends on), not of evidence or flow notes."""
+    import hashlib
+    numbering = {
+        'opcodes': [[e['code'], e['name'], e['operands']] for e in reg['opcodes']],
+        'failures': [[e['code'], e['name']] for e in reg['failures']],
+        'user_failure_base': reg['user_failure_base'],
+        'representations': [[e['code'], e['name']] for e in active(reg['representations'])],
+        'devices': [[e['code'], e['name']] for e in active(reg['devices'])],
+        'services': [[e['code'], e['name']] for e in active(reg['services'])],
+    }
+    return hashlib.sha256(json.dumps(numbering, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
 def active(items):
     return [e for e in items if e.get('status', 'baseline') != 'reserved']
 
@@ -142,6 +156,7 @@ def gen_py(reg):
              'OPS = ' + mapping(reg['opcodes'], lambda e: f'({e["code"]}, {e["operands"]!r})'),
              'BUILTIN_FAIL = ' + mapping(reg['failures'], lambda e: e['code']),
              f'USER_FAILURE_BASE = {reg["user_failure_base"]}',
+             f'REGISTRY_DIGEST = {digest(reg)!r}   # numbering only; recorded in a program annex',
              'REPS = ' + mapping(active(reg['representations']), lambda e: e['code']),
              'DEVICES = ' + mapping(active(reg['devices']), lambda e: e['code']),
              'SERVICES = ' + mapping(active(reg['services']), lambda e: e['code']),
@@ -169,7 +184,10 @@ def gen_md(reg):
         out += [f'## {title}', '', '| Code | Name | Status |', '|---:|---|---|']
         out += [f'| {e["code"]} | {e["name"]} | {status(e)} |' for e in reg[key]]
         out.append('')
-    out += ['## Builtin names', '', ', '.join(f'`{e["name"]}`' for e in reg['builtins']), '']
+    out += ['## Builtin names', '', ', '.join(f'`{e["name"]}`' for e in reg['builtins']), '',
+            '## Numbering digest', '', f'`{digest(reg)}`', '',
+            'SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). '
+            '`axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.', '']
     return '\n'.join(out)
 
 

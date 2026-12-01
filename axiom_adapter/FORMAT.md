@@ -59,6 +59,19 @@ functions:   count, then (parameters, registers, code length, code)
 entry:       function index of main (0 parameters)
 ```
 
+### Revision 3: annex (2026-12-01)
+
+Registry revision 3 is revision 2 followed by an **annex**: zero or more chunks after `entry`, each `kind` (varint, > 0), `length` (varint), then `length` bytes. The idea comes from Perry's Lotus container: typed chunks that a reader skips when it does not know them. The engine checks only this structure (`F_PROGRAM_FORMAT` for kind 0 or a length past the end) and never reads the content, so an annex cannot change execution. Revision-2 files must still end exactly after `entry`. `axc` emits revision 2 by default and revision 3 with `--annex`.
+
+| Kind | Content | Used by |
+|---:|---|---|
+| 1 | function names: count, then (length, UTF-8) per function index | `tools/flow.py` reports |
+| 2 | source labels: count, then (length, UTF-8); empty for the root source | kind 3 |
+| 3 | source positions: per function, count of rows, then (code offset, source label index, line, column); a row covers its offset up to the next row | `tools/flow.py` reports |
+| 4 | registry digest: (length, UTF-8 hex) of the numbering SHA-256 in `registry/REGISTRY.md` | tools refuse a program built against another numbering |
+
+Unknown kinds are reserved for tools. New kinds are added here.
+
 Code is a register machine: opcode, then operands as given by the operand table generated from `registry/registry.json` (`SPEC` in `axiom_registry.h`, `OPS` in `compiler/axc_registry.py`; see `registry/REGISTRY.md`) — registers, constants, function indexes, zigzag integer literals, jump targets (byte offsets inside the function) and counted lists. Jumps and calls exist only at this execution layer; AXIOM-C source has no control flow.
 
 Validation (once, before any effect): header and sections, UTF-8, operand ranges, jump targets at instruction starts, no falling off a function's end, exact arity of direct calls, closures not capturing more than their parameters. Execution decodes with unchecked readers. Value kinds are checked by tag at run time (no static verifier for control flow yet).

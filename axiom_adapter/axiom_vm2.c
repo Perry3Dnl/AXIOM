@@ -1134,7 +1134,7 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     live_cells=0; cell_trip=false; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
-    if (!vu(&r,&rev) || rev!=2) return result;
+    if (!vu(&r,&rev) || (rev!=2 && rev!=3)) return result;    /* 3 = 2 plus an annex after entry (FORMAT.md) */
     /* constants: UTF-8 text, also used as record field names and failure names */
     if (!vu(&r,&n) || n>(uint64_t)(r.end-r.p)) return result;
     vm.nconst=(size_t)n;
@@ -1164,7 +1164,15 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
         if (!vu(&r,&np) || !vu(&r,&nr) || nr>MAX_REGS || np>nr || !vu(&r,&len) || len==0 || len>(uint64_t)(r.end-r.p)) goto done;
         vm.funcs[i]=(Func){(uint32_t)np,(uint32_t)nr,r.p,r.p+len}; r.p+=len;
     }
-    if (!vu(&r,&entry) || entry>=vm.nfunc || vm.funcs[entry].nparams!=0 || r.p!=r.end) goto done;
+    if (!vu(&r,&entry) || entry>=vm.nfunc || vm.funcs[entry].nparams!=0) goto done;
+    if (rev==3) {      /* annex: (kind > 0, length, bytes) chunks for tools; structure checked, content never read */
+        while (r.p<r.end) {
+            uint64_t kind, len;
+            if (!vu(&r,&kind) || kind==0 || !vu(&r,&len) || len>(uint64_t)(r.end-r.p)) goto done;
+            r.p+=len;
+        }
+    }
+    if (r.p!=r.end) goto done;
     for (size_t i=0;i<vm.nfunc;i++) {
         result.instruction=i;
         if (!validate_func(&vm,&vm.funcs[i])) goto done;

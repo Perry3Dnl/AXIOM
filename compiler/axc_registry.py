@@ -80,6 +80,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
+REGISTRY_DIGEST = '656ad847d0fbc86de30b96e219ed77042574b737c8bc1f72e119a617c4c4a6db'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,

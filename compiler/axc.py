@@ -151,7 +151,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST
 
 def uv(n):
     out = bytearray()
@@ -161,15 +161,17 @@ def uv(n):
         else: out.append(b); return bytes(out)
 def zz(n): return uv(2 * n if n >= 0 else -2 * n - 1)
 
+CUR_POS = [None]  # source position of the expression being generated (recorded per instruction for --annex)
 EMITTED = set()   # mnemonics assembled into the output; logged for tools/evidence.py (AXC_OPCODE_LOG)
 
 class FnCode:
-    def __init__(self, nparams):
+    def __init__(self, nparams, name='?'):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
+        self.name, self.pos, self.offs = name, [], []
     def reg(self): self.nregs += 1; return self.nregs - 1
     def label(self): return object()
     def place(self, l): self.labels[l] = len(self.ins)
-    def emit(self, op, *a): self.ins.append((op, a))
+    def emit(self, op, *a): self.ins.append((op, a)); self.pos.append(CUR_POS[0])
     def assemble(self):
         offs = [0] * (len(self.ins) + 1)
         for _ in range(20):
@@ -178,7 +180,7 @@ class FnCode:
                 new.append(sum(map(len, out)))
                 out.append(self.encode(op, a, offs))
             new.append(sum(map(len, out)))
-            if new == offs: return b''.join(out)
+            if new == offs: self.offs = new; return b''.join(out)
             offs = new
         raise CompileError("internal: jump layout did not converge")
     def encode(self, op, a, offs):
@@ -358,7 +360,8 @@ class Compiler:
             sp.E = frozenset(d.effects)
             sp.sealed = True
     def gen_def(self, d, pts, sp):
-        code = FnCode(len(pts)); sc = Scope(self, code, d.name)
+        CUR_POS[0] = d.pos
+        code = FnCode(len(pts), d.f.get('source_name', d.name)); sc = Scope(self, code, d.name)
         params = []
         for i, ((pn, _, _), t) in enumerate(zip(d.params, pts)):
             a = ('p', d.name, i)
@@ -504,7 +507,9 @@ class Compiler:
     def expr(self, e, sc):
         m = getattr(self, 'x_' + e.kind, None)
         if m is None: self.err(e.pos, f"'{e.kind}' is not supported")
-        return m(e, sc)
+        outer, CUR_POS[0] = CUR_POS[0], e.pos
+        try: return m(e, sc)
+        finally: CUR_POS[0] = outer
     def x_int(self, e, sc):
         r = sc.code.reg(); sc.code.emit('LINT', r, e.value); return R(r, 'N' if e.value >= 0 else 'I')
     def x_bool(self, e, sc):
@@ -947,7 +952,7 @@ class Compiler:
         caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
         cap_binds = [home.env[n] for n in caps]
         if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
-        code = FnCode(len(caps) + len(arg_types))
+        code = FnCode(len(caps) + len(arg_types), f'{sc.owner} (function value)')
         inner = Scope(self, code, sc.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, home.dims)
         for i, (n, b) in enumerate(zip(caps, cap_binds)):
             inner.env[n] = Bind(b.t, i, b.atom, b.fn)
@@ -986,7 +991,7 @@ class Compiler:
         lam, home = fv.lam, fv.scope
         caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
         if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
-        code = FnCode(len(caps) + len(arg_types))
+        code = FnCode(len(caps) + len(arg_types), f'{home.owner} (function value)')
         inner = Scope(self, code, home.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, None)
         for i, n in enumerate(caps):
             b = home.env[n]; inner.env[n] = Bind(b.t, i, b.atom, b.fn)
@@ -1263,7 +1268,7 @@ class Compiler:
                 caller, callee, _, _, pos = calls[0]
                 self.err(pos, f"recursion through {', '.join(sorted(grp))} has no strictly decreasing N measure (manual 8): use until")
     # ------------------------------------------------------------ program
-    def compile(self):
+    def compile(self, annex=False):
         if 'main' not in self.user: raise CompileError("no 'main' definition")
         if self.defs['main'].params: self.err(self.defs['main'].pos, "main takes no parameters")
         self.spec('main', [], 0)
@@ -1273,7 +1278,7 @@ class Compiler:
                 self.spec(name, [self.tyann(ann, p) for _, ann, p in d.params], d.pos)
         self.check_measures()
         main_fid = self.specs[('main', ())].fid
-        out = bytearray(b'AXM\x02') + uv(2)
+        out = bytearray(b'AXM\x02') + uv(3 if annex else 2)
         funcs = [f.assemble() for f in self.funcs]
         names = {n: self.const('!' + n) for n in self.fails}
         out += uv(len(self.consts))
@@ -1284,7 +1289,29 @@ class Compiler:
         for f, code in zip(self.funcs, funcs):
             out += uv(f.nparams) + uv(f.nregs) + uv(len(code)) + code
         out += uv(main_fid)
+        if annex: out += self.annex()
         return bytes(out)
+    def annex(self):
+        """Revision-3 annex (FORMAT.md): chunks for tools, ignored by the engine."""
+        def text(t): b = t.encode('utf-8'); return uv(len(b)) + b
+        def chunk(kind, body): return uv(kind) + uv(len(body)) + bytes(body)
+        labels, lab_idx, lines = [], {}, bytearray(uv(len(self.funcs)))
+        for f in self.funcs:
+            rows, last = [], None
+            for off, pos in zip(f.offs, f.pos):
+                if pos is None or pos < 0: continue
+                w = self.loader.where(pos)               # "label line L:C"
+                head, _, lc = w.rpartition('line ')
+                ln, _, col = lc.partition(':')
+                key = (head.rstrip(': ').rstrip(), int(ln), int(col))
+                if key[0] not in lab_idx: lab_idx[key[0]] = len(labels); labels.append(key[0])
+                row = (lab_idx[key[0]], key[1], key[2])
+                if row != last: rows.append((off,) + row); last = row
+            lines += uv(len(rows)) + b''.join(uv(o) + uv(si) + uv(l) + uv(c) for o, si, l, c in rows)
+        names = uv(len(self.funcs)) + b''.join(text(f.name) for f in self.funcs)
+        sources = uv(len(labels)) + b''.join(text(l) for l in labels)
+        return (chunk(1, names) + chunk(2, sources) + chunk(3, lines)
+                + chunk(4, text(REGISTRY_DIGEST)))
     def interface(self):
         """Check every exported definition of the root module and describe the module: its identity, what
         it uses, and each exported signature with its preconditions (the leading needs on parameters)."""
@@ -1323,13 +1350,13 @@ def main(argv):
         for w in c.warnings: print(f"{args[0]}: warning: {w}", file=sys.stderr)
         print('\n'.join(lines)); return 0
     if len(args) != 3 or args[1] != '-o':
-        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]\n       axc.py --interface module.axc", file=sys.stderr); return 2
+        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--annex]\n       axc.py --interface module.axc", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []
     try:
-        c = Compiler(src, args[0]); code = c.compile()
+        c = Compiler(src, args[0]); code = c.compile(annex='--annex' in argv)
     except CompileError as e:
         print(f"{args[0]}: {e}", file=sys.stderr); return 1
     open(args[2], 'wb').write(code)

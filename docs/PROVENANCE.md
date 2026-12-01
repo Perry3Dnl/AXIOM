@@ -13,6 +13,8 @@ The form never writes or prints the password (data), but whether it saves at all
 - **data**: the observed value, or something computed from it, is part of what is emitted.
 - **control**: the observation decides whether, how often or which emission happens, through a branch, a loop count or a possible failure. Printing one `*` per character of a password is a control flow: it reveals the length.
 
+Compile with `axc --annex` (FORMAT.md, revision 3) and each violation names its function and source line, for example `@In.secret reaches >Out (data) at show, line 1:16`; without an annex it gives the function index and code offset.
+
 Default rule: no sink may receive `@In.secret` as data. `--strict` extends rules to control flows, `--deny SOURCE:SINK[:data|any]` adds rules and `--allow SOURCE:SINK` removes them. Exit 1 if a rule is broken, so it can gate a program the same way the checker does.
 
 ## How it works

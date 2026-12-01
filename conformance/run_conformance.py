@@ -1,6 +1,7 @@
 """Run the language-neutral conformance cases (conformance/cases.json) against axc + an engine host.
 
-Usage: python3 conformance/run_conformance.py path/to/axiom-host [case-id ...]
+Usage: python3 conformance/run_conformance.py path/to/axiom-host [--annex] [case-id ...]
+--annex compiles with axc --annex (revision 3); results must not change.
 Exit 0 when every selected case matches; 1 otherwise. Standard library only; headless.
 Another implementation can reuse cases.json directly: it holds no paths or tool names.
 """
@@ -15,11 +16,11 @@ AXC = HERE.parent / "compiler" / "axc.py"
 TIMEOUT = 30
 
 
-def run_case(case, host, work):
+def run_case(case, host, work, flags=()):
     src, prog = work / f"{case['id']}.axc", work / f"{case['id']}.axiom"
     src.write_text(case["source"] + "\n", encoding="utf-8")
     exp = case["expect"]
-    c = subprocess.run([sys.executable, "-I", str(AXC), str(src), "-o", str(prog)],
+    c = subprocess.run([sys.executable, "-I", str(AXC), str(src), "-o", str(prog), *flags],
                        capture_output=True, text=True, timeout=TIMEOUT)
     if exp["status"] == "compile_error":
         msg = (c.stderr or c.stdout).strip()
@@ -52,7 +53,8 @@ def main(argv):
         return 2
     host = str(Path(argv[1]).resolve())
     cases = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))["cases"]
-    wanted = set(argv[2:])
+    flags = [a for a in argv[2:] if a == "--annex"]
+    wanted = set(a for a in argv[2:] if a != "--annex")
     unknown = wanted - {c["id"] for c in cases}
     if unknown:
         print("unknown case id(s): " + ", ".join(sorted(unknown)), file=sys.stderr)
@@ -62,7 +64,7 @@ def main(argv):
         for case in cases:
             if wanted and case["id"] not in wanted:
                 continue
-            good, detail = run_case(case, host, Path(tmp))
+            good, detail = run_case(case, host, Path(tmp), flags)
             if "known_divergence" in case:
                 # Expected to fail until fixed; passing means the note is stale and must be removed.
                 verdict = "XPASS (remove known_divergence)" if good else "XFAIL"

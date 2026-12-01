@@ -71,7 +71,9 @@ def decode(data, ops):
     if data[:4] != b'AXM\x02':
         raise FormatError('not a format-2 AXIOM program')
     r = Reader(data, 4)
-    r.uv()                                              # registry revision
+    rev = r.uv()
+    if rev not in (2, 3):
+        raise FormatError(f'unknown registry revision {rev}')
     consts = [r.take(r.uv()).decode('utf-8', 'replace') for _ in range(r.uv())]
     for _ in range(r.uv()):
         r.uv(); r.uv()
@@ -83,7 +85,36 @@ def decode(data, ops):
     entry = r.uv()
     if entry >= len(funcs):
         raise FormatError('entry out of range')
-    return funcs, entry, consts
+    annex = {}
+    while rev == 3 and r.p < len(data):         # chunks (FORMAT.md); unknown kinds are skipped
+        kind, n = r.uv(), r.uv()
+        body = Reader(data, r.p, r.p + n); r.take(n)
+        text = lambda: body.take(body.uv()).decode('utf-8', 'replace')
+        if kind == 1:
+            annex['names'] = [text() for _ in range(body.uv())]
+        elif kind == 2:
+            annex['sources'] = [text() for _ in range(body.uv())]
+        elif kind == 3:
+            annex['lines'] = [[(body.uv(), body.uv(), body.uv(), body.uv()) for _ in range(body.uv())]
+                              for _ in range(body.uv())]
+        elif kind == 4:
+            annex['digest'] = text()
+    if r.p != len(data):
+        raise FormatError('trailing bytes after entry')
+    return funcs, entry, consts, annex
+
+
+def site_name(annex, fi, at):
+    """'show, line 2:13' from the annex, or 'function 3 @ 17' without one."""
+    names, lines, sources = annex.get('names'), annex.get('lines'), annex.get('sources', [])
+    where = None
+    if lines and fi < len(lines):
+        for off, si, ln, col in lines[fi]:
+            if off <= at:
+                src = sources[si] if si < len(sources) else ''
+                where = (src + ' ' if src else '') + f'line {ln}:{col}'
+    who = names[fi] if names and fi < len(names) else f'function {fi}'
+    return f'{who}, {where}' if where else f'{who} @ {at}'
 
 
 def decode_code(data, start, end, ops):
@@ -325,8 +356,8 @@ def analyse(funcs, entry, consts):
                         s = summary(t, sub_ctx)
                         r = subst_value(s['ret'], ps, pc)
                         value = join(value, r) if direct else plus(value, flat(r))
-                        for sink, lab in s['emits'].items():
-                            emits.setdefault(sink, set()).update(subst(lab, ps, pc))
+                        for site, lab in s['emits'].items():
+                            emits.setdefault(site, set()).update(subst(lab, ps, pc))
                         d = subst(s['decide'], ps, pc)
                         decide |= d
                         if name == 'TRYF':          # a caught failure reveals what decided it
@@ -339,7 +370,7 @@ def analyse(funcs, entry, consts):
                 if name in ('RET', 'RAISE'):
                     ret = join(ret, plus(get(args[0]), pc))
                 if 'emits' in e:
-                    emits.setdefault(e['emits'], set()).update(reads | pc)
+                    emits.setdefault((e['emits'], fi, at), set()).update(reads | pc)
                 if may_fail:
                     failing |= may_fail
                     old = fail_points.get(at, frozenset())
@@ -363,23 +394,34 @@ def analyse(funcs, entry, consts):
             break
     else:
         raise FormatError('flow analysis did not converge')
-    report = {}
-    for sink, labels in summ[(entry, ())]['emits'].items():
+    report, sites = {}, []
+    for (sink, fi, at), labels in sorted(summ[(entry, ())]['emits'].items()):
         real = {(n, c) for n, c in labels if not n.startswith('#')}
-        report[sink] = {n: ('data' if (n, False) in real else 'control') for n, _ in sorted(real)}
-    return report
+        here = {n: ('data' if (n, False) in real else 'control') for n, _ in sorted(real)}
+        merged = report.setdefault(sink, {})
+        for n, how in here.items():
+            if merged.get(n) != 'data':
+                merged[n] = how
+        sites.append((sink, fi, at, here))
+    return report, sites
 
 
-def check(report, rules):
+def check(sites, rules, annex):
     broken = []
     for src, sink, mode in rules:
-        for s, labels in report.items():
+        for s, fi, at, labels in sites:
             if sink not in ('*', s):
                 continue
             for n, how in labels.items():
                 if src in ('*', n) and (mode == 'any' or how == mode):
-                    broken.append(f'{n} reaches {s} ({how})')
+                    broken.append(f'{n} reaches {s} ({how}) at {site_name(annex, fi, at)}')
     return sorted(set(broken))
+
+
+def registry_digest():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import gen_registry
+    return gen_registry.digest(gen_registry.load())
 
 
 def main(argv):
@@ -407,11 +449,13 @@ def main(argv):
     if len(files) != 1:
         print(__doc__.strip(), file=sys.stderr); return 2
     try:
-        funcs, entry, consts = decode(Path(files[0]).read_bytes(), load_ops())
-        report = analyse(funcs, entry, consts)
+        funcs, entry, consts, annex = decode(Path(files[0]).read_bytes(), load_ops())
+        if 'digest' in annex and annex['digest'] != registry_digest():
+            raise FormatError('the program was built against another registry numbering (annex digest differs); recompile it')
+        report, sites = analyse(funcs, entry, consts)
     except (OSError, FormatError) as e:
         print(f'flow: {e}', file=sys.stderr); return 2
-    broken = check(report, rules)
+    broken = check(sites, rules, annex)
     if '--json' in args:
         print(json.dumps({'emits': report, 'violations': broken}, indent=1, sort_keys=True))
     else:
