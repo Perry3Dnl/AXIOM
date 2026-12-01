@@ -42,9 +42,10 @@ make -C axiom_memory test
 make -C axiom_adapter test
 env -u DISPLAY python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
 python3 compiler/tests/test_trace.py "$PWD/axiom_adapter/axiom-host"
+python3 compiler/tests/test_describe.py "$PWD/axiom_adapter/axiom-host"
 ```
 
-`axiom-host --record run.axtrace program.axiom` records every effect of a real run; `--replay run.axtrace` reruns it deterministically without devices. See `axiom_adapter/TRACE.md`.
+`axiom-host --record run.axtrace program.axiom` records every effect of a real run; `--replay run.axtrace` reruns it deterministically without devices. See `axiom_adapter/TRACE.md`. `axiom-host --describe` reports, as JSON, which devices and formats the host offers; see `axiom_adapter/ENVIRONMENT.md`.
 
 These headless tests passed in an independent Linux run on 2026-11-30. Screen tests were skipped. This is not a formal admission or proof of engine soundness.
 
