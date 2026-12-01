@@ -3,12 +3,12 @@ CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
 SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_trace.c axiom_net.c axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c axiom_dhmp_mailbox.c console_host.c ../axiom_memory/axiom_memory.c
 
 .PHONY: test sanitize clean
-axiom-host: $(SOURCES) axiom_runtime.h axiom_num.h axiom_trace.h axiom_net.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
+axiom-host: $(SOURCES) axiom_registry.h axiom_runtime.h axiom_num.h axiom_trace.h axiom_net.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
 	$(CC) $(CFLAGS) -I../axiom_memory $(SOURCES) -o $@
 # Screen support on Linux/X11: make axiom-host-x11
-axiom-host-x11: $(SOURCES) axiom_runtime.h axiom_num.h axiom_net.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
+axiom-host-x11: $(SOURCES) axiom_registry.h axiom_runtime.h axiom_num.h axiom_net.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
 	$(CC) $(CFLAGS) -DAX_X11 -I../axiom_memory $(SOURCES) -o $@ -lX11
-test_runtime: axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c
+test_runtime: axiom_registry.h axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c
 	$(CC) $(CFLAGS) -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o $@
 test: axiom-host test_runtime
 	./test_runtime

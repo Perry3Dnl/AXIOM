@@ -1053,16 +1053,8 @@ out:
 #undef SET
 
 /* ---------------------------------------------------------------- validation */
-static const char *const SPEC[] = {
-    NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
-    "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
-    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",
-    "rrr", "rr",  /* 55 NETSEND, 56 NETRECV (#9, provisional) */
-    "ru",         /* 57 OFFERS: environment query */
-    "rrrrrrrrrr","rrr","rrr","rr",   /* 58 DHOPEN, 59 DHSEND, 60 DHRECV, 61 DHCLOSE (#10, provisional) */
-    "rrrrr","rrr","rr",   /* 62 MBOPEN, 63 MBSEND, 64 MBRECV: relay mailbox (provisional) */
-    "rrrrru"      /* 65 BUDGET d fn steps cells ms mask */
-};
+/* SPEC[]: operand spec per opcode, generated from registry/registry.json. */
+#include "axiom_registry.h"
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
 static bool vu(Rd *r, uint64_t *v) {           /* canonical unsigned varint, fits 63 bits */
@@ -1187,9 +1179,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     else if (x==X_ENV) result.status=vm.env;
     else if (x==X_BUDGET) result.status=AX_RUN_LIMIT;      /* unreachable: the owner is always on the stack */
     else {
-        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io","!Pending","!Budget"};
         result.status=AX_RUN_FAILURE;
-        if (vm.failure>=1 && vm.failure<=10) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
+        if (vm.failure>=1 && vm.failure<=AX_REG_FAILURE_COUNT) snprintf(failure_name,sizeof failure_name,"%s",AX_REG_FAILURE_NAME[vm.failure]);
         else {
             snprintf(failure_name,sizeof failure_name,"!F%u",(unsigned)vm.failure);
             for (size_t i=0;i<vm.nfail;i++) if (vm.fail_code[i]==vm.failure) {

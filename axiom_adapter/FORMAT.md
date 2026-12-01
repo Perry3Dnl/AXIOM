@@ -59,7 +59,7 @@ functions:   count, then (parameters, registers, code length, code)
 entry:       function index of main (0 parameters)
 ```
 
-Code is a register machine: opcode, then operands as given by the operand table in `axiom_vm2.c` (`SPEC`) and `compiler/axc.py` (`OPS`) — registers, constants, function indexes, zigzag integer literals, jump targets (byte offsets inside the function) and counted lists. Jumps and calls exist only at this execution layer; AXIOM-C source has no control flow.
+Code is a register machine: opcode, then operands as given by the operand table generated from `registry/registry.json` (`SPEC` in `axiom_registry.h`, `OPS` in `compiler/axc_registry.py`; see `registry/REGISTRY.md`) — registers, constants, function indexes, zigzag integer literals, jump targets (byte offsets inside the function) and counted lists. Jumps and calls exist only at this execution layer; AXIOM-C source has no control flow.
 
 Validation (once, before any effect): header and sections, UTF-8, operand ranges, jump targets at instruction starts, no falling off a function's end, exact arity of direct calls, closures not capturing more than their parameters. Execution decodes with unchecked readers. Value kinds are checked by tag at run time (no static verifier for control flow yet).
 

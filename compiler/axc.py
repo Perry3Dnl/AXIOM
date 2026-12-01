@@ -149,19 +149,9 @@ class Facts:
         else: self.ne.append(l)
 
 # ====================================================================== code building
-OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
- 'LINT':(1,'ri'),'LTXT':(2,'rc'),'LBOOL':(3,'ru'),'MOVE':(4,'rr'),'ADD':(5,'rrr'),'SUB':(6,'rrr'),'MUL':(7,'rrr'),
- 'DIV':(8,'rrr'),'IDIV':(9,'rrr'),'MOD':(10,'rrr'),'NEG':(11,'rr'),'EQ':(12,'rrr'),'LT':(13,'rrr'),'LE':(14,'rrr'),
- 'NOT':(15,'rr'),'JMP':(16,'j'),'JF':(17,'rj'),'JT':(18,'rj'),'SEQ':(19,'rL'),'LEN':(20,'rr'),'IDX':(21,'rrr'),
- 'CAT':(22,'rrr'),'PUSH':(23,'rrr'),'RANGE':(24,'rrrr'),'REC':(25,'rP'),'GET':(26,'rrc'),'CLOS':(27,'rfL'),
- 'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
- 'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
- 'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'NETSEND':(55,'rrr'),'NETRECV':(56,'rr'),'OFFERS':(57,'ru'),'DHOPEN':(58,'rrrrrrrrrr'),'DHSEND':(59,'rrr'),'DHRECV':(60,'rrr'),'DHCLOSE':(61,'rr'),'MBOPEN':(62,'rrrrr'),'MBSEND':(63,'rrr'),'MBRECV':(64,'rr'),
- 'BUDGET':(65,'rrrrru')}
-BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8, 'Pending': 9, 'Budget': 10}
-REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
-DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
+# Opcodes, failure codes, representations, devices, services and builtin names come from
+# registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS
 
 def uv(n):
     out = bytearray()
@@ -230,9 +220,7 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget', 'offers', 'net_send', 'net_recv', 'dhmp_open', 'dhmp_send', 'dhmp_recv', 'dhmp_close', 'mbox_open', 'mbox_send', 'mbox_recv'}
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
-SERVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3, 'In': 4, 'In.secret': 5, 'File': 6}   # offers(); 7 reserved for Net
 
 class Compiler:
     def __init__(self, src, path=None):
@@ -268,7 +256,7 @@ class Compiler:
         return self.cidx[s]
     def fcode(self, name):
         if name in BUILTIN_FAIL: return BUILTIN_FAIL[name]
-        if name not in self.fails: self.fails[name] = 16 + len(self.fails)
+        if name not in self.fails: self.fails[name] = USER_FAILURE_BASE + len(self.fails)
         return self.fails[name]
     def fresh(self, base='v'): self.uniq += 1; return (base, self.uniq)
     # ------------------------------------------------------------ call graph for recursion
