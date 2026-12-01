@@ -10,5 +10,5 @@ if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" (
   echo This prototype build targets x64. Use the x64 Native Tools prompt.
   exit /b 1
 )
-cl /nologo /std:c11 /O2 /W4 /WX /D_CRT_SECURE_NO_WARNINGS /I..\axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c console_host.c ..\axiom_memory\axiom_memory.c /Fe:WindowsAdapter.exe /link /SUBSYSTEM:CONSOLE bcrypt.lib
+cl /nologo /std:c11 /O2 /W4 /WX /D_CRT_SECURE_NO_WARNINGS /I..\axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c axiom_net.c console_host.c ..\axiom_memory\axiom_memory.c /Fe:WindowsAdapter.exe /link /SUBSYSTEM:CONSOLE bcrypt.lib ws2_32.lib
 exit /b %errorlevel%
