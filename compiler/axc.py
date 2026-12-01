@@ -157,9 +157,9 @@ OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
  'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
  'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
  'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'NETSEND':(55,'rrr'),'NETRECV':(56,'rr'),'OFFERS':(57,'ru'),
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'NETSEND':(55,'rrr'),'NETRECV':(56,'rr'),'OFFERS':(57,'ru'),'DHOPEN':(58,'rrrrrrrrrr'),'DHSEND':(59,'rrr'),'DHRECV':(60,'rrr'),'DHCLOSE':(61,'rr'),'MBOPEN':(62,'rrrrr'),'MBSEND':(63,'rrr'),'MBRECV':(64,'rr'),
  'BUDGET':(65,'rrrrru')}
-BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8, 'Budget': 10}
+BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8, 'Pending': 9, 'Budget': 10}
 REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
 DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
 
@@ -230,7 +230,7 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget', 'offers', 'net_send', 'net_recv'}
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget', 'offers', 'net_send', 'net_recv', 'dhmp_open', 'dhmp_send', 'dhmp_recv', 'dhmp_close', 'mbox_open', 'mbox_send', 'mbox_recv'}
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
 SERVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3, 'In': 4, 'In.secret': 5, 'File': 6}   # offers(); 7 reserved for Net
 
@@ -1039,6 +1039,40 @@ class Compiler:
         if not sub(p.t, 'N'): self.err(e.pos, "net_recv needs N")
         r = sc.code.reg(); sc.code.emit('NETRECV', r, p.reg)
         return R(r, TEXT, p.F | {'Deny', 'Io', 'Range', 'Parse'}, p.E | {'@Net'})
+    def dhmp_call(self, e, sc, op, types, result):
+        self.need_args(e, len(types))
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, types):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg()
+        sc.code.emit(op, r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Range', 'Empty', 'Parse'}
+        E = {'@Net'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, result, F, E)
+    def mbox_call(self, e, sc, op, types, result, F):
+        self.need_args(e, len(types))
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, types):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit(op, r, *(a.reg for a in args))
+        F = set(F); E = {'@Relay'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, result, F, E)
+    def b_mbox_open(self, e, sc):   # relay mailbox (docs/DHMP_RELAY.md); provisional opcodes 62-64
+        return self.mbox_call(e, sc, 'MBOPEN', ['N', 'N', BYTES, 'N'], 'N', {'Deny', 'Range', 'Io'})
+    def b_mbox_send(self, e, sc):
+        return self.mbox_call(e, sc, 'MBSEND', ['N', BYTES], 'B', {'Deny', 'Range', 'Io', 'Pending'})
+    def b_mbox_recv(self, e, sc):
+        return self.mbox_call(e, sc, 'MBRECV', ['N'], BYTES, {'Deny', 'Range', 'Io', 'Parse', 'Pending'})
+    def b_dhmp_open(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHOPEN', ['N']*6 + [BYTES, 'N', 'N'], 'N')
+    def b_dhmp_send(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHSEND', ['N', BYTES], 'B')
+    def b_dhmp_recv(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHRECV', ['N', 'N'], BYTES)
+    def b_dhmp_close(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHCLOSE', ['N'], 'B')
     def b_even(self, e, sc):
         self.need_args(e, 1); a = self.expr(e.args[0], sc)
         if not isint(a.t): self.err(e.pos, f"even expects an integer, got {show(a.t)}")

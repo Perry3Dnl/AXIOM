@@ -6,3 +6,6 @@ __pycache__/
 /axiom_adapter/test_runtime_sanitize
 /axiom_memory/test_memory
 /axiom_memory/test_memory_sanitize
+/axiom_adapter/dhmp_mailbox
+/axiom_adapter/test_dhmp
+/axiom_adapter/libdhmp-test.so

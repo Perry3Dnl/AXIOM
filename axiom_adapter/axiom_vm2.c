@@ -891,6 +891,112 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                 SET(d,seq_val(t));
             }
             break; }
+        case 62: case 63: case 64: {   /* relay mailbox: mbox_open / mbox_send / mbox_recv */
+            uint64_t d=rd(&pc); unsigned char bytes[1232]; size_t n=0; int status=-1; uint32_t handle=0;
+            if(op==62) {
+                uint32_t a[3]; Val v[4];
+                for(int i=0;i<4;i++) v[i]=R(rd(&pc));
+                for(int i=0,k=0;i<4;i++) {
+                    if(i==2) continue;
+                    if(!is_intv(v[i])) {x=bad_type(vm); goto out;}
+                    if(v[i].k!=K_INT||v[i].u.i<0||(uint64_t)v[i].u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    a[k++]=(uint32_t)v[i].u.i;
+                }
+                SeqObj *schema=as_seq(v[2]);
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) { size_t b;
+                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b; }
+                if(vm->host.mb_open) status=vm->host.mb_open(vm->host.context,a[0],a[1],bytes,a[2],&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==63) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    for(size_t i=0;i<seq->n;i++) { size_t b;
+                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b; }
+                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,bytes,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else {
+                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,bytes,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
+                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        SET(d,seq_val(seq));
+                    }
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:status==-5?F_PENDING:F_IO); goto out;}
+            break; }
+        case 58: case 59: case 60: case 61: {
+            uint64_t d=rd(&pc);
+            unsigned char bytes[1240]; size_t n=0; int status=-1;
+            uint32_t handle=0;
+            if(op==58) {
+                uint32_t args[8];
+                for(size_t i=0;i<6;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    args[i]=(uint32_t)a.u.i;
+                }
+                SeqObj *schema=as_seq(R(rd(&pc)));
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) {
+                    size_t b;
+                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b;
+                }
+                for(size_t i=6;i<8;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    args[i]=(uint32_t)a.u.i;
+                }
+                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,args,bytes,&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==59) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    for(size_t i=0;i<seq->n;i++) {
+                        size_t b;
+                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b;
+                    }
+                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else if(op==60) {
+                    size_t ms;
+                    if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
+                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
+                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        SET(d,seq_val(seq));
+                    }
+                } else {
+                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
+                    if(status==1) SET(d,mk_bool(true));
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto out;}
+            break; }
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -953,7 +1059,8 @@ static const char *const SPEC[] = {
     "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",
     "rrr", "rr",  /* 55 NETSEND, 56 NETRECV (#9, provisional) */
     "ru",         /* 57 OFFERS: environment query */
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL,     /* 58-64: allocated to other branches */
+    "rrrrrrrrrr","rrr","rrr","rr",   /* 58 DHOPEN, 59 DHSEND, 60 DHRECV, 61 DHCLOSE (#10, provisional) */
+    "rrrrr","rrr","rr",   /* 62 MBOPEN, 63 MBSEND, 64 MBRECV: relay mailbox (provisional) */
     "rrrrru"      /* 65 BUDGET d fn steps cells ms mask */
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };

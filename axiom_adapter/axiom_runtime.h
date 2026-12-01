@@ -46,6 +46,18 @@ typedef struct {
     /* Optional loopback message services: 1 success, 0 I/O failure, -1 denied. */
     int (*net_send)(void *context, unsigned port, const unsigned char *data, size_t n);
     int (*net_recv)(void *context, unsigned port, unsigned char **data, size_t *n);
+    /* Optional DHMP host services. 1 success, 0 I/O, -1 denied, -2 range,
+       -3 timeout, -4 incompatible/malformed. Handles are host-local logical IDs.
+       Receive writes at most capacity bytes and returns the actual size. */
+    int (*dh_open)(void *, const uint32_t args[8], const unsigned char schema[16], uint32_t *handle);
+    int (*dh_send)(void *, uint32_t handle, const unsigned char *, size_t);
+    int (*dh_recv)(void *, uint32_t handle, unsigned timeout, unsigned char *, size_t capacity, size_t *n);
+    int (*dh_close)(void *, uint32_t handle);
+    /* Relay mailbox (docs/DHMP_RELAY.md): 1 ok, -1 denied, -2 range, -4 malformed peer record,
+       -5 pending (not established / nothing new; never a timeout), 0 I/O. No call waits. */
+    int (*mb_open)(void *, uint32_t role, uint32_t size, const unsigned char schema[16], uint32_t corr, uint32_t *handle);
+    int (*mb_send)(void *, uint32_t handle, const unsigned char *, size_t);
+    int (*mb_recv)(void *, uint32_t handle, unsigned char *, size_t capacity, size_t *n);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
 enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6 };
