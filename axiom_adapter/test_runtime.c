@@ -13,7 +13,7 @@ int main(void) {
         'A','X','M',1, 1,0,1, 1,1,'x', 2,3,1,4,1,
         3,3,2,0, 1,4
     };
-    HostState state={0,0}; AxHost host={output,&state,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    HostState state={0,0}; AxHost host={output,&state,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     AxRunResult r=ax_run(valid,sizeof(valid),host);
     assert(r.status==AX_RUN_OK && state.calls==1);
     unsigned char broken[sizeof(valid)]; memcpy(broken,valid,sizeof(valid));
