@@ -34,9 +34,9 @@ def main():
     finally:
         for sock in sockets:
             sock.close()
-    env = dict(os.environ, AXIOM_DHMP_LOOPBACK="1")
-    denied = dict(os.environ)
-    denied.pop("AXIOM_DHMP_LOOPBACK", None)
+    env = dict(os.environ, AXIOM_DHMP_LOOPBACK="1", AXIOM_DHMP_TRANSPORT="udp",
+               AXIOM_DHMP_ALLOW_PLAINTEXT="1")
+    denied = {k: v for k, v in os.environ.items() if not k.startswith("AXIOM_DHMP")}
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         def compile_program(name, source):

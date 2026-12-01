@@ -211,16 +211,46 @@ typedef struct {
     AxDhmpSession *session;
     uint32_t next, active;
     size_t size;
+    AxDhmpSessionConfig config;
 } DhmpHost;
+static int env_one(const char *name) {
+    const char *v=getenv(name); return v && strcmp(v,"1")==0;
+}
+/* DHMP is native raw IPv6 by default. UDP is an explicitly selected compatibility
+   carrier, never a hidden downgrade on permission, negotiation or receive failure.
+   The host configures the peer; AXIOM bytecode cannot choose another address. */
+static int dhmp_config(AxDhmpSessionConfig *c) {
+    memset(c,0,sizeof *c);
+    int loopback=env_one("AXIOM_DHMP_LOOPBACK");
+    if((!env_one("AXIOM_DHMP_ENABLE") && !loopback) ||
+       !env_one("AXIOM_DHMP_ALLOW_PLAINTEXT")) return 0;
+    const char *transport=getenv("AXIOM_DHMP_TRANSPORT");
+    if(!transport || strcmp(transport,"raw6")==0) {
+#ifdef __linux__
+        if(!env_one("AXIOM_DHMP_ALLOW_EXPERIMENTAL")) return 0;
+        c->mode=AX_DHMP_RAW6; c->allow_experimental=1;
+#else
+        return 0;                    /* unsupported is not permission to switch to UDP */
+#endif
+    } else if(strcmp(transport,"udp")==0) c->mode=AX_DHMP_UDP;
+    else return 0;
+    c->local=getenv("AXIOM_DHMP_LOCAL"); c->remote=getenv("AXIOM_DHMP_REMOTE");
+    if(loopback && c->mode==AX_DHMP_UDP && !c->local && !c->remote)
+        c->local=c->remote="::1";
+    if(!ax_dhmp_endpoints_valid(c->local,c->remote,c->mode==AX_DHMP_RAW6)) return 0;
+    c->allow_plaintext=1;
+    return 1;
+}
 static int dh_result(int r) {
     return r==AX_DHMP_OK?1:r==AX_DHMP_TIMEOUT?-3:(r==AX_DHMP_INCOMPATIBLE||r==AX_DHMP_BAD_RECORD)?-4:
         r==AX_DHMP_INVALID?-2:0;
 }
 static int dh_open(void *context,const uint32_t a[8],const unsigned char schema[16],uint32_t *handle) {
     DhmpHost *h=context;
-    if(h->session||h->next==UINT32_MAX||a[0]<1||a[0]>2||a[5]>1232||!a[5]||a[7]>60000||!a[7]) return -2;
-    AxDhmpSessionConfig c={0};
-    c.mode=AX_DHMP_UDP; c.local="::1"; c.remote="::1";
+    if(h->session||h->next==UINT32_MAX||a[0]<1||a[0]>2||!a[5]||a[7]>60000||!a[7]) return -2;
+    AxDhmpSessionConfig c=h->config;
+    unsigned limit=c.mode==AX_DHMP_RAW6?1240u:1232u;
+    if(a[5]>limit) return -2;
     c.local_data_port=a[1]; c.remote_data_port=a[2];
     c.local_control_port=a[3]; c.remote_control_port=a[4];
     c.record_size=(uint16_t)a[5]; memcpy(c.schema,schema,16); c.allow_plaintext=1;
@@ -356,10 +386,7 @@ static int run_file(FILE *file,TraceOptions trace) {
     DhmpHost dhmp={0};
     host.context=&dhmp;              /* DHMP services keep their state here; the others ignore context */
 
-    const char *enable_dhmp=getenv("AXIOM_DHMP_LOOPBACK");
-    if(enable_dhmp&&strcmp(enable_dhmp,"1")==0) {
-        host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;
-    }
+    (void)dhmp_config(&dhmp.config);
     AxTrace *t=NULL;
     if(trace.record_to) {
         t=ax_trace_record(trace.record_to,host,bytes,n,trace.keep_secrets);
@@ -433,6 +460,10 @@ static AxHost console_host(void) {
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
     configure_relay(&host);
+    AxDhmpSessionConfig config;
+    if(dhmp_config(&config)) {
+        host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;
+    }
     return host;
 }
 static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
@@ -440,6 +471,12 @@ static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
    The same probes answer offers() inside a program. */
 static int describe(void) {
     AxHost host=console_host();
+    AxDhmpSessionConfig dhmp; int dhmp_ready=dhmp_config(&dhmp);
+#ifdef __linux__
+    int raw_built=1;
+#else
+    int raw_built=0;
+#endif
 #ifdef _WIN32
     DWORD mode; int tty=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=0;
     const char *os="windows";
@@ -463,6 +500,8 @@ static int describe(void) {
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
            "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
            "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"}},"
+           "\"dhmp\":{\"configured\":%s,\"transport\":\"%s\",\"raw_ipv6_built\":%s,"
+           "\"data_protocol\":%u,\"control_protocol\":%u,\"record_limit\":%u},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
            os,ax_run2_opcode_limit()-1,4ul*1024*1024,256ul*1024*1024,
            json_bool(ax_host_offers(&host,AX_SERVICE_OUT)),json_bool(ax_host_offers(&host,AX_SERVICE_RND)),
@@ -470,7 +509,11 @@ static int describe(void) {
            json_bool(ax_host_offers(&host,AX_SERVICE_IN_SECRET)),json_bool(tty),
            json_bool(ax_host_offers(&host,AX_SERVICE_FILE)),
            json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built),
-           json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)));
+           json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)),
+           json_bool(dhmp_ready),!dhmp_ready?"none":dhmp.mode==AX_DHMP_RAW6?"raw6":"udp",
+           json_bool(raw_built),dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?253u:0u,
+           dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?254u:0u,
+           !dhmp_ready?0u:dhmp.mode==AX_DHMP_RAW6?1240u:1232u);
     return fflush(stdout)==0 ? 0 : 1;
 }
 #define USAGE " [--native lib] [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"

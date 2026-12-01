@@ -21,7 +21,8 @@ static int clock_ms(uint64_t *v) {
 struct AxDhmpSession { AxDhmpCarrier *data; };
 
 static int config_valid(const AxDhmpSessionConfig *c) {
-    if(!c||!c->local||!c->remote||c->allow_plaintext!=1) return 0;
+    if(!c||!c->local||!c->remote||c->allow_plaintext!=1 ||
+       !ax_dhmp_endpoints_valid(c->local,c->remote,c->mode==AX_DHMP_RAW6)) return 0;
     if(c->mode==AX_DHMP_UDP) {
         if(!c->local_data_port||!c->remote_data_port||!c->local_control_port||!c->remote_control_port||
             c->local_data_port>65535||c->remote_data_port>65535||

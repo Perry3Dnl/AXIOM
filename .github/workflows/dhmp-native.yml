@@ -1,0 +1,36 @@
+name: AXIOM native DHMP
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - 'axiom_adapter/axiom_dhmp*'
+      - 'axiom_adapter/console_host.c'
+      - 'compiler/tests/test_dhmp*.py'
+      - 'docs/AXIOM_DHMP.md'
+      - '.github/workflows/dhmp-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dhmp-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  direct-ip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native engine and wire tests
+        run: make -C axiom_adapter axiom-host test-dhmp libdhmp-test.so
+      - name: Required raw IPv6 execution in isolated namespaces
+        run: sudo python3 compiler/tests/test_dhmp_native.py "$PWD/axiom_adapter/axiom-host"
+      - name: Explicit UDP compatibility regression
+        run: |
+          python3 compiler/tests/test_dhmp_programs.py axiom_adapter/axiom-host
+          python3 axiom_adapter/tools/test_dhmp_carrier.py axiom_adapter/libdhmp-test.so
+          python3 axiom_adapter/tools/test_dhmp_session.py axiom_adapter/libdhmp-test.so
+      - name: Host description and DHMP trace regression
+        run: |
+          python3 compiler/tests/test_describe.py axiom_adapter/axiom-host
+          make -C axiom_adapter test-dhmp-trace
