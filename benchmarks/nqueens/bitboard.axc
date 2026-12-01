@@ -1,0 +1,24 @@
+nqrow(m:N,full:N,cols:N,left:N,right:N,rows:N) : N =
+  rows == 0 ? true → 1 | false → (
+    need m > 0 !Range;
+    free = band(full,0-1-bor(bor(cols,left),right));
+    rows == 1 ?
+      true → (free == 0 ? true → 0 | false → 1)
+      | false → nqchoices(m-1,full,cols,left,right,rows,free))
+
+nqchoices(m:N,full:N,cols:N,left:N,right:N,rows:N,free:N) : N =
+  free == 0 ? true → 0 | false → (
+    need m > 0 !Range;
+    need rows > 0 !Range;
+    b = band(free,0-free);
+    nqrow(m-1,full,bor(cols,b),band(full,shl(bor(left,b),1)),shr(bor(right,b),1),rows-1)
+      + nqchoices(m-1,full,cols,left,right,rows,band(free,free-1)))
+
+nqueens(n:N) =
+  n == 0 ? true → 1 | false → (
+    full = (shl(1,n)-1) as N;
+    half = (shl(1,n//2)-1) as N;
+    m = n*n+n+1;
+    total = 2*nqchoices(m,full,0,0,0,n,half);
+    even(n) ? true → total
+      | false → total+nqchoices(m,full,0,0,0,n,shl(1,n//2)))
