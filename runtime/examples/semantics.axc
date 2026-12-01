@@ -1,0 +1,11 @@
+main =
+  >Out enc(Dec, 123456789012345678901234567890*10+7) ++ "\n";
+  >Out enc(Dec, 1/3+1/6) ++ "\n";
+  >Out enc(Dec, sum([i*i | i <- 1..5])) ++ "\n";
+  r = {answer:42,label:"record"};
+  f = x -> x+r.answer;
+  >Out enc(Dec, f(8)) ++ "\n";
+  >Out enc(Dec, xor(5,3)) ++ "\n";
+  >Out enc(Dec, sum(scatter([0,0,0],[0,2,2],(t,x) -> [x],(v,x) -> v+1))) ++ "\n";
+  >Out (1//0 ? !Div0 -> "caught" | v -> enc(Dec,v)) ++ "\n";
+  >Out (budget({steps:1},() -> sum(1..10)) ? !Budget -> "budget" | v -> enc(Dec,v)) ++ "\n"
