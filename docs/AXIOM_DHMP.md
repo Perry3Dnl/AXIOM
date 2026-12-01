@@ -125,3 +125,7 @@ The required raw test has no SKIP path. It fails if raw permissions or namespace
 setup are unavailable. Explicit UDP compatibility is tested separately.
 Virtual-network evidence does not establish physical-NIC or Internet reachability.
 See the PR's Actions result for executed status; source code alone is not validation.
+
+## Packed execution boundary (experimental)
+
+See [DHMP-inspired execution storage](DHMP_EXECUTION_STORAGE.md) for private raw receive destinations, packed byte borrowing and the A/B control. The existing public staged receive contract and all V1 authority, size, deadline and trace checks remain intact.
