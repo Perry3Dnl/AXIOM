@@ -778,6 +778,31 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (w<0) { x=fail(vm,F_DENY); goto out; }
             if (w==0) { x=fail(vm,F_IO); goto out; }
             break; }
+        case 55: case 56: {
+            uint64_t d=rd(&pc), pr=rd(&pc), ar=0; size_t port;
+            if(op==55) ar=rd(&pc);
+            if(!is_intv(R(pr))) { x=bad_type(vm); goto out; }
+            if(!small_index(R(pr),65536,&port)||!port) { x=fail(vm,F_RANGE); goto out; }
+            if(op==55) {
+                unsigned char *b; size_t n; bool te;
+                if(!vm->host.net_send) { x=fail(vm,F_DENY); goto out; }
+                if(!text_to_utf8(R(ar),&b,&n,&te)) { x=te?bad_type(vm):oom(vm); goto out; }
+                if(n>65536) { free(b); x=fail(vm,F_RANGE); goto out; }
+                int got=vm->host.net_send(vm->host.context,(unsigned)port,b,n); free(b);
+                if(got<=0) { x=fail(vm,got<0?F_DENY:F_IO); goto out; }
+                SET(d,mk_bool(true));
+            } else {
+                unsigned char *b=NULL; size_t n=0;
+                if(!vm->host.net_recv) { x=fail(vm,F_DENY); goto out; }
+                int got=vm->host.net_recv(vm->host.context,(unsigned)port,&b,&n);
+                if(got<=0) { free(b); x=fail(vm,got<0?F_DENY:F_IO); goto out; }
+                if(n>65536||(!b&&n)) { free(b); x=fail(vm,F_RANGE); goto out; }
+                if(!utf8_ok(b,n)) { free(b); x=fail(vm,F_PARSE); goto out; }
+                SeqObj *t=text_from_utf8(b,n); free(b);
+                if(!t) { x=oom(vm); goto out; }
+                SET(d,seq_val(t));
+            }
+            break; }
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -813,7 +838,7 @@ out:
 static const char *const SPEC[] = {
     NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
     "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
-    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc"
+    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc","rrr","rr"
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
