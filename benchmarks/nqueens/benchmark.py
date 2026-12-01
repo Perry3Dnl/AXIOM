@@ -32,7 +32,7 @@ def main():
         assert reference(n) == COUNTS[n]
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        for variant in ("masks",):
+        for variant in ("bitboard",):
             source = (HERE / (variant + ".axc")).read_text()
             for n in (0,1,2,3,4,8,10,12,15):
                 axc, binary, stats = tmp/"test.axc", tmp/"test.axiom", tmp/"time.txt"
