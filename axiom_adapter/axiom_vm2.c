@@ -94,7 +94,22 @@ enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO, F_PEND
    so the clock readings (and their recording in a trace) happen at deterministic points. */
 enum { MAX_BUDGETS = 256, CLOCK_EVERY = 1024, B_STEPS = 1, B_CELLS = 2, B_MS = 4 };
 typedef struct { unsigned mask; uint64_t step_end; int64_t cell_end; uint64_t t0, ms; } Budget;
-typedef struct { uint32_t nparams, nregs; const unsigned char *code, *end; } Func;
+/* Optional plans for exact, validated bytecode loop shapes. No bytecode or ABI changes. */
+typedef enum { LEAF_NONE, LEAF_INT, LEAF_ADD } LeafKind;
+typedef enum { LOOP_SCATTER, LOOP_SUM } LoopKind;
+typedef struct FastLoop {
+    struct FastLoop *next;
+    const unsigned char *top, *end;
+    LoopKind kind;
+    uint32_t cond, index, limit, item, seq, one, fn, acc, old, value, element;
+} FastLoop;
+typedef struct {
+    uint32_t nparams, nregs;
+    const unsigned char *code, *end;
+    FastLoop *loops;
+    LeafKind leaf;
+    int64_t literal;
+} Func;
 typedef struct {
     size_t nconst; Name *consts; Val *texts;
     size_t nfunc; Func *funcs;
@@ -107,6 +122,7 @@ typedef struct {
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
+    bool fuse;
 } VM;
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
@@ -665,6 +681,64 @@ static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     return true;
 }
 
+/* Run a proven scalar loop from a backedge. All register effects are restored, including the
+   last index/value and the condition. Stop before an unsupported iteration; the original bytecode
+   then handles overflow, types, bounds, sharing and failures in their original order.
+   Deliberately use the original path under cost/budget (including time and trace clock events).
+   Only two semantic steps per completed iteration: callback entry + backward JMP.
+   A first ordinary iteration also performs any required table copy-on-write. */
+static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc,
+                      uintptr_t here) {
+    if (!vm->fuse || vm->nbud || track_depth || vm->depth>=MAX_DEPTH) return;
+    uintptr_t used=vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base;
+    if (used>STACK_BUDGET-65536u) return;
+    const FastLoop *l=f->loops;
+    while (l && l->top!=*pc) l=l->next;
+    if (!l) return;
+    Val vi=R(l->index), vn=R(l->limit), one=R(l->one), vf=R(l->fn);
+    SeqObj *seq=as_seq(R(l->seq));
+    if (!seq || vi.k!=K_INT || vn.k!=K_INT || one.k!=K_INT || one.u.i!=1 ||
+        vi.u.i<0 || vn.u.i<=vi.u.i || (uint64_t)vn.u.i!=seq->n || vf.k!=K_FN) return;
+    FnObj *fn=(FnObj*)vf.u.o;
+    const Func *callee=&vm->funcs[fn->func];
+    if (fn->n!=0 || callee->nparams!=2) return;
+    size_t i=(size_t)vi.u.i, n=seq->n, start=i;
+    if (vm->steps==UINT64_MAX || n-i>(UINT64_MAX-1-vm->steps)/2) return;
+    Val last=unit(), lastold=unit();
+    if (l->kind==LOOP_SCATTER) {
+        SeqObj *table=as_seq(R(l->acc));
+        if (callee->leaf!=LEAF_INT || !table || table==seq || table->h.rc!=1) return;
+        Val value=mk_int(callee->literal);
+        for (;i<n;i++) {
+            Val k=seq->items[i];
+            if (k.k!=K_INT || k.u.i<0 || (uint64_t)k.u.i>=table->n) break;
+            Val old=table->items[(size_t)k.u.i];
+            if (old.k!=K_INT) break;
+            table->items[(size_t)k.u.i]=value;
+            last=k; lastold=old;
+        }
+        if (i==start) return;
+        SET(l->item,last); SET(l->old,lastold); SET(l->value,value);
+    } else {
+        Val a=R(l->acc);
+        if (callee->leaf!=LEAF_ADD || a.k!=K_INT) return;
+        int64_t total=a.u.i;
+        for (;i<n;i++) {
+            Val x=seq->items[i];
+            if (x.k!=K_INT) break;
+            int64_t b=x.u.i;
+            if ((b>0 && total>INT64_MAX-b) || (b<0 && total<INT64_MIN-b)) break;
+            total+=b; last=x;
+        }
+        if (i==start) return;
+        SET(l->acc,mk_int(total)); SET(l->item,last);
+    }
+    vm->steps+=2*(uint64_t)(i-start);
+    SET(l->index,mk_int((int64_t)i));
+    SET(l->cond,mk_bool(i<n));
+    if (i==n) *pc=l->end;
+}
+
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
     if (nargs!=f->nparams) return bad_type(vm);
@@ -711,6 +785,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
         case 15: { uint64_t d=rd(&pc), a=rd(&pc); if (R(a).k!=K_BOOL) { x=bad_type(vm); goto out; } SET(d,mk_bool(!R(a).u.b)); break; }
         case 16: { uint64_t t=rd(&pc); bool back=f->code+t<pc; pc=f->code+t;
                    if (back && (x=STEP(vm))!=X_OK) goto out;       /* a loop iteration is a step */
+                   if (back && f->loops) fast_loop(vm,f,regs,&pc,here);
                    break; }
         case 17: case 18: { uint64_t c=rd(&pc), t=rd(&pc);
                    if (R(c).k!=K_BOOL) { x=bad_type(vm); goto out; }
@@ -1208,7 +1283,68 @@ static bool vspan(Rd *r) {                     /* canonical varint of any length
     while (r->p<r->end) { unsigned char b=*r->p++; if (!(b&128)) return r->p-s==1 || b!=0; }
     return false;
 }
-static bool validate_func(const VM *vm, const Func *f) {
+/* Read only already validated instructions, with exact opcode and register relationships.
+   Requiring distinct roles makes the peephole safe for arbitrary well-formed bytecode,
+   not only bytecode emitted by the current compiler. */
+static bool fast_op(const Func *f, const unsigned char **p, uint64_t op) {
+    return *p<f->end && rd(p)==op;
+}
+static bool distinct_regs(const uint32_t *r, size_t n) {
+    for (size_t i=0;i<n;i++) for (size_t j=0;j<i;j++) if (r[i]==r[j]) return false;
+    return true;
+}
+static void plan_loop(Func *f, const unsigned char *top) {
+    FastLoop l; memset(&l,0,sizeof l); l.top=top;
+    const unsigned char *p=top;
+    if (!fast_op(f,&p,13)) return;
+    l.cond=(uint32_t)rd(&p); l.index=(uint32_t)rd(&p); l.limit=(uint32_t)rd(&p);
+    if (!fast_op(f,&p,17) || rd(&p)!=l.cond) return;
+    l.end=f->code+rd(&p);
+    if (!fast_op(f,&p,21)) return;
+    l.item=(uint32_t)rd(&p); l.seq=(uint32_t)rd(&p);
+    if (rd(&p)!=l.index || p>=f->end) return;
+    if (*p==21) {
+        l.kind=LOOP_SCATTER; rd(&p);
+        l.old=(uint32_t)rd(&p); l.acc=(uint32_t)rd(&p);
+        if (rd(&p)!=l.item || !fast_op(f,&p,28)) return;
+        l.value=(uint32_t)rd(&p); l.fn=(uint32_t)rd(&p);
+        if (rd(&p)!=2 || rd(&p)!=l.old) return;
+        l.element=(uint32_t)rd(&p);
+        if (!fast_op(f,&p,67) || rd(&p)!=l.acc || rd(&p)!=l.acc ||
+            rd(&p)!=l.item || rd(&p)!=l.value) return;
+    } else {
+        l.kind=LOOP_SUM;
+        if (!fast_op(f,&p,28)) return;
+        l.acc=(uint32_t)rd(&p); l.fn=(uint32_t)rd(&p);
+        if (rd(&p)!=2 || rd(&p)!=l.acc || rd(&p)!=l.item) return;
+    }
+    if (!fast_op(f,&p,5) || rd(&p)!=l.index || rd(&p)!=l.index) return;
+    l.one=(uint32_t)rd(&p);
+    if (!fast_op(f,&p,16) || f->code+rd(&p)!=top || p!=l.end) return;
+    uint32_t r[]={l.cond,l.index,l.limit,l.item,l.seq,l.one,l.fn,l.acc,l.old,l.value,l.element};
+    if (!distinct_regs(r,l.kind==LOOP_SCATTER?11:8)) return;
+    FastLoop *node=malloc(sizeof *node);
+    if (node) { *node=l; node->next=f->loops; f->loops=node; }
+}
+static void plan_leaf(Func *f) {
+    if (f->nparams!=2) return;
+    const unsigned char *p=f->code;
+    uint64_t op=rd(&p), dest;
+    if (op==1) {
+        dest=rd(&p); const unsigned char *s=p; skip_varint(&p);
+        if (p-s>9) return;
+        uint64_t z=0;
+        for (const unsigned char *q=p;q>s;) { --q; z=(z<<7)|(*q&127u); }
+        if (!fast_op(f,&p,30) || rd(&p)!=dest || p!=f->end) return;
+        f->literal=(z&1)? -(int64_t)(z>>1)-1 : (int64_t)(z>>1);
+        f->leaf=LEAF_INT;
+    } else if (op==5) {
+        dest=rd(&p); uint64_t a=rd(&p), b=rd(&p);
+        if (!((a==0 && b==1)||(a==1 && b==0))) return;
+        if (fast_op(f,&p,30) && rd(&p)==dest && p==f->end) f->leaf=LEAF_ADD;
+    }
+}
+static bool validate_func(const VM *vm, Func *f) {
     size_t len=(size_t)(f->end-f->code);
     unsigned char *start=calloc(len+1,1), *target=calloc(len+1,1);
     if (!start||!target) { free(start); free(target); return false; }
@@ -1242,6 +1378,10 @@ static bool validate_func(const VM *vm, const Func *f) {
     }
     if (ok && !(last==30||last==31||last==32||last==16)) ok=false;    /* no falling off the end */
     for (size_t i=0; ok && i<len; i++) if (target[i] && !start[i]) ok=false;
+    if (ok && vm->fuse) {
+        plan_leaf(f);
+        for (size_t i=0;i<len;i++) if (start[i] && f->code[i]==13) plan_loop(f,f->code+i);
+    }
     free(start); free(target); return ok;
 }
 
@@ -1269,6 +1409,8 @@ int ax_host_offers(const AxHost *h, unsigned service) {
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
+    const char *no_fusion=getenv("AXIOM_VM_NO_FUSION");
+    vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
@@ -1300,7 +1442,7 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     for (size_t i=0;i<vm.nfunc;i++) {
         uint64_t np, nr, len;
         if (!vu(&r,&np) || !vu(&r,&nr) || nr>MAX_REGS || np>nr || !vu(&r,&len) || len==0 || len>(uint64_t)(r.end-r.p)) goto done;
-        vm.funcs[i]=(Func){(uint32_t)np,(uint32_t)nr,r.p,r.p+len}; r.p+=len;
+        vm.funcs[i]=(Func){(uint32_t)np,(uint32_t)nr,r.p,r.p+len,NULL,LEAF_NONE,0}; r.p+=len;
     }
     if (!vu(&r,&entry) || entry>=vm.nfunc || vm.funcs[entry].nparams!=0) goto done;
     if (rev==3) {      /* annex: (kind > 0, length, bytes) chunks for tools; structure checked, content never read */
@@ -1349,6 +1491,10 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     }
 done:
     for (size_t i=0;i<vm.nconst && vm.texts;i++) release(vm.texts[i]);
+    if (vm.funcs) for (size_t i=0;i<vm.nfunc;i++) {
+        FastLoop *l=vm.funcs[i].loops;
+        while (l) { FastLoop *next=l->next; free(l); l=next; }
+    }
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
     free(vm.natfn); free(vm.natoff);
     return result;

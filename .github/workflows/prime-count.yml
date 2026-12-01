@@ -1,8 +1,8 @@
 name: AXIOM prime counting benchmark
 on:
   pull_request:
-    branches: [main]
-    paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml']
+    branches: [main, gpt/prime-count-benchmark]
+    paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml', 'axiom_adapter/axiom_vm2.c', 'compiler/tests/test_loop_fusion.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -C axiom_adapter axiom-host
+      - run: python3 compiler/tests/test_loop_fusion.py axiom_adapter/axiom-host
+      - run: python3 compiler/tests/test_scatter.py axiom_adapter/axiom-host
+      - run: python3 compiler/tests/test_native.py axiom_adapter/axiom-host --fuzz 20
       - run: python3 benchmarks/prime-count/benchmark.py
       - uses: actions/upload-artifact@v4
         if: always()
