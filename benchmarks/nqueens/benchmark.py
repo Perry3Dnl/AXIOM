@@ -8,7 +8,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-COUNTS = {0:1,1:1,2:0,3:0,4:2,8:92,10:724,12:14200,14:365596}
+COUNTS = {0:1,1:1,2:0,3:0,4:2,8:92,10:724,12:14200,14:365596,15:2279184}
 
 def reference(n):
     def visit(cols, left, right):
@@ -25,6 +25,7 @@ def reference(n):
     return visit(0,0,0)
 
 def main():
+    print(subprocess.run(["lscpu"],capture_output=True,text=True,check=True).stdout,flush=True)
     rows = []
     failed = False
     for n in (0,1,2,3,4,8,10,12):
