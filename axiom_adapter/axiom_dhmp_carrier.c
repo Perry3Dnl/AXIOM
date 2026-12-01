@@ -44,7 +44,7 @@ static int endpoint(struct sockaddr_in6 *a,const char *ip,unsigned port) {
         &&!(b[0]==0xfe&&(b[1]&0xc0)==0x80);
 }
 
-AxDhmpCarrier *ax_dhmp_carrier_open(int mode,const char *local,unsigned lp,
+static AxDhmpCarrier *open_channel(int mode,int control,const char *local,unsigned lp,
     const char *remote,unsigned rp,size_t size,int allow_plaintext,int allow_experimental) {
     if(allow_plaintext!=1) return NULL;
     if(mode!=AX_DHMP_UDP&&mode!=AX_DHMP_RAW6) return NULL;
@@ -59,7 +59,7 @@ AxDhmpCarrier *ax_dhmp_carrier_open(int mode,const char *local,unsigned lp,
     Sock s=BAD; AxDhmpCarrier *c=NULL;
     if(!endpoint(&l,local,lp)||!endpoint(&r,remote,rp)) goto fail;
     s=socket(AF_INET6,mode==AX_DHMP_UDP?SOCK_DGRAM:SOCK_RAW,
-        mode==AX_DHMP_UDP?IPPROTO_UDP:253);
+        mode==AX_DHMP_UDP?IPPROTO_UDP:(control?254:253));
     if(s==BAD) goto fail;
     int one=1;
     if(setsockopt(s,IPPROTO_IPV6,IPV6_V6ONLY,(const char*)&one,sizeof one)!=0) goto fail;
@@ -78,6 +78,14 @@ AxDhmpCarrier *ax_dhmp_carrier_open(int mode,const char *local,unsigned lp,
 fail:
     if(s!=BAD) close_sock(s);
     cleanup(); return NULL;
+}
+AxDhmpCarrier *ax_dhmp_carrier_open(int mode,const char *local,unsigned lp,
+    const char *remote,unsigned rp,size_t size,int allow_plaintext,int allow_experimental) {
+    return open_channel(mode,0,local,lp,remote,rp,size,allow_plaintext,allow_experimental);
+}
+AxDhmpCarrier *ax_dhmp_control_open(int mode,const char *local,unsigned lp,
+    const char *remote,unsigned rp,int allow_plaintext,int allow_experimental) {
+    return open_channel(mode,1,local,lp,remote,rp,32,allow_plaintext,allow_experimental);
 }
 int ax_dhmp_carrier_send(AxDhmpCarrier *c,const uint8_t *p,size_t n) {
     if(!c||!p||n!=c->size) return AX_DHMP_BAD_RECORD;
