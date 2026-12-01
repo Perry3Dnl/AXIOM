@@ -161,6 +161,8 @@ def uv(n):
         else: out.append(b); return bytes(out)
 def zz(n): return uv(2 * n if n >= 0 else -2 * n - 1)
 
+EMITTED = set()   # mnemonics assembled into the output; logged for tools/evidence.py (AXC_OPCODE_LOG)
+
 class FnCode:
     def __init__(self, nparams):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
@@ -180,6 +182,7 @@ class FnCode:
             offs = new
         raise CompileError("internal: jump layout did not converge")
     def encode(self, op, a, offs):
+        EMITTED.add(op)
         code, spec = OPS[op]; b = bytearray(uv(code)); a = list(a)
         for s in spec:
             v = a.pop(0)
@@ -1330,6 +1333,11 @@ def main(argv):
     except CompileError as e:
         print(f"{args[0]}: {e}", file=sys.stderr); return 1
     open(args[2], 'wb').write(code)
+    log = os.environ.get('AXC_OPCODE_LOG')
+    if log:   # evidence collection only (tools/evidence.py): program hash, then its mnemonics
+        import hashlib
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write(hashlib.sha256(code).hexdigest() + ' ' + ' '.join(sorted(EMITTED)) + '\n')
     if certs:
         import json
         seen, obl = set(), []

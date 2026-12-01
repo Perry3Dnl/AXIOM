@@ -59,20 +59,24 @@ def main():
 
     rejects("duplicate opcode number rejected",
             lambda g: g["opcodes"].append({"code": 65, "name": "DUPE", "operands": "r", "group": "x",
-                                           "status": "provisional", "source": "test"}),
+                                           "status": "provisional", "source": "test", "evidence": "proposed"}),
             "duplicate code 65")
     rejects("duplicate mnemonic rejected",
             lambda g: g["opcodes"].append({"code": 999, "name": "ADD", "operands": "r", "group": "x",
-                                           "status": "provisional", "source": "test"}),
+                                           "status": "provisional", "source": "test", "evidence": "proposed"}),
             "duplicate name 'ADD'")
     rejects("unknown operand kind rejected",
             lambda g: g["opcodes"].append({"code": 999, "name": "ODD", "operands": "rz", "group": "x",
-                                           "status": "provisional", "source": "test"}),
+                                           "status": "provisional", "source": "test", "evidence": "proposed"}),
             "unknown operand kinds")
     rejects("provisional entry without a source rejected",
             lambda g: g["opcodes"].append({"code": 999, "name": "NOSRC", "operands": "r", "group": "x",
                                            "status": "provisional"}),
             "needs a 'source'")
+    rejects("unknown evidence level rejected",
+            lambda g: g["opcodes"][0].update(evidence="probably"), "evidence must be one of")
+    rejects("verified without a reference rejected",
+            lambda g: g["opcodes"][0].update(evidence="verified"), "needs 'verified_by'")
     rejects("gap in failure codes rejected",
             lambda g: g["failures"].append({"code": 12, "name": "Gap", "status": "provisional", "source": "test"}),
             "contiguous")
