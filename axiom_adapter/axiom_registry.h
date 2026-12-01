@@ -73,9 +73,14 @@ static const char *const SPEC[] = {
     [65] = "rrrrru",     /* BUDGET (provisional, #16) */
     [66] = "rrrr",       /* COST (provisional, claude/project-thread-dnkhf4) */
     [67] = "rrrr",       /* SETX (provisional, claude/project-thread-5tt18e) */
+    [68] = "rrr",        /* BAND (provisional, claude/project-thread-ql5vuu) */
+    [69] = "rrr",        /* BOR (provisional, claude/project-thread-ql5vuu) */
+    [70] = "rrr",        /* BXOR (provisional, claude/project-thread-ql5vuu) */
+    [71] = "rrr",        /* SHL (provisional, claude/project-thread-ql5vuu) */
+    [72] = "rrr",        /* SHR (provisional, claude/project-thread-ql5vuu) */
 };
 
-#define AX_REG_OPCODE_LIMIT 68u
+#define AX_REG_OPCODE_LIMIT 73u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {

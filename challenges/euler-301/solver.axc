@@ -1,0 +1,43 @@
+# Project Euler 301: Nim. All arithmetic runs in AXIOM.
+# In Nim with heaps (n, 2n, 3n) the player to move loses exactly when the Nim sum is zero:
+# xor(xor(n, 2n), 3n) == 0. For how many 1 <= n <= 2^30 does that hold?
+# Since 3n = n + 2n, and a + b = xor(a, b) + 2 band(a, b), the Nim sum is zero exactly when n and 2n
+# share no 1 bit: n has no two adjacent 1 bits. Those are counted digit by digit from the top bit of
+# the limit (a bit DP), which needs the bitwise operations shr and band (opcodes 68-72).
+
+# The definition: the position (n, 2n, 3n) is lost for the player to move.
+e301lose(n:N) = xor(xor(n, shl(n, 1)), 3 * n) == 0
+
+# The same test from the structure: no two adjacent 1 bits.
+e301sparse(n:N) = band(n, shl(n, 1)) == 0
+
+# Brute force from the definition: how many 1 <= n <= lim lose. A range is a list in memory, so the
+# n are taken in blocks of 2^16: block h is shl(h, 16) .. bor(shl(h, 16), 65535).
+e301block(lim:N, h:N) =
+  lo = shl(h, 16);
+  len([n | n <- lo..bor(lo, 65535), n >= 1 and n <= lim and e301lose(n)])
+e301brute(lim:N) = fold(0, 0..shr(lim, 16), (c, h) -> c + e301block(lim, h))
+
+# Number of binary digits of n (0 for n = 0); at most 100,000.
+e301width(n:N) = until(k -> shr(n, k) == 0, k -> k + 1, 0, 100000)
+
+# free[k]: strings of k bits without two adjacent 1s (1, 2, 3, 5, 8, ...), for k = 0 .. w.
+e301free(w:N) = grow(fs -> len(fs) > w, fs -> len(fs) < 2 ? true -> len(fs) + 1 | false -> fs[len(fs) - 1] + fs[len(fs) - 2], [] : Seq[N], w + 1)
+
+# How many 0 <= n <= lim have no two adjacent 1 bits. Walk the bits of lim from the top. Where lim has
+# a 1, every n that agrees with lim above this bit and has a 0 here is below lim, and its lower k bits
+# are free: add free[k]. Then follow lim's 1, unless the bit above was also a 1: then every further n
+# that agrees with lim has adjacent 1s, so stop. If the walk reaches the end, lim itself counts.
+e301count(lim:N) =
+  w = e301width(lim);
+  fs = e301free(w);
+  s = fold({acc: 0, prev: false, stop: false}, 0..w - 1, (s, j) ->
+        k = w - 1 - j;
+        s.stop ? true -> s
+               | false -> (band(shr(lim, k), 1) == 1 ?
+                             true -> {acc: s.acc + fs[k], prev: true, stop: s.prev}
+                           | false -> {acc: s.acc, prev: false, stop: false}));
+  s.stop ? true -> s.acc | false -> s.acc + 1
+
+# The question: 1 <= n <= 2^e (n = 0 has no adjacent 1s but is not counted).
+e301(e:N) = e301count(shl(1, e)) - 1

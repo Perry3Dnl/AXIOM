@@ -77,6 +77,11 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 65 | BUDGET | `rrrrru` | budget | provisional (#16) | tested |
 | 66 | COST | `rrrr` | budget | provisional (claude/project-thread-dnkhf4) | tested |
 | 67 | SETX | `rrrr` | sequence | provisional (claude/project-thread-5tt18e) | tested |
+| 68 | BAND | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
+| 69 | BOR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
+| 70 | BXOR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
+| 71 | SHL | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
+| 72 | SHR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -132,6 +137,8 @@ User-named failures are numbered from 16.
 
 | Signature | Failures, effects |
 |---|---|
+| `band(a:I, b:I) : I` |  (bitwise and, infinite two's complement (-1 is all ones); N if a or b is N) |
+| `bor(a:I, b:I) : I` |  (bitwise or, infinite two's complement; N if both are N) |
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
 | `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
 | `dhmp_close(h:N) : B` | !Deny !Io !Range !Empty !Parse @Net |
@@ -151,9 +158,12 @@ User-named failures are numbered from 16.
 | `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
 | `scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]` |  ([s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output) |
 | `scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]` | !Oob (for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)) |
+| `shl(a:I, k:N) : I` |  (a * 2^k; N if a is N) |
+| `shr(a:I, k:N) : I` |  (floor(a / 2^k), so shr(-1, k) = -1; N if a is N) |
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
+| `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
 
 ## Effect forms
 
@@ -169,6 +179,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`7a005e85fea9dfb985270db569a59c6b7c0af67e9c58b87a944c0539267427db`
+`dcaaaae4c6b8a497eb04fbb07e47660fe80356c964d9d114c422446c09baeb02`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

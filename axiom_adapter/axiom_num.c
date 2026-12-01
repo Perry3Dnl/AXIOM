@@ -192,3 +192,61 @@ bool axb_from_decimal(AxBig *r, const char *s, size_t len) {
     }
     r->neg = neg && r->n; return true;
 }
+
+/* ---- bitwise operations: infinite two's complement (a negative value has infinitely many leading 1 bits) */
+/* Limbs 0..len-1 of a in two's complement, sign-extended. */
+static void to_twos(uint32_t *t, size_t len, const AxBig *a) {
+    uint64_t carry = 1;
+    for (size_t i = 0; i < len; ++i) {
+        uint32_t m = i < a->n ? a->d[i] : 0;
+        if (!a->neg) { t[i] = m; continue; }
+        uint64_t s = (uint64_t)(uint32_t)~m + carry;      /* -m = ~m + 1 */
+        t[i] = (uint32_t)s; carry = s >> 32;
+    }
+}
+bool axb_bitop(AxBig *r, const AxBig *a, const AxBig *b, int op) {
+    size_t len = (a->n > b->n ? a->n : b->n) + 1;          /* one spare limb holds the sign */
+    uint32_t *x = calloc(len, sizeof(uint32_t)), *y = calloc(len, sizeof(uint32_t));
+    if (!x || !y || !reserve(r, len)) { free(x); free(y); return false; }
+    to_twos(x, len, a); to_twos(y, len, b);
+    for (size_t i = 0; i < len; ++i)
+        x[i] = op == AXB_AND ? (x[i] & y[i]) : op == AXB_OR ? (x[i] | y[i]) : (x[i] ^ y[i]);
+    bool neg = (x[len - 1] >> 31) != 0;
+    uint64_t carry = 1;
+    for (size_t i = 0; i < len; ++i) {
+        if (!neg) { r->d[i] = x[i]; continue; }
+        uint64_t s = (uint64_t)(uint32_t)~x[i] + carry;      /* magnitude = ~t + 1 */
+        r->d[i] = (uint32_t)s; carry = s >> 32;
+    }
+    free(x); free(y);
+    r->neg = neg; trim(r); return true;
+}
+bool axb_shl(AxBig *r, const AxBig *a, uint64_t k) {
+    if (!a->n) return reserve(r, 0);
+    uint64_t limbs = k / 32; unsigned bits = (unsigned)(k % 32);
+    if (limbs > (SIZE_MAX / sizeof(uint32_t)) - a->n - 1) return false;
+    size_t n = a->n + (size_t)limbs + 1;
+    if (!reserve(r, n)) return false;
+    for (size_t i = 0; i < a->n; ++i) {
+        uint64_t v = (uint64_t)a->d[i] << bits;
+        r->d[i + limbs] |= (uint32_t)v; r->d[i + limbs + 1] |= (uint32_t)(v >> 32);
+    }
+    r->neg = a->neg; trim(r); return true;
+}
+bool axb_shr(AxBig *r, const AxBig *a, uint64_t k) {      /* floor(a / 2^k) */
+    uint64_t limbs = k / 32; unsigned bits = (unsigned)(k % 32);
+    bool lost = false;                                       /* a nonzero bit was shifted out */
+    for (size_t i = 0; i < a->n && i < limbs; ++i) lost |= a->d[i] != 0;
+    if (limbs < a->n && bits) lost |= (a->d[limbs] & ((1u << bits) - 1)) != 0;
+    size_t n = limbs < a->n ? a->n - (size_t)limbs : 0;
+    if (!reserve(r, n + 1)) return false;
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t lo = a->d[i + limbs], hi = i + limbs + 1 < a->n ? a->d[i + limbs + 1] : 0;
+        r->d[i] = (uint32_t)(((hi << 32) | lo) >> bits);
+    }
+    if (a->neg && lost) {                                    /* -m >> k = -(ceil(m / 2^k)) */
+        uint64_t carry = 1;
+        for (size_t i = 0; i <= n && carry; ++i) { uint64_t s = (uint64_t)r->d[i] + carry; r->d[i] = (uint32_t)s; carry = s >> 32; }
+    }
+    r->neg = a->neg; r->n = n + 1; trim(r); return true;
+}

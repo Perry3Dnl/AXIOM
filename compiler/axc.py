@@ -54,6 +54,8 @@ def sub(a, b):
         return [n for n, _ in a[1]] == [n for n, _ in b[1]] and all(sub(x, y) for (_, x), (_, y) in zip(a[1], b[1]))
     return False
 
+BITOPS = ('band', 'bor', 'xor', 'shl', 'shr')
+
 # ====================================================================== linear facts
 class Lin:
     """Sum of integer coefficients times atoms, plus a constant."""
@@ -474,6 +476,9 @@ class Compiler:
             a, b = self.lin(e.a, sc), self.lin(e.b, sc)
             return atom(('mod', a.key(), b.key())) if a is not None and b is not None else None
         if k == 'call' and e.fn == 'len' and len(e.args) == 1: return self.extent(e.args[0], sc)
+        if k == 'call' and e.fn in BITOPS and len(e.args) == 2:   # band/bor/xor/shl/shr as their own atom; bounds in bitop()
+            a, b = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
+            return atom((e.fn, a.key(), b.key())) if a is not None and b is not None else None
         if k == 'field' and e.a.kind == 'name' and sc.dims and e.a.name == sc.dims[0] and e.name in ('w', 'h'):
             return atom(('dim', sc.dims[1], e.name))
         return None
@@ -1127,6 +1132,34 @@ class Compiler:
         self.need_args(e, 1); a = self.expr(e.args[0], sc)
         if not isint(a.t): self.err(e.pos, f"even expects an integer, got {show(a.t)}")
         r = sc.code.reg(); sc.code.emit('EVEN', r, a.reg); return R(r, 'B', a.F, a.E)
+    def bitop(self, e, sc, op):
+        """band/bor/xor (infinite two's complement: -1 is all ones) and shl/shr (a*2^k, floor(a/2^k)).
+        Opcodes 68-72 (provisional). Integer arguments; the shift count must be N. No failures."""
+        self.need_args(e, 2)
+        a = self.expr(e.args[0], sc); b = self.expr(e.args[1], sc)
+        for x in (a, b):
+            if x.t is not None and not isint(x.t): self.err(e.pos, f"{e.fn} expects integers, got {show(x.t)}")
+        isN = lambda x: x.t is not None and sub(x.t, 'N')
+        if e.fn in ('shl', 'shr') and b.t is not None and not isN(b):
+            self.err(e.pos, f"{e.fn}'s shift count must be N (not proven >= 0), got {show(b.t)}")
+        if e.fn == 'band': t = 'N' if isN(a) or isN(b) else 'I'
+        elif e.fn in ('bor', 'xor'): t = 'N' if isN(a) and isN(b) else 'I'
+        else: t = 'N' if isN(a) else 'I'
+        r = sc.code.reg(); sc.code.emit(op, r, a.reg, b.reg)
+        m = self.lin(e, sc)
+        if m is not None and t == 'N':
+            sc.facts.add_ge(m)
+            la, lb = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
+            # 0 <= band(a, b) <= a for a >= 0 (and <= b for b >= 0); 0 <= shr(a, k) <= a for a >= 0
+            if e.fn == 'band' and la is not None and isN(a): sc.facts.add_ge(la - m)
+            if e.fn == 'band' and lb is not None and isN(b): sc.facts.add_ge(lb - m)
+            if e.fn == 'shr' and la is not None: sc.facts.add_ge(la - m)
+        return R(r, t, a.F | b.F, a.E | b.E)
+    def b_band(self, e, sc): return self.bitop(e, sc, 'BAND')
+    def b_bor(self, e, sc): return self.bitop(e, sc, 'BOR')
+    def b_xor(self, e, sc): return self.bitop(e, sc, 'BXOR')
+    def b_shl(self, e, sc): return self.bitop(e, sc, 'SHL')
+    def b_shr(self, e, sc): return self.bitop(e, sc, 'SHR')
     def b_len(self, e, sc):
         self.need_args(e, 1)
         if e.args[0].kind == 'comp': return self.x_comp(e.args[0], sc, count_only=True)
