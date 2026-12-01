@@ -72,6 +72,9 @@ def main():
             check(hello == expected, "HELLO wire bytes differ")
             accept = bytearray(expected)
             accept[5] = 2
+            stale = bytearray(accept)
+            stale[28:32] = struct.pack("!I", 0x12345679)
+            ctrl.sendto(stale, source)
             ctrl.sendto(accept, source)
             status, h, reason = future.result()
         check(status == 1 and h and reason == 0, "initiation failed")
@@ -115,9 +118,33 @@ def main():
         status, h, _ = open_session(a, 1, 100)
         check(status == 0 and not h and time.monotonic() - start < 2,
               "bounded timeout failed")
+    # Malformed control from the configured peer aborts, rather than silently
+    # negotiating compatibility. A valid ACCEPT from a different attempt alone
+    # cannot complete the current one.
+    for malformed in (b"DHMC", b"x" * 32, None):
+        ld, rd, lc, rc = ports()
+        a = cfg(ld, rd, lc, rc)
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as ctrl:
+            ctrl.bind(("::1", rc))
+            ctrl.settimeout(2)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(open_session, a, 1, 500)
+                hello, source = ctrl.recvfrom(128)
+                if malformed is None:
+                    stale = bytearray(hello)
+                    stale[5] = 2
+                    stale[28:32] = struct.pack("!I", 0x12345679)
+                    ctrl.sendto(stale, source)
+                    expected_status = 0
+                else:
+                    ctrl.sendto(malformed, source)
+                    expected_status = 2
+                status, h, reason = future.result()
+            check(status == expected_status and not h and reason == 0,
+                  f"unexpected control input outcome: {status}, {reason}")
     a.local_control_port = a.local_data_port
     check(open_session(a, 1)[0] == 4, "overlapping channels accepted")
-    print("DHMP session: PASS (wire HELLO, ACCEPT, record isolation, REJECT, timeout, configuration)")
+    print("DHMP session: PASS (wire HELLO, ACCEPT, stale correlation, malformed control, record isolation, REJECT, timeout, configuration)")
 
 if __name__ == "__main__":
     main()
