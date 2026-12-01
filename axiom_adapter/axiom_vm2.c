@@ -133,8 +133,11 @@ typedef struct {
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
-    bool fuse, fill;
+    bool fuse, fill, reuse_frames, direct_bytes;
+    Val *frame_arena;
+    size_t frame_used;
 } VM;
+enum { FRAME_ARENA_SLOTS = 4096 };
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
 static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
@@ -264,6 +267,23 @@ static bool seq_replace(SeqObj *s, size_t i, Val v) {
     else if (s->storage==SEQ_I64) ((int64_t*)s->packed)[i]=v.u.i;
     else { release(s->items[i]); s->items[i]=v; }
     return true;
+}
+/* Reserve/write/commit: an owned byte buffer is published only after the
+   producer succeeds. Charge the same logical capacity as generic Seq values.
+   No pointer into this storage escapes a synchronous host callback. */
+static SeqObj *seq_bytes_take(unsigned char *p, size_t n) {
+    SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
+    if (!s) { free(p); return NULL; }
+    if (!charge(&s->h,n?n:1)) { free(p); drop_new(s); return NULL; }
+    s->storage=SEQ_U8; s->packed=p; s->cap=n?n:1; s->n=n;
+    return s;
+}
+static SeqObj *seq_bytes_copy(const unsigned char *p, size_t n) {
+    SeqObj *s=seq_new_kind(n,compact_sequences?SEQ_U8:SEQ_VAL);
+    if (!s) return NULL;
+    if (s->storage==SEQ_U8) { if (n) memcpy(s->packed,p,n); s->n=n; }
+    else for (size_t i=0;i<n;i++) s->items[s->n++]=mk_int(p[i]);
+    return s;
 }
 static Val seq_val(SeqObj *s) { Val v=unit(); v.k=K_SEQ; v.u.o=&s->h; return v; }
 static SeqObj *as_seq(Val v) { return v.k==K_SEQ ? (SeqObj*)v.u.o : NULL; }
@@ -502,10 +522,17 @@ static Exit encode(VM *vm, unsigned rep, Val v, Val *out) {
     if (rep==R_UTF8) {
         unsigned char *bytes; size_t n; bool typeerr;
         if (!text_to_utf8(v,&bytes,&n,&typeerr)) return typeerr?bad_type(vm):oom(vm);
-        SeqObj *s=seq_new(n);
-        if (!s) { free(bytes); return oom(vm); }
-        for (size_t i=0;i<n;i++) s->items[s->n++]=mk_int(bytes[i]);
-        free(bytes); *out=seq_val(s); return X_OK;
+        SeqObj *s;
+        if (compact_sequences && vm->direct_bytes) {
+            /* UTF8 encoder has already filled an owned buffer. Transfer rather
+               than box/copy its bytes; trim excess capacity opportunistically. */
+            unsigned char *p=realloc(bytes,n?n:1);
+            s=seq_bytes_take(p?p:bytes,n);
+        } else {
+            s=seq_bytes_copy(bytes,n); free(bytes);
+        }
+        if (!s) return oom(vm);
+        *out=seq_val(s); return X_OK;
     }
     if (rep==R_DEC) {
         if (!is_num(v)) return bad_type(vm);
@@ -529,6 +556,13 @@ static Exit decode(VM *vm, unsigned rep, Val v, Val *out) {
     SeqObj *s=as_seq(v);
     if (!s) return bad_type(vm);
     if (rep==R_UTF8) {
+        if (s->storage==SEQ_U8 && vm->direct_bytes) {
+            const unsigned char *b=s->packed;
+            if (!utf8_ok(b,s->n)) return fail(vm,F_PARSE);
+            SeqObj *t=text_from_utf8(b,s->n);
+            if (!t) return oom(vm);
+            *out=seq_val(t); return X_OK;
+        }
         unsigned char *b=malloc(s->n?s->n:1);
         if (!b) return oom(vm);
         for (size_t i=0;i<s->n;i++) {
@@ -874,7 +908,21 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
     if (++vm->depth > MAX_DEPTH) { --vm->depth; return env(vm,AX_RUN_LIMIT); }
     { Exit sx=STEP(vm); if (sx!=X_OK) { --vm->depth; return sx; } }
-    Val *regs=calloc(f->nregs?f->nregs:1,sizeof(Val));
+    /* A fixed non-moving arena: frames have strictly nested lifetimes. Values
+       escaping a frame are retained by the existing RET/closure machinery.
+       Zero every live register (untrusted bytecode may read an unset register).
+       Oversized/deep frames and allocation failure use the original path. */
+    size_t nr=f->nregs?f->nregs:1, frame_mark=vm->frame_used;
+    bool pooled=false;
+    Val *regs=NULL;
+    if (vm->reuse_frames && nr<=FRAME_ARENA_SLOTS-frame_mark) {
+        if (!vm->frame_arena) vm->frame_arena=malloc(FRAME_ARENA_SLOTS*sizeof(Val));
+        if (vm->frame_arena) {
+            regs=vm->frame_arena+frame_mark; vm->frame_used+=nr; pooled=true;
+            memset(regs,0,nr*sizeof(Val));
+        }
+    }
+    if (!regs) regs=calloc(nr,sizeof(Val));
     if (!regs) { --vm->depth; return oom(vm); }
     for (size_t i=0;i<nargs;i++) regs[i]=retain(args[i]);
     const unsigned char *pc=f->code;
@@ -1204,19 +1252,30 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                     SeqObj *seq=as_seq(R(rd(&pc)));
                     if(!seq) {x=bad_type(vm); goto out;}
                     if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                    for(size_t i=0;i<seq->n;i++) { size_t b;
+                    const unsigned char *payload=bytes;
+                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
+                    else for(size_t i=0;i<seq->n;i++) { size_t b;
                         if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b; }
-                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,bytes,seq->n);
+                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,payload,seq->n);
                     if(status==1) SET(d,mk_bool(true));
                 } else {
-                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,bytes,sizeof bytes,&n);
+                    /* Reserve an unpublished destination; keep the trace capacity
+                       and failure ordering identical. Allocation failure before
+                       an effect falls back to the existing stack buffer. */
+                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.mb_recv)?malloc(sizeof bytes):NULL;
+                    unsigned char *dest=owned?owned:bytes;
+                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,dest,sizeof bytes,&n);
                     if(status==1) {
-                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
-                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq;
+                        if(owned) {
+                            unsigned char *p=realloc(owned,n?n:1);
+                            seq=seq_bytes_take(p?p:owned,n);
+                        } else seq=seq_bytes_copy(bytes,n);
+                        if(!seq) {x=oom(vm); goto out;}
                         SET(d,seq_val(seq));
-                    }
+                    } else free(owned);
                 }
             }
             if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:status==-5?F_PENDING:F_IO); goto out;}
@@ -1258,23 +1317,34 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                     SeqObj *seq=as_seq(R(rd(&pc)));
                     if(!seq) {x=bad_type(vm); goto out;}
                     if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                    for(size_t i=0;i<seq->n;i++) {
+                    const unsigned char *payload=bytes;
+                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
+                    else for(size_t i=0;i<seq->n;i++) {
                         size_t b;
                         if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b;
                     }
-                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
+                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,payload,seq->n);
                     if(status==1) SET(d,mk_bool(true));
                 } else if(op==60) {
                     size_t ms;
                     if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
-                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
+                    /* Reserve an unpublished destination; keep the trace capacity
+                       and failure ordering identical. Allocation failure before
+                       an effect falls back to the existing stack buffer. */
+                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.dh_recv)?malloc(sizeof bytes):NULL;
+                    unsigned char *dest=owned?owned:bytes;
+                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,dest,sizeof bytes,&n);
                     if(status==1) {
-                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
-                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq;
+                        if(owned) {
+                            unsigned char *p=realloc(owned,n?n:1);
+                            seq=seq_bytes_take(p?p:owned,n);
+                        } else seq=seq_bytes_copy(bytes,n);
+                        if(!seq) {x=oom(vm); goto out;}
                         SET(d,seq_val(seq));
-                    }
+                    } else free(owned);
                 } else {
                     if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
                     if(status==1) SET(d,mk_bool(true));
@@ -1397,7 +1467,8 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     }
 out:
     for (uint32_t i=0;i<f->nregs;i++) release(regs[i]);
-    free(regs);
+    if (pooled) vm->frame_used=frame_mark;
+    else free(regs);
     if (x!=X_OK && vm->screen_open && vm->depth<=vm->screen_depth) screen_close(vm);
     --vm->depth;
     return x;
@@ -1569,6 +1640,10 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
     const char *no_fill=getenv("AXIOM_VM_NO_FILL");
     vm.fill=!(no_fill && !strcmp(no_fill,"1"));
+    const char *no_frames=getenv("AXIOM_VM_NO_FRAMES");
+    vm.reuse_frames=!(no_frames && !strcmp(no_frames,"1"));
+    const char *no_direct=getenv("AXIOM_VM_NO_DIRECT_BYTES");
+    vm.direct_bytes=!(no_direct && !strcmp(no_direct,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
@@ -1654,6 +1729,6 @@ done:
         while (l) { FastLoop *next=l->next; free(l); l=next; }
     }
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
-    free(vm.natfn); free(vm.natoff);
+    free(vm.natfn); free(vm.natoff); free(vm.frame_arena);
     return result;
 }
