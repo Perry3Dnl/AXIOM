@@ -40,7 +40,12 @@ typedef struct {
     /* clock_ms: a monotonic clock in milliseconds from an arbitrary origin; 1 ok, 0 not offered/denied.
        Read only by time budgets (budget with ms), at deterministic step counts (see BUDGETS.md). */
     int (*clock_ms)(void *context, uint64_t *ms);
+    /* offers: optional refinement of offers("Service"): can the service be used right now (1) or not (0)?
+       Asked only for a service whose callbacks are present; must have no visible effect. */
+    int (*offers)(void *context, unsigned service);
 } AxHost;
+/* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
+enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6 };
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
 AxRunResult ax_run(const unsigned char *program, size_t length, AxHost host);
@@ -49,4 +54,6 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host);
 const char *ax_run_issue(AxRunStatus status);
 /* Format-2 opcodes this engine accepts are 1 .. ax_run2_opcode_limit()-1. */
 unsigned ax_run2_opcode_limit(void);
+/* What offers(service) answers on this host: 1 yes, 0 no, -1 unknown service id. */
+int ax_host_offers(const AxHost *host, unsigned service);
 #endif

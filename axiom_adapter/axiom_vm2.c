@@ -851,6 +851,10 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             break; }
         case 49: { uint64_t d=rd(&pc), id=rd(&pc); Val v=unit(); v.k=K_DEV; v.u.dev=(uint32_t)id; SET(d,v); break; }
         case 50: { uint64_t d=rd(&pc), c=rd(&pc); SET(d,mk_ch((uint32_t)c)); break; }
+        case 57: { uint64_t d=rd(&pc), id=rd(&pc);   /* offers("Service"): can it be used now? */
+            int a=ax_host_offers(&vm->host,(unsigned)(id>UINT32_MAX?0:id));
+            if (a<0) { x=bad_type(vm); goto out; }
+            SET(d,mk_bool(a>0)); break; }
         case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
             if (!text_to_utf8(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
@@ -922,8 +926,10 @@ static const char *const SPEC[] = {
     NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
     "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
     "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,     /* 55-64: allocated to other branches */
-    "rrrrru"                                                       /* 65 BUDGET d fn steps cells ms mask */
+    NULL, NULL,   /* 55, 56: provisionally NETSEND/NETRECV (#9) */
+    "ru",         /* 57 OFFERS: environment query */
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL,     /* 58-64: allocated to other branches */
+    "rrrrru"      /* 65 BUDGET d fn steps cells ms mask */
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
@@ -982,6 +988,21 @@ static bool validate_func(const VM *vm, const Func *f) {
 /* ---------------------------------------------------------------- entry */
 static char failure_name[256];
 unsigned ax_run2_opcode_limit(void) { return (unsigned)NOPS; }
+
+int ax_host_offers(const AxHost *h, unsigned service) {
+    int present;
+    switch (service) {
+    case AX_SERVICE_OUT: present = h->write_text!=NULL; break;
+    case AX_SERVICE_RND: present = h->entropy!=NULL; break;
+    case AX_SERVICE_SCR: present = h->screen_begin && h->screen_read; break;
+    case AX_SERVICE_IN: present = h->read_line!=NULL; break;
+    case AX_SERVICE_IN_SECRET: present = h->read_secret!=NULL; break;
+    case AX_SERVICE_FILE: present = h->write_file!=NULL; break;
+    default: return -1;
+    }
+    if (present && h->offers) present = h->offers(h->context,service)>0;
+    return present;
+}
 
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};

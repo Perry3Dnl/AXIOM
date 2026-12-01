@@ -49,6 +49,6 @@ Format 2 is a register machine used by compiled AXIOM-C; its operand layout is i
 | Failures | 31 FAIL, 32 RAISE, 33 TRYF (call capturing a semantic failure) |
 | Sequences, records | 19 SEQ, 20 LEN, 21 IDX, 22 CAT, 23 PUSH, 24 RANGE, 25 REC, 26 GET, 45 SORT |
 | Narrowing, representations | 34 ASN, 35 ASU8, 36 ASI, 37 ENC, 38 DEC (Dec, Hex2, Utf8, BoolText), 54 JSON |
-| Effects | 39 OUT, 40 RND, 46 SAMP, 47 SHUF, 41 SBEG, 42 SREG, 43 SIDX, 44 SEND, 51 INLINE, 52 INSECRET, 53 FWRITE |
+| Effects | 39 OUT, 40 RND, 46 SAMP, 47 SHUF, 41 SBEG, 42 SREG, 43 SIDX, 44 SEND, 51 INLINE, 52 INSECRET, 53 FWRITE, 57 OFFERS (environment query; 55–56 provisionally NETSEND/NETRECV in #9) |
 
 Semantic failure codes: 1 !Div0, 2 !Oob, 3 !Parse, 4 !Range, 5 !Empty, 6 !Bound, 7 !Deny, 8 !Io, 16+ user-named.

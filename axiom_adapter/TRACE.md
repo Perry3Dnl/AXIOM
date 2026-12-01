@@ -40,6 +40,7 @@ sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end
 clk <ok 0|1> <ms>                            clock_ms: monotonic milliseconds (time budgets, BUDGETS.md)
+env <service id> <answer 0|1>                offers("Service") (ids in ENVIRONMENT.md)
 end <AxRunStatus> <failure name bytes> <instruction>
 ```
 

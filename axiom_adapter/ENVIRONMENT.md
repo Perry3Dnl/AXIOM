@@ -1,6 +1,6 @@
 # Environment queries
 
-Status: increment 1 implemented and executed on Linux (2026-12-01). Windows: written, not built.
+Status: both increments implemented and executed on Linux (2026-12-01). Windows: written, not built.
 
 An AI writing an AXIOM program should not have to guess what the machine it runs on offers. `axiom-host --describe` answers that before any program is written or run. It prints one JSON object and exits 0:
 
@@ -30,15 +30,30 @@ Every answer comes from a probe that has no visible effect: one byte of entropy 
 
 - **A snapshot, not a promise.** The display can go away, and a file write can still fail with `!Io` or `!Deny` for that particular path. `offered: true` means a call can succeed, not that it will.
 - **`File` is shown as offered without a probe**, because checking every path is not possible. `read: false` states that the language has no file reading yet.
-- **Host-level only.** A program cannot ask these questions from inside AXIOM yet.
 
-## Next increment: asking from inside a program
+## Asking from inside a program: `offers`
 
-A built-in such as `offers(Scr) : B @Env` lets a program choose a path without first failing. This needs:
-- one format-2 opcode, to be listed in the opcode table in AGENT_COORDINATION.md before it is taken (see #7);
-- one optional `AxHost` callback `offers(context, service)`;
-- one `env` trace event, because the answer is an observation and replay must serve the recorded one.
+```
+yn(b:B) = b ? true → "yes" | false → "no"
+main = >Out "screen: " ++ yn(offers("Scr")) ++ "\n"
+```
 
-It is not part of this increment.
+`offers("S") : B`, with effect `@Env` and no failures. It answers whether service S can be used right now, so a program can take another path instead of failing with `!Deny`. The name must be a text literal from this list, and anything else is a compile error:
 
-Test: `python3 compiler/tests/test_describe.py axiom_adapter/axiom-host` (8 checks).
+| Name | Service id | `true` when |
+|---|---|---|
+| `"Out"` | 1 | output is offered |
+| `"Rnd"` | 2 | an entropy byte can be drawn (probe) |
+| `"Scr"` | 3 | screen support is built in and a display opens (probe) |
+| `"In"` | 4 | line input is offered |
+| `"In.secret"` | 5 | hidden input is offered (when stdin is not a terminal, typing is not hidden; `--describe` shows this) |
+| `"File"` | 6 | file writing is offered |
+| — | 7 | reserved for Net (#9/#10) |
+
+How it works: format-2 opcode **57 OFFERS** (`ru`: destination, service id), allocated provisionally in the AGENT_COORDINATION.md table. The engine answers `false` when the host lacks the service's callbacks. Otherwise it asks the optional `AxHost.offers` callback, which must have no visible effect. The console host's callback runs the same probes as `--describe`, so a program and `--describe` give the same answers (this is tested).
+
+The answer is an observation, so `--record` stores it as an `env <id> <0|1>` event, and `--replay` serves the recorded answer. A program recorded with a display therefore replays its "screen available" path on a host without one.
+
+**Limits:** the answer is a snapshot. A display can disappear between `offers("Scr")` and `@scr0`, so the later call can still fail with `!Deny` and the program must still handle it. An engine without opcode 57 rejects such programs at load.
+
+Tests: `python3 compiler/tests/test_describe.py axiom_adapter/axiom-host` (8 checks) and `python3 compiler/tests/test_offers.py axiom_adapter/axiom-host` (12 checks).
