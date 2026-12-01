@@ -10,6 +10,8 @@ on:
       - 'axiom_adapter/build_windows.cmd'
       - 'axiom_adapter/tools/test_dhmp_mailbox.py'
       - 'compiler/tests/test_relay*.py'
+      - 'compiler/tests/test_describe.py'
+      - 'axiom_adapter/axiom_vm2.c'
       - '.github/workflows/relay-portability.yml'
   workflow_dispatch:
 permissions:
@@ -56,6 +58,8 @@ jobs:
         run: python compiler/tests/test_registry.py ${{ matrix.host }}
       - name: Manual conformance
         run: python conformance/run_conformance.py ${{ matrix.host }}
+      - name: Host description
+        run: python compiler/tests/test_describe.py ${{ matrix.host }}
       - name: Relay authority and Unicode configuration
         run: python compiler/tests/test_relay_portability.py ${{ matrix.host }}
       - name: Native mailbox and git carrier

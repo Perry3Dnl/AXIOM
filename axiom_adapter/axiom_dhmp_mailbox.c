@@ -309,8 +309,8 @@ static int write_cursor(const char *dir, const char *path, unsigned seq) {
     char tmp[1300]; snprintf(tmp,sizeof tmp,"%s.tmp",path);
     if (!ax_mbox_mkdirs(dir)) return 0;
     FILE *f=box_fopen(tmp,"wb"); if (!f) return 0;
-    int ok=fprintf(f,"%u\n",seq)>0; ok=fclose(f)==0 && ok;
-    if (!ok || rename(tmp,path)!=0) { box_remove(tmp); return 0; }
+    int ok=fprintf(f,"%u\n",seq)>0; ok=box_close_write(f,ok);
+    if (!ok || !box_move(tmp,path,1)) { box_remove(tmp); return 0; }
     return 1;
 }
 int ax_mbox_recv(AxMboxRelay *r, uint8_t *record, size_t cap, size_t *n) {
