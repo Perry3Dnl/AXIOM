@@ -1,0 +1,57 @@
+# Pratt primality certificates, written in AXIOM: the worker finds one, the requester checks it.
+# A line {m, a, qs} claims that m is prime because
+#   a^(m-1) = 1 (mod m),  a^((m-1)/q) != 1 (mod m) for every q in qs,  and qs are all the primes of m-1.
+# Then a has order m-1 modulo m, which only a prime m allows. Each q must itself be shown prime:
+# small ones (below 1000) by trial division, larger ones by a line of their own. Every q is smaller
+# than its m, so checking each line once, without recursion, proves the whole tree.
+
+export Line = {m:N, a:N, qs:Seq[N]}
+
+# b^e mod m by squaring; at most log2(e) + 1 steps.
+export modpow(b:N, e:N, m:N) : N !Div0 !Bound =
+  s = until(s -> s.e == 0,
+            s -> {r: (even(s.e) ? true → s.r | false → s.r * s.b % m), b: s.b * s.b % m, e: s.e // 2},
+            {r: 1 % m, b: b % m, e: e}, e + 1);
+  s.r
+
+# x with every factor q removed (q >= 2).
+strip(x:N, q:N) : N = until(y -> y % q != 0 or y == 0, y -> y // q, x, x)
+small_prime(q:N) : B = q >= 2 and q < 1000 and len([d | d <- 2..q - 1, d * d <= q, q % d == 0]) == 0
+
+# The distinct primes of x >= 1, by trial division (worker side).
+export primes_of(x:N) : Seq[N]  !Bound !Div0 =
+  s = until(s -> s.d * s.d > s.x,
+            s -> (s.x % s.d == 0 ? true → {x: strip(s.x, s.d), d: s.d + 1, ps: s.ps ++ [s.d]}
+                                 | false → {x: s.x, d: s.d + 1, ps: s.ps}),
+            {x: x, d: 2, ps: []}, x + 1);
+  s.x > 1 ? true → s.ps ++ [s.x] | false → s.ps
+
+witness_ok(m:N, a:N, qs:Seq[N]) =
+  need m >= 2 !Range;
+  k = m - 1;
+  modpow(a, k, m) == 1 and len([q | q <- qs, modpow(a, k // q, m) == 1]) == 0
+
+# One line's own conditions (requester side). m = 2 needs no witness.
+holds(m:N, a:N, qs:Seq[N]) =
+  need m >= 3 and len(qs) > 0 and len([q | q <- qs, q < 2]) == 0 !Range;
+  k = m - 1;
+  fold(k, qs, (x, q) -> strip(x, q)) == 1 and witness_ok(m, a, qs)
+export line_ok(l:Line) : B = l.m == 2 or (holds(l.m, l.a, l.qs) ? b → b | !_ → false)
+
+# n is proven prime by these lines: n has a line, every line holds, and every factor named anywhere
+# is a small prime or has a line.
+export proves(n:N, ls:Seq[Line]) : B =
+  has = (k) -> len([l | l <- ls, l.m == k]) > 0;
+  (small_prime(n) or has(n)) and len([l | l <- ls, not line_ok(l)]) == 0
+    and len([q | l <- ls, q <- l.qs, not small_prime(q), not has(q)]) == 0
+
+# Worker side: lines proving n prime, assuming it is. Factors below 1000 need no line. depth bounds
+# the recursion (each level certifies factors of m - 1, which are smaller than m).
+witness(n:N) : Line =
+  need n >= 3 !Range;
+  k = n - 1;
+  qs = primes_of(k);
+  {m: n, a: until(a -> (witness_ok(n, a, qs) ? b → b | !_ → false), a -> a + 1, 2, n), qs: qs}
+big_factors(n:N) = need n >= 2 !Range; k = n - 1; [q | q <- primes_of(k), q >= 1000]
+export certify(n:N, depth:N) : Seq[Line] !Bound !Div0 =
+  depth ? 0 → [] | d → (n < 1000 ? true → [] | false → [witness(n)] ++ [l | q <- big_factors(n), l <- certify(q, d - 1)])
