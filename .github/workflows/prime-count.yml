@@ -1,7 +1,10 @@
 name: AXIOM prime counting benchmark
 on:
+  push:
+    branches: [main]
+    paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml']
   pull_request:
-    branches: [main, gpt/prime-count-benchmark]
+    branches: [main]
     paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml', 'axiom_adapter/axiom_vm2.c', 'compiler/tests/test_loop_fusion.py']
   workflow_dispatch:
 permissions:
