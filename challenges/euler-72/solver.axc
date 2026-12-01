@@ -9,7 +9,7 @@
 # [phi(0), phi(1), ..., phi(n)], with phi(0) = 0.
 e72phi(n:N) =
   scatter(0..n, 2..n,
-          (t, p) -> need p >= 1 !Range; t[p] == p ? true -> p..n by p | false -> [],
+          (t, p) -> t[p] == p ? true -> p..n by p | false -> [],
           (v, p) -> v - v // p)
 
 # Number of reduced proper fractions with denominator at most n: phi(2) + ... + phi(n).
