@@ -20,9 +20,9 @@ so p is prime, and every multiple m of p gets t[m] = t[m] − t[m]/p (Euler's pr
 Measured (Linux, local host build): `e72count(1000000)` runs in **about 1 s** natively
 (about 2.9 million table writes).
 
-The lambda that lists the multiples starts with `need p >= 1 !Range`: the checker doesn't carry the
-fact p ≥ 2 from the range `2..n` into the lambda, and both `t[p]` and the step of `p..n by p` need it.
-It never fails here.
+The lambda that lists the multiples gets p ≥ 2 from the range `2..n` (range facts for lambda
+parameters, added with Euler 14), which is what `t[p]` and the step of `p..n by p` need. Before that it
+had to start with `need p >= 1 !Range`.
 
 ## Capability added for this challenge: `scatter`
 

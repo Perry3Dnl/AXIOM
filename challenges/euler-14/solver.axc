@@ -1,0 +1,29 @@
+# Project Euler 14: Longest Collatz sequence. All arithmetic runs in AXIOM.
+# n -> n/2 (n even), n -> 3n + 1 (n odd). Which start below 1,000,000 gives the longest chain to 1?
+# Chain length = number of terms, so 13 -> 40 -> 20 -> 10 -> 5 -> 16 -> 8 -> 4 -> 2 -> 1 has 10.
+# The memo is a table indexed by start, built with grow: when entry n is computed, every start below
+# n is already in the table, and the walk from n drops below n after a few steps (its stopping time).
+# So entry n = (steps until the walk is below n) + table[that value]. Values above n, including those
+# far above 10^6, are only walked through, never looked up: no keyed map is needed.
+
+# One Collatz step.
+e14next(x:N) = even(x) ? true -> x // 2 | false -> 3 * x + 1
+
+# Chain length of n >= 2 from the lengths ls of the starts 0 .. n-1: walk until the value is below n.
+# The walk is bounded by 1000 steps (!Bound beyond that; the longest walk for n <= 10^6 is far shorter).
+e14walk(ls:Seq[N], n:N) =
+  s = until(s -> s.x < n, s -> {x: e14next(s.x), k: s.k + 1}, {x: n, k: 0}, 1000);
+  s.k + ls[s.x]
+
+# Next table entry: entry 0 is 0 (no chain), entry 1 is 1 (the chain "1").
+e14entry(ls:Seq[N]) =
+  n = len(ls);
+  n <= 1 ? true -> n | false -> e14walk(ls, n)
+
+# [len(0), len(1), ..., len(n)]: Collatz chain lengths of every start up to n.
+e14table(n:N) = grow(ls -> len(ls) > n, e14entry, [] : Seq[N], n + 1)
+
+# The start 1 <= i <= n with the longest chain (the smallest such i on a tie), and its length.
+e14best(n:N) =
+  t = e14table(n);
+  fold({start: 1, terms: 1}, 1..n, (b, i) -> t[i] > b.terms ? true -> {start: i, terms: t[i]} | false -> b)

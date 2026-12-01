@@ -979,9 +979,16 @@ class Compiler:
     def lift_thunk(self, expr, sc):
         lam = Node('lam', expr.pos, params=[], body=[Node('stmt', expr.pos, expr=expr)])
         return FnVal(lam=lam, scope=sc), None
-    def call_lifted(self, fv, arg_types, sc, thunk=False, arg_regs=None):
+    def range_bounds(self, e, sc):
+        """(lo, hi) as linear forms when e is literally a range lo..hi (by k or not), else None: every element
+        x then has lo <= x <= hi. Used to give a lambda's element parameter the facts a comprehension gets."""
+        if e.kind != 'range': return None
+        return self.lin(e.lo, sc), self.lin(e.hi, sc)
+    def call_lifted(self, fv, arg_types, sc, thunk=False, arg_regs=None, arg_ranges=None):
         """Compile fv for these argument types; return R with .reg holding the closure (or, for a thunk,
-        the TRYF result with .ok set)."""
+        the TRYF result with .ok set). arg_ranges[j], when given, is (lo, hi) from range_bounds for parameter j:
+        lo <= p <= hi become facts of a lambda's body (a named definition is specialised by type only).
+        Sound because the lambda sees the same immutable bindings that lo and hi are stated in."""
         if fv.defn is not None:
             sp, _ = self.spec(fv.defn, arg_types, sc.code and 0)
             r = sc.code.reg(); sc.code.emit('CLOS', r, sp.fid, [])
@@ -999,6 +1006,12 @@ class Compiler:
         for j, (p, t) in enumerate(zip(lam.params, arg_types)):
             b = Bind(t, len(caps) + j, self.fresh()); inner.env[p] = b
             if isint(t): self.domain_facts(inner, t, atom(b.atom))
+            rb = arg_ranges[j] if arg_ranges else None
+            if rb is not None and isint(t):
+                lo, hi = rb
+                if lo is not None: inner.facts.add_ge(atom(b.atom) - lo)
+                if hi is not None: inner.facts.add_ge(hi - atom(b.atom))
+                if t == 'I' and inner.facts.ge0(atom(b.atom)): b.t = 'N'
         if home.dims: self.err(lam.pos, "function values inside an observation selection are not supported")
         r, _ = self.body(lam.body, inner)
         code.emit('RET', r.reg)
@@ -1127,7 +1140,7 @@ class Compiler:
         st = s0.t; mark = len(sc.code.ins); nf = len(self.funcs)
         for _ in range(6):
             del sc.code.ins[mark:]
-            c = self.call_lifted(fv, [st, xs.t[1]], sc)
+            c = self.call_lifted(fv, [st, xs.t[1]], sc, arg_ranges=[None, self.range_bounds(e.args[1], sc)])
             nst = join(st, c.t)
             if nst == st: break
             st = nst
@@ -1151,7 +1164,7 @@ class Compiler:
         st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
             del sc.code.ins[mark:]
-            c = self.call_lifted(fv, [st, xs.t[1]], sc)
+            c = self.call_lifted(fv, [st, xs.t[1]], sc, arg_ranges=[None, self.range_bounds(e.args[1], sc)])
             nst = join(st, c.t)
             if nst == st: break
             st = nst
@@ -1237,10 +1250,11 @@ class Compiler:
         st = t0.t; mark = len(sc.code.ins)
         for _ in range(6):
             del sc.code.ins[mark:]
-            gc = self.call_lifted(gv, [st, xs.t[1]], sc)
+            xr = self.range_bounds(e.args[1], sc)
+            gc = self.call_lifted(gv, [st, xs.t[1]], sc, arg_ranges=[None, xr])
             if not (isinstance(gc.t, tuple) and gc.t[0] == 'Seq' and sub(gc.t, ('Seq', 'I'))):
                 self.err(e.pos, f"scatter's index function must return a sequence of integers, got {show(gc.t)}")
-            fc = self.call_lifted(fv, [st[1], xs.t[1]], sc)
+            fc = self.call_lifted(fv, [st[1], xs.t[1]], sc, arg_ranges=[None, xr])
             nst = join(st, ('Seq', fc.t))
             if nst == st: break
             st = nst
