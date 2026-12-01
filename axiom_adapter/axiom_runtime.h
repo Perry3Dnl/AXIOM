@@ -47,4 +47,6 @@ AxRunResult ax_run(const unsigned char *program, size_t length, AxHost host);
 /* Format 2 (functions, control flow, structured values); ax_run dispatches to it. */
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host);
 const char *ax_run_issue(AxRunStatus status);
+/* Format-2 opcodes this engine accepts are 1 .. ax_run2_opcode_limit()-1. */
+unsigned ax_run2_opcode_limit(void);
 #endif

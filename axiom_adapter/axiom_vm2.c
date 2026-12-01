@@ -981,6 +981,8 @@ static bool validate_func(const VM *vm, const Func *f) {
 
 /* ---------------------------------------------------------------- entry */
 static char failure_name[256];
+unsigned ax_run2_opcode_limit(void) { return (unsigned)NOPS; }
+
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
