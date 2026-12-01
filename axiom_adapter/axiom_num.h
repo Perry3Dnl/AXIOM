@@ -30,6 +30,8 @@ enum { AXB_AND, AXB_OR, AXB_XOR };
 bool axb_bitop(AxBig *r, const AxBig *a, const AxBig *b, int op);
 bool axb_shl(AxBig *r, const AxBig *a, uint64_t k);     /* a * 2^k */
 bool axb_shr(AxBig *r, const AxBig *a, uint64_t k);     /* floor(a / 2^k) */
+/* b^e mod |m| in 0..|m|-1 (e >= 0, m != 0; 0^0 = 1); never builds b^e. */
+bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m);
 static inline bool axb_is_zero(const AxBig *a) { return a->n == 0; }
 static inline bool axb_is_odd(const AxBig *a) { return a->n && (a->d[0] & 1u); }
 #endif

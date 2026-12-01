@@ -76,7 +76,8 @@
     {"code": 71, "name": "SHL", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
     {"code": 72, "name": "SHR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
     {"code": 73, "name": "FREAD", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0], "observes": "@File", "fails": true},
-    {"code": 74, "name": "SLICE", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0]}
+    {"code": 74, "name": "SLICE", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0]},
+    {"code": 75, "name": "POWMOD", "operands": "rrrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-1q4a97", "defs": [0], "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -133,6 +134,7 @@
     {"name": "net_recv", "sig": "net_recv(port:N) : Text", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@Net"]},
     {"name": "net_send", "sig": "net_send(port:N, message:Text) : B", "fails": ["Deny", "Io", "Range"], "effects": ["@Net"]},
     {"name": "offers", "sig": "offers(service:Text literal) : B", "fails": [], "effects": ["@Env"]},
+    {"name": "powmod", "sig": "powmod(b:I, e:N, m:I) : N", "fails": ["Div0"], "effects": [], "note": "b^e mod m, Euclidean (0 <= r < |m|), without building b^e; !Div0 if m is 0; N, and < m for m > 0"},
     {"name": "sample", "sig": "sample(xs:Seq[T], n:N) : Seq[T]", "fails": ["Empty", "Deny"], "effects": ["@Rnd"]},
     {"name": "scan", "sig": "scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]", "fails": [], "effects": [], "note": "[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output"},
     {"name": "scatter", "sig": "scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]", "fails": ["Oob"], "effects": [], "note": "for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)"},

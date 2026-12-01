@@ -75,6 +75,7 @@ OPS = {
     'SHR': (72, 'rrr'),
     'FREAD': (73, 'rr'),
     'SLICE': (74, 'rrrr'),
+    'POWMOD': (75, 'rrrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -89,7 +90,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '6753d1e3e2a075567e77d687da9cbb8cc582482caa45dfd7f1737aeedffeec97'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = '06380097cbdb6dcd4bcc43f7e0b5028adc75662d44d5b9fe15d87a63bea72f1d'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -131,6 +132,7 @@ BUILTINS = frozenset({
     'net_recv',
     'net_send',
     'offers',
+    'powmod',
     'sample',
     'scan',
     'scatter',
@@ -164,6 +166,7 @@ BUILTIN_SIGS = {
     'net_recv': ('net_recv(port:N) : Text', ('Deny', 'Io', 'Range', 'Parse'), ('@Net',), ''),
     'net_send': ('net_send(port:N, message:Text) : B', ('Deny', 'Io', 'Range'), ('@Net',), ''),
     'offers': ('offers(service:Text literal) : B', (), ('@Env',), ''),
+    'powmod': ('powmod(b:I, e:N, m:I) : N', ('Div0',), (), 'b^e mod m, Euclidean (0 <= r < |m|), without building b^e; !Div0 if m is 0; N, and < m for m > 0'),
     'sample': ('sample(xs:Seq[T], n:N) : Seq[T]', ('Empty', 'Deny'), ('@Rnd',), ''),
     'scan': ('scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]', (), (), '[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output'),
     'scatter': ('scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]', ('Oob',), (), 'for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)'),
