@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 typedef SOCKET Sock;
 #define BAD INVALID_SOCKET
 #define close_sock closesocket
@@ -22,15 +23,20 @@ static int nonblocking(Sock s) { u_long v=1; return ioctlsocket(s,FIONBIO,&v)==0
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
 typedef int Sock;
 #define BAD (-1)
 #define close_sock close
 static int startup(void) { return 1; }
 static void cleanup(void) {}
-static int nonblocking(Sock s) { int flags=fcntl(s,F_GETFL); return flags>=0&&fcntl(s,F_SETFL,flags|O_NONBLOCK)==0; }
+static int nonblocking(Sock s) {
+    int flags=fcntl(s,F_GETFL), fdflags=fcntl(s,F_GETFD);
+    return flags>=0 && fdflags>=0 && fcntl(s,F_SETFL,flags|O_NONBLOCK)==0 &&
+        fcntl(s,F_SETFD,fdflags|FD_CLOEXEC)==0;
+}
 #endif
 
-struct AxDhmpCarrier { Sock socket; size_t size; };
+struct AxDhmpCarrier { Sock socket; size_t size; int mode, control; };
 
 static int endpoint(struct sockaddr_in6 *a,const char *ip,unsigned port) {
     memset(a,0,sizeof *a);
@@ -42,6 +48,13 @@ static int endpoint(struct sockaddr_in6 *a,const char *ip,unsigned port) {
     /* No implicit IPv4 mapping or scope-ID inference. */
     return memcmp(b,zero,16)!=0&&b[0]!=255&&memcmp(b,mapped,12)!=0
         &&!(b[0]==0xfe&&(b[1]&0xc0)==0x80);
+}
+
+/* Configuration validation only: no sockets or network effects. */
+int ax_dhmp_endpoints_valid(const char *local,const char *remote,int distinct) {
+    struct sockaddr_in6 a,b;
+    return endpoint(&a,local,0) && endpoint(&b,remote,0) &&
+        (!distinct || memcmp(&a.sin6_addr,&b.sin6_addr,sizeof a.sin6_addr)!=0);
 }
 
 static AxDhmpCarrier *open_channel(int mode,int control,const char *local,unsigned lp,
@@ -61,8 +74,18 @@ static AxDhmpCarrier *open_channel(int mode,int control,const char *local,unsign
     s=socket(AF_INET6,mode==AX_DHMP_UDP?SOCK_DGRAM:SOCK_RAW,
         mode==AX_DHMP_UDP?IPPROTO_UDP:(control?254:253));
     if(s==BAD) goto fail;
+#ifdef __linux__
+    if(mode==AX_DHMP_RAW6) {
+        /* DONTFRAG alone does not enforce PMTU for arbitrary raw Next Headers.
+           Match the reference raw backend: never silently source-fragment DHMP. */
+        int pmtu=IPV6_PMTUDISC_DO;
+        if(setsockopt(s,IPPROTO_IPV6,IPV6_MTU_DISCOVER,&pmtu,sizeof pmtu)!=0) goto fail;
+    }
+#endif
     int one=1;
-    if(setsockopt(s,IPPROTO_IPV6,IPV6_V6ONLY,(const char*)&one,sizeof one)!=0) goto fail;
+    /* Raw IPv6 is already constrained by AF_INET6 and numeric endpoint validation.
+       IPV6_V6ONLY is a UDP setting here; Linux raw sockets can reject it. */
+    if(mode==AX_DHMP_UDP && setsockopt(s,IPPROTO_IPV6,IPV6_V6ONLY,(const char*)&one,sizeof one)!=0) goto fail;
 #ifdef _WIN32
     if(setsockopt(s,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(const char*)&one,sizeof one)!=0) goto fail;
 #endif
@@ -74,7 +97,7 @@ static AxDhmpCarrier *open_channel(int mode,int control,const char *local,unsign
 #endif
     if(bind(s,(struct sockaddr*)&l,sizeof l)!=0||connect(s,(struct sockaddr*)&r,sizeof r)!=0||!nonblocking(s)) goto fail;
     c=malloc(sizeof *c); if(!c) goto fail;
-    c->socket=s; c->size=size; return c;
+    c->socket=s; c->size=size; c->mode=mode; c->control=control; return c;
 fail:
     if(s!=BAD) close_sock(s);
     cleanup(); return NULL;
@@ -96,30 +119,50 @@ int ax_dhmp_carrier_send(AxDhmpCarrier *c,const uint8_t *p,size_t n) {
 #endif
     return k>=0&&(size_t)k==n?AX_DHMP_OK:AX_DHMP_IO;
 }
+static int monotonic_ms(uint64_t *v) {
+#ifdef _WIN32
+    *v=GetTickCount64(); return 1;
+#else
+    struct timespec t;
+    if(clock_gettime(CLOCK_MONOTONIC,&t)!=0) return 0;
+    *v=(uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u; return 1;
+#endif
+}
 int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *p,size_t n,unsigned timeout_ms) {
     if(!c||!p||n!=c->size||timeout_ms>60000u) return AX_DHMP_BAD_RECORD;
 #ifndef _WIN32
     if(c->socket<0||c->socket>=FD_SETSIZE) return AX_DHMP_IO;
 #endif
-    fd_set readset; FD_ZERO(&readset); FD_SET(c->socket,&readset);
-    struct timeval tv; tv.tv_sec=(long)(timeout_ms/1000u); tv.tv_usec=(long)((timeout_ms%1000u)*1000u);
+    uint64_t start=0,now=0;
+    if(!monotonic_ms(&start)) return AX_DHMP_IO;
+    unsigned left=timeout_ms;
+    for(;;) {
+        fd_set readset; FD_ZERO(&readset); FD_SET(c->socket,&readset);
+        struct timeval tv; tv.tv_sec=(long)(left/1000u); tv.tv_usec=(long)((left%1000u)*1000u);
 #ifdef _WIN32
-    int ready=select(0,&readset,NULL,NULL,&tv);
+        int ready=select(0,&readset,NULL,NULL,&tv);
 #else
-    int ready=select(c->socket+1,&readset,NULL,NULL,&tv);
+        int ready=select(c->socket+1,&readset,NULL,NULL,&tv);
 #endif
-    if(ready<=0) return ready==0?AX_DHMP_TIMEOUT:AX_DHMP_IO;
-    /* Extra byte detects oversize even on truncating POSIX datagram reads. */
-    uint8_t tmp[1241];
+        if(ready<=0) return ready==0?AX_DHMP_TIMEOUT:AX_DHMP_IO;
+        /* Extra byte detects oversize even on truncating POSIX datagram reads. */
+        uint8_t tmp[1241];
 #ifdef _WIN32
-    int k=recv(c->socket,(char*)tmp,(int)(n+1),0);
-    if(k<0&&WSAGetLastError()==WSAEMSGSIZE) return AX_DHMP_BAD_RECORD;
+        int k=recv(c->socket,(char*)tmp,(int)(n+1),0);
+        if(k<0&&WSAGetLastError()==WSAEMSGSIZE) return AX_DHMP_BAD_RECORD;
 #else
-    ssize_t k=recv(c->socket,tmp,n+1,0);
+        ssize_t k=recv(c->socket,tmp,n+1,0);
 #endif
-    if(k<0) return AX_DHMP_IO;
-    if((size_t)k!=n) return AX_DHMP_BAD_RECORD;
-    memcpy(p,tmp,n); return AX_DHMP_OK;
+        if(k<0) return AX_DHMP_IO;
+        if((size_t)k==n) { memcpy(p,tmp,n); return AX_DHMP_OK; }
+        /* Native V1 data: ignore a whole wrong-sized packet before publication.
+           Control remains fail-closed; UDP keeps its explicit malformed outcome.
+           Dropping a packet never resets the caller's single receive deadline. */
+        if(c->mode!=AX_DHMP_RAW6 || c->control) return AX_DHMP_BAD_RECORD;
+        if(!monotonic_ms(&now)) return AX_DHMP_IO;
+        if(now-start>=timeout_ms) return AX_DHMP_TIMEOUT;
+        left=(unsigned)(timeout_ms-(now-start));
+    }
 }
 void ax_dhmp_carrier_close(AxDhmpCarrier *c) {
     if(c) { close_sock(c->socket); free(c); cleanup(); }

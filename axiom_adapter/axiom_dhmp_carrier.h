@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 typedef struct AxDhmpCarrier AxDhmpCarrier;
+/* Side-effect-free address validation; distinct is required for raw peer ownership. */
+int ax_dhmp_endpoints_valid(const char *local,const char *remote,int distinct);
 enum { AX_DHMP_UDP=1, AX_DHMP_RAW6=2 };
 enum { AX_DHMP_IO=-1, AX_DHMP_TIMEOUT=0, AX_DHMP_OK=1, AX_DHMP_BAD_RECORD=2 };
 /* Numeric IPv6 endpoints only. No DNS, wildcard, or multicast.
@@ -18,6 +20,7 @@ AxDhmpCarrier *ax_dhmp_carrier_open(int mode,const char *local,unsigned local_po
 AxDhmpCarrier *ax_dhmp_control_open(int mode,const char *local,unsigned local_port,
     const char *remote,unsigned remote_port,int allow_plaintext,int allow_experimental);
 int ax_dhmp_carrier_send(AxDhmpCarrier *c,const uint8_t *record,size_t n);
+/* Raw V1 data drops wrong-sized packets under one deadline; malformed control aborts. */
 int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *record,size_t n,unsigned timeout_ms);
 void ax_dhmp_carrier_close(AxDhmpCarrier *c);
 #endif
