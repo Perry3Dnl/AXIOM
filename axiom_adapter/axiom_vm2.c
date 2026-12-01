@@ -5,6 +5,7 @@
    static type verification across control flow is not implemented (a cheap tag comparison). */
 #include "axiom_runtime.h"
 #include "axiom_num.h"
+#include "axiom_native.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,6 +105,8 @@ typedef struct {
     uintptr_t stack_base;
     Budget bud[MAX_BUDGETS]; int nbud, ntime, budget_owner;
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
+    const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
+    AxNatCtx nat;
 } VM;
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
@@ -629,9 +632,45 @@ static bool merge_sort(Pair *a, Pair *tmp, size_t n, bool *ok) {
 
 #define R(x) (regs[(x)])
 #define SET(d, v) do { Val nv__=(v); release(R(d)); R(d)=nv__; } while (0)
+/* ---------------------------------------------------------------- native realization */
+/* A native function runs instead of the interpreter when its arguments have the kinds it was compiled
+   for. If it bails (a result beyond int64, a failure, a limit, a budget check), nothing it did is kept:
+   steps and depth are as before, and the interpreter runs the same call from its start, which yields
+   the exact outcome. After a bail the function is not entered natively again in this run, so a call
+   that keeps bailing costs at most one wasted native attempt per function. */
+static const AxNatModule *g_native;
+static uint64_t nat_entries, nat_bails;
+void ax_native_attach(const AxNatModule *module) { g_native=module; }
+int ax_native_matches(const AxNatModule *m, const unsigned char *program, size_t length) {
+    return m && m->abi==AXN_ABI && m->program_length==length && !memcmp(m->program,program,length);
+}
+void ax_native_stats(uint64_t *entries, uint64_t *bails) { *entries=nat_entries; *bails=nat_bails; }
+enum { NAT_MAX_PARAMS = 64 };
+static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
+    const AxNatFn *nf=vm->natfn[fi];
+    int64_t a[NAT_MAX_PARAMS];
+    for (uint32_t i=0;i<nf->nparams;i++) {
+        if (nf->params[i]=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }
+        else { if (args[i].k!=K_INT) return false; a[i]=args[i].u.i; }
+    }
+    AxNatCtx *c=&vm->nat;
+    if (vm->next_check<=vm->steps) return false;
+    c->left=vm->next_check-1-vm->steps; c->depth=(uint32_t)vm->depth; c->max_depth=MAX_DEPTH;
+    c->stack_limit = vm->stack_base>STACK_BUDGET ? vm->stack_base-STACK_BUDGET : 0;
+    nat_entries++;
+    if (setjmp(c->bail)) { nat_bails++; vm->natoff[fi]=1; return false; }
+    int64_t r=nf->entry(c,a);
+    vm->steps=vm->next_check-1-c->left;
+    *ret = nf->result=='b' ? mk_bool(r!=0) : mk_int(r);
+    return true;
+}
+
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
     if (nargs!=f->nparams) return bad_type(vm);
+    /* Time budgets read the clock every CLOCK_EVERY steps, which native code would keep bailing on. */
+    if (vm->natfn && vm->natfn[fi] && !vm->natoff[fi] && !vm->ntime && vm->stack_base
+        && native_call(vm,fi,args,ret)) return X_OK;
     char marker; uintptr_t here=(uintptr_t)&marker;
     if (!vm->stack_base) vm->stack_base=here;
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
@@ -1276,6 +1315,17 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
         result.instruction=i;
         if (!validate_func(&vm,&vm.funcs[i])) goto done;
     }
+    /* Validated: attach the native realization made from exactly these bytes, if any. */
+    nat_entries=nat_bails=0;
+    if (g_native && ax_native_matches(g_native,program,length) && g_native->nfn) {
+        vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natoff=calloc(vm.nfunc,1);
+        if (!vm.natfn||!vm.natoff) { free(vm.natfn); free(vm.natoff); vm.natfn=NULL; vm.natoff=NULL; }
+        else for (size_t i=0;i<g_native->nfn;i++) {
+            const AxNatFn *nf=&g_native->fns[i];
+            if (nf->func<vm.nfunc && nf->nparams==vm.funcs[nf->func].nparams && nf->nparams<=NAT_MAX_PARAMS)
+                vm.natfn[nf->func]=nf;
+        }
+    }
     /* Validated: execute. */
     Val ret=unit();
     Exit x=exec(&vm,(uint32_t)entry,NULL,0,&ret);
@@ -1300,5 +1350,6 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
 done:
     for (size_t i=0;i<vm.nconst && vm.texts;i++) release(vm.texts[i]);
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
+    free(vm.natfn); free(vm.natoff);
     return result;
 }

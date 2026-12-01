@@ -1,0 +1,60 @@
+#ifndef AXIOM_NATIVE_H
+#define AXIOM_NATIVE_H
+/* Native realization of AXIOM functions (docs/NATIVE.md).
+
+   compiler/axnative.py translates the integer/Boolean functions of one validated format-2 program into
+   C, which a C compiler turns into a shared library. The engine calls such a function instead of
+   interpreting it. This changes cost, never meaning:
+   - Native code computes with 64-bit integers. Every operation whose exact result would not fit, and
+     every failure (need, !Div0, ...), depth limit, stack limit or step-budget check, "bails": it
+     abandons the native call. The engine then interprets the same call from its start, with the step
+     count and depth it had before. That is sound because these functions are pure: no effect, no
+     allocation, no observable state, so running one twice is indistinguishable from running it once.
+   - Native code counts steps exactly as the interpreter does (one per function entry and per backward
+     jump), so cost() and step budgets see the same numbers.
+   - The library embeds the complete program bytes; the engine uses it only for that exact program. */
+#include <stddef.h>
+#include <stdint.h>
+#include <setjmp.h>
+
+#define AXN_ABI 1
+
+typedef struct AxNatCtx {
+    uint64_t left;         /* steps native code may take before the engine's next budget check; a step
+                              with none left bails, so the interpreter takes that step and checks.
+                              The engine's step count afterwards is (its next check - 1 - left). */
+    uint32_t max_depth;    /* a call deeper than this bails (the interpreter's MAX_DEPTH) */
+    uint32_t depth;        /* engine depth at the native entry */
+    uintptr_t stack_limit; /* lowest stack address native frames may use (stacks grow down) */
+    jmp_buf bail;          /* longjmp(bail, 1): abandon the native call */
+} AxNatCtx;
+
+/* One native function: engine function index, parameter kinds and result kind ('i' integer that fits
+   int64, 'b' Boolean as 0/1). The engine calls entry only when every argument has the listed kind. */
+typedef struct AxNatFn {
+    uint32_t func, nparams;
+    const char *params;    /* nparams characters */
+    char result;
+    int64_t (*entry)(AxNatCtx *ctx, const int64_t *args);
+} AxNatFn;
+
+typedef struct AxNatModule {
+    uint32_t abi;                   /* AXN_ABI */
+    size_t program_length;
+    const unsigned char *program;   /* the exact program this library was generated from */
+    size_t nfn;
+    const AxNatFn *fns;
+} AxNatModule;
+
+/* The symbol a native library exports. */
+typedef const AxNatModule *(*AxNatModuleFn)(void);
+#define AXN_SYMBOL "axiom_native_module"
+
+/* Engine side. Attach a module for the following ax_run/ax_run2 calls (NULL detaches). A module whose
+   program differs from the running program, or whose ABI differs, is ignored. */
+void ax_native_attach(const AxNatModule *module);
+/* 1 if module was generated from exactly these program bytes and this ABI. */
+int ax_native_matches(const AxNatModule *module, const unsigned char *program, size_t length);
+/* Counters of the last run: native entries from the interpreter, of which bailed. */
+void ax_native_stats(uint64_t *entries, uint64_t *bails);
+#endif

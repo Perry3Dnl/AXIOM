@@ -6,6 +6,7 @@
 #include "axiom_net.h"
 #include "axiom_dhmp_session.h"
 #include "axiom_dhmp_mailbox.h"
+#include "axiom_native.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -107,6 +108,7 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
 }
 #else
 #include <signal.h>
+#include <dlfcn.h>
 #include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
@@ -319,12 +321,37 @@ static unsigned char *read_all(FILE *file,size_t limit,size_t *n,const char **is
     if(fread(bytes,1,*n,file)!=*n) {free(bytes);*issue="F_PROGRAM_READ";return NULL;}
     return bytes;
 }
+/* --native lib: a library made by compiler/axnative.py from exactly this program (docs/NATIVE.md). */
+static const AxNatModule *native_module;
+#ifdef _WIN32
+static int load_native(const wchar_t *path) {
+    HMODULE h=LoadLibraryW(path);
+    FARPROC f=h?GetProcAddress(h,AXN_SYMBOL):NULL;
+    AxNatModuleFn get; if(f) memcpy(&get,&f,sizeof get);
+    native_module=f?get():NULL;
+    return native_module!=NULL;
+}
+#else
+static int load_native(const char *path) {
+    void *h=dlopen(path,RTLD_NOW|RTLD_LOCAL);
+    void *f=h?dlsym(h,AXN_SYMBOL):NULL;
+    AxNatModuleFn get; if(f) memcpy(&get,&f,sizeof get);   /* object to function pointer, without a cast ISO C forbids */
+    native_module=f?get():NULL;
+    return native_module!=NULL;
+}
+#endif
 static int run_file(FILE *file,TraceOptions trace) {
     if(!file) return report("F_PROGRAM_OPEN",0);
     size_t n; const char *issue;
     unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
     if(!bytes) return report(issue,0);
+    if(native_module && !ax_native_matches(native_module,bytes,n)) {
+        free(bytes);
+        fputs("{\"status\":\"failed\",\"issue\":\"F_NATIVE_MISMATCH\",\"detail\":\"the native library was generated from other program bytes or another ABI\"}\n",stderr);
+        return 1;
+    }
+    ax_native_attach(native_module);
     AxHost host=console_host();
     DhmpHost dhmp={0};
     host.context=&dhmp;              /* DHMP services keep their state here; the others ignore context */
@@ -347,6 +374,11 @@ static int run_file(FILE *file,TraceOptions trace) {
         if(!same) fputs("{\"note\":\"program bytes differ from the recorded program; replaying its effects anyway\"}\n",stderr);
     }
     AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
+    if(native_module && getenv("AXIOM_NATIVE_STATS")) {
+        uint64_t entries,bails; ax_native_stats(&entries,&bails);
+        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu}}\n",
+                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails);
+    }
     ax_dhmp_session_close(dhmp.session);
     free(bytes);
     if(t) {
@@ -441,7 +473,7 @@ static int describe(void) {
            json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)));
     return fflush(stdout)==0 ? 0 : 1;
 }
-#define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"
+#define USAGE " [--native lib] [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
     TraceOptions trace={NULL,NULL,0}; int i=1;
@@ -452,6 +484,8 @@ int wmain(int argc,wchar_t **argv) {
             if(!(trace.record_to=_wfopen(argv[++i],L"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
         } else if(!wcscmp(argv[i],L"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
             if(!(trace.replay_from=_wfopen(argv[++i],L"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else if(!wcscmp(argv[i],L"--native") && i+1<argc-1 && !native_module) {
+            if(!load_native(argv[++i])) return trace_report("F_NATIVE_OPEN",0,"cannot load the native library");
         } else break;
     }
     if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: WindowsAdapter.exe" USAGE,stderr);return 2;}
@@ -471,6 +505,8 @@ int main(int argc,char **argv) {
             if(!(trace.record_to=fopen(argv[++i],"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
         } else if(!strcmp(argv[i],"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
             if(!(trace.replay_from=fopen(argv[++i],"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else if(!strcmp(argv[i],"--native") && i+1<argc-1 && !native_module) {
+            if(!load_native(argv[++i])) return trace_report("F_NATIVE_OPEN",0,"cannot load the native library");
         } else break;
     }
     if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: axiom-host" USAGE,stderr);return 2;}
