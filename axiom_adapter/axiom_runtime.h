@@ -1,6 +1,7 @@
 #ifndef AXIOM_RUNTIME_H
 #define AXIOM_RUNTIME_H
 #include <stddef.h>
+#include <stdint.h>
 
 /* Prototype issue names, not final AXIOM numeric F-code assignments. */
 typedef enum {
@@ -35,6 +36,13 @@ typedef struct {
     AxReadLine read_secret;   /* like read_line, but typing is not shown */
     /* write_file: replace the whole file at path (UTF-8, NUL-free) with the bytes; 1 ok, 0 I/O failure, -1 denied */
     int (*write_file)(void *context, const char *path, const unsigned char *bytes, size_t length);
+    /* Optional DHMP host services. 1 success, 0 I/O, -1 denied, -2 range,
+       -3 timeout, -4 incompatible/malformed. Handles are host-local logical IDs.
+       Receive writes at most capacity bytes and returns the actual size. */
+    int (*dh_open)(void *, const uint32_t args[8], const unsigned char schema[16], uint32_t *handle);
+    int (*dh_send)(void *, uint32_t handle, const unsigned char *, size_t);
+    int (*dh_recv)(void *, uint32_t handle, unsigned timeout, unsigned char *, size_t capacity, size_t *n);
+    int (*dh_close)(void *, uint32_t handle);
 } AxHost;
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
