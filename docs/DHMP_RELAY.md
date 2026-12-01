@@ -108,7 +108,7 @@ Tested by `compiler/tests/test_relay_programs.py` (18 checks):
 - **No authentication beyond GitHub's.** A packet is attributed to whoever can push that branch. DHMP compatibility is not authentication (as in #10). Do not send secrets: the branches are readable by anyone with repository access, and git history keeps every packet.
 - **One session per pair of directories.** For a new session, use a new box or a new sender label.
 - POSIX only for now (`dirent`). On Windows the `mbox_*` calls are not offered and fail with `!Deny`.
-- **Record/replay (#8)** does not record `mbox_*` calls yet. Each call is a single observation, so one trace event per call will do.
+- **Record/replay (#8).** `--record` logs each `mbox_*` call as one `mbo`/`mbs`/`mbr` event (TRACE.md). `--replay` serves them from the recording, needs no mailbox authority, writes no packet and does not move the receive cursor. Records are relay data, which is readable by anyone with repository access anyway, so they are not redacted.
 
 ## Tests
 

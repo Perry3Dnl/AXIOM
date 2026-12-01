@@ -68,7 +68,7 @@ int ax_mbox_load(const char *box, int ch, List *out) {
         p->seq=seq; out->n++;
     }
     closedir(d);
-    qsort(out->p,out->n,sizeof *out->p,cmp_seq);
+    if (out->n) qsort(out->p,out->n,sizeof *out->p,cmp_seq);   /* qsort(NULL,0) is undefined */
     return 1;
 }
 int ax_mbox_mkdirs(const char *path) {               /* mkdir -p */

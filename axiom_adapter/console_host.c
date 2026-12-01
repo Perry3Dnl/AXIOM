@@ -4,6 +4,7 @@
 #include "axiom_runtime.h"
 #include "axiom_dhmp_session.h"
 #include "axiom_dhmp_mailbox.h"
+#include "axiom_trace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -259,17 +260,29 @@ static int report(const char *issue,size_t instruction) {
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
     return 1;
 }
-static int run_file(FILE *file) {
-    if(!file) return report("F_PROGRAM_OPEN",0);
-    if(fseek(file,0,SEEK_END)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
+/* Trace options: record_to / replay_from are open files or NULL (see TRACE.md). */
+typedef struct { FILE *record_to; FILE *replay_from; int keep_secrets; } TraceOptions;
+static int trace_report(const char *issue,size_t event,const char *detail) {
+    fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"event\":%zu,\"detail\":\"%s\"}\n",issue,event,detail);
+    return 1;
+}
+static unsigned char *read_all(FILE *file,size_t limit,size_t *n,const char **issue) {
+    if(fseek(file,0,SEEK_END)!=0) {*issue="F_PROGRAM_READ";return NULL;}
     long end=ftell(file);
-    if(end<0||end>4*1024*1024L) {fclose(file);return report("F_RESOURCE_LIMIT",0);}
-    if(fseek(file,0,SEEK_SET)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
-    size_t n=(size_t)end;
-    unsigned char *bytes=malloc(n?n:1);
-    if(!bytes) {fclose(file);return report("F_MEMORY_UNAVAILABLE",0);}
-    if(fread(bytes,1,n,file)!=n) {fclose(file);free(bytes);return report("F_PROGRAM_READ",0);}
+    if(end<0||(unsigned long)end>limit) {*issue="F_RESOURCE_LIMIT";return NULL;}
+    if(fseek(file,0,SEEK_SET)!=0) {*issue="F_PROGRAM_READ";return NULL;}
+    *n=(size_t)end;
+    unsigned char *bytes=malloc(*n?*n:1);
+    if(!bytes) {*issue="F_MEMORY_UNAVAILABLE";return NULL;}
+    if(fread(bytes,1,*n,file)!=*n) {free(bytes);*issue="F_PROGRAM_READ";return NULL;}
+    return bytes;
+}
+static int run_file(FILE *file,TraceOptions trace) {
+    if(!file) return report("F_PROGRAM_OPEN",0);
+    size_t n; const char *issue;
+    unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
+    if(!bytes) return report(issue,0);
     DhmpHost dhmp={0};
     AxHost host={write_text,&dhmp,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
 #ifndef _WIN32
@@ -287,21 +300,65 @@ static int run_file(FILE *file) {
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
-    AxRunResult result=ax_run(bytes,n,host);
+    AxTrace *t=NULL;
+    if(trace.record_to) {
+        t=ax_trace_record(trace.record_to,host,bytes,n,trace.keep_secrets);
+        if(!t) {free(bytes);return report("F_MEMORY_UNAVAILABLE",0);}
+    } else if(trace.replay_from) {
+        size_t tn; unsigned char *tb=read_all(trace.replay_from,256*1024*1024ul,&tn,&issue);
+        if(!tb) {free(bytes);return trace_report(strcmp(issue,"F_PROGRAM_READ")?issue:"F_TRACE_READ",0,"cannot read the recording");}
+        int same=1;
+        AxHost display={0}; display.write_text=write_text;   /* replay shows output and touches nothing else */
+        t=ax_trace_replay(tb,tn,display,bytes,n,&same,&issue); free(tb);
+        if(!t) {free(bytes);return trace_report(issue,0,"bad recording header");}
+        if(!same) fputs("{\"note\":\"program bytes differ from the recorded program; replaying its effects anyway\"}\n",stderr);
+    }
+    AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
     ax_dhmp_session_close(dhmp.session);
     free(bytes);
+    if(t) {
+        size_t event=0; const char *detail="";
+        const char *bad=ax_trace_finish(t,result,&event,&detail);
+        ax_trace_free(t);
+        if(bad) return trace_report(bad,event,detail);
+    }
     if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
+#define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n"
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
-    if(argc!=2) {fputs("Usage: WindowsAdapter.exe program.axiom\n",stderr);return 2;}
-    return run_file(_wfopen(argv[1],L"rb"));
+    TraceOptions trace={NULL,NULL,0}; int i=1;
+    for(;i<argc-1;i++) {
+        if(!wcscmp(argv[i],L"--record-secrets")) trace.keep_secrets=1;
+        else if(!wcscmp(argv[i],L"--record") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.record_to=_wfopen(argv[++i],L"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
+        } else if(!wcscmp(argv[i],L"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.replay_from=_wfopen(argv[++i],L"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else break;
+    }
+    if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: WindowsAdapter.exe" USAGE,stderr);return 2;}
+    int r=run_file(_wfopen(argv[i],L"rb"),trace);
+    if(trace.replay_from) fclose(trace.replay_from);
+    if(trace.record_to && fclose(trace.record_to)!=0 && !r) r=trace_report("F_TRACE_WRITE",0,"the trace file could not be closed");
+    return r;
 }
 #else
 int main(int argc,char **argv) {
     signal(SIGPIPE,SIG_IGN);
-    if(argc!=2) {fputs("Usage: axiom-host program.axiom\n",stderr);return 2;}
-    return run_file(fopen(argv[1],"rb"));
+    TraceOptions trace={NULL,NULL,0}; int i=1;
+    for(;i<argc-1;i++) {
+        if(!strcmp(argv[i],"--record-secrets")) trace.keep_secrets=1;
+        else if(!strcmp(argv[i],"--record") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.record_to=fopen(argv[++i],"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
+        } else if(!strcmp(argv[i],"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.replay_from=fopen(argv[++i],"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else break;
+    }
+    if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: axiom-host" USAGE,stderr);return 2;}
+    int r=run_file(fopen(argv[i],"rb"),trace);
+    if(trace.replay_from) fclose(trace.replay_from);
+    if(trace.record_to && fclose(trace.record_to)!=0 && !r) r=trace_report("F_TRACE_WRITE",0,"the trace file could not be closed");
+    return r;
 }
 #endif
