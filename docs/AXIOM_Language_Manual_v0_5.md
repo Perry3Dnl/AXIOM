@@ -1,0 +1,207 @@
+# AXIOM-C Language Manual v0.5 — consolidated
+v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
+Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
+Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
+
+Load this manual once. It defines meaning; programs state only task-specific relationships.
+Behavior of any program in this manual is derivable by reading; no execution is required to establish meaning.
+
+---
+
+## 0. Meaning versus execution
+- **Canonical order**: the order a strict left-to-right evaluator meets subexpressions (sequence elements in order). It defines outcomes only, never a schedule.
+- **Data dependency** (partial order), **effect order** (total, canonical), **reported failure** (canonically first occurring semantic failure) are semantic. Any physical schedule giving the same outcome and effect sequence is legal.
+- An effect occurs only if no semantic failure precedes it canonically.
+- Cost note: when failures are possible, honoring canonical precedence may require speculative work, retained intermediates or synchronization. When F = {} statically, it imposes no constraint.
+- Predictions are conditional: "outcome X, unless an environmental failure occurs" (§5).
+
+## 1. Domains
+- Numeric chain **U8 ⊂ N ⊂ I ⊂ Q** (0..255, naturals, integers, exact rationals; unbounded except U8). Inclusion is value-preserving: no semantic conversion. Physical re-encoding cost belongs to the realization.
+- **B**, **Ch** (Unicode scalar, literal `'a'`), **Text = Seq[Ch]** (literal `"ab"`), **Bytes = Seq[U8]**, **Seq[T]**, records `{a:T, b:U}`, unions `A | B`, aliases `Name = Type`, `Rgb = {r:U8, g:U8, b:U8}`.
+- Function domain `A -> B !F @E`: failures F and effects E are part of the type.
+- Literals: `7 : N`, `-7 : I`, `[] : Seq[T]` for any T. No fractional literals (write `3/2`).
+- Text literal escapes: `\n` newline, `\t` tab, `\"` quote, `\\` backslash; any other escape is a compile error. A raw line break inside quotes is also part of the text.
+- Devices (§7): `Scr` (pixel domain Rgb, dimensions w×h), `Out` (accepts Text), `Rnd` (entropy source).
+- Join of domains: least common domain on the chain, otherwise union.
+
+## 2. Arithmetic (exact, never wraps)
+- Result domain = **mathematical closure**, then refined by facts (§4).
+  - `+ *` : N if both operands ⊆ N; else I if both ⊆ I; else Q. U8 is not closed under `+`, `*` or `-` (`200 + 100 = 300 : N`). It is closed under `//` and `%` where defined (results never exceed the left operand), but those rules assign N; a fact refines them to U8.
+  - binary `-` : I if both ⊆ I, else Q. unary `-` : I or Q.
+  - `/` : Q, fails `!Div0`.
+  - `//`, `%` : I operands only, **Euclidean**: a = b·q + r, 0 ≤ r < |b|; `!Div0`. q : I (N when a, b : N); r : N.
+- Refinement example: fact `x + y ≤ 255` (x, y : U8) makes `x + y : U8`.
+- Comparisons by value across numeric domains; `==` structural on Seq, records, B, Ch.
+
+## 3. Expressions
+| Form | Meaning |
+|---|---|
+| `name(a:T, ...) = body` | definition; outcome domain, F and E inferred; may assert `: T` |
+| `x = e; body` | binding (scope, not sequencing); F(e) counts even if x unused |
+| `need p !F; body` | p false → `!F`; in body p is a fact |
+| `p and q` / `p or q` | q evaluated only if p true / false (its failures and effects only then); in q, p / not p is a fact. `not` total |
+| `e ? arm \| arm ...` | match, arms top-down. `pat ::= literal \| v \| _ \| !F \| !_`. `v`,`_` match values only; values must be covered (B: true+false); unreachable arm = compile error; unmatched failures propagate; arm results join |
+| `[e1, e2, ...]` | sequence literal |
+| `xs[i]` | i : N, zero-based, `!Oob` if i ≥ len(xs); i : I is a compile error unless a fact refines it |
+| `a..b` | Seq[I], a to b inclusive; empty if a > b |
+| `a..b by k` | k : N, k > 0; a, a+k, a+2k, … ≤ b; empty if a > b; k = 0 is a compile error unless a fact proves k > 0 |
+| `[e \| x<-xs, p, y<-ys, q]` | generators and predicates left to right; per combination in order, a predicate is evaluated when reached; if false, the rest of that combination (including e) is not evaluated; a passed predicate is a fact afterwards |
+| `x -> e`, `(a,b) -> e` | function values; captures immutable. The body is one expression, or a full body with `;` when it starts with `need` or a binding. Function values may be passed to `fold`, `until`, `sort` (not to user definitions) |
+
+Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - ++` · `..`/`by` · comparisons · `not` · `and` · `or` · `?` · `->` · `;`
+
+## 4. Facts
+- Sources: `need`; `and`/`or`; comprehension predicates; match arms (after a `0` arm, bound v ≠ 0); literal and known extents; generator `x <- a..b` gives a ≤ x ≤ b; generator `x <- a..b by k` additionally gives (x − a) % k = 0.
+- Uses: discharge partial operations; refine domains.
+- Decided for linear integer arithmetic over variables, constants and len (Presburger). Otherwise the failure stays in F: sound, conservative, never guessed.
+
+## 5. Failures
+- **Semantic** (inferred, part of the type): `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io` and user-named `!F`.
+- **Environmental**: `!Res` (resources), `!Host` (host fault). Never in F; may occur at any point; not ordered canonically; effects already performed remain; they end evaluation of `main` and can be matched only by main's top-level match.
+
+## 6. Conversion (three distinct operations)
+- `e : T` — static assertion only; compile error if not provable; no runtime work.
+- `e as T` — narrowing to a smaller domain (I→N, N→U8, Q→I); `!Range` if the value does not fit.
+- `enc(R, v)` total / `dec(R, c)` fails `!Parse`. Built-in representations:
+  - `Dec` I ↔ Text: dec accepts `-?[0-9]+` (leading zeros allowed, no `+`, no spaces); enc canonical. dec(enc(v)) = v; not conversely.
+  - `Hex2` U8 ↔ Text: enc 2 uppercase digits; dec exactly 2 hex digits, either case.
+  - `Utf8` Text ↔ Bytes: dec rejects overlong forms, surrogates, values > U+10FFFF.
+  - `BoolText` B ↔ Text: `"true"` / `"false"`.
+- Extents: `len(t)` = scalar count; `len(enc(Utf8, t))` = byte count. Grapheme clusters are not modelled.
+
+## 7. Effects and structured observation
+- `@d[sel]` — **one atomic observation** of device d. sel is a region `a..b, c..d` (x range, y range; result row-major Seq) or a flat Seq of row-major indices (e.g. a stepped range), or a single position `i,j` / index.
+- **Snapshot consistency**: inside `sel`, `d.w` and `d.h` denote the dimensions of the *same* device state that supplies the pixels. Outside an observation, dimensions are themselves observed: `@d.w`, `@d.h` (each a separate observation with F {!Deny}).
+- **Authorization**: every observation, including an empty selection, requires authorization and is an observable effect (an access attempt). Failure precedence: `!Deny`, then `!Oob` (all-or-nothing: any selected position outside the snapshot fails the whole observation). An authorized empty selection yields `[]` and reads no pixels.
+- `(@d)[sel]` — observe the whole device, then select (full-device logical intermediate, by design).
+- `>d e` — write; `!Io`.
+- **Entropy**: `@Rnd[n]` (n : N) returns n fresh bytes, Seq[U8], each uniform and independent, unpredictable (cryptographic grade). F {!Deny}. Every observation consumes fresh entropy: two observations are never assumed equal, and no snapshot is shared between them. `@Rnd[0]` = `[]` (authorization still required, as for every observation).
+- Any capability that observes `Rnd` carries the effect `@Rnd` in its type; callers inherit it. A model reading code must be able to see that a call can return a different result each time.
+- Effects occur exactly once, in canonical order, only after their prerequisites succeed; never rolled back.
+
+## 8. Recursion and recurrence — three separate guarantees
+1. **Finite recurrence**: `fold` runs at most len(xs) steps (exactly len(xs) when it succeeds; it stops at the first failing step); `until` at most m steps and m+1 evaluations of p.
+2. **Terminating steps**: each step must itself terminate (non-recursive, or measured recursion).
+3. **Terminating inference**: state/result domains are found by joining at most once per numeric-chain level; if a domain still grows structurally (e.g. Seq inside Seq), compile error: annotate `s0 : T`.
+- `fold(s0, xs, f)` — ordered; first failing step ends it.
+- `until(p, step, s0, m)` — s_0 = s0; if p(s_i) → s_i; if i = m → `!Bound`; else s_{i+1} = step(s_i).
+- Recursion, including mutual: every call cycle must strictly decrease one common measure (an N value or a len) established by facts; otherwise compile error (use `until`). Result domain and F are least fixed points over the cycle, subject to guarantee 3.
+
+## 9. Computational resolution priorities (normative order)
+Before writing an expression:
+1. **Eliminate**: can known structure (extents, strides, invariants, facts) remove a computation or an intermediate entirely? (CKS-SDC-01/02, CKS-ODC-03)
+2. **Reuse**: does a capability in §11 already do it? Rebuilding an indexed capability is a defect.
+3. **Compose** existing capabilities and core constructs.
+4. **Propose** a new general-purpose capability only when 1–3 fail; never an example-specific operator.
+
+Cost claims follow CKS-COST: state mathematical structure (eliminated intermediates, exact cardinality, removed tests) separately from physical effects (allocation, device traffic, time), which are unknown until measured. Exact cardinality enables allocation planning; it does not establish allocation behavior.
+
+## 10. Output modes
+- **COMPACT** (default): definitions only.
+- **REVIEW** (development, debugging, review, admission): definitions plus a resolution record per definition:
+  `uses:` capabilities · `structure:` facts/strides/extents exploited · `eliminated:` computations or intermediates removed · `F:` · `E:` · `facts relied on:` · `open:`
+  The record is a set of claims to be checked by reading against the definition, not proof. It is never part of program syntax.
+
+## 11. Capability index
+Check this index before writing any expression (§9 step 2). Signatures marked "derived" follow from the definition; do not restate them by hand.
+
+### 11a. Existing engine capabilities (C engine, binary format 1, prototype registry revision 1)
+| Language form | Engine | Realization coverage | Evidence |
+|---|---|---|---|
+| `even(n)` : I -> B, meaning `n % 2 == 0` | ID 1 core.even | literal or computed integer (slot) | tested: engine suite with sanitizers; independent run 2026-11-30 incl. −1, −2, 0, 63, 64, −64, −65, 3^200, −2^300 |
+| `enc(BoolText, b)` : B -> Text | ID 2 text.boolean | literal or slot Boolean | tested (engine suite) |
+| `>Out t` : Text -> () !Io | ID 3 host.write_text | constant or slot text; no implicit newline | tested on Linux host; Windows unverified |
+| end of `main` | ID 4 core.finish | must be final record | tested |
+| `a + b` : closure per §2 (N + N : N, otherwise I) | ID 5 core.add | literal or slot operands, arbitrary precision | tested: 600 random differential programs vs exact integers (to ±2^300, chained through slots), sanitizers; 20,000 slot overwrites without pool exhaustion |
+| `enc(Dec, n)` : I -> Text | ID 6 text.decimal | literal or slot; canonical decimal | tested (same differential suite) |
+
+Engine execution model (2026-11-30): validate once, then execute the validated bytes with unchecked decoding; integers use native int64 when they fit, arbitrary precision otherwise (same meaning); runtime-written values are read through established block copies. Measured on one Linux machine, best of 5 wall-clock runs (tools/mkbench.py, tools/run.sh): 400,000 small additions 0.10–0.12 s → 0.032 s; 100,000 writes of a 2 KB text 1.51 s → 0.23 s; 50,000 evenness tests on a 2^256-size value unchanged (~7 ms). A materialized instruction list was tried and rejected: 184 bytes per instruction (74 MB for a 2.8 MB program). Safety evidence for unchecked execution: original suites, 1000 differential programs, 6000 mutated valid programs with sanitizers and established-access verification, 0 findings.
+Engine failure mapping: `F_HOST_OUTPUT` ↔ `!Io`; `F_MEMORY_UNAVAILABLE` ↔ `!Res`; `F_PROGRAM_FORMAT`, `F_CAPABILITY_UNAVAILABLE`, `F_VALUE_TYPE`, `F_RESOURCE_LIMIT` are load/validation failures outside language semantics.
+Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256 KB memory pool (a 300 KB text constant fails `F_MEMORY_UNAVAILABLE`); load failures before any instruction report "instruction 0"; text is copied twice (pool, then output buffer).
+**Compiler `axc`** (host tooling, Python 3) translates AXIOM-C to binary format 1 for exactly this subset: `main` only, immutable bindings (literal bindings are substituted, which is exact under referential transparency), integer/Boolean/text literals, `even`, `+`, `enc(BoolText, _)`, `enc(Dec, _)`, `>Out`. Identical pure computations are emitted once and reused (compiled slots are never overwritten). It never evaluates programs at compile time. Everything else in this manual is rejected with a stated reason ("AXIOM-C but no engine realization yet"). Evidence: compiled sources are byte-identical to the project fixtures hello, hello_text and even_42; compiled programs ran on the Linux host (2026-11-30).
+
+### 11b. Proposed language capabilities (meaning only; no realization)
+| Name | Signature | Meaning |
+|---|---|---|
+| `sum(xs)` | derived: Seq[U8\|N] → N, Seq[I] → I, Seq[Q] → Q | `fold(0, xs, (s,x) -> s + x)` |
+| `mean(xs)` | Seq[numeric] → Q !Empty | `need len(xs) > 0 !Empty; sum(xs) / len(xs)` |
+| `split(t, c)` | Text, Ch → Seq[Text], len ≥ 1 | fold-defined on separator c |
+| `join(xs, s)` | Seq[Text], Text → Text | fold-defined |
+| `sort(key, xs)` | → Seq[T] | by property: the unique stable permutation of xs ordered by key |
+| `len` | Seq[T] → N | core |
+| `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
+| `@`, `>` on Scr, Out, Rnd | §7 | core effects |
+| `sample(xs, n)` | Seq[T], N → Seq[T] !Empty !Deny @Rnd | by property: n elements, each independently and exactly uniformly chosen over the *positions* of xs (duplicates in xs weigh more); `!Empty` if xs = [] and n > 0 |
+| `shuffle(xs)` | Seq[T] → Seq[T] !Deny @Rnd | by property: a permutation of xs, exactly uniform over the len(xs)! position orderings. Ensures: same len, same multiplicity of every element (facts usable downstream) |
+
+Realization note for `sample`/`shuffle`: exact uniformity from bytes generally needs rejection (e.g. 256 is not a multiple of 76). The number of draws has a finite expected value but no fixed worst-case bound; exceeding resources is environmental `!Res`, never a biased result. See §13 issue 9.
+
+Library rule: define by expression when the definition is the natural meaning; specify by property when any definition would fix an algorithm.
+
+### 11c. Format-2 realization (2026-11-30)
+Every construct in §§1–10 and every capability in §11b is realized by `compiler/axc.py` + engine format 2 (`axiom_vm2.c`, `axiom_num.c`); the format-1 rows of §11a remain valid. Evidence (Linux, this date): the reference examples in §12 compile and produce the values derived in this manual (`compiler/tests/run_tests.py`: step1, step2 exact output; screen values against an independently computed X11 test pattern; 100 passwords satisfy the rules, digit distribution chi-square within bounds); exact-number library 4,000 differential cases; 3,000 mutated format-2 programs under AddressSanitizer/UBSan/LeakSanitizer with 0 findings; all format-1 suites unchanged.
+Checker behaviour now enforced: domain closure and fact refinement (I→N), failure and effect inference, preconditions of leading `need`s discharged at call sites, linear facts by Fourier–Motzkin (sound; integer-incomplete), recursion measures (N parameter only; `len` measures not yet), exhaustive and reachable match arms, `even` rebuild and stride warnings (§9).
+Defaults chosen by the implementer, changeable by the owner:
+- **D1** sampling is exactly uniform by rejection with no fixed retry bound (§13 issue 9).
+- **D2** `enc(Dec, q)` for non-integral Q is exact `n/d`, reduced, sign on the numerator (§13 issue 2).
+- **D3** lists, records and closures use reference counting on host heap memory, not the block pool.
+- **D4** facts beyond linear arithmetic are not proven; the failure stays visible.
+Known limits: recursion depth is bounded by a measured stack budget (environmental `F_RESOURCE_LIMIT`); `(@d)[sel]` whole-device form not implemented; `e : T` assertions only where unambiguous; function values cannot be passed to user definitions.
+
+## 12. Reference examples (derived by reading)
+```text
+scale(n:I) = n % 50 == 0 ? true→n*3 | false→n*2
+```
+F {} · result I · scale(−100) = −300 (Euclidean: −100 % 50 = 0). Truncating `%` would make `n % 2 == 1` false for −7.
+
+```text
+balance(start:N, tx:Seq[I]) = fold(start, tx, (b,t) -> need b + t >= 0 !Overdraft; b + t)
+```
+State: N; b + t : I refined by fact to N → fixed point N · F {!Overdraft} · balance(10, [−5, 3, −9]) → !Overdraft at element 3.
+
+```text
+hex(t:Text) =
+  p = split(t, ',');
+  need len(p) == 3 !Shape;
+  c = [dec(Dec, s) as U8 | s<-p];
+  "#" ++ join([enc(Hex2, v) | v<-c], "")
+```
+F {!Shape, !Parse, !Range} · "255,0,16" → "#FF0010" · "10,x,300" → !Parse (canonically before !Range) · "1 ,2,3" → !Parse.
+
+```text
+ev(n:N) = n ? 0→true  | m→od(m - 1)
+od(n:N) = n ? 0→false | m→ev(m - 1)
+```
+Measure n decreases across the cycle · B · ev(3) = false.
+
+```text
+evenpx(s:Scr) = @s[0..s.w*s.h-1 by 2]
+```
+REVIEW record — uses: `@` flat selection, stepped range · structure: stride 2 known statically; dims from the same snapshot · eliminated: per-index evenness tests and the full-screen logical intermediate (relative to `[ps[i] | i <- 0..len(ps)-1, even(i)]`, which has the same meaning and the same output cardinality ⌈w·h/2⌉) · F {!Deny} (`!Oob` discharged: max index ≤ w·h−1 in the same snapshot) · E one observation · open: device read traffic unknown (capture APIs are typically rectangular; stride-1-pixel access likely touches the same cache lines).
+Counterexample: `w = @s.w; h = @s.h; @s[0..w*h-1 by 2]` uses three observations; dimensions may change between them, so F = {!Deny, !Oob}.
+Empty screen: authorization still required; if authorized, result [].
+
+```text
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+```
+REVIEW record — uses: sample, shuffle, `++` · structure: composition guaranteed by construction · eliminated: post-generation validation and regeneration · F {!Deny} (`!Empty` discharged: all sources are nonempty literals) · E @Rnd: 6 entropy-consuming calls (5 sample, 1 shuffle) in canonical order; the number of underlying @Rnd observations depends on the realization (rejection sampling) · facts relied on: U, L, D, S pairwise disjoint (literal fact) · open: none semantic.
+Derivation without checking: len = 2+2+2+2+24 = 32, preserved by shuffle (permutation). For each category C, the count of C in the input is ≥ 2, because sample(C, 2) contributes 2 and the sets are disjoint; shuffle preserves multiplicity, so the output also has ≥ 2. Result: Text of length 32 with ≥ 2 of each category, for every successful run.
+Distribution note: the result is not uniform over all valid passwords (positions of the 8 guaranteed characters and the pool weighting skew it). The composition guarantee still holds.
+
+## 13. Unresolved semantic issues
+1. Abstract cost semantics (needed to make `!Res` and budgets predictable).
+2. Text representation and approximation for Q (decimal output, rounding policy).
+3. Device catalogue beyond Scr and Out; pixel domains for HDR/10-bit screens; logical vs physical pixels under display scaling.
+4. Concurrency (deferred).
+5. Facts beyond linear arithmetic (currently conservative).
+6. Formal grammar (EBNF) and a static checker; checker rules such as "indexed capability rebuilt" and "filter over a contiguous range equivalent to a stride".
+7. Text-to-engine compilation path; engine support for integer slots, multi-input operations and composite definitions.
+8. Grapheme-level text operations.
+9. Entropy: whether unbounded-retry rejection sampling is acceptable (expected-finite, environmental `!Res` only) or a hard worst-case bound with `!Bound` is required; replayable/seeded entropy for deterministic testing is not defined (deliberately absent for security uses).
+10. The capability registry is hard-coded in both the engine (C table) and the compiler; it should become one machine-readable registry that drives both.
+11. The compiler allocates a new slot for every computed value and never reuses one; lifetime analysis over immutable values would allow reuse (engine limit: 1024 slots).
+12. Constant folding belongs in the engine's validation stage, using the engine's own realizations (never a second implementation in the compiler). It only pays off once computation repeats; deferred until loops exist, together with a prepared instruction form.
+13. Device buffers (camera frames, screens) need direct established access to external memory with declared layout, stride and lifetime; the pool's established read covers only runtime-owned values.
