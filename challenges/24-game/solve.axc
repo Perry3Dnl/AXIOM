@@ -1,0 +1,32 @@
+Term = {v:Q, t:Text}
+
+term(n:N) : Term =
+  {v:n, t:enc(Dec,n)}
+
+combine(a:Term,b:Term) =
+  [{v:a.v+b.v,t:"("++a.t++"+"++b.t++")"},
+   {v:a.v*b.v,t:"("++a.t++"*"++b.t++")"},
+   {v:a.v-b.v,t:"("++a.t++"-"++b.t++")"},
+   {v:b.v-a.v,t:"("++b.t++"-"++a.t++")"}]
+  ++ [{v:a.v/b.v,t:"("++a.t++"/"++b.t++")"} | k<-[0], not (b.v == 0)]
+  ++ [{v:b.v/a.v,t:"("++b.t++"/"++a.t++")"} | k<-[0], not (a.v == 0)]
+
+remove_pair(xs:Seq[Term],i:N,j:N) =
+  [xs[k] | p<-0..len(xs)-1,k<-[p as N],not (k == i),not (k == j)]
+
+reduce(xs:Seq[Term]) =
+  [remove_pair(xs,i,j)++[c] |
+    p<-0..len(xs)-1,q<-p+1..len(xs)-1,
+    i<-[p as N],j<-[q as N],
+    c<-combine(xs[i],xs[j])]
+
+game(a:N,b:N,c:N,d:N) =
+  [x.t | s3<-reduce([term(a),term(b),term(c),term(d)]),
+         s2<-reduce(s3),s1<-reduce(s2),
+         x<-s1,x.v == 24]
+
+show(answers:Seq[Text]) =
+  len(answers) == 0 ? true → "No solution" | false → answers[0]
+
+main =
+  >Out show(game(3,3,8,8))++"\n"++show(game(1,1,1,1))++"\n"++show(game(1,3,4,6))++"\n"
