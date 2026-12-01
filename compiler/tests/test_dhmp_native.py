@@ -183,18 +183,30 @@ def main():
             ip("netns", "add", na)
             ip("netns", "add", nb)
             # Link names exist only in these disposable namespaces.
-            ip("link", "add", "dhmp0", "netns", na, "type", "veth",
-               "peer", "name", "dhmp0", "netns", nb)
+            va, vb = prefix+"x", prefix+"y"
+            ip("link", "add", va, "type", "veth", "peer", "name", vb)
+            ip("link", "set", va, "netns", na)
+            ip("link", "set", vb, "netns", nb)
+            ip("-n", na, "link", "set", va, "name", "dhmp0")
+            ip("-n", nb, "link", "set", vb, "name", "dhmp0")
             for ns, address in ((na, A), (nb, B)):
                 ip("-n", ns, "link", "set", "lo", "up")
-                ip("-n", ns, "-6", "addr", "add", address+"/64", "dev", "dhmp0", "nodad")
                 ip("-n", ns, "link", "set", "dhmp0", "mtu", "1280", "up")
+                ip("-n", ns, "-6", "addr", "add", address+"/64", "dev", "dhmp0", "nodad")
+            # Deterministic L2 fixture, independent of multicast neighbor-discovery timing.
+            mac_a = json.loads(ip("-n", na, "-j", "link", "show", "dhmp0").stdout)[0]["address"]
+            mac_b = json.loads(ip("-n", nb, "-j", "link", "show", "dhmp0").stdout)[0]["address"]
+            ip("-n", na, "-6", "neigh", "replace", B, "lladdr", mac_b, "dev", "dhmp0", "nud", "permanent")
+            ip("-n", nb, "-6", "neigh", "replace", A, "lladdr", mac_a, "dev", "dhmp0", "nud", "permanent")
 
             # Finish IPv6 neighbor discovery before measuring a one-shot handshake.
             # This is fixture setup, not a DHMP retry or delivery guarantee.
             for ns, remote in ((na, B), (nb, A)):
-                subprocess.run(inside(ns, ["ping", "-6", "-c", "1", "-W", "2", remote]),
-                               check=True, capture_output=True, timeout=5)
+                ping = subprocess.run(inside(ns, ["ping", "-6", "-c", "1", "-W", "2", remote]),
+                                      capture_output=True, timeout=5)
+                require(ping.returncode == 0, (ping, ip("-n", ns, "-6", "addr").stdout,
+                                                ip("-n", ns, "-6", "route").stdout,
+                                                ip("-n", ns, "-6", "neigh").stdout))
 
             for case in ("echo", "reject", "malformed-control", "stale-only", "bad-data-only", "maximum"):
                 size = 1240 if case == "maximum" else 32
