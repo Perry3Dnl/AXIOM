@@ -28,7 +28,11 @@ test-dhmp: test_dhmp
 
 # Linux carrier rehearsal; native socket execution without raw privileges.
 .PHONY: test-dhmp-carrier
-libdhmp-test.so: axiom_dhmp.c axiom_dhmp.h axiom_dhmp_carrier.c axiom_dhmp_carrier.h
-	$(CC) $(CFLAGS) -fPIC -shared axiom_dhmp.c axiom_dhmp_carrier.c -o $@
+libdhmp-test.so: axiom_dhmp.c axiom_dhmp.h axiom_dhmp_carrier.c axiom_dhmp_carrier.h axiom_dhmp_session.c axiom_dhmp_session.h
+	$(CC) $(CFLAGS) -fPIC -shared axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c -o $@
 test-dhmp-carrier: libdhmp-test.so
 	python3 tools/test_dhmp_carrier.py ./libdhmp-test.so
+
+.PHONY: test-dhmp-session
+test-dhmp-session: libdhmp-test.so
+	python3 tools/test_dhmp_session.py ./libdhmp-test.so
