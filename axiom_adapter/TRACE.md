@@ -2,7 +2,7 @@
 
 Status: implemented and executed on Linux (2026-12-01). Windows: compiled into `build_windows.cmd`, not built or run.
 
-A program's only contact with the world is the `AxHost` services: `>Out`, `@Rnd`, `@In.line`, `@In.secret`, `>File`, and the `Scr` observation. `axiom_trace.c` wraps those services:
+A program's only contact with the world is the `AxHost` services: `>Out`, `@Rnd`, `@In.line`, `@In.secret`, `>File`, the `Scr` observation, and the clock read by time budgets (`@Clock`). `axiom_trace.c` wraps those services:
 
 - **Record**: run the program against the real devices and write each service call, with everything the device answered, to a trace file.
 - **Replay**: run the program again and answer each service call from the trace, in order, without touching any device. Output is still shown on stdout so you can see it, but the recording decides the result.
@@ -39,6 +39,7 @@ file <r -1|0|1> <path bytes> <content bytes> write_file: 1 ok, 0 I/O failure, -1
 sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end
+clk <ok 0|1> <ms>                            clock_ms: monotonic milliseconds (time budgets, BUDGETS.md)
 end <AxRunStatus> <failure name bytes> <instruction>
 ```
 

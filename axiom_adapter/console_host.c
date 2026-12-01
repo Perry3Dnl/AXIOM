@@ -54,6 +54,7 @@ static int entropy(void *context,unsigned char *buffer,size_t length) {
     return BCryptGenRandom(NULL,buffer,(ULONG)length,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
 }
 static int read_line(void *context,unsigned char **line,size_t *length);
+static int clock_ms(void *context,uint64_t *ms) { (void)context; *ms=(uint64_t)GetTickCount64(); return 1; }
 /* Replace a file: write a temporary file next to it, then swap it in (unverified on Windows). */
 static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
     (void)context;
@@ -96,7 +97,13 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
 #else
 #include <signal.h>
 #include <sys/random.h>
+#include <time.h>
 #include <unistd.h>
+static int clock_ms(void *context,uint64_t *ms) {
+    (void)context; struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0) return 0;
+    *ms=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u; return 1;
+}
 static int entropy(void *context,unsigned char *buffer,size_t length) {
     (void)context;
     size_t got=0;
@@ -209,7 +216,7 @@ static int run_file(FILE *file,TraceOptions trace) {
     unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
     if(!bytes) return report(issue,0);
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms};
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
