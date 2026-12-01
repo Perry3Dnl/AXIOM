@@ -47,6 +47,17 @@ A cell is the abstract memory unit: one per object, plus one per sequence slot (
 
 Global engine limits stay environmental: recursion depth / stack budget, the 2^28 sequence limit, and real allocation failure (`F_RESOURCE_LIMIT`, `F_MEMORY_UNAVAILABLE`, i.e. `!Res`). A budget adds checks and never disables one. One refinement: a size over an engine limit that is *also* over an active cells budget reports `!Budget`, since the program's own limit was exceeded anyway.
 
+## Measuring: `cost(() -> e)`
+
+```text
+r = cost(() -> solve(x));     # r : {value: T, steps: N, cells: N}
+budget({steps: r.steps * 2}, () -> solve(y))
+```
+
+`cost` evaluates `e` and returns its value together with the steps it took and its **peak** growth of live cells, counted exactly as budgets count them. So for any `f`, `budget({steps: n}, f)` succeeds iff `cost(f).steps ≤ n`, and `budget({cells: n}, f)` iff `cost(f).cells ≤ n`. `compiler/tests/test_budget.py` checks this at both edges for 12 different computations: recursion, folds, nested comprehensions, sort, text, records and big numbers. The counts are deterministic, so `cost` adds no effect and no failure: F and E are those of `e`. If `e` fails, `cost` fails the same way. Inside an outer budget, `e` still counts against it. Time is deliberately not measured, because it would make `cost` an observation (`@Clock`).
+
+Engine: opcode **66 COST** `value steps cells fn`. The compiler builds the record.
+
 ## Time, effects and replay
 
 `ms` budgets read the host's monotonic clock (`AxHost.clock_ms`: `CLOCK_MONOTONIC` on Linux, `GetTickCount64` on Windows). The engine reads it once when the budget starts, and afterwards only when a time budget is active **and** the global step count is a multiple of 1024. So *when* the clock is read is deterministic. Only *what* it says is not.
@@ -75,4 +86,4 @@ make -C axiom_adapter
 python3 compiler/tests/test_budget.py "$PWD/axiom_adapter/axiom-host"
 ```
 
-36 checks (39 with the module system): derived step counts at both edges for `until` (also the manual's §8a example), `fold` and comprehensions; computed and over-64-bit limits; unhandled `!Budget`; nesting (outer exhaustion passes inner `!_`, inner exhaustion handled inside, inner steps charged to the outer budget); inner failures unchanged; cells (fits / does not fit, freed memory reusable, engine limit vs `!Budget`); inferred types (`!Budget`, and `!Deny`/`@Clock` only for `ms`); five compile errors; time (runs out, records `clk`, exact replay, edited clock is divergence, no clock is `!Deny`); same result every run and no clock read for steps.
+54 checks (51 without the module system): derived step counts at both edges for `until` (also the manual's §8a example), `fold` and comprehensions; computed and over-64-bit limits; unhandled `!Budget`; nesting (outer exhaustion passes inner `!_`, inner exhaustion handled inside, inner steps charged to the outer budget); inner failures unchanged; cells (fits / does not fit, freed memory reusable, engine limit vs `!Budget`); inferred types (`!Budget`, and `!Deny`/`@Clock` only for `ms`); five compile errors; time (runs out, records `clk`, exact replay, edited clock is divergence, no clock is `!Deny`); same result every run and no clock read for steps; `cost` equals the tightest steps and cells budget for 12 computations; a cells limit one short of a single allocation is `!Budget` (fixed 2026-12-01: it was reported as host memory).

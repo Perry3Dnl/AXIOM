@@ -66,6 +66,7 @@ OPS = {
     'MBSEND': (63, 'rrr'),
     'MBRECV': (64, 'rr'),
     'BUDGET': (65, 'rrrrru'),
+    'COST': (66, 'rrrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -80,7 +81,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '656ad847d0fbc86de30b96e219ed77042574b737c8bc1f72e119a617c4c4a6db'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'bfb1579cdaadb32f00ea4d9d4ce3687e023281854f3a0b1396790b0f587c2086'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -102,6 +103,7 @@ SERVICES = {
 }
 BUILTINS = frozenset({
     'budget',
+    'cost',
     'dhmp_close',
     'dhmp_open',
     'dhmp_recv',
@@ -123,6 +125,7 @@ BUILTINS = frozenset({
 # Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.
 BUILTIN_SIGS = {
     'budget': ('budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T', ('Budget',), (), 'with ms: also !Deny and @Clock'),
+    'cost': ('cost(f:() -> T) : {value: T, steps: N, cells: N}', (), (), 'F and E of f; steps and peak cells as budget counts them'),
     'dhmp_close': ('dhmp_close(h:N) : B', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
     'dhmp_open': ('dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
     'dhmp_recv': ('dhmp_recv(h:N, timeoutMs:N) : Bytes', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),

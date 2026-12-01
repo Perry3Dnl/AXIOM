@@ -171,6 +171,38 @@ def main():
         check("steps: same result every run", len(outs) == 1 and outs == {b"-1"}, outs)
         check("steps: no clock is read", "clk " not in (work / "s.tr").read_text())
 
+        # cost(() -> e): the measured steps and peak cells are exactly the smallest budgets that suffice.
+        r = out_of(COUNT + "main() = r = cost(() -> count(10)); >Out enc(Dec, r.value) ++ \" \" ++ enc(Dec, r.steps)\n")[0]
+        check("cost: value and steps of count(10) (33, as derived above)", r == "10 33", r)
+        _, r = compile_(COUNT + "main() = >Out enc(Dec, cost(() -> count(3)).steps)\n", "--review")
+        check("cost: no effect or failure of its own", re.search(r"main\(\) : Unit +F \{!Bound, !Io\} +E \{>Out\}", r.stdout.decode()) is not None, r.stdout)
+        BODIES = [
+            "count(25)", "sum(1..40)", "len([x * y | x <- 1..20, y <- 1..x, even(x + y)])",
+            "len(sort(x -> 0 - x, [x * 7 % 13 | x <- 1..60]))", "len(join([enc(Dec, x) | x <- 1..50], \",\"))",
+            "gcd(1071, 462)", "len(fold([], 1..30, (s, x) -> s ++ [x, x]))", "len(split(\"a,bb,,ccc,d\", ','))",
+            "until(s -> s.k == 0, s -> {k: s.k - 1, acc: s.acc ++ [s.k]}, {k: 12, acc: [0]}, 20).k",
+            "len(1..5000)", "(fold(1, 1..60, (p, x) -> p * x) ? v → 1 | !_ → 0)", "1",
+        ]
+        GCD = "gcd(a:N, b:N) = b ? 0 → a | m → gcd(m, a % m)\n"
+        for i, body in enumerate(BODIES):
+            prog = COUNT + GCD + (
+                f"f() = {body}\n"
+                "probe(k:N, c:N) = (budget({steps: k}, () -> f()) ? !Budget → \"x\" | _ → \"o\") ++ "
+                "(budget({cells: c}, () -> f()) ? !Budget → \"x\" | _ → \"o\")\n"
+                "main() =\n  r = cost(() -> f());\n"
+                "  >Out enc(Dec, r.steps) ++ \" \" ++ enc(Dec, r.cells) ++ \" \" ++ probe(r.steps, r.cells) ++ \" \";\n"
+                "  need r.steps > 0 !Empty; need r.cells > 0 !Empty;\n"
+                "  >Out probe((r.steps - 1) as N, r.cells) ++ \" \" ++ probe(r.steps, (r.cells - 1) as N)\n")
+            s_, r = out_of(prog)
+            parts = s_.split()
+            ok = len(parts) == 5 and parts[2] == "oo" and parts[3] == "xo" and parts[4] == "ox"
+            if len(parts) == 3 and parts[1] == "0":      # allocates nothing: no cells budget can fail
+                ok = parts[2] == "oo"
+            check(f"cost = tightest budget: {body[:40]}", ok, s_ + r.stderr.decode())
+        # Regression: a cells limit just below what a single allocation needs is !Budget, not host memory.
+        check("cells: one cell short of a sequence is !Budget",
+              out_of(caught("{cells: 1000}", "len(1..1000)", ""))[0] == "-1")
+
         # Budgets in a module's exported signature (needs the module system, PR #5; skipped without it).
         if (AXC.parent / "axc_modules.py").exists():
             (work / "bmod.axc").write_text(COUNT + (
