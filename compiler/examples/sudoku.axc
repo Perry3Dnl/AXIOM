@@ -1,0 +1,37 @@
+# Exact Sudoku solution space, after Perry's SudokuSolver (SudokuSolver/README.md, internal/sudoku):
+# count every valid completion of a grid, then give each candidate digit of the first empty cell
+# its exact share of those completions: a rational, never a sampled estimate. A share of 1 is a
+# logical certainty; anything less is only the largest branch.
+# Input on @In: one line of 81 cells, row-major, digits 1-9 and 0 or . for empty.
+
+Grid = Seq[N]
+
+row(i:N) = i // 9
+col(i:N) = i % 9
+box(i:N) = (i // 27) * 3 + (i % 9) // 3
+
+# d may go in cell i: no equal digit in its row, column or box.
+fits(g:Grid, i:N, d:N) =
+  len([j | j <- 0..80, g[j] == d, row(j) == row(i) or col(j) == col(i) or box(j) == box(i)]) == 0
+
+put(g:Grid, i:N, d:N) : Grid = [(j == i ? true → d | false → g[j]) | j <- 0..80]
+blanks(g:Grid) = [j | j <- 0..80, g[j] == 0]
+
+# Completions of g, which has exactly k empty cells (k is the recursion measure).
+first(g:Grid) = blanks(g)[0]
+count(g:Grid, k:N) : N = k ? 0 → 1 | m → sum([count(put(g, first(g), d), m - 1) | d <- 1..9, fits(g, first(g), d)])
+
+cell(c:Ch) = c ? '.' → 0 | _ → dec(Dec, [c]) as N
+parse(t:Text) : Grid = need len(t) == 81 !Parse; [cell(c) | c <- t]
+
+main =
+  g = parse(@In.line);
+  need len([i | i <- 0..80, g[i] != 0, not fits(put(g, i, 0), i, g[i])]) == 0 !Clash;
+  free = blanks(g);
+  total = count(g, len(free));
+  >Out "completions: " ++ enc(Dec, total) ++ "\n";
+  need len(free) > 0 and total > 0 !Done;
+  i = free[0];
+  >Out "cell r" ++ enc(Dec, row(i) + 1) ++ "c" ++ enc(Dec, col(i) + 1) ++ ":\n";
+  >Out join(["  " ++ enc(Dec, d) ++ ": " ++ enc(Dec, n / total) ++ (n == total ? true → " (certain)" | false → "") ++ "\n"
+             | d <- 1..9, fits(g, i, d), n <- [count(put(g, i, d), len(free) - 1)], n > 0], "")

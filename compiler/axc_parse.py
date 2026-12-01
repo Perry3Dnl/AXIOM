@@ -185,6 +185,7 @@ class Parser:
             else:
                 items.append(Node('stmt', tok[2], expr=self.expr()))
             if not self.at(';'): break
+            items[-1].f['after'] = self.peek()[2] + 1    # just past the ';' (axc --at: later names are in scope)
             self.take(';')
         if items[-1].kind != 'stmt':
             self.err("a body must end with an expression", (0, '', items[-1].pos))

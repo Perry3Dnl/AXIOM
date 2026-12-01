@@ -149,19 +149,9 @@ class Facts:
         else: self.ne.append(l)
 
 # ====================================================================== code building
-OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
- 'LINT':(1,'ri'),'LTXT':(2,'rc'),'LBOOL':(3,'ru'),'MOVE':(4,'rr'),'ADD':(5,'rrr'),'SUB':(6,'rrr'),'MUL':(7,'rrr'),
- 'DIV':(8,'rrr'),'IDIV':(9,'rrr'),'MOD':(10,'rrr'),'NEG':(11,'rr'),'EQ':(12,'rrr'),'LT':(13,'rrr'),'LE':(14,'rrr'),
- 'NOT':(15,'rr'),'JMP':(16,'j'),'JF':(17,'rj'),'JT':(18,'rj'),'SEQ':(19,'rL'),'LEN':(20,'rr'),'IDX':(21,'rrr'),
- 'CAT':(22,'rrr'),'PUSH':(23,'rrr'),'RANGE':(24,'rrrr'),'REC':(25,'rP'),'GET':(26,'rrc'),'CLOS':(27,'rfL'),
- 'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
- 'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
- 'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'NETSEND':(55,'rrr'),'NETRECV':(56,'rr'),'OFFERS':(57,'ru'),'DHOPEN':(58,'rrrrrrrrrr'),'DHSEND':(59,'rrr'),'DHRECV':(60,'rrr'),'DHCLOSE':(61,'rr'),'MBOPEN':(62,'rrrrr'),'MBSEND':(63,'rrr'),'MBRECV':(64,'rr'),
- 'BUDGET':(65,'rrrrru')}
-BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8, 'Pending': 9, 'Budget': 10}
-REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
-DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
+# Opcodes, failure codes, representations, devices, services and builtin names come from
+# registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS
 
 def uv(n):
     out = bytearray()
@@ -171,13 +161,17 @@ def uv(n):
         else: out.append(b); return bytes(out)
 def zz(n): return uv(2 * n if n >= 0 else -2 * n - 1)
 
+CUR_POS = [None]  # source position of the expression being generated (recorded per instruction for --annex)
+EMITTED = set()   # mnemonics assembled into the output; logged for tools/evidence.py (AXC_OPCODE_LOG)
+
 class FnCode:
-    def __init__(self, nparams):
+    def __init__(self, nparams, name='?'):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
+        self.name, self.pos, self.offs = name, [], []
     def reg(self): self.nregs += 1; return self.nregs - 1
     def label(self): return object()
     def place(self, l): self.labels[l] = len(self.ins)
-    def emit(self, op, *a): self.ins.append((op, a))
+    def emit(self, op, *a): self.ins.append((op, a)); self.pos.append(CUR_POS[0])
     def assemble(self):
         offs = [0] * (len(self.ins) + 1)
         for _ in range(20):
@@ -186,10 +180,11 @@ class FnCode:
                 new.append(sum(map(len, out)))
                 out.append(self.encode(op, a, offs))
             new.append(sum(map(len, out)))
-            if new == offs: return b''.join(out)
+            if new == offs: self.offs = new; return b''.join(out)
             offs = new
         raise CompileError("internal: jump layout did not converge")
     def encode(self, op, a, offs):
+        EMITTED.add(op)
         code, spec = OPS[op]; b = bytearray(uv(code)); a = list(a)
         for s in spec:
             v = a.pop(0)
@@ -201,6 +196,22 @@ class FnCode:
         return bytes(b)
 
 # ====================================================================== analysis + generation
+class ContextProbe:
+    """axc --at (docs/CONTEXT.md): remembers, for one offset of the root source, the scope of the nearest
+    expression or statement boundary at or before it, per compiled instance of the enclosing definition,
+    and the checks there that the checker could not prove. Off (None) unless --at is given."""
+    def __init__(self, target, owner):
+        self.target, self.owner = target, owner
+        self.stack, self.best, self.open = [], {}, {}
+    def key(self):
+        return next((k for k in reversed(self.stack) if k[0] == self.owner), self.stack[-1] if self.stack else None)
+    def see(self, pos, sc):
+        if pos is None or pos < 0 or pos > self.target or sc.owner != self.owner: return
+        k = self.key(); cur = self.best.get(k)
+        if cur is None or pos >= cur[0]: self.best[k] = (pos, {**sc.home, **sc.env}, sc.facts.copy())
+    def obligation(self, sc, **o):
+        if sc.owner == self.owner: self.open.setdefault(self.key(), []).append(o)
+PROBE = [None]
 class Bind:
     __slots__ = ('t', 'reg', 'atom', 'fn')
     def __init__(self, t, reg, atom=None, fn=None): self.t, self.reg, self.atom, self.fn = t, reg, atom, fn
@@ -214,7 +225,9 @@ class Scope:
     def __init__(self, comp, code, owner, env=None, facts=None, dims=None):
         self.comp, self.code, self.owner = comp, code, owner
         self.env = dict(env or {}); self.facts = facts.copy() if facts else Facts(); self.dims = dims
-    def child(self): return Scope(self.comp, self.code, self.owner, self.env, self.facts, self.dims)
+        self.home = {}      # names of the defining scope a function value may still capture (axc --at only)
+    def child(self):
+        s = Scope(self.comp, self.code, self.owner, self.env, self.facts, self.dims); s.home = self.home; return s
 class Spec:
     def __init__(self, fid): self.fid, self.result, self.F, self.E, self.pre, self.code, self.done = fid, None, frozenset(), frozenset(), [], None, False
 
@@ -230,9 +243,7 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget', 'offers', 'net_send', 'net_recv', 'dhmp_open', 'dhmp_send', 'dhmp_recv', 'dhmp_close', 'mbox_open', 'mbox_send', 'mbox_recv'}
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
-SERVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3, 'In': 4, 'In.secret': 5, 'File': 6}   # offers(); 7 reserved for Net
 
 class Compiler:
     def __init__(self, src, path=None):
@@ -268,7 +279,7 @@ class Compiler:
         return self.cidx[s]
     def fcode(self, name):
         if name in BUILTIN_FAIL: return BUILTIN_FAIL[name]
-        if name not in self.fails: self.fails[name] = 16 + len(self.fails)
+        if name not in self.fails: self.fails[name] = USER_FAILURE_BASE + len(self.fails)
         return self.fails[name]
     def fresh(self, base='v'): self.uniq += 1; return (base, self.uniq)
     # ------------------------------------------------------------ call graph for recursion
@@ -367,7 +378,11 @@ class Compiler:
             sp.E = frozenset(d.effects)
             sp.sealed = True
     def gen_def(self, d, pts, sp):
-        code = FnCode(len(pts)); sc = Scope(self, code, d.name)
+        CUR_POS[0] = d.pos
+        probe = PROBE[0]
+        if probe:
+            pk = (d.name, tuple(pts)); probe.stack.append(pk); probe.best[pk] = None; probe.open[pk] = []
+        code = FnCode(len(pts), d.f.get('source_name', d.name)); sc = Scope(self, code, d.name)
         params = []
         for i, ((pn, _, _), t) in enumerate(zip(d.params, pts)):
             a = ('p', d.name, i)
@@ -387,6 +402,7 @@ class Compiler:
         sp.F = frozenset(r.F)
         sp.Fall = frozenset(F_rest | {p[0] for p in pre})
         self.funcs[sp.fid] = code
+        if probe: probe.stack.pop()
     def only_params(self, n, names):
         if isinstance(n, Node):
             if n.kind == 'name' and n.name not in names: return False
@@ -410,6 +426,8 @@ class Compiler:
                 if not proven:
                     ok = sc.code.label(); sc.code.emit('JT', r.reg, ok); sc.code.emit('FAIL', self.fcode(it.fail)); sc.code.place(ok)
                     if k >= lead_skip: F.add(it.fail)
+                    if PROBE[0] and k >= lead_skip:
+                        PROBE[0].obligation(sc, pos=it.pos, kind='need', fail=it.fail, text=self.src[it.pos:it.end] if it.pos >= 0 else '')
                 ge, ne = self.cond_facts(it.cond, sc, True)
                 for g in ge: sc.facts.add_ge(g)
                 for n in ne: sc.facts.add_ne(n)
@@ -424,6 +442,7 @@ class Compiler:
                 r = self.expr(it.expr, sc)
                 F |= r.F; E |= r.E
                 last = r
+            if PROBE[0] and 'after' in it.f: PROBE[0].see(it.after, sc)
         return R(last.reg, last.t, F | last.F, E | last.E), F
     def bind_facts(self, sc, b, e):
         if isint(b.t):
@@ -513,7 +532,10 @@ class Compiler:
     def expr(self, e, sc):
         m = getattr(self, 'x_' + e.kind, None)
         if m is None: self.err(e.pos, f"'{e.kind}' is not supported")
-        return m(e, sc)
+        outer, CUR_POS[0] = CUR_POS[0], e.pos
+        if PROBE[0]: PROBE[0].see(e.pos, sc)
+        try: return m(e, sc)
+        finally: CUR_POS[0] = outer
     def x_int(self, e, sc):
         r = sc.code.reg(); sc.code.emit('LINT', r, e.value); return R(r, 'N' if e.value >= 0 else 'I')
     def x_bool(self, e, sc):
@@ -548,8 +570,11 @@ class Compiler:
             t = join(a.t, b.t)
             if t[0] == 'Union': self.err(e.pos, f"'++' of {show(a.t)} and {show(b.t)}")
             sc.code.emit('CAT', r, a.reg, b.reg); return R(r, t, F, E)
-        if a.t is None or b.t is None:           # a recursive result not known yet (fixpoint pass)
-            known = a.t if b.t is None else b.t
+        if a.t in (None, 'Any') or b.t in (None, 'Any'):
+            # A recursive result not known yet (fixpoint pass), or an element of a sequence with no known
+            # element type: [] (manual 1: [] : Seq[T] for any T), whose elements are never reached.
+            known = a.t if b.t in (None, 'Any') else b.t
+            known = None if known == 'Any' else known
             sc.code.emit({'+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV', '//': 'IDIV', '%': 'MOD'}[op], r, a.reg, b.reg)
             return R(r, None if known is None else ('Q' if op == '/' else known), F, E)
         if not (isnum(a.t) and isnum(b.t)): self.err(e.pos, f"'{op}' expects numbers, got {show(a.t)} and {show(b.t)}")
@@ -888,7 +913,12 @@ class Compiler:
                 a.reg = sc.code.reg(); sc.code.emit('CLOS', a.reg, fid, [b.reg for b in caps])
         F = set().union(*[a.F for a in args]) | set(sp.F)
         for name, ge, ne in sp.pre:
-            if not self.precondition_holds(fn, ge, ne, e.args, sc): F.add(name)
+            if not self.precondition_holds(fn, ge, ne, e.args, sc):
+                F.add(name)
+                if PROBE[0]:
+                    nd = next((x for x in self.defs[fn].body if x.kind == 'need' and x.fail == name), None)
+                    PROBE[0].obligation(sc, pos=e.pos, kind='precondition', fail=name, callee=self.defs[fn].f.get('source_name', fn),
+                                        text=self.srctext(nd.pos, nd.end) if nd is not None else '')
         grp = self.scc.get(sc.owner)
         if grp and fn in grp:
             self.recursive_calls.append((sc.owner, fn, [self.lin(a, sc) for a in e.args], sc.facts.copy(), e.pos))
@@ -956,8 +986,9 @@ class Compiler:
         caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
         cap_binds = [home.env[n] for n in caps]
         if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
-        code = FnCode(len(caps) + len(arg_types))
+        code = FnCode(len(caps) + len(arg_types), f'{sc.owner} (function value)')
         inner = Scope(self, code, sc.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, home.dims)
+        inner.home = {**home.home, **home.env}
         for i, (n, b) in enumerate(zip(caps, cap_binds)):
             inner.env[n] = Bind(b.t, i, b.atom, b.fn)
         for j, (p, t) in enumerate(zip(lam.params, arg_types)):
@@ -995,8 +1026,9 @@ class Compiler:
         lam, home = fv.lam, fv.scope
         caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
         if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
-        code = FnCode(len(caps) + len(arg_types))
+        code = FnCode(len(caps) + len(arg_types), f'{home.owner} (function value)')
         inner = Scope(self, code, home.owner, {k: v for k, v in home.env.items() if v.reg is None or k in caps}, home.facts, None)
+        inner.home = {**home.home, **home.env}
         for i, n in enumerate(caps):
             b = home.env[n]; inner.env[n] = Bind(b.t, i, b.atom, b.fn)
         for j, (p, t) in enumerate(zip(lam.params, arg_types)):
@@ -1272,7 +1304,7 @@ class Compiler:
                 caller, callee, _, _, pos = calls[0]
                 self.err(pos, f"recursion through {', '.join(sorted(grp))} has no strictly decreasing N measure (manual 8): use until")
     # ------------------------------------------------------------ program
-    def compile(self):
+    def compile(self, annex=False):
         if 'main' not in self.user: raise CompileError("no 'main' definition")
         if self.defs['main'].params: self.err(self.defs['main'].pos, "main takes no parameters")
         self.spec('main', [], 0)
@@ -1282,7 +1314,7 @@ class Compiler:
                 self.spec(name, [self.tyann(ann, p) for _, ann, p in d.params], d.pos)
         self.check_measures()
         main_fid = self.specs[('main', ())].fid
-        out = bytearray(b'AXM\x02') + uv(2)
+        out = bytearray(b'AXM\x02') + uv(3 if annex else 2)
         funcs = [f.assemble() for f in self.funcs]
         names = {n: self.const('!' + n) for n in self.fails}
         out += uv(len(self.consts))
@@ -1293,7 +1325,29 @@ class Compiler:
         for f, code in zip(self.funcs, funcs):
             out += uv(f.nparams) + uv(f.nregs) + uv(len(code)) + code
         out += uv(main_fid)
+        if annex: out += self.annex()
         return bytes(out)
+    def annex(self):
+        """Revision-3 annex (FORMAT.md): chunks for tools, ignored by the engine."""
+        def text(t): b = t.encode('utf-8'); return uv(len(b)) + b
+        def chunk(kind, body): return uv(kind) + uv(len(body)) + bytes(body)
+        labels, lab_idx, lines = [], {}, bytearray(uv(len(self.funcs)))
+        for f in self.funcs:
+            rows, last = [], None
+            for off, pos in zip(f.offs, f.pos):
+                if pos is None or pos < 0: continue
+                w = self.loader.where(pos)               # "label line L:C"
+                head, _, lc = w.rpartition('line ')
+                ln, _, col = lc.partition(':')
+                key = (head.rstrip(': ').rstrip(), int(ln), int(col))
+                if key[0] not in lab_idx: lab_idx[key[0]] = len(labels); labels.append(key[0])
+                row = (lab_idx[key[0]], key[1], key[2])
+                if row != last: rows.append((off,) + row); last = row
+            lines += uv(len(rows)) + b''.join(uv(o) + uv(si) + uv(l) + uv(c) for o, si, l, c in rows)
+        names = uv(len(self.funcs)) + b''.join(text(f.name) for f in self.funcs)
+        sources = uv(len(labels)) + b''.join(text(l) for l in labels)
+        return (chunk(1, names) + chunk(2, sources) + chunk(3, lines)
+                + chunk(4, text(REGISTRY_DIGEST)))
     def interface(self):
         """Check every exported definition of the root module and describe the module: its identity, what
         it uses, and each exported signature with its preconditions (the leading needs on parameters)."""
@@ -1311,6 +1365,112 @@ class Compiler:
         for n, t in self.root.type_exports.items():
             lines.append(f"export type {n} = {show(self.tyann(t, 0))}")
         return lines
+    def srctext(self, a, b):
+        if a < 0: return PRELUDE[a + 10**9:b + 10**9]
+        for s in reversed(self.loader.sources):
+            if s.base <= a <= s.base + len(s.src): return s.src[a - s.base:b - s.base]
+        return ''
+    def lc(self, pos):
+        """{"line", "col"} of a root offset (1-based), or the module label and position elsewhere."""
+        w = self.loader.where(pos) if pos is not None and pos >= 0 else 'prelude'
+        head, _, rest = w.rpartition('line ')
+        if not rest or ':' not in rest: return {'where': w}
+        ln, _, col = rest.partition(':')
+        out = {'line': int(ln), 'col': int(col)}
+        if head.strip(': '): out['module'] = head.strip(': ').strip()
+        return out
+    def requires(self, d):
+        out, k = [], 0
+        while k < len(d.body) and d.body[k].kind == 'need' and self.only_params(d.body[k].cond, {p[0] for p in d.params}):
+            out.append(self.srctext(d.body[k].pos, d.body[k].end)); k += 1
+        return out
+    def callable_info(self, d, shown, origin):
+        info = {'name': shown, 'from': origin,
+                'params': [{'name': pn, 'type': show(self.tyann(ann, pp)) if ann is not None else None} for pn, ann, pp in d.params],
+                'result': show(self.tyann(d.ann, d.pos)) if d.ann is not None else None,
+                'requires': self.requires(d)}
+        if d.f.get('export'):
+            info['declared'] = {'fails': sorted(d.fails), 'effects': sorted(d.effects)}
+        inst = []
+        for key in self.order:
+            if key[0] != d.name or not self.specs[key].done: continue
+            sp = self.specs[key]
+            inst.append({'args': [show(x) for x in key[1]], 'result': show(sp.result),
+                         'fails': sorted(sp.Fall), 'effects': sorted(sp.E)})
+        info['instances'] = inst
+        return info
+    def context(self, probe, error=None):
+        """The JSON answer of axc --at (format axiom-context/1, docs/CONTEXT.md)."""
+        def fact_text(l, names, rel):
+            if any(a not in names for a in l.c): return None
+            def num(v): return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+            def side(terms, k):
+                parts = [(names[a] if v == 1 else f"{num(v)}*{names[a]}") for a, v in terms]
+                if k or not parts: parts.append(num(k))
+                return ' + '.join(parts)
+            terms = sorted(l.c.items(), key=lambda x: names[x[0]])
+            left = [(a, v) for a, v in terms if v > 0]; right = [(a, -v) for a, v in terms if v < 0]
+            k = l.k
+            if not left: left, right, k, rel = right, left, -k, {'>=': '<=', '==': '==', '!=': '!='}[rel]
+            return f"{side(left, 0)} {rel} {side(right, -k)}".replace('+ -', '- ')
+        out = {'format': 'axiom-context/1', 'at': self.lc(probe.target)}
+        d = self.defs.get(probe.owner)
+        if d is not None:
+            out['function'] = self.callable_info(d, d.f.get('source_name', d.name), 'this module')
+            del out['function']['instances']
+            instances = []
+            for key in self.order:
+                if key[0] != probe.owner or key not in probe.best: continue
+                snap = probe.best.get(key)
+                sp = self.specs[key]
+                inst = {'args': [show(x) for x in key[1]], 'result': show(sp.result) if sp.done else None,
+                        'fails': sorted(getattr(sp, 'Fall', sp.F)), 'effects': sorted(sp.E)}
+                if snap is not None:
+                    pos, env, facts = snap
+                    names, scope = {}, []
+                    for n, b in env.items():
+                        if b.atom is not None:
+                            names[b.atom] = n; names[('len', b.atom)] = f"len({n})"
+                        kind = 'parameter' if isinstance(b.atom, tuple) and b.atom[:1] == ('p',) else 'local'
+                        if b.fn is not None: ty = 'function value' if isinstance(b.fn, FnVal) else 'function parameter'
+                        else: ty = show(b.t)
+                        scope.append({'name': n, 'type': ty, 'kind': kind})
+                    seen, fl = set(), []
+                    ge_keys = {g.key() for g in facts.ge}
+                    for g in facts.ge:
+                        neg = g.scale(-1)
+                        if neg.key() in ge_keys:
+                            if neg.key() in seen: continue
+                            s = fact_text(g, names, '==')
+                        else: s = fact_text(g, names, '>=')
+                        seen.add(g.key())
+                        if s and s not in fl: fl.append(s)
+                    for n in facts.ne:
+                        s = fact_text(n, names, '!=')
+                        if s and s not in fl: fl.append(s)
+                    inst['scope_at'] = self.lc(pos)
+                    inst['names'] = scope
+                    inst['facts'] = fl
+                inst['open'] = [dict({k: v for k, v in o.items() if k != 'pos'}, **self.lc(o['pos'])) for o in probe.open.get(key, [])]
+                instances.append(inst)
+            out['instances'] = instances
+            if not instances:
+                out['note'] = f"{out['function']['name']} was not compiled: main does not reach it and its parameters are not all annotated"
+        cs = []
+        for dd in self.root.defs:
+            cs.append(self.callable_info(dd, dd.f.get('source_name', dd.name), 'this module'))
+        for local, (internal, path) in sorted(self.root.visible.items()):
+            info = self.callable_info(self.defs[internal], local, path); cs.append(info)
+        for name in sorted(n for n, dd in self.defs.items() if n not in self.user and n not in self.imported):
+            cs.append(self.callable_info(self.defs[name], name, 'prelude'))
+        out['callables'] = cs
+        out['builtins'] = [{'sig': s, 'fails': list(f), 'effects': list(e), **({'note': n} if n else {})}
+                           for _, (s, f, e, n) in sorted(BUILTIN_SIGS.items())]
+        out['forms'] = [{'form': fm, 'sig': s, 'fails': list(f), 'effects': list(e), **({'note': n} if n else {})}
+                        for fm, s, f, e, n in FORMS]
+        out['failures'] = {'builtin': sorted(BUILTIN_FAIL, key=BUILTIN_FAIL.get), 'user': sorted(self.fails)}
+        if error is not None: out['error'] = error
+        return out
     def review(self):
         lines = []
         for key in self.order:
@@ -1320,6 +1480,35 @@ class Compiler:
             F = sorted('!' + f for f in sp.F) + [f"!{n} (unless the call proves its need)" for n, _, _ in sp.pre if n not in sp.F]
             lines.append(f"  {name}({', '.join(show(t) for t in pts)}) : {show(sp.result)}   F {{{', '.join(F)}}}   E {{{', '.join(sorted(sp.E))}}}")
         return lines
+
+def context_main(path, at):
+    """axc FILE --at=LINE:COL: JSON on stdout describing what can be written there (docs/CONTEXT.md).
+    Exit 0 when the program compiles, 1 when it does not (the JSON then also has "error" and whatever
+    was learned before the error), 2 for a bad position."""
+    import json
+    src = open(path, encoding='utf-8').read()
+    try:
+        ln, _, col = at.partition(':'); ln, col = int(ln), int(col or 1)
+        lines = src.split('\n')
+        if not (1 <= ln <= len(lines) and 1 <= col <= len(lines[ln - 1]) + 1): raise ValueError
+        target = sum(len(x) + 1 for x in lines[:ln - 1]) + col - 1
+    except ValueError:
+        print(f"{path}: --at needs LINE:COL inside the file, got {at!r}", file=sys.stderr); return 2
+    error, c = None, None
+    try:
+        c = Compiler(src, path)
+        owner = None
+        for d in sorted(c.root.defs, key=lambda d: d.pos):
+            if d.pos <= target: owner = d.name
+        PROBE[0] = ContextProbe(target, owner)
+        try: c.compile()
+        except CompileError as e: error = str(e)
+    except CompileError as e:
+        print(json.dumps({'format': 'axiom-context/1', 'error': str(e)}, indent=1, ensure_ascii=False)); return 1
+    finally:
+        probe, PROBE[0] = PROBE[0], None
+    print(json.dumps(c.context(probe, error), indent=1, ensure_ascii=False))
+    return 1 if error else 0
 
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith('--')]
@@ -1331,17 +1520,25 @@ def main(argv):
             print(f"{args[0]}: {e}", file=sys.stderr); return 1
         for w in c.warnings: print(f"{args[0]}: warning: {w}", file=sys.stderr)
         print('\n'.join(lines)); return 0
+    at = next((a[len('--at='):] for a in argv if a.startswith('--at=')), None)
+    if at is not None and len(args) == 1:
+        return context_main(args[0], at)
     if len(args) != 3 or args[1] != '-o':
-        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]\n       axc.py --interface module.axc", file=sys.stderr); return 2
+        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--annex]\n       axc.py --interface module.axc", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []
     try:
-        c = Compiler(src, args[0]); code = c.compile()
+        c = Compiler(src, args[0]); code = c.compile(annex='--annex' in argv)
     except CompileError as e:
         print(f"{args[0]}: {e}", file=sys.stderr); return 1
     open(args[2], 'wb').write(code)
+    log = os.environ.get('AXC_OPCODE_LOG')
+    if log:   # evidence collection only (tools/evidence.py): program hash, then its mnemonics
+        import hashlib
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write(hashlib.sha256(code).hexdigest() + ' ' + ' '.join(sorted(EMITTED)) + '\n')
     if certs:
         import json
         seen, obl = set(), []

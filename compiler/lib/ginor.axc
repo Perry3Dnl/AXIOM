@@ -1,0 +1,48 @@
+# Ginor syllable numerals: a bijection between the naturals and syllable words, written in AXIOM.
+# Copied from Perry's Ginor (Ginor/site/app.js, encodeNameInteger), with the decoder it lacks.
+# Every N has exactly one name and every valid name decodes to exactly one N:
+#   ginor_value(ginor_name(n)) = n   and   ginor_name(ginor_value(t)) = t for every t without !Parse.
+# Names use 40 syllables; no syllable follows itself, so each later position has 39 choices.
+#   use "ginor.axc" (ginor_name, ginor_value, pair, unpair)
+
+syllables() = ["ba", "be", "bi", "bo", "bu", "da", "de", "di", "do", "du",
+               "fa", "fe", "fi", "fo", "fu", "ga", "ge", "gi", "go", "gu",
+               "ka", "ke", "ki", "ko", "ku", "la", "le", "li", "lo", "lu",
+               "ma", "me", "mi", "mo", "mu", "na", "ne", "ni", "no", "nu"]
+
+pow39(k:N) : N = fold(1, 1..k, (p, i) -> p * 39)
+
+# Length of the name of n, and n's ordinal among names of that length.
+# Names of length L number 40 * 39^(L-1).
+shape(n:N) =
+  s = until(s -> s.ord < s.block,
+            s -> o = s.ord; b = s.block; need o >= b !Bound; {len: s.len + 1, ord: o - b, block: b * 39},
+            {len: 1, ord: n, block: 40}, n + 1);
+  {len: s.len, ord: s.ord, place: s.block // 40}
+
+export ginor_name(n:N) : Text !Oob !Bound =
+  sh = shape(n);
+  r = fold({out: "", ord: sh.ord, place: sh.place, prev: 40}, 1..sh.len, (s, k) ->
+         p = s.place; need p > 0 !Bound;
+         rank = s.ord // p;
+         digit = (k == 1 or rank < s.prev) ? true → rank | false → rank + 1;
+         {out: s.out ++ syllables()[digit], ord: s.ord % p, place: p // 39, prev: digit});
+  r.out
+
+index_of(t:Text) : N !Parse =
+  hits = [i | i <- 0..39, syllables()[i] == t];
+  need len(hits) == 1 !Parse;
+  hits[0]
+
+export ginor_value(t:Text) : N !Parse !Oob =
+  need len(t) > 0 and even(len(t)) !Parse;
+  L = len(t) // 2;
+  ds = [index_of([t[2 * k], t[2 * k + 1]]) | k <- 0..L - 1];
+  r = fold({ord: 0, prev: 40}, ds, (s, d) ->
+         need d != s.prev !Parse;
+         rank = len([i | i <- 0..d - 1, i != s.prev]);     # syllables below d, other than the previous one
+         {ord: s.ord * (s.prev == 40 ? true → 1 | false → 39) + rank, prev: d});
+  r.ord + sum([40 * pow39(l - 1) | l <- 1..L - 1])
+
+# Cantor pairing, as Ginor uses it to fold coordinates into one natural: a bijection N x N -> N.
+export pair(a:N, b:N) : N = (a + b) * (a + b + 1) // 2 + b

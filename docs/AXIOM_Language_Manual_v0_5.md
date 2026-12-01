@@ -117,6 +117,7 @@ Cost claims follow CKS-COST: state mathematical structure (eliminated intermedia
 - **REVIEW** (development, debugging, review, admission): definitions plus a resolution record per definition:
   `uses:` capabilities · `structure:` facts/strides/extents exploited · `eliminated:` computations or intermediates removed · `F:` · `E:` · `facts relied on:` · `open:`
   The record is a set of claims to be checked by reading against the definition, not proof. It is never part of program syntax.
+- **CONTEXT** (writing): `axc FILE --at=LINE:COL` answers from the checker what can be written at a position, as JSON: names in scope with domains, linear facts known there, callable definitions and builtins with F and E, and the open obligations (unproven `need`s and call preconditions). Details: `docs/CONTEXT.md`.
 
 ## 11. Capability index
 Check this index before writing any expression (§9 step 2). Signatures marked "derived" follow from the definition; do not restate them by hand.
@@ -225,7 +226,7 @@ Distribution note: the result is not uniform over all valid passwords (positions
 7. Text-to-engine compilation path; engine support for integer slots, multi-input operations and composite definitions.
 8. Grapheme-level text operations.
 9. Entropy: whether unbounded-retry rejection sampling is acceptable (expected-finite, environmental `!Res` only) or a hard worst-case bound with `!Bound` is required; replayable/seeded entropy for deterministic testing is not defined (deliberately absent for security uses).
-10. The capability registry is hard-coded in both the engine (C table) and the compiler; it should become one machine-readable registry that drives both.
+10. The capability registry is hard-coded in both the engine (C table) and the compiler; it should become one machine-readable registry that drives both. *Partly resolved (2026-12-01):* format-2 numbering (opcodes and operand specs, failure codes, representations, devices, `offers` services, builtin names) now comes from one file, `registry/registry.json`, which generates the engine table (`axiom_adapter/axiom_registry.h`) and the compiler table (`compiler/axc_registry.py`); `compiler/tests/test_registry.py` checks for drift. Still open: capability *contracts* (signature, F, E, evidence level) are not yet in the registry, and the format-1 C table is unchanged.
 11. The compiler allocates a new slot for every computed value and never reuses one; lifetime analysis over immutable values would allow reuse (engine limit: 1024 slots).
 12. Constant folding belongs in the engine's validation stage, using the engine's own realizations (never a second implementation in the compiler). It only pays off once computation repeats; deferred until loops exist, together with a prepared instruction form.
 13. Device buffers (camera frames, screens) need direct established access to external memory with declared layout, stride and lifetime; the pool's established read covers only runtime-owned values.

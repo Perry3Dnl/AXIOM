@@ -1,0 +1,114 @@
+# Request -> compute -> reply with evidence, over the DHMP relay mailbox (docs/REMOTE_COMPUTE.md).
+# A module shared by send.axc, worker.axc and collect.axc: the record layout, the tasks, and the checks.
+#
+# Records are 128 bytes of ASCII text, padded with spaces:
+#   request  "Q <id> <kind> <args>"                e.g. "Q 7 F 91"
+#   reply    "A <id> <kind> <args> = <answer>"     e.g. "A 7 F 91 = ok 7 13"
+# The reply repeats the request, so the requester can check the answer against what it asked.
+use "../../lib/text.axc" (words, repeat)
+
+export Req = {id:N, kind:Text, args:Seq[N]}
+
+export record_size() : N = 128
+export schema() : Bytes = enc(Utf8, "AXIOM-COMPUTE-01")
+export pad(t:Text) : Text !Range = need len(t) <= 128 !Range; t ++ repeat(" ", 128 - len(t))
+
+num(w:Text) = dec(Dec, w) as N
+export show_req(r:Req) : Text = enc(Dec, r.id) ++ " " ++ r.kind ++ join([" " ++ enc(Dec, a) | a <- r.args], "")
+export parse_req(t:Text) : Req !Parse !Range =
+  w = words(t);
+  need len(w) >= 3 !Parse;
+  {id: num(w[0]), kind: w[1], args: [num(w[i]) | i <- 2..len(w) - 1]}
+# A batch on one line: "7 F 91; 8 R 50; 9 G 240 46"
+export parse_batch(t:Text) : Seq[Req] !Parse !Range = [parse_req(p) | p <- split(t, ';'), len(words(p)) > 0]
+
+# ---------------------------------------------------------------- tasks (worker side)
+# Each task is chosen so that checking an answer costs far less than finding it.
+#   F n     a split n = p * q with p the smallest factor > 1, or "prime" (cannot be checked cheaply)
+#   R n     the integer square root r: r*r <= n < (r+1)*(r+1)
+#   G a b   g = gcd(a, b) with Bezout coefficients: g divides a and b, and a*x + b*y = g
+Eg = {g:N, x:I, y:I}
+back(a:N, m:N, r:Eg) : Eg = {g: r.g, x: r.y, y: r.x - (a // m) * r.y}
+egcd(a:N, b:N) : Eg = b ? 0 → {g: a, x: 1, y: 0} | m → back(a, m, egcd(m, a % m))
+
+smallest(n:N) : N = until(d -> d * d > n or n % d == 0, d -> d + 1, 2, n)
+factor(n:N) : Text =
+  need n >= 2 !Range;
+  p = smallest(n);
+  p * p > n ? true → "prime" | false → "ok " ++ enc(Dec, p) ++ " " ++ enc(Dec, n // p)
+
+newton(n:N) : N =
+  s = until(s -> s.y >= s.x, s -> {x: s.y, y: (s.y + n // s.y) // 2}, {x: n, y: (n + 1) // 2}, n);
+  s.x
+isqrt(n:N) : N = n ? 0 → 0 | m → newton(m)
+
+gcd_answer(a:N, b:N) : Text =
+  need a + b > 0 !Range;
+  r = egcd(a, b);
+  "ok " ++ enc(Dec, r.g) ++ " " ++ enc(Dec, r.x) ++ " " ++ enc(Dec, r.y)
+
+# The answer to one request; any failure (wrong arity, out of range, budget) becomes a refusal.
+compute(q:Req) =
+  k = len(q.args);
+  q.kind == "F" and k == 1 ? true → factor(q.args[0])
+    | false → (q.kind == "R" and k == 1 ? true → "ok " ++ enc(Dec, isqrt(q.args[0]))
+    | false → (q.kind == "G" and k == 2 ? true → gcd_answer(q.args[0], q.args[1])
+    | false → "unknown"))
+export answer(q:Req, steps:N) : Text =
+  budget({steps: steps}, () -> compute(q)) ? t → t | !Budget → "budget" | !_ → "refused"
+export reply(q:Req, steps:N) : Text = "A " ++ show_req(q) ++ " = " ++ answer(q, steps)
+
+# ---------------------------------------------------------------- checks (requester side)
+# The evidence level of a reply:
+#   checked     the requester verified the answer itself, from the numbers alone
+#   reported    the worker's claim, which the requester cannot check cheaply ("prime")
+#   refused     the worker declined (over its budget, unknown task, out of range)
+#   INVALID     the answer is wrong, or the reply does not match a request that was sent
+splits(n:N, p:N, q:N) = p >= 2 and q >= 2 and p * q == n
+is_root(n:N, r:N) = r * r <= n and n < (r + 1) * (r + 1)
+is_gcd(a:N, b:N, g:N, x:I, y:I) = g >= 1 and a % g == 0 and b % g == 0 and a * x + b * y == g
+
+verdict(ok:B, claim:Text) = ok ? true → "checked   " ++ claim | false → "INVALID   wrong answer: " ++ claim
+check_ok(q:Req, v:Seq[I]) =
+  k = len(v);
+  q.kind == "F" and k == 2 and v[0] >= 0 and v[1] >= 0 ?
+      true → verdict(splits(q.args[0], v[0] as N, v[1] as N), enc(Dec, q.args[0]) ++ " = " ++ enc(Dec, v[0]) ++ " * " ++ enc(Dec, v[1]))
+    | false → (q.kind == "R" and k == 1 and v[0] >= 0 ?
+      true → verdict(is_root(q.args[0], v[0] as N), "isqrt(" ++ enc(Dec, q.args[0]) ++ ") = " ++ enc(Dec, v[0]))
+    | false → (q.kind == "G" and len(q.args) == 2 and k == 3 and v[0] >= 0 ?
+      true → verdict(is_gcd(q.args[0], q.args[1], v[0] as N, v[1], v[2]),
+                     "gcd(" ++ enc(Dec, q.args[0]) ++ ", " ++ enc(Dec, q.args[1]) ++ ") = " ++ enc(Dec, v[0])
+                     ++ " = " ++ enc(Dec, q.args[0]) ++ "*" ++ enc(Dec, v[1]) ++ " + " ++ enc(Dec, q.args[1]) ++ "*" ++ enc(Dec, v[2]))
+    | false → "INVALID   answer has the wrong shape"))
+judge(q:Req, ans:Seq[Text]) =
+  st = ans[0];
+  st == "ok" ? true → check_ok(q, [dec(Dec, ans[i]) | i <- 1..len(ans) - 1])
+    | false → (st == "prime" and q.kind == "F" ? true → "reported  " ++ enc(Dec, q.args[0]) ++ " is prime (not checked)"
+    | false → (st == "budget" ? true → "refused   over the worker's step budget"
+    | false → "refused   worker answered: " ++ st))
+
+# One received reply against the requests that were sent. Never fails: every problem is a verdict.
+sent_has(sent:Seq[Req], q:Req) = len([s | s <- sent, show_req(s) == show_req(q)]) > 0
+assess(sent:Seq[Req], t:Text) =
+  halves = split(t, '=');
+  need len(halves) == 2 !Parse;
+  left = words(halves[0]);
+  ans = words(halves[1]);
+  need len(left) >= 4 and left[0] == "A" and len(ans) >= 1 !Parse;
+  q = parse_req(join([left[i] | i <- 1..len(left) - 1], " "));
+  need sent_has(sent, q) !Unasked;
+  "[" ++ show_req(q) ++ "] " ++ judge(q, ans)
+export examine(sent:Seq[Req], t:Text) : Text =
+  assess(sent, t) ? v → v | !Unasked → "INVALID   reply to a request that was not sent: " ++ t | !_ → "INVALID   malformed reply: " ++ t
+
+# ---------------------------------------------------------------- whole records
+request_of(t:Text) =
+  w = words(t);
+  need len(w) >= 4 and w[0] == "Q" !Parse;
+  parse_req(join([w[i] | i <- 1..len(w) - 1], " "))
+# The worker's reply record for a received request record. Never fails.
+export worker_reply(m:Bytes, steps:N) : Text =
+  t = dec(Utf8, m) ? x → x | !_ → "";
+  r = request_of(t) ? q → reply(q, steps) | !_ → "A ? = malformed";
+  pad(r) ? p → p | !_ → "A ? = too long" ++ repeat(" ", 114)
+export text_of(m:Bytes) : Text = dec(Utf8, m) ? t → join(words(t), " ") | !_ → "(not UTF-8)"
