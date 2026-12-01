@@ -15,7 +15,7 @@ budget({steps: 10^6, cells: 50000, ms: 200}, () -> search(q))
 |---|---|---|---|
 | `steps: n` | evaluation steps (rule below), at most n | yes: the same program gives the same result on every host and every run | F ∪ {!Budget} |
 | `cells: n` | memory cells alive at once that were created inside, at most n | yes, for a given compiled program | F ∪ {!Budget} |
-| `ms: n` | wall-clock milliseconds since the budget started, at most n (checked every 1024 steps) | **no**: depends on the machine and its load | F ∪ {!Budget, !Deny}, E ∪ {@Clock} |
+| `ms: n` | wall-clock milliseconds since the budget started, a **sampled** limit (checked every 1024 steps, so not a strict real-time deadline) | **no**: depends on the machine and its load | F ∪ {!Budget, !Deny}, E ∪ {@Clock} |
 
 - `limits` is a record whose fields are a non-empty subset of `steps`, `cells`, `ms`, each of domain N. Values may be computed. A value above 2^64 is no limit.
 - The result domain, failures and effects are those of `e`, plus `!Budget`. A time limit adds `!Deny` (no clock is available) and the effect `@Clock`, because the outcome then depends on an observation of the world. A reader can see from the type that two runs may differ.
@@ -63,7 +63,7 @@ Opcode **65 BUDGET** `d fn steps cells ms mask` (format 2; allocated in AGENT_CO
 
 - Steps are tied to `axc`'s code shapes (one backward jump per loop iteration). They are documented as a language rule above, but only `axc` realizes them.
 - Cells depend on the compiled program's value lifetimes, not only on the source.
-- Time granularity: the clock is checked every 1024 steps, so a computation that spends long in one built-in (a huge `sort` with a cheap key, a large `enc(Json, …)`) can overrun its `ms` before the next check. Long loops are always checked.
+- Time is a sampled limit, not a real-time deadline: the clock is checked every 1024 steps, so a computation that spends long in one built-in (a huge `sort` with a cheap key, a large `enc(Json, …)`) can overrun its `ms` before the next check. Long loops are always checked.
 - A time budget with a recorded trace adds one event per 1024 steps (about 12 bytes). A run of 10^9 steps under a time budget adds about 12 MB of trace.
 - Peak host memory is not limited by `cells` (built-in scratch buffers are outside it). `cells` limits the values the program builds.
 - Not yet tied to the module system's exported signatures (PR #5 is a separate branch). There, an exported definition that uses a budget lists `!Budget` (and `!Deny @Clock` for time) in its signature like any other failure or effect. No special rule is needed.
