@@ -54,7 +54,15 @@ static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; free(o); }   /* 
 typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
 typedef struct { Obj h; AxBig v; } BigObj;
 typedef struct { Obj h; AxBig num, den; } RatObj;          /* reduced, den > 1 */
-typedef struct { Obj h; size_t n, cap; Val *items; } SeqObj;
+typedef enum { SEQ_VAL, SEQ_U8, SEQ_I64, SEQ_RANGE } SeqStorage;
+typedef struct {
+    Obj h; size_t n, cap; Val *items;
+    SeqStorage storage;
+    void *packed;
+    int64_t lo, step;
+} SeqObj;
+/* Representation only; logical slots/capacity and object charges stay identical. */
+static bool compact_sequences;
 typedef struct { const unsigned char *p; size_t n; } Name;
 typedef struct { Obj h; size_t n; Name *names; Val *vals; } RecObj;
 typedef struct { Obj h; uint32_t func; size_t n; Val *caps; } FnObj;
@@ -64,7 +72,9 @@ static void free_obj(Obj *o) {
     switch (o->kind) {
     case K_BIG: axb_free(&((BigObj*)o)->v); break;
     case K_RAT: axb_free(&((RatObj*)o)->num); axb_free(&((RatObj*)o)->den); break;
-    case K_SEQ: { SeqObj *s=(SeqObj*)o; for (size_t i=0;i<s->n;i++) release(s->items[i]); free(s->items); break; }
+    case K_SEQ: { SeqObj *s=(SeqObj*)o;
+        if (s->storage==SEQ_VAL) for (size_t i=0;i<s->n;i++) release(s->items[i]);
+        free(s->items); free(s->packed); break; }
     case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); free(r->vals); free(r->names); break; }
     case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); free(f->caps); break; }
     }
@@ -96,12 +106,13 @@ enum { MAX_BUDGETS = 256, CLOCK_EVERY = 1024, B_STEPS = 1, B_CELLS = 2, B_MS = 4
 typedef struct { unsigned mask; uint64_t step_end; int64_t cell_end; uint64_t t0, ms; } Budget;
 /* Optional plans for exact, validated bytecode loop shapes. No bytecode or ABI changes. */
 typedef enum { LEAF_NONE, LEAF_INT, LEAF_ADD } LeafKind;
-typedef enum { LOOP_SCATTER, LOOP_SUM } LoopKind;
+typedef enum { LOOP_SCATTER, LOOP_SUM, LOOP_FILL } LoopKind;
 typedef struct FastLoop {
     struct FastLoop *next;
     const unsigned char *top, *end;
     LoopKind kind;
     uint32_t cond, index, limit, item, seq, one, fn, acc, old, value, element;
+    int64_t literal;
 } FastLoop;
 typedef struct {
     uint32_t nparams, nregs;
@@ -122,7 +133,7 @@ typedef struct {
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
-    bool fuse;
+    bool fuse, fill;
 } VM;
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
@@ -171,24 +182,88 @@ static Exit tick(VM *vm) {
 static Exit bad_type(VM *vm) { return env(vm, AX_RUN_TYPE); }
 
 /* ---------------------------------------------------------------- sequences */
-static SeqObj *seq_new(size_t cap) {
+/* Range endpoints are int64 and the validated index is below the logical length.
+   Compute in unsigned arithmetic, then convert without signed overflow or implementation-defined casts. */
+static int64_t range_at(const SeqObj *s, size_t i) {
+    uint64_t u=(uint64_t)s->lo+(uint64_t)i*(uint64_t)s->step;
+    return u<=INT64_MAX ? (int64_t)u : -1-(int64_t)(UINT64_MAX-u);
+}
+static Val seq_get(const SeqObj *s, size_t i) {
+    switch (s->storage) {
+    case SEQ_U8: return mk_int(((const unsigned char*)s->packed)[i]);
+    case SEQ_I64: return mk_int(((const int64_t*)s->packed)[i]);
+    case SEQ_RANGE: return mk_int(range_at(s,i));
+    default: return s->items[i];
+    }
+}
+static size_t seq_width(SeqStorage storage) {
+    return storage==SEQ_U8 ? 1 : storage==SEQ_I64 ? sizeof(int64_t) : sizeof(Val);
+}
+static SeqObj *seq_new_kind(size_t cap, SeqStorage storage) {
     SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
     if (!s) return NULL;
     if (!charge(&s->h,cap?cap:1)) { drop_new(s); return NULL; }
-    s->items=calloc(cap?cap:1,sizeof(Val)); s->cap=cap?cap:1;
-    if (!s->items) { drop_new(s); return NULL; }
+    s->cap=cap?cap:1; s->storage=storage;
+    if (storage==SEQ_RANGE) return s;
+    void *mem=calloc(s->cap,seq_width(storage));
+    if (!mem) { drop_new(s); return NULL; }
+    if (storage==SEQ_VAL) s->items=mem; else s->packed=mem;
     return s;
 }
-static bool seq_push(SeqObj *s, Val v) {     /* takes ownership of v */
+static SeqObj *seq_new(size_t cap) { return seq_new_kind(cap,SEQ_VAL); }
+static bool byte_value(Val v) { return v.k==K_INT && v.u.i>=0 && v.u.i<=255; }
+static SeqStorage seq_copy_kind(const SeqObj *s) {
+    return s->storage==SEQ_RANGE ? SEQ_I64 : s->storage;
+}
+/* Promotion never changes logical capacity or cells. It is monotone: byte -> int64 -> Val;
+   a virtual range materializes only when written. Allocation failure leaves the old value intact. */
+static bool seq_prepare(SeqObj *s, Val v) {
+    if (s->storage==SEQ_VAL || (s->storage==SEQ_U8 && byte_value(v)) ||
+        (s->storage==SEQ_I64 && v.k==K_INT)) return true;
+    SeqStorage kind=v.k==K_INT ? SEQ_I64 : SEQ_VAL;
+    if (s->cap>SIZE_MAX/seq_width(kind)) return false;
+    void *mem=malloc(s->cap*seq_width(kind));
+    if (!mem) return false;
+    for (size_t i=0;i<s->n;i++) {
+        Val x=seq_get(s,i);
+        if (kind==SEQ_VAL) ((Val*)mem)[i]=x;
+        else ((int64_t*)mem)[i]=x.u.i;
+    }
+    free(s->packed); s->packed=NULL;
+    if (kind==SEQ_VAL) s->items=mem; else s->packed=mem;
+    s->storage=kind; return true;
+}
+/* Caller transfers ownership only on success. */
+static bool seq_push(SeqObj *s, Val v) {
+    if (!seq_prepare(s,v)) return false;
     if (s->n==s->cap) {
+        size_t width=seq_width(s->storage);
+        if (s->cap>SIZE_MAX/2/width) return false;
         size_t cap=s->cap*2;
         if (!cells_fit(s->cap)) return false;
-        Val *bigger=realloc(s->items,cap*sizeof(Val));
+        void *bigger=realloc(s->storage==SEQ_VAL?(void*)s->items:s->packed,cap*width);
         if (!bigger) return false;
         charge(&s->h,s->cap);
-        s->items=bigger; s->cap=cap;
+        if (s->storage==SEQ_VAL) s->items=bigger; else s->packed=bigger;
+        s->cap=cap;
     }
-    s->items[s->n++]=v; return true;
+    size_t i=s->n++;
+    if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
+    else if (s->storage==SEQ_I64) ((int64_t*)s->packed)[i]=v.u.i;
+    else s->items[i]=v;
+    return true;
+}
+static bool seq_push_copy(SeqObj *s, Val v) {
+    v=retain(v);
+    if (seq_push(s,v)) return true;
+    release(v); return false;
+}
+static bool seq_replace(SeqObj *s, size_t i, Val v) {
+    if (!seq_prepare(s,v)) return false;
+    if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
+    else if (s->storage==SEQ_I64) ((int64_t*)s->packed)[i]=v.u.i;
+    else { release(s->items[i]); s->items[i]=v; }
+    return true;
 }
 static Val seq_val(SeqObj *s) { Val v=unit(); v.k=K_SEQ; v.u.o=&s->h; return v; }
 static SeqObj *as_seq(Val v) { return v.k==K_SEQ ? (SeqObj*)v.u.o : NULL; }
@@ -228,8 +303,8 @@ static bool text_to_utf8(Val v, unsigned char **out, size_t *len, bool *typeerr)
     unsigned char *b=malloc(s->n*4+1); size_t k=0;
     if (!b) return false;
     for (size_t i=0;i<s->n;i++) {
-        if (s->items[i].k!=K_CH) { free(b); *typeerr=true; return false; }
-        uint32_t c=s->items[i].u.ch;
+        if (seq_get(s,i).k!=K_CH) { free(b); *typeerr=true; return false; }
+        uint32_t c=seq_get(s,i).u.ch;
         if (c<0x80) b[k++]=(unsigned char)c;
         else if (c<0x800) { b[k++]=(unsigned char)(0xc0|(c>>6)); b[k++]=(unsigned char)(0x80|(c&63)); }
         else if (c<0x10000) { b[k++]=(unsigned char)(0xe0|(c>>12)); b[k++]=(unsigned char)(0x80|((c>>6)&63)); b[k++]=(unsigned char)(0x80|(c&63)); }
@@ -378,7 +453,7 @@ static bool equal(Val a, Val b, bool *err) {
     case K_SEQ: {
         SeqObj *x=(SeqObj*)a.u.o, *y=(SeqObj*)b.u.o;
         if (x->n!=y->n) return false;
-        for (size_t i=0;i<x->n;i++) if (!equal(x->items[i],y->items[i],err)) return false;
+        for (size_t i=0;i<x->n;i++) if (!equal(seq_get(x,i),seq_get(y,i),err)) return false;
         return true;
     }
     case K_REC: {
@@ -403,7 +478,7 @@ static int order(Val a, Val b, bool *ok) {
     if (a.k==K_BOOL) return (int)a.u.b-(int)b.u.b;
     if (a.k==K_SEQ) {
         SeqObj *x=(SeqObj*)a.u.o, *y=(SeqObj*)b.u.o;
-        for (size_t i=0;i<x->n && i<y->n;i++) { int c=order(x->items[i],y->items[i],ok); if (!*ok||c) return c; }
+        for (size_t i=0;i<x->n && i<y->n;i++) { int c=order(seq_get(x,i),seq_get(y,i),ok); if (!*ok||c) return c; }
         return (x->n>y->n)-(x->n<y->n);
     }
     *ok=false; return 0;
@@ -457,17 +532,17 @@ static Exit decode(VM *vm, unsigned rep, Val v, Val *out) {
         unsigned char *b=malloc(s->n?s->n:1);
         if (!b) return oom(vm);
         for (size_t i=0;i<s->n;i++) {
-            if (s->items[i].k!=K_INT) { free(b); return bad_type(vm); }
-            if (s->items[i].u.i<0||s->items[i].u.i>255) { free(b); return fail(vm,F_PARSE); }
-            b[i]=(unsigned char)s->items[i].u.i;
+            if (seq_get(s,i).k!=K_INT) { free(b); return bad_type(vm); }
+            if (seq_get(s,i).u.i<0||seq_get(s,i).u.i>255) { free(b); return fail(vm,F_PARSE); }
+            b[i]=(unsigned char)seq_get(s,i).u.i;
         }
         if (!utf8_ok(b,s->n)) { free(b); return fail(vm,F_PARSE); }
         SeqObj *t=text_from_utf8(b,s->n); free(b);
         if (!t) return oom(vm);
         *out=seq_val(t); return X_OK;
     }
-    for (size_t i=0;i<s->n;i++) if (s->items[i].k!=K_CH) return bad_type(vm);
-    #define CH(i) (s->items[(i)].u.ch)
+    for (size_t i=0;i<s->n;i++) if (seq_get(s,i).k!=K_CH) return bad_type(vm);
+    #define CH(i) (seq_get(s,(i)).u.ch)
     if (rep==R_BOOLTEXT) {
         if (s->n==4 && CH(0)=='t'&&CH(1)=='r'&&CH(2)=='u'&&CH(3)=='e') { *out=mk_bool(true); return X_OK; }
         if (s->n==5 && CH(0)=='f'&&CH(1)=='a'&&CH(2)=='l'&&CH(3)=='s'&&CH(4)=='e') { *out=mk_bool(false); return X_OK; }
@@ -541,17 +616,17 @@ static bool json_value(VM *vm, Buf *b, Val v, const char *d, int depth) {
         Val t=unit(); if (encode(vm,R_DEC,v,&t)!=X_OK) return false;
         bool quote = v.k==K_RAT;                        /* exact non-integral rational: "n/d" string */
         if (quote) put(b,"\"",1);
-        SeqObj *s=(SeqObj*)t.u.o; for (size_t i=0;i<s->n;i++) { char c=(char)s->items[i].u.ch; put(b,&c,1); }
+        SeqObj *s=(SeqObj*)t.u.o; for (size_t i=0;i<s->n;i++) { char c=(char)seq_get(s,i).u.ch; put(b,&c,1); }
         if (quote) put(b,"\"",1);
         release(t); return true; }
     case 'b': if (v.k!=K_BOOL) return false; puts_(b, v.u.b ? "true" : "false"); return true;
     case 'c': if (v.k!=K_CH) return false; put(b,"\"",1); json_char(b,v.u.ch); put(b,"\"",1); return true;
     case 't': { SeqObj *s=as_seq(v); if (!s) return false;
-        put(b,"\"",1); for (size_t i=0;i<s->n;i++) { if (s->items[i].k!=K_CH) return false; json_char(b,s->items[i].u.ch); } put(b,"\"",1); return true; }
+        put(b,"\"",1); for (size_t i=0;i<s->n;i++) { if (seq_get(s,i).k!=K_CH) return false; json_char(b,seq_get(s,i).u.ch); } put(b,"\"",1); return true; }
     case '[': { SeqObj *s=as_seq(v); if (!s) return false;
         if (!s->n) { puts_(b,"[]"); return true; }
         put(b,"[",1);
-        for (size_t i=0;i<s->n;i++) { if (i) put(b,",",1); indent(b,depth+1); if (!json_value(vm,b,s->items[i],d+1,depth+1)) return false; }
+        for (size_t i=0;i<s->n;i++) { if (i) put(b,",",1); indent(b,depth+1); if (!json_value(vm,b,seq_get(s,i),d+1,depth+1)) return false; }
         indent(b,depth); put(b,"]",1); return true; }
     case '{': { if (v.k!=K_REC) return false; RecObj *r=(RecObj*)v.u.o;
         const char *p=d+1; bool first=true; put(b,"{",1);
@@ -695,26 +770,68 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
     const FastLoop *l=f->loops;
     while (l && l->top!=*pc) l=l->next;
     if (!l) return;
-    Val vi=R(l->index), vn=R(l->limit), one=R(l->one), vf=R(l->fn);
+    Val vi=R(l->index), vn=R(l->limit), one=R(l->one);
     SeqObj *seq=as_seq(R(l->seq));
     if (!seq || vi.k!=K_INT || vn.k!=K_INT || one.k!=K_INT || one.u.i!=1 ||
-        vi.u.i<0 || vn.u.i<=vi.u.i || (uint64_t)vn.u.i!=seq->n || vf.k!=K_FN) return;
+        vi.u.i<0 || vn.u.i<=vi.u.i || (uint64_t)vn.u.i!=seq->n) return;
+    size_t i=(size_t)vi.u.i, n=seq->n, start=i;
+    if (vm->steps==UINT64_MAX || n-i>(UINT64_MAX-1-vm->steps)/2) return;
+    if (l->kind==LOOP_FILL) {
+        /* Constant comprehension over a virtual range. All input elements are scalar;
+           reserve exactly the capacity ordinary PUSH doubling would reach. */
+        SeqObj *out=as_seq(R(l->acc));
+        if (!vm->fill || seq->storage!=SEQ_RANGE || !out || out==seq ||
+            out->h.rc!=1 || out->storage!=SEQ_U8 || l->literal<0 || l->literal>255 ||
+            n-i>SIZE_MAX-out->n) return;
+        size_t need=out->n+n-i, cap=out->cap;
+        while (cap<need) {
+            if (cap>SIZE_MAX/2 || cap>UINT32_MAX/2) return;
+            cap*=2;
+        }
+        if (cap>out->cap) {
+            if (cap-out->cap>UINT32_MAX-out->h.cells || !cells_fit(cap-out->cap)) return;
+            void *mem=realloc(out->packed,cap);
+            if (!mem) return;
+            charge(&out->h,cap-out->cap); out->cap=cap; out->packed=mem;
+        }
+        memset((unsigned char*)out->packed+out->n,(unsigned char)l->literal,n-i);
+        out->n=need;
+        SET(l->item,seq_get(seq,n-1)); SET(l->value,mk_int(l->literal));
+        SET(l->index,mk_int((int64_t)n)); SET(l->cond,mk_bool(false));
+        vm->steps+=(uint64_t)(n-i); *pc=l->end; return;
+    }
+    Val vf=R(l->fn);
+    if (vf.k!=K_FN) return;
     FnObj *fn=(FnObj*)vf.u.o;
     const Func *callee=&vm->funcs[fn->func];
     if (fn->n!=0 || callee->nparams!=2) return;
-    size_t i=(size_t)vi.u.i, n=seq->n, start=i;
-    if (vm->steps==UINT64_MAX || n-i>(UINT64_MAX-1-vm->steps)/2) return;
     Val last=unit(), lastold=unit();
     if (l->kind==LOOP_SCATTER) {
         SeqObj *table=as_seq(R(l->acc));
-        if (callee->leaf!=LEAF_INT || !table || table==seq || table->h.rc!=1) return;
+        if (callee->leaf!=LEAF_INT || !table || table==seq || table->h.rc!=1 ||
+            table->storage==SEQ_RANGE) return;
         Val value=mk_int(callee->literal);
+        if (table->storage==SEQ_U8 && !byte_value(value)) return;
+        if (seq->storage==SEQ_RANGE && table->storage==SEQ_U8) {
+            /* Monotone positive range; checking both endpoints proves every index in bounds.
+               Range indices are unique, so the last old value can be read before the writes. */
+            int64_t first=range_at(seq,i), final=range_at(seq,n-1);
+            if (first>=0 && final>=first && (uint64_t)final<table->n) {
+                unsigned char *p=table->packed;
+                last=mk_int(final); lastold=mk_int(p[(size_t)final]);
+                if (seq->step==1) memset(p+(size_t)first,(unsigned char)value.u.i,n-i);
+                else for (size_t j=i;j<n;j++) p[(size_t)range_at(seq,j)]=(unsigned char)value.u.i;
+                i=n;
+            }
+        }
         for (;i<n;i++) {
-            Val k=seq->items[i];
+            Val k=seq_get(seq,i);
             if (k.k!=K_INT || k.u.i<0 || (uint64_t)k.u.i>=table->n) break;
-            Val old=table->items[(size_t)k.u.i];
+            Val old=seq_get(table,(size_t)k.u.i);
             if (old.k!=K_INT) break;
-            table->items[(size_t)k.u.i]=value;
+            if (table->storage==SEQ_U8) ((unsigned char*)table->packed)[(size_t)k.u.i]=(unsigned char)value.u.i;
+            else if (table->storage==SEQ_I64) ((int64_t*)table->packed)[(size_t)k.u.i]=value.u.i;
+            else table->items[(size_t)k.u.i]=value;
             last=k; lastold=old;
         }
         if (i==start) return;
@@ -723,8 +840,15 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
         Val a=R(l->acc);
         if (callee->leaf!=LEAF_ADD || a.k!=K_INT) return;
         int64_t total=a.u.i;
+        if (seq->storage==SEQ_U8 && n-i<=(uint64_t)INT64_MAX/255 &&
+            total<=INT64_MAX-(int64_t)((n-i)*UINT64_C(255))) {
+            const unsigned char *p=seq->packed;
+            uint64_t sum=0;
+            for (size_t j=i;j<n;j++) sum+=p[j];
+            total+=(int64_t)sum; last=mk_int(p[n-1]); i=n;
+        }
         for (;i<n;i++) {
-            Val x=seq->items[i];
+            Val x=seq_get(seq,i);
             if (x.k!=K_INT) break;
             int64_t b=x.u.i;
             if ((b>0 && total>INT64_MAX-b) || (b<0 && total<INT64_MIN-b)) break;
@@ -792,30 +916,34 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (R(c).u.b==(op==18)) { bool back=f->code+t<pc; pc=f->code+t;
                        if (back && (x=STEP(vm))!=X_OK) goto out; }
                    break; }
-        case 19: { uint64_t d=rd(&pc), n=rd(&pc); SeqObj *s=seq_new((size_t)n);
+        case 19: { uint64_t d=rd(&pc), n=rd(&pc); SeqObj *s=seq_new_kind((size_t)n,compact_sequences?SEQ_U8:SEQ_VAL);
                    if (!s) { x=oom(vm); goto out; }
-                   for (uint64_t i=0;i<n;i++) s->items[s->n++]=retain(R(rd(&pc)));
+                   for (uint64_t i=0;i<n;i++) {
+                       if (!seq_push_copy(s,R(rd(&pc)))) { release(seq_val(s)); x=oom(vm); goto out; }
+                   }
                    SET(d,seq_val(s)); break; }
         case 20: { uint64_t d=rd(&pc), a=rd(&pc); SeqObj *s=as_seq(R(a));
                    if (!s) { x=bad_type(vm); goto out; } SET(d,mk_int((int64_t)s->n)); break; }
         case 21: { uint64_t d=rd(&pc), a=rd(&pc), i=rd(&pc); SeqObj *s=as_seq(R(a)); size_t k;
                    if (!s||!is_intv(R(i))) { x=bad_type(vm); goto out; }
                    if (!small_index(R(i),s->n,&k)) { x=fail(vm,F_OOB); goto out; }
-                   SET(d,retain(s->items[k])); break; }
+                   SET(d,retain(seq_get(s,k))); break; }
         case 22: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); SeqObj *p=as_seq(R(a)), *q=as_seq(R(b));
                    if (!p||!q) { x=bad_type(vm); goto out; }
                    SeqObj *s=seq_new(p->n+q->n); if (!s) { x=oom(vm); goto out; }
-                   for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(p->items[i]);
-                   for (size_t i=0;i<q->n;i++) s->items[s->n++]=retain(q->items[i]);
+                   for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(seq_get(p,i));
+                   for (size_t i=0;i<q->n;i++) s->items[s->n++]=retain(seq_get(q,i));
                    SET(d,seq_val(s)); break; }
         case 23: { uint64_t d=rd(&pc), a=rd(&pc), v=rd(&pc); SeqObj *p=as_seq(R(a));
                    if (!p) { x=bad_type(vm); goto out; }
                    if (d==a && p->h.rc==1) {                 /* sole owner: append in place */
-                       if (!seq_push(p,retain(R(v)))) { x=oom(vm); goto out; }
+                       if (!seq_push_copy(p,R(v))) { x=oom(vm); goto out; }
                    } else {
-                       SeqObj *s=seq_new(p->n+1); if (!s) { x=oom(vm); goto out; }
-                       for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(p->items[i]);
-                       s->items[s->n++]=retain(R(v)); SET(d,seq_val(s));
+                       SeqObj *s=seq_new_kind(p->n+1,seq_copy_kind(p)); if (!s) { x=oom(vm); goto out; }
+                       bool ok=true;
+                       for (size_t i=0;ok && i<p->n;i++) ok=seq_push_copy(s,seq_get(p,i));
+                       if (!ok || !seq_push_copy(s,R(v))) { release(seq_val(s)); x=oom(vm); goto out; }
+                       SET(d,seq_val(s));
                    }
                    break; }
         case 24: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc), k=rd(&pc);
@@ -823,10 +951,17 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (R(k).k!=K_INT || R(k).u.i<=0) { x=fail(vm,F_RANGE); goto out; }
                    if (R(a).k!=K_INT||R(b).k!=K_INT) { x=env(vm,AX_RUN_LIMIT); goto out; }
                    int64_t lo=R(a).u.i, hi=R(b).u.i, step=R(k).u.i;
-                   uint64_t count = lo>hi ? 0 : ((uint64_t)hi-(uint64_t)lo)/(uint64_t)step+1;
-                   if (count>MAX_SEQ) { x=too_big(vm,count); goto out; }
-                   SeqObj *s=seq_new((size_t)count); if (!s) { x=oom(vm); goto out; }
-                   for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(lo+(int64_t)(i*(uint64_t)step));
+                   uint64_t count=0;
+                   if (lo<=hi) {
+                       uint64_t q=((uint64_t)hi-(uint64_t)lo)/(uint64_t)step;
+                       if (q>=MAX_SEQ) { x=too_big(vm,q==UINT64_MAX?UINT64_MAX:q+1); goto out; }
+                       count=q+1;
+                   }
+                   SeqObj *s=seq_new_kind((size_t)count,compact_sequences?SEQ_RANGE:SEQ_VAL);
+                   if (!s) { x=oom(vm); goto out; }
+                   s->lo=lo; s->step=step;
+                   if (s->storage==SEQ_RANGE) s->n=(size_t)count;
+                   else for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(range_at(s,(size_t)i));
                    SET(d,seq_val(s)); break; }
         case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_obj(sizeof(RecObj),K_REC);
                    if (r && !charge(&r->h,n)) { drop_new(r); r=NULL; }
@@ -913,15 +1048,15 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (ix->n) {
                 size_t lo=SIZE_MAX, hi=0, k;
                 for (size_t i=0;i<ix->n;i++) {
-                    if (!is_intv(ix->items[i])) { release(seq_val(s)); x=bad_type(vm); goto out; }
-                    if (!W || !small_index(ix->items[i],W*H,&k)) { release(seq_val(s)); x=fail(vm,F_OOB); goto out; }
+                    if (!is_intv(seq_get(ix,i))) { release(seq_val(s)); x=bad_type(vm); goto out; }
+                    if (!W || !small_index(seq_get(ix,i),W*H,&k)) { release(seq_val(s)); x=fail(vm,F_OOB); goto out; }
                     if (k<lo) lo=k;
                     if (k>hi) hi=k;
                 }
                 size_t y0=lo/W, y1=hi/W; unsigned char *rgb;     /* read the rows covering the selection */
                 if ((x=screen_read(vm,0,y0,W,y1-y0+1,&rgb))!=X_OK) { release(seq_val(s)); goto out; }
                 for (size_t i=0;i<ix->n;i++) {
-                    bool ok; Val px=rgb_record(rgb+3*((size_t)ix->items[i].u.i-y0*W),&ok);
+                    bool ok; Val px=rgb_record(rgb+3*((size_t)seq_get(ix,i).u.i-y0*W),&ok);
                     if (!ok) { free(rgb); release(seq_val(s)); x=oom(vm); goto out; }
                     s->items[s->n++]=px;
                 }
@@ -935,7 +1070,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (!p||!tmp) { free(p); free(tmp); x=oom(vm); goto out; }
             size_t got=0; bool ok=true;
             for (; got<n; got++) {
-                Val k=unit(), item=s->items[got];
+                Val k=unit(), item=seq_get(s,got);
                 if ((x=call_fn(vm,R(kf),&item,1,&k))!=X_OK) break;
                 p[got].key=k; p[got].item=item;
             }
@@ -958,9 +1093,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (!vm->host.entropy || !vm->host.entropy(vm->host.context,NULL,0)) { x=fail(vm,F_DENY); goto out; }
             SeqObj *r=seq_new(n); if (!r) { x=oom(vm); goto out; }
             if (op==46) {
-                for (size_t i=0;i<n;i++) { uint32_t j; if (!uniform_below(vm,(uint32_t)s->n,&j)) { release(seq_val(r)); x=fail(vm,F_DENY); goto out; } r->items[r->n++]=retain(s->items[j]); }
+                for (size_t i=0;i<n;i++) { uint32_t j; if (!uniform_below(vm,(uint32_t)s->n,&j)) { release(seq_val(r)); x=fail(vm,F_DENY); goto out; } r->items[r->n++]=retain(seq_get(s,j)); }
             } else {
-                for (size_t i=0;i<n;i++) r->items[r->n++]=retain(s->items[i]);
+                for (size_t i=0;i<n;i++) r->items[r->n++]=retain(seq_get(s,i));
                 for (size_t i=n; i>1; i--) {                       /* Fisher-Yates, exact uniform */
                     uint32_t j; if (!uniform_below(vm,(uint32_t)i,&j)) { release(seq_val(r)); x=fail(vm,F_DENY); goto out; }
                     Val t=r->items[i-1]; r->items[i-1]=r->items[j]; r->items[j]=t;
@@ -1001,7 +1136,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    size_t i0=ends[0], i1=ends[1]>ends[0]?ends[1]:ends[0];
                    if (i0==0 && i1==p->n) { SET(d,retain(R(a))); break; }   /* the whole sequence: share it */
                    SeqObj *s=seq_new(i1-i0); if (!s) { x=oom(vm); goto out; }
-                   for (size_t i=i0;i<i1;i++) s->items[s->n++]=retain(p->items[i]);
+                   for (size_t i=i0;i<i1;i++) s->items[s->n++]=retain(seq_get(p,i));
                    SET(d,seq_val(s)); break; }
         case 73: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @File[path] */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
@@ -1056,7 +1191,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                 if(!schema) {x=bad_type(vm); goto out;}
                 if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
                 for(size_t i=0;i<16;i++) { size_t b;
-                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                     bytes[i]=(unsigned char)b; }
                 if(vm->host.mb_open) status=vm->host.mb_open(vm->host.context,a[0],a[1],bytes,a[2],&handle);
                 if(status==1) SET(d,mk_int(handle));
@@ -1070,7 +1205,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                     if(!seq) {x=bad_type(vm); goto out;}
                     if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
                     for(size_t i=0;i<seq->n;i++) { size_t b;
-                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b; }
                     if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,bytes,seq->n);
                     if(status==1) SET(d,mk_bool(true));
@@ -1103,7 +1238,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                 if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
                 for(size_t i=0;i<16;i++) {
                     size_t b;
-                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                     bytes[i]=(unsigned char)b;
                 }
                 for(size_t i=6;i<8;i++) {
@@ -1125,7 +1260,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                     if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
                     for(size_t i=0;i<seq->n;i++) {
                         size_t b;
-                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b;
                     }
                     if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
@@ -1208,9 +1343,16 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (!small_index(R(i),p->n,&k)) { x=fail(vm,F_OOB); goto out; }
                    Val nv=retain(R(v));
                    /* sole owner: replace in place (never store a list inside itself) */
-                   if (d==a && p->h.rc==1 && !(boxed(nv) && nv.u.o==&p->h)) { release(p->items[k]); p->items[k]=nv; break; }
-                   SeqObj *s=seq_new(p->n); if (!s) { release(nv); x=oom(vm); goto out; }
-                   for (size_t j=0;j<p->n;j++) s->items[s->n++] = j==k ? nv : retain(p->items[j]);
+                   if (d==a && p->h.rc==1 && !(boxed(nv) && nv.u.o==&p->h)) {
+                       if (!seq_replace(p,k,nv)) { release(nv); x=oom(vm); goto out; }
+                       break;
+                   }
+                   SeqObj *s=seq_new_kind(p->n,seq_copy_kind(p));
+                   if (!s) { release(nv); x=oom(vm); goto out; }
+                   bool ok=true;
+                   for (size_t j=0;ok && j<p->n;j++) ok=seq_push_copy(s,j==k?nv:seq_get(p,j));
+                   release(nv);
+                   if (!ok) { release(seq_val(s)); x=oom(vm); goto out; }
                    SET(d,seq_val(s)); break; }
         case 66: { uint64_t dv=rd(&pc), ds=rd(&pc), dc=rd(&pc), fn=rd(&pc);   /* cost(() -> e) */
             /* Same counting as budget: budget({steps: n}, f) succeeds iff steps <= n, and
@@ -1312,6 +1454,17 @@ static void plan_loop(Func *f, const unsigned char *top) {
         l.element=(uint32_t)rd(&p);
         if (!fast_op(f,&p,67) || rd(&p)!=l.acc || rd(&p)!=l.acc ||
             rd(&p)!=l.item || rd(&p)!=l.value) return;
+    } else if (*p==1) {
+        l.kind=LOOP_FILL; rd(&p);
+        l.value=(uint32_t)rd(&p); const unsigned char *lit=p; skip_varint(&p);
+        if (p-lit>2) return;
+        uint64_t z=0;
+        for (const unsigned char *q=p;q>lit;) { --q; z=(z<<7)|(*q&127u); }
+        if ((z&1) || z>510) return;
+        l.literal=(int64_t)(z>>1);
+        if (!fast_op(f,&p,23)) return;
+        l.acc=(uint32_t)rd(&p);
+        if (rd(&p)!=l.acc || rd(&p)!=l.value) return;
     } else {
         l.kind=LOOP_SUM;
         if (!fast_op(f,&p,28)) return;
@@ -1321,7 +1474,8 @@ static void plan_loop(Func *f, const unsigned char *top) {
     if (!fast_op(f,&p,5) || rd(&p)!=l.index || rd(&p)!=l.index) return;
     l.one=(uint32_t)rd(&p);
     if (!fast_op(f,&p,16) || f->code+rd(&p)!=top || p!=l.end) return;
-    uint32_t r[]={l.cond,l.index,l.limit,l.item,l.seq,l.one,l.fn,l.acc,l.old,l.value,l.element};
+    uint32_t r[]={l.cond,l.index,l.limit,l.item,l.seq,l.one,
+                  l.kind==LOOP_FILL?l.value:l.fn,l.acc,l.old,l.value,l.element};
     if (!distinct_regs(r,l.kind==LOOP_SCATTER?11:8)) return;
     FastLoop *node=malloc(sizeof *node);
     if (node) { *node=l; node->next=f->loops; f->loops=node; }
@@ -1409,8 +1563,12 @@ int ax_host_offers(const AxHost *h, unsigned service) {
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
+    const char *no_compact=getenv("AXIOM_VM_NO_COMPACT");
+    compact_sequences=!(no_compact && !strcmp(no_compact,"1"));
     const char *no_fusion=getenv("AXIOM_VM_NO_FUSION");
     vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
+    const char *no_fill=getenv("AXIOM_VM_NO_FILL");
+    vm.fill=!(no_fill && !strcmp(no_fill,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;

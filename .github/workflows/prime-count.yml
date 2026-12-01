@@ -5,7 +5,7 @@ on:
     paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml']
   pull_request:
     branches: [main]
-    paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml', 'axiom_adapter/axiom_vm2.c', 'compiler/tests/test_loop_fusion.py']
+    paths: ['benchmarks/prime-count/**', '.github/workflows/prime-count.yml', 'axiom_adapter/axiom_vm2.c', 'compiler/tests/test_loop_fusion.py', 'compiler/tests/test_compact_sequences.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,10 +19,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -C axiom_adapter axiom-host
+      - run: python3 compiler/tests/test_compact_sequences.py axiom_adapter/axiom-host
+      - run: python3 compiler/tests/test_budget.py axiom_adapter/axiom-host
+      - run: python3 conformance/run_conformance.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_loop_fusion.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_scatter.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_native.py axiom_adapter/axiom-host --fuzz 20
       - run: python3 benchmarks/prime-count/benchmark.py
+      - name: Sanitized representation differential
+        run: |
+          make -B -C axiom_adapter axiom-host CFLAGS='-std=c11 -O1 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie'
+          python3 compiler/tests/test_compact_sequences.py axiom_adapter/axiom-host
       - uses: actions/upload-artifact@v4
         if: always()
         with:
