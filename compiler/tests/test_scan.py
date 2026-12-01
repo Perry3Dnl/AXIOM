@@ -92,6 +92,12 @@ def main():
         out, err = run('main = >Out join([enc(Dec, v) | v <- scan(0, [3, 4], (s, x) -> s - x)], ",") ++ "\\n"\n')
         check("state domain joins N to I", out == "0,-3,-7\n", out or err)
 
+        # 7. Stride warning (manual §9) only when even() tests the range variable itself.
+        _, r = compile_('main = >Out enc(Dec, len([i | i <- 0..9, even(i)])) ++ "\\n"\n')
+        check("stride warning on even(i) over the range", "is a stride" in r.stderr, r.stderr)
+        _, r = compile_('main = >Out enc(Dec, len([t | i <- 0..9, t <- [i * 3 + 1], even(t)])) ++ "\\n"\n')
+        check("no stride warning on even() of another value", r.returncode == 0 and "is a stride" not in r.stderr, r.stderr)
+
     print(f"{'ALL PASS' if not failures else 'FAILURES: ' + ', '.join(failures)}")
     return 1 if failures else 0
 

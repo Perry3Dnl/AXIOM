@@ -1,0 +1,104 @@
+# Project Euler 639: Summing a Multiplicative Function. All arithmetic runs in AXIOM.
+# f_k(n) = rad(n)^k. e639S(n, kmax) returns [S_1(n), ..., S_kmax(n)] mod 1000000007.
+# Method (see README.md): f_k = g_k * h_k with g_k(n) = n^k, so
+#   S_k(n) = sum over powerful m <= n of h_k(m) * G_k(n // m),   G_k(x) = 1^k + ... + x^k,
+# where h_k(p^e) = p^k - p^2k for e >= 2 and h_k(p) = 0.
+E639Pw = {e:N, b:N, v:N}
+E639Node = {m:N, t:N, par:N, pi:N}
+E639Bs = {lo:N, hi:N}
+E639G = {g:Seq[N], pw:N}
+E639K = {pk:Seq[N], ik:Seq[N], out:Seq[N]}
+
+e639M() = 1000000007
+
+# b^e mod M by repeated squaring; e < 2^64.
+e639pow(b:N, e:N) =
+  s = until(s -> s.e == 0,
+            s -> {e:s.e // 2, b:(s.b * s.b) % e639M(),
+                  v:(even(s.e) ? true -> s.v | false -> (s.v * s.b) % e639M())},
+            {e:e, b:b % e639M(), v:1} : E639Pw, 64);
+  s.v
+
+# Largest r with r*r <= n (Newton from above).
+e639isqrt(n:N) =
+  r = until(x -> x * x <= n, x -> (x + n // x) // 2, n, 128);
+  r
+
+# Primes up to lim: every n in 2..lim tagged 2n, every composite c tagged 2c+1 (multiples of the
+# primes up to isqrt(lim)); after sorting, 2n is prime exactly when 2n+1 does not follow it.
+e639primes(lim:N) =
+  r = e639isqrt(lim);
+  small = [p | p <- 2..r, len([d | d <- 2..p-1, d * d <= p, p % d == 0]) == 0];
+  tags = sort(v -> v, [2 * n | n <- 2..lim] ++ [2 * (p * q) + 1 | p <- small, q <- p..lim // p]);
+  [t // 2 | i <- 0..len(tags)-1, t <- [tags[i]], even(t),
+            i + 1 == len(tags) or not (tags[(i + 1) as N] == t + 1)]
+
+# Largest index u >= lo with ps[u]^2 <= q, given ps[lo]^2 <= q.
+e639hi(ps:Seq[N], lo:N, q:N) =
+  s = until(s -> s.lo >= s.hi,
+            s -> (mid = (s.lo + s.hi + 1) // 2;
+                  ps[mid] * ps[mid] <= q ? true -> {lo:mid, hi:s.hi} | false -> {lo:s.lo, hi:(mid - 1) as N}),
+            {lo:lo, hi:(len(ps) - 1) as N} : E639Bs, 64);
+  s.lo
+
+# p^2, p^3, ... up to lim (p^2 <= lim is known).
+e639pows(p:N, lim:N) =
+  until(s -> s[(len(s) - 1) as N] * p > lim, s -> s ++ [s[(len(s) - 1) as N] * p], [p * p], 64)
+
+# Children of the nodes in one layer: m * p^e, e >= 2, p a prime after the node's last prime.
+# t is one past the index of the last prime used; base is the layer's offset in the flat list.
+e639layer(n:N, ps:Seq[N], ns:Seq[E639Node], base:N) =
+  [{m:a.m * pe, t:u + 1, par:base + i, pi:u} : E639Node
+     | i <- 0..len(ns)-1, a <- [ns[i]], a.t < len(ps), a.m * ps[a.t] * ps[a.t] <= n,
+       v <- a.t..e639hi(ps, a.t, n // a.m), u <- [v as N], pe <- e639pows(ps[u], n // a.m)]
+
+# All powerful numbers <= n, parents before children, with layer boundaries.
+e639powerful(n:N, ps:Seq[N]) =
+  root = [{m:1, t:0, par:0, pi:0} : E639Node];
+  ls = until(s -> len(s[(len(s) - 1) as N]) == 0,
+             s -> (prev = s[(len(s) - 1) as N];
+                   base = sum([len(l) | l <- s]) - len(prev);
+                   s ++ [e639layer(n, ps, prev, base as N)]),
+             [root], 64);
+  ls
+
+# [G_1(x), ..., G_kmax(x)] mod M via (k+1) G_k = (x+1)^(k+1) - 1 - sum_{j<k} C(k+1,j) G_j.
+e639gvec(x:N, kmax:N, cs:Seq[Seq[N]], inv:Seq[N]) =
+  M = e639M();
+  x1 = (x + 1) % M;
+  r = fold({g:[x % M], pw:x1} : E639G, 1..kmax,
+           (s, k) -> (pw = (s.pw * x1) % M;
+                      c = sum([(cs[(k + 1) as N][j] * s.g[j]) % M | j <- 0..k-1]);
+                      {g:s.g ++ [(((pw - 1 - c) % M) * inv[(k + 1) as N]) % M], pw:pw}));
+  [r.g[k] | k <- 1..kmax]
+
+e639S(n:N, kmax:N) =
+  need n >= 1 and kmax >= 1 !Bound;
+  M = e639M();
+  ps = e639primes(e639isqrt(n));
+  ls = e639powerful(n, ps);
+  nodes = [a | l <- ls, a <- l];
+  bounds = scan(0, ls, (c, l) -> c + len(l));
+  par = [a.par | a <- nodes];
+  pi = [a.pi | a <- nodes];
+  xs = [n // a.m | a <- nodes];
+  # G_k(x) for x <= x0 from a per-k prefix table; larger x (few m) from e639gvec, once for all k.
+  x0 = n < 100000 ? true -> n | false -> 100000;
+  big = [x | x <- xs, x > x0];
+  rank = scan(0, xs, (c, x) -> x > x0 ? true -> c + 1 | false -> c);
+  gi = [xs[i] > x0 ? true -> x0 + 1 + rank[i] | false -> xs[i] | i <- 0..len(xs)-1];
+  cs = [[c % M | c <- scan(1, 1..r, (c, j) -> (c * (r - j + 1) // j) as N)] | r <- 0..kmax+1];
+  inv = [0] ++ [e639pow(j, (M - 2) as N) | j <- 1..kmax+1];
+  gv = [e639gvec(x, kmax, cs, inv) | x <- big];
+  gb = [[v[k] | v <- gv] | k <- 0..kmax-1];
+  r = fold({pk:[1 | p <- ps], ik:[1 | i <- 0..x0], out:[]} : E639K, 1..kmax,
+    (s, k) -> (
+      pk = [(s.pk[u] * ps[u]) % M | u <- 0..len(ps)-1];
+      vk = [(a - (a * a) % M) % M | a <- pk];
+      ik = [(s.ik[i] * i) % M | i <- 0..x0];
+      tk = scan(0, [ik[i] | i <- 1..x0], (t, a) -> (t + a) % M) ++ gb[(k - 1) as N];
+      h = fold([1], 1..len(ls)-1,
+               (h, j) -> h ++ [(h[par[i]] * vk[pi[i]]) % M | v <- bounds[j as N]..bounds[(j + 1) as N]-1, i <- [v as N]]);
+      sk = sum([(h[i] * tk[gi[i]]) % M | i <- 0..len(h)-1]) % M;
+      {pk:pk, ik:ik, out:s.out ++ [sk]}));
+  r.out

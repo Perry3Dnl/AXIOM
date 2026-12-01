@@ -757,7 +757,8 @@ class Compiler:
         gens = [c for c in e.clauses if c[0] == 'gen']
         if not gens: self.err(e.pos, "a comprehension needs a generator")
         for c in e.clauses:
-            if c[0] == 'pred' and c[1].kind == 'call' and c[1].fn == 'even' and gens and gens[0][2].kind == 'range' and gens[0][2].step is None:
+            if c[0] == 'pred' and c[1].kind == 'call' and c[1].fn == 'even' and gens and gens[0][2].kind == 'range' and gens[0][2].step is None \
+                    and len(c[1].args) == 1 and c[1].args[0].kind == 'name' and c[1].args[0].name == gens[0][1]:
                 self.warn(e.pos, "filter over a contiguous range is a stride: use 'a..b by 2' (manual 9)")
         out = sc.code.reg()
         if count_only:                        # only the number of elements is used: count, build nothing
