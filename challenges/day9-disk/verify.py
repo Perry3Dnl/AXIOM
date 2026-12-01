@@ -51,6 +51,12 @@ def main():
     cases = [sample,"","0","9","09","90","90909","09090","12034","12345","11111","1010101","19191","0101019","99999","12003","0123456789"]
     rng = random.Random(202409)
     cases += ["".join(str(rng.randrange(10)) for _ in range(rng.randrange(1,65))) for _ in range(150)]
+    # Exercise multiple 64-gap segments and physically adjacent gaps.
+    cases += ["09"*100+"9", "090"*100, "191"*100]
+    for zero_rate in (0.1, 0.5, 0.9):
+        for _ in range(10):
+            cases.append("".join("0" if rng.random()<zero_rate else str(rng.randrange(1,10))
+                                 for _ in range(rng.randrange(200,401))))
     if "--large" in sys.argv:
         cases += ["".join(str(rng.randrange(10)) for _ in range(20000))]
     source = (HERE / f"part{part}.axc").read_text(encoding="utf-8")

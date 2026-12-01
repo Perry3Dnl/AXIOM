@@ -1,18 +1,20 @@
-name: AXIOM Day 9 Part 1
+name: AXIOM Day 9 both parts
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [claude/integration]
-    paths: ['challenges/day9-disk/part1.axc', 'challenges/day9-disk/verify.py', '.github/workflows/day9-part1.yml']
+    branches: [main]
+    paths: ['challenges/day9-disk/**', '.github/workflows/day9-part1.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'gpt/day9-part1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - run: make -C axiom_adapter axiom-host
-      - run: python3 challenges/day9-disk/verify.py 1 --large
+      - name: Part 1 native verification
+        run: python3 challenges/day9-disk/verify.py 1 --large
+      - name: Part 2 native verification
+        run: python3 challenges/day9-disk/verify.py 2 --large
