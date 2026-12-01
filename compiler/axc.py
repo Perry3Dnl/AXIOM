@@ -1141,6 +1141,32 @@ class Compiler:
         x = code.reg(); code.emit('IDX', x, xs.reg, i)
         code.emit('CALL', s, c.reg, [s, x]); code.emit('ADD', i, i, one); code.emit('JMP', top); code.place(end)
         return R(s, st, s0.F | xs.F | c.F, s0.E | xs.E | c.E)
+    def b_scan(self, e, sc):
+        """scan(s0, xs, f): every state fold passes through, [s0, f(s0,x0), ...] (len(xs)+1 elements).
+        The loop owns its output list, so each PUSH appends in place: linear, unlike growing a list in a fold state."""
+        self.need_args(e, 3)
+        s0 = self.expr(e.args[0], sc); xs = self.expr(e.args[1], sc); fv = self.fnarg(e.args[2], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"scan runs over a sequence, got {show(xs.t)}")
+        st = s0.t; mark = len(sc.code.ins)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            c = self.call_lifted(fv, [st, xs.t[1]], sc)
+            nst = join(st, c.t)
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "scan state domain keeps growing (manual 8c): annotate the initial state with s0 : T")
+        code = sc.code
+        s = code.reg(); code.emit('MOVE', s, s0.reg)
+        out = code.reg(); code.emit('SEQ', out, []); code.emit('PUSH', out, out, s)
+        n = code.reg(); code.emit('LEN', n, xs.reg); i = code.reg(); code.emit('LINT', i, 0)
+        one = code.reg(); code.emit('LINT', one, 1)
+        top, end = code.label(), code.label(); code.place(top)
+        t = code.reg(); code.emit('LT', t, i, n); code.emit('JF', t, end)
+        x = code.reg(); code.emit('IDX', x, xs.reg, i)
+        code.emit('CALL', s, c.reg, [s, x]); code.emit('PUSH', out, out, s)
+        code.emit('ADD', i, i, one); code.emit('JMP', top); code.place(end)
+        return R(out, ('Seq', st), s0.F | xs.F | c.F, s0.E | xs.E | c.E)
     def b_until(self, e, sc):
         self.need_args(e, 4)
         pv = self.fnarg(e.args[0], sc); sv = self.fnarg(e.args[1], sc)

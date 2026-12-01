@@ -147,6 +147,7 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `join(xs, s)` | Seq[Text], Text → Text | fold-defined |
 | `sort(key, xs)` | → Seq[T] | by property: the unique stable permutation of xs ordered by key |
 | `len` | Seq[T] → N | core |
+| `scan(s0, xs, f)` | S, Seq[T], (S, T) -> S → Seq[S] | every state `fold` passes through: `[s0, f(s0,x0), f(f(s0,x0),x1), …]`, len(xs)+1 elements; F, E and steps as `fold` (2·len(xs)). Linear: the loop owns its output list. Use it for prefix sums and tables; growing a list inside a `fold` state copies it on every step (quadratic: 200,000 prefix sums took 107 s, `scan` 0.04 s) |
 | `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
 | `@`, `>` on Scr, Out, Rnd, In, File | §7 | core effects |
 | `cost(f)` | () -> T !F @E → {value: T, steps: N, cells: N} !F @E | f() with its measured steps and peak cells (§8a) |

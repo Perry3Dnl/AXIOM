@@ -122,6 +122,7 @@
     {"name": "net_send", "sig": "net_send(port:N, message:Text) : B", "fails": ["Deny", "Io", "Range"], "effects": ["@Net"]},
     {"name": "offers", "sig": "offers(service:Text literal) : B", "fails": [], "effects": ["@Env"]},
     {"name": "sample", "sig": "sample(xs:Seq[T], n:N) : Seq[T]", "fails": ["Empty", "Deny"], "effects": ["@Rnd"]},
+    {"name": "scan", "sig": "scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]", "fails": [], "effects": [], "note": "[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output"},
     {"name": "shuffle", "sig": "shuffle(xs:Seq[T]) : Seq[T]", "fails": ["Deny"], "effects": ["@Rnd"]},
     {"name": "sort", "sig": "sort(key:T -> K, xs:Seq[T]) : Seq[T]", "fails": [], "effects": []},
     {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []}
