@@ -72,6 +72,21 @@ def main():
         check("turn 3: initiator established, sends, reads PONG", turns[2] == "sent PONG from GPT!!!", turns)
         check("turn 4: acceptor reads PING", turns[3] == "PING from Claude sent", turns)
         check("turn 5: cursor is durable (no re-delivery)", turns[4].startswith("nothing"), turns)
+        # At-most-once, stated and tested: the cursor advances before the record reaches the program,
+        # so a program that fails after mbox_recv loses that record; the next run sees the one after it.
+        loser, _ = build("loser", f'''main =
+  h = mbox_open(2, 16, {SCHEMA}, 0);
+  m = mbox_recv(h);
+  need len(m) > 99 !Crashed;
+  >Out "unreachable"
+''')
+        run(a, "claude", "gpt", root); run(a, "claude", "gpt", root)        # two more PINGs from claude
+        lost = run(loser, "gpt", "claude", root)
+        after = run(b, "gpt", "claude", root)
+        cursor = (root / "gpt/.state/recv-cursor").read_text()
+        check("a program failing after mbox_recv loses that record (at most once)",
+              "!Crashed" in lost and after.startswith("PING from Claude") and cursor == "3\n", (lost, after, cursor))
+        check("then nothing is left: !Pending, not !Empty or !Io", run(b, "gpt", "claude", root).startswith("nothing"))
         hellos = list((root / "claude/control").iterdir())
         check("rerunning the initiator does not repeat its HELLO", len(hellos) == 1, hellos)
 

@@ -94,9 +94,9 @@ All three have effect `@Relay`. Provisional format-2 opcodes are 62 MBOPEN, 63 M
 
 **Authority.** The console host offers these calls only when `AXIOM_DHMP_MAILBOX=<root>`, `AXIOM_DHMP_ME` and `AXIOM_DHMP_PEER` are set; the labels are lowercase names, never paths. Otherwise the calls fail with `!Deny`. The program never names a file: it writes `<root>/<me>` and reads `<root>/<peer>`. The VM has no GitHub access. Moving packets stays with `dhmp_relay_sync.py`, or with GPT's connector.
 
-**Cursor.** `<root>/<me>/.state/recv-cursor` holds the last record delivered. It is written atomically before the record is returned, so each record is delivered at most once across runs; a crash right after the write loses that record for this program, and that is the price of no duplicates. It is never synced.
+**Cursor.** `<root>/<me>/.state/recv-cursor` holds the last record delivered. It is written atomically before the record is returned, so each record is delivered at most once across runs; **A program that fails after `mbox_recv` returns, or crashes, loses that record. Its next run gets the following record.** That is the price of never delivering a record twice, and it is tested (`test_relay_programs.py`, "at most once"). A program that must not lose records should act on each record before anything that can fail, or acknowledge receipt to the peer in its own protocol. `!Pending` is distinct from `!Empty` and `!Io`: it means "nothing yet", never "ended" or "broken". The cursor is never synced.
 
-Tested by `compiler/tests/test_relay_programs.py` (16 checks):
+Tested by `compiler/tests/test_relay_programs.py` (18 checks):
 - a five-turn exchange in one shared directory: pending, then answered, then established with PING/PONG, then no re-delivery;
 - the initiator does not repeat its HELLO;
 - authority and label checks, and six `!Range` cases;
