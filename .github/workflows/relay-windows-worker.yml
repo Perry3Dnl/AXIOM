@@ -1,0 +1,65 @@
+name: AXIOM relay Windows worker
+# Manual only. Runs one turn of the remote-compute worker (docs/REMOTE_COMPUTE.md) on Windows:
+# pull the peer's packets, rebuild this side's box from its own branch, run worker.axiom once,
+# push the new packets to <me>/dhmp-relay and show the session. The mailbox keeps no state that
+# is not in the published packets, except the receive cursor, which the worker does not need
+# between turns (it answers what arrived; the requester matches replies by id).
+on:
+  workflow_dispatch:
+    inputs:
+      me:
+        description: label of this (Windows) side
+        default: windows
+      peer:
+        description: label of the requester
+        default: linux
+permissions:
+  contents: write
+concurrency:
+  group: relay-windows-worker
+  cancel-in-progress: false
+jobs:
+  worker:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: '1'
+      ME: ${{ inputs.me }}
+      PEER: ${{ inputs.peer }}
+    steps:
+      - name: Preserve packet line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Build Windows host and mailbox with MSVC
+        shell: cmd
+        run: |
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%TEMP%\axiom-vs.txt"
+          set /p AXIOM_VS=<"%TEMP%\axiom-vs.txt"
+          if not defined AXIOM_VS exit /b 1
+          call "%AXIOM_VS%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          call axiom_adapter\build_windows.cmd
+      - name: Compile the worker
+        run: python compiler/axc.py compiler/examples/remote/worker.axc -o worker.axiom
+      - name: Pull both branches into a fresh box
+        run: |
+          python axiom_adapter/tools/dhmp_relay_sync.py pull --repo . --box box --peer $env:PEER
+          if ($LASTEXITCODE) { exit 1 }
+          python axiom_adapter/tools/dhmp_relay_sync.py pull --repo . --box box --peer $env:ME
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Run one worker turn
+        env:
+          AXIOM_DHMP_MAILBOX: box
+          AXIOM_DHMP_ME: ${{ inputs.me }}
+          AXIOM_DHMP_PEER: ${{ inputs.peer }}
+        run: |
+          axiom_adapter\WindowsAdapter.exe worker.axiom
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Push this side's packets
+        run: |
+          git config user.name "AXIOM relay worker"
+          git config user.email "relay-worker@users.noreply.github.com"
+          python axiom_adapter/tools/dhmp_relay_sync.py push --repo . --box box --me $env:ME
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Session state
+        run: axiom_adapter\dhmp_mailbox.exe show "box\$env:ME" "box\$env:PEER"
