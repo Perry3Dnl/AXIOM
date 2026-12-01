@@ -79,6 +79,11 @@ static void rec_send(void *c) {
     AxTrace *t=c; if (t->real.screen_end) t->real.screen_end(t->real.context);
     fputs("send",t->out); end_line(t);
 }
+static int rec_offers(void *c, unsigned service) {
+    AxTrace *t=c; int a=ax_host_offers(&t->real,service); if (a<0) a=0;
+    fprintf(t->out,"env %u %d",service,a); end_line(t);
+    return a;
+}
 
 AxTrace *ax_trace_record(FILE *out, AxHost real, const unsigned char *program, size_t length, int keep_secrets) {
     AxTrace *t=calloc(1,sizeof *t); if (!t) return NULL;
@@ -193,6 +198,13 @@ static int rep_sread(void *c, size_t x, size_t y, size_t w, size_t h, unsigned c
     if (ok && pn) memcpy(rgb,p,pn);
     free(p); return ok;
 }
+static int rep_offers(void *c, unsigned service) {
+    AxTrace *t=c; int a; size_t id;
+    if (!next_event(t,"env",3) || !parse_status(t,t->tok[2],0,&a)) return 0;
+    if (!parse_size(t->tok[1],&id)) return diverge(t,"F_TRACE_FORMAT","bad service id");
+    if (id!=service) return diverge(t,"F_REPLAY_DIVERGED","environment query differs from the recording");
+    return a;
+}
 static void rep_send(void *c) { (void)next_event(c,"send",1); }
 
 AxTrace *ax_trace_replay(const unsigned char *trace, size_t trace_length, AxHost display,
@@ -218,9 +230,9 @@ AxHost ax_trace_host(AxTrace *t) {
     memset(&h,0,sizeof h);
     h.context=t;
     if (t->replay) { h.write_text=rep_out; h.entropy=rep_rnd; h.screen_begin=rep_sbeg; h.screen_read=rep_sread;
-                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; }
+                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.offers=rep_offers; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
-           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; }
+           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.offers=rec_offers; }
     return h;   /* every service offered: a missing real service is recorded as its denial */
 }
 

@@ -39,6 +39,7 @@ file <r -1|0|1> <path bytes> <content bytes> write_file: 1 ok, 0 I/O failure, -1
 sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end
+env <service id> <answer 0|1>                offers("Service") (ids in ENVIRONMENT.md)
 end <AxRunStatus> <failure name bytes> <instruction>
 ```
 

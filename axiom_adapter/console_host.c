@@ -186,6 +186,7 @@ static int report(const char *issue,size_t instruction) {
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
     return 1;
 }
+static AxHost console_host(void);
 /* Trace options: record_to / replay_from are open files or NULL (see TRACE.md). */
 typedef struct { FILE *record_to; FILE *replay_from; int keep_secrets; } TraceOptions;
 static int trace_report(const char *issue,size_t event,const char *detail) {
@@ -209,10 +210,7 @@ static int run_file(FILE *file,TraceOptions trace) {
     unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
     if(!bytes) return report(issue,0);
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file};
-#if defined(AX_X11) && !defined(_WIN32)
-    host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
-#endif
+    AxHost host=console_host();
     AxTrace *t=NULL;
     if(trace.record_to) {
         t=ax_trace_record(trace.record_to,host,bytes,n,trace.keep_secrets);
@@ -237,37 +235,59 @@ static int run_file(FILE *file,TraceOptions trace) {
     if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
+/* offers(): refine "callbacks present" with side-effect-free probes. */
+static int offers(void *context,unsigned service) {
+    (void)context;
+    if(service==AX_SERVICE_RND) { unsigned char probe[1]; return entropy(NULL,probe,1); }
+#if defined(AX_X11) && !defined(_WIN32)
+    if(service==AX_SERVICE_SCR) {
+        if(x_display) return 1;
+        Display *d=XOpenDisplay(NULL); if(!d) return 0;
+        XCloseDisplay(d); return 1;
+    }
+#endif
+    return 1;
+}
+static AxHost console_host(void) {
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,offers};
+#if defined(AX_X11) && !defined(_WIN32)
+    host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
+#endif
+    return host;
+}
+static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
 /* --describe: what this host offers, as one JSON object, without running a program.
-   Probes are side-effect free: one entropy byte, opening (not grabbing) the display, isatty. */
+   The same probes answer offers() inside a program. */
 static int describe(void) {
-    unsigned char probe[1];
-    int rnd=entropy(NULL,probe,1);
+    AxHost host=console_host();
 #ifdef _WIN32
     DWORD mode; int tty=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=0;
-    const char *os="windows"; int scr_built=0, scr_ready=0;
+    const char *os="windows";
 #else
     int tty=isatty(STDIN_FILENO);
     const char *os="linux";
-#if defined(AX_X11)
-    int scr_built=1, scr_ready=0;
-    { Display *d=XOpenDisplay(NULL); if(d) { scr_ready=1; XCloseDisplay(d); } }
-#else
-    int scr_built=0, scr_ready=0;
 #endif
+#if defined(AX_X11) && !defined(_WIN32)
+    int scr_built=1;
+#else
+    int scr_built=0;
 #endif
     printf("{\"host\":\"axiom-host\",\"os\":\"%s\",\"formats\":[1,2],\"format2_opcodes\":{\"min\":1,\"max\":%u},"
            "\"limits\":{\"program_bytes\":%lu,\"trace_bytes\":%lu},"
            "\"services\":{"
-           "\"Out\":{\"offered\":true},"
+           "\"Out\":{\"offered\":%s},"
            "\"Rnd\":{\"offered\":%s},"
-           "\"In\":{\"offered\":true,\"terminal\":%s},"
-           "\"In.secret\":{\"offered\":true,\"hidden\":%s},"
-           "\"File\":{\"offered\":true,\"write\":true,\"read\":false},"
+           "\"In\":{\"offered\":%s,\"terminal\":%s},"
+           "\"In.secret\":{\"offered\":%s,\"hidden\":%s},"
+           "\"File\":{\"offered\":%s,\"write\":true,\"read\":false},"
            "\"Scr\":{\"offered\":%s,\"built\":%s}},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
            os,ax_run2_opcode_limit()-1,4ul*1024*1024,256ul*1024*1024,
-           rnd?"true":"false",tty?"true":"false",tty?"true":"false",
-           scr_ready?"true":"false",scr_built?"true":"false");
+           json_bool(ax_host_offers(&host,AX_SERVICE_OUT)),json_bool(ax_host_offers(&host,AX_SERVICE_RND)),
+           json_bool(ax_host_offers(&host,AX_SERVICE_IN)),json_bool(tty),
+           json_bool(ax_host_offers(&host,AX_SERVICE_IN_SECRET)),json_bool(tty),
+           json_bool(ax_host_offers(&host,AX_SERVICE_FILE)),
+           json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built));
     return fflush(stdout)==0 ? 0 : 1;
 }
 #define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"

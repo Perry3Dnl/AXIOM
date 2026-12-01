@@ -119,7 +119,7 @@ OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
  'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
  'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
  'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc')}
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'OFFERS':(57,'ru')}
 BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8}
 REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
 DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
@@ -191,7 +191,8 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle'}
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'offers'}
+SERVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3, 'In': 4, 'In.secret': 5, 'File': 6}   # offers(); 7 reserved for Net
 
 class Compiler:
     def __init__(self, src):
@@ -1029,6 +1030,12 @@ class Compiler:
             F.add('Empty')
         r = sc.code.reg(); sc.code.emit('SAMP', r, xs.reg, n.reg)
         return R(r, xs.t, F, xs.E | n.E | {'@Rnd'})
+    def b_offers(self, e, sc):
+        self.need_args(e, 1); a = e.args[0]
+        if a.kind != 'text' or a.value not in SERVICES:
+            self.err(e.pos, "offers takes a service name: " + ", ".join(f'"{n}"' for n in SERVICES))
+        r = sc.code.reg(); sc.code.emit('OFFERS', r, SERVICES[a.value])
+        return R(r, 'B', set(), {'@Env'})
     def b_shuffle(self, e, sc):
         self.need_args(e, 1); xs = self.expr(e.args[0], sc)
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"shuffle needs a sequence, got {show(xs.t)}")
