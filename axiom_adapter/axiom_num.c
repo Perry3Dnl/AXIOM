@@ -250,3 +250,41 @@ bool axb_shr(AxBig *r, const AxBig *a, uint64_t k) {      /* floor(a / 2^k) */
     }
     r->neg = a->neg; r->n = n + 1; trim(r); return true;
 }
+
+/* ---- modular exponentiation */
+/* r = x mod |m| with 0 <= r < |m| (m != 0); x is consumed. */
+static bool mod_abs(AxBig *r, AxBig *x, const AxBig *mabs) {
+    AxBig q, t; bool ok = axb_divmod_trunc(&q, &t, x, mabs);
+    axb_free(x);
+    if (!ok) return false;
+    axb_free(&q);
+    if (t.neg) { ok = axb_add(r, &t, mabs); axb_free(&t); return ok; }
+    *r = t; return true;
+}
+bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m) {
+    /* b^e mod |m| by square-and-multiply, most significant bit of e first; every intermediate is below m^2. */
+    AxBig mabs, base, acc, t, one;
+    if (!axb_copy(&mabs, m)) return false;
+    mabs.neg = false;
+    if (!axb_copy(&t, b)) { axb_free(&mabs); return false; }
+    if (!mod_abs(&base, &t, &mabs)) { axb_free(&mabs); return false; }
+    if (!axb_from_i64(&one, 1)) { axb_free(&mabs); axb_free(&base); return false; }
+    if (!mod_abs(&acc, &one, &mabs)) { axb_free(&mabs); axb_free(&base); return false; }   /* 1 mod |m|: 0 when |m| = 1 */
+    for (size_t bit = bit_length(e); bit > 0; --bit) {
+        size_t i = bit - 1;
+        if (!axb_mul(&t, &acc, &acc)) goto fail;
+        axb_free(&acc);
+        if (!mod_abs(&acc, &t, &mabs)) goto fail0;
+        if ((e->d[i / 32] >> (i % 32)) & 1u) {
+            if (!axb_mul(&t, &acc, &base)) goto fail;
+            axb_free(&acc);
+            if (!mod_abs(&acc, &t, &mabs)) goto fail0;
+        }
+    }
+    axb_free(&mabs); axb_free(&base);
+    *r = acc; return true;
+fail:
+    axb_free(&acc);
+fail0:
+    axb_free(&mabs); axb_free(&base); return false;
+}

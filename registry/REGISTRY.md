@@ -84,6 +84,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 72 | SHR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
 | 73 | FREAD | `rr` | effect | provisional (claude/project-thread-px62vt) | tested |
 | 74 | SLICE | `rrrr` | sequence | provisional (claude/project-thread-px62vt) | tested |
+| 75 | POWMOD | `rrrr` | arithmetic | provisional (claude/project-thread-1q4a97) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -158,6 +159,7 @@ User-named failures are numbered from 16.
 | `net_recv(port:N) : Text` | !Deny !Io !Range !Parse @Net |
 | `net_send(port:N, message:Text) : B` | !Deny !Io !Range @Net |
 | `offers(service:Text literal) : B` | @Env |
+| `powmod(b:I, e:N, m:I) : N` | !Div0 (b^e mod m, Euclidean (0 <= r < |m|), without building b^e; !Div0 if m is 0; N, and < m for m > 0) |
 | `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
 | `scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]` |  ([s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output) |
 | `scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]` | !Oob (for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)) |
@@ -185,6 +187,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`6753d1e3e2a075567e77d687da9cbb8cc582482caa45dfd7f1737aeedffeec97`
+`06380097cbdb6dcd4bcc43f7e0b5028adc75662d44d5b9fe15d87a63bea72f1d`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

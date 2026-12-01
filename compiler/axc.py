@@ -475,7 +475,13 @@ class Compiler:
         if k == 'bin' and e.op == '%':           # the remainder as its own atom; its bounds are facts (x_bin)
             a, b = self.lin(e.a, sc), self.lin(e.b, sc)
             return atom(('mod', a.key(), b.key())) if a is not None and b is not None else None
+        if k == 'bin' and e.op == '//' and e.b.kind == 'int' and e.b.value >= 2:   # quotient by a constant: facts in x_bin
+            a = self.lin(e.a, sc)
+            return atom(('idiv', a.key(), e.b.value)) if a is not None else None
         if k == 'call' and e.fn == 'len' and len(e.args) == 1: return self.extent(e.args[0], sc)
+        if k == 'call' and e.fn == 'powmod' and len(e.args) == 3:   # its own atom; bounds in b_powmod
+            xs = [self.lin(a, sc) for a in e.args]
+            return atom(('powmod',) + tuple(x.key() for x in xs)) if all(x is not None for x in xs) else None
         if k == 'call' and e.fn in BITOPS and len(e.args) == 2:   # band/bor/xor/shl/shr as their own atom; bounds in bitop()
             a, b = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
             return atom((e.fn, a.key(), b.key())) if a is not None and b is not None else None
@@ -593,7 +599,14 @@ class Compiler:
             if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "divisor of '/' is not proven != 0")
         else:
             if not (isint(a.t) and isint(b.t)): self.err(e.pos, f"'{op}' needs integers, got {show(a.t)} and {show(b.t)}")
-            if op == '//': t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I'; sc.code.emit('IDIV', r, a.reg, b.reg)
+            if op == '//':
+                t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I'; sc.code.emit('IDIV', r, a.reg, b.reg)
+                q, la = self.lin(e, sc), self.lin(e.a, sc)
+                if q is not None and la is not None:   # a // c for a constant c >= 2 (Euclidean: 0 <= a - c*q <= c - 1)
+                    c = e.b.value
+                    sc.facts.add_ge(la - q.scale(c)); sc.facts.add_ge(q.scale(c) - la + const(c - 1))
+                    if sc.facts.ge0(la): sc.facts.add_ge(q)
+                    if sc.facts.ge0(la - const(1)): sc.facts.add_ge(la - q - const(1))   # a >= 1: a // c < a
             else:
                 t = 'N'; sc.code.emit('MOD', r, a.reg, b.reg)
                 m, lb = self.lin(e, sc), self.lin(e.b, sc)
@@ -1155,6 +1168,24 @@ class Compiler:
             if e.fn == 'band' and lb is not None and isN(b): sc.facts.add_ge(lb - m)
             if e.fn == 'shr' and la is not None: sc.facts.add_ge(la - m)
         return R(r, t, a.F | b.F, a.E | b.E)
+    def b_powmod(self, e, sc):
+        """powmod(b, e, m): b^e mod m, Euclidean (0 <= r < |m|), never building b^e. Opcode 75 (provisional).
+        The exponent must be N; !Div0 unless m is proven != 0. Facts: r >= 0, and r <= m - 1 (or -m - 1)."""
+        self.need_args(e, 3)
+        b, x, m = (self.expr(a, sc) for a in e.args)
+        for v in (b, x, m):
+            if v.t is not None and not isint(v.t): self.err(e.pos, f"powmod expects integers, got {show(v.t)}")
+        if x.t is not None and not sub(x.t, 'N'):
+            self.err(e.pos, f"powmod's exponent must be N (not proven >= 0), got {show(x.t)}")
+        F, E = b.F | x.F | m.F, b.E | x.E | m.E
+        r = sc.code.reg(); sc.code.emit('POWMOD', r, b.reg, x.reg, m.reg)
+        lm, lr = self.lin(e.args[2], sc), self.lin(e, sc)
+        if lr is not None:
+            sc.facts.add_ge(lr)
+            if lm is not None and sc.facts.ge0(lm - const(1)): sc.facts.add_ge(lm - const(1) - lr)
+            elif lm is not None and sc.facts.ge0(lm.scale(-1) - const(1)): sc.facts.add_ge(lm.scale(-1) - const(1) - lr)
+        if not sc.facts.ne0(lm): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "modulus of powmod is not proven != 0")
+        return R(r, 'N', F, E)
     def b_band(self, e, sc): return self.bitop(e, sc, 'BAND')
     def b_bor(self, e, sc): return self.bitop(e, sc, 'BOR')
     def b_xor(self, e, sc): return self.bitop(e, sc, 'BXOR')
