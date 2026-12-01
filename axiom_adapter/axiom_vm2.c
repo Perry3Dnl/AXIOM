@@ -739,6 +739,9 @@ void ax_native_stats(uint64_t *entries, uint64_t *bails) { *entries=nat_entries;
 enum { NAT_MAX_PARAMS = 64 };
 static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     const AxNatFn *nf=vm->natfn[fi];
+    /* Native records, closures and ranges allocate nothing; while cells are observed (cost(), a cells
+       budget), a function the interpreter would allocate in is interpreted, so the counts agree. */
+    if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return false;
     int64_t a[NAT_MAX_PARAMS];
     for (uint32_t i=0;i<nf->nparams;i++) {
         if (nf->params[i]=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }

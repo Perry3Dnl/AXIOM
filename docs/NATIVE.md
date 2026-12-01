@@ -11,23 +11,35 @@ axiom_adapter/axiom-host --native ./prog.so prog.axiom
 ```
 
 `AXIOM_NATIVE_STATS=1` makes the host print `{"native":{"functions":F,"entries":E,"bails":B}}` on stderr
-after the run.
+after the run: F functions the engine may enter natively, E entries from the interpreter, B bails.
+`AXNATIVE_CFLAGS` adds C compiler flags (the tests use it to build the libraries with UBSan).
 
 ## What is translated
 
 `axnative.py` reads the program's bytecode (not the source) and translates each function whose every
 instruction is one of `LINT LBOOL MOVE ADD SUB MUL IDIV MOD NEG EQ LT LE NOT EVEN JMP JF JT CALLF RET FAIL
-ASN ASU8 ASI BAND BOR BXOR SHL SHR`, and which calls only other translated functions. A type analysis over
-the bytecode must prove that every register the function reads holds an integer or a Boolean at that
-point (registers that may be unset on some path get a definedness flag). Parameters and results get a
-kind, integer or Boolean, from their uses and from the translated callers.
+ASN ASU8 ASI BAND BOR BXOR SHL SHR REC GET CLOS CALL RANGE LEN IDX`, and which calls only other translated
+functions. A kind analysis over the bytecode must prove the kind of every register the function reads
+(registers that may be unset on some path get a definedness flag). The kinds are:
 
-Lambdas count too: `x -> x * 3 + 1` passed to `until` or `fold` is a function of its own in the bytecode,
-and is translated when it qualifies. The loop that calls it stays interpreted.
+| Kind | Native form |
+|---|---|
+| integer | one int64 |
+| Boolean | one int64, 0 or 1 |
+| record of these, e.g. `{free: N, total: N}` | its fields as separate int64 values; nothing is allocated |
+| function value created in native code, e.g. `x -> x.k + n` | its target is known statically; its captures are separate values, and a call of it is a direct call |
+| range `a..b by k` | (first, step, count); `len` and indexing are arithmetic; no list is built |
 
-Not translated (yet): sequences, text, records, closures created or called inside the function, effects,
-`try`/failure matching inside the function (the caller can still match a failure: see below), `cost`,
-`budget`, rationals.
+Parameter and result kinds come from the body's own uses and from the translated callers. So the loop
+that `until`, `fold` or a comprehension compiles to, together with its lambdas and its record state, runs
+as plain machine code: GPT's `until` version of N-Queens allocates nothing natively.
+
+The engine enters native code only at functions whose parameters and result are integers or Booleans.
+Functions that take or return records or function values are only called from other native code.
+
+Not translated (yet): sequences other than ranges (`[...]`, `++`, `grow`, `scatter` tables), text,
+`==` on records, effects, failure matching inside the function (`try`; the caller can still match a
+failure: see below), `cost`, `budget`, rationals.
 
 ## Why the meaning cannot change
 
@@ -50,6 +62,10 @@ outcome that the interpreter would decide differently, because of one rule: **an
   jump. So `cost(f).steps` is identical, and a step budget runs out at the same step (native code bails
   just before the step that needs a budget check; the interpreter takes it). While a time budget is
   active, native code is not used, because the clock is read every 1024 steps.
+- Native records, function values and ranges allocate nothing, where the interpreter allocates cells.
+  While cells are observed (inside `cost()`, or under a cells budget), a function the interpreter would
+  allocate in is not entered natively, so `cost(f).cells` and cells budgets are identical. A range longer
+  than the interpreter's sequence limit (2^28 items) bails.
 - The library embeds the complete program bytes. The host refuses a library made from other bytes
   (`F_NATIVE_MISMATCH`), and the engine also ignores such a module.
 
@@ -77,12 +93,14 @@ python3 compiler/tests/test_native.py axiom_adapter/axiom-host [--fuzz N] [--see
 ```
 
 Every program runs interpreted and native, and stdout, stderr and the exit status must be identical:
-targeted programs (overflow into big integers, Euclidean `//` and `%`, shifts past 63 bits, bitwise
+targeted programs (`until` with a record state, `fold` over ranges with integer and record accumulators,
+nested records, a function value passed to a definition, a range sum past int64, a range past the
+sequence limit, `cost` and cells budgets around allocating code, `!Bound`, overflow into big integers, Euclidean `//` and `%`, shifts past 63 bits, bitwise
 operations on negatives, Boolean parameters and results, mutual recursion, `need`, `!Div0`, a user failure
 matched by the caller, `cost` step counts, a step budget that runs out at exactly the same step, a time
-budget, the depth limit), random integer programs with literals near 2^63 (60 by default; results cross
-int64 often, so both paths run), every runnable conformance case, the challenge solvers, N-Queens against
-the known counts, and the refusal of a mismatched library. The test also checks that native code really
+budget, the depth limit), random integer programs with literals near 2^63, folds over ranges and `until`
+loops with record states (60 by default; results cross int64 often, so both paths run), every runnable conformance case, the challenge solvers, N-Queens against
+the known counts (both versions), and the refusal of a mismatched library. The test also checks that native code really
 ran (entries and bails), so a pass cannot come from everything silently staying interpreted.
 
 ## Measurements (2026-12-01, Linux sandbox, gcc, best of 3)
@@ -104,6 +122,9 @@ one; the same two-function shape written by hand in C takes 0.80 s. The rest, ab
 the price of exact semantics: overflow checks, the step count, the depth and stack checks. Removing all of
 them (unsafe, measured only) gives 0.95 s.
 
+The same count written with `until` and a record state `{free, total}` (one function, no mirror symmetry,
+so about twice the nodes): N = 12 in 0.011 s native vs 0.81 s interpreted, N = 15 in 2.2 s native.
+
 The Euler solvers (14, 72, 78, 301) mostly use lists, records, `grow`, `fold` and `until`, which stay
 interpreted, so only their small integer lambdas run natively. Euler 301's brute force over 2^24 values
 runs in 2.7 s instead of 4.7 s; Euler 14, 72 and 78 are unchanged within noise (each native entry costs a
@@ -111,9 +132,7 @@ runs in 2.7 s instead of 4.7 s; Euler 14, 72 and 78 are unchanged within noise (
 
 ## Next steps
 
-1. Closures created and called in the same function (the loops of `until`/`fold`/`grow`), so a whole loop
-   is native, with records of integers kept as separate machine values.
-2. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
+1. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
    rule for anything that does not fit.
-3. Facts from the checker (bounds proven by `need`, ranges, `N`) to remove overflow checks where the
+2. Facts from the checker (bounds proven by `need`, ranges, `N`) to remove overflow checks where the
    bytecode alone cannot prove them.

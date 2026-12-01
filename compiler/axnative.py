@@ -1,24 +1,28 @@
-"""axnative: a native realization of an AXIOM program's integer functions (docs/NATIVE.md).
+"""axnative: a native realization of an AXIOM program's integer code (docs/NATIVE.md).
 
 Usage: python3 compiler/axnative.py program.axiom -o lib.so [--c out.c] [--cc CC] [--report]
        python3 compiler/axnative.py program.axiom --c out.c        (only write the C source)
 Then:  axiom-host --native lib.so program.axiom
 
-It reads a validated format-2 program (the bytes axc wrote) and translates every function that only
-computes with integers and Booleans into C: arithmetic, comparisons, bitwise operations, jumps, direct
-calls between such functions, need/fail, and the N/U8/I representation checks. The meaning never
-changes, because native code may only take the shortcut, never decide an outcome:
+It reads a validated format-2 program (the bytes axc wrote) and translates into C every function whose
+values are integers, Booleans, records of those, function values (closures) created in native code, and
+integer ranges (a..b by k): arithmetic, comparisons, bitwise operations, jumps, direct calls, calls of
+function values (the loops of until and fold), need/fail and the N/U8/I checks. Records, function
+values and ranges never exist as heap objects: a record is its fields, a function value is its target
+and captures, a range is (first, step, count), each kept as separate int64 machine values.
+The meaning never changes, because native code may only take the shortcut, never decide an outcome:
 - values are int64; an operation whose exact result does not fit bails, and so does every failure;
 - a bail abandons the whole native call and the engine interprets that call from its start (pure
   functions: nothing to undo), so results beyond int64 and failures come from the interpreter;
-- steps are counted exactly like the interpreter does, so cost() and budgets agree.
-A function is translated only if a type analysis of its bytecode proves every register it reads holds
-an integer or a Boolean at that point; anything else (sequences, text, records, closures, effects,
-calls to other functions) keeps it interpreted. Library format: axiom_adapter/axiom_native.h.
+- steps are counted exactly like the interpreter does, so cost() and budgets agree; functions that
+  would allocate in the interpreter (records, closures, ranges) are not entered natively while cells
+  are observed (cost() or a cells budget), so the cell counts agree too.
+A function is translated only if a type analysis of its bytecode proves the kind of every register it
+reads; anything else (text, general sequences, effects, failure matching, calls into interpreted
+functions) keeps it interpreted. Library format: axiom_adapter/axiom_native.h.
 """
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,26 +32,99 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import flow  # noqa: E402  (format-2 decoder shared with tools/flow.py)
 
-U, I, B, X = 1, 2, 4, 8          # type bits: undefined, integer (int64), Boolean, anything else
 INT64_MIN, INT64_MAX = -(1 << 63), (1 << 63) - 1
-MAX_PARAMS = 64                  # NAT_MAX_PARAMS in axiom_vm2.c
+MAX_PARAMS = 64                  # NAT_MAX_PARAMS in axiom_vm2.c (entry functions only)
+MAX_SEQ = 1 << 28                # the interpreter's largest sequence
+AXN_ALLOCATES = 1                # AxNatFn.flags
+
+# Kinds. BOT: nothing known yet (optimistic start). TOP: conflicting kinds (not translatable).
+# Concrete: 'i' integer, 'b' Boolean, ('rec', ((name, kind), ...)) sorted by name,
+# ('clo', function, (capture kinds...)), ('rng',) an integer range.
+BOT, TOP, I, B, RNG = 'bot', 'top', 'i', 'b', ('rng',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN'}
+                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN',
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX'}
+ALLOCATING = {'REC', 'CLOS', 'RANGE'}
+
+
+def join(a, b):
+    if a == BOT:
+        return b
+    if b == BOT or a == b:
+        return a
+    return TOP
+
+
+def concrete(k):
+    """A kind with no BOT or TOP inside."""
+    if k in (BOT, TOP):
+        return False
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return all(concrete(v) for _, v in k[1])
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return all(concrete(v) for v in k[2])
+    return True
+
+
+def compose(parts, make):
+    """A compound kind from component kinds: TOP if any is TOP, BOT if any is BOT."""
+    if any(p == TOP for p in parts):
+        return TOP
+    if any(p == BOT for p in parts):
+        return BOT
+    return make()
+
+
+def nslots(k):
+    if k in (I, B):
+        return 1
+    if k == RNG:
+        return 3
+    if k[0] == 'rec':
+        return sum(nslots(v) for _, v in k[1])
+    if k[0] == 'clo':
+        return sum(nslots(v) for v in k[2])
+    raise AssertionError(k)
+
+
+def field(k, name):
+    """(offset, kind) of a record field, or None."""
+    off = 0
+    for n, v in k[1]:
+        if n == name:
+            return off, v
+        off += nslots(v)
+    return None
+
+
+def show(k):
+    if k in (I, B):
+        return {I: 'Int', B: 'Bool'}[k]
+    if k == RNG:
+        return 'Range'
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return f'fn{k[1]}(' + ', '.join(show(v) for v in k[2]) + ')'
+    return k
 
 
 class Func:
     def __init__(self, index, nparams, nregs, ins):
         self.index, self.nparams, self.nregs, self.ins = index, nparams, nregs, ins
-        self.ok = True
-        self.why = ''
-        self.params = [0] * nparams   # type bits per parameter (joined from hints and native callers)
-        self.ret = 0                  # type bits of the result
+        self.ok, self.why = True, ''
+        self.params = [BOT] * nparams
+        self.hint = [BOT] * nparams    # from the body's own scalar uses of each parameter
+        self.ret = BOT
+        self.regkind = {}              # final: one kind per register
+        self.need_def = set()          # final: registers that may be read while unset
+        self.allocates = False
 
 
 def decode(data):
-    """Like flow.decode, but keeping each function's register count."""
+    """flow.decode, plus each function's register count and the constant texts."""
     ops = flow.load_ops()
     funcs, entry, consts, annex = flow.decode(data, ops)
     r = flow.Reader(data, 4)
@@ -61,197 +138,45 @@ def decode(data):
         nparams, nregs, n = r.uv(), r.uv(), r.uv()
         r.take(n)
         out.append(Func(i, nparams, nregs, funcs[i][1]))
-    return out, annex
+    return out, consts, annex
 
 
 def reads(name, a):
-    """(register, required type or None for 'same as the other', role) for each register read."""
-    if name in ARITH:
+    """(register, required kind or None for any) for each register an instruction reads."""
+    if name in ARITH or name in ('LT', 'LE'):
         return [(a[1], I), (a[2], I)]
     if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI'):
         return [(a[1], I)]
-    if name in ('LT', 'LE'):
-        return [(a[1], I), (a[2], I)]
     if name == 'EQ':
         return [(a[1], None), (a[2], None)]
     if name == 'NOT':
         return [(a[1], B)]
     if name in ('JF', 'JT'):
         return [(a[0], B)]
-    if name == 'MOVE':
+    if name in ('MOVE', 'GET', 'LEN'):
         return [(a[1], None)]
     if name == 'RET':
         return [(a[0], None)]
     if name == 'CALLF':
         return [(r, None) for r in a[2]]
+    if name == 'CALL':
+        return [(a[1], None)] + [(r, None) for r in a[2]]
+    if name == 'CLOS':
+        return [(r, None) for r in a[2]]
+    if name == 'REC':
+        return [(r, None) for _, r in a[1]]
+    if name == 'RANGE':
+        return [(a[1], I), (a[2], I), (a[3], I)]
+    if name == 'IDX':
+        return [(a[1], None), (a[2], I)]
     return []
 
 
-def single(t):
-    return t in (I, B)
+def writes(name, a):
+    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+        return None
+    return a[0]
 
-
-class Analysis:
-    def __init__(self, funcs):
-        self.funcs = funcs
-        self.by_index = {f.index: f for f in funcs}
-
-    def reject(self, f, why):
-        if f.ok:
-            f.ok, f.why = False, why
-            return True
-        return False
-
-    def screen(self):
-        for f in self.funcs:
-            if f.nparams > MAX_PARAMS:
-                self.reject(f, 'too many parameters')
-            for at, e, a in f.ins:
-                n = e['name']
-                if n not in SUPPORTED:
-                    self.reject(f, f'uses {n}')
-
-    def hints(self):
-        """Parameter kinds from how the body uses them (directly or through MOVE copies)."""
-        for f in self.funcs:
-            if not f.ok:
-                continue
-            origin = {r: {r} for r in range(f.nparams)}
-            for _ in range(3):          # copies of copies
-                for at, e, a in f.ins:
-                    if e['name'] == 'MOVE' and a[1] in origin:
-                        origin.setdefault(a[0], set()).update(origin[a[1]])
-            for at, e, a in f.ins:
-                for reg, need in reads(e['name'], a):
-                    if need is not None and reg in origin:
-                        for p in origin[reg]:
-                            f.params[p] |= need
-
-    def run(self):
-        self.screen()
-        self.hints()
-        changed = True
-        while changed:
-            changed = False
-            for f in self.funcs:
-                if f.ok:
-                    changed |= self.flow(f, final=False)
-            for f in self.funcs:       # a native function may only call native functions
-                if f.ok:
-                    for at, e, a in f.ins:
-                        if e['name'] == 'CALLF':
-                            g = self.by_index.get(a[1])
-                            if g is None or not g.ok:
-                                changed |= self.reject(f, f'calls interpreted function {a[1]}')
-                            elif len(a[2]) != g.nparams:
-                                changed |= self.reject(f, 'arity')
-        for f in self.funcs:
-            if f.ok:
-                f.params = [p if p else I for p in f.params]   # unused parameter: accept an integer
-                if not all(single(p) for p in f.params):
-                    self.reject(f, 'a parameter is used both as integer and Boolean')
-        # rejecting one function can make its callers ineligible; repeat the final check to a fixpoint
-        changed = True
-        while changed:
-            changed = False
-            for f in self.funcs:
-                if f.ok:
-                    for at, e, a in f.ins:
-                        if e['name'] == 'CALLF' and not self.by_index[a[1]].ok:
-                            changed |= self.reject(f, f'calls interpreted function {a[1]}')
-            for f in self.funcs:
-                if f.ok and not self.flow(f, final=True):
-                    changed = True
-        return [f for f in self.funcs if f.ok]
-
-    def flow(self, f, final):
-        """Forward type analysis over f's bytecode. Not final: grow parameter/result kinds (returns
-        True if something changed). Final: verify with fixed kinds, record per-read facts for codegen,
-        reject f on any read that is not provably an integer or a Boolean (returns False then)."""
-        ins = f.ins
-        pos = {at: k for k, (at, e, a) in enumerate(ins)}
-        start = [U] * f.nregs
-        for p in range(f.nparams):
-            start[p] = f.params[p] if f.params[p] else (I if final else 0)
-        states = [None] * len(ins)
-        states[0] = start
-        work = [0]
-        changed = False
-        f.need_def = set()
-        while work:
-            k = work.pop()
-            st = list(states[k])
-            at, e, a = ins[k]
-            n = e['name']
-            succ = []
-            # reads
-            for reg, need in reads(n, a):
-                t = st[reg]
-                if t & X:
-                    if final:
-                        return not self.reject(f, f'register {reg} may hold a non-integer at {at}')
-                    continue
-                if need is not None and t & ~U & ~need and t & ~U:
-                    if final:
-                        return not self.reject(f, f'register {reg} has the wrong kind at {at}')
-                if final and t & U:
-                    f.need_def.add(reg)
-            if n == 'EQ':
-                ta, tb = st[a[1]] & ~U, st[a[2]] & ~U
-                if final and (not single(ta) or ta != tb):
-                    return not self.reject(f, f'== on mixed kinds at {at}')
-            if n == 'CALLF':
-                g = self.by_index.get(a[1])
-                if g is not None and g.ok and len(a[2]) == g.nparams:
-                    for p, reg in enumerate(a[2]):
-                        t = st[reg] & ~U
-                        if final:
-                            if t and t != g.params[p]:
-                                return not self.reject(f, f'argument {p} of call at {at} has the wrong kind')
-                        elif t & ~g.params[p] and not t & X:
-                            g.params[p] |= t; changed = True
-            if n == 'RET':
-                t = st[a[0]] & ~U
-                if not final and t & ~f.ret:
-                    f.ret |= t; changed = True
-                if final and (not single(f.ret if f.ret else I) or (t and t != (f.ret or I))):
-                    return not self.reject(f, 'result kind')
-            # writes
-            if n == 'LINT':
-                st[a[0]] = I
-            elif n == 'LBOOL':
-                st[a[0]] = B
-            elif n == 'MOVE':
-                st[a[0]] = st[a[1]]
-            elif n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI'):
-                st[a[0]] = I
-            elif n in ('EQ', 'LT', 'LE', 'NOT', 'EVEN'):
-                st[a[0]] = B
-            elif n == 'CALLF':
-                g = self.by_index.get(a[1])
-                st[a[0]] = (g.ret if g.ret else (I if final else 0)) if g is not None and g.ok else X
-            # successors
-            if n == 'JMP':
-                succ = [pos[a[0]]]
-            elif n in ('JF', 'JT'):
-                succ = [pos[a[1]], k + 1]
-            elif n in ('RET', 'FAIL'):
-                succ = []
-            else:
-                succ = [k + 1]
-            for s in succ:
-                if s >= len(ins):
-                    continue
-                if states[s] is None:
-                    states[s] = st; work.append(s)
-                else:
-                    merged = [x | y for x, y in zip(states[s], st)]
-                    if merged != states[s]:
-                        states[s] = merged; work.append(s)
-        return True if final else changed
-
-
-# ---------------------------------------------------------------- C generation
 
 PRELUDE = r'''/* Generated by compiler/axnative.py from an AXIOM program. Do not edit: regenerate.
    Every function computes on int64 and bails (axn_bail) whenever the exact result would differ;
@@ -324,84 +249,408 @@ static inline int64_t axn_shr(AxNatCtx *c, int64_t a, int64_t k) {
 }
 static inline int64_t axn_asn(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0)) axn_bail(c); return a; }
 static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 || a > 255)) axn_bail(c); return a; }
+/* a..b by k as (first, step, count), as RANGE: k <= 0 is !Range; more than 2^28 items is the
+   interpreter's sequence limit; both bail. No list is built. */
+static inline void axn_range(AxNatCtx *c, int64_t lo, int64_t hi, int64_t k, int64_t *first, int64_t *step, int64_t *count) {
+    if (AXN_UNLIKELY(k <= 0)) axn_bail(c);
+    uint64_t n = lo > hi ? 0 : ((uint64_t)hi - (uint64_t)lo) / (uint64_t)k + 1;
+    if (AXN_UNLIKELY(n > (UINT64_C(1) << 28))) axn_bail(c);
+    *first = lo; *step = k; *count = (int64_t)n;
+}
+/* xs[i] of a range: !Oob unless 0 <= i < count. */
+static inline int64_t axn_idx(AxNatCtx *c, int64_t first, int64_t step, int64_t count, int64_t i) {
+    if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)count)) axn_bail(c);
+    return (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step);
+}
 '''
 
+
+MAX_KIND_DEPTH = 6
+
+
+def depth(k):
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return 1 + max((depth(v) for _, v in k[1]), default=0)
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return 1 + max((depth(v) for v in k[2]), default=0)
+    return 0
+
+
+def bounded(k):
+    return TOP if k not in (BOT, TOP) and depth(k) > MAX_KIND_DEPTH else k
+
+
+class Analysis:
+    def __init__(self, funcs, consts):
+        self.funcs, self.consts = funcs, consts
+        self.by_index = {f.index: f for f in funcs}
+
+    def reject(self, f, why):
+        if f.ok:
+            f.ok, f.why = False, why
+            return True
+        return False
+
+    def screen(self):
+        for f in self.funcs:
+            for at, e, a in f.ins:
+                if e['name'] not in SUPPORTED:
+                    self.reject(f, f"uses {e['name']}")
+                    break
+
+    def hints(self):
+        """Scalar parameter kinds from how the body itself uses them (directly or through copies)."""
+        for f in self.funcs:
+            if not f.ok:
+                continue
+            origin = {r: {r} for r in range(f.nparams)}
+            for _ in range(3):
+                for at, e, a in f.ins:
+                    if e['name'] == 'MOVE' and a[1] in origin:
+                        origin.setdefault(a[0], set()).update(origin[a[1]])
+            for at, e, a in f.ins:
+                for reg, want in reads(e['name'], a):
+                    if want is not None and reg in origin:
+                        for p in origin[reg]:
+                            f.hint[p] = join(f.hint[p], want)
+
+    def run(self):
+        self.screen()
+        self.hints()
+        for f in self.funcs:
+            f.params = list(f.hint)
+        for _ in range(1000):
+            changed = False
+            for f in self.funcs:
+                if f.ok:
+                    changed |= self.flow(f, final=False)
+            if not changed:
+                # Parameters nothing constrains: integers. First only in functions that no translatable
+                # function refers to (entries from the interpreter), whose kinds then propagate to the
+                # functions they call; only if that is not enough, everywhere.
+                referenced = {a[1] for g in self.funcs if g.ok for at, e, a in g.ins
+                              if e['name'] in ('CALLF', 'CLOS')}
+                for scope in ('entries', 'all'):
+                    for f in self.funcs:
+                        if f.ok and BOT in f.params and (scope == 'all' or f.index not in referenced):
+                            f.params = [I if p == BOT else p for p in f.params]
+                            changed = True
+                    if changed:
+                        break
+            if not changed:
+                break
+        for f in self.funcs:
+            if not f.ok:
+                continue
+            f.params = [I if p == BOT else p for p in f.params]
+            if f.ret == BOT:
+                f.ret = I               # never returns normally: any kind will do
+            bad = [p for p, k in enumerate(f.params) if not concrete(k)]
+            if bad:
+                self.reject(f, f'parameter {bad[0]} has no single kind')
+            elif not concrete(f.ret):
+                self.reject(f, 'the result has no single kind')
+        changed = True
+        while changed:
+            changed = False
+            for f in self.funcs:
+                if f.ok and not self.flow(f, final=True):
+                    changed = True
+        changed = True
+        while changed:
+            changed = False
+            for f in self.funcs:
+                if f.ok and not f.allocates:
+                    for at, e, a in f.ins:
+                        n = e['name']
+                        g = None
+                        if n == 'CALLF':
+                            g = self.by_index[a[1]]
+                        elif n == 'CALL':
+                            g = self.by_index[f.regkind[a[1]][1]]
+                        if n in ALLOCATING or (g is not None and g.allocates):
+                            f.allocates = changed = True
+                            break
+        return [f for f in self.funcs if f.ok]
+
+    def flow(self, f, final):
+        """Forward kind analysis of f's bytecode. Not final: grow the kinds of parameters (from native
+        call sites) and of results; returns True if anything grew. Final: verify against the fixed
+        kinds and record each register's kind; on any doubt reject f and return False."""
+        ins = f.ins
+        pos = {at: k for k, (at, e, a) in enumerate(ins)}
+        init = [(f.params[p], False) for p in range(f.nparams)] + [(BOT, True)] * (f.nregs - f.nparams)
+        states = [None] * len(ins)
+        states[0] = init
+        work = [0]
+        changed = False
+        need_def = set()
+        written = {}
+
+        def fail(why):
+            return not self.reject(f, why)
+
+        def bind(g, p, k):
+            nonlocal changed
+            new = bounded(join(g.params[p], k))
+            if new != g.params[p]:
+                g.params[p] = new
+                changed = True
+
+        while work:
+            k = work.pop()
+            st = list(states[k])
+            at, e, a = ins[k]
+            n = e['name']
+            if final:
+                for reg, want in reads(n, a):
+                    kind, und = st[reg]
+                    if kind in (BOT, TOP):
+                        return fail(f'register {reg} has no single kind at {at}')
+                    if want is not None and kind != want:
+                        return fail(f'register {reg} is {show(kind)}, not {show(want)}, at {at}')
+                    if und:
+                        need_def.add(reg)
+            out = None
+            kind = lambda r: st[r][0]
+            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI'):
+                out = I
+                if final and n == 'LEN' and kind(a[1]) != RNG:
+                    return fail(f'len of {show(kind(a[1]))} at {at}')
+                if final and n == 'IDX' and kind(a[1]) != RNG:
+                    return fail(f'indexing {show(kind(a[1]))} at {at}')
+            elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
+                out = B
+                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B)):
+                    return fail(f'== on {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
+            elif n == 'MOVE':
+                out = kind(a[1])
+            elif n == 'RANGE':
+                out = RNG
+            elif n == 'REC':
+                parts = [kind(r) for _, r in a[1]]
+                names = [self.consts[c] for c, _ in a[1]]
+                out = bounded(compose(parts, lambda: ('rec', tuple(sorted(zip(names, parts))))))
+            elif n == 'GET':
+                rk, name = kind(a[1]), self.consts[a[2]]
+                if isinstance(rk, tuple) and rk[0] == 'rec' and field(rk, name) is not None:
+                    out = field(rk, name)[1]
+                elif rk == BOT:
+                    out = BOT
+                else:
+                    if final:
+                        return fail(f'field {name} of {show(rk)} at {at}')
+                    out = TOP
+            elif n == 'CLOS':
+                parts = [kind(r) for r in a[2]]
+                out = bounded(compose(parts, lambda: ('clo', a[1], tuple(parts))))
+            elif n in ('CALLF', 'CALL'):
+                if n == 'CALLF':
+                    target, pre = a[1], []
+                else:
+                    ck = kind(a[1])
+                    if not (isinstance(ck, tuple) and ck[0] == 'clo'):
+                        if final:
+                            return fail(f'calls {show(ck)} at {at}')
+                        target = None
+                    else:
+                        target, pre = ck[1], list(ck[2])
+                g = self.by_index.get(target) if target is not None else None
+                if g is None or not g.ok:
+                    if final:
+                        return fail(f'calls interpreted function {target} at {at}')
+                    out = TOP if target is not None else BOT
+                else:
+                    args = pre + [kind(r) for r in a[2]]
+                    if len(args) != g.nparams:
+                        return fail(f'arity at {at}')
+                    for p, ak in enumerate(args):
+                        if final:
+                            if ak != g.params[p]:
+                                return fail(f'argument {p} of the call at {at} is {show(ak)}, '
+                                            f'function {g.index} takes {show(g.params[p])}')
+                        elif ak != BOT:
+                            bind(g, p, ak)
+                    out = g.ret
+            elif n == 'RET':
+                rk = kind(a[0])
+                if final:
+                    if rk != f.ret:
+                        return fail(f'returns {show(rk)} and {show(f.ret)}')
+                else:
+                    new = bounded(join(f.ret, rk))
+                    if new != f.ret:
+                        f.ret = new
+                        changed = True
+            d = writes(n, a)
+            if d is not None:
+                st[d] = (out, False)
+                if final:
+                    written[d] = join(written.get(d, BOT), out)
+            if n == 'JMP':
+                succ = [pos[a[0]]]
+            elif n in ('JF', 'JT'):
+                succ = [pos[a[1]], k + 1]
+            elif n in ('RET', 'FAIL'):
+                succ = []
+            else:
+                succ = [k + 1]
+            for s in succ:
+                if s >= len(ins):
+                    continue
+                if states[s] is None:
+                    states[s] = st
+                    work.append(s)
+                else:
+                    merged = [(join(x[0], y[0]), x[1] or y[1]) for x, y in zip(states[s], st)]
+                    if merged != states[s]:
+                        states[s] = merged
+                        work.append(s)
+        if not final:
+            return changed
+        # one kind per register over the whole function (its C variables)
+        regkind = dict(written)
+        for st in states:
+            if st is None:
+                continue
+            for r, (kd, _) in enumerate(st):
+                if kd != BOT:
+                    regkind[r] = join(regkind.get(r, BOT), kd)
+        for r, kd in regkind.items():
+            if not concrete(kd):
+                return fail(f'register {r} holds different kinds')
+        f.regkind, f.need_def = regkind, need_def
+        return True
+
+
+# ---------------------------------------------------------------- C generation
 
 def c_lit(v):
     return '(-INT64_MAX - 1)' if v == INT64_MIN else f'INT64_C({v})'
 
 
-def gen_function(f, funcs_by_index):
-    ins = f.ins
+def ctype(k):
+    n = nslots(k)
+    return 'int64_t' if n <= 1 else f'axn_r{n}'
+
+
+def slots(r, k):
+    return [f'r{r}_{j}' for j in range(nslots(k))]
+
+
+def signature(f):
+    params = ['AxNatCtx *c', 'uint32_t depth']
+    for p in range(f.nparams):
+        params += [f'int64_t {v}' for v in slots(p, f.params[p])]
+    return f'static {ctype(f.ret)} f{f.index}({", ".join(params)})'
+
+
+def gen_function(f, by_index, consts):
+    ins, K = f.ins, f.regkind
     targets = set()
     for at, e, a in ins:
         if e['name'] == 'JMP':
             targets.add(a[0])
         elif e['name'] in ('JF', 'JT'):
             targets.add(a[1])
-    params = ', '.join(['AxNatCtx *c', 'uint32_t depth'] + [f'int64_t r{p}' for p in range(f.nparams)])
-    out = [f'static int64_t f{f.index}({params}) {{']
-    locs = [f'r{r}' for r in range(f.nparams, f.nregs)]
-    used = set()
-    for at, e, a in ins:
-        for reg, _ in reads(e['name'], a):
-            used.add(reg)
-        if e['name'] in ('LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'CALLF',
-                         'ASN', 'ASU8', 'ASI') or e['name'] in ARITH:
-            used.add(a[0])
-    locs = [f'r{r} = 0' for r in range(f.nparams, f.nregs) if r in used]
-    if locs:
-        out.append('    int64_t ' + ', '.join(locs) + ';')
-    flags = sorted(r for r in f.need_def if r >= f.nparams)
-    if flags:
-        out.append('    unsigned char ' + ', '.join(f'd{r} = 0' for r in flags) + ';')
+    out = [signature(f) + ' {']
+    locs = [v for r in sorted(K) if r >= f.nparams for v in slots(r, K[r])]
+    for i in range(0, len(locs), 12):
+        out.append('    int64_t ' + ', '.join(f'{v} = 0' for v in locs[i:i + 12]) + ';')
+    flagged = sorted(r for r in f.need_def if r >= f.nparams)
+    if flagged:
+        out.append('    unsigned char ' + ', '.join(f'd{r} = 0' for r in flagged) + ';')
     out.append('    AXN_ENTER(c, depth);')
 
+    def V(r):
+        return slots(r, K[r])
+
     def chk(regs):
-        return ''.join(f'if (AXN_UNLIKELY(!d{r})) axn_bail(c); ' for r in regs if r in f.need_def and r >= f.nparams)
+        return ''.join(f'if (AXN_UNLIKELY(!d{r})) axn_bail(c); ' for r in dict.fromkeys(regs) if r in flagged)
 
     def setd(r):
-        return f' d{r} = 1;' if r in f.need_def and r >= f.nparams else ''
+        return f' d{r} = 1;' if r in flagged else ''
+
+    def assign(d, vals):
+        """d's slots = vals, reading every value before writing any (d may be a source)."""
+        dst = V(d)
+        assert len(dst) == len(vals), (d, dst, vals)
+        if not dst:
+            return setd(d).strip()
+        if len(dst) == 1:
+            return f'{dst[0]} = {vals[0]};' + setd(d)
+        tmp = ' '.join(f'int64_t t{j} = {v};' for j, v in enumerate(vals))
+        put = ' '.join(f'{x} = t{j};' for j, x in enumerate(dst))
+        return f'{{ {tmp} {put} }}' + setd(d)
+
+    def call(d, g, args):
+        n = nslots(g.ret)
+        expr = f'f{g.index}(' + ', '.join(['c', 'depth + 1'] + args) + ')'
+        if n <= 1:
+            return assign(d, [expr] if n == 1 else []) if n == 1 else f'(void){expr};' + setd(d)
+        return f'{{ axn_r{n} t = {expr}; ' + ' '.join(f'{x} = t.v[{j}];' for j, x in enumerate(V(d))) + ' }' + setd(d)
 
     binop = {'ADD': 'axn_add(c, {}, {})', 'SUB': 'axn_sub(c, {}, {})', 'MUL': 'axn_mul(c, {}, {})',
              'IDIV': 'axn_idiv(c, {}, {})', 'MOD': 'axn_mod(c, {}, {})', 'BAND': '({} & {})',
              'BOR': '({} | {})', 'BXOR': '({} ^ {})', 'SHL': 'axn_shl(c, {}, {})', 'SHR': 'axn_shr(c, {}, {})',
              'EQ': '({} == {})', 'LT': '({} < {})', 'LE': '({} <= {})'}
     unop = {'NEG': 'axn_neg(c, {})', 'NOT': '(!{})', 'EVEN': '(!({} & 1))', 'ASN': 'axn_asn(c, {})',
-            'ASU8': 'axn_asu8(c, {})', 'ASI': '{}', 'MOVE': '{}'}
-    for k, (at, e, a) in enumerate(ins):
+            'ASU8': 'axn_asu8(c, {})', 'ASI': '{}'}
+    for at, e, a in ins:
         n = e['name']
-        line = ''
         if at in targets:
             out.append(f'L{at}:;')
         pre = chk([reg for reg, _ in reads(n, a)])
         if n == 'LINT' and not INT64_MIN <= a[1] <= INT64_MAX:
             line = 'axn_bail(c);   /* a literal beyond int64: the interpreter takes it from here */'
         elif n == 'LINT':
-            line = f'r{a[0]} = {c_lit(a[1])};' + setd(a[0])
+            line = assign(a[0], [c_lit(a[1])])
         elif n == 'LBOOL':
-            line = f'r{a[0]} = {1 if a[1] else 0};' + setd(a[0])
+            line = assign(a[0], ['1' if a[1] else '0'])
         elif n in binop:
-            line = f'r{a[0]} = ' + binop[n].format(f'r{a[1]}', f'r{a[2]}') + ';' + setd(a[0])
+            line = assign(a[0], [binop[n].format(V(a[1])[0], V(a[2])[0])])
         elif n in unop:
-            if n == 'MOVE' and a[1] in f.need_def and a[1] >= f.nparams and a[0] in f.need_def and a[0] >= f.nparams:
-                pre = ''   # an undefined value may be copied; the flag travels with it
-                line = f'r{a[0]} = r{a[1]}; d{a[0]} = d{a[1]};'
+            line = assign(a[0], [unop[n].format(V(a[1])[0])])
+        elif n == 'MOVE':
+            if a[1] in flagged and a[0] in flagged:
+                pre = ''   # an unset value may be copied; its flag travels with it
+                line = assign(a[0], V(a[1])) + f' d{a[0]} = d{a[1]};'
             else:
-                line = f'r{a[0]} = ' + unop[n].format(f'r{a[1]}') + ';' + setd(a[0])
+                line = assign(a[0], V(a[1]))
+        elif n == 'REC':
+            src = {consts[c]: r for c, r in a[1]}
+            line = assign(a[0], [v for name, _ in K[a[0]][1] for v in V(src[name])])
+        elif n == 'GET':
+            off, fk = field(K[a[1]], consts[a[2]])
+            line = assign(a[0], V(a[1])[off:off + nslots(fk)])
+        elif n == 'CLOS':
+            line = assign(a[0], [v for r in a[2] for v in V(r)])
+        elif n == 'CALLF':
+            line = call(a[0], by_index[a[1]], [v for r in a[2] for v in V(r)])
+        elif n == 'CALL':
+            line = call(a[0], by_index[K[a[1]][1]], V(a[1]) + [v for r in a[2] for v in V(r)])
+        elif n == 'RANGE':
+            d = V(a[0])
+            line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
+                    + setd(a[0]))
+        elif n == 'LEN':
+            line = assign(a[0], [V(a[1])[2]])
+        elif n == 'IDX':
+            s = V(a[1])
+            line = assign(a[0], [f'axn_idx(c, {s[0]}, {s[1]}, {s[2]}, {V(a[2])[0]})'])
         elif n in ('JMP', 'JF', 'JT'):
             tgt = a[0] if n == 'JMP' else a[1]
             back = 'AXN_STEP(c); ' if tgt < at else ''
             go = f'{{ {back}goto L{tgt}; }}'
-            if n == 'JMP':
-                line = go
-            else:
-                line = f'if ({"!" if n == "JF" else ""}r{a[0]}) {go}'
-        elif n == 'CALLF':
-            args = ', '.join(['c', 'depth + 1'] + [f'r{r}' for r in a[2]])
-            line = f'r{a[0]} = f{a[1]}({args});' + setd(a[0])
+            line = go if n == 'JMP' else f'if ({"!" if n == "JF" else ""}{V(a[0])[0]}) {go}'
         elif n == 'RET':
-            line = f'return r{a[0]};'
+            vals, ty = V(a[0]), ctype(f.ret)
+            if len(vals) == 0:
+                line = 'return 0;'
+            elif len(vals) == 1:
+                line = f'return {vals[0]};'
+            else:
+                line = f'{{ {ty} t; ' + ' '.join(f't.v[{j}] = {v};' for j, v in enumerate(vals)) + ' return t; }'
         elif n == 'FAIL':
             line = 'axn_bail(c);'
         else:
@@ -412,51 +661,67 @@ def gen_function(f, funcs_by_index):
 
 
 def generate(data):
-    funcs, annex = decode(data)
-    native = Analysis(funcs).run()
+    funcs, consts, annex = decode(data)
+    native = Analysis(funcs, consts).run()
+    by_index = {f.index: f for f in funcs}
     names = annex.get('names') or []
     parts = [PRELUDE]
+    for width in sorted({nslots(f.ret) for f in native if nslots(f.ret) > 1}):
+        parts.append(f'typedef struct {{ int64_t v[{width}]; }} axn_r{width};')
     for f in native:
-        params = ', '.join(['AxNatCtx *c', 'uint32_t depth'] + [f'int64_t r{p}' for p in range(f.nparams)])
-        parts.append(f'static int64_t f{f.index}({params});')
+        parts.append(signature(f) + ';')
+    kind = {I: 'i', B: 'b'}
+    rows = []
     for f in native:
         if f.index < len(names):
             parts.append(f'/* {names[f.index]} */')
-        parts.append(gen_function(f, None))
-        args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
-        parts.append(f'static int64_t w{f.index}(AxNatCtx *c, const int64_t *a) {{ (void)a; return f{f.index}({args}); }}')
-    kind = {I: 'i', B: 'b'}
-    rows = [f'    {{{f.index}u, {f.nparams}u, "{"".join(kind[p] for p in f.params)}", '
-            f"'{kind.get(f.ret, 'i')}', w{f.index}}}," for f in native]
-    parts.append('static const AxNatFn fns[] = {\n' + ('\n'.join(rows) if rows else '    {0u, 0u, "", 0, 0},') + '\n};')
+        parts.append(gen_function(f, by_index, consts))
+        if f.nparams <= MAX_PARAMS and all(p in (I, B) for p in f.params) and f.ret in (I, B):
+            args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
+            parts.append(f'static int64_t w{f.index}(AxNatCtx *c, const int64_t *a) '
+                         f'{{ (void)a; return f{f.index}({args}); }}')
+            rows.append(f'    {{{f.index}u, {f.nparams}u, "{"".join(kind[p] for p in f.params)}", '
+                        f"'{kind[f.ret]}', {AXN_ALLOCATES if f.allocates else 0}u, w{f.index}}},")
+    parts.append('static const AxNatFn fns[] = {\n' + ('\n'.join(rows) if rows else '    {0u, 0u, "", 0, 0u, 0},')
+                 + '\n};')
     lines = [','.join(str(b) for b in data[i:i + 32]) + ',' for i in range(0, len(data), 32)]
     parts.append('static const unsigned char program[] = {\n' + '\n'.join(lines) + '\n};')
     parts.append(f'AXN_EXPORT const AxNatModule *axiom_native_module(void) {{\n'
-                 f'    static const AxNatModule m = {{AXN_ABI, sizeof program, program, {len(native)}u, fns}};\n'
+                 f'    static const AxNatModule m = {{AXN_ABI, sizeof program, program, {len(rows)}u, fns}};\n'
                  f'    return &m;\n}}\n')
     return '\n'.join(parts), funcs, native, names
 
 
 def main(argv):
-    args = [a for a in argv[1:]]
+    args = list(argv[1:])
+
     def opt(name):
         if name in args:
-            i = args.index(name); v = args[i + 1]; del args[i:i + 2]; return v
+            i = args.index(name)
+            v = args[i + 1]
+            del args[i:i + 2]
+            return v
         return None
     out, csrc, cc = opt('-o'), opt('--c'), opt('--cc') or os.environ.get('CC', 'cc')
     report = '--report' in args
     args = [a for a in args if a != '--report']
     if len(args) != 1 or not (out or csrc):
-        print(__doc__, file=sys.stderr); return 2
+        print(__doc__, file=sys.stderr)
+        return 2
     data = Path(args[0]).read_bytes()
     try:
         text, funcs, native, names = generate(data)
     except flow.FormatError as e:
-        print(f'{args[0]}: {e}', file=sys.stderr); return 1
+        print(f'{args[0]}: {e}', file=sys.stderr)
+        return 1
     if report:
         for f in funcs:
             nm = names[f.index] if f.index < len(names) else f'function {f.index}'
-            print(f'  {"native " if f.ok else "interp "} {nm}' + ('' if f.ok else f'  ({f.why})'))
+            if f.ok:
+                sig = ', '.join(show(p) for p in f.params) + ' -> ' + show(f.ret)
+                print(f'  native  {f.index} {nm} ({sig})' + ('  allocates' if f.allocates else ''))
+            else:
+                print(f'  interp  {f.index} {nm}  ({f.why})')
         print(f'  {len(native)} of {len(funcs)} functions native')
     if csrc:
         Path(csrc).write_text(text, encoding='utf-8')
@@ -467,9 +732,11 @@ def main(argv):
                 src.write_text(text, encoding='utf-8')
             cmd = [cc, '-std=c11', '-O3', '-shared', '-fPIC', '-fvisibility=hidden',
                    '-I', str(ROOT / 'axiom_adapter'), str(src), '-o', out]
+            cmd += os.environ.get('AXNATIVE_CFLAGS', '').split()   # e.g. -fsanitize=undefined for testing
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
-                print(r.stderr, file=sys.stderr); return 1
+                print(r.stderr, file=sys.stderr)
+                return 1
     return 0
 
 

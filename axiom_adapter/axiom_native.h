@@ -17,7 +17,8 @@
 #include <stdint.h>
 #include <setjmp.h>
 
-#define AXN_ABI 1
+#define AXN_ABI 2
+enum { AXN_ALLOCATES = 1 };
 
 #ifdef _MSC_VER
 /* MSVC's jmp_buf has explicit alignment. The ABI intentionally retains its
@@ -44,6 +45,7 @@ typedef struct AxNatFn {
     uint32_t func, nparams;
     const char *params;    /* nparams characters */
     char result;
+    unsigned flags;        /* AXN_ALLOCATES: the interpreter would allocate (records, closures, ranges) */
     int64_t (*entry)(AxNatCtx *ctx, const int64_t *args);
 } AxNatFn;
 
