@@ -19,6 +19,12 @@
 
 #define AXN_ABI 1
 
+/* MSVC x64 aligns jmp_buf to 16 bytes and warns (C4324, an error under /WX) that the struct is padded.
+   The padding is intended: the layout is shared with generated libraries built by the same compiler. */
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 typedef struct AxNatCtx {
     uint64_t left;         /* steps native code may take before the engine's next budget check; a step
                               with none left bails, so the interpreter takes that step and checks.
@@ -28,6 +34,9 @@ typedef struct AxNatCtx {
     uintptr_t stack_limit; /* lowest stack address native frames may use (stacks grow down) */
     jmp_buf bail;          /* longjmp(bail, 1): abandon the native call */
 } AxNatCtx;
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /* One native function: engine function index, parameter kinds and result kind ('i' integer that fits
    int64, 'b' Boolean as 0/1). The engine calls entry only when every argument has the listed kind. */
