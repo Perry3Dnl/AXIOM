@@ -22,5 +22,9 @@ AxDhmpCarrier *ax_dhmp_control_open(int mode,const char *local,unsigned local_po
 int ax_dhmp_carrier_send(AxDhmpCarrier *c,const uint8_t *record,size_t n);
 /* Raw V1 data drops wrong-sized packets under one deadline; malformed control aborts. */
 int ax_dhmp_carrier_recv(AxDhmpCarrier *c,uint8_t *record,size_t n,unsigned timeout_ms);
+/* Private destination: bytes may be overwritten even on failure. Only the
+   caller may publish them, and only after AX_DHMP_OK. Raw Linux data can
+   receive directly into this unpublished buffer. */
+int ax_dhmp_carrier_recv_private(AxDhmpCarrier *c,uint8_t *record,size_t n,unsigned timeout_ms);
 void ax_dhmp_carrier_close(AxDhmpCarrier *c);
 #endif
