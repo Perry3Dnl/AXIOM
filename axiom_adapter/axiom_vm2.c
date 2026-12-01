@@ -133,7 +133,7 @@ typedef struct {
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
-    bool fuse, fill, reuse_frames, direct_bytes;
+    bool fuse, fill, reuse_frames, direct_bytes, cursor;
     Val *frame_arena;
     size_t frame_used;
 } VM;
@@ -854,7 +854,19 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
                 unsigned char *p=table->packed;
                 last=mk_int(final); lastold=mk_int(p[(size_t)final]);
                 if (seq->step==1) memset(p+(size_t)first,(unsigned char)value.u.i,n-i);
-                else for (size_t j=i;j<n;j++) p[(size_t)range_at(seq,j)]=(unsigned char)value.u.i;
+                else if (vm->cursor) {
+                    /* Established span: positive stride, distinct indices,
+                       and both endpoints in this exclusively owned byte array.
+                       No out-of-range pointer is formed, even after the last write.
+                       If more than one element remains, stride <= final-first. */
+                    size_t pos=(size_t)first, stop=(size_t)final;
+                    size_t stride=(size_t)seq->step;
+                    while (pos<stop) {
+                        p[pos]=(unsigned char)value.u.i;
+                        pos+=stride;
+                    }
+                    p[stop]=(unsigned char)value.u.i;
+                } else for (size_t j=i;j<n;j++) p[(size_t)range_at(seq,j)]=(unsigned char)value.u.i;
                 i=n;
             }
         }
@@ -896,6 +908,156 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
     SET(l->cond,mk_bool(i<n));
     if (i==n) *pc=l->end;
 }
+
+/* Cold effect boundary: keep record buffers off recursive numerical frames.
+   A network operation has no recursive exec call. Do not inline the large
+   scratch buffers into the interpreter, including sanitizer builds. */
+#if defined(_MSC_VER)
+#define AX_COLD_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define AX_COLD_NOINLINE __attribute__((noinline))
+#else
+#define AX_COLD_NOINLINE
+#endif
+static AX_COLD_NOINLINE Exit exec_network(VM *vm, unsigned op, Val *regs, const unsigned char **next) {
+    const unsigned char *pc=*next;
+    Exit x=X_OK;
+    switch(op) {
+        case 62: case 63: case 64: {   /* relay mailbox: mbox_open / mbox_send / mbox_recv */
+            uint64_t d=rd(&pc); unsigned char bytes[1232]; size_t n=0; int status=-1; uint32_t handle=0;
+            if(op==62) {
+                uint32_t a[3]; Val v[4];
+                for(int i=0;i<4;i++) v[i]=R(rd(&pc));
+                for(int i=0,k=0;i<4;i++) {
+                    if(i==2) continue;
+                    if(!is_intv(v[i])) {x=bad_type(vm); goto out;}
+                    if(v[i].k!=K_INT||v[i].u.i<0||(uint64_t)v[i].u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    a[k++]=(uint32_t)v[i].u.i;
+                }
+                SeqObj *schema=as_seq(v[2]);
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) { size_t b;
+                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b; }
+                if(vm->host.mb_open) status=vm->host.mb_open(vm->host.context,a[0],a[1],bytes,a[2],&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==63) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    const unsigned char *payload=bytes;
+                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
+                    else for(size_t i=0;i<seq->n;i++) { size_t b;
+                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b; }
+                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,payload,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else {
+                    /* Reserve an unpublished destination; keep the trace capacity
+                       and failure ordering identical. Allocation failure before
+                       an effect falls back to the existing stack buffer. */
+                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.mb_recv)?malloc(sizeof bytes):NULL;
+                    unsigned char *dest=owned?owned:bytes;
+                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,dest,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq;
+                        if(owned) {
+                            unsigned char *p=realloc(owned,n?n:1);
+                            seq=seq_bytes_take(p?p:owned,n);
+                        } else seq=seq_bytes_copy(bytes,n);
+                        if(!seq) {x=oom(vm); goto out;}
+                        SET(d,seq_val(seq));
+                    } else free(owned);
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:status==-5?F_PENDING:F_IO); goto out;}
+            break; }
+        case 58: case 59: case 60: case 61: {
+            uint64_t d=rd(&pc);
+            unsigned char bytes[1240]; size_t n=0; int status=-1;
+            uint32_t handle=0;
+            if(op==58) {
+                uint32_t open_args[8];
+                for(size_t i=0;i<6;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    open_args[i]=(uint32_t)a.u.i;
+                }
+                SeqObj *schema=as_seq(R(rd(&pc)));
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) {
+                    size_t b;
+                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b;
+                }
+                for(size_t i=6;i<8;i++) {
+                    Val a=R(rd(&pc));
+                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
+                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    open_args[i]=(uint32_t)a.u.i;
+                }
+                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,open_args,bytes,&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==59) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    const unsigned char *payload=bytes;
+                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
+                    else for(size_t i=0;i<seq->n;i++) {
+                        size_t b;
+                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b;
+                    }
+                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,payload,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else if(op==60) {
+                    size_t ms;
+                    if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
+                    /* Reserve an unpublished destination; keep the trace capacity
+                       and failure ordering identical. Allocation failure before
+                       an effect falls back to the existing stack buffer. */
+                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.dh_recv)?malloc(sizeof bytes):NULL;
+                    unsigned char *dest=owned?owned:bytes;
+                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,dest,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq;
+                        if(owned) {
+                            unsigned char *p=realloc(owned,n?n:1);
+                            seq=seq_bytes_take(p?p:owned,n);
+                        } else seq=seq_bytes_copy(bytes,n);
+                        if(!seq) {x=oom(vm); goto out;}
+                        SET(d,seq_val(seq));
+                    } else free(owned);
+                } else {
+                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
+                    if(status==1) SET(d,mk_bool(true));
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto out;}
+            break; }
+    default: x=bad_type(vm); break;
+    }
+out:
+    *next=pc;
+    return x;
+}
+#undef AX_COLD_NOINLINE
 
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
@@ -1224,134 +1386,10 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                 SET(d,seq_val(t));
             }
             break; }
-        case 62: case 63: case 64: {   /* relay mailbox: mbox_open / mbox_send / mbox_recv */
-            uint64_t d=rd(&pc); unsigned char bytes[1232]; size_t n=0; int status=-1; uint32_t handle=0;
-            if(op==62) {
-                uint32_t a[3]; Val v[4];
-                for(int i=0;i<4;i++) v[i]=R(rd(&pc));
-                for(int i=0,k=0;i<4;i++) {
-                    if(i==2) continue;
-                    if(!is_intv(v[i])) {x=bad_type(vm); goto out;}
-                    if(v[i].k!=K_INT||v[i].u.i<0||(uint64_t)v[i].u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                    a[k++]=(uint32_t)v[i].u.i;
-                }
-                SeqObj *schema=as_seq(v[2]);
-                if(!schema) {x=bad_type(vm); goto out;}
-                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
-                for(size_t i=0;i<16;i++) { size_t b;
-                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
-                    bytes[i]=(unsigned char)b; }
-                if(vm->host.mb_open) status=vm->host.mb_open(vm->host.context,a[0],a[1],bytes,a[2],&handle);
-                if(status==1) SET(d,mk_int(handle));
-            } else {
-                Val h=R(rd(&pc));
-                if(!is_intv(h)) {x=bad_type(vm); goto out;}
-                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                handle=(uint32_t)h.u.i;
-                if(op==63) {
-                    SeqObj *seq=as_seq(R(rd(&pc)));
-                    if(!seq) {x=bad_type(vm); goto out;}
-                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                    const unsigned char *payload=bytes;
-                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
-                    else for(size_t i=0;i<seq->n;i++) { size_t b;
-                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
-                        bytes[i]=(unsigned char)b; }
-                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,payload,seq->n);
-                    if(status==1) SET(d,mk_bool(true));
-                } else {
-                    /* Reserve an unpublished destination; keep the trace capacity
-                       and failure ordering identical. Allocation failure before
-                       an effect falls back to the existing stack buffer. */
-                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.mb_recv)?malloc(sizeof bytes):NULL;
-                    unsigned char *dest=owned?owned:bytes;
-                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,dest,sizeof bytes,&n);
-                    if(status==1) {
-                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
-                        SeqObj *seq;
-                        if(owned) {
-                            unsigned char *p=realloc(owned,n?n:1);
-                            seq=seq_bytes_take(p?p:owned,n);
-                        } else seq=seq_bytes_copy(bytes,n);
-                        if(!seq) {x=oom(vm); goto out;}
-                        SET(d,seq_val(seq));
-                    } else free(owned);
-                }
-            }
-            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:status==-5?F_PENDING:F_IO); goto out;}
-            break; }
-        case 58: case 59: case 60: case 61: {
-            uint64_t d=rd(&pc);
-            unsigned char bytes[1240]; size_t n=0; int status=-1;
-            uint32_t handle=0;
-            if(op==58) {
-                uint32_t open_args[8];
-                for(size_t i=0;i<6;i++) {
-                    Val a=R(rd(&pc));
-                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
-                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                    open_args[i]=(uint32_t)a.u.i;
-                }
-                SeqObj *schema=as_seq(R(rd(&pc)));
-                if(!schema) {x=bad_type(vm); goto out;}
-                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
-                for(size_t i=0;i<16;i++) {
-                    size_t b;
-                    if(!small_index(seq_get(schema,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
-                    bytes[i]=(unsigned char)b;
-                }
-                for(size_t i=6;i<8;i++) {
-                    Val a=R(rd(&pc));
-                    if(!is_intv(a)) {x=bad_type(vm); goto out;}
-                    if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                    open_args[i]=(uint32_t)a.u.i;
-                }
-                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,open_args,bytes,&handle);
-                if(status==1) SET(d,mk_int(handle));
-            } else {
-                Val h=R(rd(&pc));
-                if(!is_intv(h)) {x=bad_type(vm); goto out;}
-                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                handle=(uint32_t)h.u.i;
-                if(op==59) {
-                    SeqObj *seq=as_seq(R(rd(&pc)));
-                    if(!seq) {x=bad_type(vm); goto out;}
-                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
-                    const unsigned char *payload=bytes;
-                    if(vm->direct_bytes && seq->storage==SEQ_U8) payload=seq->packed;
-                    else for(size_t i=0;i<seq->n;i++) {
-                        size_t b;
-                        if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
-                        bytes[i]=(unsigned char)b;
-                    }
-                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,payload,seq->n);
-                    if(status==1) SET(d,mk_bool(true));
-                } else if(op==60) {
-                    size_t ms;
-                    if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
-                    /* Reserve an unpublished destination; keep the trace capacity
-                       and failure ordering identical. Allocation failure before
-                       an effect falls back to the existing stack buffer. */
-                    unsigned char *owned=(vm->direct_bytes && compact_sequences && !vm->nbud && !track_depth && vm->host.dh_recv)?malloc(sizeof bytes):NULL;
-                    unsigned char *dest=owned?owned:bytes;
-                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,dest,sizeof bytes,&n);
-                    if(status==1) {
-                        if(n>sizeof bytes) {free(owned); x=fail(vm,F_RANGE); goto out;}
-                        SeqObj *seq;
-                        if(owned) {
-                            unsigned char *p=realloc(owned,n?n:1);
-                            seq=seq_bytes_take(p?p:owned,n);
-                        } else seq=seq_bytes_copy(bytes,n);
-                        if(!seq) {x=oom(vm); goto out;}
-                        SET(d,seq_val(seq));
-                    } else free(owned);
-                } else {
-                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
-                    if(status==1) SET(d,mk_bool(true));
-                }
-            }
-            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto out;}
-            break; }
+        case 58: case 59: case 60: case 61: case 62: case 63: case 64:
+            x=exec_network(vm,op,regs,&pc);
+            if(x!=X_OK) goto out;
+            break;
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -1642,6 +1680,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     vm.fill=!(no_fill && !strcmp(no_fill,"1"));
     const char *no_frames=getenv("AXIOM_VM_NO_FRAMES");
     vm.reuse_frames=!(no_frames && !strcmp(no_frames,"1"));
+    const char *no_cursor=getenv("AXIOM_VM_NO_CURSOR");
+    vm.cursor=!(no_cursor && !strcmp(no_cursor,"1"));
     const char *no_direct=getenv("AXIOM_VM_NO_DIRECT_BYTES");
     vm.direct_bytes=!(no_direct && !strcmp(no_direct,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
