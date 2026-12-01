@@ -24,7 +24,7 @@ python3 compiler/axc.py prog.axc --at=12:3
 | `instances[].scope_at` | the expression or statement boundary whose scope is reported: the nearest one at or before the position |
 | `instances[].names` | `{name, type, kind}`, kind `parameter` or `local`. Inside a function value, names of the defining scope are listed too, because using one captures it. A function-valued name has type `function value` or `function parameter`. |
 | `instances[].facts` | linear facts known there, in source names: `k >= 3`, `len(xs) == k`, `n != 0`. Facts about values without a name are left out. `need k > 2` shows as `k >= 3` (integer strengthening). |
-| `instances[].open` | open obligations in that instance: `{kind: "need", fail, text, line, col}` for a `need` the checker could not prove (it becomes a runtime check that can fail), `{kind: "precondition", callee, fail, text, line, col}` for a call whose callee's leading `need` was not proven at the call (the caller then has that failure). A leading `need` of the function itself is not open: it is in `requires`. |
+| `instances[].open` | open obligations in that instance: `{kind: "need", fail, text, line, col}` for a `need` the checker could not prove (it becomes a runtime check that can fail), `{kind: "precondition", callee, fail, text, line, col}` for a call whose callee's leading `need` was not proven at the call (the caller then has that failure). `{kind: "check", fail, text, line, col}` for a builtin check that was not proven: a divisor not shown `!= 0` (`!Div0`), an index not shown within bounds (`!Oob`), an `as` narrowing not shown to fit (`!Range`). A leading `need` of the function itself is not open: it is in `requires`. |
 | `note` | when the definition was not compiled (not reached from `main` and parameters not all annotated) |
 | `callables` | every definition of this file, every imported function under its local name (`from`: the use path, with `declared` failures and effects), and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, and the `instances` compiled in this program |
 | `builtins` | signature, failures and effects of each builtin, from `registry/registry.json` |
@@ -47,5 +47,5 @@ Builtin signatures in the registry are checked against the compiler: `compiler/t
 
 - "Nearest preceding point" is positional. At the very start of a match arm, the scope reported can be that of the previous arm.
 - Facts are those of the linear checker (Fourier–Motzkin over integers). Non-linear facts are not represented, so they cannot be listed.
-- Builtin failures inside expressions (`!Div0` of `a / b`, `!Oob` of `xs[i]`) are not listed as open obligations yet. The instance's `fails` includes them.
+- A builtin check is located at the operation (the `[` of an index, the start of a division or `as`), not at its operand.
 - Error messages are not structured here. They are passed through unchanged, so that structured diagnostics can define their own format.
