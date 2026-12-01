@@ -78,9 +78,11 @@ static const char *const SPEC[] = {
     [70] = "rrr",        /* BXOR (provisional, claude/project-thread-ql5vuu) */
     [71] = "rrr",        /* SHL (provisional, claude/project-thread-ql5vuu) */
     [72] = "rrr",        /* SHR (provisional, claude/project-thread-ql5vuu) */
+    [73] = "rr",         /* FREAD (provisional, claude/project-thread-px62vt) */
+    [74] = "rrrr",       /* SLICE (provisional, claude/project-thread-px62vt) */
 };
 
-#define AX_REG_OPCODE_LIMIT 73u
+#define AX_REG_OPCODE_LIMIT 75u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {

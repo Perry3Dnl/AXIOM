@@ -9,7 +9,7 @@ An AI writing an AXIOM program should not have to guess what the machine it runs
  "limits":{"program_bytes":4194304,"trace_bytes":268435456},
  "services":{"Out":{"offered":true},"Rnd":{"offered":true},
              "In":{"offered":true,"terminal":false},"In.secret":{"offered":true,"hidden":false},
-             "File":{"offered":true,"write":true,"read":false},"Scr":{"offered":false,"built":false}},
+             "File":{"offered":true,"write":true,"read":true},"Scr":{"offered":false,"built":false}},
  "trace":{"format":1,"record":true,"replay":true}}
 ```
 
@@ -29,7 +29,7 @@ Every answer comes from a probe that has no visible effect: one byte of entropy 
 ## Limits
 
 - **A snapshot, not a promise.** The display can go away, and a file write can still fail with `!Io` or `!Deny` for that particular path. `offered: true` means a call can succeed, not that it will.
-- **`File` is shown as offered without a probe**, because checking every path is not possible. `read: false` states that the language has no file reading yet.
+- **`File` is shown as offered without a probe**, because checking every path is not possible. `read: true` since `@File[path]` (provisional opcode 73): reading is offered too, and a missing file is a `!Io` of that read, not a missing service.
 
 ## Asking from inside a program: `offers`
 
@@ -47,7 +47,7 @@ main = >Out "screen: " ++ yn(offers("Scr")) ++ "\n"
 | `"Scr"` | 3 | screen support is built in and a display opens (probe) |
 | `"In"` | 4 | line input is offered |
 | `"In.secret"` | 5 | hidden input is offered (when stdin is not a terminal, typing is not hidden; `--describe` shows this) |
-| `"File"` | 6 | file writing is offered |
+| `"File"` | 6 | file writing or reading is offered |
 | — | 7 | reserved for Net (#9/#10) |
 | `"Clock"` | 8 | a monotonic millisecond clock is offered, so `budget({ms: …}, …)` will not fail with `!Deny` |
 | `"Relay"` | 9 | the relay mailbox is configured (`AXIOM_DHMP_MAILBOX`, `AXIOM_DHMP_ME`, `AXIOM_DHMP_PEER`, docs/DHMP_RELAY.md). It says nothing about whether the peer has answered: `mbox_*` can still give `!Pending` |

@@ -358,6 +358,28 @@ static int run_file(FILE *file,TraceOptions trace) {
     if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
+/* @File[path]: the whole file in one read. Denied (-1) for permission errors; missing, a directory,
+   unreadable or larger than 256 MiB is an I/O failure (0). Portable stdio; Windows paths are ANSI here
+   (UTF-8 paths on Windows are unverified, as for write_file). */
+#define READ_FILE_LIMIT (256ul*1024*1024)
+static int read_file(void *context,const char *path,unsigned char **bytes,size_t *length) {
+    (void)context; *bytes=NULL; *length=0;
+    errno=0; FILE *f=fopen(path,"rb");
+    if(!f) return errno==EACCES||errno==EPERM ? -1 : 0;
+    size_t cap=4096,n=0; unsigned char *b=malloc(cap);
+    if(!b) { fclose(f); return 0; }
+    for(;;) {
+        if(n==cap) {
+            if(cap>=READ_FILE_LIMIT) { free(b); fclose(f); return 0; }
+            unsigned char *m=realloc(b,cap*2); if(!m) { free(b); fclose(f); return 0; } b=m; cap*=2;
+        }
+        size_t got=fread(b+n,1,cap-n,f); n+=got;
+        if(got==0) break;
+    }
+    int bad=ferror(f); fclose(f);
+    if(bad || n>READ_FILE_LIMIT) { free(b); return 0; }   /* a directory reads as an error on Linux */
+    *bytes=b; *length=n; return 1;
+}
 /* offers(): refine "callbacks present" with side-effect-free probes. */
 static int offers(void *context,unsigned service) {
     (void)context;
@@ -372,7 +394,7 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
 #if defined(AX_X11) && !defined(_WIN32)
@@ -405,7 +427,7 @@ static int describe(void) {
            "\"Rnd\":{\"offered\":%s},"
            "\"In\":{\"offered\":%s,\"terminal\":%s},"
            "\"In.secret\":{\"offered\":%s,\"hidden\":%s},"
-           "\"File\":{\"offered\":%s,\"write\":true,\"read\":false},"
+           "\"File\":{\"offered\":%s,\"write\":true,\"read\":true},"
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
            "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
            "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"}},"

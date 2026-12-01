@@ -82,6 +82,8 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 70 | BXOR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
 | 71 | SHL | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
 | 72 | SHR | `rrr` | arithmetic | provisional (claude/project-thread-ql5vuu) | tested |
+| 73 | FREAD | `rr` | effect | provisional (claude/project-thread-px62vt) | tested |
+| 74 | SLICE | `rrrr` | sequence | provisional (claude/project-thread-px62vt) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -161,6 +163,7 @@ User-named failures are numbered from 16.
 | `shl(a:I, k:N) : I` |  (a * 2^k; N if a is N) |
 | `shr(a:I, k:N) : I` |  (floor(a / 2^k), so shr(-1, k) = -1; N if a is N) |
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
+| `slice(xs:Seq[T], a:I, b:I) : Seq[T]` |  (the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a) |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
 | `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
@@ -174,11 +177,12 @@ User-named failures are numbered from 16.
 | `@Rnd[n]` | `@Rnd[n:N] : Bytes` | !Deny @Rnd |
 | `@scr0[...]` | `@scr0[x0..x1, y0..y1] : Seq[Rgb]; @scr0[x, y] : Rgb; @scr0.w, @scr0.h : N` | !Deny @Scr |
 | `>Out` | `>Out text:Text : Unit` | !Io >Out |
+| `@File[path]` | `@File[path:Text] : Text` | !Deny !Io !Parse @File (one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)) |
 | `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
 | `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text` | !Parse (!Parse from dec only) |
 
 ## Numbering digest
 
-`dcaaaae4c6b8a497eb04fbb07e47660fe80356c964d9d114c422446c09baeb02`
+`6753d1e3e2a075567e77d687da9cbb8cc582482caa45dfd7f1737aeedffeec97`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.
