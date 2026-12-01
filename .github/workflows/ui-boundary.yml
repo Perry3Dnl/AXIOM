@@ -1,0 +1,27 @@
+name: UI boundary
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      - 'core/**'
+      - '.github/workflows/ui-boundary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate headless UI contract
+        run: python3 -m unittest discover -s ui/tests -v
+      - name: Validate component index
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          c = json.loads(Path("core/component.json").read_text())
+          assert c["depends_on_ui"] is False
+          assert all(Path(p).is_dir() for p in c["implementation_paths"])
+          PY
