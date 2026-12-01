@@ -63,7 +63,7 @@ int ax_dhmp_session_open(AxDhmpSession **out,const AxDhmpSessionConfig *c,
         if(!ax_dhmp_encode(bytes,&local)||ax_dhmp_carrier_send(control,bytes,sizeof bytes)!=AX_DHMP_OK) goto finish;
     }
     for(;;) {
-        if(!clock_ms(&now)) goto finish;
+        if(!clock_ms(&now)) {result=AX_DHMP_IO; goto finish;}
         if(now-start>=timeout_ms) {result=AX_DHMP_TIMEOUT; goto finish;}
         result=ax_dhmp_carrier_recv(control,bytes,sizeof bytes,(unsigned)(timeout_ms-(now-start)));
         if(result!=AX_DHMP_OK) goto finish;
