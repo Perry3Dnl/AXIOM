@@ -42,8 +42,14 @@ send                                         screen_end
 mbo <r> <role> <size> <schema, 16 bytes> <corr> <handle, 0 unless r = 1>    mb_open (relay mailbox)
 mbs <r> <handle> <record bytes>              mb_send; nothing is written during replay
 mbr <r> <handle> <record bytes if r = 1>     mb_recv; the mailbox and its cursor are not touched during replay
+dho <r> <a0> … <a7> <schema, 16 bytes> <handle, 0 unless r = 1>   dh_open (native DHMP, gpt/network-trace)
+dhs <r> <handle> <payload bytes>             dh_send; nothing is sent during replay
+dhr <r> <handle> <timeout> <capacity> <payload bytes if r = 1>    dh_recv; a recorded -3 timeout is replayed at once, without waiting
+dhc <r> <handle>                             dh_close
 end <AxRunStatus> <failure name bytes> <instruction>
 ```
+
+For the `dh` events, `r` is 1 ok, 0 I/O, -1 denied, -2 range, -3 timeout, -4 incompatible or malformed (`axiom_runtime.h`). Payloads are recorded in plain text, like every other byte in a trace, so a protected (PSK) profile needs its own rule before it is traced.
 
 For the relay events, `r` is the `AxHost` status: 1 ok, 0 I/O, -1 denied, -2 range, -4 malformed peer record, -5 pending. Any other value from a host is recorded as 0, which the engine also reads as `!Io`. Replay compares the arguments (role, size, schema, correlation, handle, the record sent) with the recording and reports `F_REPLAY_DIVERGED` when they differ.
 
