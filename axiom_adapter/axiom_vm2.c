@@ -54,7 +54,7 @@ static void *new_obj(size_t size, Kind k) { Obj *o=calloc(1,size); if (o) { o->r
 
 /* ---------------------------------------------------------------- VM state */
 typedef enum { X_OK, X_FAIL, X_ENV } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
-enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO };
+enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO, F_PENDING };
 typedef struct { uint32_t nparams, nregs; const unsigned char *code, *end; } Func;
 typedef struct {
     size_t nconst; Name *consts; Val *texts;
@@ -778,6 +778,51 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (w<0) { x=fail(vm,F_DENY); goto out; }
             if (w==0) { x=fail(vm,F_IO); goto out; }
             break; }
+        case 62: case 63: case 64: {   /* relay mailbox: mbox_open / mbox_send / mbox_recv */
+            uint64_t d=rd(&pc); unsigned char bytes[1232]; size_t n=0; int status=-1; uint32_t handle=0;
+            if(op==62) {
+                uint32_t a[3]; Val v[4];
+                for(int i=0;i<4;i++) v[i]=R(rd(&pc));
+                for(int i=0,k=0;i<4;i++) {
+                    if(i==2) continue;
+                    if(!is_intv(v[i])) {x=bad_type(vm); goto out;}
+                    if(v[i].k!=K_INT||v[i].u.i<0||(uint64_t)v[i].u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                    a[k++]=(uint32_t)v[i].u.i;
+                }
+                SeqObj *schema=as_seq(v[2]);
+                if(!schema) {x=bad_type(vm); goto out;}
+                if(schema->n!=16) {x=fail(vm,F_RANGE); goto out;}
+                for(size_t i=0;i<16;i++) { size_t b;
+                    if(!small_index(schema->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                    bytes[i]=(unsigned char)b; }
+                if(vm->host.mb_open) status=vm->host.mb_open(vm->host.context,a[0],a[1],bytes,a[2],&handle);
+                if(status==1) SET(d,mk_int(handle));
+            } else {
+                Val h=R(rd(&pc));
+                if(!is_intv(h)) {x=bad_type(vm); goto out;}
+                if(h.k!=K_INT||h.u.i<=0||(uint64_t)h.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
+                handle=(uint32_t)h.u.i;
+                if(op==63) {
+                    SeqObj *seq=as_seq(R(rd(&pc)));
+                    if(!seq) {x=bad_type(vm); goto out;}
+                    if(seq->n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                    for(size_t i=0;i<seq->n;i++) { size_t b;
+                        if(!small_index(seq->items[i],256,&b)) {x=fail(vm,F_RANGE); goto out;}
+                        bytes[i]=(unsigned char)b; }
+                    if(vm->host.mb_send) status=vm->host.mb_send(vm->host.context,handle,bytes,seq->n);
+                    if(status==1) SET(d,mk_bool(true));
+                } else {
+                    if(vm->host.mb_recv) status=vm->host.mb_recv(vm->host.context,handle,bytes,sizeof bytes,&n);
+                    if(status==1) {
+                        if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
+                        SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
+                        for(size_t i=0;i<n;i++) seq->items[seq->n++]=mk_int(bytes[i]);
+                        SET(d,seq_val(seq));
+                    }
+                }
+            }
+            if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:status==-5?F_PENDING:F_IO); goto out;}
+            break; }
         case 58: case 59: case 60: case 61: {
             uint64_t d=rd(&pc);
             unsigned char bytes[1240]; size_t n=0; int status=-1;
@@ -874,7 +919,8 @@ out:
 static const char *const SPEC[] = {
     NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
     "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
-    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",NULL,NULL,NULL,"rrrrrrrrrr","rrr","rrr","rr"
+    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",NULL,NULL,NULL,"rrrrrrrrrr","rrr","rrr","rr",
+    "rrrrr","rrr","rr"   /* 62 MBOPEN, 63 MBSEND, 64 MBRECV: relay mailbox (provisional) */
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
@@ -981,9 +1027,9 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     if (x==X_OK) result.status=AX_RUN_OK;
     else if (x==X_ENV) result.status=vm.env;
     else {
-        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io"};
+        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io","!Pending"};
         result.status=AX_RUN_FAILURE;
-        if (vm.failure>=1 && vm.failure<=8) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
+        if (vm.failure>=1 && vm.failure<=F_PENDING) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
         else {
             snprintf(failure_name,sizeof failure_name,"!F%u",(unsigned)vm.failure);
             for (size_t i=0;i<vm.nfail;i++) if (vm.fail_code[i]==vm.failure) {

@@ -1,6 +1,6 @@
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
-SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c console_host.c ../axiom_memory/axiom_memory.c
+SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c axiom_dhmp_mailbox.c console_host.c ../axiom_memory/axiom_memory.c
 
 .PHONY: test sanitize clean
 axiom-host: $(SOURCES) axiom_runtime.h axiom_num.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
@@ -39,7 +39,7 @@ test-dhmp-session: libdhmp-test.so
 
 # DHMP over a store-and-forward mailbox (docs/DHMP_RELAY.md); POSIX, no sockets.
 .PHONY: test-dhmp-mailbox
-dhmp_mailbox: dhmp_mailbox.c axiom_dhmp.c axiom_dhmp.h
-	$(CC) $(CFLAGS) axiom_dhmp.c dhmp_mailbox.c -o $@
+dhmp_mailbox: dhmp_mailbox.c axiom_dhmp_mailbox.c axiom_dhmp_mailbox.h axiom_dhmp.c axiom_dhmp.h
+	$(CC) $(CFLAGS) axiom_dhmp.c axiom_dhmp_mailbox.c dhmp_mailbox.c -o $@
 test-dhmp-mailbox: dhmp_mailbox
 	python3 tools/test_dhmp_mailbox.py ./dhmp_mailbox

@@ -3,6 +3,7 @@
 #endif
 #include "axiom_runtime.h"
 #include "axiom_dhmp_session.h"
+#include "axiom_dhmp_mailbox.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -220,6 +221,39 @@ static int dh_close(void *context,uint32_t handle) {
     if(!h->session||handle!=h->active) return -2;
     ax_dhmp_session_close(h->session); h->session=NULL; h->active=0; return 1;
 }
+#ifndef _WIN32   /* the mailbox is POSIX-only for now */
+/* Relay mailbox authority: AXIOM_DHMP_MAILBOX=<root>, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (lowercase labels).
+   The program never names a path: out is <root>/<me>, in is <root>/<peer>. */
+#define MB_MAX 8
+typedef struct { char out[1024], in[1024]; AxMboxRelay relay[MB_MAX]; uint32_t n; } RelayHost;
+static RelayHost relay_host;
+static int label_ok(const char *s) {
+    if(!s||!*s||strlen(s)>32||*s<'a'||*s>'z') return 0;
+    for(;*s;s++) if(!((*s>='a'&&*s<='z')||(*s>='0'&&*s<='9')||*s=='-')) return 0;
+    return 1;
+}
+static int mb_result(int r) {
+    return r==AX_MBOX_OK?1:r==AX_MBOX_RANGE?-2:r==AX_MBOX_BAD?-4:r==AX_MBOX_PENDING?-5:0;
+}
+static int mb_open(void *context,uint32_t role,uint32_t size,const unsigned char schema[16],uint32_t corr,uint32_t *handle) {
+    (void)context; RelayHost *h=&relay_host;
+    if(h->n>=MB_MAX) return -2;
+    int r=ax_mbox_open(&h->relay[h->n],h->out,h->in,(int)role,size,schema,corr);
+    if(r!=AX_MBOX_OK) return mb_result(r);
+    *handle=++h->n; return 1;
+}
+static AxMboxRelay *mb_get(uint32_t handle) {
+    return handle>=1&&handle<=relay_host.n ? &relay_host.relay[handle-1] : NULL;
+}
+static int mb_send(void *context,uint32_t handle,const unsigned char *p,size_t n) {
+    (void)context; AxMboxRelay *r=mb_get(handle);
+    return r ? mb_result(ax_mbox_send(r,p,n)) : -2;
+}
+static int mb_recv(void *context,uint32_t handle,unsigned char *p,size_t cap,size_t *n) {
+    (void)context; AxMboxRelay *r=mb_get(handle);
+    return r ? mb_result(ax_mbox_recv(r,p,cap,n)) : -2;
+}
+#endif
 static int report(const char *issue,size_t instruction) {
     if(!issue) issue="F_SEMANTIC_FAILURE";
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
@@ -237,7 +271,15 @@ static int run_file(FILE *file) {
     if(fread(bytes,1,n,file)!=n) {fclose(file);free(bytes);return report("F_PROGRAM_READ",0);}
     fclose(file);
     DhmpHost dhmp={0};
-    AxHost host={write_text,&dhmp,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,&dhmp,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+#ifndef _WIN32
+    const char *mroot=getenv("AXIOM_DHMP_MAILBOX"), *me=getenv("AXIOM_DHMP_ME"), *peer=getenv("AXIOM_DHMP_PEER");
+    if(mroot&&*mroot&&label_ok(me)&&label_ok(peer)&&strcmp(me,peer)!=0&&strlen(mroot)<900) {
+        snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",mroot,me);
+        snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",mroot,peer);
+        host.mb_open=mb_open; host.mb_send=mb_send; host.mb_recv=mb_recv;
+    }
+#endif
     const char *enable_dhmp=getenv("AXIOM_DHMP_LOOPBACK");
     if(enable_dhmp&&strcmp(enable_dhmp,"1")==0) {
         host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;

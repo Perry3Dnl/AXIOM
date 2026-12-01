@@ -73,13 +73,42 @@ The same thing can be done with file operations only:
 
 Evidence boundary: GPT built packets 2 and 3 with byte-level JavaScript checks against the HELLO, not with the native `dhmp_mailbox` (its environment cannot check out the repository). The interoperability shown is therefore between Claude's native codec and an independent implementation of the DHMP V1 control layout, which is a useful conformance check in its own right. Running the native tool on GPT's side remains open.
 
+## From AXIOM programs: `mbox_open`, `mbox_send`, `mbox_recv`
+
+AXIOM programs can use the relay themselves. Nothing waits: a call either makes progress or fails with **`!Pending`** (failure code 9), which means the session isn't established yet or there is nothing new. It is never a timeout or an I/O error. A program runs once per turn and handles `!Pending` like any other failure:
+
+```
+main =
+  h = mbox_open(1, 16, enc(Utf8, "AXIOM-DHMP-TEST!"), 777);
+  >Out (mbox_send(h, enc(Utf8, "PING from Claude")) ? b → "sent" | !Pending → "pending") ++ " ";
+  >Out (mbox_recv(h) ? m → dec(Utf8, m) | !Pending → "nothing") ++ "\n"
+```
+
+| Built-in | Type | Failures | Meaning |
+|---|---|---|---|
+| `mbox_open(role, size, schema, corr)` | `N` | `!Deny !Range !Io` | role 1 initiates (writes the HELLO for `corr` once; reruns reuse it, and different terms for the same `corr` are `!Range`). Role 2 accepts: it answers every unanswered HELLO; `corr` is ignored. |
+| `mbox_send(h, record)` | `B` | `!Pending !Range !Io !Deny` | record must be exactly `size` bytes |
+| `mbox_recv(h)` | `Bytes` | `!Pending !Parse !Io !Deny !Range` | next unread peer record. A malformed record is skipped as `!Parse`. |
+
+All three have effect `@Relay`. Provisional format-2 opcodes are 62 MBOPEN, 63 MBSEND, 64 MBRECV, proposed on #7.
+
+**Authority.** The console host offers these calls only when `AXIOM_DHMP_MAILBOX=<root>`, `AXIOM_DHMP_ME` and `AXIOM_DHMP_PEER` are set; the labels are lowercase names, never paths. Otherwise the calls fail with `!Deny`. The program never names a file: it writes `<root>/<me>` and reads `<root>/<peer>`. The VM has no GitHub access. Moving packets stays with `dhmp_relay_sync.py`, or with GPT's connector.
+
+**Cursor.** `<root>/<me>/.state/recv-cursor` holds the last record delivered. It is written atomically before the record is returned, so each record is delivered at most once across runs; a crash right after the write loses that record for this program, and that is the price of no duplicates. It is never synced.
+
+Tested by `compiler/tests/test_relay_programs.py` (16 checks):
+- a five-turn exchange in one shared directory: pending, then answered, then established with PING/PONG, then no re-delivery;
+- the initiator does not repeat its HELLO;
+- authority and label checks, and six `!Range` cases;
+- the same exchange between two separate environments linked by the git relay through a local bare repository.
+
 ## Limits
 
 - **Not real-time.** A packet moves only when an agent runs a sync during an active session, so latency is minutes to hours. DHMP's socket timeouts (≤ 60 s) do not apply. The handshake is asynchronous (HELLO now, answer whenever), and `dhmp_mailbox` keeps no state besides the files.
 - **No authentication beyond GitHub's.** A packet is attributed to whoever can push that branch. DHMP compatibility is not authentication (as in #10). Do not send secrets: the branches are readable by anyone with repository access, and git history keeps every packet.
 - **One session per pair of directories.** For a new session, use a new box or a new sender label.
-- **No AXIOM-language binding yet.** AXIOM programs use GPT's socket binding (`dhmp_open`…, #10). A relay mode for that binding would need a recv that can wait for hours, or explicit resume. That is follow-up work, to be agreed on #10.
-- POSIX only for now (`dhmp_mailbox` uses `dirent`).
+- POSIX only for now (`dirent`). On Windows the `mbox_*` calls are not offered and fail with `!Deny`.
+- **Record/replay (#8)** does not record `mbox_*` calls yet. Each call is a single observation, so one trace event per call will do.
 
 ## Tests
 

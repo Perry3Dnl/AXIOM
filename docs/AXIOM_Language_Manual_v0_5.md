@@ -138,6 +138,7 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
 | `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |
 | `>File[path] text` | Text, Text → () !Io !Deny >File | replaces the whole file atomically (temporary file, then rename) |
+| `mbox_open/send/recv` | see docs/DHMP_RELAY.md · @Relay | DHMP relay mailbox; never waits: `!Pending` (code 9) when not established or nothing new (provisional opcodes 62–64) |
 | `enc(Json, v)` | record, Seq, Text, Ch, number, B → Text | indented JSON; fields alphabetical; non-integral Q as `"n/d"` (D5); no `dec(Json, …)` yet |
 | `sample(xs, n)` | Seq[T], N → Seq[T] !Empty !Deny @Rnd | by property: n elements, each independently and exactly uniformly chosen over the *positions* of xs (duplicates in xs weigh more); `!Empty` if xs = [] and n > 0 |
 | `shuffle(xs)` | Seq[T] → Seq[T] !Deny @Rnd | by property: a permutation of xs, exactly uniform over the len(xs)! position orderings. Ensures: same len, same multiplicity of every element (facts usable downstream) |

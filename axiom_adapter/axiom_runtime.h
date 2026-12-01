@@ -43,6 +43,11 @@ typedef struct {
     int (*dh_send)(void *, uint32_t handle, const unsigned char *, size_t);
     int (*dh_recv)(void *, uint32_t handle, unsigned timeout, unsigned char *, size_t capacity, size_t *n);
     int (*dh_close)(void *, uint32_t handle);
+    /* Relay mailbox (docs/DHMP_RELAY.md): 1 ok, -1 denied, -2 range, -4 malformed peer record,
+       -5 pending (not established / nothing new; never a timeout), 0 I/O. No call waits. */
+    int (*mb_open)(void *, uint32_t role, uint32_t size, const unsigned char schema[16], uint32_t corr, uint32_t *handle);
+    int (*mb_send)(void *, uint32_t handle, const unsigned char *, size_t);
+    int (*mb_recv)(void *, uint32_t handle, unsigned char *, size_t capacity, size_t *n);
 } AxHost;
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
