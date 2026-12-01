@@ -22,5 +22,7 @@ int ax_dhmp_session_open(AxDhmpSession **out,const AxDhmpSessionConfig *cfg,
     int role,uint32_t correlation,unsigned timeout_ms,unsigned *reject_reason);
 int ax_dhmp_session_send(AxDhmpSession *s,const uint8_t *record,size_t n);
 int ax_dhmp_session_recv(AxDhmpSession *s,uint8_t *record,size_t n,unsigned timeout_ms);
+/* Unpublished destination; contents are unspecified on failure. */
+int ax_dhmp_session_recv_private(AxDhmpSession *s,uint8_t *record,size_t n,unsigned timeout_ms);
 void ax_dhmp_session_close(AxDhmpSession *s);
 #endif
