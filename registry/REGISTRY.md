@@ -63,7 +63,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 51 | INLINE | `r` | effect | baseline | tested |
 | 52 | INSECRET | `r` | effect | baseline | tested |
 | 53 | FWRITE | `rr` | effect | baseline | tested |
-| 54 | JSON | `rrc` | representation | baseline | implemented |
+| 54 | JSON | `rrc` | representation | baseline | tested |
 | 55 | NETSEND | `rrr` | network | provisional (#9) | tested |
 | 56 | NETRECV | `rr` | network | provisional (#9) | tested |
 | 57 | OFFERS | `ru` | effect | provisional (#12) | tested |

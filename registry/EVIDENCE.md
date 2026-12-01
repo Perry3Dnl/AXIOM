@@ -59,7 +59,7 @@ Claimed level from `registry/registry.json`; "run by" is measured by running the
 | 51 | INLINE | tested | native_smoke, test_trace |
 | 52 | INSECRET | tested | test_trace |
 | 53 | FWRITE | tested | native_smoke, test_trace |
-| 54 | JSON | implemented | none |
+| 54 | JSON | tested | conformance |
 | 55 | NETSEND | tested | test_network |
 | 56 | NETRECV | tested | test_network |
 | 57 | OFFERS | tested | test_offers |

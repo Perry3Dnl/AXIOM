@@ -55,7 +55,7 @@
     {"code": 51, "name": "INLINE", "operands": "r", "group": "effect", "status": "baseline", "evidence": "tested"},
     {"code": 52, "name": "INSECRET", "operands": "r", "group": "effect", "status": "baseline", "evidence": "tested"},
     {"code": 53, "name": "FWRITE", "operands": "rr", "group": "effect", "status": "baseline", "evidence": "tested"},
-    {"code": 54, "name": "JSON", "operands": "rrc", "group": "representation", "status": "baseline", "evidence": "implemented"},
+    {"code": 54, "name": "JSON", "operands": "rrc", "group": "representation", "status": "baseline", "evidence": "tested"},
     {"code": 55, "name": "NETSEND", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#9"},
     {"code": 56, "name": "NETRECV", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#9"},
     {"code": 57, "name": "OFFERS", "operands": "ru", "group": "effect", "status": "provisional", "evidence": "tested", "source": "#12"},

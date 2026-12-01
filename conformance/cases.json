@@ -525,6 +525,16 @@
         "reference_message": ">Out expects Text"
       },
       "note": ">Out accepts Text"
+    },
+    {
+      "id": "json-scalars",
+      "manual": "§6 D5",
+      "source": "main = >Out enc(Json, 5) ++ \" \" ++ enc(Json, -7) ++ \" \" ++ enc(Json, 3/2) ++ \" \" ++ enc(Json, true) ++ \" \" ++ enc(Json, \"a\") ++ \" \" ++ enc(Json, [])",
+      "expect": {
+        "status": "ok",
+        "stdout": "5 -7 \"3/2\" true \"a\" []"
+      },
+      "note": "scalars and the empty list only: the manual fixes no indentation for nested values"
     }
   ]
 }
