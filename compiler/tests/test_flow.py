@@ -48,6 +48,12 @@ CASES = [
     ("an unknown argument keeps both branches",
      'ask(q:Text, hidden:B) = >Out q; (hidden ? true → @In.secret | false → @In.line)\nmain = h = @In.line; n = ask("x", len(h) > 3); >Out n', [],
      {">Out": {"@In": "data", "@In.secret": "data"}}, 1),
+    ("a steps budget does not observe the clock",
+     'main = n = @In.line; >Out (budget({steps: 9}, () -> n ++ "!") ? t → t | !Budget → "over")', [],
+     {">Out": {"@In": "data"}}, 0),
+    ("an ms budget does",
+     'main = n = @In.line; >Out (budget({ms: 9}, () -> n ++ "!") ? t → t | !Budget → "over" | !Deny → "no clock")', [],
+     {">Out": {"@In": "data", "@Clock": "data"}}, 0),
     ("closures are followed", 'main = s = @In.secret; >Out fold("", s, (a, c) -> a ++ [c])', [],
      {">Out": {"@In.secret": "data"}}, 1),
 ]

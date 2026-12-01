@@ -1,0 +1,20 @@
+# Requester, step 2: receive the worker's replies and check each one.
+# Input on @In: the same request line that was given to send.axc. A reply counts only if it answers
+# one of those requests. Each reply gets an evidence level (protocol.axc): checked, reported,
+# refused or INVALID. Run it once per turn; it never waits.
+use "protocol.axc" (Req, record_size, schema, parse_batch, examine, text_of)
+
+State = {n:N, done:B}
+
+take(sent:Seq[Req], m:Bytes, n:N) : State =
+  >Out examine(sent, text_of(m)) ++ "\n";
+  {n: n + 1, done: false}
+
+next(sent:Seq[Req], h:N, s:State) : State =
+  mbox_recv(h) ? m → take(sent, m, s.n) | !Parse → {n: s.n, done: false} | !_ → {n: s.n, done: true}
+
+main =
+  sent = parse_batch(@In.line);
+  h = mbox_open(1, record_size(), schema(), 4242);
+  s = until(s -> s.done, s -> next(sent, h, s), {n: 0, done: false}, 64);
+  >Out "received " ++ enc(Dec, s.n) ++ "\n"

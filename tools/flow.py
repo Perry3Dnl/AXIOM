@@ -337,7 +337,8 @@ def analyse(funcs, entry, consts):
                     value = get(args[1])
                 elif name == 'GET':
                     value = field(get(args[1]), consts[args[2]] if args[2] < len(consts) else str(args[2]))
-                if 'observes' in e:
+                # budget observes the clock only with an ms limit (mask bit 4, manual 8a); steps and cells are deterministic
+                if 'observes' in e and not (name == 'BUDGET' and not args[-1] & 4):
                     value = plus(value, {(e['observes'], False)})
                 may_fail = set()
                 if e.get('fails'):

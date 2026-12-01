@@ -1,0 +1,21 @@
+# Worker: answer every request that has arrived, each computed under a step budget, and send the
+# reply (which repeats the request) back over the relay mailbox. Run it once per turn; it never waits.
+# Each request is answered as soon as it is received, because the mailbox delivers a record at most once.
+# Host authority: AXIOM_DHMP_MAILBOX, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (docs/DHMP_RELAY.md).
+use "protocol.axc" (record_size, schema, worker_reply, text_of)
+
+State = {n:N, done:B}
+
+handle(h:N, m:Bytes, n:N) : State =
+  r = worker_reply(m, 200000);
+  note = mbox_send(h, enc(Utf8, r)) ? b → "" | !_ → "   (reply not sent)";
+  >Out text_of(m) ++ "  ->  " ++ text_of(enc(Utf8, r)) ++ note ++ "\n";
+  {n: n + 1, done: false}
+
+next(h:N, s:State) : State =
+  mbox_recv(h) ? m → handle(h, m, s.n) | !Parse → {n: s.n, done: false} | !_ → {n: s.n, done: true}
+
+main =
+  h = mbox_open(2, record_size(), schema(), 0);
+  s = until(s -> s.done, s -> next(h, s), {n: 0, done: false}, 64);
+  >Out "answered " ++ enc(Dec, s.n) ++ "\n"

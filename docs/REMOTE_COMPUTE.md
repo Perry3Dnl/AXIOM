@@ -1,0 +1,100 @@
+# Remote compute with evidence: request, compute, checked reply
+
+Status: implemented and tested on Linux (2026-12-01): two mailbox environments linked by the git relay through a local bare repository (`compiler/tests/test_remote_compute.py`, 19 checks). The Windows side waits on the relay mailbox port (`gpt/relay-windows`). See the runbook below.
+
+One machine (the **requester**) asks another (the **worker**) to compute something. The worker returns the answer together with what the requester needs to check it. Every part that decides anything is an AXIOM program in `compiler/examples/remote/`:
+
+| File | Role |
+|---|---|
+| `protocol.axc` | module: record layout, the tasks, the checks. Shared by both sides, so they cannot disagree about the format. |
+| `send.axc` | requester: sends a batch of requests read from `@In` |
+| `worker.axc` | worker: answers every request that has arrived, each under a step budget |
+| `collect.axc` | requester: receives replies and gives each one an evidence level |
+
+The transport is the DHMP relay mailbox (`docs/DHMP_RELAY.md`): `mbox_open/send/recv`, moved between machines by `dhmp_relay_sync.py` or any tool that copies the packet files. Nothing waits. Each program runs once per turn and either makes progress or reports that it is pending.
+
+## Records
+
+Every record is 128 bytes of ASCII text, padded with spaces (session schema `AXIOM-COMPUTE-01`, correlation 4242):
+
+```
+request   Q <id> <kind> <numbers>               Q 9 G 240 46
+reply     A <id> <kind> <numbers> = <answer>    A 9 G 240 46 = ok 2 -9 47
+```
+
+The reply repeats the request, so the requester checks the answer against the question that was actually asked.
+
+## Tasks
+
+Each task is chosen so that checking an answer costs much less than finding it.
+
+| Request | Worker computes | Reply | Requester checks |
+|---|---|---|---|
+| `F n` | smallest factor by trial division | `ok p q` or `prime` | p ≥ 2, q ≥ 2, p·q = n. `prime` cannot be checked cheaply. |
+| `R n` | integer square root (Newton) | `ok r` | r² ≤ n < (r+1)² |
+| `G a b` | extended Euclid | `ok g x y` | g ≥ 1, g divides a and b, a·x + b·y = g. Together these prove g = gcd(a, b). |
+
+The worker computes each answer under `budget({steps: 200000}, …)`. Running out gives the reply `budget`, never a partial answer. An unknown task gives `unknown`, and anything out of range (F 1, G 0 0) gives `refused`. No request can make the worker fail.
+
+## Evidence levels (`collect.axc`)
+
+| Level | Meaning |
+|---|---|
+| `checked` | the requester verified the answer itself, from the numbers alone. The worker does not need to be trusted. |
+| `reported` | a claim the requester cannot check cheaply (`97 is prime`). It rests on the worker. |
+| `refused` | the worker declined (over budget, unknown task, out of range) |
+| `INVALID` | the answer is wrong, has the wrong shape, is malformed, or answers a request that was not sent |
+
+The collector never fails on a reply: every problem becomes a verdict. This matters because the mailbox delivers each record at most once.
+
+Static evidence about the worker itself: `tools/flow.py` on `worker.axiom` reports `>Relay: @Relay (data)` and nothing else. The replies depend only on what was received: no clock, no input, no entropy. A steps-only budget is deterministic, so the flow tool does not count it as a clock observation; an `ms` budget would be.
+
+## Example
+
+```
+$ send     (stdin: 7 F 91; 8 R 50; 9 G 240 46; 10 F 97; 11 F 10000000019; 12 Z 3)
+pending  7 F 91          ← first turn: the worker has not answered the HELLO yet
+...
+$ worker   → answered 0  (answers the HELLO)
+$ send     → sent     7 F 91 ...
+$ worker
+Q 7 F 91  ->  A 7 F 91 = ok 7 13
+Q 11 F 10000000019  ->  A 11 F 10000000019 = budget
+...
+answered 6
+$ collect  (same stdin)
+[7 F 91] checked   91 = 7 * 13
+[8 R 50] checked   isqrt(50) = 7
+[9 G 240 46] checked   gcd(240, 46) = 2 = 240*-9 + 46*47
+[10 F 97] reported  97 is prime (not checked)
+[11 F 10000000019] refused   over the worker's step budget
+[12 Z 3] refused   worker answered: unknown
+received 6
+```
+
+A dishonest worker (tested): `A 7 F 91 = ok 7 12` gives `INVALID wrong answer`, and `A 99 F 91 = …` gives `INVALID reply to a request that was not sent`.
+
+## Runbook: Linux ↔ Windows
+
+Labels name the machines (lowercase, no paths). Here the requester is `linux` and the worker is `windows`. Either side can take either role.
+
+1. Both: build the host. On Windows, this needs the mailbox port. Then compile the three programs:
+   `python3 compiler/axc.py compiler/examples/remote/worker.axc -o worker.axiom`, and likewise `send` and `collect`.
+2. Both: set `AXIOM_DHMP_MAILBOX=<box dir>`, plus `AXIOM_DHMP_ME` and `AXIOM_DHMP_PEER`.
+3. Repeat the turns, syncing before and after each:
+   `python3 axiom_adapter/tools/dhmp_relay_sync.py push --repo . --box <box> --me <me>`, then `pull --peer <peer>`.
+   1. linux `send` (pending)
+   2. windows `worker` (answers the HELLO)
+   3. linux `send` (sent)
+   4. windows `worker` (computes)
+   5. linux `collect` (checked)
+4. Each machine writes only its own `<label>/dhmp-relay` branch.
+
+**Acceptance for the milestone:** step 3.5 on the requester prints `checked` for the F, R and G requests computed on the other operating system, and both sides' `dhmp_mailbox show` reports the session `established`.
+
+## Limits
+
+- One batch per line, ids chosen by the requester. A reply is matched to a request by its id, kind and numbers.
+- `prime` is only `reported`. A Pratt certificate would make it `checked`, at the cost of a larger reply.
+- No authentication beyond who can push the branch (as for the relay). A forged reply can only be wrong in a way the checks catch, or be a `reported` or `refused` claim, which is labelled as such.
+- Numbers must fit the 128-byte record together with the echoed request. A reply that does not fit is sent as `A ? = too long`.
