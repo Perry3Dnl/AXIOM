@@ -152,6 +152,46 @@ main = >Out enc(Dec, budget({ms: 1000000}, () -> fib(15)))''', None, None),
     ('depth-limit', '''
 deep(n:N) : N = n == 0 ? true -> 0 | false -> 1 + deep(n - 1)
 main = >Out enc(Dec, deep(100)) ++ " "; >Out enc(Dec, deep(30000))''', 1, None),
+    ('until-record-state', '''
+walk(n:N) =
+  s = until(s -> s.x < n, s -> {x: even(s.x) ? true -> s.x // 2 | false -> 3 * s.x + 1, k: s.k + 1}, {x: n, k: 0}, 1000);
+  s.k
+main = >Out enc(Json, [walk(n) | n <- 2..60])''', 1, 0),
+    ('fold-range', '''
+sumsq(n:N) = fold(0, 1..n, (a, i) -> a + i * i)
+stepped(n:N) = fold(0, 3..n by 7, (a, i) -> a * 3 + i)
+main = >Out enc(Json, [sumsq(100), sumsq(0), stepped(50), stepped(200), stepped(2)])''', 1, None),
+    ('fold-record-acc', '''
+stats(n:N) = fold({lo: n, hi: 0, odd: 0}, 1..n, (s, i) -> {lo: i < s.lo ? true -> i | false -> s.lo, hi: i > s.hi ? true -> i | false -> s.hi, odd: s.odd + (even(i) ? true -> 0 | false -> 1)})
+f(n:N) = (s = stats(n); s.lo * 1000000 + s.hi * 1000 + s.odd)
+main = >Out enc(Json, [f(n) | n <- 0..20])''', 1, 0),
+    ('nested-records', '''
+g(n:I) = (r = {a: {b: n, c: n * 2}, d: n + 1}; r.a.b + r.a.c * r.d)
+main = >Out enc(Json, [g(x) | x <- -5..5])''', 1, 0),
+    ('function-value-argument', '''
+twice(f, x:N) = f(f(x))
+h(n:N) = twice(y -> y * 3 + n, n)
+main = >Out enc(Json, [h(n) | n <- 0..10])''', 1, None),
+    ('range-sum-overflows', '''
+big(k:N) = fold(0, 9223372036854775800..(9223372036854775800 + k), (a, i) -> a + i)
+main = >Out enc(Json, [big(0), big(3)])''', 1, None),
+    ('range-too-long', '''
+n(k:N) = len(0..shl(1, k))
+main = >Out enc(Json, n(10)) ++ " "; >Out enc(Json, n(29))''', 1, None),
+    ('cost-of-allocating', '''
+walk(n:N) =
+  s = until(s -> s.x < n, s -> {x: even(s.x) ? true -> s.x // 2 | false -> 3 * s.x + 1, k: s.k + 1}, {x: n, k: 0}, 1000);
+  s.k
+main = c = cost(() -> walk(27)); >Out enc(Json, [c.value, c.steps, c.cells, walk(97)])''', 1, 0),
+    ('cells-budget', '''
+walk(n:N) =
+  s = until(s -> s.x < n, s -> {x: even(s.x) ? true -> s.x // 2 | false -> 3 * s.x + 1, k: s.k + 1}, {x: n, k: 0}, 1000);
+  s.k
+try(c:N) = budget({cells: c}, () -> walk(27)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, [try(c) | c <- 0..12])''', None, None),
+    ('until-bound-failure', '''
+spin(n:N) = until(x -> x == 0, x -> x + 1, n, 50)
+main = >Out enc(Json, (spin(1) ? !Bound -> "bound" | v -> enc(Json, v)))''', 1, None),
     ('loops-until', '''
 collatz(n:N) = until(x -> x == 1, x -> even(x) ? true -> x // 2 | false -> 3 * x + 1, n, 1000)
 main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),
@@ -159,10 +199,12 @@ main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),
 
 
 def gen_expr(rng, depth, nparams, callables):
+    """nparams: a count (variables p0..) or a list of variable names."""
+    names = nparams if isinstance(nparams, list) else [f'p{i}' for i in range(nparams)]
     if depth <= 0 or rng.random() < 0.2:
         r = rng.random()
         if r < 0.45:
-            return f'p{rng.randrange(nparams)}'
+            return rng.choice(names)
         if r < 0.75:
             return str(rng.choice([0, 1, 2, 3, 7, 100, -1, -5, 255, 65536]))
         v = rng.choice([1 << 31, 1 << 32, (1 << 62) - 1, 1 << 62, (1 << 63) - 1, 1 << 63, 3 << 61])
@@ -192,7 +234,20 @@ def gen_program(rng):
     for k in range(rng.randrange(2, 6)):
         n = rng.randrange(1, 4)
         params = ', '.join(f'p{i}:I' for i in range(n))
-        defs.append(f'f{k}({params}) = {gen_expr(rng, 4, n, callables)}')
+        r = rng.random()
+        if r < 0.6 or not callables:
+            body = gen_expr(rng, 4, n, callables)
+        elif r < 0.8:      # a fold over a range: closure, range, loop
+            lo = f'p0 % 5 - {rng.randrange(3)}'
+            hi = f'p0 % 5 + {rng.randrange(1, 30)}'
+            step = rng.choice(['', ' by 3'])
+            lam = gen_expr(rng, 3, ['acc', 'i'] + [f'p{j}' for j in range(n)], callables)
+            body = f'fold({gen_expr(rng, 2, n, [])}, ({lo})..({hi}){step}, (acc, i) -> {lam})'
+        else:              # until with a record state
+            upd = gen_expr(rng, 3, ['s.a', 's.k'] + [f'p{j}' for j in range(n)], callables)
+            body = (f'(st = until(s -> s.k >= 12 or s.a > 1000000, s -> {{a: {upd}, k: s.k + 1}}, '
+                    f'{{a: {gen_expr(rng, 1, n, [])}, k: 0}}, 13); st.a + st.k)')
+        defs.append(f'f{k}({params}) = {body}')
         callables.append((f'f{k}', n))
     vals = [0, 1, -1, 2, 7, -13, 1000, 1 << 40, -(1 << 40), (1 << 62), (1 << 63) - 1, -(1 << 63)]
     calls = []
@@ -248,6 +303,23 @@ nqueens(n:N) : N =
   n % 2 == 1 ? true -> 2*s + nqchoices(m,full,0,0,0,n,h) | false -> 2*s
 '''
 
+NQUEENS_UNTIL = '''
+nqstep(full:N,cols:N,left:N,right:N,rows:N) : N =
+  rows == 0 ? true -> 1 | false -> (
+    need rows > 0 !Range;
+    free = band(full,0-1-bor(bor(cols,left),right));
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free,0-x.free);
+        {free: band(x.free,x.free-1),
+         total: x.total + nqstep(full,bor(cols,b),band(full,shl(bor(left,b),1)),shr(bor(right,b),1),rows-1)}),
+      {free: free, total: 0}, rows);
+    s.total)
+nqu(n:N) : N =
+  t = shl(1,n);
+  need t >= 1 !Range;
+  nqstep(t - 1, 0, 0, 0, n)
+'''
+
 
 def main(argv):
     if len(argv) < 2:
@@ -267,6 +339,12 @@ def main(argv):
         res = differential(host, src, work, 'nqueens-differential', 1, 0)
         if res and res[0]:
             check('nqueens-counts', json.loads(res[1][1]) == list(known.values()), res[1][1])
+
+        # the same, written with until and a record state (no closure or record is allocated natively)
+        src = NQUEENS_UNTIL + '\nmain = >Out enc(Json, [' + ', '.join(f'nqu({n})' for n in known) + '])'
+        res = differential(host, src, work, 'nqueens-until-differential', 1, 0)
+        if res and res[0]:
+            check('nqueens-until-counts', json.loads(res[1][1]) == list(known.values()), res[1][1])
 
         # a library from other bytes is refused
         p1, lib1, _ = build('f(n:N) = n + 1\nmain = >Out enc(Dec, f(1))', work, 'mm1')
