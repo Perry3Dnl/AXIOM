@@ -9,10 +9,14 @@ HOST = ROOT/"axiom_adapter/axiom-host"
 SOURCE = (HERE/"solver.axc").read_text()
 rows = []
 
-def run(cmd, limit=30, stats=False, unfused=False):
+def run(cmd, limit=30, stats=False, unfused=False, generic=False, nofill=False):
     env = dict(os.environ)
     env.pop("AXIOM_NATIVE_STATS",None)
     env.pop("AXIOM_VM_NO_FUSION",None)
+    env.pop("AXIOM_VM_NO_COMPACT",None)
+    env.pop("AXIOM_VM_NO_FILL",None)
+    if generic: env["AXIOM_VM_NO_COMPACT"]="1"
+    if nofill: env["AXIOM_VM_NO_FILL"]="1"
     if unfused: env["AXIOM_VM_NO_FUSION"]="1"
     if stats: env["AXIOM_NATIVE_STATS"]="1"
     t=time.perf_counter()
@@ -37,10 +41,10 @@ def native_stats(stderr):
         except ValueError: pass
     return None
 
-def measure(cmd, tmp, expected, stats=False, unfused=False):
+def measure(cmd, tmp, expected, stats=False, unfused=False, generic=False, nofill=False):
     rss=tmp/"rss.txt"
     rss.unlink(missing_ok=True)
-    p,t=run(["/usr/bin/time","-f","%M","-o",rss,"timeout","30s",*cmd],limit=35,stats=stats,unfused=unfused)
+    p,t=run(["/usr/bin/time","-f","%M","-o",rss,"timeout","30s",*cmd],limit=35,stats=stats,unfused=unfused,generic=generic,nofill=nofill)
     row={"runtime_s":round(t,6),"peak_rss_kib":int(rss.read_text().splitlines()[-1]),
          "status":"timeout" if p.returncode==124 else "pass" if p.returncode==0 and p.stdout.strip()==str(expected) else "failure",
          "output":p.stdout.strip()}
@@ -67,8 +71,8 @@ def main():
             calls=",".join(str(n) for n in small)
             source=SOURCE+"\nmain = >Out enc(Json, ["+variant+"(n) | n <- ["+calls+"]])\n"
             bc,lib,_,_=build(source,tmp,variant+"-correct")
-            for mode,cmd in [("interpreter-unfused",[HOST,bc]),("interpreter",[HOST,bc]),("native-unfused",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
-                p,t=run(cmd,stats=mode.startswith("native"),unfused=mode.endswith("-unfused"))
+            for mode,cmd in [("interpreter-generic",[HOST,bc]),("interpreter",[HOST,bc]),("native-generic",[HOST,"--native",lib,bc]),("native-compact-nofill",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
+                p,t=run(cmd,stats=mode.startswith("native"),generic=mode.endswith("-generic"),nofill=mode.endswith("-nofill"))
                 ok=p.returncode==0 and json.loads(p.stdout)==expected
                 print(json.dumps({"variant":variant,"mode":mode,"correctness_cases":len(small),"status":"pass" if ok else "failure","native_stats":native_stats(p.stderr)}),flush=True)
                 if not ok: raise RuntimeError(p.stderr+" "+p.stdout)
@@ -78,11 +82,11 @@ def main():
             for n,want in COUNTS.items():
                 if variant=="dense" and n==10000000:continue
                 bc,lib,ac,nc=build(SOURCE+"\nmain = >Out enc(Dec, "+variant+"("+str(n)+")) ++ \"\\n\"\n",tmp,variant+str(n))
-                for mode,cmd in [("C",[c,variant,str(n)]),("interpreter-unfused",[HOST,bc]),("interpreter",[HOST,bc]),("native-unfused",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
+                for mode,cmd in [("C",[c,variant,str(n)]),("interpreter-generic",[HOST,bc]),("interpreter",[HOST,bc]),("native-generic",[HOST,"--native",lib,bc]),("native-compact-nofill",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
                     repeats=3
                     runs=[]
                     for _ in range(repeats):
-                        result=measure(cmd,tmp,want,stats=mode.startswith("native"),unfused=mode.endswith("-unfused"))
+                        result=measure(cmd,tmp,want,stats=mode.startswith("native"),generic=mode.endswith("-generic"),nofill=mode.endswith("-nofill"))
                         runs.append(result)
                         if result["status"]!="pass":break
                     status=next((x["status"] for x in runs if x["status"]!="pass"),"pass")
