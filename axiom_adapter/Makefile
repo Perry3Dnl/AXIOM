@@ -18,3 +18,10 @@ sanitize:
 	./test_runtime_sanitize
 clean:
 	rm -f axiom-host axiom-host-x11 test_runtime test_runtime_sanitize
+
+# Standalone DHMP wire conformance; no sockets, external libraries or .NET.
+.PHONY: test-dhmp
+test_dhmp: axiom_dhmp.c axiom_dhmp.h test_dhmp.c
+	$(CC) $(CFLAGS) axiom_dhmp.c test_dhmp.c -o $@
+test-dhmp: test_dhmp
+	./test_dhmp
