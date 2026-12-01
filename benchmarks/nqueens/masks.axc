@@ -1,0 +1,25 @@
+nqmask(cols:Seq[N],left:N,right:N,remaining:N) : N =
+  remaining == 0 ?
+    true → 1
+    | false → (need remaining > 0 !Range;
+        sum([
+          nqmask([q | q<-cols,q!=p],
+                 (left+p)*2,(right+p)//2,remaining-1)
+          | p<-cols,p>0,
+            left%(2*p)<p,
+            right%(2*p)<p
+        ]))
+
+nqfirst(cols:Seq[N],p:N,n:N) =
+  need n>0 !Range;
+  nqmask([q | q<-cols,q!=p],p*2,p//2,n-1)
+
+nqueens(n:N) =
+  n == 0 ?
+    true → 1
+    | false → (
+        cols = grow(xs -> len(xs)==n,
+          xs -> len(xs)==0 ? true → 1 | false → xs[(len(xs)-1) as N]*2,
+          [] : Seq[N],n);
+        half = 2*sum([nqfirst(cols,cols[i as N],n) | i<-0..n//2-1]);
+        even(n) ? true → half | false → half+nqfirst(cols,cols[n//2],n))
