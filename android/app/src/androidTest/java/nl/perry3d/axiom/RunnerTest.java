@@ -77,7 +77,10 @@ public class RunnerTest {
     }
     @Test public void pickerUsesSystemDocumentIntent() throws Exception {
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
-        Instrumentation.ActivityMonitor monitor=inst.addMonitor(new IntentFilter(Intent.ACTION_OPEN_DOCUMENT),
+        IntentFilter filter=new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);
+        filter.addDataType("*/*");
+        Instrumentation.ActivityMonitor monitor=inst.addMonitor(filter,
             new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null),true);
         try(ActivityScenario<MainActivity> s=ActivityScenario.launch(MainActivity.class)) {
             click(s,R.id.open); inst.waitForIdleSync(); assertEquals(1,monitor.getHits());
