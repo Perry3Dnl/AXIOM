@@ -1,0 +1,939 @@
+/* AXIOM engine, binary format 2: functions, internal control flow, structured values.
+   Control flow (jumps, calls) exists only at this execution layer; AXIOM-C source has none.
+   Model: the file is validated completely once (structure, operand ranges, jump targets, call arity);
+   execution then decodes with unchecked readers. Value kinds are checked by tag at run time, because
+   static type verification across control flow is not implemented (a cheap tag comparison). */
+#include "axiom_runtime.h"
+#include "axiom_num.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+enum { MAX_PROGRAM2 = 16*1024*1024, MAX_DEPTH = 20000, MAX_REGS = 65535, MAX_SEQ = 1u<<28 };
+/* Recursion is bounded by measured C stack use, not only by depth: frame sizes differ between builds
+   (sanitizers enlarge them). Default thread stacks: 8 MB on Linux, 1 MB on Windows; the budget leaves
+   room for the host's own frames. Exceeding it is the environmental limit F_RESOURCE_LIMIT. */
+#ifdef _WIN32
+#define STACK_BUDGET ((uintptr_t)512*1024)
+#else
+#define STACK_BUDGET ((uintptr_t)2*1024*1024)
+#endif
+
+/* ---------------------------------------------------------------- values */
+typedef enum { K_UNIT, K_INT, K_BIG, K_RAT, K_BOOL, K_CH, K_SEQ, K_REC, K_FN, K_DEV } Kind;
+typedef struct Obj { uint32_t rc; uint8_t kind; } Obj;
+typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
+typedef struct { Obj h; AxBig v; } BigObj;
+typedef struct { Obj h; AxBig num, den; } RatObj;          /* reduced, den > 1 */
+typedef struct { Obj h; size_t n, cap; Val *items; } SeqObj;
+typedef struct { const unsigned char *p; size_t n; } Name;
+typedef struct { Obj h; size_t n; Name *names; Val *vals; } RecObj;
+typedef struct { Obj h; uint32_t func; size_t n; Val *caps; } FnObj;
+
+static void release(Val v);
+static void free_obj(Obj *o) {
+    switch (o->kind) {
+    case K_BIG: axb_free(&((BigObj*)o)->v); break;
+    case K_RAT: axb_free(&((RatObj*)o)->num); axb_free(&((RatObj*)o)->den); break;
+    case K_SEQ: { SeqObj *s=(SeqObj*)o; for (size_t i=0;i<s->n;i++) release(s->items[i]); free(s->items); break; }
+    case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); free(r->vals); free(r->names); break; }
+    case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); free(f->caps); break; }
+    }
+    free(o);
+}
+static bool boxed(Val v) { return v.k==K_BIG||v.k==K_RAT||v.k==K_SEQ||v.k==K_REC||v.k==K_FN; }
+static void release(Val v) { if (boxed(v) && --v.u.o->rc == 0) free_obj(v.u.o); }
+static Val retain(Val v) { if (boxed(v)) ++v.u.o->rc; return v; }
+static Val unit(void) { Val v; memset(&v,0,sizeof v); return v; }
+static Val mk_int(int64_t i) { Val v=unit(); v.k=K_INT; v.u.i=i; return v; }
+static Val mk_bool(bool b) { Val v=unit(); v.k=K_BOOL; v.u.b=b; return v; }
+static Val mk_ch(uint32_t c) { Val v=unit(); v.k=K_CH; v.u.ch=c; return v; }
+static void *new_obj(size_t size, Kind k) { Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; } return o; }
+
+/* ---------------------------------------------------------------- VM state */
+typedef enum { X_OK, X_FAIL, X_ENV } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
+enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO };
+typedef struct { uint32_t nparams, nregs; const unsigned char *code, *end; } Func;
+typedef struct {
+    size_t nconst; Name *consts; Val *texts;
+    size_t nfunc; Func *funcs;
+    size_t nfail; uint32_t *fail_code; uint32_t *fail_name;
+    AxHost host; int depth;
+    uint32_t failure; AxRunStatus env;
+    bool screen_open; int screen_depth; size_t scr_w, scr_h;   /* dimensions of the open observation */
+    uintptr_t stack_base;
+} VM;
+
+static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
+static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
+static Exit oom(VM *vm) { return env(vm, AX_RUN_MEMORY); }
+static Exit bad_type(VM *vm) { return env(vm, AX_RUN_TYPE); }
+
+/* ---------------------------------------------------------------- sequences */
+static SeqObj *seq_new(size_t cap) {
+    SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
+    if (!s) return NULL;
+    s->items=calloc(cap?cap:1,sizeof(Val)); s->cap=cap?cap:1;
+    if (!s->items) { free(s); return NULL; }
+    return s;
+}
+static bool seq_push(SeqObj *s, Val v) {     /* takes ownership of v */
+    if (s->n==s->cap) {
+        size_t cap=s->cap*2; Val *bigger=realloc(s->items,cap*sizeof(Val));
+        if (!bigger) return false;
+        s->items=bigger; s->cap=cap;
+    }
+    s->items[s->n++]=v; return true;
+}
+static Val seq_val(SeqObj *s) { Val v=unit(); v.k=K_SEQ; v.u.o=&s->h; return v; }
+static SeqObj *as_seq(Val v) { return v.k==K_SEQ ? (SeqObj*)v.u.o : NULL; }
+
+/* UTF-8 text <-> Seq[Ch] */
+static SeqObj *text_from_utf8(const unsigned char *p, size_t n) {
+    SeqObj *s=seq_new(n);
+    if (!s) return NULL;
+    size_t i=0;
+    while (i<n) {
+        uint32_t b=p[i++], c, count=0;
+        if (b<0x80) c=b; else if (b<0xe0) { c=b&31; count=1; } else if (b<0xf0) { c=b&15; count=2; } else { c=b&7; count=3; }
+        while (count--) c=(c<<6)|(p[i++]&63u);
+        s->items[s->n++]=mk_ch(c);
+    }
+    return s;
+}
+static bool utf8_ok(const unsigned char *p, size_t n) {
+    size_t i=0;
+    while (i<n) {
+        unsigned b=p[i++]; if (b<128) continue;
+        unsigned count, value, minimum;
+        if (b>=0xc2&&b<=0xdf) {count=1;value=b&31;minimum=0x80;}
+        else if (b>=0xe0&&b<=0xef) {count=2;value=b&15;minimum=0x800;}
+        else if (b>=0xf0&&b<=0xf4) {count=3;value=b&7;minimum=0x10000;}
+        else return false;
+        if (count>n-i) return false;
+        for (unsigned j=0;j<count;j++) { b=p[i++]; if ((b&0xc0)!=0x80) return false; value=(value<<6)|(b&63); }
+        if (value<minimum||value>0x10ffff||(value>=0xd800&&value<=0xdfff)) return false;
+    }
+    return true;
+}
+/* Encode a Seq[Ch] as UTF-8 (malloc'ed). Returns false on memory or non-text content (*typeerr). */
+static bool text_to_utf8(Val v, unsigned char **out, size_t *len, bool *typeerr) {
+    SeqObj *s=as_seq(v); *typeerr=false;
+    if (!s) { *typeerr=true; return false; }
+    unsigned char *b=malloc(s->n*4+1); size_t k=0;
+    if (!b) return false;
+    for (size_t i=0;i<s->n;i++) {
+        if (s->items[i].k!=K_CH) { free(b); *typeerr=true; return false; }
+        uint32_t c=s->items[i].u.ch;
+        if (c<0x80) b[k++]=(unsigned char)c;
+        else if (c<0x800) { b[k++]=(unsigned char)(0xc0|(c>>6)); b[k++]=(unsigned char)(0x80|(c&63)); }
+        else if (c<0x10000) { b[k++]=(unsigned char)(0xe0|(c>>12)); b[k++]=(unsigned char)(0x80|((c>>6)&63)); b[k++]=(unsigned char)(0x80|(c&63)); }
+        else { b[k++]=(unsigned char)(0xf0|(c>>18)); b[k++]=(unsigned char)(0x80|((c>>12)&63)); b[k++]=(unsigned char)(0x80|((c>>6)&63)); b[k++]=(unsigned char)(0x80|(c&63)); }
+    }
+    *out=b; *len=k; return true;
+}
+static Val text_val(const char *ascii, size_t n, bool *ok) {
+    SeqObj *s=text_from_utf8((const unsigned char*)ascii,n);
+    *ok = s!=NULL; return s ? seq_val(s) : unit();
+}
+
+/* ---------------------------------------------------------------- numbers */
+static bool is_num(Val v) { return v.k==K_INT||v.k==K_BIG||v.k==K_RAT; }
+static bool is_intv(Val v) { return v.k==K_INT||v.k==K_BIG; }
+static bool big_of(Val v, AxBig *r) { return v.k==K_INT ? axb_from_i64(r,v.u.i) : axb_copy(r,&((BigObj*)v.u.o)->v); }
+/* Integer result from a big value (consumed). */
+static bool int_result(AxBig *b, Val *out) {
+    int64_t i;
+    if (axb_to_i64(b,&i)) { axb_free(b); *out=mk_int(i); return true; }
+    BigObj *o=new_obj(sizeof(BigObj),K_BIG);
+    if (!o) { axb_free(b); return false; }
+    o->v=*b; out->k=K_BIG; out->u.o=&o->h; return true;
+}
+static bool rat_of(Val v, AxBig *num, AxBig *den) {
+    if (v.k==K_RAT) {
+        RatObj *r=(RatObj*)v.u.o;
+        if (!axb_copy(num,&r->num)) return false;
+        if (!axb_copy(den,&r->den)) { axb_free(num); return false; }
+        return true;
+    }
+    if (!big_of(v,num)) return false;
+    if (!axb_from_i64(den,1)) { axb_free(num); return false; }
+    return true;
+}
+/* Normalized rational result (num, den consumed; den != 0). */
+static bool rat_result(AxBig *num, AxBig *den, Val *out) {
+    AxBig g, q1, r1, q2, r2;
+    if (den->neg) { den->neg=false; num->neg = num->n ? !num->neg : false; }
+    if (!axb_gcd(&g,num,den)) { axb_free(num); axb_free(den); return false; }
+    bool ok = axb_divmod_trunc(&q1,&r1,num,&g);
+    if (ok && !axb_divmod_trunc(&q2,&r2,den,&g)) { axb_free(&q1); axb_free(&r1); ok=false; }
+    axb_free(&g); axb_free(num); axb_free(den);
+    if (!ok) return false;
+    axb_free(&r1); axb_free(&r2);
+    int64_t one;
+    if (axb_to_i64(&q2,&one) && one==1) { axb_free(&q2); return int_result(&q1,out); }
+    RatObj *o=new_obj(sizeof(RatObj),K_RAT);
+    if (!o) { axb_free(&q1); axb_free(&q2); return false; }
+    o->num=q1; o->den=q2; out->k=K_RAT; out->u.o=&o->h; return true;
+}
+typedef enum { OP_ADD, OP_SUB, OP_MUL } ArOp;
+static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
+    if (!is_num(a)||!is_num(b)) return bad_type(vm);
+    if (a.k==K_INT && b.k==K_INT) {
+        int64_t x=a.u.i, y=b.u.i;
+        if (op==OP_ADD && !((y>0&&x>INT64_MAX-y)||(y<0&&x<INT64_MIN-y))) { *out=mk_int(x+y); return X_OK; }
+        if (op==OP_SUB && !((y<0&&x>INT64_MAX+y)||(y>0&&x<INT64_MIN+y))) { *out=mk_int(x-y); return X_OK; }
+        if (op==OP_MUL && x>-2147483648LL && x<2147483648LL && y>-2147483648LL && y<2147483648LL) { *out=mk_int(x*y); return X_OK; }
+    }
+    if (a.k!=K_RAT && b.k!=K_RAT) {
+        AxBig p,q,r; bool ok=false;
+        if (!big_of(a,&p)) return oom(vm);
+        if (!big_of(b,&q)) { axb_free(&p); return oom(vm); }
+        ok = op==OP_ADD ? axb_add(&r,&p,&q) : op==OP_SUB ? axb_sub(&r,&p,&q) : axb_mul(&r,&p,&q);
+        axb_free(&p); axb_free(&q);
+        if (!ok || !int_result(&r,out)) return oom(vm);
+        return X_OK;
+    }
+    AxBig an,ad,bn,bd,n,d,t1,t2;
+    if (!rat_of(a,&an,&ad)) return oom(vm);
+    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
+    bool ok;
+    if (op==OP_MUL) ok = axb_mul(&n,&an,&bn) && axb_mul(&d,&ad,&bd);
+    else {
+        ok = axb_mul(&t1,&an,&bd) && axb_mul(&t2,&bn,&ad) && axb_mul(&d,&ad,&bd);
+        if (ok) { ok = op==OP_ADD ? axb_add(&n,&t1,&t2) : axb_sub(&n,&t1,&t2); axb_free(&t1); axb_free(&t2); }
+    }
+    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
+    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
+    return X_OK;
+}
+static Exit divide(VM *vm, Val a, Val b, Val *out) {      /* exact: Q */
+    if (!is_num(a)||!is_num(b)) return bad_type(vm);
+    if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
+    AxBig an,ad,bn,bd,n,d;
+    if (!rat_of(a,&an,&ad)) return oom(vm);
+    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
+    bool ok = axb_mul(&n,&an,&bd) && axb_mul(&d,&ad,&bn);
+    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
+    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
+    return X_OK;
+}
+static Exit euclid(VM *vm, bool want_mod, Val a, Val b, Val *out) {   /* 0 <= r < |b| */
+    if (!is_intv(a)||!is_intv(b)) return bad_type(vm);
+    if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
+    if (a.k==K_INT && b.k==K_INT && !(a.u.i==INT64_MIN && b.u.i==-1)) {
+        int64_t q=a.u.i/b.u.i, r=a.u.i%b.u.i;
+        if (r<0) { if (b.u.i>0) { q-=1; r+=b.u.i; } else { q+=1; r-=b.u.i; } }
+        *out=mk_int(want_mod ? r : q); return X_OK;
+    }
+    AxBig x,y,q,r,one,t;
+    if (!big_of(a,&x)) return oom(vm);
+    if (!big_of(b,&y)) { axb_free(&x); return oom(vm); }
+    bool ok=axb_divmod_trunc(&q,&r,&x,&y);
+    if (ok && r.neg) {
+        ok=axb_from_i64(&one,1);
+        if (ok) {
+            if (!y.neg) { ok=axb_sub(&t,&q,&one); axb_free(&q); q=t; if (ok) { ok=axb_add(&t,&r,&y); axb_free(&r); r=t; } }
+            else        { ok=axb_add(&t,&q,&one); axb_free(&q); q=t; if (ok) { ok=axb_sub(&t,&r,&y); axb_free(&r); r=t; } }
+            axb_free(&one);
+        }
+    }
+    axb_free(&x); axb_free(&y);
+    if (!ok) { axb_free(&q); axb_free(&r); return oom(vm); }
+    if (want_mod) { axb_free(&q); ok=int_result(&r,out); } else { axb_free(&r); ok=int_result(&q,out); }
+    return ok ? X_OK : oom(vm);
+}
+static int num_cmp(Val a, Val b, bool *ok) {
+    *ok=true;
+    if (a.k==K_INT && b.k==K_INT) return (a.u.i>b.u.i)-(a.u.i<b.u.i);
+    AxBig an,ad,bn,bd,l,r;
+    if (!rat_of(a,&an,&ad)) { *ok=false; return 0; }
+    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); *ok=false; return 0; }
+    *ok = axb_mul(&l,&an,&bd) && axb_mul(&r,&bn,&ad);
+    int c = *ok ? axb_cmp(&l,&r) : 0;
+    if (*ok) { axb_free(&l); axb_free(&r); }
+    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
+    return c;
+}
+/* Structural equality; *err set on memory failure. */
+static bool equal(Val a, Val b, bool *err) {
+    if (is_num(a) && is_num(b)) {
+        if (a.k!=b.k) return false;           /* normalized: different kinds are different values */
+        if (a.k==K_INT) return a.u.i==b.u.i;
+        bool ok; int c=num_cmp(a,b,&ok); if (!ok) *err=true; return ok && c==0;
+    }
+    if (a.k!=b.k) return false;
+    switch (a.k) {
+    case K_UNIT: return true;
+    case K_BOOL: return a.u.b==b.u.b;
+    case K_CH: return a.u.ch==b.u.ch;
+    case K_DEV: return a.u.dev==b.u.dev;
+    case K_SEQ: {
+        SeqObj *x=(SeqObj*)a.u.o, *y=(SeqObj*)b.u.o;
+        if (x->n!=y->n) return false;
+        for (size_t i=0;i<x->n;i++) if (!equal(x->items[i],y->items[i],err)) return false;
+        return true;
+    }
+    case K_REC: {
+        RecObj *x=(RecObj*)a.u.o, *y=(RecObj*)b.u.o;
+        if (x->n!=y->n) return false;
+        for (size_t i=0;i<x->n;i++) {
+            size_t j=0;
+            while (j<y->n && !(y->names[j].n==x->names[i].n && !memcmp(y->names[j].p,x->names[i].p,x->names[i].n))) j++;
+            if (j==y->n || !equal(x->vals[i],y->vals[j],err)) return false;
+        }
+        return true;
+    }
+    default: return false;
+    }
+}
+/* Total order for numbers, characters, Booleans and sequences (lexicographic). */
+static int order(Val a, Val b, bool *ok) {
+    if (is_num(a) && is_num(b)) return num_cmp(a,b,ok);
+    *ok=true;
+    if (a.k!=b.k) { *ok=false; return 0; }
+    if (a.k==K_CH) return (a.u.ch>b.u.ch)-(a.u.ch<b.u.ch);
+    if (a.k==K_BOOL) return (int)a.u.b-(int)b.u.b;
+    if (a.k==K_SEQ) {
+        SeqObj *x=(SeqObj*)a.u.o, *y=(SeqObj*)b.u.o;
+        for (size_t i=0;i<x->n && i<y->n;i++) { int c=order(x->items[i],y->items[i],ok); if (!*ok||c) return c; }
+        return (x->n>y->n)-(x->n<y->n);
+    }
+    *ok=false; return 0;
+}
+static bool small_index(Val v, size_t limit, size_t *out) {   /* 0 <= v < limit */
+    if (v.k!=K_INT || v.u.i<0 || (uint64_t)v.u.i>=limit) return false;
+    *out=(size_t)v.u.i; return true;
+}
+
+/* ---------------------------------------------------------------- representations */
+enum { R_DEC=1, R_HEX2, R_UTF8, R_BOOLTEXT };
+static Exit encode(VM *vm, unsigned rep, Val v, Val *out) {
+    bool ok=true;
+    if (rep==R_BOOLTEXT) { if (v.k!=K_BOOL) return bad_type(vm); *out=v.u.b?text_val("true",4,&ok):text_val("false",5,&ok); return ok?X_OK:oom(vm); }
+    if (rep==R_HEX2) {
+        if (v.k!=K_INT) return bad_type(vm);
+        if (v.u.i<0||v.u.i>255) return fail(vm,F_RANGE);
+        const char *hex="0123456789ABCDEF"; char b[2]={hex[v.u.i>>4],hex[v.u.i&15]};
+        *out=text_val(b,2,&ok); return ok?X_OK:oom(vm);
+    }
+    if (rep==R_UTF8) {
+        unsigned char *bytes; size_t n; bool typeerr;
+        if (!text_to_utf8(v,&bytes,&n,&typeerr)) return typeerr?bad_type(vm):oom(vm);
+        SeqObj *s=seq_new(n);
+        if (!s) { free(bytes); return oom(vm); }
+        for (size_t i=0;i<n;i++) s->items[s->n++]=mk_int(bytes[i]);
+        free(bytes); *out=seq_val(s); return X_OK;
+    }
+    if (rep==R_DEC) {
+        if (!is_num(v)) return bad_type(vm);
+        AxBig num, den; char *a=NULL,*b=NULL; size_t an=0,bn=0;
+        if (!rat_of(v,&num,&den)) return oom(vm);
+        ok = axb_to_decimal(&num,&a,&an);
+        bool frac = v.k==K_RAT;
+        if (ok && frac) ok=axb_to_decimal(&den,&b,&bn);
+        axb_free(&num); axb_free(&den);
+        if (!ok) { free(a); return oom(vm); }
+        char *joined=malloc(an+bn+2); size_t k=0;
+        if (!joined) { free(a); free(b); return oom(vm); }
+        memcpy(joined,a,an); k=an;
+        if (frac) { joined[k++]='/'; memcpy(joined+k,b,bn); k+=bn; }       /* default: exact "n/d" */
+        free(a); free(b);
+        *out=text_val(joined,k,&ok); free(joined); return ok?X_OK:oom(vm);
+    }
+    return bad_type(vm);
+}
+static Exit decode(VM *vm, unsigned rep, Val v, Val *out) {
+    SeqObj *s=as_seq(v);
+    if (!s) return bad_type(vm);
+    if (rep==R_UTF8) {
+        unsigned char *b=malloc(s->n?s->n:1);
+        if (!b) return oom(vm);
+        for (size_t i=0;i<s->n;i++) {
+            if (s->items[i].k!=K_INT) { free(b); return bad_type(vm); }
+            if (s->items[i].u.i<0||s->items[i].u.i>255) { free(b); return fail(vm,F_PARSE); }
+            b[i]=(unsigned char)s->items[i].u.i;
+        }
+        if (!utf8_ok(b,s->n)) { free(b); return fail(vm,F_PARSE); }
+        SeqObj *t=text_from_utf8(b,s->n); free(b);
+        if (!t) return oom(vm);
+        *out=seq_val(t); return X_OK;
+    }
+    for (size_t i=0;i<s->n;i++) if (s->items[i].k!=K_CH) return bad_type(vm);
+    #define CH(i) (s->items[(i)].u.ch)
+    if (rep==R_BOOLTEXT) {
+        if (s->n==4 && CH(0)=='t'&&CH(1)=='r'&&CH(2)=='u'&&CH(3)=='e') { *out=mk_bool(true); return X_OK; }
+        if (s->n==5 && CH(0)=='f'&&CH(1)=='a'&&CH(2)=='l'&&CH(3)=='s'&&CH(4)=='e') { *out=mk_bool(false); return X_OK; }
+        return fail(vm,F_PARSE);
+    }
+    if (rep==R_HEX2) {
+        if (s->n!=2) return fail(vm,F_PARSE);
+        int v2=0;
+        for (int i=0;i<2;i++) {
+            uint32_t c=CH(i); int d;
+            if (c>='0'&&c<='9') d=(int)(c-'0'); else if (c>='a'&&c<='f') d=(int)(c-'a'+10); else if (c>='A'&&c<='F') d=(int)(c-'A'+10); else return fail(vm,F_PARSE);
+            v2=v2*16+d;
+        }
+        *out=mk_int(v2); return X_OK;
+    }
+    if (rep==R_DEC) {
+        size_t start = s->n && CH(0)=='-' ? 1 : 0;
+        if (start==s->n) return fail(vm,F_PARSE);
+        char *digits=malloc(s->n);
+        if (!digits) return oom(vm);
+        for (size_t i=0;i<s->n;i++) {
+            if (i>=start && (CH(i)<'0'||CH(i)>'9')) { free(digits); return fail(vm,F_PARSE); }
+            digits[i]=(char)CH(i);
+        }
+        AxBig b; bool ok=axb_from_decimal(&b,digits,s->n); free(digits);
+        if (!ok || !int_result(&b,out)) return oom(vm);
+        return X_OK;
+    }
+    #undef CH
+    return bad_type(vm);
+}
+
+/* ---------------------------------------------------------------- JSON
+   The compiler passes the value's static shape as a descriptor, because an empty Text and an empty
+   list look the same at run time:  n integer | q rational | b Boolean | c character | t Text |
+   a unknown (only for elements of an empty list) | [X] list of X | {name:X,name:X} record. */
+typedef struct { unsigned char *p; size_t n, cap; bool ok; } Buf;
+static void put(Buf *b, const void *s, size_t n) {
+    if (!b->ok) return;
+    if (b->n+n > b->cap) {
+        size_t cap=b->cap?b->cap:256; while (cap<b->n+n) cap*=2;
+        unsigned char *m=realloc(b->p,cap); if (!m) { b->ok=false; return; }
+        b->p=m; b->cap=cap;
+    }
+    memcpy(b->p+b->n,s,n); b->n+=n;
+}
+static void puts_(Buf *b, const char *s) { put(b,s,strlen(s)); }
+static void indent(Buf *b, int d) { put(b,"\n",1); for (int i=0;i<d;i++) put(b,"  ",2); }
+static void json_char(Buf *b, uint32_t c) {
+    char tmp[8]; unsigned char u[4]; size_t k=0;
+    if (c=='"') puts_(b,"\\\""); else if (c=='\\') puts_(b,"\\\\");
+    else if (c=='\n') puts_(b,"\\n"); else if (c=='\r') puts_(b,"\\r"); else if (c=='\t') puts_(b,"\\t");
+    else if (c<0x20) { snprintf(tmp,sizeof tmp,"\\u%04x",(unsigned)c); puts_(b,tmp); }
+    else {
+        if (c<0x80) u[k++]=(unsigned char)c;
+        else if (c<0x800) { u[k++]=(unsigned char)(0xc0|(c>>6)); u[k++]=(unsigned char)(0x80|(c&63)); }
+        else if (c<0x10000) { u[k++]=(unsigned char)(0xe0|(c>>12)); u[k++]=(unsigned char)(0x80|((c>>6)&63)); u[k++]=(unsigned char)(0x80|(c&63)); }
+        else { u[k++]=(unsigned char)(0xf0|(c>>18)); u[k++]=(unsigned char)(0x80|((c>>12)&63)); u[k++]=(unsigned char)(0x80|((c>>6)&63)); u[k++]=(unsigned char)(0x80|(c&63)); }
+        put(b,u,k);
+    }
+}
+static const char *desc_skip(const char *d) {          /* end of one descriptor */
+    int depth=0;
+    do { if (*d=='['||*d=='{') depth++; else if (*d==']'||*d=='}') depth--; d++; } while (depth>0 && *d);
+    return d;
+}
+static bool json_value(VM *vm, Buf *b, Val v, const char *d, int depth) {
+    switch (*d) {
+    case 'n': case 'q': {
+        if (!is_num(v)) return false;
+        Val t=unit(); if (encode(vm,R_DEC,v,&t)!=X_OK) return false;
+        bool quote = v.k==K_RAT;                        /* exact non-integral rational: "n/d" string */
+        if (quote) put(b,"\"",1);
+        SeqObj *s=(SeqObj*)t.u.o; for (size_t i=0;i<s->n;i++) { char c=(char)s->items[i].u.ch; put(b,&c,1); }
+        if (quote) put(b,"\"",1);
+        release(t); return true; }
+    case 'b': if (v.k!=K_BOOL) return false; puts_(b, v.u.b ? "true" : "false"); return true;
+    case 'c': if (v.k!=K_CH) return false; put(b,"\"",1); json_char(b,v.u.ch); put(b,"\"",1); return true;
+    case 't': { SeqObj *s=as_seq(v); if (!s) return false;
+        put(b,"\"",1); for (size_t i=0;i<s->n;i++) { if (s->items[i].k!=K_CH) return false; json_char(b,s->items[i].u.ch); } put(b,"\"",1); return true; }
+    case '[': { SeqObj *s=as_seq(v); if (!s) return false;
+        if (!s->n) { puts_(b,"[]"); return true; }
+        put(b,"[",1);
+        for (size_t i=0;i<s->n;i++) { if (i) put(b,",",1); indent(b,depth+1); if (!json_value(vm,b,s->items[i],d+1,depth+1)) return false; }
+        indent(b,depth); put(b,"]",1); return true; }
+    case '{': { if (v.k!=K_REC) return false; RecObj *r=(RecObj*)v.u.o;
+        const char *p=d+1; bool first=true; put(b,"{",1);
+        while (*p && *p!='}') {
+            const char *colon=strchr(p,':'); if (!colon) return false;
+            size_t nl=(size_t)(colon-p); size_t i=0;
+            while (i<r->n && !(r->names[i].n==nl && !memcmp(r->names[i].p,p,nl))) i++;
+            if (i==r->n) return false;
+            if (!first) put(b,",",1);
+            first=false; indent(b,depth+1);
+            put(b,"\"",1); for (size_t k=0;k<nl;k++) json_char(b,(unsigned char)p[k]); puts_(b,"\": ");
+            if (!json_value(vm,b,r->vals[i],colon+1,depth+1)) return false;
+            p=desc_skip(colon+1); if (*p==',') p++;
+        }
+        indent(b,depth); put(b,"}",1); return true; }
+    case 'a': return false;
+    default: return false;
+    }
+}
+
+/* ---------------------------------------------------------------- entropy */
+static bool uniform_below(VM *vm, uint32_t n, uint32_t *out) {   /* exact uniform in [0, n): rejection */
+    uint32_t limit = (uint32_t)(((uint64_t)1<<32) - (((uint64_t)1<<32) % n));
+    for (;;) {
+        unsigned char b[4];
+        if (!vm->host.entropy(vm->host.context,b,4)) return false;
+        uint32_t v=(uint32_t)b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;
+        if (limit==0 || v<limit) { *out=v%n; return true; }
+    }
+}
+
+/* ---------------------------------------------------------------- screen */
+static const unsigned char NAME_R[]="r", NAME_G[]="g", NAME_B[]="b";
+static Val rgb_record(const unsigned char *px, bool *ok) {
+    RecObj *r=new_obj(sizeof(RecObj),K_REC); Val v=unit();
+    *ok=false;
+    if (!r) return v;
+    r->names=malloc(3*sizeof(Name)); r->vals=malloc(3*sizeof(Val));
+    if (!r->names||!r->vals) { free(r->names); free(r->vals); free(r); return v; }
+    r->n=3;
+    r->names[0]=(Name){NAME_R,1}; r->names[1]=(Name){NAME_G,1}; r->names[2]=(Name){NAME_B,1};
+    for (int i=0;i<3;i++) r->vals[i]=mk_int(px[i]);
+    v.k=K_REC; v.u.o=&r->h; *ok=true; return v;
+}
+static Exit screen_read(VM *vm, size_t x, size_t y, size_t w, size_t h, unsigned char **rgb) {
+    if (w && h > SIZE_MAX/w/3) return oom(vm);
+    size_t bytes=w*h*3; *rgb=malloc(bytes ? bytes : 1);
+    if (!*rgb) return oom(vm);
+    if (!vm->host.screen_read || !vm->host.screen_read(vm->host.context,x,y,w,h,*rgb)) { free(*rgb); return fail(vm,F_DENY); }
+    return X_OK;
+}
+static void screen_close(VM *vm) {
+    if (vm->screen_open) { if (vm->host.screen_end) vm->host.screen_end(vm->host.context); vm->screen_open=false; }
+}
+
+/* ---------------------------------------------------------------- unchecked decoding */
+static uint64_t rd(const unsigned char **p) {
+    uint64_t v=0; unsigned sh=0;
+    for (;;) { unsigned char b=*(*p)++; v|=(uint64_t)(b&127u)<<sh; if (!(b&128)) return v; sh+=7; }
+}
+static void skip_varint(const unsigned char **p) { while (*(*p)++&128) {} }
+
+static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret);
+
+static Exit call_fn(VM *vm, Val fn, Val *args, size_t nargs, Val *ret) {
+    if (fn.k!=K_FN) return bad_type(vm);
+    FnObj *f=(FnObj*)fn.u.o;
+    if (f->n+nargs!=vm->funcs[f->func].nparams) return bad_type(vm);
+    Val stack_args[16], *all = f->n+nargs<=16 ? stack_args : malloc((f->n+nargs)*sizeof(Val));
+    if (!all) return oom(vm);
+    for (size_t i=0;i<f->n;i++) all[i]=f->caps[i];
+    for (size_t i=0;i<nargs;i++) all[f->n+i]=args[i];
+    Exit x=exec(vm,f->func,all,f->n+nargs,ret);
+    if (all!=stack_args) free(all);
+    return x;
+}
+
+/* Stable merge sort of (key, item) pairs by key order. */
+typedef struct { Val key, item; } Pair;
+static bool merge_sort(Pair *a, Pair *tmp, size_t n, bool *ok) {
+    if (n<2) return true;
+    size_t m=n/2;
+    if (!merge_sort(a,tmp,m,ok) || !merge_sort(a+m,tmp,n-m,ok)) return false;
+    size_t i=0,j=m,k=0;
+    while (i<m && j<n) {
+        int c=order(a[j].key,a[i].key,ok); if (!*ok) return false;
+        tmp[k++] = c<0 ? a[j++] : a[i++];          /* take right only if strictly smaller: stable */
+    }
+    while (i<m) tmp[k++]=a[i++];
+    while (j<n) tmp[k++]=a[j++];
+    memcpy(a,tmp,n*sizeof(Pair)); return true;
+}
+
+#define R(x) (regs[(x)])
+#define SET(d, v) do { Val nv__=(v); release(R(d)); R(d)=nv__; } while (0)
+static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
+    const Func *f=&vm->funcs[fi];
+    if (nargs!=f->nparams) return bad_type(vm);
+    char marker; uintptr_t here=(uintptr_t)&marker;
+    if (!vm->stack_base) vm->stack_base=here;
+    if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
+    if (++vm->depth > MAX_DEPTH) { --vm->depth; return env(vm,AX_RUN_LIMIT); }
+    Val *regs=calloc(f->nregs?f->nregs:1,sizeof(Val));
+    if (!regs) { --vm->depth; return oom(vm); }
+    for (size_t i=0;i<nargs;i++) regs[i]=retain(args[i]);
+    const unsigned char *pc=f->code;
+    Exit x=X_OK;
+    *ret=unit();
+    for (;;) {
+        unsigned op=(unsigned)rd(&pc);
+        switch (op) {
+        case 1: { uint64_t d=rd(&pc); const unsigned char *s=pc; skip_varint(&pc);
+                  AxBig b; Val v;
+                  if (pc-s<=9) { uint64_t z=0; for (const unsigned char *q=pc;q>s;) { --q; z=(z<<7)|(*q&127u); }
+                                 v=mk_int((z&1)? -(int64_t)(z>>1)-1 : (int64_t)(z>>1)); }
+                  else if (!axb_from_zigzag(&b,s,(size_t)(pc-s)) || !int_result(&b,&v)) { x=oom(vm); goto out; }
+                  SET(d,v); break; }
+        case 2: { uint64_t d=rd(&pc), c=rd(&pc); SET(d,retain(vm->texts[c])); break; }
+        case 3: { uint64_t d=rd(&pc), b=rd(&pc); SET(d,mk_bool(b!=0)); break; }
+        case 4: { uint64_t d=rd(&pc), s=rd(&pc); SET(d,retain(R(s))); break; }
+        case 5: case 6: case 7: case 8: case 9: case 10: {
+            uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); Val v=unit();
+            if (op<=7) x=arith(vm,op==5?OP_ADD:op==6?OP_SUB:OP_MUL,R(a),R(b),&v);
+            else if (op==8) x=divide(vm,R(a),R(b),&v);
+            else x=euclid(vm,op==10,R(a),R(b),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 11: { uint64_t d=rd(&pc), a=rd(&pc); Val v=unit();
+                   x=arith(vm,OP_SUB,mk_int(0),R(a),&v); if (x!=X_OK) goto out; SET(d,v); break; }
+        case 12: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); bool err=false; bool e=equal(R(a),R(b),&err);
+                   if (err) { x=oom(vm); goto out; } SET(d,mk_bool(e)); break; }
+        case 13: case 14: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); bool ok;
+                   int c=order(R(a),R(b),&ok); if (!ok) { x=bad_type(vm); goto out; }
+                   SET(d,mk_bool(op==13 ? c<0 : c<=0)); break; }
+        case 15: { uint64_t d=rd(&pc), a=rd(&pc); if (R(a).k!=K_BOOL) { x=bad_type(vm); goto out; } SET(d,mk_bool(!R(a).u.b)); break; }
+        case 16: { uint64_t t=rd(&pc); pc=f->code+t; break; }
+        case 17: case 18: { uint64_t c=rd(&pc), t=rd(&pc);
+                   if (R(c).k!=K_BOOL) { x=bad_type(vm); goto out; }
+                   if (R(c).u.b==(op==18)) pc=f->code+t;
+                   break; }
+        case 19: { uint64_t d=rd(&pc), n=rd(&pc); SeqObj *s=seq_new((size_t)n);
+                   if (!s) { x=oom(vm); goto out; }
+                   for (uint64_t i=0;i<n;i++) s->items[s->n++]=retain(R(rd(&pc)));
+                   SET(d,seq_val(s)); break; }
+        case 20: { uint64_t d=rd(&pc), a=rd(&pc); SeqObj *s=as_seq(R(a));
+                   if (!s) { x=bad_type(vm); goto out; } SET(d,mk_int((int64_t)s->n)); break; }
+        case 21: { uint64_t d=rd(&pc), a=rd(&pc), i=rd(&pc); SeqObj *s=as_seq(R(a)); size_t k;
+                   if (!s||!is_intv(R(i))) { x=bad_type(vm); goto out; }
+                   if (!small_index(R(i),s->n,&k)) { x=fail(vm,F_OOB); goto out; }
+                   SET(d,retain(s->items[k])); break; }
+        case 22: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); SeqObj *p=as_seq(R(a)), *q=as_seq(R(b));
+                   if (!p||!q) { x=bad_type(vm); goto out; }
+                   SeqObj *s=seq_new(p->n+q->n); if (!s) { x=oom(vm); goto out; }
+                   for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(p->items[i]);
+                   for (size_t i=0;i<q->n;i++) s->items[s->n++]=retain(q->items[i]);
+                   SET(d,seq_val(s)); break; }
+        case 23: { uint64_t d=rd(&pc), a=rd(&pc), v=rd(&pc); SeqObj *p=as_seq(R(a));
+                   if (!p) { x=bad_type(vm); goto out; }
+                   if (d==a && p->h.rc==1) {                 /* sole owner: append in place */
+                       if (!seq_push(p,retain(R(v)))) { x=oom(vm); goto out; }
+                   } else {
+                       SeqObj *s=seq_new(p->n+1); if (!s) { x=oom(vm); goto out; }
+                       for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(p->items[i]);
+                       s->items[s->n++]=retain(R(v)); SET(d,seq_val(s));
+                   }
+                   break; }
+        case 24: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc), k=rd(&pc);
+                   if (!is_intv(R(a))||!is_intv(R(b))||!is_intv(R(k))) { x=bad_type(vm); goto out; }
+                   if (R(k).k!=K_INT || R(k).u.i<=0) { x=fail(vm,F_RANGE); goto out; }
+                   if (R(a).k!=K_INT||R(b).k!=K_INT) { x=env(vm,AX_RUN_LIMIT); goto out; }
+                   int64_t lo=R(a).u.i, hi=R(b).u.i, step=R(k).u.i;
+                   uint64_t count = lo>hi ? 0 : ((uint64_t)hi-(uint64_t)lo)/(uint64_t)step+1;
+                   if (count>MAX_SEQ) { x=env(vm,AX_RUN_LIMIT); goto out; }
+                   SeqObj *s=seq_new((size_t)count); if (!s) { x=oom(vm); goto out; }
+                   for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(lo+(int64_t)(i*(uint64_t)step));
+                   SET(d,seq_val(s)); break; }
+        case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_obj(sizeof(RecObj),K_REC);
+                   if (!r) { x=oom(vm); goto out; }
+                   r->names=malloc((n?n:1)*sizeof(Name)); r->vals=malloc((n?n:1)*sizeof(Val));
+                   if (!r->names||!r->vals) { free(r->names); free(r->vals); free(r); x=oom(vm); goto out; }
+                   for (uint64_t i=0;i<n;i++) { uint64_t c=rd(&pc), v=rd(&pc); r->names[i]=vm->consts[c]; r->vals[i]=retain(R(v)); r->n++; }
+                   Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; SET(d,rv); break; }
+        case 26: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc);
+                   if (R(a).k!=K_REC) { x=bad_type(vm); goto out; }
+                   RecObj *r=(RecObj*)R(a).u.o; Name nm=vm->consts[c]; size_t i=0;
+                   while (i<r->n && !(r->names[i].n==nm.n && !memcmp(r->names[i].p,nm.p,nm.n))) i++;
+                   if (i==r->n) { x=bad_type(vm); goto out; }
+                   SET(d,retain(r->vals[i])); break; }
+        case 27: { uint64_t d=rd(&pc), fn=rd(&pc), n=rd(&pc); FnObj *o=new_obj(sizeof(FnObj),K_FN);
+                   if (!o) { x=oom(vm); goto out; }
+                   o->func=(uint32_t)fn; o->caps=malloc((n?n:1)*sizeof(Val));
+                   if (!o->caps) { free(o); x=oom(vm); goto out; }
+                   for (uint64_t i=0;i<n;i++) o->caps[o->n++]=retain(R(rd(&pc)));
+                   Val v=unit(); v.k=K_FN; v.u.o=&o->h; SET(d,v); break; }
+        case 28: case 29: case 33: {
+            uint64_t d=rd(&pc), ok_reg=0, target;
+            if (op==33) ok_reg=rd(&pc);
+            target=rd(&pc);
+            uint64_t n=rd(&pc); Val argv[16], *av = n<=16 ? argv : malloc(n*sizeof(Val));
+            if (!av) { x=oom(vm); goto out; }
+            for (uint64_t i=0;i<n;i++) av[i]=R(rd(&pc));
+            Val result=unit();
+            Exit cx = op==28 ? call_fn(vm,R(target),av,(size_t)n,&result) : exec(vm,(uint32_t)target,av,(size_t)n,&result);
+            if (av!=argv) free(av);
+            if (op==33 && cx==X_FAIL) { SET(d,mk_int(vm->failure)); SET(ok_reg,mk_bool(false)); break; }
+            if (cx!=X_OK) { x=cx; goto out; }
+            SET(d,result);
+            if (op==33) SET(ok_reg,mk_bool(true));
+            break; }
+        case 30: { uint64_t a=rd(&pc); *ret=retain(R(a)); goto out; }
+        case 31: { x=fail(vm,(uint32_t)rd(&pc)); goto out; }
+        case 32: { uint64_t a=rd(&pc); if (R(a).k!=K_INT) { x=bad_type(vm); goto out; } x=fail(vm,(uint32_t)R(a).u.i); goto out; }
+        case 34: case 35: case 36: { uint64_t d=rd(&pc), a=rd(&pc); Val v=R(a);
+            if (!is_num(v)) { x=bad_type(vm); goto out; }
+            if (op==36) { if (v.k==K_RAT) { x=fail(vm,F_RANGE); goto out; } SET(d,retain(v)); break; }
+            if (v.k==K_RAT || (v.k==K_BIG && ((BigObj*)v.u.o)->v.neg) || (v.k==K_INT && v.u.i<0)) { x=fail(vm,F_RANGE); goto out; }
+            if (op==35 && (v.k!=K_INT || v.u.i>255)) { x=fail(vm,F_RANGE); goto out; }
+            SET(d,retain(v)); break; }
+        case 37: case 38: { uint64_t d=rd(&pc), rep=rd(&pc), a=rd(&pc); Val v=unit();
+            x = op==37 ? encode(vm,(unsigned)rep,R(a),&v) : decode(vm,(unsigned)rep,R(a),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 39: { uint64_t a=rd(&pc); unsigned char *b; size_t n; bool typeerr;
+            if (!text_to_utf8(R(a),&b,&n,&typeerr)) { x = typeerr ? bad_type(vm) : oom(vm); goto out; }
+            int ok = n==0 || vm->host.write_text(vm->host.context,b,n); free(b);
+            if (!ok) { x=fail(vm,F_IO); goto out; } break; }
+        case 40: { uint64_t d=rd(&pc), a=rd(&pc); size_t n;
+            if (!is_intv(R(a))) { x=bad_type(vm); goto out; }
+            if (!small_index(R(a),MAX_SEQ,&n)) { x=env(vm,AX_RUN_LIMIT); goto out; }
+            unsigned char *b=malloc(n?n:1); if (!b) { x=oom(vm); goto out; }
+            if (!vm->host.entropy || !vm->host.entropy(vm->host.context,b,n)) { free(b); x=fail(vm,F_DENY); goto out; }
+            SeqObj *s=seq_new(n); if (!s) { free(b); x=oom(vm); goto out; }
+            for (size_t i=0;i<n;i++) s->items[s->n++]=mk_int(b[i]);
+            free(b); SET(d,seq_val(s)); break; }
+        case 41: { uint64_t wd=rd(&pc), hd=rd(&pc); size_t w=0,h=0;
+            screen_close(vm);
+            if (!vm->host.screen_begin || !vm->host.screen_begin(vm->host.context,&w,&h)) { x=fail(vm,F_DENY); goto out; }
+            vm->screen_open=true; vm->screen_depth=vm->depth; vm->scr_w=w; vm->scr_h=h;
+            SET(wd,mk_int((int64_t)w)); SET(hd,mk_int((int64_t)h)); break; }
+        case 42: { uint64_t d=rd(&pc), x0=rd(&pc), x1=rd(&pc), y0=rd(&pc), y1=rd(&pc);
+            if (!vm->screen_open) { x=bad_type(vm); goto out; }
+            Val a=R(x0), b=R(x1), c=R(y0), e=R(y1);
+            if (a.k!=K_INT||b.k!=K_INT||c.k!=K_INT||e.k!=K_INT) { x=bad_type(vm); goto out; }
+            SeqObj *s;
+            if (a.u.i>b.u.i || c.u.i>e.u.i) { s=seq_new(0); if (!s) { x=oom(vm); goto out; } SET(d,seq_val(s)); break; }
+            size_t W=vm->scr_w, H=vm->scr_h;
+            if (a.u.i<0||c.u.i<0||(uint64_t)b.u.i>=W||(uint64_t)e.u.i>=H) { x=fail(vm,F_OOB); goto out; }
+            size_t w=(size_t)(b.u.i-a.u.i+1), h=(size_t)(e.u.i-c.u.i+1); unsigned char *rgb;
+            if ((x=screen_read(vm,(size_t)a.u.i,(size_t)c.u.i,w,h,&rgb))!=X_OK) goto out;
+            s=seq_new(w*h); if (!s) { free(rgb); x=oom(vm); goto out; }
+            for (size_t i=0;i<w*h;i++) { bool ok; Val px=rgb_record(rgb+3*i,&ok); if (!ok) { free(rgb); release(seq_val(s)); x=oom(vm); goto out; } s->items[s->n++]=px; }
+            free(rgb); SET(d,seq_val(s)); break; }
+        case 43: { uint64_t d=rd(&pc), a=rd(&pc); SeqObj *ix=as_seq(R(a));
+            if (!vm->screen_open || !ix) { x=bad_type(vm); goto out; }
+            size_t W=vm->scr_w, H=vm->scr_h;
+            SeqObj *s=seq_new(ix->n); if (!s) { x=oom(vm); goto out; }
+            if (ix->n) {
+                size_t lo=SIZE_MAX, hi=0, k;
+                for (size_t i=0;i<ix->n;i++) {
+                    if (!is_intv(ix->items[i])) { release(seq_val(s)); x=bad_type(vm); goto out; }
+                    if (!W || !small_index(ix->items[i],W*H,&k)) { release(seq_val(s)); x=fail(vm,F_OOB); goto out; }
+                    if (k<lo) lo=k;
+                    if (k>hi) hi=k;
+                }
+                size_t y0=lo/W, y1=hi/W; unsigned char *rgb;     /* read the rows covering the selection */
+                if ((x=screen_read(vm,0,y0,W,y1-y0+1,&rgb))!=X_OK) { release(seq_val(s)); goto out; }
+                for (size_t i=0;i<ix->n;i++) {
+                    bool ok; Val px=rgb_record(rgb+3*((size_t)ix->items[i].u.i-y0*W),&ok);
+                    if (!ok) { free(rgb); release(seq_val(s)); x=oom(vm); goto out; }
+                    s->items[s->n++]=px;
+                }
+                free(rgb);
+            }
+            SET(d,seq_val(s)); break; }
+        case 44: screen_close(vm); break;
+        case 45: { uint64_t d=rd(&pc), kf=rd(&pc), a=rd(&pc); SeqObj *s=as_seq(R(a));
+            if (!s) { x=bad_type(vm); goto out; }
+            size_t n=s->n; Pair *p=calloc(n?n:1,sizeof(Pair)), *tmp=calloc(n?n:1,sizeof(Pair));
+            if (!p||!tmp) { free(p); free(tmp); x=oom(vm); goto out; }
+            size_t got=0; bool ok=true;
+            for (; got<n; got++) {
+                Val k=unit(), item=s->items[got];
+                if ((x=call_fn(vm,R(kf),&item,1,&k))!=X_OK) break;
+                p[got].key=k; p[got].item=item;
+            }
+            if (x==X_OK && !merge_sort(p,tmp,n,&ok)) x=bad_type(vm);
+            SeqObj *r = x==X_OK ? seq_new(n) : NULL;
+            if (x==X_OK && !r) x=oom(vm);
+            for (size_t i=0;i<got;i++) { if (r) r->items[r->n++]=retain(p[i].item); release(p[i].key); }
+            free(p); free(tmp);
+            if (x!=X_OK) goto out;
+            SET(d,seq_val(r)); break; }
+        case 46: case 47: { uint64_t d=rd(&pc), a=rd(&pc), nreg = op==46 ? rd(&pc) : 0;
+            SeqObj *s=as_seq(R(a)); size_t n;
+            if (!s) { x=bad_type(vm); goto out; }
+            if (op==46) {
+                if (!is_intv(R(nreg))) { x=bad_type(vm); goto out; }
+                if (!small_index(R(nreg),MAX_SEQ,&n)) { x=env(vm,AX_RUN_LIMIT); goto out; }
+                if (n>0 && s->n==0) { x=fail(vm,F_EMPTY); goto out; }
+            } else n=s->n;
+            if (s->n > UINT32_MAX) { x=env(vm,AX_RUN_LIMIT); goto out; }
+            if (!vm->host.entropy || !vm->host.entropy(vm->host.context,NULL,0)) { x=fail(vm,F_DENY); goto out; }
+            SeqObj *r=seq_new(n); if (!r) { x=oom(vm); goto out; }
+            if (op==46) {
+                for (size_t i=0;i<n;i++) { uint32_t j; if (!uniform_below(vm,(uint32_t)s->n,&j)) { release(seq_val(r)); x=fail(vm,F_DENY); goto out; } r->items[r->n++]=retain(s->items[j]); }
+            } else {
+                for (size_t i=0;i<n;i++) r->items[r->n++]=retain(s->items[i]);
+                for (size_t i=n; i>1; i--) {                       /* Fisher-Yates, exact uniform */
+                    uint32_t j; if (!uniform_below(vm,(uint32_t)i,&j)) { release(seq_val(r)); x=fail(vm,F_DENY); goto out; }
+                    Val t=r->items[i-1]; r->items[i-1]=r->items[j]; r->items[j]=t;
+                }
+            }
+            SET(d,seq_val(r)); break; }
+        case 48: { uint64_t d=rd(&pc), a=rd(&pc); Val v=R(a);
+            if (v.k==K_INT) SET(d,mk_bool(!(v.u.i&1)));
+            else if (v.k==K_BIG) SET(d,mk_bool(!axb_is_odd(&((BigObj*)v.u.o)->v)));
+            else { x=bad_type(vm); goto out; }
+            break; }
+        case 49: { uint64_t d=rd(&pc), id=rd(&pc); Val v=unit(); v.k=K_DEV; v.u.dev=(uint32_t)id; SET(d,v); break; }
+        case 50: { uint64_t d=rd(&pc), c=rd(&pc); SET(d,mk_ch((uint32_t)c)); break; }
+        case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text */
+            if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (!text_to_utf8(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
+            char *cpath=malloc(pn+1); int w=-1;
+            if (cpath && pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
+                w = vm->host.write_file ? vm->host.write_file(vm->host.context,cpath,bytes,bn) : -1; }
+            else if (cpath) w=0;                       /* empty path or NUL inside: cannot be a file name */
+            free(cpath); free(path); free(bytes);
+            if (w<0) { x=fail(vm,F_DENY); goto out; }
+            if (w==0) { x=fail(vm,F_IO); goto out; }
+            break; }
+        case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
+            char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
+            memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
+            Buf b={NULL,0,0,true}; bool ok=json_value(vm,&b,R(a),desc,0); free(desc);
+            if (!b.ok) { free(b.p); x=oom(vm); goto out; }
+            if (!ok) { free(b.p); x=bad_type(vm); goto out; }
+            SeqObj *t=text_from_utf8(b.p,b.n); free(b.p);
+            if (!t) { x=oom(vm); goto out; }
+            SET(d,seq_val(t)); break; }
+        case 51: case 52: { uint64_t d=rd(&pc); unsigned char *line=NULL; size_t n=0;   /* @In.line, @In.secret */
+            AxReadLine reader = op==51 ? vm->host.read_line : vm->host.read_secret;
+            int got = reader ? reader(vm->host.context,&line,&n) : -1;
+            if (got<0) { free(line); x=fail(vm,F_DENY); goto out; }
+            if (got==0) { free(line); x=fail(vm,F_EMPTY); goto out; }
+            if (!utf8_ok(line,n)) { free(line); x=fail(vm,F_PARSE); goto out; }
+            SeqObj *t=text_from_utf8(line,n); free(line);
+            if (!t) { x=oom(vm); goto out; }
+            SET(d,seq_val(t)); break; }
+        default: x=bad_type(vm); goto out;
+        }
+    }
+out:
+    for (uint32_t i=0;i<f->nregs;i++) release(regs[i]);
+    free(regs);
+    if (x!=X_OK && vm->screen_open && vm->depth<=vm->screen_depth) screen_close(vm);
+    --vm->depth;
+    return x;
+}
+#undef R
+#undef SET
+
+/* ---------------------------------------------------------------- validation */
+static const char *const SPEC[] = {
+    NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
+    "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
+    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc"
+};
+enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
+typedef struct { const unsigned char *p, *end; } Rd;
+static bool vu(Rd *r, uint64_t *v) {           /* canonical unsigned varint, fits 63 bits */
+    const unsigned char *s=r->p; *v=0; unsigned sh=0;
+    while (r->p<r->end) {
+        unsigned char b=*r->p++;
+        if (sh>=63) return false;
+        *v|=(uint64_t)(b&127u)<<sh; sh+=7;
+        if (!(b&128)) return r->p-s==1 || b!=0;
+    }
+    return false;
+}
+static bool vspan(Rd *r) {                     /* canonical varint of any length */
+    const unsigned char *s=r->p;
+    while (r->p<r->end) { unsigned char b=*r->p++; if (!(b&128)) return r->p-s==1 || b!=0; }
+    return false;
+}
+static bool validate_func(const VM *vm, const Func *f) {
+    size_t len=(size_t)(f->end-f->code);
+    unsigned char *start=calloc(len+1,1), *target=calloc(len+1,1);
+    if (!start||!target) { free(start); free(target); return false; }
+    Rd r={f->code,f->end}; bool ok=true; unsigned last=0;
+    while (ok && r.p<r.end) {
+        start[r.p-f->code]=1;
+        uint64_t op; if (!vu(&r,&op) || op==0 || op>=NOPS) { ok=false; break; }
+        last=(unsigned)op;
+        uint64_t fidx=UINT64_MAX, listn=0;
+        for (const char *s=SPEC[op]; ok && *s; s++) {
+            uint64_t v;
+            switch (*s) {
+            case 'r': ok=vu(&r,&v) && v<f->nregs; break;
+            case 'c': ok=vu(&r,&v) && v<vm->nconst; break;
+            case 'u': ok=vu(&r,&v); break;
+            case 'i': ok=vspan(&r); break;
+            case 'f': ok=vu(&r,&v) && v<vm->nfunc; fidx=v; break;
+            case 'j': ok=vu(&r,&v) && v<len; if (ok) target[v]=1; break;
+            case 'L': ok=vu(&r,&listn) && listn<=MAX_REGS;
+                      for (uint64_t i=0; ok && i<listn; i++) ok=vu(&r,&v) && v<f->nregs;
+                      break;
+            case 'P': ok=vu(&r,&listn) && listn<=MAX_REGS;
+                      for (uint64_t i=0; ok && i<listn; i++) ok=vu(&r,&v) && v<vm->nconst && vu(&r,&v) && v<f->nregs;
+                      break;
+            }
+        }
+        if (!ok) break;
+        /* static call arity: direct calls must match; closures may not capture more than the parameters */
+        if ((op==29||op==33) && listn!=vm->funcs[fidx].nparams) ok=false;
+        if (op==27 && listn>vm->funcs[fidx].nparams) ok=false;
+    }
+    if (ok && !(last==30||last==31||last==32||last==16)) ok=false;    /* no falling off the end */
+    for (size_t i=0; ok && i<len; i++) if (target[i] && !start[i]) ok=false;
+    free(start); free(target); return ok;
+}
+
+/* ---------------------------------------------------------------- entry */
+static char failure_name[256];
+AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
+    AxRunResult result={AX_RUN_FORMAT,0,NULL};
+    VM vm; memset(&vm,0,sizeof vm); vm.host=host;
+    if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
+    Rd r={program+4,program+length}; uint64_t rev, n, entry;
+    if (!vu(&r,&rev) || rev!=2) return result;
+    /* constants: UTF-8 text, also used as record field names and failure names */
+    if (!vu(&r,&n) || n>(uint64_t)(r.end-r.p)) return result;
+    vm.nconst=(size_t)n;
+    vm.consts=calloc(n?n:1,sizeof(Name)); vm.texts=calloc(n?n:1,sizeof(Val));
+    if (!vm.consts||!vm.texts) { result.status=AX_RUN_MEMORY; goto done; }
+    for (size_t i=0;i<vm.nconst;i++) {
+        uint64_t len;
+        if (!vu(&r,&len) || len>(uint64_t)(r.end-r.p) || !utf8_ok(r.p,(size_t)len)) goto done;
+        vm.consts[i]=(Name){r.p,(size_t)len};
+        SeqObj *t=text_from_utf8(r.p,(size_t)len);
+        if (!t) { result.status=AX_RUN_MEMORY; goto done; }
+        vm.texts[i]=seq_val(t); r.p+=len;
+    }
+    if (!vu(&r,&n) || n>(uint64_t)(r.end-r.p)) goto done;
+    vm.nfail=(size_t)n; vm.fail_code=calloc(n?n:1,sizeof(uint32_t)); vm.fail_name=calloc(n?n:1,sizeof(uint32_t));
+    if (!vm.fail_code||!vm.fail_name) { result.status=AX_RUN_MEMORY; goto done; }
+    for (size_t i=0;i<vm.nfail;i++) {
+        uint64_t c, nm;
+        if (!vu(&r,&c) || c<16 || c>UINT32_MAX || !vu(&r,&nm) || nm>=vm.nconst) goto done;
+        vm.fail_code[i]=(uint32_t)c; vm.fail_name[i]=(uint32_t)nm;
+    }
+    if (!vu(&r,&n) || n==0 || n>(uint64_t)(r.end-r.p)) goto done;
+    vm.nfunc=(size_t)n; vm.funcs=calloc(n,sizeof(Func));
+    if (!vm.funcs) { result.status=AX_RUN_MEMORY; goto done; }
+    for (size_t i=0;i<vm.nfunc;i++) {
+        uint64_t np, nr, len;
+        if (!vu(&r,&np) || !vu(&r,&nr) || nr>MAX_REGS || np>nr || !vu(&r,&len) || len==0 || len>(uint64_t)(r.end-r.p)) goto done;
+        vm.funcs[i]=(Func){(uint32_t)np,(uint32_t)nr,r.p,r.p+len}; r.p+=len;
+    }
+    if (!vu(&r,&entry) || entry>=vm.nfunc || vm.funcs[entry].nparams!=0 || r.p!=r.end) goto done;
+    for (size_t i=0;i<vm.nfunc;i++) {
+        result.instruction=i;
+        if (!validate_func(&vm,&vm.funcs[i])) goto done;
+    }
+    /* Validated: execute. */
+    Val ret=unit();
+    Exit x=exec(&vm,(uint32_t)entry,NULL,0,&ret);
+    release(ret);
+    screen_close(&vm);
+    result.instruction=0;
+    if (x==X_OK) result.status=AX_RUN_OK;
+    else if (x==X_ENV) result.status=vm.env;
+    else {
+        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io"};
+        result.status=AX_RUN_FAILURE;
+        if (vm.failure>=1 && vm.failure<=8) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
+        else {
+            snprintf(failure_name,sizeof failure_name,"!F%u",(unsigned)vm.failure);
+            for (size_t i=0;i<vm.nfail;i++) if (vm.fail_code[i]==vm.failure) {
+                Name nm=vm.consts[vm.fail_name[i]]; size_t k=nm.n<sizeof failure_name-1?nm.n:sizeof failure_name-1;
+                memcpy(failure_name,nm.p,k); failure_name[k]=0;
+            }
+        }
+        result.failure=failure_name;
+    }
+done:
+    for (size_t i=0;i<vm.nconst && vm.texts;i++) release(vm.texts[i]);
+    free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
+    return result;
+}

@@ -1,0 +1,25 @@
+digraph AXIOM {
+ graph [rankdir=TB, bgcolor="white", pad="0.12", nodesep="0.28", ranksep="0.28", fontname="DejaVu Sans", splines=polyline];
+ node [shape=box, style="rounded,filled", fillcolor="#E8F0FA", color="#7389A5", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.11", penwidth=1.1];
+ edge [color="#526276", arrowsize=0.7, fontname="DejaVu Sans", fontsize=9];
+ ai [label="AI trained on AXIOM\nTraining and vocabulary still to build", fillcolor="#FFF1D9", color="#B99555"];
+ program [label="AXIOM program\nExperimental binary format 1\nSame application bytes on each host"];
+ validate [label="Program validation prototype\nTypes, slots, records and capability revisions\nGeneral lifetime proof still to build", fillcolor="#E0F1E8", color="#638C78"];
+ execute [label="Shared instruction processor prototype\nFour registered operations\nNo application source conversion", fillcolor="#E0F1E8", color="#638C78"];
+ adapters [label="Native host adapters\nLinux host tested\nWindows source and build script unverified"];
+ hardware [label="Target processor and operating system\nExisting platform", fillcolor="#ECEFF2", color="#8C969F"];
+ registry [label="Prototype registry revision 1\nEvenness, Boolean text\nWrite text and finish", fillcolor="#E0F1E8", color="#638C78"];
+ memory [label="Scattered block memory\nStable handles and ordered maps\nNative prototype implemented", fillcolor="#E0F1E8", color="#638C78"];
+ host [label="Host service interface\nFiles, network, display and input\nContracts still to define"];
+ future [label="Possible future additions\nOptimization and scheduling\nConcurrency rules\nCapability isolation\nAI generation and execution metrics", fillcolor="#FFF1D9", color="#B99555", style="rounded,filled,dashed"];
+ ai -> program -> validate -> execute -> adapters -> hardware;
+ {rank=same; registry; validate;}
+ {rank=same; memory; execute; future;}
+ {rank=same; host; adapters;}
+ registry -> validate [style=dashed, constraint=false];
+ registry -> execute [style=dashed];
+ execute -> memory [dir=both, style=dashed, constraint=false];
+ execute -> host [style=dashed];
+ host -> adapters [style=dashed, constraint=false];
+ execute -> future [style=dotted, dir=none, constraint=false];
+}

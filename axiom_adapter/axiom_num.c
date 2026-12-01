@@ -1,0 +1,194 @@
+#include "axiom_num.h"
+#include <stdlib.h>
+#include <string.h>
+
+void axb_free(AxBig *a) { free(a->d); a->d = NULL; a->n = 0; a->neg = false; }
+static bool reserve(AxBig *r, size_t n) {
+    r->d = calloc(n ? n : 1, sizeof(uint32_t)); r->n = n; r->neg = false;
+    return r->d != NULL;
+}
+static void trim(AxBig *a) {
+    while (a->n && !a->d[a->n - 1]) --a->n;
+    if (!a->n) a->neg = false;
+}
+bool axb_from_i64(AxBig *r, int64_t v) {
+    if (!reserve(r, 2)) return false;
+    uint64_t m = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+    r->d[0] = (uint32_t)m; r->d[1] = (uint32_t)(m >> 32); r->neg = v < 0;
+    trim(r); return true;
+}
+bool axb_copy(AxBig *r, const AxBig *a) {
+    if (!reserve(r, a->n)) return false;
+    if (a->n) memcpy(r->d, a->d, a->n * sizeof(uint32_t));
+    r->neg = a->neg; return true;
+}
+bool axb_to_i64(const AxBig *a, int64_t *out) {
+    if (a->n > 2) return false;
+    uint64_t m = 0;
+    if (a->n > 0) m = a->d[0];
+    if (a->n > 1) m |= (uint64_t)a->d[1] << 32;
+    if (!a->neg) { if (m > (uint64_t)INT64_MAX) return false; *out = (int64_t)m; return true; }
+    if (m > (uint64_t)INT64_MAX + 1) return false;
+    *out = m == (uint64_t)INT64_MAX + 1 ? INT64_MIN : -(int64_t)m;
+    return true;
+}
+static int cmp_mag(const AxBig *a, const AxBig *b) {
+    if (a->n != b->n) return a->n < b->n ? -1 : 1;
+    for (size_t i = a->n; i > 0; --i)
+        if (a->d[i-1] != b->d[i-1]) return a->d[i-1] < b->d[i-1] ? -1 : 1;
+    return 0;
+}
+int axb_cmp(const AxBig *a, const AxBig *b) {
+    if (a->neg != b->neg) return a->neg ? -1 : 1;
+    int c = cmp_mag(a, b);
+    return a->neg ? -c : c;
+}
+/* |a| + |b| */
+static bool add_mag(AxBig *r, const AxBig *a, const AxBig *b) {
+    size_t n = (a->n > b->n ? a->n : b->n) + 1;
+    if (!reserve(r, n)) return false;
+    uint64_t carry = 0;
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t s = carry + (i < a->n ? a->d[i] : 0) + (i < b->n ? b->d[i] : 0);
+        r->d[i] = (uint32_t)s; carry = s >> 32;
+    }
+    trim(r); return true;
+}
+/* |a| - |b| with |a| >= |b| */
+static bool sub_mag(AxBig *r, const AxBig *a, const AxBig *b) {
+    if (!reserve(r, a->n)) return false;
+    int64_t borrow = 0;
+    for (size_t i = 0; i < a->n; ++i) {
+        int64_t s = (int64_t)a->d[i] - (i < b->n ? b->d[i] : 0) - borrow;
+        borrow = s < 0; r->d[i] = (uint32_t)(s + (borrow ? ((int64_t)1 << 32) : 0));
+    }
+    trim(r); return true;
+}
+static bool signed_add(AxBig *r, const AxBig *a, bool aneg, const AxBig *b, bool bneg) {
+    if (aneg == bneg) { if (!add_mag(r, a, b)) return false; r->neg = aneg && r->n; return true; }
+    int c = cmp_mag(a, b);
+    if (c >= 0) { if (!sub_mag(r, a, b)) return false; r->neg = aneg && r->n; }
+    else { if (!sub_mag(r, b, a)) return false; r->neg = bneg && r->n; }
+    return true;
+}
+bool axb_add(AxBig *r, const AxBig *a, const AxBig *b) { return signed_add(r, a, a->neg, b, b->neg); }
+bool axb_sub(AxBig *r, const AxBig *a, const AxBig *b) { return signed_add(r, a, a->neg, b, !b->neg && b->n); }
+bool axb_mul(AxBig *r, const AxBig *a, const AxBig *b) {
+    if (!reserve(r, a->n + b->n)) return false;
+    for (size_t i = 0; i < a->n; ++i) {
+        uint64_t carry = 0;
+        for (size_t j = 0; j < b->n; ++j) {
+            uint64_t t = (uint64_t)a->d[i] * b->d[j] + r->d[i+j] + carry;
+            r->d[i+j] = (uint32_t)t; carry = t >> 32;
+        }
+        size_t k = i + b->n;
+        while (carry) { uint64_t t = (uint64_t)r->d[k] + carry; r->d[k++] = (uint32_t)t; carry = t >> 32; }
+    }
+    r->neg = a->neg != b->neg; trim(r); return true;
+}
+static size_t bit_length(const AxBig *a) {
+    if (!a->n) return 0;
+    size_t bits = (a->n - 1) * 32; uint32_t top = a->d[a->n - 1];
+    while (top) { ++bits; top >>= 1; }
+    return bits;
+}
+bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
+    /* Magnitude long division, one bit at a time; then signs: q negative iff signs differ, r takes a's sign. */
+    if (!reserve(q, a->n) ) return false;
+    if (b->n == 1) {   /* single-limb fast path */
+        uint64_t rem = 0;
+        for (size_t i = a->n; i > 0; --i) {
+            uint64_t cur = (rem << 32) | a->d[i-1];
+            q->d[i-1] = (uint32_t)(cur / b->d[0]); rem = cur % b->d[0];
+        }
+        if (!reserve(r, 1)) { axb_free(q); return false; }
+        r->d[0] = (uint32_t)rem;
+    } else {
+        if (!reserve(r, b->n + 1)) { axb_free(q); return false; }
+        r->n = 0;
+        for (size_t bit = bit_length(a); bit > 0; --bit) {
+            size_t i = bit - 1;
+            /* r = r*2 + bit_i(a) */
+            uint32_t carry = (a->d[i / 32] >> (i % 32)) & 1u;
+            for (size_t k = 0; k < r->n; ++k) { uint32_t top = r->d[k] >> 31; r->d[k] = (r->d[k] << 1) | carry; carry = top; }
+            if (carry) r->d[r->n++] = carry;
+            if (cmp_mag(r, b) >= 0) {      /* r -= |b| in place */
+                int64_t borrow = 0;
+                for (size_t k = 0; k < r->n; ++k) {
+                    int64_t s = (int64_t)r->d[k] - (k < b->n ? b->d[k] : 0) - borrow;
+                    borrow = s < 0; r->d[k] = (uint32_t)(s + (borrow ? ((int64_t)1 << 32) : 0));
+                }
+                while (r->n && !r->d[r->n - 1]) --r->n;
+                q->d[i / 32] |= 1u << (i % 32);
+            }
+        }
+    }
+    q->neg = (a->neg != b->neg); trim(q);
+    r->neg = a->neg; trim(r);
+    return true;
+}
+bool axb_gcd(AxBig *r, const AxBig *a, const AxBig *b) {
+    AxBig x, y;
+    if (!axb_copy(&x, a)) return false;
+    if (!axb_copy(&y, b)) { axb_free(&x); return false; }
+    x.neg = y.neg = false;
+    while (y.n) {
+        AxBig q, m;
+        if (!axb_divmod_trunc(&q, &m, &x, &y)) { axb_free(&x); axb_free(&y); return false; }
+        axb_free(&q); axb_free(&x); x = y; y = m;
+    }
+    axb_free(&y); *r = x; return true;
+}
+bool axb_from_zigzag(AxBig *r, const unsigned char *p, size_t len) {
+    size_t limbs = (len * 7 + 31) / 32 + 1;
+    if (!reserve(r, limbs)) return false;
+    for (size_t i = 0; i < len; ++i) {
+        uint32_t v = p[i] & 127u; size_t bit = i * 7;
+        r->d[bit / 32] |= v << (bit % 32);
+        if (bit % 32 > 25) r->d[bit / 32 + 1] |= v >> (32 - bit % 32);
+    }
+    bool odd = r->d[0] & 1u;
+    if (odd) for (size_t i = 0; i < limbs; ++i) if (++r->d[i]) break;      /* z + 1 */
+    for (size_t i = 0; i < limbs; ++i)                                      /* >> 1 */
+        r->d[i] = (r->d[i] >> 1) | (i + 1 < limbs ? r->d[i+1] << 31 : 0);
+    trim(r); r->neg = odd && r->n; return true;
+}
+bool axb_to_decimal(const AxBig *a, char **out, size_t *len) {
+    AxBig t;
+    if (!axb_copy(&t, a)) return false;
+    size_t cap = t.n * 10 + 2;
+    char *s = malloc(cap);
+    if (!s) { axb_free(&t); return false; }
+    size_t k = 0;
+    if (!t.n) s[k++] = '0';
+    while (t.n) {               /* divide by 10^9 per round */
+        uint64_t rem = 0;
+        for (size_t i = t.n; i > 0; --i) {
+            uint64_t cur = (rem << 32) | t.d[i-1];
+            t.d[i-1] = (uint32_t)(cur / 1000000000u); rem = cur % 1000000000u;
+        }
+        while (t.n && !t.d[t.n - 1]) --t.n;
+        for (int j = 0; j < 9; ++j) {
+            s[k++] = (char)('0' + rem % 10); rem /= 10;
+            if (!t.n && !rem) break;
+        }
+    }
+    if (a->neg) s[k++] = '-';
+    for (size_t i = 0; i < k / 2; ++i) { char c = s[i]; s[i] = s[k-1-i]; s[k-1-i] = c; }
+    axb_free(&t); *out = s; *len = k; return true;
+}
+bool axb_from_decimal(AxBig *r, const char *s, size_t len) {
+    bool neg = len && s[0] == '-';
+    size_t start = neg ? 1 : 0;
+    if (!reserve(r, (len * 4) / 32 + 2)) return false;
+    r->n = 0;
+    for (size_t i = start; i < len; ++i) {
+        uint64_t carry = (uint64_t)(s[i] - '0');
+        for (size_t k = 0; k < r->n; ++k) {
+            uint64_t t = (uint64_t)r->d[k] * 10 + carry;
+            r->d[k] = (uint32_t)t; carry = t >> 32;
+        }
+        if (carry) r->d[r->n++] = (uint32_t)carry;
+    }
+    r->neg = neg && r->n; return true;
+}

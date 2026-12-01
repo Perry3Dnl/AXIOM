@@ -1,0 +1,23 @@
+Order = {id:N, qty:N, price:Q}
+avg(xs:Seq[Q]) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+totals(os:Seq[Order]) = sort(r -> -r.t, [{id:o.id, t:o.qty*o.price} | o <- os, o.qty > 0])
+hex(t:Text) =
+  p = split(t, ',');
+  need len(p) == 3 !Shape;
+  c = [dec(Dec, s) as U8 | s <- p];
+  "#" ++ join([enc(Hex2, v) | v <- c], "")
+safe_div(xs:Seq[I]) = [100 // x | x <- xs, x != 0]
+first_is_one(xs:Seq[I]) = len(xs) > 0 and xs[0] == 1
+show(x:Q) = >Out enc(Dec, x); >Out " "
+tryhex(t:Text) = hex(t) ? h → >Out h ++ " " | !Shape → >Out "!Shape " | !Parse → >Out "!Parse " | !Range → >Out "!Range "
+main =
+  show(avg([1, 2])); show(sum([200, 100])); show(mean([3, 4, 5])); >Out "\n";
+  os = [{id:1, qty:2, price:3/2}, {id:2, qty:0, price:9}, {id:3, qty:1, price:5}, {id:4, qty:2, price:1}];
+  ts = totals(os);
+  >Out join([enc(Dec, r.id) ++ ":" ++ enc(Dec, r.t) | r <- ts], " "); >Out "\n";
+  tryhex("255,0,16"); tryhex("0010,0,0"); tryhex("1,2,3,4"); tryhex("10,x,300"); tryhex("-1,0,0"); tryhex("1 ,2,3"); >Out "\n";
+  >Out join([enc(Dec, v) | v <- safe_div([5, 0, -3, 7])], ","); >Out "\n";
+  >Out enc(BoolText, first_is_one([1, 9])); >Out " "; >Out enc(BoolText, first_is_one([])); >Out "\n";
+  >Out join(split("a,b,,c", ','), "|"); >Out " "; >Out enc(Dec, len("👋")); >Out " "; >Out enc(Dec, len(enc(Utf8, "👋"))); >Out "\n";
+  >Out enc(Dec, -7 // 2); >Out " "; >Out enc(Dec, -7 % 2); >Out " "; >Out enc(Dec, 7 // -2); >Out " "; >Out enc(Dec, 7 % -2); >Out "\n";
+  avg([]) ? a → show(a) | !Empty → >Out "avg of nothing: !Empty\n"

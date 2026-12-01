@@ -1,0 +1,21 @@
+lum(c:Rgb) = (c.r*299 + c.g*587 + c.b*114) / 1000
+evenpx(s:Scr) = @s[0..s.w*s.h-1 by 2]
+spot(s:Scr, x:N, y:N) = mean([lum(c) | c <- @s[x..x+2, y..y+2]])
+px(s:Scr, x:N, y:N) = @s[x, y]
+rgb(c:Rgb) = enc(Dec, c.r) ++ "," ++ enc(Dec, c.g) ++ "," ++ enc(Dec, c.b)
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+rnd_digits(n:N) = sample("0123456789", n)
+rnd_number(n:N) = need n > 0 !Empty; sample("123456789", 1) ++ sample("0123456789", n - 1)
+main =
+  >Out password(); >Out "\n";
+  >Out rnd_digits(20); >Out " "; >Out rnd_number(20); >Out " "; >Out enc(Dec, len(@Rnd[16])); >Out "\n";
+  w = @scr0.w; h = @scr0.h;
+  >Out enc(Dec, w) ++ "x" ++ enc(Dec, h) ++ "\n";
+  ps = evenpx(scr0);
+  need len(ps) > 0 !NoPixels;
+  >Out enc(Dec, len(ps)) ++ " " ++ rgb(ps[0]) ++ " " ++ rgb(ps[1]) ++ " " ++ rgb(ps[len(ps) - 1]) ++ "\n";
+  >Out rgb(px(scr0, 3, 4)) ++ " " ++ enc(Dec, spot(scr0, 10, 20)) ++ "\n";
+  px(scr0, 9999, 0) ? c → >Out rgb(c) | !Oob → >Out "off-screen: !Oob\n" | !Deny → >Out "no screen: !Deny\n"

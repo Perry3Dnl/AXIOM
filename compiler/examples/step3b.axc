@@ -1,0 +1,8 @@
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+rnd_number(n:N) = need n > 0 !Empty; sample("123456789", 1) ++ sample("0123456789", n - 1)
+main =
+  fold(0, 1..500, (k, i) -> u = >Out password() ++ "\n"; k);
+  >Out rnd_number(60000) ++ "\n"

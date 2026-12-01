@@ -1,0 +1,346 @@
+"""AXIOM-C lexer and parser (manual v0.4.4). Produces Node trees; no semantics here."""
+import re
+
+class CompileError(Exception):
+    pass
+
+class Node:
+    __slots__ = ('kind', 'pos', 'f')
+    def __init__(self, kind, pos, **f):
+        self.kind, self.pos, self.f = kind, pos, f
+    def __getattr__(self, k):
+        try: return self.f[k]
+        except KeyError: raise AttributeError(k)
+    def __repr__(self):
+        return f"{self.kind}{self.f}"
+
+TOKEN = re.compile(r'''
+  (?P<ws>[ \t\r\n]+) | (?P<comment>\#[^\n]*) |
+  (?P<int>[0-9]+) | (?P<text>"(?:[^"\\]|\\.)*") | (?P<char>'(?:[^'\\]|\\.)') |
+  (?P<name>[A-Za-z_][A-Za-z0-9_]*) |
+  (?P<sym>→|->|<-|\.\.|//|\+\+|==|!=|<=|>=|[-+*/%=;(),\[\]{}:.?|!@<>])
+''', re.X)
+ESC = {'n': '\n', 't': '\t', '"': '"', "'": "'", '\\': '\\'}
+KEYWORDS = {'need', 'and', 'or', 'not', 'true', 'false', 'as', 'by'}
+
+def where(src, pos):
+    line = src.count('\n', 0, pos) + 1
+    return f"line {line}:{pos - (src.rfind(chr(10), 0, pos) + 1) + 1}"
+
+def unescape(src, body, pos):
+    out, i = [], 0
+    while i < len(body):
+        if body[i] == '\\':
+            if i + 1 >= len(body) or body[i+1] not in ESC:
+                raise CompileError(f"{where(src, pos + i)}: unknown escape '\\{body[i+1:i+2]}'")
+            out.append(ESC[body[i+1]]); i += 2
+        else:
+            out.append(body[i]); i += 1
+    return ''.join(out)
+
+def lex(src):
+    pos, out = 0, []
+    while pos < len(src):
+        m = TOKEN.match(src, pos)
+        if not m:
+            raise CompileError(f"{where(src, pos)}: unexpected character {src[pos]!r}")
+        k = m.lastgroup
+        if k not in ('ws', 'comment'):
+            v = m.group()
+            if k == 'text': v = unescape(src, v[1:-1], pos + 1)
+            elif k == 'char':
+                v = unescape(src, v[1:-1], pos + 1)
+                if len(v) != 1: raise CompileError(f"{where(src, pos)}: a character literal holds one character")
+            elif k == 'name' and v in KEYWORDS: k = 'kw'
+            elif k == 'sym' and v == '->': v = '→'
+            out.append((k, v, pos))
+        pos = m.end()
+    out.append(('eof', '', pos))
+    return out
+
+class Parser:
+    def __init__(self, src):
+        self.src, self.t, self.i = src, lex(src), 0
+        self.no_colon = 0          # inside record literals ':' separates fields
+    # ---------------------------------------------------------- helpers
+    def peek(self, k=0): return self.t[self.i + k]
+    def at(self, v, k=0): return self.t[self.i + k][1] == v and self.t[self.i + k][0] in ('sym', 'kw')
+    def err(self, msg, tok=None):
+        tok = tok or self.peek()
+        raise CompileError(f"{where(self.src, tok[2])}: {msg}")
+    def take(self, v=None, kind=None):
+        tok = self.peek()
+        if (v is not None and not (tok[1] == v and tok[0] in ('sym', 'kw'))) or (kind and tok[0] != kind):
+            self.err(f"expected {v or kind!r}, found {tok[1] or 'end of file'!r}")
+        self.i += 1
+        return tok
+    # ---------------------------------------------------------- program
+    def program(self):
+        defs, types = [], {}
+        while self.peek()[0] != 'eof':
+            name = self.take(kind='name')
+            if name[1][0].isupper() and self.at('='):          # type alias: Name = Type
+                self.take('=')
+                types[name[1]] = self.type_()
+                continue
+            params = []
+            if self.at('('):
+                self.take('(')
+                if not self.at(')'):
+                    params.append(self.param())
+                    while self.at(','):
+                        self.take(','); params.append(self.param())
+                self.take(')')
+            ann = None
+            if self.at(':'):
+                self.take(':'); ann = self.type_()
+            self.take('=')
+            defs.append(Node('def', name[2], name=name[1], params=params, ann=ann, body=self.body()))
+        return defs, types
+    def param(self):
+        n = self.take(kind='name')
+        t = None
+        if self.at(':'):
+            self.take(':'); t = self.type_()
+        return (n[1], t, n[2])
+    def type_(self):
+        tok = self.peek()
+        if self.at('{'):
+            self.take('{'); fields = []
+            while not self.at('}'):
+                names = [self.take(kind='name')[1]]
+                while self.at(','):                      # {r,g,b:U8}
+                    self.take(',')
+                    if self.peek(1)[1] in (',', ':'):
+                        names.append(self.take(kind='name')[1])
+                    else: break
+                self.take(':'); t = self.type_()
+                fields += [(n, t) for n in names]
+                if self.at(','): self.take(',')
+            self.take('}')
+            return ('RecT', tuple(fields))
+        n = self.take(kind='name')[1]
+        if self.at('['):
+            self.take('['); inner = self.type_(); self.take(']')
+            t = ('SeqT', n, inner)
+        else:
+            t = ('NameT', n, tok[2])
+        if self.at('|') and self.no_colon == 0 and False:
+            pass
+        return t
+    def body(self):
+        items = []
+        while True:
+            tok = self.peek()
+            if self.at('need'):
+                self.take('need'); cond = self.expr(); self.take('!')
+                items.append(Node('need', tok[2], cond=cond, fail=self.take(kind='name')[1]))
+            elif tok[0] == 'name' and self.at('=', 1):
+                self.i += 2
+                items.append(Node('bind', tok[2], name=tok[1], expr=self.expr()))
+            else:
+                items.append(Node('stmt', tok[2], expr=self.expr()))
+            if not self.at(';'): break
+            self.take(';')
+        if items[-1].kind != 'stmt':
+            self.err("a body must end with an expression", (0, '', items[-1].pos))
+        return items
+    # ---------------------------------------------------------- expressions
+    def expr(self):
+        # lambda: x -> e  |  (a, b) -> e
+        if self.peek()[0] == 'name' and self.at('→', 1):
+            n = self.take(); self.take('→')
+            return Node('lam', n[2], params=[n[1]], body=self.lambda_body())
+        if self.at('('):
+            j = self.i + 1; names = []
+            while self.t[j][0] == 'name':
+                names.append(self.t[j][1]); j += 1
+                if self.t[j][1] == ',': j += 1
+                else: break
+            if self.t[j][1] == ')' and self.t[j+1][1] == '→':
+                pos = self.peek()[2]; self.i = j + 2
+                return Node('lam', pos, params=names, body=self.lambda_body())
+        e = self.or_()
+        if self.at('?'):
+            q = self.take('?'); arms = [self.arm()]
+            while self.at('|') and self.arm_follows():
+                self.take('|'); arms.append(self.arm())
+            e = Node('match', q[2], subject=e, arms=arms)
+        return e
+    def lambda_body(self):
+        """A lambda body is one expression, or a full body (with ';') when it starts with need or a binding."""
+        if self.at('need') or (self.peek()[0] == 'name' and self.at('=', 1)):
+            return self.body()
+        return [Node('stmt', self.peek()[2], expr=self.expr())]
+    def arm_follows(self):
+        k = 1
+        tok = self.peek(k)
+        if tok[1] == '!':
+            k += 2
+        elif tok[1] == '-' and self.peek(k+1)[0] == 'int':
+            k += 2
+        else:
+            k += 1
+        return self.peek(k)[1] == '→'
+    def arm(self):
+        tok = self.peek()
+        if self.at('!'):
+            self.take('!')
+            n = self.take(kind='name')[1]
+            pat = ('fail', None if n == '_' else n)
+        elif tok[0] == 'int': self.i += 1; pat = ('lit', int(tok[1]))
+        elif self.at('-') and self.peek(1)[0] == 'int': self.i += 2; pat = ('lit', -int(self.t[self.i-1][1]))
+        elif self.at('true') or self.at('false'): self.i += 1; pat = ('lit', tok[1] == 'true')
+        elif tok[0] == 'text': self.i += 1; pat = ('lit', tok[1])
+        elif tok[0] == 'char': self.i += 1; pat = ('litch', tok[1])
+        elif tok[0] == 'name': self.i += 1; pat = ('any', None) if tok[1] == '_' else ('var', tok[1])
+        else: self.err("expected a pattern")
+        self.take('→')
+        if self.peek()[0] == 'name' and self.at('→', 1) or self.at('('):
+            body = self.expr_noarm()
+        else:
+            body = self.expr_noarm()
+        return (pat, body, tok[2])
+    def expr_noarm(self):
+        """An arm body: a full expression except that a nested match must be parenthesized."""
+        if self.peek()[0] == 'name' and self.at('→', 1):
+            return self.expr()
+        return self.or_()
+    def or_(self):
+        e = self.and_()
+        while self.at('or'):
+            t = self.take(); e = Node('or', t[2], a=e, b=self.and_())
+        return e
+    def and_(self):
+        e = self.not_()
+        while self.at('and'):
+            t = self.take(); e = Node('and', t[2], a=e, b=self.not_())
+        return e
+    def not_(self):
+        if self.at('not'):
+            t = self.take(); return Node('not', t[2], a=self.not_())
+        return self.cmp()
+    def cmp(self):
+        e = self.range_()
+        for op in ('==', '!=', '<=', '>=', '<', '>'):
+            if self.at(op):
+                t = self.take(); return Node('cmp', t[2], op=op, a=e, b=self.range_())
+        return e
+    def range_(self):
+        e = self.add()
+        if self.at('..'):
+            t = self.take(); hi = self.add(); step = None
+            if self.at('by'):
+                self.take('by'); step = self.add()
+            return Node('range', t[2], lo=e, hi=hi, step=step)
+        return e
+    def add(self):
+        e = self.mul()
+        while self.at('+') or self.at('-') or self.at('++'):
+            t = self.take(); e = Node('bin', t[2], op=t[1], a=e, b=self.mul())
+        return e
+    def mul(self):
+        e = self.unary()
+        while self.at('*') or self.at('/') or self.at('//') or self.at('%'):
+            t = self.take(); e = Node('bin', t[2], op=t[1], a=e, b=self.unary())
+        return e
+    def unary(self):
+        if self.at('-'):
+            t = self.take()
+            if self.peek()[0] == 'int':
+                n = self.take(); return self.postfix(Node('int', t[2], value=-int(n[1])))
+            return Node('neg', t[2], a=self.unary())
+        return self.postfix(self.primary())
+    def postfix(self, e):
+        while True:
+            if self.at('.') and self.peek(1)[0] == 'name':
+                t = self.take('.'); e = Node('field', t[2], a=e, name=self.take()[1])
+            elif self.at('['):
+                t = self.take('['); i = self.expr(); self.take(']'); e = Node('index', t[2], a=e, i=i)
+            elif self.at('as'):
+                t = self.take('as'); e = Node('as', t[2], a=e, t=self.type_())
+            elif self.at(':') and self.no_colon == 0 and self.peek(1)[0] == 'name' and self.peek(1)[1][0].isupper():
+                t = self.take(':'); e = Node('assert', t[2], a=e, t=self.type_())
+            else:
+                return e
+    def args(self):
+        self.take('('); out = []
+        self.no_colon += 0
+        if not self.at(')'):
+            out.append(self.expr())
+            while self.at(','):
+                self.take(','); out.append(self.expr())
+        self.take(')')
+        return out
+    def primary(self):
+        tok = self.peek(); k, v, pos = tok
+        if k == 'int': self.i += 1; return Node('int', pos, value=int(v))
+        if k == 'text': self.i += 1; return Node('text', pos, value=v)
+        if k == 'char': self.i += 1; return Node('char', pos, value=v)
+        if self.at('true') or self.at('false'): self.i += 1; return Node('bool', pos, value=v == 'true')
+        if self.at('('):
+            # parenthesized expression, or a block ( item; item ) whose value is its last expression
+            self.take('('); saved = self.no_colon; self.no_colon = 0
+            items = self.body(); self.no_colon = saved; self.take(')')
+            if len(items) == 1: return items[0].expr
+            return Node('block', pos, items=items)
+        if self.at('['): return self.seq()
+        if self.at('{'):
+            self.take('{'); fields = []; self.no_colon += 1
+            while not self.at('}'):
+                n = self.take(kind='name'); self.take(':')
+                fields.append((n[1], self.expr()))
+                if self.at(','): self.take(',')
+                elif not self.at('}'): self.err("expected ',' or '}' in record")
+            self.no_colon -= 1; self.take('}')
+            return Node('rec', pos, fields=fields)
+        if self.at('@'):
+            self.take('@'); dev = self.take(kind='name')
+            if self.at('.'):
+                self.take('.'); return Node('obsdim', pos, dev=dev[1], dim=self.take(kind='name')[1])
+            self.take('[')
+            parts = [self.expr()]
+            if self.at(','):
+                self.take(','); parts.append(self.expr())
+            self.take(']')
+            return Node('observe', pos, dev=dev[1], sel=parts)
+        if self.at('>'):
+            self.take('>'); dev = self.take(kind='name'); target = None
+            if self.at('['):
+                self.take('['); target = self.expr(); self.take(']')
+            return Node('write', pos, dev=dev[1], target=target, value=self.expr_noarm())
+        if k == 'name':
+            self.i += 1
+            if self.at('('):
+                if v in ('enc', 'dec'):
+                    self.take('('); rep = self.take(kind='name')[1]; self.take(',')
+                    a = self.expr(); self.take(')')
+                    return Node(v, pos, rep=rep, a=a)
+                return Node('call', pos, fn=v, args=self.args())
+            return Node('name', pos, name=v)
+        self.err(f"expected an expression, found {v or 'end of file'!r}")
+    def seq(self):
+        t = self.take('[')
+        if self.at(']'):
+            self.take(']'); return Node('seq', t[2], items=[])
+        first = self.expr()
+        if self.at('|'):
+            self.take('|'); clauses = []
+            while True:
+                if self.peek()[0] == 'name' and self.at('<-', 1):
+                    n = self.take(); self.take('<-')
+                    clauses.append(('gen', n[1], self.expr(), n[2]))
+                else:
+                    c = self.expr(); clauses.append(('pred', c, None, c.pos))
+                if not self.at(','): break
+                self.take(',')
+            self.take(']')
+            return Node('comp', t[2], head=first, clauses=clauses)
+        items = [first]
+        while self.at(','):
+            self.take(','); items.append(self.expr())
+        self.take(']')
+        return Node('seq', t[2], items=items)
+
+def parse(src):
+    return Parser(src).program()

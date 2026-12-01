@@ -1,0 +1,219 @@
+#ifndef _WIN32
+#define _DEFAULT_SOURCE   /* getrandom, ssize_t under -std=c11 */
+#endif
+#include "axiom_runtime.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <string.h>
+#include <errno.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#include <wchar.h>
+
+static int write_text(void *context,const unsigned char *bytes,size_t length) {
+    (void)context;
+    if(!length) return 1;
+    if(length>INT_MAX) return 0;
+    HANDLE output=GetStdHandle(STD_OUTPUT_HANDLE);
+    if(!output||output==INVALID_HANDLE_VALUE) return 0;
+    DWORD mode;
+    if(GetConsoleMode(output,&mode)) {
+        int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
+                                     (const char*)bytes,(int)length,NULL,0);
+        if(count<=0) return 0;
+        wchar_t *wide=malloc((size_t)count*sizeof(wchar_t));
+        if(!wide) return 0;
+        if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char*)bytes,
+                              (int)length,wide,count)!=count) {free(wide);return 0;}
+        size_t offset=0;
+        while(offset<(size_t)count) {
+            DWORD n=(DWORD)((size_t)count-offset>32768?32768:(size_t)count-offset);
+            if(offset+n<(size_t)count && wide[offset+n-1]>=0xd800 && wide[offset+n-1]<=0xdbff) --n;
+            DWORD written=0;
+            if(!WriteConsoleW(output,wide+offset,n,&written,NULL)||!written) {free(wide);return 0;}
+            offset+=written;
+        }
+        free(wide); return 1;
+    }
+    /* Redirected output is an unchanged UTF-8 byte stream. */
+    size_t offset=0;
+    while(offset<length) {
+        DWORD n=(DWORD)(length-offset>1048576?1048576:length-offset),written=0;
+        if(!WriteFile(output,bytes+offset,n,&written,NULL)||!written) return 0;
+        offset+=written;
+    }
+    return 1;
+}
+static int entropy(void *context,unsigned char *buffer,size_t length) {
+    (void)context;
+    if(!length) return 1;
+    return BCryptGenRandom(NULL,buffer,(ULONG)length,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
+}
+static int read_line(void *context,unsigned char **line,size_t *length);
+/* Replace a file: write a temporary file next to it, then swap it in (unverified on Windows). */
+static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
+    (void)context;
+    char tmp[4096]; if(strlen(path)+5>sizeof tmp) return 0;
+    snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    FILE *f=fopen(tmp,"wb"); if(!f) return errno==EACCES ? -1 : 0;
+    int ok=fwrite(bytes,1,length,f)==length; ok=fclose(f)==0 && ok;
+    if(!ok || !MoveFileExA(tmp,path,MOVEFILE_REPLACE_EXISTING)) { remove(tmp); return 0; }
+    return 1;
+}
+/* Hidden input: switch console echo off for one line (unverified: no Windows build available). */
+static int read_secret(void *context,unsigned char **line,size_t *length) {
+    HANDLE in=GetStdHandle(STD_INPUT_HANDLE); DWORD mode; int echo_off=GetConsoleMode(in,&mode);
+    if(echo_off) SetConsoleMode(in,mode&~(DWORD)ENABLE_ECHO_INPUT);
+    int r=read_line(context,line,length);
+    if(echo_off) { SetConsoleMode(in,mode); fputs("\n",stdout); fflush(stdout); }
+    return r;
+}
+/* One line of input as UTF-8 (unverified: no Windows build available). Console: ReadConsoleW,
+   redirected input: bytes as given. */
+static int read_line(void *context,unsigned char **line,size_t *length) {
+    (void)context;
+    HANDLE in=GetStdHandle(STD_INPUT_HANDLE); DWORD mode;
+    fflush(stdout);
+    if(GetConsoleMode(in,&mode)) {
+        wchar_t w[4096]; DWORD got=0;
+        if(!ReadConsoleW(in,w,4095,&got,NULL)) return -1;
+        if(got==0) return 0;
+        while(got && (w[got-1]==L'\n'||w[got-1]==L'\r')) --got;
+        int n=WideCharToMultiByte(CP_UTF8,0,w,(int)got,NULL,0,NULL,NULL);
+        *line=malloc((size_t)n+1); if(!*line) return -1;
+        WideCharToMultiByte(CP_UTF8,0,w,(int)got,(char*)*line,n,NULL,NULL); *length=(size_t)n; return 1;
+    }
+    size_t cap=256,n=0; int c; unsigned char *b=malloc(cap); if(!b) return -1;
+    while((c=fgetc(stdin))!=EOF && c!='\n') { if(n+1==cap) { unsigned char *m=realloc(b,cap*=2); if(!m){free(b);return -1;} b=m; } b[n++]=(unsigned char)c; }
+    if(c==EOF && n==0) { free(b); return 0; }
+    if(n && b[n-1]=='\r') --n;
+    *line=b; *length=n; return 1;
+}
+#else
+#include <signal.h>
+#include <sys/random.h>
+#include <unistd.h>
+static int entropy(void *context,unsigned char *buffer,size_t length) {
+    (void)context;
+    size_t got=0;
+    while(got<length) {
+        ssize_t n=getrandom(buffer+got,length-got,0);
+        if(n<0) { if(errno==EINTR) continue; return 0; }
+        got+=(size_t)n;
+    }
+    return 1;
+}
+/* One line of input, without its line ending; output so far is flushed first so prompts appear. */
+static int read_line(void *context,unsigned char **line,size_t *length) {
+    (void)context;
+    fflush(stdout);
+    char *buf=NULL; size_t cap=0;
+    ssize_t n=getline(&buf,&cap,stdin);
+    if(n<0) { free(buf); return ferror(stdin) ? -1 : 0; }
+    while(n>0 && (buf[n-1]=='\n'||buf[n-1]=='\r')) --n;
+    *line=(unsigned char*)buf; *length=(size_t)n; return 1;
+}
+/* Replace a file atomically: write path.tmp, flush it to disk, then rename over path. */
+static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
+    (void)context;
+    size_t n=strlen(path); char *tmp=malloc(n+5); if(!tmp) return 0;
+    memcpy(tmp,path,n); memcpy(tmp+n,".tmp",5);
+    FILE *f=fopen(tmp,"wb");
+    if(!f) { int denied = errno==EACCES||errno==EPERM||errno==EROFS; free(tmp); return denied ? -1 : 0; }
+    int ok=fwrite(bytes,1,length,f)==length && fflush(f)==0 && fsync(fileno(f))==0;
+    ok = fclose(f)==0 && ok;
+    if(!ok || rename(tmp,path)!=0) { remove(tmp); free(tmp); return 0; }
+    free(tmp); return 1;
+}
+/* Hidden input: terminal echo off for one line, always restored; Enter is then echoed by us. */
+#include <termios.h>
+#include <unistd.h>
+static int read_secret(void *context,unsigned char **line,size_t *length) {
+    struct termios old,quiet; int tty = isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO,&old)==0;
+    fflush(stdout);
+    if(tty) { quiet=old; quiet.c_lflag&=~(tcflag_t)ECHO; tcsetattr(STDIN_FILENO,TCSAFLUSH,&quiet); }
+    int r=read_line(context,line,length);
+    if(tty) { tcsetattr(STDIN_FILENO,TCSAFLUSH,&old); fputs("\n",stdout); fflush(stdout); }
+    return r;
+}
+#ifdef AX_X11
+/* X11 screen observation. The server is grabbed for the whole observation, so dimensions and
+   pixels come from one consistent state. No display (e.g. pure Wayland) means denied. */
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+static Display *x_display;
+static unsigned channel(unsigned long pixel,unsigned long mask) {
+    if(!mask) return 0;
+    unsigned shift=0,bits=0;
+    while(!(mask&1ul)) { mask>>=1; ++shift; }
+    while(mask&1ul) { mask>>=1; ++bits; }
+    unsigned long v=(pixel>>shift)&((1ul<<bits)-1);
+    return bits>=8 ? (unsigned)(v>>(bits-8)) : (unsigned)(v*255/((1ul<<bits)-1));
+}
+static int screen_begin(void *context,size_t *w,size_t *h) {
+    (void)context;
+    if(!x_display && !(x_display=XOpenDisplay(NULL))) return 0;
+    XWindowAttributes a;
+    XGrabServer(x_display);
+    if(!XGetWindowAttributes(x_display,DefaultRootWindow(x_display),&a)) { XUngrabServer(x_display); return 0; }
+    *w=(size_t)a.width; *h=(size_t)a.height; return 1;
+}
+static int screen_read(void *context,size_t x,size_t y,size_t w,size_t h,unsigned char *rgb) {
+    (void)context;
+    XImage *img=XGetImage(x_display,DefaultRootWindow(x_display),(int)x,(int)y,(unsigned)w,(unsigned)h,AllPlanes,ZPixmap);
+    if(!img) return 0;
+    for(size_t j=0;j<h;j++) for(size_t i=0;i<w;i++) {
+        unsigned long p=XGetPixel(img,(int)i,(int)j);
+        unsigned char *o=rgb+3*(j*w+i);
+        o[0]=(unsigned char)channel(p,img->red_mask); o[1]=(unsigned char)channel(p,img->green_mask); o[2]=(unsigned char)channel(p,img->blue_mask);
+    }
+    XDestroyImage(img); return 1;
+}
+static void screen_end(void *context) { (void)context; XUngrabServer(x_display); XFlush(x_display); }
+#endif
+static int write_text(void *context,const unsigned char *bytes,size_t length) {
+    (void)context;
+    return fwrite(bytes,1,length,stdout)==length && fflush(stdout)==0;
+}
+#endif
+
+static int report(const char *issue,size_t instruction) {
+    if(!issue) issue="F_SEMANTIC_FAILURE";
+    fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
+    return 1;
+}
+static int run_file(FILE *file) {
+    if(!file) return report("F_PROGRAM_OPEN",0);
+    if(fseek(file,0,SEEK_END)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
+    long end=ftell(file);
+    if(end<0||end>4*1024*1024L) {fclose(file);return report("F_RESOURCE_LIMIT",0);}
+    if(fseek(file,0,SEEK_SET)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
+    size_t n=(size_t)end;
+    unsigned char *bytes=malloc(n?n:1);
+    if(!bytes) {fclose(file);return report("F_MEMORY_UNAVAILABLE",0);}
+    if(fread(bytes,1,n,file)!=n) {fclose(file);free(bytes);return report("F_PROGRAM_READ",0);}
+    fclose(file);
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file};
+#if defined(AX_X11) && !defined(_WIN32)
+    host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
+#endif
+    AxRunResult result=ax_run(bytes,n,host);
+    free(bytes);
+    if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
+    return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
+}
+#ifdef _WIN32
+int wmain(int argc,wchar_t **argv) {
+    if(argc!=2) {fputs("Usage: WindowsAdapter.exe program.axiom\n",stderr);return 2;}
+    return run_file(_wfopen(argv[1],L"rb"));
+}
+#else
+int main(int argc,char **argv) {
+    signal(SIGPIPE,SIG_IGN);
+    if(argc!=2) {fputs("Usage: axiom-host program.axiom\n",stderr);return 2;}
+    return run_file(fopen(argv[1],"rb"));
+}
+#endif

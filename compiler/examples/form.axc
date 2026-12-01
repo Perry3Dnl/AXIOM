@@ -1,0 +1,39 @@
+Person = {first:Text, last:Text, age:N, email:Text, password:Text}
+
+ask(q:Text, hidden:B) = >Out q; (hidden ? true → @In.secret | false → @In.line)
+count(t:Text, c:Ch) = len([x | x <- t, x == c])
+
+# Ask q until check accepts the answer, at most `tries` times.
+retry(q:Text, hidden:B, check, hint:Text, tries:N) =
+  need tries > 0 !TooManyTries;
+  a = ask(q, hidden);
+  check(a) ? v → v | !_ → (>Out hint; retry(q, hidden, check, hint, tries - 1))
+
+form() =
+  first = retry("First name: ", false, a -> need len(a) > 0 !Missing; a, "  Please enter your first name.\n", 3);
+  last  = retry("Last name: ", false, a -> need len(a) > 0 !Missing; a, "  Please enter your last name.\n", 3);
+  age   = retry("Age: ", false, a -> n = dec(Dec, a) as N; need n <= 150 !TooOld; n, "  Please enter a whole number from 0 to 150.\n", 3);
+  email = retry("Email: ", false, a -> need count(a, '@') == 1 !NoAt; a, "  An email address has exactly one @.\n", 3);
+  pw    = retry("Password: ", true, a -> need len(a) >= 8 !Short; a, "  At least 8 characters, please.\n", 3);
+  {first: first, last: last, age: age, email: email, password: pw}
+
+show(p:Person) =
+  >Out "\nCollected:\n";
+  >Out "  Name:     " ++ p.first ++ " " ++ p.last ++ "\n";
+  >Out "  Age:      " ++ enc(Dec, p.age) ++ "\n";
+  >Out "  Email:    " ++ p.email ++ "\n";
+  >Out "  Password: " ++ ['*' | c <- p.password] ++ "\n"
+
+# What goes into the file. The password is deliberately left out: never store it as plain text.
+# A failed write is handled here, where it happens.
+save(p:Person) =
+  (>File["form.json"] enc(Json, {first: p.first, last: p.last, age: p.age, email: p.email}) ++ "\n")
+    ? _     → >Out "  Saved to form.json (without the password).\n"
+    | !Io   → >Out "  Could not write form.json; nothing was saved.\n"
+    | !Deny → >Out "  Not allowed to write form.json; nothing was saved.\n"
+
+main =
+  form() ? p             → (show(p); save(p))
+         | !TooManyTries → >Out "\nToo many invalid answers; nothing stored.\n"
+         | !Empty        → >Out "\nInput ended before the form was complete.\n"
+         | !Parse        → >Out "\nThe input was not valid text.\n"
