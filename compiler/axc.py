@@ -2,12 +2,14 @@
 """axc - AXIOM-C (manual v0.4.4) compiler to AXIOM engine binary format 2.
 
 Host tooling: it analyses (domains, failures, effects, facts) and translates; it never evaluates
-programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]
+programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] | axc.py --interface module.axc
+Modules (use / export, manual §14) are linked statically by axc_modules.py before analysis.
 """
 import sys, os
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from axc_parse import parse, Node, CompileError, where
+from axc_parse import parse, parse_module, Node, CompileError, where
+from axc_modules import Loader
 
 # ====================================================================== types
 NUM = ['U8', 'N', 'I', 'Q']
@@ -232,16 +234,21 @@ BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
 
 class Compiler:
-    def __init__(self, src):
+    def __init__(self, src, path=None):
         self.src = src
-        pdefs, _ = parse(PRELUDE)
-        udefs, self.aliases = parse(src)
+        _, (pdefs, _) = parse_module(PRELUDE, base=-10**9)     # negative positions: reported as 'prelude'
+        self.loader = Loader(BUILTINS, {d.name for d in pdefs})
+        self.root = self.loader.load(src, path, root=True)
+        self.aliases = self.root.aliases
+        udefs = self.root.defs
+        mdefs = [d for m in self.loader.modules if m is not self.root for d in m.defs]
         self.defs = {}
-        for d in pdefs + udefs:
-            if d.name in BUILTINS: self.err(d.pos, f"'{d.name}' is a built-in capability")
+        for d in pdefs + mdefs + udefs:
             if d.name in self.defs and d not in pdefs: self.err(d.pos, f"'{d.name}' defined twice")
             self.defs[d.name] = d
+        for d in pdefs: d.f.setdefault('export', False)
         self.user = {d.name for d in udefs}
+        self.imported = {d.name for d in mdefs}
         self.specs, self.order = {}, []
         self.funcs = []                       # FnCode or None, by fid
         self.consts, self.cidx = [], {}
@@ -251,9 +258,9 @@ class Compiler:
         self.uniq = 0
         self.recursive_calls = []             # (caller def, callee def, [arg Lin], facts, scope atoms of caller params)
         self.scc = self.sccs()
-    def err(self, pos, msg): raise CompileError(f"{where(self.src, pos) if pos < len(self.src) else 'prelude'}: {msg}")
+    def err(self, pos, msg): raise CompileError(f"{self.loader.where(pos) if pos is not None and pos >= 0 else 'prelude'}: {msg}")
     def warn(self, pos, msg):
-        w = f"{where(self.src, pos)}: {msg}"
+        w = f"{self.loader.where(pos)}: {msg}"
         if w not in self.warnings: self.warnings.append(w)
     def const(self, s):
         if s not in self.cidx: self.cidx[s] = len(self.consts); self.consts.append(s)
@@ -299,7 +306,7 @@ class Compiler:
             if t[1] != 'Seq': self.err(pos, f"unknown type constructor {t[1]}")
             return ('Seq', self.tyann(t[2], pos))
         n = t[1]
-        base = {'N': 'N', 'I': 'I', 'Q': 'Q', 'U8': 'U8', 'B': 'B', 'Ch': 'Ch', 'Text': TEXT, 'Bytes': BYTES, 'Rgb': RGB}
+        base = {'N': 'N', 'I': 'I', 'Q': 'Q', 'U8': 'U8', 'B': 'B', 'Ch': 'Ch', 'Text': TEXT, 'Bytes': BYTES, 'Rgb': RGB, 'Unit': 'Unit'}
         if n in base: return base[n]
         if n in DEVICES: return ('Dev', n)
         if n in self.aliases: return self.tyann(self.aliases[n], pos)
@@ -330,7 +337,34 @@ class Compiler:
         else:
             self.err(d.pos, f"{name}: result domain does not stabilize; annotate it")
         sp.busy = False; sp.done = True
+        self.check_signature(d, sp)
         return sp, pts
+    def check_signature(self, d, sp):
+        """A declared result domain is checked for every definition. An exported definition's declared
+        signature (result, failures !F, effects @E) is checked against what its body does, and is then
+        all a caller sees: callers depend on the signature, not on the body (locality)."""
+        shown = d.f.get('source_name', d.name)
+        if d.ann is not None:
+            want = self.tyann(d.ann, d.pos)
+            if not sub(sp.result, want):
+                self.err(d.pos, f"{shown}: result is {show(sp.result)}, which is not within the declared {show(want)}")
+        if not d.f.get('export'): return
+        pre_names = {p[0] for p in sp.pre}
+        undeclared = sorted(set(sp.Fall) - d.fails)
+        if undeclared:
+            self.err(d.pos, f"exported {shown} can fail with {' '.join('!' + f for f in undeclared)}, which its signature does not declare")
+        eff = sorted(set(sp.E) - d.effects)
+        if eff:
+            self.err(d.pos, f"exported {shown} has effect(s) {' '.join(eff)}, which its signature does not declare")
+        extra = sorted(d.fails - set(sp.Fall)) + sorted(d.effects - set(sp.E))
+        if extra:
+            self.warn(d.pos, f"exported {shown} declares {' '.join(('!' + x) if x[0] not in '@>' else x for x in extra)} but cannot produce it (allowed: the signature may be wider than the body)")
+        if not getattr(sp, 'sealed', False):
+            sp.result = want
+            sp.F = frozenset(d.fails - (pre_names - set(sp.F)))   # precondition failures stay conditional on the call
+            sp.Fall = frozenset(d.fails)
+            sp.E = frozenset(d.effects)
+            sp.sealed = True
     def gen_def(self, d, pts, sp):
         code = FnCode(len(pts)); sc = Scope(self, code, d.name)
         params = []
@@ -1207,6 +1241,23 @@ class Compiler:
             out += uv(f.nparams) + uv(f.nregs) + uv(len(code)) + code
         out += uv(main_fid)
         return bytes(out)
+    def interface(self):
+        """Check every exported definition of the root module and describe the module: its identity, what
+        it uses, and each exported signature with its preconditions (the leading needs on parameters)."""
+        lines = [f"module identity {self.root.ident}"]
+        for p, ident in self.root.uses: lines.append(f"  uses {p}  {ident}")
+        for d in self.root.defs:
+            if not d.export: continue
+            sp, pts = self.spec(d.name, [self.tyann(t, pp) for _, t, pp in d.params], d.pos)
+            params = ', '.join(f"{pn}:{show(t)}" for (pn, _, _), t in zip(d.params, pts))
+            tail = ''.join(' !' + f for f in sorted(d.fails)) + ''.join(' ' + e for e in sorted(d.effects))
+            lines.append(f"export {d.source_name}({params}) : {show(sp.result)}{tail}")
+            k = 0
+            while k < len(d.body) and d.body[k].kind == 'need' and self.only_params(d.body[k].cond, {p[0] for p in d.params}):
+                lines.append(f"    requires  {self.src[d.body[k].pos:d.body[k].end]}"); k += 1
+        for n, t in self.root.type_exports.items():
+            lines.append(f"export type {n} = {show(self.tyann(t, 0))}")
+        return lines
     def review(self):
         lines = []
         for key in self.order:
@@ -1219,14 +1270,22 @@ class Compiler:
 
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith('--')]
+    if '--interface' in argv and len(args) == 1:
+        src = open(args[0], encoding='utf-8').read()
+        try:
+            c = Compiler(src, args[0]); lines = c.interface(); c.check_measures()
+        except CompileError as e:
+            print(f"{args[0]}: {e}", file=sys.stderr); return 1
+        for w in c.warnings: print(f"{args[0]}: warning: {w}", file=sys.stderr)
+        print('\n'.join(lines)); return 0
     if len(args) != 3 or args[1] != '-o':
-        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]", file=sys.stderr); return 2
+        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]\n       axc.py --interface module.axc", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []
     try:
-        c = Compiler(src); code = c.compile()
+        c = Compiler(src, args[0]); code = c.compile()
     except CompileError as e:
         print(f"{args[0]}: {e}", file=sys.stderr); return 1
     open(args[2], 'wb').write(code)
