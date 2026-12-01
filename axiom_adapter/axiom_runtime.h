@@ -43,6 +43,9 @@ typedef struct {
     /* offers: optional refinement of offers("Service"): can the service be used right now (1) or not (0)?
        Asked only for a service whose callbacks are present; must have no visible effect. */
     int (*offers)(void *context, unsigned service);
+    /* Optional loopback message services: 1 success, 0 I/O failure, -1 denied. */
+    int (*net_send)(void *context, unsigned port, const unsigned char *data, size_t n);
+    int (*net_recv)(void *context, unsigned port, unsigned char **data, size_t *n);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
 enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6 };

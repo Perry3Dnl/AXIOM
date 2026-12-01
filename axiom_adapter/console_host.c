@@ -3,6 +3,7 @@
 #endif
 #include "axiom_runtime.h"
 #include "axiom_trace.h"
+#include "axiom_net.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -196,6 +197,12 @@ static int write_text(void *context,const unsigned char *bytes,size_t length) {
 }
 #endif
 
+static int net_send(void *context,unsigned port,const unsigned char *data,size_t n) {
+    (void)context; return ax_net_send(port,data,n);
+}
+static int net_recv(void *context,unsigned port,unsigned char **data,size_t *n) {
+    (void)context; return ax_net_recv(port,data,n);
+}
 static int report(const char *issue,size_t instruction) {
     if(!issue) issue="F_SEMANTIC_FAILURE";
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
@@ -264,7 +271,9 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL};
+    const char *net=getenv("AXIOM_LOOPBACK");
+    if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
