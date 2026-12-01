@@ -119,7 +119,7 @@ OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
  'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
  'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
  'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc')}
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'NETSEND':(55,'rrr'),'NETRECV':(56,'rr')}
 BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8}
 REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
 DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
@@ -191,7 +191,7 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle'}
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'net_send', 'net_recv'}
 
 class Compiler:
     def __init__(self, src):
@@ -954,6 +954,18 @@ class Compiler:
     # ------------------------------------------------------------ built-in capabilities
     def need_args(self, e, n):
         if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
+    def b_net_send(self, e, sc):
+        self.need_args(e, 2)
+        p = self.expr(e.args[0], sc); a = self.expr(e.args[1], sc)
+        if not sub(p.t, 'N') or a.t != TEXT: self.err(e.pos, "net_send needs (N, Text)")
+        r = sc.code.reg(); sc.code.emit('NETSEND', r, p.reg, a.reg)
+        return R(r, 'B', p.F | a.F | {'Deny', 'Io', 'Range'}, p.E | a.E | {'@Net'})
+    def b_net_recv(self, e, sc):
+        self.need_args(e, 1)
+        p = self.expr(e.args[0], sc)
+        if not sub(p.t, 'N'): self.err(e.pos, "net_recv needs N")
+        r = sc.code.reg(); sc.code.emit('NETRECV', r, p.reg)
+        return R(r, TEXT, p.F | {'Deny', 'Io', 'Range', 'Parse'}, p.E | {'@Net'})
     def b_even(self, e, sc):
         self.need_args(e, 1); a = self.expr(e.args[0], sc)
         if not isint(a.t): self.err(e.pos, f"even expects an integer, got {show(a.t)}")
