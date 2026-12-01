@@ -4,8 +4,10 @@ isqrt(n:N) : N =
 dense(n:N) : N =
   n < 2 ? true -> 0 | false -> (
     t = scatter([1 | i<-0..n],2..isqrt(n),
-      (t,p) -> t[p as N] == 1 ?
-        true -> p*p..n by p | false -> [],
+      (t,p) -> (
+        need p>=2 !Range;
+        t[p as N] == 1 ?
+          true -> p*p..n by p | false -> []),
       (v,p) -> 0);
     (sum(t)-2) as N)
 
@@ -17,6 +19,7 @@ odd(n:N) : N =
     need r>0 !Range;
     t = scatter([1 | i<-0..k],1..(r-1)//2,
       (t,i) -> (
+        need i>=1 !Range;
         p = 2*i+1;
         t[i as N] == 1 ?
           true -> (p*p-1)//2..k by p | false -> []),
