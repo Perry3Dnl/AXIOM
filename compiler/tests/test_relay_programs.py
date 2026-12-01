@@ -111,6 +111,35 @@ def main():
         p, _ = build("wrong", f'main = h = mbox_open(1, 16, {SCHEMA}, 777); s = mbox_send(h, enc(Utf8, "short")); >Out "x"\n')
         check("!Range: record of the wrong size", "!Range" in run(p, "claude", "gpt", root))
 
+        # Record and replay (TRACE.md): the relay calls are recorded as mbo/mbs/mbr events; replay
+        # serves them from the recording and touches no mailbox, so no cursor moves and no file appears.
+        rr = w / "rr"
+        def host_run(prog, me, peer, *opts, root=rr):
+            env = dict(os.environ, AXIOM_DHMP_MAILBOX=str(root), AXIOM_DHMP_ME=me, AXIOM_DHMP_PEER=peer)
+            return subprocess.run([host, *opts, str(prog)], env=env, capture_output=True, text=True, timeout=30)
+        host_run(a, "claude", "gpt"); host_run(b, "gpt", "claude")
+        trace = w / "a.axtrace"
+        live = host_run(a, "claude", "gpt", "--record", str(trace))
+        events = [l.split(" ")[0] for l in trace.read_text().splitlines()[1:]]
+        check("recording a relay run works and logs mbo/mbs/mbr", live.returncode == 0 and live.stdout == "sent PONG from GPT!!!\n"
+              and events == ["mbo", "mbs", "out", "mbr", "out", "end"], (live.stdout, live.stderr, events))
+        before = sorted(str(f.relative_to(rr)) + ":" + f.read_text() for f in rr.rglob("*") if f.is_file())
+        rep = subprocess.run([host, "--replay", str(trace), str(a)], capture_output=True, text=True, timeout=30,
+                             env={k: v for k, v in os.environ.items() if not k.startswith("AXIOM_DHMP")})
+        after = sorted(str(f.relative_to(rr)) + ":" + f.read_text() for f in rr.rglob("*") if f.is_file())
+        check("replay reproduces the run without mailbox authority", rep.returncode == 0 and rep.stdout == live.stdout, (rep.stdout, rep.stderr))
+        check("replay writes no packet and moves no cursor", before == after)
+        other, _ = build("other", INITIATOR.replace("PING from Claude", "PING from Other"))
+        rep = subprocess.run([host, "--replay", str(trace), str(other)], capture_output=True, text=True, timeout=30)
+        check("replay notices a different relay record", rep.returncode == 1 and "F_REPLAY_DIVERGED" in rep.stderr
+              and "relay record differs" in rep.stderr, rep.stderr)
+        denied = w / "denied.axtrace"
+        r = subprocess.run([host, "--record", str(denied), str(a)], capture_output=True, text=True, timeout=30,
+                           env={k: v for k, v in os.environ.items() if not k.startswith("AXIOM_DHMP")})
+        rep = subprocess.run([host, "--replay", str(denied), str(a)], capture_output=True, text=True, timeout=30)
+        check("without authority the denial is recorded and replayed", "!Deny" in r.stderr and "!Deny" in rep.stderr
+              and denied.read_text().splitlines()[1].startswith("mbo -1 "), (r.stderr, rep.stderr))
+
         # Separate environments linked by the git relay (a bare repository stands in for GitHub).
         hub = w / "hub.git"
         subprocess.run(["git", "init", "-q", "--bare", str(hub)], check=True)

@@ -75,6 +75,30 @@ static int rec_sread(void *c, size_t x, size_t y, size_t w, size_t h, unsigned c
     fprintf(t->out,"sread %d %zu %zu %zu %zu ",ok,x,y,w,h); put_hex(t,rgb,ok?w*h*3:0); end_line(t);
     return ok;
 }
+/* Relay mailbox (mbo/mbs/mbr): the status is one of 1 0 -1 -2 -4 -5 (axiom_runtime.h); anything
+   else is recorded as 0, which the engine treats the same way (!Io). */
+static int mb_status(int r) { return r==1||r==-1||r==-2||r==-4||r==-5 ? r : 0; }
+static int rec_mbo(void *c, uint32_t role, uint32_t size, const unsigned char schema[16], uint32_t corr, uint32_t *handle) {
+    AxTrace *t=c; uint32_t hd=0;
+    int r = t->real.mb_open ? mb_status(t->real.mb_open(t->real.context,role,size,schema,corr,&hd)) : -1;
+    if (r==1) *handle=hd;
+    fprintf(t->out,"mbo %d %lu %lu ",r,(unsigned long)role,(unsigned long)size); put_hex(t,schema,16);
+    fprintf(t->out," %lu %lu",(unsigned long)corr,(unsigned long)(r==1?hd:0)); end_line(t);
+    return r;
+}
+static int rec_mbs(void *c, uint32_t handle, const unsigned char *p, size_t n) {
+    AxTrace *t=c; int r = t->real.mb_send ? mb_status(t->real.mb_send(t->real.context,handle,p,n)) : -1;
+    fprintf(t->out,"mbs %d %lu ",r,(unsigned long)handle); put_hex(t,p,n); end_line(t);
+    return r;
+}
+static int rec_mbr(void *c, uint32_t handle, unsigned char *b, size_t capacity, size_t *n) {
+    AxTrace *t=c; size_t k=0;
+    int r = t->real.mb_recv ? mb_status(t->real.mb_recv(t->real.context,handle,b,capacity,&k)) : -1;
+    if (r==1 && k>capacity) r=0;
+    if (r==1) *n=k;
+    fprintf(t->out,"mbr %d %lu ",r,(unsigned long)handle); put_hex(t,b,r==1?k:0); end_line(t);
+    return r;
+}
 static void rec_send(void *c) {
     AxTrace *t=c; if (t->real.screen_end) t->real.screen_end(t->real.context);
     fputs("send",t->out); end_line(t);
@@ -210,6 +234,44 @@ static int rep_offers(void *c, unsigned service) {
     if (id!=service) return diverge(t,"F_REPLAY_DIVERGED","environment query differs from the recording");
     return a;
 }
+static int parse_mb_status(AxTrace *t, const char *s, int *r) {
+    static const char *const ok[]={"1","0","-1","-2","-4","-5"};
+    for (int i=0;i<6;i++) if (!strcmp(s,ok[i])) { *r=atoi(s); return 1; }
+    return diverge(t,"F_TRACE_FORMAT","bad relay status field");
+}
+static int parse_u32(const char *s, uint32_t *v) {
+    size_t x; if (!parse_size(s,&x) || x>0xffffffffu) return 0;
+    *v=(uint32_t)x; return 1;
+}
+static int rep_mbo(void *c, uint32_t role, uint32_t size, const unsigned char schema[16], uint32_t corr, uint32_t *handle) {
+    AxTrace *t=c; int r; uint32_t v[4];
+    if (!next_event(t,"mbo",7) || !parse_mb_status(t,t->tok[1],&r)) return 0;
+    if (!parse_u32(t->tok[2],&v[0]) || !parse_u32(t->tok[3],&v[1]) || !parse_u32(t->tok[5],&v[2]) || !parse_u32(t->tok[6],&v[3]))
+        return diverge(t,"F_TRACE_FORMAT","bad relay open field");
+    if (v[0]!=role || v[1]!=size || v[2]!=corr) return diverge(t,"F_REPLAY_DIVERGED","relay open arguments differ from the recording");
+    if (!same_bytes(t,t->tok[4],schema,16,"relay schema differs from the recording")) return 0;
+    if ((r==1) != (v[3]!=0)) return diverge(t,"F_TRACE_FORMAT","relay handle does not match its status");
+    if (r==1) *handle=v[3];
+    return r;
+}
+static int rep_mbs(void *c, uint32_t handle, const unsigned char *p, size_t n) {
+    AxTrace *t=c; int r; uint32_t h;
+    if (!next_event(t,"mbs",4) || !parse_mb_status(t,t->tok[1],&r)) return 0;
+    if (!parse_u32(t->tok[2],&h)) return diverge(t,"F_TRACE_FORMAT","bad relay handle");
+    if (h!=handle) return diverge(t,"F_REPLAY_DIVERGED","relay handle differs from the recording");
+    return same_bytes(t,t->tok[3],p,n,"relay record differs from the recording") ? r : 0;   /* nothing is written */
+}
+static int rep_mbr(void *c, uint32_t handle, unsigned char *b, size_t capacity, size_t *n) {
+    AxTrace *t=c; int r; uint32_t h; unsigned char *p; size_t pn;
+    if (!next_event(t,"mbr",4) || !parse_mb_status(t,t->tok[1],&r)) return 0;
+    if (!parse_u32(t->tok[2],&h)) return diverge(t,"F_TRACE_FORMAT","bad relay handle");
+    if (h!=handle) return diverge(t,"F_REPLAY_DIVERGED","relay handle differs from the recording");
+    if (!parse_hex(t,t->tok[3],&p,&pn)) return 0;
+    if (r!=1 ? pn!=0 : pn>capacity) { free(p); return diverge(t,"F_TRACE_FORMAT","relay record does not match its status"); }
+    if (pn) memcpy(b,p,pn);
+    free(p); if (r==1) *n=pn;
+    return r;   /* served from the recording; the mailbox and its cursor are not touched */
+}
 static void rep_send(void *c) { (void)next_event(c,"send",1); }
 static int rep_clk(void *c, uint64_t *ms) {
     AxTrace *t=c; int ok; size_t v;
@@ -241,9 +303,11 @@ AxHost ax_trace_host(AxTrace *t) {
     memset(&h,0,sizeof h);
     h.context=t;
     if (t->replay) { h.write_text=rep_out; h.entropy=rep_rnd; h.screen_begin=rep_sbeg; h.screen_read=rep_sread;
-                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.offers=rep_offers; h.clock_ms=rep_clk; }
+                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.offers=rep_offers; h.clock_ms=rep_clk;
+                     h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
-           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.offers=rec_offers; h.clock_ms=rec_clk; }
+           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.offers=rec_offers; h.clock_ms=rec_clk;
+           h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr; }
     return h;   /* every service offered: a missing real service is recorded as its denial */
 }
 
