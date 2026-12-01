@@ -72,6 +72,10 @@ public final class MainActivity extends Activity {
         output.setTypeface(Typeface.MONOSPACE); output.setTextIsSelectable(true);
         layout.addView(output);
         layout.addView(text("Limits: 4 MiB program · 64 KiB input · 256 KiB output · 30 seconds. File, network, DHMP and screen devices are unavailable in this preview.",12));
+        scroll.setOnApplyWindowInsetsListener((v,insets) -> {
+            layout.setPadding(pad,pad+insets.getSystemWindowInsetTop(),pad,pad+insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         setContentView(scroll);
         open.setOnClickListener(v -> {
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);

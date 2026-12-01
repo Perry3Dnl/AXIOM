@@ -10,7 +10,7 @@ import java.util.Set;
 
 /** Only installed in the emulator's test APK, never in AXIOM Runner. */
 public final class FixtureProvider extends ContentProvider {
-    private static final Set<String> ALLOWED=Set.of("hello.axiom","input.axiom","long.axiom","invalid.axiom");
+    private static final Set<String> ALLOWED=new java.util.HashSet<>(java.util.Arrays.asList("hello.axiom","input.axiom","long.axiom","invalid.axiom"));
     @Override public boolean onCreate() { return true; }
     private String name(Uri uri) {
         String n=uri.getLastPathSegment();
