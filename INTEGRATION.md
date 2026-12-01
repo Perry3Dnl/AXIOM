@@ -16,7 +16,7 @@ Contents (2026-12-01): #1–#14, #16–#30 at their latest heads, plus `gpt/netw
 ## Known gaps
 
 - `net_send`/`net_recv` (#9, the TCP loopback experiment) are still not recorded. Under `--record`/`--replay` they are denied (`!Deny`).
-- Windows: `build_windows.cmd` lists every source, but this merged tree has not been built with MSVC.
+- Windows relay: `build_windows.cmd` includes the shared mailbox and builds both the host and CLI. PR #41 adds hosted MSVC C11 `/W4 /WX` and Linux checks. Consult its relay-portability Actions result for executed evidence. Per-OS two-environment tests do not establish a cross-OS exchange.
 
 ## Tests run on this tree (Linux, 2026-12-01)
 

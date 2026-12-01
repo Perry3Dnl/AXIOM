@@ -1,5 +1,5 @@
 /* DHMP V1 store-and-forward mailbox (docs/DHMP_RELAY.md): packets as append-only files.
-   Shared by the dhmp_mailbox tool and the console host's Relay capability. POSIX only. */
+   Shared by the dhmp_mailbox tool and the console host's Relay capability. Windows and POSIX. */
 #ifndef AXIOM_DHMP_MAILBOX_H
 #define AXIOM_DHMP_MAILBOX_H
 #include "axiom_dhmp.h"

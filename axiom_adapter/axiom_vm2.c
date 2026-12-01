@@ -950,12 +950,12 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             unsigned char bytes[1240]; size_t n=0; int status=-1;
             uint32_t handle=0;
             if(op==58) {
-                uint32_t args[8];
+                uint32_t open_args[8];
                 for(size_t i=0;i<6;i++) {
                     Val a=R(rd(&pc));
                     if(!is_intv(a)) {x=bad_type(vm); goto out;}
                     if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                    args[i]=(uint32_t)a.u.i;
+                    open_args[i]=(uint32_t)a.u.i;
                 }
                 SeqObj *schema=as_seq(R(rd(&pc)));
                 if(!schema) {x=bad_type(vm); goto out;}
@@ -969,9 +969,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                     Val a=R(rd(&pc));
                     if(!is_intv(a)) {x=bad_type(vm); goto out;}
                     if(a.k!=K_INT||a.u.i<0||(uint64_t)a.u.i>UINT32_MAX) {x=fail(vm,F_RANGE); goto out;}
-                    args[i]=(uint32_t)a.u.i;
+                    open_args[i]=(uint32_t)a.u.i;
                 }
-                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,args,bytes,&handle);
+                if(vm->host.dh_open) status=vm->host.dh_open(vm->host.context,open_args,bytes,&handle);
                 if(status==1) SET(d,mk_int(handle));
             } else {
                 Val h=R(rd(&pc));
@@ -1042,7 +1042,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (mask==0 || mask>7) { x=bad_type(vm); goto out; }
             if (vm->nbud==MAX_BUDGETS) { x=env(vm,AX_RUN_LIMIT); goto out; }
             uint64_t lim[3]={0,0,0}; uint64_t regs3[3]={sr,cr,mr};
-            for (int k=0;k<3;k++) if (mask&(1u<<k)) {
+            for (int k=0;k<3;k++) if (mask&(UINT64_C(1)<<k)) {
                 Val v=R(regs3[k]);
                 if (v.k==K_INT && v.u.i>=0) lim[k]=(uint64_t)v.u.i;
                 else if (v.k==K_BIG && !((BigObj*)v.u.o)->v.neg) lim[k]=UINT64_MAX;   /* beyond any machine: unlimited */

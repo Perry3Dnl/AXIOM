@@ -22,11 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-int main(void) { fputs("dhmp_mailbox: POSIX only for now\n",stderr); return 2; }
-#else
-#include <dirent.h>
-#include <sys/stat.h>
 
 #define CONTROL AX_MBOX_CONTROL
 #define DATA AX_MBOX_DATA
@@ -35,12 +30,23 @@ int main(void) { fputs("dhmp_mailbox: POSIX only for now\n",stderr); return 2; }
 typedef AxMboxList List;
 typedef AxMboxSession Session;
 static int bad_files;
+static void json_text(const char *s) {
+    putchar('"');
+    for (;*s;s++) {
+        unsigned char c=(unsigned char)*s;
+        if (c=='"' || c=='\\') { putchar('\\'); putchar(c); }
+        else if (c<32) printf("\\u%04x",(unsigned)c);
+        else putchar(c);
+    }
+    putchar('"');
+}
 static void invalid(const char *path, const char *why) {
-    printf("{\"invalid\":\"%s\",\"why\":\"%s\"}\n",path,why); bad_files++;
+    printf("{\"invalid\":"); json_text(path); printf(",\"why\":"); json_text(why); puts("}"); bad_files++;
 }
 static int write_packet(const char *box, int ch, const uint8_t *b, size_t n) {
     unsigned seq=ax_mbox_write(box,ch,b,n);
-    if (seq) printf("{\"wrote\":\"%s/%s/%08u.hex\",\"bytes\":%zu}\n",box,CHANNEL[ch],seq,n);
+    if (seq) { char path[8192]; snprintf(path,sizeof path,"%s/%s/%08u.hex",box,CHANNEL[ch],seq);
+        printf("{\"wrote\":"); json_text(path); printf(",\"bytes\":%zu}\n",n); }
     return seq!=0;
 }
 static void said(uint32_t corr, unsigned reason) {
@@ -68,7 +74,7 @@ static int usage(void) {
     fputs("usage: dhmp_mailbox hello OUT SIZE SCHEMA CORR | answer OUT IN SIZE SCHEMA | send OUT IN HEX | show OUT IN\n",stderr);
     return 2;
 }
-int main(int argc, char **argv) {
+static int mailbox_main(int argc, char **argv) {
     ax_mbox_report=invalid;
     if (argc<3) return usage();
     const char *cmd=argv[1], *out=argv[2];
@@ -107,4 +113,26 @@ int main(int argc, char **argv) {
     free(oc.p); free(ic.p); free(od.p); free(id.p);
     return rc ? rc : bad_files ? 1 : 0;
 }
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <wchar.h>
+int wmain(int argc, wchar_t **wide) {
+    char **args=calloc((size_t)argc+1,sizeof *args);
+    if (!args) return 2;
+    int rc=2, made=0;
+    for (int i=0;i<argc;i++) {
+        int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wide[i],-1,NULL,0,NULL,NULL);
+        if (!n || !(args[i]=malloc((size_t)n))) goto done;
+        made++;
+        if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wide[i],-1,args[i],n,NULL,NULL)) goto done;
+    }
+    rc=mailbox_main(argc,args);
+done:
+    for (int i=0;i<made;i++) free(args[i]);
+    free(args); return rc;
+}
+#else
+int main(int argc, char **argv) { return mailbox_main(argc,argv); }
 #endif

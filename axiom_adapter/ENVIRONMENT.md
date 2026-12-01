@@ -1,6 +1,6 @@
 # Environment queries
 
-Status: both increments implemented and executed on Linux (2026-12-01). Windows: written, not built.
+Status: both increments implemented and executed on Linux (2026-12-01). Windows relay portability is checked by the GitHub-hosted workflow in PR #41.
 
 An AI writing an AXIOM program should not have to guess what the machine it runs on offers. `axiom-host --describe` answers that before any program is written or run. It prints one JSON object and exits 0:
 
@@ -52,7 +52,7 @@ main = >Out "screen: " ++ yn(offers("Scr")) ++ "\n"
 | `"Clock"` | 8 | a monotonic millisecond clock is offered, so `budget({ms: …}, …)` will not fail with `!Deny` |
 | `"Relay"` | 9 | the relay mailbox is configured (`AXIOM_DHMP_MAILBOX`, `AXIOM_DHMP_ME`, `AXIOM_DHMP_PEER`, docs/DHMP_RELAY.md). It says nothing about whether the peer has answered: `mbox_*` can still give `!Pending` |
 
-How it works: format-2 opcode **57 OFFERS** (`ru`: destination, service id), allocated provisionally in the AGENT_COORDINATION.md table. The engine answers `false` when the host lacks the service's callbacks. Otherwise it asks the optional `AxHost.offers` callback, which must have no visible effect. The console host's callback runs the same probes as `--describe`, so a program and `--describe` give the same answers for services 1–6 (this is tested). `--describe` does not list Relay yet.
+How it works: format-2 opcode **57 OFFERS** (`ru`: destination, service id), allocated provisionally in the AGENT_COORDINATION.md table. The engine answers `false` when the host lacks the service's callbacks. Otherwise it asks the optional `AxHost.offers` callback, which must have no visible effect. The console host's callback runs the same probes as `--describe`, so a program and `--describe` give the same answers for services 1–6 (this is tested). `--describe` lists Relay using the same configuration checks, without creating directories or packets.
 
 The answer is an observation, so `--record` stores it as an `env <id> <0|1>` event, and `--replay` serves the recorded answer. A program recorded with a display therefore replays its "screen available" path on a host without one.
 
