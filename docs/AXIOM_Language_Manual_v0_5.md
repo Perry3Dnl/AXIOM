@@ -1,5 +1,5 @@
 # AXIOM-C Language Manual v0.5 — consolidated
-v0.5.7 change: budgets `budget({steps, cells, ms}, () -> e)` with semantic failure `!Budget` (§5, §8a, §11b, §13 issue 1).
+v0.5.8 change: `@File[path]` reads a whole file (§7, provisional opcode 73); `slice(xs, a, b)` (§11b, provisional opcode 74); prelude `split` is linear. v0.5.7 change: budgets `budget({steps, cells, ms}, () -> e)` with semantic failure `!Budget` (§5, §8a, §11b, §13 issue 1).
 v0.5.6 change: modules — `use` / `export`, complete exported signatures, content-based module identity (§14); a definition's declared result domain `: T` is now checked (§3). v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
 Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
 Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
@@ -22,7 +22,7 @@ Behavior of any program in this manual is derivable by reading; no execution is 
 - Function domain `A -> B !F @E`: failures F and effects E are part of the type.
 - Literals: `7 : N`, `-7 : I`, `[] : Seq[T]` for any T. No fractional literals (write `3/2`).
 - Text literal escapes: `\n` newline, `\t` tab, `\"` quote, `\\` backslash; any other escape is a compile error. A raw line break inside quotes is also part of the text.
-- Devices (§7): `Scr` (pixel domain Rgb, dimensions w×h), `Out` (accepts Text), `Rnd` (entropy source), `In` (user input), `File` (files, written by path).
+- Devices (§7): `Scr` (pixel domain Rgb, dimensions w×h), `Out` (accepts Text), `Rnd` (entropy source), `In` (user input), `File` (files, written by path with `>File[path]`, read by path with `@File[path]`).
 - Join of domains: least common domain on the chain, otherwise union.
 
 ## 2. Arithmetic (exact, never wraps)
@@ -81,6 +81,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - **Entropy**: `@Rnd[n]` (n : N) returns n fresh bytes, Seq[U8], each uniform and independent, unpredictable (cryptographic grade). F {!Deny}. Every observation consumes fresh entropy: two observations are never assumed equal, and no snapshot is shared between them. `@Rnd[0]` = `[]` (authorization still required, as for every observation).
 - Any capability that observes `Rnd` carries the effect `@Rnd` in its type; callers inherit it. A model reading code must be able to see that a call can return a different result each time.
 - **Files**: `>File[path] text` replaces the whole file with the text (UTF-8), atomically: a temporary file is written and flushed, then renamed over the target, so the file is never half-written. F {!Io, !Deny}: !Io when it cannot be written (e.g. the folder does not exist), !Deny when access is refused. E {>File}.
+- **Reading files**: `@File[path]` is one atomic observation of the whole file, decoded as UTF-8 Text. F {!Deny, !Io, !Parse}: !Deny when access is refused or the host offers no file reading, !Io when it cannot be read (missing, a directory, an empty path, over the host's size limit: 256 MiB on the console host), !Parse when the bytes are not valid UTF-8 (same rule as `dec(Utf8, …)`). E {@File}. Like every observation it is an access attempt, and two reads of the same path are never assumed equal (the file may change in between). Record/replay stores the path and the bytes read (trace event `fread`), so a replay answers from the recording and never touches the disk. Provisional opcode 73.
 - **Input**: `@In.line` reads one line of user input (without its line ending) as Text. F {!Deny, !Empty, !Parse}: !Empty when input has ended, !Parse for invalid UTF-8. E {@In}. Output written before it is visible before the program waits. `@In.secret` is the same, but typing is not shown (terminal echo off for that line, always restored).
 - Effects occur exactly once, in canonical order, only after their prerequisites succeed; never rolled back.
 
@@ -143,7 +144,7 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 |---|---|---|
 | `sum(xs)` | derived: Seq[U8\|N] → N, Seq[I] → I, Seq[Q] → Q | `fold(0, xs, (s,x) -> s + x)` |
 | `mean(xs)` | Seq[numeric] → Q !Empty | `need len(xs) > 0 !Empty; sum(xs) / len(xs)` |
-| `split(t, c)` | Text, Ch → Seq[Text], len ≥ 1 | fold-defined on separator c |
+| `split(t, c)` | Text, Ch → Seq[Text], len ≥ 1 | the parts between separators c (Python's `t.split(c)`); defined with `slice` (below), linear |
 | `join(xs, s)` | Seq[Text], Text → Text | fold-defined |
 | `sort(key, xs)` | → Seq[T] | by property: the unique stable permutation of xs ordered by key |
 | `len` | Seq[T] → N | core |
@@ -159,6 +160,8 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
 | `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |
 | `>File[path] text` | Text, Text → () !Io !Deny >File | replaces the whole file atomically (temporary file, then rename) |
+| `@File[path]` | Text → Text !Deny !Io !Parse @File | the whole file as Text, one atomic read (§7); provisional opcode 73. Euler 59 reads its cipher file with it |
+| `slice(xs, a, b)` | Seq[T], I, I → Seq[T] | the elements at positions a .. b−1 that exist: bounds are clamped to 0 .. len(xs), so it is total (no !Oob), `slice(xs, 3, 1) = []`, and Text gives Text. Python's `xs[max(a,0):max(b,0)]`. O(b − a) copies; the whole sequence is shared, not copied. Provisional opcode 74. The prelude `split` is built on it: separator positions by one comprehension, then one slice per part, so it is linear. The earlier fold version copied the parts list at every separator (58,200 fields: 17.6 s, now 0.04 s) |
 | `offers("S")` | → B @Env | can service S (`"Out"`, `"Rnd"`, `"Scr"`, `"In"`, `"In.secret"`, `"File"`, `"Clock"`, `"Relay"`) be used now? Name must be a literal; no failures; answer is a snapshot (provisional opcode 57) |
 | `mbox_open/send/recv` | see docs/DHMP_RELAY.md · @Relay | DHMP relay mailbox; never waits: `!Pending` (code 9) when not established or nothing new (provisional opcodes 62–64) |
 | `enc(Json, v)` | record, Seq, Text, Ch, number, B → Text | indented JSON; fields alphabetical; non-integral Q as `"n/d"` (D5); no `dec(Json, …)` yet |

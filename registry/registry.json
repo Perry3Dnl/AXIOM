@@ -74,7 +74,9 @@
     {"code": 69, "name": "BOR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
     {"code": 70, "name": "BXOR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
     {"code": 71, "name": "SHL", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
-    {"code": 72, "name": "SHR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]}
+    {"code": 72, "name": "SHR", "operands": "rrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ql5vuu", "defs": [0]},
+    {"code": 73, "name": "FREAD", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0], "observes": "@File", "fails": true},
+    {"code": 74, "name": "SLICE", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0]}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -136,6 +138,7 @@
     {"name": "shl", "sig": "shl(a:I, k:N) : I", "fails": [], "effects": [], "note": "a * 2^k; N if a is N"},
     {"name": "shr", "sig": "shr(a:I, k:N) : I", "fails": [], "effects": [], "note": "floor(a / 2^k), so shr(-1, k) = -1; N if a is N"},
     {"name": "shuffle", "sig": "shuffle(xs:Seq[T]) : Seq[T]", "fails": ["Deny"], "effects": ["@Rnd"]},
+    {"name": "slice", "sig": "slice(xs:Seq[T], a:I, b:I) : Seq[T]", "fails": [], "effects": [], "note": "the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a"},
     {"name": "sort", "sig": "sort(key:T -> K, xs:Seq[T]) : Seq[T]", "fails": [], "effects": []},
     {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []},
     {"name": "xor", "sig": "xor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise exclusive or, infinite two's complement; N if both are N"}
@@ -146,6 +149,7 @@
     {"form": "@Rnd[n]", "sig": "@Rnd[n:N] : Bytes", "fails": ["Deny"], "effects": ["@Rnd"]},
     {"form": "@scr0[...]", "sig": "@scr0[x0..x1, y0..y1] : Seq[Rgb]; @scr0[x, y] : Rgb; @scr0.w, @scr0.h : N", "fails": ["Deny"], "effects": ["@Scr"]},
     {"form": ">Out", "sig": ">Out text:Text : Unit", "fails": ["Io"], "effects": [">Out"]},
+    {"form": "@File[path]", "sig": "@File[path:Text] : Text", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)"},
     {"form": ">File[path]", "sig": ">File[path:Text] text:Text : Unit", "fails": ["Io", "Deny"], "effects": [">File"]},
     {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only"}
   ]

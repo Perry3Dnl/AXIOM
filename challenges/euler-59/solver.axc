@@ -1,0 +1,38 @@
+# Project Euler 59: XOR decryption. All of it runs in AXIOM, including reading the file.
+# The cipher file holds comma-separated ASCII codes, each xor'ed with a cyclic key of three lowercase
+# letters. Find the key that makes the text read like English and sum the codes of the plain text.
+
+# The bytes of a cipher file: "36,22,80,..." with any line breaks or spaces (tab, LF, CR, space are
+# dropped). A field that is not digits is !Parse (dec), one above 255 is !Range (as U8).
+e59trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 10 and b != 13 and b != 32])
+e59bytes(t:Text) = [dec(Dec, s) as U8 | s <- split(e59trim(t), ',')]
+
+# English-likeness of one decrypted byte: letters and space count, everything else does not.
+e59good(p:N) = p == 32 or (p >= 65 and p <= 90) or (p >= 97 and p <= 122)
+
+# A key letter k only touches positions j, j + 3, j + 6, ... (j = 0, 1, 2). The score of a key is the
+# sum of its three letters' column scores, so each letter is chosen on its own: 3 * 26 candidates
+# instead of 26^3.
+e59column(cs:Seq[U8], j:N) = [cs[i] | i <- j..len(cs) - 1 by 3]
+e59score(col:Seq[U8], k:N) = len([b | b <- col, e59good(xor(b, k))])
+# The best letter for one column: highest score, the first one on a tie.
+e59letter(col:Seq[U8]) =
+  best = fold({k: 97, s: 0}, 97..122, (m, k) -> (s = e59score(col, k); s > m.s ? true → {k: k, s: s} | false → m));
+  best.k
+e59key(cs:Seq[U8]) = [e59letter(e59column(cs, j)) | j <- 0..2]
+
+# Decrypt with a cyclic key (any length >= 1).
+e59plain(cs:Seq[U8], key:Seq[N]) = need len(key) >= 1 !Empty; [xor(cs[i], key[i % len(key)]) | i <- 0..len(cs) - 1]
+
+# The answer, with the key as text so that a reader can check it.
+e59solve(cs:Seq[U8]) =
+  key = e59key(cs);
+  {key: dec(Utf8, [k as U8 | k <- key]), sum: sum(e59plain(cs, key))}
+e59file(path:Text) = e59solve(e59bytes(@File[path]))
+
+# Cross-check from the problem statement: every key of three lowercase letters, scored on the whole
+# text, best first by score, then alphabetically (sort is stable). 26^3 keys.
+e59all(cs:Seq[U8]) =
+  keys = [[a, b, c] | a <- 97..122, b <- 97..122, c <- 97..122];
+  scored = [{key: k, s: len([p | p <- e59plain(cs, k), e59good(p)])} | k <- keys];
+  sort(x -> 0 - x.s, scored)

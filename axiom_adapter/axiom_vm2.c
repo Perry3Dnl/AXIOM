@@ -875,6 +875,33 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (w<0) { x=fail(vm,F_DENY); goto out; }
             if (w==0) { x=fail(vm,F_IO); goto out; }
             break; }
+        case 74: { uint64_t d=rd(&pc), a=rd(&pc), lo=rd(&pc), hi=rd(&pc); SeqObj *p=as_seq(R(a));   /* slice(xs, a, b) */
+                   Val vl=R(lo), vh=R(hi);
+                   if (!p || !is_intv(vl) || !is_intv(vh)) { x=bad_type(vm); goto out; }
+                   size_t ends[2]; Val vs[2]={vl,vh};
+                   for (int k=0;k<2;k++) {             /* clamp to 0 .. len: total, never !Oob */
+                       Val v=vs[k];
+                       bool neg = v.k==K_INT ? v.u.i<0 : ((BigObj*)v.u.o)->v.neg;
+                       ends[k] = neg ? 0 : (v.k==K_INT && (uint64_t)v.u.i<p->n) ? (size_t)v.u.i : p->n;
+                   }
+                   size_t i0=ends[0], i1=ends[1]>ends[0]?ends[1]:ends[0];
+                   if (i0==0 && i1==p->n) { SET(d,retain(R(a))); break; }   /* the whole sequence: share it */
+                   SeqObj *s=seq_new(i1-i0); if (!s) { x=oom(vm); goto out; }
+                   for (size_t i=i0;i<i1;i++) s->items[s->n++]=retain(p->items[i]);
+                   SET(d,seq_val(s)); break; }
+        case 73: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @File[path] */
+            if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            char *cpath=malloc(pn+1); int r=-1;
+            if (!cpath) { free(path); x=oom(vm); goto out; }
+            if (pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
+                r = vm->host.read_file ? vm->host.read_file(vm->host.context,cpath,&bytes,&bn) : -1; }
+            else r=0;                                  /* empty path or NUL inside: cannot be a file name */
+            free(cpath); free(path);
+            if (r!=1) { free(bytes); x=fail(vm,r<0?F_DENY:F_IO); goto out; }
+            if (!utf8_ok(bytes,bn)) { free(bytes); x=fail(vm,F_PARSE); goto out; }
+            SeqObj *t=text_from_utf8(bytes,bn); free(bytes);
+            if (!t) { x=oom(vm); goto out; }
+            SET(d,seq_val(t)); break; }
         case 55: case 56: {
             uint64_t d=rd(&pc), pr=rd(&pc), ar=0; size_t port;
             if(op==55) ar=rd(&pc);
@@ -1191,7 +1218,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_SCR: present = h->screen_begin && h->screen_read; break;
     case AX_SERVICE_IN: present = h->read_line!=NULL; break;
     case AX_SERVICE_IN_SECRET: present = h->read_secret!=NULL; break;
-    case AX_SERVICE_FILE: present = h->write_file!=NULL; break;
+    case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL; break;
     case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
     case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
     default: return -1;

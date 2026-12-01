@@ -241,8 +241,8 @@ PRELUDE = r'''
 sum(xs) = fold(0, xs, (s, x) -> s + x)
 mean(xs) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
 split(t, c) =
-  r = fold({parts: [], cur: ""}, t, (s, x) -> x == c ? true → {parts: s.parts ++ [s.cur], cur: ""} | false → {parts: s.parts, cur: s.cur ++ [x]});
-  r.parts ++ [r.cur]
+  cuts = [i | i <- 0..len(t) - 1, t[i] == c];
+  [slice(t, j == 0 ? true → 0 | false → cuts[j - 1] + 1, j == len(cuts) ? true → len(t) | false → cuts[j]) | j <- 0..len(cuts)]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
@@ -1160,6 +1160,16 @@ class Compiler:
     def b_xor(self, e, sc): return self.bitop(e, sc, 'BXOR')
     def b_shl(self, e, sc): return self.bitop(e, sc, 'SHL')
     def b_shr(self, e, sc): return self.bitop(e, sc, 'SHR')
+    def b_slice(self, e, sc):
+        """slice(xs, a, b): the elements at positions a .. b-1 that exist; bounds clamp to 0 .. len(xs),
+        so it is total (no !Oob). Opcode 74 (provisional). Text in, Text out."""
+        self.need_args(e, 3)
+        xs = self.expr(e.args[0], sc); a = self.expr(e.args[1], sc); b = self.expr(e.args[2], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"slice needs a sequence, got {show(xs.t)}")
+        for x in (a, b):
+            if not isint(x.t): self.err(e.pos, f"slice bounds are integers, got {show(x.t)}")
+        r = sc.code.reg(); sc.code.emit('SLICE', r, xs.reg, a.reg, b.reg)
+        return R(r, xs.t, xs.F | a.F | b.F, xs.E | a.E | b.E)
     def b_len(self, e, sc):
         self.need_args(e, 1)
         if e.args[0].kind == 'comp': return self.x_comp(e.args[0], sc, count_only=True)
@@ -1400,6 +1410,12 @@ class Compiler:
         if want and kind != want: self.err(pos, f"expected a {want} device, got {kind}")
         return kind
     def x_observe(self, e, sc):
+        if e.dev == 'File':                     # @File[path]: one atomic read of the whole file (opcode 73)
+            if len(e.sel) != 1: self.err(e.pos, "@File[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
+            return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
         kind = self.device(e.dev, sc, e.pos)
         code = sc.code
         if kind == 'Rnd':
