@@ -155,8 +155,9 @@ OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
  'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
  'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
  'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc')}
-BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8}
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),
+ 'BUDGET':(65,'rrrrru')}
+BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8, 'Budget': 10}
 REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
 DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
 
@@ -227,7 +228,8 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle'}
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'budget'}
+BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
 
 class Compiler:
     def __init__(self, src):
@@ -1055,6 +1057,29 @@ class Compiler:
         if not (isnum(k.t) or k.t == TEXT or k.t == 'Ch'): self.err(e.pos, f"sort keys must be numbers or Text, got {show(k.t)}")
         r = sc.code.reg(); sc.code.emit('SORT', r, k.reg, xs.reg)
         return R(r, xs.t, xs.F | k.F, xs.E | k.E)
+    def b_budget(self, e, sc):
+        """budget(limits, () -> e): e under the limits it names; running out is !Budget, here (BUDGETS.md)."""
+        self.need_args(e, 2)
+        lim = self.expr(e.args[0], sc)
+        if not (isinstance(lim.t, tuple) and lim.t[0] == 'Rec'):
+            self.err(e.pos, f"budget's limits must be a record such as {{steps: 10000}}, got {show(lim.t)}")
+        fields = dict(lim.t[1])
+        for name, t in fields.items():
+            if name not in BUDGET_LIMITS: self.err(e.pos, f"unknown budget limit '{name}' (limits: steps, cells, ms)")
+            if not sub(t, 'N'): self.err(e.pos, f"budget limit '{name}' must be N, got {show(t)}")
+        if not fields: self.err(e.pos, "budget needs at least one limit: steps, cells or ms")
+        fv = self.fnarg(e.args[1], sc)
+        if fv.lam is not None and fv.lam.params: self.err(e.pos, "budget runs a function value without arguments: () -> …")
+        c = self.call_lifted(fv, [], sc)
+        code = sc.code; regs, mask = [], 0
+        for bit, name in enumerate(BUDGET_LIMITS):
+            if name in fields:
+                r = code.reg(); code.emit('GET', r, lim.reg, self.const(name)); regs.append(r); mask |= 1 << bit
+            else: regs.append(lim.reg)                  # not read by the engine
+        out = code.reg(); code.emit('BUDGET', out, c.reg, *regs, mask)
+        F, E = set(lim.F | c.F) | {'Budget'}, set(lim.E | c.E)
+        if 'ms' in fields: F.add('Deny'); E.add('@Clock')   # wall-clock time: not determined by the program
+        return R(out, c.t, F, E)
     def b_sample(self, e, sc):
         self.need_args(e, 2); xs = self.expr(e.args[0], sc); n = self.expr(e.args[1], sc)
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"sample needs a sequence, got {show(xs.t)}")

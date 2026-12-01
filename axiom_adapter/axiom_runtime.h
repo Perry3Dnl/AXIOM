@@ -1,12 +1,14 @@
 #ifndef AXIOM_RUNTIME_H
 #define AXIOM_RUNTIME_H
 #include <stddef.h>
+#include <stdint.h>
 
 /* Prototype issue names, not final AXIOM numeric F-code assignments. */
 typedef enum {
     AX_RUN_OK, AX_RUN_FORMAT, AX_RUN_CAPABILITY, AX_RUN_TYPE,
     AX_RUN_MEMORY, AX_RUN_OUTPUT, AX_RUN_LIMIT,
-    AX_RUN_FAILURE   /* format 2: unhandled semantic failure; name in AxRunResult.failure */
+    AX_RUN_FAILURE,  /* format 2: unhandled semantic failure; name in AxRunResult.failure */
+    AX_RUN_HOST      /* environmental !Host: a host service failed after it had worked (e.g. the clock) */
 } AxRunStatus;
 typedef struct {
     AxRunStatus status;
@@ -35,6 +37,9 @@ typedef struct {
     AxReadLine read_secret;   /* like read_line, but typing is not shown */
     /* write_file: replace the whole file at path (UTF-8, NUL-free) with the bytes; 1 ok, 0 I/O failure, -1 denied */
     int (*write_file)(void *context, const char *path, const unsigned char *bytes, size_t length);
+    /* clock_ms: a monotonic clock in milliseconds from an arbitrary origin; 1 ok, 0 not offered/denied.
+       Read only by time budgets (budget with ms), at deterministic step counts (see BUDGETS.md). */
+    int (*clock_ms)(void *context, uint64_t *ms);
 } AxHost;
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */

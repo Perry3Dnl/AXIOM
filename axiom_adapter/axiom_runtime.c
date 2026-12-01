@@ -387,6 +387,7 @@ const char *ax_run_issue(AxRunStatus status) {
     case AX_RUN_OUTPUT:return "F_HOST_OUTPUT";
     case AX_RUN_LIMIT:return "F_RESOURCE_LIMIT";
     case AX_RUN_FAILURE:return "F_SEMANTIC_FAILURE";
+    case AX_RUN_HOST:return "F_HOST_FAULT";
     default:return "F_RUNTIME";
     }
 }

@@ -23,7 +23,24 @@ enum { MAX_PROGRAM2 = 16*1024*1024, MAX_DEPTH = 20000, MAX_REGS = 65535, MAX_SEQ
 
 /* ---------------------------------------------------------------- values */
 typedef enum { K_UNIT, K_INT, K_BIG, K_RAT, K_BOOL, K_CH, K_SEQ, K_REC, K_FN, K_DEV } Kind;
-typedef struct Obj { uint32_t rc; uint8_t kind; } Obj;
+typedef struct Obj { uint32_t rc; uint8_t kind; uint32_t cells; } Obj;
+
+/* Cells: the abstract memory unit of a cells budget (BUDGETS.md). One per object, plus one per
+   sequence slot (capacity), record field, closure capture and 32-bit limb of a stored big number.
+   live_cells counts the cells of all objects alive now; it is deterministic for a given program
+   (reference counting, single thread). cell_cap is the tightest active cells budget. */
+static int64_t live_cells, cell_cap=INT64_MAX;
+static bool cell_trip; static uint64_t cell_need;
+static bool cells_fit(uint64_t k) {
+    if (cell_cap==INT64_MAX) return true;
+    if (k > (uint64_t)INT64_MAX || live_cells > cell_cap-(int64_t)k) { cell_trip=true; cell_need=k; return false; }
+    return true;
+}
+static bool charge(Obj *o, uint64_t k) {      /* false: a cells budget would be exceeded */
+    if (!cells_fit(k)) return false;
+    live_cells+=(int64_t)k; o->cells+=(uint32_t)k; return true;
+}
+static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; free(o); }   /* object never published */
 typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
 typedef struct { Obj h; AxBig v; } BigObj;
 typedef struct { Obj h; AxBig num, den; } RatObj;          /* reduced, den > 1 */
@@ -41,6 +58,7 @@ static void free_obj(Obj *o) {
     case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); free(r->vals); free(r->names); break; }
     case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); free(f->caps); break; }
     }
+    live_cells-=o->cells;
     free(o);
 }
 static bool boxed(Val v) { return v.k==K_BIG||v.k==K_RAT||v.k==K_SEQ||v.k==K_REC||v.k==K_FN; }
@@ -50,11 +68,22 @@ static Val unit(void) { Val v; memset(&v,0,sizeof v); return v; }
 static Val mk_int(int64_t i) { Val v=unit(); v.k=K_INT; v.u.i=i; return v; }
 static Val mk_bool(bool b) { Val v=unit(); v.k=K_BOOL; v.u.b=b; return v; }
 static Val mk_ch(uint32_t c) { Val v=unit(); v.k=K_CH; v.u.ch=c; return v; }
-static void *new_obj(size_t size, Kind k) { Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; } return o; }
+static void *new_obj(size_t size, Kind k) {
+    if (!cells_fit(1)) return NULL;
+    Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; o->cells=1; live_cells++; }
+    return o;
+}
 
 /* ---------------------------------------------------------------- VM state */
-typedef enum { X_OK, X_FAIL, X_ENV } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
-enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO };
+/* X_BUDGET: budget vm->budget_owner ran out; it unwinds (no handler inside can catch it) to that
+   budget's BUDGET instruction, which turns it into the semantic failure !Budget. */
+typedef enum { X_OK, X_FAIL, X_ENV, X_BUDGET } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
+enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO, F_PENDING, F_BUDGET };
+/* Budgets (BUDGETS.md). Steps are counted at every function entry and every backward jump; the clock
+   is read only when a time budget is active and the global step count is a multiple of CLOCK_EVERY,
+   so the clock readings (and their recording in a trace) happen at deterministic points. */
+enum { MAX_BUDGETS = 256, CLOCK_EVERY = 1024, B_STEPS = 1, B_CELLS = 2, B_MS = 4 };
+typedef struct { unsigned mask; uint64_t step_end; int64_t cell_end; uint64_t t0, ms; } Budget;
 typedef struct { uint32_t nparams, nregs; const unsigned char *code, *end; } Func;
 typedef struct {
     size_t nconst; Name *consts; Val *texts;
@@ -64,25 +93,71 @@ typedef struct {
     uint32_t failure; AxRunStatus env;
     bool screen_open; int screen_depth; size_t scr_w, scr_h;   /* dimensions of the open observation */
     uintptr_t stack_base;
+    Budget bud[MAX_BUDGETS]; int nbud, ntime, budget_owner;
+    uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
 } VM;
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
 static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
-static Exit oom(VM *vm) { return env(vm, AX_RUN_MEMORY); }
+static Exit out_of_budget(VM *vm, int owner) { vm->budget_owner=owner; return X_BUDGET; }
+/* An allocation was refused: by a cells budget (the innermost one it would exceed), else host memory. */
+static Exit oom(VM *vm) {
+    if (cell_trip) {
+        cell_trip=false;
+        for (int i=vm->nbud-1;i>=0;i--)
+            if ((vm->bud[i].mask&B_CELLS) && (cell_need>(uint64_t)INT64_MAX || live_cells>vm->bud[i].cell_end-(int64_t)cell_need))
+                return out_of_budget(vm,i);
+    }
+    return env(vm, AX_RUN_MEMORY);
+}
+/* A size above an engine limit: !Budget if an active cells budget is smaller anyway, else the limit. */
+static Exit too_big(VM *vm, uint64_t cells) { return cells_fit(cells) ? env(vm,AX_RUN_LIMIT) : oom(vm); }
+static void budget_caps(VM *vm) {
+    vm->step_cap=UINT64_MAX; cell_cap=INT64_MAX; vm->ntime=0;
+    for (int i=0;i<vm->nbud;i++) {
+        Budget *b=&vm->bud[i];
+        if ((b->mask&B_STEPS) && b->step_end<vm->step_cap) vm->step_cap=b->step_end;
+        if ((b->mask&B_CELLS) && b->cell_end<cell_cap) cell_cap=b->cell_end;
+        if (b->mask&B_MS) vm->ntime++;
+    }
+    uint64_t next = vm->step_cap==UINT64_MAX ? UINT64_MAX : vm->step_cap+1;
+    if (vm->ntime) { uint64_t c=(vm->steps/CLOCK_EVERY+1)*CLOCK_EVERY; if (c<next) next=c; }
+    vm->next_check=next;
+}
+/* Slow path of a step: some budget may have run out. Innermost exhausted budget first. */
+static Exit tick(VM *vm) {
+    bool have_clock=false; uint64_t now=0;
+    if (vm->ntime && vm->steps%CLOCK_EVERY==0) {
+        have_clock = vm->host.clock_ms && vm->host.clock_ms(vm->host.context,&now);
+        if (!have_clock) return env(vm,AX_RUN_HOST);    /* the clock worked at budget entry, then failed */
+    }
+    for (int i=vm->nbud-1;i>=0;i--) {
+        Budget *b=&vm->bud[i];
+        if ((b->mask&B_STEPS) && vm->steps>b->step_end) return out_of_budget(vm,i);
+        if ((b->mask&B_MS) && have_clock && now>=b->t0 && now-b->t0>b->ms) return out_of_budget(vm,i);
+    }
+    budget_caps(vm);
+    return X_OK;
+}
+#define STEP(vm) ((++(vm)->steps >= (vm)->next_check) ? tick(vm) : X_OK)
 static Exit bad_type(VM *vm) { return env(vm, AX_RUN_TYPE); }
 
 /* ---------------------------------------------------------------- sequences */
 static SeqObj *seq_new(size_t cap) {
     SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
     if (!s) return NULL;
+    if (!charge(&s->h,cap?cap:1)) { drop_new(s); return NULL; }
     s->items=calloc(cap?cap:1,sizeof(Val)); s->cap=cap?cap:1;
-    if (!s->items) { free(s); return NULL; }
+    if (!s->items) { drop_new(s); return NULL; }
     return s;
 }
 static bool seq_push(SeqObj *s, Val v) {     /* takes ownership of v */
     if (s->n==s->cap) {
-        size_t cap=s->cap*2; Val *bigger=realloc(s->items,cap*sizeof(Val));
+        size_t cap=s->cap*2;
+        if (!cells_fit(s->cap)) return false;
+        Val *bigger=realloc(s->items,cap*sizeof(Val));
         if (!bigger) return false;
+        charge(&s->h,s->cap);
         s->items=bigger; s->cap=cap;
     }
     s->items[s->n++]=v; return true;
@@ -148,6 +223,7 @@ static bool int_result(AxBig *b, Val *out) {
     int64_t i;
     if (axb_to_i64(b,&i)) { axb_free(b); *out=mk_int(i); return true; }
     BigObj *o=new_obj(sizeof(BigObj),K_BIG);
+    if (o && !charge(&o->h,b->n)) { drop_new(o); o=NULL; }
     if (!o) { axb_free(b); return false; }
     o->v=*b; out->k=K_BIG; out->u.o=&o->h; return true;
 }
@@ -175,6 +251,7 @@ static bool rat_result(AxBig *num, AxBig *den, Val *out) {
     int64_t one;
     if (axb_to_i64(&q2,&one) && one==1) { axb_free(&q2); return int_result(&q1,out); }
     RatObj *o=new_obj(sizeof(RatObj),K_RAT);
+    if (o && !charge(&o->h,q1.n+q2.n)) { drop_new(o); o=NULL; }
     if (!o) { axb_free(&q1); axb_free(&q2); return false; }
     o->num=q1; o->den=q2; out->k=K_RAT; out->u.o=&o->h; return true;
 }
@@ -484,8 +561,9 @@ static Val rgb_record(const unsigned char *px, bool *ok) {
     RecObj *r=new_obj(sizeof(RecObj),K_REC); Val v=unit();
     *ok=false;
     if (!r) return v;
+    if (!charge(&r->h,3)) { drop_new(r); return v; }
     r->names=malloc(3*sizeof(Name)); r->vals=malloc(3*sizeof(Val));
-    if (!r->names||!r->vals) { free(r->names); free(r->vals); free(r); return v; }
+    if (!r->names||!r->vals) { free(r->names); free(r->vals); drop_new(r); return v; }
     r->n=3;
     r->names[0]=(Name){NAME_R,1}; r->names[1]=(Name){NAME_G,1}; r->names[2]=(Name){NAME_B,1};
     for (int i=0;i<3;i++) r->vals[i]=mk_int(px[i]);
@@ -549,6 +627,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     if (!vm->stack_base) vm->stack_base=here;
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
     if (++vm->depth > MAX_DEPTH) { --vm->depth; return env(vm,AX_RUN_LIMIT); }
+    { Exit sx=STEP(vm); if (sx!=X_OK) { --vm->depth; return sx; } }
     Val *regs=calloc(f->nregs?f->nregs:1,sizeof(Val));
     if (!regs) { --vm->depth; return oom(vm); }
     for (size_t i=0;i<nargs;i++) regs[i]=retain(args[i]);
@@ -582,10 +661,13 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    int c=order(R(a),R(b),&ok); if (!ok) { x=bad_type(vm); goto out; }
                    SET(d,mk_bool(op==13 ? c<0 : c<=0)); break; }
         case 15: { uint64_t d=rd(&pc), a=rd(&pc); if (R(a).k!=K_BOOL) { x=bad_type(vm); goto out; } SET(d,mk_bool(!R(a).u.b)); break; }
-        case 16: { uint64_t t=rd(&pc); pc=f->code+t; break; }
+        case 16: { uint64_t t=rd(&pc); bool back=f->code+t<pc; pc=f->code+t;
+                   if (back && (x=STEP(vm))!=X_OK) goto out;       /* a loop iteration is a step */
+                   break; }
         case 17: case 18: { uint64_t c=rd(&pc), t=rd(&pc);
                    if (R(c).k!=K_BOOL) { x=bad_type(vm); goto out; }
-                   if (R(c).u.b==(op==18)) pc=f->code+t;
+                   if (R(c).u.b==(op==18)) { bool back=f->code+t<pc; pc=f->code+t;
+                       if (back && (x=STEP(vm))!=X_OK) goto out; }
                    break; }
         case 19: { uint64_t d=rd(&pc), n=rd(&pc); SeqObj *s=seq_new((size_t)n);
                    if (!s) { x=oom(vm); goto out; }
@@ -619,14 +701,15 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (R(a).k!=K_INT||R(b).k!=K_INT) { x=env(vm,AX_RUN_LIMIT); goto out; }
                    int64_t lo=R(a).u.i, hi=R(b).u.i, step=R(k).u.i;
                    uint64_t count = lo>hi ? 0 : ((uint64_t)hi-(uint64_t)lo)/(uint64_t)step+1;
-                   if (count>MAX_SEQ) { x=env(vm,AX_RUN_LIMIT); goto out; }
+                   if (count>MAX_SEQ) { x=too_big(vm,count); goto out; }
                    SeqObj *s=seq_new((size_t)count); if (!s) { x=oom(vm); goto out; }
                    for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(lo+(int64_t)(i*(uint64_t)step));
                    SET(d,seq_val(s)); break; }
         case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_obj(sizeof(RecObj),K_REC);
+                   if (r && !charge(&r->h,n)) { drop_new(r); r=NULL; }
                    if (!r) { x=oom(vm); goto out; }
                    r->names=malloc((n?n:1)*sizeof(Name)); r->vals=malloc((n?n:1)*sizeof(Val));
-                   if (!r->names||!r->vals) { free(r->names); free(r->vals); free(r); x=oom(vm); goto out; }
+                   if (!r->names||!r->vals) { free(r->names); free(r->vals); drop_new(r); x=oom(vm); goto out; }
                    for (uint64_t i=0;i<n;i++) { uint64_t c=rd(&pc), v=rd(&pc); r->names[i]=vm->consts[c]; r->vals[i]=retain(R(v)); r->n++; }
                    Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; SET(d,rv); break; }
         case 26: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc);
@@ -636,9 +719,10 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (i==r->n) { x=bad_type(vm); goto out; }
                    SET(d,retain(r->vals[i])); break; }
         case 27: { uint64_t d=rd(&pc), fn=rd(&pc), n=rd(&pc); FnObj *o=new_obj(sizeof(FnObj),K_FN);
+                   if (o && !charge(&o->h,n)) { drop_new(o); o=NULL; }
                    if (!o) { x=oom(vm); goto out; }
                    o->func=(uint32_t)fn; o->caps=malloc((n?n:1)*sizeof(Val));
-                   if (!o->caps) { free(o); x=oom(vm); goto out; }
+                   if (!o->caps) { drop_new(o); x=oom(vm); goto out; }
                    for (uint64_t i=0;i<n;i++) o->caps[o->n++]=retain(R(rd(&pc)));
                    Val v=unit(); v.k=K_FN; v.u.o=&o->h; SET(d,v); break; }
         case 28: case 29: case 33: {
@@ -675,7 +759,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (!ok) { x=fail(vm,F_IO); goto out; } break; }
         case 40: { uint64_t d=rd(&pc), a=rd(&pc); size_t n;
             if (!is_intv(R(a))) { x=bad_type(vm); goto out; }
-            if (!small_index(R(a),MAX_SEQ,&n)) { x=env(vm,AX_RUN_LIMIT); goto out; }
+            if (!small_index(R(a),MAX_SEQ,&n)) { x=too_big(vm,R(a).k==K_INT?(uint64_t)R(a).u.i:UINT64_MAX); goto out; }
             unsigned char *b=malloc(n?n:1); if (!b) { x=oom(vm); goto out; }
             if (!vm->host.entropy || !vm->host.entropy(vm->host.context,b,n)) { free(b); x=fail(vm,F_DENY); goto out; }
             SeqObj *s=seq_new(n); if (!s) { free(b); x=oom(vm); goto out; }
@@ -744,7 +828,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (!s) { x=bad_type(vm); goto out; }
             if (op==46) {
                 if (!is_intv(R(nreg))) { x=bad_type(vm); goto out; }
-                if (!small_index(R(nreg),MAX_SEQ,&n)) { x=env(vm,AX_RUN_LIMIT); goto out; }
+                if (!small_index(R(nreg),MAX_SEQ,&n)) { x=too_big(vm,R(nreg).k==K_INT?(uint64_t)R(nreg).u.i:UINT64_MAX); goto out; }
                 if (n>0 && s->n==0) { x=fail(vm,F_EMPTY); goto out; }
             } else n=s->n;
             if (s->n > UINT32_MAX) { x=env(vm,AX_RUN_LIMIT); goto out; }
@@ -796,6 +880,30 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(line,n); free(line);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 65: { uint64_t d=rd(&pc), fn=rd(&pc), sr=rd(&pc), cr=rd(&pc), mr=rd(&pc), mask=rd(&pc);   /* budget */
+            if (mask==0 || mask>7) { x=bad_type(vm); goto out; }
+            if (vm->nbud==MAX_BUDGETS) { x=env(vm,AX_RUN_LIMIT); goto out; }
+            uint64_t lim[3]={0,0,0}; uint64_t regs3[3]={sr,cr,mr};
+            for (int k=0;k<3;k++) if (mask&(1u<<k)) {
+                Val v=R(regs3[k]);
+                if (v.k==K_INT && v.u.i>=0) lim[k]=(uint64_t)v.u.i;
+                else if (v.k==K_BIG && !((BigObj*)v.u.o)->v.neg) lim[k]=UINT64_MAX;   /* beyond any machine: unlimited */
+                else { x=bad_type(vm); goto out; }
+            }
+            Budget b; memset(&b,0,sizeof b); b.mask=(unsigned)mask;
+            if (mask&B_MS) {
+                if (!vm->host.clock_ms || !vm->host.clock_ms(vm->host.context,&b.t0)) { x=fail(vm,F_DENY); goto out; }
+                b.ms=lim[2];
+            }
+            b.step_end = lim[0] > UINT64_MAX-vm->steps ? UINT64_MAX : vm->steps+lim[0];
+            b.cell_end = lim[1] > (uint64_t)(INT64_MAX-live_cells) ? INT64_MAX : live_cells+(int64_t)lim[1];
+            int me=vm->nbud; vm->bud[vm->nbud++]=b; budget_caps(vm); cell_trip=false;
+            Val result=unit();
+            Exit cx=call_fn(vm,R(fn),NULL,0,&result);
+            vm->nbud=me; budget_caps(vm); cell_trip=false;
+            if (cx==X_BUDGET && vm->budget_owner==me) cx=fail(vm,F_BUDGET);
+            if (cx!=X_OK) { x=cx; goto out; }
+            SET(d,result); break; }
         default: x=bad_type(vm); goto out;
         }
     }
@@ -813,7 +921,9 @@ out:
 static const char *const SPEC[] = {
     NULL, "ri","rc","ru","rr","rrr","rrr","rrr","rrr","rrr","rrr","rr","rrr","rrr","rrr","rr",
     "j","rj","rj","rL","rr","rrr","rrr","rrr","rrrr","rP","rrc","rfL","rrL","rfL","r","u","r","rrfL",
-    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc"
+    "rr","rr","rr","rur","rur","r","rr","rr","rrrrr","rr","","rrr","rrr","rr","rr","ru","ru","r","r","rr","rrc",
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,     /* 55-64: allocated to other branches */
+    "rrrrru"                                                       /* 65 BUDGET d fn steps cells ms mask */
 };
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
@@ -839,7 +949,7 @@ static bool validate_func(const VM *vm, const Func *f) {
     Rd r={f->code,f->end}; bool ok=true; unsigned last=0;
     while (ok && r.p<r.end) {
         start[r.p-f->code]=1;
-        uint64_t op; if (!vu(&r,&op) || op==0 || op>=NOPS) { ok=false; break; }
+        uint64_t op; if (!vu(&r,&op) || op==0 || op>=NOPS || !SPEC[op]) { ok=false; break; }
         last=(unsigned)op;
         uint64_t fidx=UINT64_MAX, listn=0;
         for (const char *s=SPEC[op]; ok && *s; s++) {
@@ -874,6 +984,7 @@ static char failure_name[256];
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
+    live_cells=0; cell_trip=false; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
     if (!vu(&r,&rev) || rev!=2) return result;
@@ -919,10 +1030,11 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     result.instruction=0;
     if (x==X_OK) result.status=AX_RUN_OK;
     else if (x==X_ENV) result.status=vm.env;
+    else if (x==X_BUDGET) result.status=AX_RUN_LIMIT;      /* unreachable: the owner is always on the stack */
     else {
-        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io"};
+        static const char *const builtin[]={"","!Div0","!Oob","!Parse","!Range","!Empty","!Bound","!Deny","!Io","!Pending","!Budget"};
         result.status=AX_RUN_FAILURE;
-        if (vm.failure>=1 && vm.failure<=8) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
+        if (vm.failure>=1 && vm.failure<=10) snprintf(failure_name,sizeof failure_name,"%s",builtin[vm.failure]);
         else {
             snprintf(failure_name,sizeof failure_name,"!F%u",(unsigned)vm.failure);
             for (size_t i=0;i<vm.nfail;i++) if (vm.fail_code[i]==vm.failure) {

@@ -1,4 +1,5 @@
 # AXIOM-C Language Manual v0.5 — consolidated
+v0.5.6 change: budgets `budget({steps, cells, ms}, () -> e)` with semantic failure `!Budget` (§5, §8a, §11b, §13 issue 1).
 v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
 Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
 Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
@@ -57,7 +58,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - Decided for linear integer arithmetic over variables, constants and len (Presburger). Otherwise the failure stays in F: sound, conservative, never guessed.
 
 ## 5. Failures
-- **Semantic** (inferred, part of the type): `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io` and user-named `!F`.
+- **Semantic** (inferred, part of the type): `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io !Budget` and user-named `!F`. `!Budget` is raised only by a `budget` expression (§8a).
 - **Environmental**: `!Res` (resources), `!Host` (host fault). Never in F; may occur at any point; not ordered canonically; effects already performed remain; they end evaluation of `main` and can be matched only by main's top-level match.
 
 ## 6. Conversion (three distinct operations)
@@ -90,6 +91,17 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - `fold(s0, xs, f)` — ordered; first failing step ends it.
 - `until(p, step, s0, m)` — s_0 = s0; if p(s_i) → s_i; if i = m → `!Bound`; else s_{i+1} = step(s_i).
 - Recursion, including mutual: every call cycle must strictly decrease one common measure (an N value or a len) established by facts; otherwise compile error (use `until`). Result domain and F are least fixed points over the cycle, subject to guarantee 3.
+
+## 8a. Budgets: limits the program chooses
+`budget(limits, () -> e)` evaluates `e` under explicit limits. `limits` is a record with a non-empty subset of the fields `steps`, `cells`, `ms`, each N (values may be computed).
+- Running out is the **semantic** failure `!Budget` of the `budget` expression: matchable, part of its type. It is distinct from the environmental `!Res`.
+- Type: result and F, E of `e`, plus `!Budget`. With `ms`, also `!Deny` (no clock) and effect `@Clock`, because wall-clock time is an observation of the world: two runs may differ.
+- **steps** (deterministic): one per application of a definition or function value (including the budgeted `() -> e`, and those made by `fold`, `until`, `sort`), one per loop iteration (comprehension element, `fold` element, `until` step taken), and one per failure match `e ? !F → …`. Derived: `until` stopping after k steps costs 3k + 1; `fold` 2·len(xs); `sum(xs)` 1 + 2·len(xs); `[e | x <- xs]` len(xs) plus the steps of `e`. Built-in operations cost no steps (their size is bounded by `cells`).
+- **cells** (deterministic for a compiled program): net growth of live memory cells created inside (one per object, sequence slot, record field, closure capture, 32-bit limb of a stored number). Freed memory is available again.
+- **ms** (not deterministic): monotonic wall-clock milliseconds, checked every 1024 steps. Recording a run stores the clock readings, and replay reproduces the same outcome at the same step (`axiom_adapter/TRACE.md`).
+- Nesting: every step and cell counts for all active budgets; an inner budget cannot extend an outer one. Exhaustion unwinds to the owning `budget` expression. No handler inside, not even `!_`, can intercept it. When several run out at once, the innermost fails first. Effects performed before remain.
+- Engine limits (recursion depth, sequence size limit, real memory) stay environmental; a budget never disables them.
+- Example: `budget({steps: 32}, () -> until(s -> s == 10, s -> s + 1, 0, 10))` = 10 (the call 1, plus 3·10 + 1 for `until`), and with `steps: 31` it is `!Budget`. Details and limits: `axiom_adapter/BUDGETS.md`.
 
 ## 9. Computational resolution priorities (normative order)
 Before writing an expression:
@@ -135,6 +147,7 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `len` | Seq[T] → N | core |
 | `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
 | `@`, `>` on Scr, Out, Rnd, In, File | §7 | core effects |
+| `budget(limits, f)` | {steps?, cells?, ms? : N}, () -> T !F @E → T !F !Budget @E (with ms: also !Deny @Clock) | f() under the named limits; running out is `!Budget` (§8a) |
 | `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
 | `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |
 | `>File[path] text` | Text, Text → () !Io !Deny >File | replaces the whole file atomically (temporary file, then rename) |
@@ -201,7 +214,7 @@ Derivation without checking: len = 2+2+2+2+24 = 32, preserved by shuffle (permut
 Distribution note: the result is not uniform over all valid passwords (positions of the 8 guaranteed characters and the pool weighting skew it). The composition guarantee still holds.
 
 ## 13. Unresolved semantic issues
-1. Abstract cost semantics (needed to make `!Res` and budgets predictable).
+1. Abstract cost semantics. Partly addressed by §8a: a step rule and cell count make `!Budget` predictable for `steps`/`cells`; the cost of built-in operations and of `!Res` remain open.
 2. Text representation and approximation for Q (decimal output, rounding policy).
 3. Device catalogue beyond Scr and Out; pixel domains for HDR/10-bit screens; logical vs physical pixels under display scaling.
 4. Concurrency (deferred).
