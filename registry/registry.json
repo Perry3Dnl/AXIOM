@@ -68,7 +68,8 @@
     {"code": 63, "name": "MBSEND", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "emits": ">Relay", "fails": true},
     {"code": 64, "name": "MBRECV", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "#14", "defs": [0], "observes": "@Relay", "fails": true},
     {"code": 65, "name": "BUDGET", "operands": "rrrrru", "group": "budget", "status": "provisional", "evidence": "tested", "source": "#16", "defs": [0], "calls": [1], "observes": "@Clock", "fails": true},
-    {"code": 66, "name": "COST", "operands": "rrrr", "group": "budget", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-dnkhf4", "defs": [0, 1, 2], "calls": [3]}
+    {"code": 66, "name": "COST", "operands": "rrrr", "group": "budget", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-dnkhf4", "defs": [0, 1, 2], "calls": [3]},
+    {"code": 67, "name": "SETX", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-5tt18e", "defs": [0], "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -124,6 +125,7 @@
     {"name": "offers", "sig": "offers(service:Text literal) : B", "fails": [], "effects": ["@Env"]},
     {"name": "sample", "sig": "sample(xs:Seq[T], n:N) : Seq[T]", "fails": ["Empty", "Deny"], "effects": ["@Rnd"]},
     {"name": "scan", "sig": "scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]", "fails": [], "effects": [], "note": "[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output"},
+    {"name": "scatter", "sig": "scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]", "fails": ["Oob"], "effects": [], "note": "for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)"},
     {"name": "shuffle", "sig": "shuffle(xs:Seq[T]) : Seq[T]", "fails": ["Deny"], "effects": ["@Rnd"]},
     {"name": "sort", "sig": "sort(key:T -> K, xs:Seq[T]) : Seq[T]", "fails": [], "effects": []},
     {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []}
