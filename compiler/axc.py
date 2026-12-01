@@ -119,7 +119,7 @@ OPS = {  # mnemonic: (opcode, operand spec) -- mirrors SPEC in axiom_vm2.c
  'CALL':(28,'rrL'),'CALLF':(29,'rfL'),'RET':(30,'r'),'FAIL':(31,'u'),'RAISE':(32,'r'),'TRYF':(33,'rrfL'),
  'ASN':(34,'rr'),'ASU8':(35,'rr'),'ASI':(36,'rr'),'ENC':(37,'rur'),'DEC':(38,'rur'),'OUT':(39,'r'),'RND':(40,'rr'),
  'SBEG':(41,'rr'),'SREG':(42,'rrrrr'),'SIDX':(43,'rr'),'SEND':(44,''),'SORT':(45,'rrr'),'SAMP':(46,'rrr'),
- 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc')}
+ 'SHUF':(47,'rr'),'EVEN':(48,'rr'),'DEV':(49,'ru'),'LCH':(50,'ru'),'INLINE':(51,'r'),'INSECRET':(52,'r'),'FWRITE':(53,'rr'),'JSON':(54,'rrc'),'DHOPEN':(58,'rrrrrrrrrr'),'DHSEND':(59,'rrr'),'DHRECV':(60,'rrr'),'DHCLOSE':(61,'rr')}
 BUILTIN_FAIL = {'Div0': 1, 'Oob': 2, 'Parse': 3, 'Range': 4, 'Empty': 5, 'Bound': 6, 'Deny': 7, 'Io': 8}
 REPS = {'Dec': 1, 'Hex2': 2, 'Utf8': 3, 'BoolText': 4}
 DEVICES = {'Out': 1, 'Rnd': 2, 'Scr': 3}
@@ -191,7 +191,7 @@ split(t, c) =
   r.parts ++ [r.cur]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
-BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle'}
+BUILTINS = {'even', 'len', 'fold', 'until', 'sort', 'sample', 'shuffle', 'dhmp_open', 'dhmp_send', 'dhmp_recv', 'dhmp_close'}
 
 class Compiler:
     def __init__(self, src):
@@ -954,6 +954,25 @@ class Compiler:
     # ------------------------------------------------------------ built-in capabilities
     def need_args(self, e, n):
         if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
+    def dhmp_call(self, e, sc, op, types, result):
+        self.need_args(e, len(types))
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, types):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg()
+        sc.code.emit(op, r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Range', 'Empty', 'Parse'}
+        E = {'@Net'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, result, F, E)
+    def b_dhmp_open(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHOPEN', ['N']*6 + [BYTES, 'N', 'N'], 'N')
+    def b_dhmp_send(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHSEND', ['N', BYTES], 'B')
+    def b_dhmp_recv(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHRECV', ['N', 'N'], BYTES)
+    def b_dhmp_close(self, e, sc):
+        return self.dhmp_call(e, sc, 'DHCLOSE', ['N'], 'B')
     def b_even(self, e, sc):
         self.need_args(e, 1); a = self.expr(e.args[0], sc)
         if not isint(a.t): self.err(e.pos, f"even expects an integer, got {show(a.t)}")
