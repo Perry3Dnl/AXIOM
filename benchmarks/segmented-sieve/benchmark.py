@@ -1,9 +1,12 @@
 """Segmented prime count: differential test and bounded single-run measurements.
 
-Default (bounded, about a minute): both AXIOM variants against a trial-division oracle for small n and
-several window sizes (segment boundaries at every position), known pi(10^k) up to 10^7, and the C
-reference for the same cases. `--full` adds the timing table up to 10^9 (AXIOM bit window to 10^8) and,
-with `--1e10`, pi(10^10) for C and the AXIOM byte window. Results go to segmented-sieve-results.json.
+Default (bounded, about a minute): both AXIOM variants, interpreted and native (axnative), against a
+trial-division oracle for small n and several window sizes (segment boundaries at every position), known
+pi(10^k) up to 10^7, and the C reference for the same cases. `--full` adds the timing table up to 10^9
+(AXIOM `segbits` to 10^8) and, with `--1e10`, pi(10^10). Results go to segmented-sieve-results.json.
+
+`segbytes(n, span)` is written with one 0/1 flag per odd number; the engine stores such a table as bits
+(docs/COMPACT_SEQUENCES.md), so its matched C program is the bit window with span/64 words.
 """
 import json, os, random, statistics, subprocess, sys, tempfile, time
 from math import isqrt
@@ -16,7 +19,7 @@ KNOWN = {10**4: 1229, 10**5: 9592, 10**6: 78498, 10**7: 664579, 10**8: 5761455,
          10**9: 50847534, 10**10: 455052511}
 # Matched windows: the bit window of 4096 words and the byte window of 262144 flags cover the same
 # 262144 odd numbers (32 KiB vs 256 KiB); the 2 MiB byte window is the L2-sized alternative.
-WINDOWS = [("bits", 4096), ("bytes", 262144), ("bytes", 2097152)]
+WINDOWS = [("bits", 4096), ("bytes", 262144), ("bytes", 2097152), ("bytes", 4194304)]
 rows = []
 
 def trial_count(n):
@@ -39,11 +42,13 @@ int main(int c, char **v) { (void)c; FILE *f = fopen(v[1], "w"); pid_t p = fork(
     return [str(timer), str(rss), *[str(x) for x in cmd]]
 
 def build(expr, tmp, name):
-    src, bc = tmp / (name + ".axc"), tmp / (name + ".axiom")
+    src, bc, lib = tmp / (name + ".axc"), tmp / (name + ".axiom"), tmp / (name + ".so")
     src.write_text(SOURCE + "\nmain = >Out enc(Json, " + expr + ")\n")
     p = subprocess.run([sys.executable, str(ROOT / "compiler/axc.py"), str(src), "-o", str(bc)], capture_output=True, text=True)
     if p.returncode: raise RuntimeError(p.stderr)
-    return bc
+    p = subprocess.run([sys.executable, str(ROOT / "compiler/axnative.py"), str(bc), "-o", str(lib)], capture_output=True, text=True)
+    if p.returncode: raise RuntimeError(p.stderr)
+    return bc, lib
 
 def measure(cmd, tmp, expected, limit):
     rss = tmp / "rss.txt"
@@ -65,12 +70,13 @@ def correctness(tmp, c):
     calls = ",".join(map(str, small))
     for variant, sizes in (("segbits", (1, 2, 3, 5)), ("segbytes", (1, 2, 7, 64, 100))):
         for w in sizes:
-            bc = build("[" + variant + "(n, " + str(w) + ") | n <- [" + calls + "]]", tmp, f"{variant}-{w}")
-            p = subprocess.run([str(HOST), str(bc)], capture_output=True, text=True, timeout=120)
-            ok = p.returncode == 0 and json.loads(p.stdout) == want
-            print(json.dumps({"check": "small-n", "variant": variant, "window": w, "cases": len(small),
-                              "status": "pass" if ok else "failure"}), flush=True)
-            if not ok: raise RuntimeError(p.stdout + p.stderr)
+            bc, lib = build("[" + variant + "(n, " + str(w) + ") | n <- [" + calls + "]]", tmp, f"{variant}-{w}")
+            for mode, cmd in (("interpreter", [HOST, bc]), ("native", [HOST, "--native", lib, bc])):
+                p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, timeout=300)
+                ok = p.returncode == 0 and json.loads(p.stdout) == want
+                print(json.dumps({"check": "small-n", "variant": variant, "mode": mode, "window": w, "cases": len(small),
+                                  "status": "pass" if ok else "failure"}), flush=True)
+                if not ok: raise RuntimeError(p.stdout + p.stderr)
             mode = "bits" if variant == "segbits" else "bytes"
             for n, x in zip(small, want):
                 p = subprocess.run([str(c), mode, str(n), str(w)], capture_output=True, text=True)
@@ -94,8 +100,11 @@ def main():
                 variant = "segbits" if mode == "bits" else "segbytes"
                 axiom_too = not (mode == "bits" and n > (10**8 if full else 10**7))    # interpreted marking: see README
                 if mode == "bytes" and w == 262144 and n > 10**9: continue
-                bc = build(f"{variant}({n}, {w})", tmp, f"{variant}-{n}-{w}")
-                for who, cmd in (("C", [c, mode, n, w]), ("AXIOM", [HOST, bc]))[:2 if axiom_too else 1]:
+                bc, lib = build(f"{variant}({n}, {w})", tmp, f"{variant}-{n}-{w}")
+                runs_for = [("C bits", [c, "bits", n, w if mode == "bits" else w // 64])]
+                if mode == "bytes": runs_for.append(("C bytes", [c, "bytes", n, w]))
+                if axiom_too: runs_for += [("AXIOM", [HOST, bc]), ("AXIOM native", [HOST, "--native", lib, bc])]
+                for who, cmd in runs_for:
                     reps = 3 if n <= 10**8 else 1
                     runs = []
                     for _ in range(reps):

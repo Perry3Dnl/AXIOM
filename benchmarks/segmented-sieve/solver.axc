@@ -36,11 +36,12 @@ segbytes(n:N, span:N) : N =
     r = fold({c: 1, o: [(p*p-1)//2 | p <- ps]}, 0..nseg-1, (s,g) -> (
       lo = g*span;
       hi = lo+span-1 < k ? true -> lo+span-1 | false -> k;
+      o = s.o;
       t = scatter([0 | i <- 0..span-1], 0..np-1,
-        (t,q) -> (p = ps[q as N]; need p>=1 !Range; (s.o[q as N] - lo)..(hi - lo) by p),
+        (t,q) -> (p = ps[q as N]; need p>=1 !Range; (o[q as N] - lo)..(hi - lo) by p),
         (v,q) -> 1);
       {c: s.c + (hi-lo+1) - sum(t) - (g == 0 ? true -> 1 | false -> 0),
-       o: [carry(s.o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
+       o: [carry(o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
     r.c as N)
 
 # Bit window: `words` 64-bit words per segment (span = 64*words odd numbers). A mark at window bit b

@@ -198,6 +198,31 @@ main = >Out enc(Json, [try(c) | c <- 0..12])''', None, None),
     ('until-bound-failure', '''
 spin(n:N) = until(x -> x == 0, x -> x + 1, n, 50)
 main = >Out enc(Json, (spin(1) ? !Bound -> "bound" | v -> enc(Json, v)))''', 1, None),
+    # Sequence arguments (loop-free functions only): borrowed byte, int64, bit, range and generic tables.
+    ('seq-arg-layouts', '''
+pick(xs:Seq[I], i:N) : I = xs[i] * 2 + len(xs)
+main =
+  b = [3, 200, 7];
+  w = [5, 0 - 9, 123456789012];
+  r = 10..40 by 3;
+  z = scatter([0 | i <- 0..99], [1], (t, x) -> 0..99 by 7, (v, x) -> 1);
+  g = [x * x | x <- [123456789012345678901, 2]];
+  >Out enc(Json, [pick(b, 1), pick(w, 1), pick(w, 2), pick(r, 4), pick(z, 14), pick(z, 15), pick(g, 1), pick(g, 0)])''', 1, None),
+    ('seq-arg-oob', '''
+at(xs:Seq[I], i:N) : I = xs[i]
+main = >Out enc(Json, [(at([1, 2, 3], k) ? !Oob -> 0 - 1 | v -> v) | k <- 0..4])''', 1, None),
+    ('seq-arg-unused-param-and-range-result', '''
+main =
+  ps = [3, 5, 7, 11];
+  o = [9, 12, 24, 60];
+  t = scatter([0 | i <- 0..99], 0..3, (t, q) -> (p = ps[q]; need p >= 1 !Range; o[q]..99 by p), (v, q) -> 1);
+  >Out enc(Json, [sum(t), t[9], t[10], t[60], len(t)])''', 1, None),
+    ('seq-arg-cells-observed', '''
+main =
+  ps = [3, 5];
+  f = () -> scatter([0 | i <- 0..50], 0..1, (t, q) -> (p = ps[q]; need p >= 1 !Range; 0..50 by p), (v, q) -> 1);
+  c = cost(f);
+  >Out enc(Json, [c.steps, c.cells, sum(c.value)])''', None, None),
     ('loops-until', '''
 collatz(n:N) = until(x -> x == 1, x -> even(x) ? true -> x // 2 | false -> 3 * x + 1, n, 1000)
 main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),

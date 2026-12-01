@@ -9,7 +9,9 @@ values are integers, Booleans, records of those, function values (closures) crea
 integer ranges (a..b by k): arithmetic, comparisons, bitwise operations, jumps, direct calls, calls of
 function values (the loops of until and fold), need/fail and the N/U8/I checks. Records, function
 values and ranges never exist as heap objects: a record is its fields, a function value is its target
-and captures, a range is (first, step, count), each kept as separate int64 machine values.
+and captures, a range is (first, step, count), each kept as separate int64 machine values. A loop-free
+function may also read sequences the interpreter passes in (a borrowed packed table: len and indexing)
+and return a range, which the engine builds.
 The meaning never changes, because native code may only take the shortcut, never decide an outcome:
 - values are int64; an operation whose exact result does not fit bails, and so does every failure;
 - a bail abandons the whole native call and the engine interprets that call from its start (pure
@@ -41,6 +43,9 @@ AXN_ALLOCATES = 1                # AxNatFn.flags
 # Concrete: 'i' integer, 'b' Boolean, ('rec', ((name, kind), ...)) sorted by name,
 # ('clo', function, (capture kinds...)), ('rng',) an integer range.
 BOT, TOP, I, B, RNG = 'bot', 'top', 'i', 'b', ('rng',)
+# A sequence of integers borrowed from the interpreter (an entry argument in a packed layout: bytes,
+# int64, bits or a range). One slot: a const AxNatSeq *. Native code only indexes it and takes its length.
+SEQK = ('seq',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
@@ -82,6 +87,8 @@ def nslots(k):
         return 1
     if k == RNG:
         return 3
+    if k == SEQK:
+        return 1
     if k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
     if k[0] == 'clo':
@@ -104,6 +111,8 @@ def show(k):
         return {I: 'Int', B: 'Bool'}[k]
     if k == RNG:
         return 'Range'
+    if k == SEQK:
+        return 'Seq'
     if isinstance(k, tuple) and k[0] == 'rec':
         return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -117,6 +126,8 @@ class Func:
         self.ok, self.why = True, ''
         self.params = [BOT] * nparams
         self.hint = [BOT] * nparams    # from the body's own scalar uses of each parameter
+        self.seqhint = set()           # parameters indexed (or measured) by the body: a sequence if nothing else says
+        self.unused = set()            # parameters no instruction reads
         self.ret = BOT
         self.regkind = {}              # final: one kind per register
         self.need_def = set()          # final: registers that may be read while unset
@@ -288,6 +299,16 @@ static inline int64_t axn_idx(AxNatCtx *c, int64_t first, int64_t step, int64_t 
     if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)count)) axn_bail(c);
     return (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step);
 }
+/* xs[i] of a borrowed sequence (AxNatSeq): !Oob unless 0 <= i < n. */
+static inline int64_t axn_sidx(AxNatCtx *c, const AxNatSeq *s, int64_t i) {
+    if (AXN_UNLIKELY((uint64_t)i >= s->n)) axn_bail(c);
+    switch (s->layout) {
+    case AXN_SEQ_U8: return ((const unsigned char *)s->data)[i];
+    case AXN_SEQ_I64: return ((const int64_t *)s->data)[i];
+    case AXN_SEQ_BIT: return (((const unsigned char *)s->data)[(uint64_t)i >> 3] >> ((uint64_t)i & 7)) & 1;
+    default: return (int64_t)((uint64_t)s->lo + (uint64_t)i * (uint64_t)s->step);
+    }
+}
 '''
 
 
@@ -334,11 +355,29 @@ class Analysis:
                 for at, e, a in f.ins:
                     if e['name'] == 'MOVE' and a[1] in origin:
                         origin.setdefault(a[0], set()).update(origin[a[1]])
+            used = set()
+            # Sequence parameters only for loop-free functions (per-element callbacks such as a scatter
+            # or comprehension step). A loop over a whole table stays interpreted, where the VM runs
+            # its common shapes fused over the packed storage (a byte or bit sum, a constant scatter);
+            # element-by-element native reads would be slower there.
+            loops = any((e['name'] == 'JMP' and a[0] < at) or (e['name'] in ('JF', 'JT') and a[1] < at)
+                        for at, e, a in f.ins)
             for at, e, a in f.ins:
                 for reg, want in reads(e['name'], a):
+                    if reg in origin:
+                        used.update(origin[reg])
                     if want is not None and reg in origin:
                         for p in origin[reg]:
                             f.hint[p] = join(f.hint[p], want)
+                if e['name'] in ('IDX', 'LEN') and a[1] in origin and not loops:
+                    f.seqhint.update(origin[a[1]])
+            f.unused = set(range(f.nparams)) - used
+
+    @staticmethod
+    def default(f, p):
+        """The kind of a parameter nothing else determined: a sequence if the body indexes it, else an
+        integer."""
+        return SEQK if p in f.seqhint else I
 
     def run(self):
         self.screen()
@@ -359,7 +398,7 @@ class Analysis:
                 for scope in ('entries', 'all'):
                     for f in self.funcs:
                         if f.ok and BOT in f.params and (scope == 'all' or f.index not in referenced):
-                            f.params = [I if p == BOT else p for p in f.params]
+                            f.params = [self.default(f, j) if p == BOT else p for j, p in enumerate(f.params)]
                             changed = True
                     if changed:
                         break
@@ -368,7 +407,7 @@ class Analysis:
         for f in self.funcs:
             if not f.ok:
                 continue
-            f.params = [I if p == BOT else p for p in f.params]
+            f.params = [self.default(f, j) if p == BOT else p for j, p in enumerate(f.params)]
             if f.ret == BOT:
                 f.ret = I               # never returns normally: any kind will do
             bad = [p for p, k in enumerate(f.params) if not concrete(k)]
@@ -441,9 +480,9 @@ class Analysis:
             kind = lambda r: st[r][0]
             if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD'):
                 out = I
-                if final and n == 'LEN' and kind(a[1]) != RNG:
+                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
-                if final and n == 'IDX' and kind(a[1]) != RNG:
+                if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
@@ -661,8 +700,12 @@ def gen_function(f, by_index, consts):
             d = V(a[0])
             line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
                     + setd(a[0]))
+        elif n == 'LEN' and K[a[1]] == SEQK:
+            line = assign(a[0], [f'(int64_t)((const AxNatSeq *)(intptr_t){V(a[1])[0]})->n'])
         elif n == 'LEN':
             line = assign(a[0], [V(a[1])[2]])
+        elif n == 'IDX' and K[a[1]] == SEQK:
+            line = assign(a[0], [f'axn_sidx(c, (const AxNatSeq *)(intptr_t){V(a[1])[0]}, {V(a[2])[0]})'])
         elif n == 'IDX':
             s = V(a[1])
             line = assign(a[0], [f'axn_idx(c, {s[0]}, {s[1]}, {s[2]}, {V(a[2])[0]})'])
@@ -698,17 +741,23 @@ def generate(data):
         parts.append(f'typedef struct {{ int64_t v[{width}]; }} axn_r{width};')
     for f in native:
         parts.append(signature(f) + ';')
-    kind = {I: 'i', B: 'b'}
+    kind = {I: 'i', B: 'b', SEQK: 's', RNG: 'r'}
     rows = []
     for f in native:
         if f.index < len(names):
             parts.append(f'/* {names[f.index]} */')
         parts.append(gen_function(f, by_index, consts))
-        if f.nparams <= MAX_PARAMS and all(p in (I, B) for p in f.params) and f.ret in (I, B):
+        if f.nparams <= MAX_PARAMS and all(p in (I, B, SEQK) for p in f.params) and f.ret in (I, B, RNG):
+            # A parameter the body never reads may be any value at entry ('x'): the engine passes 0.
+            pk = ''.join('x' if p in f.unused and k == I else kind[k] for p, k in enumerate(f.params))
             args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
-            parts.append(f'static int64_t w{f.index}(AxNatCtx *c, const int64_t *a) '
-                         f'{{ (void)a; return f{f.index}({args}); }}')
-            rows.append(f'    {{{f.index}u, {f.nparams}u, "{"".join(kind[p] for p in f.params)}", '
+            if f.ret == RNG:
+                body = (f'axn_r3 t = f{f.index}({args}); c->out[0] = t.v[0]; c->out[1] = t.v[1]; '
+                        f'c->out[2] = t.v[2]; return 0;')
+            else:
+                body = f'return f{f.index}({args});'
+            parts.append(f'static int64_t w{f.index}(AxNatCtx *c, const int64_t *a) {{ (void)a; {body} }}')
+            rows.append(f'    {{{f.index}u, {f.nparams}u, "{pk}", '
                         f"'{kind[f.ret]}', {AXN_ALLOCATES if f.allocates else 0}u, w{f.index}}},")
     parts.append('static const AxNatFn fns[] = {\n' + ('\n'.join(rows) if rows else '    {0u, 0u, "", 0, 0u, 0},')
                  + '\n};')

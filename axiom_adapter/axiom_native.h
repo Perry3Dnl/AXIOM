@@ -17,7 +17,7 @@
 #include <stdint.h>
 #include <setjmp.h>
 
-#define AXN_ABI 2
+#define AXN_ABI 3
 enum { AXN_ALLOCATES = 1 };
 
 #ifdef _MSC_VER
@@ -34,13 +34,29 @@ typedef struct AxNatCtx {
     uint32_t depth;        /* engine depth at the native entry */
     uintptr_t stack_limit; /* lowest stack address native frames may use (stacks grow down) */
     jmp_buf bail;          /* longjmp(bail, 1): abandon the native call */
+    int64_t out[3];        /* a range result (result kind 'r'): first, step, count */
 } AxNatCtx;
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
 
-/* One native function: engine function index, parameter kinds and result kind ('i' integer that fits
-   int64, 'b' Boolean as 0/1). The engine calls entry only when every argument has the listed kind. */
+/* A sequence argument (parameter kind 's'), borrowed for the duration of the call: read-only, and
+   alive because the caller holds it. Elements are integers in one physical layout:
+   AXN_SEQ_U8 bytes, AXN_SEQ_I64 int64, AXN_SEQ_RANGE lo + i*step (no data), AXN_SEQ_BIT bit i of
+   byte i/8. Native code indexes it (out of range bails) and takes its length; nothing else. */
+enum { AXN_SEQ_U8 = 0, AXN_SEQ_I64 = 1, AXN_SEQ_RANGE = 2, AXN_SEQ_BIT = 3 };
+typedef struct AxNatSeq {
+    const void *data;
+    uint64_t n;
+    int64_t lo, step;
+    uint32_t layout;
+} AxNatSeq;
+
+/* One native function: engine function index, parameter kinds and result kind. Parameter kinds:
+   'i' integer that fits int64, 'b' Boolean as 0/1, 's' sequence of integers in a packed layout
+   (args[i] is a const AxNatSeq *), 'x' any value (the parameter is never read; args[i] is 0).
+   Result kinds: 'i', 'b', or 'r' an integer range a..b by k, returned in ctx->out as (first, step,
+   count) with count <= 2^28. The engine calls entry only when every argument has the listed kind. */
 typedef struct AxNatFn {
     uint32_t func, nparams;
     const char *params;    /* nparams characters */
