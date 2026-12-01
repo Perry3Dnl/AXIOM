@@ -110,6 +110,9 @@ int ax_dhmp_session_send(AxDhmpSession *s,const uint8_t *p,size_t n) {
 int ax_dhmp_session_recv(AxDhmpSession *s,uint8_t *p,size_t n,unsigned ms) {
     return s?ax_dhmp_carrier_recv(s->data,p,n,ms):AX_DHMP_INVALID;
 }
+int ax_dhmp_session_recv_private(AxDhmpSession *s,uint8_t *p,size_t n,unsigned ms) {
+    return s?ax_dhmp_carrier_recv_private(s->data,p,n,ms):AX_DHMP_INVALID;
+}
 void ax_dhmp_session_close(AxDhmpSession *s) {
     if(s) {ax_dhmp_carrier_close(s->data); free(s);}
 }
