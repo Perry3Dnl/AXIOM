@@ -1,0 +1,18 @@
+safe(c:N,placed:Seq[N]) =
+  r = len(placed);
+  len([i | i<-0..r-1,
+    placed[i as N] == c
+    or placed[i as N]+i == c+r
+    or placed[i as N]-i == c-r]) == 0
+
+queens(n:N,placed:Seq[N],remaining:N) : N =
+  remaining ?
+    0 → 1
+    | k → sum([
+        queens(n,placed++[c as N],(k-1) as N)
+        | c<-0..n-1,
+          safe(c as N,placed)
+      ])
+
+nqueens(n:N) =
+  queens(n,[],n)
