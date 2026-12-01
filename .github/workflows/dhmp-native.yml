@@ -24,7 +24,7 @@ jobs:
       - name: Build native engine and wire tests
         run: make -C axiom_adapter axiom-host test-dhmp libdhmp-test.so
       - name: Required raw IPv6 execution in isolated namespaces
-        run: sudo python3 compiler/tests/test_dhmp_native.py "$PWD/axiom_adapter/axiom-host"
+        run: sudo env AXIOM_DHMP_TEST_STRACE=1 python3 compiler/tests/test_dhmp_native.py "$PWD/axiom_adapter/axiom-host"
       - name: Explicit UDP compatibility regression
         run: |
           python3 compiler/tests/test_dhmp_programs.py axiom_adapter/axiom-host

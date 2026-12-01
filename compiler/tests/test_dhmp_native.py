@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import socket
 import struct
 import subprocess
@@ -182,7 +183,10 @@ def main():
                                      "--peer", case, str(size)]), text=True)
                 ready, _, _ = select.select([p.stdout], [], [], 5)
                 require(ready and p.stdout.readline().strip() == "READY", "raw peer did not become ready")
-                command = inside(na, [host])
+                syscalls = work/"raw-syscalls.log"
+                tracing = os.environ.get("AXIOM_DHMP_TEST_STRACE") and shutil.which("strace")
+                command = inside(na, (["strace", "-f", "-e", "trace=network,pselect6",
+                                       "-o", str(syscalls)] if tracing else []) + [host])
                 trace = work/"native.axtrace"
                 if case == "echo":
                     command += ["--record", str(trace)]
@@ -190,7 +194,10 @@ def main():
                 started = time.monotonic()
                 r = subprocess.run(command, env=env(), capture_output=True, timeout=5)
                 out, err = p.communicate(timeout=5)
-                require(p.returncode == 0, (case, r, out, err))
+                if p.returncode != 0:
+                    detail = trace.read_text() if trace.exists() else ""
+                    calls = syscalls.read_text() if syscalls.exists() else ""
+                    require(False, (case, r, out, err, detail, calls))
                 if case in ("echo", "maximum"):
                     require(r.returncode == 0 and r.stdout == reply(size), (case, r))
                 else:
