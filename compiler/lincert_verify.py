@@ -56,7 +56,7 @@ def check(o):
         return {'hyp'}
     if method != 'farkas': raise Bad(f"unknown method {method!r}")
     side = o.get('side')
-    if isinstance(side, bool): raise Bad("bad side")
+    if type(side) is not int: raise Bad(f"side must be the JSON integer 1 or -1, got {side!r}")   # no bool, no float
     if kind == 'ge' and side != 1 or kind == 'ne' and side not in (1, -1): raise Bad(f"bad side {side!r}")
     t = goal if kind == 'ge' else ({a: side * v for a, v in goal[0].items()}, side * goal[1] - 1)
     gm = num(o.get('goal_mult'))

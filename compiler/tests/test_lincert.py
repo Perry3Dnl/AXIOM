@@ -101,6 +101,10 @@ class Hand(unittest.TestCase):
         self.ok(farkas(L(0, x=1), [(L(-2, x=1), 1)], 1, 'ne', 1), farkas(L(0, x=1), [(L(-1, x=-1), 1)], 1, 'ne', -1))
         self.no(farkas(L(0, x=1), [(L(-2, x=1), 1)], 1, 'ne', -1))
         self.no(farkas(L(0, x=1), [(L(-2, x=1), 1)], 1, 'ne', True))
+        self.no(farkas(L(0, x=1), [(L(-2, x=1), 1)], 1, 'ne', 1.0))
+        # a float side would turn exact arithmetic into binary floating point: at x = 1 the hypothesis
+        # holds and the goal is 0, yet float rounding made the combination look valid (found in review)
+        self.no(farkas(L(-9007199254740993, x=9007199254740993), [(L(-9007199254740992, x=9007199254740992), 1)], 1, 'ne', 1.0))
 
     def test_const_and_hyp(self):
         self.ok({'kind': 'ge', 'goal': L(0), 'method': 'const'}, {'kind': 'ne', 'goal': L(-2), 'method': 'const'},
