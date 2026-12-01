@@ -267,7 +267,12 @@ static int dh_send(void *context,uint32_t handle,const unsigned char *p,size_t n
 static int dh_recv(void *context,uint32_t handle,unsigned ms,unsigned char *p,size_t cap,size_t *n) {
     DhmpHost *h=context;
     if(!h->session||handle!=h->active||cap<h->size) return -2;
-    int r=ax_dhmp_session_recv(h->session,p,h->size,ms);
+    /* VM receive destination is unpublished until status==1. Keep the
+       compatibility path available for a controlled comparison. */
+    const char *no_direct=getenv("AXIOM_VM_NO_DIRECT_BYTES");
+    int r=no_direct && !strcmp(no_direct,"1")
+        ? ax_dhmp_session_recv(h->session,p,h->size,ms)
+        : ax_dhmp_session_recv_private(h->session,p,h->size,ms);
     if(r==AX_DHMP_OK) *n=h->size;
     return dh_result(r);
 }
