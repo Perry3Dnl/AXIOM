@@ -48,3 +48,8 @@ test-dhmp-mailbox: dhmp_mailbox
 test-dhmp-psk:
 	$(CC) $(CFLAGS) axiom_dhmp_psk.c test_dhmp_psk.c -o test_dhmp_psk -lcrypto
 	./test_dhmp_psk
+
+.PHONY: test-dhmp-trace
+test-dhmp-trace:
+	$(CC) $(CFLAGS) -I../axiom_memory axiom_trace.c axiom_runtime.c axiom_vm2.c axiom_num.c ../axiom_memory/axiom_memory.c test_dhmp_trace.c -o test_dhmp_trace
+	./test_dhmp_trace
