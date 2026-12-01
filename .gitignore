@@ -9,3 +9,4 @@ __pycache__/
 /axiom_adapter/dhmp_mailbox
 /axiom_adapter/test_dhmp
 /axiom_adapter/libdhmp-test.so
+/challenges/euler-59/0059_cipher.txt

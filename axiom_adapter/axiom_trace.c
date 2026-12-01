@@ -65,6 +65,15 @@ static int rec_file(void *c, const char *path, const unsigned char *p, size_t n)
     fputc(' ',t->out); put_hex(t,p,n); end_line(t);
     return r;
 }
+static int rec_fread(void *c, const char *path, unsigned char **bytes, size_t *n) {
+    AxTrace *t=c; *bytes=NULL; *n=0;
+    int r = t->real.read_file ? t->real.read_file(t->real.context,path,bytes,n) : -1;
+    if (r<0) r=-1; else if (r>1) r=1;
+    if (r!=1) { free(*bytes); *bytes=NULL; *n=0; }
+    fprintf(t->out,"fread %d ",r); put_hex(t,(const unsigned char*)path,strlen(path));
+    fputc(' ',t->out); put_hex(t,r==1?*bytes:NULL,r==1?*n:0); end_line(t);
+    return r;
+}
 static int rec_sbeg(void *c, size_t *w, size_t *h) {
     AxTrace *t=c; int ok=t->real.screen_begin && t->real.screen_begin(t->real.context,w,h) ? 1 : 0;
     fprintf(t->out,"sbeg %d %zu %zu",ok,ok?*w:0,ok?*h:0); end_line(t);
@@ -241,6 +250,13 @@ static int rep_file(void *c, const char *path, const unsigned char *p, size_t n)
         || !same_bytes(t,t->tok[3],p,n,"file content differs from the recording")) return -1;
     return r;   /* no file is written during replay */
 }
+static int rep_fread(void *c, const char *path, unsigned char **bytes, size_t *n) {
+    AxTrace *t=c; int r;
+    if (!next_event(t,"fread",4) || !parse_status(t,t->tok[1],-1,&r)
+        || !same_bytes(t,t->tok[2],(const unsigned char*)path,strlen(path),"file path differs from the recording")) return -1;
+    if (r!=1) return strcmp(t->tok[3],"-") ? (diverge(t,"F_TRACE_FORMAT","a failed file read has bytes"),-1) : r;
+    return parse_hex(t,t->tok[3],bytes,n) ? 1 : -1;   /* the recorded content; the disk is not read */
+}
 static int rep_sbeg(void *c, size_t *w, size_t *h) {
     AxTrace *t=c; int ok;
     if (!next_event(t,"sbeg",4) || !parse_status(t,t->tok[1],0,&ok)) return 0;
@@ -375,11 +391,11 @@ AxHost ax_trace_host(AxTrace *t) {
     memset(&h,0,sizeof h);
     h.context=t;
     if (t->replay) { h.write_text=rep_out; h.entropy=rep_rnd; h.screen_begin=rep_sbeg; h.screen_read=rep_sread;
-                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.offers=rep_offers; h.clock_ms=rep_clk;
+                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.read_file=rep_fread; h.offers=rep_offers; h.clock_ms=rep_clk;
                      h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr;
                      h.dh_open=rep_dho; h.dh_send=rep_dhs; h.dh_recv=rep_dhr; h.dh_close=rep_dhc; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
-           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.offers=rec_offers; h.clock_ms=rec_clk;
+           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.read_file=rec_fread; h.offers=rec_offers; h.clock_ms=rec_clk;
            h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr;
            h.dh_open=rec_dho; h.dh_send=rec_dhs; h.dh_recv=rec_dhr; h.dh_close=rec_dhc; }
     return h;   /* every service offered: a missing real service is recorded as its denial */

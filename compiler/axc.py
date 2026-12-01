@@ -241,8 +241,8 @@ PRELUDE = r'''
 sum(xs) = fold(0, xs, (s, x) -> s + x)
 mean(xs) = need len(xs) > 0 !Empty; sum(xs) / len(xs)
 split(t, c) =
-  r = fold({parts: [], cur: ""}, t, (s, x) -> x == c ? true → {parts: s.parts ++ [s.cur], cur: ""} | false → {parts: s.parts, cur: s.cur ++ [x]});
-  r.parts ++ [r.cur]
+  cuts = [i | i <- 0..len(t) - 1, t[i] == c];
+  [slice(t, j == 0 ? true → 0 | false → cuts[j - 1] + 1, j == len(cuts) ? true → len(t) | false → cuts[j]) | j <- 0..len(cuts)]
 join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true → {out: x, first: false} | false → {out: s.out ++ sep ++ x, first: false}); r.out
 '''
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
@@ -1160,6 +1160,16 @@ class Compiler:
     def b_xor(self, e, sc): return self.bitop(e, sc, 'BXOR')
     def b_shl(self, e, sc): return self.bitop(e, sc, 'SHL')
     def b_shr(self, e, sc): return self.bitop(e, sc, 'SHR')
+    def b_slice(self, e, sc):
+        """slice(xs, a, b): the elements at positions a .. b-1 that exist; bounds clamp to 0 .. len(xs),
+        so it is total (no !Oob). Opcode 74 (provisional). Text in, Text out."""
+        self.need_args(e, 3)
+        xs = self.expr(e.args[0], sc); a = self.expr(e.args[1], sc); b = self.expr(e.args[2], sc)
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"slice needs a sequence, got {show(xs.t)}")
+        for x in (a, b):
+            if not isint(x.t): self.err(e.pos, f"slice bounds are integers, got {show(x.t)}")
+        r = sc.code.reg(); sc.code.emit('SLICE', r, xs.reg, a.reg, b.reg)
+        return R(r, xs.t, xs.F | a.F | b.F, xs.E | a.E | b.E)
     def b_len(self, e, sc):
         self.need_args(e, 1)
         if e.args[0].kind == 'comp': return self.x_comp(e.args[0], sc, count_only=True)
@@ -1315,6 +1325,122 @@ class Compiler:
         code.emit('ADD', i, i, one); code.emit('JMP', top)
         code.place(end)
         return R(out, st, t0.F | xs.F | gc.F | fc.F | {'Oob'}, t0.E | xs.E | gc.E | fc.E)
+    def b_settle(self, e, sc):
+        """settle(t0, q0, g, m): a priority-queue loop that owns its table and its heap (Dijkstra, BFS, A*).
+        t0 is the table of best keys. An offer {k, i} is taken only if k < t[i]: then t[i] = k and it is queued.
+        The seeds q0 are offered in order; then, while the queue is not empty, the smallest key is popped (equal
+        keys first in, first out), an entry whose key is no longer t[i] is skipped (stale), and otherwise each
+        candidate of g(t, k, i) is offered in order. At most m calls of g, else !Bound; an index outside the
+        table is !Oob. The heap is three parallel lists (keys, push order, indices) in loop registers, so every
+        SETX and PUSH on them is in place: O(log n) per queue operation. Compiler-only (no opcode)."""
+        self.need_args(e, 4)
+        t0 = self.expr(e.args[0], sc); q0 = self.expr(e.args[1], sc)
+        gv = self.fnarg(e.args[2], sc); m = self.expr(e.args[3], sc)
+        def entry(t, what):
+            """(key domain, index domain) of a {k, i} entry domain, or a compile error."""
+            if t == 'Any': return None, None
+            if isinstance(t, tuple) and t[0] == 'Rec' and [n for n, _ in t[1]] == ['i', 'k']:
+                it, kt = dict(t[1])['i'], dict(t[1])['k']
+                if isint(it) and isint(kt): return kt, it
+            self.err(e.pos, f"settle's {what} must be {{k: I, i: N}} records (integer key and index), got {show(t)}")
+        if not (isinstance(t0.t, tuple) and t0.t[0] == 'Seq' and (t0.t[1] == 'Any' or isint(t0.t[1]))):
+            self.err(e.pos, f"settle keeps a table of integer keys: the initial value must be Seq[I], got {show(t0.t)}")
+        if not (isinstance(q0.t, tuple) and q0.t[0] == 'Seq'): self.err(e.pos, f"settle's seeds must be a sequence, got {show(q0.t)}")
+        if not sub(m.t, 'N'): self.err(e.pos, f"settle's maximum must be N, got {show(m.t)}")
+        qk, _ = entry(q0.t[1], 'seeds')
+        st = t0.t if qk is None else join(t0.t, ('Seq', qk)); mark = len(sc.code.ins)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            if st[1] == 'Any': st = ('Seq', 'N')
+            gc = self.call_lifted(gv, [st, st[1], 'N'], sc)
+            if not (isinstance(gc.t, tuple) and gc.t[0] == 'Seq'):
+                self.err(e.pos, f"settle's candidate function must return a sequence of {{k, i}} records, got {show(gc.t)}")
+            gk, _ = entry(gc.t[1], 'candidates')
+            nst = st if gk is None else join(st, ('Seq', gk))
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "settle key domain keeps growing (manual 8c): annotate the initial table, e.g. t0 : Seq[I]")
+        code = sc.code
+        def reg(op, *a):
+            r = code.reg(); code.emit(op, r, *a); return r
+        t = reg('MOVE', t0.reg)
+        hk, hs, hi = reg('SEQ', []), reg('SEQ', []), reg('SEQ', [])   # heap: keys, push order, indices
+        hn, cnt, calls = reg('LINT', 0), reg('LINT', 0), reg('LINT', 0)
+        zero, one, two = reg('LINT', 0), reg('LINT', 1), reg('LINT', 2)
+        HEAP = (hk, hs, hi)
+        def less(a, b, yes, no):
+            """Jump to yes if heap entry a comes before entry b (key, then push order), else to no."""
+            ka, kb = reg('IDX', hk, a), reg('IDX', hk, b)
+            x = reg('LT', ka, kb); code.emit('JT', x, yes)
+            code.emit('EQ', x, ka, kb); code.emit('JF', x, no)
+            sa, sb = reg('IDX', hs, a), reg('IDX', hs, b)
+            code.emit('LT', x, sa, sb); code.emit('JT', x, yes); code.emit('JMP', no)
+        def swap(a, b):
+            for h in HEAP:
+                va, vb = reg('IDX', h, a), reg('IDX', h, b)
+                code.emit('SETX', h, h, a, vb); code.emit('SETX', h, h, b, va)
+        def offer(k, i):
+            """If k < t[i]: t[i] = k, then push (k, cnt, i) and sift it up."""
+            skip, app, put, up, upend, sw = (code.label() for _ in range(6))
+            cur = reg('IDX', t, i)
+            x = reg('LT', k, cur); code.emit('JF', x, skip)
+            code.emit('SETX', t, t, i, k)
+            n = reg('LEN', hk); code.emit('LT', x, hn, n); code.emit('JF', x, app)
+            for h, v in zip(HEAP, (k, cnt, i)): code.emit('SETX', h, h, hn, v)
+            code.emit('JMP', put); code.place(app)
+            for h, v in zip(HEAP, (k, cnt, i)): code.emit('PUSH', h, h, v)
+            code.place(put)
+            c = reg('MOVE', hn); code.emit('ADD', hn, hn, one); code.emit('ADD', cnt, cnt, one)
+            code.place(up)
+            code.emit('LT', x, zero, c); code.emit('JF', x, upend)
+            p = reg('SUB', c, one); code.emit('IDIV', p, p, two)
+            less(c, p, sw, upend)
+            code.place(sw); swap(c, p); code.emit('MOVE', c, p); code.emit('JMP', up)
+            code.place(upend); code.place(skip)
+        # seeds, in order
+        n = reg('LEN', q0.reg); j = reg('LINT', 0)
+        top, end = code.label(), code.label(); code.place(top)
+        x = reg('LT', j, n); code.emit('JF', x, end)
+        en = reg('IDX', q0.reg, j)
+        offer(reg('GET', en, self.const('k')), reg('GET', en, self.const('i')))
+        code.emit('ADD', j, j, one); code.emit('JMP', top); code.place(end)
+        # main loop
+        main, done, bound = code.label(), code.label(), code.label()
+        code.place(main)
+        x = reg('EQ', hn, zero); code.emit('JT', x, done)
+        k, i = reg('IDX', hk, zero), reg('IDX', hi, zero)
+        # pop: move the last entry to the root and sift it down
+        code.emit('SUB', hn, hn, one)
+        for h in HEAP:
+            v = reg('IDX', h, hn); code.emit('SETX', h, h, zero, v)
+        c = reg('LINT', 0)
+        down, dend, nor, pick, sw = (code.label() for _ in range(5))
+        code.place(down)
+        l = reg('MUL', c, two); code.emit('ADD', l, l, one)
+        code.emit('LT', x, l, hn); code.emit('JF', x, dend)
+        s = reg('MOVE', l); r = reg('ADD', l, one)
+        code.emit('LT', x, r, hn); code.emit('JF', x, nor)
+        tr = code.label(); less(r, l, tr, nor)
+        code.place(tr); code.emit('MOVE', s, r)
+        code.place(nor); less(s, c, sw, dend)
+        code.place(sw); swap(s, c); code.emit('MOVE', c, s); code.emit('JMP', down)
+        code.place(dend)
+        # stale entry: t[i] has improved since it was queued
+        cur = reg('IDX', t, i); code.emit('LT', x, cur, k); code.emit('JT', x, main)
+        code.emit('EQ', x, calls, m.reg); code.emit('JT', x, bound); code.emit('ADD', calls, calls, one)
+        cs = reg('CALL', gc.reg, [t, k, i])
+        cn = reg('LEN', cs); cj = reg('LINT', 0)
+        ctop, cend = code.label(), code.label(); code.place(ctop)
+        code.emit('LT', x, cj, cn); code.emit('JF', x, cend)
+        ce = reg('IDX', cs, cj)
+        offer(reg('GET', ce, self.const('k')), reg('GET', ce, self.const('i')))
+        code.emit('ADD', cj, cj, one); code.emit('JMP', ctop); code.place(cend)
+        code.emit('LINT', cs, 0); code.emit('LINT', ce, 0)
+        code.emit('JMP', main)
+        code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
+        code.emit('LINT', hk, 0); code.emit('LINT', hs, 0); code.emit('LINT', hi, 0)
+        return R(t, st, t0.F | q0.F | m.F | gc.F | {'Oob', 'Bound'}, t0.E | q0.E | m.E | gc.E)
     def b_sort(self, e, sc):
         self.need_args(e, 2)
         kv = self.fnarg(e.args[0], sc); xs = self.expr(e.args[1], sc)
@@ -1400,6 +1526,12 @@ class Compiler:
         if want and kind != want: self.err(pos, f"expected a {want} device, got {kind}")
         return kind
     def x_observe(self, e, sc):
+        if e.dev == 'File':                     # @File[path]: one atomic read of the whole file (opcode 73)
+            if len(e.sel) != 1: self.err(e.pos, "@File[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
+            return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
         kind = self.device(e.dev, sc, e.pos)
         code = sc.code
         if kind == 'Rnd':

@@ -73,6 +73,8 @@ OPS = {
     'BXOR': (70, 'rrr'),
     'SHL': (71, 'rrr'),
     'SHR': (72, 'rrr'),
+    'FREAD': (73, 'rr'),
+    'SLICE': (74, 'rrrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -87,7 +89,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'dcaaaae4c6b8a497eb04fbb07e47660fe80356c964d9d114c422446c09baeb02'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = '6753d1e3e2a075567e77d687da9cbb8cc582482caa45dfd7f1737aeedffeec97'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -131,9 +133,11 @@ BUILTINS = frozenset({
     'sample',
     'scan',
     'scatter',
+    'settle',
     'shl',
     'shr',
     'shuffle',
+    'slice',
     'sort',
     'until',
     'xor',
@@ -161,9 +165,11 @@ BUILTIN_SIGS = {
     'sample': ('sample(xs:Seq[T], n:N) : Seq[T]', ('Empty', 'Deny'), ('@Rnd',), ''),
     'scan': ('scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]', (), (), '[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output'),
     'scatter': ('scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]', ('Oob',), (), 'for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)'),
+    'settle': ('settle(t0:Seq[I], q0:Seq[{k:I, i:N}], g:(Seq[I], I, N) -> Seq[{k:I, i:N}], m:N) : Seq[I]', ('Oob', 'Bound'), (), 'priority-queue loop (Dijkstra, BFS, A*): offer {k, i} sets t[i] = k and queues it iff k < t[i]; pop the smallest key (ties first in, first out), skip stale, offer g(t, k, i); at most m calls of g; the loop owns its table and heap (compiler-only)'),
     'shl': ('shl(a:I, k:N) : I', (), (), 'a * 2^k; N if a is N'),
     'shr': ('shr(a:I, k:N) : I', (), (), 'floor(a / 2^k), so shr(-1, k) = -1; N if a is N'),
     'shuffle': ('shuffle(xs:Seq[T]) : Seq[T]', ('Deny',), ('@Rnd',), ''),
+    'slice': ('slice(xs:Seq[T], a:I, b:I) : Seq[T]', (), (), "the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a"),
     'sort': ('sort(key:T -> K, xs:Seq[T]) : Seq[T]', (), (), ''),
     'until': ('until(p:S -> B, step:S -> S, s0:S, m:N) : S', ('Bound',), (), ''),
     'xor': ('xor(a:I, b:I) : I', (), (), "bitwise exclusive or, infinite two's complement; N if both are N"),
@@ -174,6 +180,7 @@ FORMS = [
     ('@Rnd[n]', '@Rnd[n:N] : Bytes', ('Deny',), ('@Rnd',), ''),
     ('@scr0[...]', '@scr0[x0..x1, y0..y1] : Seq[Rgb]; @scr0[x, y] : Rgb; @scr0.w, @scr0.h : N', ('Deny',), ('@Scr',), ''),
     ('>Out', '>Out text:Text : Unit', ('Io',), ('>Out',), ''),
+    ('@File[path]', '@File[path:Text] : Text', ('Deny', 'Io', 'Parse'), ('@File',), 'one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)'),
     ('>File[path]', '>File[path:Text] text:Text : Unit', ('Io', 'Deny'), ('>File',), ''),
     ('enc/dec', 'enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text', ('Parse',), (), '!Parse from dec only'),
 ]

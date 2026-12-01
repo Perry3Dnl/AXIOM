@@ -211,7 +211,8 @@ def challenge_programs():
         'euler-72': ['e72phi(200)', '[e72count(n) | n <- 0..50]'],
         'euler-78': ['e78table(1000, 300)'],
         'euler-301': ['[e301count(n) | n <- 0..300]', '[e301lose(n) | n <- 0..300]', 'e301(30)', 'e301brute(70000)'],
-        'euler-639': None, 'euler-684': None,
+        'euler-83': ['e83min(e83grid(e83rows("131,673,234\\n201,96,342\\n630,803,746\\n")))'],
+        'euler-639': None, 'euler-684': None, 'euler-59': None,   # 59 reads files; 639/684 have own drivers
     }
     out = []
     for d in sorted((ROOT / 'challenges').iterdir()):

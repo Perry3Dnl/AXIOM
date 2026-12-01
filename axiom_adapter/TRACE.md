@@ -2,7 +2,7 @@
 
 Status: implemented and executed on Linux (2026-12-01). Windows: compiled into `build_windows.cmd`, not built or run.
 
-A program's only contact with the world is the `AxHost` services: `>Out`, `@Rnd`, `@In.line`, `@In.secret`, `>File`, the `Scr` observation, and the clock read by time budgets (`@Clock`). `axiom_trace.c` wraps those services:
+A program's only contact with the world is the `AxHost` services: `>Out`, `@Rnd`, `@In.line`, `@In.secret`, `>File`, `@File`, the `Scr` observation, and the clock read by time budgets (`@Clock`). `axiom_trace.c` wraps those services:
 
 - **Record**: run the program against the real devices and write each service call, with everything the device answered, to a trace file.
 - **Replay**: run the program again and answer each service call from the trace, in order, without touching any device. Output is still shown on stdout so you can see it, but the recording decides the result.
@@ -36,6 +36,7 @@ rnd <ok 0|1> <n> <bytes, n of them if ok>    entropy (n = 0 is the authorization
 line <r -1|0|1> <bytes if r = 1>             read_line: 1 line, 0 end of input, -1 unavailable
 secret <r> <bytes>  |  secret 1 * <length>   read_secret; the second form is redacted
 file <r -1|0|1> <path bytes> <content bytes> write_file: 1 ok, 0 I/O failure, -1 denied
+fread <r -1|0|1> <path bytes> <bytes if r = 1> read_file (@File[path]): the whole content; replay returns it and never reads the disk
 sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end

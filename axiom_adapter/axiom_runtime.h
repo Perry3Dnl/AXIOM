@@ -58,6 +58,10 @@ typedef struct {
     int (*mb_open)(void *, uint32_t role, uint32_t size, const unsigned char schema[16], uint32_t corr, uint32_t *handle);
     int (*mb_send)(void *, uint32_t handle, const unsigned char *, size_t);
     int (*mb_recv)(void *, uint32_t handle, unsigned char *, size_t capacity, size_t *n);
+    /* read_file: the whole file at path (UTF-8, NUL-free) into a malloc'ed buffer, as one atomic read.
+       1 ok, 0 I/O failure (missing, a directory, unreadable), -1 denied. Kept last so positional
+       initializers of older hosts stay valid (missing = NULL = !Deny). */
+    int (*read_file)(void *context, const char *path, unsigned char **bytes, size_t *length);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
 enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };   /* 7 reserved for Net (#9) */
