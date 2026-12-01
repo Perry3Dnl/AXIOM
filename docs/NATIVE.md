@@ -29,15 +29,27 @@ translated functions. A kind analysis over the bytecode must prove the kind of e
 | record of these, e.g. `{free: N, total: N}` | its fields as separate int64 values; nothing is allocated |
 | function value created in native code, e.g. `x -> x.k + n` | its target is known statically; its captures are separate values, and a call of it is a direct call |
 | range `a..b by k` | (first, step, count); `len` and indexing are arithmetic; no list is built |
+| sequence argument (`Seq[I]` passed in by the interpreter) | one pointer to a read-only descriptor of the engine's packed table (bytes, int64, bits or a range); `len` and indexing (out of range bails) only |
 
 Parameter and result kinds come from the body's own uses and from the translated callers. So the loop
 that `until`, `fold` or a comprehension compiles to, together with its lambdas and its record state, runs
 as plain machine code: GPT's `until` version of N-Queens allocates nothing natively.
 
-The engine enters native code only at functions whose parameters and result are integers or Booleans.
-Functions that take or return records or function values are only called from other native code.
+The engine enters native code at functions whose parameters are integers, Booleans or sequences, and
+whose result is an integer, a Boolean or a range. A sequence parameter is inferred when the body indexes
+it or takes its length and nothing else gives it a kind, and only in **loop-free** functions (per-element
+callbacks: a `scatter` step that looks up `ps[q]` and returns `o[q]..hi by p`, a comprehension body).
+A loop over a whole table stays interpreted, where the VM already runs its common shapes fused over the
+packed storage (a byte or bit `sum`, a constant scatter). At entry the engine passes a sequence only if
+its storage is packed (byte, int64, bit or range); a generic table (big integers, text, records) is
+interpreted. The table is borrowed: the caller holds it and native code neither writes nor allocates.
+A range result is built by the engine exactly as RANGE builds it (same storage, same cells); such a
+function counts as allocating, so it is not entered while cells are observed. A parameter the body never
+reads is accepted with any value (`'x'`). Functions that take or return records or function values are
+only called from other native code. Library ABI 3 (`axiom_native.h`): parameter kinds `s`/`x`, result
+kind `r` in `ctx->out`.
 
-Not translated (yet): sequences other than ranges (`[...]`, `++`, `grow`, `scatter` tables), text,
+Not translated (yet): building or writing sequences (`[...]`, `++`, `grow`, `scatter` tables), text,
 `==` on records, effects, failure matching inside the function (`try`; the caller can still match a
 failure: see below), `cost`, `budget`, rationals.
 

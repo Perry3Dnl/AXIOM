@@ -16,9 +16,9 @@ def checked(cmd):
     p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, (cmd,p.stderr,p.stdout)
 
-def run(bc, lib, compact, fill, fusion, native):
+def run(bc, lib, compact, fill, fusion, native, bits=True):
     env = dict(os.environ)
-    for var,enabled in (("AXIOM_VM_NO_COMPACT",compact),("AXIOM_VM_NO_FILL",fill),("AXIOM_VM_NO_FUSION",fusion)):
+    for var,enabled in (("AXIOM_VM_NO_COMPACT",compact),("AXIOM_VM_NO_FILL",fill),("AXIOM_VM_NO_FUSION",fusion),("AXIOM_VM_NO_BITS",bits)):
         env.pop(var,None)
         if not enabled: env[var]="1"
     env.pop("AXIOM_NATIVE_STATS",None)
@@ -32,10 +32,11 @@ def verify(tmp,name,source,expected=None,success=True):
     checked([sys.executable,ROOT/"compiler/axc.py",src,"-o",bc])
     checked([sys.executable,ROOT/"compiler/axnative.py",bc,"-o",lib])
     base=run(bc,lib,False,False,False,False)
-    for compact,fill,fusion in ((False,False,True),(True,False,False),(True,False,True),(True,True,True)):
+    for compact,fill,fusion,bits in ((False,False,True,True),(True,False,False,True),(True,False,True,True),
+                                     (True,True,True,False),(True,True,True,True)):
         for native in (False,True):
-            out=run(bc,lib,compact,fill,fusion,native)
-            assert out==base,(name,compact,fill,fusion,native,base,out)
+            out=run(bc,lib,compact,fill,fusion,native,bits)
+            assert out==base,(name,compact,fill,fusion,native,bits,base,out)
     if success:
         assert base[0]==0,(name,base)
         if expected is not None:assert json.loads(base[1])==expected,(name,base,expected)
@@ -95,6 +96,52 @@ main =
   z = scatter([1 | i<-0..10],[1],(t,x) -> 0..11 by 1,(v,x) -> 0) ? !Oob -> [99] | v -> v;
   >Out enc(Json,[c.value,a,b,d,e,c.steps,c.cells,sum(z)])
 ''')
+        # 1-bit storage: a constant 0/1 fill becomes bit slots; any other value promotes it.
+        verify(tmp,"bits-fill-scatter-sum",'''
+main =
+  a = [1 | i<-0..100];
+  b = scatter([0 | i<-0..1000],[3,5,7],(t,x) -> (need x>=1 !Range; 0..1000 by x),(v,x) -> 1);
+  c = scatter([1 | i<-0..64],[1],(t,x) -> 3..60 by 1,(v,x) -> 0);
+  d = scatter([0 | i<-0..20],[1],(t,x) -> [2,9,2],(v,x) -> 1);
+  >Out enc(Json,{n: [sum(a),sum(b),sum(c),sum(d),b[0],b[1],b[999],c[2],c[3],c[60],c[61],len(b)], s: slice(d,0,10)})
+''',{'n':[101,544,7,2,1,0,1,1,0,0,1,1001],'s':[0,0,1,0,0,0,0,0,0,1]})
+        verify(tmp,"bits-promotion",'''
+main =
+  a = [0 | i<-0..40];
+  b = scatter(a,[1],(t,x) -> [5],(v,x) -> 2);
+  c = scatter(a,[1],(t,x) -> [6,7],(v,x) -> 300);
+  d = scatter(a,[1],(t,x) -> [8],(v,x) -> 0-1);
+  e = scatter(a,[1],(t,x) -> [39],(v,x) -> 123456789012345678901234567890);
+  f = [1 | i<-0..9] ++ [2];
+  g = [x == 1 | x <- [1 | i<-0..9]];
+  >Out enc(Json,{n: [sum(a),sum(b),b[5],sum(c),c[7],sum(d),d[8],e[39],sum(f)], g: g, e: [a == [0 | i<-0..40],b == a]})
+''',{'n':[0,2,2,600,300,-1,-1,123456789012345678901234567890,12],'g':[True]*10,'e':[True,False]})
+        verify(tmp,"bits-copy-on-write",'''
+main =
+  a = [1 | i<-0..200];
+  b = scatter(a,[1],(t,x) -> 0..200 by 3,(v,x) -> 0);
+  c = scatter(b,[1],(t,x) -> 1..200 by 3,(v,x) -> 0);
+  d = amend(a,0,[0,1,2],(t,s,x) -> {s: s+t[x], w: [{i: x*7, v: 0}]});
+  >Out enc(Json,{n: [sum(a),sum(b),sum(c),d.s,sum(d.t)], s: slice(c,0,6)})
+''',{'n':[201,134,67,3,198],'s':[0,0,1,0,0,1]})
+        exprs,wants=[],[]
+        brng=random.Random(20261203)
+        for _ in range(60):
+            n=brng.randrange(1,300)
+            init=brng.choice([0,1])
+            v=[init]*n
+            parts=[]
+            for _ in range(brng.randrange(1,4)):
+                a=brng.randrange(n); st=brng.randrange(1,9); val=brng.choice([0,1])
+                parts.append((a,st,val))
+                for i in range(a,n,st):v[i]=val
+            e=f"[{init} | i<-0..{n-1}]"
+            for a,st,val in parts:
+                e=f"scatter({e},[1],(t,x) -> {a}..{n-1} by {st},(v,x) -> {val})"
+            j=brng.randrange(n)
+            exprs.append(f"(t = {e}; [sum(t), t[{j}], sum(slice(t,{j},{n})), len(t)])")
+            wants.append([sum(v),v[j],sum(v[j:]),n])
+        verify(tmp,"bits-randomized-60","main = >Out enc(Json, ["+",".join(exprs)+"])",wants)
         rng=random.Random(20261202)
         exprs,wants=[],[]
         for _ in range(60):

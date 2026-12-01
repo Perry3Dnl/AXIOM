@@ -4,11 +4,10 @@ Challenge (PR #15): count primes up to 10^9–10^10 with a **segmented** sieve: 
 across segments, per-prime offsets carried from segment to segment as a second table, memory O(√n).
 Compared with a matched C program. Known values: π(10^9) = 50,847,534, π(10^10) = 455,052,511.
 
-**Status:** both AXIOM variants are correct (small-n differential against trial division at many window
-sizes, π(10^4..10^7) in the bounded run; π(10^8), π(10^9) and π(10^10) in the full run). The byte
-window reaches π(10^10) in 39 s with 4 MB peak RSS. Neither variant meets the ≤ 1.5× C target yet;
-the gaps are measured below and come down to two missing general-purpose pieces. No VM, compiler,
-opcode or native change in this directory.
+**Status:** target met. With the engine changes described below,
+π(10^10) = 455,052,511 in **11.4 s, 2.5 MB** natively, against **9.4 s** for the C bit window of the same
+size (**1.22×**) and 8.3 s for C's fastest window (1.38×). Both AXIOM variants are correct: small-n
+differential against trial division at many window sizes, interpreted and native; π(10^4..10^10).
 
 ## Method (`solver.axc`)
 
@@ -30,46 +29,43 @@ past the segment). Index 0 (the number 1) is subtracted in segment 0.
 carried offsets, window reset with a loop/`memset`, `__builtin_popcountll` for the bit window. No wheel,
 no presieve, no AXIOM code.
 
-## Results (this container: Xeon 2.1 GHz, 48 KiB L1d / 2 MiB L2 per core; single run per row at ≥ 10^9)
+## Results (this container, Xeon 2.1 GHz, 48 KiB L1d / 2 MiB L2 per core; one run per row at ≥ 10^9)
 
-| n | window | C | AXIOM | ratio | RSS AXIOM (C) |
-|---|---|---:|---:|---:|---:|
-| 10^7 | bits, 4096 words (32 KiB) | 0.011 s | 4.52 s | 410× | 5.7 MB (1.9) |
-| 10^8 | bits, 4096 words | 0.085 s | 49.4 s | 580× | 6.0 MB (1.9) |
-| 10^9 | bits, 4096 words | 1.02 s | — | | (1.9) |
-| 10^10 | bits, 4096 words | 10.5 s | — | | (1.8) |
-| 10^7 | bytes, 256 KiB | 0.013 s | 0.025 s | 1.9× | 2.0 MB (2.0) |
-| 10^8 | bytes, 256 KiB | 0.096 s | 0.336 s | 3.5× | 2.1 MB (2.0) |
-| 10^9 | bytes, 256 KiB | 1.00 s | 6.62 s | 6.6× | 2.1 MB (2.0) |
-| 10^7 | bytes, 2 MiB | 0.016 s | 0.025 s | 1.6× | 3.8 MB (3.8) |
-| 10^8 | bytes, 2 MiB | 0.134 s | 0.201 s | 1.5× | 3.9 MB (3.8) |
-| 10^9 | bytes, 2 MiB | 1.43 s | 2.48 s | 1.7× | 3.9 MB (3.8) |
-| 10^10 | bytes, 2 MiB | 15.1 s | **39.2 s** | 2.6× | 4.2 MB (3.8) |
+`segbytes` is written with one 0/1 flag per odd number. The engine stores such a table as bits
+(docs/COMPACT_SEQUENCES.md), so it is compared with the C bit window of the same number of odd numbers
+(span/64 words). "native" is `axiom-host --native` with the `axnative` library.
 
-Every row's answer matches the known π(n). Memory is O(√n) in both languages (window + base primes +
-offsets). Reproduce: `python3 benchmarks/segmented-sieve/benchmark.py` (bounded, about 1 min);
-`--full` adds 10^8–10^9; `--full --1e10` adds 10^10 (about 2 min more for C and the byte window).
+| n | window (odd numbers; bits) | C bits | AXIOM interp | AXIOM native | native / C | RSS native (C) |
+|---|---|---:|---:|---:|---:|---:|
+| 10^8 | 2^18; 32 KiB | 0.079 s | 0.217 s | 0.133 s | 1.7× | 1.8 MB (1.9) |
+| 10^8 | 2^21; 256 KiB | 0.083 s | 0.100 s | 0.090 s | 1.08× | 2.0 MB (1.9) |
+| 10^8 | 2^22; 512 KiB | 0.087 s | 0.093 s | 0.083 s | 0.95× | 2.3 MB (2.2) |
+| 10^9 | 2^18; 32 KiB | 0.81 s | 4.20 s | 2.39 s | 2.9× | 1.8 MB (1.9) |
+| 10^9 | 2^21; 256 KiB | 0.79 s | 1.31 s | 1.10 s | 1.40× | 2.0 MB (1.9) |
+| 10^9 | 2^22; 512 KiB | 0.91 s | 1.01 s | 0.86 s | 0.95× | 2.3 MB (2.2) |
+| 10^10 | 2^21; 256 KiB | 9.62 s | 20.2 s | 13.4 s | 1.39× | 2.2 MB (2.1) |
+| 10^10 | 2^22; 512 KiB | 9.39 s | 15.4 s | **11.4 s** | **1.22×** | 2.5 MB (2.3) |
 
-## Where the time goes, and what is missing
+C's best window here is 32 KiB (8.3 s at 10^10). The C byte window of the same span is slower than both
+(14.5 s and 27.5 s at 10^10). `segbits` (explicit words and masks in AXIOM code) stays 300–500× C: every
+mark is interpreted; it is kept as the program that shows why the representation belongs in the engine.
 
-1. **Per prime, per segment work is interpreted.** The marking writes are fused, but `g` (index `o[q]`
-   and `ps[q]`, build the range) and `carry` run as bytecode once per (prime, segment) pair: about
-   0.4–1 µs each. At 10^9 with a 256 KiB window that is 3,401 × 1,908 ≈ 6.5 M pairs, most of the 6.6 s;
-   the 2 MiB window cuts the pairs 8× and the ratio from 6.6× to 1.7×. At 10^10, 9,592 primes × 2,385
-   segments = 23 M pairs. `axnative` cannot take these functions because they read sequences
-   ("uses SEQ" / "indexing" in `--report`). **Missing: native realization of read-only `IDX`/`LEN` on
-   int64 and byte sequences** (a borrowed table, bounds checked, bail on anything else). General: every
-   table-driven inner function (DP, union-find, this) needs it.
-2. **No packed bit storage.** A bit window written in AXIOM today has to compute word and mask per mark
-   in bytecode (`segbits`, 400–580× C): scatter's `f` sees `(old, x)`, not the index, so marks must be
-   materialized as a list and each one takes a `g` call returning `[shr(b, 6)]`. **Missing: a 1-bit
-   physical representation for sequences whose values are 0/1**, beside the existing U8 / int64 / range
-   storage (docs/COMPACT_SEQUENCES.md): no syntax, no opcode, meaning unchanged. Then `segbytes`
-   *is* the bit-packed sieve: the fused constant scatter sets bits, the fused `sum` becomes a popcount,
-   and the window is 8× smaller (256 KiB → 32 KiB, L1-sized), which is what the C bit window gains.
-3. Smaller: a `popcount` builtin only matters if 2 is not done. The window is rebuilt per segment
-   (`[0 | i <- 0..span-1]`, bulk fill into a freed block of the same size); RSS shows no growth, so an
-   explicit in-place reset is not needed now.
+Before the engine changes (PR #64, byte slots, no native sequence reads): 39.2 s at 10^10, 2.6× C.
 
-With 1 and 2, the remaining per-pair work would be native and the marking a fused bit loop, which is the
-C program's structure; that is the path to ≤ 1.5×. They are proposals for review on #15, not changes here.
+Reproduce: `python3 benchmarks/segmented-sieve/benchmark.py` (bounded, about 2 min); `--full` adds 10^8–10^9;
+`--full --1e10` adds 10^10.
+
+## What changed in the engine, and what is left
+
+1. **Bit slots** (docs/COMPACT_SEQUENCES.md): a constant 0/1 fill stores the table as bits; any other value
+   promotes it. The fused constant scatter sets bits, the fused `sum` is a population count. No syntax, no
+   opcode, same cells. `AXIOM_VM_NO_BITS=1` is the A/B switch.
+2. **Native sequence reads** (docs/NATIVE.md, library ABI 3): a loop-free function may take a packed table
+   from the interpreter (byte, int64, bit or range; read-only, borrowed) and return a range. Here the
+   scatter step `(t, q) -> o[q]-lo .. hi-lo by ps[q]` and `carry` run natively.
+3. **Fused loops from the first iteration**: a planned loop is also entered at its test, so each prime's
+   handful of writes per segment runs no interpreted iteration.
+
+Left: per (prime, segment) pair the interpreter still runs about 20 instructions (the scatter element loop
+and the offsets comprehension) plus two native calls, about 0.3 µs; that is why small windows (32 KiB) stay
+at 1.7–2.9× C. A native or fused comprehension over a packed table would remove it.

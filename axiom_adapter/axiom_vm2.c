@@ -54,7 +54,7 @@ static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; free(o); }   /* 
 typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
 typedef struct { Obj h; AxBig v; } BigObj;
 typedef struct { Obj h; AxBig num, den; } RatObj;          /* reduced, den > 1 */
-typedef enum { SEQ_VAL, SEQ_U8, SEQ_I64, SEQ_RANGE } SeqStorage;
+typedef enum { SEQ_VAL, SEQ_U8, SEQ_I64, SEQ_RANGE, SEQ_BIT } SeqStorage;
 typedef struct {
     Obj h; size_t n, cap; Val *items;
     SeqStorage storage;
@@ -63,6 +63,8 @@ typedef struct {
 } SeqObj;
 /* Representation only; logical slots/capacity and object charges stay identical. */
 static bool compact_sequences;
+/* 1-bit slots for 0/1 tables made by a constant fill (docs/COMPACT_SEQUENCES.md); off: AXIOM_VM_NO_BITS=1. */
+static bool bit_sequences;
 typedef struct { const unsigned char *p; size_t n; } Name;
 typedef struct { Obj h; size_t n; Name *names; Val *vals; } RecObj;
 typedef struct { Obj h; uint32_t func; size_t n; Val *caps; } FnObj;
@@ -193,11 +195,45 @@ static Val seq_get(const SeqObj *s, size_t i) {
     case SEQ_U8: return mk_int(((const unsigned char*)s->packed)[i]);
     case SEQ_I64: return mk_int(((const int64_t*)s->packed)[i]);
     case SEQ_RANGE: return mk_int(range_at(s,i));
+    case SEQ_BIT: return mk_int((((const unsigned char*)s->packed)[i>>3]>>(i&7))&1);
     default: return s->items[i];
     }
 }
 static size_t seq_width(SeqStorage storage) {
     return storage==SEQ_U8 ? 1 : storage==SEQ_I64 ? sizeof(int64_t) : sizeof(Val);
+}
+/* Bytes of physical storage for cap slots (0 if it would overflow). Bit slots: 8 per byte. */
+static size_t seq_bytes(SeqStorage storage, size_t cap) {
+    if (storage==SEQ_BIT) return cap/8+1;
+    return cap>SIZE_MAX/seq_width(storage) ? 0 : cap*seq_width(storage);
+}
+static void bit_put(unsigned char *p, size_t i, bool v) {
+    if (v) p[i>>3]=(unsigned char)(p[i>>3]|(1u<<(i&7)));
+    else p[i>>3]=(unsigned char)(p[i>>3]&~(1u<<(i&7)));
+}
+/* Set bits [a, b) to v. */
+static void bit_fill(unsigned char *p, size_t a, size_t b, bool v) {
+    for (;a<b && (a&7);a++) bit_put(p,a,v);
+    if (b-a>=8) { memset(p+a/8,v?0xFF:0,(b-a)/8); a+=(b-a)/8*8; }
+    for (;a<b;a++) bit_put(p,a,v);
+}
+static unsigned popc64(uint64_t w) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (unsigned)__builtin_popcountll(w);
+#else
+    w=w-((w>>1)&UINT64_C(0x5555555555555555));
+    w=(w&UINT64_C(0x3333333333333333))+((w>>2)&UINT64_C(0x3333333333333333));
+    return (unsigned)((((w+(w>>4))&UINT64_C(0x0F0F0F0F0F0F0F0F))*UINT64_C(0x0101010101010101))>>56);
+#endif
+}
+/* Number of 1 bits in [a, b). Bits at or past the length may be stale and are never counted. */
+static uint64_t bit_count(const unsigned char *p, size_t a, size_t b) {
+    uint64_t c=0;
+    for (;a<b && (a&7);a++) c+=(p[a>>3]>>(a&7))&1;
+    for (;b-a>=64;a+=64) { uint64_t w; memcpy(&w,p+a/8,8); c+=popc64(w); }
+    for (;b-a>=8;a+=8) c+=popc64(p[a/8]);
+    for (;a<b;a++) c+=(p[a>>3]>>(a&7))&1;
+    return c;
 }
 static SeqObj *seq_new_kind(size_t cap, SeqStorage storage) {
     SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
@@ -205,7 +241,8 @@ static SeqObj *seq_new_kind(size_t cap, SeqStorage storage) {
     if (!charge(&s->h,cap?cap:1)) { drop_new(s); return NULL; }
     s->cap=cap?cap:1; s->storage=storage;
     if (storage==SEQ_RANGE) return s;
-    void *mem=calloc(s->cap,seq_width(storage));
+    size_t bytes=seq_bytes(storage,s->cap);
+    void *mem=bytes?calloc(bytes,1):NULL;
     if (!mem) { drop_new(s); return NULL; }
     if (storage==SEQ_VAL) s->items=mem; else s->packed=mem;
     return s;
@@ -215,18 +252,20 @@ static bool byte_value(Val v) { return v.k==K_INT && v.u.i>=0 && v.u.i<=255; }
 static SeqStorage seq_copy_kind(const SeqObj *s) {
     return s->storage==SEQ_RANGE ? SEQ_I64 : s->storage;
 }
-/* Promotion never changes logical capacity or cells. It is monotone: byte -> int64 -> Val;
+/* Promotion never changes logical capacity or cells. It is monotone: bit -> byte -> int64 -> Val;
    a virtual range materializes only when written. Allocation failure leaves the old value intact. */
 static bool seq_prepare(SeqObj *s, Val v) {
     if (s->storage==SEQ_VAL || (s->storage==SEQ_U8 && byte_value(v)) ||
+        (s->storage==SEQ_BIT && v.k==K_INT && (v.u.i==0 || v.u.i==1)) ||
         (s->storage==SEQ_I64 && v.k==K_INT)) return true;
-    SeqStorage kind=v.k==K_INT ? SEQ_I64 : SEQ_VAL;
-    if (s->cap>SIZE_MAX/seq_width(kind)) return false;
-    void *mem=malloc(s->cap*seq_width(kind));
+    SeqStorage kind=v.k!=K_INT ? SEQ_VAL : s->storage==SEQ_BIT && byte_value(v) ? SEQ_U8 : SEQ_I64;
+    size_t bytes=seq_bytes(kind,s->cap);
+    void *mem=bytes?malloc(bytes):NULL;
     if (!mem) return false;
     for (size_t i=0;i<s->n;i++) {
         Val x=seq_get(s,i);
         if (kind==SEQ_VAL) ((Val*)mem)[i]=x;
+        else if (kind==SEQ_U8) ((unsigned char*)mem)[i]=(unsigned char)x.u.i;
         else ((int64_t*)mem)[i]=x.u.i;
     }
     free(s->packed); s->packed=NULL;
@@ -237,18 +276,18 @@ static bool seq_prepare(SeqObj *s, Val v) {
 static bool seq_push(SeqObj *s, Val v) {
     if (!seq_prepare(s,v)) return false;
     if (s->n==s->cap) {
-        size_t width=seq_width(s->storage);
-        if (s->cap>SIZE_MAX/2/width) return false;
-        size_t cap=s->cap*2;
-        if (!cells_fit(s->cap)) return false;
-        void *bigger=realloc(s->storage==SEQ_VAL?(void*)s->items:s->packed,cap*width);
+        if (s->cap>SIZE_MAX/2) return false;
+        size_t cap=s->cap*2, bytes=seq_bytes(s->storage,cap);
+        if (!bytes || !cells_fit(s->cap)) return false;
+        void *bigger=realloc(s->storage==SEQ_VAL?(void*)s->items:s->packed,bytes);
         if (!bigger) return false;
         charge(&s->h,s->cap);
         if (s->storage==SEQ_VAL) s->items=bigger; else s->packed=bigger;
         s->cap=cap;
     }
     size_t i=s->n++;
-    if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
+    if (s->storage==SEQ_BIT) bit_put(s->packed,i,v.u.i!=0);
+    else if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
     else if (s->storage==SEQ_I64) ((int64_t*)s->packed)[i]=v.u.i;
     else s->items[i]=v;
     return true;
@@ -260,7 +299,8 @@ static bool seq_push_copy(SeqObj *s, Val v) {
 }
 static bool seq_replace(SeqObj *s, size_t i, Val v) {
     if (!seq_prepare(s,v)) return false;
-    if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
+    if (s->storage==SEQ_BIT) bit_put(s->packed,i,v.u.i!=0);
+    else if (s->storage==SEQ_U8) ((unsigned char*)s->packed)[i]=(unsigned char)v.u.i;
     else if (s->storage==SEQ_I64) ((int64_t*)s->packed)[i]=v.u.i;
     else { release(s->items[i]); s->items[i]=v; }
     return true;
@@ -775,14 +815,33 @@ int ax_native_matches(const AxNatModule *m, const unsigned char *program, size_t
 }
 void ax_native_stats(uint64_t *entries, uint64_t *bails) { *entries=nat_entries; *bails=nat_bails; }
 enum { NAT_MAX_PARAMS = 64 };
+static SeqObj *range_seq(int64_t lo, int64_t step, uint64_t count);
 static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     const AxNatFn *nf=vm->natfn[fi];
     /* Native records, closures and ranges allocate nothing; while cells are observed (cost(), a cells
        budget), a function the interpreter would allocate in is interpreted, so the counts agree. */
     if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return false;
     int64_t a[NAT_MAX_PARAMS];
+    AxNatSeq sq[NAT_MAX_PARAMS];
     for (uint32_t i=0;i<nf->nparams;i++) {
-        if (nf->params[i]=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }
+        char k=nf->params[i];
+        if (k=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }
+        else if (k=='x') a[i]=0;
+        else if (k=='s') {
+            /* Borrowed for the call: the caller's registers keep the table alive, and native code
+               neither writes nor allocates, so it cannot change while native code reads it. */
+            const SeqObj *s=as_seq(args[i]);
+            if (!s) return false;
+            AxNatSeq *d=&sq[i]; memset(d,0,sizeof *d); d->n=s->n;
+            switch (s->storage) {
+            case SEQ_U8: d->layout=AXN_SEQ_U8; d->data=s->packed; break;
+            case SEQ_I64: d->layout=AXN_SEQ_I64; d->data=s->packed; break;
+            case SEQ_BIT: d->layout=AXN_SEQ_BIT; d->data=s->packed; break;
+            case SEQ_RANGE: d->layout=AXN_SEQ_RANGE; d->lo=s->lo; d->step=s->step; break;
+            default: return false;   /* generic slots: interpreted */
+            }
+            a[i]=(int64_t)(intptr_t)d;
+        }
         else { if (args[i].k!=K_INT) return false; a[i]=args[i].u.i; }
     }
     AxNatCtx *c=&vm->nat;
@@ -792,8 +851,15 @@ static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     nat_entries++;
     if (setjmp(c->bail)) { nat_bails++; vm->natoff[fi]=1; return false; }
     int64_t r=nf->entry(c,a);
+    if (nf->result=='r') {
+        /* The interpreter would build this same range (RANGE): same storage, same cells. If that
+           allocation fails, nothing is kept and the interpreter runs the call (and meets it itself). */
+        if (c->out[2]<0 || (uint64_t)c->out[2]>MAX_SEQ) return false;
+        SeqObj *s=range_seq(c->out[0],c->out[1],(uint64_t)c->out[2]);
+        if (!s) return false;
+        *ret=seq_val(s);
+    } else *ret = nf->result=='b' ? mk_bool(r!=0) : mk_int(r);
     vm->steps=vm->next_check-1-c->left;
-    *ret = nf->result=='b' ? mk_bool(r!=0) : mk_int(r);
     return true;
 }
 
@@ -821,21 +887,32 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
         /* Constant comprehension over a virtual range. All input elements are scalar;
            reserve exactly the capacity ordinary PUSH doubling would reach. */
         SeqObj *out=as_seq(R(l->acc));
-        if (!vm->fill || seq->storage!=SEQ_RANGE || !out || out==seq ||
-            out->h.rc!=1 || out->storage!=SEQ_U8 || l->literal<0 || l->literal>255 ||
-            n-i>SIZE_MAX-out->n) return;
+        if (!vm->fill || seq->storage!=SEQ_RANGE || !out || out==seq || out->h.rc!=1 ||
+            (out->storage!=SEQ_U8 && out->storage!=SEQ_BIT) || l->literal<0 || l->literal>255 ||
+            (out->storage==SEQ_BIT && l->literal>1) || n-i>SIZE_MAX-out->n) return;
         size_t need=out->n+n-i, cap=out->cap;
         while (cap<need) {
             if (cap>SIZE_MAX/2 || cap>UINT32_MAX/2) return;
             cap*=2;
         }
-        if (cap>out->cap) {
-            if (cap-out->cap>UINT32_MAX-out->h.cells || !cells_fit(cap-out->cap)) return;
-            void *mem=realloc(out->packed,cap);
+        /* A 0/1 fill of a byte table holding only 0/1 so far becomes a bit table (representation
+           only: same slots, same cells). */
+        bool to_bits=bit_sequences && out->storage==SEQ_U8 && l->literal<=1;
+        for (size_t j=0;to_bits && j<out->n;j++) to_bits=((unsigned char*)out->packed)[j]<=1;
+        if (cap>out->cap && (cap-out->cap>UINT32_MAX-out->h.cells || !cells_fit(cap-out->cap))) return;
+        if (to_bits) {
+            unsigned char *mem=calloc(seq_bytes(SEQ_BIT,cap),1);
+            if (!mem) return;
+            for (size_t j=0;j<out->n;j++) bit_put(mem,j,((unsigned char*)out->packed)[j]!=0);
+            free(out->packed); out->packed=mem; out->storage=SEQ_BIT;
+            if (cap>out->cap) { charge(&out->h,cap-out->cap); out->cap=cap; }
+        } else if (cap>out->cap) {
+            void *mem=realloc(out->packed,seq_bytes(out->storage,cap));
             if (!mem) return;
             charge(&out->h,cap-out->cap); out->cap=cap; out->packed=mem;
         }
-        memset((unsigned char*)out->packed+out->n,(unsigned char)l->literal,n-i);
+        if (out->storage==SEQ_BIT) bit_fill(out->packed,out->n,need,l->literal!=0);
+        else memset((unsigned char*)out->packed+out->n,(unsigned char)l->literal,n-i);
         out->n=need;
         SET(l->item,seq_get(seq,n-1)); SET(l->value,mk_int(l->literal));
         SET(l->index,mk_int((int64_t)n)); SET(l->cond,mk_bool(false));
@@ -853,6 +930,18 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
             table->storage==SEQ_RANGE) return;
         Val value=mk_int(callee->literal);
         if (table->storage==SEQ_U8 && !byte_value(value)) return;
+        if (table->storage==SEQ_BIT && value.u.i!=0 && value.u.i!=1) return;
+        if (seq->storage==SEQ_RANGE && table->storage==SEQ_BIT) {
+            int64_t first=range_at(seq,i), final=range_at(seq,n-1);
+            if (first>=0 && final>=first && (uint64_t)final<table->n) {
+                unsigned char *p=table->packed;
+                last=mk_int(final); lastold=seq_get(table,(size_t)final);
+                if (seq->step==1) bit_fill(p,(size_t)first,(size_t)final+1,value.u.i!=0);
+                else if (value.u.i) for (size_t j=(size_t)first,e=(size_t)final,st=(size_t)seq->step;j<=e;j+=st) p[j>>3]=(unsigned char)(p[j>>3]|(1u<<(j&7)));
+                else for (size_t j=(size_t)first,e=(size_t)final,st=(size_t)seq->step;j<=e;j+=st) p[j>>3]=(unsigned char)(p[j>>3]&~(1u<<(j&7)));
+                i=n;
+            }
+        }
         if (seq->storage==SEQ_RANGE && table->storage==SEQ_U8) {
             /* Monotone positive range; checking both endpoints proves every index in bounds.
                Range indices are unique, so the last old value can be read before the writes. */
@@ -871,6 +960,7 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
             Val old=seq_get(table,(size_t)k.u.i);
             if (old.k!=K_INT) break;
             if (table->storage==SEQ_U8) ((unsigned char*)table->packed)[(size_t)k.u.i]=(unsigned char)value.u.i;
+            else if (table->storage==SEQ_BIT) bit_put(table->packed,(size_t)k.u.i,value.u.i!=0);
             else if (table->storage==SEQ_I64) ((int64_t*)table->packed)[(size_t)k.u.i]=value.u.i;
             else table->items[(size_t)k.u.i]=value;
             last=k; lastold=old;
@@ -888,6 +978,9 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
             for (size_t j=i;j<n;j++) sum+=p[j];
             total+=(int64_t)sum; last=mk_int(p[n-1]); i=n;
         }
+        if (seq->storage==SEQ_BIT && total<=INT64_MAX-(int64_t)(n-i)) {
+            total+=(int64_t)bit_count(seq->packed,i,n); last=seq_get(seq,n-1); i=n;
+        }
         for (;i<n;i++) {
             Val x=seq_get(seq,i);
             if (x.k!=K_INT) break;
@@ -904,6 +997,15 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
     if (i==n) *pc=l->end;
 }
 
+/* lo, lo+step, ... (count items): the RANGE instruction's sequence. */
+static SeqObj *range_seq(int64_t lo, int64_t step, uint64_t count) {
+    SeqObj *s=seq_new_kind((size_t)count,compact_sequences?SEQ_RANGE:SEQ_VAL);
+    if (!s) return NULL;
+    s->lo=lo; s->step=step;
+    if (s->storage==SEQ_RANGE) s->n=(size_t)count;
+    else for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(range_at(s,(size_t)i));
+    return s;
+}
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
     if (nargs!=f->nparams) return bad_type(vm);
@@ -944,7 +1046,15 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    x=arith(vm,OP_SUB,mk_int(0),R(a),&v); if (x!=X_OK) goto out; SET(d,v); break; }
         case 12: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); bool err=false; bool e=equal(R(a),R(b),&err);
                    if (err) { x=oom(vm); goto out; } SET(d,mk_bool(e)); break; }
-        case 13: case 14: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); bool ok;
+        case 13: case 14: {
+                   /* A planned loop's test, reached by falling into the loop (its first iteration):
+                      run the fused loop from here rather than after one interpreted iteration. */
+                   if (op==13 && f->loops) {
+                       const unsigned char *at=pc-1, *to=at;
+                       fast_loop(vm,f,regs,&to,here);
+                       if (to!=at) { pc=to; break; }
+                   }
+                   uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); bool ok;
                    int c=order(R(a),R(b),&ok); if (!ok) { x=bad_type(vm); goto out; }
                    SET(d,mk_bool(op==13 ? c<0 : c<=0)); break; }
         case 15: { uint64_t d=rd(&pc), a=rd(&pc); if (R(a).k!=K_BOOL) { x=bad_type(vm); goto out; } SET(d,mk_bool(!R(a).u.b)); break; }
@@ -998,11 +1108,8 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                        if (q>=MAX_SEQ) { x=too_big(vm,q==UINT64_MAX?UINT64_MAX:q+1); goto out; }
                        count=q+1;
                    }
-                   SeqObj *s=seq_new_kind((size_t)count,compact_sequences?SEQ_RANGE:SEQ_VAL);
+                   SeqObj *s=range_seq(lo,step,count);
                    if (!s) { x=oom(vm); goto out; }
-                   s->lo=lo; s->step=step;
-                   if (s->storage==SEQ_RANGE) s->n=(size_t)count;
-                   else for (uint64_t i=0;i<count;i++) s->items[s->n++]=mk_int(range_at(s,(size_t)i));
                    SET(d,seq_val(s)); break; }
         case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_obj(sizeof(RecObj),K_REC);
                    if (r && !charge(&r->h,n)) { drop_new(r); r=NULL; }
@@ -1613,6 +1720,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
     const char *no_fill=getenv("AXIOM_VM_NO_FILL");
     vm.fill=!(no_fill && !strcmp(no_fill,"1"));
+    const char *no_bits=getenv("AXIOM_VM_NO_BITS");
+    bit_sequences=!(no_bits && !strcmp(no_bits,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
