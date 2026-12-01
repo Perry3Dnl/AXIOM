@@ -214,6 +214,23 @@ static AXN_NORETURN void axn_bail(AxNatCtx *c) { longjmp(c->bail, 1); }
 #define AXN_ENTER(c, depth) do { \
     if (AXN_UNLIKELY(AXN_FRAME() < (c)->stack_limit || (depth) > (c)->max_depth || (c)->left-- == 0)) axn_bail(c); \
 } while (0)
+/* Entry of a function on a call cycle: depth (which also bounds the stack, see axn_room) and one step.
+   md covers the chain of acyclic functions it may call before the next checked entry, so those need no
+   depth check (an early bail is always allowed). */
+#define AXN_ENTER_CHECKED(c, depth, md) do { \
+    if (AXN_UNLIKELY((depth) + (md) > (c)->max_depth || (c)->left-- == 0)) axn_bail(c); \
+} while (0)
+/* Every native frame takes at most AXN_MAX_FRAME bytes (a conservative bound computed per library),
+   and every native call is one level deeper. So at the engine's entry, lowering max_depth to what the
+   remaining stack budget can hold makes the depth check also the stack check. */
+static void axn_room(AxNatCtx *c) {
+    uintptr_t fr = AXN_FRAME();
+    if (AXN_UNLIKELY(fr <= c->stack_limit)) axn_bail(c);
+    uintptr_t room = (fr - c->stack_limit) / AXN_MAX_FRAME;
+    if (room < (uintptr_t)(c->max_depth - c->depth)) c->max_depth = c->depth + (uint32_t)room;
+}
+/* A function on no call cycle: only its step (its depth and stack were checked above it). */
+#define AXN_ENTER_STEP(c) do { if (AXN_UNLIKELY((c)->left-- == 0)) axn_bail(c); } while (0)
 /* A backward jump is a step. */
 #define AXN_STEP(c) do { if (AXN_UNLIKELY((c)->left-- == 0)) axn_bail(c); } while (0)
 
@@ -247,6 +264,13 @@ static inline int64_t axn_shr(AxNatCtx *c, int64_t a, int64_t k) {
     if (AXN_UNLIKELY(k < 0)) axn_bail(c);
     return k >= 63 ? (a < 0 ? -1 : 0) : (a >> k);
 }
+/* Forms with the check removed, used only where value ranges prove it can never fire (see Ranges). */
+static inline int64_t axn_idivp(int64_t a, int64_t b) { int64_t q = a / b, r = a % b; if (r < 0) q -= 1; return q; }
+static inline int64_t axn_modp(int64_t a, int64_t b) { int64_t r = a % b; if (r < 0) r += b; return r; }
+static inline int64_t axn_shlu(int64_t a, int64_t k) { return (int64_t)((uint64_t)a << k); }
+/* The low 64 bits of a * 2^k, for a shift whose only use is a band with a value >= 0. */
+static inline int64_t axn_shlm(int64_t a, int64_t k) { return k >= 64 ? 0 : (int64_t)((uint64_t)a << k); }
+static inline int64_t axn_shru(int64_t a, int64_t k) { return k >= 63 ? (a < 0 ? -1 : 0) : (a >> k); }
 static inline int64_t axn_asn(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0)) axn_bail(c); return a; }
 static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 || a > 255)) axn_bail(c); return a; }
 /* a..b by k as (first, step, count), as RANGE: k <= 0 is !Range; more than 2^28 items is the
@@ -308,11 +332,15 @@ class Analysis:
                 for at, e, a in f.ins:
                     if e['name'] == 'MOVE' and a[1] in origin:
                         origin.setdefault(a[0], set()).update(origin[a[1]])
+            f.structural = set()
             for at, e, a in f.ins:
                 for reg, want in reads(e['name'], a):
                     if want is not None and reg in origin:
                         for p in origin[reg]:
                             f.hint[p] = join(f.hint[p], want)
+                # read as a record, function value or range: never an integer
+                if e['name'] in ('GET', 'CALL', 'LEN', 'IDX') and a[1] in origin:
+                    f.structural |= origin[a[1]]
 
     def run(self):
         self.screen()
@@ -333,7 +361,12 @@ class Analysis:
                 for scope in ('entries', 'all'):
                     for f in self.funcs:
                         if f.ok and BOT in f.params and (scope == 'all' or f.index not in referenced):
-                            f.params = [I if p == BOT else p for p in f.params]
+                            if any(k == BOT and p in f.structural for p, k in enumerate(f.params)):
+                                # a record or function value nothing native passes in: not an
+                                # integer, so not translatable (and it must not spread kinds)
+                                self.reject(f, 'a structured parameter no native caller passes')
+                            else:
+                                f.params = [I if p == BOT else p for p in f.params]
                             changed = True
                     if changed:
                         break
@@ -523,6 +556,498 @@ class Analysis:
         return True
 
 
+# ---------------------------------------------------------------- value ranges
+# An interval [lo, hi] for every int64 slot, by abstract interpretation over the translated functions.
+# A check is dropped only where the exact result is proven to lie in int64 (or a shift count is proven
+# in 0..62): the C operation then computes the exact result, so nothing can differ from the checked
+# code. Parameters of functions the engine may enter get the whole int64 range; others get the union of
+# what their native callers pass. Widening (a bound that moves goes to the int64 limit) ends the fixpoint.
+
+FULL = (INT64_MIN, INT64_MAX)
+BOOL = (0, 1)
+
+
+def ijoin(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return (min(a[0], b[0]), max(a[1], b[1]))
+
+
+def iwiden(old, new):
+    """Join, but a bound that moves jumps: a lower bound to 1, 0 or the int64 limit (the first of those
+    below it), an upper bound to the int64 limit. So every chain of widenings is short."""
+    if old is None or new is None:
+        return new if old is None else old
+    j = ijoin(old, new)
+    lo = old[0] if j[0] >= old[0] else max(t for t in (1, 0, INT64_MIN) if t <= j[0])
+    return (lo, old[1] if j[1] <= old[1] else INT64_MAX)
+
+
+def coarse(r):
+    """The range an engine entry checks: only the sign part (>= 1, >= 0, or anything), so that the
+    interpreter's own calls with other values of the same sign still run natively."""
+    if r is None:
+        return None
+    return (max(t for t in (1, 0, INT64_MIN) if t <= r[0]), INT64_MAX)
+
+
+def fits(lo, hi):
+    return INT64_MIN <= lo and hi <= INT64_MAX
+
+
+def clip(lo, hi):
+    return (max(lo, INT64_MIN), min(hi, INT64_MAX))
+
+
+def bitspan(hi):
+    """Smallest 2^k - 1 >= hi, for hi >= 0."""
+    return (1 << max(hi, 0).bit_length()) - 1
+
+
+def entered_by_engine(f):
+    return f.nparams <= MAX_PARAMS and all(p in (I, B) for p in f.params) and f.ret in (I, B)
+
+
+def slot_ranges(k):
+    """The ranges a value of kind k may have, one per slot, knowing nothing else."""
+    if k == B:
+        return [BOOL]
+    if k == RNG:
+        return [FULL, (1, INT64_MAX), (0, MAX_SEQ)]
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return [x for _, v in k[1] for x in slot_ranges(v)]
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return [x for v in k[2] for x in slot_ranges(v)]
+    return [FULL]
+
+
+class Ranges:
+    def __init__(self, native, consts):
+        self.native, self.consts = native, consts
+        self.by_index = {f.index: f for f in native}
+        called = {a[1] for f in native for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+        for f in native:
+            # Parameter slot ranges: the union of what native callers pass. A function no native code
+            # calls gets the whole range. One that is also entered by the engine checks on entry that
+            # its arguments lie in these ranges, and bails otherwise (see gen_wrapper).
+            f.pr = [None] * sum(nslots(k) for k in f.params)
+            if f.index not in called:
+                f.pr = [x for k in f.params for x in slot_ranges(k)]
+            f.rr = None                                         # result slot ranges
+            f.safe = set()                                      # instruction positions needing no check
+            self.masked_shifts(f)
+
+    def run(self):
+        for _ in range(200):
+            changed = False
+            for f in self.native:
+                changed |= self.flow(f, final=False)
+            if not changed:
+                break
+        else:                      # no fixpoint: claim nothing
+            return
+        for f in self.native:
+            self.flow(f, final=True)
+
+    def masked_shifts(self, f):
+        uses, defs = {}, {}
+        for k, (at, e, a) in enumerate(f.ins):
+            for reg, _ in reads(e['name'], a):
+                uses.setdefault(reg, []).append(k)
+            d = writes(e['name'], a)
+            if d is not None:
+                defs.setdefault(d, []).append(k)
+        f.mask_cand = {}
+        for k, (at, e, a) in enumerate(f.ins):
+            if e['name'] == 'SHL' and len(defs.get(a[0], [])) == 1 and len(uses.get(a[0], [])) == 1:
+                u = uses[a[0]][0]
+                ue, ua = f.ins[u][1]['name'], f.ins[u][2]
+                if ue == 'BAND' and (ua[1] == a[0]) != (ua[2] == a[0]):
+                    f.mask_cand[k] = (u, ua[2] if ua[1] == a[0] else ua[1])
+
+    def flow(self, f, final):
+        ins, K = f.ins, f.regkind
+        pos = {at: k for k, (at, e, a) in enumerate(ins)}
+        if any(x is None for x in f.pr):
+            return False           # not reached from anything yet
+        init, off = {}, 0
+        for p in range(f.nparams):
+            n = nslots(f.params[p])
+            init[p] = list(f.pr[off:off + n])
+            off += n
+        for r, k in K.items():
+            if r >= f.nparams:
+                init[r] = [None] * nslots(k)     # unset: reading it bails, so no value to cover
+        states = [None] * len(ins)
+        facts = [None] * len(ins)  # Boolean register -> the comparison it holds, while its operands hold
+        states[0] = init
+        facts[0] = {}
+        work = [0]
+        changed = False
+        operand = {}               # final: instruction -> the ranges of its operands
+
+        def grow_params(g, vals):
+            nonlocal changed
+            new = [iwiden(o, v) for o, v in zip(g.pr, vals)]
+            if entered_by_engine(g):
+                new = [coarse(x) for x in new]
+            if new != g.pr:
+                g.pr = new
+                changed = True
+
+        while work:
+            k = work.pop()
+            st = {r: list(v) for r, v in states[k].items()}
+            fa = dict(facts[k])
+            at, e, a = ins[k]
+            n = e['name']
+            g1 = lambda r: st[r][0] if r in st and st[r] else FULL     # None: not known yet
+            res = None
+            if n == 'LINT':
+                v = a[1]
+                res = [(v, v)] if INT64_MIN <= v <= INT64_MAX else [FULL]
+            elif n == 'LBOOL':
+                res = [(1, 1) if a[1] else (0, 0)]
+            elif n in ('EQ', 'LT', 'LE', 'NOT', 'EVEN'):
+                res = [BOOL]
+            elif n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI'):
+                x = g1(a[1])
+                y = g1(a[2]) if n in ARITH else None
+                low = None
+                if n == 'SUB' and x is not None and y is not None:
+                    rel = fa.get('rel', frozenset())
+                    if ('LE', a[2], a[1]) in rel or ('LT', a[2], a[1]) in rel:   # y <= x: x - y >= 0
+                        low = 1 if ('LT', a[2], a[1]) in rel else 0
+                if final:
+                    operand[k] = (x, y, low)
+                res = [self.arith(f, k, n, x, y)]
+                if low is not None and res[0] is not None and res[0][1] >= low:
+                    res = [(max(res[0][0], low), res[0][1])]
+            elif n == 'MOVE':
+                res = list(st.get(a[1], slot_ranges(K[a[0]])))
+            elif n == 'REC':
+                src = {self.consts[c]: r for c, r in a[1]}
+                res = [x for name, _ in K[a[0]][1] for x in st.get(src[name], slot_ranges(K[src[name]]))]
+            elif n == 'GET':
+                o, fk = field(K[a[1]], self.consts[a[2]])
+                res = st[a[1]][o:o + nslots(fk)]
+            elif n == 'CLOS':
+                res = [x for r in a[2] for x in st[r]]
+            elif n in ('CALLF', 'CALL'):
+                if n == 'CALLF':
+                    g, pre = self.by_index[a[1]], []
+                else:
+                    g, pre = self.by_index[K[a[1]][1]], list(st[a[1]])
+                args = pre + [x for r in a[2] for x in st[r]]
+                if not final:
+                    grow_params(g, args)
+                if g.rr is not None:
+                    res = list(g.rr)
+                elif final:
+                    res = slot_ranges(g.ret)       # never returns: no claims
+                else:
+                    res = [None] * nslots(g.ret)   # not known yet (optimistic, as the kinds)
+            elif n == 'RANGE':
+                lo, st_ = g1(a[1]), g1(a[3])
+                res = [lo, None if st_ is None else (max(st_[0], 1), max(st_[1], 1)), (0, MAX_SEQ)]
+            elif n == 'LEN':
+                res = [(0, MAX_SEQ)]
+            elif n == 'IDX':
+                res = [FULL]
+            elif n == 'RET':
+                if not final:
+                    new = list(st[a[0]]) if f.rr is None else [iwiden(o, v) for o, v in zip(f.rr, st[a[0]])]
+                    if new != f.rr:
+                        f.rr = new
+                        changed = True
+            d = writes(n, a)
+            if d is not None and d in K:
+                want = nslots(K[d])
+                st[d] = res if res is not None and len(res) == want else slot_ranges(K[d])
+                fa = {b: c for b, c in fa.items() if b == 'rel' or (b != d and d not in c[1:])}
+                if 'rel' in fa:
+                    fa['rel'] = frozenset(t for t in fa['rel'] if d not in t[1:])
+                if n in ('LT', 'LE', 'EQ') and a[1] != d and a[2] != d and K.get(a[1]) in (I, B):
+                    fa[d] = (n, a[1], a[2])
+                elif n == 'NOT' and a[1] != d:
+                    fa[d] = (n, a[1])
+            if n == 'JMP':
+                succ = [(pos[a[0]], st, fa)]
+            elif n in ('JF', 'JT'):
+                taken = n == 'JT'
+                succ = [(pos[a[1]],) + self.assume(st, fa, a[0], taken),
+                        (k + 1,) + self.assume(st, fa, a[0], not taken)]
+            elif n in ('RET', 'FAIL'):
+                succ = []
+            else:
+                succ = [(k + 1, st, fa)]
+            for s, st2, fa2 in succ:
+                if s >= len(ins):
+                    continue
+                if states[s] is None:
+                    states[s], facts[s] = st2, fa2
+                    work.append(s)
+                else:
+                    op = iwiden if s <= k else ijoin       # widen at loop heads only
+                    merged = {r: [op(o, v) for o, v in zip(states[s][r], st2[r])] for r in states[s]}
+                    mf = {b: c for b, c in facts[s].items() if b != 'rel' and fa2.get(b) == c}
+                    if 'rel' in facts[s] and 'rel' in fa2:
+                        mf['rel'] = facts[s]['rel'] & fa2['rel']
+                    if merged != states[s] or mf != facts[s]:
+                        states[s], facts[s] = merged, mf
+                        work.append(s)
+        if final:
+            for k, (x, y, low) in operand.items():
+                n = ins[k][1]['name']
+                if n == 'SUB' and low is not None and x is not None and y is not None:
+                    if fits(max(x[0] - y[1], low), x[1] - y[0]):     # y <= x is known here
+                        f.safe.add(k)
+                elif self.unchecked(f, k, n, x, y, operand):
+                    f.safe.add(k)
+        return changed
+
+    def assume(self, st, fa, reg, truth, depth=0):
+        """The state on the path where Boolean register reg is truth: narrow the ranges its comparison
+        involves. Returns (ranges, facts); never wider than before."""
+        st = {r: list(v) for r, v in st.items()}
+        if reg in st:
+            st[reg] = [(1, 1) if truth else (0, 0)]
+        c = fa.get(reg)
+        if c is None or depth > 8:
+            return st, fa
+        def get(r):
+            return st[r][0] if r in st and len(st[r]) == 1 else None
+        def put(r, lo, hi):
+            old = get(r)
+            if old is not None:
+                st[r] = [(max(old[0], lo), min(old[1], hi))]
+        if c[0] == 'NOT':
+            return self.assume(st, fa, c[1], not truth, depth + 1)
+        x, y = get(c[1]), get(c[2])
+        if x is None or y is None:
+            return st, fa
+        if c[0] == 'LT' or c[0] == 'LE':
+            e = 1 if c[0] == 'LT' else 0
+            rel = (c[0], c[1], c[2]) if truth else ('LE' if e else 'LT', c[2], c[1])
+            fa = dict(fa)
+            fa['rel'] = fa.get('rel', frozenset()) | {rel}
+            if truth:                                   # x < y (x <= y)
+                put(c[1], INT64_MIN, y[1] - e)
+                put(c[2], x[0] + e, INT64_MAX)
+            else:                                       # x >= y (x > y)
+                put(c[1], y[0] + (1 - e), INT64_MAX)
+                put(c[2], INT64_MIN, x[1] - (1 - e))
+        elif c[0] == 'EQ':
+            if truth:
+                lo, hi = max(x[0], y[0]), min(x[1], y[1])
+                put(c[1], lo, hi)
+                put(c[2], lo, hi)
+                for a_, b_ in ((c[1], y), (c[2], x)):   # a Boolean compared with a constant
+                    if b_[0] == b_[1] and a_ in fa:
+                        st, fa = self.assume(st, fa, a_, b_[0] == 1, depth + 1)
+            else:
+                for a_, b_ in ((c[1], y), (c[2], x)):
+                    if b_[0] == b_[1]:
+                        v, cur = b_[0], get(a_)
+                        if cur is not None and cur[0] == v:
+                            put(a_, v + 1, INT64_MAX)
+                        elif cur is not None and cur[1] == v:
+                            put(a_, INT64_MIN, v - 1)
+                        if a_ in fa and v in (0, 1):
+                            st, fa = self.assume(st, fa, a_, v == 0, depth + 1)
+        return st, fa
+
+    def arith(self, f, k, n, x, y):
+        """Range of the C result of instruction k (exact whenever the instruction did not bail)."""
+        if x is None or (n in ARITH and y is None):
+            return None
+        if n == 'ADD':
+            return clip(x[0] + y[0], x[1] + y[1])
+        if n == 'SUB':
+            return clip(x[0] - y[1], x[1] - y[0])
+        if n == 'MUL':
+            ps = [x[0] * y[0], x[0] * y[1], x[1] * y[0], x[1] * y[1]]
+            return clip(min(ps), max(ps))
+        if n == 'NEG':
+            return clip(-x[1], -x[0])
+        if n in ('ASN', 'ASU8'):
+            return (max(x[0], 0), min(x[1], 255 if n == 'ASU8' else INT64_MAX))
+        if n == 'ASI':
+            return x
+        if n == 'MOD':
+            return (0, y[1] - 1) if y[0] > 0 else (0, INT64_MAX)
+        if n == 'IDIV':
+            if y[0] > 0 and x[0] >= 0:
+                return (x[0] // y[1], x[1] // y[0])
+            return FULL
+        if n == 'BAND':
+            if x[0] >= 0 and y[0] >= 0:
+                return (0, min(x[1], y[1]))
+            if x[0] >= 0:
+                return (0, x[1])
+            if y[0] >= 0:
+                return (0, y[1])
+            return FULL
+        if n in ('BOR', 'BXOR'):
+            if x[0] >= 0 and y[0] >= 0:
+                return (max(x[0], y[0]) if n == 'BOR' else 0, bitspan(max(x[1], y[1])))
+            return FULL
+        if n == 'SHL':
+            if k in getattr(f, 'mask_cand', {}) and y[0] >= 0:
+                return FULL        # only bits below the mask are used (see masked_shifts)
+            # otherwise checked: a count < 0 bails, and a nonzero value shifted by 63 or more does not fit
+            lo, hi = max(y[0], 0), min(y[1], 62)
+            if lo > hi:
+                return (0, 0)
+            ps = [x[0] << lo, x[0] << hi, x[1] << lo, x[1] << hi]
+            return clip(min(ps + [0] if x[0] <= 0 <= x[1] else ps), max(ps))
+        if n == 'SHR':
+            if y[0] >= 0:
+                lo, hi = min(y[1], 63), min(y[0], 63)
+                return (min(x[0] >> lo, x[0] >> hi), max(x[1] >> lo, x[1] >> hi))
+            return FULL
+        return FULL
+
+    def unchecked(self, f, k, n, x, y, operand):
+        """True if instruction k can never bail, given its operand ranges."""
+        if x is None or (n in ARITH and y is None):
+            return False
+        if n == 'ADD':
+            return fits(x[0] + y[0], x[1] + y[1])
+        if n == 'SUB':
+            return fits(x[0] - y[1], x[1] - y[0])
+        if n == 'MUL':
+            ps = [x[0] * y[0], x[0] * y[1], x[1] * y[0], x[1] * y[1]]
+            return fits(min(ps), max(ps))
+        if n == 'NEG':
+            return x[0] > INT64_MIN
+        if n == 'ASN':
+            return x[0] >= 0
+        if n == 'ASU8':
+            return x[0] >= 0 and x[1] <= 255
+        if n in ('IDIV', 'MOD'):
+            return y[0] > 0
+        if n == 'SHL':
+            if k in getattr(f, 'mask_cand', {}):
+                u, other = f.mask_cand[k]
+                if u not in operand:
+                    return False
+                bx, by, _ = operand[u]
+                o = bx if f.ins[u][2][1] == other else by
+                return y[0] >= 0 and o is not None and o[0] >= 0
+            if y[0] >= 0 and y[1] <= 62:
+                ps = [x[0] << y[0], x[0] << y[1], x[1] << y[0], x[1] << y[1]]
+                return fits(min(ps), max(ps))
+            return False
+        if n == 'SHR':
+            return y[0] >= 0
+        return False
+
+
+
+# ---------------------------------------------------------------- entry checks
+FRAME_BYTES = 256           # stack bound per native frame, on top of 16 bytes per value slot
+
+
+def entry_checks(native):
+    """Only functions on a call cycle check depth and stack at entry. A checked entry covers the chain of
+    acyclic functions below it (at most chain_depth frames and chain_stack bytes before the next checked
+    entry); the engine's entry into an acyclic function checks its own chain. So acyclic helpers, such as
+    the lambdas of until and fold, carry no check and inline into their callers."""
+    by_index = {f.index: f for f in native}
+    edges = {}
+    for f in native:
+        out = set()
+        for at, e, a in f.ins:
+            if e['name'] == 'CALLF':
+                out.add(a[1])
+            elif e['name'] == 'CALL':
+                out.add(f.regkind[a[1]][1])
+        edges[f.index] = {g for g in out if g in by_index}
+    # Tarjan's strongly connected components (iterative)
+    index, low, on, stack, comp, counter = {}, {}, set(), [], {}, [0]
+    for root in edges:
+        if root in index:
+            continue
+        work = [(root, iter(sorted(edges[root])))]
+        index[root] = low[root] = counter[0]; counter[0] += 1
+        stack.append(root); on.add(root)
+        while work:
+            v, it = work[-1]
+            w = next(it, None)
+            if w is not None:
+                if w not in index:
+                    index[w] = low[w] = counter[0]; counter[0] += 1
+                    stack.append(w); on.add(w)
+                    work.append((w, iter(sorted(edges[w]))))
+                elif w in on:
+                    low[v] = min(low[v], index[w])
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[v])
+            if low[v] == index[v]:
+                members = []
+                while True:
+                    w = stack.pop(); on.discard(w); members.append(w)
+                    if w == v:
+                        break
+                for m in members:
+                    comp[m] = v
+    # Checked functions: enough members of each call cycle that every cycle passes through one. Named
+    # functions (direct-call targets) are preferred over lambdas, which then inline into their loops.
+    direct = {a[1] for f in native for at, e, a in f.ins if e['name'] == 'CALLF'}
+    checked = set()
+
+    def cyclic(nodes):
+        seen, done = set(), set()
+        for r in nodes:
+            if r in done:
+                continue
+            path = [(r, iter(sorted(edges[r] & nodes)))]
+            seen.add(r)
+            while path:
+                v, it = path[-1]
+                w = next(it, None)
+                if w is None:
+                    path.pop(); seen.discard(v); done.add(v)
+                elif w in seen:
+                    return True
+                elif w not in done:
+                    seen.add(w)
+                    path.append((w, iter(sorted(edges[w] & nodes))))
+        return False
+    groups = {}
+    for i in edges:
+        groups.setdefault(comp[i], set()).add(i)
+    for members in groups.values():
+        free = set(members)
+        order = sorted(members, key=lambda i: (i not in direct, i))
+        for i in order:
+            if not cyclic(free):
+                break
+            free.discard(i)
+            checked.add(i)
+    for f in native:
+        f.recursive = f.index in checked
+    for f in native:
+        f.frame = FRAME_BYTES + 16 * (sum(nslots(k) for k in f.regkind.values()) + f.nparams)
+    memo = {}
+
+    def chain(i):
+        """Frames in the longest chain of unchecked calls starting at unchecked function i."""
+        if i not in memo:
+            memo[i] = 1 + max((chain(g) for g in edges[i] if not by_index[g].recursive), default=0)
+        return memo[i]
+    for f in native:
+        if f.recursive:
+            f.chain_depth = max((chain(g) for g in edges[f.index] if not by_index[g].recursive), default=0)
+        else:
+            f.chain_depth = chain(f.index)
+
+
 # ---------------------------------------------------------------- C generation
 
 def c_lit(v):
@@ -560,7 +1085,10 @@ def gen_function(f, by_index, consts):
     flagged = sorted(r for r in f.need_def if r >= f.nparams)
     if flagged:
         out.append('    unsigned char ' + ', '.join(f'd{r} = 0' for r in flagged) + ';')
-    out.append('    AXN_ENTER(c, depth);')
+    if f.recursive:
+        out.append(f'    AXN_ENTER_CHECKED(c, depth, {f.chain_depth}u);')
+    else:
+        out.append('    (void)depth; AXN_ENTER_STEP(c);')
 
     def V(r):
         return slots(r, K[r])
@@ -596,7 +1124,10 @@ def gen_function(f, by_index, consts):
              'EQ': '({} == {})', 'LT': '({} < {})', 'LE': '({} <= {})'}
     unop = {'NEG': 'axn_neg(c, {})', 'NOT': '(!{})', 'EVEN': '(!({} & 1))', 'ASN': 'axn_asn(c, {})',
             'ASU8': 'axn_asu8(c, {})', 'ASI': '{}'}
-    for at, e, a in ins:
+    safe = {'ADD': '({} + {})', 'SUB': '({} - {})', 'MUL': '({} * {})', 'IDIV': 'axn_idivp({}, {})',
+            'MOD': 'axn_modp({}, {})', 'SHL': 'axn_shlu({}, {})', 'SHR': 'axn_shru({}, {})',
+            'NEG': '(-{})', 'ASN': '{}', 'ASU8': '{}'}
+    for k, (at, e, a) in enumerate(ins):
         n = e['name']
         if at in targets:
             out.append(f'L{at}:;')
@@ -608,9 +1139,13 @@ def gen_function(f, by_index, consts):
         elif n == 'LBOOL':
             line = assign(a[0], ['1' if a[1] else '0'])
         elif n in binop:
-            line = assign(a[0], [binop[n].format(V(a[1])[0], V(a[2])[0])])
+            form = binop[n]
+            if k in f.safe:
+                form = 'axn_shlm({}, {})' if n == 'SHL' and k in f.mask_cand else safe[n]
+            line = assign(a[0], [form.format(V(a[1])[0], V(a[2])[0])])
         elif n in unop:
-            line = assign(a[0], [unop[n].format(V(a[1])[0])])
+            form = safe[n] if k in f.safe else unop[n]
+            line = assign(a[0], [form.format(V(a[1])[0])])
         elif n == 'MOVE':
             if a[1] in flagged and a[0] in flagged:
                 pre = ''   # an unset value may be copied; its flag travels with it
@@ -663,11 +1198,15 @@ def gen_function(f, by_index, consts):
 def generate(data):
     funcs, consts, annex = decode(data)
     native = Analysis(funcs, consts).run()
+    Ranges(native, consts).run()
+    entry_checks(native)
     by_index = {f.index: f for f in funcs}
     names = annex.get('names') or []
     parts = [PRELUDE]
     for width in sorted({nslots(f.ret) for f in native if nslots(f.ret) > 1}):
         parts.append(f'typedef struct {{ int64_t v[{width}]; }} axn_r{width};')
+    maxframe = max([f.frame for f in native], default=FRAME_BYTES)
+    parts[0] = parts[0].replace('#include "axiom_native.h"\n', f'#include "axiom_native.h"\n#define AXN_MAX_FRAME {maxframe}u\n', 1)
     for f in native:
         parts.append(signature(f) + ';')
     kind = {I: 'i', B: 'b'}
@@ -678,8 +1217,13 @@ def generate(data):
         parts.append(gen_function(f, by_index, consts))
         if f.nparams <= MAX_PARAMS and all(p in (I, B) for p in f.params) and f.ret in (I, B):
             args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
+            guard0 = 'axn_room(c); '
+            if not f.recursive:     # an acyclic function: its whole chain below is checked here
+                guard0 += f'if (c->depth + {f.chain_depth}u > c->max_depth) axn_bail(c); '
+            guard = guard0 + ''.join(f'if (a[{p}] < {c_lit(r[0])} || a[{p}] > {c_lit(r[1])}) axn_bail(c); '
+                            for p, r in enumerate(f.pr) if f.params[p] == I and r is not None and r != FULL)
             parts.append(f'static int64_t w{f.index}(AxNatCtx *c, const int64_t *a) '
-                         f'{{ (void)a; return f{f.index}({args}); }}')
+                         f'{{ (void)a; {guard}return f{f.index}({args}); }}')
             rows.append(f'    {{{f.index}u, {f.nparams}u, "{"".join(kind[p] for p in f.params)}", '
                         f"'{kind[f.ret]}', {AXN_ALLOCATES if f.allocates else 0}u, w{f.index}}},")
     parts.append('static const AxNatFn fns[] = {\n' + ('\n'.join(rows) if rows else '    {0u, 0u, "", 0, 0u, 0},')
