@@ -13,6 +13,12 @@ Initial increment: native C wire codec and fixed-record validation, independentl
 
 Local codec tests: make -C axiom_adapter test-dhmp. Windows x64 MSVC prompt, from axiom_adapter: cl /nologo /std:c11 /W4 /WX axiom_dhmp.c test_dhmp.c /Fe:test_dhmp.exe then test_dhmp.exe.
 
-Current status: source implemented; no native transport, control handshake exchange, security, AXIOM compiler binding or interoperability run claimed. Test vectors cover the byte layout and rejection classes; they are not yet compared against a live reference implementation.
+Current status: wire codec and configured-peer native data carrier implemented. Linux IPv6 UDP carrier compiled with strict C11 warnings and exercised successfully against an independent Python UDP socket. No full control handshake exchange, security, AXIOM compiler binding or original DHMP interoperability run claimed.
 
-Next: reference conformance vectors, Linux raw IPv6 and Windows/Linux UDP carrier, bounded session setup, byte-sequence AXIOM bindings, then authenticated profile and a two-process interoperability demo.
+Next: control socket and bounded session setup, reference conformance vectors, byte-sequence AXIOM bindings, then authenticated profile and a two-process interoperability demo.
+
+## Configured-peer carrier
+
+Native C API: axiom_dhmp_carrier.h. UDP uses numeric IPv6 endpoints, nonzero configured ports, exact records and a conservative 1232-byte ceiling. Linux raw mode uses experimental IPv6 protocol 253, zero ports, an explicit experimental opt-in and a 1240-byte ceiling. Both require explicit plaintext opt-in. No automatic fallback, peer discovery, authentication, retransmission, scoped link-local addresses, or concurrent ownership. Send completion means local submission, not delivery. A receive consumes one datagram and returns an explicit outcome; malformed lengths leave the caller output unchanged. Connected socket filtering is not authentication.
+
+Linux test: make -C axiom_adapter test-dhmp-carrier. Executed locally against an independent UDP peer with strict compiler flags, including exact wire bytes, malformed lengths, unauthorized source port, timeout, gate and cleanup checks. Source hashes matched committed blobs. Raw IPv6 socket creation failed EPERM in the execution environment, so raw execution is unverified. Windows code is not compiled or executed. The native carrier is not yet a callable AXIOM operation and must not be used for sensitive data. This is not a complete DHMP session or interoperability certification.
