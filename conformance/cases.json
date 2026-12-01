@@ -351,6 +351,16 @@
       }
     },
     {
+      "id": "sum-empty",
+      "manual": "§1 §11b",
+      "source": "main = >Out enc(Dec, sum([])) ++ \" \" ++ enc(Dec, len([]))",
+      "expect": {
+        "status": "ok",
+        "stdout": "0 0"
+      },
+      "note": "[] : Seq[T] for any T; sum is fold(0, xs, +)"
+    },
+    {
       "id": "mean-empty",
       "manual": "§11b",
       "source": "main = >Out enc(Dec, mean([]))",
@@ -358,8 +368,7 @@
         "status": "failed",
         "issue": "!Empty",
         "stdout": ""
-      },
-      "known_divergence": "axc rejects the literal: \"prelude: '+' expects numbers, got N and Any\". Manual section 1 types [] as Seq[T] for any T. Passing [] through a Seq[I] parameter works."
+      }
     },
     {
       "id": "mean-empty-typed",

@@ -544,8 +544,11 @@ class Compiler:
             t = join(a.t, b.t)
             if t[0] == 'Union': self.err(e.pos, f"'++' of {show(a.t)} and {show(b.t)}")
             sc.code.emit('CAT', r, a.reg, b.reg); return R(r, t, F, E)
-        if a.t is None or b.t is None:           # a recursive result not known yet (fixpoint pass)
-            known = a.t if b.t is None else b.t
+        if a.t in (None, 'Any') or b.t in (None, 'Any'):
+            # A recursive result not known yet (fixpoint pass), or an element of a sequence with no known
+            # element type: [] (manual 1: [] : Seq[T] for any T), whose elements are never reached.
+            known = a.t if b.t in (None, 'Any') else b.t
+            known = None if known == 'Any' else known
             sc.code.emit({'+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV', '//': 'IDIV', '%': 'MOD'}[op], r, a.reg, b.reg)
             return R(r, None if known is None else ('Q' if op == '/' else known), F, E)
         if not (isnum(a.t) and isnum(b.t)): self.err(e.pos, f"'{op}' expects numbers, got {show(a.t)} and {show(b.t)}")

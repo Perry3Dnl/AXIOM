@@ -17,5 +17,5 @@ Rules for adding a case:
 
 Findings from the first run (2026-12-01):
 
-- `mean([])` is rejected by `axc` ("prelude: '+' expects numbers, got N and Any"), although manual section 1 types `[]` as `Seq[T]` for any T. Marked as a known divergence. `mean` of an empty `Seq[I]` parameter correctly fails with `!Empty`.
+- `mean([])` was rejected by `axc` ("prelude: '+' expects numbers, got N and Any"), although manual section 1 types `[]` as `Seq[T]` for any T. Fixed on 2026-12-01: arithmetic on an element of unknown type is treated like a not-yet-known recursive result. The same fix lets a comprehension over recursive calls be summed.
 - The manual's binding-strength table (section 3) does not list `as`. `axc` binds it tighter than `/`, so `1/2 as I` means `1/(2 as I)` and prints `1/2`. The cases use parentheses. The manual should state the binding strength of `as`.
