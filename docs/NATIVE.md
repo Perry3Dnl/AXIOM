@@ -169,34 +169,25 @@ the known counts (both versions), check removal at the edges (masked shifts by 0
 one below and exactly at the parallel total), and the refusal of a mismatched library. The test also checks that native code really
 ran (entries and bails), so a pass cannot come from everything silently staying interpreted.
 
-## Measurements (2026-12-01, Linux sandbox, gcc, best of 3)
+## Measurements (2026-12-01, Linux sandbox, 4 cores, gcc, best of 3)
 
-N-Queens, bitboard with mirror symmetry, written as two mutually recursive AXIOM functions (the version
-in `compiler/tests/test_native.py`). C baseline: the classic bitboard loop, `gcc -O3`.
+N-Queens, `benchmarks/nqueens` (full table and method there). AXIOM native against C with the same
+algorithm; counts checked against the known values; AXIOM includes host start-up.
 
-| N | solutions | C | AXIOM native | ratio | AXIOM interpreted |
-|---:|---:|---:|---:|---:|---:|
-| 12 | 14,200 | 0.005 s | 0.007 s | 1.4× | 0.49 s |
-| 13 | 73,712 | 0.021 s | 0.032 s | 1.5× | |
-| 14 | 365,596 | 0.108 s | 0.171 s | 1.6× | |
-| 15 | 2,279,184 | 0.658 s | 1.16 s | 1.8× | 80.6 s |
-| 16 | 14,772,512 | 4.20 s | 6.94 s | 1.7× | |
+| N | C mirror | AXIOM mirror | C 8 symmetries | AXIOM 8 symmetries | C 4 threads | AXIOM 4 threads |
+|---:|---:|---:|---:|---:|---:|---:|
+| 15 | 0.555 s | 0.864 s | 0.250 s | 0.385 s | 0.061 s | 0.113 s |
+| 16 | 3.445 s | 4.808 s | 1.664 s | 2.977 s | 0.376 s | 0.691 s |
+| 17 | 27.29 s | 41.50 s | 11.69 s | 20.75 s | 2.82 s | 5.23 s |
 
-At N = 15 the native run is about 70× faster than the interpreter. The remaining gap to C splits into two
-parts. The AXIOM program makes two calls per candidate (`nqrow` and `nqchoices`) where the C loop makes
-one; the same two-function shape written by hand in C takes 0.80 s. The rest, about 1.4× over that C, is
-the price of exact semantics: overflow checks, the step count, the depth and stack checks. Removing all of
-them (unsafe, measured only) gives 0.95 s.
-
-The same count written with `until` and a record state `{free, total}` (one function, no mirror symmetry,
-so about twice the nodes): N = 12 in 0.011 s native vs 0.81 s interpreted, N = 15 in 2.2 s native.
-
-The Euler solvers (14, 72, 78, 301) mostly use lists, records, `grow`, `fold` and `until`, which stay
-interpreted, so only their small integer lambdas run natively. Euler 301's brute force over 2^24 values
-runs in 2.7 s instead of 4.7 s; Euler 14, 72 and 78 are unchanged within noise (each native entry costs a
-`setjmp`, which eats the gain for very small functions).
+The earlier version of this backend ran the mirror solver at N = 15 in 1.16 s (1.8x C); dropping the
+checks that cannot fire and the per-call stack/depth checks of acyclic functions brings it to about 1.5x.
+The 8-symmetry solver is 1.8x C on one thread and on four: its recursive function takes 12 parameters, 6
+of them constant through the search, which C keeps in one struct.
 
 ## Next steps
+
+0. Hoist parameters that no recursive call changes (passed on the stack today) into one block per entry.
 
 1. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
    rule for anything that does not fit.
