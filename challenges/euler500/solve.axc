@@ -1,0 +1,69 @@
+E500State = {count:N, product:N}
+
+e500max(a:N,b:N) =
+  a >= b ? true → a | false → b
+
+e500base() =
+  [n as N | n<-3..3000 by 2,
+    len([d | d<-3..55 by 2,d*d<=n,n%d==0])==0]
+
+e500marks(p:N,lo:N,hi:N) =
+  need p > 0 !Div0;
+  q = (lo+p-1) as N // p;
+  oddq = (q+1-q%2) as N;
+  first = e500max(p*p,p*oddq);
+  first..hi by 2*p
+
+e500primes(base:Seq[N],lo:N,hi:N) =
+  marks = sort(x -> x,
+    [lo-2]++[x | p<-base,p*p<=hi,x<-e500marks(p,lo,hi)]++[hi+2]);
+  [x as N | i<-0..len(marks)-2,j<-[i as N],
+    x<-marks[j]+2..marks[j+1]-2 by 2]
+
+e500powers(base:Seq[N]) =
+  ps = [2]++base;
+  sq = [p*p | p<-ps,p*p<=8030000];
+  fourth = [p*p | p<-sq,p*p<=8030000];
+  eighth = [p*p | p<-fourth,p*p<=8030000];
+  sixteenth = [p*p | p<-eighth,p*p<=8030000];
+  sq++fourth++eighth++sixteenth
+
+e500product(s:N,xs:Seq[N]) =
+  fold(s,xs,(a,x) -> (a*x)%500500507)
+
+e500take(s:E500State,xs:Seq[N],target:N) : E500State =
+  ordered = sort(x -> x,xs);
+  n = (target-s.count) as N;
+  chosen = [ordered[i as N] | i<-0..n-1];
+  {count:target,product:e500product(s.product,chosen)}
+
+e500band(s:E500State,xs:Seq[N],target:N) : E500State =
+  s.count+len(xs)<=target ?
+    true → {count:s.count+len(xs),product:e500product(s.product,xs)}
+    | false → e500take(s,xs,target)
+
+e500step(s:E500State,base:Seq[N],powers:Seq[N],band:N,target:N) : E500State =
+  lo = 3+32768*band;
+  hi = lo+32766;
+  xs = e500primes(base,lo,hi)++[p | p<-powers,p>=lo,p<=hi+1];
+  e500band(s,xs,target)
+
+e500run(target:N) =
+  base = e500base();
+  powers = e500powers(base);
+  s0 = {count:1,product:2} : E500State;
+  s = fold(s0,0..244,(a,i) ->
+    a.count==target ? true → a
+      | false → e500step(a,base,powers,i as N,target));
+  need s.count==target !Bound;
+  s.product
+
+euler500(target:N) =
+  target ? 0 → 1 | n → e500run(n)
+
+main =
+  >Out enc(Dec,euler500(0))++"\n";
+  >Out enc(Dec,euler500(1))++"\n";
+  >Out enc(Dec,euler500(4))++"\n";
+  >Out enc(Dec,euler500(100))++"\n";
+  >Out enc(Dec,euler500(500500))++"\n"
