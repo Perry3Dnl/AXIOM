@@ -83,6 +83,14 @@ def main():
         dt = time.time() - t0
         check("300,000 entries, linear", out == f"{a[-1]} {a[1234]}\n" and dt < 10, f"{out or err} in {dt:.1f}s")
 
+        # 6b. Failures of p or f propagate, with the list built so far discarded; budget charges the callbacks.
+        out, err = run('main = >Out enc(Dec, len(grow(xs -> len(xs) == 5, xs -> 10 // (3 - len(xs)), [] : Seq[N], 5)) ? !Div0 -> 0 - 1 | !Bound -> 0 - 2 | v -> v) ++ "\\n"\n')
+        check("failure of f propagates (!Div0 at the 4th entry)", out == "-1\n", out or err)
+        out, err = run('main = >Out enc(Dec, len(grow(xs -> 10 // (2 - len(xs)) == 0, xs -> 1, [] : Seq[N], 5)) ? !Div0 -> 0 - 1 | !Bound -> 0 - 2 | v -> v) ++ "\\n"\n')
+        check("failure of p propagates", out == "-1\n", out or err)
+        out, err = run('main = >Out enc(Dec, len(budget({steps: 20}, () -> grow(xs -> len(xs) == 1000, xs -> len(xs), [] : Seq[N], 1000))) ? !Budget -> 0 - 1 | !Bound -> 0 - 2 | v -> v) ++ "\\n"\n')
+        check("budget charges grow's iterations (!Budget)", out == "-1\n", out or err)
+
         # 7. Checker.
         _, r = compile_('main = >Out enc(Dec, len(grow(xs -> true, xs -> 1, 5, 3))) ++ "\\n"\n')
         check("non-sequence start rejected", r.returncode != 0 and "grow builds a sequence" in r.stderr, r.stderr)
