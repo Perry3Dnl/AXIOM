@@ -1,5 +1,5 @@
 # AXIOM-C Language Manual v0.5 — consolidated
-v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
+v0.5.6 change: modules — `use` / `export`, complete exported signatures, content-based module identity (§14); a definition's declared result domain `: T` is now checked (§3). v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
 Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
 Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
 
@@ -36,7 +36,7 @@ Behavior of any program in this manual is derivable by reading; no execution is 
 ## 3. Expressions
 | Form | Meaning |
 |---|---|
-| `name(a:T, ...) = body` | definition; outcome domain, F and E inferred; may assert `: T` |
+| `name(a:T, ...) = body` | definition; outcome domain, F and E inferred; may declare `: T` (checked: the inferred result must lie within T) and, for exports, `!F` and `@E` (§14) |
 | `x = e; body` | binding (scope, not sequencing); F(e) counts even if x unused |
 | `need p !F; body` | p false → `!F`; in body p is a fact |
 | `p and q` / `p or q` | q evaluated only if p true / false (its failures and effects only then); in q, p / not p is a fact. `not` total |
@@ -214,3 +214,45 @@ Distribution note: the result is not uniform over all valid passwords (positions
 11. The compiler allocates a new slot for every computed value and never reuses one; lifetime analysis over immutable values would allow reuse (engine limit: 1024 slots).
 12. Constant folding belongs in the engine's validation stage, using the engine's own realizations (never a second implementation in the compiler). It only pays off once computation repeats; deferred until loops exist, together with a prepared instruction form.
 13. Device buffers (camera frames, screens) need direct established access to external memory with declared layout, stride and lifetime; the pool's established read covers only runtime-owned values.
+14. Module identity is syntactic (§14 M2). A semantic identity (normalized definitions: alpha-renaming, definition order, or a hash of the checked signature plus the body's engine code) is needed before modules are exchanged between AXIOM instances by identity. Whether the identity should also name the language/compiler version is open.
+
+## 14. Modules
+A module is one source file. Capabilities written in AXIOM are defined once and used from other files; linking is static and happens in the compiler, so engine format 2 is unchanged.
+
+```text
+# lib/stats.axc
+use "text.axc" (words)
+export Summary = {count:N, total:I, low:I, high:I}
+lo(a:I, b:I) = a < b ? true → a | false → b                      # private
+export parse_numbers(t:Text) : Seq[I] !Parse = [dec(Dec, w) | w <- words(t)]
+export mean_of(xs:Seq[I]) : Q !Empty = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+
+# report.axc
+use "lib/stats.axc" (parse_numbers, mean_of, Summary)
+use "lib/text.axc" (pad_left, repeat as rep)
+main = …
+```
+
+| Form | Meaning |
+|---|---|
+| `use "path" (a, b as c, T)` | makes the listed exports of the module at `path` (relative to this file) visible under the listed names. Every imported name is listed: a reader of a file sees where each name comes from. Type aliases are imported the same way |
+| `use "path" "hex" (…)` | the same, pinned: compile error unless the module's identity starts with `hex` (12–64 lowercase hex digits) |
+| `export name(p:T, …) : R !F… @E… = body` | visible to other modules. The signature must be complete: every parameter and the result have a declared domain; declared failures and effects are listed (none listed = none) |
+| `export Name = Type` | exported type alias (aliases are structural: two modules' `{x:I, y:I}` are the same type) |
+| unmarked definitions and aliases | private to their module. Two modules may both have a private `helper` |
+
+**Signatures are the interface (locality).** Inference stays inside a definition. For an exported definition the compiler checks the body against the signature: inferred result within `R`; every failure the body can produce (including its preconditions) listed in `!F`; every effect listed in `@E` (written as the effect is named elsewhere: `@Rnd`, `@In`, `@Scr`, `>Out`, `>File`). A wider signature is allowed (with a warning), so a module can keep its interface while its body becomes more precise. A caller sees only the signature: the declared result domain, failures and effects, never the inferred ones.
+**Preconditions** are the leading `need`s over parameters, as in §8/§11c: a caller that proves them (e.g. `need len(xs) > 0 !Empty` before `mean_of(xs)`) does not carry the failure. `axc.py --interface m.axc` lists them as `requires`.
+
+**Module identity** = SHA-256 over the module's tokens (comments and layout removed, text literals by value), with each `use` path replaced by the identity of the module it names. So identity depends on the definitions and, through identities, on everything they use, but not on where the files are stored or how they are formatted. Two paths with the same identity are one module (loaded and emitted once). `axc.py --interface m.axc` checks every export of `m` and prints its identity, its dependencies' identities and its exported signatures; this is the description a future protocol can exchange instead of source.
+
+Rules: `use` and `export` are words only at the start of a top-level item (not reserved elsewhere). An imported name may not equal a built-in or prelude capability (`sum`, `len`, …: use `as`), a local definition, or another import. A local name (parameter, binding, lambda parameter, generator, match variable) may not hide an imported definition, nor, inside a module, one of that module's definitions. Modules may not use each other in a cycle. A module may contain `main`; it is ignored when the module is used. Failure names are global: `!Shape` raised in a module is the same failure as `!Shape` matched in a program.
+
+Evidence (Linux, 2026-12-01): `compiler/tests/run_module_tests.py` (28 cases: the example program `tests/modules/report.axc` over `lib/text.axc` and `lib/stats.axc` runs on the engine with the expected output; signature, naming, cycle, pinning and identity rules); all earlier programs compile to byte-identical engine programs.
+
+Known limits (implementer's choices, changeable):
+- **M1** Exported definitions cannot take function values: there is no syntax for a function domain yet. Private definitions still can.
+- **M2** Identity is token-level, not semantic: renaming a local variable or reordering definitions changes it. The compiler version is not part of identity, so a change in the compiler's meaning of a construct does not change it either.
+- **M3** No re-export, no qualified names (`stats.mean_of`), no wildcard import; paths are relative files only (no search path, no registry, no fetching by identity).
+- **M4** Compiling a program checks the exports it uses; unused exports are checked by `--interface`.
+- **M5** Linking is static source inclusion: there are no separately compiled module binaries, and an engine program carries no record of which modules it was built from.
