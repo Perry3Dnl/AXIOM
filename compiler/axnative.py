@@ -425,6 +425,7 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     }
     c->left -= steps;
     return sum;
+}
 /* powmod(b, e, m): b^e mod |m| in 0..|m|-1, as the engine computes it. e < 0 (not N) and m = 0 (!Div0): bail. */
 static inline uint64_t axn_mulmod(uint64_t a, uint64_t b, uint64_t m) {
 #if defined(__SIZEOF_INT128__)
