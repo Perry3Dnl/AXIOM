@@ -60,7 +60,7 @@ typedef struct {
     int (*mb_recv)(void *, uint32_t handle, unsigned char *, size_t capacity, size_t *n);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
-enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6 };
+enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };   /* 7 reserved for Net (#9) */
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
 AxRunResult ax_run(const unsigned char *program, size_t length, AxHost host);

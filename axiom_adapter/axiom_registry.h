@@ -98,5 +98,7 @@ _Static_assert(AX_SERVICE_SCR == 3, "registry: service Scr");
 _Static_assert(AX_SERVICE_IN == 4, "registry: service In");
 _Static_assert(AX_SERVICE_IN_SECRET == 5, "registry: service In.secret");
 _Static_assert(AX_SERVICE_FILE == 6, "registry: service File");
+_Static_assert(AX_SERVICE_CLOCK == 8, "registry: service Clock");
+_Static_assert(AX_SERVICE_RELAY == 9, "registry: service Relay");
 
 #endif
