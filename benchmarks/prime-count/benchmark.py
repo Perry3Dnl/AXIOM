@@ -9,9 +9,11 @@ HOST = ROOT/"axiom_adapter/axiom-host"
 SOURCE = (HERE/"solver.axc").read_text()
 rows = []
 
-def run(cmd, limit=30, stats=False):
+def run(cmd, limit=30, stats=False, unfused=False):
     env = dict(os.environ)
     env.pop("AXIOM_NATIVE_STATS",None)
+    env.pop("AXIOM_VM_NO_FUSION",None)
+    if unfused: env["AXIOM_VM_NO_FUSION"]="1"
     if stats: env["AXIOM_NATIVE_STATS"]="1"
     t=time.perf_counter()
     p=subprocess.run([str(x) for x in cmd],capture_output=True,text=True,timeout=limit,env=env)
@@ -35,10 +37,10 @@ def native_stats(stderr):
         except ValueError: pass
     return None
 
-def measure(cmd, tmp, expected, stats=False):
+def measure(cmd, tmp, expected, stats=False, unfused=False):
     rss=tmp/"rss.txt"
     rss.unlink(missing_ok=True)
-    p,t=run(["/usr/bin/time","-f","%M","-o",rss,"timeout","30s",*cmd],limit=35,stats=stats)
+    p,t=run(["/usr/bin/time","-f","%M","-o",rss,"timeout","30s",*cmd],limit=35,stats=stats,unfused=unfused)
     row={"runtime_s":round(t,6),"peak_rss_kib":int(rss.read_text().splitlines()[-1]),
          "status":"timeout" if p.returncode==124 else "pass" if p.returncode==0 and p.stdout.strip()==str(expected) else "failure",
          "output":p.stdout.strip()}
@@ -65,8 +67,8 @@ def main():
             calls=",".join(str(n) for n in small)
             source=SOURCE+"\nmain = >Out enc(Json, ["+variant+"(n) | n <- ["+calls+"]])\n"
             bc,lib,_,_=build(source,tmp,variant+"-correct")
-            for mode,cmd in [("interpreter",[HOST,bc]),("native",[HOST,"--native",lib,bc])]:
-                p,t=run(cmd,stats=mode=="native")
+            for mode,cmd in [("interpreter-unfused",[HOST,bc]),("interpreter",[HOST,bc]),("native-unfused",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
+                p,t=run(cmd,stats=mode.startswith("native"),unfused=mode.endswith("-unfused"))
                 ok=p.returncode==0 and json.loads(p.stdout)==expected
                 print(json.dumps({"variant":variant,"mode":mode,"correctness_cases":len(small),"status":"pass" if ok else "failure","native_stats":native_stats(p.stderr)}),flush=True)
                 if not ok: raise RuntimeError(p.stderr+" "+p.stdout)
@@ -76,17 +78,17 @@ def main():
             for n,want in COUNTS.items():
                 if variant=="dense" and n==10000000:continue
                 bc,lib,ac,nc=build(SOURCE+"\nmain = >Out enc(Dec, "+variant+"("+str(n)+")) ++ \"\\n\"\n",tmp,variant+str(n))
-                for mode,cmd in [("C",[c,variant,str(n)]),("interpreter",[HOST,bc]),("native",[HOST,"--native",lib,bc])]:
-                    repeats=3 if n<=1000000 else 1
+                for mode,cmd in [("C",[c,variant,str(n)]),("interpreter-unfused",[HOST,bc]),("interpreter",[HOST,bc]),("native-unfused",[HOST,"--native",lib,bc]),("native",[HOST,"--native",lib,bc])]:
+                    repeats=3
                     runs=[]
                     for _ in range(repeats):
-                        result=measure(cmd,tmp,want,stats=mode=="native")
+                        result=measure(cmd,tmp,want,stats=mode.startswith("native"),unfused=mode.endswith("-unfused"))
                         runs.append(result)
                         if result["status"]!="pass":break
                     status=next((x["status"] for x in runs if x["status"]!="pass"),"pass")
                     row={"variant":variant,"mode":mode,"n":n,"expected":want,"status":status,
                          "compile_s":round(ct if mode=="C" else ac,6),
-                         "native_compile_s":round(nc,6) if mode=="native" else None,
+                         "native_compile_s":round(nc,6) if mode.startswith("native") else None,
                          "median_s":statistics.median(x["runtime_s"] for x in runs),
                          "peak_rss_kib":max(x["peak_rss_kib"] for x in runs),"runs":runs}
                     rows.append(row);print(json.dumps(row),flush=True)
