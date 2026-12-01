@@ -50,7 +50,12 @@ static int write_text(void *context,const unsigned char *bytes,size_t length) {
 static int entropy(void *context,unsigned char *buffer,size_t length) {
     (void)context;
     if(!length) return 1;
-    return BCryptGenRandom(NULL,buffer,(ULONG)length,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
+    while(length) {
+        ULONG chunk=(ULONG)(length>ULONG_MAX?ULONG_MAX:length);
+        if(BCryptGenRandom(NULL,buffer,chunk,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0) return 0;
+        buffer+=chunk; length-=chunk;
+    }
+    return 1;
 }
 static int read_line(void *context,unsigned char **line,size_t *length);
 /* Replace a file: write a temporary file next to it, then swap it in (unverified on Windows). */
@@ -66,9 +71,12 @@ static int write_file(void *context,const char *path,const unsigned char *bytes,
 /* Hidden input: switch console echo off for one line (unverified: no Windows build available). */
 static int read_secret(void *context,unsigned char **line,size_t *length) {
     HANDLE in=GetStdHandle(STD_INPUT_HANDLE); DWORD mode; int echo_off=GetConsoleMode(in,&mode);
-    if(echo_off) SetConsoleMode(in,mode&~(DWORD)ENABLE_ECHO_INPUT);
+    if(echo_off && !SetConsoleMode(in,mode&~(DWORD)ENABLE_ECHO_INPUT)) return -1;
     int r=read_line(context,line,length);
-    if(echo_off) { SetConsoleMode(in,mode); fputs("\n",stdout); fflush(stdout); }
+    if(echo_off) {
+        if(!SetConsoleMode(in,mode)) { if(r==1) { free(*line); *line=NULL; *length=0; } return -1; }
+        fputs("\n",stdout); fflush(stdout);
+    }
     return r;
 }
 /* One line of input as UTF-8 (unverified: no Windows build available). Console: ReadConsoleW,
