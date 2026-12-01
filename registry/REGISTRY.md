@@ -124,9 +124,40 @@ User-named failures are numbered from 16.
 | 6 | File | baseline |
 | 7 | Net | reserved (#9) |
 
-## Builtin names
+## Builtins
 
-`budget`, `dhmp_close`, `dhmp_open`, `dhmp_recv`, `dhmp_send`, `even`, `fold`, `len`, `mbox_open`, `mbox_recv`, `mbox_send`, `net_recv`, `net_send`, `offers`, `sample`, `shuffle`, `sort`, `until`
+| Signature | Failures, effects |
+|---|---|
+| `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
+| `dhmp_close(h:N) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_recv(h:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_send(h:N, record:Bytes) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `even(n:I) : B` |  |
+| `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
+| `len(xs:Seq[T]) : N` |  |
+| `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
+| `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
+| `mbox_send(h:N, record:Bytes) : B` | !Deny !Range !Io !Pending @Relay |
+| `net_recv(port:N) : Text` | !Deny !Io !Range !Parse @Net |
+| `net_send(port:N, message:Text) : B` | !Deny !Io !Range @Net |
+| `offers(service:Text literal) : B` | @Env |
+| `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
+| `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
+| `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
+| `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
+
+## Effect forms
+
+| Form | Signature | Failures, effects |
+|---|---|---|
+| `@In.line` | `@In.line : Text` | !Deny !Empty !Parse @In |
+| `@In.secret` | `@In.secret : Text (typing not shown)` | !Deny !Empty !Parse @In |
+| `@Rnd[n]` | `@Rnd[n:N] : Bytes` | !Deny @Rnd |
+| `@scr0[...]` | `@scr0[x0..x1, y0..y1] : Seq[Rgb]; @scr0[x, y] : Rgb; @scr0.w, @scr0.h : N` | !Deny @Scr |
+| `>Out` | `>Out text:Text : Unit` | !Io >Out |
+| `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
+| `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text` | !Parse (!Parse from dec only) |
 
 ## Numbering digest
 

@@ -1,0 +1,51 @@
+# Context queries: what can be written here
+
+`axc FILE --at=LINE:COL` compiles the program and prints, as JSON on stdout, what a writer (a person or a model) can use at that position: the names in scope with their types, the linear facts the checker knows there, the functions and builtins that can be called and their signatures, and the checks there that the checker could not prove. LINE and COL count from 1.
+
+It answers from the checker itself, not from a separate index, so the answer is what the compiler will accept. Positions are in the root file; definitions from modules and the prelude appear as callables.
+
+```
+python3 compiler/axc.py prog.axc --at=12:3
+```
+
+| Exit | Meaning |
+|---:|---|
+| 0 | the program compiles; full answer |
+| 1 | the program does not compile; the answer has `"error"` (the compiler's message, unchanged) and whatever the checker learned before it stopped. Usually that includes the scope at the position, when the error is later in the program. |
+| 2 | the position is not inside the file (message on stderr, no JSON) |
+
+## The answer (`"format": "axiom-context/1"`)
+
+| Field | Content |
+|---|---|
+| `at` | `{line, col}` asked for |
+| `function` | the definition containing the position: `params` (name, declared type or `null`), declared `result`, `requires` (its leading `need`s, which callers must establish) |
+| `instances` | one entry per compiled instance of that definition (a definition without declared domains is compiled once per argument domains it is called with): `args`, `result`, `fails`, `effects`, and: |
+| `instances[].scope_at` | the expression or statement boundary whose scope is reported: the nearest one at or before the position |
+| `instances[].names` | `{name, type, kind}`, kind `parameter` or `local`. Inside a function value, names of the defining scope are listed too, because using one captures it. A function-valued name has type `function value` or `function parameter`. |
+| `instances[].facts` | linear facts known there, in source names: `k >= 3`, `len(xs) == k`, `n != 0`. Facts about values without a name are left out. `need k > 2` shows as `k >= 3` (integer strengthening). |
+| `instances[].open` | open obligations in that instance: `{kind: "need", fail, text, line, col}` for a `need` the checker could not prove (it becomes a runtime check that can fail), `{kind: "precondition", callee, fail, text, line, col}` for a call whose callee's leading `need` was not proven at the call (the caller then has that failure). A leading `need` of the function itself is not open: it is in `requires`. |
+| `note` | when the definition was not compiled (not reached from `main` and parameters not all annotated) |
+| `callables` | every definition of this file, every imported function under its local name (`from`: the use path, with `declared` failures and effects), and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, and the `instances` compiled in this program |
+| `builtins` | signature, failures and effects of each builtin, from `registry/registry.json` |
+| `forms` | the observation and write forms (`@In.line`, `@Rnd[n]`, `>Out`, `>File[path]`, …) and `enc`/`dec` |
+| `failures` | `builtin` failure names in code order, and the `user` failure names this program uses |
+| `error` | only with exit 1 |
+
+Types are written as the compiler prints them in messages (`N`, `Seq[Text]`, `{name:Text, pw:Text}`).
+
+## How it works
+
+With `--at`, the compiler keeps a probe (`ContextProbe` in `compiler/axc.py`). It is off otherwise, and a normal compile emits the same bytes as before.
+- Before each expression is generated, and after each `;`-terminated statement, the probe records the scope when the position is at or after that point and it lies in the target definition. The last record at the greatest such position wins.
+- A definition can be generated several times while its result domain reaches a fixed point. Each generation resets the probe for that instance, so the answer comes from the final one.
+- An unproven `need` or call precondition is recorded where the compiler emits its runtime check.
+
+Builtin signatures in the registry are checked against the compiler: `compiler/tests/test_context.py` compiles a call to each builtin with concrete parameter types and compares the inferred failures and effects with the registry.
+
+## Limits
+
+- "Nearest preceding point" is positional. At the very start of a match arm, the scope reported can be that of the previous arm.
+- Facts are those of the linear checker (Fourier–Motzkin over integers). Non-linear facts are not represented, so they cannot be listed.
+- Builtin failures inside expressions (`!Div0` of `a / b`, `!Oob` of `xs[i]`) are not listed as open obligations yet. The instance's `fails` includes them.
+- Error messages are not structured here. They are passed through unchanged, so that structured diagnostics can define their own format.

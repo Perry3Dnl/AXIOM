@@ -117,6 +117,7 @@ Cost claims follow CKS-COST: state mathematical structure (eliminated intermedia
 - **REVIEW** (development, debugging, review, admission): definitions plus a resolution record per definition:
   `uses:` capabilities · `structure:` facts/strides/extents exploited · `eliminated:` computations or intermediates removed · `F:` · `E:` · `facts relied on:` · `open:`
   The record is a set of claims to be checked by reading against the definition, not proof. It is never part of program syntax.
+- **CONTEXT** (writing): `axc FILE --at=LINE:COL` answers from the checker what can be written at a position, as JSON: names in scope with domains, linear facts known there, callable definitions and builtins with F and E, and the open obligations (unproven `need`s and call preconditions). Details: `docs/CONTEXT.md`.
 
 ## 11. Capability index
 Check this index before writing any expression (§9 step 2). Signatures marked "derived" follow from the definition; do not restate them by hand.

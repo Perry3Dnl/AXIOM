@@ -138,6 +138,7 @@ class Loader:
         m.type_exports = {n: expanded[n] for n in types if n in parser.exports}
         m.private_types = {n for n in types if n not in parser.exports}
         m.aliases = expanded
+        m.visible = {l: (i, origin[l]) for l, i in visible.items()}   # imported name -> (internal name, use path)
         m.uses = [(p, dep_ids[t]) for p, _, _, _, t in parser.uses]
         if real: self.by_path[real] = m
         if not root: self.by_ident[ident] = m; self.displays.add(display)

@@ -100,6 +100,18 @@ def validate(reg):
         if e.get('status', 'baseline') != 'reserved' and 'c_name' not in e:
             raise RegistryError(f"service {e['name']}: needs 'c_name' (the AX_SERVICE_* enumerator)")
     unique('builtins', 'name', reg['builtins'])
+    names = {e['name'] for e in fails}
+    for section, key in (('builtins', 'name'), ('forms', 'form')):
+        for e in reg.get(section, []):
+            if section == 'builtins' and not e.get('sig', '').startswith(e['name'] + '('):
+                raise RegistryError(f"builtin {e['name']}: needs 'sig' starting with '{e['name']}('")
+            if not isinstance(e.get('sig'), str):
+                raise RegistryError(f"{section} {e[key]}: needs 'sig'")
+            bad = [f for f in e.get('fails', []) if f not in names]
+            if bad:
+                raise RegistryError(f"{section} {e[key]}: unknown failure(s) {', '.join(bad)}")
+            if any(not x or x[0] not in '@>' for x in e.get('effects', [])):
+                raise RegistryError(f"{section} {e[key]}: effects are written @Name or >Name")
 
 
 def digest(reg):
@@ -160,7 +172,10 @@ def gen_py(reg):
              'REPS = ' + mapping(active(reg['representations']), lambda e: e['code']),
              'DEVICES = ' + mapping(active(reg['devices']), lambda e: e['code']),
              'SERVICES = ' + mapping(active(reg['services']), lambda e: e['code']),
-             'BUILTINS = frozenset({\n' + ''.join(f'    {e["name"]!r},\n' for e in reg['builtins']) + '})', '']
+             'BUILTINS = frozenset({\n' + ''.join(f'    {e["name"]!r},\n' for e in reg['builtins']) + '})',
+             '# Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.',
+             'BUILTIN_SIGS = ' + mapping(reg['builtins'], lambda e: repr((e['sig'], tuple(e['fails']), tuple(e['effects']), e.get('note', '')))),
+             'FORMS = [\n' + ''.join(f'    {(e["form"], e["sig"], tuple(e["fails"]), tuple(e["effects"]), e.get("note", ""))!r},\n' for e in reg['forms']) + ']', '']
     return '\n'.join(lines)
 
 
@@ -184,7 +199,13 @@ def gen_md(reg):
         out += [f'## {title}', '', '| Code | Name | Status |', '|---:|---|---|']
         out += [f'| {e["code"]} | {e["name"]} | {status(e)} |' for e in reg[key]]
         out.append('')
-    out += ['## Builtin names', '', ', '.join(f'`{e["name"]}`' for e in reg['builtins']), '',
+    def fe(e):
+        return ' '.join(['!' + f for f in e['fails']] + list(e['effects'])) + (f' ({e["note"]})' if e.get('note') else '')
+    out += ['## Builtins', '', '| Signature | Failures, effects |', '|---|---|']
+    out += [f'| `{e["sig"]}` | {fe(e)} |' for e in reg['builtins']]
+    out += ['', '## Effect forms', '', '| Form | Signature | Failures, effects |', '|---|---|---|']
+    out += [f'| `{e["form"]}` | `{e["sig"]}` | {fe(e)} |' for e in reg['forms']]
+    out += ['',
             '## Numbering digest', '', f'`{digest(reg)}`', '',
             'SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). '
             '`axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.', '']
