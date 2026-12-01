@@ -1,9 +1,9 @@
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
-SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c console_host.c ../axiom_memory/axiom_memory.c
+SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_trace.c console_host.c ../axiom_memory/axiom_memory.c
 
 .PHONY: test sanitize clean
-axiom-host: $(SOURCES) axiom_runtime.h axiom_num.h ../axiom_memory/axiom_memory.h
+axiom-host: $(SOURCES) axiom_runtime.h axiom_num.h axiom_trace.h ../axiom_memory/axiom_memory.h
 	$(CC) $(CFLAGS) -I../axiom_memory $(SOURCES) -o $@
 # Screen support on Linux/X11: make axiom-host-x11
 axiom-host-x11: $(SOURCES) axiom_runtime.h axiom_num.h ../axiom_memory/axiom_memory.h
