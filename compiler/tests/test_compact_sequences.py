@@ -80,7 +80,7 @@ main =
 main =
   a = [[i | i<-0..n] | n<-1..3];
   b = [i%2==0 | i<-0..4];
-  c = dec(Utf8,[195,169,32,226,152,131]);
+  c = dec(Utf8,[195 as U8,169 as U8,32 as U8,226 as U8,152 as U8,131 as U8]);
   d = enc(Utf8,c);
   >Out enc(Json,{a:a,b:b,c:c,d:d})
 ''',{"a":[[0,1],[0,1,2],[0,1,2,3]],"b":[True,False,True,False,True],"c":"é ☃","d":[195,169,32,226,152,131]})
