@@ -16,7 +16,7 @@ enum { MAX_PROGRAM2 = 16*1024*1024, MAX_DEPTH = 20000, MAX_REGS = 65535, MAX_SEQ
 /* Recursion is bounded by measured C stack use, not only by depth: frame sizes differ between builds
    (sanitizers enlarge them). Default thread stacks: 8 MB on Linux, 1 MB on Windows; the budget leaves
    room for the host's own frames. Exceeding it is the environmental limit F_RESOURCE_LIMIT. */
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
 #define STACK_BUDGET ((uintptr_t)512*1024)
 #else
 #define STACK_BUDGET ((uintptr_t)2*1024*1024)
