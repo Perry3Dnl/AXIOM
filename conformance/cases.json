@@ -1,0 +1,549 @@
+{
+  "about": "Language-neutral AXIOM conformance cases. Each expected result is derived by reading the manual section named in 'manual', not by recording an implementation. Run: python3 conformance/run_conformance.py path/to/axiom-host. Fields: source (AXIOM-C program), expect.status ok | failed | compile_error, expect.stdout (exact, for ok and failed), expect.issue (the failure main ends with). compile_error cases check that the program is rejected; messages are implementation-specific, so expect.reference_message is a substring of the reference compiler's message that only the reference runner checks (it guards against a rejection for the wrong reason). known_divergence: the reference implementation is known to differ from the manual here; the runner reports XFAIL and fails if the case starts passing, so the note gets removed.",
+  "manual": "docs/AXIOM_Language_Manual_v0_5.md",
+  "cases": [
+    {
+      "id": "hello",
+      "manual": "§7",
+      "source": "main = >Out \"hello\\n\"",
+      "expect": {
+        "status": "ok",
+        "stdout": "hello\n"
+      }
+    },
+    {
+      "id": "text-escapes",
+      "manual": "§1",
+      "source": "main = >Out \"a\\tb\\\\\\\"\\n\"",
+      "expect": {
+        "status": "ok",
+        "stdout": "a\tb\\\"\n"
+      }
+    },
+    {
+      "id": "exact-big-product",
+      "manual": "§2",
+      "source": "fact(n:N) = n ? 0 → 1 | m → m * fact(m - 1)\nmain = >Out enc(Dec, fact(25))",
+      "expect": {
+        "status": "ok",
+        "stdout": "15511210043330985984000000"
+      }
+    },
+    {
+      "id": "u8-not-closed-under-add",
+      "manual": "§2",
+      "source": "main = x = 200 as U8; >Out enc(Dec, x + 100)",
+      "expect": {
+        "status": "ok",
+        "stdout": "300"
+      }
+    },
+    {
+      "id": "euclidean-div-mod",
+      "manual": "§2",
+      "source": "show(x:I) = >Out enc(Dec, x) ; >Out \" \"\nmain = show(-7 // 2); show(-7 % 2); show(7 // -2); show(7 % -2); show(-7 // -2); show(-7 % -2)",
+      "expect": {
+        "status": "ok",
+        "stdout": "-4 1 -3 1 4 1 "
+      },
+      "note": "a = b*q + r with 0 <= r < |b|"
+    },
+    {
+      "id": "rational-reduced",
+      "manual": "§2 D2",
+      "source": "show(q:Q) = >Out enc(Dec, q) ; >Out \" \"\nmain = show(3/6); show(-3/6); show(4/2); show(1/3 + 1/6)",
+      "expect": {
+        "status": "ok",
+        "stdout": "1/2 -1/2 2 1/2 "
+      },
+      "note": "D2: exact n/d, reduced, sign on numerator"
+    },
+    {
+      "id": "rational-compare",
+      "manual": "§2",
+      "source": "main = >Out enc(BoolText, 1/3 < 1/2)",
+      "expect": {
+        "status": "ok",
+        "stdout": "true"
+      }
+    },
+    {
+      "id": "div0-integer",
+      "manual": "§2 §5",
+      "source": "main = >Out enc(Dec, 1 // 0)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Div0",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "div0-rational",
+      "manual": "§2 §5",
+      "source": "main = >Out enc(Dec, 1 / 0)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Div0",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "mod0",
+      "manual": "§2 §5",
+      "source": "main = >Out enc(Dec, 5 % 0)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Div0",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "index-out-of-bounds",
+      "manual": "§3 §5",
+      "source": "main = >Out enc(Dec, [1, 2, 3][3])",
+      "expect": {
+        "status": "failed",
+        "issue": "!Oob",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "index-zero-based",
+      "manual": "§3",
+      "source": "main = >Out enc(Dec, [7, 8, 9][2])",
+      "expect": {
+        "status": "ok",
+        "stdout": "9"
+      }
+    },
+    {
+      "id": "narrow-u8-range",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, 256 as U8)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Range",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "narrow-n-range",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, -1 as N)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Range",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "narrow-q-to-i-range",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, (1/2) as I)",
+      "expect": {
+        "status": "failed",
+        "issue": "!Range",
+        "stdout": ""
+      },
+      "note": "parenthesised: the manual's binding table does not list `as`; this compiler binds it tighter than `/`"
+    },
+    {
+      "id": "narrow-q-to-i-integral",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, (4/2) as I)",
+      "expect": {
+        "status": "ok",
+        "stdout": "2"
+      }
+    },
+    {
+      "id": "dec-leading-zeros",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, dec(Dec, \"007\")) ++ \" \" ++ enc(Dec, dec(Dec, \"-0\"))",
+      "expect": {
+        "status": "ok",
+        "stdout": "7 0"
+      },
+      "note": "dec accepts -?[0-9]+; enc canonical"
+    },
+    {
+      "id": "dec-rejects-plus",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, dec(Dec, \"+7\"))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "dec-rejects-space",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, dec(Dec, \" 7\"))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "hex2",
+      "manual": "§6",
+      "source": "main = >Out enc(Hex2, 255 as U8) ++ enc(Hex2, 10 as U8) ++ \" \" ++ enc(Dec, dec(Hex2, \"ff\"))",
+      "expect": {
+        "status": "ok",
+        "stdout": "FF0A 255"
+      }
+    },
+    {
+      "id": "hex2-needs-two-digits",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, dec(Hex2, \"f\"))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "booltext",
+      "manual": "§6",
+      "source": "main = >Out enc(BoolText, true) ++ enc(BoolText, dec(BoolText, \"false\"))",
+      "expect": {
+        "status": "ok",
+        "stdout": "truefalse"
+      }
+    },
+    {
+      "id": "booltext-exact",
+      "manual": "§6",
+      "source": "main = >Out enc(BoolText, dec(BoolText, \"True\"))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "utf8-length",
+      "manual": "§6",
+      "source": "main = >Out enc(Dec, len(\"é\")) ++ \" \" ++ enc(Dec, len(enc(Utf8, \"é\")))",
+      "expect": {
+        "status": "ok",
+        "stdout": "1 2"
+      },
+      "note": "len counts scalars; Utf8 bytes"
+    },
+    {
+      "id": "utf8-rejects-overlong",
+      "manual": "§6",
+      "source": "main = >Out dec(Utf8, [192 as U8, 128 as U8])",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      },
+      "note": "C0 80 is an overlong NUL"
+    },
+    {
+      "id": "and-short-circuits",
+      "manual": "§3",
+      "source": "main = >Out enc(BoolText, false and 1 // 0 == 0)",
+      "expect": {
+        "status": "ok",
+        "stdout": "false"
+      },
+      "note": "q's failures only if p true"
+    },
+    {
+      "id": "or-short-circuits",
+      "manual": "§3",
+      "source": "main = >Out enc(BoolText, true or 1 // 0 == 0)",
+      "expect": {
+        "status": "ok",
+        "stdout": "true"
+      }
+    },
+    {
+      "id": "effects-before-failure-remain",
+      "manual": "§0 §7",
+      "source": "main = >Out \"a\"; >Out enc(Dec, 1 // 0); >Out \"b\"",
+      "expect": {
+        "status": "failed",
+        "issue": "!Div0",
+        "stdout": "a"
+      },
+      "note": "effects never rolled back; later effects do not occur"
+    },
+    {
+      "id": "match-captures-failure",
+      "manual": "§3",
+      "source": "main = (1 // 0) ? !Div0 → >Out \"caught\" | v → >Out enc(Dec, v)",
+      "expect": {
+        "status": "ok",
+        "stdout": "caught"
+      }
+    },
+    {
+      "id": "ranges",
+      "manual": "§3",
+      "source": "main = >Out enc(Dec, len(1..0)) ++ \" \" ++ enc(Dec, sum([x | x <- 0..10 by 3])) ++ \" \" ++ enc(Dec, len(-2..2))",
+      "expect": {
+        "status": "ok",
+        "stdout": "0 18 5"
+      }
+    },
+    {
+      "id": "range-step-zero",
+      "manual": "§3",
+      "source": "main = >Out enc(Dec, len(0..10 by 0))",
+      "expect": {
+        "status": "compile_error",
+        "reference_message": "range step must be proven > 0"
+      },
+      "note": "k = 0 is a compile error unless a fact proves k > 0"
+    },
+    {
+      "id": "comprehension-predicate-order",
+      "manual": "§3",
+      "source": "main = >Out enc(Dec, sum([10 // x | x <- -2..2, x != 0]))",
+      "expect": {
+        "status": "ok",
+        "stdout": "0"
+      },
+      "note": "10//-2 + 10//-1 + 10//1 + 10//2 = -5 - 10 + 10 + 5; predicate guards Div0"
+    },
+    {
+      "id": "structural-equality",
+      "manual": "§2",
+      "source": "main = >Out enc(BoolText, [1, 2] == [1, 2]) ++ enc(BoolText, {a: 1, b: \"x\"} == {a: 1, b: \"y\"})",
+      "expect": {
+        "status": "ok",
+        "stdout": "truefalse"
+      }
+    },
+    {
+      "id": "record-field",
+      "manual": "§1",
+      "source": "main = r = {a: 1, b: 20}; >Out enc(Dec, r.a + r.b)",
+      "expect": {
+        "status": "ok",
+        "stdout": "21"
+      }
+    },
+    {
+      "id": "sort-stable",
+      "manual": "§11b",
+      "source": "main = >Out join([enc(Dec, x) | x <- sort(x -> x % 3, [5, 3, 4, 6, 1])], \",\")",
+      "expect": {
+        "status": "ok",
+        "stdout": "3,6,4,1,5"
+      },
+      "note": "stable: equal keys keep input order"
+    },
+    {
+      "id": "mean-exact",
+      "manual": "§11b",
+      "source": "main = >Out enc(Dec, mean([1, 2]))",
+      "expect": {
+        "status": "ok",
+        "stdout": "3/2"
+      }
+    },
+    {
+      "id": "sum-empty",
+      "manual": "§1 §11b",
+      "source": "main = >Out enc(Dec, sum([])) ++ \" \" ++ enc(Dec, len([]))",
+      "expect": {
+        "status": "ok",
+        "stdout": "0 0"
+      },
+      "note": "[] : Seq[T] for any T; sum is fold(0, xs, +)"
+    },
+    {
+      "id": "mean-empty",
+      "manual": "§11b",
+      "source": "main = >Out enc(Dec, mean([]))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Empty",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "mean-empty-typed",
+      "manual": "§11b",
+      "source": "f(xs:Seq[I]) = mean(xs)\nmain = >Out enc(Dec, f([]))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Empty",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "split-join",
+      "manual": "§11b",
+      "source": "main = >Out join(split(\"a,,b\", ','), \"|\") ++ \" \" ++ enc(Dec, len(split(\"\", ',')))",
+      "expect": {
+        "status": "ok",
+        "stdout": "a||b 1"
+      },
+      "note": "split always returns len >= 1"
+    },
+    {
+      "id": "until-bound",
+      "manual": "§8",
+      "source": "main = >Out enc(Dec, until(s -> false, s -> s + 1, 0, 5))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Bound",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "until-steps",
+      "manual": "§8",
+      "source": "main = >Out enc(Dec, until(s -> s >= 5, s -> s + 2, 0, 5))",
+      "expect": {
+        "status": "ok",
+        "stdout": "6"
+      }
+    },
+    {
+      "id": "fold-order",
+      "manual": "§8",
+      "source": "main = >Out fold(\"\", [\"a\", \"b\", \"c\"], (s, x) -> x ++ s)",
+      "expect": {
+        "status": "ok",
+        "stdout": "cba"
+      }
+    },
+    {
+      "id": "ref-scale",
+      "manual": "§12",
+      "source": "scale(n:I) = n % 50 == 0 ? true→n*3 | false→n*2\nmain = >Out enc(Dec, scale(-100)) ++ \" \" ++ enc(Dec, scale(-7))",
+      "expect": {
+        "status": "ok",
+        "stdout": "-300 -14"
+      }
+    },
+    {
+      "id": "ref-balance-overdraft",
+      "manual": "§12",
+      "source": "balance(start:N, tx:Seq[I]) = fold(start, tx, (b,t) -> need b + t >= 0 !Overdraft; b + t)\nmain = >Out enc(Dec, balance(10, [-5, 3, -9]))",
+      "expect": {
+        "status": "failed",
+        "issue": "!Overdraft",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "ref-balance",
+      "manual": "§12",
+      "source": "balance(start:N, tx:Seq[I]) = fold(start, tx, (b,t) -> need b + t >= 0 !Overdraft; b + t)\nmain = >Out enc(Dec, balance(10, [-5, 3, 4]))",
+      "expect": {
+        "status": "ok",
+        "stdout": "12"
+      }
+    },
+    {
+      "id": "ref-hex",
+      "manual": "§12",
+      "source": "hex(t:Text) =\n  p = split(t, ',');\n  need len(p) == 3 !Shape;\n  c = [dec(Dec, s) as U8 | s<-p];\n  \"#\" ++ join([enc(Hex2, v) | v<-c], \"\")\nmain = >Out hex(\"255,0,16\")",
+      "expect": {
+        "status": "ok",
+        "stdout": "#FF0010"
+      }
+    },
+    {
+      "id": "ref-hex-parse-before-range",
+      "manual": "§12",
+      "source": "hex(t:Text) =\n  p = split(t, ',');\n  need len(p) == 3 !Shape;\n  c = [dec(Dec, s) as U8 | s<-p];\n  \"#\" ++ join([enc(Hex2, v) | v<-c], \"\")\nmain = >Out hex(\"10,x,300\")",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      },
+      "note": "canonical order: element 2 fails before element 3"
+    },
+    {
+      "id": "ref-hex-space",
+      "manual": "§12",
+      "source": "hex(t:Text) =\n  p = split(t, ',');\n  need len(p) == 3 !Shape;\n  c = [dec(Dec, s) as U8 | s<-p];\n  \"#\" ++ join([enc(Hex2, v) | v<-c], \"\")\nmain = >Out hex(\"1 ,2,3\")",
+      "expect": {
+        "status": "failed",
+        "issue": "!Parse",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "ref-hex-shape",
+      "manual": "§12",
+      "source": "hex(t:Text) =\n  p = split(t, ',');\n  need len(p) == 3 !Shape;\n  c = [dec(Dec, s) as U8 | s<-p];\n  \"#\" ++ join([enc(Hex2, v) | v<-c], \"\")\nmain = >Out hex(\"1,2\")",
+      "expect": {
+        "status": "failed",
+        "issue": "!Shape",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "ref-mutual-recursion",
+      "manual": "§12",
+      "source": "ev(n:N) = n ? 0→true  | m→od(m - 1)\nod(n:N) = n ? 0→false | m→ev(m - 1)\nmain = >Out enc(BoolText, ev(3)) ++ enc(BoolText, ev(10))",
+      "expect": {
+        "status": "ok",
+        "stdout": "falsetrue"
+      }
+    },
+    {
+      "id": "unmeasured-recursion",
+      "manual": "§8",
+      "source": "f(n:N) = n ? 0 → 0 | m → f(m + 1)\nmain = >Out enc(Dec, f(3))",
+      "expect": {
+        "status": "compile_error",
+        "reference_message": "no strictly decreasing N measure"
+      },
+      "note": "no decreasing measure"
+    },
+    {
+      "id": "unreachable-arm",
+      "manual": "§3",
+      "source": "main = >Out (true ? true → \"a\" | false → \"b\" | _ → \"c\")",
+      "expect": {
+        "status": "compile_error",
+        "reference_message": "unreachable arm"
+      },
+      "note": "unreachable arm"
+    },
+    {
+      "id": "non-exhaustive-bool",
+      "manual": "§3",
+      "source": "main = >Out (true ? true → \"a\")",
+      "expect": {
+        "status": "compile_error",
+        "reference_message": "does not cover all values of B"
+      },
+      "note": "values must be covered"
+    },
+    {
+      "id": "text-is-not-int",
+      "manual": "§1",
+      "source": "main = >Out 5",
+      "expect": {
+        "status": "compile_error",
+        "reference_message": ">Out expects Text"
+      },
+      "note": ">Out accepts Text"
+    },
+    {
+      "id": "json-scalars",
+      "manual": "§6 D5",
+      "source": "main = >Out enc(Json, 5) ++ \" \" ++ enc(Json, -7) ++ \" \" ++ enc(Json, 3/2) ++ \" \" ++ enc(Json, true) ++ \" \" ++ enc(Json, \"a\") ++ \" \" ++ enc(Json, [])",
+      "expect": {
+        "status": "ok",
+        "stdout": "5 -7 \"3/2\" true \"a\" []"
+      },
+      "note": "scalars and the empty list only: the manual fixes no indentation for nested values"
+    }
+  ]
+}

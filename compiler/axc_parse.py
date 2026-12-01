@@ -24,6 +24,7 @@ ESC = {'n': '\n', 't': '\t', '"': '"', "'": "'", '\\': '\\'}
 KEYWORDS = {'need', 'and', 'or', 'not', 'true', 'false', 'as', 'by'}
 
 def where(src, pos):
+    """line:col of offset pos in src (callers subtract their source's base offset first)."""
     line = src.count('\n', 0, pos) + 1
     return f"line {line}:{pos - (src.rfind(chr(10), 0, pos) + 1) + 1}"
 
@@ -38,7 +39,9 @@ def unescape(src, body, pos):
             out.append(body[i]); i += 1
     return ''.join(out)
 
-def lex(src):
+def lex(src, base=0):
+    """Tokens (kind, value, position); positions are offsets into src plus base, so that several
+    sources (a program and the modules it uses) share one position space."""
     pos, out = 0, []
     while pos < len(src):
         m = TOKEN.match(src, pos)
@@ -53,21 +56,26 @@ def lex(src):
                 if len(v) != 1: raise CompileError(f"{where(src, pos)}: a character literal holds one character")
             elif k == 'name' and v in KEYWORDS: k = 'kw'
             elif k == 'sym' and v == '->': v = '→'
-            out.append((k, v, pos))
+            out.append((k, v, pos + base))
         pos = m.end()
-    out.append(('eof', '', pos))
+    out.append(('eof', '', pos + base))
     return out
 
 class Parser:
-    def __init__(self, src):
-        self.src, self.t, self.i = src, lex(src), 0
+    def __init__(self, src, base=0, label=''):
+        self.src, self.base, self.label = src, base, label
+        try: self.t = lex(src, base)
+        except CompileError as e: raise CompileError(label + str(e))
+        self.i = 0
         self.no_colon = 0          # inside record literals ':' separates fields
+        self.uses = []             # (path, pinned identity or None, [(name, local name, pos)], pos, token index of path)
+        self.exports = set()       # exported definition and type names
     # ---------------------------------------------------------- helpers
     def peek(self, k=0): return self.t[self.i + k]
     def at(self, v, k=0): return self.t[self.i + k][1] == v and self.t[self.i + k][0] in ('sym', 'kw')
     def err(self, msg, tok=None):
         tok = tok or self.peek()
-        raise CompileError(f"{where(self.src, tok[2])}: {msg}")
+        raise CompileError(f"{self.label}{where(self.src, tok[2] - self.base)}: {msg}")
     def take(self, v=None, kind=None):
         tok = self.peek()
         if (v is not None and not (tok[1] == v and tok[0] in ('sym', 'kw'))) or (kind and tok[0] != kind):
@@ -78,9 +86,18 @@ class Parser:
     def program(self):
         defs, types = [], {}
         while self.peek()[0] != 'eof':
+            # module forms; 'use' and 'export' are words only in these positions, never reserved
+            if self.peek()[:2] == ('name', 'use') and self.peek(1)[0] == 'text':
+                self.use(); continue
+            export = self.peek()[:2] == ('name', 'export') and self.peek(1)[0] == 'name'
+            if export: self.i += 1
             name = self.take(kind='name')
+            if export:
+                if name[1] in self.exports: self.err(f"'{name[1]}' exported twice", name)
+                self.exports.add(name[1])
             if name[1][0].isupper() and self.at('='):          # type alias: Name = Type
                 self.take('=')
+                if name[1] in types: self.err(f"type '{name[1]}' defined twice", name)
                 types[name[1]] = self.type_()
                 continue
             params = []
@@ -94,9 +111,35 @@ class Parser:
             ann = None
             if self.at(':'):
                 self.take(':'); ann = self.type_()
+            fails, effects = None, None             # declared failures !F and effects @E / >E
+            while self.at('!') or self.at('@') or self.at('>'):
+                t = self.take()
+                n = self.take(kind='name')[1]
+                if t[1] == '!': fails = (fails or set()) | {n}
+                else: effects = (effects or set()) | {t[1] + n}
             self.take('=')
-            defs.append(Node('def', name[2], name=name[1], params=params, ann=ann, body=self.body()))
+            defs.append(Node('def', name[2], name=name[1], params=params, ann=ann, fails=fails, effects=effects,
+                             export=export, body=self.body()))
         return defs, types
+    def use(self):
+        """use "path" ["identity"] (name, name as local, TypeName, ...)"""
+        u = self.take(kind='name'); path = self.peek(); ptok = self.i; self.i += 1
+        pin = None
+        if self.peek()[0] == 'text':
+            pin = self.take()
+            if not re.fullmatch(r'[0-9a-f]{12,64}', pin[1]):
+                self.err("a pinned module identity is 12 to 64 lowercase hex digits", pin)
+            pin = pin[1]
+        self.take('('); items = []
+        while True:
+            n = self.take(kind='name'); local = n[1]
+            if self.peek()[:2] == ('kw', 'as'):
+                self.take('as'); local = self.take(kind='name')[1]
+            items.append((n[1], local, n[2]))
+            if not self.at(','): break
+            self.take(',')
+        self.take(')')
+        self.uses.append((path[1], pin, items, u[2], ptok))
     def param(self):
         n = self.take(kind='name')
         t = None
@@ -134,13 +177,15 @@ class Parser:
             tok = self.peek()
             if self.at('need'):
                 self.take('need'); cond = self.expr(); self.take('!')
-                items.append(Node('need', tok[2], cond=cond, fail=self.take(kind='name')[1]))
+                f = self.take(kind='name')
+                items.append(Node('need', tok[2], cond=cond, fail=f[1], end=f[2] + len(f[1])))
             elif tok[0] == 'name' and self.at('=', 1):
                 self.i += 2
                 items.append(Node('bind', tok[2], name=tok[1], expr=self.expr()))
             else:
                 items.append(Node('stmt', tok[2], expr=self.expr()))
             if not self.at(';'): break
+            items[-1].f['after'] = self.peek()[2] + 1    # just past the ';' (axc --at: later names are in scope)
             self.take(';')
         if items[-1].kind != 'stmt':
             self.err("a body must end with an expression", (0, '', items[-1].pos))
@@ -344,3 +389,8 @@ class Parser:
 
 def parse(src):
     return Parser(src).program()
+
+def parse_module(src, base=0, label=''):
+    """Parse a source file as a module: returns the Parser (with .uses, .exports, .t) and (defs, types)."""
+    p = Parser(src, base, label)
+    return p, p.program()

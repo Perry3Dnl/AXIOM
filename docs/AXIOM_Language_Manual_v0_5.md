@@ -1,5 +1,6 @@
 # AXIOM-C Language Manual v0.5 — consolidated
-v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
+v0.5.7 change: budgets `budget({steps, cells, ms}, () -> e)` with semantic failure `!Budget` (§5, §8a, §11b, §13 issue 1).
+v0.5.6 change: modules — `use` / `export`, complete exported signatures, content-based module identity (§14); a definition's declared result domain `: T` is now checked (§3). v0.5.5 change: remainder bounds as facts (§11c). v0.5.4 change: match failure scope stated (§3), capability index rows for In/File/Json (§11b), counting without building (§11c). v0.5.3 change: `>File[path]` and `enc(Json, …)` (§6, §7), default D5. v0.5.2 change: blocks `( a; b )`, zero-parameter lambdas, function values passed to definitions (§3), `@In.secret` (§7). v0.5.1 change: input device `In` (§7). v0.5 change: the whole manual is executable (§11c); lambda bodies (§3); defaults D1–D4 (§11c). v0.4.4: engine execution model and measurements (§11a), issues 12–13 (§13). v0.4.3: engine IDs 5–6 and computed integers (§11a); corrections to U8 closure, fold step count, sample/shuffle failures, password entropy count; issues 10–11 (§13). v0.4.2: text escapes (§1); compiler axc for the engine subset (§11a). v0.4.1: entropy device `Rnd` (§1, §7), `sample`/`shuffle` (§11b), password example (§12), issue 9 (§13).
 Status: EXECUTABLE PROTOTYPE on Linux (compiler `axc`, engine binary format 2) — not independently admitted. Windows build unverified. Engine status per §11.
 Date: 2026-11-30. Supersedes manual drafts v0.1–v0.3. Companion to Specification v0.4, Constitution v0.2, CKS v0.1, Development Protocol v0.2.
 
@@ -36,7 +37,7 @@ Behavior of any program in this manual is derivable by reading; no execution is 
 ## 3. Expressions
 | Form | Meaning |
 |---|---|
-| `name(a:T, ...) = body` | definition; outcome domain, F and E inferred; may assert `: T` |
+| `name(a:T, ...) = body` | definition; outcome domain, F and E inferred; may declare `: T` (checked: the inferred result must lie within T) and, for exports, `!F` and `@E` (§14) |
 | `x = e; body` | binding (scope, not sequencing); F(e) counts even if x unused |
 | `need p !F; body` | p false → `!F`; in body p is a fact |
 | `p and q` / `p or q` | q evaluated only if p true / false (its failures and effects only then); in q, p / not p is a fact. `not` total |
@@ -57,7 +58,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - Decided for linear integer arithmetic over variables, constants and len (Presburger). Otherwise the failure stays in F: sound, conservative, never guessed.
 
 ## 5. Failures
-- **Semantic** (inferred, part of the type): `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io` and user-named `!F`.
+- **Semantic** (inferred, part of the type): `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io !Budget` and user-named `!F`. `!Budget` is raised only by a `budget` expression (§8a).
 - **Environmental**: `!Res` (resources), `!Host` (host fault). Never in F; may occur at any point; not ordered canonically; effects already performed remain; they end evaluation of `main` and can be matched only by main's top-level match.
 
 ## 6. Conversion (three distinct operations)
@@ -91,6 +92,17 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 - `until(p, step, s0, m)` — s_0 = s0; if p(s_i) → s_i; if i = m → `!Bound`; else s_{i+1} = step(s_i).
 - Recursion, including mutual: every call cycle must strictly decrease one common measure (an N value or a len) established by facts; otherwise compile error (use `until`). Result domain and F are least fixed points over the cycle, subject to guarantee 3.
 
+## 8a. Budgets: limits the program chooses
+`budget(limits, () -> e)` evaluates `e` under explicit limits. `limits` is a record with a non-empty subset of the fields `steps`, `cells`, `ms`, each N (values may be computed).
+- Running out is the **semantic** failure `!Budget` of the `budget` expression: matchable, part of its type. It is distinct from the environmental `!Res`.
+- Type: result and F, E of `e`, plus `!Budget`. With `ms`, also `!Deny` (no clock) and effect `@Clock`, because wall-clock time is an observation of the world: two runs may differ.
+- **steps** (deterministic): one per application of a definition or function value (including the budgeted `() -> e`, and those made by `fold`, `until`, `sort`), one per loop iteration (comprehension element, `fold` element, `until` step taken), and one per failure match `e ? !F → …`. Derived: `until` stopping after k steps costs 3k + 1; `fold` 2·len(xs); `sum(xs)` 1 + 2·len(xs); `[e | x <- xs]` len(xs) plus the steps of `e`. Built-in operations cost no steps (their size is bounded by `cells`).
+- **cells** (deterministic for a compiled program): net growth of live memory cells created inside (one per object, sequence slot, record field, closure capture, 32-bit limb of a stored number). Freed memory is available again.
+- **ms** (not deterministic): monotonic wall-clock milliseconds, checked every 1024 steps. Recording a run stores the clock readings, and replay reproduces the same outcome at the same step (`axiom_adapter/TRACE.md`).
+- Nesting: every step and cell counts for all active budgets; an inner budget cannot extend an outer one. Exhaustion unwinds to the owning `budget` expression. No handler inside, not even `!_`, can intercept it. When several run out at once, the innermost fails first. Effects performed before remain.
+- Engine limits (recursion depth, sequence size limit, real memory) stay environmental; a budget never disables them.
+- Example: `budget({steps: 32}, () -> until(s -> s == 10, s -> s + 1, 0, 10))` = 10 (the call 1, plus 3·10 + 1 for `until`), and with `steps: 31` it is `!Budget`. Details and limits: `axiom_adapter/BUDGETS.md`.
+
 ## 9. Computational resolution priorities (normative order)
 Before writing an expression:
 1. **Eliminate**: can known structure (extents, strides, invariants, facts) remove a computation or an intermediate entirely? (CKS-SDC-01/02, CKS-ODC-03)
@@ -105,6 +117,7 @@ Cost claims follow CKS-COST: state mathematical structure (eliminated intermedia
 - **REVIEW** (development, debugging, review, admission): definitions plus a resolution record per definition:
   `uses:` capabilities · `structure:` facts/strides/extents exploited · `eliminated:` computations or intermediates removed · `F:` · `E:` · `facts relied on:` · `open:`
   The record is a set of claims to be checked by reading against the definition, not proof. It is never part of program syntax.
+- **CONTEXT** (writing): `axc FILE --at=LINE:COL` answers from the checker what can be written at a position, as JSON: names in scope with domains, linear facts known there, callable definitions and builtins with F and E, and the open obligations (unproven `need`s and call preconditions). Details: `docs/CONTEXT.md`.
 
 ## 11. Capability index
 Check this index before writing any expression (§9 step 2). Signatures marked "derived" follow from the definition; do not restate them by hand.
@@ -135,9 +148,12 @@ Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256
 | `len` | Seq[T] → N | core |
 | `enc`/`dec` Dec, Hex2, Utf8 | §6 | core representations |
 | `@`, `>` on Scr, Out, Rnd, In, File | §7 | core effects |
+| `budget(limits, f)` | {steps?, cells?, ms? : N}, () -> T !F @E → T !F !Budget @E (with ms: also !Deny @Clock) | f() under the named limits; running out is `!Budget` (§8a) |
 | `@In.line` | → Text !Deny !Empty !Parse @In | one line of user input, without its line ending; output so far is shown first |
 | `@In.secret` | → Text !Deny !Empty !Parse @In | as `@In.line`, typing not shown (echo restored afterwards) |
 | `>File[path] text` | Text, Text → () !Io !Deny >File | replaces the whole file atomically (temporary file, then rename) |
+| `offers("S")` | → B @Env | can service S (`"Out"`, `"Rnd"`, `"Scr"`, `"In"`, `"In.secret"`, `"File"`) be used now? Name must be a literal; no failures; answer is a snapshot (provisional opcode 57) |
+| `mbox_open/send/recv` | see docs/DHMP_RELAY.md · @Relay | DHMP relay mailbox; never waits: `!Pending` (code 9) when not established or nothing new (provisional opcodes 62–64) |
 | `enc(Json, v)` | record, Seq, Text, Ch, number, B → Text | indented JSON; fields alphabetical; non-integral Q as `"n/d"` (D5); no `dec(Json, …)` yet |
 | `sample(xs, n)` | Seq[T], N → Seq[T] !Empty !Deny @Rnd | by property: n elements, each independently and exactly uniformly chosen over the *positions* of xs (duplicates in xs weigh more); `!Empty` if xs = [] and n > 0 |
 | `shuffle(xs)` | Seq[T] → Seq[T] !Deny @Rnd | by property: a permutation of xs, exactly uniform over the len(xs)! position orderings. Ensures: same len, same multiplicity of every element (facts usable downstream) |
@@ -201,7 +217,7 @@ Derivation without checking: len = 2+2+2+2+24 = 32, preserved by shuffle (permut
 Distribution note: the result is not uniform over all valid passwords (positions of the 8 guaranteed characters and the pool weighting skew it). The composition guarantee still holds.
 
 ## 13. Unresolved semantic issues
-1. Abstract cost semantics (needed to make `!Res` and budgets predictable).
+1. Abstract cost semantics. Partly addressed by §8a: a step rule and cell count make `!Budget` predictable for `steps`/`cells`; the cost of built-in operations and of `!Res` remain open.
 2. Text representation and approximation for Q (decimal output, rounding policy).
 3. Device catalogue beyond Scr and Out; pixel domains for HDR/10-bit screens; logical vs physical pixels under display scaling.
 4. Concurrency (deferred).
@@ -210,7 +226,49 @@ Distribution note: the result is not uniform over all valid passwords (positions
 7. Text-to-engine compilation path; engine support for integer slots, multi-input operations and composite definitions.
 8. Grapheme-level text operations.
 9. Entropy: whether unbounded-retry rejection sampling is acceptable (expected-finite, environmental `!Res` only) or a hard worst-case bound with `!Bound` is required; replayable/seeded entropy for deterministic testing is not defined (deliberately absent for security uses).
-10. The capability registry is hard-coded in both the engine (C table) and the compiler; it should become one machine-readable registry that drives both.
+10. The capability registry is hard-coded in both the engine (C table) and the compiler; it should become one machine-readable registry that drives both. *Partly resolved (2026-12-01):* format-2 numbering (opcodes and operand specs, failure codes, representations, devices, `offers` services, builtin names) now comes from one file, `registry/registry.json`, which generates the engine table (`axiom_adapter/axiom_registry.h`) and the compiler table (`compiler/axc_registry.py`); `compiler/tests/test_registry.py` checks for drift. Still open: capability *contracts* (signature, F, E, evidence level) are not yet in the registry, and the format-1 C table is unchanged.
 11. The compiler allocates a new slot for every computed value and never reuses one; lifetime analysis over immutable values would allow reuse (engine limit: 1024 slots).
 12. Constant folding belongs in the engine's validation stage, using the engine's own realizations (never a second implementation in the compiler). It only pays off once computation repeats; deferred until loops exist, together with a prepared instruction form.
 13. Device buffers (camera frames, screens) need direct established access to external memory with declared layout, stride and lifetime; the pool's established read covers only runtime-owned values.
+14. Module identity is syntactic (§14 M2). A semantic identity (normalized definitions: alpha-renaming, definition order, or a hash of the checked signature plus the body's engine code) is needed before modules are exchanged between AXIOM instances by identity. Whether the identity should also name the language/compiler version is open.
+
+## 14. Modules
+A module is one source file. Capabilities written in AXIOM are defined once and used from other files; linking is static and happens in the compiler, so engine format 2 is unchanged.
+
+```text
+# lib/stats.axc
+use "text.axc" (words)
+export Summary = {count:N, total:I, low:I, high:I}
+lo(a:I, b:I) = a < b ? true → a | false → b                      # private
+export parse_numbers(t:Text) : Seq[I] !Parse = [dec(Dec, w) | w <- words(t)]
+export mean_of(xs:Seq[I]) : Q !Empty = need len(xs) > 0 !Empty; sum(xs) / len(xs)
+
+# report.axc
+use "lib/stats.axc" (parse_numbers, mean_of, Summary)
+use "lib/text.axc" (pad_left, repeat as rep)
+main = …
+```
+
+| Form | Meaning |
+|---|---|
+| `use "path" (a, b as c, T)` | makes the listed exports of the module at `path` (relative to this file) visible under the listed names. Every imported name is listed: a reader of a file sees where each name comes from. Type aliases are imported the same way |
+| `use "path" "hex" (…)` | the same, pinned: compile error unless the module's identity starts with `hex` (12–64 lowercase hex digits) |
+| `export name(p:T, …) : R !F… @E… = body` | visible to other modules. The signature must be complete: every parameter and the result have a declared domain; declared failures and effects are listed (none listed = none) |
+| `export Name = Type` | exported type alias (aliases are structural: two modules' `{x:I, y:I}` are the same type) |
+| unmarked definitions and aliases | private to their module. Two modules may both have a private `helper` |
+
+**Signatures are the interface (locality).** Inference stays inside a definition. For an exported definition the compiler checks the body against the signature: inferred result within `R`; every failure the body can produce (including its preconditions) listed in `!F`; every effect listed in `@E` (written as the effect is named elsewhere: `@Rnd`, `@In`, `@Scr`, `>Out`, `>File`). A wider signature is allowed (with a warning), so a module can keep its interface while its body becomes more precise. A caller sees only the signature: the declared result domain, failures and effects, never the inferred ones.
+**Preconditions** are the leading `need`s over parameters, as in §8/§11c: a caller that proves them (e.g. `need len(xs) > 0 !Empty` before `mean_of(xs)`) does not carry the failure. `axc.py --interface m.axc` lists them as `requires`.
+
+**Module identity** = SHA-256 over the module's tokens (comments and layout removed, text literals by value), with each `use` path replaced by the identity of the module it names. So identity depends on the definitions and, through identities, on everything they use, but not on where the files are stored or how they are formatted. Two paths with the same identity are one module (loaded and emitted once). `axc.py --interface m.axc` checks every export of `m` and prints its identity, its dependencies' identities and its exported signatures; this is the description a future protocol can exchange instead of source.
+
+Rules: `use` and `export` are words only at the start of a top-level item (not reserved elsewhere). An imported name may not equal a built-in or prelude capability (`sum`, `len`, …: use `as`), a local definition, or another import. A local name (parameter, binding, lambda parameter, generator, match variable) may not hide an imported definition, nor, inside a module, one of that module's definitions. Modules may not use each other in a cycle. A module may contain `main`; it is ignored when the module is used. Failure names are global: `!Shape` raised in a module is the same failure as `!Shape` matched in a program.
+
+Evidence (Linux, 2026-12-01): `compiler/tests/run_module_tests.py` (28 cases: the example program `tests/modules/report.axc` over `lib/text.axc` and `lib/stats.axc` runs on the engine with the expected output; signature, naming, cycle, pinning and identity rules); all earlier programs compile to byte-identical engine programs.
+
+Known limits (implementer's choices, changeable):
+- **M1** Exported definitions cannot take function values: there is no syntax for a function domain yet. Private definitions still can.
+- **M2** Identity is token-level, not semantic: renaming a local variable or reordering definitions changes it. The compiler version is not part of identity, so a change in the compiler's meaning of a construct does not change it either.
+- **M3** No re-export, no qualified names (`stats.mean_of`), no wildcard import; paths are relative files only (no search path, no registry, no fetching by identity).
+- **M4** Compiling a program checks the exports it uses; unused exports are checked by `--interface`.
+- **M5** Linking is static source inclusion: there are no separately compiled module binaries, and an engine program carries no record of which modules it was built from.

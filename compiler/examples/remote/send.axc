@@ -1,0 +1,16 @@
+# Requester, step 1: send a batch of requests to the worker over the relay mailbox.
+# Input on @In: one line, requests separated by ';', each "<id> <kind> <numbers>", e.g.
+#   7 F 91; 8 R 50; 9 G 240 46
+# Each request is reported as "sent" or "pending" (the worker has not answered the HELLO yet:
+# sync, let the worker run, sync again, then run this again with the same line).
+# Host authority: AXIOM_DHMP_MAILBOX, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (docs/DHMP_RELAY.md).
+use "protocol.axc" (Req, record_size, schema, pad, show_req, parse_batch)
+
+send_one(h:N, q:Req) =
+  r = mbox_send(h, enc(Utf8, pad("Q " ++ show_req(q)))) ? b → "sent     " | !Pending → "pending  ";
+  r ++ show_req(q) ++ "\n"
+
+main =
+  reqs = parse_batch(@In.line);
+  h = mbox_open(1, record_size(), schema(), 4242);
+  >Out join([send_one(h, q) | q <- reqs], "")

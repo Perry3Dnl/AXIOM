@@ -1,0 +1,42 @@
+D9State = {i:N, used:N, j:I, rem:N, pos:N, total:I}
+
+d9min(a:N,b:N) = a <= b ? true → a | false → b
+
+d9series(p:N,k:N) =
+  k*(2*p+k-1)//2
+
+d9advance(s:D9State) : D9State =
+  {i:s.i+1,used:0,j:s.j,rem:s.rem,pos:s.pos,total:s.total}
+
+d9file(s:D9State,k:N) : D9State =
+  {i:s.i+1,used:0,j:s.j,rem:s.rem,pos:s.pos+k,
+   total:s.total+(s.i//2)*d9series(s.pos,k)}
+
+d9pull(s:D9State,k:N) : D9State =
+  {i:s.i,used:s.used+k,j:s.j,rem:(s.rem-k) as N,pos:s.pos+k,
+   total:s.total+(s.j//2)*d9series(s.pos,k)}
+
+d9right(s:D9State,ds:Seq[N]) : D9State =
+  j = s.j-2;
+  {i:s.i,used:s.used,j:j,rem:ds[j as N],pos:s.pos,total:s.total}
+
+d9step(s:D9State,ds:Seq[N],limit:N) : D9State =
+  left = (ds[s.i]-s.used) as N;
+  left == 0 ? true → d9advance(s)
+    | false → (s.i % 2 == 0 ?
+        true → d9file(s,d9min(left,(limit-s.pos) as N))
+        | false → (s.rem == 0 ?
+            true → d9right(s,ds)
+            | false → d9pull(s,d9min(d9min(left,s.rem),(limit-s.pos) as N))))
+
+d9run(ds:Seq[N],limit:N) =
+  j = (len(ds)-1)-((len(ds)-1)%2);
+  s0 = {i:0,used:0,j:j,rem:ds[j as N],pos:0,total:0} : D9State;
+  s = until(x -> x.pos == limit,
+            x -> d9step(x,ds,limit),s0,3*len(ds)+1);
+  s.total
+
+part1(t:Text) =
+  ds = [dec(Dec,[c]) as N | c<-t];
+  limit = sum([ds[i as N] | i<-0..len(ds)-1 by 2]);
+  len(ds) == 0 ? true → 0 | false → d9run(ds,limit)

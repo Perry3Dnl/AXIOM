@@ -28,6 +28,7 @@ Target snapshot: v0.5, 2026-11-30. Experimental Linux prototype, not a productio
 After import, start with:
 - `docs/AXIOM_Language_Manual_v0_5.md` — language semantics and examples.
 - `docs/How_to_Use_AXIOM_v0_1.txt` — AI usage guide.
+- `docs/AXIOM_Constitution_v0_3.md` — governing principles (draft).
 - `docs/AXIOM_Development_Document_v0_1.txt` — project direction.
 - `compiler/` — AXIOM-C compiler, examples and regression tests.
 - `axiom_adapter/` — C engine, host, registry, binary format and tests.
@@ -41,7 +42,15 @@ Requires a C compiler, make and Python 3.
 make -C axiom_memory test
 make -C axiom_adapter test
 env -u DISPLAY python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
+python3 compiler/tests/test_trace.py "$PWD/axiom_adapter/axiom-host"
+python3 compiler/tests/test_budget.py "$PWD/axiom_adapter/axiom-host"
+python3 compiler/tests/test_describe.py "$PWD/axiom_adapter/axiom-host"
+python3 compiler/tests/test_offers.py "$PWD/axiom_adapter/axiom-host"
 ```
+
+`axiom-host --record run.axtrace program.axiom` records every effect of a real run; `--replay run.axtrace` reruns it deterministically without devices. See `axiom_adapter/TRACE.md`. `axiom-host --describe` reports, as JSON, which devices and formats the host offers; see `axiom_adapter/ENVIRONMENT.md`.
+
+`budget({steps: n, cells: m, ms: t}, () -> e)` runs a computation under limits the program chooses; running out is the matchable failure `!Budget`. See `axiom_adapter/BUDGETS.md`.
 
 These headless tests passed in an independent Linux run on 2026-11-30. Screen tests were skipped. This is not a formal admission or proof of engine soundness.
 

@@ -1,0 +1,6 @@
+# Text utilities, written in AXIOM. A module: no main; other files use it with
+#   use "text.axc" (words, pad_left, repeat)
+export words(t:Text) : Seq[Text] = [w | w <- split(t, ' '), len(w) > 0]
+export repeat(t:Text, n:N) : Text = join([t | i <- 1..n], "")
+export pad_left(t:Text, width:N, c:Ch) : Text = [c | i <- 1..width - len(t)] ++ t
+export lines(t:Text) : Seq[Text] = split(t, '\n')

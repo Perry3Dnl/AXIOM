@@ -2,6 +2,10 @@
 #define _DEFAULT_SOURCE   /* getrandom, ssize_t under -std=c11 */
 #endif
 #include "axiom_runtime.h"
+#include "axiom_trace.h"
+#include "axiom_net.h"
+#include "axiom_dhmp_session.h"
+#include "axiom_dhmp_mailbox.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -50,9 +54,15 @@ static int write_text(void *context,const unsigned char *bytes,size_t length) {
 static int entropy(void *context,unsigned char *buffer,size_t length) {
     (void)context;
     if(!length) return 1;
-    return BCryptGenRandom(NULL,buffer,(ULONG)length,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
+    while(length) {
+        ULONG chunk=(ULONG)(length>ULONG_MAX?ULONG_MAX:length);
+        if(BCryptGenRandom(NULL,buffer,chunk,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0) return 0;
+        buffer+=chunk; length-=chunk;
+    }
+    return 1;
 }
 static int read_line(void *context,unsigned char **line,size_t *length);
+static int clock_ms(void *context,uint64_t *ms) { (void)context; *ms=(uint64_t)GetTickCount64(); return 1; }
 /* Replace a file: write a temporary file next to it, then swap it in (unverified on Windows). */
 static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
     (void)context;
@@ -66,9 +76,12 @@ static int write_file(void *context,const char *path,const unsigned char *bytes,
 /* Hidden input: switch console echo off for one line (unverified: no Windows build available). */
 static int read_secret(void *context,unsigned char **line,size_t *length) {
     HANDLE in=GetStdHandle(STD_INPUT_HANDLE); DWORD mode; int echo_off=GetConsoleMode(in,&mode);
-    if(echo_off) SetConsoleMode(in,mode&~(DWORD)ENABLE_ECHO_INPUT);
+    if(echo_off && !SetConsoleMode(in,mode&~(DWORD)ENABLE_ECHO_INPUT)) return -1;
     int r=read_line(context,line,length);
-    if(echo_off) { SetConsoleMode(in,mode); fputs("\n",stdout); fflush(stdout); }
+    if(echo_off) {
+        if(!SetConsoleMode(in,mode)) { if(r==1) { free(*line); *line=NULL; *length=0; } return -1; }
+        fputs("\n",stdout); fflush(stdout);
+    }
     return r;
 }
 /* One line of input as UTF-8 (unverified: no Windows build available). Console: ReadConsoleW,
@@ -95,7 +108,13 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
 #else
 #include <signal.h>
 #include <sys/random.h>
+#include <time.h>
 #include <unistd.h>
+static int clock_ms(void *context,uint64_t *ms) {
+    (void)context; struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0) return 0;
+    *ms=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u; return 1;
+}
 static int entropy(void *context,unsigned char *buffer,size_t length) {
     (void)context;
     size_t got=0;
@@ -180,40 +199,247 @@ static int write_text(void *context,const unsigned char *bytes,size_t length) {
 }
 #endif
 
+static int net_send(void *context,unsigned port,const unsigned char *data,size_t n) {
+    (void)context; return ax_net_send(port,data,n);
+}
+static int net_recv(void *context,unsigned port,unsigned char **data,size_t *n) {
+    (void)context; return ax_net_recv(port,data,n);
+}
+typedef struct {
+    AxDhmpSession *session;
+    uint32_t next, active;
+    size_t size;
+} DhmpHost;
+static int dh_result(int r) {
+    return r==AX_DHMP_OK?1:r==AX_DHMP_TIMEOUT?-3:(r==AX_DHMP_INCOMPATIBLE||r==AX_DHMP_BAD_RECORD)?-4:
+        r==AX_DHMP_INVALID?-2:0;
+}
+static int dh_open(void *context,const uint32_t a[8],const unsigned char schema[16],uint32_t *handle) {
+    DhmpHost *h=context;
+    if(h->session||h->next==UINT32_MAX||a[0]<1||a[0]>2||a[5]>1232||!a[5]||a[7]>60000||!a[7]) return -2;
+    AxDhmpSessionConfig c={0};
+    c.mode=AX_DHMP_UDP; c.local="::1"; c.remote="::1";
+    c.local_data_port=a[1]; c.remote_data_port=a[2];
+    c.local_control_port=a[3]; c.remote_control_port=a[4];
+    c.record_size=(uint16_t)a[5]; memcpy(c.schema,schema,16); c.allow_plaintext=1;
+    unsigned reason=0;
+    int r=ax_dhmp_session_open(&h->session,&c,(int)a[0],a[6],a[7],&reason);
+    if(r!=AX_DHMP_OK) return dh_result(r);
+    h->active=++h->next; h->size=c.record_size; *handle=h->active; return 1;
+}
+static int dh_send(void *context,uint32_t handle,const unsigned char *p,size_t n) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active||n!=h->size) return -2;
+    return dh_result(ax_dhmp_session_send(h->session,p,n));
+}
+static int dh_recv(void *context,uint32_t handle,unsigned ms,unsigned char *p,size_t cap,size_t *n) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active||cap<h->size) return -2;
+    int r=ax_dhmp_session_recv(h->session,p,h->size,ms);
+    if(r==AX_DHMP_OK) *n=h->size;
+    return dh_result(r);
+}
+static int dh_close(void *context,uint32_t handle) {
+    DhmpHost *h=context;
+    if(!h->session||handle!=h->active) return -2;
+    ax_dhmp_session_close(h->session); h->session=NULL; h->active=0; return 1;
+}
+#ifndef _WIN32   /* the mailbox is POSIX-only for now */
+/* Relay mailbox authority: AXIOM_DHMP_MAILBOX=<root>, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (lowercase labels).
+   The program never names a path: out is <root>/<me>, in is <root>/<peer>. */
+#define MB_MAX 8
+typedef struct { char out[1024], in[1024]; AxMboxRelay relay[MB_MAX]; uint32_t n; } RelayHost;
+static RelayHost relay_host;
+static int label_ok(const char *s) {
+    if(!s||!*s||strlen(s)>32||*s<'a'||*s>'z') return 0;
+    for(;*s;s++) if(!((*s>='a'&&*s<='z')||(*s>='0'&&*s<='9')||*s=='-')) return 0;
+    return 1;
+}
+static int mb_result(int r) {
+    return r==AX_MBOX_OK?1:r==AX_MBOX_RANGE?-2:r==AX_MBOX_BAD?-4:r==AX_MBOX_PENDING?-5:0;
+}
+static int mb_open(void *context,uint32_t role,uint32_t size,const unsigned char schema[16],uint32_t corr,uint32_t *handle) {
+    (void)context; RelayHost *h=&relay_host;
+    if(h->n>=MB_MAX) return -2;
+    int r=ax_mbox_open(&h->relay[h->n],h->out,h->in,(int)role,size,schema,corr);
+    if(r!=AX_MBOX_OK) return mb_result(r);
+    *handle=++h->n; return 1;
+}
+static AxMboxRelay *mb_get(uint32_t handle) {
+    return handle>=1&&handle<=relay_host.n ? &relay_host.relay[handle-1] : NULL;
+}
+static int mb_send(void *context,uint32_t handle,const unsigned char *p,size_t n) {
+    (void)context; AxMboxRelay *r=mb_get(handle);
+    return r ? mb_result(ax_mbox_send(r,p,n)) : -2;
+}
+static int mb_recv(void *context,uint32_t handle,unsigned char *p,size_t cap,size_t *n) {
+    (void)context; AxMboxRelay *r=mb_get(handle);
+    return r ? mb_result(ax_mbox_recv(r,p,cap,n)) : -2;
+}
+#endif
 static int report(const char *issue,size_t instruction) {
     if(!issue) issue="F_SEMANTIC_FAILURE";
     fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu}\n",issue,instruction);
     return 1;
 }
-static int run_file(FILE *file) {
-    if(!file) return report("F_PROGRAM_OPEN",0);
-    if(fseek(file,0,SEEK_END)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
+static AxHost console_host(void);
+/* Trace options: record_to / replay_from are open files or NULL (see TRACE.md). */
+typedef struct { FILE *record_to; FILE *replay_from; int keep_secrets; } TraceOptions;
+static int trace_report(const char *issue,size_t event,const char *detail) {
+    fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"event\":%zu,\"detail\":\"%s\"}\n",issue,event,detail);
+    return 1;
+}
+static unsigned char *read_all(FILE *file,size_t limit,size_t *n,const char **issue) {
+    if(fseek(file,0,SEEK_END)!=0) {*issue="F_PROGRAM_READ";return NULL;}
     long end=ftell(file);
-    if(end<0||end>4*1024*1024L) {fclose(file);return report("F_RESOURCE_LIMIT",0);}
-    if(fseek(file,0,SEEK_SET)!=0) {fclose(file);return report("F_PROGRAM_READ",0);}
-    size_t n=(size_t)end;
-    unsigned char *bytes=malloc(n?n:1);
-    if(!bytes) {fclose(file);return report("F_MEMORY_UNAVAILABLE",0);}
-    if(fread(bytes,1,n,file)!=n) {fclose(file);free(bytes);return report("F_PROGRAM_READ",0);}
+    if(end<0||(unsigned long)end>limit) {*issue="F_RESOURCE_LIMIT";return NULL;}
+    if(fseek(file,0,SEEK_SET)!=0) {*issue="F_PROGRAM_READ";return NULL;}
+    *n=(size_t)end;
+    unsigned char *bytes=malloc(*n?*n:1);
+    if(!bytes) {*issue="F_MEMORY_UNAVAILABLE";return NULL;}
+    if(fread(bytes,1,*n,file)!=*n) {free(bytes);*issue="F_PROGRAM_READ";return NULL;}
+    return bytes;
+}
+static int run_file(FILE *file,TraceOptions trace) {
+    if(!file) return report("F_PROGRAM_OPEN",0);
+    size_t n; const char *issue;
+    unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file};
-#if defined(AX_X11) && !defined(_WIN32)
-    host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
+    if(!bytes) return report(issue,0);
+    AxHost host=console_host();
+    DhmpHost dhmp={0};
+    host.context=&dhmp;              /* DHMP services keep their state here; the others ignore context */
+#ifndef _WIN32
+    const char *mroot=getenv("AXIOM_DHMP_MAILBOX"), *me=getenv("AXIOM_DHMP_ME"), *peer=getenv("AXIOM_DHMP_PEER");
+    if(mroot&&*mroot&&label_ok(me)&&label_ok(peer)&&strcmp(me,peer)!=0&&strlen(mroot)<900) {
+        snprintf(relay_host.out,sizeof relay_host.out,"%s/%s",mroot,me);
+        snprintf(relay_host.in,sizeof relay_host.in,"%s/%s",mroot,peer);
+        host.mb_open=mb_open; host.mb_send=mb_send; host.mb_recv=mb_recv;
+    }
 #endif
-    AxRunResult result=ax_run(bytes,n,host);
+    const char *enable_dhmp=getenv("AXIOM_DHMP_LOOPBACK");
+    if(enable_dhmp&&strcmp(enable_dhmp,"1")==0) {
+        host.dh_open=dh_open; host.dh_send=dh_send; host.dh_recv=dh_recv; host.dh_close=dh_close;
+    }
+    AxTrace *t=NULL;
+    if(trace.record_to) {
+        t=ax_trace_record(trace.record_to,host,bytes,n,trace.keep_secrets);
+        if(!t) {free(bytes);return report("F_MEMORY_UNAVAILABLE",0);}
+    } else if(trace.replay_from) {
+        size_t tn; unsigned char *tb=read_all(trace.replay_from,256*1024*1024ul,&tn,&issue);
+        if(!tb) {free(bytes);return trace_report(strcmp(issue,"F_PROGRAM_READ")?issue:"F_TRACE_READ",0,"cannot read the recording");}
+        int same=1;
+        AxHost display={0}; display.write_text=write_text;   /* replay shows output and touches nothing else */
+        t=ax_trace_replay(tb,tn,display,bytes,n,&same,&issue); free(tb);
+        if(!t) {free(bytes);return trace_report(issue,0,"bad recording header");}
+        if(!same) fputs("{\"note\":\"program bytes differ from the recorded program; replaying its effects anyway\"}\n",stderr);
+    }
+    AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
+    ax_dhmp_session_close(dhmp.session);
     free(bytes);
+    if(t) {
+        size_t event=0; const char *detail="";
+        const char *bad=ax_trace_finish(t,result,&event,&detail);
+        ax_trace_free(t);
+        if(bad) return trace_report(bad,event,detail);
+    }
     if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
+/* offers(): refine "callbacks present" with side-effect-free probes. */
+static int offers(void *context,unsigned service) {
+    (void)context;
+    if(service==AX_SERVICE_RND) { unsigned char probe[1]; return entropy(NULL,probe,1); }
+#if defined(AX_X11) && !defined(_WIN32)
+    if(service==AX_SERVICE_SCR) {
+        if(x_display) return 1;
+        Display *d=XOpenDisplay(NULL); if(!d) return 0;
+        XCloseDisplay(d); return 1;
+    }
+#endif
+    return 1;
+}
+static AxHost console_host(void) {
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    const char *net=getenv("AXIOM_LOOPBACK");
+    if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
+#if defined(AX_X11) && !defined(_WIN32)
+    host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
+#endif
+    return host;
+}
+static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
+/* --describe: what this host offers, as one JSON object, without running a program.
+   The same probes answer offers() inside a program. */
+static int describe(void) {
+    AxHost host=console_host();
+#ifdef _WIN32
+    DWORD mode; int tty=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=0;
+    const char *os="windows";
+#else
+    int tty=isatty(STDIN_FILENO);
+    const char *os="linux";
+#endif
+#if defined(AX_X11) && !defined(_WIN32)
+    int scr_built=1;
+#else
+    int scr_built=0;
+#endif
+    printf("{\"host\":\"axiom-host\",\"os\":\"%s\",\"formats\":[1,2],\"format2_opcodes\":{\"min\":1,\"max\":%u},"
+           "\"limits\":{\"program_bytes\":%lu,\"trace_bytes\":%lu},"
+           "\"services\":{"
+           "\"Out\":{\"offered\":%s},"
+           "\"Rnd\":{\"offered\":%s},"
+           "\"In\":{\"offered\":%s,\"terminal\":%s},"
+           "\"In.secret\":{\"offered\":%s,\"hidden\":%s},"
+           "\"File\":{\"offered\":%s,\"write\":true,\"read\":false},"
+           "\"Scr\":{\"offered\":%s,\"built\":%s},"
+           "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"}},"
+           "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
+           os,ax_run2_opcode_limit()-1,4ul*1024*1024,256ul*1024*1024,
+           json_bool(ax_host_offers(&host,AX_SERVICE_OUT)),json_bool(ax_host_offers(&host,AX_SERVICE_RND)),
+           json_bool(ax_host_offers(&host,AX_SERVICE_IN)),json_bool(tty),
+           json_bool(ax_host_offers(&host,AX_SERVICE_IN_SECRET)),json_bool(tty),
+           json_bool(ax_host_offers(&host,AX_SERVICE_FILE)),
+           json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built));
+    return fflush(stdout)==0 ? 0 : 1;
+}
+#define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
-    if(argc!=2) {fputs("Usage: WindowsAdapter.exe program.axiom\n",stderr);return 2;}
-    return run_file(_wfopen(argv[1],L"rb"));
+    TraceOptions trace={NULL,NULL,0}; int i=1;
+    if(argc==2 && !wcscmp(argv[1],L"--describe")) return describe();
+    for(;i<argc-1;i++) {
+        if(!wcscmp(argv[i],L"--record-secrets")) trace.keep_secrets=1;
+        else if(!wcscmp(argv[i],L"--record") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.record_to=_wfopen(argv[++i],L"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
+        } else if(!wcscmp(argv[i],L"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.replay_from=_wfopen(argv[++i],L"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else break;
+    }
+    if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: WindowsAdapter.exe" USAGE,stderr);return 2;}
+    int r=run_file(_wfopen(argv[i],L"rb"),trace);
+    if(trace.replay_from) fclose(trace.replay_from);
+    if(trace.record_to && fclose(trace.record_to)!=0 && !r) r=trace_report("F_TRACE_WRITE",0,"the trace file could not be closed");
+    return r;
 }
 #else
 int main(int argc,char **argv) {
     signal(SIGPIPE,SIG_IGN);
-    if(argc!=2) {fputs("Usage: axiom-host program.axiom\n",stderr);return 2;}
-    return run_file(fopen(argv[1],"rb"));
+    TraceOptions trace={NULL,NULL,0}; int i=1;
+    if(argc==2 && !strcmp(argv[1],"--describe")) return describe();
+    for(;i<argc-1;i++) {
+        if(!strcmp(argv[i],"--record-secrets")) trace.keep_secrets=1;
+        else if(!strcmp(argv[i],"--record") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.record_to=fopen(argv[++i],"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
+        } else if(!strcmp(argv[i],"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
+            if(!(trace.replay_from=fopen(argv[++i],"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
+        } else break;
+    }
+    if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: axiom-host" USAGE,stderr);return 2;}
+    int r=run_file(fopen(argv[i],"rb"),trace);
+    if(trace.replay_from) fclose(trace.replay_from);
+    if(trace.record_to && fclose(trace.record_to)!=0 && !r) r=trace_report("F_TRACE_WRITE",0,"the trace file could not be closed");
+    return r;
 }
 #endif
