@@ -32,8 +32,8 @@ AXIOM times include starting the host and loading the program; every count was c
 - **Against C, same algorithm:** AXIOM is 1.4-1.5x C with mirror symmetry and 1.8x with all 8 symmetries,
   single-threaded and multi-threaded alike. Before this work (PR #61) the mirror version was 1.8x C at
   N=15 and there was no symmetry version or parallelism.
-- **Fastest AXIOM run:** N=17 in 5.2 s, 5.2x faster than AXIOM with mirror only on one thread would be
-  without symmetry and threads (41.5 s), and 7.9x faster than single-thread mirror in this table.
+- **Fastest AXIOM run:** N=17 in 5.2 s on 4 threads, 7.9x faster than single-thread AXIOM with mirror
+  symmetry only (41.5 s): about 2x from the 8 symmetries and 4x from the threads.
 - **Where the remaining 1.8x goes:** `nqs` takes 12 parameters (6 of them constant through the search), so
   every recursive call passes 6 on the stack, where the C code reads them from one struct; and the board
   for the symmetry check is kept as 5-bit codes per row (a hash per node). A native-backend pass that
