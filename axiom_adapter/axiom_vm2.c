@@ -106,12 +106,13 @@ enum { MAX_BUDGETS = 256, CLOCK_EVERY = 1024, B_STEPS = 1, B_CELLS = 2, B_MS = 4
 typedef struct { unsigned mask; uint64_t step_end; int64_t cell_end; uint64_t t0, ms; } Budget;
 /* Optional plans for exact, validated bytecode loop shapes. No bytecode or ABI changes. */
 typedef enum { LEAF_NONE, LEAF_INT, LEAF_ADD } LeafKind;
-typedef enum { LOOP_SCATTER, LOOP_SUM } LoopKind;
+typedef enum { LOOP_SCATTER, LOOP_SUM, LOOP_FILL } LoopKind;
 typedef struct FastLoop {
     struct FastLoop *next;
     const unsigned char *top, *end;
     LoopKind kind;
     uint32_t cond, index, limit, item, seq, one, fn, acc, old, value, element;
+    int64_t literal;
 } FastLoop;
 typedef struct {
     uint32_t nparams, nregs;
@@ -132,7 +133,7 @@ typedef struct {
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
-    bool fuse;
+    bool fuse, fill;
 } VM;
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
@@ -769,15 +770,41 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
     const FastLoop *l=f->loops;
     while (l && l->top!=*pc) l=l->next;
     if (!l) return;
-    Val vi=R(l->index), vn=R(l->limit), one=R(l->one), vf=R(l->fn);
+    Val vi=R(l->index), vn=R(l->limit), one=R(l->one);
     SeqObj *seq=as_seq(R(l->seq));
     if (!seq || vi.k!=K_INT || vn.k!=K_INT || one.k!=K_INT || one.u.i!=1 ||
-        vi.u.i<0 || vn.u.i<=vi.u.i || (uint64_t)vn.u.i!=seq->n || vf.k!=K_FN) return;
+        vi.u.i<0 || vn.u.i<=vi.u.i || (uint64_t)vn.u.i!=seq->n) return;
+    size_t i=(size_t)vi.u.i, n=seq->n, start=i;
+    if (vm->steps==UINT64_MAX || n-i>(UINT64_MAX-1-vm->steps)/2) return;
+    if (l->kind==LOOP_FILL) {
+        /* Constant comprehension over a virtual range. All input elements are scalar;
+           reserve exactly the capacity ordinary PUSH doubling would reach. */
+        SeqObj *out=as_seq(R(l->acc));
+        if (!vm->fill || seq->storage!=SEQ_RANGE || !out || out==seq ||
+            out->h.rc!=1 || out->storage!=SEQ_U8 || l->literal<0 || l->literal>255 ||
+            n-i>SIZE_MAX-out->n) return;
+        size_t need=out->n+n-i, cap=out->cap;
+        while (cap<need) {
+            if (cap>SIZE_MAX/2 || cap>UINT32_MAX/2) return;
+            cap*=2;
+        }
+        if (cap>out->cap) {
+            if (cap-out->cap>UINT32_MAX-out->h.cells || !cells_fit(cap-out->cap)) return;
+            void *mem=realloc(out->packed,cap);
+            if (!mem) return;
+            charge(&out->h,cap-out->cap); out->cap=cap; out->packed=mem;
+        }
+        memset((unsigned char*)out->packed+out->n,(unsigned char)l->literal,n-i);
+        out->n=need;
+        SET(l->item,seq_get(seq,n-1)); SET(l->value,mk_int(l->literal));
+        SET(l->index,mk_int((int64_t)n)); SET(l->cond,mk_bool(false));
+        vm->steps+=(uint64_t)(n-i); *pc=l->end; return;
+    }
+    Val vf=R(l->fn);
+    if (vf.k!=K_FN) return;
     FnObj *fn=(FnObj*)vf.u.o;
     const Func *callee=&vm->funcs[fn->func];
     if (fn->n!=0 || callee->nparams!=2) return;
-    size_t i=(size_t)vi.u.i, n=seq->n, start=i;
-    if (vm->steps==UINT64_MAX || n-i>(UINT64_MAX-1-vm->steps)/2) return;
     Val last=unit(), lastold=unit();
     if (l->kind==LOOP_SCATTER) {
         SeqObj *table=as_seq(R(l->acc));
@@ -785,6 +812,18 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
             table->storage==SEQ_RANGE) return;
         Val value=mk_int(callee->literal);
         if (table->storage==SEQ_U8 && !byte_value(value)) return;
+        if (seq->storage==SEQ_RANGE && table->storage==SEQ_U8) {
+            /* Monotone positive range; checking both endpoints proves every index in bounds.
+               Range indices are unique, so the last old value can be read before the writes. */
+            int64_t first=range_at(seq,i), final=range_at(seq,n-1);
+            if (first>=0 && final>=first && (uint64_t)final<table->n) {
+                unsigned char *p=table->packed;
+                last=mk_int(final); lastold=mk_int(p[(size_t)final]);
+                if (seq->step==1) memset(p+(size_t)first,(unsigned char)value.u.i,n-i);
+                else for (size_t j=i;j<n;j++) p[(size_t)range_at(seq,j)]=(unsigned char)value.u.i;
+                i=n;
+            }
+        }
         for (;i<n;i++) {
             Val k=seq_get(seq,i);
             if (k.k!=K_INT || k.u.i<0 || (uint64_t)k.u.i>=table->n) break;
@@ -801,6 +840,13 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
         Val a=R(l->acc);
         if (callee->leaf!=LEAF_ADD || a.k!=K_INT) return;
         int64_t total=a.u.i;
+        if (seq->storage==SEQ_U8 && n-i<=(uint64_t)INT64_MAX/255 &&
+            total<=INT64_MAX-(int64_t)((n-i)*UINT64_C(255))) {
+            const unsigned char *p=seq->packed;
+            uint64_t sum=0;
+            for (size_t j=i;j<n;j++) sum+=p[j];
+            total+=(int64_t)sum; last=mk_int(p[n-1]); i=n;
+        }
         for (;i<n;i++) {
             Val x=seq_get(seq,i);
             if (x.k!=K_INT) break;
@@ -1408,6 +1454,17 @@ static void plan_loop(Func *f, const unsigned char *top) {
         l.element=(uint32_t)rd(&p);
         if (!fast_op(f,&p,67) || rd(&p)!=l.acc || rd(&p)!=l.acc ||
             rd(&p)!=l.item || rd(&p)!=l.value) return;
+    } else if (*p==1) {
+        l.kind=LOOP_FILL; rd(&p);
+        l.value=(uint32_t)rd(&p); const unsigned char *lit=p; skip_varint(&p);
+        if (p-lit>2) return;
+        uint64_t z=0;
+        for (const unsigned char *q=p;q>lit;) { --q; z=(z<<7)|(*q&127u); }
+        if ((z&1) || z>510) return;
+        l.literal=(int64_t)(z>>1);
+        if (!fast_op(f,&p,23)) return;
+        l.acc=(uint32_t)rd(&p);
+        if (rd(&p)!=l.acc || rd(&p)!=l.value) return;
     } else {
         l.kind=LOOP_SUM;
         if (!fast_op(f,&p,28)) return;
@@ -1417,7 +1474,8 @@ static void plan_loop(Func *f, const unsigned char *top) {
     if (!fast_op(f,&p,5) || rd(&p)!=l.index || rd(&p)!=l.index) return;
     l.one=(uint32_t)rd(&p);
     if (!fast_op(f,&p,16) || f->code+rd(&p)!=top || p!=l.end) return;
-    uint32_t r[]={l.cond,l.index,l.limit,l.item,l.seq,l.one,l.fn,l.acc,l.old,l.value,l.element};
+    uint32_t r[]={l.cond,l.index,l.limit,l.item,l.seq,l.one,
+                  l.kind==LOOP_FILL?l.value:l.fn,l.acc,l.old,l.value,l.element};
     if (!distinct_regs(r,l.kind==LOOP_SCATTER?11:8)) return;
     FastLoop *node=malloc(sizeof *node);
     if (node) { *node=l; node->next=f->loops; f->loops=node; }
@@ -1509,6 +1567,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     compact_sequences=!(no_compact && !strcmp(no_compact,"1"));
     const char *no_fusion=getenv("AXIOM_VM_NO_FUSION");
     vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
+    const char *no_fill=getenv("AXIOM_VM_NO_FILL");
+    vm.fill=!(no_fill && !strcmp(no_fill,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
