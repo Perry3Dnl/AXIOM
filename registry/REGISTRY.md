@@ -139,6 +139,7 @@ User-named failures are numbered from 16.
 | `dhmp_send(h:N, record:Bytes) : B` | !Deny !Io !Range !Empty !Parse @Net |
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
+| `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |

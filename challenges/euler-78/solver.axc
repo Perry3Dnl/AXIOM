@@ -1,0 +1,30 @@
+# Project Euler 78: Coin partitions. All arithmetic runs in AXIOM.
+# p(n) = number of ways to split n coins into piles. Find the least n with p(n) divisible by 10^6.
+# Euler's pentagonal number theorem gives, for n >= 1,
+#   p(n) = sum_{k >= 1} (-1)^(k+1) * (p(n - k(3k-1)/2) + p(n - k(3k+1)/2)),   p(m) = 0 for m < 0,
+# so entry n of the table reads about 2*sqrt(2n/3) earlier entries. The table is built with grow:
+# the list is the loop's own state, every step appends one entry in place, and each step reads
+# the prefix by index. Values are kept mod d, which is all divisibility needs.
+
+# Largest r with r*r <= n (Newton from above).
+e78isqrt(n:N) =
+  until(x -> x * x <= n, x -> (x + n // x) // 2, n, 128)
+
+# p(n) mod d from the prefix ps = [p(0), ..., p(n-1)] mod d, n = len(ps) >= 1.
+e78next(d:N, ps:Seq[N]) =
+  n = len(ps);
+  t = sum([(even(k) ? true -> 0 - a | false -> a)
+           | k <- 1..e78isqrt(2 * n // 3) + 1, g1 <- [k * (3 * k - 1) // 2], g1 <= n,
+             g2 <- [g1 + k],
+             a <- [ps[(n - g1) as N] + (g2 <= n ? true -> ps[(n - g2) as N] | false -> 0)]]);
+  (t % d) as N
+
+# [p(0), ..., p(n-1)] mod d.
+e78table(d:N, n:N) =
+  grow(ps -> len(ps) >= n, ps -> e78next(d, ps), [1 % d] : Seq[N], n)
+
+# The least n >= 1 with p(n) = 0 mod d, searching at most m entries (else !Bound).
+e78first(d:N, m:N) =
+  ps = grow(ps -> len(ps) > 1 and ps[(len(ps) - 1) as N] == 0,
+            ps -> e78next(d, ps), [1 % d] : Seq[N], m);
+  len(ps) - 1

@@ -114,6 +114,7 @@
     {"name": "dhmp_send", "sig": "dhmp_send(h:N, record:Bytes) : B", "fails": ["Deny", "Io", "Range", "Empty", "Parse"], "effects": ["@Net"]},
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
+    {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
     {"name": "mbox_open", "sig": "mbox_open(role:N, size:N, schema:Bytes, corr:N) : N", "fails": ["Deny", "Range", "Io"], "effects": ["@Relay"]},
     {"name": "mbox_recv", "sig": "mbox_recv(h:N) : Bytes", "fails": ["Deny", "Range", "Io", "Parse", "Pending"], "effects": ["@Relay"]},
