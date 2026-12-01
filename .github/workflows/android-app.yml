@@ -19,9 +19,6 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      ANDROID_USER_HOME: ${{ runner.temp }}/axiom-android
-      ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-android/avd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,6 +39,9 @@ jobs:
       - name: Build ARM64 and x86_64 APKs
         run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
       - name: Boot hosted Android emulator
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-android/avd
         run: |
           sudo chmod 666 /dev/kvm
           mkdir -p "$ANDROID_AVD_HOME"
