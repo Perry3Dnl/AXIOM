@@ -2,7 +2,7 @@
 """axc - AXIOM-C (manual v0.4.4) compiler to AXIOM engine binary format 2.
 
 Host tooling: it analyses (domains, failures, effects, facts) and translates; it never evaluates
-programs. Usage: axc.py source.axc -o program.axiom [--review]
+programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]
 """
 import sys, os
 from fractions import Fraction
@@ -65,49 +65,85 @@ class Lin:
 def atom(a): return Lin({a: 1})
 def const(k): return Lin({}, k)
 
-def fm_infeasible(cons):
-    """Fourier-Motzkin: is the conjunction of (Lin >= 0) infeasible over the rationals?"""
-    cons = [(dict(l.c), l.k) for l in cons]
+def fm_certificate(cons):
+    """Fourier-Motzkin: is the conjunction of (Lin >= 0) infeasible over the rationals?
+    Returns Farkas multipliers (one >= 0 per input constraint) whose combination has no atoms and a
+    negative constant, or None when infeasibility is not shown (incomplete: bounded rounds and size)."""
+    n = len(cons)
+    rows = [(dict(l.c), l.k, {i: 1}) for i, l in enumerate(cons)]
     for _ in range(40):
-        if any(not c and k < 0 for c, k in cons): return True
-        atoms = {a for c, _ in cons for a in c}
-        if not atoms: return False
-        a = min(atoms, key=lambda x: sum(1 for c, _ in cons if x in c))
-        pos = [x for x in cons if x[0].get(a, 0) > 0]; neg = [x for x in cons if x[0].get(a, 0) < 0]
-        rest = [x for x in cons if not x[0].get(a, 0)]
-        for pc, pk in pos:
-            for nc, nk in neg:
+        for c, k, m in rows:
+            if not c and k < 0: return [m.get(i, 0) for i in range(n)]
+        atoms = {a for c, _, _ in rows for a in c}
+        if not atoms: return None
+        a = min(sorted(atoms, key=repr), key=lambda x: sum(1 for c, _, _ in rows if x in c))  # deterministic tie-break
+        pos = [x for x in rows if x[0].get(a, 0) > 0]; neg = [x for x in rows if x[0].get(a, 0) < 0]
+        rest = [x for x in rows if not x[0].get(a, 0)]
+        for pc, pk, pm in pos:
+            for nc, nk, nm in neg:
                 fp, fn = -nc[a], pc[a]
                 c = {}
                 for at in set(pc) | set(nc):
                     v = pc.get(at, 0) * fp + nc.get(at, 0) * fn
                     if v: c[at] = v
-                rest.append((c, pk * fp + nk * fn))
-        if len(rest) > 600: return False
-        cons = rest
-    return False
+                m = {i: v * fp for i, v in pm.items()}
+                for i, v in nm.items(): m[i] = m.get(i, 0) + v * fn
+                rest.append((c, pk * fp + nk * fn, m))
+        if len(rest) > 600: return None
+        rows = rest
+    return None
+def fm_infeasible(cons): return fm_certificate(cons) is not None
+
+# Certificates (opt-in, axc.py --certs=FILE): every linear obligation the checker discharges is logged
+# with enough data for compiler/lincert_verify.py to re-check it without trusting this file.
+CERT_SINK = None
+def lin_json(l): return {'c': {repr(a): str(v) for a, v in sorted(l.c.items(), key=lambda x: repr(x[0]))}, 'k': str(l.k)}
+def cert_log(rec, depth=2):
+    if CERT_SINK is None: return
+    f = sys._getframe(depth)                # the code that asked for the proof (informational only)
+    CERT_SINK.append(dict(rec, site=f"{f.f_code.co_name}:{f.f_lineno}"))
 
 class Facts:
-    def __init__(self, ge=(), ne=()): self.ge, self.ne = list(ge), list(ne)
-    def copy(self): return Facts(self.ge, self.ne)
+    """ge: facts l >= 0 (why[i] names where ge[i] came from); ne: facts l != 0. Atoms are integers."""
+    def __init__(self, ge=(), ne=(), why=None):
+        self.ge, self.ne = list(ge), list(ne)
+        self.why = list(why) if why is not None else ['?'] * len(self.ge)
+    def copy(self): return Facts(self.ge, self.ne, self.why)
+    def _farkas(self, kind, goal, side, target):
+        """target >= 0 by refuting target <= -1 (integer rounding) together with the ge facts."""
+        m = fm_certificate(self.ge + [target.scale(-1) + const(-1)])
+        if m is None: return False
+        if CERT_SINK is not None:
+            hyps = [{'lin': lin_json(h), 'origin': w, 'mult': str(x)} for h, w, x in zip(self.ge, self.why, m) if x]
+            cert_log({'kind': kind, 'goal': lin_json(goal), 'method': 'farkas', 'side': side, 'hyps': hyps, 'goal_mult': str(m[-1])}, 3)
+        return True
     def ge0(self, l):                      # prove l >= 0 (integer atoms)
         if l is None: return False
-        if not l.c: return l.k >= 0
-        return fm_infeasible(self.ge + [l.scale(-1) + const(-1)])
+        if not l.c:
+            if l.k >= 0: cert_log({'kind': 'ge', 'goal': lin_json(l), 'method': 'const'})
+            return l.k >= 0
+        return self._farkas('ge', l, 1, l)
     def ne0(self, l):
         if l is None: return False
-        if not l.c: return l.k != 0
-        if self.ge0(l + const(-1)) or self.ge0(l.scale(-1) + const(-1)): return True
+        if not l.c:
+            if l.k != 0: cert_log({'kind': 'ne', 'goal': lin_json(l), 'method': 'const'})
+            return l.k != 0
+        if self._farkas('ne', l, 1, l + const(-1)) or self._farkas('ne', l, -1, l.scale(-1) + const(-1)): return True
         ks = {l.key(), l.scale(-1).key()}
-        return any(n.key() in ks for n in self.ne)
-    def add_ge(self, l):
-        if l is not None: self.ge.append(l)
-    def add_eq(self, l):
-        if l is not None: self.ge += [l, l.scale(-1)]
+        for n in self.ne:
+            if n.key() in ks:
+                cert_log({'kind': 'ne', 'goal': lin_json(l), 'method': 'hyp', 'hyp': lin_json(n)}); return True
+        return False
+    def add_ge(self, l, why=None):
+        if l is not None: self.ge.append(l); self.why.append(why or sys._getframe(1).f_code.co_name)
+    def add_eq(self, l, why=None):
+        if l is not None:
+            why = why or sys._getframe(1).f_code.co_name
+            self.ge += [l, l.scale(-1)]; self.why += [why + ' (eq)', why + ' (eq)']
     def add_ne(self, l):
         if l is None: return
-        if self.ge0(l): self.ge.append(l + const(-1))
-        elif self.ge0(l.scale(-1)): self.ge.append(l.scale(-1) + const(-1))
+        if self.ge0(l): self.add_ge(l + const(-1), 'ne-strengthen')
+        elif self.ge0(l.scale(-1)): self.add_ge(l.scale(-1) + const(-1), 'ne-strengthen')
         else: self.ne.append(l)
 
 # ====================================================================== code building
@@ -1159,13 +1195,24 @@ class Compiler:
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith('--')]
     if len(args) != 3 or args[1] != '-o':
-        print("usage: axc.py source.axc -o program.axiom [--review]", file=sys.stderr); return 2
+        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE]", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
+    certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
+    global CERT_SINK
+    if certs: CERT_SINK = []
     try:
         c = Compiler(src); code = c.compile()
     except CompileError as e:
         print(f"{args[0]}: {e}", file=sys.stderr); return 1
     open(args[2], 'wb').write(code)
+    if certs:
+        import json
+        seen, obl = set(), []
+        for rec in CERT_SINK:                  # a definition can be checked more than once (fixpoint)
+            k = json.dumps(rec, sort_keys=True)
+            if k not in seen: seen.add(k); obl.append(rec)
+        with open(certs, 'w', encoding='utf-8') as f:
+            json.dump({'format': 'axiom-lincert/1', 'source': os.path.basename(args[0]), 'obligations': obl}, f, indent=1)
     for w in c.warnings: print(f"{args[0]}: warning: {w}", file=sys.stderr)
     if '--review' in argv:
         print('\n'.join(c.review())); print(f"  {len(code)} bytes, {len(c.funcs)} engine functions")
