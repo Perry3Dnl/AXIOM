@@ -21,11 +21,9 @@ Humans are important as system designers, reviewers, problem owners and validato
 
 ## Baseline and status
 
-Target snapshot: v0.5, 2026-11-30. Experimental Linux prototype, not a production language. The supplied archive does not establish the reported v0.5.5 modulo-proof correction. Windows is unverified.
+Experimental prototype, not a production language. The source import is complete. Hosted Linux and Windows builds and conformance checks are available; supported devices still depend on the host. Native raw-IPv6 DHMP currently targets Linux.
 
-**Import status:** repository initialization in progress; the full source snapshot must be imported before the commands below can run on GitHub.
-
-After import, start with:
+Start with:
 - `docs/AXIOM_Language_Manual_v0_5.md` — language semantics and examples.
 - `docs/How_to_Use_AXIOM_v0_1.txt` — AI usage guide.
 - `docs/AXIOM_Constitution_v0_3.md` — governing principles (draft).
@@ -33,6 +31,17 @@ After import, start with:
 - `compiler/` — AXIOM-C compiler, examples and regression tests.
 - `axiom_adapter/` — C engine, host, registry, binary format and tests.
 - `axiom_memory/` — memory subsystem and tests.
+
+## Run without a C compiler
+
+Use a prebuilt engine and an AXIOM bytecode program (.axiom). No C compiler or
+Python is required to run it. The runtime-bundles workflow produces tested
+Linux/Windows x86-64 preview archives under its Artifacts section.
+
+See [runtime-only deployment](docs/RUNTIME_ONLY.md) for packages, requirements
+and evidence. Human-readable .axc source is checked and compiled to bytecode at
+authoring time by the Python AXIOM frontend. It is not translated to C on this path.
+The optional C-generating accelerator below is separate.
 
 ## Build and test (Linux)
 
@@ -58,5 +67,5 @@ These headless tests passed in an independent Linux run on 2026-11-30. Screen te
 
 ## CI budget
 
-GitHub Actions has a limited project budget. Run the manually dispatched Linux workflow only for meaningful validation, after source import. Prefer local testing for routine iterations. Do not enable schedules, broad matrices, repeated automatic runs or paid runners without owner approval. See `CONTRIBUTING.md` after import.
+GitHub Actions has a limited project budget. Keep validation meaningful, bounded and manually dispatched or narrowly path-filtered. This project's current execution policy keeps builds/tests on GitHub-hosted runners, not the owner's PC. Runtime packaging uses a two-OS matrix plus a short bytecode-comparison job; archives expire after 14 days. Do not add schedules or paid runners without owner authorization.
 

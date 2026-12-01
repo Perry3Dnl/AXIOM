@@ -1,0 +1,1 @@
+main = >Out "echo:" ++ @In.line ++ "\n"

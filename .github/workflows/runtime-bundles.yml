@@ -1,0 +1,76 @@
+name: AXIOM runtime-only bundles
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - 'runtime/**'
+      - 'tools/build_runtime_bundle.py'
+      - 'tools/test_runtime_bundle.py'
+      - 'docs/RUNTIME_ONLY.md'
+      - '.github/workflows/runtime-bundles.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: runtime-bundles-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            host: axiom_adapter/axiom-host
+            archive: dist/axiom-linux-x86_64.tar.gz
+          - os: windows-latest
+            target: windows-x86_64
+            host: axiom_adapter/WindowsAdapter.exe
+            archive: dist/axiom-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - name: Preserve source line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Build Linux engine
+        if: runner.os == 'Linux'
+        run: make -C axiom_adapter axiom-host
+      - name: Build Windows engine with static C runtime
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%TEMP%\axiom-vs.txt"
+          set /p AXIOM_VS=<"%TEMP%\axiom-vs.txt"
+          if not defined AXIOM_VS exit /b 1
+          call "%AXIOM_VS%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          set "CL=/MT"
+          call axiom_adapter\build_windows.cmd
+      - name: Package engine and portable AXIOM bytecode
+        run: python tools/build_runtime_bundle.py --host ${{ matrix.host }} --target ${{ matrix.target }} --out dist
+      - name: Run extracted package without compiler tools on PATH
+        run: python tools/test_runtime_bundle.py --archive ${{ matrix.archive }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom-runtime-${{ matrix.target }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 14
+  portable-programs:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: axiom-runtime-*
+          path: bundles
+          merge-multiple: true
+      - name: Verify identical programs in both OS bundles
+        run: python tools/test_runtime_bundle.py --compare bundles/axiom-linux-x86_64.tar.gz bundles/axiom-windows-x86_64.zip
