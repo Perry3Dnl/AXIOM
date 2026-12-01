@@ -248,7 +248,7 @@ static inline int64_t axn_idiv(AxNatCtx *c, int64_t a, int64_t b) {
 static inline int64_t axn_mod(AxNatCtx *c, int64_t a, int64_t b) {
     if (AXN_UNLIKELY(b == 0 || (a == INT64_MIN && b == -1))) axn_bail(c);
     int64_t r = a % b;
-    if (r < 0) r += b > 0 ? b : -b;
+    if (r < 0) r = (int64_t)((uint64_t)r + (b > 0 ? (uint64_t)b : (uint64_t)0 - (uint64_t)b));   /* |b| may be 2^63 */
     return r;
 }
 /* shl: a * 2^k; shr: floor(a / 2^k) (infinite two's complement); k < 0 is not N: bail. */
@@ -271,6 +271,159 @@ static inline int64_t axn_shlu(int64_t a, int64_t k) { return (int64_t)((uint64_
 /* The low 64 bits of a * 2^k, for a shift whose only use is a band with a value >= 0. */
 static inline int64_t axn_shlm(int64_t a, int64_t k) { return k >= 64 ? 0 : (int64_t)((uint64_t)a << k); }
 static inline int64_t axn_shru(int64_t a, int64_t k) { return k >= 63 ? (a < 0 ? -1 : 0) : (a >> k); }
+/* ---- Parallel sums (docs/NATIVE.md, "Parallel realization").
+   A fold over a range whose step is s + t(x), with t independent of s, means acc0 + sum of t(x_i) over
+   the items in order. The functions are pure, so the terms may be computed in any order, on any thread:
+   exact integers make the sum independent of the order, and every term runs the same steps whatever
+   the accumulator is. So the steps are counted per thread and added up, the sum is checked, and any
+   bail (a failure, a value beyond int64, the depth limit, a budget) on any thread bails the whole call:
+   the interpreter then runs the original loop and decides. Items first run on the calling thread until
+   they have taken AXN_PAR_WARM steps (short loops never start a thread); the rest are taken from a
+   shared counter by AXIOM_THREADS threads (default: the processors online; 1 turns this off). */
+typedef int64_t (*axn_item_fn)(AxNatCtx *c, uint32_t depth, const int64_t *caps, int64_t x);
+#define AXN_PAR_WARM 2000000u
+#include <stdio.h>
+#include <stdlib.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <process.h>
+static __declspec(thread) int axn_in_par;
+#else
+#include <pthread.h>
+#include <unistd.h>
+static __thread int axn_in_par;
+#endif
+typedef struct {
+    AxNatCtx base; uint32_t depth; axn_item_fn fn; const int64_t *caps;
+    int64_t first, step, count;
+    volatile long next, failed;
+} AxnPar;
+typedef struct { AxnPar *p; int64_t sum; uint64_t steps; } AxnPart;
+
+static long axn_par_next(AxnPar *p) {
+#if defined(_WIN32)
+    return InterlockedIncrement(&p->next) - 1;
+#else
+    return __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+#endif
+}
+static void axn_par_fail(AxnPar *p) {
+#if defined(_WIN32)
+    InterlockedExchange(&p->failed, 1);
+#else
+    __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
+#endif
+}
+static int axn_par_failed(AxnPar *p) {
+#if defined(_WIN32)
+    return InterlockedCompareExchange(&p->failed, 0, 0) != 0;
+#else
+    return __atomic_load_n(&p->failed, __ATOMIC_RELAXED) != 0;
+#endif
+}
+static void axn_par_work(AxnPart *w) {
+    AxnPar *p = w->p;
+    AxNatCtx c = p->base;            /* own budget copy and bail point */
+    volatile int64_t sum = 0;
+    volatile uint64_t items = 0;
+    axn_in_par = 1;
+    if (setjmp(c.bail)) { axn_par_fail(p); w->sum = 0; w->steps = 0; return; }
+    for (;;) {
+        if (axn_par_failed(p)) break;
+        long i = axn_par_next(p);
+        if (i >= p->count) break;
+        int64_t t = p->fn(&c, p->depth, p->caps, (int64_t)((uint64_t)p->first + (uint64_t)i * (uint64_t)p->step));
+        int64_t r;
+        if (AXN_UNLIKELY(AXN_ADD(sum, t, &r))) axn_bail(&c);
+        sum = r;
+        items++;
+    }
+    w->sum = sum;
+    w->steps = (p->base.left - c.left) + items;   /* the terms' steps, and one backward jump per item */
+}
+#if defined(_WIN32)
+static unsigned __stdcall axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); return 0; }
+#else
+static void *axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); return NULL; }
+#endif
+static int axn_threads(void) {
+    const char *e = getenv("AXIOM_THREADS");
+    long n = e && *e ? strtol(e, NULL, 10) : 0;
+    if (n <= 0) {
+#if defined(_WIN32)
+        SYSTEM_INFO si; GetSystemInfo(&si); n = (long)si.dwNumberOfProcessors;
+#else
+        n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    }
+    return n < 1 ? 1 : n > 256 ? 256 : (int)n;
+}
+/* acc0 + the sum of fn(x_i) for the items of the range (first, step, count), with the loop's steps. */
+static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const int64_t *caps,
+                           int64_t first, int64_t step, int64_t count) {
+    static volatile long long warm = -1;     /* AXIOM_PAR_WARM overrides (tests use 0) */
+    if (warm < 0) { const char *e = getenv("AXIOM_PAR_WARM"); warm = e && *e ? atoll(e) : (long long)AXN_PAR_WARM; }
+    int64_t sum = 0, i = 0;
+    uint64_t start = c->left;
+    for (; i < count; i++) {          /* warm-up on this thread */
+        if (start - c->left >= (uint64_t)warm && !axn_in_par) break;
+        sum = axn_add(c, sum, fn(c, depth, caps, (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step)));
+        AXN_STEP(c);
+    }
+    if (i == count) return sum;
+    int nt = axn_threads();
+    if (nt < 2) {
+        for (; i < count; i++) {
+            sum = axn_add(c, sum, fn(c, depth, caps, (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step)));
+            AXN_STEP(c);
+        }
+        return sum;
+    }
+    AxnPar p;
+    p.base = *c; p.depth = depth; p.fn = fn; p.caps = caps;
+    p.first = (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step); p.step = step; p.count = count - i;
+    p.next = 0; p.failed = 0;
+    AxnPart parts[256];
+    for (int t = 0; t < nt; t++) { parts[t].p = &p; parts[t].sum = 0; parts[t].steps = 0; }
+    /* each thread may go as deep as this one could, with frames of at most AXN_MAX_FRAME bytes */
+    size_t stack = (size_t)(c->max_depth - depth + 64) * AXN_MAX_FRAME + ((size_t)1 << 20);
+    int started = 1;
+#if defined(_WIN32)
+    HANDLE th[256];
+    for (int t = 1; t < nt; t++) {
+        th[t] = (HANDLE)_beginthreadex(NULL, (unsigned)stack, axn_par_thread, &parts[t], 0, NULL);
+        if (!th[t]) break;
+        started++;
+    }
+    axn_par_work(&parts[0]);
+    for (int t = 1; t < started; t++) { WaitForSingleObject(th[t], INFINITE); CloseHandle(th[t]); }
+#else
+    pthread_t th[256];
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, stack);
+    for (int t = 1; t < nt; t++) {
+        if (pthread_create(&th[t], &attr, axn_par_thread, &parts[t]) != 0) break;
+        started++;
+    }
+    pthread_attr_destroy(&attr);
+    int was = axn_in_par;
+    axn_par_work(&parts[0]);
+    axn_in_par = was;
+    for (int t = 1; t < started; t++) pthread_join(th[t], NULL);
+#endif
+    if (getenv("AXIOM_PAR_STATS"))
+        fprintf(stderr, "{\"par\":{\"threads\":%d,\"warm\":%lld,\"items\":%lld}}\n", started, (long long)i, (long long)(count - i));
+    if (p.failed) axn_bail(c);
+    uint64_t steps = 0;
+    for (int t = 0; t < started; t++) {
+        sum = axn_add(c, sum, parts[t].sum);
+        if (parts[t].steps > c->left - steps) axn_bail(c);   /* more steps than the budget allows */
+        steps += parts[t].steps;
+    }
+    c->left -= steps;
+    return sum;
+}
 static inline int64_t axn_asn(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0)) axn_bail(c); return a; }
 static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 || a > 255)) axn_bail(c); return a; }
 /* a..b by k as (first, step, count), as RANGE: k <= 0 is !Range; more than 2^28 items is the
@@ -863,6 +1016,8 @@ class Ranges:
         """Range of the C result of instruction k (exact whenever the instruction did not bail)."""
         if x is None or (n in ARITH and y is None):
             return None
+        if x[0] > x[1] or (y is not None and y[0] > y[1]):
+            return None            # an empty range: this point is never reached
         if n == 'ADD':
             return clip(x[0] + y[0], x[1] + y[1])
         if n == 'SUB':
@@ -913,6 +1068,8 @@ class Ranges:
     def unchecked(self, f, k, n, x, y, operand):
         """True if instruction k can never bail, given its operand ranges."""
         if x is None or (n in ARITH and y is None):
+            return False
+        if x[0] > x[1] or (y is not None and y[0] > y[1]):
             return False
         if n == 'ADD':
             return fits(x[0] + y[0], x[1] + y[1])
@@ -1070,8 +1227,88 @@ def signature(f):
     return f'static {ctype(f.ret)} f{f.index}({", ".join(params)})'
 
 
-def gen_function(f, by_index, consts):
+def sum_reducer(g):
+    """True if function value g, called as g(captures..., s, x), returns s + t with t independent of s:
+    s is read only by one ADD whose result is all g returns, and nothing writes s."""
+    caps = g.nparams - 2
+    if caps < 0 or g.params[caps] != I or g.params[caps + 1] != I or g.ret != I:
+        return False
+    sreg = caps
+    readers, writers, rets, defs = [], [], [], {}
+    for k, (at, e, a) in enumerate(g.ins):
+        n = e['name']
+        if any(r == sreg for r, _ in reads(n, a)):
+            readers.append(k)
+        d = writes(n, a)
+        if d is not None:
+            defs.setdefault(d, []).append(k)
+            if d == sreg:
+                writers.append(k)
+        if n == 'RET':
+            rets.append(a[0])
+    if writers or len(readers) != 1:
+        return False
+    at, e, a = g.ins[readers[0]]
+    if e['name'] != 'ADD' or (a[1] == sreg) == (a[2] == sreg):
+        return False
+    d = a[0]
+    if len(defs.get(d, [])) != 1 or not rets or any(r != d for r in rets):
+        return False
+    # d itself is read only by RET
+    for k, (at2, e2, a2) in enumerate(g.ins):
+        if e2['name'] != 'RET' and any(r == d for r, _ in reads(e2['name'], a2)):
+            return False
+    return True
+
+
+def par_sites(f, by_index):
+    """Fold loops over a range with a sum reducer: {position of the loop's LT: site}. The shape is the one
+    axc emits for fold: LT t i n; JF t END; IDX x xs i; CALL acc clo [acc, x]; ADD i i one; JMP LT."""
     ins, K = f.ins, f.regkind
+    defs = {}
+    for k, (at, e, a) in enumerate(ins):
+        d = writes(e['name'], a)
+        if d is not None:
+            defs.setdefault(d, []).append(k)
+    pos = {at: k for k, (at, e, a) in enumerate(ins)}
+    sites = {}
+    for k in range(len(ins) - 5):
+        names = [ins[k + j][1]['name'] for j in range(6)]
+        if names != ['LT', 'JF', 'IDX', 'CALL', 'ADD', 'JMP']:
+            continue
+        (_, _, lt), (_, _, jf), (_, _, ix), (_, _, cl), (_, _, ad), (_, _, jm) = ins[k:k + 6]
+        t, i, n = lt
+        x, xs, i2 = ix
+        acc, clo, args = cl
+        if not (jf[0] == t and i2 == i and args == [acc, x] and ad[0] == i and ad[1] == i
+                and pos.get(jm[0]) == k and K.get(xs) == RNG and K.get(acc) == I and K.get(i) == I):
+            continue
+        ck = K.get(clo)
+        if not (isinstance(ck, tuple) and ck[0] == 'clo'):
+            continue
+        g = by_index.get(ck[1])
+        if g is None or not g.ok or not sum_reducer(g):
+            continue
+        # n is the length of xs, i counts from 0 by the literal 1, xs and the closure are fixed
+        ln = defs.get(n, [])
+        one = defs.get(ad[2], [])
+        idefs = defs.get(i, [])
+        if not (len(ln) == 1 and ins[ln[0]][1]['name'] == 'LEN' and ins[ln[0]][2][1] == xs
+                and len(one) == 1 and ins[one[0]][1]['name'] == 'LINT' and ins[one[0]][2][1] == 1
+                and len(idefs) == 2 and k + 4 in idefs
+                and ins[[d for d in idefs if d != k + 4][0]][1]['name'] == 'LINT'
+                and ins[[d for d in idefs if d != k + 4][0]][2][1] == 0
+                and len(defs.get(xs, [])) == 1 and len(defs.get(clo, [])) == 1
+                and len(defs.get(acc, [])) >= 1):
+            continue
+        end = jf[1]
+        sites[k] = dict(g=g, i=i, n=n, x=x, xs=xs, acc=acc, clo=clo, t=t, end=end, id=f'{f.index}_{k}')
+    return sites
+
+
+def gen_function(f, by_index, consts, extra=None):
+    ins, K = f.ins, f.regkind
+    sites = par_sites(f, by_index)
     targets = set()
     for at, e, a in ins:
         if e['name'] == 'JMP':
@@ -1131,6 +1368,23 @@ def gen_function(f, by_index, consts):
         n = e['name']
         if at in targets:
             out.append(f'L{at}:;')
+        if k in sites:
+            st = sites[k]
+            g = st['g']
+            rs = V(st['xs'])
+            caps = V(st['clo'])
+            if extra is not None:
+                ncap = g.nparams - 2
+                cargs = ', '.join([f'k[{j}]' for j in range(len(caps))] + ['0', 'x'])
+                extra.append(f'static int64_t p{st["id"]}(AxNatCtx *c, uint32_t depth, const int64_t *k, int64_t x) '
+                             f'{{ (void)k; return f{g.index}(c, depth, {cargs}); }}')
+            karr = f'(const int64_t[]){{{", ".join(caps)}}}' if caps else 'NULL'
+            iv, nv, xv, av = V(st['i'])[0], V(st['n'])[0], V(st['x'])[0], V(st['acc'])[0]
+            out.append(f'    if ({iv} == 0 && {nv} >= 2) {{   /* a sum over a range: may run in parallel */')
+            out.append(f'        {av} = axn_add(c, {av}, axn_par_sum(c, depth + 1, p{st["id"]}, {karr}, {rs[0]}, {rs[1]}, {rs[2]}));')
+            out.append(f'        {xv} = (int64_t)((uint64_t){rs[0]} + (uint64_t)({nv} - 1) * (uint64_t){rs[1]}); {iv} = {nv}; {V(st["t"])[0]} = 0;')
+            out.append(f'        goto L{st["end"]};')
+            out.append('    }')
         pre = chk([reg for reg, _ in reads(n, a)])
         if n == 'LINT' and not INT64_MIN <= a[1] <= INT64_MAX:
             line = 'axn_bail(c);   /* a literal beyond int64: the interpreter takes it from here */'
@@ -1211,10 +1465,13 @@ def generate(data):
         parts.append(signature(f) + ';')
     kind = {I: 'i', B: 'b'}
     rows = []
+    extra = []
+    bodies = {f.index: gen_function(f, by_index, consts, extra) for f in native}
+    parts += extra          # item functions of parallel sums (declared before the bodies use them)
     for f in native:
         if f.index < len(names):
             parts.append(f'/* {names[f.index]} */')
-        parts.append(gen_function(f, by_index, consts))
+        parts.append(bodies[f.index])
         if f.nparams <= MAX_PARAMS and all(p in (I, B) for p in f.params) and f.ret in (I, B):
             args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
             guard0 = 'axn_room(c); '
@@ -1274,7 +1531,7 @@ def main(argv):
             src = Path(csrc) if csrc else Path(tmp) / 'native.c'
             if not csrc:
                 src.write_text(text, encoding='utf-8')
-            cmd = [cc, '-std=c11', '-O3', '-shared', '-fPIC', '-fvisibility=hidden',
+            cmd = [cc, '-std=c11', '-O3', '-shared', '-fPIC', '-fvisibility=hidden', '-pthread',
                    '-I', str(ROOT / 'axiom_adapter'), str(src), '-o', out]
             cmd += os.environ.get('AXNATIVE_CFLAGS', '').split()   # e.g. -fsanitize=undefined for testing
             r = subprocess.run(cmd, capture_output=True, text=True)

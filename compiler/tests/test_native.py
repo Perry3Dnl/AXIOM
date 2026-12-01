@@ -178,6 +178,18 @@ main = >Out enc(Json, [big(0), big(3)])''', 1, None),
     ('range-too-long', '''
 n(k:N) = len(0..shl(1, k))
 main = >Out enc(Json, n(10)) ++ " "; >Out enc(Json, n(29))''', 1, None),
+    ('masked-shift', '''
+m(mask:N, x:I, k:N) = band(mask, shl(x, k))
+t(x:I) = [m(255, x, k) | k <- [0, 1, 7, 8, 62, 63, 64, 70, 200]] ++ [m(9223372036854775807, x, k) | k <- [0, 1, 62, 63, 64]]
+main = >Out enc(Json, [t(1), t(0 - 1), t(12345), t(0 - 9223372036854775807 - 1), t(9223372036854775807)])''', 1, None),
+    ('relation-sub', '''
+d(a:N, b:N) = (need b <= a !Range; a - b)
+e(a:I, b:I) = (need b < a !Range; a - b)
+main = >Out enc(Json, [d(9223372036854775807, 0), d(5, 5), e(9223372036854775807, 0 - 9223372036854775807 - 1), e(1, 0 - 9223372036854775807), e(0, 0 - 1), d(3, 4) ? !Range -> 0 - 1 | v -> v])''', 1, None),
+    ('entry-guard', '''
+inner(x:I) = x - 1 + x
+outer(n:N) = inner(n) + inner(n + 1)
+main = >Out enc(Json, [outer(5), inner(0 - 9223372036854775807 - 1), inner(9223372036854775807), inner(0 - 3), outer(4611686018427387904)])''', 1, None),
     ('cost-of-allocating', '''
 walk(n:N) =
   s = until(s -> s.x < n, s -> {x: even(s.x) ? true -> s.x // 2 | false -> 3 * s.x + 1, k: s.k + 1}, {x: n, k: 0}, 1000);
@@ -196,6 +208,62 @@ main = >Out enc(Json, (spin(1) ? !Bound -> "bound" | v -> enc(Json, v)))''', 1, 
 collatz(n:N) = until(x -> x == 1, x -> even(x) ? true -> x // 2 | false -> 3 * x + 1, n, 1000)
 main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),
 ]
+
+
+# Parallel sums: folds over a range whose step is acc + t(x). Run with AXIOM_PAR_WARM=0 so every such
+# fold goes parallel at once, and compared with the interpreter like everything else.
+PARALLEL = [
+    ('par-sum', '''
+spin(i:N) = until(x -> x.k == 0, x -> {k: x.k - 1, s: x.s + band(x.k, i)}, {k: 500 + i % 7, s: 0}, 1000).s
+a(n:N) = fold(0, 0..n, (s, i) -> s + spin(i))
+b(n:N) = fold(5, 3..n by 4, (acc, x) -> spin(x) * 2 + acc)
+main = >Out enc(Json, [a(299), b(400)])''', True),
+    ('par-sum-captures', '''
+term(a:N, b:N, i:N) = until(x -> x.k == 0, x -> {k: x.k - 1, s: x.s + a * x.k + b}, {k: i % 50, s: 0}, 100).s
+tot(a:N, b:N) = fold(0, 0..199, (s, i) -> s + term(a, b, i))
+main = >Out enc(Json, [tot(3, 4), tot(0, 0), tot(1000, 1)])''', True),
+    ('par-sum-failure', '''
+term(i:N) = (need i != 137 or i == 137 and false !Range; until(x -> x == 0, x -> x - 1, i, 1000))
+tot(n:N) = fold(0, 0..n, (s, i) -> s + term(i))
+main = >Out enc(Json, [tot(100), tot(300) ? !Range -> 0 - 1 | v -> v])''', True),
+    ('par-sum-overflow', '''
+big(i:N) : N = shl(1, 61) + i
+tot(n:N) : N = fold(0, 0..n, (s, i) -> s + big(i))
+main = >Out enc(Json, [tot(2), tot(3), tot(40)])''', True),
+    ('par-sum-step-budget', '''
+spin(i:N) = until(x -> x == 0, x -> x - 1, 100 + i, 1000)
+tot(n:N) = fold(0, 0..n, (s, i) -> s + (spin(i) + i))
+try(b:N) : I = budget({steps: b}, () -> tot(40)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, [try(b) | b <- [100000, 14900, 14920, 14925, 14926, 14927, 14928, 14930, 15000, 10]])''', True),
+] + [(f'par-sum-step-budget-{b}', f'''
+spin(i:N) = until(x -> x == 0, x -> x - 1, 100 + i, 1000)
+tot(n:N) = fold(0, 0..n, (s, i) -> s + (spin(i) + i))
+try(b:N) : I = budget({{steps: b}}, () -> tot(40)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, try({b}))''', True) for b in (14925, 14926)] + [
+    ('par-sum-nested', '''
+inner(i:N) : N = fold(0, 0..i % 30, (s, j) -> s + j * i)
+outer(n:N) : N = fold(0, 0..n, (s, i) -> s + inner(i))
+main = >Out enc(Json, [outer(50), outer(1)])''', True),
+    ('par-not-a-sum', '''
+tot(n:N) : N = fold(1, 1..n, (s, i) -> s * 2 % 1000003 + i)
+main = >Out enc(Json, tot(500))''', False),
+]
+
+
+def run_parallel(host, work):
+    env = dict(os.environ, AXIOM_PAR_WARM='0', AXIOM_THREADS='4', AXIOM_PAR_STATS='1')
+    for name, src, want_par in PARALLEL:
+        prog, lib, err = build(src.strip(), work, name)
+        if lib is None:
+            check(name, False, 'does not build: ' + err.strip()[:300])
+            continue
+        a = subprocess.run([host, str(prog)], capture_output=True, timeout=TIMEOUT)
+        b = subprocess.run([host, '--native', str(lib), str(prog)], capture_output=True, timeout=TIMEOUT, env=env)
+        err_b = b''.join(l for l in b.stderr.splitlines(keepends=True) if not l.startswith(b'{"par"'))
+        ran_par = b'{"par"' in b.stderr
+        ok = (a.returncode, a.stdout, a.stderr) == (b.returncode, b.stdout, err_b) and ran_par == want_par
+        check(name, ok, f'interpreted {(a.returncode, a.stdout, a.stderr)!r}\n      native {(b.returncode, b.stdout, b.stderr)!r}'
+              f'  parallel ran: {ran_par}')
 
 
 def gen_expr(rng, depth, nparams, callables):
@@ -333,6 +401,8 @@ def main(argv):
         for name, src, want, bails in TARGETED:
             differential(host, src.strip(), work, name, want, bails)
 
+        run_parallel(host, work)
+
         # N-Queens: the known counts, natively, with no bail
         known = {1: 1, 4: 2, 5: 10, 6: 4, 8: 92, 10: 724, 11: 2680}
         src = NQUEENS + '\nmain = >Out enc(Json, [' + ', '.join(f'nqueens({n})' for n in known) + '])'
@@ -363,7 +433,7 @@ def main(argv):
             elif res[2]:
                 entries += res[2]['entries']; bails += res[2]['bails']
         check(f'fuzz {nfuzz} random integer programs (seed {seed}; {entries} native entries, {bails} bails)',
-              bad == 0 and entries > 0, f'{bad} differ')
+              bad == 0 and (entries > 0 or nfuzz == 0), f'{bad} differ')
 
         cases = json.loads((ROOT / 'conformance' / 'cases.json').read_text(encoding='utf-8'))['cases']
         ran = same = 0
