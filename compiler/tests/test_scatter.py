@@ -113,6 +113,14 @@ def main():
         dt = time.time() - t0
         check("totient sieve to 10^6, linear", out == f"{sum(phi)} {phi[999983]} {phi[720720]}\n" and dt < 15, f"{out or err} in {dt:.1f}s")
 
+        # 8b. A table built in the call is owned by the loop: the first write is in place, no copy.
+        #     A named table is still shared with its binding, so its first write copies once.
+        body = "sum(scatter({t0}, [3], (t, x) -> [x], (v, x) -> 0))"
+        out1, err1 = run('main = c = cost(() -> ' + body.format(t0="[1 | i <- 0..9999]") + '); >Out enc(Dec, c.cells) ++ "\\n"\n')
+        out2, err2 = run('main = c = cost(() -> (u = [1 | i <- 0..9999]; ' + body.format(t0="u") + ')); >Out enc(Dec, c.cells) ++ "\\n"\n')
+        ok = out1.strip().isdigit() and out2.strip().isdigit() and int(out2) - int(out1) >= 10000
+        check("fresh table: first write in place (no copy of 10,000 cells)", ok, f"fresh {out1 or err1} named {out2 or err2}")
+
         # 9. Checker.
         _, r = compile_('main = >Out enc(Dec, len(scatter(5, [1], (t, x) -> [0], (v, x) -> v))) ++ "\\n"\n')
         check("non-sequence table rejected", r.returncode != 0 and "must be a sequence" in r.stderr, r.stderr)

@@ -400,6 +400,44 @@ static Exit divide(VM *vm, Val a, Val b, Val *out) {      /* exact: Q */
     if (!ok || !rat_result(&n,&d,out)) return oom(vm);
     return X_OK;
 }
+/* a*b mod m for a, b < m (m >= 1): 128-bit product where the compiler has it, else shift-and-add. */
+static uint64_t mulmod_u64(uint64_t a, uint64_t b, uint64_t m) {
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 u128;
+    return (uint64_t)(((u128)a * b) % m);
+#else
+    uint64_t r = 0;
+    while (b) {
+        if (b & 1) r = r >= m - a ? r - (m - a) : r + a;   /* (r + a) mod m without overflow */
+        b >>= 1;
+        a = a >= m - a ? a - (m - a) : a + a;
+    }
+    return r;
+#endif
+}
+static Exit powmod(VM *vm, Val b, Val e, Val m, Val *out) {   /* b^e mod |m| in 0..|m|-1, never building b^e */
+    if (!is_intv(b)||!is_intv(e)||!is_intv(m)) return bad_type(vm);
+    bool eneg = e.k==K_INT ? e.u.i<0 : ((BigObj*)e.u.o)->v.neg;
+    if (eneg) return bad_type(vm);                         /* the checker requires e : N */
+    if (m.k==K_INT && m.u.i==0) return fail(vm,F_DIV0);
+    if (b.k==K_INT && e.k==K_INT && m.k==K_INT) {
+        uint64_t M = m.u.i<0 ? (uint64_t)0-(uint64_t)m.u.i : (uint64_t)m.u.i;
+        uint64_t x = b.u.i<0 ? (uint64_t)0-(uint64_t)b.u.i : (uint64_t)b.u.i;
+        x %= M; if (b.u.i<0 && x) x = M - x;               /* Euclidean: b mod M in 0..M-1 */
+        uint64_t r = 1 % M, k = (uint64_t)e.u.i;
+        for (; k; k >>= 1) { if (k & 1) r = mulmod_u64(r, x, M); x = mulmod_u64(x, x, M); }
+        *out = mk_int((int64_t)r);                         /* r < M <= 2^63: a nonnegative int64 */
+        return X_OK;
+    }
+    AxBig p,q,n,r; bool ok;
+    if (!big_of(b,&p)) return oom(vm);
+    if (!big_of(e,&q)) { axb_free(&p); return oom(vm); }
+    if (!big_of(m,&n)) { axb_free(&p); axb_free(&q); return oom(vm); }
+    ok = axb_powmod(&r,&p,&q,&n);
+    axb_free(&p); axb_free(&q); axb_free(&n);
+    if (!ok || !int_result(&r,out)) return oom(vm);
+    return X_OK;
+}
 static Exit euclid(VM *vm, bool want_mod, Val a, Val b, Val *out) {   /* 0 <= r < |b| */
     if (!is_intv(a)||!is_intv(b)) return bad_type(vm);
     if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
@@ -1127,6 +1165,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (w<0) { x=fail(vm,F_DENY); goto out; }
             if (w==0) { x=fail(vm,F_IO); goto out; }
             break; }
+        case 75: { uint64_t d=rd(&pc), b=rd(&pc), e=rd(&pc), m=rd(&pc); Val v=unit();   /* POWMOD */
+                   x=powmod(vm,R(b),R(e),R(m),&v); if (x!=X_OK) goto out;
+                   SET(d,v); break; }
         case 74: { uint64_t d=rd(&pc), a=rd(&pc), lo=rd(&pc), hi=rd(&pc); SeqObj *p=as_seq(R(a));   /* slice(xs, a, b) */
                    Val vl=R(lo), vh=R(hi);
                    if (!p || !is_intv(vl) || !is_intv(vh)) { x=bad_type(vm); goto out; }

@@ -1,0 +1,72 @@
+# Segmented prime count: pi(n) with a fixed window reused across segments.
+# Odd-only: bit / byte index j stands for the odd number 2j+1; indices 1..k cover 3..n, k = (n-1)//2.
+# Base primes: the odd primes up to isqrt(n), by a small odd sieve. Each segment marks the indices
+# lo..hi; every base prime p starts at its carried offset (first (p*p-1)//2, then the first index past
+# the previous segment), so the offsets are a second table carried from segment to segment.
+
+isqrt(n:N) : N =
+  until(x -> (x+1)*(x+1)>n, x -> x+1, 0, n)
+
+# The odd primes p <= r, in order.
+baseprimes(r:N) : Seq[N] =
+  r < 3 ? true -> [] | false -> (
+    rk = (r-1)//2;
+    t = scatter([1 | i<-0..rk],1..rk,
+      (t,i) -> (
+        need i>=1 !Range;
+        p = 2*i+1;
+        t[i as N] == 1 ?
+          true -> (p*p-1)//2..rk by p | false -> []),
+      (v,i) -> 0);
+    [2*i+1 | i <- 1..rk, t[i as N] == 1])
+
+# The offset of p carried past hi: o itself if o > hi, else the first o + m*p > hi.
+carry(o:N, p:N, hi:N) : N =
+  o > hi ? true -> o | false -> (need p>=1 !Range; o + p*((hi-o)//p + 1))
+
+# Byte window: one U8 flag per odd number, `span` flags per segment. Marking is a constant scatter
+# (each prime returns its range of positions in the window); the count is the unmarked flags.
+segbytes(n:N, span:N) : N =
+  n < 2 ? true -> 0 | false -> (
+    need span>=1 !Range;
+    k = (n-1)//2;
+    ps = baseprimes(isqrt(n));
+    np = len(ps);
+    nseg = k//span + 1;
+    r = fold({c: 1, o: [(p*p-1)//2 | p <- ps]}, 0..nseg-1, (s,g) -> (
+      lo = g*span;
+      hi = lo+span-1 < k ? true -> lo+span-1 | false -> k;
+      t = scatter([0 | i <- 0..span-1], 0..np-1,
+        (t,q) -> (p = ps[q as N]; need p>=1 !Range; (s.o[q as N] - lo)..(hi - lo) by p),
+        (v,q) -> 1);
+      {c: s.c + (hi-lo+1) - sum(t) - (g == 0 ? true -> 1 | false -> 0),
+       o: [carry(s.o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
+    r.c as N)
+
+# Bit window: `words` 64-bit words per segment (span = 64*words odd numbers). A mark at window bit b
+# sets bit b%64 of word b//64; bit 63 is the sign bit of a 64-bit word, so the masks are a table of 64
+# (mask 63 is -2^63, infinite two's complement). The count is span minus the population count, by a
+# 16-bit table.
+popc(pc:Seq[N], w:I) : N =
+  pc[band(w,65535)] + pc[band(shr(w,16),65535)] + pc[band(shr(w,32),65535)] + pc[band(shr(w,48),65535)]
+
+segbits(n:N, words:N) : N =
+  n < 2 ? true -> 0 | false -> (
+    need words>=1 !Range;
+    span = 64*words;
+    k = (n-1)//2;
+    ps = baseprimes(isqrt(n));
+    np = len(ps);
+    nseg = k//span + 1;
+    m = [b == 63 ? true -> 0 - shl(1,63) | false -> shl(1,b) | b <- 0..63];
+    pc = grow(xs -> len(xs) == 65536, xs -> xs[shr(len(xs),1)] + band(len(xs),1), [0], 65536);
+    r = fold({c: 1, o: [(p*p-1)//2 | p <- ps]}, 0..nseg-1, (s,g) -> (
+      lo = g*span;
+      hi = lo+span-1 < k ? true -> lo+span-1 | false -> k;
+      t = scatter([0 | i <- 0..words-1],
+        [j - lo | q <- 0..np-1, p <- [ps[q as N]], p >= 1, j <- s.o[q as N]..hi by p],
+        (t,b) -> [shr(b,6)],
+        (v,b) -> bor(v, m[band(b,63)]));
+      {c: s.c + (hi-lo+1) - sum([popc(pc, w) | w <- t]) - (g == 0 ? true -> 1 | false -> 0),
+       o: [carry(s.o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
+    r.c as N)

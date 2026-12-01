@@ -44,7 +44,7 @@ BOT, TOP, I, B, RNG = 'bot', 'top', 'i', 'b', ('rng',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN',
+                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE'}
 
@@ -145,6 +145,8 @@ def reads(name, a):
     """(register, required kind or None for any) for each register an instruction reads."""
     if name in ARITH or name in ('LT', 'LE'):
         return [(a[1], I), (a[2], I)]
+    if name == 'POWMOD':
+        return [(a[1], I), (a[2], I), (a[3], I)]
     if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI'):
         return [(a[1], I)]
     if name == 'EQ':
@@ -423,6 +425,29 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     }
     c->left -= steps;
     return sum;
+/* powmod(b, e, m): b^e mod |m| in 0..|m|-1, as the engine computes it. e < 0 (not N) and m = 0 (!Div0): bail. */
+static inline uint64_t axn_mulmod(uint64_t a, uint64_t b, uint64_t m) {
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 axn_u128;
+    return (uint64_t)(((axn_u128)a * b) % m);
+#else
+    uint64_t r = 0;
+    while (b) {
+        if (b & 1) r = r >= m - a ? r - (m - a) : r + a;
+        b >>= 1;
+        a = a >= m - a ? a - (m - a) : a + a;
+    }
+    return r;
+#endif
+}
+static inline int64_t axn_powmod(AxNatCtx *c, int64_t b, int64_t e, int64_t m) {
+    if (AXN_UNLIKELY(e < 0 || m == 0)) axn_bail(c);
+    uint64_t M = m < 0 ? (uint64_t)0 - (uint64_t)m : (uint64_t)m;
+    uint64_t x = b < 0 ? (uint64_t)0 - (uint64_t)b : (uint64_t)b;
+    x %= M; if (b < 0 && x) x = M - x;
+    uint64_t r = 1 % M, k = (uint64_t)e;
+    for (; k; k >>= 1) { if (k & 1) r = axn_mulmod(r, x, M); x = axn_mulmod(x, x, M); }
+    return (int64_t)r;
 }
 static inline int64_t axn_asn(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0)) axn_bail(c); return a; }
 static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 || a > 255)) axn_bail(c); return a; }
@@ -599,7 +624,7 @@ class Analysis:
                         need_def.add(reg)
             out = None
             kind = lambda r: st[r][0]
-            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI'):
+            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) != RNG:
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -1392,6 +1417,8 @@ def gen_function(f, by_index, consts, extra=None):
             line = assign(a[0], [c_lit(a[1])])
         elif n == 'LBOOL':
             line = assign(a[0], ['1' if a[1] else '0'])
+        elif n == 'POWMOD':
+            line = assign(a[0], [f'axn_powmod(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]})'])
         elif n in binop:
             form = binop[n]
             if k in f.safe:
