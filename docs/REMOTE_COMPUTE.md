@@ -1,6 +1,6 @@
 # Remote compute with evidence: request, compute, checked reply
 
-Status: implemented and tested on Linux (2026-12-01): two mailbox environments linked by the git relay through a local bare repository (`compiler/tests/test_remote_compute.py`, 26 checks). The Windows side waits on the relay mailbox port (`gpt/relay-windows`). See the runbook below.
+Status: implemented and tested on Linux (2026-12-01): two mailbox environments linked by the git relay through a local bare repository (`compiler/tests/test_remote_compute.py`, 26 checks). Cross-OS milestone met the same day: a Linux requester and a Windows worker (manual workflow `relay-windows-worker.yml`, runs 46752810050 and 46752993779) exchanged session 4242 over GitHub, and F, R and G all came back `checked` with both sides `established`. See the runbook below.
 
 One machine (the **requester**) asks another (the **worker**) to compute something. The worker returns the answer together with what the requester needs to check it. Every part that decides anything is an AXIOM program in `compiler/examples/remote/`:
 
