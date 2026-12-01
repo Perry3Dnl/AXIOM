@@ -28,6 +28,7 @@ Target snapshot: v0.5, 2026-11-30. Experimental Linux prototype, not a productio
 After import, start with:
 - `docs/AXIOM_Language_Manual_v0_5.md` — language semantics and examples.
 - `docs/How_to_Use_AXIOM_v0_1.txt` — AI usage guide.
+- `docs/AXIOM_Constitution_v0_3.md` — governing principles (draft).
 - `docs/AXIOM_Development_Document_v0_1.txt` — project direction.
 - `compiler/` — AXIOM-C compiler, examples and regression tests.
 - `axiom_adapter/` — C engine, host, registry, binary format and tests.
