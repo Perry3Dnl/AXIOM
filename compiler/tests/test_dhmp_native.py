@@ -208,10 +208,10 @@ def main():
                                                 ip("-n", ns, "-6", "route").stdout,
                                                 ip("-n", ns, "-6", "neigh").stdout))
 
-            for case in ("echo", "reject", "malformed-control", "stale-only", "bad-data-only", "maximum"):
+            for case in ("echo", "echo-baseline", "reject", "malformed-control", "stale-only", "bad-data-only", "maximum"):
                 size = 1240 if case == "maximum" else 32
                 p = spawn(inside(nb, [sys.executable, str(Path(__file__).resolve()),
-                                     "--peer", case, str(size)]), text=True)
+                                     "--peer", "echo" if case=="echo-baseline" else case, str(size)]), text=True)
                 ready, _, _ = select.select([p.stdout], [], [], 5)
                 require(ready and p.stdout.readline().strip() == "READY", "raw peer did not become ready")
                 syscalls = work/"raw-syscalls.log"
@@ -223,14 +223,19 @@ def main():
                     command += ["--record", str(trace)]
                 command += [big if size == 1240 else client]
                 started = time.monotonic()
-                r = subprocess.run(command, env=env(), capture_output=True, timeout=5)
+                run_env=env()
+                if case=="echo-baseline": run_env["AXIOM_VM_NO_DIRECT_BYTES"]="1"
+                r = subprocess.run(command, env=run_env, capture_output=True, timeout=5)
                 out, err = p.communicate(timeout=5)
                 if p.returncode != 0:
                     detail = trace.read_text() if trace.exists() else ""
                     calls = syscalls.read_text() if syscalls.exists() else ""
                     require(False, (case, r, out, err, detail, calls))
-                if case in ("echo", "maximum"):
+                if case in ("echo", "echo-baseline", "maximum"):
                     require(r.returncode == 0 and r.stdout == reply(size), (case, r))
+                    if tracing and case=="echo":
+                        calls=syscalls.read_text()
+                        require("recvmsg(" in calls and "MSG_TRUNC" in calls, "direct raw receive and oversize rejection not observed")
                 else:
                     failure = b"!Empty" if case in ("stale-only", "bad-data-only") else b"!Parse"
                     require(r.returncode == 1 and failure in r.stderr, (case, r))
@@ -241,7 +246,11 @@ def main():
                                     env=BASE, capture_output=True, timeout=5)
             require(replay.returncode == 0 and replay.stdout == REPLY,
                     ("raw replay requires no authority or sockets", replay))
-            print("PASS native recording replayed outside the network namespaces without authority", flush=True)
+            baseline = subprocess.run([host, "--replay", str(work/"native.axtrace"), client],
+                                      env=dict(BASE, AXIOM_VM_NO_DIRECT_BYTES="1", AXIOM_VM_NO_FRAMES="1"),
+                                      capture_output=True, timeout=5)
+            require((baseline.returncode,baseline.stdout,baseline.stderr)==(replay.returncode,replay.stdout,replay.stderr), "storage-independent replay diverged")
+            print("PASS native recording replayed outside the network namespaces with either storage path", flush=True)
 
             # Permission failure is terminal: no silent UDP attempt.
             r = subprocess.run(inside(na, ["setpriv", "--reuid=65534", "--regid=65534",
