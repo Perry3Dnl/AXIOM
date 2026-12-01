@@ -144,7 +144,28 @@ def main():
                   f"unexpected control input outcome: {status}, {reason}")
     a.local_control_port = a.local_data_port
     check(open_session(a, 1)[0] == 4, "overlapping channels accepted")
-    print("DHMP session: PASS (wire HELLO, ACCEPT, stale correlation, malformed control, record isolation, REJECT, timeout, configuration)")
+    # Two actual native sessions, both directions, using independent sockets.
+    # A short readiness delay is test-only; the protocol does not retry.
+    ld, rd, lc, rc = ports()
+    a, b = cfg(ld, rd, lc, rc), cfg(rd, ld, rc, lc)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(open_session, b, 2, 3000)
+        time.sleep(0.1)
+        status_a, ha, reason_a = open_session(a, 1)
+        status_b, hb, reason_b = future.result()
+        try:
+            check(status_a == status_b == 1 and ha and hb and reason_a == reason_b == 0,
+                  "native peers did not establish compatible sessions")
+            for sender, receiver, payload in ((ha, hb, bytes(range(32))),
+                                               (hb, ha, bytes(range(31, -1, -1)))):
+                tx, rx = C.create_string_buffer(payload), C.create_string_buffer(32)
+                check(lib.ax_dhmp_session_send(sender, tx, 32) == 1, "native send failed")
+                check(lib.ax_dhmp_session_recv(receiver, rx, 32, 1000) == 1 and rx.raw == payload,
+                      "native bidirectional data failed")
+        finally:
+            lib.ax_dhmp_session_close(ha)
+            lib.ax_dhmp_session_close(hb)
+    print("DHMP session: PASS (wire HELLO, ACCEPT, stale correlation, malformed control, record isolation, REJECT, timeout, configuration, native bidirectional peers)")
 
 if __name__ == "__main__":
     main()
