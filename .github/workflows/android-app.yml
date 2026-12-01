@@ -4,7 +4,7 @@ on:
     paths:
       - 'android/**'
       - 'axiom_adapter/**'
-      - 'axiom_memory.*'
+      - 'axiom_memory/**'
       - 'compiler/**'
       - 'runtime/examples/**'
       - 'tools/build_android_assets.py'
