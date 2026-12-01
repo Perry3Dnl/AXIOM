@@ -2,10 +2,12 @@
 # A module shared by send.axc, worker.axc and collect.axc: the record layout, the tasks, and the checks.
 #
 # Records are 128 bytes of ASCII text, padded with spaces:
-#   request  "Q <id> <kind> <args>"                e.g. "Q 7 F 91"
-#   reply    "A <id> <kind> <args> = <answer>"     e.g. "A 7 F 91 = ok 7 13"
+#   request      "Q <id> <kind> <args>"                e.g. "Q 7 F 91"
+#   reply        "A <id> <kind> <args> = <answer>"     e.g. "A 7 F 91 = ok 7 13"
+#   certificate  "C <id> <m> <a> <q1> ... <qk>"        one Pratt line (pratt.axc), sent before its reply
 # The reply repeats the request, so the requester can check the answer against what it asked.
 use "../../lib/text.axc" (words, repeat)
+use "pratt.axc" (Line, certify, proves)
 
 export Req = {id:N, kind:Text, args:Seq[N]}
 
@@ -24,7 +26,7 @@ export parse_batch(t:Text) : Seq[Req] !Parse !Range = [parse_req(p) | p <- split
 
 # ---------------------------------------------------------------- tasks (worker side)
 # Each task is chosen so that checking an answer costs far less than finding it.
-#   F n     a split n = p * q with p the smallest factor > 1, or "prime" (cannot be checked cheaply)
+#   F n     a split n = p * q with p the smallest factor > 1, or "prime cert" with a Pratt certificate
 #   R n     the integer square root r: r*r <= n < (r+1)*(r+1)
 #   G a b   g = gcd(a, b) with Bezout coefficients: g divides a and b, and a*x + b*y = g
 Eg = {g:N, x:I, y:I}
@@ -32,10 +34,13 @@ back(a:N, m:N, r:Eg) : Eg = {g: r.g, x: r.y, y: r.x - (a // m) * r.y}
 egcd(a:N, b:N) : Eg = b ? 0 → {g: a, x: 1, y: 0} | m → back(a, m, egcd(m, a % m))
 
 smallest(n:N) : N = until(d -> d * d > n or n % d == 0, d -> d + 1, 2, n)
-factor(n:N) : Text =
+Work = {ans:Text, certs:Seq[Line]}
+plain(t:Text) : Work = {ans: t, certs: []}
+factor(n:N) : Work =
   need n >= 2 !Range;
   p = smallest(n);
-  p * p > n ? true → "prime" | false → "ok " ++ enc(Dec, p) ++ " " ++ enc(Dec, n // p)
+  p * p > n ? true → {ans: "prime cert", certs: certify(n, 64)}
+            | false → plain("ok " ++ enc(Dec, p) ++ " " ++ enc(Dec, n // p))
 
 newton(n:N) : N =
   s = until(s -> s.y >= s.x, s -> {x: s.y, y: (s.y + n // s.y) // 2}, {x: n, y: (n + 1) // 2}, n);
@@ -48,20 +53,24 @@ gcd_answer(a:N, b:N) : Text =
   "ok " ++ enc(Dec, r.g) ++ " " ++ enc(Dec, r.x) ++ " " ++ enc(Dec, r.y)
 
 # The answer to one request; any failure (wrong arity, out of range, budget) becomes a refusal.
-compute(q:Req) =
+compute(q:Req) : Work =
   k = len(q.args);
   q.kind == "F" and k == 1 ? true → factor(q.args[0])
-    | false → (q.kind == "R" and k == 1 ? true → "ok " ++ enc(Dec, isqrt(q.args[0]))
-    | false → (q.kind == "G" and k == 2 ? true → gcd_answer(q.args[0], q.args[1])
-    | false → "unknown"))
-export answer(q:Req, steps:N) : Text =
-  budget({steps: steps}, () -> compute(q)) ? t → t | !Budget → "budget" | !_ → "refused"
-export reply(q:Req, steps:N) : Text = "A " ++ show_req(q) ++ " = " ++ answer(q, steps)
+    | false → (q.kind == "R" and k == 1 ? true → plain("ok " ++ enc(Dec, isqrt(q.args[0])))
+    | false → (q.kind == "G" and k == 2 ? true → plain(gcd_answer(q.args[0], q.args[1]))
+    | false → plain("unknown")))
+answer(q:Req, steps:N) : Work =
+  budget({steps: steps}, () -> compute(q)) ? w → w | !Budget → plain("budget") | !_ → plain("refused")
+cert_text(id:N, l:Line) = "C " ++ enc(Dec, id) ++ " " ++ enc(Dec, l.m) ++ " " ++ enc(Dec, l.a) ++ join([" " ++ enc(Dec, x) | x <- l.qs], "")
+# The worker's records for one request: certificate lines first, then the reply.
+export replies(q:Req, steps:N) : Seq[Text] =
+  w = answer(q, steps);
+  [cert_text(q.id, l) | l <- w.certs] ++ ["A " ++ show_req(q) ++ " = " ++ w.ans]
 
 # ---------------------------------------------------------------- checks (requester side)
 # The evidence level of a reply:
 #   checked     the requester verified the answer itself, from the numbers alone
-#   reported    the worker's claim, which the requester cannot check cheaply ("prime")
+#   reported    the worker's claim, which the requester cannot check ("prime" without a certificate)
 #   refused     the worker declined (over its budget, unknown task, out of range)
 #   INVALID     the answer is wrong, or the reply does not match a request that was sent
 splits(n:N, p:N, q:N) = p >= 2 and q >= 2 and p * q == n
@@ -80,16 +89,23 @@ check_ok(q:Req, v:Seq[I]) =
                      "gcd(" ++ enc(Dec, q.args[0]) ++ ", " ++ enc(Dec, q.args[1]) ++ ") = " ++ enc(Dec, v[0])
                      ++ " = " ++ enc(Dec, q.args[0]) ++ "*" ++ enc(Dec, v[1]) ++ " + " ++ enc(Dec, q.args[1]) ++ "*" ++ enc(Dec, v[2]))
     | false → "INVALID   answer has the wrong shape"))
-judge(q:Req, ans:Seq[Text]) =
+export Got = {id:N, l:Line}
+prime_verdict(n:N, ls:Seq[Line]) =
+  proves(n, ls) ? true → "checked   " ++ enc(Dec, n) ++ " is prime " ++ (len(ls) == 0 ? true → "(below 1000, by trial division)"
+                                                                       | false → "(Pratt certificate, " ++ enc(Dec, len(ls)) ++ " lines)")
+                | false → "INVALID   wrong certificate: " ++ enc(Dec, n) ++ " is not shown prime"
+judge(q:Req, ans:Seq[Text], certs:Seq[Got]) =
   st = ans[0];
   st == "ok" ? true → check_ok(q, [dec(Dec, ans[i]) | i <- 1..len(ans) - 1])
-    | false → (st == "prime" and q.kind == "F" ? true → "reported  " ++ enc(Dec, q.args[0]) ++ " is prime (not checked)"
+    | false → (st == "prime" and q.kind == "F" and len(ans) == 2 and ans[1] == "cert" ?
+                 true → prime_verdict(q.args[0], [g.l | g <- certs, g.id == q.id])
+    | false → (st == "prime" and q.kind == "F" ? true → "reported  " ++ enc(Dec, q.args[0]) ++ " is prime (no certificate)"
     | false → (st == "budget" ? true → "refused   over the worker's step budget"
-    | false → "refused   worker answered: " ++ st))
+    | false → "refused   worker answered: " ++ st)))
 
 # One received reply against the requests that were sent. Never fails: every problem is a verdict.
 sent_has(sent:Seq[Req], q:Req) = len([s | s <- sent, show_req(s) == show_req(q)]) > 0
-assess(sent:Seq[Req], t:Text) =
+assess(sent:Seq[Req], seen:Seq[Text], certs:Seq[Got], t:Text) =
   halves = split(t, '=');
   need len(halves) == 2 !Parse;
   left = words(halves[0]);
@@ -97,18 +113,38 @@ assess(sent:Seq[Req], t:Text) =
   need len(left) >= 4 and left[0] == "A" and len(ans) >= 1 !Parse;
   q = parse_req(join([left[i] | i <- 1..len(left) - 1], " "));
   need sent_has(sent, q) !Unasked;
-  "[" ++ show_req(q) ++ "] " ++ judge(q, ans)
-export examine(sent:Seq[Req], t:Text) : Text =
-  assess(sent, t) ? v → v | !Unasked → "INVALID   reply to a request that was not sent: " ++ t | !_ → "INVALID   malformed reply: " ++ t
+  need len([s | s <- seen, s == show_req(q)]) == 0 !Twice;
+  "[" ++ show_req(q) ++ "] " ++ judge(q, ans, certs)
+# seen: the requests already answered in this run (a second reply to one is INVALID, never re-counted).
+export examine(sent:Seq[Req], seen:Seq[Text], certs:Seq[Got], t:Text) : Text =
+  assess(sent, seen, certs, t) ? v → v
+    | !Unasked → "INVALID   reply to a request that was not sent: " ++ t
+    | !Twice → "INVALID   second reply to the same request: " ++ t
+    | !_ → "INVALID   malformed reply: " ++ t
+# The request a reply answers, as text ("" when it is not a reply).
+key(t:Text) =
+  left = words(split(t, '=')[0]);
+  need len(left) >= 4 and left[0] == "A" !Parse;
+  show_req(parse_req(join([left[i] | i <- 1..len(left) - 1], " ")))
+export answered(t:Text) : Text = key(t) ? s → s | !_ → ""
 
 # ---------------------------------------------------------------- whole records
 request_of(t:Text) =
   w = words(t);
   need len(w) >= 4 and w[0] == "Q" !Parse;
   parse_req(join([w[i] | i <- 1..len(w) - 1], " "))
-# The worker's reply record for a received request record. Never fails.
-export worker_reply(m:Bytes, steps:N) : Text =
+# The worker's records for a received request record, padded. Never fails. When a record does not fit,
+# the answer is sent without its certificate (so it can only be "reported"), or as "too long".
+fits(rs:Seq[Text]) = len([r | r <- rs, len(r) > 128]) == 0
+export worker_records(m:Bytes, steps:N) : Seq[Text] =
   t = dec(Utf8, m) ? x → x | !_ → "";
-  r = request_of(t) ? q → reply(q, steps) | !_ → "A ? = malformed";
-  pad(r) ? p → p | !_ → "A ? = too long" ++ repeat(" ", 114)
+  rs = request_of(t) ? q → replies(q, steps) | !_ → ["A ? = malformed"];
+  last = fold("A ? = malformed", rs, (a, r) -> r);
+  chosen = fits(rs) ? true → rs | false → [split(last, '=')[0] ? x → x ++ "= prime" | !_ → last];
+  [(pad(r) ? p → p | !_ → "A ? = too long" ++ repeat(" ", 114)) | r <- chosen]
+# A certificate record, or !Parse.
+export cert_of(t:Text) : Got !Parse !Range =
+  w = words(t);
+  need len(w) >= 4 and w[0] == "C" !Parse;
+  {id: num(w[1]), l: {m: num(w[2]), a: num(w[3]), qs: [num(w[k]) | k <- 4..len(w) - 1]}}
 export text_of(m:Bytes) : Text = dec(Utf8, m) ? t → join(words(t), " ") | !_ → "(not UTF-8)"

@@ -1,15 +1,17 @@
 # Worker: answer every request that has arrived, each computed under a step budget, and send the
-# reply (which repeats the request) back over the relay mailbox. Run it once per turn; it never waits.
-# Each request is answered as soon as it is received, because the mailbox delivers a record at most once.
+# records (certificate lines, then the reply, which repeats the request) back over the relay mailbox.
+# Run it once per turn; it never waits. Each request is answered as soon as it is received, because
+# the mailbox delivers a record at most once.
 # Host authority: AXIOM_DHMP_MAILBOX, AXIOM_DHMP_ME, AXIOM_DHMP_PEER (docs/DHMP_RELAY.md).
-use "protocol.axc" (record_size, schema, worker_reply, text_of)
+use "protocol.axc" (record_size, schema, worker_records, text_of)
 
 State = {n:N, done:B}
 
+put(h:N, r:Text) = mbox_send(h, enc(Utf8, r)) ? b → "" | !_ → "   (not sent)"
 handle(h:N, m:Bytes, n:N) : State =
-  r = worker_reply(m, 200000);
-  note = mbox_send(h, enc(Utf8, r)) ? b → "" | !_ → "   (reply not sent)";
-  >Out text_of(m) ++ "  ->  " ++ text_of(enc(Utf8, r)) ++ note ++ "\n";
+  rs = worker_records(m, 400000);
+  notes = join([put(h, r) | r <- rs], "");
+  >Out text_of(m) ++ "  ->  " ++ join([text_of(enc(Utf8, r)) | r <- rs], " | ") ++ notes ++ "\n";
   {n: n + 1, done: false}
 
 next(h:N, s:State) : State =
@@ -17,5 +19,5 @@ next(h:N, s:State) : State =
 
 main =
   h = mbox_open(2, record_size(), schema(), 0);
-  s = until(s -> s.done, s -> next(h, s), {n: 0, done: false}, 64);
+  s = until(s -> s.done, s -> next(h, s), {n: 0, done: false}, 256);
   >Out "answered " ++ enc(Dec, s.n) ++ "\n"

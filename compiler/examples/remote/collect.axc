@@ -1,20 +1,28 @@
-# Requester, step 2: receive the worker's replies and check each one.
+# Requester, step 2: receive the worker's records and check each reply.
 # Input on @In: the same request line that was given to send.axc. A reply counts only if it answers
-# one of those requests. Each reply gets an evidence level (protocol.axc): checked, reported,
-# refused or INVALID. Run it once per turn; it never waits.
-use "protocol.axc" (Req, record_size, schema, parse_batch, examine, text_of)
+# one of those requests, and only once. Certificate lines ("C ...") are kept until their reply arrives.
+# Each reply gets an evidence level (protocol.axc): checked, reported, refused or INVALID.
+# Run it once per turn; it never waits. A run reads up to 1024 records.
+use "protocol.axc" (Req, Got, record_size, schema, parse_batch, examine, answered, cert_of, text_of)
 
-State = {n:N, done:B}
+State = {n:N, done:B, seen:Seq[Text], certs:Seq[Got]}
 
-take(sent:Seq[Req], m:Bytes, n:N) : State =
-  >Out examine(sent, text_of(m)) ++ "\n";
-  {n: n + 1, done: false}
+take(sent:Seq[Req], m:Bytes, s:State) : State =
+  t = text_of(m);
+  cert_of(t) ? g → {n: s.n, done: false, seen: s.seen, certs: s.certs ++ [g]}
+    | !_ → show(sent, t, s)
+show(sent:Seq[Req], t:Text, s:State) : State =
+  >Out examine(sent, s.seen, s.certs, t) ++ "\n";
+  {n: s.n + 1, done: false, seen: s.seen ++ [answered(t)], certs: s.certs}
 
 next(sent:Seq[Req], h:N, s:State) : State =
-  mbox_recv(h) ? m → take(sent, m, s.n) | !Parse → {n: s.n, done: false} | !_ → {n: s.n, done: true}
+  mbox_recv(h) ? m → take(sent, m, s) | !Parse → {n: s.n, done: false, seen: s.seen, certs: s.certs}
+    | !_ → {n: s.n, done: true, seen: s.seen, certs: s.certs}
+
+start() : State = {n: 0, done: false, seen: [], certs: []}
 
 main =
   sent = parse_batch(@In.line);
   h = mbox_open(1, record_size(), schema(), 4242);
-  s = until(s -> s.done, s -> next(sent, h, s), {n: 0, done: false}, 64);
+  s = until(s -> s.done, s -> next(sent, h, s), start(), 1024);
   >Out "received " ++ enc(Dec, s.n) ++ "\n"

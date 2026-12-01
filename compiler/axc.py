@@ -787,14 +787,14 @@ class Compiler:
                 level(i + 1, inner); s.code.place(skip); return
             _, name, src, pos = c
             sr = self.expr(src, s); F |= sr.F; E |= sr.E
-            if not (isinstance(sr.t, tuple) and sr.t[0] == 'Seq'): self.err(pos, f"generator needs a sequence, got {show(sr.t)}")
+            if sr.t is not None and not (isinstance(sr.t, tuple) and sr.t[0] == 'Seq'): self.err(pos, f"generator needs a sequence, got {show(sr.t)}")
             n = s.code.reg(); s.code.emit('LEN', n, sr.reg)
             i_r = s.code.reg(); s.code.emit('LINT', i_r, 0)
             one = s.code.reg(); s.code.emit('LINT', one, 1)
             top, end, cont = s.code.label(), s.code.label(), s.code.label()
             s.code.place(top); c_r = s.code.reg(); s.code.emit('LT', c_r, i_r, n); s.code.emit('JF', c_r, end)
             x = s.code.reg(); s.code.emit('IDX', x, sr.reg, i_r)
-            inner = s.child(); et = sr.t[1]
+            inner = s.child(); et = sr.t[1] if sr.t is not None else None   # None: a recursive result not known yet
             b = Bind(et, x, self.fresh()); inner.env[name] = b
             if isint(et):
                 if src.kind == 'range':
