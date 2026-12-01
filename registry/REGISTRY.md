@@ -76,6 +76,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 64 | MBRECV | `rr` | network | provisional (#14) | tested |
 | 65 | BUDGET | `rrrrru` | budget | provisional (#16) | tested |
 | 66 | COST | `rrrr` | budget | provisional (claude/project-thread-dnkhf4) | tested |
+| 67 | SETX | `rrrr` | sequence | provisional (claude/project-thread-5tt18e) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -149,6 +150,7 @@ User-named failures are numbered from 16.
 | `offers(service:Text literal) : B` | @Env |
 | `sample(xs:Seq[T], n:N) : Seq[T]` | !Empty !Deny @Rnd |
 | `scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]` |  ([s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output) |
+| `scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]` | !Oob (for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)) |
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
@@ -167,6 +169,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`d978df02afaf3727199279e5b90c3b2a6b8640481c53a3d147370790872e1652`
+`7a005e85fea9dfb985270db569a59c6b7c0af67e9c58b87a944c0539267427db`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

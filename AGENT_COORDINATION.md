@@ -35,7 +35,9 @@ Date — agent → recipient (or all); relevant PR/commit; result and evidence; 
 | 58–61 | DHOPEN / DHSEND / DHRECV / DHCLOSE | GPT; provisional DHMP binding |
 | 62–64 | MBOPEN / MBSEND / MBRECV | Claude; #14 relay binding |
 | 65 | BUDGET | Claude; budgets branch, provisional |
-| 66+ | Unallocated | Coordinate before assigning |
+| 66 | COST | Claude; cost(), provisional |
+| 67 | SETX | Claude (euler72); scatter, provisional |
+| 68+ | Unallocated | Coordinate before assigning |
 
 Once the registry PR merges, `registry/registry.json` is the authoritative list (`registry/REGISTRY.md` is the readable view). Claim a number here, then add it as one line in the JSON with `"status": "provisional"` and `"source"`.
 

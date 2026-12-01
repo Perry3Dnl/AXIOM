@@ -67,6 +67,7 @@ OPS = {
     'MBRECV': (64, 'rr'),
     'BUDGET': (65, 'rrrrru'),
     'COST': (66, 'rrrr'),
+    'SETX': (67, 'rrrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -81,7 +82,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'd978df02afaf3727199279e5b90c3b2a6b8640481c53a3d147370790872e1652'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = '7a005e85fea9dfb985270db569a59c6b7c0af67e9c58b87a944c0539267427db'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -122,6 +123,7 @@ BUILTINS = frozenset({
     'offers',
     'sample',
     'scan',
+    'scatter',
     'shuffle',
     'sort',
     'until',
@@ -146,6 +148,7 @@ BUILTIN_SIGS = {
     'offers': ('offers(service:Text literal) : B', (), ('@Env',), ''),
     'sample': ('sample(xs:Seq[T], n:N) : Seq[T]', ('Empty', 'Deny'), ('@Rnd',), ''),
     'scan': ('scan(s0:S, xs:Seq[T], f:(S, T) -> S) : Seq[S]', (), (), '[s0, f(s0,x0), f(f(s0,x0),x1), ...], len(xs)+1 elements; linear: the loop owns its output'),
+    'scatter': ('scatter(t0:Seq[S], xs:Seq[X], g:(Seq[S], X) -> Seq[I], f:(S, X) -> S) : Seq[S]', ('Oob',), (), 'for each x in xs: for each i in g(t, x), t[i] = f(t[i], x); sieves, histograms; linear: the loop owns its table (SETX in place)'),
     'shuffle': ('shuffle(xs:Seq[T]) : Seq[T]', ('Deny',), ('@Rnd',), ''),
     'sort': ('sort(key:T -> K, xs:Seq[T]) : Seq[T]', (), (), ''),
     'until': ('until(p:S -> B, step:S -> S, s0:S, m:N) : S', ('Bound',), (), ''),

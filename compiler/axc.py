@@ -1224,6 +1224,50 @@ class Compiler:
         code.emit('ADD', i, i, one); code.emit('JMP', top)
         code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
         return R(out, st, xs0.F | m.F | pc.F | fc.F | {'Bound'}, xs0.E | m.E | pc.E | fc.E)
+    def b_scatter(self, e, sc):
+        """scatter(t0, xs, g, f): a table that later steps write into. For each x in xs in order, every index i
+        in g(t, x) gets t[i] = f(t[i], x). g borrows the current table (a sieve tests t[p]). The loop owns
+        the table, so each SETX replaces in place: linear in len(t0) + len(xs) + all listed indices."""
+        self.need_args(e, 4)
+        t0 = self.expr(e.args[0], sc); xs = self.expr(e.args[1], sc)
+        gv = self.fnarg(e.args[2], sc); fv = self.fnarg(e.args[3], sc)
+        if not (isinstance(t0.t, tuple) and t0.t[0] == 'Seq'):
+            self.err(e.pos, f"scatter writes into a table: the initial value must be a sequence, got {show(t0.t)}")
+        if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"scatter runs over a sequence, got {show(xs.t)}")
+        st = t0.t; mark = len(sc.code.ins)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            gc = self.call_lifted(gv, [st, xs.t[1]], sc)
+            if not (isinstance(gc.t, tuple) and gc.t[0] == 'Seq' and sub(gc.t, ('Seq', 'I'))):
+                self.err(e.pos, f"scatter's index function must return a sequence of integers, got {show(gc.t)}")
+            fc = self.call_lifted(fv, [st[1], xs.t[1]], sc)
+            nst = join(st, ('Seq', fc.t))
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "scatter table domain keeps growing (manual 8c): annotate the initial table, e.g. t0 : Seq[I]")
+        code = sc.code
+        out = code.reg(); code.emit('MOVE', out, t0.reg)
+        n = code.reg(); code.emit('LEN', n, xs.reg); i = code.reg(); code.emit('LINT', i, 0)
+        one = code.reg(); code.emit('LINT', one, 1)
+        top, end, itop, iend = code.label(), code.label(), code.label(), code.label()
+        code.place(top)
+        t = code.reg(); code.emit('LT', t, i, n); code.emit('JF', t, end)
+        x = code.reg(); code.emit('IDX', x, xs.reg, i)
+        ks = code.reg(); code.emit('CALL', ks, gc.reg, [out, x])
+        m = code.reg(); code.emit('LEN', m, ks); j = code.reg(); code.emit('LINT', j, 0)
+        code.place(itop)
+        u = code.reg(); code.emit('LT', u, j, m); code.emit('JF', u, iend)
+        k = code.reg(); code.emit('IDX', k, ks, j)
+        old = code.reg(); code.emit('IDX', old, out, k)
+        v = code.reg(); code.emit('CALL', v, fc.reg, [old, x])
+        code.emit('SETX', out, out, k, v)
+        code.emit('ADD', j, j, one); code.emit('JMP', itop)
+        code.place(iend)
+        code.emit('LINT', ks, 0)   # drop the index list (it may alias the table) before the next step
+        code.emit('ADD', i, i, one); code.emit('JMP', top)
+        code.place(end)
+        return R(out, st, t0.F | xs.F | gc.F | fc.F | {'Oob'}, t0.E | xs.E | gc.E | fc.E)
     def b_sort(self, e, sc):
         self.need_args(e, 2)
         kv = self.fnarg(e.args[0], sc); xs = self.expr(e.args[1], sc)

@@ -1,0 +1,18 @@
+# Project Euler 72: Counting fractions. All arithmetic runs in AXIOM.
+# How many reduced proper fractions n/d (0 < n < d, gcd(n, d) = 1) are there with d <= 1,000,000?
+# For each denominator d there are phi(d) numerators, so the answer is phi(2) + ... + phi(N).
+# The totient table comes from a sieve: start with t[i] = i; for each p in 2..N in order, if t[p] is
+# still p then no smaller prime divided it, so p is prime, and every multiple m of p gets
+# t[m] = t[m] - t[m] / p (the factor 1 - 1/p of Euler's product). That is scatter: each step writes
+# into many later entries of the table, and the loop owns the table, so every write is in place.
+
+# [phi(0), phi(1), ..., phi(n)], with phi(0) = 0.
+e72phi(n:N) =
+  scatter(0..n, 2..n,
+          (t, p) -> need p >= 1 !Range; t[p] == p ? true -> p..n by p | false -> [],
+          (v, p) -> v - v // p)
+
+# Number of reduced proper fractions with denominator at most n: phi(2) + ... + phi(n).
+e72count(n:N) =
+  t = e72phi(n);
+  sum([t[d] | d <- 2..n])

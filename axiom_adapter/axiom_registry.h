@@ -72,9 +72,10 @@ static const char *const SPEC[] = {
     [64] = "rr",         /* MBRECV (provisional, #14) */
     [65] = "rrrrru",     /* BUDGET (provisional, #16) */
     [66] = "rrrr",       /* COST (provisional, claude/project-thread-dnkhf4) */
+    [67] = "rrrr",       /* SETX (provisional, claude/project-thread-5tt18e) */
 };
 
-#define AX_REG_OPCODE_LIMIT 67u
+#define AX_REG_OPCODE_LIMIT 68u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {

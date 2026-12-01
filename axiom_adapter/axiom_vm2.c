@@ -1024,6 +1024,16 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(line,n); free(line);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 67: { uint64_t d=rd(&pc), a=rd(&pc), i=rd(&pc), v=rd(&pc);   /* SETX: d = a with a[i] = v */
+                   SeqObj *p=as_seq(R(a)); size_t k;
+                   if (!p||!is_intv(R(i))) { x=bad_type(vm); goto out; }
+                   if (!small_index(R(i),p->n,&k)) { x=fail(vm,F_OOB); goto out; }
+                   Val nv=retain(R(v));
+                   /* sole owner: replace in place (never store a list inside itself) */
+                   if (d==a && p->h.rc==1 && !(boxed(nv) && nv.u.o==&p->h)) { release(p->items[k]); p->items[k]=nv; break; }
+                   SeqObj *s=seq_new(p->n); if (!s) { release(nv); x=oom(vm); goto out; }
+                   for (size_t j=0;j<p->n;j++) s->items[s->n++] = j==k ? nv : retain(p->items[j]);
+                   SET(d,seq_val(s)); break; }
         case 66: { uint64_t dv=rd(&pc), ds=rd(&pc), dc=rd(&pc), fn=rd(&pc);   /* cost(() -> e) */
             /* Same counting as budget: budget({steps: n}, f) succeeds iff steps <= n, and
                budget({cells: n}, f) iff cells (peak growth of live cells) <= n. */
