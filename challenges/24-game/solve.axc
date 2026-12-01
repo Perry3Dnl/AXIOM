@@ -14,17 +14,16 @@ combine(a:Term,b:Term) =
 remove_pair(xs:Seq[Term],i:N,j:N) =
   [xs[k] | p<-0..len(xs)-1,k<-[p as N],not (k == i),not (k == j)]
 
-solve(xs:Seq[Term],n:N) : Seq[Text] =
-  n ? 0 → [x.t | x<-xs,x.v == 24]
-    | m → fold([],
-        [r | p<-0..len(xs)-1,q<-p+1..len(xs)-1,
-             i<-[p as N],j<-[q as N],
-             r<-[{rest:remove_pair(xs,i,j),next:combine(xs[i],xs[j])}]],
-        (acc,r) -> acc ++ fold([],r.next,
-          (s,c) -> s ++ solve(r.rest++[c],m-1)))
+reduce(xs:Seq[Term]) =
+  [remove_pair(xs,i,j)++[c] |
+    p<-0..len(xs)-1,q<-p+1..len(xs)-1,
+    i<-[p as N],j<-[q as N],
+    c<-combine(xs[i],xs[j])]
 
 game(a:N,b:N,c:N,d:N) =
-  solve([term(a),term(b),term(c),term(d)],3)
+  [x.t | s3<-reduce([term(a),term(b),term(c),term(d)]),
+         s2<-reduce(s3),s1<-reduce(s2),
+         x<-s1,x.v == 24]
 
 show(answers:Seq[Text]) =
   len(answers) == 0 ? true → "No solution" | false → answers[0]
