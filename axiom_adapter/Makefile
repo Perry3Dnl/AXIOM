@@ -43,3 +43,8 @@ dhmp_mailbox: dhmp_mailbox.c axiom_dhmp_mailbox.c axiom_dhmp_mailbox.h axiom_dhm
 	$(CC) $(CFLAGS) axiom_dhmp.c axiom_dhmp_mailbox.c dhmp_mailbox.c -o $@
 test-dhmp-mailbox: dhmp_mailbox
 	python3 tools/test_dhmp_mailbox.py ./dhmp_mailbox
+
+.PHONY: test-dhmp-trace
+test-dhmp-trace:
+	$(CC) $(CFLAGS) axiom_trace.c test_dhmp_trace.c -o test_dhmp_trace
+	./test_dhmp_trace
