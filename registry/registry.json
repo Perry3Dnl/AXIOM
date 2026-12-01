@@ -101,7 +101,9 @@
     {"code": 4, "name": "In", "c_name": "AX_SERVICE_IN"},
     {"code": 5, "name": "In.secret", "c_name": "AX_SERVICE_IN_SECRET"},
     {"code": 6, "name": "File", "c_name": "AX_SERVICE_FILE"},
-    {"code": 7, "name": "Net", "status": "reserved", "source": "#9"}
+    {"code": 7, "name": "Net", "status": "reserved", "source": "#9"},
+    {"code": 8, "name": "Clock", "c_name": "AX_SERVICE_CLOCK"},
+    {"code": 9, "name": "Relay", "c_name": "AX_SERVICE_RELAY"}
   ],
   "builtins": [
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},

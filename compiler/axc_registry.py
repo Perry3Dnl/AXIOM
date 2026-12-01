@@ -81,7 +81,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'bfb1579cdaadb32f00ea4d9d4ce3687e023281854f3a0b1396790b0f587c2086'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'd978df02afaf3727199279e5b90c3b2a6b8640481c53a3d147370790872e1652'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -100,6 +100,8 @@ SERVICES = {
     'In': 4,
     'In.secret': 5,
     'File': 6,
+    'Clock': 8,
+    'Relay': 9,
 }
 BUILTINS = frozenset({
     'budget',

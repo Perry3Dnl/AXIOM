@@ -1145,6 +1145,8 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_IN: present = h->read_line!=NULL; break;
     case AX_SERVICE_IN_SECRET: present = h->read_secret!=NULL; break;
     case AX_SERVICE_FILE: present = h->write_file!=NULL; break;
+    case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
+    case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
     default: return -1;
     }
     if (present && h->offers) present = h->offers(h->context,service)>0;

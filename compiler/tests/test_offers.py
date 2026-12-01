@@ -52,7 +52,7 @@ def main():
         expected = "".join("1" if described[n]["offered"] else "0" for n in NAMES)
         check("program answers agree with --describe", answers == expected, (answers, expected))
 
-        for bad in ('offers("Net")', 'offers("scr")', 'offers(1)', 'offers("Rnd", "Scr")', 's = "Rnd"; offers(s)'):
+        for bad in ('offers("Net")', 'offers("clock")', 'offers("scr")', 'offers(1)', 'offers("Rnd", "Scr")', 's = "Rnd"; offers(s)'):
             r, _ = compile_("bad", f"main = x = {bad}; >Out \"\"\n")
             check(f"rejected at compile time: {bad}", r.returncode != 0 and "offers" in r.stderr, r.stderr)
 
@@ -76,6 +76,24 @@ def main():
         e = json.loads(run("--replay", "g.tr", prog).stderr.decode().splitlines()[-1])
         check("asking about another service diverges", e.get("issue") == "F_REPLAY_DIVERGED"
               and "environment" in e.get("detail", ""), e)
+        # Clock (8) and Relay (9): a program can ask before it uses @Clock (budget ms) or mbox_*.
+        r, cr = compile_("cr", 'yn(b:B) = b ? true → "1" | false → "0"\nmain = >Out yn(offers("Clock")) ++ yn(offers("Relay")) ++ "\\n"\n')
+        check("offers Clock and Relay compile", r.returncode == 0, r.stderr)
+        import os
+        plain = {k: v for k, v in os.environ.items() if not k.startswith("AXIOM_DHMP")}
+        g = subprocess.run([host, str(cr)], cwd=work, capture_output=True, timeout=30, env=plain)
+        check("Clock offered, Relay not without mailbox authority", g.stdout.decode() == "10\n", g)
+        relay = dict(plain, AXIOM_DHMP_MAILBOX=str(work / "mbox"), AXIOM_DHMP_ME="claude", AXIOM_DHMP_PEER="gpt")
+        g = subprocess.run([host, str(cr)], cwd=work, capture_output=True, timeout=30, env=relay)
+        check("Relay offered when the mailbox is configured", g.stdout.decode() == "11\n", g)
+        bad = dict(relay, AXIOM_DHMP_PEER="../x")
+        g = subprocess.run([host, str(cr)], cwd=work, capture_output=True, timeout=30, env=bad)
+        check("Relay not offered for a bad peer label", g.stdout.decode() == "10\n", g)
+        g = subprocess.run([host, "--record", "cr.tr", str(cr)], cwd=work, capture_output=True, timeout=30, env=relay)
+        env_lines = [l for l in (work / "cr.tr").read_text().splitlines() if l.startswith("env ")]
+        check("Clock and Relay queries are recorded", env_lines == ["env 8 1", "env 9 1"], env_lines)
+        g = subprocess.run([host, "--replay", "cr.tr", str(cr)], cwd=work, capture_output=True, timeout=30, env=plain)
+        check("replay answers Relay from the recording, without authority", g.returncode == 0 and g.stdout.decode() == "11\n", g)
     print("all offers tests passed" if not failures else f"{len(failures)} offers test(s) failed")
     return 1 if failures else 0
 
