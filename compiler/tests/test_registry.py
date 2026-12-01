@@ -59,11 +59,11 @@ def main():
 
     rejects("duplicate opcode number rejected",
             lambda g: g["opcodes"].append({"code": 65, "name": "DUPE", "operands": "r", "group": "x",
-                                           "status": "provisional", "source": "test", "evidence": "proposed"}),
+                                           "status": "provisional", "source": "test", "evidence": "proposed", "defs": [0]}),
             "duplicate code 65")
     rejects("duplicate mnemonic rejected",
             lambda g: g["opcodes"].append({"code": 999, "name": "ADD", "operands": "r", "group": "x",
-                                           "status": "provisional", "source": "test", "evidence": "proposed"}),
+                                           "status": "provisional", "source": "test", "evidence": "proposed", "defs": [0]}),
             "duplicate name 'ADD'")
     rejects("unknown operand kind rejected",
             lambda g: g["opcodes"].append({"code": 999, "name": "ODD", "operands": "rz", "group": "x",
@@ -77,6 +77,12 @@ def main():
             lambda g: g["opcodes"][0].update(evidence="probably"), "evidence must be one of")
     rejects("verified without a reference rejected",
             lambda g: g["opcodes"][0].update(evidence="verified"), "needs 'verified_by'")
+    rejects("flow defs naming a non-register operand rejected",
+            lambda g: g["opcodes"][1].update(defs=[1]), "'defs' must list register operand")
+    rejects("flow calls naming a written operand rejected",
+            lambda g: g["opcodes"][27].update(calls=[0]), "'calls' must name")
+    rejects("observes without @ rejected",
+            lambda g: g["opcodes"][39].update(observes="Rnd"), "observes must be an effect name")
     rejects("gap in failure codes rejected",
             lambda g: g["failures"].append({"code": 12, "name": "Gap", "status": "provisional", "source": "test"}),
             "contiguous")

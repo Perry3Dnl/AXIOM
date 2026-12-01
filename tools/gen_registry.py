@@ -63,6 +63,16 @@ def validate(reg):
         check_status('opcode', e)
         if e.get('evidence') not in EVIDENCE:
             raise RegistryError(f"opcode {e['name']}: evidence must be one of {', '.join(EVIDENCE)}")
+        kinds = e['operands']
+        if not isinstance(e.get('defs'), list) or any(not isinstance(i, int) or i >= len(kinds) or kinds[i] != 'r' for i in e['defs']):
+            raise RegistryError(f"opcode {e['name']}: 'defs' must list register operand positions it writes")
+        if any(not isinstance(i, int) or i >= len(kinds) or kinds[i] not in 'fr' or i in e['defs'] for i in e.get('calls', [])):
+            raise RegistryError(f"opcode {e['name']}: 'calls' must name a function or closure-register operand it reads")
+        if 'fails' in e and e['fails'] is not True:
+            raise RegistryError(f"opcode {e['name']}: 'fails' is either true or absent")
+        for k, mark in (('observes', '@'), ('emits', '>')):
+            if k in e and not (isinstance(e[k], str) and e[k][:1] == mark and len(e[k]) > 1):
+                raise RegistryError(f"opcode {e['name']}: {k} must be an effect name starting with {mark}")
         if e['evidence'] == 'verified' and not e.get('verified_by'):
             raise RegistryError(f"opcode {e['name']}: verified evidence needs 'verified_by'")
     unique('opcodes', 'code', ops)
