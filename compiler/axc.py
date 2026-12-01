@@ -1193,6 +1193,37 @@ class Compiler:
         code.emit('CALL', s, stc.reg, [s]); code.emit('ADD', i, i, one); code.emit('JMP', top)
         code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
         return R(s, st, s0.F | m.F | pc.F | stc.F | {'Bound'}, s0.E | m.E | pc.E | stc.E)
+    def b_grow(self, e, sc):
+        """grow(p, f, xs0, m): the until of lists. While p(xs) is false, append f(xs); at most m appends, else !Bound.
+        f sees the whole prefix, so a new entry can read any earlier one by index (dynamic programming).
+        The loop owns its list: p and f only borrow it, so each PUSH appends in place (linear)."""
+        self.need_args(e, 4)
+        pv = self.fnarg(e.args[0], sc); fv = self.fnarg(e.args[1], sc)
+        xs0 = self.expr(e.args[2], sc); m = self.expr(e.args[3], sc)
+        if not (isinstance(xs0.t, tuple) and xs0.t[0] == 'Seq'):
+            self.err(e.pos, f"grow builds a sequence: the initial value must be one, got {show(xs0.t)}")
+        if not sub(m.t, 'N'): self.err(e.pos, f"grow's maximum must be N, got {show(m.t)}")
+        st = xs0.t; mark = len(sc.code.ins)
+        for _ in range(6):
+            del sc.code.ins[mark:]
+            pc = self.call_lifted(pv, [st], sc)
+            if pc.t != 'B': self.err(e.pos, f"grow's condition must return B, got {show(pc.t)}")
+            fc = self.call_lifted(fv, [st], sc)
+            nst = join(st, ('Seq', fc.t))
+            if nst == st: break
+            st = nst
+        else:
+            self.err(e.pos, "grow element domain keeps growing (manual 8c): annotate the initial list, e.g. [] : Seq[N]")
+        code = sc.code
+        out = code.reg(); code.emit('MOVE', out, xs0.reg); i = code.reg(); code.emit('LINT', i, 0)
+        one = code.reg(); code.emit('LINT', one, 1)
+        top, done, bound = code.label(), code.label(), code.label(); code.place(top)
+        c = code.reg(); code.emit('CALL', c, pc.reg, [out]); code.emit('JT', c, done)
+        q = code.reg(); code.emit('EQ', q, i, m.reg); code.emit('JT', q, bound)
+        v = code.reg(); code.emit('CALL', v, fc.reg, [out]); code.emit('PUSH', out, out, v)
+        code.emit('ADD', i, i, one); code.emit('JMP', top)
+        code.place(bound); code.emit('FAIL', BUILTIN_FAIL['Bound']); code.place(done)
+        return R(out, st, xs0.F | m.F | pc.F | fc.F | {'Bound'}, xs0.E | m.E | pc.E | fc.E)
     def b_sort(self, e, sc):
         self.need_args(e, 2)
         kv = self.fnarg(e.args[0], sc); xs = self.expr(e.args[1], sc)
