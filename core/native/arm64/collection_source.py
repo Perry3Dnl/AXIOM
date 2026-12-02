@@ -42,7 +42,7 @@ class CollectionNative(sn.Native):
             self.c.load(9,subject.slot)
             self.c.branch("native-failure","zero" if subject.value else "nonzero",9)
             return self.expr(next(b for p,b,_ in e.arms if p[1]==subject.value),env)
-        if self.bits and e.kind=="call" and e.fn in ("band","bor","bxor","shl","shr"):
+        if self.bits and e.kind=="call" and e.fn in ("band","bor","shl","shr"):
             return self.bit_integer(e.fn,[self.expr(x,env) for x in e.args])
         if e.kind=="call" and e.fn=="scatter":
             return self.scatter_range(e,env)
@@ -250,14 +250,14 @@ class CollectionNative(sn.Native):
         direct.need(len(args)==2,"native bit operator arity")
         a,b=args;aa=self.int_bound(a);bb=self.int_bound(b)
         c=self.c;c.load(11,a.slot);c.load(12,b.slot)
-        if op in ("band","bor","bxor"):
+        if op in ("band","bor"):
             # Infinite two's complement agrees with signed int64 for
             # binary bitwise operations on representable signed operands.
             width=max(aa.bit_length(),bb.bit_length())
             bound=min(direct.MAX_I,(1<<width)-1) if width<63 else direct.MAX_I
             # A negative result can be one larger in absolute magnitude.
             bound=min(direct.MAX_I,bound+1)
-            c.emit({"band":0x8A000000,"bor":0xAA000000,"bxor":0xCA000000}[op]|(12<<16)|(11<<5)|13)
+            c.emit({"band":0x8A000000,"bor":0xAA000000}[op]|(12<<16)|(11<<5)|13)
             # Reject INT64_MIN, which our absolute-bound representation cannot carry.
             c.mov(14,direct.MIN_I);c.emit(0xEB00001F|(14<<16)|(13<<5));c.branch("native-failure","cond",0)
         else:
@@ -272,7 +272,7 @@ class CollectionNative(sn.Native):
         if a.limit is None and b.limit is None:
             x,y=int(a.value),int(b.value)
             direct.need(op not in ("shl","shr") or y>=0,"native negative shift")
-            v={"band":lambda:x&y,"bor":lambda:x|y,"bxor":lambda:x^y,
+            v={"band":lambda:x&y,"bor":lambda:x|y,
                "shl":lambda:x<<y,"shr":lambda:x>>y}[op]()
             direct.need(-direct.MAX_I<=v<=direct.MAX_I,"native bit result range")
             return sn.Value("q",Fraction(v),result.slot)
