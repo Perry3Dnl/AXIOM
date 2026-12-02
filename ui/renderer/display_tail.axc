@@ -1,0 +1,35 @@
+# Display transport only: reuse the AXIOM raster kernel before row() in counter.axc.
+send_chunk(payload:Text) =
+  >Out enc(Dec,len(enc(Utf8,payload)))++"\n"++payload;
+  0
+patch(n:N,w:N,h:N,x0:N,y0:N,pw:N,ph:N) =
+  label = enc(Dec,n);
+  pixels = fold("",0..ph-1,(body,dy) -> (
+    line = fold("",0..pw-1,(s,dx) -> (
+      c = rgb(pixel(label,w,h,(x0+dx) as N,(y0+dy) as N));
+      s++enc(Dec,c[0])++" "++enc(Dec,c[1])++" "++enc(Dec,c[2])++"\n"
+    ));
+    body++line
+  ));
+  send_chunk("AXP1 "++enc(Dec,w)++" "++enc(Dec,h)++" "++enc(Dec,x0)++" "++enc(Dec,y0)++" "++enc(Dec,pw)++" "++enc(Dec,ph)++"\n"++pixels)
+finish_frame() = send_chunk("AXDONE\n")
+first_frame(w:N,h:N) =
+  need w >= 128 and w <= 256 and h >= 128 and h <= 256 !Range;
+  strips = fold(0,0..(h-1)//8,(_,i) -> (
+    y = (i*8) as N;
+    ph = h-y < 8 ? true -> (h-y) as N | false -> 8;
+    patch(0,w,h,0,y,w,ph)
+  ));
+  finish_frame()
+display_step(s:{n:N,w:N,h:N,turn:N}) =
+  x = dec(Dec,@In.line);
+  y = dec(Dec,@In.line);
+  n = update(s.n,s.w,s.h,x,y);
+  changed = n == s.n ? true -> 0 | false -> patch(n,s.w,s.h,((s.w-72)//2) as N,36,72,24);
+  done = finish_frame();
+  {n:n,w:s.w,h:s.h,turn:s.turn+1}
+main =
+  w = dec(Dec,@In.line) as N;
+  h = dec(Dec,@In.line) as N;
+  shown = first_frame(w,h);
+  until(s -> s.turn >= 1000,display_step,{n:0,w:w,h:h,turn:0},1000)

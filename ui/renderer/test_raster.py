@@ -15,8 +15,9 @@ OUT = HERE / "out"
 OUT.mkdir(exist_ok=True)
 PROGRAM = OUT / "counter.axiom"
 ENGINE = ROOT / "axiom_adapter/axiom-host"
-subprocess.run([sys.executable, "-I", str(ROOT / "compiler/axc.py"),
-                str(HERE / "counter.axc"), "-o", str(PROGRAM)], check=True, timeout=30)
+def compile_renderer():
+    subprocess.run([sys.executable, "-I", str(ROOT / "compiler/axc.py"),
+                    str(HERE / "counter.axc"), "-o", str(PROGRAM)], check=True, timeout=30)
 
 # Independent imperative paint oracle. These masks are test font data, not app code.
 FONT = {
@@ -122,33 +123,39 @@ class Renderer:
         self.process.stdin.close()
         self.process.stderr.close()
 
-frames = 0
-r = Renderer(160,128)
-try:
-    r.frame(0,"counter-0"); frames += 1
-    for n in range(1,11):
-        r.click(9,81)
-        r.frame(n, "counter-"+str(n) if n in (1,10) else None)
-        frames += 1
-    r.click(85,81)
-    r.frame(0,"counter-reset"); frames += 1
-finally:
-    r.close()
-r = Renderer(129,137)
-try:
-    r.frame(0); frames += 1
-    # PLUS begins at (8,89), ends at (60,121); RESET begins at (68,89).
-    count = 0
-    for x,y,expected in ((8,89,1),(60,89,1),(7,89,1),(8,121,1),
-                          (68,89,0),(-1,89,0),(129,89,0)):
-        r.click(x,y)
-        r.frame(expected); frames += 1
-finally:
-    r.close()
-for w,h in ((127,128),(257,128),(128,127),(128,257)):
-    p = subprocess.run([str(ENGINE),str(PROGRAM)], input=f"{w}\n{h}\n".encode(),
-                       capture_output=True, timeout=5)
-    assert p.returncode==1 and not p.stdout and json.loads(p.stderr)["issue"]=="!Range", p
-print(f"PASS {frames} complete AXIOM-rasterised RGB frames against independent painter oracle")
-print("PASS own bitmap text, scaling, two viewports, digits 0..10, coordinate edge/gap/outside tests, reset")
-print("PASS invalid viewport bounds; no generated C/native module or native UI/font API")
+def main():
+    compile_renderer()
+    frames = 0
+    r = Renderer(160,128)
+    try:
+        r.frame(0,"counter-0"); frames += 1
+        for n in range(1,11):
+            r.click(9,81)
+            r.frame(n, "counter-"+str(n) if n in (1,10) else None)
+            frames += 1
+        r.click(85,81)
+        r.frame(0,"counter-reset"); frames += 1
+    finally:
+        r.close()
+    r = Renderer(129,137)
+    try:
+        r.frame(0); frames += 1
+        # PLUS begins at (8,89), ends at (60,121); RESET begins at (68,89).
+        count = 0
+        for x,y,expected in ((8,89,1),(60,89,1),(7,89,1),(8,121,1),
+                              (68,89,0),(-1,89,0),(129,89,0)):
+            r.click(x,y)
+            r.frame(expected); frames += 1
+    finally:
+        r.close()
+    for w,h in ((127,128),(257,128),(128,127),(128,257)):
+        p = subprocess.run([str(ENGINE),str(PROGRAM)], input=f"{w}\n{h}\n".encode(),
+                           capture_output=True, timeout=5)
+        assert p.returncode==1 and not p.stdout and json.loads(p.stderr)["issue"]=="!Range", p
+    print(f"PASS {frames} complete AXIOM-rasterised RGB frames against independent painter oracle")
+    print("PASS own bitmap text, scaling, two viewports, digits 0..10, coordinate edge/gap/outside tests, reset")
+    print("PASS invalid viewport bounds; no generated C/native module or native UI/font API")
+
+
+if __name__ == "__main__":
+    main()

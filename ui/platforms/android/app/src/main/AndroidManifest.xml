@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
- <application android:theme="@style/AppTheme" android:label="AXIOM UI Counter" android:allowBackup="false">
-  <activity android:name=".CounterActivity" android:exported="true">
+ <application android:theme="@style/AppTheme" android:label="AXIOM Pixels" android:allowBackup="false">
+  <activity android:name=".CounterActivity" android:exported="false"/>
+  <activity android:name=".PixelActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <service android:name=".UiEngineService" android:process=":ui_engine" android:isolatedProcess="true" android:exported="false" android:stopWithTask="true"/>
+  <service android:name=".PixelEngineService" android:process=":pixels" android:isolatedProcess="true" android:exported="false" android:stopWithTask="true"/>
  </application>
 </manifest>
