@@ -4,7 +4,7 @@ Without a host, only the compile-time checks run; with one, the example program 
 Each case writes small source files into a fresh temporary directory and compiles them with axc."""
 import subprocess, sys, os, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
-axc = os.path.join(here, '..', 'axc.py'); lib = os.path.join(here, '..', 'lib')
+axc = os.path.join(here, '..', 'axc.py'); lib = os.path.join(here, '..', 'modules', 'std')
 host = sys.argv[1] if len(sys.argv) > 1 else None
 results = []
 
@@ -45,7 +45,7 @@ else:
     print('example output: SKIPPED (no host given)')
 for m in ('text.axc', 'stats.axc'):
     r = interface(os.path.join(lib, m))
-    check(f'interface of lib/{m} checks', r.returncode == 0 and r.stdout.startswith('module identity '), r.stderr)
+    check(f'interface of std/{m} checks', r.returncode == 0 and r.stdout.startswith('module identity '), r.stderr)
 
 # ---------------------------------------------------------------- signatures
 M = 'main = >Out "ok"\n'

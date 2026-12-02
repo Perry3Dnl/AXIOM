@@ -1,5 +1,5 @@
-# Text utilities, written in AXIOM. A module: no main; other files use it with
-#   use "text.axc" (words, pad_left, repeat)
+# std.text: text utilities, written in AXIOM. A module: no main. Other files name it in their header:
+#   text => std.text#<pin>      (axc.py --interface std.text prints the line with the current pin)
 export words(t:Text) : Seq[Text] = [w | w <- split(t, ' '), len(w) > 0]
 export repeat(t:Text, n:N) : Text = join([t | i <- 1..n], "")
 export pad_left(t:Text, width:N, c:Ch) : Text = [c | i <- 1..width - len(t)] ++ t

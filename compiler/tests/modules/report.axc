@@ -1,14 +1,15 @@
-# Uses two modules written in AXIOM. Every imported name is listed here, so a reader of this file
-# knows where each one comes from; their signatures are all this file relies on.
-use "../../lib/stats.axc" (parse_numbers, summarize, mean_of, Summary)
-use "../../lib/text.axc" (pad_left, repeat as rep)
+# Uses two modules written in AXIOM. The header is this file's complete list of outside code: each line
+# names a module by its full name, pins its identity, and lists the effects of the exports used (none here).
+# The body reaches outside code only as alias.member.
+stats => std.stats#45fc4585c10e206f
+text => std.text#947c1553f9400ebd
 
-row(label:Text, v:I) = >Out pad_left(label, 8, ' ') ++ ": " ++ enc(Dec, v) ++ "\n"
-report(s:Summary) = row("count", s.count); row("total", s.total); row("low", s.low); row("high", s.high)
+row(label:Text, v:I) = >Out text.pad_left(label, 8, ' ') ++ ": " ++ enc(Dec, v) ++ "\n"
+report(s:stats.Summary) = row("count", s.count); row("total", s.total); row("low", s.low); row("high", s.high)
 main =
-  xs = parse_numbers("3 1  4 -1 5 9 2 6");
-  >Out rep("=", 12) ++ "\n";
-  (summarize(xs) ? s → report(s) | !Empty → >Out "no numbers\n");
+  xs = stats.parse_numbers("3 1  4 -1 5 9 2 6");
+  >Out text.repeat("=", 12) ++ "\n";
+  (stats.summarize(xs) ? s → report(s) | !Empty → >Out "no numbers\n");
   need len(xs) > 0 !Empty;
-  >Out pad_left("mean", 8, ' ') ++ ": " ++ enc(Dec, mean_of(xs)) ++ "\n";
-  parse_numbers("1 two 3") ? _ → >Out "parsed\n" | !Parse → >Out "!Parse caught\n"
+  >Out text.pad_left("mean", 8, ' ') ++ ": " ++ enc(Dec, stats.mean_of(xs)) ++ "\n";
+  stats.parse_numbers("1 two 3") ? _ → >Out "parsed\n" | !Parse → >Out "!Parse caught\n"

@@ -2,14 +2,15 @@
 """axc - AXIOM-C (manual v0.4.4) compiler to AXIOM engine binary format 2.
 
 Host tooling: it analyses (domains, failures, effects, facts) and translates; it never evaluates
-programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] | axc.py --interface module.axc
+programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--path=DIR] | axc.py --interface module.axc|NAME | axc.py --modules
 Modules (use / export, manual §14) are linked statically by axc_modules.py before analysis.
 """
 import sys, os
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from axc_parse import parse_module, Node, CompileError
-from axc_modules import Loader
+from axc_modules import Loader, module_roots, all_modules, header_line, closest, FULL_NAME, PIN_SHOWN
+EXTRA_ROOTS = []                 # --path=DIR, searched before AXIOM_PATH and the bundled module root
 
 # ====================================================================== types
 NUM = ['U8', 'N', 'I', 'Q']
@@ -248,10 +249,10 @@ join(xs, sep) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true �
 BUDGET_LIMITS = ('steps', 'cells', 'ms')        # engine mask bits 1, 2, 4
 
 class Compiler:
-    def __init__(self, src, path=None):
-        self.src = src
+    def __init__(self, src, path=None, roots=None, fullname=None):
+        self.src, self.fullname = src, fullname
         _, (pdefs, _) = parse_module(PRELUDE, base=-10**9)     # negative positions: reported as 'prelude'
-        self.loader = Loader(BUILTINS, {d.name for d in pdefs})
+        self.loader = Loader(BUILTINS, {d.name for d in pdefs}, roots if roots is not None else module_roots(EXTRA_ROOTS))
         self.root = self.loader.load(src, path, root=True)
         self.aliases = self.root.aliases
         udefs = self.root.defs
@@ -1790,6 +1791,11 @@ class Compiler:
         """Check every exported definition of the root module and describe the module: its identity, what
         it uses, and each exported signature with its preconditions (the leading needs on parameters)."""
         lines = [f"module identity {self.root.ident}"]
+        if self.fullname:
+            effects = set().union(*[d.effects for d in self.root.defs if d.export])
+            lines.append(f"  name {self.fullname}")
+            lines.append(f"  header {header_line(self.fullname.split('.')[-1], self.fullname, self.root.ident[:PIN_SHOWN], ())}"
+                         + (f"   (add the effects of the exports you use: {' '.join(sorted(effects))})" if effects else ''))
         for p, ident in self.root.uses: lines.append(f"  uses {p}  {ident}")
         for d in self.root.defs:
             if not d.export: continue
@@ -1948,8 +1954,41 @@ def context_main(path, at):
     print(json.dumps(c.context(probe, error), indent=1, ensure_ascii=False))
     return 1 if error else 0
 
+def interface_main(target):
+    """--interface NAME: every module whose full name is NAME or starts with NAME. (a namespace), as plain text."""
+    roots = module_roots(EXTRA_ROOTS)
+    known = all_modules(roots)
+    names = [n for n in sorted(known) if n == target or n.startswith(target + '.')]
+    if not names:
+        near = closest(target, list(known) + sorted({n.split('.')[0] for n in known}))
+        print(f"no module or namespace named {target} in the module roots ({', '.join(roots)})."
+              + (f" Did you mean: {', '.join(near)}?" if near else ''), file=sys.stderr)
+        return 1
+    status, out = 0, []
+    for n in names:
+        if len(known[n]) > 1:
+            print(f"{n}: found in more than one module root ({', '.join(known[n])})", file=sys.stderr); status = 1; continue
+        path = known[n][0]
+        try:
+            c = Compiler(open(path, encoding='utf-8').read(), path, roots, fullname=n); lines = c.interface(); c.check_measures()
+        except CompileError as e:
+            print(f"{n}: {e}", file=sys.stderr); status = 1; continue
+        for w in c.warnings: print(f"{n}: warning: {w}", file=sys.stderr)
+        if out: out.append('')
+        out += lines
+    print('\n'.join(out))
+    return status
+
 def main(argv):
+    EXTRA_ROOTS[:] = [a[len('--path='):] for a in argv if a.startswith('--path=')]
     args = [a for a in argv[1:] if not a.startswith('--')]
+    if '--modules' in argv and not args:
+        roots = module_roots(EXTRA_ROOTS)
+        for n, files in sorted(all_modules(roots).items()):
+            print(f"{n}  {files[0]}" + (f"  (also in {', '.join(files[1:])}: ambiguous)" if len(files) > 1 else ''))
+        return 0
+    if '--interface' in argv and len(args) == 1 and not os.path.isfile(args[0]) and FULL_NAME.fullmatch(args[0] + '.x'):
+        return interface_main(args[0])
     if '--interface' in argv and len(args) == 1:
         src = open(args[0], encoding='utf-8').read()
         try:
@@ -1962,7 +2001,9 @@ def main(argv):
     if at is not None and len(args) == 1:
         return context_main(args[0], at)
     if len(args) != 3 or args[1] != '-o':
-        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--annex]\n       axc.py --interface module.axc", file=sys.stderr); return 2
+        print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--annex] [--path=DIR]…\n"
+              "       axc.py --interface module.axc | --interface NAME (a module or a whole namespace, e.g. std)\n"
+              "       axc.py --modules   (every module in the module roots)", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK

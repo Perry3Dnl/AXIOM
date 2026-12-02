@@ -1,4 +1,4 @@
-"""Tests for compiler/lib/ginor.axc (Ginor syllable numerals, from Perry's Ginor/site/app.js).
+"""Tests for compiler/modules/perry/ginor.axc (Ginor syllable numerals, from Perry's Ginor/site/app.js).
 
 Usage: python3 compiler/tests/test_ginor.py path/to/axiom-host   (headless)
 
@@ -14,7 +14,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 AXC = HERE.parent / "axc.py"
-LIB = HERE.parent / "lib" / "ginor.axc"
+LIB = HERE.parent / "modules" / "perry" / "ginor.axc"
 SYLLABLES = [c + v for c in "bdfgklmn" for v in "aeiou"]
 
 

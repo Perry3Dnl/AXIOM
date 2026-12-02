@@ -1,6 +1,6 @@
-# Small statistics over integers, written in AXIOM. Uses the text module; `words` stays private here
-# (a module re-exports nothing it imports).
-use "text.axc" (words)
+# std.stats: small statistics over integers, written in AXIOM. Uses std.text; text.words stays
+# private here (a module re-exports nothing it uses).
+text => std.text#947c1553f9400ebd
 
 export Summary = {count:N, total:I, low:I, high:I}
 
@@ -8,7 +8,7 @@ export Summary = {count:N, total:I, low:I, high:I}
 lo(a:I, b:I) = a < b ? true → a | false → b
 hi(a:I, b:I) = a < b ? true → b | false → a
 
-export parse_numbers(t:Text) : Seq[I] !Parse = [dec(Dec, w) | w <- words(t)]
+export parse_numbers(t:Text) : Seq[I] !Parse = [dec(Dec, w) | w <- text.words(t)]
 export summarize(xs:Seq[I]) : Summary !Empty =
   need len(xs) > 0 !Empty;
   {count: len(xs), total: sum(xs),
