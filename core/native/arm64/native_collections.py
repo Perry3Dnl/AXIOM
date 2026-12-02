@@ -51,6 +51,40 @@ class ByteBuffer:
         for i in range(self.capacity%8):
             c.emit(0x39000000|(i<<10)|(19<<5)|21)
 
+    def sum_bytes_vector(self):
+        """NEON UADDLV over 16 unsigned bytes; each block fits uint16.
+        Accumulate into uint64 (capacity * 255 <= 2**38).
+        No overread: full vectors plus scalar tail."""
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity//16);c.mov(21,0)
+        top=self.n.label()+"vsum";tail=self.n.label()+"vtail"
+        c.branch(tail,"zero",20);c.mark(top)
+        c.emit(0x3CC10660) # LDR Q0,[X19],#16
+        c.emit(0x6E303801) # UADDLV H1,V0.16B
+        c.emit(0x0E023C36) # UMOV W22,V1.H[0]
+        c.emit(0x8B1602B5) # ADD X21,X21,X22
+        c.emit(0xF1000694) # SUBS X20,X20,#1
+        c.branch(top,"cond",1)
+        c.mark(tail)
+        for i in range(self.capacity%16):
+            c.emit(0x39400000|(i<<10)|(19<<5)|22)
+            c.emit(0x8B1602B5)
+        return 21
+
+    def fill_vector(self,value):
+        """Fill complete 16-byte vectors, with byte-exact tail."""
+        direct.need(isinstance(value,int) and 0<=value<=255,"native byte fill")
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity//16);c.mov(21,value)
+        c.emit(0x4E010EA0) # DUP V0.16B,W21
+        top=self.n.label()+"vfill";tail=self.n.label()+"vfilltail"
+        c.branch(tail,"zero",20);c.mark(top)
+        c.emit(0x3C810660) # STR Q0,[X19],#16
+        c.emit(0xF1000694) # SUBS X20,X20,#1
+        c.branch(top,"cond",1);c.mark(tail)
+        for i in range(self.capacity%16):
+            c.emit(0x39000000|(i<<10)|(19<<5)|21)
+
     def sum_bytes(self):
         """Exact byte sum with an allocation-bounded pointer loop."""
         c=self.n.c
