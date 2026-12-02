@@ -40,6 +40,28 @@ class CollectionNative(sn.Native):
             self.c.load(9,subject.slot)
             self.c.branch("native-failure","zero" if subject.value else "nonzero",9)
             return self.expr(next(b for p,b,_ in e.arms if p[1]==subject.value),env)
+        if e.kind=="call" and e.fn=="isqrt" and len(e.args)==1:
+            # Exact integer square root at run time: a float estimate, then corrected with exact
+            # integer squares (r*r <= n < (r+1)*(r+1)); n < 0 is a failure.
+            v=self.expr(e.args[0],env);bound=self.int_bound(v)
+            c=self.c;c.load(11,v.slot)
+            c.emit(0xF100001F|(11<<5));c.branch("native-failure","cond",11)
+            c.emit(0x9E220000|(11<<5)|0)        # scvtf d0, x11
+            c.emit(0x1E61C000|(0<<5)|0)         # fsqrt d0, d0
+            c.emit(0x9E790000|(0<<5)|12)        # fcvtzu x12, d0
+            top=self.label()+"isqrt-down";up=self.label()+"isqrt-up";done=self.label()+"isqrt-done"
+            c.mark(top)
+            c.emit(0x9B007C00|(12<<16)|(12<<5)|13)               # mul x13, x12, x12
+            c.emit(0xEB00001F|(11<<16)|(13<<5));c.branch(up,"cond",9)   # r*r <= n (unsigned)
+            c.immediate(12,12,1,True);c.branch(top)
+            c.mark(up)
+            c.immediate(14,12,1)
+            c.emit(0x9B007C00|(14<<16)|(14<<5)|13)               # (r+1)^2 < 2^64 for n < 2^63
+            c.emit(0xEB00001F|(11<<16)|(13<<5));c.branch(done,"cond",8)  # > n: done
+            c.emit(0xAA0003E0|(14<<16)|12);c.branch(up)
+            c.mark(done)
+            from math import isqrt
+            return self.runtime_int(12,isqrt(bound))
         if e.kind=="call" and e.fn=="scatter":
             return self.scatter_range(e,env)
         if e.kind=="call" and e.fn=="until":
