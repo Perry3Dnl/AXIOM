@@ -132,6 +132,18 @@ def main():
             for tight in (False,True):
                 p=run(bulk_program(17,3,write,tight=tight).image)
                 assert p.returncode==2 and not p.stdout,(write,tight,p.returncode,p.stdout)
+        for expr,expected in (
+            ("band(sum(t), 0 - sum(t))",1),
+            ("bor(sum(t), 32)",53),
+            ("bxor(sum(t), 7)",18),
+            ("shr(0 - sum(t), 2)",-6),
+            ("shl(sum(t), 3)",168),
+            ("band(0 - sum(t), 31)",11),
+            ("band(7, 3)",3),
+            ("shl(1, 24)",16777216)):
+            source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, {expr})"
+            p=run(CollectionNative(source).build().image)
+            assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
         for source in ("main = >Out enc(Dec, sum([256 | i <- 0..3]))",
                        "main = >Out enc(Dec, sum([i | i <- 0..3]))"):
             try: CollectionNative(source).build()
