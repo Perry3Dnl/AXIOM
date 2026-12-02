@@ -15,8 +15,6 @@ class CollectionNative(sn.Native):
         self.vector=True
         self.tight=False
         self.wide=True
-        self.fused=True
-        self.bits=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -42,8 +40,6 @@ class CollectionNative(sn.Native):
             self.c.load(9,subject.slot)
             self.c.branch("native-failure","zero" if subject.value else "nonzero",9)
             return self.expr(next(b for p,b,_ in e.arms if p[1]==subject.value),env)
-        if self.bits and e.kind=="call" and e.fn in ("band","bor","shl","shr"):
-            return self.bit_integer(e.fn,[self.expr(x,env) for x in e.args])
         if e.kind=="call" and e.fn=="scatter":
             return self.scatter_range(e,env)
         if e.kind=="call" and e.fn=="until":
@@ -245,98 +241,6 @@ class CollectionNative(sn.Native):
         c.load(11,counter);c.immediate(11,11,1);c.store(11,counter)
         c.branch(top);c.mark(done)
         return state
-
-    def bit_integer(self,op,args):
-        direct.need(len(args)==2,"native bit operator arity")
-        a,b=args;aa=self.int_bound(a);bb=self.int_bound(b)
-        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
-        if op in ("band","bor"):
-            # Infinite two's complement agrees with signed int64 for
-            # binary bitwise operations on representable signed operands.
-            width=max(aa.bit_length(),bb.bit_length())
-            bound=min(direct.MAX_I,(1<<width)-1) if width<63 else direct.MAX_I
-            # A negative result can be one larger in absolute magnitude.
-            bound=min(direct.MAX_I,bound+1)
-            c.emit({"band":0x8A000000,"bor":0xAA000000}[op]|(12<<16)|(11<<5)|13)
-            # Reject INT64_MIN, which our absolute-bound representation cannot carry.
-            c.mov(14,direct.MIN_I);c.emit(0xEB00001F|(14<<16)|(13<<5));c.branch("native-failure","cond",0)
-        else:
-            # Only provably bounded nonnegative shift counts; no modulo-64
-            # hardware masking of language-level shift counts.
-            direct.need(bb<=62,"native shift count bound")
-            c.emit(0xF100001F|(12<<5));c.branch("native-failure","cond",11)
-            bound=aa if op=="shr" else aa<<bb
-            direct.need(bound<=direct.MAX_I,"native left shift exceeds int64 bound")
-            c.emit((0x9AC02800 if op=="shr" else 0x9AC02000)|(12<<16)|(11<<5)|13)
-        result=self.runtime_int(13,bound)
-        if a.limit is None and b.limit is None:
-            x,y=int(a.value),int(b.value)
-            direct.need(op not in ("shl","shr") or y>=0,"native negative shift")
-            v={"band":lambda:x&y,"bor":lambda:x|y,
-               "shl":lambda:x<<y,"shr":lambda:x>>y}[op]()
-            direct.need(-direct.MAX_I<=v<=direct.MAX_I,"native bit result range")
-            return sn.Value("q",Fraction(v),result.slot)
-        return result
-
-    def int_bound(self,v):
-        direct.need(v.kind=="q" and v.value.denominator==1 and
-                    (v.limit is None or v.limit[1]==1),"native bounded integer required")
-        return v.limit[0] if v.limit is not None else abs(v.value.numerator)
-
-    def runtime_int(self,reg,bound):
-        slot=self.alloc();self.c.store(reg,slot);self.c.mov(9,1);self.c.store(9,slot+8)
-        return sn.Value("q",Fraction(0),slot,(bound,1))
-
-    def arithmetic(self,op,a,b=None):
-        if a.limit is None and (b is None or b.limit is None) and op in ("//","%"):
-            self.int_bound(a);self.int_bound(b)
-            direct.need(a.value>=0 and b.value>0,"native nonnegative division")
-            c=self.c;c.load(11,a.slot);c.load(12,b.slot)
-            c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
-            if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
-            slot=self.alloc();c.store(13,slot);c.mov(9,1);c.store(9,slot+8)
-            return sn.Value("q",Fraction(int(a.value)//int(b.value) if op=="//" else int(a.value)%int(b.value)),slot)
-        if a.limit is None and (b is None or b.limit is None) and op not in ("//","%"):
-            return super().arithmetic(op,a,b)
-        aa=self.int_bound(a);bb=self.int_bound(b) if b is not None else 0
-        direct.need(op in ("+","-","*","neg","//","%"),"unsupported bounded integer operator")
-        bound=aa+bb if op in ("+","-") else aa*bb if op=="*" else aa
-        if op=="%":bound=bb
-        direct.need(bound<=direct.MAX_I,"native integer bound exceeds int64")
-        c=self.c;c.load(11,a.slot)
-        if b is not None:c.load(12,b.slot)
-        if op in ("//","%"):
-            # Restrict division to nonnegative numerator and positive divisor;
-            # other signed floor semantics are not implemented yet.
-            for reg,cond in ((11,11),(12,13)):
-                c.emit(0xF100001F|(reg<<5))
-                c.branch("native-failure","cond",cond)
-            if self.fused and b.limit is None and int(b.value)>0 and int(b.value)&(int(b.value)-1)==0:
-                shift=int(b.value).bit_length()-1
-                if op=="//":c.emit(0xD340FC00|(shift<<16)|(11<<5)|13) # LSR
-                else:
-                    c.mov(12,int(b.value)-1);c.emit(0x8A000000|(12<<16)|(11<<5)|13)
-            else:
-                c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
-                if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
-        elif op=="neg":c.emit(0xCB0003E0|(11<<16)|13)
-        else:
-            c.emit({"+":0x8B000000,"-":0xCB000000,"*":0x9B007C00}[op]|(12<<16)|(11<<5)|13)
-        return self.runtime_int(13,bound)
-
-    def compare(self,op,a,b):
-        if a.limit is None and b.limit is None:return super().compare(op,a,b)
-        self.int_bound(a);self.int_bound(b)
-        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
-        c.emit(0xEB00001F|(12<<16)|(11<<5))
-        cond={"==":0,"!=":1,"<":11,"<=":13,">":12,">=":10}[op]
-        if self.fused:
-            c.emit(0x9A9F07E0|((cond^1)<<12)|9) # CSET X9,cond
-        else:
-            p=self.label();c.branch(p+"true","cond",cond)
-            c.mov(9,0);c.branch(p+"done");c.mark(p+"true");c.mov(9,1);c.mark(p+"done")
-        slot=self.alloc();c.store(9,slot)
-        return sn.Value("b",False,slot,(1,1))
 
     def body(self,items,env):
         # No branching or guards around allocations until ownership analysis exists.
