@@ -9,11 +9,11 @@ lab_hit(x:I,y:I) =
     )
   )
 lab_update(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:I,y:I,fps:N,ms:N) =
-  hit = lab_hit(x,y);
-  load = hit ? 2 -> (s.load > 1 ? true -> s.load//2 | false -> 1) |
+  action = lab_hit(x,y);
+  load = action ? 2 -> (s.load > 1 ? true -> s.load//2 | false -> 1) |
                3 -> (s.load < 16 ? true -> s.load*2 | false -> 16) | _ -> s.load;
-  running = hit == 1 ? true -> (1-s.running) as N | false -> s.running;
-  checked = hit == 4 ? true -> (1-s.checked) as N | false -> s.checked;
+  running = action == 1 ? true -> (1-s.running) as N | false -> s.running;
+  checked = action == 4 ? true -> (1-s.checked) as N | false -> s.checked;
   tick = running == 1 ? true -> s.tick+1 | false -> s.tick;
   {tick:tick,load:load,running:running,checked:checked,fps:fps,ms:ms,turn:s.turn+1}
 lab_scene(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:N,y:N) =
