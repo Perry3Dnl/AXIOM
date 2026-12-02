@@ -39,6 +39,10 @@ class Ins:
 
 
 def reads(i):
+    if i.name == 'RELEASE':
+        return [i.a[0]]
+    if i.name == 'MARK':
+        return []
     if i.name == 'SLOTS':
         return [i.a[1]]
     if i.name == 'RET' and isinstance(i.a[0], list):
@@ -48,8 +52,10 @@ def reads(i):
 
 def defs(i):
     """The registers i sets (after scalar replacement a call sets one per value of its result)."""
-    if i.name == 'SLOTS':
+    if i.name in ('SLOTS', 'MARK'):
         return [i.a[0]]
+    if i.name == 'RELEASE':
+        return []
     w = F.writes(i.name, i.a)
     return [] if w is None else list(w) if isinstance(w, list) else [w]
 
@@ -173,10 +179,19 @@ class Lowered:
                     continue
                 base = self.nreg
                 self.nreg += max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
+                mark = None
+                if inline_ok(g) == 'mark':
+                    # the callee's sequences die when it returns: keep that, with the arena's top saved
+                    # before its body and put back on every way out
+                    mark = self.nreg
+                    self.nreg += 1
+                    self.K[mark] = F.I
                 for r, kk in gk.items():
                     if isinstance(r, int):
                         self.K[base + r] = kk
                 out.extend(args(base))
+                if mark is not None:
+                    out.append(Ins('MARK', [mark]))
                 body = from_bytecode(g)
                 bid = len(bodies)
                 where = []
@@ -184,6 +199,8 @@ class Lowered:
                     where.append(len(out))
                     if b.name == 'RET':
                         out.append(Ins('MOVE', [i.a[0], base + b.a[0]]))
+                        if mark is not None:
+                            out.append(Ins('RELEASE', [mark]))
                         out.append(Ins('JMP', [('O', k + 1)]))
                     else:
                         out.append(rename(b, lambda r: base + r, lambda t: ('I', bid, t)))

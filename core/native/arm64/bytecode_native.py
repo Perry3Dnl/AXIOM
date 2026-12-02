@@ -304,11 +304,15 @@ class Compiler:
         sccs = F.components({i: calls[i] for i in todo})
 
         def inline_ok(g):
-            # small, native, every value representable, no unset reads, makes no sequences
-            return (g.ok and g.index in calls and g.index not in alloc and len(g.ins) <= L.INLINE_MAX
-                    and not any(r >= g.nparams for r in g.need_def)
-                    and all(scalar_kind(k) for k in kinds_of(g).values())
-                    and all(e['name'] in SUPPORTED for at, e, a in g.ins))
+            # small, native, every value representable, no unset reads; one that makes sequences only
+            # if its result holds none ('mark': they are released where it would have returned)
+            ok = (g.ok and g.index in calls and len(g.ins) <= L.INLINE_MAX
+                  and not any(r >= g.nparams for r in g.need_def)
+                  and all(scalar_kind(k) for k in kinds_of(g).values())
+                  and all(e['name'] in SUPPORTED for at, e, a in g.ins))
+            if ok and g.index in alloc:
+                return 'mark' if not F.has_stk(g.ret) else False
+            return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
         for i, fn in self.funcs.items():
@@ -624,6 +628,13 @@ class Compiler:
             self.copy(fn, S[a[0]], S[a[1]][off:off + F.nslots(fk)])
         elif n == 'CLOS':
             self.copy(fn, S[a[0]], [s for r in a[2] for s in S[r]])
+        elif n == 'MARK':
+            d = self.dst(fn, S[a[0]][0], 9)
+            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | d)      # ldur d, [x28, #TOP]
+            self.commit(fn, S[a[0]][0], d)
+        elif n == 'RELEASE':
+            x = self.src(fn, S[a[0]][0], 9)
+            c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | x)      # stur x, [x28, #TOP]
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'):
