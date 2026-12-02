@@ -112,6 +112,11 @@ main = >Out enc(Json, [b(12, 10), b(-12, 10), b(-1, -1), low(40), low(0), b(4611
 bl(n:N) : N = bitlen(n)
 lg(n:N) : N = n >= 1 ? true -> bitlen(n) - 1 | false -> 0
 main = >Out enc(Json, [bl(0), bl(1), bl(255), bl(256), bl(9223372036854775807), bl(9223372036854775807 + 1), bl(shl(1, 300)), lg(1000)])''', 1, None),
+    ('isqrt', '''
+sq(n:N) : N = isqrt(n)
+d(x:N, y:N) : N = isqrt(x * x + y * y)
+main = >Out enc(Json, [sq(0), sq(1), sq(15), sq(16), sq(9223372036854775807), sq(9223372036854775807 + 1), sq(shl(1, 300)),
+  d(3, 4), d(5, 12), d(3037000499, 3037000499)])''', 2, 1),
     ('powmod', '''
 pm(b:I, e:N, m:I) = powmod(b, e, m)
 q(b:I, e:N, m:N) : N = powmod(b, e, m + 1) + powmod(b, e + 1, m + 2) * 7

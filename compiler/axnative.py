@@ -23,6 +23,7 @@ A function is translated only if a type analysis of its bytecode proves the kind
 reads; anything else (text, general sequences, effects, failure matching, calls into interpreted
 functions) keeps it interpreted. Library format: axiom_adapter/axiom_native.h.
 """
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -52,7 +53,7 @@ STK = ('stk',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN',
+                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT'}
 
@@ -175,7 +176,7 @@ def reads(name, a):
         return [(a[1], I), (a[2], I)]
     if name == 'POWMOD':
         return [(a[1], I), (a[2], I), (a[3], I)]
-    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
+    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN', 'ISQRT'):
         return [(a[1], I)]
     if name == 'EQ':
         return [(a[1], None), (a[2], None)]
@@ -602,6 +603,36 @@ static inline int64_t axn_powmod(AxNatCtx *c, int64_t b, int64_t e, int64_t m) {
     for (; k; k >>= 1) { if (k & 1) r = axn_mulmod(r, x, M); x = axn_mulmod(x, x, M); }
     return (int64_t)r;
 }
+/* isqrt(n): the largest r with r * r <= n, for n >= 0, as the engine's ax_isqrt64. n < 0 (not N): bail. */
+static inline int64_t axn_isqrt(AxNatCtx *c, int64_t a) {
+    if (AXN_UNLIKELY(a < 0)) axn_bail(c);
+    uint64_t n = (uint64_t)a;
+    if (n < 2) return a;
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(AX_NO_HW_SQRT)
+    /* The processor's square root instruction gives a guess within 1 of the answer (the double is
+       rounded twice); the two loops then make it exact, whatever the guess was. */
+    double d = (double)n, s;
+#if defined(__x86_64__)
+    __asm__("sqrtsd %1, %0" : "=x"(s) : "x"(d));
+#else
+    __asm__("fsqrt %d0, %d1" : "=w"(s) : "w"(d));
+#endif
+    uint64_t r = s >= 4294967295.0 ? 4294967295u : (uint64_t)s;   /* floor(sqrt(n)) < 2^32 */
+    while (r * r > n) r--;
+    while (r < 4294967295u && (r + 1) * (r + 1) <= n) r++;
+    return (int64_t)r;
+#else
+    /* Newton from above, integers only */
+    unsigned bits = 0; uint64_t u = n;
+    while (u) { ++bits; u >>= 1; }
+    uint64_t x = (uint64_t)1 << ((bits + 1) / 2);
+    for (;;) {
+        uint64_t y = (x + n / x) / 2;
+        if (y >= x) return (int64_t)x;
+        x = y;
+    }
+#endif
+}
 /* bitlen(n): binary digits of n >= 0, bitlen(0) = 0. n < 0 (not N): bail. */
 static inline int64_t axn_bitlen(AxNatCtx *c, int64_t a) {
     if (AXN_UNLIKELY(a < 0)) axn_bail(c);
@@ -812,7 +843,7 @@ class Analysis:
                         need_def.add(reg)
             out = None
             kind = lambda r: st[r][0]
-            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN'):
+            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -1122,6 +1153,9 @@ class Ranges:
             elif n == 'RANGE':
                 lo, st_ = g1(a[1]), g1(a[3])
                 res = [lo, None if st_ is None else (max(st_[0], 1), max(st_[1], 1)), (0, MAX_SEQ)]
+            elif n == 'ISQRT':
+                x = g1(a[1])
+                res = [None if x is None else (math.isqrt(max(x[0], 0)), math.isqrt(max(x[1], 0)))]
             elif n == 'LEN':
                 res = [(0, MAX_SEQ)]
             elif n == 'IDX':
@@ -1639,6 +1673,8 @@ def gen_function(f, by_index, consts, extra=None):
             line = assign(a[0], ['1' if a[1] else '0'])
         elif n == 'BITLEN':
             line = assign(a[0], [f'axn_bitlen(c, {V(a[1])[0]})'])
+        elif n == 'ISQRT':
+            line = assign(a[0], [f'axn_isqrt(c, {V(a[1])[0]})'])
         elif n == 'POWMOD':
             line = assign(a[0], [f'axn_powmod(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]})'])
         elif n in binop:

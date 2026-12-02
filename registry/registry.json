@@ -78,7 +78,8 @@
     {"code": 73, "name": "FREAD", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0], "observes": "@File", "fails": true},
     {"code": 74, "name": "SLICE", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0]},
     {"code": 75, "name": "POWMOD", "operands": "rrrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-1q4a97", "defs": [0], "fails": true},
-    {"code": 76, "name": "BITLEN", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ksqmks", "defs": [0]}
+    {"code": 76, "name": "BITLEN", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ksqmks", "defs": [0]},
+    {"code": 77, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -119,6 +120,7 @@
     {"name": "amend", "sig": "amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}", "fails": ["Oob"], "effects": [], "note": "fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)"},
     {"name": "band", "sig": "band(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"},
     {"name": "bitlen", "sig": "bitlen(n:N) : N", "fails": [], "effects": [], "note": "number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n"},
+    {"name": "isqrt", "sig": "isqrt(n:N) : N", "fails": [], "effects": [], "note": "exact integer square root: the largest r with r * r <= n (Python's math.isqrt); r <= n"},
     {"name": "bor", "sig": "bor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise or, infinite two's complement; N if both are N"},
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},
     {"name": "cost", "sig": "cost(f:() -> T) : {value: T, steps: N, cells: N}", "fails": [], "effects": [], "note": "F and E of f; steps and peak cells as budget counts them"},
