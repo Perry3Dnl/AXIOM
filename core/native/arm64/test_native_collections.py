@@ -45,6 +45,12 @@ def main():
             source=f"main = t = [{value} | i <- 0..{count-1}]; >Out enc(Dec, sum(t))"
             p=run(CollectionNative(source).build().image)
             assert p.returncode==0 and p.stdout==str(count*value).encode(),(source,p.returncode,p.stdout,p.stderr)
+        for expr,expected in (("sum(t)+3",24),("sum(t)*2",42),
+                              ("sum(t)-30",-9),("sum(t)//4",5),
+                              ("sum(t)%4",1),("t[sum(t)%7]",3)):
+            source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, {expr})"
+            p=run(CollectionNative(source).build().image)
+            assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
         for source in ("main = >Out enc(Dec, sum([256 | i <- 0..3]))",
                        "main = >Out enc(Dec, sum([i | i <- 0..3]))"):
             try: CollectionNative(source).build()
