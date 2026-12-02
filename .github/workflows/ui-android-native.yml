@@ -15,7 +15,7 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Execute emitted ARM64 instructions and build the native library
@@ -58,15 +58,18 @@ jobs:
           cat native-emulator.log
           exit 1
       - name: Exercise the emitted ARM64 app on Android
+        timeout-minutes: 8
         run: |
           adb logcat -c
           adb install --abi arm64-v8a axiom-native.apk
-          adb shell am start -W -n nl.perry3d.axiom.ui.nativeapp/android.app.NativeActivity
-          python3 ui/platforms/android-native/check_phone.py
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.ui.nativeapp/android.app.NativeActivity || echo 'am start did not complete'
+          timeout 400 python3 ui/platforms/android-native/check_phone.py
       - name: Collect diagnostics
         if: always()
         run: |
           timeout 10 adb logcat -d > native-logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' native-logcat.txt | tail -200 || true
+          timeout 10 adb exec-out screencap -p > native-final.png || true
           timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
       - uses: actions/upload-artifact@v4
         if: always()

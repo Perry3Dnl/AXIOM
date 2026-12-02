@@ -12,7 +12,8 @@ PAGE=16384
 TEXT=PAGE
 DATA=PAGE*8
 STATE=DATA+4096
-IMPORTS=["ALooper_forThread","ALooper_addFd","ALooper_removeFd",
+IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFrameCallback",
+ "ANativeWindow_getWidth","ANativeWindow_getHeight",
  "ANativeActivity_finish","ANativeActivity_setWindowFlags",
  "ANativeWindow_acquire","ANativeWindow_release","ANativeWindow_setBuffersGeometry",
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
@@ -69,20 +70,24 @@ class A64:
 def fault(c): c.branch("native_fault")
 def syscall(c,n): c.mov(8,n); c.emit(0xd4000001)
 def global_(c,r=19): c.adr(r,"state")
+# State layout (offsets from "state"): 0 window, 8 input queue, 24 running, 32 bits, 40 width,
+# 48 height, 56 stride, 64 scale, 72 ox, 80 oy, 96 ANativeWindow_Buffer (bits at 112),
+# 160 event, 168 activity, 176 draw start us, 184 ARect (4 x int32), 200 margin colour,
+# 208 frame callback pending, 256.. native_get/native_set slots 0..31.
 def platform(c):
     # All callbacks execute on Android's main looper; no worker or asynchronous window access.
     c.mark("native_fault"); c.mov(0,70); syscall(c,94); c.branch("native_fault")
-    c.mark("native_ms"); c.enter(); c.mov(0,1); c.imm(1,31,112); syscall(c,113)
-    c.branch("native_fault","nonzero",0); c.ld(9,31,112); c.mov(10,1000); c.op("mul",9,9,10)
-    c.ld(11,31,120); c.mov(10,1000000); c.op("udiv",11,11,10); c.op("add",0,9,11); c.leave()
+    for name,div in (("native_ms",1000000),("native_us",1000)):
+        c.mark(name); c.enter(); c.mov(0,1); c.imm(1,31,112); syscall(c,113)
+        c.branch("native_fault","nonzero",0); c.ld(9,31,112); c.mov(10,1000000000//div); c.op("mul",9,9,10)
+        c.ld(11,31,120); c.mov(10,div); c.op("udiv",11,11,10); c.op("add",0,9,11); c.leave()
     c.mark("native_get"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.ld(0,9); c.emit(0xd65f03c0)
     c.mark("native_set"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.st(1,9); c.mov(0,0); c.emit(0xd65f03c0)
+    # native_clear fills the AXIOM area only; Android's dirty-rectangle lock keeps the margins.
+    c.mark("native_clear"); global_(c,9); c.st(0,9,200); c.reg(4,0); c.mov(0,0); c.mov(1,0); c.mov(2,160); c.mov(3,128); c.branch("native_fill")
     # RGBA8888 buffer; platform dimensions/stride validated before use.
-    c.mark("native_clear"); global_(c,9); c.ld(10,9,32); c.branch("native_fault","zero",10); c.ld(11,9,56); c.ld(12,9,48); c.op("mul",11,11,12)
-    c.mark("clear_loop"); c.st(0,10,w=True); c.imm(10,10,4); c.imm(11,11,1,True); c.branch("clear_loop","nonzero",11)
-    c.mov(0,0); c.emit(0xd65f03c0)
     c.mark("native_fill")
     for r in range(4):
         c.cmpi(r,0); c.branch("native_fault","cond",11)
@@ -95,38 +100,52 @@ def platform(c):
     c.op("add",0,0,11); c.op("add",1,1,12)
     c.ld(10,9,56); c.mov(11,4); c.op("mul",10,10,11)
     c.op("mul",1,1,10); c.op("mul",0,0,11); c.op("add",0,0,1); c.ld(9,9,32); c.branch("native_fault","zero",9); c.op("add",9,9,0)
-    row=c.unique(); col=c.unique(); c.mark(row); c.reg(11,2); c.reg(12,9)
-    c.mark(col); c.st(4,12,w=True); c.imm(12,12,4); c.imm(11,11,1,True); c.branch(col,"nonzero",11)
-    c.op("add",9,9,10); c.imm(3,3,1,True); c.branch(row,"nonzero",3)
+    span(c,9,10,2,3,4)
     c.mark(done); c.mov(0,0); c.emit(0xd65f03c0)
-    # Draw once. Source AXIOM owns pixels/state. Platform owns lock/unlock and timing.
+    # Draw once. AXIOM source owns the pixels of its area; the platform owns lock/post and timing.
     c.mark("draw"); c.enter(); global_(c); c.ld(20,19,0); end=c.unique(); c.branch(end,"zero",20)
-    c.call("native_ms"); c.st(0,19,176)
-    c.reg(0,20); c.imm(1,19,96); c.mov(2,0); c.call("ANativeWindow_lock"); c.branch(end,"nonzero",0)
+    # Geometry from the window before locking, so the dirty rectangle can be requested.
+    c.reg(0,20); c.call("ANativeWindow_getWidth"); c.emit(0x93407c15)   # sxtw x21,w0
+    c.reg(0,20); c.call("ANativeWindow_getHeight"); c.emit(0x93407c16)  # sxtw x22,w0
+    for r in (21,22):
+        c.cmpi(r,0); c.branch(end,"cond",13); c.mov(10,8192); c.cmp(r,10); c.branch("native_fault","cond",8)
+    c.mov(10,160); c.op("udiv",9,21,10); c.mov(10,128); c.op("udiv",10,22,10)
+    small=c.unique(); c.cmp(9,10); c.branch(small,"cond",13); c.reg(9,10); c.mark(small)
+    c.branch(end,"zero",9); c.st(9,19,64)
+    for dim,logical,out,lo,hi in ((21,160,72,184,192),(22,128,80,188,196)):
+        c.mov(11,logical); c.op("mul",11,9,11); c.op("sub",10,dim,11)
+        c.mov(12,2); c.op("udiv",10,10,12); c.st(10,19,out)
+        c.st(10,19,lo,w=True); c.op("add",10,10,11); c.st(10,19,hi,w=True)
+    c.ld(23,19,184); c.ld(24,19,192)          # requested rectangle, two words each
+    c.reg(0,20); c.imm(1,19,96); c.imm(2,19,184); c.call("ANativeWindow_lock"); c.branch(end,"nonzero",0)
     for dest,off in ((40,96),(48,100),(56,104)):
         c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch("native_fault","cond",13)
         c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
     c.ld(9,19,56); c.ld(10,19,40); c.cmp(9,10); c.branch("native_fault","cond",11)
     c.ld(9,19,112); c.branch("native_fault","zero",9); c.st(9,19,32)
-    c.ld(9,19,40); c.mov(10,160); c.op("udiv",9,9,10)
-    c.ld(10,19,48); c.mov(11,128); c.op("udiv",10,10,11)
-    small=c.unique(); c.cmp(9,10); c.branch(small,"cond",13); c.reg(9,10); c.mark(small)
-    c.branch("native_fault","zero",9); c.st(9,19,64)
-    for dim,logical,out in ((40,160,72),(48,128,80)):
-        c.ld(10,19,dim); c.mov(11,logical); c.op("mul",11,9,11); c.op("sub",10,10,11)
-        c.mov(11,2); c.op("udiv",10,10,11); c.st(10,19,out)
+    # The buffer must match the geometry the area was laid out for.
+    c.ld(9,19,40); c.cmp(9,21); c.branch("native_fault","cond",1)
+    c.ld(9,19,48); c.cmp(9,22); c.branch("native_fault","cond",1)
+    # Android returns a larger rectangle when it cannot keep the rest of the buffer: repaint it all.
+    keep=c.unique(); c.ld(9,19,184); c.cmp(9,23); full=c.unique(); c.branch(full,"cond",1)
+    c.ld(9,19,192); c.cmp(9,24); c.branch(keep,"cond",0)
+    c.mark(full); c.ld(9,19,32); c.ld(10,19,56); c.mov(11,4); c.op("mul",10,10,11)
+    c.ld(2,19,40); c.ld(3,19,48); c.ld(4,19,200); span(c,9,10,2,3,4)
+    c.mark(keep)
+    c.call("native_us"); c.st(0,19,176)
     c.call("axiom:ui_frame")
+    c.call("native_us"); c.ld(9,19,176); c.op("sub",1,0,9); c.mov(0,5); c.call("native_set")
     c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
-    c.call("native_ms"); c.ld(9,19,176); c.op("sub",1,0,9); c.mov(0,5); c.call("native_set")
     c.mark(end); c.mov(0,0); c.leave()
-    c.mark("timer_callback"); c.enter(); global_(c); c.ld(0,19,16); c.imm(1,31,112); c.mov(2,8); syscall(c,63)
-    c.ld(9,19,24); skip=c.unique(); c.branch(skip,"zero",9); c.call("draw"); c.mark(skip); c.mov(0,1); c.leave()
-    c.mark("arm_timer"); c.enter(); global_(c); c.st(0,19,24); c.mov(9,16666667); c.op("mul",9,0,9)
-    c.mov(10,0); c.st(10,31,112); c.st(9,31,120); c.st(10,31,128); c.st(9,31,136)
-    c.ld(0,19,16); c.mov(1,0); c.imm(2,31,112); c.mov(3,0); syscall(c,86)
-    c.branch("native_fault","nonzero",0); c.leave()
-    for name,value in (("resume",1),("pause",0)):
-        c.mark(name); c.mov(0,value); c.branch("arm_timer")
+    # Frames follow the display: Choreographer calls back once per refresh while running.
+    c.mark("frame_callback"); c.enter(); global_(c); c.st(31,19,208)
+    off=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9); c.call("draw")
+    c.ld(9,19,24); c.branch(off,"zero",9); c.call("post_frame"); c.mark(off); c.leave()
+    c.mark("post_frame"); c.enter(); global_(c); c.ld(9,19,208); skip=c.unique(); c.branch(skip,"nonzero",9)
+    c.mov(9,1); c.st(9,19,208); c.call("AChoreographer_getInstance"); c.branch("native_fault","zero",0)
+    c.adr(1,"frame_callback"); c.mov(2,0); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
+    c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.st(9,19,24); c.call("post_frame"); c.leave()
+    c.mark("pause"); global_(c,9); c.st(31,9,24); c.emit(0xd65f03c0)
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
     c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.call("ANativeWindow_setBuffersGeometry")
     c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
@@ -149,19 +168,31 @@ def platform(c):
     c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("axiom:ui_touch"); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
-    c.mark("destroy"); c.enter(); c.mov(0,0); c.call("arm_timer"); c.call("input_destroyed"); c.call("window_destroyed")
-    c.call("ALooper_forThread"); global_(c); c.ld(1,19,16); c.call("ALooper_removeFd"); c.ld(0,19,16); syscall(c,57); c.leave()
+    c.mark("destroy"); c.enter(); global_(c); c.st(31,19,24); c.call("input_destroyed"); c.call("window_destroyed"); c.leave()
     c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,64)
     zero=c.unique(); c.mark(zero); c.st(9,10); c.imm(10,10,8); c.imm(11,11,1,True); c.branch(zero,"nonzero",11)
+    c.mov(9,0xff000000); c.st(9,19,200)
     c.st(20,19,168); c.call("axiom:ui_init"); c.ld(21,20)
     for index,name in ((1,"resume"),(3,"pause"),(5,"destroy"),(7,"window_created"),(8,"redraw"),(9,"redraw"),(10,"window_destroyed"),(11,"input_created"),(12,"input_destroyed")):
         c.adr(9,name); c.st(9,21,index*8)
-    c.mov(0,1); c.mov(1,526336); syscall(c,85); c.cmpi(0,0); c.branch("native_fault","cond",11); c.st(0,19,16)
-    c.call("ALooper_forThread"); c.ld(1,19,16); c.mov(2,-1); c.mov(3,1); c.adr(4,"timer_callback"); c.mov(5,0); c.call("ALooper_addFd")
-    c.cmpi(0,1); c.branch("native_fault","cond",1)
-    c.reg(0,20); c.mov(1,1024); c.mov(2,0); c.call("ANativeActivity_setWindowFlags"); c.leave()
+    c.reg(0,20); c.mov(1,1024|128); c.mov(2,0); c.call("ANativeActivity_setWindowFlags"); c.leave()
+def span(c,ptr,pitch,w,h,colour):
+    """Fill h rows of w RGBA pixels from ptr (row pitch in bytes): 4 pixels per 16-byte STP store."""
+    c.emit(0x2a0003e0|(colour<<16)|colour)                      # mov w(colour),w(colour)
+    c.emit(0xaa000000|(colour<<16)|(32<<10)|(colour<<5)|13)    # orr x13,x(colour),x(colour),lsl #32
+    end=c.unique(); c.branch(end,"zero",w); c.branch(end,"zero",h)
+    row,quad,single,tail=c.unique(),c.unique(),c.unique(),c.unique()
+    c.mark(row); c.reg(11,w); c.reg(12,ptr)
+    c.mark(quad); c.cmpi(11,4); c.branch(single,"cond",11)
+    c.emit(0xa8800000|(2<<15)|(13<<10)|(12<<5)|13)             # stp x13,x13,[x12],#16
+    c.imm(11,11,4,True); c.branch(quad)
+    c.mark(single); c.branch(tail,"zero",11)
+    c.emit(0xb8000400|(4<<12)|(12<<5)|colour)                  # str w(colour),[x12],#4
+    c.imm(11,11,1,True); c.branch(single)
+    c.mark(tail); c.op("add",ptr,ptr,pitch); c.imm(h,h,1,True); c.branch(row,"nonzero",h)
+    c.mark(end)
 
-CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_get":1,"native_set":2}
+CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2}
 class ScalarCompiler:
     def __init__(self,c,source):
         p=Parser(source); defs,types=p.program()

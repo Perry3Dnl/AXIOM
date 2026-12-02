@@ -71,8 +71,8 @@ draw_fps() =
   a2 = draw_glyph(83,20,16,1,4294372322);
   0
 
-draw_ms() =
-  a0 = draw_glyph(77,80,16,1,4294372322);
+draw_us() =
+  a0 = draw_glyph(85,80,16,1,4294372322);
   a1 = draw_glyph(83,86,16,1,4294372322);
   0
 
@@ -133,15 +133,16 @@ ui_frame() =
   count = draw_number(native_get(2),126,4);
   fp = draw_fps();
   fps = draw_number(native_get(4),32,16);
-  ml = draw_ms();
-  ms = draw_number(native_get(5),98,16);
+  ul = draw_us();
+  us = draw_number(native_get(5) < 9999 ? true -> native_get(5) | false -> 9999,98,16);
   panel = native_fill(8,34,144,34,4282000406);
   tick = native_get(0);
   load = native_get(2);
   colour = native_get(3) == 1 ? true -> 4294372322 | false -> 4290830160;
   scene = fold(0,0..load-1,(_,i) -> native_fill(8+(tick*3+i*17)%136,36+(tick+i*7)%24,8,8,colour));
   bar = native_fill(8,70,144,4,4282000406);
-  length = native_get(5)//10;
+  # One logical pixel per 0.1 ms of AXIOM drawing; the full bar is 14.4 ms.
+  length = native_get(5)//100;
   bright = native_fill(8,70,length < 144 ? true -> length | false -> 144,4,4290830160);
   buttons = fold(0,0..2,(_,i) -> native_fill(8+i*50,80,44,16,4290830160));
   run_label = native_get(1) == 1 ? true -> draw_stop() | false -> draw_run();

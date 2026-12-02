@@ -13,22 +13,34 @@ class Machine:
         self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,0x40000); self.uc.mem_write(BASE,image)
-        self.uc.mem_map(0x2000000,0x20000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
+        self.uc.mem_map(0x2000000,0x400000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
         self.uc.hook_add(UC_HOOK_CODE,self.step)
         self.state=BASE+STATE
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
+        self.fake={}
+    def platform_stubs(self,handlers):
+        """Point the GOT at stub addresses; each stub runs a Python model of the Android call."""
+        self.uc.mem_map(0x5000000,0x1000)
+        for i,name in enumerate(IMPORTS):
+            at=0x5000000+i*4; self.uc.mem_write(BASE+self.c.labels["got:"+name],struct.pack("<Q",at))
+            self.fake[at]=handlers.get(name)
     def step(self,uc,at,size,user):
         if at==0x4000000: uc.emu_stop()
+        elif at in self.fake:
+            h=self.fake[at]; assert h is not None,"unexpected platform call"
+            args=[uc.reg_read(REG[i]) for i in range(4)]
+            uc.reg_write(UC_ARM64_REG_X0,(h(*args) or 0)&((1<<64)-1))
+            uc.reg_write(UC_ARM64_REG_PC,uc.reg_read(UC_ARM64_REG_X30))
     def interrupt(self,uc,no,user):
         call=uc.reg_read(UC_ARM64_REG_X8)
         if call==113:
             ptr=uc.reg_read(UC_ARM64_REG_X1)
             uc.mem_write(ptr,struct.pack("<qq",self.clock//1000000000,self.clock%1000000000))
             uc.reg_write(UC_ARM64_REG_X0,0); self.clock+=1000000
-        elif call==94: self.fault=True; uc.emu_stop()
+        elif call==94 or call==93: self.fault=True; uc.emu_stop()
         else: raise AssertionError("unexpected syscall "+str(call))
     def call(self,name,*args):
         self.uc.reg_write(UC_ARM64_REG_SP,0x301f000); self.uc.reg_write(UC_ARM64_REG_X30,0x4000000)
@@ -63,6 +75,37 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(result,expected&((1<<64)-1),expr)
         for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-1)//2","shr(1,64)","native_set(32,0)","native_fill(159,0,2,1,0)"):
             m=Machine(template%expr); m.call("axiom:ui_frame"); self.assertTrue(m.fault,expr)
+    def test_fill_exact_with_scale_offset_and_stride(self):
+        # Every width 0..9 hits the 4-pixel STP path and the single-pixel tail.
+        src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = fold(0,0..9,(a,w) -> native_fill(w*15,w*3,w,3,4278190080+w))\n"
+        m=Machine(src); W,H,P,S,OX,OY=490,400,503,3,5,7
+        for off,val in ((40,W),(48,H),(56,P),(64,S),(72,OX),(80,OY)):
+            m.uc.mem_write(m.state+off,struct.pack("<Q",val))
+        m.uc.mem_write(0x2000000,bytes(P*H*4)); m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+        got=m.uc.mem_read(0x2000000,P*H*4); want=bytearray(P*H*4)
+        for w in range(10):
+            for y in range(OY+w*3*S,OY+(w*3+3)*S):
+                for x in range(OX+w*15*S,OX+(w*15+w)*S): want[(y*P+x)*4:(y*P+x)*4+4]=struct.pack("<I",4278190080+w)
+        self.assertEqual(bytes(got),bytes(want))
+    def test_draw_dirty_rectangle_and_full_repaint(self):
+        src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = native_clear(4278255360)\n"
+        W,H=500,420
+        for full in (False,True):
+            m=Machine(src); posted=[]; rects=[]
+            def lock(win,buf,rect,*_):
+                r=struct.unpack("<iiii",m.uc.mem_read(rect,16)); rects.append(r)
+                if full: m.uc.mem_write(rect,struct.pack("<iiii",0,0,W,H))
+                m.uc.mem_write(buf,struct.pack("<iiiiQ",W,H,W,1,0x2000000)); return 0
+            m.platform_stubs({"ANativeWindow_getWidth":lambda *a:W,"ANativeWindow_getHeight":lambda *a:H,
+                "ANativeWindow_lock":lock,"ANativeWindow_unlockAndPost":lambda *a:posted.append(1)})
+            m.uc.mem_write(m.state,struct.pack("<Q",0x1234)); m.uc.mem_write(m.state+200,struct.pack("<Q",0xff000000))
+            m.uc.mem_write(0x2000000,b"\x07"*(W*H*4)); m.call("draw"); self.assertFalse(m.fault)
+            S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
+            self.assertEqual(rects,[(OX,OY,OX+160*S,OY+128*S)]); self.assertEqual(posted,[1])
+            self.assertEqual(tuple(m.uc.mem_read(0x2000000+((OY+1)*W+OX+1)*4,4)),(0,255,0,255))
+            margin=tuple(m.uc.mem_read(0x2000000,4))
+            self.assertEqual(margin,(0,0,0,255) if full else (7,7,7,7))
+            self.assertLess(m.get(5),1000000)
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',

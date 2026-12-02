@@ -63,7 +63,7 @@ wait(lambda im:pixel(im,8,36)==PANEL)
 def scene(im):
     return tuple(pixel(im,x,y) for y in range(34,68) for x in range(8,152))
 a=scene(shot()); wait(lambda im:scene(im)!=a)
-# Measurement: AXIOM's own FPS and per-frame draw time (MS) as drawn on screen, at load 4 and 16.
+# Measurement: AXIOM's own FPS and per-frame draw time in microseconds (US) as drawn on screen, at load 4 and 16.
 report=[]
 for load in (4,16):
     while number(shot(),126,4)!=load:
@@ -72,13 +72,13 @@ for load in (4,16):
     samples=[]
     for _ in range(5):
         im=shot(); samples.append((number(im,32,16),number(im,98,16))); time.sleep(1.1)
-    report.append(f"load {load}: FPS {[f for f,_ in samples]} MS {[m for _,m in samples]}")
+    report.append(f"load {load}: FPS {[f for f,_ in samples]}, AXIOM draw time in microseconds {[m for _,m in samples]}")
 Path("native-fps.txt").write_text("\n".join(report)+"\n"); print("\n".join(report))
 adb("shell","input","keyevent","3"); time.sleep(.3)
-adb("shell","am","start","-W","-n",PKG+"/android.app.NativeActivity")
+subprocess.run(["timeout","60","adb","shell","am","start","-W","-n",PKG+"/android.app.NativeActivity"])
 wait(lambda im:pixel(im,14,108)==ACCENT)
 adb("shell","am","force-stop",PKG)
-adb("shell","am","start","-W","-n",PKG+"/android.app.NativeActivity")
+subprocess.run(["timeout","60","adb","shell","am","start","-W","-n",PKG+"/android.app.NativeActivity"])
 wait(lambda im:pixel(im,14,108)==BG and digit(im)==DIGITS[1])
 shot().save("native-preview.png")
 logs=adb("logcat","-d","-b","crash").decode(errors="replace")
