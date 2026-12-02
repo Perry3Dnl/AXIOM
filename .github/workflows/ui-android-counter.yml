@@ -106,7 +106,7 @@ jobs:
         if: always()
         with:
           name: axiom-ui-pixels-preview
-          retention-days: 14
+          retention-days: 3
           path: |
             ui/platforms/android/app/build/outputs/apk/debug/*.apk
             ui/platforms/android/app/build/outputs/androidTest-results/**
@@ -119,5 +119,5 @@ jobs:
         if: success()
         with:
           name: axiom-ui-pixels-unsigned-aab
-          retention-days: 14
+          retention-days: 3
           path: ui/platforms/android/app/build/outputs/bundle/release/app-release.aab

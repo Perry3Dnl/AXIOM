@@ -35,7 +35,7 @@ The runtime-bundles workflow builds and validates these developer-preview artifa
 | Windows x86-64 | axiom-windows-x86_64.zip | axiom.exe |
 
 Download them from the workflow run's Artifacts section. They are CI artifacts,
-retained for 14 days, not published stable releases. The workflow can be run
+retained for 3 days, not published stable releases. The workflow can be run
 manually to regenerate packages for its selected repository revision.
 
 Each archive contains the engine, four compiled example programs, README.txt,

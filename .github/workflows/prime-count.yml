@@ -35,3 +35,4 @@ jobs:
         with:
           name: prime-count-results
           path: prime-count-results.json
+          retention-days: 1
