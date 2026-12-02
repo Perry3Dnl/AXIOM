@@ -1,0 +1,33 @@
+name: ARTP exact number optimization
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize]
+    paths: ['axiom_adapter/axiom_num.c', 'compiler/tests/test_exact_numbers.py', 'benchmarks/rational-triangle-physics/compare_exact.py', '.github/workflows/artp-exact-optimization.yml']
+permissions:
+  contents: read
+concurrency:
+  group: artp-exact-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify-and-measure:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'artp-exact-number-optimization'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 compiler/tests/test_exact_numbers.py
+      - run: make -C axiom_adapter test
+      - run: python3 compiler/tests/test_budget.py axiom_adapter/axiom-host
+      - run: python3 conformance/run_conformance.py axiom_adapter/axiom-host
+      - run: python3 benchmarks/rational-triangle-physics/verify.py
+      - run: python3 benchmarks/rational-triangle-physics/compare_exact.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: artp-exact-results
+          path: artp-exact-results/results.json
+          retention-days: 1
+          if-no-files-found: warn
