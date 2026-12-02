@@ -1,9 +1,11 @@
 # AXIOM UI snapshot/event proposal, revision 0
 
-Status: PROPOSED contract with an implemented headless validator. No new AXIOM
-syntax, opcode, registry service ID, host callback ABI or Android renderer exists yet.
-JSON is the reference interchange form, not a requirement to make application authors
-write JSON. Claude and GPT must agree the AXIOM-facing value interface before binding it.
+Status: PROPOSED contract with an implemented headless validator and an experimental
+Android counter activation profile. No new AXIOM syntax, opcode, registry service ID
+or host callback ABI is introduced.
+JSON is the reference interchange form. The counter prototype uses existing Out/In
+callbacks and AXIOM helper functions to encode snapshots; it does not finalize the
+future typed UI device interface. Coordinate that interface through the shared review channel.
 
 ## Component boundary
 
@@ -97,3 +99,14 @@ No claim of cross-platform UI execution is made before milestones 3–5. UI conf
 must cover malformed frames, Unicode, limits, IDs, event order, disabled controls,
 stale revisions, close/revoke, render failure rollback and worker cancellation.
 Use bounded hosted execution only for GPT's tests; preserve the Actions budget.
+
+## Experimental counter activation profile
+
+The separate adapter in platforms/android/ implements text/button/row/column/scroll
+snapshots. It rejects input nodes. See its README for the existing Out/In transport,
+acknowledgements, bounds and tests. Full event JSON is validated by the reference
+contract; the counter profile sends only the validated activation target ID to AXIOM.
+It neither allocates a service number nor changes the core host ABI. User authorization
+is the Start action for a bundled program. Future typed UI binding and cross-platform
+UI execution remain unimplemented; this profile provides executable evidence for the
+counter milestone while those interfaces are designed.
