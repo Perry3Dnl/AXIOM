@@ -19,7 +19,9 @@ enum { MAX_PROGRAM2 = 16*1024*1024, MAX_DEPTH = 20000, MAX_REGS = 65535, MAX_SEQ
 #if defined(_WIN32) || defined(__ANDROID__)
 #define STACK_BUDGET ((uintptr_t)512*1024)
 #else
-#define STACK_BUDGET ((uintptr_t)2*1024*1024)
+/* 4 MB of the 8 MB default: an interpreted call frame is about 2 KB at -O2 (gcc 13), so 2 MB stopped
+   just short of 1,000 nested calls on GitHub's runner (run_tests.py "deep recursion"). */
+#define STACK_BUDGET ((uintptr_t)4*1024*1024)
 #endif
 
 /* ---------------------------------------------------------------- values */
