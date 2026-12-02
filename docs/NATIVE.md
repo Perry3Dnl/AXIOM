@@ -18,7 +18,7 @@ after the run: F functions the engine may enter natively, E entries from the int
 
 `axnative.py` reads the program's bytecode (not the source) and translates each function whose every
 instruction is one of `LINT LBOOL MOVE ADD SUB MUL IDIV MOD NEG EQ LT LE NOT EVEN JMP JF JT CALLF RET FAIL
-ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD BITLEN REC GET CLOS CALL RANGE LEN IDX`, and which calls only other
+ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD BITLEN REC GET CLOS CALL RANGE LEN IDX SEQ CAT`, and which calls only other
 translated functions. A kind analysis over the bytecode must prove the kind of every register the function reads
 (registers that may be unset on some path get a definedness flag). The kinds are:
 
@@ -30,6 +30,7 @@ translated functions. A kind analysis over the bytecode must prove the kind of e
 | function value created in native code, e.g. `x -> x.k + n` | its target is known statically; its captures are separate values, and a call of it is a direct call |
 | range `a..b by k` | (first, step, count); `len` and indexing are arithmetic; no list is built |
 | sequence argument (`Seq[I]` passed in by the interpreter) | one pointer to a read-only descriptor of the engine's packed table (bytes, int64, bits or a range); `len` and indexing (out of range bails) only |
+| sequence built in native code (`[a, b]`, `xs ++ ys`, integers) | (region, n, stamp): the first n cells of a region in a per-thread arena; see "Sequences built in native code" |
 
 Parameter and result kinds come from the body's own uses and from the translated callers. So the loop
 that `until`, `fold` or a comprehension compiles to, together with its lambdas and its record state, runs
@@ -49,9 +50,38 @@ reads is accepted with any value (`'x'`). Functions that take or return records 
 only called from other native code. Library ABI 3 (`axiom_native.h`): parameter kinds `s`/`x`, result
 kind `r` in `ctx->out`.
 
-Not translated (yet): building or writing sequences (`[...]`, `++`, `grow`, `scatter` tables), text,
+Not translated (yet): sequences of anything but integers, comprehensions, `grow` and `scatter` tables, text,
 `==` on records, effects, failure matching inside the function (`try`; the caller can still match a
 failure: see below), `cost`, `budget`, rationals.
+
+### Sequences built in native code
+
+A search that carries its path (`board ++ [b]`, `path ++ [q]`) copies the whole path at every step in
+the interpreter. C would keep one array and overwrite row k on the way down. Native AXIOM gets the C
+array's speed without ever changing a value:
+
+- `xs ++ [v]` writes v into the cell right after xs, in xs's own region. Siblings in a search
+  (`xs ++ [a]`, then `xs ++ [b]`) reuse the same cell, because by then the first is no longer read.
+- That reuse is only right while nothing still reads the sequence whose cells were overwritten, and
+  that is checked rather than assumed: every write stamps its cells with the region's next clock value
+  and sets the region's top (the end of the cells written last). A sequence (region, n, stamp) is intact
+  exactly while n is at most the top and its last cell carries a stamp no newer than its own. An
+  overwrite below its end either lowers the top below n, or, to grow back past n, rewrites its last
+  cell with a newer stamp. Every read, `len` and `++` checks this; a sequence that is not intact bails,
+  and the interpreter, which copies, runs the call. So `x = b ++ [1]; y = b ++ [2]; x[3]` is correct
+  too: natively it bails at `x[3]`.
+- A region that runs out of room gets one larger successor, made once; a sequence that outgrows its
+  region is copied to the start of that successor, which is then reused like any region. A search that
+  crosses the boundary copies once per step across it and allocates nothing more.
+- Regions live in a per-thread arena (at most 256 MB, else bail) that every entry from the engine starts
+  empty. No entry takes or returns a native sequence, so none outlives the native call. A sum whose
+  terms capture a native sequence stays serial (the arena belongs to one thread). Building a sequence
+  counts as allocating, so such functions are not entered while cells are observed.
+
+Self-avoiding walks of 17 steps (46,466,676 walks, the path as a sequence, `seen` scans it): 465 s
+interpreted, 2.9 s native, 1.3 s for the same search in C with one array. N-Queens with the board as a
+sequence runs as fast as the earlier version that packed the board into two words of 5-bit hash codes
+(3.5 s against 3.4-3.5 s at N = 16), and its source no longer needs the hash trick.
 
 ## Why the meaning cannot change
 
@@ -229,9 +259,10 @@ the recursion (6.4 to 5.1 s). Things measured and left out: hoisting the 6 const
 8-symmetry search (1%, within noise, not worth the analysis), and proving the `until` counter and the
 sum cannot overflow (no measurable gain once the steps were cheap).
 
-The 8-symmetry solver keeps a 1.65x gap: its board lives in two 64-bit words with a hash per row,
-because values cannot be changed in place (about 8% of its time; C writes `board[row] = bit`), and gcc
-does not inline its 12-parameter recursion the way it does the C one.
+The 8-symmetry solver keeps a 1.65-1.8x gap. Its board was two 64-bit words with a hash per row (about
+8% of its time; C writes `board[row] = bit`); it is now a plain sequence kept in place natively (see
+"Sequences built in native code"), at the same speed: the stamp checks cost what the hashing did. gcc
+also does not inline its 12-parameter recursion the way it does the C one.
 
 ## Next steps
 
