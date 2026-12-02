@@ -22,9 +22,11 @@ Everything runs in AXIOM on the engine, from reading the file to the line number
   - the integer part from **`bitlen`** (new, below): with n = bitlen(b), 2^(n−1) ≤ b < 2^n;
   - the fraction from a fixed-point mantissa x = b · 2^(p+1) / 2^n, between 2^p and 2^(p+1), one bit per
     squaring: if x² ≥ 2 · 2^(2p) the bit is 1 and the square is halved;
-  - every square is rounded **down** on one path and **up** on the other. The bits are monotone in the
-    state and the state stays in [1, 2], so the down path gives a lower bound v and the up path an upper
-    bound v′ + 1 (in units of 2^−p). The interval is a proof, not an estimate; it is at most 4 units wide
+  - every square is rounded **down** on one path and **up** on the other. Each step satisfies
+    log2(x) = (bit + log2(next)) / 2 exactly; rounding the next state down turns it into ≥, rounding it up
+    into ≤. Unrolled over p steps, and with the state kept in [1, 2] (so its log2 is in [0, 1]), the down
+    path gives a lower bound v and the up path an upper bound v′ + 1 (in units of 2^−p). The mantissa
+    itself is also rounded down for the lower path and up for the upper one. The interval is a proof, not an estimate; it is at most 4 units wide
     in every test.
 - **The greatest line** (`e99best`): multiply each interval by the exponent; a line whose upper end is
   below the best lower end cannot be greatest and is dropped. The precision starts at 32 bits and
@@ -52,7 +54,7 @@ the interpreter.
 - **Native backend:** translated directly (`axn_bitlen`); it bails only on n < 0, which the checker rejects.
 - Before this, the bit length of a big integer took a loop of `shr` (one big shift per bit) or a search.
 
-Tests: `compiler/tests/test_bitlen.py` (11 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
+Tests: `compiler/tests/test_bitlen.py` (10 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
 2^200 and random values to 10,000 bits, a 2^20-bit value, the identity 2^(r−1) ≤ n < 2^r in AXIOM, checker
 rules, facts, native agreement), also under ASan+UBSan. `test_native.py` has a bitlen case and this solver.
 
@@ -70,8 +72,8 @@ near-ties); it can replace or extend this one.
   two) and are at most 4 units wide; 355 three-way comparisons (a family of equal powers, ones, zero
   exponents, the statement's example, random pairs and 79 near-tie pairs needing up to ~48 bits, both
   orders); `e99best` on 63 small files against exact powers in Python and in AXIOM (including files whose
-  greatest value occurs several times) and on 8 files with planted near-ties; the parser on five layouts
-  and eight malformed files; the real file's parse and answer against the oracle. `--full` also compares
+  greatest value occurs several times) and on up to 8 files with planted near-ties; the parser on five layouts
+  and nine malformed files; the real file's parse and answer against the oracle. `--full` also compares
   every pair of adjacent lines; `--native` reruns every call with the native library.
 - Wrong bounds are caught: with the up path's `+ 1` removed, intervals miss the true value and a planted
   near-tie file picks the wrong line.
