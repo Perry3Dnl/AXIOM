@@ -24,7 +24,44 @@ enum { MAX_PROGRAM2 = 16*1024*1024, MAX_DEPTH = 20000, MAX_REGS = 65535, MAX_SEQ
 
 /* ---------------------------------------------------------------- values */
 typedef enum { K_UNIT, K_INT, K_BIG, K_RAT, K_BOOL, K_CH, K_SEQ, K_REC, K_FN, K_DEV } Kind;
-typedef struct Obj { uint32_t rc; uint8_t kind; uint32_t cells; } Obj;
+/* cls: the object pool's size class (0: not pooled; see new_obj). It sits in the padding: no size change. */
+typedef struct Obj { uint32_t rc; uint8_t kind, cls; uint32_t cells; } Obj;
+
+/* ---------------------------------------------------------------- object pool
+   Every structured value (sequence, record, closure, big number) has a small fixed-size header object
+   that was allocated with calloc and released with free each time. Freed headers up to POOL_MAX bytes
+   are kept on per-size free lists (16-byte classes) and reused, zeroed, by the next allocation of the
+   same class. Representation only: cells, budgets and every result are unchanged. The lists belong to
+   the thread that runs the engine and are emptied at the end of each run. Off under AddressSanitizer
+   (so use-after-free stays detectable) and with AXIOM_VM_NO_POOL=1 (the A/B switch). */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+#define AX_POOL_DEFAULT false
+#else
+#define AX_POOL_DEFAULT true
+#endif
+#if defined(_MSC_VER)
+#define AX_TLS __declspec(thread)
+#else
+#define AX_TLS _Thread_local
+#endif
+enum { POOL_GRAIN = 16, POOL_MAX = 256, POOL_CLASSES = POOL_MAX/POOL_GRAIN + 1, POOL_KEEP = 4096 };
+static AX_TLS bool pool_on;
+static AX_TLS void *pool_head[POOL_CLASSES];
+static AX_TLS uint32_t pool_count[POOL_CLASSES];
+static void obj_free(Obj *o) {
+    unsigned c=o->cls;
+    if (c && pool_on && pool_count[c]<POOL_KEEP) { *(void**)o=pool_head[c]; pool_head[c]=o; pool_count[c]++; return; }
+    free(o);
+}
+static void pool_drain(void) {
+    for (unsigned c=1;c<POOL_CLASSES;c++) {
+        while (pool_head[c]) { void *o=pool_head[c]; pool_head[c]=*(void**)o; free(o); }
+        pool_count[c]=0;
+    }
+}
 
 /* Cells: the abstract memory unit of a cells budget (BUDGETS.md). One per object, plus one per
    sequence slot (capacity), record field, closure capture and 32-bit limb of a stored big number.
@@ -50,7 +87,8 @@ static bool charge(Obj *o, uint64_t k) {      /* false: a cells budget would be 
     if (!cells_fit(k)) return false;
     live_cells+=(int64_t)k; o->cells+=(uint32_t)k; NOTE_PEAK(); return true;
 }
-static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; free(o); }   /* object never published */
+static void obj_free(Obj *o);
+static void drop_new(void *p) { Obj *o=p; live_cells-=o->cells; obj_free(o); }   /* object never published */
 typedef struct { uint8_t k; union { int64_t i; uint32_t ch; bool b; uint32_t dev; Obj *o; } u; } Val;
 typedef struct { Obj h; AxBig v; } BigObj;
 typedef struct { Obj h; AxBig num, den; } RatObj;          /* reduced, den > 1 */
@@ -77,13 +115,15 @@ static void free_obj(Obj *o) {
     case K_SEQ: { SeqObj *s=(SeqObj*)o;
         if (s->storage==SEQ_VAL) for (size_t i=0;i<s->n;i++) release(s->items[i]);
         free(s->items); free(s->packed); break; }
-    case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); free(r->vals); free(r->names); break; }
-    case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); free(f->caps); break; }
+    case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); break; }   /* fields: same block */
+    case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); break; }     /* captures: same block */
     }
     live_cells-=o->cells;
-    free(o);
+    obj_free(o);
 }
-static bool boxed(Val v) { return v.k==K_BIG||v.k==K_RAT||v.k==K_SEQ||v.k==K_REC||v.k==K_FN; }
+/* One test instead of five: the kinds that point to a reference-counted object, as a bit mask. */
+enum { BOXED_KINDS = 1u<<K_BIG | 1u<<K_RAT | 1u<<K_SEQ | 1u<<K_REC | 1u<<K_FN };
+static bool boxed(Val v) { return v.k<32 && (BOXED_KINDS>>v.k&1u); }
 static void release(Val v) { if (boxed(v) && --v.u.o->rc == 0) free_obj(v.u.o); }
 static Val retain(Val v) { if (boxed(v)) ++v.u.o->rc; return v; }
 static Val unit(void) { Val v; memset(&v,0,sizeof v); return v; }
@@ -92,8 +132,29 @@ static Val mk_bool(bool b) { Val v=unit(); v.k=K_BOOL; v.u.b=b; return v; }
 static Val mk_ch(uint32_t c) { Val v=unit(); v.k=K_CH; v.u.ch=c; return v; }
 static void *new_obj(size_t size, Kind k) {
     if (!cells_fit(1)) return NULL;
-    Obj *o=calloc(1,size); if (o) { o->rc=1; o->kind=(uint8_t)k; o->cells=1; live_cells++; NOTE_PEAK(); }
+    unsigned c = size<=POOL_MAX ? (unsigned)((size+POOL_GRAIN-1)/POOL_GRAIN) : 0;
+    Obj *o;
+    if (c && pool_head[c]) { o=pool_head[c]; pool_head[c]=*(void**)o; pool_count[c]--; memset(o,0,(size_t)c*POOL_GRAIN); }
+    else o=calloc(1, c ? (size_t)c*POOL_GRAIN : size);
+    if (o) { o->rc=1; o->kind=(uint8_t)k; o->cls=(uint8_t)c; o->cells=1; live_cells++; NOTE_PEAK(); }
     return o;
+}
+/* A record or closure is one block: the header, then its values, then (records) its field names. */
+static RecObj *new_rec(size_t n) {
+    if (n>MAX_REGS) return NULL;
+    RecObj *r=new_obj(sizeof(RecObj)+n*(sizeof(Val)+sizeof(Name)),K_REC);
+    if (!r) return NULL;
+    if (!charge(&r->h,n)) { drop_new(r); return NULL; }
+    r->vals=(Val*)(r+1); r->names=(Name*)(r->vals+n);
+    return r;
+}
+static FnObj *new_fn(size_t n) {
+    if (n>MAX_REGS) return NULL;
+    FnObj *f=new_obj(sizeof(FnObj)+n*sizeof(Val),K_FN);
+    if (!f) return NULL;
+    if (!charge(&f->h,n)) { drop_new(f); return NULL; }
+    f->caps=(Val*)(f+1);
+    return f;
 }
 
 /* ---------------------------------------------------------------- VM state */
@@ -123,6 +184,11 @@ typedef struct {
     LeafKind leaf;
     int64_t literal;
 } Func;
+/* Register frames: one block of Vals per interpreted call, taken from a stack of chunks the VM owns
+   (calls nest strictly, so a frame is always the top of the current chunk). This replaces a calloc and
+   a free per call; the chunks are kept for reuse until the end of the run. */
+typedef struct RegChunk { struct RegChunk *prev, *next; size_t cap, used; Val *v; } RegChunk;   /* v: right after it */
+enum { REG_CHUNK = 16384 };
 typedef struct {
     size_t nconst; Name *consts; Val *texts;
     size_t nfunc; Func *funcs;
@@ -136,7 +202,39 @@ typedef struct {
     const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
     bool fuse, fill;
+    RegChunk *frames;
 } VM;
+static Val *frame_alloc(VM *vm, size_t n) {
+    RegChunk *c=vm->frames;
+    if (!c || c->cap-c->used<n) {
+        RegChunk *next = c ? c->next : NULL;
+        if (next && next->cap>=n) c=next;                    /* reuse: an unused chunk above */
+        else {
+            size_t cap = n>REG_CHUNK ? n : REG_CHUNK;
+            RegChunk *k=malloc(sizeof *k+cap*sizeof(Val));
+            if (!k) return NULL;
+            k->v=(Val*)(k+1); k->cap=cap; k->used=0; k->prev=c; k->next=next;
+            if (next) next->prev=k;
+            if (c) c->next=k;
+            c=k;
+        }
+        vm->frames=c;
+    }
+    Val *p=c->v+c->used; c->used+=n;
+    memset(p,0,n*sizeof(Val));
+    return p;
+}
+static void frame_free(VM *vm, size_t n) {
+    RegChunk *c=vm->frames;
+    c->used-=n;
+    if (!c->used && c->prev) vm->frames=c->prev;
+}
+static void frames_drop(VM *vm) {
+    RegChunk *c=vm->frames;
+    while (c && c->prev) c=c->prev;
+    while (c) { RegChunk *next=c->next; free(c); c=next; }
+    vm->frames=NULL;
+}
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
 static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
@@ -739,12 +837,9 @@ static bool uniform_below(VM *vm, uint32_t n, uint32_t *out) {   /* exact unifor
 /* ---------------------------------------------------------------- screen */
 static const unsigned char NAME_R[]="r", NAME_G[]="g", NAME_B[]="b";
 static Val rgb_record(const unsigned char *px, bool *ok) {
-    RecObj *r=new_obj(sizeof(RecObj),K_REC); Val v=unit();
+    RecObj *r=new_rec(3); Val v=unit();
     *ok=false;
     if (!r) return v;
-    if (!charge(&r->h,3)) { drop_new(r); return v; }
-    r->names=malloc(3*sizeof(Name)); r->vals=malloc(3*sizeof(Val));
-    if (!r->names||!r->vals) { free(r->names); free(r->vals); drop_new(r); return v; }
     r->n=3;
     r->names[0]=(Name){NAME_R,1}; r->names[1]=(Name){NAME_G,1}; r->names[2]=(Name){NAME_B,1};
     for (int i=0;i<3;i++) r->vals[i]=mk_int(px[i]);
@@ -1017,7 +1112,8 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
     if (++vm->depth > MAX_DEPTH) { --vm->depth; return env(vm,AX_RUN_LIMIT); }
     { Exit sx=STEP(vm); if (sx!=X_OK) { --vm->depth; return sx; } }
-    Val *regs=calloc(f->nregs?f->nregs:1,sizeof(Val));
+    size_t nframe=f->nregs?f->nregs:1;
+    Val *regs=frame_alloc(vm,nframe);
     if (!regs) { --vm->depth; return oom(vm); }
     for (size_t i=0;i<nargs;i++) regs[i]=retain(args[i]);
     const unsigned char *pc=f->code;
@@ -1111,11 +1207,8 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    SeqObj *s=range_seq(lo,step,count);
                    if (!s) { x=oom(vm); goto out; }
                    SET(d,seq_val(s)); break; }
-        case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_obj(sizeof(RecObj),K_REC);
-                   if (r && !charge(&r->h,n)) { drop_new(r); r=NULL; }
+        case 25: { uint64_t d=rd(&pc), n=rd(&pc); RecObj *r=new_rec((size_t)n);
                    if (!r) { x=oom(vm); goto out; }
-                   r->names=malloc((n?n:1)*sizeof(Name)); r->vals=malloc((n?n:1)*sizeof(Val));
-                   if (!r->names||!r->vals) { free(r->names); free(r->vals); drop_new(r); x=oom(vm); goto out; }
                    for (uint64_t i=0;i<n;i++) { uint64_t c=rd(&pc), v=rd(&pc); r->names[i]=vm->consts[c]; r->vals[i]=retain(R(v)); r->n++; }
                    Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; SET(d,rv); break; }
         case 26: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc);
@@ -1124,11 +1217,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    while (i<r->n && !(r->names[i].n==nm.n && !memcmp(r->names[i].p,nm.p,nm.n))) i++;
                    if (i==r->n) { x=bad_type(vm); goto out; }
                    SET(d,retain(r->vals[i])); break; }
-        case 27: { uint64_t d=rd(&pc), fn=rd(&pc), n=rd(&pc); FnObj *o=new_obj(sizeof(FnObj),K_FN);
-                   if (o && !charge(&o->h,n)) { drop_new(o); o=NULL; }
+        case 27: { uint64_t d=rd(&pc), fn=rd(&pc), n=rd(&pc); FnObj *o=new_fn((size_t)n);
                    if (!o) { x=oom(vm); goto out; }
-                   o->func=(uint32_t)fn; o->caps=malloc((n?n:1)*sizeof(Val));
-                   if (!o->caps) { drop_new(o); x=oom(vm); goto out; }
+                   o->func=(uint32_t)fn;
                    for (uint64_t i=0;i<n;i++) o->caps[o->n++]=retain(R(rd(&pc)));
                    Val v=unit(); v.k=K_FN; v.u.o=&o->h; SET(d,v); break; }
         case 28: case 29: case 33: {
@@ -1556,7 +1647,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     }
 out:
     for (uint32_t i=0;i<f->nregs;i++) release(regs[i]);
-    free(regs);
+    frame_free(vm,nframe);
     if (x!=X_OK && vm->screen_open && vm->depth<=vm->screen_depth) screen_close(vm);
     --vm->depth;
     return x;
@@ -1728,6 +1819,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     vm.fuse=!(no_fusion && !strcmp(no_fusion,"1"));
     const char *no_fill=getenv("AXIOM_VM_NO_FILL");
     vm.fill=!(no_fill && !strcmp(no_fill,"1"));
+    const char *no_pool=getenv("AXIOM_VM_NO_POOL");
+    pool_on=AX_POOL_DEFAULT && !(no_pool && !strcmp(no_pool,"1"));
     const char *no_bits=getenv("AXIOM_VM_NO_BITS");
     bit_sequences=!(no_bits && !strcmp(no_bits,"1"));
     live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
@@ -1816,5 +1909,7 @@ done:
     }
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
     free(vm.natfn); free(vm.natoff);
+    frames_drop(&vm);
+    pool_drain();
     return result;
 }
