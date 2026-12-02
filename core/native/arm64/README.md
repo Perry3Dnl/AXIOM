@@ -73,3 +73,7 @@ This does **not** make the complete ARTP benchmark native. Its calls, control fl
 
 Next stages are tracked in ../ROADMAP.md. Do not equate this small executable
 milestone with removing all C/Java from the existing Android app.
+
+## Working native physics entry
+
+See [SINGLE_POINT.md](SINGLE_POINT.md) for the source-level inlining/record path. It executes the original ARTP make_static/accel/advance functions for one point and one frame directly on ARM64. This is separate from direct.py's bytecode subset; it does not make the full scene driver supported. The AXIOM entry is [examples/single_point.entry.axc](examples/single_point.entry.axc).
