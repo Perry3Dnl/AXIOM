@@ -1,0 +1,57 @@
+name: Publish tested AXIOM Pixels preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pixels-preview.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: publish-axiom-pixels-v0.1-preview
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-pixels-v0.1-preview
+      SOURCE_COMMIT: c1c027ca3d32076faeaed9122be6b871d4cb7bb8
+    steps:
+      - name: Verify the successful source run
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46835453374" --jq '.conclusion == "success" and .head_sha == "7e5006d2ee40f7ee7d5a71d54c579edc5f1f2dde" and .event == "pull_request"')" = true
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-ui-pixels-preview
+          run-id: 46835453374
+          github-token: ${{ github.token }}
+          path: tested
+      - name: Verify and package the exact tested APK
+        run: |
+          mkdir release
+          cp tested/ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk release/AXIOM-Pixels.apk
+          cat > release/SHA256SUMS.txt <<'EOF'
+          2c9667ae4ba096a07050a08d924d9d46a272cc5c42e6b4779a2035c5d113d8a8  AXIOM-Pixels.apk
+          EOF
+          (cd release && sha256sum --check SHA256SUMS.txt)
+          cat > release/NOTES.md <<'EOF'
+          AXIOM Pixels v0.1 developer preview
+
+          Download AXIOM-Pixels.apk below, install it on Android 9+ (ARM64 or x86_64), and open AXIOM Pixels. It installs alongside the earlier AXIOM counter app.
+
+          AXIOM computes the bitmap text, button shapes, colours, layout, raw-coordinate hit testing and counter state. The Android Java device bridge presents the pixel buffer and forwards touch coordinates. The existing interpreter is C; this is not a claim that the whole OS/runtime stack is AXIOM-authored.
+
+          The prototype draws at 160x128 with nearest-neighbour scaling. PLUS and RESET run in AXIOM. Dirty updates change a 72x24 count region; misses send no new pixels. Back closes the app; rotation/reopening resets the counter. This is debug-signed preview software, not production release signing. The demo has a 1000-event bound.
+
+          This is the exact existing APK from hosted run 46835453374, not a rebuild. All 6 Android 10 x86_64 emulator tests passed, including exact ARGB, raw MotionEvents, dirty regions, lifecycle and an alternate AXIOM +7 program. ARM64 is built; physical-phone testing of this APK is separate.
+
+          Source: PR #76, merge c1c027ca3d32076faeaed9122be6b871d4cb7bb8.
+          Evidence: https://github.com/Perry3Dnl/AXIOM/actions/runs/46835453374
+          EOF
+      - name: Publish the preview download
+        run: |
+          gh release create "$TAG" release/AXIOM-Pixels.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --title "AXIOM Pixels v0.1 preview" --notes-file release/NOTES.md --prerelease
