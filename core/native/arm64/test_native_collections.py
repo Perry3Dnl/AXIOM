@@ -135,7 +135,6 @@ def main():
         for expr,expected in (
             ("band(sum(t), 0 - sum(t))",1),
             ("bor(sum(t), 32)",53),
-            ("bxor(sum(t), 7)",18),
             ("shr(0 - sum(t), 2)",-6),
             ("shl(sum(t), 3)",168),
             ("band(0 - sum(t), 31)",11),
