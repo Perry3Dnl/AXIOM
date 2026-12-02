@@ -77,7 +77,12 @@ OPS = {
     'SLICE': (74, 'rrrr'),
     'POWMOD': (75, 'rrrr'),
     'BITLEN': (76, 'rr'),
-    'ISQRT': (77, 'rr'),
+    'JSONDEC': (77, 'rrc'),
+    'DHREQ': (78, 'rrrrrr'),
+    'DHCONN': (79, 'rrr'),
+    'DHSERVE': (80, 'rr'),
+    'DHANSWER': (81, 'rrrrrr'),
+    'ISQRT': (83, 'rr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -92,7 +97,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '241b9dd173cab3f395a32d3946ff4139b768a5750476017bd774645271892dc5'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -111,6 +116,7 @@ SERVICES = {
     'In': 4,
     'In.secret': 5,
     'File': 6,
+    'Net': 7,
     'Clock': 8,
     'Relay': 9,
 }
@@ -122,13 +128,18 @@ BUILTINS = frozenset({
     'bor',
     'budget',
     'cost',
+    'dhmp_answer',
     'dhmp_close',
+    'dhmp_connect',
     'dhmp_open',
     'dhmp_recv',
+    'dhmp_request',
     'dhmp_send',
+    'dhmp_serve',
     'even',
     'fold',
     'grow',
+    'http',
     'len',
     'mbox_open',
     'mbox_recv',
@@ -158,13 +169,18 @@ BUILTIN_SIGS = {
     'bor': ('bor(a:I, b:I) : I', (), (), "bitwise or, infinite two's complement; N if both are N"),
     'budget': ('budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T', ('Budget',), (), 'with ms: also !Deny and @Clock'),
     'cost': ('cost(f:() -> T) : {value: T, steps: N, cells: N}', (), (), 'F and E of f; steps and peak cells as budget counts them'),
+    'dhmp_answer': ('dhmp_answer(id:N, status:N, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : B', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), 'answers request id from dhmp_serve; returns once every piece has been sent, resending continues in later calls; timeoutMs default 30000 (docs/DHMP_MESSAGES.md)'),
     'dhmp_close': ('dhmp_close(h:N) : B', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
+    'dhmp_connect': ('dhmp_connect(address:Text, timeoutMs:N) : N', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), 'a stream to host:port; the handle works with dhmp_send (up to 1240 bytes), dhmp_recv ([] when the peer has closed, !Empty on silence) and dhmp_close; the host picks the carrier (docs/INTERNET.md)'),
     'dhmp_open': ('dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
     'dhmp_recv': ('dhmp_recv(h:N, timeoutMs:N) : Bytes', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
+    'dhmp_request': ('dhmp_request(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}', ('Deny', 'Io', 'Range', 'Parse'), ('@Net',), 'one request and its answer; the host picks the carrier: DHMP (message profile DHMP-M1) when the peer is known to speak it, otherwise HTTPS/HTTP; any status is a result, redirects are not followed; header names lower-case; timeoutMs default 30000, at most 600000'),
     'dhmp_send': ('dhmp_send(h:N, record:Bytes) : B', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), ''),
+    'dhmp_serve': ('dhmp_serve(timeoutMs:N) : {id:N, method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text}', ('Deny', 'Io', 'Range', 'Empty', 'Parse'), ('@Net',), 'the next complete request sent to this host over DHMP (where AXIOM_DHMP_SERVE says to listen); !Empty when none arrived in time (docs/DHMP_MESSAGES.md)'),
     'even': ('even(n:I) : B', (), (), ''),
     'fold': ('fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S', (), (), ''),
     'grow': ('grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]', ('Bound',), (), 'until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list'),
+    'http': ('http(method, url, headers, body[, timeoutMs])', ('Deny', 'Io', 'Range', 'Parse'), ('@Net',), 'the same as dhmp_request'),
     'len': ('len(xs:Seq[T]) : N', (), (), ''),
     'mbox_open': ('mbox_open(role:N, size:N, schema:Bytes, corr:N) : N', ('Deny', 'Range', 'Io'), ('@Relay',), ''),
     'mbox_recv': ('mbox_recv(h:N) : Bytes', ('Deny', 'Range', 'Io', 'Parse', 'Pending'), ('@Relay',), ''),
@@ -193,5 +209,5 @@ FORMS = [
     ('>Out', '>Out text:Text : Unit', ('Io',), ('>Out',), ''),
     ('@File[path]', '@File[path:Text] : Text', ('Deny', 'Io', 'Parse'), ('@File',), 'one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)'),
     ('>File[path]', '>File[path:Text] text:Text : Unit', ('Io', 'Deny'), ('>File',), ''),
-    ('enc/dec', 'enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text', ('Parse',), (), '!Parse from dec only'),
+    ('enc/dec', 'enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T', ('Parse',), (), '!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)'),
 ]

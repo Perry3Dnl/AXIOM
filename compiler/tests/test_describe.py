@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-SERVICES = {"Out", "Rnd", "In", "In.secret", "File", "Scr", "Clock", "Relay"}
+SERVICES = {"Out", "Rnd", "In", "In.secret", "File", "Scr", "Clock", "Relay", "Net"}
 
 
 def main():

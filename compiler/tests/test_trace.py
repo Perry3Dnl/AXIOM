@@ -88,22 +88,22 @@ def main():
               and error(r).get("event") == 1, r.stderr)
         lines = (work / "ask.tr").read_text().splitlines(keepends=True)
         tampered = [l.replace("out 1 4865", "out 1 4866", 1) for l in lines]
-        (work / "t.tr").write_text("".join(tampered))
+        (work / "t.tr").write_text("".join(tampered), newline="\n")
         r = run("--replay", "t.tr", ask)
         e = error(r)
         check("changed output diverges at its event", e.get("issue") == "F_REPLAY_DIVERGED" and e.get("event") == 3
               and "output" in e.get("detail", ""), r.stderr)
-        (work / "t.tr").write_text("".join(lines[:-2]))
+        (work / "t.tr").write_text("".join(lines[:-2]), newline="\n")
         e = error(run("--replay", "t.tr", ask))
         check("truncated recording diverges", e.get("issue") == "F_REPLAY_DIVERGED", e)
-        (work / "t.tr").write_text("".join(lines[:-1]) + "out 1 21\n" + lines[-1])
+        (work / "t.tr").write_text("".join(lines[:-1]) + "out 1 21\n" + lines[-1], newline="\n")
         e = error(run("--replay", "t.tr", ask))
         check("unused recorded effect diverges", e.get("issue") == "F_REPLAY_DIVERGED"
               and "ended before" in e.get("detail", ""), e)
-        (work / "t.tr").write_text("AXTRACE 2 0 0000000000000000\n")
+        (work / "t.tr").write_text("AXTRACE 2 0 0000000000000000\n", newline="\n")
         e = error(run("--replay", "t.tr", ask))
         check("unknown trace version is rejected", e.get("issue") == "F_TRACE_FORMAT", e)
-        (work / "t.tr").write_text(lines[0] + "out 1 zz\n")
+        (work / "t.tr").write_text(lines[0] + "out 1 zz\n", newline="\n")
         e = error(run("--replay", "t.tr", ask))
         check("malformed event is rejected", e.get("issue") == "F_TRACE_FORMAT", e)
 

@@ -82,10 +82,15 @@ static const char *const SPEC[] = {
     [74] = "rrrr",       /* SLICE (provisional, claude/project-thread-px62vt) */
     [75] = "rrrr",       /* POWMOD (provisional, claude/project-thread-1q4a97) */
     [76] = "rr",         /* BITLEN (provisional, claude/project-thread-ksqmks) */
-    [77] = "rr",         /* ISQRT (provisional, claude/project-thread-ipvbil) */
+    [77] = "rrc",        /* JSONDEC (provisional, claude/project-thread-yt6ncd) */
+    [78] = "rrrrrr",     /* DHREQ (provisional, claude/project-thread-yt6ncd) */
+    [79] = "rrr",        /* DHCONN (provisional, claude/project-thread-yt6ncd) */
+    [80] = "rr",         /* DHSERVE (provisional, claude/project-thread-yt6ncd) */
+    [81] = "rrrrrr",     /* DHANSWER (provisional, claude/project-thread-yt6ncd) */
+    [83] = "rr",         /* ISQRT (provisional, claude/project-thread-ipvbil) */
 };
 
-#define AX_REG_OPCODE_LIMIT 78u
+#define AX_REG_OPCODE_LIMIT 84u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {
@@ -110,6 +115,7 @@ _Static_assert(AX_SERVICE_SCR == 3, "registry: service Scr");
 _Static_assert(AX_SERVICE_IN == 4, "registry: service In");
 _Static_assert(AX_SERVICE_IN_SECRET == 5, "registry: service In.secret");
 _Static_assert(AX_SERVICE_FILE == 6, "registry: service File");
+_Static_assert(AX_SERVICE_NET == 7, "registry: service Net");
 _Static_assert(AX_SERVICE_CLOCK == 8, "registry: service Clock");
 _Static_assert(AX_SERVICE_RELAY == 9, "registry: service Relay");
 

@@ -1,4 +1,4 @@
-"""isqrt tests (opcode 77, provisional). Headless, a few seconds.
+"""isqrt tests (opcode 83, provisional). Headless, a few seconds.
 
 Usage: python3 compiler/tests/test_isqrt.py path/to/axiom-host
 isqrt(n) is the exact integer square root of n >= 0: the largest r with r * r <= n, exactly Python's
