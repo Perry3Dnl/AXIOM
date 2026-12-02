@@ -124,7 +124,11 @@ class CollectionNative(sn.Native):
                         len(lam.body)>=1 and lam.body[-1].kind=="stmt",
                         "native scatter requires expression lambdas")
         table=self.expr(initial,env);buf,count=table.value
-        ge=g.body[-1].expr;fe=f.body[-1].expr
+        items=g.body
+        if len(items)==1 and items[0].expr.kind=="block":
+            items=items[0].expr.items
+        direct.need(items and items[-1].kind=="stmt","native scatter block needs result")
+        ge=items[-1].expr;fe=f.body[-1].expr
         direct.need(len(f.body)==1,"native scatter replacement must be pure literal")
         # Constant replacement guarantees compact U8 domain.
         direct.need(fe.kind=="int" and 0<=fe.value<=255,
@@ -139,7 +143,7 @@ class CollectionNative(sn.Native):
             raise direct.CompileError("unsupported scatter expression "+x.kind)
         def outer(x):
             local={**env,g.params[0]:table,g.params[1]:x}
-            for item in g.body[:-1]:
+            for item in items[:-1]:
                 if item.kind=="need":
                     safe(item.cond,local);v=self.expr(item.cond,local)
                     direct.need(v.kind=="b","native scatter guard");self.c.load(9,v.slot);self.c.branch("native-failure","zero",9)
