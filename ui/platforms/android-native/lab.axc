@@ -1,0 +1,167 @@
+# Native scalar AXIOM UI. I parameters use checked signed-64-bit arithmetic.
+# native_* are explicit direct-backend platform capabilities, documented in README.
+glyph(c:I) =
+  c ?
+    48 -> 15623448110 |
+    49 -> 15170932932 |
+    50 -> 33357578798 |
+    51 -> 16660251151 |
+    52 -> 8891181448 |
+    53 -> 16660268095 |
+    54 -> 15621129262 |
+    55 -> 2216829471 |
+    56 -> 15621113390 |
+    57 -> 15587034670 |
+    65 -> 18842895918 |
+    66 -> 16694887983 |
+    67 -> 15603893806 |
+    69 -> 33321092159 |
+    70 -> 1108837439 |
+    72 -> 18842895921 |
+    73 -> 15170932878 |
+    75 -> 18560947505 |
+    76 -> 33320633377 |
+    77 -> 18842572657 |
+    78 -> 19119394417 |
+    79 -> 15621211694 |
+    80 -> 1108854319 |
+    82 -> 18561353263 |
+    83 -> 16660235326 |
+    84 -> 4433514655 |
+    85 -> 15621211697 |
+    86 -> 4648912433 |
+    88 -> 18834663985 |
+    43 -> 139432064 |
+    45 -> 1015808 |
+    _ -> 0
+
+draw_glyph(c:I,x:I,y:I,size:I,colour:I) =
+  mask = glyph(c);
+  fold(0,0..34,(_,i) -> (
+    band(shr(mask,i),1) == 1 ?
+      true -> native_fill(x+(i%5)*size,y+(i//5)*size,size,size,colour) |
+      false -> 0
+  ))
+draw_number(n:I,x:I,y:I) =
+  a = draw_glyph(48+(n//1000)%10,x,y,1,4294372322);
+  b = draw_glyph(48+(n//100)%10,x+6,y,1,4294372322);
+  c = draw_glyph(48+(n//10)%10,x+12,y,1,4294372322);
+  d = draw_glyph(48+n%10,x+18,y,1,4294372322);
+  0
+inside(x:I,y:I,x0:I,y0:I,w:I,h:I) =
+  x >= x0 and y >= y0 and x < x0+w and y < y0+h
+draw_title() =
+  a0 = draw_glyph(65,8,4,1,4294372322);
+  a1 = draw_glyph(88,14,4,1,4294372322);
+  a2 = draw_glyph(73,20,4,1,4294372322);
+  a3 = draw_glyph(79,26,4,1,4294372322);
+  a4 = draw_glyph(77,32,4,1,4294372322);
+  a5 = draw_glyph(32,38,4,1,4294372322);
+  a6 = draw_glyph(78,44,4,1,4294372322);
+  a7 = draw_glyph(65,50,4,1,4294372322);
+  a8 = draw_glyph(84,56,4,1,4294372322);
+  a9 = draw_glyph(73,62,4,1,4294372322);
+  a10 = draw_glyph(86,68,4,1,4294372322);
+  a11 = draw_glyph(69,74,4,1,4294372322);
+  0
+
+draw_fps() =
+  a0 = draw_glyph(70,8,16,1,4294372322);
+  a1 = draw_glyph(80,14,16,1,4294372322);
+  a2 = draw_glyph(83,20,16,1,4294372322);
+  0
+
+draw_ms() =
+  a0 = draw_glyph(77,80,16,1,4294372322);
+  a1 = draw_glyph(83,86,16,1,4294372322);
+  0
+
+draw_run() =
+  a0 = draw_glyph(82,16,85,1,4294372322);
+  a1 = draw_glyph(85,22,85,1,4294372322);
+  a2 = draw_glyph(78,28,85,1,4294372322);
+  0
+
+draw_stop() =
+  a0 = draw_glyph(83,16,85,1,4294372322);
+  a1 = draw_glyph(84,22,85,1,4294372322);
+  a2 = draw_glyph(79,28,85,1,4294372322);
+  a3 = draw_glyph(80,34,85,1,4294372322);
+  0
+
+draw_check() =
+  a0 = draw_glyph(67,28,105,1,4294372322);
+  a1 = draw_glyph(72,34,105,1,4294372322);
+  a2 = draw_glyph(69,40,105,1,4294372322);
+  a3 = draw_glyph(67,46,105,1,4294372322);
+  a4 = draw_glyph(75,52,105,1,4294372322);
+  0
+
+draw_footer() =
+  a0 = draw_glyph(65,44,120,1,4294372322);
+  a1 = draw_glyph(88,50,120,1,4294372322);
+  a2 = draw_glyph(73,56,120,1,4294372322);
+  a3 = draw_glyph(79,62,120,1,4294372322);
+  a4 = draw_glyph(77,68,120,1,4294372322);
+  a5 = draw_glyph(32,74,120,1,4294372322);
+  a6 = draw_glyph(80,80,120,1,4294372322);
+  a7 = draw_glyph(73,86,120,1,4294372322);
+  a8 = draw_glyph(88,92,120,1,4294372322);
+  a9 = draw_glyph(69,98,120,1,4294372322);
+  a10 = draw_glyph(76,104,120,1,4294372322);
+  a11 = draw_glyph(83,110,120,1,4294372322);
+  0
+
+ui_init() =
+  a = native_set(2,1);
+  0
+ui_touch(x:I,y:I) =
+  run = inside(x,y,8,80,44,16) ? true -> native_set(1,1-native_get(1)) | false -> 0;
+  less = inside(x,y,58,80,44,16) ? true -> (
+    n = native_get(2);
+    native_set(2,n > 1 ? true -> n//2 | false -> 1)
+  ) | false -> 0;
+  more = inside(x,y,108,80,44,16) ? true -> (
+    n = native_get(2);
+    native_set(2,n < 16 ? true -> n*2 | false -> 16)
+  ) | false -> 0;
+  check = inside(x,y,8,100,144,16) ? true -> native_set(3,1-native_get(3)) | false -> 0;
+  0
+ui_frame() =
+  bg = native_clear(4280291851);
+  title = draw_title();
+  count = draw_number(native_get(2),126,4);
+  fp = draw_fps();
+  fps = draw_number(native_get(4),32,16);
+  ml = draw_ms();
+  ms = draw_number(native_get(5),98,16);
+  panel = native_fill(8,34,144,34,4282000406);
+  tick = native_get(0);
+  load = native_get(2);
+  colour = native_get(3) == 1 ? true -> 4294372322 | false -> 4290830160;
+  scene = fold(0,0..load-1,(_,i) -> native_fill(8+(tick*3+i*17)%136,36+(tick+i*7)%24,8,8,colour));
+  bar = native_fill(8,70,144,4,4282000406);
+  length = native_get(5)//10;
+  bright = native_fill(8,70,length < 144 ? true -> length | false -> 144,4,4290830160);
+  buttons = fold(0,0..2,(_,i) -> native_fill(8+i*50,80,44,16,4290830160));
+  run_label = native_get(1) == 1 ? true -> draw_stop() | false -> draw_run();
+  minus = draw_glyph(45,76,85,1,4280291851);
+  plus = draw_glyph(43,126,85,1,4280291851);
+  check_button = native_fill(8,100,144,16,4282000406);
+  check_label = draw_check();
+  box = native_fill(12,104,8,8,native_get(3) == 1 ? true -> 4290830160 | false -> 4280291851);
+  footer = draw_footer();
+  advance = native_get(1) == 1 ? true -> native_set(0,(tick+1)%100000) | false -> 0;
+  now = native_ms();
+  started = native_get(7);
+  baseline = started == 0 ? true -> native_set(7,now) | false -> 0;
+  frames = native_get(6)+1;
+  save_count = native_set(6,frames);
+  elapsed = now-native_get(7);
+  update = elapsed >= 1000 ? true -> (
+    a = native_set(4,frames*1000//elapsed);
+    b = native_set(6,0);
+    c = native_set(7,now);
+    0
+  ) | false -> 0;
+  0
