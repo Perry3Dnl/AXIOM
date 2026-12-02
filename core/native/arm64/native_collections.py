@@ -51,6 +51,51 @@ class ByteBuffer:
         for i in range(self.capacity%8):
             c.emit(0x39000000|(i<<10)|(19<<5)|21)
 
+    def sum_bytes_wide(self):
+        """64-byte unrolled reduction with four independent vector loads.
+        Each horizontal sum fits 16 bits; scalar accumulation is exact.
+        Full groups only, then full 16-byte vectors and scalar tail."""
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity//64);c.mov(21,0)
+        c.mov(23,0);c.mov(24,0);c.mov(25,0)
+        top=self.n.label()+"wide";tail=self.n.label()+"widetail"
+        c.branch(tail,"zero",20);c.mark(top)
+        for v in range(4):
+            c.emit(0x3CC10660|v) # LDR Qv,[X19],#16
+        for v in range(4):
+            c.emit(0x6E303800|(v<<5)|(v+4)) # UADDLV H(v+4),Vv.16B
+        for v,acc in enumerate((21,23,24,25)):
+            c.emit(0x0E023C00|((v+4)<<5)|22) # UMOV W22,V(v+4).H[0]
+            c.emit(0x8B000000|(22<<16)|(acc<<5)|acc)
+        c.emit(0xF1000694);c.branch(top,"cond",1)
+        c.mark(tail)
+        for acc in (23,24,25):
+            c.emit(0x8B000000|(acc<<16)|(21<<5)|21)
+        for _ in range((self.capacity%64)//16):
+            c.emit(0x3CC10660)
+            c.emit(0x6E303801)
+            c.emit(0x0E023C36)
+            c.emit(0x8B1602B5)
+        for i in range(self.capacity%16):
+            c.emit(0x39400000|(i<<10)|(19<<5)|22)
+            c.emit(0x8B1602B5)
+        return 21
+
+    def fill_wide(self,value):
+        """64-byte fill groups, with exact vector and scalar tails."""
+        direct.need(isinstance(value,int) and 0<=value<=255,"native byte fill")
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity//64);c.mov(21,value)
+        c.emit(0x4E010EA0)
+        top=self.n.label()+"widefill";tail=self.n.label()+"widefilltail"
+        c.branch(tail,"zero",20);c.mark(top)
+        for _ in range(4):c.emit(0x3C810660)
+        c.emit(0xF1000694);c.branch(top,"cond",1)
+        c.mark(tail)
+        for _ in range((self.capacity%64)//16):c.emit(0x3C810660)
+        for i in range(self.capacity%16):
+            c.emit(0x39000000|(i<<10)|(19<<5)|21)
+
     def sum_bytes_vector(self):
         """NEON UADDLV over 16 unsigned bytes; each block fits uint16.
         Accumulate into uint64 (capacity * 255 <= 2**38).
