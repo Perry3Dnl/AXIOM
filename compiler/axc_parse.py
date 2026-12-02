@@ -15,7 +15,7 @@ class Node:
         return f"{self.kind}{self.f}"
 
 TOKEN = re.compile(r'''
-  (?P<ws>[ \t\r\n]+) | (?P<comment>\#[^\n]*) |
+  (?P<ws>[ \t\r\n]+) | (?P<pin>(?<=[A-Za-z0-9_])\#[0-9a-f]+(?![A-Za-z0-9_])) | (?P<comment>\#[^\n]*) |
   (?P<int>[0-9]+) | (?P<text>"(?:[^"\\]|\\.)*") | (?P<char>'(?:[^'\\]|\\.)') |
   (?P<name>[A-Za-z_][A-Za-z0-9_]*) |
   (?P<sym>→|->|<-|\.\.|//|\+\+|==|!=|<=|>=|[-+*/%=;(),\[\]{}:.?|!@<>])
@@ -50,7 +50,8 @@ def lex(src, base=0):
         k = m.lastgroup
         if k not in ('ws', 'comment'):
             v = m.group()
-            if k == 'text': v = unescape(src, v[1:-1], pos + 1)
+            if k == 'pin': v = v[1:]
+            elif k == 'text': v = unescape(src, v[1:-1], pos + 1)
             elif k == 'char':
                 v = unescape(src, v[1:-1], pos + 1)
                 if len(v) != 1: raise CompileError(f"{where(src, pos)}: a character literal holds one character")
@@ -70,8 +71,11 @@ class Parser:
         self.no_colon = 0          # inside record literals ':' separates fields
         self.uses = []             # (path, pinned identity or None, [(name, local name, pos)], pos, token index of path)
         self.exports = set()       # exported definition and type names
+        self.headers = []          # Header, in source order (modules v2: alias => full.name#pin @E)
+        self.aliases = set()       # header alias names; 'alias.member' in a body or type is a qualified name
+        self.check_pins()
     # ---------------------------------------------------------- helpers
-    def peek(self, k=0): return self.t[self.i + k]
+    def peek(self, k=0): return self.t[min(self.i + k, len(self.t) - 1)]
     def at(self, v, k=0): return self.t[self.i + k][1] == v and self.t[self.i + k][0] in ('sym', 'kw')
     def err(self, msg, tok=None):
         tok = tok or self.peek()
@@ -82,10 +86,57 @@ class Parser:
             self.err(f"expected {v or kind!r}, found {tok[1] or 'end of file'!r}")
         self.i += 1
         return tok
+    # ---------------------------------------------------------- header (modules v2)
+    def check_pins(self):
+        """A '#' that touches the name before it ('perry.stats#9f2c…') is a module pin; it is allowed only
+        at the end of a module name in a header line. Anywhere else, say so (a comment needs a space)."""
+        t = self.t
+        for i, tok in enumerate(t):
+            if tok[0] != 'pin': continue
+            j = i - 1
+            while j >= 2 and t[j][0] == 'name' and t[j - 1][:2] == ('sym', '.'): j -= 2
+            if not (j >= 2 and t[j][0] == 'name' and t[j - 1][:2] == ('sym', '>') and t[j - 2][:2] == ('sym', '=')):
+                self.err(f"'#{tok[1]}' touches the name before it, so it reads as a module pin; pins belong only "
+                         f"at the end of a header line (alias => full.name#pin). For a comment, put a space before '#'", tok)
+    def at_header(self):
+        """alias => full.name …  ('=>' is '=' directly followed by '>'; the module name has a dot, which
+        no definition can start with, so 'main =>Out "x"' is still a definition)."""
+        t0, t1, t2, t3, t4 = (self.peek(k) for k in range(5))
+        return (t0[0] == 'name' and t1[:2] == ('sym', '=') and t2[:2] == ('sym', '>') and t2[2] == t1[2] + 1
+                and t3[0] == 'name' and t4[:2] == ('sym', '.'))
+    def header(self, seen_defs):
+        a = self.take(kind='name')
+        if seen_defs:
+            self.err("header lines (alias => full.name#pin) go at the top of the file, before the first definition", a)
+        if not NAME_PART.fullmatch(a[1]):
+            self.err(f"a header alias is lowercase letters, digits and '_', starting with a letter; '{a[1]}' is not", a)
+        if a[1] in self.aliases: self.err(f"alias '{a[1]}' is declared twice in the header", a)
+        self.take('='); self.take('>')
+        first = self.i; parts = [self.take(kind='name')]
+        while self.at('.'):
+            self.take('.'); parts.append(self.take(kind='name'))
+        for p in parts:
+            if not NAME_PART.fullmatch(p[1]):
+                self.err(f"each part of a module name is lowercase letters, digits and '_', starting with a letter; '{p[1]}' is not", p)
+        name = '.'.join(p[1] for p in parts)
+        if any(h.name == name for h in self.headers): self.err(f"module {name} is named twice in the header", parts[0])
+        pin = None
+        if self.peek()[0] == 'pin':
+            pin = self.take()
+            if not 12 <= len(pin[1]) <= 64:
+                self.err(f"a pin is 12 to 64 lowercase hex digits; '#{pin[1]}' has {len(pin[1])}", pin)
+        last = self.i - 1
+        effects = []
+        while (self.at('@') or self.at('>')) and self.peek(1)[0] == 'name':
+            e = self.take(); effects.append(e[1] + self.take(kind='name')[1])
+        self.aliases.add(a[1])
+        self.headers.append(Header(a[1], name, pin[1] if pin else None, effects, a[2], first, last))
     # ---------------------------------------------------------- program
     def program(self):
         defs, types = [], {}
         while self.peek()[0] != 'eof':
+            if self.at_header():
+                self.header(bool(defs or types)); continue
             # module forms; 'use' and 'export' are words only in these positions, never reserved
             if self.peek()[:2] == ('name', 'use') and self.peek(1)[0] == 'text':
                 self.use(); continue
@@ -163,6 +214,8 @@ class Parser:
             self.take('}')
             return ('RecT', tuple(fields))
         n = self.take(kind='name')[1]
+        if n in self.aliases and self.at('.') and self.peek(1)[0] == 'name':
+            self.take('.'); n = n + '.' + self.take()[1]               # alias.Type
         if self.at('['):
             self.take('['); inner = self.type_(); self.take(']')
             t = ('SeqT', n, inner)
@@ -304,7 +357,8 @@ class Parser:
                 t = self.take('['); i = self.expr(); self.take(']'); e = Node('index', t[2], a=e, i=i)
             elif self.at('as'):
                 t = self.take('as'); e = Node('as', t[2], a=e, t=self.type_())
-            elif self.at(':') and self.no_colon == 0 and self.peek(1)[0] == 'name' and self.peek(1)[1][0].isupper():
+            elif self.at(':') and self.no_colon == 0 and self.peek(1)[0] == 'name' and (self.peek(1)[1][0].isupper()
+                    or (self.peek(1)[1] in self.aliases and self.peek(2)[:2] == ('sym', '.'))):
                 t = self.take(':'); e = Node('assert', t[2], a=e, t=self.type_())
             else:
                 return e
@@ -356,6 +410,22 @@ class Parser:
             return Node('write', pos, dev=dev[1], target=target, value=self.expr_noarm())
         if k == 'name':
             self.i += 1
+            if v in self.aliases and self.at('.') and self.peek(1)[0] == 'name':
+                self.take('.'); v = v + '.' + self.take()[1]           # alias.member: a qualified name
+                if self.at('.') and self.peek(1)[0] == 'name' and self.peek(2)[:2] == ('sym', '('):
+                    self.err(f"'{v}.{self.peek(1)[1]}': a qualified name is alias.member, one dot; "
+                             f"declare the module you mean in the header and use its alias")
+                if self.at('('): return Node('call', pos, fn=v, args=self.args())
+                return Node('name', pos, name=v)
+            if self.at('.') and self.peek(1)[0] == 'name' and (self.peek(2)[:2] == ('sym', '(') or
+                    (self.peek(2)[:2] == ('sym', '.') and self.peek(3)[0] == 'name' and self.peek(4)[:2] == ('sym', '('))):
+                j = self.i; parts = [v]
+                while self.t[j][:2] == ('sym', '.') and self.t[j + 1][0] == 'name': parts.append(self.t[j + 1][1]); j += 2
+                full = '.'.join(parts)
+                self.err(f"'{full}(…)': only a header alias can be called with a dot, and '{v}' is not one. "
+                         f"Outside code is reached through a header line at the top of the file, e.g. "
+                         f"'{parts[-2]} => {'.'.join(parts[:-1])}#…', then written as '{parts[-2]}.{parts[-1]}(…)' "
+                         f"(the compiler prints the exact line with its pin)")
             if self.at('('):
                 if v in ('enc', 'dec'):
                     self.take('('); rep = self.take(kind='name')[1]; self.take(',')
@@ -386,6 +456,15 @@ class Parser:
             self.take(','); items.append(self.expr())
         self.take(']')
         return Node('seq', t[2], items=items)
+
+NAME_PART = re.compile(r'[a-z][a-z0-9_]*')
+
+class Header:
+    """One header line: alias => full.name#pin @E… . first/last are the token indexes of the module name
+    and pin (identity replaces them by the named module's identity)."""
+    __slots__ = ('alias', 'name', 'pin', 'effects', 'pos', 'first', 'last')
+    def __init__(self, alias, name, pin, effects, pos, first, last):
+        self.alias, self.name, self.pin, self.effects, self.pos, self.first, self.last = alias, name, pin, effects, pos, first, last
 
 def parse(src):
     return Parser(src).program()

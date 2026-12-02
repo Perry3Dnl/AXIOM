@@ -247,6 +247,8 @@ Distribution note: the result is not uniform over all valid passwords (positions
 14. Module identity is syntactic (§14 M2). A semantic identity (normalized definitions: alpha-renaming, definition order, or a hash of the checked signature plus the body's engine code) is needed before modules are exchanged between AXIOM instances by identity. Whether the identity should also name the language/compiler version is open.
 
 ## 14. Modules
+**Modules v2 (2026-12-02, `docs/proposals/modules-v2.md`)** is the current form: a module has a global full name (`std.stats` = `std/stats.axc` under a module root: `--path=DIR`, `AXIOM_PATH`, bundled `compiler/modules/`); a file names what it uses in header lines at the top, `stats => std.stats#45fc4585c10e206f @E…`, with the pin required and the effects exactly those of the exports used; the body writes `stats.mean_of(xs)` and `p:stats.Summary`. The compiler prints the correct header when a pin or effect is missing or wrong, and unknown names are errors listing the closest real names. `axc.py --interface std` prints a whole namespace; `axc.py --modules` lists every module. The `use "path"` form below still works and may be mixed in while migrating. Signatures, `export`, identity and the rules below apply to both forms.
+
 A module is one source file. Capabilities written in AXIOM are defined once and used from other files; linking is static and happens in the compiler, so engine format 2 is unchanged.
 
 ```text
@@ -283,6 +285,6 @@ Evidence (Linux, 2026-12-01): `compiler/tests/run_module_tests.py` (28 cases: th
 Known limits (implementer's choices, changeable):
 - **M1** Exported definitions cannot take function values: there is no syntax for a function domain yet. Private definitions still can.
 - **M2** Identity is token-level, not semantic: renaming a local variable or reordering definitions changes it. The compiler version is not part of identity, so a change in the compiler's meaning of a construct does not change it either.
-- **M3** No re-export, no qualified names (`stats.mean_of`), no wildcard import; paths are relative files only (no search path, no registry, no fetching by identity).
+- **M3** No re-export, no wildcard import. Qualified names and a search path (module roots) exist in modules v2; there is still no fetching by identity.
 - **M4** Compiling a program checks the exports it uses; unused exports are checked by `--interface`.
 - **M5** Linking is static source inclusion: there are no separately compiled module binaries, and an engine program carries no record of which modules it was built from.

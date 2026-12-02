@@ -49,7 +49,7 @@ one(t:Text) = p = split(t, '|'); ls = [line(x) | x <- split(p[1], ';'), len(word
 gen(t:Text) = n = num(t); ls = certify(n, 64); enc(BoolText, proves(n, ls)) ++ " " ++ enc(Dec, len(ls))
 main = >Out join([(t ? _ → (len(split(t, '|')) == 2 ? true → one(t) | false → gen(t))) ++ "\\n"
                   | t <- split(@In.line, ',')], "")
-''' % ((EX / "pratt.axc").as_posix(), (ROOT / "compiler/lib/text.axc").as_posix())
+''' % ((EX / "pratt.axc").as_posix(), (ROOT / "compiler/modules/std/text.axc").as_posix())
 PRATT_CASES = [
     ("1000003 | 1000003 2 2 3 166667; 166667 2 2 167 499", "true"),      # a valid certificate
     ("1000003 | 1000003 3 2 3 166667; 166667 2 2 167 499", "false"),     # 3 does not have order n-1

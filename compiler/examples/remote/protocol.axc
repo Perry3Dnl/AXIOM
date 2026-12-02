@@ -6,23 +6,23 @@
 #   reply        "A <id> <kind> <args> = <answer>"     e.g. "A 7 F 91 = ok 7 13"
 #   certificate  "C <id> <m> <a> <q1> ... <qk>"        one Pratt line (pratt.axc), sent before its reply
 # The reply repeats the request, so the requester can check the answer against what it asked.
-use "../../lib/text.axc" (words, repeat)
+text => std.text#947c1553f9400ebd
 use "pratt.axc" (Line, certify, proves)
 
 export Req = {id:N, kind:Text, args:Seq[N]}
 
 export record_size() : N = 128
 export schema() : Bytes = enc(Utf8, "AXIOM-COMPUTE-01")
-export pad(t:Text) : Text !Range = need len(t) <= 128 !Range; t ++ repeat(" ", 128 - len(t))
+export pad(t:Text) : Text !Range = need len(t) <= 128 !Range; t ++ text.repeat(" ", 128 - len(t))
 
 num(w:Text) = dec(Dec, w) as N
 export show_req(r:Req) : Text = enc(Dec, r.id) ++ " " ++ r.kind ++ join([" " ++ enc(Dec, a) | a <- r.args], "")
 export parse_req(t:Text) : Req !Parse !Range =
-  w = words(t);
+  w = text.words(t);
   need len(w) >= 3 !Parse;
   {id: num(w[0]), kind: w[1], args: [num(w[i]) | i <- 2..len(w) - 1]}
 # A batch on one line: "7 F 91; 8 R 50; 9 G 240 46"
-export parse_batch(t:Text) : Seq[Req] !Parse !Range = [parse_req(p) | p <- split(t, ';'), len(words(p)) > 0]
+export parse_batch(t:Text) : Seq[Req] !Parse !Range = [parse_req(p) | p <- split(t, ';'), len(text.words(p)) > 0]
 
 # ---------------------------------------------------------------- tasks (worker side)
 # Each task is chosen so that checking an answer costs far less than finding it.
@@ -108,8 +108,8 @@ sent_has(sent:Seq[Req], q:Req) = len([s | s <- sent, show_req(s) == show_req(q)]
 assess(sent:Seq[Req], seen:Seq[Text], certs:Seq[Got], t:Text) =
   halves = split(t, '=');
   need len(halves) == 2 !Parse;
-  left = words(halves[0]);
-  ans = words(halves[1]);
+  left = text.words(halves[0]);
+  ans = text.words(halves[1]);
   need len(left) >= 4 and left[0] == "A" and len(ans) >= 1 !Parse;
   q = parse_req(join([left[i] | i <- 1..len(left) - 1], " "));
   need sent_has(sent, q) !Unasked;
@@ -123,14 +123,14 @@ export examine(sent:Seq[Req], seen:Seq[Text], certs:Seq[Got], t:Text) : Text =
     | !_ → "INVALID   malformed reply: " ++ t
 # The request a reply answers, as text ("" when it is not a reply).
 key(t:Text) =
-  left = words(split(t, '=')[0]);
+  left = text.words(split(t, '=')[0]);
   need len(left) >= 4 and left[0] == "A" !Parse;
   show_req(parse_req(join([left[i] | i <- 1..len(left) - 1], " ")))
 export answered(t:Text) : Text = key(t) ? s → s | !_ → ""
 
 # ---------------------------------------------------------------- whole records
 request_of(t:Text) =
-  w = words(t);
+  w = text.words(t);
   need len(w) >= 4 and w[0] == "Q" !Parse;
   parse_req(join([w[i] | i <- 1..len(w) - 1], " "))
 # The worker's records for a received request record, padded. Never fails. When a record does not fit,
@@ -141,10 +141,10 @@ export worker_records(m:Bytes, steps:N) : Seq[Text] =
   rs = request_of(t) ? q → replies(q, steps) | !_ → ["A ? = malformed"];
   last = fold("A ? = malformed", rs, (a, r) -> r);
   chosen = fits(rs) ? true → rs | false → [split(last, '=')[0] ? x → x ++ "= prime" | !_ → last];
-  [(pad(r) ? p → p | !_ → "A ? = too long" ++ repeat(" ", 114)) | r <- chosen]
+  [(pad(r) ? p → p | !_ → "A ? = too long" ++ text.repeat(" ", 114)) | r <- chosen]
 # A certificate record, or !Parse.
 export cert_of(t:Text) : Got !Parse !Range =
-  w = words(t);
+  w = text.words(t);
   need len(w) >= 4 and w[0] == "C" !Parse;
   {id: num(w[1]), l: {m: num(w[2]), a: num(w[3]), qs: [num(w[k]) | k <- 4..len(w) - 1]}}
-export text_of(m:Bytes) : Text = dec(Utf8, m) ? t → join(words(t), " ") | !_ → "(not UTF-8)"
+export text_of(m:Bytes) : Text = dec(Utf8, m) ? t → join(text.words(t), " ") | !_ → "(not UTF-8)"

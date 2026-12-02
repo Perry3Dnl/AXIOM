@@ -107,9 +107,9 @@ def main():
         f = HERE / "modules" / "report.axc"
         r = subprocess.run([sys.executable, "-I", str(AXC), str(f), "--at=6:1"], capture_output=True, text=True)
         cs = {c["name"]: c for c in json.loads(r.stdout)["callables"]}
-        check("imported functions show their use path and declared signature",
-              cs["mean_of"]["from"].endswith("stats.axc") and cs["mean_of"]["declared"] == {"fails": ["Empty"], "effects": []}
-              and "rep" in cs and mod.count("repeat as rep") == 1, cs.get("mean_of"))
+        check("header-module functions show as alias.member, with their full name and declared signature",
+              cs["stats.mean_of"]["from"] == "std.stats" and cs["stats.mean_of"]["declared"] == {"fails": ["Empty"], "effects": []}
+              and "text.repeat" in cs and mod.count("text.repeat(") == 1, cs.get("stats.mean_of"))
 
         # The registry's builtin signatures must agree with what the compiler infers for a call.
         sample = {"N": "1", "I": "0 - 1", "Text": '"Out"', "Bytes": 'enc(Utf8, "a")'}

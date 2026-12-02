@@ -1,0 +1,196 @@
+"""Modules v2 (docs/proposals/modules-v2.md): full names, header lines `alias => full.name#pin @E`,
+qualified names `alias.member`, required pins, exact header effects, closest-name errors, and
+`--interface NAME` / `--modules`. Cheap and local: a few seconds, no display, no network.
+Usage: python3 test_modules_v2.py [path/to/axiom-host]   (with a host, programs also run)
+Each case writes a module root and a program into a fresh temporary directory."""
+import os, re, subprocess, sys, tempfile
+here = os.path.dirname(os.path.abspath(__file__))
+axc = os.path.join(here, '..', 'axc.py')
+host = sys.argv[1] if len(sys.argv) > 1 else None
+results = []
+
+def check(name, cond, detail=''):
+    results.append(cond); print(f"{name}: {'PASS' if cond else 'FAIL'}{'' if cond else '  ' + detail}")
+
+def tree(files, d=None):
+    d = d or tempfile.mkdtemp()
+    for rel, src in files.items():
+        p = os.path.join(d, rel); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f: f.write(src)
+    return d
+
+def axc_run(*args, env=None):
+    e = dict(os.environ); e.pop('AXIOM_PATH', None); e.update(env or {})
+    return subprocess.run([sys.executable, '-I', axc, *args], capture_output=True, text=True, env=e)
+
+def build(d, prog='p.axc', roots=('lib',), env=None):
+    out = os.path.join(d, 'p.axiom')
+    r = axc_run(os.path.join(d, prog), '-o', out, *[f'--path={os.path.join(d, x)}' for x in roots], env=env)
+    return r, out
+
+def run(out, stdin=''):
+    return subprocess.run([host, out], input=stdin, capture_output=True, text=True).stdout if host else None
+
+def suggested_header(stderr):
+    """The block after 'Replace the header with:' in a header error."""
+    return stderr.split('Replace the header with:\n', 1)[1].strip() if 'Replace the header with:' in stderr else None
+
+def fix_header(d, prog, stderr):
+    """Do what an AI would: replace the program's header lines with the compiler's suggestion."""
+    p = os.path.join(d, prog); src = open(p, encoding='utf-8').read().split('\n')
+    keep = [l for l in src if not re.match(r'^[a-z][a-z0-9_]* => ', l)]
+    first = next(i for i, l in enumerate(src) if re.match(r'^[a-z][a-z0-9_]* => ', l))
+    lead = [l for l in src[:first] if not re.match(r'^[a-z][a-z0-9_]* => ', l)]
+    with open(p, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lead + suggested_header(stderr).split('\n') + keep[len(lead):]))
+
+MATH = {'lib/acme/math.axc': 'export Pair = {a:I, b:I}\n'
+                             'export twice(x:I) : I = 2 * x\n'
+                             'export swap(p:Pair) : Pair = {a: p.b, b: p.a}\n'
+                             'helper(x:I) = x + 1\n'
+                             'export loud(t:Text) : Unit !Io >Out = >Out t\n'}
+
+# ---------------------------------------------------------------- pins are required and supplied by the compiler
+d = tree(dict(MATH, **{'p.axc': 'm => acme.math\nmain = >Out enc(Dec, m.twice(21)) ++ "\\n"\n'}))
+r, out = build(d)
+line = suggested_header(r.stderr) or ''
+check('missing pin is an error', r.returncode == 1 and 'acme.math has no pin (a pin is required)' in r.stderr, r.stderr)
+check('error prints the line to copy', re.fullmatch(r'm => acme\.math#[0-9a-f]{16}', line) is not None, r.stderr)
+ident = axc_run('--interface', 'acme.math', f'--path={os.path.join(d, "lib")}').stdout.split('\n')[0].split()[-1]
+check('printed pin is a prefix of the identity --interface reports', line.endswith('#' + ident[:16]), f"{line} / {ident}")
+fix_header(d, 'p.axc', r.stderr)
+r, out = build(d)
+check('copying the printed line compiles', r.returncode == 0, r.stderr)
+if host: check('program runs', run(out) == '42\n', repr(run(out)))
+
+# a full 64-digit pin, and a 12-digit one, are accepted; 11 digits are not
+for k, ok in ((64, True), (12, True), (11, False)):
+    tree({'p.axc': f'm => acme.math#{ident[:k]}\nmain = >Out enc(Dec, m.twice(1))\n'}, d)
+    r, _ = build(d)
+    check(f'pin of {k} hex digits {"accepted" if ok else "rejected"}', (r.returncode == 0) == ok, r.stderr)
+
+# ---------------------------------------------------------------- switching out the module is caught
+good = f'm => acme.math#{ident[:16]}\nmain = >Out enc(Dec, m.twice(21)) ++ "\\n"\n'
+tree({'p.axc': good}, d)
+tree({'lib/acme/math.axc': MATH['lib/acme/math.axc'].replace('2 * x', 'x + x')}, d)
+r, _ = build(d)
+check('changed module breaks the pin', r.returncode == 1 and 'acme.math is not the module that was pinned' in r.stderr
+      and f'#{ident[:16]}' in r.stderr, r.stderr)
+tree(MATH, d)
+check('restored module matches the pin again', build(d)[0].returncode == 0)
+# layout and comments do not change identity
+tree({'lib/acme/math.axc': '# a comment\n' + MATH['lib/acme/math.axc'].replace('2 * x', '2   *   x')}, d)
+check('layout and comments keep the identity', build(d)[0].returncode == 0, build(d)[0].stderr)
+
+# a dependency's change reaches every module above it (the pin covers everything below)
+d2 = tree({'lib/acme/base.axc': 'export one() : I = 1\n',
+           'lib/acme/top.axc': 'b => acme.base#PIN\nexport two() : I = b.one() + b.one()\n',
+           'p.axc': 't => acme.top\nmain = >Out enc(Dec, t.two())\n'})
+r = axc_run('--interface', 'acme.top', f'--path={os.path.join(d2, "lib")}')
+base_line = suggested_header(r.stderr)
+tree({'lib/acme/top.axc': base_line + '\nexport two() : I = b.one() + b.one()\n'}, d2)
+r, _ = build(d2); fix_header(d2, 'p.axc', r.stderr)
+check('two-level program compiles once pinned', build(d2)[0].returncode == 0, build(d2)[0].stderr)
+tree({'lib/acme/base.axc': 'export one() : I = 2 - 1\n'}, d2)
+r = axc_run('--interface', 'acme.top', f'--path={os.path.join(d2, "lib")}')
+check('changing the lower module breaks the middle pin', r.returncode == 1 and 'acme.base is not the module that was pinned' in r.stderr, r.stderr)
+
+# ---------------------------------------------------------------- effects are visible and exact
+pin = ident[:16]
+for header, used, frag in (
+        (f'm => acme.math#{pin}', 'm.loud("hi")', 'the exports used have >Out'),
+        (f'm => acme.math#{pin} >Out', 'm.loud("hi")', None),
+        (f'm => acme.math#{pin} >Out', '>Out enc(Dec, m.twice(2))', 'no export used has >Out'),
+        (f'm => acme.math#{pin} @Net >Out', 'm.loud("hi")', 'no export used has @Net')):
+    tree({'p.axc': f'{header}\nmain = {used}\n'}, d)
+    r, _ = build(d)
+    if frag is None: check(f'header "{header[-12:]}" with {used} compiles', r.returncode == 0, r.stderr)
+    else:
+        check(f'header effects checked: {frag}', r.returncode == 1 and frag in r.stderr, r.stderr)
+        fix_header(d, 'p.axc', r.stderr)
+        check(f'  ... and the printed header fixes it', build(d)[0].returncode == 0, build(d)[0].stderr)
+
+# ---------------------------------------------------------------- unknown names: hard errors with the closest real names
+def expect(name, files, *frags, roots=('lib',)):
+    dd = tree(dict(MATH, **files))
+    r, _ = build(dd, roots=roots)
+    check(name, r.returncode == 1 and all(f in r.stderr for f in frags), r.stderr.strip())
+P = f'm => acme.math#{pin}\n'
+expect('unknown module: closest names', {'p.axc': f'm => acme.maht#{pin}\nmain = >Out "x"\n'},
+       'no module named acme.maht', 'Did you mean: acme.math?')
+expect('unknown namespace: lists namespaces', {'p.axc': f'm => zzz.math#{pin}\nmain = >Out "x"\n'},
+       'There is no namespace zzz', 'acme')
+expect('unknown export: closest names and the export list', {'p.axc': P + 'main = >Out enc(Dec, m.twcie(1))\n'},
+       "acme.math has no export 'twcie'", 'Did you mean: twice?', 'Its exports: Pair, loud, swap, twice')
+expect('private definition named', {'p.axc': P + 'main = >Out enc(Dec, m.helper(1))\n'}, "'helper' is private to acme.math")
+expect('type used as a value', {'p.axc': P + 'main = >Out enc(Dec, m.Pair)\n'}, 'acme.math.Pair is a type')
+expect('unqualified use of an export', {'p.axc': P + 'main = >Out enc(Dec, twice(1))\n'},
+       "'twice' is not defined in this file", 'write m.twice')
+expect('full name in a body', {'p.axc': P + 'main = >Out enc(Dec, acme.math.twice(1))\n'},
+       "only a header alias can be called with a dot", "'math => acme.math#…'")
+expect('unused header line', {'p.axc': P + 'main = >Out "x"\n'}, "'m => acme.math' is not used; remove the line")
+expect('header after a definition', {'p.axc': 'f = 1\n' + P + 'main = >Out "x"\n'}, 'header lines (alias => full.name#pin) go at the top')
+expect('alias shadowed by a local name', {'p.axc': P + 'f(m:I) = m.twice(m)\nmain = >Out "x"\n'}, "hides the header alias 'm'")
+expect('alias equal to a definition', {'p.axc': P + 'm = 1\nmain = >Out enc(Dec, m.twice(1))\n'}, "both defined here and a header alias")
+expect('alias equal to a built-in', {'p.axc': f'sum => acme.math#{pin}\nmain = >Out "x"\n'}, "built-in capability")
+expect('alias declared twice', {'p.axc': P + P + 'main = >Out "x"\n'}, "declared twice")
+expect('pin outside a header', {'p.axc': P + 'main = >Out enc(Dec, m.twice(1))\nx = y#cafe00\n'}, "reads as a module pin")
+expect('upper-case module part', {'p.axc': f'm => acme.Math#{pin}\nmain = >Out "x"\n'}, "each part of a module name is lowercase")
+d3 = tree(dict(MATH, **{'other/acme/math.axc': 'export twice(x:I) : I = x\n', 'p.axc': P + 'main = >Out enc(Dec, m.twice(1))\n'}))
+r, _ = build(d3, roots=('lib', 'other'))
+check('same full name in two roots is an error', r.returncode == 1 and 'found in more than one module root' in r.stderr, r.stderr)
+d4 = tree({'lib/acme/a.axc': f'b => acme.b#{"0" * 16}\nexport fa() : I = b.fb()\n',
+           'lib/acme/b.axc': f'a => acme.a#{"0" * 16}\nexport fb() : I = a.fa()\n', 'p.axc': f'a => acme.a#{"0" * 16}\nmain = >Out enc(Dec, a.fa())\n'})
+r, _ = build(d4)
+check('cycle through headers rejected', r.returncode == 1 and 'cycle' in r.stderr, r.stderr)
+
+# ---------------------------------------------------------------- types, records, and main = >Out still a definition
+tree({'p.axc': P + 'main =>Out enc(Dec, (m.swap({a: 1, b: 2}) : m.Pair).a)\n'}, d)
+r, out = build(d)
+check('alias.Type in a type position; "main =>Out" is still a definition', r.returncode == 0, r.stderr)
+if host: check('  ... runs', run(out) == '2', repr(run(out)))
+tree({'p.axc': P + 'first(p:m.Pair) : I = p.a\nmain = >Out enc(Dec, first({a: 7, b: 8}))\n'}, d)
+r, out = build(d)
+check('alias.Type as a parameter domain', r.returncode == 0, r.stderr)
+if host: check('  ... runs', run(out) == '7', repr(run(out)))
+
+# ---------------------------------------------------------------- only what is used is compiled in
+# The same program over the full module and over a module holding only `twice` compiles to the same bytes.
+prog = 'main = x = len(@In.line); >Out enc(Dec, m.twice(x))\n'
+tree({'p.axc': P + prog}, d)
+r1, out1 = build(d)
+d5 = tree({'lib/acme/math.axc': 'export twice(x:I) : I = 2 * x\n', 'p.axc': 'm => acme.math\n' + prog})
+r, _ = build(d5); fix_header(d5, 'p.axc', r.stderr)
+r2, out2 = build(d5)
+check('unused exports are not compiled in', r1.returncode == 0 and r2.returncode == 0
+      and open(out1, 'rb').read() == open(out2, 'rb').read(), r1.stderr + r2.stderr)
+
+# ---------------------------------------------------------------- roots: --path, AXIOM_PATH, bundled
+tree({'p.axc': P + 'main = >Out enc(Dec, m.twice(3))\n'}, d)
+r = axc_run(os.path.join(d, 'p.axc'), '-o', os.path.join(d, 'p.axiom'), env={'AXIOM_PATH': os.path.join(d, 'lib')})
+check('AXIOM_PATH is a module root', r.returncode == 0, r.stderr)
+r = axc_run(os.path.join(d, 'p.axc'), '-o', os.path.join(d, 'p.axiom'))
+check('without a root the module is not found', r.returncode == 1 and 'no module named acme.math' in r.stderr, r.stderr)
+r = axc_run('--interface', 'std')
+check('--interface std prints every std module', r.returncode == 0 and '  name std.stats' in r.stdout and '  name std.text' in r.stdout
+      and re.search(r'  header stats => std\.stats#[0-9a-f]{16}', r.stdout) is not None, r.stdout + r.stderr)
+r = axc_run('--interface', 'acme', f'--path={os.path.join(d, "lib")}')
+check('--interface shows effects to add', 'add the effects of the exports you use: >Out' in r.stdout and 'export loud(t:Text) : Unit !Io >Out' in r.stdout, r.stdout + r.stderr)
+r = axc_run('--interface', 'sdt')
+check('--interface unknown namespace suggests', r.returncode == 1 and 'Did you mean: std?' in r.stderr, r.stderr)
+r = axc_run('--modules', f'--path={os.path.join(d, "lib")}')
+check('--modules lists every module', all(n in r.stdout for n in ('acme.math', 'std.stats', 'std.text', 'perry.ginor')), r.stdout)
+
+# ---------------------------------------------------------------- legacy use still works, also of a v2 module
+tree({'p.axc': 'use "lib/acme/math.axc" (twice)\nmain = >Out enc(Dec, twice(5))\n'}, d)
+r, out = build(d)
+check('legacy use still compiles', r.returncode == 0, r.stderr)
+if host: check('  ... runs', run(out) == '10', repr(run(out)))
+
+# ---------------------------------------------------------------- bundled modules pin each other correctly
+for n in ('std.text', 'std.stats', 'perry.ginor'):
+    r = axc_run('--interface', n)
+    check(f'bundled {n} checks', r.returncode == 0, r.stderr)
+
+print(f"{sum(results)}/{len(results)} passed")
+sys.exit(0 if all(results) else 1)
