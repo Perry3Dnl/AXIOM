@@ -23,15 +23,18 @@ jobs:
       - name: Build unchanged interpreter for comparison only
         run: make -C axiom_adapter axiom-host
       - name: Verify direct machine code and standalone execution
-        run: timeout 120 python3 core/native/arm64/test_direct.py
+        run: timeout 120 python3 core/native/arm64/test_rational.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: axiom-direct-arm64
-          retention-days: 3
+          retention-days: 1
           path: |
             core/native/arm64/out/arithmetic.elf
             core/native/arm64/out/arithmetic.axiom
             core/native/arm64/out/arithmetic-disassembly.txt
             core/native/arm64/out/arithmetic-elf.txt
             core/native/arm64/out/arithmetic-syscalls.txt
+            core/native/arm64/out/rational-0.elf
+            core/native/arm64/out/rational-disassembly.txt
+            core/native/arm64/out/rational-syscalls.txt
