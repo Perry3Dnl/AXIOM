@@ -130,9 +130,9 @@ typedef struct {
     SSL *ssl;
 #endif
 } Conn;
-static int wait_sock(Sock s, int writing, uint64_t end) {   /* 1 ready, 0 timeout or error */
+static int wait_sock(Sock s, int writing, uint64_t end) {   /* 1 ready, 0 timeout, -1 error */
 #ifndef _WIN32
-    if (s<0 || s>=FD_SETSIZE) return 0;
+    if (s<0 || s>=FD_SETSIZE) return -1;
 #endif
     uint64_t now=now_ms(); if (now>=end) return 0;
     uint64_t ms=end-now; struct timeval tv; tv.tv_sec=(long)(ms/1000); tv.tv_usec=(long)((ms%1000)*1000);
@@ -143,7 +143,8 @@ static int wait_sock(Sock s, int writing, uint64_t end) {   /* 1 ready, 0 timeou
     int nfds=s+1;
 #endif
     int r=select(nfds,writing?NULL:&set,writing?&set:NULL,&errs,&tv);
-    return r>0 && FD_ISSET(s,&set);
+    if (r==0) return 0;            /* the time is up (Windows may wake a tick early: still a timeout) */
+    return r>0 && FD_ISSET(s,&set) ? 1 : -1;
 }
 /* Resolve and connect within the deadline: 1 ok, 0 I/O. */
 static int tcp_connect(const char *host, unsigned port, uint64_t end, Sock *out) {
@@ -159,7 +160,7 @@ static int tcp_connect(const char *host, unsigned port, uint64_t end, Sock *out)
         if (!nonblock(s,1)) { close_sock(s); continue; }
         int r=connect(s,a->ai_addr,(int)a->ai_addrlen);
         if (r!=0) {
-            if (!would_block() || !wait_sock(s,1,end)) { close_sock(s); continue; }
+            if (!would_block() || wait_sock(s,1,end)<=0) { close_sock(s); continue; }
             int err=0; socklen_t len=sizeof err;
             if (getsockopt(s,SOL_SOCKET,SO_ERROR,(char*)&err,&len)!=0 || err) { close_sock(s); continue; }
         }
@@ -178,7 +179,7 @@ static int raw_send(Sock s, const unsigned char *p, size_t n, uint64_t end) {
         ssize_t k=send(s,p,(size_t)chunk,MSG_NOSIGNAL);
 #endif
         if (k>0) { p+=k; n-=(size_t)k; continue; }
-        if (k<0 && would_block() && wait_sock(s,1,end)) continue;
+        if (k<0 && would_block() && wait_sock(s,1,end)>0) continue;
         return 0;
     }
     return 1;
@@ -194,7 +195,8 @@ static long raw_recv(Sock s, unsigned char *p, size_t cap, uint64_t end) {
 #endif
         if (k>=0) return (long)k;
         if (!would_block()) return -1;
-        if (!wait_sock(s,0,end)) return now_ms()>=end ? -3 : -1;
+        int w=wait_sock(s,0,end);
+        if (w<=0) return w==0 ? -3 : -1;
     }
 }
 
@@ -216,8 +218,8 @@ static SSL_CTX *tls_ctx(void) {
 /* Wait for what OpenSSL asked for after a WANT_READ / WANT_WRITE. */
 static int tls_wait(Conn *c, int r, uint64_t end) {
     int e=SSL_get_error(c->ssl,r);
-    if (e==SSL_ERROR_WANT_READ) return wait_sock(c->s,0,end);
-    if (e==SSL_ERROR_WANT_WRITE) return wait_sock(c->s,1,end);
+    if (e==SSL_ERROR_WANT_READ) return wait_sock(c->s,0,end)>0;
+    if (e==SSL_ERROR_WANT_WRITE) return wait_sock(c->s,1,end)>0;
     return 0;
 }
 static int tls_start(Conn *c, const char *host, uint64_t end) {
