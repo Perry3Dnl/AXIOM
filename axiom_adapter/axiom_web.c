@@ -698,7 +698,7 @@ static int plain_value(const unsigned char *p, size_t n) {
 static int rd_headers(Rd *r, WBuf *head) {
     size_t count; if (!rd_u16(r,&count) || count>100) return 0;
     for (size_t i=0;i<count;i++) {
-        size_t nn, vn; const unsigned char *np, *vp;
+        size_t nn=0, vn=0; const unsigned char *np=NULL, *vp=NULL;
         if (!rd_u16(r,&nn) || !rd_bytes(r,nn,&np) || !rd_u16(r,&vn) || !rd_bytes(r,vn,&vp)) return 0;
         if (!is_token(np,nn) || !plain_value(vp,vn)) return 0;
         wput(head,np,nn); wputs(head,": "); wput(head,vp,vn); wputs(head,"\r\n");
@@ -719,7 +719,7 @@ static int dhmp_exchange(const Url *u, const AxDmPeer *peer, const AxHttpRequest
     int k=ax_dm_call(peer,m.p,m.n,&ans,&an,open_ms,rq->timeout_ms);
     free(m.p);
     if (k!=AX_DM_OK) return k==AX_DM_NO_PEER ? AX_DM_NO_PEER : k==AX_DM_RANGE ? -2 : 0;
-    Rd r={ans,ans+an}; const unsigned char *tag, *body; size_t status, bn; WBuf head={NULL,0,0,1};
+    Rd r={ans,ans+an}; const unsigned char *tag=NULL, *body=NULL; size_t status=0, bn=0; WBuf head={NULL,0,0,1};
     int ok = rd_bytes(&r,2,&tag) && tag[0]=='A' && tag[1]==1 && rd_u16(&r,&status) && status>=100 && status<=999
           && rd_headers(&r,&head) && rd_u32(&r,&bn) && rd_bytes(&r,bn,&body) && r.p==r.end && bn<=MAX_BODY;
     if (!ok) { free(ans); free(head.p); return -4; }
@@ -778,10 +778,10 @@ int ax_web_serve(void *context, unsigned timeout_ms, AxServed *out) {
     uint64_t end=now_ms()+timeout_ms;
     for (;;) {
         uint64_t now=now_ms(); if (now>=end) return -3;
-        uint32_t id; unsigned char *msg; size_t n;
+        uint32_t id=0; unsigned char *msg=NULL; size_t n=0;
         int k=ax_dm_serve((unsigned)(end-now),&id,&msg,&n);
         if (k!=AX_DM_OK) return k==AX_DM_TIMEOUT ? -3 : 0;
-        Rd r={msg,msg+n}; const unsigned char *tag, *mp, *up, *bp; unsigned char ml; size_t un, bn; WBuf head={NULL,0,0,1};
+        Rd r={msg,msg+n}; const unsigned char *tag=NULL, *mp=NULL, *up=NULL, *bp=NULL; unsigned char ml; size_t un=0, bn=0; WBuf head={NULL,0,0,1};
         int ok = rd_bytes(&r,2,&tag) && tag[0]=='Q' && tag[1]==1 && rd_bytes(&r,1,&mp);
         ml = ok ? mp[0] : 0;
         ok = ok && rd_bytes(&r,ml,&mp) && is_token(mp,ml) && rd_u16(&r,&un) && rd_bytes(&r,un,&up) && un && plain_value(up,un) && utf8_valid(up,un)
