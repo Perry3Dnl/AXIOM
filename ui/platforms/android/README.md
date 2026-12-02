@@ -1,4 +1,9 @@
-# AXIOM UI Counter: experimental Android adapter
+# Earlier AXIOM native-widget counter experiment
+
+The current APK launches the [AXIOM pixel display](PIXEL_DISPLAY.md), not this
+native-widget screen. This document describes the retained internal experiment.
+
+## Historical counter profile
 
 A separate developer-preview app under ui/. The existing Android Runner and core
 engine source are unchanged. Requires Android 9+ and ARM64 or x86_64. The APK embeds

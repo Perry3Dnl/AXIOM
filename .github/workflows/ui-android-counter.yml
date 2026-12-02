@@ -30,12 +30,15 @@ jobs:
       - name: Install Android build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" "system-images;android-29;default;x86_64"
       - name: Compile portable example bytecode
-        run: python3 ui/tools/build_counter.py
+        run: |
+          python3 ui/tools/build_counter.py
+          python3 ui/tools/build_pixels.py
       - name: Exercise AXIOM counter and reference contract
         run: |
           make -C axiom_adapter axiom-host
           python3 -m unittest discover -s ui/tests -v
           python3 ui/tools/test_counter.py
+          python3 ui/renderer/test_display.py
       - name: Build ARM64 and x86_64 APKs
         run: gradle -p ui/platforms/android :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
       - name: Boot hosted Android emulator
@@ -63,18 +66,18 @@ jobs:
           done
           cat emulator.log
           exit 1
-      - name: Test AXIOM-owned arithmetic, buttons, reset and blocked-input Stop
+      - name: Test AXIOM pixels, raw touches, dirty patches and worker lifecycle
         run: gradle -p ui/platforms/android :app:connectedDebugAndroidTest --stacktrace
       - name: Capture app preview
         if: success()
         run: |
-          adb shell am start -n nl.perry3d.axiom.ui/.CounterActivity
+          adb shell am start -n nl.perry3d.axiom.ui.pixels/nl.perry3d.axiom.ui.PixelActivity
           sleep 2
           adb exec-out screencap -p > android-preview.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: axiom-ui-counter-preview
+          name: axiom-ui-pixels-preview
           retention-days: 14
           path: |
             ui/platforms/android/app/build/outputs/apk/debug/*.apk
