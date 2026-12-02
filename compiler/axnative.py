@@ -252,10 +252,12 @@ static AXN_NORETURN void axn_bail(AxNatCtx *c) { longjmp(c->bail, 1); }
    check bails. Checks sit where execution can repeat: every backward jump, the entry of every function
    on a call cycle, and every return to the engine or to a parallel sum. Between two checks a call runs
    a bounded acyclic path, so the overshoot is bounded and every run that takes more steps than the
-   budget allows still bails (and the interpreter reruns it, counting and stopping exactly where the
-   budget ends). A run that returns has taken exactly c->left fewer steps, as before. */
-#define AXN_LEFT_MAX ((uint64_t)1 << 62)
-#define AXN_CHECK(c) do { if (AXN_UNLIKELY((int64_t)(c)->left < 0)) axn_bail(c); } while (0)
+   budget allows still stops at a check (and the engine fails the budget there, as the interpreter
+   would at exactly the step where it ends). A run that returns has taken exactly c->left fewer steps, as before. */
+/* Out of steps at a check, with nothing failed on the way: the interpreter would take the same steps,
+   so the engine fails the budget itself (AXN_STEPS_OUT, axiom_native.h) instead of rerunning. */
+static AXN_NORETURN void axn_steps_out(AxNatCtx *c) { longjmp(c->bail, AXN_STEPS_OUT); }
+#define AXN_CHECK(c) do { if (AXN_UNLIKELY((int64_t)(c)->left < 0)) axn_steps_out(c); } while (0)
 /* A function entry is a step, taken by the caller just before the call: unchecked. */
 #define AXN_TICK(c) ((void)((c)->left--))
 /* Entry of a function on a call cycle: depth, which also bounds the stack (see axn_room), and the steps
@@ -275,7 +277,7 @@ static void axn_room(AxNatCtx *c) {
     if (room < (uintptr_t)(c->max_depth - c->depth)) c->max_depth = c->depth + (uint32_t)room;
 }
 /* A backward jump is a step, and checked. */
-#define AXN_STEP(c) do { if (AXN_UNLIKELY((int64_t)--(c)->left < 0)) axn_bail(c); } while (0)
+#define AXN_STEP(c) do { if (AXN_UNLIKELY((int64_t)--(c)->left < 0)) axn_steps_out(c); } while (0)
 
 static inline int64_t axn_add(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_ADD(a, b, &r))) axn_bail(c); return r; }
 static inline int64_t axn_sub(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_SUB(a, b, &r))) axn_bail(c); return r; }
@@ -588,7 +590,8 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     uint64_t steps = 0;
     for (int t = 0; t < started; t++) {
         sum = axn_add(c, sum, parts[t].sum);
-        if (parts[t].steps > c->left - steps) axn_bail(c);   /* more steps than the budget allows */
+        /* every item ran without failure, so the interpreter would too, and run out of steps */
+        if (parts[t].steps > c->left - steps) axn_steps_out(c);
         steps += parts[t].steps;
     }
     c->left -= steps;

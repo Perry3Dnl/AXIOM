@@ -161,6 +161,16 @@ main = s = cost(() -> fib(16)).steps;
 fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
 try(k:N) = budget({steps: k}, () -> fib(15)) ? !Budget -> 0 - 1 | v -> v
 main = >Out enc(Json, [try(k) | k <- 1970..1976])''', None, None),
+    # a step budget that runs out in native code fails there (!Budget), without a rerun: no bails, and
+    # the function stays native for the next budget
+    ('step-budget-out-no-rerun', '''
+walk(n:N, k:N) : N = until(x -> x.k == 0, x -> {k: x.k - 1, a: (x.a * 7 + x.k) % 1000003}, {k: k, a: n}, k + 1).a
+rec(n:N, k:N) : N = k == 0 ? true -> n | false -> rec((n * 7 + k) % 1000003, k - 1)
+inner(n:N, s:N) : I = budget({steps: s}, () -> walk(n, 300)) ? !Budget -> 0 - 1 | v -> v
+outer(n:N, s:N, t:N) : I = budget({steps: t}, () -> inner(n, s) + inner(n + 1, s)) ? !Budget -> 0 - 2 | v -> v
+r1(s:N) : I = budget({steps: s}, () -> rec(3, 500)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, [[inner(5, s) | s <- 895..910], [outer(5, s, t) | s <- [300, 905, 2000], t <- [1000, 1810, 1815, 1830, 5000]],
+  [r1(s) | s <- 495..510], [cost(() -> r1(s)).steps | s <- 495..510]])''', 2, 0),
     ('time-budget', '''
 fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
 main = >Out enc(Dec, budget({ms: 1000000}, () -> fib(15)))''', None, None),

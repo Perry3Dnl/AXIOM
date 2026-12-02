@@ -96,8 +96,18 @@ outcome that the interpreter would decide differently, because of one rule: **an
   the native attempt. A translated function is pure (no effects, no allocation, nothing observable), so
   running it again from the start is indistinguishable from running it once. The interpreter produces the
   big-integer result, or the failure, exactly as it would have without the library.
-- After a bail, the engine does not enter that function natively again during the run, so a call pattern
-  that keeps bailing costs at most one wasted native attempt per function.
+- After a bail, the next 2^b entries of that function are interpreted (b = its bails so far, at most
+  30), then native code is tried again. A call pattern that keeps bailing costs one wasted native attempt
+  per doubling. A function whose large calls need big integers while its small calls fit keeps running
+  the small ones natively, including inside the interpreted large call: `fib(100)` is interpreted only
+  near the top of the call tree, where the values pass 2^63, and the subtrees below run natively.
+- Running out of steps is not a bail. Native code checks the step budget only at backward jumps,
+  entries on call cycles and returns, so it notices late, but nothing it did on the way failed (a failure
+  bails at once). The interpreter would run the same steps and stop where the budget ends, so the engine
+  fails the budget there itself (`!Budget`, exactly as the interpreter would, step count included)
+  instead of interpreting the call again, and the function stays native. A search that tries many
+  budgeted attempts keeps its speed: 300 budgeted runs that mostly run out took 2.6 s (each one
+  interpreted again) and now take 0.13 s.
 - `powmod(b, e, m)` on int64 arguments always fits (the result is below |m| ≤ 2^63) and uses 128-bit
   products, so it bails only where the interpreter fails or rejects: `m = 0` (`!Div0`) and `e < 0`.
 - `bitlen(n)` on an int64 always fits (at most 63); it bails only on `n < 0`, which the checker rejects.

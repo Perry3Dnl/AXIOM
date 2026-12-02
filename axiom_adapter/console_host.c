@@ -404,9 +404,9 @@ static int run_file(FILE *file,TraceOptions trace) {
     AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
     ax_web_shutdown();
     if(native_module && getenv("AXIOM_NATIVE_STATS")) {
-        uint64_t entries,bails; ax_native_stats(&entries,&bails);
-        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu}}\n",
-                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails);
+        uint64_t entries,bails,outs; ax_native_stats(&entries,&bails); ax_native_budget_stats(&outs);
+        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu,\"steps_out\":%llu}}\n",
+                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails,(unsigned long long)outs);
     }
     ax_dhmp_session_close(dhmp.session);
     free(bytes);
