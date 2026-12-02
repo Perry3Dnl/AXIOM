@@ -293,6 +293,10 @@ class Native:
     def build(self,entry="main"):
         direct.need(entry in self.defs,"missing native entry")
         self.call(entry,[])
+        return self.finish()
+
+    def finish(self):
+        """Finalize already-emitted code; also used by native benchmark instrumentation."""
         self.c.mov(0,0);self.c.mov(8,93);self.c.emit(0xD4000001)
         self.c.mark("io-error");self.c.mov(0,1);self.c.mov(8,93);self.c.emit(0xD4000001)
         self.c.mark("native-failure");self.c.mov(0,2);self.c.mov(8,93);self.c.emit(0xD4000001)

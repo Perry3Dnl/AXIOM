@@ -59,6 +59,10 @@ jobs:
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 120 python3 core/native/arm64/test_single_point.py
+      - name: Time native point updates without startup or JSON
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 150 python3 core/native/arm64/native_speed.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -71,3 +75,6 @@ jobs:
             core/native/arm64/out/single-point-disassembly.txt
             core/native/arm64/out/single-point-syscalls.txt
             core/native/arm64/out/single-point-elf.txt
+            core/native/arm64/out/native-speed.json
+            core/native/arm64/out/native-speed.md
+            core/native/arm64/out/timing-water-2.elf
