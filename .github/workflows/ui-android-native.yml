@@ -81,3 +81,35 @@ jobs:
             native-*.txt
             native-*.png
             native-emulator.log
+  publish:
+    # A direct public download of the exact APK that just passed the emulator checks.
+    needs: native
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-native-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-direct-native-android
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-native.apk release/AXIOM-Native.apk
+          (cd release && sha256sum AXIOM-Native.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Native UI Lab, developer preview. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
+
+          Install AXIOM-Native.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Native" before installing a newer build.
+
+          On screen: FPS = frames per second, US = AXIOM drawing time per frame in microseconds, L = microseconds waiting for a free screen buffer, P = microseconds handing the frame to the screen.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-Native.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM Native UI Lab preview" --prerelease --notes-file release/NOTES.md
