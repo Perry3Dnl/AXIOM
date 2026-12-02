@@ -79,7 +79,7 @@ def decode(data, ops):
         r.uv(); r.uv()
     funcs = []
     for _ in range(r.uv()):
-        nparams, _nregs, n = r.uv(), r.uv(), r.uv()
+        nparams, _, n = r.uv(), r.uv(), r.uv()
         start = r.p; r.take(n)
         funcs.append((nparams, decode_code(data, start, start + n, ops)))
     entry = r.uv()

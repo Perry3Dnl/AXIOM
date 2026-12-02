@@ -193,7 +193,7 @@ def gen_md(reg):
     out += ['', 'Operand kinds: ' + '; '.join(f'`{k}` {v}' for k, v in reg['operand_kinds'].items()) + '.', '',
             '## Semantic failures', '', '| Code | Failure | Status |', '|---:|---|---|']
     out += [f'| {e["code"]} | !{e["name"]} | {status(e)} |' for e in reg['failures']]
-    out += [f'', f'User-named failures are numbered from {reg["user_failure_base"]}.', '']
+    out += ['', f'User-named failures are numbered from {reg["user_failure_base"]}.', '']
     for title, key in (('Representations (`enc`/`dec`)', 'representations'), ('Devices', 'devices'),
                        ('Services (`offers`)', 'services')):
         out += [f'## {title}', '', '| Code | Name | Status |', '|---:|---|---|']

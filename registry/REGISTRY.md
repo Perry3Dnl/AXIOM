@@ -143,6 +143,7 @@ User-named failures are numbered from 16.
 |---|---|
 | `amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}` | !Oob (fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)) |
 | `band(a:I, b:I) : I` |  (bitwise and, infinite two's complement (-1 is all ones); N if a or b is N) |
+| `bitlen(n:N) : N` |  (number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n) |
 | `bor(a:I, b:I) : I` |  (bitwise or, infinite two's complement; N if both are N) |
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
 | `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
@@ -153,7 +154,6 @@ User-named failures are numbered from 16.
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
-| `bitlen(n:N) : N` |  (number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
