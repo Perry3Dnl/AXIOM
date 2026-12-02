@@ -44,3 +44,21 @@ This is unoptimised RGB text transport; binary buffers, higher resolution, riche
 fonts, keyboard/accessibility, pointer capture and performance work remain. The
 older CounterActivity native-widget experiment is kept internally for regression
 tests and is not the launcher.
+
+## APK and AAB outputs
+
+The hosted workflow produces both an installable debug APK for direct phone testing
+and app-release.aab for eventual Google Play distribution. The release AAB is
+**unsigned**, not ready to upload to Play Console. No permanent upload key is
+created or stored by this workflow. Play distribution needs stable release/upload
+signing, Play App Signing and the applicable release/account requirements.
+
+Official bundletool 1.18.3 (checksum-pinned) validates the bundle. CI derives a
+universal APK from that release bundle, signs that test APK with the ephemeral CI
+debug key, and runs all six Android acceptance tests against it on the emulator.
+This test signing does not sign the AAB or establish a production identity. APK
+previews remain available for direct installation; an AAB is a publishing package
+from which Google Play generates device APKs, not a directly installable APK.
+
+References: https://developer.android.com/guide/app-bundle/test and
+https://developer.android.com/studio/publish/app-signing
