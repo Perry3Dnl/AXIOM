@@ -1,0 +1,326 @@
+"""Direct Android ARM64 backend. Python bootstrap emits ELF/instructions, never C or Java.
+Accepts a restricted scalar AXIOM AST with explicit native display/state capabilities.
+Unsupported syntax/types fail; no fallback to the interpreter.
+"""
+from pathlib import Path
+import struct,sys,argparse
+ROOT=Path(__file__).resolve().parents[3]
+sys.path.insert(0,str(ROOT/"compiler"))
+from axc_parse import Parser
+
+PAGE=16384
+TEXT=PAGE
+DATA=PAGE*8
+STATE=DATA+4096
+IMPORTS=["ALooper_forThread","ALooper_addFd","ALooper_removeFd",
+ "ANativeActivity_finish","ANativeActivity_setWindowFlags",
+ "ANativeWindow_acquire","ANativeWindow_release","ANativeWindow_setBuffersGeometry",
+ "ANativeWindow_lock","ANativeWindow_unlockAndPost",
+ "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
+ "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY"]
+def require(ok,msg):
+    if not ok: raise ValueError(msg)
+def align(v,n=16): return (v+n-1)//n*n
+class A64:
+    def __init__(self): self.words=[]; self.labels={}; self.fix=[]; self.serial=0
+    def emit(self,w): self.words.append(w)
+    def mark(self,n): require(n not in self.labels,"duplicate label "+n); self.labels[n]=TEXT+4*len(self.words)
+    def unique(self): self.serial+=1; return "L"+str(self.serial)
+    def mov(self,d,v):
+        v &= (1<<64)-1
+        self.emit(0xd2800000|((v&65535)<<5)|d)
+        for k in range(1,4):
+            q=(v>>(16*k))&65535
+            if q: self.emit(0xf2800000|(k<<21)|(q<<5)|d)
+    def reg(self,d,s): self.emit(0xaa0003e0|(s<<16)|d)
+    def imm(self,d,s,v,sub=False): require(0<=v<4096,"immediate"); self.emit((0xd1000000 if sub else 0x91000000)|(v<<10)|(s<<5)|d)
+    def ld(self,d,b,o=0,w=False): self.emit((0xb9400000 if w else 0xf9400000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
+    def st(self,d,b,o=0,w=False): self.emit((0xb9000000 if w else 0xf9000000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
+    def adr(self,d,n): self.fix.append((len(self.words),n,"adr",d)); self.emit(0)
+    def branch(self,n,kind="b",arg=0): self.fix.append((len(self.words),n,kind,arg)); self.emit(0)
+    def cmp(self,a,b): self.emit(0xeb00001f|(b<<16)|(a<<5))
+    def cmpi(self,a,v): self.emit(0xf100001f|(v<<10)|(a<<5))
+    def op(self,op,d,a,b): self.emit({"add":0x8b000000,"sub":0xcb000000,"mul":0x9b007c00,"sdiv":0x9ac00c00,"udiv":0x9ac00800,"and":0x8a000000,"lsr":0x9ac02400}[op]|(b<<16)|(a<<5)|d)
+    def call(self,n):
+        if n in IMPORTS: self.adr(16,"got:"+n); self.ld(16,16); self.emit(0xd63f0200)
+        else: self.branch(n,"bl")
+    def enter(self,size=256):
+        self.imm(31,31,size,True); self.st(30,31,0)
+        for r in range(19,29): self.st(r,31,8*(r-18))
+    def leave(self,size=256):
+        for r in range(19,29): self.ld(r,31,8*(r-18))
+        self.ld(30,31,0); self.imm(31,31,size); self.emit(0xd65f03c0)
+    def finish(self):
+        for at,n,k,r in self.fix:
+            target=self.labels[n]; pc=TEXT+at*4; delta=target-pc
+            if k=="adr":
+                require(-(1<<20)<=delta<(1<<20),"ADR reach")
+                v=delta&((1<<21)-1); word=0x10000000|((v&3)<<29)|((v>>2)<<5)|r
+            elif k in ("b","bl"):
+                require(delta%4==0 and -(1<<27)<=delta<(1<<27),"branch reach")
+                word=(0x94000000 if k=="bl" else 0x14000000)|((delta//4)&0x3ffffff)
+            else:
+                require(delta%4==0 and -(1<<20)<=delta<(1<<20),"conditional reach")
+                imm=((delta//4)&0x7ffff)<<5
+                word=(0x54000000|imm|r) if k=="cond" else ((0xb4000000 if k=="zero" else 0xb5000000)|imm|r)
+            self.words[at]=word
+        return b"".join(struct.pack("<I",w) for w in self.words)
+def fault(c): c.branch("native_fault")
+def syscall(c,n): c.mov(8,n); c.emit(0xd4000001)
+def global_(c,r=19): c.adr(r,"state")
+def platform(c):
+    # All callbacks execute on Android's main looper; no worker or asynchronous window access.
+    c.mark("native_fault"); c.mov(0,70); syscall(c,94); c.branch("native_fault")
+    c.mark("native_ms"); c.enter(); c.mov(0,1); c.imm(1,31,112); syscall(c,113)
+    c.branch("native_fault","nonzero",0); c.ld(9,31,112); c.mov(10,1000); c.op("mul",9,9,10)
+    c.ld(11,31,120); c.mov(10,1000000); c.op("udiv",11,11,10); c.op("add",0,9,11); c.leave()
+    c.mark("native_get"); c.cmpi(0,32); c.branch("native_fault","cond",2)
+    global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.ld(0,9); c.emit(0xd65f03c0)
+    c.mark("native_set"); c.cmpi(0,32); c.branch("native_fault","cond",2)
+    global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.st(1,9); c.mov(0,0); c.emit(0xd65f03c0)
+    # RGBA8888 buffer; platform dimensions/stride validated before use.
+    c.mark("native_clear"); global_(c,9); c.ld(10,9,32); c.branch("native_fault","zero",10); c.ld(11,9,56); c.ld(12,9,48); c.op("mul",11,11,12)
+    c.mark("clear_loop"); c.st(0,10,w=True); c.imm(10,10,4); c.imm(11,11,1,True); c.branch("clear_loop","nonzero",11)
+    c.mov(0,0); c.emit(0xd65f03c0)
+    c.mark("native_fill")
+    for r in range(4):
+        c.cmpi(r,0); c.branch("native_fault","cond",11)
+        c.cmpi(r,160 if r in (0,2) else 128); c.branch("native_fault","cond",12)
+    c.op("add",9,0,2); c.cmpi(9,160); c.branch("native_fault","cond",8)
+    c.op("add",9,1,3); c.cmpi(9,128); c.branch("native_fault","cond",8)
+    done=c.unique(); c.branch(done,"zero",2); c.branch(done,"zero",3)
+    global_(c,9); c.ld(10,9,64); c.ld(11,9,72); c.ld(12,9,80)
+    for r in range(4): c.op("mul",r,r,10)
+    c.op("add",0,0,11); c.op("add",1,1,12)
+    c.ld(10,9,56); c.mov(11,4); c.op("mul",10,10,11)
+    c.op("mul",1,1,10); c.op("mul",0,0,11); c.op("add",0,0,1); c.ld(9,9,32); c.branch("native_fault","zero",9); c.op("add",9,9,0)
+    row=c.unique(); col=c.unique(); c.mark(row); c.reg(11,2); c.reg(12,9)
+    c.mark(col); c.st(4,12,w=True); c.imm(12,12,4); c.imm(11,11,1,True); c.branch(col,"nonzero",11)
+    c.op("add",9,9,10); c.imm(3,3,1,True); c.branch(row,"nonzero",3)
+    c.mark(done); c.mov(0,0); c.emit(0xd65f03c0)
+    # Draw once. Source AXIOM owns pixels/state. Platform owns lock/unlock and timing.
+    c.mark("draw"); c.enter(); global_(c); c.ld(20,19,0); end=c.unique(); c.branch(end,"zero",20)
+    c.call("native_ms"); c.st(0,19,176)
+    c.reg(0,20); c.imm(1,19,96); c.mov(2,0); c.call("ANativeWindow_lock"); c.branch(end,"nonzero",0)
+    for dest,off in ((40,96),(48,100),(56,104)):
+        c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch("native_fault","cond",13)
+        c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
+    c.ld(9,19,56); c.ld(10,19,40); c.cmp(9,10); c.branch("native_fault","cond",11)
+    c.ld(9,19,112); c.branch("native_fault","zero",9); c.st(9,19,32)
+    c.ld(9,19,40); c.mov(10,160); c.op("udiv",9,9,10)
+    c.ld(10,19,48); c.mov(11,128); c.op("udiv",10,10,11)
+    small=c.unique(); c.cmp(9,10); c.branch(small,"cond",13); c.reg(9,10); c.mark(small)
+    c.branch("native_fault","zero",9); c.st(9,19,64)
+    for dim,logical,out in ((40,160,72),(48,128,80)):
+        c.ld(10,19,dim); c.mov(11,logical); c.op("mul",11,9,11); c.op("sub",10,10,11)
+        c.mov(11,2); c.op("udiv",10,10,11); c.st(10,19,out)
+    c.call("axiom:ui_frame")
+    c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
+    c.call("native_ms"); c.ld(9,19,176); c.op("sub",1,0,9); c.mov(0,5); c.call("native_set")
+    c.mark(end); c.mov(0,0); c.leave()
+    c.mark("timer_callback"); c.enter(); global_(c); c.ld(0,19,16); c.imm(1,31,112); c.mov(2,8); syscall(c,63)
+    c.ld(9,19,24); skip=c.unique(); c.branch(skip,"zero",9); c.call("draw"); c.mark(skip); c.mov(0,1); c.leave()
+    c.mark("arm_timer"); c.enter(); global_(c); c.st(0,19,24); c.mov(9,16666667); c.op("mul",9,0,9)
+    c.mov(10,0); c.st(10,31,112); c.st(9,31,120); c.st(10,31,128); c.st(9,31,136)
+    c.ld(0,19,16); c.mov(1,0); c.imm(2,31,112); c.mov(3,0); syscall(c,86)
+    c.branch("native_fault","nonzero",0); c.leave()
+    for name,value in (("resume",1),("pause",0)):
+        c.mark(name); c.mov(0,value); c.branch("arm_timer")
+    c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
+    c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.call("ANativeWindow_setBuffersGeometry")
+    c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
+    c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
+    c.call("ANativeWindow_release"); c.mark(z); c.leave()
+    c.mark("redraw"); c.branch("draw")
+    c.mark("input_destroyed"); c.enter(); global_(c); c.ld(0,19,8); c.st(31,19,8); z=c.unique(); c.branch(z,"zero",0)
+    c.call("AInputQueue_detachLooper"); c.mark(z); c.leave()
+    c.mark("input_created"); c.enter(); c.reg(20,1); c.call("input_destroyed"); global_(c); c.st(20,19,8)
+    c.call("ALooper_forThread"); c.reg(1,0); c.reg(0,20); c.mov(2,-1); c.adr(3,"input_callback"); c.mov(4,0); c.call("AInputQueue_attachLooper"); c.leave()
+    c.mark("input_callback"); c.enter(); global_(c); loop=c.unique(); end=c.unique(); finish=c.unique(); c.mark(loop)
+    c.ld(0,19,8); c.branch(end,"zero",0); c.imm(1,19,160); c.call("AInputQueue_getEvent")
+    c.cmpi(0,0); c.branch(end,"cond",11)
+    c.ld(0,19,8); c.ld(1,19,160); c.call("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
+    c.mov(20,0); c.ld(0,19,160); c.call("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
+    c.ld(0,19,160); c.call("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9); c.cmpi(0,1); c.branch(finish,"cond",1)
+    c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
+    c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
+    c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
+    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("axiom:ui_touch"); c.mov(20,1)
+    c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
+    c.mark(end); c.mov(0,1); c.leave()
+    c.mark("destroy"); c.enter(); c.mov(0,0); c.call("arm_timer"); c.call("input_destroyed"); c.call("window_destroyed")
+    c.call("ALooper_forThread"); global_(c); c.ld(1,19,16); c.call("ALooper_removeFd"); c.ld(0,19,16); syscall(c,57); c.leave()
+    c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,64)
+    zero=c.unique(); c.mark(zero); c.st(9,10); c.imm(10,10,8); c.imm(11,11,1,True); c.branch(zero,"nonzero",11)
+    c.st(20,19,168); c.call("axiom:ui_init"); c.ld(21,20)
+    for index,name in ((1,"resume"),(3,"pause"),(5,"destroy"),(7,"window_created"),(8,"redraw"),(9,"redraw"),(10,"window_destroyed"),(11,"input_created"),(12,"input_destroyed")):
+        c.adr(9,name); c.st(9,21,index*8)
+    c.mov(0,1); c.mov(1,526336); syscall(c,85); c.cmpi(0,0); c.branch("native_fault","cond",11); c.st(0,19,16)
+    c.call("ALooper_forThread"); c.ld(1,19,16); c.mov(2,-1); c.mov(3,1); c.adr(4,"timer_callback"); c.mov(5,0); c.call("ALooper_addFd")
+    c.cmpi(0,1); c.branch("native_fault","cond",1)
+    c.reg(0,20); c.mov(1,1024); c.mov(2,0); c.call("ANativeActivity_setWindowFlags"); c.leave()
+
+CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_get":1,"native_set":2}
+class ScalarCompiler:
+    def __init__(self,c,source):
+        p=Parser(source); defs,types=p.program()
+        require(not types and not p.uses and not p.headers,"native scalar profile has no modules/types yet")
+        self.c=c; self.defs={}
+        for d in defs:
+            require(d.name not in self.defs and d.name not in CAPS,"duplicate/reserved definition")
+            require(len(d.params)<=7 and all(t and t[:2]==("NameT","I") for _,t,_ in d.params),"native parameters require I")
+            require(not d.effects and not d.fails and d.ann is None,"annotations unsupported in scalar profile")
+            self.defs[d.name]=d
+        require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
+        require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,2],"UI entry arity")
+        self.graph={n:set() for n in self.defs}
+    def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
+    def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
+    def body(self,items,env):
+        env=env.copy(); result=None
+        for it in items:
+            require(it.kind in ("bind","stmt"),"unsupported native statement "+it.kind)
+            self.expr(it.expr,env)
+            if it.kind=="bind":
+                require(it.name not in env and it.name not in self.defs and it.name not in CAPS,"duplicate/reserved binding")
+                env[it.name]=self.save()
+            result=it
+        require(result is not None,"empty native body")
+    def expr(self,n,env):
+        c=self.c; k=n.kind
+        if k in ("int","bool","char"):
+            v=ord(n.value) if k=="char" else int(n.value); require(-(1<<63)<=v<(1<<63),"int64 literal"); c.mov(0,v)
+        elif k=="name":
+            require(n.name in env,"unknown value "+n.name); c.ld(0,31,env[n.name])
+        elif k=="block": self.body(n.items,env)
+        elif k in ("bin","cmp"):
+            self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
+            op=n.op
+            if op in ("+","-"):
+                c.emit((0xab000000 if op=="+" else 0xeb000000)|(10<<16)|(9<<5)); c.branch("native_fault","cond",6)
+            elif op=="*":
+                c.op("mul",0,9,10); c.emit(0x9b407c0b|(10<<16)|(9<<5)) # smulh x11,x9,x10
+                c.emit(0x937ffc0c) # asr x12,x0,#63
+                c.cmp(11,12); c.branch("native_fault","cond",1)
+            elif op in ("//","%"):
+                c.branch("native_fault","zero",10)
+                # truncation equals AXIOM floor/mod here only for nonnegative operands.
+                c.cmpi(9,0); c.branch("native_fault","cond",11); c.cmpi(10,0); c.branch("native_fault","cond",13)
+                c.op("sdiv",0,9,10)
+                if op=="%": c.op("mul",11,0,10); c.op("sub",0,9,11)
+            elif k=="cmp":
+                c.cmp(9,10); cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[op]
+                yes,end=c.unique(),c.unique(); c.branch(yes,"cond",cond); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
+            else: raise ValueError("unsupported operator "+op)
+        elif k=="neg":
+            self.expr(n.a,env); c.emit(0xeb0003e0); c.branch("native_fault","cond",6)
+        elif k in ("and","or"):
+            end=c.unique(); self.expr(n.a,env); c.branch(end,"zero" if k=="and" else "nonzero",0); self.expr(n.b,env); c.mark(end)
+        elif k=="not":
+            self.expr(n.a,env); yes,end=c.unique(),c.unique(); c.branch(yes,"zero",0); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
+        elif k=="match":
+            self.expr(n.subject,env); subject=self.save(); end=c.unique(); exhaustive=False
+            for pat,body,_ in n.arms:
+                require(pat[0] in ("lit","litch","any"),"unsupported native pattern")
+                nxt=c.unique()
+                if pat[0]!="any":
+                    require(isinstance(pat[1],(int,bool)) or pat[0]=="litch","native pattern type")
+                    c.ld(9,31,subject); c.mov(10,ord(pat[1]) if pat[0]=="litch" else int(pat[1])); c.cmp(9,10); c.branch(nxt,"cond",1)
+                else: exhaustive=True
+                self.expr(body,env); c.branch(end); c.mark(nxt)
+            if not exhaustive: c.branch("native_fault")
+            c.mark(end)
+        elif k=="call" and n.fn=="fold":
+            require(len(n.args)==3 and n.args[1].kind=="range" and n.args[2].kind=="lam","native fold shape")
+            initial,rng,lam=n.args; require(rng.step is None and len(lam.params)==2,"native fold form")
+            self.expr(initial,env); acc=self.save(); self.expr(rng.lo,env); index=self.save(); self.expr(rng.hi,env); hi=self.save()
+            loop,end=c.unique(),c.unique(); c.mark(loop); c.ld(9,31,index); c.ld(10,31,hi); c.cmp(9,10); c.branch(end,"cond",12)
+            c.ld(11,31,index); c.cmpi(11,0); c.branch("native_fault","cond",11)
+            c.mov(12,1000000); c.cmp(11,12); c.branch("native_fault","cond",8)
+            scope=env.copy(); scope[lam.params[0]]=acc; scope[lam.params[1]]=index
+            self.body(lam.body,scope); c.st(0,31,acc); c.ld(9,31,index); c.imm(9,9,1); c.st(9,31,index); c.branch(loop); c.mark(end); c.ld(0,31,acc)
+        elif k=="call":
+            if n.fn in ("band","shr"):
+                require(len(n.args)==2,"bit arity"); self.expr(n.args[0],env); a=self.save(); self.expr(n.args[1],env); c.reg(10,0); c.ld(9,31,a)
+                if n.fn=="shr": c.cmpi(10,64); c.branch("native_fault","cond",2)
+                c.op("and" if n.fn=="band" else "lsr",0,9,10)
+            else:
+                arity=CAPS.get(n.fn)
+                if arity is None:
+                    require(n.fn in self.defs,"unsupported native capability "+n.fn); arity=len(self.defs[n.fn].params); self.graph[self.current].add(n.fn)
+                require(len(n.args)==arity,"native call arity")
+                slots=[]
+                for arg in n.args: self.expr(arg,env); slots.append(self.save())
+                for i,s in enumerate(slots): c.ld(i,31,s)
+                c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
+        else: raise ValueError("unsupported native expression "+k)
+    def compile(self):
+        c=self.c
+        for name,d in self.defs.items():
+            self.current=name; self.slot=96; c.mark("axiom:"+name); start=len(c.words); c.enter(4095-15)
+            env={}
+            for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
+            self.body(d.body,env); c.leave(4080)
+        def walk(n,seen):
+            require(n not in seen,"recursive native calls unsupported")
+            for child in self.graph[n]: walk(child,seen|{n})
+        for n in self.defs: walk(n,set())
+
+def elf(c):
+    # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
+    strings=bytearray(b"\0")
+    def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
+    lib=string("libandroid.so"); soname=string("libaxiom_native.so")
+    names=[string("ANativeActivity_onCreate")]+[string(s) for s in IMPORTS]
+    syms=bytearray(bytes(24))
+    syms.extend(struct.pack("<IBBHQQ",names[0],0x12,0,1,c.labels["ANativeActivity_onCreate"],0))
+    for n in names[1:]: syms.extend(struct.pack("<IBBHQQ",n,0x12,0,0,0,0))
+    ro=bytearray(bytes(1024))
+    def append(b,alignment=8):
+        while len(ro)%alignment: ro.append(0)
+        off=len(ro); ro.extend(b); return off
+    str_off=append(strings); sym_off=append(syms)
+    count=2+len(IMPORTS); has=struct.pack("<II",1,count)+struct.pack("<I",1)+b"".join(struct.pack("<I",i+1 if 0<i<count-1 else 0) for i in range(count))
+    hash_off=append(has)
+    rel=bytearray()
+    for i,name in enumerate(IMPORTS):
+        off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
+    rel_off=append(rel); c.labels["state"]=STATE
+    dynamic=[(1,lib),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
+    dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
+    dyn_off=DATA+1024
+    code=c.finish(); require(TEXT+len(code)<DATA,"native text exceeds reserved segment")
+    rw=bytearray(8192); rw[1024:1024+len(dyn)]=dyn
+    ident=b"\x7fELF"+bytes((2,1,1,0))+bytes(8)
+    ph=[(1,4,0,0,0,len(ro),len(ro),PAGE),
+        (1,5,TEXT,TEXT,TEXT,len(code),len(code),PAGE),
+        (1,6,DATA,DATA,DATA,len(rw),len(rw),PAGE),
+        (2,6,dyn_off,dyn_off,dyn_off,len(dyn),len(dyn),8),
+        (0x6474e551,6,0,0,0,0,0,16)]
+    image=ro.ljust(TEXT,b"\0")+code
+    image=image.ljust(DATA,b"\0")+rw
+    # Section table for standard independent readelf/nm audits.
+    sections=[("",0,0,0,0,0,0,0,0,0),
+      (".text",1,6,TEXT,TEXT,len(code),0,0,4,0),
+      (".dynstr",3,2,str_off,str_off,len(strings),0,0,1,0),
+      (".dynsym",11,2,sym_off,sym_off,len(syms),2,1,8,24),
+      (".hash",5,2,hash_off,hash_off,len(has),3,0,8,4),
+      (".rela.dyn",4,2,rel_off,rel_off,len(rel),3,0,8,24),
+      (".dynamic",6,3,dyn_off,dyn_off,len(dyn),2,0,8,16),
+      (".data",1,3,DATA,DATA,len(rw),0,0,8,0)]
+    shstrings=bytearray(b"\0"); snames={}
+    for s in sections[1:]+[(".shstrtab",)]: snames[s[0]]=len(shstrings); shstrings.extend(s[0].encode()+b"\0")
+    shstr_off=len(image); image.extend(shstrings); sections.append((".shstrtab",3,0,0,shstr_off,len(shstrings),0,0,1,0))
+    shoff=align(len(image),8); image=image.ljust(shoff,b"\0")
+    for name,*fields in sections: image.extend(struct.pack("<IIQQQQIIQQ",snames.get(name,0),*fields))
+    header=struct.pack("<16sHHIQQQIHHHHHH",ident,3,183,1,0,64,shoff,0,64,56,len(ph),64,len(sections),8)
+    image[:64]=header
+    for i,p in enumerate(ph): image[64+i*56:64+(i+1)*56]=struct.pack("<IIQQQQQQ",*p)
+    return bytes(image)
+def compile_source(source):
+    c=A64(); platform(c); ScalarCompiler(c,source).compile(); return elf(c)
+def main():
+    p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path); a=p.parse_args()
+    image=compile_source(a.source.read_text()); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
+if __name__=="__main__": main()

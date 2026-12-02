@@ -1,0 +1,88 @@
+name: AXIOM direct native Android
+on:
+  pull_request:
+    paths:
+      - 'core/native/android/**'
+      - 'ui/platforms/android-native/**'
+      - 'compiler/axc_parse.py'
+      - '.github/workflows/ui-android-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute emitted ARM64 instructions and build the native library
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          python3 -m unittest discover -s core/native/android -v
+          python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package native app without Java or C app compilation
+        run: |
+          gradle -p ui/platforms/android-native :app:assembleDebug :app:bundleRelease :app:lintDebug --stacktrace
+          python3 ui/platforms/android-native/audit.py ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk ui/platforms/android-native/app/build/outputs/bundle/release/app-release.aab
+          sha256sum ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-native-android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-native --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-native.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-native -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > native-emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82
+              adb shell getprop ro.product.cpu.abilist | tee native-abis.txt
+              grep -F arm64-v8a native-abis.txt
+              exit 0
+            fi
+            sleep 2
+          done
+          cat native-emulator.log
+          exit 1
+      - name: Exercise the emitted ARM64 app on Android
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n nl.perry3d.axiom.ui.nativeapp/android.app.NativeActivity
+          python3 ui/platforms/android-native/check_phone.py
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > native-logcat.txt || true
+          timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-direct-native-android
+          retention-days: 14
+          path: |
+            ui/platforms/android-native/app/build/outputs/apk/debug/*.apk
+            ui/platforms/android-native/app/build/outputs/bundle/release/*.aab
+            native-*.txt
+            native-*.png
+            native-emulator.log
+            ui/platforms/android-native/app/build/reports/lint-results-debug.*
