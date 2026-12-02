@@ -77,3 +77,24 @@ milestone with removing all C/Java from the existing Android app.
 ## Working native physics entry
 
 See [SINGLE_POINT.md](SINGLE_POINT.md) for the source-level inlining/record path. It executes the original ARTP make_static/accel/advance functions for one point and one frame directly on ARM64. This is separate from direct.py's bytecode subset; it does not make the full scene driver supported. The AXIOM entry is [examples/single_point.entry.axc](examples/single_point.entry.axc).
+
+## Bytecode path: functions, branches, recursion and closures
+
+[bytecode_native.py](bytecode_native.py) compiles the same format-2 bytecode that the C path
+(compiler/axnative.py) reads, with the same proven facts from compiler/axfacts.py: kinds, exact
+intervals and unset registers. It is the shared-IR plan in ../ROADMAP.md. Every function reachable
+from `main` becomes a machine function (BL/RET, its own frame, the most used values in callee-saved
+registers x19..x27), so recursion, loops, `until`, records (their fields) and closures of known
+functions (their captures) run directly. `main` may call such functions with integer literals and
+print `enc(Dec, ...)` of the results.
+
+Exactness is the same as the C path, with a different answer when a check fires: an operation whose
+exact result might not fit int64 is checked unless the interval facts prove it fits; a check that
+fires stops the program with exit code 3 ("beyond this native realization") instead of printing a
+number, and AXIOM failures (need, division by zero, an unset register, a negative N) exit 1. The
+program runs on its own 256 MB stack, checked at every call (exit 3). Step budgets are not enforced.
+
+`test_bytecode_native.py` compares targeted programs (N-Queens, int64 edges, Euclidean division,
+shifts, failures, deep recursion, records, many parameters) and random integer programs with the
+interpreter. `benchmarks/nqueens/direct_arm64.py` times nqmirror against C on the ARM64 runner.
+Not yet: sequences, ranges and tables (nqsym's board, the segmented sieve).
