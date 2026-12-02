@@ -15,6 +15,8 @@ class CollectionNative(sn.Native):
     def expr(self,e,env):
         if e.kind in ("match","as","assert","and","or","not"):
             raise direct.CompileError("unsupported collection expression "+e.kind)
+        if e.kind=="call" and e.fn=="scatter":
+            return self.scatter_range(e,env)
         if e.kind=="call" and e.fn=="until":
             return self.until_scalar(e,env)
         if e.kind=="index":
@@ -60,6 +62,80 @@ class CollectionNative(sn.Native):
         if e.kind=="name" and e.name in env:
             return env[e.name]
         return super().expr(e,env)
+
+    def range_loop(self,lo,hi,step,body):
+        # Inclusive increasing integer range; empty when lo > hi.
+        # Save induction variable in its own slot: nested loops and index
+        # operations may clobber any scratch register.
+        bound=max(self.int_bound(lo),self.int_bound(hi))
+        self.int_bound(step)
+        c=self.c
+        c.load(11,step.slot);c.emit(0xF100001F|(11<<5))
+        c.branch("native-failure","cond",13)
+        c.load(11,lo.slot);v=self.runtime_int(11,bound)
+        top=self.label()+"range";done=self.label()+"done"
+        c.mark(top)
+        c.load(11,v.slot);c.load(12,hi.slot)
+        c.emit(0xEB00001F|(12<<16)|(11<<5));c.branch(done,"cond",12)
+        body(v)
+        c.load(11,v.slot);c.load(12,step.slot)
+        # Signed overflow on positive increment means mathematical next
+        # value is above every representable upper endpoint: terminate.
+        c.emit(0xAB000000|(12<<16)|(11<<5)|11)
+        c.branch(done,"cond",6)
+        c.store(11,v.slot);c.branch(top);c.mark(done)
+
+    def range_values(self,r,env):
+        direct.need(r.kind=="range","native scatter requires increasing range")
+        return (self.expr(r.lo,env),self.expr(r.hi,env),
+                self.expr(r.step,env) if r.step is not None else self.num(1))
+
+    def scatter_range(self,e,env):
+        direct.need(len(e.args)==4,"native scatter arity")
+        initial,xs,g,f=e.args
+        # Fresh comprehension only: no aliases to mutate.
+        direct.need(initial.kind=="comp","native scatter requires fresh compact table")
+        for lam in (g,f):
+            direct.need(lam.kind=="lam" and len(lam.params)==2 and
+                        len(lam.body)==1 and lam.body[0].kind=="stmt",
+                        "native scatter requires pure expression lambdas")
+        table=self.expr(initial,env);buf,count=table.value
+        ge=g.body[0].expr;fe=f.body[0].expr
+        # Constant replacement guarantees compact U8 domain.
+        direct.need(fe.kind=="int" and 0<=fe.value<=255,
+                    "native scatter requires constant byte replacement")
+        def safe(x,local):
+            if x.kind=="int":return
+            if x.kind=="name":
+                direct.need(x.name in local,"unknown scatter capture");return
+            if x.kind in ("bin","cmp","index"):
+                safe(x.a,local);safe(x.i if x.kind=="index" else x.b,local);return
+            raise direct.CompileError("unsupported scatter expression "+x.kind)
+        def outer(x):
+            local={**env,g.params[0]:table,g.params[1]:x}
+            def indices(r):
+                if r.kind=="seq" and not r.items:return
+                direct.need(r.kind=="range","native scatter indices must be range or empty")
+                for a in (r.lo,r.hi,r.step):
+                    if a is not None:safe(a,local)
+                def write(i):
+                    self.c.load(19,i.slot);self.c.mov(21,fe.value);buf.put(19,21)
+                self.range_loop(*self.range_values(r,local),write)
+            if ge.kind=="match":
+                safe(ge.subject,local)
+                cond=self.expr(ge.subject,local)
+                direct.need(cond.kind=="b","native scatter requires Boolean match")
+                direct.need(len(ge.arms)==2 and
+                            {pat[1] for pat,_,_ in ge.arms if pat[0]=="lit"}=={True,False},
+                            "native scatter requires exhaustive Boolean arms")
+                for pat,arm,_ in ge.arms:
+                    skip=self.label()+"skip"
+                    self.c.load(9,cond.slot)
+                    self.c.branch(skip,"zero" if pat[1] else "nonzero",9)
+                    indices(arm);self.c.mark(skip)
+            else:indices(ge)
+        self.range_loop(*self.range_values(xs,env),outer)
+        return table
 
     def until_scalar(self,e,env):
         # Restricted scalar affine recurrence. No effects, allocations or
