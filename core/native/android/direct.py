@@ -53,6 +53,9 @@ class A64:
     def call(self,n):
         if n in IMPORTS: self.adr(16,"got:"+n); self.ld(16,16); self.emit(0xd63f0200)
         else: self.branch(n,"bl")
+    def callint(self,n):
+        # An Android C int result defines only w0; sign-extend before any 64-bit test of x0.
+        self.call(n); self.emit(0x93407c00)                                 # sxtw x0,w0
     def enter(self,size=256):
         self.imm(31,31,size,True); self.st(30,31,0)
         for r in range(19,29): self.st(r,31,8*(r-18))
@@ -133,7 +136,7 @@ def platform(c):
         c.mov(12,2); c.op("udiv",10,10,12); c.st(10,19,out)
         c.st(10,19,lo,w=True); c.op("add",10,10,11); c.st(10,19,hi,w=True)
     c.ld(23,19,184); c.ld(24,19,192)          # requested rectangle, two words each
-    c.reg(0,20); c.imm(1,19,96); c.imm(2,19,184); c.call("ANativeWindow_lock"); c.branch(end,"nonzero",0)
+    c.reg(0,20); c.imm(1,19,96); c.imm(2,19,184); c.callint("ANativeWindow_lock"); c.branch(end,"nonzero",0)
     for dest,off in ((40,96),(48,100),(56,104)):
         c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch("native_fault","cond",13)
         c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
@@ -163,7 +166,7 @@ def platform(c):
     c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.st(9,19,24); c.call("post_frame"); c.leave()
     c.mark("pause"); global_(c,9); c.st(31,9,24); c.emit(0xd65f03c0)
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
-    c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.call("ANativeWindow_setBuffersGeometry")
+    c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
     c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
     c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
     c.call("ANativeWindow_release"); c.mark(z); c.leave()
@@ -173,11 +176,11 @@ def platform(c):
     c.mark("input_created"); c.enter(); c.reg(20,1); c.call("input_destroyed"); global_(c); c.st(20,19,8)
     c.call("ALooper_forThread"); c.reg(1,0); c.reg(0,20); c.mov(2,-1); c.adr(3,"input_callback"); c.mov(4,0); c.call("AInputQueue_attachLooper"); c.leave()
     c.mark("input_callback"); c.enter(); global_(c); loop=c.unique(); end=c.unique(); finish=c.unique(); c.mark(loop)
-    c.ld(0,19,8); c.branch(end,"zero",0); c.imm(1,19,160); c.call("AInputQueue_getEvent")
+    c.ld(0,19,8); c.branch(end,"zero",0); c.imm(1,19,160); c.callint("AInputQueue_getEvent")
     c.cmpi(0,0); c.branch(end,"cond",11)
-    c.ld(0,19,8); c.ld(1,19,160); c.call("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
-    c.mov(20,0); c.ld(0,19,160); c.call("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    c.ld(0,19,160); c.call("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9); c.cmpi(0,1); c.branch(finish,"cond",1)
+    c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
+    c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
+    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9); c.cmpi(0,1); c.branch(finish,"cond",1)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)

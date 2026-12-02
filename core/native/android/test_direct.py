@@ -20,7 +20,7 @@ class Machine:
         self.state=BASE+STATE
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
-        self.fake={}; self.logs=[]; self.uc.mem_map(0x5000000,0x1000)
+        self.fake={}; self.logs=[]; self.dirty_int=False; self.uc.mem_map(0x5000000,0x1000)
         self.platform_stubs({})
     def text(self,at): return bytes(self.uc.mem_read(at,200)).split(b"\0")[0].decode()
     def platform_stubs(self,handlers):
@@ -34,7 +34,9 @@ class Machine:
         elif at in self.fake:
             h=self.fake[at]; assert h is not None,"unexpected platform call"
             args=[uc.reg_read(REG[i]) for i in range(4)]
-            uc.reg_write(UC_ARM64_REG_X0,(h(*args) or 0)&((1<<64)-1))
+            r=(h(*args) or 0)&((1<<64)-1)
+            if r<(1<<32) and self.dirty_int: r|=0xdead000000000000   # only w0 is defined for C int results
+            uc.reg_write(UC_ARM64_REG_X0,r)
             uc.reg_write(UC_ARM64_REG_PC,uc.reg_read(UC_ARM64_REG_X30))
     def interrupt(self,uc,no,user):
         call=uc.reg_read(UC_ARM64_REG_X8)
@@ -102,6 +104,7 @@ class NativeTests(unittest.TestCase):
                 m.uc.mem_write(buf,struct.pack("<iiiiQ",W,H,W,1,0x2000000)); return 0
             m.platform_stubs({"ANativeWindow_getWidth":lambda *a:W,"ANativeWindow_getHeight":lambda *a:H,
                 "ANativeWindow_lock":lock,"ANativeWindow_unlockAndPost":lambda *a:posted.append(1)})
+            m.dirty_int=True
             m.uc.mem_write(m.state,struct.pack("<Q",0x1234)); m.uc.mem_write(m.state+200,struct.pack("<Q",0xff000000))
             m.uc.mem_write(0x2000000,b"\x07"*(W*H*4)); m.call("draw"); self.assertFalse(m.fault)
             S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
