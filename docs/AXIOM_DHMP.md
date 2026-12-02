@@ -125,3 +125,14 @@ The required raw test has no SKIP path. It fails if raw permissions or namespace
 setup are unavailable. Explicit UDP compatibility is tested separately.
 Virtual-network evidence does not establish physical-NIC or Internet reachability.
 See the PR's Actions result for executed status; source code alone is not validation.
+
+## Requests, large messages and the carrier chain
+
+The V1 session calls above keep their explicit, configured carrier. Beside them, DHMP is also the door
+for every other network use (docs/INTERNET.md): `dhmp_request` (also written `http`) sends one request
+and returns its answer, and the host picks the carrier per destination: DHMP Message Profile 1 when it
+knows the peer speaks it (named by the person, or advertised with `Alt-Svc: dhmp=":port"`), otherwise
+HTTPS or HTTP. DHMP-M1 (docs/DHMP_MESSAGES.md) carries whole messages up to 34 MB over fixed
+1232-byte records with receive maps, resending and pacing; `dhmp_serve` / `dhmp_answer` let an AXIOM
+program answer such requests. `dhmp_connect("host:port", ms)` opens a stream (TCP today) used with
+`dhmp_send/recv/close`.

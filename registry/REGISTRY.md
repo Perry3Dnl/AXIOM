@@ -87,11 +87,10 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 75 | POWMOD | `rrrr` | arithmetic | provisional (claude/project-thread-1q4a97) | tested |
 | 76 | BITLEN | `rr` | arithmetic | provisional (claude/project-thread-ksqmks) | tested |
 | 77 | JSONDEC | `rrc` | representation | provisional (claude/project-thread-yt6ncd) | tested |
-| 78 | HTTP | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
-| 79 | TCPOPEN | `rrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
-| 80 | TCPSEND | `rrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
-| 81 | TCPRECV | `rrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
-| 82 | TCPCLOSE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 78 | DHREQ | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 79 | DHCONN | `rrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 80 | DHSERVE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 81 | DHANSWER | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -153,14 +152,18 @@ User-named failures are numbered from 16.
 | `bor(a:I, b:I) : I` |  (bitwise or, infinite two's complement; N if both are N) |
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
 | `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
+| `dhmp_answer(id:N, status:N, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : B` | !Deny !Io !Range !Empty !Parse @Net (answers request id from dhmp_serve; returns once every piece has been sent, resending continues in later calls; timeoutMs default 30000 (docs/DHMP_MESSAGES.md)) |
 | `dhmp_close(h:N) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_connect(address:Text, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net (a stream to host:port; the handle works with dhmp_send (up to 1240 bytes), dhmp_recv ([] when the peer has closed, !Empty on silence) and dhmp_close; the host picks the carrier (docs/INTERNET.md)) |
 | `dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net |
 | `dhmp_recv(h:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_request(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Parse @Net (one request and its answer; the host picks the carrier: DHMP (message profile DHMP-M1) when the peer is known to speak it, otherwise HTTPS/HTTP; any status is a result, redirects are not followed; header names lower-case; timeoutMs default 30000, at most 600000) |
 | `dhmp_send(h:N, record:Bytes) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_serve(timeoutMs:N) : {id:N, method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Empty !Parse @Net (the next complete request sent to this host over DHMP (where AXIOM_DHMP_SERVE says to listen); !Empty when none arrived in time (docs/DHMP_MESSAGES.md)) |
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
-| `http(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Parse @Net (one HTTP/1.1 exchange over http:// or https:// (TLS verified by the host); any status is a result, redirects are not followed; header names come back lower-case; !Deny host not allowed (AXIOM_NET), !Range bad URL/header or too large, !Io connection/TLS/timeout, !Parse malformed response or body not UTF-8; timeoutMs default 30000, at most 600000) |
+| `http(method, url, headers, body[, timeoutMs])` | !Deny !Io !Range !Parse @Net (the same as dhmp_request) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
@@ -178,10 +181,6 @@ User-named failures are numbered from 16.
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
 | `slice(xs:Seq[T], a:I, b:I) : Seq[T]` |  (the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a) |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
-| `tcp_close(h:N) : B` | !Deny !Io !Range @Net |
-| `tcp_open(host:Text, port:N, timeoutMs:N) : N` | !Deny !Io !Range @Net (plain TCP connection to host:port (name or address); a program-local handle; !Deny unless AXIOM_NET allows host:port) |
-| `tcp_recv(h:N, max:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty @Net (1 .. max bytes as they arrive; [] when the peer has closed; !Empty when nothing arrived within timeoutMs) |
-| `tcp_send(h:N, data:Bytes) : B` | !Deny !Io !Range @Net (all bytes written to the connection) |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
 | `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
 
@@ -200,6 +199,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`bfc363d00095c899abb99e39d4e985120a276604018fe85c4d8920f7600af006`
+`5a5f89f59496ce4389657f63b28bba84f9a25cf317857daf1655c96929ed842a`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

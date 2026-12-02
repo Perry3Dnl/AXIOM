@@ -184,6 +184,43 @@ static int rec_tcc(void *c, uint32_t h) {
     fprintf(t->out,"tcc %d %lu",r,(unsigned long)h); end_line(t);
     return r;
 }
+/* Serving (dsv, dan). Request header values are written as "*" unless --record-secrets. */
+static int rec_dsv(void *c, unsigned ms, AxServed *q) {
+    AxTrace *t=c; memset(q,0,sizeof *q);
+    int r = t->real.serve ? net_status(t->real.serve(t->real.context,ms,q)) : -1;
+    if (r==1 && (!q->method || !q->url)) { free(q->method); free(q->url); free(q->head); free(q->body); memset(q,0,sizeof *q); r=0; }
+    fprintf(t->out,"dsv %d %u %lu ",r,ms,(unsigned long)(r==1?q->id:0));
+    if (r==1) {
+        put_hex(t,(const unsigned char*)q->method,strlen(q->method)); fputc(' ',t->out);
+        put_hex(t,(const unsigned char*)q->url,strlen(q->url)); fputc(' ',t->out);
+        if (t->keep_secrets) put_hex(t,q->head,q->head_length);
+        else {   /* names only */
+            unsigned char *h=malloc(q->head_length+1); size_t hn=0; const unsigned char *p=q->head, *end=q->head+q->head_length;
+            if (!h) t->write_error=1;
+            while (h && p<end) {
+                const unsigned char *nl=memchr(p,'\n',(size_t)(end-p)); if (!nl) nl=end;
+                const unsigned char *colon=memchr(p,':',(size_t)(nl-p)); if (!colon) colon=nl;
+                memcpy(h+hn,p,(size_t)(colon-p)); hn+=(size_t)(colon-p);
+                if (colon<nl) { memcpy(h+hn,": *\r\n",5); hn+=5; }
+                p=nl+1;
+            }
+            if (h) put_hex(t,h,hn);
+            free(h);
+        }
+        fputc(' ',t->out); put_hex(t,q->body,q->body_length);
+    } else fputs("- - - -",t->out);
+    end_line(t);
+    return r;
+}
+static uint64_t answer_hash(const AxAnswer *a) {
+    AxHttpRequest q={"","",a->header_count,a->names,a->values,a->body,a->body_length,0};
+    return http_hash(&q);
+}
+static int rec_dan(void *c, const AxAnswer *a) {
+    AxTrace *t=c; int r = t->real.answer ? net_status(t->real.answer(t->real.context,a)) : -1;
+    fprintf(t->out,"dan %d %lu %u %016llx",r,(unsigned long)a->id,a->status,(unsigned long long)answer_hash(a)); end_line(t);
+    return r;
+}
 static void rec_send(void *c) {
     AxTrace *t=c; if (t->real.screen_end) t->real.screen_end(t->real.context);
     fputs("send",t->out); end_line(t);
@@ -459,6 +496,29 @@ static int rep_tcc(void *c, uint32_t h) {
     if (v!=h) return diverge(t,"F_REPLAY_DIVERGED","TCP close handle differs from the recording");
     return r;
 }
+static int rep_dsv(void *c, unsigned ms, AxServed *q) {
+    AxTrace *t=c; int r; size_t m; uint32_t id; memset(q,0,sizeof *q);
+    if (!next_event(t,"dsv",8) || !parse_net_status(t,t->tok[1],&r)) return 0;
+    if (!parse_size(t->tok[2],&m) || !parse_u32(t->tok[3],&id)) return diverge(t,"F_TRACE_FORMAT","bad serve field");
+    if (m!=ms) return diverge(t,"F_REPLAY_DIVERGED","serve timeout differs from the recording");
+    if (r!=1) return r;
+    unsigned char *mp=NULL, *up=NULL; size_t mn, un;
+    if (!parse_hex(t,t->tok[4],&mp,&mn)) return 0;
+    if (!parse_hex(t,t->tok[5],&up,&un)) { free(mp); return 0; }
+    if (!parse_hex(t,t->tok[6],&q->head,&q->head_length) || !parse_hex(t,t->tok[7],&q->body,&q->body_length)) { free(mp); free(up); free(q->head); memset(q,0,sizeof *q); return 0; }
+    q->method=malloc(mn+1); q->url=malloc(un+1);
+    if (!q->method || !q->url) { free(q->method); free(q->url); free(mp); free(up); free(q->head); free(q->body); memset(q,0,sizeof *q); return 0; }
+    memcpy(q->method,mp,mn); q->method[mn]=0; memcpy(q->url,up,un); q->url[un]=0; free(mp); free(up);
+    q->id=id; return 1;
+}
+static int rep_dan(void *c, const AxAnswer *a) {
+    AxTrace *t=c; int r; uint32_t id; size_t st;
+    if (!next_event(t,"dan",5) || !parse_net_status(t,t->tok[1],&r)) return 0;
+    if (!parse_u32(t->tok[2],&id) || !parse_size(t->tok[3],&st)) return diverge(t,"F_TRACE_FORMAT","bad answer field");
+    char hash[17]; snprintf(hash,sizeof hash,"%016llx",(unsigned long long)answer_hash(a));
+    if (id!=a->id || st!=a->status || strcmp(t->tok[4],hash)) return diverge(t,"F_REPLAY_DIVERGED","the answer differs from the recording");
+    return r;
+}
 static void rep_send(void *c) { (void)next_event(c,"send",1); }
 static int rep_clk(void *c, uint64_t *ms) {
     AxTrace *t=c; int ok; size_t v;
@@ -493,12 +553,14 @@ AxHost ax_trace_host(AxTrace *t) {
                      h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.read_file=rep_fread; h.offers=rep_offers; h.clock_ms=rep_clk;
                      h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr;
                      h.dh_open=rep_dho; h.dh_send=rep_dhs; h.dh_recv=rep_dhr; h.dh_close=rep_dhc;
-                     h.http=rep_http; h.tcp_open=rep_tco; h.tcp_send=rep_tcs; h.tcp_recv=rep_tcr; h.tcp_close=rep_tcc; }
+                     h.http=rep_http; h.tcp_open=rep_tco; h.tcp_send=rep_tcs; h.tcp_recv=rep_tcr; h.tcp_close=rep_tcc;
+                     h.serve=rep_dsv; h.answer=rep_dan; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
            h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.read_file=rec_fread; h.offers=rec_offers; h.clock_ms=rec_clk;
            h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr;
            h.dh_open=rec_dho; h.dh_send=rec_dhs; h.dh_recv=rec_dhr; h.dh_close=rec_dhc;
-           h.http=rec_http; h.tcp_open=rec_tco; h.tcp_send=rec_tcs; h.tcp_recv=rec_tcr; h.tcp_close=rec_tcc; }
+           h.http=rec_http; h.tcp_open=rec_tco; h.tcp_send=rec_tcs; h.tcp_recv=rec_tcr; h.tcp_close=rec_tcc;
+           h.serve=rec_dsv; h.answer=rec_dan; }
     return h;   /* every service offered: a missing real service is recorded as its denial */
 }
 

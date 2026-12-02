@@ -455,13 +455,14 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
     if(ax_web_configured()) {   /* AXIOM_NET: the person's allowlist for http and tcp (axiom_web.h) */
         host.http=ax_web_http; host.tcp_open=ax_web_tcp_open; host.tcp_send=ax_web_tcp_send;
         host.tcp_recv=ax_web_tcp_recv; host.tcp_close=ax_web_tcp_close;
     }
+    if(ax_web_serve_configured()) { host.serve=ax_web_serve; host.answer=ax_web_answer; }   /* AXIOM_DHMP_SERVE */
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
@@ -478,6 +479,8 @@ static const char *json_bool(int v) { return v>0 ? "true" : "false"; }
 static int describe(void) {
     AxHost host=console_host();
     AxDhmpSessionConfig dhmp; int dhmp_ready=dhmp_config(&dhmp);
+    int named_peers=0, learned_peers=0; ax_web_dhmp_known(&named_peers,&learned_peers);
+    int serving=ax_web_serve_configured();
 #ifdef __linux__
     int raw_built=1;
 #else
@@ -506,7 +509,7 @@ static int describe(void) {
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
            "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
            "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"},"
-           "\"Net\":{\"offered\":%s,\"http\":true,\"https\":%s,\"tls\":\"%s\",\"tcp\":true}},"
+           "\"Net\":{\"offered\":%s,\"http\":true,\"https\":%s,\"tls\":\"%s\",\"tcp\":true,\"dhmp\":{\"profile\":\"DHMP-M1\",\"named_peers\":%d,\"serve\":%s%s%s}}},"
            "\"dhmp\":{\"configured\":%s,\"transport\":\"%s\",\"raw_ipv6_built\":%s,"
            "\"data_protocol\":%u,\"control_protocol\":%u,\"record_limit\":%u},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
@@ -518,6 +521,7 @@ static int describe(void) {
            json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built),
            json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)),
            json_bool(ax_host_offers(&host,AX_SERVICE_NET)),json_bool(strcmp(ax_web_tls(),"none")!=0),ax_web_tls(),
+           named_peers,serving?"\"":"",serving?getenv("AXIOM_DHMP_SERVE"):"false",serving?"\"":"",
            json_bool(dhmp_ready),!dhmp_ready?"none":dhmp.mode==AX_DHMP_RAW6?"raw6":"udp",
            json_bool(raw_built),dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?253u:0u,
            dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?254u:0u,

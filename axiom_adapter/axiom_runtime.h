@@ -43,6 +43,20 @@ typedef void (*AxScreenEnd)(void *context);
    Return 1 with the line, 0 at end of input, -1 if input is not available. Output written so far
    must be visible before the host waits (flush). */
 typedef int (*AxReadLine)(void *context, unsigned char **line, size_t *length);
+/* A request taken by dhmp_serve. method and url are NUL-terminated; head is "name: value\r\n" lines. */
+typedef struct AxServed {
+    uint32_t id;
+    char *method, *url;
+    unsigned char *head; size_t head_length;
+    unsigned char *body; size_t body_length;
+} AxServed;
+/* An answer given by dhmp_answer (same checks on names and values as AxHttpRequest). */
+typedef struct AxAnswer {
+    uint32_t id; unsigned status;
+    size_t header_count; const char *const *names; const char *const *values;
+    const unsigned char *body; size_t body_length;
+    unsigned timeout_ms;
+} AxAnswer;
 typedef struct {
     AxWriteText write_text; void *context;
     AxEntropy entropy;
@@ -88,6 +102,11 @@ typedef struct {
     int (*tcp_send)(void *context, uint32_t handle, const unsigned char *bytes, size_t n);
     int (*tcp_recv)(void *context, uint32_t handle, unsigned timeout_ms, unsigned char *buffer, size_t capacity, size_t *n);
     int (*tcp_close)(void *context, uint32_t handle);
+    /* Serving DHMP requests (dhmp_serve / dhmp_answer, docs/DHMP_MESSAGES.md). Appended last.
+       serve: the next complete request; on 1 the host fills *request (all malloc'ed, freed by the engine).
+       answer: the answer to request id; 1 once every piece has been sent, -2 for an unknown id. */
+    int (*serve)(void *context, unsigned timeout_ms, struct AxServed *request);
+    int (*answer)(void *context, const struct AxAnswer *answer);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). Net (7): http or tcp. */
 enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_NET=7, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };

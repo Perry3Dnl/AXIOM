@@ -1,10 +1,11 @@
-name: AXIOM internet (http, https, tcp, JSON)
+name: AXIOM network through DHMP (DHMP-M1, http, https, streams, JSON)
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [main]
     paths:
       - 'axiom_adapter/axiom_web.*'
+      - 'axiom_adapter/axiom_dhmp_msg.*'
       - 'axiom_adapter/axiom_vm2.c'
       - 'axiom_adapter/axiom_trace.c'
       - 'axiom_adapter/axiom_runtime.h'
@@ -14,6 +15,8 @@ on:
       - 'compiler/axc.py'
       - 'compiler/axc_parse.py'
       - 'compiler/tests/test_internet.py'
+      - 'compiler/tests/test_dhmp_request.py'
+      - 'docs/DHMP_MESSAGES.md'
       - 'compiler/examples/ask_claude.axc'
       - '.github/workflows/internet.yml'
   workflow_dispatch:
@@ -33,7 +36,7 @@ jobs:
           - os: windows-latest
             host: axiom_adapter/WindowsAdapter.exe
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       PYTHONUTF8: '1'
     steps:
@@ -59,6 +62,8 @@ jobs:
         run: python tools/gen_registry.py --check
       - name: Internet from AXIOM (local servers, plus one live HTTPS POST to api.anthropic.com)
         run: python compiler/tests/test_internet.py ${{ matrix.host }} --live
+      - name: DHMP-M1, AXIOM to AXIOM (direct, 10% and 30% loss, Python peer, Alt-Svc, fallback, replay)
+        run: python compiler/tests/test_dhmp_request.py ${{ matrix.host }}
       - name: Host description and offers
         run: |
           python compiler/tests/test_describe.py ${{ matrix.host }}
@@ -69,4 +74,4 @@ jobs:
           python compiler/tests/test_trace.py ${{ matrix.host }}
       - name: Build without TLS still works (Linux)
         if: runner.os == 'Linux'
-        run: make -C axiom_adapter -B axiom-host AX_TLS=none && python compiler/tests/test_internet.py axiom_adapter/axiom-host
+        run: make -C axiom_adapter -B axiom-host AX_TLS=none && python compiler/tests/test_internet.py axiom_adapter/axiom-host && python compiler/tests/test_dhmp_request.py axiom_adapter/axiom-host

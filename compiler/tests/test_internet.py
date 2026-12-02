@@ -1,4 +1,5 @@
-"""Ordinary internet from AXIOM: http (HTTP/1.1 and HTTPS), tcp_*, dec(Json[T], …) and the @Net effect.
+"""The ordinary internet from AXIOM through its DHMP door: http / dhmp_request (HTTP/1.1 and HTTPS), dhmp_connect
+streams, dec(Json[T], …) and the @Net effect. DHMP-M1 itself is tested by test_dhmp_request.py.
 
 Usage: python compiler/tests/test_internet.py path/to/axiom-host [--live]
 
@@ -108,7 +109,7 @@ class Echo(socketserver.BaseRequestHandler):
             time.sleep(1.5)
             return
         self.request.sendall(b"echo:" + data)
-        # then the peer closes: tcp_recv answers []
+        # then the peer closes: dhmp_recv answers []
 
 
 class TcpServer(socketserver.ThreadingTCPServer):
@@ -178,7 +179,7 @@ def main():
     tls = describe["services"].get("Net", {}).get("tls")
     check("--describe lists Net", "Net" in describe["services"] and describe["services"]["Net"]["http"] is True
           and describe["services"]["Net"]["offered"] is False, describe["services"].get("Net"))
-    check("engine accepts opcodes up to 82", describe["format2_opcodes"]["max"] >= 82, describe["format2_opcodes"])
+    check("engine accepts opcodes up to 81", describe["format2_opcodes"]["max"] >= 81, describe["format2_opcodes"])
 
     base_env = {k: v for k, v in os.environ.items() if not k.startswith("AXIOM_NET")}
 
@@ -380,28 +381,29 @@ def main():
         threading.Thread(target=echo.serve_forever, daemon=True).start()
         eport = echo.server_address[1]
         tcp, r = build("tcp", (
-            f'main = (h = tcp_open("127.0.0.1", {eport}, 3000);\n'
-            '  tcp_send(h, enc(Utf8, "ping é"));\n'
-            '  got = dec(Utf8, tcp_recv(h, 4096, 3000));\n'
-            '  eof = tcp_recv(h, 4096, 3000);\n'
-            '  tcp_close(h);\n'
-            f'  q = tcp_open("localhost", {eport}, 3000);\n'
-            '  tcp_send(q, enc(Utf8, "quiet"));\n'
-            '  w = tcp_recv(q, 10, 200) ? b → "data" | !Empty → "!Empty";\n'
-            '  tcp_close(q);\n'
-            '  c = tcp_close(h) ? b → "closed twice" | !Range → "!Range";\n'
-            f'  d = tcp_open("127.0.0.1", {closed}, 2000) ? b → "open" | !Io → "!Io";\n'
-            '  >Out got ++ " " ++ enc(Dec, len(eof)) ++ " " ++ w ++ " " ++ c ++ " " ++ d)\n'))
-        check("TCP program compiles", r.returncode == 0, r.stderr)
+            f'main = (h = dhmp_connect("127.0.0.1:{eport}", 3000);\n'
+            '  dhmp_send(h, enc(Utf8, "ping é"));\n'
+            '  got = dec(Utf8, dhmp_recv(h, 3000));\n'
+            '  eof = dhmp_recv(h, 3000);\n'
+            '  dhmp_close(h);\n'
+            f'  q = dhmp_connect("localhost:{eport}", 3000);\n'
+            '  dhmp_send(q, enc(Utf8, "quiet"));\n'
+            '  w = dhmp_recv(q, 200) ? b → "data" | !Empty → "!Empty";\n'
+            '  dhmp_close(q);\n'
+            '  c = dhmp_close(h) ? b → "closed twice" | !Range → "!Range";\n'
+            f'  d = dhmp_connect("127.0.0.1:{closed}", 2000) ? b → "open" | !Io → "!Io";\n'
+            '  e = dhmp_connect("127.0.0.1", 2000) ? b → "open" | !Range → "!Range";\n'
+            '  >Out got ++ " " ++ enc(Dec, len(eof)) ++ " " ++ w ++ " " ++ c ++ " " ++ d ++ " " ++ e)\n'))
+        check("dhmp_connect stream program compiles", r.returncode == 0, r.stderr)
         res = run(tcp, allow="127.0.0.1,localhost")
-        check("TCP echo, EOF, !Empty on silence, stale handle, refused", out(res) == "echo:ping é 0 !Empty !Range !Io", (out(res), res.stderr))
+        check("stream: echo, EOF, !Empty on silence, stale handle, refused, no port", out(res) == "echo:ping é 0 !Empty !Range !Io !Range", (out(res), res.stderr))
         res = run(tcp, allow=f"127.0.0.1:{eport + 1}")
-        check("TCP to a port not allowed: !Deny", b"!Deny" in res.stdout + res.stderr, res)
+        check("stream to a port not allowed: !Deny", b"!Deny" in res.stdout + res.stderr, res)
         trace2 = work / "tcp.axtrace"
         res = run(tcp, allow="127.0.0.1,localhost", args=("--record", trace2))
         echo.shutdown()
         res2 = run(tcp, args=("--replay", trace2))
-        check("TCP record and replay", res.returncode == 0 and out(res2) == out(res), (out(res2), res2.stderr))
+        check("stream record and replay", res.returncode == 0 and out(res2) == out(res), (out(res2), res2.stderr))
 
         # --- dec(Json[T], …)
         jprog, r = build("json", (

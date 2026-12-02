@@ -1155,20 +1155,27 @@ class Compiler:
         F = set(F); E = {'@Net'}
         for a in args: F |= a.F; E |= a.E
         return R(r, result, F, E)
-    def b_http(self, e, sc):
-        """http(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}."""
-        if len(e.args) not in (4, 5): self.err(e.pos, "http takes (method, url, headers, body) or (method, url, headers, body, timeoutMs)")
+    def b_dhmp_request(self, e, sc):
+        """dhmp_request(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}.
+        One request and its answer; the host picks the carrier (DHMP when the peer advertises it, else HTTPS/HTTP)."""
+        if len(e.args) not in (4, 5): self.err(e.pos, f"{e.fn} takes (method, url, headers, body) or (method, url, headers, body, timeoutMs)")
         nodes = list(e.args) + ([Node('int', e.pos, value=30000)] if len(e.args) == 4 else [])
         result = ('Rec', (('body', TEXT), ('headers', self.HEADERS), ('status', 'N')))
-        return self.net_call(e, sc, 'HTTP', [TEXT, TEXT, self.HEADERS, TEXT, 'N'], result, {'Deny', 'Io', 'Range', 'Parse'}, nodes)
-    def b_tcp_open(self, e, sc):
-        return self.net_call(e, sc, 'TCPOPEN', [TEXT, 'N', 'N'], 'N', {'Deny', 'Io', 'Range'})
-    def b_tcp_send(self, e, sc):
-        return self.net_call(e, sc, 'TCPSEND', ['N', BYTES], 'B', {'Deny', 'Io', 'Range'})
-    def b_tcp_recv(self, e, sc):
-        return self.net_call(e, sc, 'TCPRECV', ['N', 'N', 'N'], BYTES, {'Deny', 'Io', 'Range', 'Empty'})
-    def b_tcp_close(self, e, sc):
-        return self.net_call(e, sc, 'TCPCLOSE', ['N'], 'B', {'Deny', 'Io', 'Range'})
+        return self.net_call(e, sc, 'DHREQ', [TEXT, TEXT, self.HEADERS, TEXT, 'N'], result, {'Deny', 'Io', 'Range', 'Parse'}, nodes)
+    def b_dhmp_serve(self, e, sc):
+        """dhmp_serve(timeoutMs) : {body, headers, id, method, url}: the next request sent to this host over DHMP."""
+        result = ('Rec', (('body', TEXT), ('headers', self.HEADERS), ('id', 'N'), ('method', TEXT), ('url', TEXT)))
+        return self.net_call(e, sc, 'DHSERVE', ['N'], result, {'Deny', 'Io', 'Range', 'Empty', 'Parse'})
+    def b_dhmp_answer(self, e, sc):
+        """dhmp_answer(id, status, headers, body[, timeoutMs]) : B."""
+        if len(e.args) not in (4, 5): self.err(e.pos, f"{e.fn} takes (id, status, headers, body) or (id, status, headers, body, timeoutMs)")
+        nodes = list(e.args) + ([Node('int', e.pos, value=30000)] if len(e.args) == 4 else [])
+        return self.net_call(e, sc, 'DHANSWER', ['N', 'N', self.HEADERS, TEXT, 'N'], 'B', {'Deny', 'Io', 'Range', 'Empty', 'Parse'}, nodes)
+    def b_http(self, e, sc):   # the same call under its everyday name
+        return self.b_dhmp_request(e, sc)
+    def b_dhmp_connect(self, e, sc):
+        """dhmp_connect("host:port", timeoutMs) : N, a stream for dhmp_send / dhmp_recv / dhmp_close."""
+        return self.dhmp_call(e, sc, 'DHCONN', [TEXT, 'N'], 'N')
     def dhmp_call(self, e, sc, op, types, result):
         self.need_args(e, len(types))
         args = [self.expr(a, sc) for a in e.args]

@@ -12,6 +12,7 @@
    -DAX_NO_TLS there is no https (it fails !Io). Windows: Winsock for tcp, WinHTTP (Schannel, the
    system certificate store, the system proxy) for http and https. Status codes as in axiom_runtime.h. */
 #include "axiom_runtime.h"
+#include "axiom_dhmp_msg.h"
 
 /* 1 when AXIOM_NET allows anything (the callbacks are then worth installing). */
 int ax_web_configured(void);
@@ -26,4 +27,10 @@ int ax_web_tcp_close(void *context, uint32_t handle);
 void ax_web_shutdown(void);
 /* For tests and the host: does the allowlist admit host:port? */
 int ax_web_allowed(const char *host, unsigned port);
+/* DHMP carrier: peers named in AXIOM_DHMP_PEERS and learned from Alt-Svc (docs/DHMP_MESSAGES.md). */
+int ax_web_dhmp_known(int *named, int *learned);
+/* Serving DHMP requests where AXIOM_DHMP_SERVE says (with AXIOM_DHMP_ALLOW_PLAINTEXT=1). */
+int ax_web_serve_configured(void);
+int ax_web_serve(void *context, unsigned timeout_ms, AxServed *request);
+int ax_web_answer(void *context, const AxAnswer *answer);
 #endif

@@ -1098,7 +1098,9 @@ static const char *json_desc_of(VM *vm, uint64_t c) {
    The engine checks every argument before the host sees it, so a host only ever gets a well-formed
    request: a token method, an http:// or https:// URL without spaces or control characters, header
    names that are HTTP tokens (not ones the host itself must control) and values without CR or LF. */
-enum { NET_MAX_MS = 600000, NET_MAX_BYTES = 16*1024*1024, NET_MAX_RECV = 1024*1024, NET_MAX_HEADERS = 100 };
+enum { NET_MAX_MS = 600000, NET_MAX_BYTES = 16*1024*1024, NET_MAX_HEADERS = 100 };
+/* Handles of streams (dhmp_connect) start here; DHMP sessions number theirs from 1. */
+#define NET_STREAM_BASE 0x40000000u
 static bool http_token(const unsigned char *p, size_t n) {
     if (!n || n>256) return false;
     for (size_t i=0;i<n;i++) { unsigned char c=p[i];
@@ -1132,10 +1134,11 @@ static RecObj *name_value(const unsigned char *name, size_t nn, const unsigned c
     return r;
 }
 /* The response as {body, headers, status}: header names lower-cased, values without surrounding blanks. */
-static Exit http_result(VM *vm, AxHttpResponse *rs, Val *out) {
-    if (rs->status<100 || rs->status>999 || !utf8_ok(rs->head,rs->head_length) || !utf8_ok(rs->body,rs->body_length)) return fail(vm,F_PARSE);
+/* "Name: value\r\n" lines as Seq[{name, value}]: names lower-cased, values without surrounding blanks. */
+static Exit head_seq(VM *vm, const unsigned char *head, size_t head_length, Val *out) {
+    if (!utf8_ok(head,head_length)) return fail(vm,F_PARSE);
     SeqObj *hs=seq_new(0); if (!hs) return oom(vm);
-    Val hv=seq_val(hs); const unsigned char *p=rs->head, *end=rs->head+rs->head_length;
+    Val hv=seq_val(hs); const unsigned char *p=head, *end=head+head_length;
     while (p<end) {
         const unsigned char *nl=memchr(p,'\n',(size_t)(end-p)); const unsigned char *le = nl ? nl : end;
         const unsigned char *line_end = le>p && le[-1]=='\r' ? le-1 : le;
@@ -1161,12 +1164,88 @@ static Exit http_result(VM *vm, AxHttpResponse *rs, Val *out) {
         }
         p = nl ? nl+1 : end;
     }
+    *out=hv; return X_OK;
+}
+static Exit http_result(VM *vm, AxHttpResponse *rs, Val *out) {
+    if (rs->status<100 || rs->status>999 || !utf8_ok(rs->body,rs->body_length)) return fail(vm,F_PARSE);
+    Val hv; Exit hx=head_seq(vm,rs->head,rs->head_length,&hv); if (hx!=X_OK) return hx;
     SeqObj *body=text_from_utf8(rs->body,rs->body_length); if (!body) { release(hv); return oom(vm); }
     RecObj *r=new_rec(3); if (!r) { release(hv); release(seq_val(body)); return oom(vm); }
     r->names[0]=(Name){(const unsigned char*)"body",4}; r->vals[0]=seq_val(body);
     r->names[1]=(Name){(const unsigned char*)"headers",7}; r->vals[1]=hv;
     r->names[2]=(Name){(const unsigned char*)"status",6}; r->vals[2]=mk_int((int64_t)rs->status); r->n=3;
     Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; *out=rv; return X_OK;
+}
+/* Seq[{name, value}] to C strings: names are HTTP tokens other than the four the carrier controls,
+   values at most 16 KB without CR, LF, NUL or other controls. On failure what was made is freed. */
+static Exit net_headers(VM *vm, SeqObj *hs, char ***pn, char ***pv, size_t *count) {
+    char **names=calloc(hs->n?hs->n:1,sizeof *names), **values=calloc(hs->n?hs->n:1,sizeof *values);
+    size_t nh=0; Exit x=X_OK; int e;
+    if (!names || !values) { free(names); free(values); return oom(vm); }
+    for (; nh<hs->n; nh++) {
+        Val h=seq_get(hs,nh), nv, vv; size_t nl, vl;
+        if (!rec_field(h,"name",&nv) || !rec_field(h,"value",&vv)) { x=bad_type(vm); break; }
+        if ((e=text_cstr(nv,&names[nh],&nl))) { x = e==1 ? bad_type(vm) : oom(vm); break; }
+        if ((e=text_cstr(vv,&values[nh],&vl))) { free(names[nh]); names[nh]=NULL; x = e==1 ? bad_type(vm) : oom(vm); break; }
+        const unsigned char *np=(unsigned char*)names[nh];
+        bool bad = !http_token(np,nl) || vl>16384 || ascii_ieq(np,nl,"host") || ascii_ieq(np,nl,"content-length")
+                || ascii_ieq(np,nl,"transfer-encoding") || ascii_ieq(np,nl,"connection");
+        for (size_t i=0;!bad && i<vl;i++) { unsigned char c=(unsigned char)values[nh][i]; if (c=='\r'||c=='\n'||c==0||(c<0x20&&c!='\t')||c==0x7f) bad=true; }
+        if (bad) { nh++; x=fail(vm,F_RANGE); break; }
+    }
+    if (x!=X_OK) {
+        for (size_t i=0;i<nh;i++) { free(names[i]); free(values[i]); }
+        free(names); free(values); return x;
+    }
+    *pn=names; *pv=values; *count=nh; return X_OK;
+}
+static void free_headers(char **names, char **values, size_t n) {
+    for (size_t i=0;i<n;i++) { if (names) free(names[i]); if (values) free(values[i]); }
+    free(names); free(values);
+}
+/* dhmp_serve(timeoutMs) : {body, headers, id, method, url} */
+static Exit net_serve(VM *vm, Val tv, Val *out) {
+    size_t ms;
+    if (!is_intv(tv)) return bad_type(vm);
+    if (!small_index(tv,NET_MAX_MS+1,&ms) || !ms) return fail(vm,F_RANGE);
+    AxServed rq; memset(&rq,0,sizeof rq);
+    int status = vm->host.serve ? vm->host.serve(vm->host.context,(unsigned)ms,&rq) : -1;
+    Exit x=X_OK; Val hv=unit(); SeqObj *m=NULL, *u=NULL, *b=NULL;
+    if (status!=1) { x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto done; }
+    if (!rq.method || !rq.url || !rq.id || !utf8_ok((unsigned char*)rq.url,strlen(rq.url)) || !utf8_ok(rq.body,rq.body_length)
+        || !http_token((unsigned char*)rq.method,strlen(rq.method))) { x=fail(vm,F_PARSE); goto done; }
+    if ((x=head_seq(vm,rq.head,rq.head_length,&hv))!=X_OK) goto done;
+    m=text_from_utf8((unsigned char*)rq.method,strlen(rq.method)); u=text_from_utf8((unsigned char*)rq.url,strlen(rq.url));
+    b=text_from_utf8(rq.body,rq.body_length);
+    RecObj *r = m && u && b ? new_rec(5) : NULL;
+    if (!r) { if (m) release(seq_val(m)); if (u) release(seq_val(u)); if (b) release(seq_val(b)); release(hv); x=oom(vm); goto done; }
+    r->names[0]=(Name){(const unsigned char*)"body",4}; r->vals[0]=seq_val(b);
+    r->names[1]=(Name){(const unsigned char*)"headers",7}; r->vals[1]=hv;
+    r->names[2]=(Name){(const unsigned char*)"id",2}; r->vals[2]=mk_int((int64_t)rq.id);
+    r->names[3]=(Name){(const unsigned char*)"method",6}; r->vals[3]=seq_val(m);
+    r->names[4]=(Name){(const unsigned char*)"url",3}; r->vals[4]=seq_val(u); r->n=5;
+    { Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; *out=rv; }
+done:
+    free(rq.method); free(rq.url); free(rq.head); free(rq.body);
+    return x;
+}
+/* dhmp_answer(id, status, headers, body, timeoutMs) : B */
+static Exit net_answer(VM *vm, Val iv, Val sv, Val hv, Val bv, Val tv, Val *out) {
+    SeqObj *hs=as_seq(hv); size_t st, ms, bn=0, nh=0; char **names=NULL, **values=NULL; unsigned char *body=NULL; bool te;
+    if (!hs || !is_intv(iv) || !is_intv(sv) || !is_intv(tv)) return bad_type(vm);
+    if (iv.k!=K_INT || iv.u.i<=0 || iv.u.i>(int64_t)UINT32_MAX || !small_index(sv,1000,&st) || st<100
+        || !small_index(tv,NET_MAX_MS+1,&ms) || !ms || hs->n>NET_MAX_HEADERS) return fail(vm,F_RANGE);
+    if (!text_to_utf8(bv,&body,&bn,&te)) return te ? bad_type(vm) : oom(vm);
+    if (bn>2*NET_MAX_BYTES) { free(body); return fail(vm,F_RANGE); }
+    Exit x=net_headers(vm,hs,&names,&values,&nh);
+    if (x==X_OK) {
+        AxAnswer a={(uint32_t)iv.u.i,(unsigned)st,nh,(const char*const*)names,(const char*const*)values,body,bn,(unsigned)ms};
+        int status = vm->host.answer ? vm->host.answer(vm->host.context,&a) : -1;
+        if (status==1) *out=mk_bool(true);
+        else x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO);
+        free_headers(names,values,nh);
+    }
+    free(body); return x;
 }
 static Exit net_http(VM *vm, Val mv, Val uv, Val hv, Val bv, Val tv, Val *out) {
     char *method=NULL, *url=NULL, **names=NULL, **values=NULL; unsigned char *body=NULL;
@@ -1184,19 +1263,7 @@ static Exit net_http(VM *vm, Val mv, Val uv, Val hv, Val bv, Val tv, Val *out) {
         if ((!http && !https) || un>8192) { x=fail(vm,F_RANGE); goto done; }
         for (size_t i=0;i<un;i++) if ((unsigned char)url[i]<=0x20 || url[i]==0x7f) { x=fail(vm,F_RANGE); goto done; }
     }
-    names=calloc(hs->n?hs->n:1,sizeof *names); values=calloc(hs->n?hs->n:1,sizeof *values);
-    if (!names || !values) { x=oom(vm); goto done; }
-    for (; nh<hs->n; nh++) {
-        Val h=seq_get(hs,nh), nv, vv; size_t nl, vl;
-        if (!rec_field(h,"name",&nv) || !rec_field(h,"value",&vv)) { x=bad_type(vm); goto done; }
-        if ((e=text_cstr(nv,&names[nh],&nl))) { x = e==1 ? bad_type(vm) : oom(vm); goto done; }
-        if ((e=text_cstr(vv,&values[nh],&vl))) { free(names[nh]); names[nh]=NULL; x = e==1 ? bad_type(vm) : oom(vm); goto done; }
-        const unsigned char *np=(unsigned char*)names[nh];
-        bool bad = !http_token(np,nl) || vl>16384 || ascii_ieq(np,nl,"host") || ascii_ieq(np,nl,"content-length")
-                || ascii_ieq(np,nl,"transfer-encoding") || ascii_ieq(np,nl,"connection");
-        for (size_t i=0;!bad && i<vl;i++) { unsigned char c=(unsigned char)values[nh][i]; if (c=='\r'||c=='\n'||c==0||(c<0x20&&c!='\t')||c==0x7f) bad=true; }
-        if (bad) { nh++; x=fail(vm,F_RANGE); goto done; }
-    }
+    if ((x=net_headers(vm,hs,&names,&values,&nh))!=X_OK) goto done;
     {
         AxHttpRequest rq={method,url,nh,(const char*const*)names,(const char*const*)values,body,bn,(unsigned)ms};
         AxHttpResponse rs; memset(&rs,0,sizeof rs);
@@ -1206,8 +1273,7 @@ static Exit net_http(VM *vm, Val mv, Val uv, Val hv, Val bv, Val tv, Val *out) {
         free(rs.head); free(rs.body);
     }
 done:
-    for (size_t i=0;i<nh;i++) { if (names) free(names[i]); if (values) free(values[i]); }
-    free(names); free(values); free(method); free(url); free(body);
+    free_headers(names,values,nh); free(method); free(url); free(body);
     return x;
 }
 
@@ -1901,12 +1967,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                         if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b;
                     }
-                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_send) status=vm->host.tcp_send(vm->host.context,handle,bytes,seq->n); }
+                    else if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
                     if(status==1) SET(d,mk_bool(true));
                 } else if(op==60) {
                     size_t ms;
                     if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
-                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_recv) status=vm->host.tcp_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n); }
+                    else if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
                     if(status==1) {
                         if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
                         SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
@@ -1914,7 +1982,8 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                         SET(d,seq_val(seq));
                     }
                 } else {
-                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_close) status=vm->host.tcp_close(vm->host.context,handle); }
+                    else if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
                     if(status==1) SET(d,mk_bool(true));
                 }
             }
@@ -1935,58 +2004,36 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             Val v=unit(); x=net_http(vm,R(mr),R(ur),R(hr),R(br),R(tr),&v);
             if (x!=X_OK) goto out;
             SET(d,v); break; }
-        case 79: case 80: case 81: case 82: {   /* tcp_open / tcp_send / tcp_recv / tcp_close */
-            uint64_t d=rd(&pc); int status=-1; Val result=unit();
-            if (op==79) {
-                Val hv=R(rd(&pc)), pv=R(rd(&pc)), tv=R(rd(&pc)); size_t port, ms;
-                unsigned char *h; size_t hn; bool te;
-                if (!is_intv(pv) || !is_intv(tv)) { x=bad_type(vm); goto out; }
-                if (!text_to_utf8(hv,&h,&hn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
-                if (!hn || hn>253 || memchr(h,0,hn) || !small_index(pv,65536,&port) || !port || !small_index(tv,NET_MAX_MS+1,&ms) || !ms) {
-                    free(h); x=fail(vm,F_RANGE); goto out; }
-                char *host=malloc(hn+1); if (!host) { free(h); x=oom(vm); goto out; }
-                memcpy(host,h,hn); host[hn]=0; free(h);
-                uint32_t handle=0;
-                if (vm->host.tcp_open) status=vm->host.tcp_open(vm->host.context,host,(unsigned)port,(unsigned)ms,&handle);
-                free(host);
-                if (status==1 && !handle) status=0;
-                if (status==1) result=mk_int(handle);
-            } else {
-                Val hv=R(rd(&pc));
-                if (!is_intv(hv)) { x=bad_type(vm); goto out; }
-                if (hv.k!=K_INT || hv.u.i<=0 || (uint64_t)hv.u.i>UINT32_MAX) { x=fail(vm,F_RANGE); goto out; }
-                uint32_t handle=(uint32_t)hv.u.i;
-                if (op==80) {
-                    SeqObj *s=as_seq(R(rd(&pc)));
-                    if (!s) { x=bad_type(vm); goto out; }
-                    if (s->n>NET_MAX_BYTES) { x=fail(vm,F_RANGE); goto out; }
-                    unsigned char *b=malloc(s->n?s->n:1); if (!b) { x=oom(vm); goto out; }
-                    for (size_t i=0;i<s->n;i++) { size_t v;
-                        if (!small_index(seq_get(s,i),256,&v)) { free(b); x=fail(vm,F_RANGE); goto out; }
-                        b[i]=(unsigned char)v; }
-                    if (vm->host.tcp_send) status=vm->host.tcp_send(vm->host.context,handle,b,s->n);
-                    free(b);
-                    if (status==1) result=mk_bool(true);
-                } else if (op==81) {
-                    Val mv=R(rd(&pc)), tv=R(rd(&pc)); size_t max, ms;
-                    if (!is_intv(mv) || !is_intv(tv)) { x=bad_type(vm); goto out; }
-                    if (!small_index(mv,NET_MAX_RECV+1,&max) || !max || !small_index(tv,NET_MAX_MS+1,&ms)) { x=fail(vm,F_RANGE); goto out; }
-                    unsigned char *b=malloc(max); size_t n=0; if (!b) { x=oom(vm); goto out; }
-                    if (vm->host.tcp_recv) status=vm->host.tcp_recv(vm->host.context,handle,(unsigned)ms,b,max,&n);
-                    if (status==1 && n>max) status=0;
-                    if (status==1) {
-                        SeqObj *s=seq_new(n); if (!s) { free(b); x=oom(vm); goto out; }
-                        for (size_t i=0;i<n;i++) s->items[s->n++]=mk_int(b[i]);
-                        result=seq_val(s);
-                    }
-                    free(b);
-                } else {
-                    if (vm->host.tcp_close) status=vm->host.tcp_close(vm->host.context,handle);
-                    if (status==1) result=mk_bool(true);
-                }
-            }
-            if (status!=1) { x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:F_IO); goto out; }
-            SET(d,result); break; }
+        case 79: {   /* dhmp_connect(address, timeoutMs): a stream handle for dhmp_send / dhmp_recv / dhmp_close */
+            uint64_t d=rd(&pc); int status=-1;
+            Val av=R(rd(&pc)), tv=R(rd(&pc)); size_t ms, port=0;
+            unsigned char *h; size_t hn; bool te;
+            if (!is_intv(tv)) { x=bad_type(vm); goto out; }
+            if (!text_to_utf8(av,&h,&hn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            /* host:port or [v6]:port; the port is required */
+            size_t colon=hn; for (size_t i=hn;i>0;i--) if (h[i-1]==':') { colon=i-1; break; }
+            bool okp = colon<hn && colon+1<hn && hn-colon-1<=5;
+            for (size_t i=colon+1;okp && i<hn;i++) { if (h[i]<'0'||h[i]>'9') okp=false; else port=port*10+(size_t)(h[i]-'0'); }
+            size_t hs=0, he=colon;
+            if (okp && he>0 && h[0]=='[') { if (h[he-1]!=']') okp=false; else { hs=1; he--; } }
+            if (!okp || he<=hs || he-hs>253 || memchr(h,0,hn) || !port || port>65535 || !small_index(tv,NET_MAX_MS+1,&ms) || !ms) {
+                free(h); x=fail(vm,F_RANGE); goto out; }
+            char *host=malloc(he-hs+1); if (!host) { free(h); x=oom(vm); goto out; }
+            memcpy(host,h+hs,he-hs); host[he-hs]=0; free(h);
+            uint32_t handle=0;
+            if (vm->host.tcp_open) status=vm->host.tcp_open(vm->host.context,host,(unsigned)port,(unsigned)ms,&handle);
+            free(host);
+            if (status==1 && (handle<NET_STREAM_BASE || handle>INT32_MAX)) status=0;   /* stream handles have their own range */
+            if (status!=1) { x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:F_IO); goto out; }
+            SET(d,mk_int(handle)); break; }
+        case 80: { uint64_t d=rd(&pc), tr=rd(&pc);   /* dhmp_serve(timeoutMs) */
+            Val v=unit(); x=net_serve(vm,R(tr),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 81: { uint64_t d=rd(&pc), ir=rd(&pc), sr=rd(&pc), hr=rd(&pc), br=rd(&pc), tr=rd(&pc);   /* dhmp_answer */
+            Val v=unit(); x=net_answer(vm,R(ir),R(sr),R(hr),R(br),R(tr),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -2259,7 +2306,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL; break;
     case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
     case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
-    case AX_SERVICE_NET: present = h->http!=NULL || h->tcp_open!=NULL; break;
+    case AX_SERVICE_NET: present = h->http!=NULL || h->tcp_open!=NULL || h->serve!=NULL; break;
     default: return -1;
     }
     if (present && h->offers) present = h->offers(h->context,service)>0;
