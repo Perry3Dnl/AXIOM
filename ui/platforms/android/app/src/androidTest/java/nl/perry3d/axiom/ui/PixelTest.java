@@ -63,9 +63,17 @@ public class PixelTest {
         }
         try(ActivityScenario<PixelActivity> s=ActivityScenario.launch(PixelActivity.class)) {
             waitFrame(s,0,1);
-            s.onActivity(a -> a.restartWith(code)); waitFrame(s,0,1);
-            // Wait for the new worker to become ready; restart resets its frame count.
-            Thread.sleep(200);
+            AtomicInteger oldPid=new AtomicInteger();
+            s.onActivity(a -> { oldPid.set(a.workerPid); a.restartWith(code); });
+            long deadline=System.currentTimeMillis()+20000;
+            AtomicBoolean restarted=new AtomicBoolean(false);
+            while(System.currentTimeMillis()<deadline) {
+                s.onActivity(a -> restarted.set(a.workerPid>0&&a.workerPid!=oldPid.get()&&a.surface.ready));
+                if(restarted.get()) break;
+                Thread.sleep(50);
+            }
+            assertTrue("new worker did not become ready",restarted.get());
+            waitFrame(s,0,1);
             touch(s,9,81); waitFrame(s,7,2);
         }
     }
