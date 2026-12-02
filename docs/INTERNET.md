@@ -108,4 +108,4 @@ connections, `tcp_recv` at most 1 MB per call.
 
 Not yet: response bodies that are not UTF-8 (binary downloads), streaming answers (server-sent
 events), HTTP/2, a server side (listening), TLS for `tcp_*`, `AXIOM_NET_CA` on Windows. A `budget`
-with `ms` is checked between instructions, so a call is bounded by its own timeout.
+with `ms` is checked between instructions, so a call is bounded by its own timeout. On Windows, WinHTTP may wait somewhat past a short timeout; an answer that arrives late is still `!Io`.

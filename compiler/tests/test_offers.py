@@ -69,10 +69,10 @@ def main():
             elif l.startswith("out "):
                 l = "out 1 " + (flipped + "\n").encode().hex()
             edited.append(l)
-        (work / "f.tr").write_text("\n".join(edited) + "\n")
+        (work / "f.tr").write_text("\n".join(edited) + "\n", newline="\n")
         r = run("--replay", "f.tr", prog)
         check("replay answers offers from the recording", r.returncode == 0 and r.stdout.decode().strip() == flipped, r)
-        (work / "g.tr").write_text("\n".join(l.replace("env 3 ", "env 2 ") for l in lines) + "\n")
+        (work / "g.tr").write_text("\n".join(l.replace("env 3 ", "env 2 ") for l in lines) + "\n", newline="\n")
         e = json.loads(run("--replay", "g.tr", prog).stderr.decode().splitlines()[-1])
         check("asking about another service diverges", e.get("issue") == "F_REPLAY_DIVERGED"
               and "environment" in e.get("detail", ""), e)
