@@ -148,9 +148,19 @@ def check_bounds():
     dynamic=sn.Value("q",Q(0),n.alloc(),(100000,1))
     v=n.arithmetic("+",dynamic,n.num(Q(1,3)))
     assert v.limit==(300001,3),v.limit
+    # A dynamic value proven integral (denominator bound 1) compares as one signed CMP of exact int64
+    # numerators: supported since the shared integer specialization (executed in test_native_collections).
+    r=n.compare("<",dynamic,n.num(1))
+    assert r.kind=="b" and r.limit==(1,1),(r.kind,r.limit)
+    # A dynamic value that may be a fraction has no native comparison yet: rejected, never truncated.
+    try:n.compare("<",v,n.num(1))
+    except direct.CompileError:pass
+    else:raise AssertionError("unsupported dynamic rational comparison accepted")
+    n=sn.Native("main = 0");n.integer_specialization=False
+    dynamic=sn.Value("q",Q(0),n.alloc(),(100000,1))
     try:n.compare("<",dynamic,n.num(1))
     except direct.CompileError:pass
-    else:raise AssertionError("unsupported dynamic comparison accepted")
+    else:raise AssertionError("dynamic comparison accepted without integer specialization")
     print("PASS conservative dynamic numerator/denominator bound and reject checks",flush=True)
 
 def main():

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 from fractions import Fraction
@@ -54,13 +55,16 @@ def bulk_program(count,value,write=None,vector=True,tight=True,wide=False):
     return n.finish()
 
 def main():
-    if os.environ.get("GITHUB_ACTIONS")!="true" or platform.machine().lower() not in ("aarch64","arm64"):
-        raise SystemExit("Use hosted native ARM64 runner")
+    native=platform.machine().lower() in ("aarch64","arm64")
+    # Off ARM64, qemu-aarch64 (user mode) runs the same images: a local check before using CI.
+    qemu=None if native else shutil.which("qemu-aarch64")
+    if not native and not qemu:
+        raise SystemExit("Use hosted native ARM64 runner, or install qemu-aarch64")
     with tempfile.TemporaryDirectory() as d:
         root=Path(d); exe=root/"test.elf"; empty=root/"empty"; empty.mkdir()
         def run(image):
             exe.write_bytes(image);exe.chmod(0o755)
-            return subprocess.run([str(exe)],capture_output=True,timeout=5,env=dict(os.environ,PATH=str(empty)))
+            return subprocess.run([x for x in (qemu,str(exe)) if x],capture_output=True,timeout=30,env=dict(os.environ,PATH=str(empty)))
         for count in (0,1,7,256,257,10000):
             p=run(program(count).image)
             assert p.returncode==0 and p.stdout==str(sum(i%256 for i in range(count))).encode(),(count,p.returncode,p.stdout,p.stderr)
@@ -86,6 +90,13 @@ def main():
                     n=CollectionNative(source);n.fused=fused;p=run(n.build().image)
                     if expected is None:assert p.returncode==2 and not p.stdout,(source,fused,p.stdout)
                     else:assert p.returncode==0 and p.stdout==str(expected).encode(),(source,fused,p.stdout,p.stderr)
+        # Signed and wide operands: the comparison is one signed CMP of exact int64 numerators.
+        for start,op,rhs,step,expected in ((-21,"<","0 - 23","x-1",-24),(-21,">=","0 - 18","x+1",-18),
+                                           (-21,"==","0 - 21","x+1",-21),(-21,">","0","x+1",1)):
+            source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, until(x -> x {op} {rhs}, x -> {step}, 0 - sum(t), 30))"
+            for fused in (False,True):
+                n=CollectionNative(source);n.fused=fused;p=run(n.build().image)
+                assert p.returncode==0 and p.stdout==str(expected).encode(),(source,fused,p.returncode,p.stdout,p.stderr)
         for divisor in (1,2,4,8,16,32,3,7):
             for op in ("//","%"):
                 source=f"main = t = [255 | i <- 0..16]; >Out enc(Dec, sum(t) {op} {divisor})"
