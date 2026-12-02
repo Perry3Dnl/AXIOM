@@ -90,7 +90,8 @@ def global_(c,r=19): c.adr(r,"state")
 # State layout (offsets from "state"): 0 window, 8 input queue, 24 running, 32 bits, 40 width,
 # 48 height, 56 stride, 64 scale, 72 ox, 80 oy, 96 ANativeWindow_Buffer (bits at 112),
 # 160 event, 168 activity, 176 draw start us, 184 ARect (4 x int32), 200 margin colour,
-# 208 frame callback pending, 256.. native_get/native_set slots 0..31.
+# 208 frame callback pending, 256.. native_get/native_set slots 0..31
+# (platform-written: 5 AXIOM draw us, 8 lock wait us, 9 post us).
 def platform(c):
     # All callbacks execute on Android's main looper; no worker or asynchronous window access.
     # x2 = message of the failing site. Log it (priority 6 = error, tag AXIOM), then exit_group(70).
@@ -136,7 +137,9 @@ def platform(c):
         c.mov(12,2); c.op("udiv",10,10,12); c.st(10,19,out)
         c.st(10,19,lo,w=True); c.op("add",10,10,11); c.st(10,19,hi,w=True)
     c.ld(23,19,184); c.ld(24,19,192)          # requested rectangle, two words each
+    c.call("native_us"); c.reg(25,0)          # slot 8: time spent waiting in lock for a free buffer
     c.reg(0,20); c.imm(1,19,96); c.imm(2,19,184); c.callint("ANativeWindow_lock"); c.branch(end,"nonzero",0)
+    c.call("native_us"); c.op("sub",1,0,25); c.mov(0,8); c.call("native_set")
     for dest,off in ((40,96),(48,100),(56,104)):
         c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch("native_fault","cond",13)
         c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
@@ -154,7 +157,9 @@ def platform(c):
     c.call("native_us"); c.st(0,19,176)
     c.call("axiom:ui_frame")
     c.call("native_us"); c.ld(9,19,176); c.op("sub",1,0,9); c.mov(0,5); c.call("native_set")
+    c.call("native_us"); c.reg(25,0)          # slot 9: time to hand the buffer to the compositor
     c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
+    c.call("native_us"); c.op("sub",1,0,25); c.mov(0,9); c.call("native_set")
     c.mark(end); c.mov(0,0); c.leave()
     # Frames follow the display: Choreographer calls back once per refresh while running.
     c.mark("frame_callback"); c.enter(); global_(c); c.st(31,19,208)

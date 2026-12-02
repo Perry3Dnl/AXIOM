@@ -71,6 +71,13 @@ draw_fps() =
   a2 = draw_glyph(83,20,16,1,4294372322);
   0
 
+draw_lock_post() =
+  # L = microseconds waiting for a free window buffer, P = microseconds handing it over.
+  l = draw_glyph(76,8,25,1,4290830160);
+  ln = draw_number(native_get(8) < 9999 ? true -> native_get(8) | false -> 9999,20,25);
+  p = draw_glyph(80,80,25,1,4290830160);
+  pn = draw_number(native_get(9) < 9999 ? true -> native_get(9) | false -> 9999,92,25);
+  0
 draw_us() =
   a0 = draw_glyph(85,80,16,1,4294372322);
   a1 = draw_glyph(83,86,16,1,4294372322);
@@ -134,6 +141,7 @@ ui_frame() =
   fp = draw_fps();
   fps = draw_number(native_get(4),32,16);
   ul = draw_us();
+  lp = draw_lock_post();
   us = draw_number(native_get(5) < 9999 ? true -> native_get(5) | false -> 9999,98,16);
   panel = native_fill(8,34,144,34,4282000406);
   tick = native_get(0);

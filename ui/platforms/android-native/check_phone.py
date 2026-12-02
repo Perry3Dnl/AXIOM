@@ -68,11 +68,13 @@ report=[]
 for load in (4,16):
     while number(shot(),126,4)!=load:
         tap(110,84); time.sleep(.3)
-    time.sleep(3.5)
     samples=[]
-    for _ in range(5):
-        im=shot(); samples.append((number(im,32,16),number(im,98,16))); time.sleep(1.1)
-    report.append(f"load {load}: FPS {[f for f,_ in samples]}, AXIOM draw time in microseconds {[m for _,m in samples]}")
+    for _ in range(4):
+        # A screenshot costs the emulator CPU time; let a full quiet one-second FPS window pass first.
+        time.sleep(2.5); im=shot()
+        samples.append(tuple(number(im,*at) for at in ((32,16),(98,16),(20,25),(92,25))))
+    report.append(f"load {load}: FPS {[v[0] for v in samples]}, AXIOM draw us {[v[1] for v in samples]}, "
+                  f"lock wait us {[v[2] for v in samples]}, post us {[v[3] for v in samples]}")
 Path("native-fps.txt").write_text("\n".join(report)+"\n"); print("\n".join(report))
 adb("shell","input","keyevent","3"); time.sleep(.3)
 subprocess.run(["timeout","60","adb","shell","am","start","-W","-n",PKG+"/android.app.NativeActivity"])
