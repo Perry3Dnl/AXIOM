@@ -448,18 +448,25 @@ static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2)
     if (AXN_UNLIKELY(!axn_sok((const AxnRegion *)(intptr_t)x0, x1, (uint64_t)x2))) axn_bail(c);
     return x1;
 }
+/* The two counters every thread writes get their own cache lines, away from the fields every thread
+   only reads, so a claim does not make the other processors reload the item description. */
 typedef struct {
     AxNatCtx base; uint32_t depth; axn_item_fn fn; const int64_t *caps;
     int64_t first, step, count;
-    volatile long next, failed;
+    long chunk;                      /* items per claim */
+    char pad0[64];
+    volatile long next;
+    char pad1[64 - sizeof(long)];
+    volatile long failed;
+    char pad2[64 - sizeof(long)];
 } AxnPar;
 typedef struct { AxnPar *p; int64_t sum; uint64_t steps; } AxnPart;
 
 static long axn_par_next(AxnPar *p) {
 #if defined(_WIN32)
-    return InterlockedIncrement(&p->next) - 1;
+    return InterlockedExchangeAdd(&p->next, p->chunk);
 #else
-    return __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+    return __atomic_fetch_add(&p->next, p->chunk, __ATOMIC_RELAXED);
 #endif
 }
 static void axn_par_fail(AxnPar *p) {
@@ -479,19 +486,23 @@ static int axn_par_failed(AxnPar *p) {
 static void axn_par_work(AxnPart *w) {
     AxnPar *p = w->p;
     AxNatCtx c = p->base;            /* own budget copy and bail point */
-    volatile int64_t sum = 0;
-    volatile uint64_t items = 0;
+    /* sum and items are not read after a bail (the part is then dropped), so they need not be volatile */
+    int64_t sum = 0;
+    uint64_t items = 0;
     axn_in_par = 1;
     if (setjmp(c.bail)) { axn_par_fail(p); w->sum = 0; w->steps = 0; return; }
+    const int64_t first = p->first, step = p->step, count = p->count;
+    axn_item_fn fn = p->fn;
     for (;;) {
         if (axn_par_failed(p)) break;
-        long i = axn_par_next(p);
-        if (i >= p->count) break;
-        int64_t t = p->fn(&c, p->depth, p->caps, (int64_t)((uint64_t)p->first + (uint64_t)i * (uint64_t)p->step));
-        int64_t r;
-        if (AXN_UNLIKELY(AXN_ADD(sum, t, &r))) axn_bail(&c);
-        sum = r;
-        items++;
+        long i = axn_par_next(p);    /* claims items i .. i + chunk - 1 */
+        if (i >= count) break;
+        long end = count - i < p->chunk ? (long)count : i + p->chunk;
+        items += (uint64_t)(end - i);
+        for (; i < end; i++) {
+            int64_t t = fn(&c, p->depth, p->caps, (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step));
+            if (AXN_UNLIKELY(AXN_ADD(sum, t, &sum))) axn_bail(&c);
+        }
     }
     w->sum = sum;
     w->steps = (p->base.left - c.left) + items;   /* the terms' steps, and one backward jump per item */
@@ -538,6 +549,10 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     p.base = *c; p.depth = depth; p.fn = fn; p.caps = caps;
     p.first = (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step); p.step = step; p.count = count - i;
     p.next = 0; p.failed = 0;
+    /* about 32 claims per thread: cheap items are not one shared write each, and uneven items still
+       spread (a range of fewer than 32 items per thread is claimed one by one) */
+    p.chunk = (long)(p.count / ((int64_t)nt * 32));
+    if (p.chunk < 1) p.chunk = 1;
     AxnPart parts[256];
     for (int t = 0; t < nt; t++) { parts[t].p = &p; parts[t].sum = 0; parts[t].steps = 0; }
     /* each thread may go as deep as this one could, with frames of at most AXN_MAX_FRAME bytes */
