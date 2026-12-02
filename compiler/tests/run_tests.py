@@ -48,6 +48,8 @@ def run_suite(host, work, timeout):
     # Resource exhaustion is expected here; a signal is not a typed failure.
     deep_ok &= r.returncode >= 0
     ok &= report("deep recursion ends cleanly", deep_ok)
+    if not deep_ok:
+        print(f"exit={r.returncode}; stdout={r.stdout[:200]!r}; stderr={r.stderr[-400:]!r}")
 
     p = build("rnd")
     bad = 0
