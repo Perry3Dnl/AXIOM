@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,11 @@ TARGETED = [
     ('nqueens-recursive', NQUEENS, 'nqueens(8)', None),
     ('nqueens-until', NQUEENS_UNTIL, 'nqu(7)', None),
     ('add-edge', 'f(a:I, b:I) : I = a + b', f'f({BIG - 1}, 1)', None),
+    # loop counters: x <= b at the start and the exit x == b prove x + 1 fits; without that it stays checked
+    ('counter-to-max', 'f(a:I, b:I) : I = (need a <= b !Range; until(x -> x == b, x -> x + 1, a, 100))',
+     f'f({BIG - 3}, {BIG})', 0),
+    ('counter-unproven', 'f(a:I, b:I) : I = until(x -> x == b, x -> x + 1, a, 100)', f'f({BIG - 3}, {BIG})', 0),
+    ('counter-above', 'f(a:I, b:I) : I = until(x -> x == b, x -> x + 1, a, 100)', f'f({BIG - 1}, 5)', 3),
     ('add-over', 'f(a:I, b:I) : I = a + b', f'f({BIG}, 1)', 3),
     ('sub-min', 'f(a:I, b:I) : I = a - b', f'f(0 - {BIG}, 1)', None),
     ('sub-over', 'f(a:I, b:I) : I = a - b', f'f(0 - {BIG}, 2)', 3),
@@ -128,8 +134,8 @@ class Checker:
                 # allowed (an intermediate or the result needs more than int64), listed for review
                 self.count['beyond-interp-ok'] = self.count.get('beyond-interp-ok', 0) + 1
                 v = a.stdout.strip()
-                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and '9223372036854775807' not in src + expr \
-                        and '4611686018427387904' not in src + expr and 'shl' not in src and '*' not in src:
+                big = any(len(w) >= 19 for w in re.findall(r'\d+', src + expr))   # a literal near or past int64
+                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and not big and 'shl' not in src and '*' not in src:
                     self.bad(name, f'beyond on a program with small values: {expr} -> {v!r}')
         else:
             ok = False
