@@ -198,7 +198,8 @@ class Function:
         return {i.a[1] for i in self.code if i.name in ('CALLF', 'CLOS')}
 
     def assign_homes(self):
-        regs = L.allocate(self.low, self.slots, list(self.flag.values()), self.params)
+        konst = {self.slots[r][0]: v for r, v in self.const.items()}
+        regs = L.allocate(self.low, self.slots, list(self.flag.values()) + list(konst), self.params)
         self.saved = sorted({h[1] for h in regs.values() if h and h[1] in L.CALLEE})
         # Frame: [0, out) outgoing stack arguments, then x30, saved registers, the arena mark, stack slots.
         self.out = 8 * max([0] + [max(0, n - 8) for n in self.call_widths()])
@@ -211,7 +212,9 @@ class Function:
         at += 8
         home = {}
         for s in range(self.nslots):
-            if regs.get(s):
+            if s in konst:
+                home[s] = ('k', konst[s])         # a literal: made where it is read, never stored
+            elif regs.get(s):
                 home[s] = regs[s]
             else:
                 home[s] = ('m', at)
@@ -258,6 +261,9 @@ class Compiler:
         kind, where = fn.home[s]
         if kind == 'r':
             return where
+        if kind == 'k':
+            self.c.mov(scratch, where)
+            return scratch
         self.c.ldr(scratch, where)
         return scratch
 
@@ -507,6 +513,8 @@ class Compiler:
             r = s[1] if s[0] == 'r' else 17
             if s[0] == 'm':
                 c.ldr(17, s[1])
+            elif s[0] == 'k':
+                c.mov(17, s[1])
             c.str_(r, d[1])
         pend = [m for m in moves if m[0][0] == 'r']
         while pend:
@@ -517,6 +525,8 @@ class Compiler:
                 pend.remove(ready[0])
                 if s[0] == 'r':
                     c.mov_r(d[1], s[1])
+                elif s[0] == 'k':
+                    c.mov(d[1], s[1])
                 else:
                     c.ldr(d[1], s[1])
                 continue
@@ -524,9 +534,21 @@ class Compiler:
             c.mov_r(17, s[1])
             pend = [(dd, ('r', 17) if ss == s else ss) for dd, ss in pend]
 
+    def save_pairs(self, fn, store):
+        """The callee-saved registers this function uses, two per instruction (stp/ldp)."""
+        c = self.c
+        regs = fn.saved
+        for i in range(0, len(regs), 2):
+            off = fn.save_at + 8 * i
+            if i + 1 < len(regs) and off <= 504:
+                c.emit((0xA9000000 if store else 0xA9400000) | ((off // 8) << 15) | (regs[i + 1] << 10)
+                       | (31 << 5) | regs[i])
+            else:
+                for j in range(i, min(i + 2, len(regs))):
+                    (c.str_ if store else c.ldr)(regs[j], fn.save_at + 8 * j)
+
     def where(self, fn, s):
-        h = fn.home[s]
-        return h if h[0] == 'r' else ('m', h[1])
+        return fn.home[s]
 
     def function(self, fn):
         f, c = fn.f, self.c
@@ -535,8 +557,7 @@ class Compiler:
         c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))   # cmp sp, x28 (extended register: 31 is sp)
         c.branch('beyond', 'cond', LO)
         c.str_(30, fn.lr)
-        for i, r in enumerate(fn.saved):
-            c.str_(r, fn.save_at + 8 * i)
+        self.save_pairs(fn, store=True)
         self.parallel(fn, [(self.where(fn, s), ('r', i) if i < 8 else ('m', fn.frame + 8 * (i - 8)))
                            for i, s in enumerate(fn.params)])
         if fn.release:
@@ -586,6 +607,8 @@ class Compiler:
             return
         if n == 'LINT' and not F.INT64_MIN <= a[1] <= F.INT64_MAX:
             c.branch('beyond')            # reached only if this literal is used: the interpreter's job
+        elif n == 'LINT' and fn.home[S[a[0]][0]][0] == 'k':
+            pass                          # made where it is read
         elif n == 'LINT':
             d = self.dst(fn, S[a[0]][0], 9)
             c.mov(d, a[1]); self.commit(fn, S[a[0]][0], d)
@@ -652,8 +675,7 @@ class Compiler:
             if fn.release:
                 c.ldr(9, fn.mark_at)
                 c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # stur x9, [x28, #TOP]
-            for i, r in enumerate(fn.saved):
-                c.ldr(r, fn.save_at + 8 * i)
+            self.save_pairs(fn, store=False)
             c.ldr(30, fn.lr)
             c.sp_add(fn.frame)
             c.emit(0xD65F03C0)

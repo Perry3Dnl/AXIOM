@@ -325,8 +325,9 @@ class Lowered:
     # ---- 2. cleanup
     def cleanup(self):
         self.params_set = set(self.param_regs)
-        for _ in range(8):
-            if not (self.bool_compares() | self.forward_moves() | self.drop_dead()):
+        for _ in range(12):
+            if not (self.bool_compares() | self.forward_moves() | self.thread_jumps() | self.drop_dead()
+                    | self.prove_defined()):
                 break
 
     def defs(self):
@@ -369,7 +370,7 @@ class Lowered:
             dx = d.get(x, [])
             if x in self.params_set and not dx:
                 sub[u] = x
-            elif x not in self.params_set and len(dx) == 1 and self.stable(ks[0], dx[0], u):
+            elif x not in self.params_set and dx and self.stable(ks[0], set(dx), u):
                 sub[u] = x
         if not sub:
             return False
@@ -382,7 +383,8 @@ class Lowered:
         return True
 
     def stable(self, ku, kx, u):
-        """No path from ku reaches a read of u after passing kx (without passing ku again)."""
+        """No path from ku reaches a read of u after passing a set of x (kx, a set of positions),
+        without passing ku again: x still holds what u copied wherever u is read."""
         seen = set()
         todo = [(s, False) for s in successors(self.code, ku)]
         while todo:
@@ -392,8 +394,67 @@ class Lowered:
             seen.add((k, passed))
             if passed and u in reads(self.code[k]):
                 return False
-            p = passed or k == kx
+            p = passed or k in kx
             todo += [(s, p) for s in successors(self.code, k)]
+        return True
+
+    def thread_jumps(self):
+        """A jump on b whose target tests b again (or not b, set right there and read nowhere else) goes
+        straight to where that test leads: on that edge b is known."""
+        d = self.defs()
+        uses = {}
+        for i in self.code:
+            for r in reads(i):
+                uses[r] = uses.get(r, 0) + 1
+        changed = False
+        for k, i in enumerate(self.code):
+            if i.name not in ('JF', 'JT') or i.a[0] in self.flagged:
+                continue
+            b, t = i.a[0], i.a[1]
+            value = i.name == 'JT'                       # b's value on the jump's edge
+            for _ in range(4):
+                if t >= len(self.code):
+                    break
+                j = self.code[t]
+                if j.name in ('JF', 'JT') and j.a[0] == b:
+                    t = j.a[1] if (j.name == 'JT') == value else t + 1
+                elif (j.name == 'NOT' and j.a[1] == b and t + 1 < len(self.code)
+                      and self.code[t + 1].name in ('JF', 'JT') and self.code[t + 1].a[0] == j.a[0]
+                      and uses.get(j.a[0]) == 1 and len(d.get(j.a[0], [])) == 1 and j.a[0] not in self.flagged):
+                    jj = self.code[t + 1]
+                    t = jj.a[1] if (jj.name == 'JT') == (not value) else t + 2
+                elif j.name == 'JMP':
+                    t = j.a[0]
+                else:
+                    break
+            if t != i.a[1]:
+                i.a[1] = t
+                changed = True
+        return changed
+
+    def prove_defined(self):
+        """Registers the facts could not prove set before a read, proven here on the cleaned code
+        (paths that cannot happen are gone): they need no flag."""
+        if not self.flagged:
+            return False
+        n = len(self.code)
+        maybe = [None] * n                      # registers possibly unset on entry to k
+        maybe[0] = set(self.flagged)
+        work = [0]
+        while work:
+            k = work.pop()
+            out = maybe[k] - set(defs(self.code[k]))
+            for s in successors(self.code, k):
+                if s < n and (maybe[s] is None or not out <= maybe[s]):
+                    maybe[s] = out if maybe[s] is None else maybe[s] | out
+                    work.append(s)
+        need = set()
+        for k, i in enumerate(self.code):
+            if maybe[k] is not None:
+                need |= set(reads(i)) & maybe[k]
+        if need == self.flagged:
+            return False
+        self.flagged = need
         return True
 
     def drop_dead(self):
@@ -458,6 +519,15 @@ def allocate(low, slots, flags, params):
             active.remove(a)
             (free_caller if a[2] in CALLER else free_callee).append(a[2])
         wt = weight.get(r, 0)
+        # a move's destination takes the register of a source that dies right there
+        if 0 <= lo < len(code) and code[lo].name == 'MOVE' and code[lo].a[0] == r and len(slots.get(r, [])) == 1:
+            x = code[lo].a[1]
+            same = [a for a in active if a[0] == lo and slots.get(x) == [a[1]]]
+            if same and (r not in cross or same[0][2] in CALLEE):
+                active.remove(same[0])
+                home[s] = ('r', same[0][2])
+                active.append((hi, s, same[0][2], wt))
+                continue
         if r in cross:
             pools = [free_callee]
         else:
