@@ -1,7 +1,7 @@
 # AXIOM UI Lab
 
 Install the hosted-build APK on Android 9+ ARM64 phones (or x86_64 devices). Open **AXIOM UI Lab**.
-It updates the existing AXIOM Pixels preview package; this remains a debug-signed development app.
+It installs alongside AXIOM Pixels as package nl.perry3d.axiom.ui.lab; this is a debug-signed development app.
 The standalone AAB is a publishing artifact, not a directly installable file.
 
 The 160×128 AXIOM framebuffer is scaled to the screen. AXIOM draws bitmap text, buttons,
