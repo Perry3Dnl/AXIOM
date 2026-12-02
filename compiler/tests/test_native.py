@@ -301,6 +301,42 @@ main = c = cost(() -> go(7));
   s = cost(() -> go(8)).steps;
   need s >= 1 !Range;
   >Out enc(Json, [c.value, c.steps, c.cells, s, try(s), try(s - 1), try(s // 2)])''', None, None),
+    # native tables: a comprehension filled at once, a scatter over ranges with its two ends checked,
+    # bits for a 0/1 table, and a sum counted a word at a time; steps and budgets exactly as interpreted
+    ('tables-sieve-steps-and-budget', '''
+odd(n:N) : N =
+  n < 2 ? true -> 0 | false -> (
+    need n>0 !Range;
+    k = (n-1)//2;
+    r = isqrt(n);
+    need r>0 !Range;
+    t = scatter([1 | i<-0..k],1..(r-1)//2,
+      (t,i) -> (
+        need i>=1 !Range;
+        p = 2*i+1;
+        t[i as N] == 1 ?
+          true -> (p*p-1)//2..k by p | false -> []),
+      (v,i) -> 0);
+    sum(t))
+try(s:N) : I = budget({steps: s}, () -> odd(3000)) ? !Budget -> 0 - 1 | v -> v
+main = c = cost(() -> odd(3000)).steps;
+  need c >= 3 !Range;
+  >Out enc(Json, [odd(n) | n <- [0, 1, 2, 3, 4, 10, 100, 1000, 10007]]); >Out enc(Json, [c]); >Out enc(Json, [try(s) | s <- 1..(c + 3) by 97]); >Out enc(Json, [try(s) | s <- (c - 3)..(c + 1)])''', 1, None),
+    # byte and int64 tables, values that leave a byte (rerun), a shared table (copied, not written in
+    # place), and an index past the end (!Oob, caught)
+    ('tables-widths-sharing-oob', '''
+marks(n:N, v:N) : N =
+  t = scatter([3 | i <- 0..n], 1..n, (t, i) -> 0..n by i, (old, i) -> old + v);
+  sum(t)
+neg(n:N) : I =
+  t = scatter([0 - 2 | i <- 0..n], 2..n, (t, i) -> i..n by i, (old, i) -> old - i);
+  sum(t)
+shared(n:N) : N =
+  t = [1 | i <- 0..n];
+  u = scatter(t, 2..n, (t, i) -> i*2..n by i, (old, i) -> 0);
+  sum(t) * 1000 + sum(u)
+oob(n:N) : I = (t = scatter([1 | i <- 0..n], 2..3, (t, i) -> 0..(n + i) by i, (old, i) -> 0); sum(t)) ? !Oob -> 0 - 1 | v -> v
+main = >Out enc(Json, [marks(10, 1), marks(10, 30), marks(40, 7), neg(30), shared(50), oob(20)])''', 1, None),
 ]
 
 

@@ -24,6 +24,7 @@ reads; anything else (text, general sequences, effects, failure matching, calls 
 functions) keeps it interpreted. Library format: axiom_adapter/axiom_native.h.
 """
 import math
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -50,12 +51,18 @@ SEQK = ('seq',)
 # A sequence of integers built in native code ([a, b], xs ++ ys): (region, n, stamp), see the prelude's
 # "Stack sequences". It never leaves the native call (no entry takes or returns one).
 STK = ('stk',)
+# A table built and updated in native code ([c | i <- r], t with t[i] = v, a scatter's table): a header
+# pointer and the length, (AxnTab *, n), its items bytes or int64 (one width per function, chosen from the
+# values stored). It lives in one function: a call passes it as a borrowed SEQK, and it is never returned
+# or stored. PUSH and SETX change it in place where no other register that may hold it is still live
+# (the interpreter's sole-owner rule, proven instead of counted); otherwise they copy.
+TAB = ('tab',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
-                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT'}
-ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT'}
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX'}
+ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
 
 def join(a, b):
@@ -95,6 +102,8 @@ def nslots(k):
         return 1
     if k == STK:
         return 3
+    if k == TAB:
+        return 2
     if k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
     if k[0] == 'clo':
@@ -131,6 +140,8 @@ def show(k):
         return 'Seq'
     if k == STK:
         return 'Seq(native)'
+    if k == TAB:
+        return 'Table(native)'
     if isinstance(k, tuple) and k[0] == 'rec':
         return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -204,6 +215,10 @@ def reads(name, a):
         return [(r, I) for r in a[1]]
     if name == 'CAT':
         return [(a[1], STK), (a[2], STK)]
+    if name == 'PUSH':
+        return [(a[1], TAB), (a[2], I)]
+    if name == 'SETX':
+        return [(a[1], TAB), (a[2], I), (a[3], I)]
     return []
 
 
@@ -287,6 +302,8 @@ static void axn_room(AxNatCtx *c) {
 }
 /* A backward jump is a step, and checked. */
 #define AXN_STEP(c) do { if (AXN_UNLIKELY((int64_t)--(c)->left < 0)) axn_steps_out(c); } while (0)
+/* The same step on a budget kept in a local (see local_budget in the translator). */
+#define AXN_LSTEP(c, l) do { if (AXN_UNLIKELY(--(l) < 0)) { (c)->left = (uint64_t)(l); axn_steps_out(c); } } while (0)
 
 static inline int64_t axn_add(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_ADD(a, b, &r))) axn_bail(c); return r; }
 static inline int64_t axn_sub(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_SUB(a, b, &r))) axn_bail(c); return r; }
@@ -459,6 +476,100 @@ static inline int64_t axn_stidx(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2,
 static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2) {
     if (AXN_UNLIKELY(!axn_sok((const AxnRegion *)(intptr_t)x0, x1, (uint64_t)x2))) axn_bail(c);
     return x1;
+}
+/* ---- Native tables (kind TAB): [c | i <- r], PUSH and SETX, a scatter's table. A table is (header, n)
+   with its items after the header, bytes (w = 1) or int64 (w = 8), the width chosen per function from
+   the values it can hold. The translator proves where no other live register may hold the same table,
+   and only there writes in place (inplace = 1), as the interpreter does when its count is 1; elsewhere it
+   copies first. A call passes a table as a borrowed sequence (AxNatSeq) that the callee only reads. */
+typedef struct { int64_t cap, pad; } AxnTab;
+#define AXN_TDATA(h) ((unsigned char *)((AxnTab *)(intptr_t)(h) + 1))
+/* Bytes holding n items of width w; w = 0 is one bit per item (a table of 0s and 1s, as the engine's
+   bit tables: eight times fewer bytes, so a sieve's table stays in the processor's caches). */
+static inline size_t axn_tbytes(int64_t n, int w) { return w ? (size_t)n * (size_t)w : ((size_t)n + 7) >> 3; }
+static AxnTab *axn_tnew(AxNatCtx *c, int64_t cap, int w) {
+    if (cap < 16) cap = 16;
+    if (cap > MAX_SEQ_ITEMS) cap = MAX_SEQ_ITEMS;
+    AxnTab *h = (AxnTab *)axn_alloc(c, sizeof(AxnTab) + axn_tbytes(cap, w));
+    h->cap = cap;
+    return h;
+}
+static inline void axn_tput(AxNatCtx *c, unsigned char *d, int64_t i, int64_t v, int w) {
+    if (w == 0) {
+        if (AXN_UNLIKELY((uint64_t)v > 1)) axn_bail(c);
+        unsigned char m = (unsigned char)(1u << (i & 7));
+        d[i >> 3] = (unsigned char)(v ? d[i >> 3] | m : d[i >> 3] & ~m);
+    } else if (w == 1) { if (AXN_UNLIKELY((uint64_t)v > 255)) axn_bail(c); d[i] = (unsigned char)v; }
+    else ((int64_t *)(void *)d)[i] = v;
+}
+static inline int64_t axn_tget(const unsigned char *d, int64_t i, int w) {
+    return w == 0 ? (d[i >> 3] >> (i & 7)) & 1 : w == 1 ? (int64_t)d[i] : ((const int64_t *)(const void *)d)[i];
+}
+static inline void axn_tlit(AxNatCtx *c, int64_t m, const int64_t *v, int w, int64_t *o0, int64_t *o1) {
+    AxnTab *h = axn_tnew(c, 2 * m, w);
+    for (int64_t j = 0; j < m; j++) axn_tput(c, AXN_TDATA(h), j, v[j], w);
+    *o0 = (int64_t)(intptr_t)h; *o1 = m;
+}
+/* xs ++ [v]: in place unless shared (or full), as PUSH */
+static inline void axn_tpush(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int w, int inplace,
+                             int64_t *o0, int64_t *o1) {
+    AxnTab *h = (AxnTab *)(intptr_t)x0;
+    if (AXN_UNLIKELY(n >= MAX_SEQ_ITEMS)) axn_bail(c);
+    if (AXN_UNLIKELY(!inplace || n >= h->cap)) {
+        AxnTab *g = axn_tnew(c, 2 * (n + 1), w);
+        memcpy(AXN_TDATA(g), AXN_TDATA(h), axn_tbytes(n, w));
+        h = g;
+    }
+    axn_tput(c, AXN_TDATA(h), n, v, w);
+    *o0 = (int64_t)(intptr_t)h; *o1 = n + 1;
+}
+/* m more copies of v (a comprehension of a constant over a range, all at once): in place unless
+   shared, with the capacity the pushes one by one would have reached. */
+static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int64_t m, int w, int inplace,
+                             int64_t *o0, int64_t *o1) {
+    AxnTab *h = (AxnTab *)(intptr_t)x0;
+    if (AXN_UNLIKELY(m > MAX_SEQ_ITEMS - n)) axn_bail(c);
+    if (AXN_UNLIKELY((uint64_t)v > (w == 0 ? 1u : w == 1 ? 255u : UINT64_MAX))) axn_bail(c);
+    if (AXN_UNLIKELY(!inplace || n + m > h->cap)) {
+        int64_t cap = h->cap;
+        while (cap < n + m) cap *= 2;
+        AxnTab *g = axn_tnew(c, cap, w);
+        memcpy(AXN_TDATA(g), AXN_TDATA(h), axn_tbytes(n, w));
+        h = g;
+    }
+    unsigned char *d = AXN_TDATA(h);
+    int64_t i = n, e = n + m;
+    if (w == 0) {
+        for (; i < e && (i & 7); i++) axn_tput(c, d, i, v, 0);
+        int64_t whole = (e - i) >> 3;
+        memset(d + (i >> 3), v ? 0xff : 0, (size_t)whole);
+        for (i += whole * 8; i < e; i++) axn_tput(c, d, i, v, 0);
+    } else if (w == 1) memset(d + n, (int)v, (size_t)m);
+    else for (; i < e; i++) ((int64_t *)(void *)d)[i] = v;
+    *o0 = (int64_t)(intptr_t)h; *o1 = e;
+}
+/* xs with xs[i] = v: !Oob (bail) unless 0 <= i < n; in place unless shared, as SETX */
+static inline void axn_tset(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, int64_t v, int w, int inplace,
+                            int64_t *o0, int64_t *o1) {
+    AxnTab *h = (AxnTab *)(intptr_t)x0;
+    if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)n)) axn_bail(c);
+    if (!inplace) {
+        AxnTab *g = axn_tnew(c, n, w);
+        memcpy(AXN_TDATA(g), AXN_TDATA(h), axn_tbytes(n, w));
+        h = g;
+    }
+    axn_tput(c, AXN_TDATA(h), i, v, w);
+    *o0 = (int64_t)(intptr_t)h; *o1 = n;
+}
+static inline int64_t axn_tidx(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, int w) {
+    if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)n)) axn_bail(c);
+    return axn_tget(AXN_TDATA(x0), i, w);
+}
+/* A table lent to a call, as a borrowed sequence (s lives in the caller's statement). */
+static inline int64_t axn_tlend(AxNatSeq *s, int64_t x0, int64_t n, int w) {
+    s->data = AXN_TDATA(x0); s->n = (uint64_t)n; s->lo = 0; s->step = 0;
+    s->layout = w == 0 ? AXN_SEQ_BIT : w == 1 ? AXN_SEQ_U8 : AXN_SEQ_I64;
+    return (int64_t)(intptr_t)s;
 }
 /* The two counters every thread writes get their own cache lines, away from the fields every thread
    only reads, so a claim does not make the other processors reload the item description. */
@@ -725,6 +836,34 @@ static inline int64_t axn_sidx(AxNatCtx *c, const AxNatSeq *s, int64_t i) {
     default: return (int64_t)((uint64_t)s->lo + (uint64_t)i * (uint64_t)s->step);
     }
 }
+/* acc + xs[i] + ... + xs[n-1] of a borrowed sequence (0 <= i < n = its length): a bit table counts its
+   ones a word at a time, bytes add up without overflow (n < 2^56), and anything else adds item by item,
+   bailing where the exact total leaves int64. */
+static inline uint64_t axn_ones(uint64_t x) {
+    x = x - ((x >> 1) & UINT64_C(0x5555555555555555));
+    x = (x & UINT64_C(0x3333333333333333)) + ((x >> 2) & UINT64_C(0x3333333333333333));
+    x = (x + (x >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+    return (x * UINT64_C(0x0101010101010101)) >> 56;
+}
+static int64_t axn_ssum(AxNatCtx *c, const AxNatSeq *s, int64_t i, int64_t n, int64_t acc) {
+    const unsigned char *d = (const unsigned char *)s->data;
+    uint64_t t = 0;
+    switch (s->layout) {
+    case AXN_SEQ_BIT:
+        for (; i < n && (i & 7); i++) t += (d[i >> 3] >> (i & 7)) & 1;
+        for (; i + 64 <= n; i += 64) { uint64_t w; memcpy(&w, d + (i >> 3), 8); t += axn_ones(w); }
+        for (; i < n; i++) t += (d[i >> 3] >> (i & 7)) & 1;
+        break;
+    case AXN_SEQ_U8:
+        for (; i < n; i++) t += d[i];
+        break;
+    default:
+        for (; i < n; i++) acc = axn_add(c, acc, axn_sidx(c, s, i));
+        return acc;
+    }
+    if (AXN_UNLIKELY(t > (uint64_t)INT64_MAX)) axn_bail(c);
+    return axn_add(c, acc, (int64_t)t);
+}
 '''
 
 
@@ -741,6 +880,76 @@ def depth(k):
 
 def bounded(k):
     return TOP if k not in (BOT, TOP) and depth(k) > MAX_KIND_DEPTH else k
+
+
+def successors(ins, k, pos):
+    at, e, a = ins[k]
+    n = e['name']
+    if n == 'JMP':
+        return [pos[a[0]]]
+    if n in ('JF', 'JT'):
+        return [pos[a[1]], k + 1]
+    if n in ('RET', 'FAIL'):
+        return []
+    return [k + 1] if k + 1 < len(ins) else []
+
+
+def liveness(f):
+    """live_out[k]: the registers read on some path after instruction k before being written."""
+    ins = f.ins
+    pos = {at: k for k, (at, e, a) in enumerate(ins)}
+    succ = [successors(ins, k, pos) for k in range(len(ins))]
+    use = [{r for r, _ in reads(e['name'], a)} for at, e, a in ins]
+    dfn = [writes(e['name'], a) for at, e, a in ins]
+    live_in = [set() for _ in ins]
+    live_out = [set() for _ in ins]
+    changed = True
+    while changed:
+        changed = False
+        for k in reversed(range(len(ins))):
+            out = set().union(*(live_in[s] for s in succ[k])) if succ[k] else set()
+            inn = use[k] | (out - {dfn[k]})
+            if out != live_out[k] or inn != live_in[k]:
+                live_out[k], live_in[k] = out, inn
+                changed = True
+    return live_out
+
+
+def seq_classes(f):
+    """Register classes joined by MOVE, PUSH, SETX and CAT (the registers a sequence value flows
+    through): {register: 'tab' | 'stk' | 'empty'} for registers that hold a SEQ, PUSH or SETX value."""
+    parent = {}
+
+    def find(r):
+        while parent.setdefault(r, r) != r:
+            parent[r] = parent[parent[r]]
+            r = parent[r]
+        return r
+
+    def union(x, y):
+        parent[find(x)] = find(y)
+    for at, e, a in f.ins:
+        n = e['name']
+        if n == 'MOVE':
+            union(a[0], a[1])
+        elif n in ('PUSH', 'SETX', 'CAT'):
+            union(a[0], a[1])
+            if n == 'CAT':
+                union(a[0], a[2])
+    tag = {}
+    for at, e, a in f.ins:
+        n = e['name']
+        r = find(a[0]) if n in ('PUSH', 'SETX', 'CAT', 'SEQ') else None
+        if n in ('PUSH', 'SETX'):
+            tag[r] = 'tab'
+        elif n == 'CAT' or (n == 'SEQ' and a[1]):
+            tag.setdefault(r, 'stk')
+            if tag[r] == 'empty':
+                tag[r] = 'stk'
+        elif n == 'SEQ':
+            tag.setdefault(r, 'empty')
+    return {r: tag[find(r)] for r in parent if find(r) in tag} | \
+        {a[0]: tag[find(a[0])] for at, e, a in f.ins if e['name'] == 'SEQ' and find(a[0]) in tag}
 
 
 class Analysis:
@@ -870,6 +1079,13 @@ class Analysis:
         ins = f.ins
         pos = {at: k for k, (at, e, a) in enumerate(ins)}
         init = [(f.params[p], False) for p in range(f.nparams)] + [(BOT, True)] * (f.nregs - f.nparams)
+        if not hasattr(f, 'live_out'):
+            f.live_out = liveness(f)
+            f.seqcls = seq_classes(f)
+            # `LINT r, 0` into a register nothing reads afterwards: axc clears a reference so the
+            # interpreter's count drops (the sole-owner rule). No value: it keeps r's kind, and no code.
+            f.deadclear = {k for k, (at, e, a) in enumerate(ins)
+                           if e['name'] == 'LINT' and a[1] == 0 and a[0] not in f.live_out[k]}
         states = [None] * len(ins)
         states[0] = init
         work = [0]
@@ -903,11 +1119,15 @@ class Analysis:
                         need_def.add(reg)
             out = None
             kind = lambda r: st[r][0]
-            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
+            if k in f.deadclear:
+                n = 'NOP'
+            if n == 'NOP':
+                pass
+            elif n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
-                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK):
+                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
-                if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK):
+                if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
@@ -917,10 +1137,17 @@ class Analysis:
                 out = kind(a[1])
             elif n == 'RANGE':
                 out = RNG
-            elif n in ('SEQ', 'CAT'):
+            elif n == 'SEQ':
+                cls = f.seqcls.get(a[0])
+                out = TAB if cls == 'tab' else RNG if cls == 'empty' else STK
+            elif n == 'CAT':
                 out = STK
+            elif n in ('PUSH', 'SETX'):
+                out = TAB
             elif n == 'REC':
                 parts = [kind(r) for _, r in a[1]]
+                if TAB in parts:
+                    return fail(f'a native table in a record at {at}')
                 names = [self.consts[c] for c, _ in a[1]]
                 out = bounded(compose(parts, lambda: ('rec', tuple(sorted(zip(names, parts))))))
             elif n == 'GET':
@@ -935,6 +1162,8 @@ class Analysis:
                     out = TOP
             elif n == 'CLOS':
                 parts = [kind(r) for r in a[2]]
+                if TAB in parts:
+                    return fail(f'a native table captured at {at}')
                 out = bounded(compose(parts, lambda: ('clo', a[1], tuple(parts))))
             elif n in ('CALLF', 'CALL'):
                 if n == 'CALLF':
@@ -957,6 +1186,8 @@ class Analysis:
                     if len(args) != g.nparams:
                         return fail(f'arity at {at}')
                     for p, ak in enumerate(args):
+                        if ak == TAB:
+                            ak = SEQK        # passed borrowed, read-only
                         if final:
                             if ak != g.params[p]:
                                 return fail(f'argument {p} of the call at {at} is {show(ak)}, '
@@ -966,6 +1197,8 @@ class Analysis:
                     out = g.ret
             elif n == 'RET':
                 rk = kind(a[0])
+                if rk == TAB:
+                    return fail(f'returns a native table at {at}')
                 if final:
                     if rk != f.ret:
                         return fail(f'returns {show(rk)} and {show(f.ret)}')
@@ -974,7 +1207,7 @@ class Analysis:
                     if new != f.ret:
                         f.ret = new
                         changed = True
-            d = writes(n, a)
+            d = writes(n, a) if n != 'NOP' else None
             if d is not None:
                 st[d] = (out, False)
                 if final:
@@ -1077,6 +1310,8 @@ def slot_ranges(k):
         return [FULL, (1, INT64_MAX), (0, MAX_SEQ)]
     if k == STK:
         return [FULL, (0, MAX_SEQ), FULL]
+    if k == TAB:
+        return [FULL, (0, MAX_SEQ)]
     if isinstance(k, tuple) and k[0] == 'rec':
         return [x for _, v in k[1] for x in slot_ranges(v)]
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -1220,13 +1455,19 @@ class Ranges:
                 res = [(0, MAX_SEQ)]
             elif n == 'IDX':
                 res = [FULL]
+            if n in ('PUSH', 'SETX') or (n == 'SEQ' and K.get(a[0]) == TAB):
+                # the values a native table holds: they choose its width (bytes or int64)
+                vals = [a[2]] if n == 'PUSH' else [a[3]] if n == 'SETX' else list(a[1])
+                for r in vals if final else ():
+                    f.tabvals = ijoin(getattr(f, 'tabvals', None), g1(r) or FULL)
+                res = [FULL, (0, MAX_SEQ)]
             elif n == 'RET':
                 if not final:
                     new = list(st[a[0]]) if f.rr is None else [iwiden(o, v) for o, v in zip(f.rr, st[a[0]])]
                     if new != f.rr:
                         f.rr = new
                         changed = True
-            d = writes(n, a)
+            d = writes(n, a) if k not in f.deadclear else None
             if d is not None and d in K:
                 want = nslots(K[d])
                 st[d] = res if res is not None and len(res) == want else slot_ranges(K[d])
@@ -1834,6 +2075,8 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             targets.add(a[1])
     # A literal read only by the append right after it (xs ++ [v]) is never built: the append writes
     # its values directly.
+    fills = fill_loops(f, targets) if only is None else {}
+    sums = sum_loops(f, by_index, targets) if only is None else {}
     fused = set()
     for k in range(len(ins) - 1):
         (at, e, a), (at2, e2, a2) = ins[k], ins[k + 1]
@@ -1861,6 +2104,22 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
 
     def V(r):
         return slots(r, K[r])
+
+    tv = getattr(f, 'tabvals', None)
+    tw = 8 if tv is None or tv[0] < 0 or tv[1] > 255 else 1 if tv[1] > 1 else 0
+
+    def A(r):
+        """A call argument's slots: a table is lent as a borrowed sequence."""
+        if K[r] != TAB:
+            return V(r)
+        x = V(r)
+        return [f'axn_tlend(&(AxNatSeq){{0}}, {x[0]}, {x[1]}, {tw})']
+
+    def inplace(k):
+        """PUSH/SETX at k may write in place: no other register that may hold a table is live after it."""
+        d = ins[k][2][0]
+        return not any(r != d and K.get(r) == TAB for r in f.live_out[k])
+    scats = {k: sc for k, sc in scatter_loops(f, by_index, targets).items() if inplace(sc['setx'])} if only is None else {}
 
     def chk(regs):
         return ''.join(f'if (AXN_UNLIKELY(!d{r})) axn_bail(c); ' for r in dict.fromkeys(regs) if r in flagged)
@@ -1906,6 +2165,43 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             out.append(f'L{at}:;')
         if only is not None and k not in only:
             continue
+        if k in getattr(f, 'deadclear', ()):
+            continue            # a cleared reference: no value, no code
+        if k in fills:
+            t, i, nn, sq, x, v, cv, acc, one, kp = fills[k]
+            iv, nv, ov = V(i)[0], V(nn)[0], V(one)[0]
+            sv, dv = V(sq), V(acc)
+            out.append(f'    if ({iv} >= 0 && {iv} < {nv} && {nv} == {sv[2]} && {ov} == 1 && (int64_t)@LEFT@ >= {nv} - {iv}) {{'
+                       '   /* a constant comprehension: all its items at once, its steps up front */')
+            out.append(f'        axn_tfill(c, {dv[0]}, {dv[1]}, {c_lit(cv)}, {nv} - {iv}, {tw}, {int(inplace(kp))}, &{dv[0]}, &{dv[1]});')
+            out.append(f'        @LEFT@ -= {nv} - {iv}; {V(x)[0]} = (int64_t)((uint64_t){sv[0]} + (uint64_t)({nv} - 1) * (uint64_t){sv[1]}); '
+                       f'{V(v)[0]} = {c_lit(cv)}; {iv} = {nv};' + ''.join(setd(r) for r in (x, v, acc, i)))
+            out.append('    }')
+        if k in sums:
+            t, i, nn, sq, x, acc, one = sums[k]
+            iv, nv, ov, sv, av = V(i)[0], V(nn)[0], V(one)[0], V(sq)[0], V(acc)[0]
+            out.append(f'    if ({iv} >= 0 && {iv} < {nv} && (uint64_t){nv} == ((const AxNatSeq *)(intptr_t){sv})->n && {ov} == 1'
+                       f' && (int64_t)@LEFT@ / 2 >= {nv} - {iv}) {{   /* a sum: all its items at once, its steps up front */')
+            out.append(f'        {av} = axn_ssum(c, (const AxNatSeq *)(intptr_t){sv}, {iv}, {nv}, {av});')
+            out.append(f'        @LEFT@ -= 2 * ({nv} - {iv}); {V(x)[0]} = axn_sidx(c, (const AxNatSeq *)(intptr_t){sv}, {nv} - 1); '
+                       f'{iv} = {nv};' + ''.join(setd(r) for r in (x, acc, i)))
+            out.append('    }')
+        if k in scats:
+            sc = scats[k]
+            iv, nv, ov, jv, oldv, vv = (V(sc[r])[0] for r in ('i', 'n', 'one', 'j', 'old', 'v'))
+            rv, dv = V(sc['rg']), V(sc['tab'])
+            gargs = ', '.join(['c', 'depth + 1'] + V(sc['clo']) + ['o'] + [V(r)[0] for r in sc['args'][1:]])
+            lo = f'(int64_t)((uint64_t){rv[0]} + (uint64_t){iv} * (uint64_t){rv[1]})'
+            hi = f'(int64_t)((uint64_t){rv[0]} + (uint64_t)({nv} - 1) * (uint64_t){rv[1]})'
+            out.append(f'    if ({iv} >= 0 && {iv} < {nv} && {nv} == {rv[2]} && {ov} == 1 && (int64_t)@LEFT@ / 2 >= {nv} - {iv}'
+                       f' && (uint64_t){lo} < (uint64_t){dv[1]} && (uint64_t){hi} < (uint64_t){dv[1]}) {{'
+                       '   /* a scatter over a range: both ends checked, so every index is */')
+            out.append(f'        unsigned char *d = AXN_TDATA({dv[0]}); int64_t x = {lo}, o = 0, v = 0;')
+            out.append(f'        for (int64_t q = {iv}; q < {nv}; q++, x += {rv[1]}) {{ o = axn_tget(d, x, {tw}); '
+                       f'v = f{sc["g"].index}({gargs}); axn_tput(c, d, x, v, {tw}); }}')
+            out.append(f'        @LEFT@ -= 2 * ({nv} - {iv}); {jv} = x - {rv[1]}; {oldv} = o; {vv} = v; {iv} = {nv};'
+                       + ''.join(setd(sc[r]) for r in ('j', 'old', 'v', 'i')))
+            out.append('    }')
         if k in usites:
             out.append(until_block(usites[k], V, call, extra, K, consts))
         if k in sites:
@@ -1961,9 +2257,29 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
         elif n == 'CLOS':
             line = assign(a[0], [v for r in a[2] for v in V(r)])
         elif n == 'CALLF':
-            line = call(a[0], by_index[a[1]], [v for r in a[2] for v in V(r)])
+            line = call(a[0], by_index[a[1]], [v for r in a[2] for v in A(r)])
         elif n == 'CALL':
-            line = call(a[0], by_index[K[a[1]][1]], V(a[1]) + [v for r in a[2] for v in V(r)])
+            line = call(a[0], by_index[K[a[1]][1]], V(a[1]) + [v for r in a[2] for v in A(r)])
+        elif n == 'SEQ' and K[a[0]] == TAB:
+            d = V(a[0])
+            vals = ', '.join(V(r)[0] for r in a[1])
+            arr = f'(const int64_t[]){{{vals}}}' if a[1] else 'NULL'
+            line = f'axn_tlit(c, {len(a[1])}, {arr}, {tw}, &{d[0]}, &{d[1]});' + setd(a[0])
+        elif n == 'SEQ' and K[a[0]] == RNG:
+            line = assign(a[0], ['0', '1', '0'])     # [] where ranges flow: the empty range
+        elif n == 'PUSH':
+            d, x = V(a[0]), V(a[1])
+            line = (f'axn_tpush(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw}, {int(inplace(k))}, &{d[0]}, &{d[1]});'
+                    + setd(a[0]))
+        elif n == 'SETX':
+            d, x = V(a[0]), V(a[1])
+            line = (f'axn_tset(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {V(a[3])[0]}, {tw}, {int(inplace(k))}, '
+                    f'&{d[0]}, &{d[1]});' + setd(a[0]))
+        elif n == 'LEN' and K[a[1]] == TAB:
+            line = assign(a[0], [V(a[1])[1]])
+        elif n == 'IDX' and K[a[1]] == TAB:
+            x = V(a[1])
+            line = assign(a[0], [f'axn_tidx(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw})'])
         elif n == 'RANGE':
             d = V(a[0])
             line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
@@ -2021,7 +2337,121 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             raise AssertionError(n)
         out.append(f'    {pre}{line}')
     out.append('}')
-    return '\n'.join(out)
+    if only is None and not sites and not usites and any('AXN_STEP(c)' in x for x in out):
+        out = local_budget(out)
+    return '\n'.join(out).replace('@LEFT@', '(c)->left')
+
+
+CALL_RE = re.compile(r'\bf\d+(?:_s)?\(c, ')
+
+
+def fill_loops(f, targets):
+    """Comprehensions of a constant over a range: the loop
+         top: LT t i n; JF t end; IDX x s i; LINT v c; PUSH acc acc v; ADD i i one; JMP top
+    appends n - i copies of c. Keyed by the LT's index: (t, i, n, s, x, v, c, acc, one, push index)."""
+    ins, K = f.ins, f.regkind
+    found = {}
+    for k in range(len(ins) - 6):
+        w = [(e['name'], a) for _, e, a in ins[k:k + 7]]
+        names = [x[0] for x in w]
+        if names != ['LT', 'JF', 'IDX', 'LINT', 'PUSH', 'ADD', 'JMP']:
+            continue
+        (_, (t, i, n)), (_, (t2, end)), (_, (x, sq, i2)), (_, (v, c)), (_, (acc, acc2, v2)), \
+            (_, (i3, i4, one)), (_, (top,)) = w
+        at0 = ins[k][0]
+        if not (t2 == t and i2 == i and acc2 == acc and v2 == v and i3 == i and i4 == i and top == at0
+                and at0 in targets and K.get(sq) == RNG and K.get(acc) == TAB
+                and all(K.get(r) in (I, B) for r in (t, i, n, x, v, one))
+                and len({t, i, n, x, v, acc, one, sq}) == 8 and 0 <= c <= INT64_MAX
+                and not any(ins[j][0] in targets for j in range(k + 1, k + 7))):
+            continue
+        found[k] = (t, i, n, sq, x, v, c, acc, one, k + 4)
+    return found
+
+
+def sum_loops(f, by_index, targets):
+    """Sums over a borrowed sequence: the loop
+         top: LT t i n; JF t end; IDX x s i; CALL acc g [acc, x]; ADD i i one; JMP top
+    where g is a closure with no captures whose body is ADD of its two parameters. Keyed by the LT's
+    index: (t, i, n, s, x, acc, one)."""
+    ins, K = f.ins, f.regkind
+    found = {}
+    for k in range(len(ins) - 5):
+        w = [(e['name'], a) for _, e, a in ins[k:k + 6]]
+        if [x[0] for x in w] != ['LT', 'JF', 'IDX', 'CALL', 'ADD', 'JMP']:
+            continue
+        (_, (t, i, n)), (_, (t2, end)), (_, (x, sq, i2)), (_, (acc, clo, args)), \
+            (_, (i3, i4, one)), (_, (top,)) = w
+        at0 = ins[k][0]
+        kc = K.get(clo)
+        if not (isinstance(kc, tuple) and len(kc) >= 2 and kc[1] in by_index):
+            continue
+        g = by_index[kc[1]]
+        body = [(e['name'], a) for _, e, a in g.ins]
+        adds = g.nparams == 2 and len(body) == 2 and body[0][0] == 'ADD' and sorted(body[0][1][1:]) == [0, 1] \
+            and body[1] == ('RET', [body[0][1][0]])
+        if not (adds and t2 == t and i2 == i and args == [acc, x] and i3 == i and i4 == i and top == at0
+                and at0 in targets and K.get(sq) == SEQK and not slots(clo, kc)
+                and all(K.get(r) in (I, B) for r in (t, i, n, x, one)) and K.get(acc) == I
+                and len({t, i, n, x, acc, one, sq, clo}) == 8
+                and not any(ins[j][0] in targets for j in range(k + 1, k + 6))):
+            continue
+        found[k] = (t, i, n, sq, x, acc, one)
+    return found
+
+
+def scatter_loops(f, by_index, targets):
+    """A scatter's writes over a range: the loop
+         top: LT t i n; JF t end; IDX j r i; IDX old tab j; CALL v g [old, p...]; SETX tab tab j v;
+              ADD i i one; JMP top
+    with r a range, tab a table and g a function that takes no steps of its own (no loop, no call).
+    A range runs one way, so checking its two ends proves every index; the loop then reads, calls
+    and writes with no check per item. Keyed by the LT's index."""
+    ins, K = f.ins, f.regkind
+    found = {}
+    for k in range(len(ins) - 7):
+        w = [(e['name'], a) for _, e, a in ins[k:k + 8]]
+        if [x[0] for x in w] != ['LT', 'JF', 'IDX', 'IDX', 'CALL', 'SETX', 'ADD', 'JMP']:
+            continue
+        (_, (t, i, n)), (_, (t2, end)), (_, (j, rg, i2)), (_, (old, tab, j2)), (_, (v, clo, args)), \
+            (_, (tab2, tab3, j3, v2)), (_, (i3, i4, one)), (_, (top,)) = w
+        at0 = ins[k][0]
+        kc = K.get(clo)
+        if not (isinstance(kc, tuple) and len(kc) >= 2 and kc[1] in by_index):
+            continue
+        g = by_index[kc[1]]
+        quiet = all(e['name'] not in ('CALL', 'CALLF') and not (e['name'] == 'JMP' and a[0] <= at)
+                    and not (e['name'] in ('JF', 'JT') and a[1] <= at) for at, e, a in g.ins)
+        written = {t, i, j, old, v, tab}
+        if not (quiet and g.ok and g.ret in (I, B) and t2 == t and i2 == i and j2 == j and tab2 == tab and tab3 == tab
+                and j3 == j and v2 == v and i3 == i and i4 == i and top == at0 and at0 in targets
+                and K.get(rg) == RNG and K.get(tab) == TAB
+                and all(K.get(r) in (I, B) for r in (t, i, n, j, old, v, one))
+                and len({t, i, n, j, old, v, one, rg, tab, clo}) == 10
+                and args and args[0] == old and all(r not in written and K.get(r) in (I, B) for r in args[1:])
+                and not any(ins[q][0] in targets for q in range(k + 1, k + 8))):
+            continue
+        found[k] = dict(t=t, i=i, n=n, j=j, rg=rg, old=old, tab=tab, v=v, clo=clo, g=g, args=args, one=one, setx=k + 5)
+    return found
+
+
+def local_budget(out):
+    """Keep a looping function's step budget in a local (lft) instead of c->left. A table write is a
+    byte store, which C lets alias anything, so with the budget in memory every iteration would store
+    it, then load it back after the write: a chain of memory round trips the loop waits on. The local
+    is written back before each call (the callee counts on from it), before a return, and before a
+    steps-out; a bail needs nothing, as the engine reruns the call from its own count."""
+    body = out[1:-1]
+    k = next(i for i, x in enumerate(body) if not x.startswith(('    int64_t ', '    unsigned char ', '    uint64_t ')))
+    res = [out[0]] + body[:k] + ['    int64_t lft = (int64_t)c->left;']
+    for x in body[k:]:
+        x = x.replace('AXN_STEP(c)', 'AXN_LSTEP(c, lft)').replace('@LEFT@', 'lft')
+        if CALL_RE.search(x) and 'AXN_TICK(c); ' in x:
+            x = x.replace('AXN_TICK(c); ', 'lft--; c->left = (uint64_t)lft; ', 1) + ' lft = (int64_t)c->left;'
+        x = x.replace('AXN_TICK(c)', 'lft--')
+        x = x.replace('return ', 'c->left = (uint64_t)lft; return ')
+        res.append(x)
+    return res + [out[-1]]
 
 
 def generate(data):
@@ -2057,7 +2487,7 @@ def generate(data):
         if f.cloned:
             parts.append(signature(f).replace(f' f{f.index}(', f' f{f.index}_s(').replace('AXN_INLINE', 'static') + ';')
     kind = {I: 'i', B: 'b', SEQK: 's', RNG: 'r'}
-    stk = any(has_stk(k) for f in native for k in f.regkind.values())
+    stk = any(has_stk(k) or k == TAB for f in native for k in f.regkind.values())
     rows = []
     extra = []
     bodies = {f.index: gen_function(f, by_index, consts, extra) for f in native}
