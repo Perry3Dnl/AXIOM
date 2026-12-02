@@ -11,6 +11,7 @@ class CollectionNative(sn.Native):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.buffers=[]
+        self.bulk=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -66,7 +67,8 @@ class CollectionNative(sn.Native):
             def fill(i):
                 self.c.mov(21,e.head.value)
                 buf.put(i,21)
-            counted(self,count,19,fill)
+            if self.bulk:buf.fill_constant(e.head.value)
+            else:counted(self,count,19,fill)
             return sn.Value("buffer",(buf,count))
         if e.kind=="call" and e.fn in ("len","sum") and len(e.args)==1:
             a=self.expr(e.args[0],env)
@@ -78,8 +80,10 @@ class CollectionNative(sn.Native):
                 def accumulate(i):
                     buf.get(21,i)
                     c.emit(0x8B000000|(21<<16)|(20<<5)|20)
-                counted(self,count,19,accumulate)
-                slot=self.alloc();c.store(20,slot);c.mov(9,1);c.store(9,slot+8)
+                if self.bulk:total=buf.sum_bytes()
+                else:
+                    counted(self,count,19,accumulate);total=20
+                slot=self.alloc();c.store(total,slot);c.mov(9,1);c.store(9,slot+8)
                 return sn.Value("q",Fraction(0),slot,(count*255,1))
             raise direct.CompileError("collection len/sum requires native compact buffer")
         # Reject operations that would use representative metadata as actual result.
@@ -157,7 +161,9 @@ class CollectionNative(sn.Native):
                     if a is not None:safe(a,local)
                 def write(i):
                     self.c.load(19,i.slot);self.c.mov(21,fe.value);buf.put(19,21)
-                self.range_loop(*self.range_values(r,local),write)
+                bounds=self.range_values(r,local)
+                if self.bulk:buf.write_range_constant(*bounds,fe.value)
+                else:self.range_loop(*bounds,write)
             if ge.kind=="match":
                 safe(ge.subject,local)
                 cond=self.expr(ge.subject,local)
