@@ -13,6 +13,7 @@ class CollectionNative(sn.Native):
         self.buffers=[]
         self.bulk=True
         self.vector=True
+        self.tight=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -165,7 +166,7 @@ class CollectionNative(sn.Native):
                 def write(i):
                     self.c.load(19,i.slot);self.c.mov(21,fe.value);buf.put(19,21)
                 bounds=self.range_values(r,local)
-                if self.bulk:buf.write_range_constant(*bounds,fe.value)
+                if self.bulk:buf.write_range_constant(*bounds,fe.value,tight=self.tight)
                 else:self.range_loop(*bounds,write)
             if ge.kind=="match":
                 safe(ge.subject,local)
