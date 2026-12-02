@@ -18,8 +18,12 @@ MARK = ">Out \"@artp:mark\";"
 SOURCE = (HERE/"solver.axc").read_text()
 
 def command(args, **kw):
-    return subprocess.run([str(x) for x in args], capture_output=True, text=True,
-                          timeout=20, check=True, **kw)
+    p = subprocess.run([str(x) for x in args], capture_output=True, text=True,
+                       timeout=20, **kw)
+    if p.returncode:
+        print(p.stdout, p.stderr, flush=True)
+        p.check_returncode()
+    return p
 
 def build_host(dest, profile=False):
     args = ["cc","-std=c11","-O2","-g","-Wall","-Wextra","-Wpedantic","-Werror",
@@ -57,7 +61,7 @@ def main():
             bc = compile_case(tmp,label,
                 f'main = ({MARK} {init}; {MARK} '
                 f'result = fold({initial},1..2,(ps,i) -> ({step}; {MARK} {next_})); '
-                f'>Out enc(Json, states(result)); {MARK})')
+                f'>Out enc(Json, states(result)); {MARK[:-1]})')
             samples = []
             for repeat in range(4):
                 p = command([host,bc])
