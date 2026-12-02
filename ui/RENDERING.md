@@ -31,7 +31,8 @@ work, not something this UI milestone claims to have achieved.
 1. Prove rendering and coordinate-driven interaction in AXIOM itself
    ([renderer/](renderer/README.md)).
 2. Define a bounded framebuffer/raw-input capability independent of widgets.
-3. Connect the AXIOM framebuffer to an Android surface with minimal device glue.
+3. Connect the AXIOM framebuffer to an Android surface with minimal device glue
+   (implemented as a prototype in platforms/android/PIXEL_DISPLAY.md).
    Report the glue's actual implementation language and never call it pure AXIOM.
 4. Move the prototype off native controls, then add richer rendering, text,
    keyboard/focus/accessibility and a second platform using the same AXIOM renderer.

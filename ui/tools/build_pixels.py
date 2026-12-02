@@ -11,8 +11,8 @@ for directory in (OUT,TEST):
 kernel = (ROOT / "ui/renderer/counter.axc").read_text()
 assert kernel.count("\nrow(") == 1
 source = kernel.split("\nrow(",1)[0] + "\n" + (ROOT / "ui/renderer/display_tail.axc").read_text()
-assert source.count("n+1") == 1
-for name,text,target in (("pixels",source,OUT),("pixels-seven",source.replace("n+1","n+7"),TEST)):
+assert source.count("true -> n+1") == 1
+for name,text,target in (("pixels",source,OUT),("pixels-seven",source.replace("true -> n+1","true -> n+7"),TEST)):
     path = TEST / (name+".axc")
     path.write_text(text,encoding="utf-8")
     subprocess.run([sys.executable,"-I",str(ROOT / "compiler/axc.py"),str(path),
