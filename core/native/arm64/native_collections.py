@@ -41,16 +41,13 @@ class ByteBuffer:
     def fill_constant(self,value):
         """Whole-buffer write: allocation proves every byte address valid."""
         direct.need(isinstance(value,int) and 0<=value<=255,"native byte fill")
-        if value==0:
-            # Do not assume fresh memory: this primitive may fill an existing buffer.
-            pass
         c=self.n.c
         c.load(19,self.slot);c.mov(20,self.capacity//8)
         c.mov(21,value*0x0101010101010101)
         top=self.n.label()+"fill";tail=self.n.label()+"tail"
         c.mark(top);c.branch(tail,"zero",20)
         c.emit(0xF8008400|(19<<5)|21) # STR X21,[X19],#8
-        c.immediate(20,20,1,sub=True);c.branch(top);c.mark(tail)
+        c.immediate(20,20,1,subtract=True);c.branch(top);c.mark(tail)
         for i in range(self.capacity%8):
             c.emit(0x39000000|(i<<10)|(19<<5)|21)
 
@@ -62,7 +59,7 @@ class ByteBuffer:
         c.mark(top);c.branch(end,"zero",20)
         c.emit(0x38401400|(19<<5)|22) # LDRB W22,[X19],#1
         c.emit(0x8B000000|(22<<16)|(21<<5)|21)
-        c.immediate(20,20,1,sub=True);c.branch(top);c.mark(end)
+        c.immediate(20,20,1,subtract=True);c.branch(top);c.mark(end)
         return 21
 
     def write_range_constant(self,lo,hi,step,value):
