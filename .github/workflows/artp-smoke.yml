@@ -1,0 +1,13 @@
+name: ARTP smoke verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter
+      - run: python3 benchmarks/rational-triangle-physics/verify.py
