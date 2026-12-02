@@ -739,9 +739,43 @@ class Compiler:
         if isinstance(t, tuple) and t[0] == 'Seq': return '[' + self.json_desc(t[1], pos) + ']'
         if isinstance(t, tuple) and t[0] == 'Rec': return '{' + ','.join(f"{n}:{self.json_desc(x, pos)}" for n, x in t[1]) + '}'
         self.err(pos, f"{show(t)} has no JSON form")
+    def json_read_desc(self, t, pos):
+        """Descriptor for dec(Json[T], …): like json_desc, but N, U8 and I are told apart (the engine checks them)."""
+        if t == TEXT: return 't'
+        if t in ('N', 'U8', 'I'): return {'N': 'N', 'U8': 'u', 'I': 'i'}[t]
+        if t == 'Q': return 'q'
+        if t == 'B': return 'b'
+        if t == 'Ch': return 'c'
+        if isinstance(t, tuple) and t[0] == 'Seq' and t[1] != 'Any': return '[' + self.json_read_desc(t[1], pos) + ']'
+        if isinstance(t, tuple) and t[0] == 'Rec': return '{' + ','.join(f"{n}:{self.json_read_desc(x, pos)}" for n, x in t[1]) + '}'
+        self.err(pos, f"dec(Json[…]) cannot read into {show(t)} (domains: N, I, U8, Q, B, Ch, Text, Seq[…], records)")
+    def json_target(self, ann, pos):
+        """The domain of dec(Json[T], …) and its descriptor. Inside T, the name Json stands for any JSON
+        value kept as its own text (domain Text, descriptor J): a part whose shape varies, read later."""
+        if ann[0] == 'RecT':
+            parts = sorted((n, self.json_target(x, pos)) for n, x in ann[1])
+            if len({n for n, _ in parts}) != len(parts): self.err(pos, "a record domain names a field twice")
+            return (('Rec', tuple((n, tx) for n, (tx, _) in parts)),
+                    '{' + ','.join(f"{n}:{d}" for n, (_, d) in parts) + '}')
+        if ann[0] == 'SeqT' and ann[1] == 'Seq':
+            tx, d = self.json_target(ann[2], pos)
+            return ('Seq', tx), '[' + d + ']'
+        if ann[0] != 'SeqT' and ann[1] == 'Json': return TEXT, 'J'
+        if ann[0] != 'SeqT' and ann[1] in self.aliases: return self.json_target(self.aliases[ann[1]], pos)
+        t = self.tyann(ann, pos)
+        return t, self.json_read_desc(t, pos)
     def x_enc(self, e, sc, is_dec=False):
+        if getattr(e, 'target', None) is not None and not (is_dec and e.rep == 'Json'):
+            self.err(e.pos, "only dec(Json[T], …) takes a domain in brackets")
         if e.rep == 'Json':
-            if is_dec: self.err(e.pos, "dec(Json, …) is not available yet (reading JSON back needs a target domain)")
+            if is_dec:
+                if e.target is None:
+                    self.err(e.pos, "dec(Json, …) needs the domain to read into: dec(Json[{name: Text, n: N}], text)")
+                t, desc = self.json_target(e.target, e.pos)
+                a = self.expr(e.a, sc)
+                if a.t != TEXT: self.err(e.pos, f"dec(Json[…], t) reads Text, got {show(a.t)}")
+                r = sc.code.reg(); sc.code.emit('JSONDEC', r, a.reg, self.const(desc))
+                return R(r, t, a.F | {'Parse'}, a.E)
             a = self.expr(e.a, sc)
             r = sc.code.reg(); sc.code.emit('JSON', r, a.reg, self.const(self.json_desc(a.t, e.pos)))
             return R(r, TEXT, a.F, a.E)
@@ -1110,6 +1144,31 @@ class Compiler:
         if not sub(p.t, 'N'): self.err(e.pos, "net_recv needs N")
         r = sc.code.reg(); sc.code.emit('NETRECV', r, p.reg)
         return R(r, TEXT, p.F | {'Deny', 'Io', 'Range', 'Parse'}, p.E | {'@Net'})
+    # ordinary internet (@Net, docs/INTERNET.md); provisional opcodes 78-82
+    HEADERS = ('Seq', ('Rec', (('name', TEXT), ('value', TEXT))))
+    def net_call(self, e, sc, op, types, result, F, nodes=None):
+        if nodes is None: self.need_args(e, len(types)); nodes = e.args
+        args = [self.expr(a, sc) for a in nodes]
+        for a, t in zip(args, types):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit(op, r, *(a.reg for a in args))
+        F = set(F); E = {'@Net'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, result, F, E)
+    def b_http(self, e, sc):
+        """http(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}."""
+        if len(e.args) not in (4, 5): self.err(e.pos, "http takes (method, url, headers, body) or (method, url, headers, body, timeoutMs)")
+        nodes = list(e.args) + ([Node('int', e.pos, value=30000)] if len(e.args) == 4 else [])
+        result = ('Rec', (('body', TEXT), ('headers', self.HEADERS), ('status', 'N')))
+        return self.net_call(e, sc, 'HTTP', [TEXT, TEXT, self.HEADERS, TEXT, 'N'], result, {'Deny', 'Io', 'Range', 'Parse'}, nodes)
+    def b_tcp_open(self, e, sc):
+        return self.net_call(e, sc, 'TCPOPEN', [TEXT, 'N', 'N'], 'N', {'Deny', 'Io', 'Range'})
+    def b_tcp_send(self, e, sc):
+        return self.net_call(e, sc, 'TCPSEND', ['N', BYTES], 'B', {'Deny', 'Io', 'Range'})
+    def b_tcp_recv(self, e, sc):
+        return self.net_call(e, sc, 'TCPRECV', ['N', 'N', 'N'], BYTES, {'Deny', 'Io', 'Range', 'Empty'})
+    def b_tcp_close(self, e, sc):
+        return self.net_call(e, sc, 'TCPCLOSE', ['N'], 'B', {'Deny', 'Io', 'Range'})
     def dhmp_call(self, e, sc, op, types, result):
         self.need_args(e, len(types))
         args = [self.expr(a, sc) for a in e.args]

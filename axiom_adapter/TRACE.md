@@ -49,6 +49,11 @@ dho <r> <a0> … <a7> <schema, 16 bytes> <handle, 0 unless r = 1>   dh_open (nat
 dhs <r> <handle> <payload bytes>             dh_send; nothing is sent during replay
 dhr <r> <handle> <timeout> <capacity> <payload bytes if r = 1>    dh_recv; a recorded -3 timeout is replayed at once, without waiting
 dhc <r> <handle>                             dh_close
+http <r> <method> <url> <hash> <status> <head> <body>   http (docs/INTERNET.md); r one of 1 0 -1 -2 -4; hash: FNV-1a 64 of the header names and the body (header values are never written); head and body only for r = 1; replay sends nothing
+tco <r> <host> <port> <timeoutMs> <handle>   tcp_open
+tcs <r> <handle> <bytes>                     tcp_send
+tcr <r> <handle> <timeoutMs> <max> <bytes if r = 1>   tcp_recv (r -3: nothing arrived)
+tcc <r> <handle>                             tcp_close
 end <AxRunStatus> <failure name bytes> <instruction>
 ```
 

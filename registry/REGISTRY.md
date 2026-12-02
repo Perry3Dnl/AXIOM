@@ -86,6 +86,12 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 74 | SLICE | `rrrr` | sequence | provisional (claude/project-thread-px62vt) | tested |
 | 75 | POWMOD | `rrrr` | arithmetic | provisional (claude/project-thread-1q4a97) | tested |
 | 76 | BITLEN | `rr` | arithmetic | provisional (claude/project-thread-ksqmks) | tested |
+| 77 | JSONDEC | `rrc` | representation | provisional (claude/project-thread-yt6ncd) | tested |
+| 78 | HTTP | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 79 | TCPOPEN | `rrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 80 | TCPSEND | `rrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 81 | TCPRECV | `rrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 82 | TCPCLOSE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -133,7 +139,7 @@ User-named failures are numbered from 16.
 | 4 | In | baseline |
 | 5 | In.secret | baseline |
 | 6 | File | baseline |
-| 7 | Net | reserved (#9) |
+| 7 | Net | provisional (#9, claude/project-thread-yt6ncd) |
 | 8 | Clock | baseline |
 | 9 | Relay | baseline |
 
@@ -154,6 +160,7 @@ User-named failures are numbered from 16.
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
+| `http(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Parse @Net (one HTTP/1.1 exchange over http:// or https:// (TLS verified by the host); any status is a result, redirects are not followed; header names come back lower-case; !Deny host not allowed (AXIOM_NET), !Range bad URL/header or too large, !Io connection/TLS/timeout, !Parse malformed response or body not UTF-8; timeoutMs default 30000, at most 600000) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
@@ -171,6 +178,10 @@ User-named failures are numbered from 16.
 | `shuffle(xs:Seq[T]) : Seq[T]` | !Deny @Rnd |
 | `slice(xs:Seq[T], a:I, b:I) : Seq[T]` |  (the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a) |
 | `sort(key:T -> K, xs:Seq[T]) : Seq[T]` |  |
+| `tcp_close(h:N) : B` | !Deny !Io !Range @Net |
+| `tcp_open(host:Text, port:N, timeoutMs:N) : N` | !Deny !Io !Range @Net (plain TCP connection to host:port (name or address); a program-local handle; !Deny unless AXIOM_NET allows host:port) |
+| `tcp_recv(h:N, max:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty @Net (1 .. max bytes as they arrive; [] when the peer has closed; !Empty when nothing arrived within timeoutMs) |
+| `tcp_send(h:N, data:Bytes) : B` | !Deny !Io !Range @Net (all bytes written to the connection) |
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
 | `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
 
@@ -185,10 +196,10 @@ User-named failures are numbered from 16.
 | `>Out` | `>Out text:Text : Unit` | !Io >Out |
 | `@File[path]` | `@File[path:Text] : Text` | !Deny !Io !Parse @File (one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)) |
 | `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
-| `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text` | !Parse (!Parse from dec only) |
+| `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T` | !Parse (!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)) |
 
 ## Numbering digest
 
-`c8b255361d624fffac49a5d0e245f0d7d908a9640fefd132835427a167b167df`
+`bfc363d00095c899abb99e39d4e985120a276604018fe85c4d8920f7600af006`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

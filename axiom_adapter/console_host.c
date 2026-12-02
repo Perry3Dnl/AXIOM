@@ -4,6 +4,7 @@
 #include "axiom_runtime.h"
 #include "axiom_trace.h"
 #include "axiom_net.h"
+#include "axiom_web.h"
 #include "axiom_dhmp_session.h"
 #include "axiom_dhmp_mailbox.h"
 #include "axiom_native.h"
@@ -401,6 +402,7 @@ static int run_file(FILE *file,TraceOptions trace) {
         if(!same) fputs("{\"note\":\"program bytes differ from the recorded program; replaying its effects anyway\"}\n",stderr);
     }
     AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
+    ax_web_shutdown();
     if(native_module && getenv("AXIOM_NATIVE_STATS")) {
         uint64_t entries,bails; ax_native_stats(&entries,&bails);
         fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu}}\n",
@@ -453,9 +455,13 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
+    if(ax_web_configured()) {   /* AXIOM_NET: the person's allowlist for http and tcp (axiom_web.h) */
+        host.http=ax_web_http; host.tcp_open=ax_web_tcp_open; host.tcp_send=ax_web_tcp_send;
+        host.tcp_recv=ax_web_tcp_recv; host.tcp_close=ax_web_tcp_close;
+    }
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
@@ -499,7 +505,8 @@ static int describe(void) {
            "\"File\":{\"offered\":%s,\"write\":true,\"read\":true},"
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
            "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
-           "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"}},"
+           "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"},"
+           "\"Net\":{\"offered\":%s,\"http\":true,\"https\":%s,\"tls\":\"%s\",\"tcp\":true}},"
            "\"dhmp\":{\"configured\":%s,\"transport\":\"%s\",\"raw_ipv6_built\":%s,"
            "\"data_protocol\":%u,\"control_protocol\":%u,\"record_limit\":%u},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
@@ -510,6 +517,7 @@ static int describe(void) {
            json_bool(ax_host_offers(&host,AX_SERVICE_FILE)),
            json_bool(ax_host_offers(&host,AX_SERVICE_SCR)),json_bool(scr_built),
            json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)),
+           json_bool(ax_host_offers(&host,AX_SERVICE_NET)),json_bool(strcmp(ax_web_tls(),"none")!=0),ax_web_tls(),
            json_bool(dhmp_ready),!dhmp_ready?"none":dhmp.mode==AX_DHMP_RAW6?"raw6":"udp",
            json_bool(raw_built),dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?253u:0u,
            dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?254u:0u,

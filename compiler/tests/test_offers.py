@@ -52,7 +52,7 @@ def main():
         expected = "".join("1" if described[n]["offered"] else "0" for n in NAMES)
         check("program answers agree with --describe", answers == expected, (answers, expected))
 
-        for bad in ('offers("Net")', 'offers("clock")', 'offers("scr")', 'offers(1)', 'offers("Rnd", "Scr")', 's = "Rnd"; offers(s)'):
+        for bad in ('offers("Network")', 'offers("clock")', 'offers("scr")', 'offers(1)', 'offers("Rnd", "Scr")', 's = "Rnd"; offers(s)'):
             r, _ = compile_("bad", f"main = x = {bad}; >Out \"\"\n")
             check(f"rejected at compile time: {bad}", r.returncode != 0 and "offers" in r.stderr, r.stderr)
 

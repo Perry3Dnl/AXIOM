@@ -78,7 +78,13 @@
     {"code": 73, "name": "FREAD", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0], "observes": "@File", "fails": true},
     {"code": 74, "name": "SLICE", "operands": "rrrr", "group": "sequence", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-px62vt", "defs": [0]},
     {"code": 75, "name": "POWMOD", "operands": "rrrr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-1q4a97", "defs": [0], "fails": true},
-    {"code": 76, "name": "BITLEN", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ksqmks", "defs": [0]}
+    {"code": 76, "name": "BITLEN", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ksqmks", "defs": [0]},
+    {"code": 77, "name": "JSONDEC", "operands": "rrc", "group": "representation", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "fails": true},
+    {"code": 78, "name": "HTTP", "operands": "rrrrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
+    {"code": 79, "name": "TCPOPEN", "operands": "rrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
+    {"code": 80, "name": "TCPSEND", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
+    {"code": 81, "name": "TCPRECV", "operands": "rrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "fails": true},
+    {"code": 82, "name": "TCPCLOSE", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -111,7 +117,7 @@
     {"code": 4, "name": "In", "c_name": "AX_SERVICE_IN"},
     {"code": 5, "name": "In.secret", "c_name": "AX_SERVICE_IN_SECRET"},
     {"code": 6, "name": "File", "c_name": "AX_SERVICE_FILE"},
-    {"code": 7, "name": "Net", "status": "reserved", "source": "#9"},
+    {"code": 7, "name": "Net", "c_name": "AX_SERVICE_NET", "status": "provisional", "source": "#9, claude/project-thread-yt6ncd"},
     {"code": 8, "name": "Clock", "c_name": "AX_SERVICE_CLOCK"},
     {"code": 9, "name": "Relay", "c_name": "AX_SERVICE_RELAY"}
   ],
@@ -129,6 +135,7 @@
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
     {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
+    {"name": "http", "sig": "http(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@Net"], "note": "one HTTP/1.1 exchange over http:// or https:// (TLS verified by the host); any status is a result, redirects are not followed; header names come back lower-case; !Deny host not allowed (AXIOM_NET), !Range bad URL/header or too large, !Io connection/TLS/timeout, !Parse malformed response or body not UTF-8; timeoutMs default 30000, at most 600000"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
     {"name": "mbox_open", "sig": "mbox_open(role:N, size:N, schema:Bytes, corr:N) : N", "fails": ["Deny", "Range", "Io"], "effects": ["@Relay"]},
     {"name": "mbox_recv", "sig": "mbox_recv(h:N) : Bytes", "fails": ["Deny", "Range", "Io", "Parse", "Pending"], "effects": ["@Relay"]},
@@ -146,6 +153,10 @@
     {"name": "shuffle", "sig": "shuffle(xs:Seq[T]) : Seq[T]", "fails": ["Deny"], "effects": ["@Rnd"]},
     {"name": "slice", "sig": "slice(xs:Seq[T], a:I, b:I) : Seq[T]", "fails": [], "effects": [], "note": "the elements at positions a .. b-1 that exist (bounds clamped to 0 .. len(xs), as Python's xs[a:b] for a, b >= 0); total; len <= len(xs) and <= b - a"},
     {"name": "sort", "sig": "sort(key:T -> K, xs:Seq[T]) : Seq[T]", "fails": [], "effects": []},
+    {"name": "tcp_close", "sig": "tcp_close(h:N) : B", "fails": ["Deny", "Io", "Range"], "effects": ["@Net"]},
+    {"name": "tcp_open", "sig": "tcp_open(host:Text, port:N, timeoutMs:N) : N", "fails": ["Deny", "Io", "Range"], "effects": ["@Net"], "note": "plain TCP connection to host:port (name or address); a program-local handle; !Deny unless AXIOM_NET allows host:port"},
+    {"name": "tcp_recv", "sig": "tcp_recv(h:N, max:N, timeoutMs:N) : Bytes", "fails": ["Deny", "Io", "Range", "Empty"], "effects": ["@Net"], "note": "1 .. max bytes as they arrive; [] when the peer has closed; !Empty when nothing arrived within timeoutMs"},
+    {"name": "tcp_send", "sig": "tcp_send(h:N, data:Bytes) : B", "fails": ["Deny", "Io", "Range"], "effects": ["@Net"], "note": "all bytes written to the connection"},
     {"name": "until", "sig": "until(p:S -> B, step:S -> S, s0:S, m:N) : S", "fails": ["Bound"], "effects": []},
     {"name": "xor", "sig": "xor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise exclusive or, infinite two's complement; N if both are N"}
   ],
@@ -157,6 +168,6 @@
     {"form": ">Out", "sig": ">Out text:Text : Unit", "fails": ["Io"], "effects": [">Out"]},
     {"form": "@File[path]", "sig": "@File[path:Text] : Text", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)"},
     {"form": ">File[path]", "sig": ">File[path:Text] text:Text : Unit", "fails": ["Io", "Deny"], "effects": [">File"]},
-    {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only"}
+    {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)"}
   ]
 }
