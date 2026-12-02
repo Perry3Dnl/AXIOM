@@ -188,8 +188,8 @@ def main():
         def build(name, source, *extra):
             src, out = work / f"{name}.axc", work / f"{name}.axiom"
             src.write_text(source, encoding="utf-8")
-            r = subprocess.run([sys.executable, "-I", str(AXC), str(src), "-o", str(out), *extra],
-                               capture_output=True, text=True, timeout=120, check=False)
+            r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(AXC), str(src), "-o", str(out), *extra],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
             return out, r
 
         def run(prog, allow=None, extra_env=None, args=(), timeout=60):
@@ -332,15 +332,15 @@ def main():
         mods.mkdir(parents=True)
         def iface(src):
             (mods / "probe.axc").write_text(src, encoding="utf-8")
-            return subprocess.run([sys.executable, "-I", str(AXC), "--interface", "perry.probe", f"--path={work / 'mods'}"],
-                                  capture_output=True, text=True, timeout=60)
+            return subprocess.run([sys.executable, "-I", "-X", "utf8", str(AXC), "--interface", "perry.probe", f"--path={work / 'mods'}"],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         r = iface('export f(u:Text) : N !Deny !Io !Parse !Range = http("GET", u, [], "").status\n')
         check("an export without @Net is rejected", r.returncode != 0 and "@Net" in r.stderr, r.stderr)
         r = iface('export f(u:Text) : N @Net = http("GET", u, [], "").status\n')
         check("an export without the failures is rejected", r.returncode != 0 and "!Deny" in r.stderr, r.stderr)
         (mods / "probe.axc").unlink()
         (mods / "web.axc").write_text('# perry.web\nexport status_of(url:Text) : N !Deny !Io !Parse !Range @Net = http("GET", url, [], "").status\n', encoding="utf-8")
-        r = subprocess.run([sys.executable, "-I", str(AXC), "--interface", "perry.web", f"--path={work / 'mods'}"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(AXC), "--interface", "perry.web", f"--path={work / 'mods'}"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         line = next((l.split("header ", 1)[1].split("   ")[0] for l in r.stdout.splitlines() if l.strip().startswith("header ")), "")
         _, r1 = build("usemod0", f'{line}\nmain = >Out enc(Dec, web.status_of("{base}/x"))\n', f"--path={work / 'mods'}")
         check("a header without @Net is rejected", r1.returncode != 0 and "@Net" in r1.stderr, r1.stderr)
