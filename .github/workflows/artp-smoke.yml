@@ -1,6 +1,10 @@
 name: ARTP verification and performance
 on:
   workflow_dispatch:
+  # Temporary trigger for the hosted bottleneck investigation.
+  pull_request:
+    types: [synchronize]
+    paths: ['.github/workflows/artp-smoke.yml']
 permissions:
   contents: read
 concurrency:
@@ -8,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'artp-initial-benchmark'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -15,13 +20,14 @@ jobs:
       - run: make -C axiom_adapter
       - run: python3 benchmarks/rational-triangle-physics/verify.py
       - name: Measure exact P0 variants on hosted runner
-        run: python3 benchmarks/rational-triangle-physics/benchmark.py
+        run: python3 benchmarks/rational-triangle-physics/profile.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: artp-performance
+          name: artp-profile
           path: |
-            artp-results/results.json
-            artp-results/results.md
-          retention-days: 7
+            artp-profile/summary.json
+            artp-profile/gprof.txt
+            artp-profile/native-report.txt
+          retention-days: 1
           if-no-files-found: warn
