@@ -62,6 +62,14 @@ def main():
         source="main = >Out enc(Dec, until(x -> x == 10, x -> x+1, 0, 9))"
         p=run(CollectionNative(source).build().image)
         assert p.returncode==2 and not p.stdout,(p.returncode,p.stdout,p.stderr)
+        for expr,expected in (
+            ("scatter([1 | i <- 0..9], 2..3, (t,p) -> p*p..9 by p, (v,p) -> 0)",6),
+            ("scatter([1 | i <- 0..9], 2..4, (t,p) -> t[p] == 1 ? true -> p*p..9 by p | false -> [], (v,p) -> 0)",6),
+            ("scatter([3 | i <- 0..9], 5..2, (t,p) -> p..9, (v,p) -> 0)",30),
+            ("scatter([1 | i <- 0..9], 2..2, (t,p) -> 0..9 by p, (v,p) -> 7)",40)):
+            source=f"main = t = {expr}; >Out enc(Dec, sum(t))"
+            p=run(CollectionNative(source).build().image)
+            assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
         for source in ("main = >Out enc(Dec, sum([256 | i <- 0..3]))",
                        "main = >Out enc(Dec, sum([i | i <- 0..3]))"):
             try: CollectionNative(source).build()
