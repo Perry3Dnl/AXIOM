@@ -1,0 +1,7 @@
+# Append this entry to benchmarks/rational-triangle-physics/solver.axc.
+# The direct source backend inlines the original functions; it does not rewrite the physics.
+# One point, one semi-implicit Euler step, exact variant C.
+main = >Out enc(Json, advance(
+  {s:make_static(1,800/1,1/10,1/1),
+   state:{p:{x:0/1,y:-2/1,z:0/1},v:{x:1/1,y:-1/1,z:1/1}}},
+  2).state)

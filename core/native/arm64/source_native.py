@@ -192,7 +192,17 @@ class Native:
             return a.value[e.name]
         if k=="rec":return Value("r",{name:self.expr(x,env) for name,x in e.fields})
         if k=="seq":return Value("s",[self.expr(x,env) for x in e.items])
-        if k in ("as","assert"):return self.expr(e.a,env) # standard frontend checked the domain
+        if k=="assert":return self.expr(e.a,env) # static assertion checked by frontend
+        if k=="as":
+            v=self.expr(e.a,env)
+            direct.need(e.t[0]=="NameT" and e.t[1] in ("N","I","U8","Q"),
+                        "unsupported native cast target")
+            direct.need(v.kind=="q","native numeric cast kind")
+            name=e.t[1]
+            direct.need(name=="Q" or v.value.denominator==1,"native cast is not integral")
+            direct.need(name!="N" or v.value>=0,"native cast outside N")
+            direct.need(name!="U8" or 0<=v.value<=255,"native cast outside U8")
+            return v
         if k=="block":return self.body(e.items,env)
         if k=="neg":return self.arithmetic("neg",self.expr(e.a,env))
         if k in ("bin","cmp"):

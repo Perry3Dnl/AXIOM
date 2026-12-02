@@ -89,7 +89,7 @@ def main():
                     ph=[struct.unpack_from("<IIQQQQQQ",compiled.image,64+i*56) for i in range(2)]
                     assert header[1:4]==(2,183,1) and header[6]==0
                     assert [x[0] for x in ph]==[1,0x6474E551] and ph[0][1]==5 and ph[1][1]==6
-                    if count==0:
+                    if y==-2 and u==1 and velocity==(1,-1,1) and mode==2:
                         (OUT/"single-point.elf").write_bytes(compiled.image)
                         (OUT/"single-point.elf").chmod(0o755)
                         (OUT/"single-point.axc").write_text(text)
@@ -107,6 +107,20 @@ def main():
                         answer=str(expected["p"]["y"]).encode()
                         assert len(answer)>8 and answer not in compiled.image,"embedded calculated answer"
                     count+=1
+    # Reuse the same executable with a changed literal input instruction.
+    # No recompilation: the native physics must compute the changed position.
+    import direct
+    text=solver+entry(-2,1,(1,0,0),2).replace("x:0/1,y","x:12345/1,y",1)
+    compiled=source_native.Native(text).build()
+    image=bytearray(compiled.image)
+    old=struct.pack("<I",direct.mov_words(9,12345)[0])
+    sites=[i for i in range(direct.TEXT,direct.TEXT+len(compiled.code),4) if image[i:i+4]==old]
+    assert len(sites)==1,sites
+    image[sites[0]:sites[0]+4]=struct.pack("<I",direct.mov_words(9,12346)[0])
+    exe=OUT/"single-point-patched.elf";exe.write_bytes(image);exe.chmod(0o755)
+    expected=oracle(-2,1,(1,0,0));expected["p"]["x"]+=12346
+    assert exact(json.loads(run([QEMU,exe],cwd=empty,env=env).stdout))==expected
+    print("PASS patched native point input changes the exact computed result without recompilation",flush=True)
     # General inlining/record lifetime/conditional tests, including both runtime match arms.
     programs=[
         ('f(x:Q) = {old:x,new:x+1/3}\nmain = >Out enc(Json, f(2/3))',
@@ -127,6 +141,7 @@ def main():
         solver+"\nmain = >Out enc(Json, states(run(1,1,false,2,2)))\n",
         "main = >Out enc(Json, 9223372036854775807*2)",
         "main = >Out enc(Json, budget({steps:1},() -> 3))",
+        "main = >Out enc(Json, (-1 as N))",
     ]
     for i,text in enumerate(rejects):
         src=OUT/f"source-bad-{i}.axc";dest=OUT/f"source-bad-{i}.elf";src.write_text(text)
