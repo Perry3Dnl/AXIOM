@@ -15,6 +15,8 @@ class CollectionNative(sn.Native):
     def expr(self,e,env):
         if e.kind in ("match","as","assert","and","or","not"):
             raise direct.CompileError("unsupported collection expression "+e.kind)
+        if e.kind=="call" and e.fn=="until":
+            return self.until_scalar(e,env)
         if e.kind=="index":
             a=self.expr(e.a,env); i=self.expr(e.i,env)
             direct.need(a.kind=="buffer","native index requires compact buffer")
@@ -58,6 +60,61 @@ class CollectionNative(sn.Native):
         if e.kind=="name" and e.name in env:
             return env[e.name]
         return super().expr(e,env)
+
+    def until_scalar(self,e,env):
+        # Restricted scalar affine recurrence. No effects, allocations or
+        # arbitrary calls inside either lambda. Bound is proved before emission.
+        direct.need(len(e.args)==4,"native until arity")
+        pred,step,initial,maximum=e.args
+        for lam in (pred,step):
+            direct.need(lam.kind=="lam" and len(lam.params)==1 and
+                        len(lam.body)==1 and lam.body[0].kind=="stmt",
+                        "native until requires single-expression unary lambdas")
+        def pure(x):
+            if x.kind in ("int","bool","name"):return
+            if x.kind in ("bin","cmp"):
+                direct.need(x.op in ("+","-","*","//","%","==","!=","<","<=",">",">="),
+                            "unsupported native until operator")
+                pure(x.a);pure(x.b);return
+            if x.kind=="neg":pure(x.a);return
+            raise direct.CompileError("unsupported native until lambda expression "+x.kind)
+        p=pred.body[0].expr; q=step.body[0].expr
+        pure(p);pure(q)
+        direct.need(q.kind=="bin" and q.op in ("+","-") and
+                    q.a.kind=="name" and q.a.name==step.params[0] and q.b.kind=="int",
+                    "native until requires state +/- integer literal")
+        s0=self.expr(initial,env); m=self.expr(maximum,env)
+        sb=self.int_bound(s0); mb=self.int_bound(m)
+        bound=sb+mb*abs(q.b.value)
+        direct.need(bound<=direct.MAX_I,"native until state exceeds int64")
+        c=self.c
+        c.load(11,m.slot);c.emit(0xF100001F|(11<<5))
+        c.branch("native-failure","cond",11)
+        c.load(11,s0.slot)
+        state=self.runtime_int(11,bound)
+        counter=self.alloc();c.mov(9,0);c.store(9,counter)
+        top=self.label()+"until";done=self.label()+"done"
+        c.mark(top)
+        # Reject implicit zero-argument calls from names in these lambdas.
+        def local_expr(x,local):
+            def names(y):
+                if y.kind=="name":direct.need(y.name in local,"unknown native until capture")
+                elif y.kind in ("bin","cmp"):names(y.a);names(y.b)
+                elif y.kind=="neg":names(y.a)
+            names(x)
+            return self.expr(x,local)
+        condition=local_expr(p,{**env,pred.params[0]:state})
+        direct.need(condition.kind=="b","native until predicate must return B")
+        c.load(9,condition.slot);c.branch(done,"nonzero",9)
+        c.load(11,counter);c.load(12,m.slot)
+        c.emit(0xEB00001F|(12<<16)|(11<<5))
+        c.branch("native-failure","cond",0) # unhandled !Bound; no recovery yet
+        next_state=local_expr(q,{**env,step.params[0]:state})
+        self.int_bound(next_state)
+        c.load(11,next_state.slot);c.store(11,state.slot)
+        c.load(11,counter);c.immediate(11,11,1);c.store(11,counter)
+        c.branch(top);c.mark(done)
+        return state
 
     def int_bound(self,v):
         direct.need(v.kind=="q" and v.value.denominator==1 and
