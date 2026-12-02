@@ -46,7 +46,8 @@ num(w:Text) = dec(Dec, w) as N
 line(t:Text) : Line = w = words(t); {m: num(w[0]), a: num(w[1]), qs: [num(w[k]) | k <- 2..len(w) - 1]}
 one(t:Text) = p = split(t, '|'); ls = [line(x) | x <- split(p[1], ';'), len(words(x)) > 0];
   enc(BoolText, proves(num(join(words(p[0]), "")), ls))
-gen(t:Text) = n = num(t); ls = certify(n, 64); enc(BoolText, proves(n, ls)) ++ " " ++ enc(Dec, len(ls))
+show(l:Line) = join([enc(Dec, x) | x <- [l.m, l.a] ++ l.qs], ":")
+gen(t:Text) = n = num(t); ls = certify(n, 64); enc(BoolText, proves(n, ls)) ++ " " ++ join([show(l) | l <- ls], "/")
 main = >Out join([(t ? _ → (len(split(t, '|')) == 2 ? true → one(t) | false → gen(t))) ++ "\\n"
                   | t <- split(@In.line, ',')], "")
 ''' % ((EX / "pratt.axc").as_posix(), (ROOT / "compiler/modules/std/text.axc").as_posix())
@@ -61,7 +62,60 @@ PRATT_CASES = [
     ("999 | ", "false"),
 ]
 PRATT_GEN = [1009, 65537, 1000003, 2147483647, 1000000007, 998244353]
+
+
+# An independent Pratt checker in Python, written from the definition in docs/REMOTE_COMPUTE.md and
+# sharing no code with pratt.axc. It decides every mutated certificate below, so no verdict is typed in
+# by hand, and it re-checks the certificates the AXIOM worker generates.
+def py_small_prime(q):
+    return 2 <= q < 1000 and all(q % d for d in range(2, int(q ** 0.5) + 1))
+
+
+def py_line_ok(m, a, qs):
+    if m == 2:
+        return True
+    if m < 3 or not qs or any(q < 2 for q in qs):
+        return False
+    k = m - 1
+    for q in qs:
+        while k % q == 0:
+            k //= q
+    return k == 1 and pow(a, m - 1, m) == 1 and all(pow(a, (m - 1) // q, m) != 1 for q in qs)
+
+
+def py_proves(n, lines):
+    ms = {m for m, _, _ in lines}
+    return ((py_small_prime(n) or n in ms) and all(py_line_ok(*l) for l in lines)
+            and all(py_small_prime(q) or q in ms for _, _, qs in lines for q in qs))
+
+
+def pratt_mutants(n, lines):
+    """Every certificate one number away from (n, lines): each number +1 and -1 (never below 0)."""
+    flat = [n] + [x for m, a, qs in lines for x in (m, a, *qs)]
+    for i in range(len(flat)):
+        for d in (1, -1):
+            if flat[i] + d < 0:
+                continue
+            g = flat[:i] + [flat[i] + d] + flat[i + 1:]
+            it, out = iter(g[1:]), []
+            for m, a, qs in lines:
+                out.append((next(it), next(it), [next(it) for _ in qs]))
+            yield g[0], out
+
+
+def pratt_text(n, lines):
+    return f"{n} | " + "; ".join(" ".join(map(str, (m, a, *qs))) for m, a, qs in lines)
+
+
+PRATT_VALID = (1000003, [(1000003, 2, [2, 3, 166667]), (166667, 2, [2, 167, 499])])
+PRATT_MUTANTS = list(pratt_mutants(*PRATT_VALID))
 failures = []
+
+
+def parse_pratt(case):
+    head, _, body = case.partition("|")
+    lines = [list(map(int, x.split())) for x in body.split(";") if x.split()]
+    return int(head), [(l[0], l[1], l[2:]) for l in lines]
 
 
 def check(name, cond, detail=""):
@@ -92,13 +146,39 @@ def main():
         r = subprocess.run([sys.executable, "-I", str(AXC), str(w / "pratt_t.axc"), "-o", str(w / "pratt_t.axiom")],
                            capture_output=True, text=True, timeout=120)
         check("the Pratt test program compiles", r.returncode == 0, r.stderr)
-        line = ",".join([c for c, _ in PRATT_CASES] + [str(n) for n in PRATT_GEN])
+        check("the hand cases agree with the Python checker", all(py_proves(*parse_pratt(c)) == (v == "true") for c, v in PRATT_CASES))
+        mutants = [pratt_text(*c) for c in PRATT_MUTANTS]
+        line = ",".join([c for c, _ in PRATT_CASES] + mutants + [str(n) for n in PRATT_GEN])
         r = subprocess.run([host, str(w / "pratt_t.axiom")], input=line + "\n", capture_output=True, text=True, timeout=300)
         got = r.stdout.split()
         want = [v for _, v in PRATT_CASES]
         check("Pratt checks: one valid certificate, and each kind of broken one refused", got[:len(want)] == want, (got, r.stderr))
-        gen = got[len(want):]
+        mgot = got[len(want):len(want) + len(mutants)]
+        mwant = ["true" if py_proves(*c) else "false" for c in PRATT_MUTANTS]
+        check(f"tamper sweep: all {len(mutants)} certificates one number off agree with the independent checker",
+              mgot == mwant, [(t, g, x) for t, g, x in zip(mutants, mgot, mwant) if g != x])
+        check("tamper sweep: most mutants are refused (the sweep is not vacuous)", mwant.count("false") >= len(mwant) - 4, mwant)
+        gen = got[len(want) + len(mutants):]
         check("certify then proves for six known primes", len(gen) == 2 * len(PRATT_GEN) and gen[0::2] == ["true"] * len(PRATT_GEN), gen)
+        made = [[tuple(map(int, l.split(":"))) for l in c.split("/") if l] for c in gen[1::2]]
+        check("the worker's certificates also pass the independent checker",
+              len(made) == len(PRATT_GEN) and all(py_proves(n, [(x[0], x[1], list(x[2:])) for x in ls]) for n, ls in zip(PRATT_GEN, made)), made)
+
+        # A worker whose modpow is wrong in exactly the way that fakes a witness (1 for the exponent m - 1,
+        # 2 for every other) certifies the composite 1000001. Had the requester shared modpow, it would
+        # agree; it checks with the engine's powmod instead, so the certificate is refused.
+        src = (EX / "pratt.axc").read_text(encoding="utf-8")
+        start = src.index("export modpow(")
+        end = src.index("\n\n", start)
+        (w / "pratt_bug.axc").write_text(src[:start] + "export modpow(b:N, e:N, m:N) : N !Div0 !Bound = (e + 1 == m ? true → 1 % m | false → 2 % m)"
+                                         + src[end:], encoding="utf-8")
+        (w / "pratt_bug_t.axc").write_text(PRATT.replace((EX / "pratt.axc").as_posix(), (w / "pratt_bug.axc").as_posix()), encoding="utf-8")
+        r = subprocess.run([sys.executable, "-I", str(AXC), str(w / "pratt_bug_t.axc"), "-o", str(w / "pratt_bug_t.axiom")],
+                           capture_output=True, text=True, timeout=120)
+        r = subprocess.run([host, str(w / "pratt_bug_t.axiom")], input="1000001\n", capture_output=True, text=True, timeout=120)
+        bug = r.stdout.split()
+        check("a worker with a broken modpow certifies a composite, and the requester refuses it",
+              len(bug) == 2 and bug[0] == "false" and bug[1].startswith("1000001:"), (bug, r.stderr))
 
         mains = {n: next((l for l in review[n].splitlines() if l.strip().startswith("main()")), "") for n in review}
         check("worker and collector handle !Pending and every reply failure inside",

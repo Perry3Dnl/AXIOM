@@ -203,6 +203,7 @@ typedef struct {
     AxNatCtx nat;
     bool fuse, fill;
     RegChunk *frames;
+    bool fail_set; uint32_t fail_fn; size_t fail_at;   /* where the pending semantic failure was raised */
 } VM;
 static Val *frame_alloc(VM *vm, size_t n) {
     RegChunk *c=vm->frames;
@@ -1232,7 +1233,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             Val result=unit();
             Exit cx = op==28 ? call_fn(vm,R(target),av,(size_t)n,&result) : exec(vm,(uint32_t)target,av,(size_t)n,&result);
             if (av!=argv) free(av);
-            if (op==33 && cx==X_FAIL) { SET(d,mk_int(vm->failure)); SET(ok_reg,mk_bool(false)); break; }
+            if (op==33 && cx==X_FAIL) { vm->fail_set=false; SET(d,mk_int(vm->failure)); SET(ok_reg,mk_bool(false)); break; }
             if (cx!=X_OK) { x=cx; goto out; }
             SET(d,result);
             if (op==33) SET(ok_reg,mk_bool(true));
@@ -1646,6 +1647,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
         }
     }
 out:
+    /* The innermost interpreted frame names the failure's site: the last byte read belongs to the
+       instruction that failed (diagnostics only; tools map it to source with axc --where). */
+    if (x==X_FAIL && !vm->fail_set) { vm->fail_set=true; vm->fail_fn=fi; vm->fail_at=pc>f->code?(size_t)(pc-f->code)-1:0; }
     for (uint32_t i=0;i<f->nregs;i++) release(regs[i]);
     frame_free(vm,nframe);
     if (x!=X_OK && vm->screen_open && vm->depth<=vm->screen_depth) screen_close(vm);
@@ -1811,7 +1815,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
 }
 
 AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
-    AxRunResult result={AX_RUN_FORMAT,0,NULL};
+    AxRunResult result={AX_RUN_FORMAT,0,NULL,0,0,0};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
     const char *no_compact=getenv("AXIOM_VM_NO_COMPACT");
     compact_sequences=!(no_compact && !strcmp(no_compact,"1"));
@@ -1900,6 +1904,7 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
             }
         }
         result.failure=failure_name;
+        if (vm.fail_set) { result.failure_site=1; result.failure_function=vm.fail_fn; result.failure_offset=vm.fail_at; }
     }
 done:
     for (size_t i=0;i<vm.nconst && vm.texts;i++) release(vm.texts[i]);

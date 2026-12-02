@@ -70,11 +70,12 @@ e99keep(cs:Seq[{i:N, b:N, e:N}], p:N) =
 # Done when one candidate is left, or when all are equal powers (then all of them are greatest).
 e99done(cs:Seq[{i:N, b:N, e:N}]) : B = len(cs) <= 1 or (c0 = cs[0]; len([x | x <- cs, not e99equal(c0, x)]) == 0)
 # The index (from 0) of the line with the greatest power; the first one if several are equal. Precision
-# 32, 64, ..., 8192 bits; distinct powers whose logs agree that closely are !Range (none in this problem).
+# 32, 64, ..., 8192 bits; distinct powers whose logs agree that closely are !Precision (none in this problem):
+# the input was fine, the fixed precision budget ran out. !Range stays for input outside the domain.
 e99best(ps:Seq[{i:N, b:N, e:N}]) : N =
   s = until(s -> e99done(s.cs) or s.p >= 8192, s -> {p: 2 * s.p, cs: e99keep(s.cs, 2 * s.p)},
             {p: 32, cs: e99keep(ps, 32)}, 10);
-  need e99done(s.cs) !Range;
+  need e99done(s.cs) !Precision;
   s.cs[0].i
 # The answer: the line number (from 1).
 e99file(path:Text) : N = e99best(e99pairs(@File[path])) + 1
@@ -85,7 +86,7 @@ e99cmp(x:{i:N, b:N, e:N}, y:{i:N, b:N, e:N}) : I =
   | false -> (s = until(s -> s.c != 0 or s.p >= 8192,
                         s -> (p = 2 * s.p; a = e99iv(x, p); b = e99iv(y, p); {p: p, c: a.hi < b.lo ? true -> 0 - 1 | false -> (a.lo > b.hi ? true -> 1 | false -> 0)}),
                         {p: 16, c: 0}, 10);
-              need s.c != 0 !Range;
+              need s.c != 0 !Precision;
               s.c)
 
 # ---- cross-check: exact powers (affordable only for small exponents)

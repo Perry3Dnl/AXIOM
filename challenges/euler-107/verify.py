@@ -3,8 +3,8 @@
 Run: python3 challenges/euler-107/verify.py [--network PATH] [--full] [--show]
   default   the problem statement's 7-vertex example, 60 random connected networks (1 to 60 vertices,
             sparse to complete, with ties) against oracle.saving (Prim), 40 networks of at most 7
-            vertices against oracle.brute_force, disconnected networks (!Range), file layouts (CRLF,
-            spaces, blank lines) and malformed files (!Parse, !Range, !Empty, !Io), and the real
+            vertices against oracle.brute_force, disconnected networks (!Disconnected), file layouts (CRLF,
+            spaces, blank lines) and malformed files (!Parse, !Range, !Shape, !Empty, !Io), and the real
             network against oracle.saving.
   --network the Project Euler file (https://projecteuler.net/resources/documents/0107_network.txt).
             Default: 0107_network.txt next to this script. It is not stored in the repository.
@@ -25,7 +25,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import oracle  # noqa: E402
 
-FAILS = ("Io", "Parse", "Range", "Empty", "Deny", "Oob", "Bound")
+FAILS = ("Io", "Parse", "Range", "Shape", "Disconnected", "Empty", "Deny", "Oob", "Bound")
 
 
 def run_axiom(exprs, cwd, timeout=600):
@@ -126,12 +126,20 @@ def main():
             bf = oracle.brute_force(m)
             assert bf == oracle.saving(m)
             add(f"brute force {n} vertices", text(m), ok(bf))
-        # 4. Not connected: !Range.
+        # 4. Not connected: !Disconnected.
         for k in range(5):
             n = rng.randint(2, 30)
             m = network(rng, n, rng.choice([0.0, 0.1]), 50, connected=False)
             if oracle.saving(m) is None:
-                add(f"not connected, {n} vertices -> !Range", text(m), bad("Range"))
+                add(f"not connected, {n} vertices -> !Disconnected", text(m), bad("Disconnected"))
+        # Exactly two pieces, each connected and dense: one edge short of a spanning tree is the case an
+        # off-by-one in the edge count would miss (found by challenges/mutants.py).
+        for k in range(4):
+            a, b = rng.randint(1, 12), rng.randint(1, 12)
+            m1, m2 = network(rng, a, 0.5, 60), network(rng, b, 0.5, 60)
+            m = [r + [None] * b for r in m1] + [[None] * a + r for r in m2]
+            assert oracle.saving(m) is None
+            add(f"two pieces, {a} + {b} vertices -> !Disconnected", text(m), bad("Disconnected"))
         # 5. Layouts of the same network.
         m = network(rng, 9, 0.4, 99)
         want = ok(oracle.saving(m))
@@ -140,10 +148,10 @@ def main():
         add("layout no final newline", text(m).rstrip("\n"), want)
         add("layout spaces and blank lines", "\n\n" + text(m, sep=" , ", nl="\n\n") + "\n", want)
         # 6. Malformed files.
-        add("not square -> !Range", "-,1\n1,-\n-,-\n", bad("Range"))
-        add("ragged rows -> !Range", "-,1,2\n1,-\n2,-,-\n", bad("Range"))
-        add("not symmetric -> !Range", "-,1\n2,-\n", bad("Range"))
-        add("edge on the diagonal -> !Range", "5,1\n1,-\n", bad("Range"))
+        add("not square -> !Shape", "-,1\n1,-\n-,-\n", bad("Shape"))
+        add("ragged rows -> !Shape", "-,1,2\n1,-\n2,-,-\n", bad("Shape"))
+        add("not symmetric -> !Shape", "-,1\n2,-\n", bad("Shape"))
+        add("edge on the diagonal -> !Shape", "5,1\n1,-\n", bad("Shape"))
         add("letter -> !Parse", "-,x\nx,-\n", bad("Parse"))
         add("empty field -> !Parse", "-,\n,-\n", bad("Parse"))
         add("negative -> !Parse or !Range", "-,-4\n-4,-\n", None)
@@ -161,7 +169,7 @@ def main():
         print(f"     ({len(exprs)} files in {dt:.2f} s)")
 
         if full:
-            fine = [(n, f, w) for n, f, w in cases if w and (w["ok"] or w["fail"] == "Range")]
+            fine = [(n, f, w) for n, f, w in cases if w and (w["ok"] or w["fail"] == "Disconnected")]
             got, dt = run_axiom([outcome(f, "e107primfile") for _, f, _ in fine], tmp)
             for (name, _, want), g_ in zip(fine, got):
                 check(f"union-find-free AXIOM agrees: {name}", g_, want)

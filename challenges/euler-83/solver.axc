@@ -9,11 +9,11 @@ e83trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 13 and b != 
 e83rows(t:Text) = [[dec(Dec, s) as N | s <- split(r, ',')] | r <- split(e83trim(t), '\n'), len(r) > 0]
 
 # The matrix as one list in row order, cell (r, c) at r * w + c. No rows is !Empty, rows of different
-# lengths are !Range.
+# lengths are !Shape.
 e83grid(rows:Seq[Seq[N]]) =
   need len(rows) >= 1 !Empty;
   w = len(rows[0]);
-  need len([r | r <- rows, len(r) != w]) == 0 !Range;
+  need len([r | r <- rows, len(r) != w]) == 0 !Shape;
   {w: w, h: len(rows), cells: [x | r <- rows, x <- r]}
 
 # The cells next to cell i: up, down, left, right, those inside the w x h matrix.

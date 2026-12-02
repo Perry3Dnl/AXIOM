@@ -15,10 +15,10 @@ e60sq(x:N, n:N, k:I) : B =
 e60spp(n:N, a:N, d:N, s:N) : B = (x = powmod(a, d, n); x == 1 or x == n - 1 or e60sq(x, n, s - 1))
 e60mr(n:N, d:N, s:N) : B = e60spp(n, 2, d, s) and e60spp(n, 3, d, s) and e60spp(n, 5, d, s) and e60spp(n, 7, d, s) and e60spp(n, 11, d, s)
 # Prime test: division by the primes up to 13, then bases 2, 3, 5, 7, 11, which make Miller-Rabin exact
-# below 2,152,302,898,747 (Jaeschke 1993). Larger n is !Range: the test would no longer be a proof.
+# below 2,152,302,898,747 (Jaeschke 1993). Larger n is !Unproven: the input is fine, but the test would no longer be a proof.
 e60nodiv(n:N) : B = not even(n) and n % 3 != 0 and n % 5 != 0 and n % 7 != 0 and n % 11 != 0 and n % 13 != 0
 e60prime(n:N) : B =
-  need n < 2152302898747 !Range;
+  need n < 2152302898747 !Unproven;
   n < 17 ? true -> n == 2 or n == 3 or n == 5 or n == 7 or n == 11 or n == 13
          | false -> e60nodiv(n) and (m = n - 1; e60mr(n, e60odd(m), e60twos(m)))
 
@@ -50,12 +50,12 @@ e60dfs(ps:Seq[N], td:B, cs:Seq[N], k:N, s:N, b:N) : N =
                       | false -> e60dfs(ps, td, [x | x <- cs, x > j, s + ps[j] * (k - 1) + ps[x] < b2, e60ok(ps, td, j, x)], k - 1, s + ps[j], b2))
 
 # The lowest sum of k primes that are all pairs, searching the primes below lim. It is the true minimum
-# when it is at most lim: a set with a smaller sum has every member below that sum. Otherwise !Range
-# (search a larger lim).
+# when it is at most lim: a set with a smaller sum has every member below that sum. Otherwise !NotFound
+# (no answer is proven below lim: search a larger lim).
 e60search(k:N, lim:N, td:B) =
   ps = e60primes(lim);
   r = e60dfs(ps, td, [i | i <- 0..len(ps) - 1], k, 0, k * lim + 1);
-  need r <= lim !Range;
+  need r <= lim !NotFound;
   r
 e60solve(k:N, lim:N) = e60search(k, lim, false)
 # The same search with the powmod-free pair test (no mod-3 shortcut either).

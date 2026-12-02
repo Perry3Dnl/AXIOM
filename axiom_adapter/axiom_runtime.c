@@ -332,7 +332,7 @@ static AxRunStatus execute(Reader r, Value *slots, const Value *constants,
 }
 
 AxRunResult ax_run(const unsigned char *program,size_t length,AxHost host) {
-    AxRunResult result={AX_RUN_FORMAT,0,NULL};
+    AxRunResult result={AX_RUN_FORMAT,0,NULL,0,0,0};
     AxMemory *memory=NULL;
     Value *slots=NULL,*constants=NULL;
     size_t nc=0,ns=0,allocated_constants=0;
