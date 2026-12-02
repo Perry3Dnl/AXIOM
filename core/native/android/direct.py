@@ -19,12 +19,12 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
- "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY"]
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
 class A64:
-    def __init__(self): self.words=[]; self.labels={}; self.fix=[]; self.serial=0
+    def __init__(self): self.words=[]; self.labels={}; self.fix=[]; self.serial=0; self.faults=[]; self.context=""
     def emit(self,w): self.words.append(w)
     def mark(self,n): require(n not in self.labels,"duplicate label "+n); self.labels[n]=TEXT+4*len(self.words)
     def unique(self): self.serial+=1; return "L"+str(self.serial)
@@ -39,7 +39,14 @@ class A64:
     def ld(self,d,b,o=0,w=False): self.emit((0xb9400000 if w else 0xf9400000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
     def st(self,d,b,o=0,w=False): self.emit((0xb9000000 if w else 0xf9000000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
     def adr(self,d,n): self.fix.append((len(self.words),n,"adr",d)); self.emit(0)
-    def branch(self,n,kind="b",arg=0): self.fix.append((len(self.words),n,kind,arg)); self.emit(0)
+    def branch(self,n,kind="b",arg=0):
+        if n=="native_fault" and self.context!="fault":
+            # Every fault site gets its own stub and message, written to logcat before the exit.
+            import inspect
+            line=inspect.stack()[1].lineno; n="fault:%d"%len(self.faults)
+            self.faults.append((n,"AXIOM native fault %d (direct.py line %d%s)"%(len(self.faults),line,
+                               ", in "+self.context if self.context else "")))
+        self.fix.append((len(self.words),n,kind,arg)); self.emit(0)
     def cmp(self,a,b): self.emit(0xeb00001f|(b<<16)|(a<<5))
     def cmpi(self,a,v): self.emit(0xf100001f|(v<<10)|(a<<5))
     def op(self,op,d,a,b): self.emit({"add":0x8b000000,"sub":0xcb000000,"mul":0x9b007c00,"sdiv":0x9ac00c00,"udiv":0x9ac00800,"and":0x8a000000,"lsr":0x9ac02400}[op]|(b<<16)|(a<<5)|d)
@@ -53,6 +60,13 @@ class A64:
         for r in range(19,29): self.ld(r,31,8*(r-18))
         self.ld(30,31,0); self.imm(31,31,size); self.emit(0xd65f03c0)
     def finish(self):
+        self.context="fault"
+        for label,message in self.faults:
+            self.mark(label); self.adr(2,label+":text"); self.branch("native_fault")
+        for label,message in self.faults:
+            self.mark(label+":text"); data=message.encode()+b"\0"
+            data+=bytes(-len(data)%4); self.words.extend(struct.unpack("<%dI"%(len(data)//4),data))
+        self.mark("fault_tag"); self.words.extend(struct.unpack("<2I",b"AXIOM\0\0\0"))
         for at,n,k,r in self.fix:
             target=self.labels[n]; pc=TEXT+at*4; delta=target-pc
             if k=="adr":
@@ -76,7 +90,9 @@ def global_(c,r=19): c.adr(r,"state")
 # 208 frame callback pending, 256.. native_get/native_set slots 0..31.
 def platform(c):
     # All callbacks execute on Android's main looper; no worker or asynchronous window access.
-    c.mark("native_fault"); c.mov(0,70); syscall(c,94); c.branch("native_fault")
+    # x2 = message of the failing site. Log it (priority 6 = error, tag AXIOM), then exit_group(70).
+    c.context="fault"; c.mark("native_fault"); c.mov(0,6); c.adr(1,"fault_tag"); c.call("__android_log_write")
+    c.mov(0,70); syscall(c,94); c.branch("native_fault"); c.context=""
     for name,div in (("native_ms",1000000),("native_us",1000)):
         c.mark(name); c.enter(); c.mov(0,1); c.imm(1,31,112); syscall(c,113)
         c.branch("native_fault","nonzero",0); c.ld(9,31,112); c.mov(10,1000000000//div); c.op("mul",9,9,10)
@@ -289,7 +305,7 @@ class ScalarCompiler:
     def compile(self):
         c=self.c
         for name,d in self.defs.items():
-            self.current=name; self.slot=96; c.mark("axiom:"+name); start=len(c.words); c.enter(4095-15)
+            self.current=name; c.context="AXIOM function "+name; self.slot=96; c.mark("axiom:"+name); start=len(c.words); c.enter(4095-15)
             env={}
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
             self.body(d.body,env); c.leave(4080)
@@ -302,7 +318,7 @@ def elf(c):
     # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
-    lib=string("libandroid.so"); soname=string("libaxiom_native.so")
+    lib=string("libandroid.so"); log=string("liblog.so"); soname=string("libaxiom_native.so")
     names=[string("ANativeActivity_onCreate")]+[string(s) for s in IMPORTS]
     syms=bytearray(bytes(24))
     syms.extend(struct.pack("<IBBHQQ",names[0],0x12,0,1,c.labels["ANativeActivity_onCreate"],0))
@@ -318,7 +334,7 @@ def elf(c):
     for i,name in enumerate(IMPORTS):
         off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
     rel_off=append(rel); c.labels["state"]=STATE
-    dynamic=[(1,lib),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
+    dynamic=[(1,lib),(1,log),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
     dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
     dyn_off=DATA+1024
     code=c.finish(); require(TEXT+len(code)<DATA,"native text exceeds reserved segment")

@@ -20,10 +20,12 @@ class Machine:
         self.state=BASE+STATE
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
-        self.fake={}
+        self.fake={}; self.logs=[]; self.uc.mem_map(0x5000000,0x1000)
+        self.platform_stubs({})
+    def text(self,at): return bytes(self.uc.mem_read(at,200)).split(b"\0")[0].decode()
     def platform_stubs(self,handlers):
         """Point the GOT at stub addresses; each stub runs a Python model of the Android call."""
-        self.uc.mem_map(0x5000000,0x1000)
+        handlers={"__android_log_write":lambda prio,tag,msg,*_:self.logs.append((prio,self.text(tag),self.text(msg))),**handlers}
         for i,name in enumerate(IMPORTS):
             at=0x5000000+i*4; self.uc.mem_write(BASE+self.c.labels["got:"+name],struct.pack("<Q",at))
             self.fake[at]=handlers.get(name)
@@ -75,6 +77,8 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(result,expected&((1<<64)-1),expr)
         for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-1)//2","shr(1,64)","native_set(32,0)","native_fill(159,0,2,1,0)"):
             m=Machine(template%expr); m.call("axiom:ui_frame"); self.assertTrue(m.fault,expr)
+            self.assertEqual(len(m.logs),1,expr); prio,tag,msg=m.logs[0]
+            self.assertEqual((prio,tag),(6,"AXIOM")); self.assertRegex(msg,r"^AXIOM native fault \d+ \(direct.py line \d+",expr)
     def test_fill_exact_with_scale_offset_and_stride(self):
         # Every width 0..9 hits the 4-pixel STP path and the single-pixel tail.
         src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = fold(0,0..9,(a,w) -> native_fill(w*15,w*3,w,3,4278190080+w))\n"
