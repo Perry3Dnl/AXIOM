@@ -55,7 +55,10 @@ jobs:
           curl --fail --location --retry 3 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar' -o "$RUNNER_TEMP/bundletool.jar"
           printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$RUNNER_TEMP/bundletool.jar" | sha256sum --check
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=ui/platforms/android/app/build/outputs/bundle/release/app-release.aab
-          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle=ui/platforms/android/app/build/outputs/bundle/release/app-release.aab --output="$RUNNER_TEMP/pixels-release.apks" --mode=universal --ks="$HOME/.android/debug.keystore" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android
+          gradle -p ui/platforms/android :app:signingReport --console=plain > "$RUNNER_TEMP/signing-report.txt"
+          debug_keystore="$(awk '/^Variant: debug$/ { debug_variant=1; next } debug_variant && /^Store: / { sub(/^Store: /, ""); print; exit }' "$RUNNER_TEMP/signing-report.txt")"
+          test -f "$debug_keystore"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle=ui/platforms/android/app/build/outputs/bundle/release/app-release.aab --output="$RUNNER_TEMP/pixels-release.apks" --mode=universal --ks="$debug_keystore" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android
           unzip -p "$RUNNER_TEMP/pixels-release.apks" universal.apk > "$RUNNER_TEMP/pixels-from-bundle.apk"
       - name: Boot hosted Android emulator
         env:
