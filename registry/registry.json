@@ -118,6 +118,7 @@
   "builtins": [
     {"name": "amend", "sig": "amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}", "fails": ["Oob"], "effects": [], "note": "fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)"},
     {"name": "band", "sig": "band(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"},
+    {"name": "bitlen", "sig": "bitlen(n:N) : N", "fails": [], "effects": [], "note": "number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n"},
     {"name": "bor", "sig": "bor(a:I, b:I) : I", "fails": [], "effects": [], "note": "bitwise or, infinite two's complement; N if both are N"},
     {"name": "budget", "sig": "budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T", "fails": ["Budget"], "effects": [], "note": "with ms: also !Deny and @Clock"},
     {"name": "cost", "sig": "cost(f:() -> T) : {value: T, steps: N, cells: N}", "fails": [], "effects": [], "note": "F and E of f; steps and peak cells as budget counts them"},
@@ -128,7 +129,6 @@
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
     {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
-    {"name": "bitlen", "sig": "bitlen(n:N) : N", "fails": [], "effects": [], "note": "number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
     {"name": "mbox_open", "sig": "mbox_open(role:N, size:N, schema:Bytes, corr:N) : N", "fails": ["Deny", "Range", "Io"], "effects": ["@Relay"]},
     {"name": "mbox_recv", "sig": "mbox_recv(h:N) : Bytes", "fails": ["Deny", "Range", "Io", "Parse", "Pending"], "effects": ["@Relay"]},

@@ -1,0 +1,22 @@
+ui_text(id:Text, text:Text) = enc(Json,{id:id,kind:"text",text:text})
+ui_button(id:Text, text:Text) = enc(Json,{id:id,kind:"button",text:text,enabled:true})
+ui_column(id:Text, children:Seq[Text]) =
+  joined = fold({text:"",sep:""},children,(s,x) -> {text:s.text++s.sep++x,sep:","});
+  "{\"id\":"++enc(Json,id)++",\"kind\":\"column\",\"children\":["++joined.text++"]}"
+screen(session:Text, revision:N, n:N) =
+  root = ui_column("screen",[ui_text("count",enc(Dec,n)),ui_button("increment","Increment"),ui_button("reset","Reset")]);
+  "{\"version\":1,\"session\":"++enc(Json,session)++",\"revision\":"++enc(Dec,revision)++",\"title\":\"AXIOM Counter\",\"root\":"++root++"}"
+present(session:Text, revision:N, n:N) =
+  json = screen(session,revision,n);
+  >Out enc(Dec,len(enc(Utf8,json)))++"\n"++json;
+  0
+step(s:{session:Text,revision:N,n:N}) =
+  target = @In.line;
+  next = target ? "increment" -> s.n+1 | "reset" -> 0 | _ -> s.n;
+  revision = s.revision+1;
+  shown = present(s.session,revision,next);
+  {session:s.session,revision:revision,n:next}
+main =
+  session = @In.line;
+  shown = present(session,1,0);
+  until(s -> s.revision >= 1001,step,{session:session,revision:1,n:0},1000)

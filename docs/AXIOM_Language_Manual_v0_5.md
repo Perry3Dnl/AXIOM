@@ -139,7 +139,7 @@ Engine failure mapping: `F_HOST_OUTPUT` ↔ `!Io`; `F_MEMORY_UNAVAILABLE` ↔ `!
 Known engine defects (reasoned, then confirmed): program limit 4 MB vs fixed 256 KB memory pool (a 300 KB text constant fails `F_MEMORY_UNAVAILABLE`); load failures before any instruction report "instruction 0"; text is copied twice (pool, then output buffer).
 **Compiler `axc`** (host tooling, Python 3) translates AXIOM-C to binary format 1 for exactly this subset: `main` only, immutable bindings (literal bindings are substituted, which is exact under referential transparency), integer/Boolean/text literals, `even`, `+`, `enc(BoolText, _)`, `enc(Dec, _)`, `>Out`. Identical pure computations are emitted once and reused (compiled slots are never overwritten). It never evaluates programs at compile time. Everything else in this manual is rejected with a stated reason ("AXIOM-C but no engine realization yet"). Evidence: compiled sources are byte-identical to the project fixtures hello, hello_text and even_42; compiled programs ran on the Linux host (2026-11-30).
 
-### 11b. Proposed language capabilities (meaning only; no realization)
+### 11b. Language capabilities (meaning; every row is realized, see §11c)
 | Name | Signature | Meaning |
 |---|---|---|
 | `sum(xs)` | derived: Seq[U8\|N] → N, Seq[I] → I, Seq[Q] → Q | `fold(0, xs, (s,x) -> s + x)` |

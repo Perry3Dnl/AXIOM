@@ -12,13 +12,14 @@ SEQ literals and comprehension builders start as byte storage, promote monotonic
 
 Bulk fill is a separate guarded bytecode loop optimization: a constant byte comprehension over a virtual range can reserve the same final logical capacity and fill it in one operation. It retains logical step charges and the final loop register state. As with earlier fusion, it is disabled under cost/budget. The existing constant scatter and sum fusion have direct packed byte paths; nonmatching shapes, arbitrary-precision integers and unsupported writes follow the normal VM instructions.
 
-No syntax, opcodes, public runtime ABI, compiler output, native ABI or DHMP changes.
+The compact representation itself changed no syntax, opcodes, public runtime ABI, compiler output, native ABI or DHMP. (Native ABI 3, which reads these packed layouts from native code, came later: docs/NATIVE.md.)
 
 ## Reproducible A/B controls
 
 * AXIOM_VM_NO_COMPACT=1: old generic representation and materialized ranges.
 * AXIOM_VM_NO_FILL=1: compact representation, but constant comprehension fill disabled.
 * AXIOM_VM_NO_FUSION=1: disable all loop fusion (including fill).
+* AXIOM_VM_NO_BITS=1: byte slots instead of bit slots for 0/1 tables (see below).
 
 The same executable and bytecode run with these switches. Compare native-generic (previous fusion enabled), native-compact-nofill, and native (all enabled). The optimized C byte-array reference is unchanged. Native entries are actual native calls, not virtual step charges. Costs and cell budgets retain the existing logical model; wall-time budgets can naturally respond to faster execution.
 
