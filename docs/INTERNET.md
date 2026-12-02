@@ -59,10 +59,13 @@ For each request the host looks at the origin (host and port of the URL):
    the request goes over HTTP(S). The program sees the same answer either way.
 3. Otherwise HTTPS or HTTP, as the URL says.
 
-DHMP-M1 is plaintext today. It carries an `http://` request (no weaker than HTTP), but an `https://`
-request only when the person named that peer **and** set `AXIOM_DHMP_ALLOW_PLAINTEXT=1`. An
-advertisement alone never moves an `https://` request off TLS, and an advertisement can only point to
-the same host.
+DHMP-M1 always carries an `http://` request (no weaker than HTTP). It carries an `https://` request
+only to a peer the person named, and only when the person gave a pre-shared key
+(`AXIOM_DHMP_PSK_FILE`, `AXIOM_DHMP_PSK_ID`: every record encrypted and authenticated, and the peer
+must prove it holds the same key) or set `AXIOM_DHMP_ALLOW_PLAINTEXT=1`. An advertisement alone never
+moves an `https://` request off TLS, and an advertisement can only point to the same host. A peer that
+does not hold the key is not a DHMP peer: the request goes over HTTPS instead (DHMP_MESSAGES.md,
+"Protection").
 
 ## Authority: the person decides, never the program
 
@@ -75,13 +78,14 @@ starting it says where the program may go:
 | `AXIOM_NET_CA=ca.pem` | (Linux) extra trusted certificate authorities besides the system ones |
 | `AXIOM_NET_PROXY=http://host:port` | (Linux) reach TCP and HTTP(S) destinations through an HTTP CONNECT proxy; Windows uses the system proxy |
 | `AXIOM_DHMP_PEERS=…` | DHMP peers the person names for origins (DHMP_MESSAGES.md) |
-| `AXIOM_DHMP_SERVE=…`, `AXIOM_DHMP_ALLOW_PLAINTEXT=1` | let a program serve requests over DHMP (DHMP_MESSAGES.md) |
+| `AXIOM_DHMP_SERVE=…` with `AXIOM_DHMP_PSK_FILE`/`AXIOM_DHMP_PSK_ID` or `AXIOM_DHMP_ALLOW_PLAINTEXT=1` | let a program serve requests over DHMP (DHMP_MESSAGES.md) |
+| `AXIOM_DHMP_PSK_FILE=path`, `AXIOM_DHMP_PSK_ID=n` | protect DHMP sessions with a pre-shared key (DHMP_MESSAGES.md, "Protection") |
 
 Certificates and host names are always verified for HTTPS (TLS 1.2 or newer). There is no switch to
 turn verification off.
 
 `offers("Net")` tells a program whether it may use the network right now (service 7).
-`axiom-host --describe` reports `"Net": {"offered": …, "http": true, "https": …, "tls": "openssl" | "winhttp" | "none", "tcp": true, "dhmp": {"profile": "DHMP-M1", "named_peers": n, "serve": …}}`.
+`axiom-host --describe` reports `"Net": {"offered": …, "http": true, "https": …, "tls": "openssl" | "winhttp" | "none", "tcp": true, "dhmp": {"profile": "DHMP-M1", "named_peers": n, "serve": …, "protected": …, "crypto": …}}`.
 
 ## Effects, modules v2 and records
 
@@ -121,7 +125,7 @@ AXIOM_NET=api.anthropic.com axiom_adapter/axiom-host ask_claude.axiom
 | DHMP-M1 | `axiom_adapter/axiom_dhmp_msg.c` |
 | record/replay events `http`, `tco`, `tcs`, `tcr`, `tcc`, `dsv`, `dan` | `axiom_adapter/axiom_trace.c` |
 | `dhmp_request`, `http`, `dhmp_connect`, `dhmp_serve`, `dhmp_answer`, `dec(Json[T], …)` | `compiler/axc.py`, `compiler/axc_parse.py` |
-| tests | `compiler/tests/test_internet.py`, `compiler/tests/test_dhmp_request.py` |
+| tests | `compiler/tests/test_internet.py`, `compiler/tests/test_dhmp_request.py`, `compiler/tests/test_dhmp_protect.py` |
 
 Build: Linux `make -C axiom_adapter` links `-lssl -lcrypto` (`make AX_TLS=none` builds without
 https). Windows `build_windows.cmd` links `winhttp.lib`. Android and other hosts are unchanged: they

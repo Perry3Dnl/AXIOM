@@ -306,8 +306,10 @@ def main():
         described = json.loads(run("--describe", env_with(AXIOM_NET="x", AXIOM_DHMP_PEERS="a=udp:127.0.0.1:1,b:8=udp:[::1]:2",
                                                           AXIOM_DHMP_SERVE="udp:127.0.0.1:9", AXIOM_DHMP_ALLOW_PLAINTEXT=1)).stdout)
         net = described["services"]["Net"]
-        check("--describe reports the DHMP carrier", net.get("dhmp") == {"profile": "DHMP-M1", "named_peers": 2,
-              "serve": "udp:127.0.0.1:9"}, net)
+        dh = dict(net.get("dhmp", {}))
+        crypto = dh.pop("crypto", None)
+        check("--describe reports the DHMP carrier", dh == {"profile": "DHMP-M1", "named_peers": 2,
+              "serve": "udp:127.0.0.1:9", "protected": False} and crypto in ("openssl", "cng", "none"), net)
 
         # --- AXIOM to AXIOM, directly
         port = udp_port()

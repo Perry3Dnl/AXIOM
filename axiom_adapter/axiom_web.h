@@ -29,7 +29,9 @@ void ax_web_shutdown(void);
 int ax_web_allowed(const char *host, unsigned port);
 /* DHMP carrier: peers named in AXIOM_DHMP_PEERS and learned from Alt-Svc (docs/DHMP_MESSAGES.md). */
 int ax_web_dhmp_known(int *named, int *learned);
-/* Serving DHMP requests where AXIOM_DHMP_SERVE says (with AXIOM_DHMP_ALLOW_PLAINTEXT=1). */
+/* DHMP protection from AXIOM_DHMP_PSK_FILE / AXIOM_DHMP_PSK_ID: 1 protected, 0 none, -1 named but unusable. */
+int ax_web_dhmp_protection(void);
+/* Serving DHMP requests where AXIOM_DHMP_SERVE says (with a key, or AXIOM_DHMP_ALLOW_PLAINTEXT=1). */
 int ax_web_serve_configured(void);
 int ax_web_serve(void *context, unsigned timeout_ms, AxServed *request);
 int ax_web_answer(void *context, const AxAnswer *answer);
