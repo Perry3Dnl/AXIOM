@@ -162,7 +162,12 @@ static FnObj *new_fn(size_t n) {
 /* ---------------------------------------------------------------- VM state */
 /* X_BUDGET: budget vm->budget_owner ran out; it unwinds (no handler inside can catch it) to that
    budget's BUDGET instruction, which turns it into the semantic failure !Budget. */
-typedef enum { X_OK, X_FAIL, X_ENV, X_BUDGET } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
+typedef enum { X_OK, X_FAIL, X_ENV, X_BUDGET } Exit;
+/* After a native call bails, the next 2^b entries of that function are interpreted (b = its bails so
+   far, at most 30), then native code is tried again. A function whose calls keep bailing costs one
+   wasted attempt per doubling; one whose large calls bail (a result beyond int64) while its smaller
+   calls fit keeps running those natively, also inside the interpreted large call. */
+typedef struct { uint32_t skip; uint8_t bails; } NatGate;   /* semantic failure (vm->failure) / environmental (vm->env) */
 enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO, F_PENDING, F_BUDGET };
 /* Budgets (BUDGETS.md). Steps are counted at every function entry and every backward jump; the clock
    is read only when a time budget is active and the global step count is a multiple of CLOCK_EVERY,
@@ -201,10 +206,11 @@ typedef struct {
     uintptr_t stack_base;
     Budget bud[MAX_BUDGETS]; int nbud, ntime, budget_owner;
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
-    const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
+    const AxNatFn **natfn; NatGate *natgate;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
     bool fuse, fill;
     RegChunk *frames;
+    char **jdesc;   /* dec(Json[T]): NUL-terminated copies of descriptor constants, made on first use */
     bool fail_set; uint32_t fail_fn; size_t fail_at;   /* where the pending semantic failure was raised */
 } VM;
 static Val *frame_alloc(VM *vm, size_t n) {
@@ -826,6 +832,459 @@ static bool json_value(VM *vm, Buf *b, Val v, const char *d, int depth) {
     }
 }
 
+/* ---------------------------------------------------------------- JSON reading (dec(Json[T], t))
+   The compiler passes the target domain as a descriptor (as for enc): i I | N N | u U8 | q Q | b B |
+   c Ch (a one-character string) | t Text | [X] list | {name:X,...} record. Record fields that the
+   domain does not name are skipped (an API answer has more fields than a program reads); a field the
+   domain names must be present exactly once. A number is read exactly: for an integer domain it must
+   have an integral value (2.0 and 2e3 are fine, 2.5 is not); Q also takes the "n/d" text that
+   enc(Json, …) writes. null fits no domain, except J: any value, kept as its JSON text (the name Json
+   inside T), for parts whose shape varies. Anything else is !Parse. RFC 8259 syntax, UTF-8 input. */
+enum { JSON_DEPTH = 256, JSON_DIGITS = 100000 };
+typedef struct { VM *vm; const unsigned char *p, *end; int depth; bool oom; } JRead;
+static void jws(JRead *j) { while (j->p<j->end && (*j->p==' '||*j->p=='\t'||*j->p=='\n'||*j->p=='\r')) j->p++; }
+static bool jlit(JRead *j, const char *w) {
+    size_t n=strlen(w);
+    if ((size_t)(j->end-j->p)<n || memcmp(j->p,w,n)) return false;
+    j->p+=n; return true;
+}
+static int jhex4(JRead *j) {
+    if (j->end-j->p<4) return -1;
+    int v=0;
+    for (int i=0;i<4;i++) { int c=*j->p++, d=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1; if (d<0) return -1; v=v*16+d; }
+    return v;
+}
+/* A string (opening quote already at p) as UTF-8 into b (b may be NULL: skip). */
+static bool jstr(JRead *j, Buf *b) {
+    if (j->p>=j->end || *j->p!='"') return false;
+    j->p++;
+    while (j->p<j->end) {
+        unsigned char c=*j->p;
+        if (c=='"') { j->p++; return true; }
+        if (c<0x20) return false;
+        if (c!='\\') {
+            const unsigned char *s=j->p;
+            while (j->p<j->end && *j->p!='"' && *j->p!='\\' && *j->p>=0x20) j->p++;
+            if (b) put(b,s,(size_t)(j->p-s));
+            continue;
+        }
+        j->p++; if (j->p>=j->end) return false;
+        c=*j->p++; uint32_t u; unsigned char e;
+        switch (c) {
+        case '"': case '\\': case '/': e=c; if (b) put(b,&e,1); continue;
+        case 'b': e='\b'; if (b) put(b,&e,1); continue;
+        case 'f': e='\f'; if (b) put(b,&e,1); continue;
+        case 'n': e='\n'; if (b) put(b,&e,1); continue;
+        case 'r': e='\r'; if (b) put(b,&e,1); continue;
+        case 't': e='\t'; if (b) put(b,&e,1); continue;
+        case 'u': {
+            int h=jhex4(j); if (h<0) return false;
+            u=(uint32_t)h;
+            if (u>=0xdc00 && u<=0xdfff) return false;               /* lone low surrogate */
+            if (u>=0xd800 && u<=0xdbff) {                            /* must pair with a low one */
+                if (!jlit(j,"\\u")) return false;
+                int l=jhex4(j); if (l<0xdc00 || l>0xdfff) return false;
+                u=0x10000+((u-0xd800)<<10)+((uint32_t)l-0xdc00);
+            }
+            if (b) {
+                unsigned char t[4]; size_t k=0;
+                if (u<0x80) t[k++]=(unsigned char)u;
+                else if (u<0x800) { t[k++]=(unsigned char)(0xc0|(u>>6)); t[k++]=(unsigned char)(0x80|(u&63)); }
+                else if (u<0x10000) { t[k++]=(unsigned char)(0xe0|(u>>12)); t[k++]=(unsigned char)(0x80|((u>>6)&63)); t[k++]=(unsigned char)(0x80|(u&63)); }
+                else { t[k++]=(unsigned char)(0xf0|(u>>18)); t[k++]=(unsigned char)(0x80|((u>>12)&63)); t[k++]=(unsigned char)(0x80|((u>>6)&63)); t[k++]=(unsigned char)(0x80|(u&63)); }
+                put(b,t,k);
+            }
+            continue; }
+        default: return false;
+        }
+    }
+    return false;
+}
+/* A number's parts: sign, all significant digits (integer then fraction) and the decimal exponent. */
+typedef struct { bool neg; const unsigned char *ip, *fp; size_t in, fn; int64_t exp; } JNum;
+static bool jnum(JRead *j, JNum *n) {
+    memset(n,0,sizeof *n);
+    if (j->p<j->end && *j->p=='-') { n->neg=true; j->p++; }
+    if (j->p>=j->end || *j->p<'0' || *j->p>'9') return false;
+    n->ip=j->p;
+    if (*j->p=='0') j->p++; else while (j->p<j->end && *j->p>='0' && *j->p<='9') j->p++;
+    n->in=(size_t)(j->p-n->ip);
+    if (j->p<j->end && *j->p=='.') {
+        j->p++; n->fp=j->p;
+        while (j->p<j->end && *j->p>='0' && *j->p<='9') j->p++;
+        n->fn=(size_t)(j->p-n->fp); if (!n->fn) return false;
+    }
+    if (j->p<j->end && (*j->p=='e'||*j->p=='E')) {
+        j->p++; bool en=false;
+        if (j->p<j->end && (*j->p=='+'||*j->p=='-')) en=*j->p++=='-';
+        if (j->p>=j->end || *j->p<'0' || *j->p>'9') return false;
+        int64_t e=0;
+        while (j->p<j->end && *j->p>='0' && *j->p<='9') { if (e<1000000000) e=e*10+(*j->p-'0'); j->p++; }
+        n->exp=en?-e:e;
+    }
+    return true;
+}
+/* The number as an exact value: integral (den 1) or a fraction num/10^k. Returns 0 parse, 1 ok, -1 memory. */
+static int jnum_value(const JNum *n, bool integral, Val *out) {
+    int64_t scale=n->exp-(int64_t)n->fn;                 /* value = digits * 10^scale */
+    size_t nd=n->in+n->fn;
+    char *d=malloc(nd+1); if (!d) return -1;
+    memcpy(d,n->ip,n->in); if (n->fn) memcpy(d+n->in,n->fp,n->fn);
+    size_t lead=0; while (lead<nd && d[lead]=='0') lead++;
+    if (lead==nd) { free(d); *out=mk_int(0); return 1; }  /* zero, whatever the exponent */
+    while (scale<0 && d[nd-1]=='0') { nd--; scale++; }    /* trailing zeros of a fraction */
+    size_t sig=nd-lead;
+    if (scale>JSON_DIGITS || -scale>JSON_DIGITS || sig+(size_t)(scale>0?scale:0)>JSON_DIGITS) { free(d); return 0; }
+    if (scale<0 && integral) { free(d); return 0; }
+    size_t total=sig+(size_t)(scale>0?scale:0);
+    char *s=malloc(total+2); if (!s) { free(d); return -1; }
+    size_t k=0; if (n->neg) s[k++]='-';
+    memcpy(s+k,d+lead,sig); k+=sig;
+    for (int64_t i=0;i<scale;i++) s[k++]='0';
+    free(d);
+    AxBig num; bool ok=axb_from_decimal(&num,s,k); free(s);
+    if (!ok) return -1;
+    if (scale>=0) return int_result(&num,out) ? 1 : -1;
+    char *p=malloc((size_t)(-scale)+2); if (!p) { axb_free(&num); return -1; }
+    p[0]='1'; for (int64_t i=0;i<-scale;i++) p[1+i]='0';
+    AxBig den; ok=axb_from_decimal(&den,p,(size_t)(-scale)+1); free(p);
+    if (!ok) { axb_free(&num); return -1; }
+    return rat_result(&num,&den,out) ? 1 : -1;
+}
+static bool jskip(JRead *j) {
+    jws(j); if (j->p>=j->end) return false;
+    if (++j->depth>JSON_DEPTH) return false;
+    bool ok=false; unsigned char c=*j->p;
+    if (c=='"') ok=jstr(j,NULL);
+    else if (c=='{'||c=='[') {
+        unsigned char close = c=='{' ? '}' : ']'; j->p++; jws(j);
+        if (j->p<j->end && *j->p==close) { j->p++; ok=true; }
+        else for (;;) {
+            if (c=='{') { jws(j); if (!jstr(j,NULL)) break; jws(j); if (j->p>=j->end || *j->p++!=':') break; }
+            if (!jskip(j)) break;
+            jws(j); if (j->p>=j->end) break;
+            if (*j->p==',') { j->p++; continue; }
+            if (*j->p==close) { j->p++; ok=true; }
+            break;
+        }
+    }
+    else if (c=='t') ok=jlit(j,"true"); else if (c=='f') ok=jlit(j,"false"); else if (c=='n') ok=jlit(j,"null");
+    else { JNum n; ok=jnum(j,&n); }
+    j->depth--; return ok;
+}
+/* 1 ok (*out owned), 0 not a JSON form of the domain, -1 memory or cells budget. */
+static int jval(JRead *j, const char *d, Val *out) {
+    jws(j); if (j->p>=j->end) return 0;
+    if (++j->depth>JSON_DEPTH) return 0;
+    int r=0; unsigned char c=*j->p;
+    switch (*d) {
+    case 'i': case 'N': case 'u': case 'q': {
+        if (*d=='q' && c=='"') {                          /* "n/d", as enc(Json, …) writes a fraction */
+            Buf b={NULL,0,0,true};
+            if (!jstr(j,&b)) { free(b.p); break; }
+            if (!b.ok) { free(b.p); r=-1; break; }
+            size_t s=0, n=b.n; const unsigned char *p=b.p;
+            if (s<n && p[s]=='-') s++;
+            size_t slash=s; while (slash<n && p[slash]>='0' && p[slash]<='9') slash++;
+            bool shape = slash>s && slash<n && p[slash]=='/' && slash+1<n;
+            for (size_t i=slash+1;shape && i<n;i++) if (p[i]<'0'||p[i]>'9') shape=false;
+            if (!shape || n>JSON_DIGITS) { free(b.p); break; }
+            AxBig num, den;
+            if (!axb_from_decimal(&num,(const char*)p,slash)) { free(b.p); r=-1; break; }
+            if (!axb_from_decimal(&den,(const char*)p+slash+1,n-slash-1)) { axb_free(&num); free(b.p); r=-1; break; }
+            free(b.p);
+            if (axb_is_zero(&den)) { axb_free(&num); axb_free(&den); break; }
+            r = rat_result(&num,&den,out) ? 1 : -1; break;
+        }
+        JNum n; if (!jnum(j,&n)) break;
+        r=jnum_value(&n,*d!='q',out);
+        if (r==1 && *d!='q' && *d!='i') {
+            bool okv = out->k==K_INT ? out->u.i>=0 && (*d=='N' || out->u.i<=255) : (*d=='N' && !((BigObj*)out->u.o)->v.neg);
+            if (!okv) { release(*out); *out=unit(); r=0; }
+        }
+        break; }
+    case 'J': {                                           /* any value, kept as its JSON text */
+        const unsigned char *s=j->p;
+        if (!jskip(j)) break;
+        SeqObj *t=text_from_utf8(s,(size_t)(j->p-s));
+        if (!t) { r=-1; break; }
+        *out=seq_val(t); r=1; break; }
+    case 'b': if (jlit(j,"true")) { *out=mk_bool(true); r=1; } else if (jlit(j,"false")) { *out=mk_bool(false); r=1; } break;
+    case 'c': case 't': {
+        Buf b={NULL,0,0,true};
+        if (!jstr(j,&b)) { free(b.p); break; }
+        if (!b.ok) { free(b.p); r=-1; break; }
+        SeqObj *t=text_from_utf8(b.p,b.n); free(b.p);       /* input was UTF-8 and escapes are valid */
+        if (!t) { r=-1; break; }
+        if (*d=='c') {
+            if (t->n!=1) { release(seq_val(t)); break; }
+            *out=retain(seq_get(t,0)); release(seq_val(t)); r=1; break;
+        }
+        *out=seq_val(t); r=1; break; }
+    case '[': {
+        if (c!='[') break;
+        j->p++;
+        SeqObj *s=seq_new(0); if (!s) { r=-1; break; }
+        Val sv=seq_val(s); jws(j);
+        if (j->p<j->end && *j->p==']') { j->p++; *out=sv; r=1; break; }
+        for (;;) {
+            Val v=unit(); int k=jval(j,d+1,&v);
+            if (k!=1) { r=k; break; }
+            if (s->n==s->cap) {
+                size_t cap=s->cap?s->cap*2:8;
+                if (cap>MAX_SEQ || !cells_fit(cap-s->cap)) { release(v); r=-1; break; }
+                Val *m=realloc(s->items,cap*sizeof(Val)); if (!m) { release(v); r=-1; break; }
+                live_cells+=(int64_t)(cap-s->cap); s->h.cells+=(uint32_t)(cap-s->cap); NOTE_PEAK();
+                s->items=m; s->cap=cap;
+            }
+            s->items[s->n++]=v;
+            jws(j); if (j->p>=j->end) break;
+            if (*j->p==',') { j->p++; continue; }
+            if (*j->p==']') { j->p++; r=1; }
+            break;
+        }
+        if (r==1) *out=sv; else release(sv);
+        break; }
+    case '{': {
+        if (c!='{') break;
+        j->p++;
+        size_t nf=0; for (const char *p=d+1; *p && *p!='}'; ) { const char *colon=strchr(p,':'); if (!colon) return 0; nf++; p=desc_skip(colon+1); if (*p==',') p++; }
+        RecObj *rec=new_rec(nf); if (!rec) { r=-1; break; }
+        const char **descs=malloc((nf?nf:1)*sizeof *descs); bool *seen=calloc(nf?nf:1,sizeof *seen);
+        if (!descs || !seen) { free(descs); free(seen); release((Val){.k=K_REC,.u.o=&rec->h}); r=-1; break; }
+        const char *p=d+1;
+        for (size_t i=0;i<nf;i++) {                          /* names in the domain's (sorted) order */
+            const char *colon=strchr(p,':');
+            rec->names[i].p=(const unsigned char*)p; rec->names[i].n=(size_t)(colon-p);
+            rec->vals[i]=unit(); descs[i]=colon+1;
+            p=desc_skip(colon+1); if (*p==',') p++;
+        }
+        rec->n=nf;
+        Val rv=unit(); rv.k=K_REC; rv.u.o=&rec->h;
+        jws(j);
+        bool done = j->p<j->end && *j->p=='}';
+        if (done) j->p++;
+        while (!done) {
+            jws(j);
+            Buf key={NULL,0,0,true};
+            if (!jstr(j,&key)) { free(key.p); break; }
+            if (!key.ok) { free(key.p); r=-1; break; }
+            jws(j); if (j->p>=j->end || *j->p++!=':') { free(key.p); break; }
+            size_t i=0; while (i<nf && !(rec->names[i].n==key.n && (!key.n || !memcmp(rec->names[i].p,key.p,key.n)))) i++;
+            free(key.p);
+            if (i<nf) {
+                if (seen[i]) break;                            /* the same field twice */
+                int k=jval(j,descs[i],&rec->vals[i]);
+                if (k!=1) { r=k; break; }
+                seen[i]=true;
+            } else if (!jskip(j)) break;
+            jws(j); if (j->p>=j->end) break;
+            if (*j->p==',') { j->p++; continue; }
+            if (*j->p=='}') { j->p++; done=true; }
+            break;
+        }
+        if (done) { r=1; for (size_t i=0;i<nf;i++) if (!seen[i]) r=0; }
+        free(descs); free(seen);
+        if (r==1) *out=rv; else release(rv);
+        break; }
+    default: break;
+    }
+    j->depth--;
+    return r;
+}
+
+static const char *json_desc_of(VM *vm, uint64_t c) {
+    if (!vm->jdesc && !(vm->jdesc=calloc(vm->nconst?vm->nconst:1,sizeof *vm->jdesc))) return NULL;
+    if (!vm->jdesc[c]) {
+        Name dn=vm->consts[c]; char *s=malloc(dn.n+1); if (!s) return NULL;
+        memcpy(s,dn.p,dn.n); s[dn.n]=0; vm->jdesc[c]=s;
+    }
+    return vm->jdesc[c];
+}
+
+/* ---------------------------------------------------------------- ordinary internet (@Net, docs/INTERNET.md)
+   The engine checks every argument before the host sees it, so a host only ever gets a well-formed
+   request: a token method, an http:// or https:// URL without spaces or control characters, header
+   names that are HTTP tokens (not ones the host itself must control) and values without CR or LF. */
+enum { NET_MAX_MS = 600000, NET_MAX_BYTES = 16*1024*1024, NET_MAX_HEADERS = 100 };
+/* Handles of streams (dhmp_connect) start here; DHMP sessions number theirs from 1. */
+#define NET_STREAM_BASE 0x40000000u
+static bool http_token(const unsigned char *p, size_t n) {
+    if (!n || n>256) return false;
+    for (size_t i=0;i<n;i++) { unsigned char c=p[i];
+        if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||strchr("!#$%&'*+-.^_`|~",c))) return false; }
+    return true;
+}
+static bool ascii_ieq(const unsigned char *p, size_t n, const char *w) {
+    if (strlen(w)!=n) return false;
+    for (size_t i=0;i<n;i++) { unsigned char c=p[i]; if (c>='A'&&c<='Z') c=(unsigned char)(c+32); if (c!=(unsigned char)w[i]) return false; }
+    return true;
+}
+static bool rec_field(Val r, const char *name, Val *out) {
+    if (r.k!=K_REC) return false;
+    RecObj *o=(RecObj*)r.u.o; size_t n=strlen(name);
+    for (size_t i=0;i<o->n;i++) if (o->names[i].n==n && !memcmp(o->names[i].p,name,n)) { *out=o->vals[i]; return true; }
+    return false;
+}
+/* Text to a fresh NUL-terminated UTF-8 string; 0 ok, 1 type error, 2 memory. */
+static int text_cstr(Val v, char **out, size_t *len) {
+    unsigned char *b; size_t n; bool te;
+    if (!text_to_utf8(v,&b,&n,&te)) return te ? 1 : 2;
+    char *s=realloc(b,n+1); if (!s) { free(b); return 2; }
+    s[n]=0; *out=s; if (len) *len=n; return 0;
+}
+static RecObj *name_value(const unsigned char *name, size_t nn, const unsigned char *value, size_t vn) {
+    SeqObj *a=text_from_utf8(name,nn); if (!a) return NULL;
+    SeqObj *b=text_from_utf8(value,vn); if (!b) { release(seq_val(a)); return NULL; }
+    RecObj *r=new_rec(2); if (!r) { release(seq_val(a)); release(seq_val(b)); return NULL; }
+    r->names[0]=(Name){(const unsigned char*)"name",4}; r->vals[0]=seq_val(a);
+    r->names[1]=(Name){(const unsigned char*)"value",5}; r->vals[1]=seq_val(b); r->n=2;
+    return r;
+}
+/* The response as {body, headers, status}: header names lower-cased, values without surrounding blanks. */
+/* "Name: value\r\n" lines as Seq[{name, value}]: names lower-cased, values without surrounding blanks. */
+static Exit head_seq(VM *vm, const unsigned char *head, size_t head_length, Val *out) {
+    if (!utf8_ok(head,head_length)) return fail(vm,F_PARSE);
+    SeqObj *hs=seq_new(0); if (!hs) return oom(vm);
+    Val hv=seq_val(hs); const unsigned char *p=head, *end=head+head_length;
+    while (p<end) {
+        const unsigned char *nl=memchr(p,'\n',(size_t)(end-p)); const unsigned char *le = nl ? nl : end;
+        const unsigned char *line_end = le>p && le[-1]=='\r' ? le-1 : le;
+        if (line_end>p) {
+            const unsigned char *colon=memchr(p,':',(size_t)(line_end-p));
+            if (!colon || !http_token(p,(size_t)(colon-p))) { release(hv); return fail(vm,F_PARSE); }
+            unsigned char lower[256]; size_t nn=(size_t)(colon-p);
+            for (size_t i=0;i<nn;i++) lower[i]=(unsigned char)(p[i]>='A'&&p[i]<='Z' ? p[i]+32 : p[i]);
+            const unsigned char *v=colon+1, *ve=line_end;
+            while (v<ve && (*v==' '||*v=='\t')) v++;
+            while (ve>v && (ve[-1]==' '||ve[-1]=='\t')) ve--;
+            RecObj *r=name_value(lower,nn,v,(size_t)(ve-v));
+            if (!r) { release(hv); return oom(vm); }
+            Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h;
+            if (hs->n==hs->cap) {
+                size_t cap=hs->cap*2;
+                if (!cells_fit(cap-hs->cap)) { release(rv); release(hv); return oom(vm); }
+                Val *m=realloc(hs->items,cap*sizeof(Val)); if (!m) { release(rv); release(hv); return oom(vm); }
+                live_cells+=(int64_t)(cap-hs->cap); hs->h.cells+=(uint32_t)(cap-hs->cap); NOTE_PEAK();
+                hs->items=m; hs->cap=cap;
+            }
+            hs->items[hs->n++]=rv;
+        }
+        p = nl ? nl+1 : end;
+    }
+    *out=hv; return X_OK;
+}
+static Exit http_result(VM *vm, AxHttpResponse *rs, Val *out) {
+    if (rs->status<100 || rs->status>999 || !utf8_ok(rs->body,rs->body_length)) return fail(vm,F_PARSE);
+    Val hv; Exit hx=head_seq(vm,rs->head,rs->head_length,&hv); if (hx!=X_OK) return hx;
+    SeqObj *body=text_from_utf8(rs->body,rs->body_length); if (!body) { release(hv); return oom(vm); }
+    RecObj *r=new_rec(3); if (!r) { release(hv); release(seq_val(body)); return oom(vm); }
+    r->names[0]=(Name){(const unsigned char*)"body",4}; r->vals[0]=seq_val(body);
+    r->names[1]=(Name){(const unsigned char*)"headers",7}; r->vals[1]=hv;
+    r->names[2]=(Name){(const unsigned char*)"status",6}; r->vals[2]=mk_int((int64_t)rs->status); r->n=3;
+    Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; *out=rv; return X_OK;
+}
+/* Seq[{name, value}] to C strings: names are HTTP tokens other than the four the carrier controls,
+   values at most 16 KB without CR, LF, NUL or other controls. On failure what was made is freed. */
+static Exit net_headers(VM *vm, SeqObj *hs, char ***pn, char ***pv, size_t *count) {
+    char **names=calloc(hs->n?hs->n:1,sizeof *names), **values=calloc(hs->n?hs->n:1,sizeof *values);
+    size_t nh=0; Exit x=X_OK; int e;
+    if (!names || !values) { free(names); free(values); return oom(vm); }
+    for (; nh<hs->n; nh++) {
+        Val h=seq_get(hs,nh), nv, vv; size_t nl, vl;
+        if (!rec_field(h,"name",&nv) || !rec_field(h,"value",&vv)) { x=bad_type(vm); break; }
+        if ((e=text_cstr(nv,&names[nh],&nl))) { x = e==1 ? bad_type(vm) : oom(vm); break; }
+        if ((e=text_cstr(vv,&values[nh],&vl))) { free(names[nh]); names[nh]=NULL; x = e==1 ? bad_type(vm) : oom(vm); break; }
+        const unsigned char *np=(unsigned char*)names[nh];
+        bool bad = !http_token(np,nl) || vl>16384 || ascii_ieq(np,nl,"host") || ascii_ieq(np,nl,"content-length")
+                || ascii_ieq(np,nl,"transfer-encoding") || ascii_ieq(np,nl,"connection");
+        for (size_t i=0;!bad && i<vl;i++) { unsigned char c=(unsigned char)values[nh][i]; if (c=='\r'||c=='\n'||c==0||(c<0x20&&c!='\t')||c==0x7f) bad=true; }
+        if (bad) { nh++; x=fail(vm,F_RANGE); break; }
+    }
+    if (x!=X_OK) {
+        for (size_t i=0;i<nh;i++) { free(names[i]); free(values[i]); }
+        free(names); free(values); return x;
+    }
+    *pn=names; *pv=values; *count=nh; return X_OK;
+}
+static void free_headers(char **names, char **values, size_t n) {
+    for (size_t i=0;i<n;i++) { if (names) free(names[i]); if (values) free(values[i]); }
+    free(names); free(values);
+}
+/* dhmp_serve(timeoutMs) : {body, headers, id, method, url} */
+static Exit net_serve(VM *vm, Val tv, Val *out) {
+    size_t ms;
+    if (!is_intv(tv)) return bad_type(vm);
+    if (!small_index(tv,NET_MAX_MS+1,&ms) || !ms) return fail(vm,F_RANGE);
+    AxServed rq; memset(&rq,0,sizeof rq);
+    int status = vm->host.serve ? vm->host.serve(vm->host.context,(unsigned)ms,&rq) : -1;
+    Exit x=X_OK; Val hv=unit(); SeqObj *m=NULL, *u=NULL, *b=NULL;
+    if (status!=1) { x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto done; }
+    if (!rq.method || !rq.url || !rq.id || !utf8_ok((unsigned char*)rq.url,strlen(rq.url)) || !utf8_ok(rq.body,rq.body_length)
+        || !http_token((unsigned char*)rq.method,strlen(rq.method))) { x=fail(vm,F_PARSE); goto done; }
+    if ((x=head_seq(vm,rq.head,rq.head_length,&hv))!=X_OK) goto done;
+    m=text_from_utf8((unsigned char*)rq.method,strlen(rq.method)); u=text_from_utf8((unsigned char*)rq.url,strlen(rq.url));
+    b=text_from_utf8(rq.body,rq.body_length);
+    RecObj *r = m && u && b ? new_rec(5) : NULL;
+    if (!r) { if (m) release(seq_val(m)); if (u) release(seq_val(u)); if (b) release(seq_val(b)); release(hv); x=oom(vm); goto done; }
+    r->names[0]=(Name){(const unsigned char*)"body",4}; r->vals[0]=seq_val(b);
+    r->names[1]=(Name){(const unsigned char*)"headers",7}; r->vals[1]=hv;
+    r->names[2]=(Name){(const unsigned char*)"id",2}; r->vals[2]=mk_int((int64_t)rq.id);
+    r->names[3]=(Name){(const unsigned char*)"method",6}; r->vals[3]=seq_val(m);
+    r->names[4]=(Name){(const unsigned char*)"url",3}; r->vals[4]=seq_val(u); r->n=5;
+    { Val rv=unit(); rv.k=K_REC; rv.u.o=&r->h; *out=rv; }
+done:
+    free(rq.method); free(rq.url); free(rq.head); free(rq.body);
+    return x;
+}
+/* dhmp_answer(id, status, headers, body, timeoutMs) : B */
+static Exit net_answer(VM *vm, Val iv, Val sv, Val hv, Val bv, Val tv, Val *out) {
+    SeqObj *hs=as_seq(hv); size_t st, ms, bn=0, nh=0; char **names=NULL, **values=NULL; unsigned char *body=NULL; bool te;
+    if (!hs || !is_intv(iv) || !is_intv(sv) || !is_intv(tv)) return bad_type(vm);
+    if (iv.k!=K_INT || iv.u.i<=0 || iv.u.i>(int64_t)UINT32_MAX || !small_index(sv,1000,&st) || st<100
+        || !small_index(tv,NET_MAX_MS+1,&ms) || !ms || hs->n>NET_MAX_HEADERS) return fail(vm,F_RANGE);
+    if (!text_to_utf8(bv,&body,&bn,&te)) return te ? bad_type(vm) : oom(vm);
+    if (bn>2*NET_MAX_BYTES) { free(body); return fail(vm,F_RANGE); }
+    Exit x=net_headers(vm,hs,&names,&values,&nh);
+    if (x==X_OK) {
+        AxAnswer a={(uint32_t)iv.u.i,(unsigned)st,nh,(const char*const*)names,(const char*const*)values,body,bn,(unsigned)ms};
+        int status = vm->host.answer ? vm->host.answer(vm->host.context,&a) : -1;
+        if (status==1) *out=mk_bool(true);
+        else x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO);
+        free_headers(names,values,nh);
+    }
+    free(body); return x;
+}
+static Exit net_http(VM *vm, Val mv, Val uv, Val hv, Val bv, Val tv, Val *out) {
+    char *method=NULL, *url=NULL, **names=NULL, **values=NULL; unsigned char *body=NULL;
+    size_t mn=0, un=0, bn=0, nh=0, ms; Exit x=X_OK; bool te; int e;
+    SeqObj *hs=as_seq(hv);
+    if (!hs || !is_intv(tv)) return bad_type(vm);
+    if ((e=text_cstr(mv,&method,&mn))) return e==1 ? bad_type(vm) : oom(vm);
+    if ((e=text_cstr(uv,&url,&un))) { free(method); return e==1 ? bad_type(vm) : oom(vm); }
+    if (!text_to_utf8(bv,&body,&bn,&te)) { x = te ? bad_type(vm) : oom(vm); goto done; }
+    if (!http_token((unsigned char*)method,mn) || mn>32 || bn>NET_MAX_BYTES || hs->n>NET_MAX_HEADERS
+        || !small_index(tv,NET_MAX_MS+1,&ms) || !ms) { x=fail(vm,F_RANGE); goto done; }
+    {   /* the URL: scheme http or https, then no blanks, controls or NUL */
+        bool https = un>=8 && ascii_ieq((unsigned char*)url,8,"https://");
+        bool http = un>=7 && ascii_ieq((unsigned char*)url,7,"http://");
+        if ((!http && !https) || un>8192) { x=fail(vm,F_RANGE); goto done; }
+        for (size_t i=0;i<un;i++) if ((unsigned char)url[i]<=0x20 || url[i]==0x7f) { x=fail(vm,F_RANGE); goto done; }
+    }
+    if ((x=net_headers(vm,hs,&names,&values,&nh))!=X_OK) goto done;
+    {
+        AxHttpRequest rq={method,url,nh,(const char*const*)names,(const char*const*)values,body,bn,(unsigned)ms};
+        AxHttpResponse rs; memset(&rs,0,sizeof rs);
+        int status = vm->host.http ? vm->host.http(vm->host.context,&rq,&rs) : -1;
+        if (status==1) x=http_result(vm,&rs,out);
+        else x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-4?F_PARSE:F_IO);
+        free(rs.head); free(rs.body);
+    }
+done:
+    free_headers(names,values,nh); free(method); free(url); free(body);
+    return x;
+}
+
 /* ---------------------------------------------------------------- entropy */
 static bool uniform_below(VM *vm, uint32_t n, uint32_t *out) {   /* exact uniform in [0, n): rejection */
     uint32_t limit = (uint32_t)(((uint64_t)1<<32) - (((uint64_t)1<<32) % n));
@@ -901,64 +1360,79 @@ static bool merge_sort(Pair *a, Pair *tmp, size_t n, bool *ok) {
 #define SET(d, v) do { Val nv__=(v); release(R(d)); R(d)=nv__; } while (0)
 /* ---------------------------------------------------------------- native realization */
 /* A native function runs instead of the interpreter when its arguments have the kinds it was compiled
-   for. If it bails (a result beyond int64, a failure, a limit, a budget check), nothing it did is kept:
-   steps and depth are as before, and the interpreter runs the same call from its start, which yields
-   the exact outcome. After a bail the function is not entered natively again in this run, so a call
-   that keeps bailing costs at most one wasted native attempt per function. */
+   for. If it bails (a result beyond int64, a failure, a limit), nothing it did is kept: steps and depth
+   are as before, and the interpreter runs the same call from its start, which yields the exact outcome.
+   After a bail the function's next entries are interpreted for a while (NatGate). Running out of steps
+   is not a bail: see NAT_STEPS_OUT. */
 static const AxNatModule *g_native;
-static uint64_t nat_entries, nat_bails;
+static uint64_t nat_entries, nat_bails, nat_budget_outs;
 void ax_native_attach(const AxNatModule *module) { g_native=module; }
 int ax_native_matches(const AxNatModule *m, const unsigned char *program, size_t length) {
     return m && m->abi==AXN_ABI && m->program_length==length && !memcmp(m->program,program,length);
 }
 void ax_native_stats(uint64_t *entries, uint64_t *bails) { *entries=nat_entries; *bails=nat_bails; }
+void ax_native_budget_stats(uint64_t *outs) { *outs=nat_budget_outs; }
 enum { NAT_MAX_PARAMS = 64 };
 static SeqObj *range_seq(int64_t lo, int64_t step, uint64_t count);
-static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
+/* NAT_INTERPRET: run the call in the interpreter; NAT_DONE: *ret holds the result; NAT_STEPS_OUT: the
+   call takes more steps than the engine allows before its next check (see below). */
+enum { NAT_INTERPRET, NAT_DONE, NAT_STEPS_OUT };
+static int native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     const AxNatFn *nf=vm->natfn[fi];
     /* Native records, closures and ranges allocate nothing; while cells are observed (cost(), a cells
        budget), a function the interpreter would allocate in is interpreted, so the counts agree. */
-    if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return false;
+    if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return NAT_INTERPRET;
     int64_t a[NAT_MAX_PARAMS];
     AxNatSeq sq[NAT_MAX_PARAMS];
     for (uint32_t i=0;i<nf->nparams;i++) {
         char k=nf->params[i];
-        if (k=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }
+        if (k=='b') { if (args[i].k!=K_BOOL) return NAT_INTERPRET; a[i]=args[i].u.b; }
         else if (k=='x') a[i]=0;
         else if (k=='s') {
             /* Borrowed for the call: the caller's registers keep the table alive, and native code
                neither writes nor allocates, so it cannot change while native code reads it. */
             const SeqObj *s=as_seq(args[i]);
-            if (!s) return false;
+            if (!s) return NAT_INTERPRET;
             AxNatSeq *d=&sq[i]; memset(d,0,sizeof *d); d->n=s->n;
             switch (s->storage) {
             case SEQ_U8: d->layout=AXN_SEQ_U8; d->data=s->packed; break;
             case SEQ_I64: d->layout=AXN_SEQ_I64; d->data=s->packed; break;
             case SEQ_BIT: d->layout=AXN_SEQ_BIT; d->data=s->packed; break;
             case SEQ_RANGE: d->layout=AXN_SEQ_RANGE; d->lo=s->lo; d->step=s->step; break;
-            default: return false;   /* generic slots: interpreted */
+            default: return NAT_INTERPRET;   /* generic slots: interpreted */
             }
             a[i]=(int64_t)(intptr_t)d;
         }
-        else { if (args[i].k!=K_INT) return false; a[i]=args[i].u.i; }
+        else { if (args[i].k!=K_INT) return NAT_INTERPRET; a[i]=args[i].u.i; }
     }
     AxNatCtx *c=&vm->nat;
-    if (vm->next_check<=vm->steps) return false;
+    if (vm->next_check<=vm->steps) return NAT_INTERPRET;
     c->left=vm->next_check-1-vm->steps; c->depth=(uint32_t)vm->depth; c->max_depth=MAX_DEPTH;
     c->stack_limit = vm->stack_base>STACK_BUDGET ? vm->stack_base-STACK_BUDGET : 0;
     nat_entries++;
-    if (setjmp(c->bail)) { nat_bails++; vm->natoff[fi]=1; return false; }
+    /* AXN_STEPS_OUT: native code ran past its last allowed step with no failure on the way, so the
+       interpreter would run the same steps and stop at the engine's next check. Unless the wrapper set
+       budget aside (more than 2^62 steps left: no real budget is near), that is the check that ends it. */
+    uint64_t left0=c->left;
+    int how=setjmp(c->bail);
+    if (how==AXN_STEPS_OUT && left0<=AXN_LEFT_MAX) return NAT_STEPS_OUT;
+    if (how) {
+        NatGate *g=&vm->natgate[fi];
+        nat_bails++; if (g->bails<30) g->bails++;
+        g->skip=(uint32_t)1<<g->bails;
+        return NAT_INTERPRET;
+    }
     int64_t r=nf->entry(c,a);
     if (nf->result=='r') {
         /* The interpreter would build this same range (RANGE): same storage, same cells. If that
            allocation fails, nothing is kept and the interpreter runs the call (and meets it itself). */
-        if (c->out[2]<0 || (uint64_t)c->out[2]>MAX_SEQ) return false;
+        if (c->out[2]<0 || (uint64_t)c->out[2]>MAX_SEQ) return NAT_INTERPRET;
         SeqObj *s=range_seq(c->out[0],c->out[1],(uint64_t)c->out[2]);
-        if (!s) return false;
+        if (!s) return NAT_INTERPRET;
         *ret=seq_val(s);
     } else *ret = nf->result=='b' ? mk_bool(r!=0) : mk_int(r);
     vm->steps=vm->next_check-1-c->left;
-    return true;
+    return NAT_DONE;
 }
 
 /* Run a proven scalar loop from a backedge. All register effects are restored, including the
@@ -1108,8 +1582,19 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
     if (nargs!=f->nparams) return bad_type(vm);
     /* Time budgets read the clock every CLOCK_EVERY steps, which native code would keep bailing on. */
-    if (vm->natfn && vm->natfn[fi] && !vm->natoff[fi] && !vm->ntime && vm->stack_base
-        && native_call(vm,fi,args,ret)) return X_OK;
+    if (vm->natfn && vm->natfn[fi] && !vm->ntime && vm->stack_base
+        && (!vm->natgate[fi].skip || (vm->natgate[fi].skip--, false))) {
+        uint64_t steps0=vm->steps;
+        int nr=native_call(vm,fi,args,ret);
+        if (nr==NAT_DONE) return X_OK;
+        if (nr==NAT_STEPS_OUT) {
+            /* the step that reaches the next check, as STEP takes it; tick finds the budget that ran out */
+            vm->steps=vm->next_check;
+            Exit x=tick(vm);
+            if (x!=X_OK) { nat_budget_outs++; return x; }
+            vm->steps=steps0; budget_caps(vm);     /* not expected: interpret the call instead */
+        }
+    }
     char marker; uintptr_t here=(uintptr_t)&marker;
     if (!vm->stack_base) vm->stack_base=here;
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
@@ -1377,6 +1862,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (va.k==K_INT) { uint64_t u=(uint64_t)va.u.i; while (u) { ++r; u>>=1; } }
                    else r=(int64_t)axb_bit_length(&((BigObj*)va.u.o)->v);   /* below 2^32 * 32: fits */
                    SET(d,mk_int(r)); break; }
+        case 83: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* ISQRT: floor(sqrt(n)) for n >= 0 */
+                   if (!is_intv(va)) { x=bad_type(vm); goto out; }
+                   bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
+                   if (aneg) { x=bad_type(vm); goto out; }               /* the checker requires n : N */
+                   if (va.k==K_INT) { SET(d,mk_int((int64_t)ax_isqrt64((uint64_t)va.u.i))); break; }
+                   AxBig rb; Val v=unit();
+                   if (!axb_isqrt(&rb,&((BigObj*)va.u.o)->v) || !int_result(&rb,&v)) { x=oom(vm); goto out; }
+                   SET(d,v); break; }
         case 74: { uint64_t d=rd(&pc), a=rd(&pc), lo=rd(&pc), hi=rd(&pc); SeqObj *p=as_seq(R(a));   /* slice(xs, a, b) */
                    Val vl=R(lo), vh=R(hi);
                    if (!p || !is_intv(vl) || !is_intv(vh)) { x=bad_type(vm); goto out; }
@@ -1516,12 +2009,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                         if(!small_index(seq_get(seq,i),256,&b)) {x=fail(vm,F_RANGE); goto out;}
                         bytes[i]=(unsigned char)b;
                     }
-                    if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_send) status=vm->host.tcp_send(vm->host.context,handle,bytes,seq->n); }
+                    else if(vm->host.dh_send) status=vm->host.dh_send(vm->host.context,handle,bytes,seq->n);
                     if(status==1) SET(d,mk_bool(true));
                 } else if(op==60) {
                     size_t ms;
                     if(!small_index(R(rd(&pc)),60001,&ms)) {x=fail(vm,F_RANGE); goto out;}
-                    if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_recv) status=vm->host.tcp_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n); }
+                    else if(vm->host.dh_recv) status=vm->host.dh_recv(vm->host.context,handle,(unsigned)ms,bytes,sizeof bytes,&n);
                     if(status==1) {
                         if(n>sizeof bytes) {x=fail(vm,F_RANGE); goto out;}
                         SeqObj *seq=seq_new(n); if(!seq) {x=oom(vm); goto out;}
@@ -1529,12 +2024,58 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                         SET(d,seq_val(seq));
                     }
                 } else {
-                    if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
+                    if(handle>=NET_STREAM_BASE) { if(vm->host.tcp_close) status=vm->host.tcp_close(vm->host.context,handle); }
+                    else if(vm->host.dh_close) status=vm->host.dh_close(vm->host.context,handle);
                     if(status==1) SET(d,mk_bool(true));
                 }
             }
             if(status!=1) {x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:status==-3?F_EMPTY:status==-4?F_PARSE:F_IO); goto out;}
             break; }
+        case 77: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc);   /* dec(Json[T], t) */
+            unsigned char *b; size_t n; bool te;
+            const char *desc=json_desc_of(vm,c); if (!desc) { x=oom(vm); goto out; }
+            if (!text_to_utf8(R(a),&b,&n,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            JRead j={vm,b,b+n,0,false}; Val v=unit();
+            int r=jval(&j,desc,&v);
+            if (r==1) { jws(&j); if (j.p!=j.end) { release(v); r=0; } }
+            free(b);
+            if (r<0) { x=oom(vm); goto out; }
+            if (r==0) { x=fail(vm,F_PARSE); goto out; }
+            SET(d,v); break; }
+        case 78: { uint64_t d=rd(&pc), mr=rd(&pc), ur=rd(&pc), hr=rd(&pc), br=rd(&pc), tr=rd(&pc);   /* http */
+            Val v=unit(); x=net_http(vm,R(mr),R(ur),R(hr),R(br),R(tr),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 79: {   /* dhmp_connect(address, timeoutMs): a stream handle for dhmp_send / dhmp_recv / dhmp_close */
+            uint64_t d=rd(&pc); int status=-1;
+            Val av=R(rd(&pc)), tv=R(rd(&pc)); size_t ms, port=0;
+            unsigned char *h; size_t hn; bool te;
+            if (!is_intv(tv)) { x=bad_type(vm); goto out; }
+            if (!text_to_utf8(av,&h,&hn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            /* host:port or [v6]:port; the port is required */
+            size_t colon=hn; for (size_t i=hn;i>0;i--) if (h[i-1]==':') { colon=i-1; break; }
+            bool okp = colon<hn && colon+1<hn && hn-colon-1<=5;
+            for (size_t i=colon+1;okp && i<hn;i++) { if (h[i]<'0'||h[i]>'9') okp=false; else port=port*10+(size_t)(h[i]-'0'); }
+            size_t hs=0, he=colon;
+            if (okp && he>0 && h[0]=='[') { if (h[he-1]!=']') okp=false; else { hs=1; he--; } }
+            if (!okp || he<=hs || he-hs>253 || memchr(h,0,hn) || !port || port>65535 || !small_index(tv,NET_MAX_MS+1,&ms) || !ms) {
+                free(h); x=fail(vm,F_RANGE); goto out; }
+            char *host=malloc(he-hs+1); if (!host) { free(h); x=oom(vm); goto out; }
+            memcpy(host,h+hs,he-hs); host[he-hs]=0; free(h);
+            uint32_t handle=0;
+            if (vm->host.tcp_open) status=vm->host.tcp_open(vm->host.context,host,(unsigned)port,(unsigned)ms,&handle);
+            free(host);
+            if (status==1 && (handle<NET_STREAM_BASE || handle>INT32_MAX)) status=0;   /* stream handles have their own range */
+            if (status!=1) { x=fail(vm,status==-1?F_DENY:status==-2?F_RANGE:F_IO); goto out; }
+            SET(d,mk_int(handle)); break; }
+        case 80: { uint64_t d=rd(&pc), tr=rd(&pc);   /* dhmp_serve(timeoutMs) */
+            Val v=unit(); x=net_serve(vm,R(tr),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 81: { uint64_t d=rd(&pc), ir=rd(&pc), sr=rd(&pc), hr=rd(&pc), br=rd(&pc), tr=rd(&pc);   /* dhmp_answer */
+            Val v=unit(); x=net_answer(vm,R(ir),R(sr),R(hr),R(br),R(tr),&v);
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
         case 54: { uint64_t d=rd(&pc), a=rd(&pc), c=rd(&pc); Name dn=vm->consts[c];   /* enc(Json, v) */
             char *desc=malloc(dn.n+1); if (!desc) { x=oom(vm); goto out; }
             memcpy(desc,dn.p,dn.n); desc[dn.n]=0;
@@ -1810,6 +2351,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL; break;
     case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
     case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
+    case AX_SERVICE_NET: present = h->http!=NULL || h->tcp_open!=NULL || h->serve!=NULL; break;
     default: return -1;
     }
     if (present && h->offers) present = h->offers(h->context,service)>0;
@@ -1876,10 +2418,10 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
         if (!validate_func(&vm,&vm.funcs[i])) goto done;
     }
     /* Validated: attach the native realization made from exactly these bytes, if any. */
-    nat_entries=nat_bails=0;
+    nat_entries=nat_bails=nat_budget_outs=0;
     if (g_native && ax_native_matches(g_native,program,length) && g_native->nfn) {
-        vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natoff=calloc(vm.nfunc,1);
-        if (!vm.natfn||!vm.natoff) { free(vm.natfn); free(vm.natoff); vm.natfn=NULL; vm.natoff=NULL; }
+        vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natgate=calloc(vm.nfunc,sizeof *vm.natgate);
+        if (!vm.natfn||!vm.natgate) { free(vm.natfn); free(vm.natgate); vm.natfn=NULL; vm.natgate=NULL; }
         else for (size_t i=0;i<g_native->nfn;i++) {
             const AxNatFn *nf=&g_native->fns[i];
             if (nf->func<vm.nfunc && nf->nparams==vm.funcs[nf->func].nparams && nf->nparams<=NAT_MAX_PARAMS)
@@ -1914,8 +2456,9 @@ done:
         FastLoop *l=vm.funcs[i].loops;
         while (l) { FastLoop *next=l->next; free(l); l=next; }
     }
+    if (vm.jdesc) { for (size_t i=0;i<vm.nconst;i++) free(vm.jdesc[i]); free(vm.jdesc); }
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
-    free(vm.natfn); free(vm.natoff);
+    free(vm.natfn); free(vm.natgate);
     frames_drop(&vm);
     pool_drain();
     return result;
