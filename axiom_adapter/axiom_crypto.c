@@ -10,7 +10,7 @@ int ax_equal_ct(const uint8_t *a, const uint8_t *b, size_t n) {
 /* RFC 5869 on top of HMAC-SHA256, the same for every provider. */
 int ax_hkdf_sha256(const uint8_t *ikm, size_t ikmlen, const uint8_t *salt, size_t saltlen,
                    const uint8_t *info, size_t infolen, uint8_t *out, size_t outlen) {
-    static const uint8_t zero[32];
+    static const uint8_t zero[32]={0};
     uint8_t prk[32], t[32], buf[32+256+1];
     if (outlen>255*32 || infolen>256) return 0;
     if (!salt || !saltlen) { salt=zero; saltlen=32; }

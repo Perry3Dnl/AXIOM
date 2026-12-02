@@ -442,7 +442,7 @@ static void handle(Sess *list, int n, int server, unsigned char *b, const struct
             return;
         }
         unsigned char inner[REC];
-        if (!open_rec(s,b,inner) || !unseal(inner,&r) || r.sid!=sid || (r.flags&F_OPENER)!=(b[4]&F_OPENER)) return;
+        if (!open_rec(s,b,inner) || !unseal(inner,&r) || r.sid!=sid || (r.flags&F_OPENER)!=(unsigned)(b[4]&F_OPENER)) return;
         s->heard=now;
         switch (r.kind) {
         case K_CLOSE: if (server) sess_free(s,0); else s->refused=1; break;
