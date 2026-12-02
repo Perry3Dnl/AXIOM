@@ -16,6 +16,7 @@ class CollectionNative(sn.Native):
         self.tight=False
         self.wide=True
         self.fused=True
+        self.bits=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -41,6 +42,8 @@ class CollectionNative(sn.Native):
             self.c.load(9,subject.slot)
             self.c.branch("native-failure","zero" if subject.value else "nonzero",9)
             return self.expr(next(b for p,b,_ in e.arms if p[1]==subject.value),env)
+        if self.bits and e.kind=="call" and e.fn in ("band","bor","bxor","shl","shr"):
+            return self.bit_integer(e.fn,[self.expr(x,env) for x in e.args])
         if e.kind=="call" and e.fn=="scatter":
             return self.scatter_range(e,env)
         if e.kind=="call" and e.fn=="until":
@@ -242,6 +245,30 @@ class CollectionNative(sn.Native):
         c.load(11,counter);c.immediate(11,11,1);c.store(11,counter)
         c.branch(top);c.mark(done)
         return state
+
+    def bit_integer(self,op,args):
+        direct.need(len(args)==2,"native bit operator arity")
+        a,b=args;aa=self.int_bound(a);bb=self.int_bound(b)
+        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+        if op in ("band","bor","bxor"):
+            # Infinite two's complement agrees with signed int64 for
+            # binary bitwise operations on representable signed operands.
+            width=max(aa.bit_length(),bb.bit_length())
+            bound=min(direct.MAX_I,(1<<width)-1) if width<63 else direct.MAX_I
+            # A negative result can be one larger in absolute magnitude.
+            bound=min(direct.MAX_I,bound+1)
+            c.emit({"band":0x8A000000,"bor":0xAA000000,"bxor":0xCA000000}[op]|(12<<16)|(11<<5)|13)
+            # Reject INT64_MIN, which our absolute-bound representation cannot carry.
+            c.mov(14,direct.MIN_I);c.emit(0xEB00001F|(14<<16)|(13<<5));c.branch("native-failure","cond",0)
+        else:
+            # Only provably bounded nonnegative shift counts; no modulo-64
+            # hardware masking of language-level shift counts.
+            direct.need(bb<=62,"native shift count bound")
+            c.emit(0xF100001F|(12<<5));c.branch("native-failure","cond",11)
+            bound=aa if op=="shr" else aa<<bb
+            direct.need(bound<=direct.MAX_I,"native left shift exceeds int64 bound")
+            c.emit((0x9AC02800 if op=="shr" else 0x9AC02000)|(12<<16)|(11<<5)|13)
+        return self.runtime_int(13,bound)
 
     def int_bound(self,v):
         direct.need(v.kind=="q" and v.value.denominator==1 and
