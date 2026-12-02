@@ -68,4 +68,4 @@ budget_test = budget({steps:1},() -> run(10,10,true,2,2)) ? !Budget -> true | _ 
 mass_total(n:N,r:N) = fold(0/1,scene(n,r,false),(a,p) -> a+p.s.m)
 area_total(n:N,r:N) = fold(0/1,scene(n,r,false),(a,p) -> a+p.s.area)
 # Budget failure must be matchable, and a fresh computation must remain usable.
-recover = budget_test and mass_total(1,10) == 480
+recover = budget_test() and mass_total(1,10) == 480
