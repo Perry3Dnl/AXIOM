@@ -20,10 +20,13 @@ e99pairs(t:Text) =
 
 # ---- fixed-point log2
 # The p fractional bits of log2(x / 2^p) for a mantissa 2^p <= x <= 2^(p+1), one bit per squaring: if the
-# square is at least 2 the bit is 1 and the square is halved. Rounding every square down (up = false) or up
-# (up = true) keeps the state below (above) the exact one, and the bits are monotone in the state, so
-#   down: log2(x / 2^p) >= v / 2^p        up: log2(x / 2^p) <= (v + 1) / 2^p
-# (the state stays within [1, 2], whose log2 is at most 1).
+# square is at least 2 the bit is 1 and the square is halved. Exactly, log2(x) = (bit + log2(next)) / 2 for
+# every step (x as a number in [1, 2]). Rounding the square down (up = false) can only lower log2(next), so
+# the identity becomes >= at every step; rounding up (up = true) makes it <=. Unrolled over the p steps:
+#   down: log2(x / 2^p) >= v / 2^p + log2(last) / 2^p >= v / 2^p                (last >= 1)
+#   up:   log2(x / 2^p) <= v / 2^p + log2(last) / 2^p <= (v + 1) / 2^p          (last <= 2)
+# The state stays within [1, 2] on both paths: the floor of a square >= 1 is >= 1, the ceiling of x^2 / 2 for
+# x <= 2 (or of x^2 < 2) is <= 2.
 e99half(q:N, k:N, up:B) : N = (f = shr(q, k); up and shl(f, k) != q ? true -> f + 1 | false -> f)
 e99frac(x0:N, p:N, up:B) : N =
   r = fold({x: x0, v: 0}, 1..p, (s, j) ->

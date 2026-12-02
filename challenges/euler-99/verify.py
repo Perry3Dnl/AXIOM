@@ -189,9 +189,9 @@ def main():
         body = "\n".join(f"{b},{e}" for b, e in base)
         layouts = {"lf": body + "\n", "nofinal": body, "crlf": body.replace("\n", "\r\n") + "\r\n",
                    "blank": "\n" + body.replace("\n", "\n\n") + "\n\n", "spaces": body.replace(",", " , ")}
-        bad = {"three": "1,2\n3,4,5\n", "one": "1,2\n7\n", "letter": "1,2\na,3\n", "neg": "1,2\n-3,4\n",
+        bad = {"plus": "1,2\n+3,4\n", "three": "1,2\n3,4,5\n", "one": "1,2\n7\n", "letter": "1,2\na,3\n", "neg": "1,2\n-3,4\n",
                "zero": "5,2\n0,3\n", "empty": "", "blanks": "\n\r\n\n"}
-        want_fail = {"three": "!Parse", "one": "!Parse", "letter": "!Parse", "neg": "!Range", "zero": "!Range",
+        want_fail = {"plus": "!Parse", "three": "!Parse", "one": "!Parse", "letter": "!Parse", "neg": "!Range", "zero": "!Range",
                      "empty": "!Empty", "blanks": "!Empty", "missing": "!Io"}
         for name, text in {**layouts, **bad}.items():
             (tmp / f"{name}.txt").write_bytes(text.encode("ascii"))
@@ -221,7 +221,8 @@ def main():
         got, dt = run_axiom(exprs, tmp)
         print(f"AXIOM: {len(exprs)} expressions in {dt:.2f} s")
         errs = [m for m in (fn(g) for fn, g in zip(checks, got)) if m]
-        check(f"{len(logs)} log2 intervals contain the true value (widest: {max(widths) if widths else '-'})", errs[:3] if any('interval' in m for m in errs) else [], [])
+        check(f"{len(logs)} log2 intervals contain the true value (widest: {max(widths) if widths else '-'})",
+              [m for m in errs if m.startswith("interval")][:3], [])
         groups = [("cmp", "3-way comparisons"), ("best", "greatest line"), ("exact", "AXIOM exact powers"),
                   ("layout", "parser layouts"), ("malformed", "malformed files"), ("real", "real file"), ("lines", "adjacent lines")]
         for key, label in groups:
@@ -229,6 +230,8 @@ def main():
             check(label, sub[:3], [])
         check("AXIOM parse equals Python parse", [m for m in errs if m.startswith("AXIOM parse")], [])
         check("widest interval is at most 4 units", max(widths) <= 4 if widths else False, True)
+        known = ("interval", "cmp", "best", "exact", "layout", "malformed", "real", "lines", "AXIOM parse")
+        check("every mismatch belongs to a group above", [m for m in errs if not m.startswith(known)][:3], [])
         print(f"  ({len(cmps)} comparisons, {near} near-tie pairs, {len(smalls)} small files)")
         if native:
             got2, dt2 = run_axiom(exprs, tmp, native=True)
