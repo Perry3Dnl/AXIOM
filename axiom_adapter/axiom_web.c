@@ -518,6 +518,7 @@ static int http_exchange(const AxHttpRequest *rq, AxHttpResponse *rs) {
     for (size_t i=0;i<rq->header_count;i++) { wputs(&hb,rq->names[i]); wputs(&hb,": "); wputs(&hb,rq->values[i]); wputs(&hb,"\r\n"); }
     if (hb.ok && hb.n) wheaders=wide((const char*)hb.p,hb.n);
     if (!whost || !wmethod || !wtarget || !hb.ok || (hb.n && !wheaders)) goto out;
+    uint64_t start=now_ms();
     session=WinHttpOpen(L"axiom-host",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0);
     if (!session) goto out;
     int ms=(int)rq->timeout_ms;
@@ -559,6 +560,8 @@ static int http_exchange(const AxHttpRequest *rq, AxHttpResponse *rs) {
         memmove(raw,raw+s,e-s);
         rs->head=raw; rs->head_length=e-s; raw=NULL;
     }
+    /* WinHTTP may round short timeouts up: an answer that came after the deadline is a timeout all the same */
+    if (now_ms()-start>rq->timeout_ms) { free(rs->head); rs->head=NULL; rs->head_length=0; SetLastError(ERROR_WINHTTP_TIMEOUT); goto out; }
     rs->status=status; rs->body=body.p; rs->body_length=body.n; body.p=NULL; result=1;
 out:
     if (result==0) {
