@@ -36,6 +36,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import flow  # noqa: E402  (format-2 decoder shared with tools/flow.py)
 
+sys.path.insert(0, str(HERE))   # axfacts.py sits next to this file (also under python -I)
 from axfacts import *  # noqa: E402,F401,F403  (kinds, decoder, Analysis, Ranges, liveness, call graph)
 from axfacts import INT64_MIN, INT64_MAX  # noqa: E402,F401
 
@@ -192,19 +193,29 @@ typedef struct { int64_t v; uint64_t s; } AxnCell;
 typedef struct AxnRegion { int64_t cap, top; uint64_t clock; struct AxnRegion *fwd; AxnCell c[]; } AxnRegion;
 typedef struct AxnChunk { struct AxnChunk *next; size_t used, size; } AxnChunk;
 #define AXN_ARENA_MAX ((size_t)1 << 28)
+/* A native table (see "Native tables" below) is its own allocation, so that it can be freed where the
+   translator proves it dies; the tables still alive are listed per thread and freed with the arena. */
+typedef struct AxnTab { struct AxnTab *prev, *next; int64_t cap, w; } AxnTab;
 #if defined(_WIN32)
 static __declspec(thread) AxnChunk *axn_arena;
 static __declspec(thread) size_t axn_arena_total;
+static __declspec(thread) AxnTab *axn_tabs;
 #else
 static __thread AxnChunk *axn_arena;
 static __thread size_t axn_arena_total;
+static __thread AxnTab *axn_tabs;
 #endif
+static void axn_tfreeall(void) {
+    while (axn_tabs) { AxnTab *n = axn_tabs->next; free(axn_tabs); axn_tabs = n; }
+}
 static void axn_sfree(void) {
     while (axn_arena) { AxnChunk *n = axn_arena->next; free(axn_arena); axn_arena = n; }
+    axn_tfreeall();
     axn_arena_total = 0;
 }
 /* An entry from the engine: no native value is alive. Keep one chunk. */
 static void axn_sreset(void) {
+    if (axn_tabs) { axn_tfreeall(); axn_arena_total = 0; for (AxnChunk *k = axn_arena; k; k = k->next) axn_arena_total += k->size; }
     if (!axn_arena) return;
     while (axn_arena->next) { AxnChunk *n = axn_arena->next; axn_arena_total -= axn_arena->size; free(axn_arena); axn_arena = n; }
     axn_arena->used = (sizeof(AxnChunk) + 15) & ~(size_t)15;
@@ -243,6 +254,14 @@ static inline uint64_t axn_swrite(AxnRegion *r, int64_t n, int64_t m, const int6
     return t;
 }
 /* [v0, ..., v(m-1)]: a new region. */
+/* A sequence no live register can hold any more (proven by the translator): if its region is the last
+   thing in the arena (and grew into no successor), the arena takes the room back. */
+static inline void axn_sdrop(int64_t x0) {
+    AxnRegion *r = (AxnRegion *)(intptr_t)x0;
+    if (!r || r->fwd || !axn_arena) return;
+    size_t size = (sizeof(AxnRegion) + (size_t)r->cap * sizeof(AxnCell) + 15) & ~(size_t)15;
+    if ((char *)r + size == (char *)axn_arena + axn_arena->used) axn_arena->used -= size;
+}
 static inline void axn_slit(AxNatCtx *c, int64_t m, const int64_t *v, int64_t *o0, int64_t *o1, int64_t *o2) {
     if (m > MAX_SEQ_ITEMS) axn_bail(c);
     AxnRegion *r = axn_region(c, 2 * m);
@@ -289,21 +308,40 @@ static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2)
     return x1;
 }
 /* ---- Native tables (kind TAB): [c | i <- r], PUSH and SETX, a scatter's table. A table is (header, n)
-   with its items after the header, bytes (w = 1) or int64 (w = 8), the width chosen per function from
-   the values it can hold. The translator proves where no other live register may hold the same table,
+   with its items after the header: bits (w = 0), bytes (w = 1) or int64 (w = 8). The width is chosen
+   where the table is made, from the values the translator proves its class of registers can store, and
+   kept in the header. Code that knows the width statically (the table was made in the same function and
+   reaches it only through MOVE, PUSH and SETX) passes it as a constant; elsewhere (a table returned by a
+   call, or read from a record) it passes w = -1 and the header's width is used. A store that does not
+   fit the width bails. The translator proves where no other live register may hold the same table,
    and only there writes in place (inplace = 1), as the interpreter does when its count is 1; elsewhere it
    copies first. A call passes a table as a borrowed sequence (AxNatSeq) that the callee only reads. */
-typedef struct { int64_t cap, pad; } AxnTab;
 #define AXN_TDATA(h) ((unsigned char *)((AxnTab *)(intptr_t)(h) + 1))
+#define AXN_TW(h, w) ((w) < 0 ? (int)((const AxnTab *)(intptr_t)(h))->w : (w))
 /* Bytes holding n items of width w; w = 0 is one bit per item (a table of 0s and 1s, as the engine's
    bit tables: eight times fewer bytes, so a sieve's table stays in the processor's caches). */
 static inline size_t axn_tbytes(int64_t n, int w) { return w ? (size_t)n * (size_t)w : ((size_t)n + 7) >> 3; }
 static AxnTab *axn_tnew(AxNatCtx *c, int64_t cap, int w) {
     if (cap < 16) cap = 16;
     if (cap > MAX_SEQ_ITEMS) cap = MAX_SEQ_ITEMS;
-    AxnTab *h = (AxnTab *)axn_alloc(c, sizeof(AxnTab) + axn_tbytes(cap, w));
-    h->cap = cap;
+    size_t size = sizeof(AxnTab) + axn_tbytes(cap, w);
+    if (axn_arena_total + size > AXN_ARENA_MAX) axn_bail(c);   /* the interpreter decides */
+    AxnTab *h = (AxnTab *)malloc(size);
+    if (!h) axn_bail(c);
+    axn_arena_total += size;
+    h->cap = cap; h->w = w; h->prev = NULL; h->next = axn_tabs;
+    if (axn_tabs) axn_tabs->prev = h;
+    axn_tabs = h;
     return h;
+}
+/* A table no live register can hold any more (proven by the translator): give its memory back. */
+static inline void axn_tfree(int64_t x0) {
+    AxnTab *h = (AxnTab *)(intptr_t)x0;
+    if (!h) return;
+    if (h->prev) h->prev->next = h->next; else axn_tabs = h->next;
+    if (h->next) h->next->prev = h->prev;
+    axn_arena_total -= sizeof(AxnTab) + axn_tbytes(h->cap, (int)h->w);
+    free(h);
 }
 static inline void axn_tput(AxNatCtx *c, unsigned char *d, int64_t i, int64_t v, int w) {
     if (w == 0) {
@@ -316,6 +354,7 @@ static inline void axn_tput(AxNatCtx *c, unsigned char *d, int64_t i, int64_t v,
 static inline int64_t axn_tget(const unsigned char *d, int64_t i, int w) {
     return w == 0 ? (d[i >> 3] >> (i & 7)) & 1 : w == 1 ? (int64_t)d[i] : ((const int64_t *)(const void *)d)[i];
 }
+/* a new table [v0, ..., v(m-1)] of width w (w >= 0: a table is made where its width is known) */
 static inline void axn_tlit(AxNatCtx *c, int64_t m, const int64_t *v, int w, int64_t *o0, int64_t *o1) {
     AxnTab *h = axn_tnew(c, 2 * m, w);
     for (int64_t j = 0; j < m; j++) axn_tput(c, AXN_TDATA(h), j, v[j], w);
@@ -325,10 +364,12 @@ static inline void axn_tlit(AxNatCtx *c, int64_t m, const int64_t *v, int w, int
 static inline void axn_tpush(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int w, int inplace,
                              int64_t *o0, int64_t *o1) {
     AxnTab *h = (AxnTab *)(intptr_t)x0;
+    w = AXN_TW(x0, w);
     if (AXN_UNLIKELY(n >= MAX_SEQ_ITEMS)) axn_bail(c);
     if (AXN_UNLIKELY(!inplace || n >= h->cap)) {
         AxnTab *g = axn_tnew(c, 2 * (n + 1), w);
         memcpy(AXN_TDATA(g), AXN_TDATA(h), axn_tbytes(n, w));
+        if (inplace) axn_tfree((int64_t)(intptr_t)h);    /* no other register holds it: it is replaced */
         h = g;
     }
     axn_tput(c, AXN_TDATA(h), n, v, w);
@@ -339,6 +380,7 @@ static inline void axn_tpush(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int 
 static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int64_t m, int w, int inplace,
                              int64_t *o0, int64_t *o1) {
     AxnTab *h = (AxnTab *)(intptr_t)x0;
+    w = AXN_TW(x0, w);
     if (AXN_UNLIKELY(m > MAX_SEQ_ITEMS - n)) axn_bail(c);
     if (AXN_UNLIKELY((uint64_t)v > (w == 0 ? 1u : w == 1 ? 255u : UINT64_MAX))) axn_bail(c);
     if (AXN_UNLIKELY(!inplace || n + m > h->cap)) {
@@ -346,6 +388,7 @@ static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int6
         while (cap < n + m) cap *= 2;
         AxnTab *g = axn_tnew(c, cap, w);
         memcpy(AXN_TDATA(g), AXN_TDATA(h), axn_tbytes(n, w));
+        if (inplace) axn_tfree((int64_t)(intptr_t)h);
         h = g;
     }
     unsigned char *d = AXN_TDATA(h);
@@ -363,6 +406,7 @@ static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int6
 static inline void axn_tset(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, int64_t v, int w, int inplace,
                             int64_t *o0, int64_t *o1) {
     AxnTab *h = (AxnTab *)(intptr_t)x0;
+    w = AXN_TW(x0, w);
     if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)n)) axn_bail(c);
     if (!inplace) {
         AxnTab *g = axn_tnew(c, n, w);
@@ -374,10 +418,11 @@ static inline void axn_tset(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, int64
 }
 static inline int64_t axn_tidx(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, int w) {
     if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)n)) axn_bail(c);
-    return axn_tget(AXN_TDATA(x0), i, w);
+    return axn_tget(AXN_TDATA(x0), i, AXN_TW(x0, w));
 }
 /* A table lent to a call, as a borrowed sequence (s lives in the caller's statement). */
 static inline int64_t axn_tlend(AxNatSeq *s, int64_t x0, int64_t n, int w) {
+    w = AXN_TW(x0, w);
     s->data = AXN_TDATA(x0); s->n = (uint64_t)n; s->lo = 0; s->step = 0;
     s->layout = w == 0 ? AXN_SEQ_BIT : w == 1 ? AXN_SEQ_U8 : AXN_SEQ_I64;
     return (int64_t)(intptr_t)s;
@@ -824,7 +869,7 @@ def par_sites(f, by_index):
                 and pos.get(jm[0]) == k and K.get(xs) == RNG and K.get(acc) == I and K.get(i) == I):
             continue
         ck = K.get(clo)
-        if not (isinstance(ck, tuple) and ck[0] == 'clo') or has_stk(ck):
+        if not (isinstance(ck, tuple) and ck[0] == 'clo') or has_stk(ck) or has_kind(ck, TAB):
             continue        # (native sequences live in one thread's arena: such a sum stays serial)
         g = by_index.get(ck[1])
         if g is None or not g.ok or not sum_reducer(g):
@@ -879,7 +924,7 @@ def until_sites(f, by_index, consts):
         if not (isinstance(sk, tuple) and sk[0] == 'rec' and all(v in (I, B) for _, v in sk[1])
                 and len(sk[1]) >= 2 and K.get(eq[1]) == I and K.get(eq[2]) == I and K.get(ad[2]) == I
                 and isinstance(ck, tuple) and ck[0] == 'clo' and isinstance(gk, tuple) and gk[0] == 'clo'
-                and not has_stk(ck) and not has_stk(gk)):
+                and not has_stk(ck) and not has_stk(gk) and not has_kind(ck, TAB) and not has_kind(gk, TAB)):
             continue
         gs, gc = by_index.get(gk[1]), by_index.get(ck[1])
         if gs is None or gc is None or not gs.ok or not gc.ok or gs.ret != sk:
@@ -1076,21 +1121,136 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
     def V(r):
         return slots(r, K[r])
 
-    tv = getattr(f, 'tabvals', None)
-    tw = 8 if tv is None or tv[0] < 0 or tv[1] > 255 else 1 if tv[1] > 1 else 0
+    tabcls = getattr(f, 'tabcls', {})
+    root = getattr(f, 'seqroot', {})
+
+    def width(iv):
+        return 8 if iv is None or iv[0] < 0 or iv[1] > 255 else 1 if iv[1] > 1 else 0
+
+    # A class of table registers (joined by MOVE, PUSH, SETX) is local if all its tables are made here:
+    # no member is a parameter or written by anything but SEQ, MOVE, PUSH and SETX. Its width is then a
+    # constant; elsewhere the code reads the width from the table's header (-1).
+    foreign = {root.get(r, r) for r in range(f.nparams)}
+    for at, e, a in ins:
+        d = writes(e['name'], a)
+        if d is not None and e['name'] not in ('SEQ', 'MOVE', 'PUSH', 'SETX', 'LINT'):
+            foreign.add(root.get(d, d))
+
+    def tw(r):
+        c_ = root.get(r)
+        return -1 if c_ is None or c_ in foreign else width(tabcls.get(c_))
+
+    def made(r):
+        """The width of a table made into register r."""
+        return width(tabcls.get(root.get(r, r)))
+
+    def lent(k, xs):
+        """The slots of a value of kind k as a callee sees it: each table lent as a borrowed sequence."""
+        out, i = [], 0
+
+        def walk(k, w):
+            nonlocal i
+            if k == TAB:
+                out.append(f'axn_tlend(&(AxNatSeq){{0}}, {xs[i]}, {xs[i + 1]}, {w})')
+                i += 2
+            elif isinstance(k, tuple) and k[0] == 'rec':
+                for _, v in k[1]:
+                    walk(v, -1)
+            elif isinstance(k, tuple) and k[0] == 'clo':
+                for v in k[2]:
+                    walk(v, -1)
+            else:
+                out.extend(xs[i:i + nslots(k)])
+                i += nslots(k)
+        walk(k, -1)
+        return out
 
     def A(r):
         """A call argument's slots: a table is lent as a borrowed sequence."""
-        if K[r] != TAB:
-            return V(r)
-        x = V(r)
-        return [f'axn_tlend(&(AxNatSeq){{0}}, {x[0]}, {x[1]}, {tw})']
+        if K[r] == TAB:
+            x = V(r)
+            return [f'axn_tlend(&(AxNatSeq){{0}}, {x[0]}, {x[1]}, {tw(r)})']
+        return lent(K[r], V(r)) if has_kind(K[r], TAB) else V(r)
+
+    org = table_origins(f)
 
     def inplace(k):
-        """PUSH/SETX at k may write in place: no other register that may hold a table is live after it."""
-        d = ins[k][2][0]
-        return not any(r != d and K.get(r) == TAB for r in f.live_out[k])
+        """PUSH/SETX at k may write in place: no other register live after it may hold the same table
+        (itself, or in a record or closure): their origins are disjoint (table_origins)."""
+        d, x = ins[k][2][0], ins[k][2][1]
+        mine = org.get(x, set())
+        return not any(r != d and has_kind(K.get(r), TAB) and (not mine or org.get(r, set()) & mine)
+                       for r in f.live_out[k])
     scats = {k: sc for k, sc in scatter_loops(f, by_index, targets).items() if inplace(sc['setx'])} if only is None else {}
+
+    # Tables that die: after instruction k, free the tables of each register whose value dies there, if
+    # no register still live (nor another dying one) may hold one of the same tables. A fresh result
+    # (SEQ, a call) cannot hold them. What is not freed here is freed when the engine next enters.
+    def owned(k):
+        return has_kind(k, TAB) or has_stk(k)
+
+    frees, edge_frees = {}, {}
+    if only is None:
+        for k, (at, e, a) in enumerate(ins):
+            n = e['name']
+            if n in ('RET', 'FAIL', 'JMP', 'JF', 'JT') or k in getattr(f, 'deadclear', ()):
+                continue
+            rd = {r for r, _ in reads(n, a)}
+            d = writes(n, a)
+            out_ = f.live_out[k]
+            dying = [r for r in sorted(rd) if owned(K.get(r)) and (r not in out_ or r == d)]
+            others = [q for q in out_ if owned(K.get(q)) and not (q == d and n in ('SEQ', 'CALL', 'CALLF'))
+                      and q not in dying]
+            keep = []
+            for r in dying:
+                o = org.get(r, set())
+                if not o or any(o & org.get(q, set()) for q in others) or \
+                        any(o & org.get(q, set()) for q in dying if q != r):
+                    continue
+                if r == d and n not in ('SEQ', 'CALL', 'CALLF'):
+                    continue        # rewritten from itself (PUSH, SETX, MOVE): the same table lives on
+                keep.append(r)
+            if keep:
+                frees[k] = keep
+        # and on the edges of a branch: what is live after the branch but not where an edge goes dies on
+        # that edge (a loop's table, once the loop exits)
+        pos_ = {at: k for k, (at, e, a) in enumerate(ins)}
+        live_in = [{r for r, _ in reads(e['name'], a)} | (f.live_out[k] - {writes(e['name'], a)})
+                   for k, (at, e, a) in enumerate(ins)]
+        for k, (at, e, a) in enumerate(ins):
+            n = e['name']
+            if n not in ('JMP', 'JF', 'JT'):
+                continue
+            edges = [('jump', pos_[a[0] if n == 'JMP' else a[1]])] + ([('fall', k + 1)] if n != 'JMP' and k + 1 < len(ins) else [])
+            for kind_, t in edges:
+                there = live_in[t]
+                dying = [r for r in sorted(f.live_out[k]) if owned(K.get(r)) and r not in there]
+                others = [q for q in there if owned(K.get(q))]
+                keep = [r for r in dying if org.get(r) and not any(org[r] & org.get(q, set()) for q in others)
+                        and not any(org[r] & org.get(q, set()) for q in dying if q != r)]
+                if keep:
+                    edge_frees[(k, kind_)] = keep
+
+    def tabslots(r):
+        """The calls that give back what r holds: a table's header, a stack sequence's region."""
+        xs, out_, i = V(r), [], 0
+
+        def walk(k):
+            nonlocal i
+            if k == TAB:
+                out_.append(('axn_tfree', xs[i])); i += 2
+            elif k == STK:
+                out_.append(('axn_sdrop', xs[i])); i += 3
+            elif isinstance(k, tuple) and k[0] == 'rec':
+                for _, v in k[1]:
+                    walk(v)
+            elif isinstance(k, tuple) and k[0] == 'clo':
+                for v in k[2]:
+                    walk(v)
+            else:
+                i += nslots(k)
+        walk(K[r])
+        return out_
 
     def chk(regs):
         return ''.join(f'if (AXN_UNLIKELY(!d{r})) axn_bail(c); ' for r in dict.fromkeys(regs) if r in flagged)
@@ -1130,6 +1290,7 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
     safe = {'ADD': '({} + {})', 'SUB': '({} - {})', 'MUL': '({} * {})', 'IDIV': 'axn_idivp({}, {})',
             'MOD': 'axn_modp({}, {})', 'SHL': 'axn_shlu({}, {})', 'SHR': 'axn_shru({}, {})',
             'NEG': '(-{})', 'ASN': '{}', 'ASU8': '{}'}
+    folded, unused_big = getattr(f, 'folded', {}), getattr(f, 'bigconst', {})
     for k, (at, e, a) in enumerate(ins):
         n = e['name']
         if at in targets:
@@ -1138,13 +1299,18 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             continue
         if k in getattr(f, 'deadclear', ()):
             continue            # a cleared reference: no value, no code
+        if k in unused_big:
+            continue            # a constant beyond int64 that only feeds folded constants
+        if k in folded and n != 'LINT':
+            out.append(f'    {assign(a[0], [c_lit(folded[k])])}   /* {n} of constants, computed exactly */')
+            continue
         if k in fills:
             t, i, nn, sq, x, v, cv, acc, one, kp = fills[k]
             iv, nv, ov = V(i)[0], V(nn)[0], V(one)[0]
             sv, dv = V(sq), V(acc)
             out.append(f'    if ({iv} >= 0 && {iv} < {nv} && {nv} == {sv[2]} && {ov} == 1 && (int64_t)@LEFT@ >= {nv} - {iv}) {{'
                        '   /* a constant comprehension: all its items at once, its steps up front */')
-            out.append(f'        axn_tfill(c, {dv[0]}, {dv[1]}, {c_lit(cv)}, {nv} - {iv}, {tw}, {int(inplace(kp))}, &{dv[0]}, &{dv[1]});')
+            out.append(f'        axn_tfill(c, {dv[0]}, {dv[1]}, {c_lit(cv)}, {nv} - {iv}, {tw(acc)}, {int(inplace(kp))}, &{dv[0]}, &{dv[1]});')
             out.append(f'        @LEFT@ -= {nv} - {iv}; {V(x)[0]} = (int64_t)((uint64_t){sv[0]} + (uint64_t)({nv} - 1) * (uint64_t){sv[1]}); '
                        f'{V(v)[0]} = {c_lit(cv)}; {iv} = {nv};' + ''.join(setd(r) for r in (x, v, acc, i)))
             out.append('    }')
@@ -1161,15 +1327,23 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             sc = scats[k]
             iv, nv, ov, jv, oldv, vv = (V(sc[r])[0] for r in ('i', 'n', 'one', 'j', 'old', 'v'))
             rv, dv = V(sc['rg']), V(sc['tab'])
-            gargs = ', '.join(['c', 'depth + 1'] + V(sc['clo']) + ['o'] + [V(r)[0] for r in sc['args'][1:]])
+            gargs = ', '.join(['c', 'depth + 1'] + lent(K[sc['clo']], V(sc['clo'])) + ['o'] + [V(r)[0] for r in sc['args'][1:]])
             lo = f'(int64_t)((uint64_t){rv[0]} + (uint64_t){iv} * (uint64_t){rv[1]})'
             hi = f'(int64_t)((uint64_t){rv[0]} + (uint64_t)({nv} - 1) * (uint64_t){rv[1]})'
             out.append(f'    if ({iv} >= 0 && {iv} < {nv} && {nv} == {rv[2]} && {ov} == 1 && (int64_t)@LEFT@ / 2 >= {nv} - {iv}'
                        f' && (uint64_t){lo} < (uint64_t){dv[1]} && (uint64_t){hi} < (uint64_t){dv[1]}) {{'
                        '   /* a scatter over a range: both ends checked, so every index is */')
             out.append(f'        unsigned char *d = AXN_TDATA({dv[0]}); int64_t x = {lo}, o = 0, v = 0;')
-            out.append(f'        for (int64_t q = {iv}; q < {nv}; q++, x += {rv[1]}) {{ o = axn_tget(d, x, {tw}); '
-                       f'v = f{sc["g"].index}({gargs}); axn_tput(c, d, x, v, {tw}); }}')
+            loop = ('for (int64_t q = {iv}; q < {nv}; q++, x += {st}) {{ o = axn_tget(d, x, {w}); '
+                    'v = f{g}({gargs}); axn_tput(c, d, x, v, {w}); }}')
+            w0 = tw(sc['tab'])
+            for w in ([w0] if w0 >= 0 else [0, 1, 8]):
+                body = loop.format(iv=iv, nv=nv, st=rv[1], w=w, g=sc['g'].index, gargs=gargs)
+                if w0 >= 0:
+                    out.append(f'        {body}')
+                else:       # the width from the table's header: one loop per width, chosen once
+                    out.append(f'        {"if" if w == 0 else "else if" if w == 1 else "else"}'
+                               f'{f" (AXN_TW({dv[0]}, -1) == {w})" if w != 8 else ""} {{ {body} }}')
             out.append(f'        @LEFT@ -= 2 * ({nv} - {iv}); {jv} = x - {rv[1]}; {oldv} = o; {vv} = v; {iv} = {nv};'
                        + ''.join(setd(sc[r]) for r in ('j', 'old', 'v', 'i')))
             out.append('    }')
@@ -1230,27 +1404,27 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
         elif n == 'CALLF':
             line = call(a[0], by_index[a[1]], [v for r in a[2] for v in A(r)])
         elif n == 'CALL':
-            line = call(a[0], by_index[K[a[1]][1]], V(a[1]) + [v for r in a[2] for v in A(r)])
+            line = call(a[0], by_index[K[a[1]][1]], lent(K[a[1]], V(a[1])) + [v for r in a[2] for v in A(r)])
         elif n == 'SEQ' and K[a[0]] == TAB:
             d = V(a[0])
             vals = ', '.join(V(r)[0] for r in a[1])
             arr = f'(const int64_t[]){{{vals}}}' if a[1] else 'NULL'
-            line = f'axn_tlit(c, {len(a[1])}, {arr}, {tw}, &{d[0]}, &{d[1]});' + setd(a[0])
+            line = f'axn_tlit(c, {len(a[1])}, {arr}, {made(a[0])}, &{d[0]}, &{d[1]});' + setd(a[0])
         elif n == 'SEQ' and K[a[0]] == RNG:
             line = assign(a[0], ['0', '1', '0'])     # [] where ranges flow: the empty range
         elif n == 'PUSH':
             d, x = V(a[0]), V(a[1])
-            line = (f'axn_tpush(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw}, {int(inplace(k))}, &{d[0]}, &{d[1]});'
+            line = (f'axn_tpush(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw(a[1])}, {int(inplace(k))}, &{d[0]}, &{d[1]});'
                     + setd(a[0]))
         elif n == 'SETX':
             d, x = V(a[0]), V(a[1])
-            line = (f'axn_tset(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {V(a[3])[0]}, {tw}, {int(inplace(k))}, '
+            line = (f'axn_tset(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {V(a[3])[0]}, {tw(a[1])}, {int(inplace(k))}, '
                     f'&{d[0]}, &{d[1]});' + setd(a[0]))
         elif n == 'LEN' and K[a[1]] == TAB:
             line = assign(a[0], [V(a[1])[1]])
         elif n == 'IDX' and K[a[1]] == TAB:
             x = V(a[1])
-            line = assign(a[0], [f'axn_tidx(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw})'])
+            line = assign(a[0], [f'axn_tidx(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw(a[1])})'])
         elif n == 'RANGE':
             d = V(a[0])
             line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
@@ -1292,8 +1466,10 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
         elif n in ('JMP', 'JF', 'JT'):
             tgt = a[0] if n == 'JMP' else a[1]
             back = 'AXN_STEP(c); ' if tgt < at else ''
-            go = f'{{ {back}goto L{tgt}; }}'
-            line = go if n == 'JMP' else f'if ({"!" if n == "JF" else ""}{V(a[0])[0]}) {go}'
+            jf = ''.join(f'{fn}({x}); ' for r in edge_frees.get((k, 'jump'), ()) for fn, x in tabslots(r))
+            ff = ''.join(f' {fn}({x});' for r in edge_frees.get((k, 'fall'), ()) for fn, x in tabslots(r))
+            go = f'{{ {jf}{back}goto L{tgt}; }}'
+            line = go if n == 'JMP' else f'if ({"!" if n == "JF" else ""}{V(a[0])[0]}) {go}{ff}'
         elif n == 'RET':
             vals, ty = V(a[0]), ctype(f.ret)
             if len(vals) == 0:
@@ -1306,6 +1482,11 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             line = 'axn_bail(c);'
         else:
             raise AssertionError(n)
+        if k in frees:
+            zs = [x for r in frees[k] for x in tabslots(r)]
+            hold = ' '.join(f'int64_t z{j} = {x};' for j, (fn, x) in enumerate(zs))
+            done = ' '.join(f'{fn}(z{j});' for j, (fn, x) in enumerate(zs))
+            line = f'{{ {hold} {line} {done} }}'
         out.append(f'    {pre}{line}')
     out.append('}')
     if only is None and not sites and not usites and any('AXN_STEP(c)' in x for x in out):
@@ -1458,7 +1639,7 @@ def generate(data):
         if f.cloned:
             parts.append(signature(f).replace(f' f{f.index}(', f' f{f.index}_s(').replace('AXN_INLINE', 'static') + ';')
     kind = {I: 'i', B: 'b', SEQK: 's', RNG: 'r'}
-    stk = any(has_stk(k) or k == TAB for f in native for k in f.regkind.values())
+    stk = any(has_stk(k) or has_kind(k, TAB) for f in native for k in f.regkind.values())
     rows = []
     extra = []
     bodies = {f.index: gen_function(f, by_index, consts, extra) for f in native}

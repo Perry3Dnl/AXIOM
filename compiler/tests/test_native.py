@@ -337,6 +337,21 @@ shared(n:N) : N =
   sum(t) * 1000 + sum(u)
 oob(n:N) : I = (t = scatter([1 | i <- 0..n], 2..3, (t, i) -> 0..(n + i) by i, (old, i) -> 0); sum(t)) ? !Oob -> 0 - 1 | v -> v
 main = >Out enc(Json, [marks(10, 1), marks(10, 30), marks(40, 7), neg(30), shared(50), oob(20)])''', 1, None),
+    # tables that leave a function: in a fold's record state, returned, captured by a closure; two
+    # fields or a closure holding the same table keep it from being written in place; tables and stack
+    # sequences freed where they die; arithmetic on constants beyond int64 folded exactly (-2^63)
+    ('tables-escape-free-fold', '''
+mk(n:N) : Seq[N] = [i * i | i <- 0..n]
+step(s, g) = (t = scatter([0 | i <- 0..9], 0..len(s.o) - 1, (t, q) -> [(s.o[q as N] + g) % 10], (v, q) -> v + 1);
+  {c: s.c + sum(t), o: [x + 1 | x <- s.o]})
+walk(n:N) : N = (r = fold({c: 0, o: mk(n)}, 0..n, step); r.c * 1000 + sum(r.o))
+twice(n:N) : N = (t = mk(n); r = {a: t, b: t}; u = scatter(r.a, 0..n, (t, i) -> [i], (v, i) -> 7); sum(r.b) * 1000 + sum(u))
+keep(n:N) : N = (t = mk(n); f = i -> t[i as N]; u = scatter(t, 0..n, (t, i) -> [i], (v, i) -> 0); f(n) * 1000 + sum(u))
+pick(n:N) : N = sum([p | q <- 0..n, p <- [q * 2], p >= 3])
+low(b:N) : I = b == 63 ? true -> 0 - shl(1, 63) | false -> shl(1, b)
+big(k:N) : I = (shl(1, 64) - shl(1, 63)) - shl(1, 62) + k
+over(k:N) : I = shl(1, 63) + k - k
+main = >Out enc(Json, [walk(5), walk(20), twice(6), keep(6), pick(10), low(63), low(5), big(3), over(1) ? !_ -> 0 | v -> v - 1])''', 1, None),
 ]
 
 
