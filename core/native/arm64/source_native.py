@@ -226,6 +226,8 @@ class Native:
             slot=self.alloc();c.store(13,slot);c.mov(9,1);c.store(9,slot+8)
             return Value("q",Fraction(int(a.value)//int(b.value) if op=="//" else int(a.value)%int(b.value)),slot)
         if a.limit is None and (b is None or b.limit is None) and op not in ("//","%"):
+            # Preserve the rational path for static metadata: legacy branch
+            # joins can carry a representative rather than a proven value.
             return self.rational_arithmetic(op,a,b)
         aa=self.int_bound(a);bb=self.int_bound(b) if b is not None else 0
         direct.need(op in ("+","-","*","neg","//","%"),"unsupported bounded integer operator")
