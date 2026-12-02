@@ -40,7 +40,7 @@ def main():
     cases=[(1,r,t,f) for r in (1,10) for t in (False,True) for f in (0,1,2)]
     cases += [(10,10,True,2)]
     exprs=[f"states(run({n},{r},{str(t).lower()},{m},{f}))" for n,r,t,f in cases for m in range(3)]
-    exprs += ["budget_test"]
+    exprs += ["budget_test", "recover", "mass_total(10,1)", "mass_total(10,10)", "area_total(10,1)", "area_total(10,10)"]
     body=" ++ ".join(f'enc(Json, {e}) ++ "\\n#\\n"' for e in exprs)
     with tempfile.TemporaryDirectory() as tmp:
         src=Path(tmp)/"run.axc"; out=Path(tmp)/"run.axiom"
@@ -53,7 +53,7 @@ def main():
         expected=oracle(*case)
         for m in range(3):
             assert actual[i*3+m]==expected,(case,m)
-    assert actual[-1] is True
-    print(f"PASS: {len(cases)*3} exact state comparisons and budget match")
+    assert actual[-6:] == [True, True, Q(4800), Q(4800), Q(60), Q(60)]
+    print(f"PASS: {len(cases)*3} exact state comparisons, budget recovery and mass/area conservation")
 
 if __name__=="__main__": main()

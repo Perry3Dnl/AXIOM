@@ -28,12 +28,13 @@ weights(r:N) = r == 1 ? true -> [{u:1/3,v:1/3,w:1/3}] | false ->
 scene(n:N,r:N,tilted:B) : Seq[Point] = (
   need n > 0 !Range;
   need r == 1 or r == 10 !Range;
+  s = make_static(r,800/1,1/10,tilted ? true -> 0/1 | false -> 1/1);
+  ws = weights(r);
   [(
     y = (i % 5 - 2)/1;
-    s = make_static(r,800/1,1/10,tilted ? true -> 0/1 | false -> 1/1);
     {s:s,state:{p:{x:3*b.v,y:y+(tilted ? true -> 4*b.w | false -> 0/1),z:tilted ? true -> 0/1 | false -> 4*b.w},
       v:{x:1/10,y:-1/10,z:0/1}}}
-  ) | i <- 0..n-1, b <- weights(r)]
+  ) | i <- 0..n-1, b <- ws]
 )
 accel(s:Static,t:State,mode:N) : Vec = (
   v = t.v; y = t.p.y;
@@ -62,3 +63,9 @@ run(n:N,r:N,tilted:B,mode:N,frames:N) : Seq[Point] =
   fold(scene(n,r,tilted),1..frames,(ps,i) -> step(ps,mode))
 states(ps:Seq[Point]) : Seq[State] = [p.state | p <- ps]
 budget_test = budget({steps:1},() -> run(10,10,true,2,2)) ? !Budget -> true | _ -> false
+
+# Verify initial material allocation without aggregating dynamic rationals.
+mass_total(n:N,r:N) = fold(0/1,scene(n,r,false),(a,p) -> a+p.s.m)
+area_total(n:N,r:N) = fold(0/1,scene(n,r,false),(a,p) -> a+p.s.area)
+# Budget failure must be matchable, and a fresh computation must remain usable.
+recover = budget_test and mass_total(1,10) == 480
