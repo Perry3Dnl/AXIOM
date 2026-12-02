@@ -20,6 +20,7 @@ class Value:
     kind: str
     value: object
     slot: int = -1
+    limit: tuple = None  # optional conservative (absolute numerator, denominator) bounds
 
 class Machine(direct.Code):
     def stack_address(self,reg,offset):
@@ -92,13 +93,13 @@ class Native:
     def fresh(self,v):
         if v.kind=="r":return Value("r",{k:self.fresh(x) for k,x in v.value.items()})
         if v.kind=="s":return Value("s",[self.fresh(x) for x in v.value])
-        return Value(v.kind,v.value,self.alloc())
+        return Value(v.kind,v.value,self.alloc(),v.limit)
     def metadata(self,target,actual):
         if target.kind=="r":
             return Value("r",{k:self.metadata(x,actual.value[k]) for k,x in target.value.items()})
         if target.kind=="s":
             return Value("s",[self.metadata(x,y) for x,y in zip(target.value,actual.value)])
-        return Value(target.kind,actual.value,target.slot)
+        return Value(target.kind,actual.value,target.slot,actual.limit)
 
     def arithmetic(self,op,a,b=None):
         direct.need(a.kind=="q" and (b is None or b.kind=="q"),"native numeric operands required")
@@ -113,6 +114,17 @@ class Native:
         elif op=="/":terms=[];n=an*bd;d=ad*bn
         elif op=="neg":terms=[];n=-an;d=ad
         else:raise direct.CompileError("unsupported native numeric operator "+op)
+        bounds=None
+        if a.limit is not None or (b is not None and b.limit is not None):
+            aa=a.limit if a.limit is not None else (abs(an),ad)
+            bb=b.limit if b is not None and b.limit is not None else (abs(bn),bd)
+            direct.need(op!="/" or b.limit is None,"dynamic native divisors unsupported")
+            if op in ("+","-"):bounds=(aa[0]*bb[1]+bb[0]*aa[1],aa[1]*bb[1])
+            elif op=="*":bounds=(aa[0]*bb[0],aa[1]*bb[1])
+            elif op=="/":bounds=(aa[0]*bb[1],aa[1]*bb[0])
+            else:bounds=aa
+            direct.need(bounds[0]<=direct.MAX_I and 0<bounds[1]<=direct.MAX_I,
+                        "dynamic exact intermediate exceeds native scalar range")
         for x in terms+[n]:
             direct.need(direct.MIN_I<=x<=direct.MAX_I,"exact intermediate outside native scalar range")
         direct.need(0<abs(d)<=direct.MAX_I,"exact denominator outside native scalar range")
@@ -132,9 +144,10 @@ class Native:
             else:mul(9,9,12);mul(10,10,11)
         direct.normalize(c,self.label())
         slot=self.alloc();c.store(9,slot);c.store(10,slot+8)
-        return Value("q",Fraction(n,d),slot)
+        return Value("q",Fraction(n,d),slot,bounds)
 
     def compare(self,op,a,b):
+        direct.need(a.limit is None and b.limit is None,"dynamic native comparisons unsupported")
         direct.need(a.kind==b.kind and a.kind in ("q","b"),"native comparison kinds")
         c=self.c
         c.load(9,a.slot);c.load(10,b.slot)
