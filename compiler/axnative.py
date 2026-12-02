@@ -23,6 +23,7 @@ A function is translated only if a type analysis of its bytecode proves the kind
 reads; anything else (text, general sequences, effects, failure matching, calls into interpreted
 functions) keeps it interpreted. Library format: axiom_adapter/axiom_native.h.
 """
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -52,7 +53,7 @@ STK = ('stk',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN',
+                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT'}
 
@@ -175,7 +176,7 @@ def reads(name, a):
         return [(a[1], I), (a[2], I)]
     if name == 'POWMOD':
         return [(a[1], I), (a[2], I), (a[3], I)]
-    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
+    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN', 'ISQRT'):
         return [(a[1], I)]
     if name == 'EQ':
         return [(a[1], None), (a[2], None)]
@@ -251,10 +252,12 @@ static AXN_NORETURN void axn_bail(AxNatCtx *c) { longjmp(c->bail, 1); }
    check bails. Checks sit where execution can repeat: every backward jump, the entry of every function
    on a call cycle, and every return to the engine or to a parallel sum. Between two checks a call runs
    a bounded acyclic path, so the overshoot is bounded and every run that takes more steps than the
-   budget allows still bails (and the interpreter reruns it, counting and stopping exactly where the
-   budget ends). A run that returns has taken exactly c->left fewer steps, as before. */
-#define AXN_LEFT_MAX ((uint64_t)1 << 62)
-#define AXN_CHECK(c) do { if (AXN_UNLIKELY((int64_t)(c)->left < 0)) axn_bail(c); } while (0)
+   budget allows still stops at a check (and the engine fails the budget there, as the interpreter
+   would at exactly the step where it ends). A run that returns has taken exactly c->left fewer steps, as before. */
+/* Out of steps at a check, with nothing failed on the way: the interpreter would take the same steps,
+   so the engine fails the budget itself (AXN_STEPS_OUT, axiom_native.h) instead of rerunning. */
+static AXN_NORETURN void axn_steps_out(AxNatCtx *c) { longjmp(c->bail, AXN_STEPS_OUT); }
+#define AXN_CHECK(c) do { if (AXN_UNLIKELY((int64_t)(c)->left < 0)) axn_steps_out(c); } while (0)
 /* A function entry is a step, taken by the caller just before the call: unchecked. */
 #define AXN_TICK(c) ((void)((c)->left--))
 /* Entry of a function on a call cycle: depth, which also bounds the stack (see axn_room), and the steps
@@ -274,7 +277,7 @@ static void axn_room(AxNatCtx *c) {
     if (room < (uintptr_t)(c->max_depth - c->depth)) c->max_depth = c->depth + (uint32_t)room;
 }
 /* A backward jump is a step, and checked. */
-#define AXN_STEP(c) do { if (AXN_UNLIKELY((int64_t)--(c)->left < 0)) axn_bail(c); } while (0)
+#define AXN_STEP(c) do { if (AXN_UNLIKELY((int64_t)--(c)->left < 0)) axn_steps_out(c); } while (0)
 
 static inline int64_t axn_add(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_ADD(a, b, &r))) axn_bail(c); return r; }
 static inline int64_t axn_sub(AxNatCtx *c, int64_t a, int64_t b) { int64_t r; if (AXN_UNLIKELY(AXN_SUB(a, b, &r))) axn_bail(c); return r; }
@@ -447,18 +450,25 @@ static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2)
     if (AXN_UNLIKELY(!axn_sok((const AxnRegion *)(intptr_t)x0, x1, (uint64_t)x2))) axn_bail(c);
     return x1;
 }
+/* The two counters every thread writes get their own cache lines, away from the fields every thread
+   only reads, so a claim does not make the other processors reload the item description. */
 typedef struct {
     AxNatCtx base; uint32_t depth; axn_item_fn fn; const int64_t *caps;
     int64_t first, step, count;
-    volatile long next, failed;
+    long chunk;                      /* items per claim */
+    char pad0[64];
+    volatile long next;
+    char pad1[64 - sizeof(long)];
+    volatile long failed;
+    char pad2[64 - sizeof(long)];
 } AxnPar;
 typedef struct { AxnPar *p; int64_t sum; uint64_t steps; } AxnPart;
 
 static long axn_par_next(AxnPar *p) {
 #if defined(_WIN32)
-    return InterlockedIncrement(&p->next) - 1;
+    return InterlockedExchangeAdd(&p->next, p->chunk);
 #else
-    return __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+    return __atomic_fetch_add(&p->next, p->chunk, __ATOMIC_RELAXED);
 #endif
 }
 static void axn_par_fail(AxnPar *p) {
@@ -478,19 +488,23 @@ static int axn_par_failed(AxnPar *p) {
 static void axn_par_work(AxnPart *w) {
     AxnPar *p = w->p;
     AxNatCtx c = p->base;            /* own budget copy and bail point */
-    volatile int64_t sum = 0;
-    volatile uint64_t items = 0;
+    /* sum and items are not read after a bail (the part is then dropped), so they need not be volatile */
+    int64_t sum = 0;
+    uint64_t items = 0;
     axn_in_par = 1;
     if (setjmp(c.bail)) { axn_par_fail(p); w->sum = 0; w->steps = 0; return; }
+    const int64_t first = p->first, step = p->step, count = p->count;
+    axn_item_fn fn = p->fn;
     for (;;) {
         if (axn_par_failed(p)) break;
-        long i = axn_par_next(p);
-        if (i >= p->count) break;
-        int64_t t = p->fn(&c, p->depth, p->caps, (int64_t)((uint64_t)p->first + (uint64_t)i * (uint64_t)p->step));
-        int64_t r;
-        if (AXN_UNLIKELY(AXN_ADD(sum, t, &r))) axn_bail(&c);
-        sum = r;
-        items++;
+        long i = axn_par_next(p);    /* claims items i .. i + chunk - 1 */
+        if (i >= count) break;
+        long end = count - i < p->chunk ? (long)count : i + p->chunk;
+        items += (uint64_t)(end - i);
+        for (; i < end; i++) {
+            int64_t t = fn(&c, p->depth, p->caps, (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step));
+            if (AXN_UNLIKELY(AXN_ADD(sum, t, &sum))) axn_bail(&c);
+        }
     }
     w->sum = sum;
     w->steps = (p->base.left - c.left) + items;   /* the terms' steps, and one backward jump per item */
@@ -537,6 +551,10 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     p.base = *c; p.depth = depth; p.fn = fn; p.caps = caps;
     p.first = (int64_t)((uint64_t)first + (uint64_t)i * (uint64_t)step); p.step = step; p.count = count - i;
     p.next = 0; p.failed = 0;
+    /* about 32 claims per thread: cheap items are not one shared write each, and uneven items still
+       spread (a range of fewer than 32 items per thread is claimed one by one) */
+    p.chunk = (long)(p.count / ((int64_t)nt * 32));
+    if (p.chunk < 1) p.chunk = 1;
     AxnPart parts[256];
     for (int t = 0; t < nt; t++) { parts[t].p = &p; parts[t].sum = 0; parts[t].steps = 0; }
     /* each thread may go as deep as this one could, with frames of at most AXN_MAX_FRAME bytes */
@@ -572,7 +590,8 @@ static int64_t axn_par_sum(AxNatCtx *c, uint32_t depth, axn_item_fn fn, const in
     uint64_t steps = 0;
     for (int t = 0; t < started; t++) {
         sum = axn_add(c, sum, parts[t].sum);
-        if (parts[t].steps > c->left - steps) axn_bail(c);   /* more steps than the budget allows */
+        /* every item ran without failure, so the interpreter would too, and run out of steps */
+        if (parts[t].steps > c->left - steps) axn_steps_out(c);
         steps += parts[t].steps;
     }
     c->left -= steps;
@@ -601,6 +620,36 @@ static inline int64_t axn_powmod(AxNatCtx *c, int64_t b, int64_t e, int64_t m) {
     uint64_t r = 1 % M, k = (uint64_t)e;
     for (; k; k >>= 1) { if (k & 1) r = axn_mulmod(r, x, M); x = axn_mulmod(x, x, M); }
     return (int64_t)r;
+}
+/* isqrt(n): the largest r with r * r <= n, for n >= 0, as the engine's ax_isqrt64. n < 0 (not N): bail. */
+static inline int64_t axn_isqrt(AxNatCtx *c, int64_t a) {
+    if (AXN_UNLIKELY(a < 0)) axn_bail(c);
+    uint64_t n = (uint64_t)a;
+    if (n < 2) return a;
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(AX_NO_HW_SQRT)
+    /* The processor's square root instruction gives a guess within 1 of the answer (the double is
+       rounded twice); the two loops then make it exact, whatever the guess was. */
+    double d = (double)n, s;
+#if defined(__x86_64__)
+    __asm__("sqrtsd %1, %0" : "=x"(s) : "x"(d));
+#else
+    __asm__("fsqrt %d0, %d1" : "=w"(s) : "w"(d));
+#endif
+    uint64_t r = s >= 4294967295.0 ? 4294967295u : (uint64_t)s;   /* floor(sqrt(n)) < 2^32 */
+    while (r * r > n) r--;
+    while (r < 4294967295u && (r + 1) * (r + 1) <= n) r++;
+    return (int64_t)r;
+#else
+    /* Newton from above, integers only */
+    unsigned bits = 0; uint64_t u = n;
+    while (u) { ++bits; u >>= 1; }
+    uint64_t x = (uint64_t)1 << ((bits + 1) / 2);
+    for (;;) {
+        uint64_t y = (x + n / x) / 2;
+        if (y >= x) return (int64_t)x;
+        x = y;
+    }
+#endif
 }
 /* bitlen(n): binary digits of n >= 0, bitlen(0) = 0. n < 0 (not N): bail. */
 static inline int64_t axn_bitlen(AxNatCtx *c, int64_t a) {
@@ -812,7 +861,7 @@ class Analysis:
                         need_def.add(reg)
             out = None
             kind = lambda r: st[r][0]
-            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN'):
+            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -1122,6 +1171,9 @@ class Ranges:
             elif n == 'RANGE':
                 lo, st_ = g1(a[1]), g1(a[3])
                 res = [lo, None if st_ is None else (max(st_[0], 1), max(st_[1], 1)), (0, MAX_SEQ)]
+            elif n == 'ISQRT':
+                x = g1(a[1])
+                res = [None if x is None else (math.isqrt(max(x[0], 0)), math.isqrt(max(x[1], 0)))]
             elif n == 'LEN':
                 res = [(0, MAX_SEQ)]
             elif n == 'IDX':
@@ -1639,6 +1691,8 @@ def gen_function(f, by_index, consts, extra=None):
             line = assign(a[0], ['1' if a[1] else '0'])
         elif n == 'BITLEN':
             line = assign(a[0], [f'axn_bitlen(c, {V(a[1])[0]})'])
+        elif n == 'ISQRT':
+            line = assign(a[0], [f'axn_isqrt(c, {V(a[1])[0]})'])
         elif n == 'POWMOD':
             line = assign(a[0], [f'axn_powmod(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]})'])
         elif n in binop:

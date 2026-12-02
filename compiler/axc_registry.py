@@ -82,6 +82,7 @@ OPS = {
     'DHCONN': (79, 'rrr'),
     'DHSERVE': (80, 'rr'),
     'DHANSWER': (81, 'rrrrrr'),
+    'ISQRT': (83, 'rr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -96,7 +97,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = '5a5f89f59496ce4389657f63b28bba84f9a25cf317857daf1655c96929ed842a'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -123,6 +124,7 @@ BUILTINS = frozenset({
     'amend',
     'band',
     'bitlen',
+    'isqrt',
     'bor',
     'budget',
     'cost',
@@ -163,6 +165,7 @@ BUILTIN_SIGS = {
     'amend': ('amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}', ('Oob',), (), 'fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)'),
     'band': ('band(a:I, b:I) : I', (), (), "bitwise and, infinite two's complement (-1 is all ones); N if a or b is N"),
     'bitlen': ('bitlen(n:N) : N', (), (), "number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n"),
+    'isqrt': ('isqrt(n:N) : N', (), (), "exact integer square root: the largest r with r * r <= n (Python's math.isqrt); r <= n"),
     'bor': ('bor(a:I, b:I) : I', (), (), "bitwise or, infinite two's complement; N if both are N"),
     'budget': ('budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T', ('Budget',), (), 'with ms: also !Deny and @Clock'),
     'cost': ('cost(f:() -> T) : {value: T, steps: N, cells: N}', (), (), 'F and E of f; steps and peak cells as budget counts them'),

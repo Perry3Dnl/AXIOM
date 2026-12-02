@@ -87,9 +87,10 @@ static const char *const SPEC[] = {
     [79] = "rrr",        /* DHCONN (provisional, claude/project-thread-yt6ncd) */
     [80] = "rr",         /* DHSERVE (provisional, claude/project-thread-yt6ncd) */
     [81] = "rrrrrr",     /* DHANSWER (provisional, claude/project-thread-yt6ncd) */
+    [83] = "rr",         /* ISQRT (provisional, claude/project-thread-ipvbil) */
 };
 
-#define AX_REG_OPCODE_LIMIT 82u
+#define AX_REG_OPCODE_LIMIT 84u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {

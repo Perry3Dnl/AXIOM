@@ -1,6 +1,3 @@
-isqrt(n:N) : N =
-  until(x -> (x+1)*(x+1)>n, x -> x+1, 0, n)
-
 dense(n:N) : N =
   n < 2 ? true -> 0 | false -> (
     t = scatter([1 | i<-0..n],2..isqrt(n),

@@ -162,7 +162,12 @@ static FnObj *new_fn(size_t n) {
 /* ---------------------------------------------------------------- VM state */
 /* X_BUDGET: budget vm->budget_owner ran out; it unwinds (no handler inside can catch it) to that
    budget's BUDGET instruction, which turns it into the semantic failure !Budget. */
-typedef enum { X_OK, X_FAIL, X_ENV, X_BUDGET } Exit;   /* semantic failure (vm->failure) / environmental (vm->env) */
+typedef enum { X_OK, X_FAIL, X_ENV, X_BUDGET } Exit;
+/* After a native call bails, the next 2^b entries of that function are interpreted (b = its bails so
+   far, at most 30), then native code is tried again. A function whose calls keep bailing costs one
+   wasted attempt per doubling; one whose large calls bail (a result beyond int64) while its smaller
+   calls fit keeps running those natively, also inside the interpreted large call. */
+typedef struct { uint32_t skip; uint8_t bails; } NatGate;   /* semantic failure (vm->failure) / environmental (vm->env) */
 enum { F_DIV0=1, F_OOB, F_PARSE, F_RANGE, F_EMPTY, F_BOUND, F_DENY, F_IO, F_PENDING, F_BUDGET };
 /* Budgets (BUDGETS.md). Steps are counted at every function entry and every backward jump; the clock
    is read only when a time budget is active and the global step count is a multiple of CLOCK_EVERY,
@@ -201,7 +206,7 @@ typedef struct {
     uintptr_t stack_base;
     Budget bud[MAX_BUDGETS]; int nbud, ntime, budget_owner;
     uint64_t steps, step_cap, next_check;   /* step_cap: tightest active step budget */
-    const AxNatFn **natfn; unsigned char *natoff;   /* native realization per function (axiom_native.h) */
+    const AxNatFn **natfn; NatGate *natgate;   /* native realization per function (axiom_native.h) */
     AxNatCtx nat;
     bool fuse, fill;
     RegChunk *frames;
@@ -1355,64 +1360,79 @@ static bool merge_sort(Pair *a, Pair *tmp, size_t n, bool *ok) {
 #define SET(d, v) do { Val nv__=(v); release(R(d)); R(d)=nv__; } while (0)
 /* ---------------------------------------------------------------- native realization */
 /* A native function runs instead of the interpreter when its arguments have the kinds it was compiled
-   for. If it bails (a result beyond int64, a failure, a limit, a budget check), nothing it did is kept:
-   steps and depth are as before, and the interpreter runs the same call from its start, which yields
-   the exact outcome. After a bail the function is not entered natively again in this run, so a call
-   that keeps bailing costs at most one wasted native attempt per function. */
+   for. If it bails (a result beyond int64, a failure, a limit), nothing it did is kept: steps and depth
+   are as before, and the interpreter runs the same call from its start, which yields the exact outcome.
+   After a bail the function's next entries are interpreted for a while (NatGate). Running out of steps
+   is not a bail: see NAT_STEPS_OUT. */
 static const AxNatModule *g_native;
-static uint64_t nat_entries, nat_bails;
+static uint64_t nat_entries, nat_bails, nat_budget_outs;
 void ax_native_attach(const AxNatModule *module) { g_native=module; }
 int ax_native_matches(const AxNatModule *m, const unsigned char *program, size_t length) {
     return m && m->abi==AXN_ABI && m->program_length==length && !memcmp(m->program,program,length);
 }
 void ax_native_stats(uint64_t *entries, uint64_t *bails) { *entries=nat_entries; *bails=nat_bails; }
+void ax_native_budget_stats(uint64_t *outs) { *outs=nat_budget_outs; }
 enum { NAT_MAX_PARAMS = 64 };
 static SeqObj *range_seq(int64_t lo, int64_t step, uint64_t count);
-static bool native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
+/* NAT_INTERPRET: run the call in the interpreter; NAT_DONE: *ret holds the result; NAT_STEPS_OUT: the
+   call takes more steps than the engine allows before its next check (see below). */
+enum { NAT_INTERPRET, NAT_DONE, NAT_STEPS_OUT };
+static int native_call(VM *vm, uint32_t fi, const Val *args, Val *ret) {
     const AxNatFn *nf=vm->natfn[fi];
     /* Native records, closures and ranges allocate nothing; while cells are observed (cost(), a cells
        budget), a function the interpreter would allocate in is interpreted, so the counts agree. */
-    if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return false;
+    if ((nf->flags&AXN_ALLOCATES) && (track_depth || cell_cap!=INT64_MAX)) return NAT_INTERPRET;
     int64_t a[NAT_MAX_PARAMS];
     AxNatSeq sq[NAT_MAX_PARAMS];
     for (uint32_t i=0;i<nf->nparams;i++) {
         char k=nf->params[i];
-        if (k=='b') { if (args[i].k!=K_BOOL) return false; a[i]=args[i].u.b; }
+        if (k=='b') { if (args[i].k!=K_BOOL) return NAT_INTERPRET; a[i]=args[i].u.b; }
         else if (k=='x') a[i]=0;
         else if (k=='s') {
             /* Borrowed for the call: the caller's registers keep the table alive, and native code
                neither writes nor allocates, so it cannot change while native code reads it. */
             const SeqObj *s=as_seq(args[i]);
-            if (!s) return false;
+            if (!s) return NAT_INTERPRET;
             AxNatSeq *d=&sq[i]; memset(d,0,sizeof *d); d->n=s->n;
             switch (s->storage) {
             case SEQ_U8: d->layout=AXN_SEQ_U8; d->data=s->packed; break;
             case SEQ_I64: d->layout=AXN_SEQ_I64; d->data=s->packed; break;
             case SEQ_BIT: d->layout=AXN_SEQ_BIT; d->data=s->packed; break;
             case SEQ_RANGE: d->layout=AXN_SEQ_RANGE; d->lo=s->lo; d->step=s->step; break;
-            default: return false;   /* generic slots: interpreted */
+            default: return NAT_INTERPRET;   /* generic slots: interpreted */
             }
             a[i]=(int64_t)(intptr_t)d;
         }
-        else { if (args[i].k!=K_INT) return false; a[i]=args[i].u.i; }
+        else { if (args[i].k!=K_INT) return NAT_INTERPRET; a[i]=args[i].u.i; }
     }
     AxNatCtx *c=&vm->nat;
-    if (vm->next_check<=vm->steps) return false;
+    if (vm->next_check<=vm->steps) return NAT_INTERPRET;
     c->left=vm->next_check-1-vm->steps; c->depth=(uint32_t)vm->depth; c->max_depth=MAX_DEPTH;
     c->stack_limit = vm->stack_base>STACK_BUDGET ? vm->stack_base-STACK_BUDGET : 0;
     nat_entries++;
-    if (setjmp(c->bail)) { nat_bails++; vm->natoff[fi]=1; return false; }
+    /* AXN_STEPS_OUT: native code ran past its last allowed step with no failure on the way, so the
+       interpreter would run the same steps and stop at the engine's next check. Unless the wrapper set
+       budget aside (more than 2^62 steps left: no real budget is near), that is the check that ends it. */
+    uint64_t left0=c->left;
+    int how=setjmp(c->bail);
+    if (how==AXN_STEPS_OUT && left0<=AXN_LEFT_MAX) return NAT_STEPS_OUT;
+    if (how) {
+        NatGate *g=&vm->natgate[fi];
+        nat_bails++; if (g->bails<30) g->bails++;
+        g->skip=(uint32_t)1<<g->bails;
+        return NAT_INTERPRET;
+    }
     int64_t r=nf->entry(c,a);
     if (nf->result=='r') {
         /* The interpreter would build this same range (RANGE): same storage, same cells. If that
            allocation fails, nothing is kept and the interpreter runs the call (and meets it itself). */
-        if (c->out[2]<0 || (uint64_t)c->out[2]>MAX_SEQ) return false;
+        if (c->out[2]<0 || (uint64_t)c->out[2]>MAX_SEQ) return NAT_INTERPRET;
         SeqObj *s=range_seq(c->out[0],c->out[1],(uint64_t)c->out[2]);
-        if (!s) return false;
+        if (!s) return NAT_INTERPRET;
         *ret=seq_val(s);
     } else *ret = nf->result=='b' ? mk_bool(r!=0) : mk_int(r);
     vm->steps=vm->next_check-1-c->left;
-    return true;
+    return NAT_DONE;
 }
 
 /* Run a proven scalar loop from a backedge. All register effects are restored, including the
@@ -1562,8 +1582,19 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
     const Func *f=&vm->funcs[fi];
     if (nargs!=f->nparams) return bad_type(vm);
     /* Time budgets read the clock every CLOCK_EVERY steps, which native code would keep bailing on. */
-    if (vm->natfn && vm->natfn[fi] && !vm->natoff[fi] && !vm->ntime && vm->stack_base
-        && native_call(vm,fi,args,ret)) return X_OK;
+    if (vm->natfn && vm->natfn[fi] && !vm->ntime && vm->stack_base
+        && (!vm->natgate[fi].skip || (vm->natgate[fi].skip--, false))) {
+        uint64_t steps0=vm->steps;
+        int nr=native_call(vm,fi,args,ret);
+        if (nr==NAT_DONE) return X_OK;
+        if (nr==NAT_STEPS_OUT) {
+            /* the step that reaches the next check, as STEP takes it; tick finds the budget that ran out */
+            vm->steps=vm->next_check;
+            Exit x=tick(vm);
+            if (x!=X_OK) { nat_budget_outs++; return x; }
+            vm->steps=steps0; budget_caps(vm);     /* not expected: interpret the call instead */
+        }
+    }
     char marker; uintptr_t here=(uintptr_t)&marker;
     if (!vm->stack_base) vm->stack_base=here;
     if ((vm->stack_base>here ? vm->stack_base-here : here-vm->stack_base) > STACK_BUDGET) return env(vm,AX_RUN_LIMIT);
@@ -1831,6 +1862,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (va.k==K_INT) { uint64_t u=(uint64_t)va.u.i; while (u) { ++r; u>>=1; } }
                    else r=(int64_t)axb_bit_length(&((BigObj*)va.u.o)->v);   /* below 2^32 * 32: fits */
                    SET(d,mk_int(r)); break; }
+        case 83: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* ISQRT: floor(sqrt(n)) for n >= 0 */
+                   if (!is_intv(va)) { x=bad_type(vm); goto out; }
+                   bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
+                   if (aneg) { x=bad_type(vm); goto out; }               /* the checker requires n : N */
+                   if (va.k==K_INT) { SET(d,mk_int((int64_t)ax_isqrt64((uint64_t)va.u.i))); break; }
+                   AxBig rb; Val v=unit();
+                   if (!axb_isqrt(&rb,&((BigObj*)va.u.o)->v) || !int_result(&rb,&v)) { x=oom(vm); goto out; }
+                   SET(d,v); break; }
         case 74: { uint64_t d=rd(&pc), a=rd(&pc), lo=rd(&pc), hi=rd(&pc); SeqObj *p=as_seq(R(a));   /* slice(xs, a, b) */
                    Val vl=R(lo), vh=R(hi);
                    if (!p || !is_intv(vl) || !is_intv(vh)) { x=bad_type(vm); goto out; }
@@ -2379,10 +2418,10 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
         if (!validate_func(&vm,&vm.funcs[i])) goto done;
     }
     /* Validated: attach the native realization made from exactly these bytes, if any. */
-    nat_entries=nat_bails=0;
+    nat_entries=nat_bails=nat_budget_outs=0;
     if (g_native && ax_native_matches(g_native,program,length) && g_native->nfn) {
-        vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natoff=calloc(vm.nfunc,1);
-        if (!vm.natfn||!vm.natoff) { free(vm.natfn); free(vm.natoff); vm.natfn=NULL; vm.natoff=NULL; }
+        vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natgate=calloc(vm.nfunc,sizeof *vm.natgate);
+        if (!vm.natfn||!vm.natgate) { free(vm.natfn); free(vm.natgate); vm.natfn=NULL; vm.natgate=NULL; }
         else for (size_t i=0;i<g_native->nfn;i++) {
             const AxNatFn *nf=&g_native->fns[i];
             if (nf->func<vm.nfunc && nf->nparams==vm.funcs[nf->func].nparams && nf->nparams<=NAT_MAX_PARAMS)
@@ -2419,7 +2458,7 @@ done:
     }
     if (vm.jdesc) { for (size_t i=0;i<vm.nconst;i++) free(vm.jdesc[i]); free(vm.jdesc); }
     free(vm.consts); free(vm.texts); free(vm.funcs); free(vm.fail_code); free(vm.fail_name);
-    free(vm.natfn); free(vm.natoff);
+    free(vm.natfn); free(vm.natgate);
     frames_drop(&vm);
     pool_drain();
     return result;

@@ -621,6 +621,9 @@ class Compiler:
         if k == 'call' and e.fn == 'bitlen' and len(e.args) == 1:   # its own atom; bounds in b_bitlen
             a = self.lin(e.args[0], sc)
             return atom(('bitlen', a.key())) if a is not None else None
+        if k == 'call' and e.fn == 'isqrt' and len(e.args) == 1:    # its own atom; bounds in b_isqrt
+            a = self.lin(e.args[0], sc)
+            return atom(('isqrt', a.key())) if a is not None else None
         if k == 'call' and e.fn in BITOPS and len(e.args) == 2:   # band/bor/xor/shl/shr as their own atom; bounds in bitop()
             a, b = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
             return atom((e.fn, a.key(), b.key())) if a is not None and b is not None else None
@@ -1414,6 +1417,22 @@ class Compiler:
             if la is not None:
                 sc.facts.add_ge(la - lr)                                       # bitlen(n) <= n
                 if sc.facts.ge0(la - const(1)): sc.facts.add_ge(lr - const(1))   # n >= 1: at least one digit
+        return R(r, 'N', a.F, a.E)
+    def b_isqrt(self, e, sc):
+        """isqrt(n): the exact integer square root, the largest r with r * r <= n (Python's math.isqrt).
+        Opcode 77 (provisional). n must be N. No failures. Facts: 0 <= r <= n, and r >= 1 for n >= 1."""
+        self.need_args(e, 1)
+        a = self.expr(e.args[0], sc)
+        if a.t is not None and not isint(a.t): self.err(e.pos, f"isqrt expects an integer, got {show(a.t)}")
+        elif a.t is not None and not sub(a.t, 'N'):
+            self.err(e.pos, f"isqrt's argument must be N (not proven >= 0), got {show(a.t)}" + self.why_not(sc, self.lin(e.args[0], sc)))
+        r = sc.code.reg(); sc.code.emit('ISQRT', r, a.reg)
+        la, lr = self.lin(e.args[0], sc), self.lin(e, sc)
+        if lr is not None:
+            sc.facts.add_ge(lr)
+            if la is not None:
+                sc.facts.add_ge(la - lr)                                       # isqrt(n) <= n
+                if sc.facts.ge0(la - const(1)): sc.facts.add_ge(lr - const(1))   # n >= 1: r >= 1
         return R(r, 'N', a.F, a.E)
     def b_band(self, e, sc): return self.bitop(e, sc, 'BAND')
     def b_bor(self, e, sc): return self.bitop(e, sc, 'BOR')
