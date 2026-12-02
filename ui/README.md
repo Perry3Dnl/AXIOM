@@ -1,22 +1,20 @@
 # AXIOM UI
 
 Optional UI project component, separate from [core](../core/README.md).
-The first milestone is a versioned, bounded snapshot/event contract and a headless
-reference implementation. **It is not yet a working AXIOM UI device or Android
-renderer.** The current Android Runner's interface remains Java.
 
-Planned dependency direction: platform renderer -> UI host bridge -> AXIOM core.
-Core never imports this package or Android/desktop widget APIs.
+- [SPEC.md](SPEC.md): draft portable snapshot/event contract.
+- protocol.py and tests/: headless reference validator/session tests.
+- [examples/counter.axc](examples/counter.axc): application state, screen description and event behaviour in AXIOM.
+- [platforms/android](platforms/android/README.md): experimental native Android counter adapter.
 
-- [SPEC.md](SPEC.md): draft protocol, authority, event delivery and implementation milestones.
-- protocol.py: standard-library reference validator and headless session boundary.
-- examples/counter.json: proposed counter screen data, not AXIOM source or executable bytecode.
-- tests/test_protocol.py: bounded contract acceptance tests.
+The Android counter prototype uses existing Out/In callbacks and a narrow activation
+profile. It is not a new core UI device, full typed event API or general UI program
+loader. Text input widgets and desktop rendering remain future milestones. The
+existing Android Runner's Java interface is unchanged.
 
-The reference accepts descriptors and events only. It never evaluates source,
-executes a command, opens a URL, accesses a user file or runs AXIOM code.
-Applications will own their state and update logic in AXIOM; adapters own native
-widgets. That engine binding and the first Android renderer are subsequent work.
+Dependency direction: platform renderer -> optional UI bridge -> AXIOM core.
+Core never imports this package or Android/desktop widget APIs. Engine sources remain
+at their current paths during the staged core/ layout migration.
 
-Tests run through the UI boundary GitHub Actions workflow. No builds/tests run on
-the owner's PC. No scheduled jobs or expensive Android builds are added here.
+Build and test using bounded GitHub Actions. No scheduled builds and no execution
+on the owner's PC. See the platform README for transport, limits and test scope.
