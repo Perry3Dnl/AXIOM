@@ -40,8 +40,20 @@ def digit(im):
         rows.append(row)
     return rows
 DIGITS={1:[4,12,4,4,4,4,14],2:[14,17,1,2,4,8,31],4:[2,6,10,18,31,2,2]}
+import re
+SOURCE=(Path(__file__).parent/"lab.axc").read_text()
+MASKS={int(m.group(2)):int(m.group(1))-48 for m in re.finditer(r"\b(4[89]|5[0-7]) -> (\d+)",SOURCE)}
+def number(im,x0,y0,count=4):
+    """Read AXIOM-drawn decimal digits back from the screenshot with the source's own glyph masks."""
+    value=0
+    for k in range(count):
+        mask=sum(1<<i for i in range(35) if pixel(im,x0+6*k+i%5,y0+i//5)==WHITE)
+        assert mask in MASKS,(x0,y0,k,mask)
+        value=value*10+MASKS[mask]
+    return value
 im=wait(locate); assert pixel(im,8,36)==ACCENT
 assert digit(im)==DIGITS[1],digit(im)
+assert number(im,126,4)==1
 tap(110,84); wait(lambda im:digit(im)==DIGITS[2])
 tap(110,84); wait(lambda im:digit(im)==DIGITS[4])
 tap(14,108); wait(lambda im:pixel(im,14,108)==ACCENT and pixel(im,8,36)==WHITE)
@@ -51,6 +63,17 @@ wait(lambda im:pixel(im,8,36)==PANEL)
 def scene(im):
     return tuple(pixel(im,x,y) for y in range(34,68) for x in range(8,152))
 a=scene(shot()); wait(lambda im:scene(im)!=a)
+# Measurement: AXIOM's own FPS and per-frame draw time (MS) as drawn on screen, at load 4 and 16.
+report=[]
+for load in (4,16):
+    while number(shot(),126,4)!=load:
+        tap(110,84); time.sleep(.3)
+    time.sleep(3.5)
+    samples=[]
+    for _ in range(5):
+        im=shot(); samples.append((number(im,32,16),number(im,98,16))); time.sleep(1.1)
+    report.append(f"load {load}: FPS {[f for f,_ in samples]} MS {[m for _,m in samples]}")
+Path("native-fps.txt").write_text("\n".join(report)+"\n"); print("\n".join(report))
 adb("shell","input","keyevent","3"); time.sleep(.3)
 adb("shell","am","start","-W","-n",PKG+"/android.app.NativeActivity")
 wait(lambda im:pixel(im,14,108)==ACCENT)

@@ -1,3 +1,3 @@
-.gradle/
-**/build/
-app/src/main/jniLibs/
+build/
+*.apk
+*.jks

@@ -25,24 +25,18 @@ jobs:
           python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
           log-accepted-android-sdk-licenses: 'false'
       - name: Install Android tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
-      - name: Package native app without Java or C app compilation
+      - name: Package native app without Gradle, Java sources or a dexer
         run: |
-          gradle -p ui/platforms/android-native :app:assembleDebug :app:bundleRelease :app:lintDebug --stacktrace
-          python3 ui/platforms/android-native/audit.py ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk ui/platforms/android-native/app/build/outputs/bundle/release/app-release.aab
-          sha256sum ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk
+          keytool -genkeypair -keystore native-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks
+          python3 ui/platforms/android-native/audit.py axiom-native.apk
+          sha256sum axiom-native.apk
       - name: Boot hosted Android with ARM64 translation
         env:
           ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
@@ -66,7 +60,7 @@ jobs:
       - name: Exercise the emitted ARM64 app on Android
         run: |
           adb logcat -c
-          adb install --abi arm64-v8a ui/platforms/android-native/app/build/outputs/apk/debug/app-debug.apk
+          adb install --abi arm64-v8a axiom-native.apk
           adb shell am start -W -n nl.perry3d.axiom.ui.nativeapp/android.app.NativeActivity
           python3 ui/platforms/android-native/check_phone.py
       - name: Collect diagnostics
@@ -80,9 +74,7 @@ jobs:
           name: axiom-direct-native-android
           retention-days: 14
           path: |
-            ui/platforms/android-native/app/build/outputs/apk/debug/*.apk
-            ui/platforms/android-native/app/build/outputs/bundle/release/*.aab
+            axiom-native.apk
             native-*.txt
             native-*.png
             native-emulator.log
-            ui/platforms/android-native/app/build/reports/lint-results-debug.*
