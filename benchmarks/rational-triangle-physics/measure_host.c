@@ -40,9 +40,21 @@ int main(int argc, char **argv) {
     free(bytes);
     struct rusage usage;
     if (getrusage(RUSAGE_SELF, &usage)) return 2;
+    /* VmHWM belongs to this post-exec address space. ru_maxrss can include
+       the Python launcher's inherited pre-exec address space. */
+    long vm_hwm = 0;
+    FILE *status = fopen("/proc/self/status", "r");
+    char line[256];
+    if (!status) return 2;
+    while (fgets(line, sizeof line, status)) {
+        long value;
+        if (sscanf(line, "VmHWM: %ld kB", &value) == 1) vm_hwm = value;
+    }
+    fclose(status);
+    if (vm_hwm <= 0) return 2;
     fprintf(stderr, "{\"status\":%d,\"failure\":\"%s\",\"vm_total_ns\":%llu,\"peak_rss_kib\":%ld,\"marks_ns\":[",
         (int)result.status, result.failure ? result.failure : "",
-        (unsigned long long)(end-start), usage.ru_maxrss);
+        (unsigned long long)(end-start), vm_hwm);
     for (size_t i=0; i<o.count; ++i)
         fprintf(stderr, "%s%llu", i ? "," : "", (unsigned long long)o.marks[i]);
     fputs("]}\n", stderr);
