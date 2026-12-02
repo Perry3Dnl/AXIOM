@@ -1,11 +1,6 @@
 name: ARTP verification and performance
 on:
   workflow_dispatch:
-  # Temporary trigger for the first hosted measurement; removed after results.
-  pull_request:
-    types: [synchronize]
-    paths:
-      - '.github/workflows/artp-smoke.yml'
 permissions:
   contents: read
 concurrency:
@@ -13,7 +8,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'artp-initial-benchmark'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
