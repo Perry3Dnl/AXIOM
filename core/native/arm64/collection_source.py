@@ -13,8 +13,15 @@ class CollectionNative(sn.Native):
         self.buffers=[]
 
     def expr(self,e,env):
-        if e.kind in ("match","as","assert","and","or","not","index"):
+        if e.kind in ("match","as","assert","and","or","not"):
             raise direct.CompileError("unsupported collection expression "+e.kind)
+        if e.kind=="index":
+            a=self.expr(e.a,env); i=self.expr(e.i,env)
+            direct.need(a.kind=="buffer","native index requires compact buffer")
+            self.int_bound(i)
+            self.c.load(19,i.slot)
+            a.value[0].get(21,19)
+            return self.runtime_int(21,255)
         if e.kind=="comp":
             direct.need(len(e.clauses)==1 and e.clauses[0][0]=="gen",
                         "native collection needs one range generator")
@@ -52,14 +59,48 @@ class CollectionNative(sn.Native):
             return env[e.name]
         return super().expr(e,env)
 
+    def int_bound(self,v):
+        direct.need(v.kind=="q" and v.value.denominator==1 and
+                    (v.limit is None or v.limit[1]==1),"native bounded integer required")
+        return v.limit[0] if v.limit is not None else abs(v.value.numerator)
+
+    def runtime_int(self,reg,bound):
+        slot=self.alloc();self.c.store(reg,slot);self.c.mov(9,1);self.c.store(9,slot+8)
+        return sn.Value("q",Fraction(0),slot,(bound,1))
+
     def arithmetic(self,op,a,b=None):
-        direct.need(a.limit is None and (b is None or b.limit is None),
-                    "dynamic collection arithmetic not yet supported")
-        return super().arithmetic(op,a,b)
+        if a.limit is None and (b is None or b.limit is None) and op not in ("//","%"):
+            return super().arithmetic(op,a,b)
+        aa=self.int_bound(a);bb=self.int_bound(b) if b is not None else 0
+        direct.need(op in ("+","-","*","neg","//","%"),"unsupported bounded integer operator")
+        bound=aa+bb if op in ("+","-") else aa*bb if op=="*" else aa
+        if op=="%":bound=bb
+        direct.need(bound<=direct.MAX_I,"native integer bound exceeds int64")
+        c=self.c;c.load(11,a.slot)
+        if b is not None:c.load(12,b.slot)
+        if op in ("//","%"):
+            # Restrict division to nonnegative numerator and positive divisor;
+            # other signed floor semantics are not implemented yet.
+            for reg,cond in ((11,11),(12,13)):
+                c.emit(0xF100001F|(reg<<5))
+                c.branch("native-failure","cond",cond)
+            c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
+            if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
+        elif op=="neg":c.emit(0xCB0003E0|(11<<16)|13)
+        else:
+            c.emit({"+":0x8B000000,"-":0xCB000000,"*":0x9B007C00}[op]|(12<<16)|(11<<5)|13)
+        return self.runtime_int(13,bound)
 
     def compare(self,op,a,b):
-        direct.need(a.limit is None and b.limit is None,"dynamic collection comparison unsupported")
-        return super().compare(op,a,b)
+        if a.limit is None and b.limit is None:return super().compare(op,a,b)
+        self.int_bound(a);self.int_bound(b)
+        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+        c.emit(0xEB00001F|(12<<16)|(11<<5))
+        cond={"==":0,"!=":1,"<":11,"<=":13,">":12,">=":10}[op]
+        p=self.label();c.branch(p+"true","cond",cond)
+        c.mov(9,0);c.branch(p+"done");c.mark(p+"true");c.mov(9,1);c.mark(p+"done")
+        slot=self.alloc();c.store(9,slot)
+        return sn.Value("b",False,slot,(1,1))
 
     def body(self,items,env):
         # No branching or guards around allocations until ownership analysis exists.
