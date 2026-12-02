@@ -30,16 +30,17 @@ def program(count,invalid=None):
     n.serialize(sn.Value("q",Fraction(0),result),"Dec")
     return n.finish()
 
-def bulk_program(count,value,write=None,vector=True,tight=True):
+def bulk_program(count,value,write=None,vector=True,tight=True,wide=False):
     n=sn.Native("main = 0");c=n.c;buf=ByteBuffer(n,count)
-    if vector:buf.fill_vector(value)
+    if vector and wide:buf.fill_wide(value)
+    elif vector:buf.fill_vector(value)
     else:buf.fill_constant(value)
     if write is not None:
         lo,hi,step,replacement=write
         buf.write_range_constant(n.num(lo),n.num(hi),n.num(step),replacement,tight=tight)
     # Verify both the exact sum and a position-sensitive checksum; a
     # misplaced write can preserve the sum but not the weighted checksum.
-    reg=buf.sum_bytes_vector() if vector else buf.sum_bytes()
+    reg=buf.sum_bytes_wide() if vector and wide else buf.sum_bytes_vector() if vector else buf.sum_bytes()
     total=n.alloc();c.store(reg,total);c.mov(9,1);c.store(9,total+8)
     c.mov(20,0)
     def weighted(i):
@@ -92,10 +93,10 @@ def main():
             source=f"main = t = {expr}; >Out enc(Dec, sum(t))"
             p=run(CollectionNative(source).build().image)
             assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
-        for count in (1,7,8,9,15,16,17,31,32,33,255,256,257):
+        for count in (1,7,8,9,15,16,17,31,32,33,63,64,65,127,128,129,255,256,257):
             for value in (0,1,127,128,255):
-                for vector in (False,True):
-                    p=run(bulk_program(count,value,vector=vector).image)
+                for vector,wide in ((False,False),(True,False),(True,True)):
+                    p=run(bulk_program(count,value,vector=vector,wide=wide).image)
                     expected=str(count*value)+str(value*count*(count-1)//2)
                     assert p.returncode==0 and p.stdout==expected.encode(),(count,value,vector,p.returncode,p.stdout,p.stderr)
         for write in ((0,16,1,255),(1,15,2,7),(0,16,3,7),
