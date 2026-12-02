@@ -143,6 +143,14 @@ def main():
             source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, {expr})"
             p=run(CollectionNative(source).build().image)
             assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
+        # Shared source compiler must expose the same scalar operations
+        # without requiring the collection frontend.
+        for expr,expected in (("band(21, 0 - 21)",1),("bor(21,32)",53),
+                              ("shr(0 - 21,2)",-6),("shl(21,3)",168),
+                              ("21//4",5),("21%4",1)):
+            for cls in (sn.Native,CollectionNative):
+                p=run(cls(f"main = >Out enc(Dec, {expr})").build().image)
+                assert p.returncode==0 and p.stdout==str(expected).encode(),(cls,expr,p.returncode,p.stdout,p.stderr)
         for source in ("main = >Out enc(Dec, sum([256 | i <- 0..3]))",
                        "main = >Out enc(Dec, sum([i | i <- 0..3]))"):
             try: CollectionNative(source).build()
