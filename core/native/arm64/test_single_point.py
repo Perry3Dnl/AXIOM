@@ -3,6 +3,7 @@ from fractions import Fraction as Q
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import struct
@@ -15,17 +16,19 @@ ROOT=Path(__file__).resolve().parents[3]
 HERE=Path(__file__).resolve().parent
 OUT=HERE/"out"
 OUT.mkdir(exist_ok=True)
-QEMU=shutil.which("qemu-aarch64")
-READELF=shutil.which("aarch64-linux-gnu-readelf")
-OBJDUMP=shutil.which("aarch64-linux-gnu-objdump")
-assert all((QEMU,READELF,OBJDUMP))
+NATIVE=os.environ.get("AXIOM_NATIVE_HOST")=="1"
+if NATIVE:assert platform.machine().lower() in ("aarch64","arm64"),platform.machine()
+QEMU=None if NATIVE else shutil.which("qemu-aarch64")
+READELF=shutil.which("aarch64-linux-gnu-readelf") or shutil.which("readelf")
+OBJDUMP=shutil.which("aarch64-linux-gnu-objdump") or shutil.which("objdump")
+assert (NATIVE or QEMU) and READELF and OBJDUMP
 empty=OUT/"empty";empty.mkdir(exist_ok=True)
 env=dict(os.environ,PATH=str(empty))
 SOLVER=ROOT/"benchmarks/rational-triangle-physics/solver.axc"
 solver=SOLVER.read_text()
 
 def run(args,**kw):
-    p=S.run([str(x) for x in args],capture_output=True,timeout=10,**kw)
+    p=S.run([str(x) for x in args if x is not None],capture_output=True,timeout=10,**kw)
     assert p.returncode==0,(args,p.stdout,p.stderr)
     return p
 
@@ -98,7 +101,8 @@ def main():
                         dis=run([OBJDUMP,"-D","-b","binary","-m","aarch64",raw]).stdout.decode()
                         assert all(x in dis for x in ("mul","udiv","sdiv","cmp","svc"))
                         (OUT/"single-point-disassembly.txt").write_text(dis)
-                        trace=run([QEMU,"-strace",exe],cwd=empty,env=env).stderr.decode()
+                        trace_cmd=[shutil.which("strace"),exe] if NATIVE else [QEMU,"-strace",exe]
+                        trace=run(trace_cmd,cwd=empty,env=env).stderr.decode()
                         assert "write(" in trace and "exit(0)" in trace and "openat(" not in trace
                         (OUT/"single-point-syscalls.txt").write_text(trace)
                         elf=run([READELF,"-h","-l",exe]).stdout.decode()
@@ -148,6 +152,7 @@ def main():
         p=S.run([sys.executable,str(HERE/"source_native.py"),str(src),"-o",str(dest)],
                 capture_output=True,env=env,timeout=10)
         assert p.returncode!=0 and not dest.exists() and not p.stdout
+    print("EXECUTION:",platform.machine(),"direct ARM64" if NATIVE else "QEMU validation",flush=True)
     print(f"PASS {count} original ARTP single-point/frame executions: A/B/C, air/water/boundary, U=0/1, rest/moving vectors",flush=True)
     print("PASS independent exact force oracle, matching A/B/C JSON; four inline/record/branch cases",flush=True)
     print("PASS direct ELF generation and execution with empty tool PATH; no runtime C/interpreter/libc",flush=True)
