@@ -416,7 +416,12 @@ static int run_file(FILE *file,TraceOptions trace) {
         ax_trace_free(t);
         if(bad) return trace_report(bad,event,detail);
     }
-    if(result.status==AX_RUN_FAILURE) return report(result.failure,result.instruction);
+    if(result.status==AX_RUN_FAILURE) {
+        if(!result.failure_site) return report(result.failure,result.instruction);
+        fprintf(stderr,"{\"status\":\"failed\",\"issue\":\"%s\",\"instruction\":%zu,\"function\":%zu,\"at\":%zu}\n",
+                result.failure,result.instruction,result.failure_function,result.failure_offset);
+        return 1;
+    }
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
 /* @File[path]: the whole file in one read. Denied (-1) for permission errors; missing, a directory,

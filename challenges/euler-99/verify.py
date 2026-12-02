@@ -184,6 +184,12 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="euler99-") as tmp:
         tmp = Path(tmp)
+        # Failure tags: running out of the 8,192-bit precision budget is !Precision, kept apart from
+        # !Range (bad input), so a caller can tell the two apart. Read from the checker's own summary.
+        fs = failure_sets(tmp)
+        check("precision exhaustion is its own failure (!Precision), separate from bad input (!Range)",
+              ("Precision" in fs.get("v99cmp", ()), "Precision" in fs.get("v99file", ()), "Range" in fs.get("v99file", ())),
+              (True, True, True))
         # 4. The parser.
         base = [(rng.randrange(1, 10 ** 6), rng.randrange(1, 10 ** 6)) for _ in range(12)]
         body = "\n".join(f"{b},{e}" for b, e in base)

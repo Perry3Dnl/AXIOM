@@ -21,8 +21,10 @@ The demo writes already-computed pixels as P3 PPM images through Out. A PPM imag
 viewer or the test's PNG encoder only displays/packages those RGB values; it does
 not draw the UI. The host supplies pointer-release coordinates as two integer lines
 through In. AXIOM chooses the button and updates the state. No host button IDs or
-native controls are involved. There is no new APK or Android surface integration
-for this renderer yet; the previously delivered APK still uses native widgets.
+native controls are involved. The [Android pixel display profile](../platforms/android/PIXEL_DISPLAY.md) now connects
+this same raster kernel to a live display with dirty patches and raw coordinate input.
+The earlier counter APK used native widgets; the new AXIOM Pixels APK presents the
+AXIOM-generated framebuffer.
 
 Input starts with viewport width and height, one per line (128..256 each).
 It then accepts x and y, one per line, for each release. Negative and outside

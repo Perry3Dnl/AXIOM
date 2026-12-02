@@ -3,11 +3,11 @@
 Optional UI project component, separate from [core](../core/README.md).
 
 - [RENDERING.md](RENDERING.md): current direction—layout, pixels, text and hit testing implemented in AXIOM.
-- [renderer/](renderer/README.md): first AXIOM software-rasterisation proof (not yet connected to an Android surface).
+- [renderer/](renderer/README.md): first AXIOM software-rasterisation proof (connected to Android through the pixel display profile).
 - [SPEC.md](SPEC.md): draft portable snapshot/event contract.
 - protocol.py and tests/: headless reference validator/session tests.
 - [examples/counter.axc](examples/counter.axc): application state, screen description and event behaviour in AXIOM.
-- [platforms/android](platforms/android/README.md): experimental native Android counter adapter.
+- [platforms/android/PIXEL_DISPLAY.md](platforms/android/PIXEL_DISPLAY.md): live Android framebuffer surface and raw touch adapter.
 
 The Android native-widget counter is a superseded architecture experiment. It still
 uses Java to draw controls; it is not the target AXIOM-owned renderer. It uses

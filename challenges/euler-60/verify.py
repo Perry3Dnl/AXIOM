@@ -3,10 +3,10 @@
 Run: python3 challenges/euler-60/verify.py [--full] [--native] [--show]
   default   primality of every n <= 5,000 and of 300 random n below 2.15 * 10^12 plus strong
             pseudoprimes and Carmichael numbers, against oracle.is_prime (Miller-Rabin with a different,
-            64-bit base set on Python's pow); !Range at the proof limit; 300 random prime pairs against
+            64-bit base set on Python's pow); !Unproven at the proof limit; 300 random prime pairs against
             oracle.pair; the least sum for k = 2, 3, 4 over several limits against oracle.min_clique and
             (small cases) oracle.brute_force, including the statement's four primes 3, 7, 109, 673
-            (sum 792) and !Range when the limit is below the least sum; the powmod-free search
+            (sum 792) and !NotFound when the limit is below the least sum; the powmod-free search
             (e60tdsolve, trial division) on the small cases; and the answer, e60solve(5, 30000),
             against oracle.min_clique(5, 30000).
   --full    also the powmod-free AXIOM search on k = 4, lim 1,000 and every limit used above.
@@ -33,12 +33,14 @@ LIMIT = 2152302898747
 
 def run_axiom(exprs, work, native=False, timeout=600):
     """Each expression's value (or failure name) as parsed JSON, and the run time of the engine."""
-    # A call whose need the checker proves cannot fail !Range, and matching it would be an error.
-    # So only calls written as (expression, value of the same type for the failure) are matched.
+    # A call whose need the checker proves cannot fail, and matching that failure would be an error.
+    # So only calls written as (expression, value of the same type for the failure, failure names) are
+    # matched, each against the failures it can actually produce.
     def wrap(x):
         if isinstance(x, str):
             return f'{{ok: true, v: {x}, fail: ""}}'
-        return f'(({x[0]}) ? !Range -> {{ok: false, v: {x[1]}, fail: "Range"}} | v -> {{ok: true, v: v, fail: ""}})'
+        arms = "".join(f' !{f} -> {{ok: false, v: {x[1]}, fail: "{f}"}} |' for f in x[2])
+        return f'(({x[0]}) ?{arms} v -> {{ok: true, v: v, fail: ""}})'
     calls = " ++ ".join(f'enc(Json, {wrap(x)}) ++ "\\n#\\n"' for x in exprs)
     src = (HERE / "solver.axc").read_text(encoding="utf-8") + f"\nmain = >Out {calls}\n"
     axc, prog, lib = Path(work) / "run.axc", Path(work) / "run.axiom", Path(work) / "run.so"
@@ -58,7 +60,7 @@ def run_axiom(exprs, work, native=False, timeout=600):
     return [(b["v"] if b["ok"] else "!" + b["fail"]) for b in map(json.loads, blocks)], dt, r.stderr.strip()
 
 
-RANGE = "!Range"
+UNPROVEN, NOTFOUND = "!Unproven", "!NotFound"
 
 
 def main():
@@ -85,17 +87,17 @@ def main():
             nums = big + spsp + semis + [LIMIT - 1, 2147483647, 1000000007, 999999999989]
             exprs = (["[" + ", ".join(f"e60prime({n})" for n in small[i:i + 500]) + "]" for i in range(0, len(small), 500)]
                      + ["[" + ", ".join(f"e60prime({n})" for n in nums) + "]",
-                        (f"e60prime({LIMIT})", "false"), (f"e60prime({LIMIT * 10 + 7})", "false")])
+                        (f"e60prime({LIMIT})", "false", ["Unproven"]), (f"e60prime({LIMIT * 10 + 7})", "false", ["Unproven"])])
             got, dt, _ = run_axiom(exprs, work, nat)
             flat = [x for g in got[:len(small) // 500 + 1] for x in g]
             check(f"e60prime(n) for n = 0..5000 = trial division{tag}", flat, [oracle.trial_prime(n) for n in small])
             check(f"e60prime on {len(nums)} large n (random, strong pseudoprimes, Carmichael, semiprimes){tag}",
                   got[-3], [oracle.is_prime(n) for n in nums])
-            check(f"e60prime at and past the proof limit 2,152,302,898,747 -> !Range{tag}", got[-2:], [RANGE, RANGE])
+            check(f"e60prime at and past the proof limit 2,152,302,898,747 -> !Unproven{tag}", got[-2:], [UNPROVEN, UNPROVEN])
             # 2. The pair relation.
             ps = oracle.primes_below(30000)
             pairs = [(rng.choice(ps), rng.choice(ps)) for _ in range(280)] + [(3, 7), (7, 109), (109, 673), (3, 3), (2, 3), (11, 23)]
-            got, dt, _ = run_axiom([("[" + ", ".join(f"e60pair({p}, {q})" for p, q in pairs) + "]", "([] : Seq[B])")], work, nat)
+            got, dt, _ = run_axiom([("[" + ", ".join(f"e60pair({p}, {q})" for p, q in pairs) + "]", "([] : Seq[B])", ["Unproven"])], work, nat)
             want = [oracle.pair(p, q) for p, q in pairs]
             check(f"e60pair on {len(pairs)} prime pairs ({sum(want)} are pairs){tag}", got[0], want)
             # 3. Least sums for small k and limits.
@@ -103,12 +105,12 @@ def main():
             wants = []
             for k, lim in cases:
                 m = oracle.min_clique(k, lim)
-                wants.append(m if m is not None and m <= lim else RANGE)
+                wants.append(m if m is not None and m <= lim else NOTFOUND)
                 if lim <= 120:
                     assert oracle.brute_force(k, lim) == m
             assert oracle.min_clique(4, 1000) == 792
-            exprs = [(f"e60solve({k}, {lim})", "0") for k, lim in cases]
-            exprs += [(f"e60tdsolve({k}, {lim})", "0") for k, lim in cases if full or lim <= 500]
+            exprs = [(f"e60solve({k}, {lim})", "0", ["Unproven", "NotFound"]) for k, lim in cases]
+            exprs += [(f"e60tdsolve({k}, {lim})", "0", ["NotFound"]) for k, lim in cases if full or lim <= 500]
             got, dt, _ = run_axiom(exprs, work, nat)
             for (k, lim), g, w in zip(cases, got, wants):
                 check(f"least sum of {k} pairwise primes below {lim}{tag}", g, w)
@@ -118,7 +120,7 @@ def main():
             # 4. The problem.
             want = oracle.min_clique(5, 30000) if not nat else want5
             want5 = want
-            got, dt, st = run_axiom([("e60solve(5, 30000)", "0")], work, nat)
+            got, dt, st = run_axiom([("e60solve(5, 30000)", "0", ["Unproven", "NotFound"])], work, nat)
             check(f"the problem: five primes, searched below 30,000 = oracle ({dt:.2f} s{tag}{', ' + st if st else ''})", got[0], want)
             if show and not failures and not nat:
                 print(f"answer: {want}")

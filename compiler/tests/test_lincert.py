@@ -49,9 +49,10 @@ class Generated(unittest.TestCase):
                 if o['method'] == 'farkas' and Fraction(o['goal_mult']) > 0 and any(h['lin']['c'] for h in o['hyps']):
                     yield d, i
 
-    def tampered(self, mutate):
+    def tampered(self, mutate, applies=lambda o: True):
         n = 0
         for d, i in self.farkas_cases():
+            if not applies(d['obligations'][i]): continue
             t = copy.deepcopy(d); mutate(t['obligations'][i]); t['obligations'] = [t['obligations'][i]]
             self.assertEqual(verify(t).returncode, 1, json.dumps(t['obligations'][0])); n += 1
             if n >= 25: break
@@ -76,6 +77,32 @@ class Generated(unittest.TestCase):
         def m(o):
             h = next(h for h in o['hyps'] if h['lin']['c']); a = next(iter(h['lin']['c'])); h['lin']['c'][a] = str(Fraction(h['lin']['c'][a]) + 1)
         self.tampered(m)
+
+    def test_reject_scaled_multiplier(self):            # a positive but wrong multiplier leaves atoms
+        def m(o):
+            h = next(h for h in o['hyps'] if h['lin']['c']); h['mult'] = str(Fraction(h['mult']) * 2)
+        self.tampered(m)
+
+    def test_reject_scaled_goal_multiplier(self):
+        def m(o):
+            o['goal_mult'] = str(Fraction(o['goal_mult']) * 2)
+        self.tampered(m, lambda o: bool(o['goal']['c']))
+
+    def test_reject_tightened_bound(self):
+        # Move the goal's constant far in the direction that claims more (goal >= B instead of goal >= 0,
+        # or for != the side the certificate argues from). Every real slack is far below 10^30.
+        def m(o):
+            o['goal']['k'] = str(Fraction(o['goal']['k']) - o['side'] * 10 ** 30)
+        self.tampered(m)
+
+    def test_honest_certificates_still_verify_one_by_one(self):
+        # the tamper tests above isolate one obligation each; make sure an untouched one passes that way
+        n = 0
+        for d, i in self.farkas_cases():
+            t = copy.deepcopy(d); t['obligations'] = [t['obligations'][i]]
+            self.assertEqual(verify(t).returncode, 0, json.dumps(t['obligations'][0])); n += 1
+            if n >= 10: break
+        self.assertGreater(n, 5)
 
 class Hand(unittest.TestCase):
     def ok(self, *o): r = verify(doc(*o)); self.assertEqual(r.returncode, 0, r.stdout); return r.stdout

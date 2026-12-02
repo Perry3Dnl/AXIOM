@@ -3,7 +3,7 @@
 Run: python3 challenges/euler-83/verify.py [--matrix PATH] [--full] [--show]
   default  the problem statement's 5 x 5 example, 60 random grids (1 x 1 up to 30 x 30, rectangular,
            with ties) against oracle.min_path, 40 grids of at most 12 cells against oracle.brute_force,
-           file layouts (CRLF, spaces, blank lines) and malformed files (!Parse, !Range, !Empty, !Io),
+           file layouts (CRLF, spaces, blank lines) and malformed files (!Parse, !Range, !Shape, !Empty, !Io),
            and the real matrix against oracle.min_path.
   --matrix the Project Euler file (https://projecteuler.net/resources/documents/0083_matrix.txt).
            Default: 0083_matrix.txt next to this script. It is not stored in the repository.
@@ -24,7 +24,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import oracle  # noqa: E402
 
-FAILS = ("Io", "Parse", "Range", "Empty", "Deny", "Oob", "Bound")
+FAILS = ("Io", "Parse", "Range", "Shape", "Empty", "Deny", "Oob", "Bound")
 
 
 def run_axiom(exprs, cwd, timeout=600):
@@ -103,7 +103,7 @@ def main():
         add("layout no final newline", text(g).rstrip("\n"), want)
         add("layout spaces and blank lines", "\n\n" + text(g, sep=" , ", nl="\n\n") + "\n", want)
         # 5. Malformed files.
-        add("ragged rows -> !Range", "1,2,3\n4,5\n", {"ok": False, "sum": 0, "fail": "Range"})
+        add("ragged rows -> !Shape", "1,2,3\n4,5\n", {"ok": False, "sum": 0, "fail": "Shape"})
         add("letter -> !Parse", "1,2\n3,x\n", {"ok": False, "sum": 0, "fail": "Parse"})
         add("empty field -> !Parse", "1,,2\n3,4,5\n", {"ok": False, "sum": 0, "fail": "Parse"})
         add("negative -> !Parse or !Range", "1,2\n3,-4\n", None)

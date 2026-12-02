@@ -1,0 +1,65 @@
+name: Publish tested AXIOM UI Lab preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-ui-lab-preview.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: publish-axiom-ui-lab-v0.1-preview
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-ui-lab-v0.1-preview
+      SOURCE_COMMIT: c4a96872027d1ee1d6705db26c1b2f270b01f93a
+    steps:
+      - name: Verify the successful source run
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46842978681" --jq '.conclusion == "success" and .head_sha == "c4a96872027d1ee1d6705db26c1b2f270b01f93a" and .event == "pull_request"')" = true
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-ui-pixels-preview
+          run-id: 46842978681
+          github-token: ${{ github.token }}
+          path: tested
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-ui-pixels-unsigned-aab
+          run-id: 46842978681
+          github-token: ${{ github.token }}
+          path: bundle
+      - name: Package the exact tested artifacts
+        run: |
+          mkdir release
+          cp tested/ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk release/AXIOM-UI-Lab.apk
+          printf '%s  %s\n' '6836ab121eda6059bc9cbea2b89b8e64ac0c0652e1b1c35aa7ac89f82c0b4363' 'release/AXIOM-UI-Lab.apk' | sha256sum --check
+          cp bundle/app-release.aab release/AXIOM-UI-Lab-unsigned.aab
+          (cd release && sha256sum AXIOM-UI-Lab.apk AXIOM-UI-Lab-unsigned.aab > SHA256SUMS.txt)
+          cat > release/NOTES.md <<'EOF'
+          AXIOM UI Lab v0.1 developer preview
+
+          Install AXIOM-UI-Lab.apk on Android 9+ ARM64 phones or x86_64 devices. It installs alongside AXIOM Pixels.
+
+          AXIOM draws the buttons, checkbox, bitmap text, moving shapes and timing bar. RUN/STOP freezes or advances the animation. + and - select 1, 2, 4, 8 or 16 shapes. CHECK changes the scene colour. The logical AXIOM framebuffer is 160x128, scaled to the screen.
+
+          FPS measures completed unique bitmap draws over at least one-second windows, rounded down, rather than panel refresh rate. MS measures the previous tick/input delivery through engine execution, transport and canvas submission. It does not measure physical scanout or include time a tap spends queued behind a frame. One latest tap may wait while a frame renders. Rotation/reopening resets the demo; leaving it stops the isolated engine process.
+
+          The current C interpreter and Java Android pixel bridge remain in this preview. It does not yet use the restricted direct ARM64 Linux compiler.
+
+          These are the exact artifacts from hosted run 46842978681, not rebuilds. The AXIOM headless scene oracle and all eight Android instrumentation tests passed; the same eight tests passed against an APK derived from the release AAB. Emulator results do not establish phone framerate.
+
+          APK is debug-signed preview software. The separately named unsigned AAB is for inspection and publishing preparation, not direct installation or Play upload. Permanent upload-key signing and Play setup remain separate.
+
+          Source: PR #84.
+          Evidence: https://github.com/Perry3Dnl/AXIOM/actions/runs/46842978681
+          EOF
+      - name: Publish preview downloads
+        run: gh release create "$TAG" release/AXIOM-UI-Lab.apk release/AXIOM-UI-Lab-unsigned.aab release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --title "AXIOM UI Lab v0.1 preview" --prerelease --notes-file release/NOTES.md

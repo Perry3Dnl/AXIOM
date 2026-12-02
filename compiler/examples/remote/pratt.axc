@@ -26,16 +26,22 @@ export primes_of(x:N) : Seq[N]  !Bound !Div0 =
             {x: x, d: 2, ps: []}, x + 1);
   s.x > 1 ? true → s.ps ++ [s.x] | false → s.ps
 
+# Worker side: does a have order m - 1, computed with this module's own modpow.
 witness_ok(m:N, a:N, qs:Seq[N]) =
   need m >= 2 !Range;
   k = m - 1;
   modpow(a, k, m) == 1 and len([q | q <- qs, modpow(a, k // q, m) == 1]) == 0
 
 # One line's own conditions (requester side). m = 2 needs no witness.
+# The requester shares no arithmetic with the worker: it uses the engine's powmod, not modpow above,
+# and removes the factors with its own loop, not strip. A bug in the worker's helpers then makes the
+# worker produce certificates the requester refuses, instead of passing silently on both sides.
+cofactor(k:N, qs:Seq[N]) : N =
+  fold(k, qs, (x, q) -> (need q >= 2 !Range; until(y -> y % q != 0, y -> y // q, x, x)))
 holds(m:N, a:N, qs:Seq[N]) =
   need m >= 3 and len(qs) > 0 and len([q | q <- qs, q < 2]) == 0 !Range;
   k = m - 1;
-  fold(k, qs, (x, q) -> strip(x, q)) == 1 and witness_ok(m, a, qs)
+  cofactor(k, qs) == 1 and powmod(a, k, m) == 1 and len([q | q <- qs, powmod(a, k // q, m) == 1]) == 0
 export line_ok(l:Line) : B = l.m == 2 or (holds(l.m, l.a, l.qs) ? b → b | !_ → false)
 
 # n is proven prime by these lines: n has a line, every line holds, and every factor named anywhere

@@ -1,0 +1,37 @@
+name: Direct ARM64 executable
+on:
+  pull_request:
+    paths:
+      - 'core/native/**'
+      - '.github/workflows/direct-arm64.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: direct-arm64-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install hosted verification tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user binutils-aarch64-linux-gnu
+      - name: Build unchanged interpreter for comparison only
+        run: make -C axiom_adapter axiom-host
+      - name: Verify direct machine code and standalone execution
+        run: timeout 120 python3 core/native/arm64/test_direct.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: axiom-direct-arm64
+          retention-days: 3
+          path: |
+            core/native/arm64/out/arithmetic.elf
+            core/native/arm64/out/arithmetic.axiom
+            core/native/arm64/out/arithmetic-disassembly.txt
+            core/native/arm64/out/arithmetic-elf.txt
+            core/native/arm64/out/arithmetic-syscalls.txt

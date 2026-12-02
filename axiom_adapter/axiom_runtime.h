@@ -14,6 +14,11 @@ typedef struct {
     AxRunStatus status;
     size_t instruction;
     const char *failure;   /* e.g. "!Div0", "!Overdraft"; valid until the next ax_run call */
+    /* AX_RUN_FAILURE only, for diagnostics: when failure_site is 1, the failure was raised by the
+       instruction covering byte failure_offset of function failure_function (the innermost interpreted
+       call). axc --where=FUNCTION:OFFSET names the source check. Never affects execution. */
+    int failure_site;
+    size_t failure_function, failure_offset;
 } AxRunResult;
 /* One HTTP/1.1 exchange (AxHost.http). Strings are UTF-8 and NUL-terminated; header names are
    HTTP tokens and values contain no CR, LF or NUL (the engine checks before calling). */
