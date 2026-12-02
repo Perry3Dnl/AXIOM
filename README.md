@@ -1,42 +1,41 @@
 # AXIOM
 
-**An AI-native programming language and computational system.**
+**An independent, AI-native programming language and computational system.**
 
-AXIOM is designed primarily for artificial intelligence to write programs, with humans defining
-requirements, making architectural decisions and reviewing independently checkable evidence.
+AXIOM is built for artificial intelligence to express computation directly, with humans defining
+requirements, setting architectural direction and reviewing evidence. It has its own language,
+instruction contracts, exact value model, memory system and execution semantics.
 
-The goal is not another syntax for an existing programming language. AXIOM defines its own
-computational semantics, instruction contracts, exact value model, memory and execution system.
-Programs express what must be computed; the engine determines how to realize that computation
-efficiently on the available hardware.
+Write the computation once. Let AXIOM determine how to execute it efficiently on the available
+hardware, without changing its meaning.
 
-AXIOM is being developed toward an independent, self-hosted toolchain that can compile AXIOM
-directly into native machine instructions. The project is an experimental prototype, not a
-production-ready language.
+AXIOM is not a wrapper around another programming language. Its long-term direction is an
+independent, self-hosted compiler and native execution system, with AXIOM itself as the language
+used to develop AXIOM.
 
-## Why AXIOM exists
+[Language manual](docs/AXIOM_Language_Manual_v0_5.md) ·
+[AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) ·
+[Run AXIOM](#run-axiom) ·
+[Development roadmap](core/native/ROADMAP.md)
 
-AI-generated code should not require trust in the intelligence or identity of its author.
-AXIOM aims to make computational meaning explicit, reduce repeated implementation work and
-allow execution strategies to improve without rewriting the programs that use them.
+## Why AXIOM?
 
-- **Exact arithmetic.** Integers do not wrap and rationals do not silently round. `2^128 + 1` is a number.
-- **Explicit failures.** Named outcomes such as `!Div0`, `!Parse` and `!Budget` are part of the type
-  and can be handled like other results.
-- **Declared effects and authority.** External input, output, network access and time are explicit.
-  Programs cannot silently acquire capabilities that their host has not granted.
-- **Resource budgets.** Computations can be bounded by steps, cells and time; exhaustion is
-  represented by a named failure.
-- **Checkable evidence.** Linear facts proved by the checker have certificates that can be
-  independently verified. Tests, proofs, assumptions and authorization are distinct forms of evidence.
-- **Meaning independent of scheduling.** Optimization, storage layout and parallel execution must
-  preserve observable semantics.
-- **Machine-oriented representation.** Human-readable AXIOM source is a useful authoring and review
-  representation, not a requirement for execution.
+AI-generated programs should require less implicit trust, not more. Computational guarantees
+should depend on evidence, not the identity or intelligence of the author.
+
+| Principle | What it means |
+|---|---|
+| Exact computation | Integers do not wrap; rational arithmetic does not silently round. |
+| Explicit failures | Named outcomes such as `!Div0`, `!Parse` and `!Budget` can be handled as values. |
+| Explicit authority | Input, output, networking and time require declared effects and host-granted capabilities. |
+| Bounded computation | Step, cell and time budgets give computations explicit resource limits. |
+| Checkable evidence | Supported linear facts have independently verifiable certificates; tests, proofs and assumptions remain distinct. |
+| Reusable computation | Hash-pinned modules identify the capabilities a program actually uses. |
+| Semantic independence | Storage, scheduling, instruction selection and parallel execution must preserve the program's observable meaning. |
 
 The guiding principle is that there is no way to tell the checker “trust me.”
 See the [draft AXIOM Constitution](docs/AXIOM_Constitution_v0_3.md) and
-[development document](docs/AXIOM_Development_Document_v0_1.txt) for the design commitments.
+[development commitments](docs/AXIOM_Development_Document_v0_1.txt).
 
 ## AXIOM code
 
@@ -63,39 +62,36 @@ main =
 The program prints `out of budget`. Increasing the step budget to 10000000 allows it to print
 `500000500000`.
 
-## Execution architecture
+## From AXIOM to execution
 
-AXIOM separates a program's meaning from its physical execution.
+AXIOM separates computational meaning from its realization on hardware.
 
 ```text
 AXIOM program
      |
-     v
-Semantic validation / instruction contracts
+Semantic validation and capability contracts
      |
-     +-- Portable AXIOM bytecode --> AXIOM execution engine
+     +-- Portable AXIOM instructions --> AXIOM engine
      |
      +-- Direct native compilation --> CPU machine instructions
          (experimental subset)
 ```
 
-| Execution path | Current status |
-|---|---|
-| Portable execution | Implemented; portable `.axiom` programs run on the AXIOM engine. |
-| Native acceleration | Experimental; supported functions execute as machine code alongside the existing engine. |
-| Direct native compilation | Restricted ARM64/Linux milestone on main; emits standalone ELF executables directly, without generated source, an assembler, a linker or a runtime interpreter. |
-| Shared native optimization infrastructure | In development; the intended architecture uses general-purpose proofs, lowering, allocation and optimization, rather than benchmark-specific implementations. |
-| Self-hosting | Goal; the current compiler and engine still require transitional implementation tooling. |
+The portable engine supports the broader language today. Native acceleration is available for
+eligible computations. The direct compiler has demonstrated standalone ARM64/Linux executables
+that execute without the AXIOM interpreter, a separate language runtime or an external assembler
+and linker.
 
-The supported direct native executables require a compatible CPU and operating system, but do not
-require the AXIOM interpreter or a separate language runtime. The direct backend is not yet a full
-implementation of AXIOM's language semantics. The existing engine remains the broader execution
-path while direct compilation develops.
+The next architectural milestone is a common optimization infrastructure: shared mathematical
+facts, typed control flow, exact arithmetic, memory ownership, register allocation and hardware
+instruction selection. Optimizations should benefit any compatible AXIOM program, not just the
+benchmark that motivated them.
 
-For technical implementation details and limitations, see
-[portable runtime](docs/RUNTIME_ONLY.md), [native acceleration](docs/NATIVE.md),
-[direct ARM64 backend](core/native/arm64/README.md) and
-[native development roadmap](core/native/ROADMAP.md).
+**Development status:** experimental. Direct compilation currently supports a restricted subset,
+and self-hosting is not complete. The [developer build guide](docs/DEVELOPMENT_SETUP.md) documents
+the current implementation tooling; it is separate from the language definition and authoring model.
+See [native execution](docs/NATIVE.md), [direct ARM64](core/native/arm64/README.md) and
+the [roadmap](core/native/ROADMAP.md) for precise support boundaries.
 
 ## Run AXIOM
 
@@ -149,9 +145,10 @@ The direction is a shared compiler infrastructure: mathematical range analysis, 
 specialization, ownership and memory reuse, loop fusion, register allocation, SIMD and parallel
 reductions. Optimizations must preserve exact results, modeled failures and observable effects.
 
-The existing engine already supports compact sequence representations, reusable register frames,
-loop fusion and native realization of eligible computations. Independent pure reductions can be
-parallelized by the existing native accelerator.
+The existing engine supports compact sequence representations, reusable register frames, loop
+fusion and native realization of eligible computations. Native tables select bit, byte or integer
+storage from proven value ranges and reuse memory when liveness permits. Independent pure
+reductions can be parallelized by the existing native accelerator.
 
 Performance is measured against independent implementations of matched algorithms. Reference
 implementations are verification and comparison tools, not AXIOM program sources.
@@ -160,7 +157,7 @@ implementations are verification and comparison tools, not AXIOM program sources
 |---|---|
 | [Segmented prime count](benchmarks/segmented-sieve/) | 455,052,511 primes up to 10 billion; existing accelerated engine recorded 11.4 s and 2.5 MB RSS for the documented large-window case. |
 | [N-Queens](benchmarks/nqueens/) | 95,815,104 solutions for N=17; existing accelerated engine recorded 6.114 s with four threads and eight-way symmetry. |
-| Prime Count, direct ARM64 | Original dense and odd solvers executed as standalone native binaries on the experimental [PR #98](https://github.com/Perry3Dnl/AXIOM/pull/98) branch. |
+| Prime Count, direct ARM64 | Original dense and odd solvers executed as standalone native binaries on the experimental [PR #98](https://github.com/Perry3Dnl/AXIOM/pull/98) branch; odd count to 10 million: 664,579 in 11.822 ms in the [successful ARM64 run](https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290), median of five executions including startup and output, specialized input. |
 | Rational material-point physics | Experimental direct execution and scaling work in [PR #95](https://github.com/Perry3Dnl/AXIOM/pull/95); independent point updates, not a complete simulation. |
 | DDDB | Separate experimental physics benchmark in [PR #96](https://github.com/Perry3Dnl/AXIOM/pull/96). |
 
@@ -203,9 +200,9 @@ See [rendering architecture](ui/RENDERING.md) and the [Android runner](android/R
 
 ## Solved problems
 
-Each folder in [challenges/](challenges/) has an AXIOM `solver.axc`, a README with the method, and a
-`verify.py` that compares the AXIOM run with an independent oracle. Answers are not stored, as Project
-Euler asks; `verify.py --full --show` prints one after every comparison passes (see each README).
+Each folder in [challenges/](challenges/) has an AXIOM `solver.axc`, a README with the method, and an
+independent verification procedure that checks the AXIOM result. Answers are not stored, as Project
+Euler asks; see each challenge's README for its verification instructions.
 
 | Project Euler | Topic |
 |---|---|
