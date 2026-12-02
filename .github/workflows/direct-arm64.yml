@@ -24,6 +24,8 @@ jobs:
         run: make -C axiom_adapter axiom-host
       - name: Verify direct machine code and standalone execution
         run: timeout 120 python3 core/native/arm64/test_rational.py
+      - name: Execute original single-point physics as standalone ARM64
+        run: timeout 120 python3 core/native/arm64/test_single_point.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -38,3 +40,9 @@ jobs:
             core/native/arm64/out/rational-0.elf
             core/native/arm64/out/rational-disassembly.txt
             core/native/arm64/out/rational-syscalls.txt
+            core/native/arm64/out/single-point.elf
+            core/native/arm64/out/single-point.axc
+            core/native/arm64/out/single-point-output.json
+            core/native/arm64/out/single-point-disassembly.txt
+            core/native/arm64/out/single-point-syscalls.txt
+            core/native/arm64/out/single-point-elf.txt
