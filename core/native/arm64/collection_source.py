@@ -15,6 +15,7 @@ class CollectionNative(sn.Native):
         self.vector=True
         self.tight=False
         self.wide=True
+        self.fused=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -275,8 +276,14 @@ class CollectionNative(sn.Native):
             for reg,cond in ((11,11),(12,13)):
                 c.emit(0xF100001F|(reg<<5))
                 c.branch("native-failure","cond",cond)
-            c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
-            if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
+            if self.fused and b.limit is None and int(b.value)>0 and int(b.value)&(int(b.value)-1)==0:
+                shift=int(b.value).bit_length()-1
+                if op=="//":c.emit(0xD340FC00|(shift<<16)|(11<<5)|13) # LSR
+                else:
+                    c.mov(12,int(b.value)-1);c.emit(0x8A000000|(12<<16)|(11<<5)|13)
+            else:
+                c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
+                if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
         elif op=="neg":c.emit(0xCB0003E0|(11<<16)|13)
         else:
             c.emit({"+":0x8B000000,"-":0xCB000000,"*":0x9B007C00}[op]|(12<<16)|(11<<5)|13)
@@ -288,8 +295,11 @@ class CollectionNative(sn.Native):
         c=self.c;c.load(11,a.slot);c.load(12,b.slot)
         c.emit(0xEB00001F|(12<<16)|(11<<5))
         cond={"==":0,"!=":1,"<":11,"<=":13,">":12,">=":10}[op]
-        p=self.label();c.branch(p+"true","cond",cond)
-        c.mov(9,0);c.branch(p+"done");c.mark(p+"true");c.mov(9,1);c.mark(p+"done")
+        if self.fused:
+            c.emit(0x9A9F07E0|((cond^1)<<12)|9) # CSET X9,cond
+        else:
+            p=self.label();c.branch(p+"true","cond",cond)
+            c.mov(9,0);c.branch(p+"done");c.mark(p+"true");c.mov(9,1);c.mark(p+"done")
         slot=self.alloc();c.store(9,slot)
         return sn.Value("b",False,slot,(1,1))
 
