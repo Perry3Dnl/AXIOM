@@ -13,8 +13,29 @@ class CollectionNative(sn.Native):
         self.buffers=[]
 
     def expr(self,e,env):
-        if e.kind in ("match","as","assert","and","or","not"):
+        if e.kind in ("assert","and","or","not"):
             raise direct.CompileError("unsupported collection expression "+e.kind)
+        if e.kind=="as":
+            v=self.expr(e.a,env)
+            direct.need(e.t[0]=="NameT" and e.t[1] in ("N","I","U8"),"native integer cast")
+            self.int_bound(v)
+            c=self.c;c.load(11,v.slot)
+            if e.t[1]!="I":
+                c.emit(0xF100001F|(11<<5));c.branch("native-failure","cond",11)
+            if e.t[1]=="U8":
+                c.mov(12,255);c.emit(0xEB00001F|(12<<16)|(11<<5));c.branch("native-failure","cond",8)
+            return v
+        if e.kind=="match":
+            # Only compile-time fixed branch selection. Conditions must not
+            # depend on dynamic values. The standard frontend checks both arms.
+            subject=self.expr(e.subject,env)
+            direct.need(subject.kind=="b" and subject.limit is None,"native match requires static Boolean")
+            direct.need(len(e.arms)==2 and all(p[0]=="lit" and isinstance(p[1],bool) for p,_,_ in e.arms)
+                        and {p[1] for p,_,_ in e.arms}=={True,False},"native static Boolean match arms")
+            # Verify the runtime condition agrees with specialization.
+            self.c.load(9,subject.slot)
+            self.c.branch("native-failure","zero" if subject.value else "nonzero",9)
+            return self.expr(next(b for p,b,_ in e.arms if p[1]==subject.value),env)
         if e.kind=="call" and e.fn=="scatter":
             return self.scatter_range(e,env)
         if e.kind=="call" and e.fn=="until":
@@ -30,11 +51,14 @@ class CollectionNative(sn.Native):
             direct.need(len(e.clauses)==1 and e.clauses[0][0]=="gen",
                         "native collection needs one range generator")
             _,name,r,_=e.clauses[0]
-            direct.need(r.kind=="range" and r.lo.kind=="int" and r.hi.kind=="int" and r.step is None,
+            direct.need(r.kind=="range" and r.step is None,
                         "native collection needs literal unit-step range")
             direct.need(e.head.kind=="int" and 0<=e.head.value<=255,
                         "native collection needs constant U8 element")
-            lo,hi=r.lo.value,r.hi.value
+            low=self.expr(r.lo,env); high=self.expr(r.hi,env)
+            direct.need(low.limit is None and high.limit is None,"native collection needs static capacity")
+            self.int_bound(low);self.int_bound(high)
+            lo,hi=int(low.value),int(high.value)
             direct.need(0<=lo<=hi<=direct.MAX_I,"native collection range unsupported")
             count=hi-lo+1
             buf=ByteBuffer(self,count)
@@ -97,10 +121,11 @@ class CollectionNative(sn.Native):
         direct.need(initial.kind=="comp","native scatter requires fresh compact table")
         for lam in (g,f):
             direct.need(lam.kind=="lam" and len(lam.params)==2 and
-                        len(lam.body)==1 and lam.body[0].kind=="stmt",
-                        "native scatter requires pure expression lambdas")
+                        len(lam.body)>=1 and lam.body[-1].kind=="stmt",
+                        "native scatter requires expression lambdas")
         table=self.expr(initial,env);buf,count=table.value
-        ge=g.body[0].expr;fe=f.body[0].expr
+        ge=g.body[-1].expr;fe=f.body[-1].expr
+        direct.need(len(f.body)==1,"native scatter replacement must be pure literal")
         # Constant replacement guarantees compact U8 domain.
         direct.need(fe.kind=="int" and 0<=fe.value<=255,
                     "native scatter requires constant byte replacement")
@@ -108,11 +133,19 @@ class CollectionNative(sn.Native):
             if x.kind=="int":return
             if x.kind=="name":
                 direct.need(x.name in local,"unknown scatter capture");return
+            if x.kind=="as":safe(x.a,local);return
             if x.kind in ("bin","cmp","index"):
                 safe(x.a,local);safe(x.i if x.kind=="index" else x.b,local);return
             raise direct.CompileError("unsupported scatter expression "+x.kind)
         def outer(x):
             local={**env,g.params[0]:table,g.params[1]:x}
+            for item in g.body[:-1]:
+                if item.kind=="need":
+                    safe(item.cond,local);v=self.expr(item.cond,local)
+                    direct.need(v.kind=="b","native scatter guard");self.c.load(9,v.slot);self.c.branch("native-failure","zero",9)
+                elif item.kind=="bind":
+                    safe(item.expr,local);local[item.name]=self.expr(item.expr,local)
+                else:raise direct.CompileError("unsupported scatter body")
             def indices(r):
                 if r.kind=="seq" and not r.items:return
                 direct.need(r.kind=="range","native scatter indices must be range or empty")
@@ -202,6 +235,14 @@ class CollectionNative(sn.Native):
         return sn.Value("q",Fraction(0),slot,(bound,1))
 
     def arithmetic(self,op,a,b=None):
+        if a.limit is None and (b is None or b.limit is None) and op in ("//","%"):
+            self.int_bound(a);self.int_bound(b)
+            direct.need(a.value>=0 and b.value>0,"native nonnegative division")
+            c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+            c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
+            if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
+            slot=self.alloc();c.store(13,slot);c.mov(9,1);c.store(9,slot+8)
+            return sn.Value("q",Fraction(int(a.value)//int(b.value) if op=="//" else int(a.value)%int(b.value)),slot)
         if a.limit is None and (b is None or b.limit is None) and op not in ("//","%"):
             return super().arithmetic(op,a,b)
         aa=self.int_bound(a);bb=self.int_bound(b) if b is not None else 0
@@ -237,8 +278,15 @@ class CollectionNative(sn.Native):
 
     def body(self,items,env):
         # No branching or guards around allocations until ownership analysis exists.
-        direct.need(all(i.kind!="need" for i in items),"collection guards unsupported")
-        return super().body(items,env)
+        env=dict(env);result=None
+        for i in items:
+            if i.kind=="need":
+                v=self.expr(i.cond,env);direct.need(v.kind=="b","native guard needs Boolean")
+                self.c.load(9,v.slot);self.c.branch("native-failure","zero",9)
+            elif i.kind=="bind":env[i.name]=self.expr(i.expr,env)
+            elif i.kind=="stmt":result=self.expr(i.expr,env)
+            else:raise direct.CompileError("unsupported native body")
+        direct.need(result is not None,"native body has no result");return result
 
     def build(self,entry="main"):
         self.call(entry,[])
@@ -246,5 +294,5 @@ class CollectionNative(sn.Native):
         return self.finish()
 
     def call(self,name,args):
-        direct.need(name=="main" and not args,"collection user calls not yet supported")
+        direct.need(all(a.kind=="q" for a in args),"native calls require numeric arguments")
         return super().call(name,args)
