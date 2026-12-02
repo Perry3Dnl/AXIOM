@@ -57,6 +57,9 @@ python3 compiler/tests/test_describe.py "$PWD/axiom_adapter/axiom-host"
 python3 compiler/tests/test_offers.py "$PWD/axiom_adapter/axiom-host"
 ```
 
+The manually dispatched Linux workflow (`.github/workflows/axiom-linux.yml`) runs these and the other
+language feature suites under `compiler/tests/`.
+
 Native realization (experimental, `docs/NATIVE.md`): `python3 compiler/axnative.py program.axiom -o program.so` translates the program's integer functions to C, and `axiom-host --native ./program.so program.axiom` runs them as machine code with identical results and failures (anything beyond int64 or any failure falls back to the interpreter). Test: `python3 compiler/tests/test_native.py "$PWD/axiom_adapter/axiom-host"`.
 
 `axiom-host --record run.axtrace program.axiom` records every effect of a real run; `--replay run.axtrace` reruns it deterministically without devices. See `axiom_adapter/TRACE.md`. `axiom-host --describe` reports, as JSON, which devices and formats the host offers; see `axiom_adapter/ENVIRONMENT.md`.

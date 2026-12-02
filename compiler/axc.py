@@ -8,7 +8,7 @@ Modules (use / export, manual §14) are linked statically by axc_modules.py befo
 import sys, os
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from axc_parse import parse, parse_module, Node, CompileError, where
+from axc_parse import parse_module, Node, CompileError
 from axc_modules import Loader
 
 # ====================================================================== types
@@ -391,7 +391,7 @@ class Compiler:
             fnv = ParamFn(t[1]) if isinstance(t, tuple) and t[0] == 'Fn' and len(t) == 2 else None
             sc.env[pn] = Bind(t, i, a, fnv); params.append(a)
             self.domain_facts(sc, t, atom(a))
-        lead, F_lead, rest = [], set(), list(d.body)
+        lead, rest = [], list(d.body)
         while rest and rest[0].kind == 'need' and self.only_params(rest[0].cond, {p[0] for p in d.params}):
             lead.append(rest.pop(0))
         pre = []
@@ -1061,7 +1061,6 @@ class Compiler:
         if fv.defn is not None:
             sp, _ = self.spec(fv.defn, arg_types, 0)
             return sp.fid, R(None, sp.result, sp.Fall, sp.E)
-        mark = None
         lam, home = fv.lam, fv.scope
         caps = [n for n in self.free_names(lam) if n in home.env and home.env[n].reg is not None]
         if len(lam.params) != len(arg_types): self.err(lam.pos, f"function value takes {len(lam.params)} argument(s), used with {len(arg_types)}")
@@ -1230,7 +1229,7 @@ class Compiler:
         self.need_args(e, 3)
         s0 = self.expr(e.args[0], sc); xs = self.expr(e.args[1], sc); fv = self.fnarg(e.args[2], sc)
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"fold runs over a sequence, got {show(xs.t)}")
-        st = s0.t; mark = len(sc.code.ins); nf = len(self.funcs)
+        st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
             del sc.code.ins[mark:]
             c = self.call_lifted(fv, [st, xs.t[1]], sc, arg_ranges=[None, self.range_bounds(e.args[1], sc)])
@@ -1279,7 +1278,7 @@ class Compiler:
         pv = self.fnarg(e.args[0], sc); sv = self.fnarg(e.args[1], sc)
         s0 = self.expr(e.args[2], sc); m = self.expr(e.args[3], sc)
         if not sub(m.t, 'N'): self.err(e.pos, f"until's maximum must be N, got {show(m.t)}")
-        st = s0.t; mark = len(sc.code.ins); nf = len(self.funcs)
+        st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
             del sc.code.ins[mark:]
             pc = self.call_lifted(pv, [st], sc)
@@ -1677,7 +1676,6 @@ class Compiler:
                 proven = all(self.in_bounds(e.sel[k].lo, e.sel[k].hi, (W if k == 0 else H) - const(1), inner) for k in (0, 1))
                 t = ('Seq', RGB)
             elif not any(seqs) and all(isint(p.t) for p in parts):
-                one = code.reg()
                 tmp = code.reg(); code.emit('SREG', tmp, parts[0].reg, parts[0].reg, parts[1].reg, parts[1].reg)
                 zero = code.reg(); code.emit('LINT', zero, 0); code.emit('IDX', r, tmp, zero)
                 proven = self.in_bounds(e.sel[0], e.sel[0], W - const(1), inner) and self.in_bounds(e.sel[1], e.sel[1], H - const(1), inner)
@@ -1719,6 +1717,30 @@ class Compiler:
                 caller, callee, _, _, pos = calls[0]
                 self.err(pos, f"recursion through {', '.join(sorted(grp))} has no strictly decreasing N measure (manual 8): use until")
     # ------------------------------------------------------------ program
+    def prune_functions(self):
+        """Drop function values nothing refers to. A definition's body is generated again until its
+        summary is stable (spec), and fold/until/scan retry their callback while the state domain
+        widens; each attempt lifts its lambdas into new functions, and only the last attempt's are
+        referenced. Every specialised definition is kept (a root, used or not); a lifted function is
+        kept if a kept function names it (operands 'f': CLOS, CALLF, TRYF). Order is preserved."""
+        roots = [sp.fid for sp in self.specs.values() if self.funcs[sp.fid] is not None]
+        keep, todo = set(), list(roots)
+        while todo:
+            i = todo.pop()
+            if i in keep: continue
+            keep.add(i)
+            for op, a in self.funcs[i].ins:
+                todo.extend(v for s, v in zip(OPS[op][1], a) if s == 'f')
+        if len(keep) == len(self.funcs): return
+        new = {old: k for k, old in enumerate(sorted(keep))}
+        for i in keep:
+            f = self.funcs[i]
+            f.ins = [(op, tuple(new[v] if s == 'f' else v for s, v in zip(OPS[op][1], a)) + tuple(a[len(OPS[op][1]):]))
+                     for op, a in f.ins]
+        self.funcs = [self.funcs[i] for i in sorted(keep)]
+        for sp in self.specs.values():
+            sp.fid = new.get(sp.fid, sp.fid)
+
     def compile(self, annex=False):
         if 'main' not in self.user: raise CompileError("no 'main' definition")
         if self.defs['main'].params: self.err(self.defs['main'].pos, "main takes no parameters")
@@ -1728,6 +1750,7 @@ class Compiler:
             if name != 'main' and all(ann is not None for _, ann, _ in d.params):
                 self.spec(name, [self.tyann(ann, p) for _, ann, p in d.params], d.pos)
         self.check_measures()
+        self.prune_functions()
         main_fid = self.specs[('main', ())].fid
         out = bytearray(b'AXM\x02') + uv(3 if annex else 2)
         funcs = [f.assemble() for f in self.funcs]

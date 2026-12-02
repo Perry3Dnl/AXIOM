@@ -2,7 +2,7 @@
 Usage: python3 run_module_tests.py [path/to/axiom-host]
 Without a host, only the compile-time checks run; with one, the example program also runs.
 Each case writes small source files into a fresh temporary directory and compiles them with axc."""
-import subprocess, sys, os, tempfile, shutil
+import subprocess, sys, os, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 axc = os.path.join(here, '..', 'axc.py'); lib = os.path.join(here, '..', 'lib')
 host = sys.argv[1] if len(sys.argv) > 1 else None

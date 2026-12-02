@@ -78,7 +78,7 @@ def main():
 
         # 5. Linear: 300,000 prefix sums mod M. A fold that appends to its own state is quadratic (about 100 s for 200,000).
         k = 300000
-        exp, s = 0, 0
+        s = 0
         for i in range(1, k+1):
             s = (s + i*i) % M
         t0 = time.time()

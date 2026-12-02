@@ -5,7 +5,6 @@ Two AXIOM programs (an initiator "claude" and an acceptor "gpt") are run in turn
 in separate environments would run them. Each turn either makes progress or reports !Pending;
 nothing waits. The last part repeats the exchange with separate roots linked by the git relay.
 """
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -98,7 +97,7 @@ def main():
         r = subprocess.run([host, str(a)], capture_output=True, text=True, timeout=30, env=env)
         check("peer label must be a plain name (no path)", r.returncode == 1 and "!Deny" in r.stderr, r.stderr)
         bad = {
-            "short schema": f'main = h = mbox_open(1, 16, enc(Utf8, "short"), 5); >Out "x"\n',
+            "short schema": 'main = h = mbox_open(1, 16, enc(Utf8, "short"), 5); >Out "x"\n',
             "role 3": f'main = h = mbox_open(3, 16, {SCHEMA}, 5); >Out "x"\n',
             "corr 0 for initiator": f'main = h = mbox_open(1, 16, {SCHEMA}, 0); >Out "x"\n',
             "same corr, other size": f'main = h = mbox_open(1, 8, {SCHEMA}, 777); >Out "x"\n',
