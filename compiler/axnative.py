@@ -46,12 +46,15 @@ BOT, TOP, I, B, RNG = 'bot', 'top', 'i', 'b', ('rng',)
 # A sequence of integers borrowed from the interpreter (an entry argument in a packed layout: bytes,
 # int64, bits or a range). One slot: a const AxNatSeq *. Native code only indexes it and takes its length.
 SEQK = ('seq',)
+# A sequence of integers built in native code ([a, b], xs ++ ys): (region, n, stamp), see the prelude's
+# "Stack sequences". It never leaves the native call (no entry takes or returns one).
+STK = ('stk',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN',
-                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX'}
-ALLOCATING = {'REC', 'CLOS', 'RANGE'}
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT'}
+ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT'}
 
 
 def join(a, b):
@@ -89,11 +92,23 @@ def nslots(k):
         return 3
     if k == SEQK:
         return 1
+    if k == STK:
+        return 3
     if k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
     if k[0] == 'clo':
         return sum(nslots(v) for v in k[2])
     raise AssertionError(k)
+
+
+def has_stk(k):
+    if k == STK:
+        return True
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return any(has_stk(v) for _, v in k[1])
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return any(has_stk(v) for v in k[2])
+    return False
 
 
 def field(k, name):
@@ -113,6 +128,8 @@ def show(k):
         return 'Range'
     if k == SEQK:
         return 'Seq'
+    if k == STK:
+        return 'Seq(native)'
     if isinstance(k, tuple) and k[0] == 'rec':
         return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -182,6 +199,10 @@ def reads(name, a):
         return [(a[1], I), (a[2], I), (a[3], I)]
     if name == 'IDX':
         return [(a[1], None), (a[2], I)]
+    if name == 'SEQ':
+        return [(r, I) for r in a[1]]
+    if name == 'CAT':
+        return [(a[1], STK), (a[2], STK)]
     return []
 
 
@@ -314,6 +335,118 @@ static __declspec(thread) int axn_in_par;
 #include <unistd.h>
 static __thread int axn_in_par;
 #endif
+/* ---- Stack sequences (docs/NATIVE.md, "Sequences built in native code").
+   A sequence built in native code ([a, b], xs ++ ys) is (region, n, stamp): its items are the first n
+   cells of a region. xs ++ ys writes ys after xs's n cells in xs's own region, in place, without copying
+   xs: siblings in a search (xs ++ [a], then xs ++ [b]) reuse the same cells, as a mutable C array
+   would, while every AXIOM value stays unchanged. That is only right while nothing still reads the
+   value whose cells were overwritten, so it is checked: every write stamps its cells with the region's
+   next clock value and sets the region's top (the end of the cells written last), and a sequence is
+   intact exactly while it ends at or below the top and its last cell carries a stamp no newer than its
+   own. (An overwrite below its end either lowers the top below it, or, to grow back past it, rewrites
+   its last cell with a newer stamp.) Reading (or extending) a sequence that is not intact bails, and
+   the interpreter, which copies, runs the call. Regions live in a per-thread arena that every entry
+   from the engine starts empty; nothing native escapes the native call. */
+typedef struct { int64_t v; uint64_t s; } AxnCell;
+typedef struct AxnRegion { int64_t cap, top; uint64_t clock; struct AxnRegion *fwd; AxnCell c[]; } AxnRegion;
+typedef struct AxnChunk { struct AxnChunk *next; size_t used, size; } AxnChunk;
+#define AXN_ARENA_MAX ((size_t)1 << 28)
+#if defined(_WIN32)
+static __declspec(thread) AxnChunk *axn_arena;
+static __declspec(thread) size_t axn_arena_total;
+#else
+static __thread AxnChunk *axn_arena;
+static __thread size_t axn_arena_total;
+#endif
+static void axn_sfree(void) {
+    while (axn_arena) { AxnChunk *n = axn_arena->next; free(axn_arena); axn_arena = n; }
+    axn_arena_total = 0;
+}
+/* An entry from the engine: no native value is alive. Keep one chunk. */
+static void axn_sreset(void) {
+    if (!axn_arena) return;
+    while (axn_arena->next) { AxnChunk *n = axn_arena->next; axn_arena_total -= axn_arena->size; free(axn_arena); axn_arena = n; }
+    axn_arena->used = (sizeof(AxnChunk) + 15) & ~(size_t)15;
+}
+#define MAX_SEQ_ITEMS ((int64_t)1 << 28)
+static void *axn_alloc(AxNatCtx *c, size_t need) {
+    need = (need + 15) & ~(size_t)15;
+    if (!axn_arena || axn_arena->size - axn_arena->used < need) {
+        size_t head = (sizeof(AxnChunk) + 15) & ~(size_t)15;
+        size_t size = need + head > ((size_t)1 << 16) ? need + head : ((size_t)1 << 16);
+        if (axn_arena_total + size > AXN_ARENA_MAX) axn_bail(c);   /* the interpreter decides */
+        AxnChunk *k = (AxnChunk *)malloc(size);
+        if (!k) axn_bail(c);
+        k->next = axn_arena; k->size = size; k->used = head;
+        axn_arena = k; axn_arena_total += size;
+    }
+    void *r = (char *)axn_arena + axn_arena->used;
+    axn_arena->used += need;
+    return r;
+}
+static AxnRegion *axn_region(AxNatCtx *c, int64_t cap) {
+    if (cap < 16) cap = 16;
+    if (cap > 2 * MAX_SEQ_ITEMS) axn_bail(c);
+    AxnRegion *r = (AxnRegion *)axn_alloc(c, sizeof(AxnRegion) + (size_t)cap * sizeof(AxnCell));
+    r->cap = cap; r->top = 0; r->clock = 0; r->fwd = NULL;
+    return r;
+}
+/* xs is intact: it ends at or below the top, and its last cell is no newer than xs. */
+static inline int axn_sok(const AxnRegion *r, int64_t n, uint64_t t) { return n == 0 || (n <= r->top && r->c[n - 1].s <= t); }
+/* Write m values at cell n of r (n <= top); the cells above are no longer part of any intact sequence.
+   Returns the new stamp. */
+static inline uint64_t axn_swrite(AxnRegion *r, int64_t n, int64_t m, const int64_t *v) {
+    uint64_t t = ++r->clock;
+    for (int64_t j = 0; j < m; j++) { r->c[n + j].v = v[j]; r->c[n + j].s = t; }
+    r->top = n + m;
+    return t;
+}
+/* [v0, ..., v(m-1)]: a new region. */
+static inline void axn_slit(AxNatCtx *c, int64_t m, const int64_t *v, int64_t *o0, int64_t *o1, int64_t *o2) {
+    if (m > MAX_SEQ_ITEMS) axn_bail(c);
+    AxnRegion *r = axn_region(c, 2 * m);
+    *o2 = (int64_t)axn_swrite(r, 0, m, v); *o0 = (int64_t)(intptr_t)r; *o1 = m;
+}
+/* xs ++ [v0, ..., v(m-1)]: written in place after xs. With no room, xs is copied to the start of the
+   region's one larger successor (made once, then reused like any region: the copy overwrites what
+   earlier copies left there), so a search that outgrows a region copies once per step across the
+   boundary and allocates nothing more. */
+static inline void axn_spush(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2, int64_t m, const int64_t *v,
+                             int64_t *o0, int64_t *o1, int64_t *o2) {
+    AxnRegion *r = (AxnRegion *)(intptr_t)x0;
+    if (AXN_UNLIKELY(!axn_sok(r, x1, (uint64_t)x2))) axn_bail(c);
+    if (AXN_UNLIKELY(x1 + m > r->cap)) {
+        if (x1 + m > MAX_SEQ_ITEMS) axn_bail(c);
+        AxnRegion *q = r->fwd;
+        if (!q || q->cap < x1 + m) { q = axn_region(c, 2 * (x1 + m)); r->fwd = q; }
+        uint64_t t = ++q->clock;
+        for (int64_t j = 0; j < x1; j++) { q->c[j].v = r->c[j].v; q->c[j].s = t; }
+        q->top = x1;
+        r = q;
+    }
+    *o2 = (int64_t)axn_swrite(r, x1, m, v); *o0 = (int64_t)(intptr_t)r; *o1 = x1 + m;
+}
+/* xs ++ ys for two native sequences: ys is copied out first (it may share xs's region). */
+static void axn_scat(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2, int64_t y0, int64_t y1, int64_t y2,
+                     int64_t *o0, int64_t *o1, int64_t *o2) {
+    const AxnRegion *ry = (const AxnRegion *)(intptr_t)y0;
+    if (AXN_UNLIKELY(!axn_sok(ry, y1, (uint64_t)y2))) axn_bail(c);
+    if (x1 + y1 > MAX_SEQ_ITEMS) axn_bail(c);
+    int64_t *v = (int64_t *)axn_alloc(c, (size_t)(y1 ? y1 : 1) * sizeof(int64_t));
+    for (int64_t j = 0; j < y1; j++) v[j] = ry->c[j].v;
+    axn_spush(c, x0, x1, x2, y1, v, o0, o1, o2);
+}
+/* xs[i]: !Oob (bail) unless 0 <= i < n; a sequence that is not intact bails. */
+static inline int64_t axn_stidx(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2, int64_t i) {
+    const AxnRegion *r = (const AxnRegion *)(intptr_t)x0;
+    if (AXN_UNLIKELY((uint64_t)i >= (uint64_t)x1 || x1 > r->top || r->c[x1 - 1].s > (uint64_t)x2)) axn_bail(c);
+    return r->c[i].v;
+}
+/* len(xs), of an intact sequence (keeping every read checked keeps the rule simple). */
+static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2) {
+    if (AXN_UNLIKELY(!axn_sok((const AxnRegion *)(intptr_t)x0, x1, (uint64_t)x2))) axn_bail(c);
+    return x1;
+}
 typedef struct {
     AxNatCtx base; uint32_t depth; axn_item_fn fn; const int64_t *caps;
     int64_t first, step, count;
@@ -363,9 +496,9 @@ static void axn_par_work(AxnPart *w) {
     w->steps = (p->base.left - c.left) + items;   /* the terms' steps, and one backward jump per item */
 }
 #if defined(_WIN32)
-static unsigned __stdcall axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); return 0; }
+static unsigned __stdcall axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); axn_sfree(); return 0; }
 #else
-static void *axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); return NULL; }
+static void *axn_par_thread(void *arg) { axn_par_work((AxnPart *)arg); axn_sfree(); return NULL; }
 #endif
 static int axn_threads(void) {
     const char *e = getenv("AXIOM_THREADS");
@@ -681,9 +814,9 @@ class Analysis:
             kind = lambda r: st[r][0]
             if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN'):
                 out = I
-                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK):
+                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
-                if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK):
+                if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
@@ -693,6 +826,8 @@ class Analysis:
                 out = kind(a[1])
             elif n == 'RANGE':
                 out = RNG
+            elif n in ('SEQ', 'CAT'):
+                out = STK
             elif n == 'REC':
                 parts = [kind(r) for _, r in a[1]]
                 names = [self.consts[c] for c, _ in a[1]]
@@ -849,6 +984,8 @@ def slot_ranges(k):
         return [BOOL]
     if k == RNG:
         return [FULL, (1, INT64_MAX), (0, MAX_SEQ)]
+    if k == STK:
+        return [FULL, (0, MAX_SEQ), FULL]
     if isinstance(k, tuple) and k[0] == 'rec':
         return [x for _, v in k[1] for x in slot_ranges(v)]
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -1381,8 +1518,8 @@ def par_sites(f, by_index):
                 and pos.get(jm[0]) == k and K.get(xs) == RNG and K.get(acc) == I and K.get(i) == I):
             continue
         ck = K.get(clo)
-        if not (isinstance(ck, tuple) and ck[0] == 'clo'):
-            continue
+        if not (isinstance(ck, tuple) and ck[0] == 'clo') or has_stk(ck):
+            continue        # (native sequences live in one thread's arena: such a sum stays serial)
         g = by_index.get(ck[1])
         if g is None or not g.ok or not sum_reducer(g):
             continue
@@ -1412,6 +1549,17 @@ def gen_function(f, by_index, consts, extra=None):
             targets.add(a[0])
         elif e['name'] in ('JF', 'JT'):
             targets.add(a[1])
+    # A literal read only by the append right after it (xs ++ [v]) is never built: the append writes
+    # its values directly.
+    fused = set()
+    for k in range(len(ins) - 1):
+        (at, e, a), (at2, e2, a2) = ins[k], ins[k + 1]
+        if (e['name'] == 'SEQ' and e2['name'] == 'CAT' and a2[2] == a[0] and a2[1] != a[0]
+                and at2 not in targets and a[0] not in f.need_def):
+            others = [j for j, (_, e3, a3) in enumerate(ins) if j != k + 1
+                      and (any(r == a[0] for r, _ in reads(e3['name'], a3)) or (j != k and writes(e3['name'], a3) == a[0]))]
+            if not others:
+                fused.add(k)
     out = [signature(f) + ' {']
     locs = [v for r in sorted(K) if r >= f.nparams for v in slots(r, K[r])]
     for i in range(0, len(locs), 12):
@@ -1523,6 +1671,31 @@ def gen_function(f, by_index, consts, extra=None):
             d = V(a[0])
             line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
                     + setd(a[0]))
+        elif n == 'SEQ' and k in fused:
+            continue            # [v...] only appended (xs ++ [v...], the next instruction): no region
+        elif n == 'SEQ':
+            d = V(a[0])
+            vals = ', '.join(V(r)[0] for r in a[1])
+            arr = f'(const int64_t[]){{{vals}}}' if a[1] else 'NULL'
+            line = f'axn_slit(c, {len(a[1])}, {arr}, &{d[0]}, &{d[1]}, &{d[2]});' + setd(a[0])
+        elif n == 'CAT':
+            d, x = V(a[0]), V(a[1])
+            if k - 1 in fused:
+                elems = ins[k - 1][2][1]
+                vals = ', '.join(V(r)[0] for r in elems)
+                arr = f'(const int64_t[]){{{vals}}}' if elems else 'NULL'
+                line = (f'axn_spush(c, {x[0]}, {x[1]}, {x[2]}, {len(elems)}, {arr}, &{d[0]}, &{d[1]}, &{d[2]});'
+                        + setd(a[0]))
+            else:
+                y = V(a[2])
+                line = (f'axn_scat(c, {x[0]}, {x[1]}, {x[2]}, {y[0]}, {y[1]}, {y[2]}, &{d[0]}, &{d[1]}, &{d[2]});'
+                        + setd(a[0]))
+        elif n == 'LEN' and K[a[1]] == STK:
+            s_ = V(a[1])
+            line = assign(a[0], [f'axn_stlen(c, {s_[0]}, {s_[1]}, {s_[2]})'])
+        elif n == 'IDX' and K[a[1]] == STK:
+            s_ = V(a[1])
+            line = assign(a[0], [f'axn_stidx(c, {s_[0]}, {s_[1]}, {s_[2]}, {V(a[2])[0]})'])
         elif n == 'LEN' and K[a[1]] == SEQK:
             line = assign(a[0], [f'(int64_t)((const AxNatSeq *)(intptr_t){V(a[1])[0]})->n'])
         elif n == 'LEN':
@@ -1569,6 +1742,7 @@ def generate(data):
     for f in native:
         parts.append(signature(f) + ';')
     kind = {I: 'i', B: 'b', SEQK: 's', RNG: 'r'}
+    stk = any(has_stk(k) for f in native for k in f.regkind.values())
     rows = []
     extra = []
     bodies = {f.index: gen_function(f, by_index, consts, extra) for f in native}
@@ -1581,7 +1755,7 @@ def generate(data):
             # A parameter the body never reads may be any value at entry ('x'): the engine passes 0.
             pk = ''.join('x' if p in f.unused and k == I else kind[k] for p, k in enumerate(f.params))
             args = ', '.join(['c', 'c->depth + 1'] + [f'a[{p}]' for p in range(f.nparams)])
-            guard0 = 'axn_room(c); '
+            guard0 = 'axn_room(c); ' + ('axn_sreset(); ' if stk else '')
             if not f.recursive:     # an acyclic function: its whole chain below is checked here
                 guard0 += f'if (c->depth + {f.chain_depth}u > c->max_depth) axn_bail(c); '
             guard = guard0 + ''.join(f'if (a[{p}] < {c_lit(r[0])} || a[{p}] > {c_lit(r[1])}) axn_bail(c); '

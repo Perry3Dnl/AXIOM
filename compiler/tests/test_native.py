@@ -242,6 +242,50 @@ main =
     ('loops-until', '''
 collatz(n:N) = until(x -> x == 1, x -> even(x) ? true -> x // 2 | false -> 3 * x + 1, n, 1000)
 main = >Out enc(Json, [collatz(27), collatz(97)])''', None, None),
+    # Sequences built in native code (stack sequences): literals, xs ++ ys in place, len, indexing.
+    ('stack-seq-walk', '''
+seen(path:Seq[I], p:I) : B = until(i -> i >= len(path) or path[i] == p, i -> i + 1, 0, len(path) + 1) < len(path)
+saw(path:Seq[I], p:I, k:N) : N =
+  k == 0 ? true -> 1
+  | false -> fold(0, 0 .. 3, (s, d) -> (
+      q = d == 0 ? true -> p + 1 | false -> (d == 1 ? true -> p - 1 | false -> (d == 2 ? true -> p + 1000 | false -> p - 1000));
+      s + (seen(path, q) ? true -> 0 | false -> saw(path ++ [q], q, k - 1))))
+walk(b:Seq[N], k:N) : N =
+  k == 0 ? true -> fold(0, 0 .. len(b) - 1, (s, i) -> s + b[i] * (i + 1))
+  | false -> walk(b ++ [k], k - 1) + walk(b ++ [k * 2, 1], k - 1)
+go(k:N) : N = saw([0], 0, k) * 1000000 + walk([], k) + walk([5, 6], k)
+main = >Out enc(Json, [go(1), go(6), go(9)])''', 1, 0),
+    ('stack-seq-outgrow', '''
+deep(b:Seq[N], k:N) : N =
+  k == 0 ? true -> fold(0, 0 .. len(b) - 1, (s, i) -> s + b[i] * (i % 7 + 1))
+  | false -> (k % 9 == 0 ? true -> deep(b ++ [k], k - 1) + deep(b ++ [k + 1, k + 2, k + 3], k - 1)
+              | false -> deep(b ++ [k], k - 1))
+go(k:N) : N = deep([1, 2, 3], k)
+main = >Out enc(Json, [go(20), go(70)])''', 1, 0),
+    ('stack-seq-overwritten-bails', '''
+fork(k:N) : N =
+  b = [1, 2, 3];
+  x = b ++ [k];
+  y = b ++ [k + 1];
+  x[3] + y[3] + len(x ++ y)
+side(k:N) : N =
+  b = [k, k + 1];
+  x = b ++ [7];
+  x[2] + len(b ++ b) + (b ++ x)[4]
+main = >Out enc(Json, [fork(10), side(3)])''', 2, 2),
+    ('stack-seq-oob', '''
+at(k:N, i:N) : N = ([k, k + 1] ++ [k + 2])[i]
+main = >Out enc(Json, [(at(5, i) ? !Oob -> 0 - 1 | v -> v) | i <- 0..4])''', 1, None),
+    ('stack-seq-cost-and-budget', '''
+walk(b:Seq[N], k:N) : N =
+  k == 0 ? true -> fold(0, 0 .. len(b) - 1, (s, i) -> s + b[i] * (i + 1))
+  | false -> walk(b ++ [k], k - 1) + walk(b ++ [k * 2, 1], k - 1)
+go(k:N) : N = walk([], k)
+try(n:N) : I = budget({steps: n}, () -> go(8)) ? !Budget -> 0 - 1 | v -> v
+main = c = cost(() -> go(7));
+  s = cost(() -> go(8)).steps;
+  need s >= 1 !Range;
+  >Out enc(Json, [c.value, c.steps, c.cells, s, try(s), try(s - 1), try(s // 2)])''', None, None),
 ]
 
 
