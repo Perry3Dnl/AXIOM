@@ -1,0 +1,198 @@
+# N-Queens: how many ways can n queens share an n x n board without attacking each other?
+# Two solvers, both bitboards (benchmarks/nqueens/README.md):
+#   nqmirror(n)  the classic search, with the mirror symmetry of the first row (about 2x)
+#   nqsym(n)     all 8 symmetries of the board (Takaken's method, about 4.5x over the plain search),
+#                split into independent tasks (first-row choice x second-row choice) and summed
+# Every row is an integer bit mask: bit c set means column c is attacked (cols, left and right
+# diagonals). The free squares of a row are band(mask, 0 - 1 - bor(bor(cols, left), right)); the
+# lowest free square is band(free, 0 - free) and band(free, free - 1) removes it.
+
+# ---------------------------------------------------------------- mirror symmetry
+
+# Placements for the remaining `rows` rows. At the last row every free square is a solution.
+nqm(mask:N, cols:N, left:N, right:N, rows:N) : N =
+  free = band(mask, 0 - 1 - bor(bor(cols, left), right));
+  rows == 1 ? true -> (free == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1),
+         total: x.total + nqm(mask, bor(cols, b), band(mask, shl(bor(left, b), 1)), shr(bor(right, b), 1), rows - 1)}),
+      {free: free, total: 0}, rows);
+    s.total)
+
+# The first row's queen on each square of `first`.
+nqmfirst(mask:N, n:N, first:N) : N =
+  need n > 1 !Range;
+  s = until(x -> x.free == 0,
+    x -> (b = band(x.free, 0 - x.free);
+      {free: band(x.free, x.free - 1),
+       total: x.total + nqm(mask, b, band(mask, shl(b, 1)), shr(b, 1), n - 1)}),
+    {free: first, total: 0}, n);
+  s.total
+
+nqmirror(n:N) : N =
+  n < 2 ? true -> n
+  | false -> (
+    half = shl(1, n // 2);
+    need half >= 1 !Range;
+    t = shl(1, n);
+    need t >= 1 !Range;
+    mask = t - 1;
+    s = nqmfirst(mask, n, half - 1);
+    n % 2 == 1 ? true -> 2 * s + nqmfirst(mask, n, half) | false -> 2 * s)
+
+# ---------------------------------------------------------------- all 8 symmetries (Takaken)
+# Only boards that are smallest among their 8 images (rotations and reflections) are counted, each
+# with the size of its class: 8, or 4 / 2 for boards that are symmetric under a half / quarter turn.
+# Boards are split by where the queen of row 0 stands:
+#   in the corner (column 0): row 1's queen at column b1 >= 2; no image can be smaller unless some
+#     queen sits on the second column in rows 1 .. b1 - 1, so those squares are excluded (nqc);
+#   at column b1 with 1 <= b1 < n - 1 - b1: queens on the border columns are restricted above row b1
+#     and at row b2 = n - 1 - b1, and complete boards are compared with their images (nqcheck).
+# The board of the second kind is kept for that comparison as 5-bit codes per row (de Bruijn hash of
+# the queen's bit, decoded only at complete boards): rows 0..11 in lo, rows 12..23 in hi.
+
+# Corner case: `rest` rows below this one; rows with rest > k1 must not use column 1.
+nqc(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
+  free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+  rest == 0 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    free = rest > k1 ? true -> band(free0, 0 - 3) | false -> free0;
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1),
+         total: x.total + nqc(mask, k1, rest - 1, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))}),
+      {free: free, total: 0}, rest + 1);
+    s.total)
+
+# The 5-bit code of a one-bit value b < 2^32 (multiplicative de Bruijn hash), and back: the column.
+nqhash(b:N) : N = shr(band(b * 125613361, 4294967295), 27)
+nqcol(h:N) : N =
+  h < 12 ? true -> band(shr(563757124305383456, 5 * h), 31)
+  | false -> (h < 24 ? true -> band(shr(270908375627469369, 5 * (h - 12)), 31)
+              | false -> band(shr(320154585498, 5 * (h - 24)), 31))
+
+# The column of the queen in row y, and the board with row y's code set.
+nqat(lo:N, hi:N, y:N) : N =
+  y < 12 ? true -> nqcol(band(shr(lo, 5 * y), 31)) | false -> nqcol(band(shr(hi, 5 * (y - 12)), 31))
+nqputlo(lo:N, y:N, b:N) : N = y < 12 ? true -> lo + shl(nqhash(b), 5 * y) | false -> lo
+nqputhi(hi:N, y:N, b:N) : N = y < 12 ? true -> hi | false -> hi + shl(nqhash(b), 5 * (y - 12))
+
+# The row whose queen is in column c (rows y .. last searched).
+nqrowof(lo:N, hi:N, c:N, last:N) : N =
+  until(y -> y >= last or nqat(lo, hi, y) == c, y -> y + 1, 0, last + 1)
+
+# Row i of the image of the board: 1 a quarter turn, 2 a half turn, 3 three quarters.
+nqimage(lo:N, hi:N, top:N, turn:N, i:N) : I =
+  turn == 1 ? true -> top - nqrowof(lo, hi, i, top)
+  | false -> (turn == 2 ? true -> (need top >= i !Range; top - nqat(lo, hi, top - i))
+              | false -> (need top >= i !Range; nqrowof(lo, hi, top - i, top)))
+
+# Compare the board with its image row by row from row 1: 0 the board is larger (not canonical),
+# 1 smaller, 2 equal (the board is symmetric under this turn).
+nqcmp(lo:N, hi:N, top:N, turn:N) : N =
+  s = until(x -> x.r < 2 or x.i > top,
+    x -> (own = nqat(lo, hi, x.i);
+          img = nqimage(lo, hi, top, turn, x.i);
+          own > img ? true -> {i: x.i, r: 0}
+          | false -> (own < img ? true -> {i: x.i, r: 1} | false -> {i: x.i + 1, r: 2})),
+    {i: 1, r: 2}, top + 1);
+  s.r
+
+# The weight of a complete board of the second kind: 0 if an image is smaller, else its class size.
+nqcheck(lo:N, hi:N, top:N, b1:N) : N =
+  need b1 <= top !Range;
+  b2 = top - b1;
+  c90 = nqat(lo, hi, b2) == 0 ? true -> nqcmp(lo, hi, top, 1) | false -> 1;
+  c90 == 0 ? true -> 0
+  | false -> (c90 == 2 ? true -> 2
+  | false -> (
+    c180 = nqat(lo, hi, top) == top - b1 ? true -> nqcmp(lo, hi, top, 2) | false -> 1;
+    c180 == 0 ? true -> 0
+    | false -> (c180 == 2 ? true -> 4
+    | false -> (
+      c270 = nqat(lo, hi, b1) == top ? true -> nqcmp(lo, hi, top, 3) | false -> 1;
+      c270 == 0 ? true -> 0 | false -> 8))))
+
+# Second kind: `rest` rows below this one (this is row top - rest). Rows with rest > k1 (above b1)
+# must avoid the border columns `side`; at rest == k2 (row b2) the border columns must already be
+# taken; the last row must avoid `last`.
+nqs(mask:N, side:N, last:N, k1:N, k2:N, top:N, rest:N, left:N, down:N, right:N, lo:N, hi:N) : N =
+  free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+  need rest <= top !Range;
+  y = top - rest;
+  rest == 0 ? true -> (
+    free0 == 0 or not (band(free0, last) == 0) ? true -> 0
+    | false -> nqcheck(nqputlo(lo, y, free0), nqputhi(hi, y, free0), top, k2))
+  | false -> (
+    free = rest > k1 ? true -> band(free0, 0 - 1 - side)
+           | false -> (rest == k2 ? true -> (band(down, side) == 0 ? true -> 0
+                                            | false -> (band(down, side) == side ? true -> free0 | false -> band(free0, side)))
+                       | false -> free0);
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1),
+         total: x.total + nqs(mask, side, last, k1, k2, top, rest - 1,
+                              band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1),
+                              nqputlo(lo, y, b), nqputhi(hi, y, b))}),
+      {free: free, total: 0}, rest + 1);
+    s.total)
+
+# The k-th lowest set bit of m (0 if m has fewer than k + 1 bits).
+nqkth(m:N, k:N) : N =
+  s = until(x -> x.k == 0 or x.m == 0, x -> {m: band(x.m, x.m - 1), k: x.k - 1}, {m: m, k: k}, k + 1);
+  band(s.m, 0 - s.m)
+
+# Number of tasks for n: (n - 3 corner choices + (n - 1) // 2 second-kind choices) x n second-row choices.
+nqtasks(n:N) : N = n < 4 ? true -> 0 | false -> (n - 3 + (n - 1) // 2) * n
+
+# The solutions counted by task t (each weighted by its class size).
+nqtask(n:N, t:N) : N =
+  need n >= 4 !Range;
+  need n <= 24 !Range;
+  first = t // n;
+  k = t % n;
+  top = n - 1;
+  t1 = shl(1, n);
+  need t1 >= 1 !Range;
+  mask = t1 - 1;
+  first < n - 3 ? true -> (
+    b1 = first + 2;
+    bit = shl(1, b1);
+    left = band(mask, shl(bor(2, bit), 1)); down = bor(1, bit); right = shr(bit, 1);
+    free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+    free = 2 < b1 ? true -> band(free0, 0 - 3) | false -> free0;
+    b = nqkth(free, k);
+    b == 0 ? true -> 0
+    | false -> (
+      need top >= 3 !Range;
+      need b1 <= top !Range;
+      8 * nqc(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))))
+  | false -> (
+    need first + 4 >= n !Range;
+    need first + 4 <= n + top !Range;
+    b1 = first + 4 - n;
+    b2 = top - b1;
+    b1 >= b2 ? true -> 0
+    | false -> (
+      side = bor(shl(1, top), 1);
+      bit = shl(1, b1);
+      need bit >= 1 !Range;
+      need b1 <= n !Range;
+      last = bor(bit - 1, shl(shr(mask, n - b1), n - b1));
+      left = band(mask, shl(bit, 1)); down = bit; right = shr(bit, 1);
+      free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+      free = 1 < b1 ? true -> band(free0, 0 - 1 - side) | false -> free0;
+      b = nqkth(free, k);
+      b == 0 ? true -> 0
+      | false -> (
+        need top >= 2 !Range;
+        lo = nqhash(bit) + shl(nqhash(b), 5);
+        nqs(mask, side, last, b2, b1, top, top - 2,
+            band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1), lo, 0))))
+
+nqsym(n:N) : N =
+  n < 4 ? true -> (n == 1 ? true -> 1 | false -> 0)
+  | false -> fold(0, 0 .. nqtasks(n) - 1, (s, t) -> s + nqtask(n, t))
