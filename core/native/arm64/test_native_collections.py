@@ -74,6 +74,25 @@ def main():
             source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, {expr})"
             p=run(CollectionNative(source).build().image)
             assert p.returncode==0 and p.stdout==str(expected).encode(),(source,p.returncode,p.stdout,p.stderr)
+        for op in ("==","!=","<","<=",">",">="):
+            for rhs in (20,21,22):
+                # Dynamic match is not supported outside scatter; exercise
+                # comparisons as until predicates instead.
+                source=f"main = t = [3 | i <- 0..6]; >Out enc(Dec, until(x -> x {op} {rhs}, x -> x+1, sum(t), 3))"
+                import operator
+                compare={"==":operator.eq,"!=":operator.ne,"<":operator.lt,"<=":operator.le,">":operator.gt,">=":operator.ge}[op]
+                expected=next((x for x in range(21,25) if compare(x,rhs)),None)
+                for fused in (False,True):
+                    n=CollectionNative(source);n.fused=fused;p=run(n.build().image)
+                    if expected is None:assert p.returncode==2 and not p.stdout,(source,fused,p.stdout)
+                    else:assert p.returncode==0 and p.stdout==str(expected).encode(),(source,fused,p.stdout,p.stderr)
+        for divisor in (1,2,4,8,16,32,3,7):
+            for op in ("//","%"):
+                source=f"main = t = [255 | i <- 0..16]; >Out enc(Dec, sum(t) {op} {divisor})"
+                expected=4335//divisor if op=="//" else 4335%divisor
+                for fused in (False,True):
+                    n=CollectionNative(source);n.fused=fused;p=run(n.build().image)
+                    assert p.returncode==0 and p.stdout==str(expected).encode(),(source,fused,p.stdout,p.stderr)
         for expr,expected in (
             ("until(x -> x == 10, x -> x+1, 0, 10)",10),
             ("until(x -> x == 0, x -> x+1, 0, 0)",0),
