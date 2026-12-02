@@ -20,14 +20,23 @@ public class PixelTest {
     }
     private void waitFrame(ActivityScenario<PixelActivity> s,int n,int minimum) throws Exception {
         Bitmap expected=golden(n);
+        int[] wanted=new int[160*128]; expected.getPixels(wanted,0,160,0,0,160,128);
         long end=System.currentTimeMillis()+20000;
         while(System.currentTimeMillis()<end) {
             AtomicBoolean ok=new AtomicBoolean(false);
-            s.onActivity(a -> ok.set(a.committedFrames>=minimum&&a.surface.ready&&a.surface.image!=null&&a.surface.image.sameAs(expected)));
+            s.onActivity(a -> {
+                if(a.committedFrames>=minimum&&a.surface.ready&&a.surface.image!=null) {
+                    int[] actual=new int[160*128];
+                    a.surface.image.getPixels(actual,0,160,0,0,160,128);
+                    ok.set(java.util.Arrays.equals(wanted,actual));
+                }
+            });
             if(ok.get()) return;
             Thread.sleep(50);
         }
-        fail("No matching AXIOM frame "+n);
+        AtomicReference<String> diagnostic=new AtomicReference<>();
+        s.onActivity(a -> diagnostic.set("frames="+a.committedFrames+", ready="+a.surface.ready+", pid="+a.workerPid+", error="+a.lastError));
+        fail("No matching AXIOM frame "+n+"; "+diagnostic.get());
     }
     private void touch(ActivityScenario<PixelActivity> s,int x,int y) {
         s.onActivity(a -> {

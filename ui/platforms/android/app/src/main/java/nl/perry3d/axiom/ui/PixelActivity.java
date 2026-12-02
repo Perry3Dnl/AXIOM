@@ -12,6 +12,7 @@ public final class PixelActivity extends Activity {
     PixelSurface surface;
     PixelFrames frames;
     int committedFrames, lastChangedPixels, workerPid;
+    String lastError="";
     private byte[] program;
     private int run;
     private boolean active,bound,started;
@@ -55,7 +56,7 @@ public final class PixelActivity extends Activity {
     private void deadline() { ui.removeCallbacks(timeout); ui.postDelayed(timeout,10000); }
     private void start() {
         if(!started||active) return;
-        active=true; ++run; workerPid=0; committedFrames=0; lastChangedPixels=0;
+        lastError=""; active=true; ++run; workerPid=0; committedFrames=0; lastChangedPixels=0;
         frames=new PixelFrames(); surface.ready=false; final int id=run;
         connection=new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n,IBinder binder) {
@@ -82,6 +83,8 @@ public final class PixelActivity extends Activity {
         connection=null;
     }
     private void fail(String message) {
+        lastError=message;
+        android.util.Log.e("AXIOM-Pixels",message);
         stop();
         if(!isFinishing()&&!isDestroyed()) new AlertDialog.Builder(this).setTitle("AXIOM display").setMessage(message).setPositiveButton("Close",(d,w) -> finish()).show();
     }
