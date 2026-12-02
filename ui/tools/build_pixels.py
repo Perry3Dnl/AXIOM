@@ -17,3 +17,20 @@ for name,text,target in (("pixels",source,OUT),("pixels-seven",source.replace("t
     path.write_text(text,encoding="utf-8")
     subprocess.run([sys.executable,"-I",str(ROOT / "compiler/axc.py"),str(path),
                     "-o",str(target / (name+".axiom"))],check=True,timeout=30)
+
+# UI lab uses the same AXIOM raster helpers; device timing is input, never host UI drawing.
+lab_kernel = kernel.split("\nrow(",1)[0].replace(
+    "    'X' ->", """    'B' -> [30,17,17,30,17,17,30] |
+    'C' -> [14,17,16,16,16,17,14] |
+    'F' -> [31,16,16,30,16,16,16] |
+    'H' -> [17,17,17,31,17,17,17] |
+    'N' -> [17,25,25,21,19,19,17] |
+    'K' -> [17,18,20,24,20,18,17] |
+    '+' -> [0,4,4,31,4,4,0] |
+    '-' -> [0,0,0,31,0,0,0] |
+    'X' ->""")
+lab_source = lab_kernel + "\n" + (ROOT / "ui/renderer/lab.axc").read_text()
+lab_path = TEST / "lab.axc"
+lab_path.write_text(lab_source,encoding="utf-8")
+subprocess.run([sys.executable,"-I",str(ROOT / "compiler/axc.py"),str(lab_path),
+                "-o",str(OUT / "lab.axiom")],check=True,timeout=30)

@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 
 public final class PixelEngineService extends Service {
-    static final int RUN=1, FRAME=2, ACK=3, POINTER=4, DONE=5, CANCEL=6;
+    static final int RUN=1, FRAME=2, ACK=3, POINTER=4, DONE=5, CANCEL=6, TICK=7;
     private Bridge bridge;
     private final Messenger endpoint=new Messenger(new Handler(Looper.getMainLooper(),m -> {
         if(m.what==CANCEL) { Process.killProcess(Process.myPid()); return true; }
@@ -23,7 +23,15 @@ public final class PixelEngineService extends Service {
             },"AXIOM UI",8*1024*1024).start();
         } else if(bridge!=null && m.getData().getInt("run")==bridge.run) {
             if(m.what==ACK) {
-                if(bridge.waitingAck && bridge.acks.offer(Boolean.TRUE)) bridge.eventAllowed=m.getData().getBoolean("ready");
+                if(bridge.waitingAck && bridge.acks.remainingCapacity()>0) {
+                    bridge.eventAllowed=m.getData().getBoolean("ready"); bridge.acks.offer(Boolean.TRUE);
+                }
+            } else if(m.what==TICK && bridge.eventAllowed && bridge.inputs.remainingCapacity()>=4) {
+                bridge.eventAllowed=false;
+                bridge.inputs.add(Integer.toString(m.getData().getInt("x")));
+                bridge.inputs.add(Integer.toString(m.getData().getInt("y")));
+                bridge.inputs.add(Integer.toString(Math.max(0,Math.min(999,m.getData().getInt("fps")))));
+                bridge.inputs.add(Integer.toString(Math.max(0,Math.min(9999,m.getData().getInt("ms")))));
             } else if(m.what==POINTER && bridge.eventAllowed && bridge.inputs.remainingCapacity()>=2) {
                 bridge.eventAllowed=false;
                 bridge.inputs.add(Integer.toString(m.getData().getInt("x")));

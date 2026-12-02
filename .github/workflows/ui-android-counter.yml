@@ -35,6 +35,7 @@ jobs:
           python3 -m unittest discover -s ui/tests -v
           python3 ui/tools/test_counter.py
           python3 ui/renderer/test_display.py
+          python3 ui/renderer/test_lab.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -92,16 +93,17 @@ jobs:
           adb install -r -t "$RUNNER_TEMP/pixels-from-bundle.apk"
           adb install -r -t ui/platforms/android/app/build/outputs/apk/androidTest/debug/*.apk
           adb shell am instrument -w nl.perry3d.axiom.ui.pixels.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/aab-instrumentation.txt"
-          grep -F 'OK (6 tests)' "$RUNNER_TEMP/aab-instrumentation.txt"
+          grep -F 'OK (8 tests)' "$RUNNER_TEMP/aab-instrumentation.txt"
       - name: Capture app preview
         if: success()
         run: |
           adb install -r -t ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n nl.perry3d.axiom.ui.pixels/nl.perry3d.axiom.ui.PixelActivity
+          adb shell am start -W -n nl.perry3d.axiom.ui.pixels/nl.perry3d.axiom.ui.LabActivity
           sleep 4
           adb shell dumpsys activity activities > display-activity.txt
-          grep -E 'mResumedActivity.*nl.perry3d.axiom.ui.pixels.*PixelActivity' display-activity.txt
+          grep -E 'mResumedActivity.*nl.perry3d.axiom.ui.pixels.*LabActivity' display-activity.txt
           adb exec-out screencap -p > android-preview.png
+          sha256sum ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

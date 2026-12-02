@@ -1,0 +1,92 @@
+# AXIOM UI lab. The host supplies clock observations and raw pointer coordinates only.
+# Reuses glyph/text/rectangle/RGB helpers from the counter raster kernel.
+lab_hit(x:I,y:I) =
+  contains(8,80,44,16,x,y) ? true -> 1 | false -> (
+    contains(58,80,44,16,x,y) ? true -> 2 | false -> (
+      contains(108,80,44,16,x,y) ? true -> 3 | false -> (
+        contains(8,100,144,16,x,y) ? true -> 4 | false -> 0
+      )
+    )
+  )
+lab_update(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:I,y:I,fps:N,ms:N) =
+  hit = lab_hit(x,y);
+  load = hit ? 2 -> (s.load > 1 ? true -> s.load//2 | false -> 1) |
+               3 -> (s.load < 16 ? true -> s.load*2 | false -> 16) | _ -> s.load;
+  running = hit == 1 ? true -> (1-s.running) as N | false -> s.running;
+  checked = hit == 4 ? true -> (1-s.checked) as N | false -> s.checked;
+  tick = running == 1 ? true -> s.tick+1 | false -> s.tick;
+  {tick:tick,load:load,running:running,checked:checked,fps:fps,ms:ms,turn:s.turn+1}
+lab_scene(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:N,y:N) =
+  # Every active shape is evaluated in AXIOM; + doubles work up to 16 shapes.
+  fold(0,0..s.load-1,(on,i) -> (
+    sx = 8+(s.tick*3+i*17)%136;
+    sy = 36+(s.tick+i*7)%24;
+    inside = contains(sx,sy,8,8,x,y);
+    inside ? true -> 1 | false -> on
+  ))
+lab_pixel(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:N,y:N) =
+  run_label = s.running == 1 ? true -> "STOP" | false -> "RUN";
+  check_label = s.checked == 1 ? true -> "CHECK ON" | false -> "CHECK OFF";
+  (text_pixel("AXIOM UI LAB",8,4,1,x,y) or
+   text_pixel("N"++enc(Dec,s.load),126,4,1,x,y)) ? true -> 3 | false -> (
+    (text_pixel("FPS "++enc(Dec,s.fps),8,16,1,x,y) or
+     text_pixel("MS "++enc(Dec,s.ms),80,16,1,x,y)) ? true -> 2 | false -> (
+      (text_pixel(run_label,16,85,1,x,y) or text_pixel("-",76,85,1,x,y) or
+       text_pixel("+",126,85,1,x,y)) ? true -> 0 | false -> (
+        (text_pixel(check_label,28,105,1,x,y) or
+         text_pixel("AXIOM PIXELS",44,120,1,x,y)) ? true -> 2 | false -> (
+          contains(12,104,8,8,x,y) ? true -> (s.checked == 1 ? true -> 3 | false -> 1) | false -> (
+            lab_hit(x,y) > 0 ? true -> 3 | false -> (
+              contains(8,34,144,34,x,y) ? true -> (
+                lab_scene(s,x,y) == 1 ? true -> (s.checked == 1 ? true -> 2 | false -> 3) | false -> 1
+              ) | false -> (
+                contains(8,70,144,4,x,y) ? true -> (
+                  x-8 < s.ms//10 ? true -> 3 | false -> 1
+                ) | false -> 0
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+lab_chunk(payload:Text) =
+  >Out enc(Dec,len(enc(Utf8,payload)))++"\n"++payload;
+  0
+lab_patch(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x0:N,y0:N,pw:N,ph:N) =
+  pixels = fold("",0..ph-1,(body,dy) -> (
+    line = fold("",0..pw-1,(row,dx) -> (
+      c = rgb(lab_pixel(s,(x0+dx) as N,(y0+dy) as N));
+      row++enc(Dec,c[0])++" "++enc(Dec,c[1])++" "++enc(Dec,c[2])++"\n"
+    ));
+    body++line
+  ));
+  lab_chunk("AXP1 160 128 "++enc(Dec,x0)++" "++enc(Dec,y0)++" "++enc(Dec,pw)++" "++enc(Dec,ph)++"\n"++pixels)
+lab_region(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N},x:N,y:N,w:N,h:N) =
+  fold(0,0..(h-1)//8,(_,i) -> (
+    dy = i*8;
+    ph = h-dy < 8 ? true -> (h-dy) as N | false -> 8;
+    lab_patch(s,x,(y+dy) as N,w,ph)
+  ))
+lab_finish() = lab_chunk("AXDONE\n")
+lab_step(s:{tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N}) =
+  x = dec(Dec,@In.line);
+  y = dec(Dec,@In.line);
+  fps = dec(Dec,@In.line) as N;
+  ms = dec(Dec,@In.line) as N;
+  need fps <= 999 and ms <= 9999 !Range;
+  next = lab_update(s,x,y,fps,ms);
+  metrics = lab_region(next,8,14,144,12);
+  scene = lab_region(next,8,34,144,40);
+  controls = lab_hit(x,y) > 0 ? true -> lab_region(next,8,80,144,36) | false -> 0;
+  count = next.load != s.load ? true -> lab_region(next,126,4,26,8) | false -> 0;
+  done = lab_finish();
+  next
+main =
+  w = dec(Dec,@In.line);
+  h = dec(Dec,@In.line);
+  need w == 160 and h == 128 !Range;
+  initial = {tick:0,load:1,running:0,checked:0,fps:0,ms:0,turn:0};
+  shown = lab_region(initial,0,0,160,128);
+  done = lab_finish();
+  until(s -> s.turn >= 1000000,lab_step,initial,1000000)
