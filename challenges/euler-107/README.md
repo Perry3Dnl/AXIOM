@@ -18,13 +18,13 @@ Everything runs in AXIOM on the engine, from reading the file to the final savin
 - `e107rows` reads the rows with `@File[path]` and `split`; each field is `-` (no edge, kept as -1) or
   `dec(Dec, …) as N`. Tab, CR and space are dropped and blank lines skipped.
 - `e107edges` checks the matrix (no rows `!Empty`; not square, not symmetric or an edge on the diagonal
-  `!Range`) and lists the edges `{w, a, b}` with a < b.
+  `!Shape`; a negative weight `!Range`) and lists the edges `{w, a, b}` with a < b.
 - **Kruskal with `amend`** (new, below). The table is a union-find forest in one `Seq[I]`: `t[x] < 0` means
   x is a root of a set of `-t[x]` vertices, otherwise `t[x]` is x's parent. `e107path` walks from a vertex
   to its root with `grow`. One step (`e107join`) takes the next lightest edge, points every vertex on both
   paths at its root (path compression), and if the roots differ puts the smaller set under the larger one
   (union by size) and adds the weight. The state `{w, k}` is the tree weight and the number of edges taken;
-  `k + 1 != n` at the end is `!Range` (not connected).
+  `k + 1 != n` at the end is `!Disconnected`.
 - `e107prim` is the cross-check without union-find: dense Prim in an `until` loop, rebuilding the
   distance list each round.
 
@@ -61,6 +61,6 @@ The references use neither union-find nor a sorted edge list.
 - `verify.py` compiles `solver.axc` with a generated `main` and runs it on the C engine; AXIOM reads every
   file itself. It checks the statement's 7-vertex example (saving 150, printed in the problem), 60 random
   connected networks of 1 to 60 vertices (spanning tree plus edges with chance 0 to 1, weights 1..3 for
-  many ties up to 1..999), 40 tiny networks against the brute force, disconnected networks (`!Range`),
+  many ties up to 1..999), 40 tiny networks against the brute force, disconnected networks (`!Disconnected`),
   four layouts, ten malformed files and a missing one, and the real network. `--full` also runs AXIOM's
   `e107prim` on every valid network.

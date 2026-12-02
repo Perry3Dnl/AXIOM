@@ -35,7 +35,7 @@ Everything runs in AXIOM on the engine, from reading the file to the line number
 - **Exact ties** can never be separated by intervals (2^12 = 4^6 = 8^4 = 16^3 = 64^2). So the candidates
   are also compared exactly: b = r^j with r not a perfect power gives b^e = r^(j·e), and two powers are
   equal iff their (r, j·e) are (`e99canon`, integer roots by bisection). When all remaining candidates are
-  equal, the first line wins. Distinct powers whose logs still agree at 8,192 bits would be `!Range`; no
+  equal, the first line wins. Distinct powers whose logs still agree at 8,192 bits would be `!Precision` (the precision budget ran out, as opposed to `!Range` for bad input); no
   such pair occurs here, and the closest constructed near-ties need about 48 bits.
 - `e99cmp(x, y)` is the three-way comparison with the same machinery, for testing.
 - `e99exact` is the cross-check for small exponents: it builds the powers and takes the largest.

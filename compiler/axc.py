@@ -99,6 +99,100 @@ def fm_certificate(cons):
     return None
 def fm_infeasible(cons): return fm_certificate(cons) is not None
 
+def fact_text(l, names, rel):
+    """'a + 2*b >= c + 3' for the fact l rel 0 (rel '>=', '==' or '!='), or None when an atom has no name."""
+    if any(a not in names for a in l.c): return None
+    def num(v): return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+    def side(terms, k):
+        parts = [(names[a] if v == 1 else f"{num(v)}*{names[a]}") for a, v in terms]
+        if k or not parts: parts.append(num(k))
+        return ' + '.join(parts)
+    terms = sorted(l.c.items(), key=lambda x: names[x[0]])
+    left = [(a, v) for a, v in terms if v > 0]; right = [(a, -v) for a, v in terms if v < 0]
+    k = l.k
+    if not left: left, right, k, rel = right, left, -k, {'>=': '<=', '==': '==', '!=': '!='}[rel]
+    return f"{side(left, 0)} {rel} {side(right, -k)}".replace('+ -', '- ')
+
+def integer_witness(cons):
+    """Integer values for the atoms that satisfy every (Lin >= 0) in cons, or None when none is found
+    (none exists, or the search gives up: Fourier-Motzkin with bounded size, then back-substitution that
+    picks the integer nearest 0 in each atom's interval). A returned witness is checked, so it is right."""
+    rows, stages = [(dict(l.c), l.k) for l in cons], []
+    for _ in range(40):
+        if any(not c and k < 0 for c, k in rows): return None
+        atoms = {a for c, _ in rows for a in c}
+        if not atoms: break
+        a = min(sorted(atoms, key=repr), key=lambda x: sum(1 for c, _ in rows if x in c))
+        stages.append((a, rows))
+        pos = [x for x in rows if x[0].get(a, 0) > 0]; neg = [x for x in rows if x[0].get(a, 0) < 0]
+        rest = [x for x in rows if not x[0].get(a, 0)]
+        for pc, pk in pos:
+            for nc, nk in neg:
+                fp, fn = -nc[a], pc[a]
+                c = {at: pc.get(at, 0) * fp + nc.get(at, 0) * fn for at in set(pc) | set(nc)}
+                rest.append(({at: v for at, v in c.items() if v}, pk * fp + nk * fn))
+        if len(rest) > 600: return None
+        rows = rest
+    else:
+        return None
+    val = {}
+    for a, rows in reversed(stages):
+        lo = hi = None
+        for c, k in rows:
+            v = c.get(a, 0)
+            if not v: continue
+            r = k + sum(w * val.get(b, 0) for b, w in c.items() if b != a)
+            bound = Fraction(-r) / v
+            if v > 0: lo = bound if lo is None else max(lo, bound)
+            else: hi = bound if hi is None else min(hi, bound)
+        lo_i = None if lo is None else -((-lo.numerator) // lo.denominator)
+        hi_i = None if hi is None else hi.numerator // hi.denominator
+        if lo_i is not None and hi_i is not None and lo_i > hi_i: return None
+        x = 0
+        if lo_i is not None and x < lo_i: x = lo_i
+        if hi_i is not None and x > hi_i: x = hi_i
+        val[a] = x
+    if all(l.k + sum(v * val.get(a, 0) for a, v in l.c.items()) >= 0 for l in cons): return val
+    return None
+
+def scope_names(env):
+    """atom -> the name a reader knows it by, for the integer and sequence names in scope."""
+    names = {}
+    for n, b in env.items():
+        if b.atom is not None:
+            names[b.atom] = n; names[('len', b.atom)] = f"len({n})"
+    return names
+
+def explain_unproven(facts, names, goals, rel='>='):
+    """Why the checker could not prove every goal (Lin rel 0): the goal, the facts it knew about the names
+    involved, and values those facts allow that break the goal. Only named values take part, so the
+    counterexample is stated over what the reader can see; it is a counterexample to the facts the checker
+    had, which may be fewer than what is true of the program (then a need or 'as' supplies the missing fact)."""
+    lines = []
+    for g in goals:
+        gt = fact_text(g, names, rel)
+        if gt is None: continue
+        known = []
+        ge_keys = {h.key() for h in facts.ge}
+        usable = []
+        for h in facts.ge:
+            if any(a not in names for a in h.c): continue
+            usable.append(h)
+            t = fact_text(h, names, '==' if h.scale(-1).key() in ge_keys else '>=')
+            if t and t not in known and (h.scale(-1).key() not in ge_keys or fact_text(h.scale(-1), names, '==') not in known): known.append(t)
+        for n in facts.ne:
+            t = fact_text(n, names, '!=')
+            if t and t not in known: known.append(t)
+        # a counterexample to "g >= 0" is a value with g <= -1; to "g != 0", one with g == 0
+        bad = [g.scale(-1) + const(-1)] if rel == '>=' else [g, g.scale(-1)]
+        w = integer_witness(usable + bad)
+        line = f"needs {gt}; known: {', '.join(known) if known else 'nothing about these names'}"
+        if w is not None:
+            shown = sorted((names[a], v) for a, v in w.items() if a in names and (a in g.c or any(a in h.c for h in usable)))
+            if shown: line += f"; not ruled out: {', '.join(f'{n} = {v}' for n, v in shown)}"
+        lines.append(line)
+    return lines
+
 # Certificates (opt-in, axc.py --certs=FILE): every linear obligation the checker discharges is logged
 # with enough data for compiler/lincert_verify.py to re-check it without trusting this file.
 CERT_SINK = None
@@ -171,6 +265,7 @@ class FnCode:
     def __init__(self, nparams, name='?'):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
         self.name, self.pos, self.offs = name, [], []
+        self.origins = {}   # ('F', name) / ('E', effect) -> first site in this body (diagnostics only)
     def reg(self): self.nregs += 1; return self.nregs - 1
     def label(self): return object()
     def place(self, l): self.labels[l] = len(self.ins)
@@ -268,6 +363,7 @@ class Compiler:
         self.funcs = []                       # FnCode or None, by fid
         self.consts, self.cidx = [], {}
         self.fails = {}                       # user failure name -> code
+        self.need_at = {}                     # source offset of an unproven need -> (its text, its failure)
         self.warnings = []
         self.fnvals, self.demand = {}, {}     # function-value key -> FnVal / (fid, argument types)
         self.uniq = 0
@@ -367,10 +463,16 @@ class Compiler:
         pre_names = {p[0] for p in sp.pre}
         undeclared = sorted(set(sp.Fall) - d.fails)
         if undeclared:
-            self.err(d.pos, f"exported {shown} can fail with {' '.join('!' + f for f in undeclared)}, which its signature does not declare")
+            self.err(d.pos, f"exported {shown} can fail with {' '.join('!' + f for f in undeclared)}, which its signature does not declare"
+                     f" (declared: {' '.join('!' + f for f in sorted(d.fails)) or 'none'}; inferred: {' '.join('!' + f for f in sorted(sp.Fall))})"
+                     + ''.join(self.origin_lines(sp, 'F', f) for f in undeclared)
+                     + f"\n  fix: add {' '.join('!' + f for f in undeclared)} to the signature, handle the failure inside, or prove the check")
         eff = sorted(set(sp.E) - d.effects)
         if eff:
-            self.err(d.pos, f"exported {shown} has effect(s) {' '.join(eff)}, which its signature does not declare")
+            self.err(d.pos, f"exported {shown} has effect(s) {' '.join(eff)}, which its signature does not declare"
+                     f" (declared: {' '.join(sorted(d.effects)) or 'none'}; inferred: {' '.join(sorted(sp.E))})"
+                     + ''.join(self.origin_lines(sp, 'E', x) for x in eff)
+                     + f"\n  fix: add {' '.join(eff)} to the signature, or remove the use")
         extra = sorted(d.fails - set(sp.Fall)) + sorted(d.effects - set(sp.E))
         if extra:
             self.warn(d.pos, f"exported {shown} declares {' '.join(('!' + x) if x[0] not in '@>' else x for x in extra)} but cannot produce it (allowed: the signature may be wider than the body)")
@@ -413,6 +515,32 @@ class Compiler:
             return all(self.only_params(v, names) for v in n.f.values())
         if isinstance(n, (list, tuple)): return all(self.only_params(v, names) for v in n)
         return True
+    def origin_lines(self, sp, kind, name):
+        """Lines naming where failure / effect `name` first arises in the body of sp, and for an unproven
+        need, the predicate, the facts known there and values they allow."""
+        o = getattr(sp.code, 'origins', {}).get((kind, name))
+        label = ('!' if kind == 'F' else '') + name
+        if o is None: return f"\n  {label}: from a precondition (a leading need on the parameters)"
+        at = self.loader.where(o['pos']) if o['pos'] is not None and o['pos'] >= 0 else 'prelude'
+        if o['kind'] == 'need':
+            what = "is a precondition: a caller that cannot prove it gets " + label if o['pre'] else "is not proven"
+            out = f"\n  {label}: `{o['text'].strip()}` at {at} {what}"
+            if not o['pre']:
+                ge, ne = o['goals']
+                for l in explain_unproven(o['facts'], o['names'], ge) + explain_unproven(o['facts'], o['names'], ne, '!='):
+                    out += f"\n    {l}"
+            return out
+        how = f"a call to {o['fn']}" if o['kind'] == 'call' and o['fn'] else self.snippet(o['pos'])
+        return f"\n  {label}: from {how} at {at}"
+    def snippet(self, pos):
+        if pos is None or pos < 0: return 'the prelude'
+        t = self.srctext(pos, pos + 60).split('\n')[0].strip()
+        return f"`{t}`" if t else 'here'
+    def why_not(self, sc, l, rel='>='):
+        """'; needs ...; known: ...; not ruled out: ...' for a linear goal the checker could not prove."""
+        if l is None: return ''
+        lines = explain_unproven(sc.facts, scope_names({**sc.home, **sc.env}), [l], rel)
+        return ''.join(f"\n  {x}" for x in lines)
     def domain_facts(self, sc, t, l):
         if t in ('N', 'U8'): sc.facts.add_ge(l)
         if t == 'U8': sc.facts.add_ge(const(255) - l)
@@ -427,7 +555,14 @@ class Compiler:
                 proven = self.cond_true(it.cond, sc)
                 F |= r.F; E |= r.E
                 if not proven:
+                    goals = self.cond_facts(it.cond, sc, True)
+                    if it.pos >= 0: self.need_at[it.pos] = (self.srctext(it.pos, it.end).strip(), it.fail)
+                    sc.code.origins.setdefault(('F', it.fail), {
+                        'pos': it.pos, 'kind': 'need', 'text': self.srctext(it.pos, it.end) if it.pos >= 0 else '',
+                        'pre': k < lead_skip, 'facts': sc.facts.copy(), 'names': scope_names({**sc.home, **sc.env}), 'goals': goals})
+                    outer, CUR_POS[0] = CUR_POS[0], it.pos   # the FAIL instruction maps back to this need (--where)
                     ok = sc.code.label(); sc.code.emit('JT', r.reg, ok); sc.code.emit('FAIL', self.fcode(it.fail)); sc.code.place(ok)
+                    CUR_POS[0] = outer
                     if k >= lead_skip: F.add(it.fail)
                     if PROBE[0] and k >= lead_skip:
                         PROBE[0].obligation(sc, pos=it.pos, kind='need', fail=it.fail, text=self.src[it.pos:it.end] if it.pos >= 0 else '')
@@ -549,7 +684,13 @@ class Compiler:
         if m is None: self.err(e.pos, f"'{e.kind}' is not supported")
         outer, CUR_POS[0] = CUR_POS[0], e.pos
         if PROBE[0]: PROBE[0].see(e.pos, sc)
-        try: return m(e, sc)
+        try:
+            r = m(e, sc)
+            if r is not None and (r.F or r.E):
+                org = sc.code.origins
+                for f in r.F: org.setdefault(('F', f), {'pos': e.pos, 'kind': e.kind, 'fn': e.f.get('fn')})
+                for x in r.E: org.setdefault(('E', x), {'pos': e.pos, 'kind': e.kind, 'fn': e.f.get('fn')})
+            return r
         finally: CUR_POS[0] = outer
     def x_int(self, e, sc):
         r = sc.code.reg(); sc.code.emit('LINT', r, e.value); return R(r, 'N' if e.value >= 0 else 'I')
@@ -685,7 +826,7 @@ class Compiler:
         if not (isinstance(a.t, tuple) and a.t[0] == 'Seq'): self.err(e.pos, f"indexing needs a sequence, got {show(a.t)}")
         if not isint(i.t): self.err(e.pos, f"index must be an integer, got {show(i.t)}")
         li = self.lin(e.i, sc)
-        if i.t == 'I' and not sc.facts.ge0(li): self.err(e.pos, "index is I and not proven >= 0 (manual 3: needs a fact or as N)")
+        if i.t == 'I' and not sc.facts.ge0(li): self.err(e.pos, "index is I and not proven >= 0 (manual 3: needs a fact or as N)" + self.why_not(sc, li))
         F = a.F | i.F
         ext = self.extent(e.a, sc)
         if not (li is not None and ext is not None and sc.facts.ge0(li) and sc.facts.ge0(ext - li - const(1))):
@@ -700,7 +841,8 @@ class Compiler:
             k = self.expr(e.step, sc)
             if not isint(k.t): self.err(e.pos, "range step must be an integer")
             if not sc.facts.ge0(self.lin(e.step, sc) - const(1) if self.lin(e.step, sc) else None):
-                self.err(e.pos, "range step must be proven > 0 (manual 3)")
+                ls = self.lin(e.step, sc)
+                self.err(e.pos, "range step must be proven > 0 (manual 3)" + self.why_not(sc, ls - const(1) if ls is not None else None))
             F, E, kreg = F | k.F, E | k.E, k.reg
         else:
             kreg = sc.code.reg(); sc.code.emit('LINT', kreg, 1)
@@ -727,7 +869,9 @@ class Compiler:
         return R(r, t, F, a.E)
     def x_assert(self, e, sc):
         a = self.expr(e.a, sc); t = self.tyann(e.t, e.pos)
-        if not sub(a.t, t): self.err(e.pos, f"assertion failed: {show(a.t)} is not provably {show(t)}")
+        if not sub(a.t, t):
+            why = self.why_not(sc, self.lin(e.a, sc)) if t in ('N', 'U8') and a.t == 'I' else ''
+            self.err(e.pos, f"assertion failed: {show(a.t)} is not provably {show(t)}" + why)
         return a
     def json_desc(self, t, pos):
         if t == TEXT: return 't'
@@ -1157,7 +1301,7 @@ class Compiler:
             if x.t is not None and not isint(x.t): self.err(e.pos, f"{e.fn} expects integers, got {show(x.t)}")
         isN = lambda x: x.t is not None and sub(x.t, 'N')
         if e.fn in ('shl', 'shr') and b.t is not None and not isN(b):
-            self.err(e.pos, f"{e.fn}'s shift count must be N (not proven >= 0), got {show(b.t)}")
+            self.err(e.pos, f"{e.fn}'s shift count must be N (not proven >= 0), got {show(b.t)}" + self.why_not(sc, self.lin(e.args[1], sc)))
         if e.fn == 'band': t = 'N' if isN(a) or isN(b) else 'I'
         elif e.fn in ('bor', 'xor'): t = 'N' if isN(a) and isN(b) else 'I'
         else: t = 'N' if isN(a) else 'I'
@@ -1179,7 +1323,7 @@ class Compiler:
         for v in (b, x, m):
             if v.t is not None and not isint(v.t): self.err(e.pos, f"powmod expects integers, got {show(v.t)}")
         if x.t is not None and not sub(x.t, 'N'):
-            self.err(e.pos, f"powmod's exponent must be N (not proven >= 0), got {show(x.t)}")
+            self.err(e.pos, f"powmod's exponent must be N (not proven >= 0), got {show(x.t)}" + self.why_not(sc, self.lin(e.args[1], sc)))
         F, E = b.F | x.F | m.F, b.E | x.E | m.E
         r = sc.code.reg(); sc.code.emit('POWMOD', r, b.reg, x.reg, m.reg)
         lm, lr = self.lin(e.args[2], sc), self.lin(e, sc)
@@ -1196,7 +1340,7 @@ class Compiler:
         a = self.expr(e.args[0], sc)
         if a.t is not None and not isint(a.t): self.err(e.pos, f"bitlen expects an integer, got {show(a.t)}")
         elif a.t is not None and not sub(a.t, 'N'):
-            self.err(e.pos, f"bitlen's argument must be N (not proven >= 0), got {show(a.t)}")
+            self.err(e.pos, f"bitlen's argument must be N (not proven >= 0), got {show(a.t)}" + self.why_not(sc, self.lin(e.args[0], sc)))
         r = sc.code.reg(); sc.code.emit('BITLEN', r, a.reg)
         la, lr = self.lin(e.args[0], sc), self.lin(e, sc)
         if lr is not None:
@@ -1845,18 +1989,6 @@ class Compiler:
         return info
     def context(self, probe, error=None):
         """The JSON answer of axc --at (format axiom-context/1, docs/CONTEXT.md)."""
-        def fact_text(l, names, rel):
-            if any(a not in names for a in l.c): return None
-            def num(v): return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
-            def side(terms, k):
-                parts = [(names[a] if v == 1 else f"{num(v)}*{names[a]}") for a, v in terms]
-                if k or not parts: parts.append(num(k))
-                return ' + '.join(parts)
-            terms = sorted(l.c.items(), key=lambda x: names[x[0]])
-            left = [(a, v) for a, v in terms if v > 0]; right = [(a, -v) for a, v in terms if v < 0]
-            k = l.k
-            if not left: left, right, k, rel = right, left, -k, {'>=': '<=', '==': '==', '!=': '!='}[rel]
-            return f"{side(left, 0)} {rel} {side(right, -k)}".replace('+ -', '- ')
         out = {'format': 'axiom-context/1', 'at': self.lc(probe.target)}
         d = self.defs.get(probe.owner)
         if d is not None:
@@ -1954,6 +2086,40 @@ def context_main(path, at):
     print(json.dumps(c.context(probe, error), indent=1, ensure_ascii=False))
     return 1 if error else 0
 
+def where_main(path, spec, program=None):
+    """axc FILE --where=FUNCTION:OFFSET [--program=P]: the source check behind a runtime failure. The host
+    reports {"issue": "!Range", "function": F, "at": OFFSET} for a failure; this recompiles FILE (the same
+    source gives the same program; with --program the bytes are compared) and prints JSON naming the
+    function, the source position and, for a failed need, its text. Exit 0, 1 (does not compile or does
+    not match), 2 (bad position)."""
+    import json
+    try:
+        fs, _, os_ = spec.partition(':'); fid, at = int(fs), int(os_)
+    except ValueError:
+        print(f"--where needs FUNCTION:OFFSET, got {spec!r}", file=sys.stderr); return 2
+    try:
+        c = Compiler(open(path, encoding='utf-8').read(), path); code = c.compile()
+    except CompileError as e:
+        print(f"{path}: {e}", file=sys.stderr); return 1
+    if program is not None:
+        with open(program, 'rb') as f: body = f.read()
+        if not (body == code or (body[4:5] == b'\x03' and body[5:len(code)] == code[5:])):   # revision 3 adds an annex
+            print(f"{program} was not compiled from {path} as it is now; recompile it", file=sys.stderr); return 1
+    if not (0 <= fid < len(c.funcs)) or not (0 <= at < c.funcs[fid].offs[-1]):
+        print(f"no function {fid} with an instruction at byte {at}", file=sys.stderr); return 2
+    f = c.funcs[fid]
+    i = max(k for k in range(len(f.ins)) if f.offs[k] <= at)
+    pos = f.pos[i] if i < len(f.pos) else None
+    out = {'format': 'axiom-where/1', 'function': f.name}
+    if pos is not None and pos >= 0:
+        out.update(c.lc(pos))
+        if pos in c.need_at:
+            text, fail = c.need_at[pos]; out.update(kind='need', check=text, fail='!' + fail)
+        else:
+            out.update(kind='expression', source=c.srctext(pos, pos + 80).split('\n')[0].strip())
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
 def interface_main(target):
     """--interface NAME: every module whose full name is NAME or starts with NAME. (a namespace), as plain text."""
     roots = module_roots(EXTRA_ROOTS)
@@ -2000,10 +2166,14 @@ def main(argv):
     at = next((a[len('--at='):] for a in argv if a.startswith('--at=')), None)
     if at is not None and len(args) == 1:
         return context_main(args[0], at)
+    wh = next((a[len('--where='):] for a in argv if a.startswith('--where=')), None)
+    if wh is not None and len(args) == 1:
+        return where_main(args[0], wh, next((a[len('--program='):] for a in argv if a.startswith('--program=')), None))
     if len(args) != 3 or args[1] != '-o':
         print("usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--annex] [--path=DIR]…\n"
               "       axc.py --interface module.axc | --interface NAME (a module or a whole namespace, e.g. std)\n"
-              "       axc.py --modules   (every module in the module roots)", file=sys.stderr); return 2
+              "       axc.py --modules   (every module in the module roots)\n"
+              "       axc.py source.axc --where=FUNCTION:OFFSET [--program=P]   (the check behind a runtime failure)", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK

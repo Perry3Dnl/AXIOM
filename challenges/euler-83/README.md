@@ -17,7 +17,7 @@ Everything runs in AXIOM on the engine, from reading the file to the final sum.
 
 - `e83rows` reads the rows with `@File[path]`, `split` and `dec(Dec, …) as N`; tab, CR and space are
   dropped and blank lines skipped. `e83grid` flattens them into one list in row order (cell (r, c) at
-  r · w + c); no rows is `!Empty`, ragged rows are `!Range`.
+  r · w + c); no rows is `!Empty`, ragged rows are `!Shape`.
 - `e83nb(w, h, i)` lists the neighbours of cell i inside the matrix. Each index expression is proven
   non-negative by the checker from the comprehension's condition (`i - w` only when `i >= w`).
 - **Dijkstra with `settle`** (new, below). The table starts at `big` (more than any path sum) everywhere,

@@ -15,7 +15,7 @@ Everything runs in AXIOM on the engine.
 
 - **Primality: deterministic Miller–Rabin with `powmod`** (new, below). Division by the primes up to 13,
   then strong-probable-prime tests to the bases 2, 3, 5, 7 and 11, which together make no mistake below
-  2,152,302,898,747 (Jaeschke 1993). `e60prime` fails `!Range` at and above that bound, so a "prime" is
+  2,152,302,898,747 (Jaeschke 1993). `e60prime` fails `!Unproven` at and above that bound, so a "prime" is
   always a proof, never a guess. Concatenations here stay below 10¹⁰.
 - **Pairs:** `e60cat(a, b) = a · 10^digits(b) + b`. A cheap necessary condition goes first: if neither
   prime is 3 and they differ mod 3, then pq ≡ p + q ≡ 0 (mod 3).
@@ -26,7 +26,7 @@ Everything runs in AXIOM on the engine.
   table (the full 3,245 × 3,245 table was 14 s; the lazy search is 4.5 s).
 - **Why the result is the minimum:** `e60solve(k, lim)` returns the least sum among sets of primes below
   `lim`. A set with a smaller sum has every member below that sum, so the result is the true minimum when
-  it is at most `lim`; otherwise `!Range`. For five primes, `lim = 30000` is enough, and the search proves it.
+  it is at most `lim`; otherwise `!NotFound`. For five primes, `lim = 30000` is enough, and the search proves it.
 - **Native:** every function of the pair test (`e60prime`, `e60mr`, `e60spp`, `e60sq`, `e60odd`,
   `e60twos`, `e60pow10`, `e60cat`, `e60pair`, ...) touches only integers and Booleans, so
   `axnative.py` translates 18 of the program's functions, with 0 bails.
@@ -74,7 +74,7 @@ The references share no code or method with the solver.
   every k-clique listed by intersecting neighbour sets, no sum pruning; the least sum.
 - `oracle.brute_force`: every k-subset of the primes below a small limit, with trial division.
 - `verify.py` checks primality of 0..5,000 and of 321 large numbers (random, strong pseudoprimes such as
-  3,215,031,751, Carmichael numbers, semiprimes) and `!Range` at the proof bound; 286 prime pairs; the
-  least sum for k = 2, 3, 4 at ten limits, including the statement's 792 and `!Range` when the limit is
+  3,215,031,751, Carmichael numbers, semiprimes) and `!Unproven` at the proof bound; 286 prime pairs; the
+  least sum for k = 2, 3, 4 at ten limits, including the statement's 792 and `!NotFound` when the limit is
   too small; the powmod-free AXIOM search on the small limits (`--full`: all); and the problem itself
   against `oracle.min_clique(5, 30000)`. `--native` repeats everything with `axiom-host --native`.
