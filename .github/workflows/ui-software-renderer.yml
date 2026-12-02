@@ -1,0 +1,29 @@
+name: AXIOM software UI renderer
+on:
+  pull_request:
+    paths:
+      - 'ui/renderer/**'
+      - 'ui/RENDERING.md'
+      - '.github/workflows/ui-software-renderer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ui-software-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build existing interpreter
+        run: make -C axiom_adapter axiom-host
+      - name: Run AXIOM rasterisation and pointer acceptance
+        run: timeout 120 python3 ui/renderer/test_raster.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: axiom-rendered-counter
+          retention-days: 14
+          path: ui/renderer/out/*.png

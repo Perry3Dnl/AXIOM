@@ -1,4 +1,9 @@
-# AXIOM UI snapshot/event proposal, revision 0
+# AXIOM UI native-widget snapshot proposal, revision 0 (superseded direction)
+
+Owner clarified that rendering, text, layout and hit testing must be implemented
+in AXIOM. See [RENDERING.md](RENDERING.md). The contract below describes the earlier
+native-widget experiment; it is retained for its existing tests, not prescribed as
+the future renderer/device boundary. No core UI ABI has been finalized.
 
 Status: PROPOSED contract with an implemented headless validator and an experimental
 Android counter activation profile. No new AXIOM syntax, opcode, registry service ID

@@ -1,0 +1,121 @@
+# AXIOM software-rendered counter. All geometry, glyphs, pixels and hit testing are AXIOM.
+# P3 PPM is only a transport for already-computed RGB pixels; no native widget/font calls.
+glyph(c:Ch) =
+  c ?
+    '0' -> [14,17,19,21,25,17,14] |
+    '1' -> [4,12,4,4,4,4,14] |
+    '2' -> [14,17,1,2,4,8,31] |
+    '3' -> [30,1,1,14,1,1,30] |
+    '4' -> [2,6,10,18,31,2,2] |
+    '5' -> [31,16,16,30,1,1,30] |
+    '6' -> [14,16,16,30,17,17,14] |
+    '7' -> [31,1,2,4,8,8,8] |
+    '8' -> [14,17,17,14,17,17,14] |
+    '9' -> [14,17,17,15,1,1,14] |
+    'A' -> [14,17,17,31,17,17,17] |
+    'E' -> [31,16,16,30,16,16,31] |
+    'I' -> [14,4,4,4,4,4,14] |
+    'L' -> [16,16,16,16,16,16,31] |
+    'M' -> [17,27,21,21,17,17,17] |
+    'O' -> [14,17,17,17,17,17,14] |
+    'P' -> [30,17,17,30,16,16,16] |
+    'R' -> [30,17,17,30,20,18,17] |
+    'S' -> [15,16,16,14,1,1,30] |
+    'T' -> [31,4,4,4,4,4,4] |
+    'U' -> [17,17,17,17,17,17,14] |
+    'X' -> [17,17,10,4,10,17,17] |
+    _ -> [0,0,0,0,0,0,0]
+
+glyph_pixel(c:Ch, x:N, y:N) =
+  (x < 5 and y < 7) ?
+    true -> band(shr(glyph(c)[y],(4-x) as N),1) == 1 |
+    false -> false
+
+contains(x0:I, y0:I, w:I, h:I, x:I, y:I) =
+  x >= x0 and y >= y0 and x < x0+w and y < y0+h
+
+text_pixel(label:Text, x0:I, y0:I, scale:N, x:I, y:I) =
+  need scale > 0 !Range;
+  contains(x0,y0,len(label)*6*scale,7*scale,x,y) ?
+    true -> (
+      gx = ((x-x0)//scale) as N;
+      gy = ((y-y0)//scale) as N;
+      glyph_pixel(label[gx//6],gx%6,gy)
+    ) |
+    false -> false
+
+# Half-open rectangles are shared by drawing and pointer dispatch.
+button_width(w:N) =
+  need w >= 128 !Range;
+  (w-24)//2
+
+hit(w:N, h:N, x:I, y:I) =
+  need w >= 128 and w <= 256 and h >= 128 and h <= 256 !Range;
+  bw = button_width(w);
+  contains(8,h-48,bw,32,x,y) ?
+    true -> 1 |
+    false -> (contains(16+bw,h-48,bw,32,x,y) ? true -> 2 | false -> 0)
+
+update(n:N, w:N, h:N, x:I, y:I) =
+  need n <= 9999 !Range;
+  hit(w,h,x,y) ?
+    1 -> (n < 9999 ? true -> n+1 | false -> n) |
+    2 -> 0 |
+    _ -> n
+
+# Palette indices: background, panel, text, accent. Text is rasterised here, not by the host.
+pixel(label:Text, w:N, h:N, x:N, y:N) =
+  need w >= 128 and w <= 256 and h >= 128 and h <= 256 !Range;
+  bw = button_width(w);
+  count_x = (w-len(label)*18)//2;
+  text_pixel("AXIOM UI",16,12,1,x,y) ?
+    true -> 3 |
+    false -> (
+      text_pixel(label,count_x,37,3,x,y) ?
+        true -> 2 |
+        false -> (
+          (text_pixel("PLUS",8+(bw-24)//2,h-36,1,x,y) or
+           text_pixel("RESET",16+bw+(bw-30)//2,h-36,1,x,y)) ?
+            true -> 0 |
+            false -> (
+              text_pixel("AXIOM PIXELS",(w-72)//2,h-9,1,x,y) ?
+                true -> 2 |
+                false -> (
+                  hit(w,h,x,y) > 0 ?
+                    true -> 3 |
+                    false -> (contains(8,32,w-16,32,x,y) ? true -> 1 | false -> 0)
+                )
+            )
+        )
+    )
+
+rgb(k:N) =
+  k ? 0 -> [11,18,32] | 1 -> [22,36,58] | 2 -> [226,235,246] | _ -> [80,223,192]
+
+row(label:Text, w:N, h:N, y:N) =
+  fold("",0..w-1,(line,x) -> (
+    colour = rgb(pixel(label,w,h,x as N,y));
+    line++enc(Dec,colour[0])++" "++enc(Dec,colour[1])++" "++enc(Dec,colour[2])++"\n"
+  ))
+
+draw(n:N, w:N, h:N) =
+  need n <= 9999 and w >= 128 and w <= 256 and h >= 128 and h <= 256 !Range;
+  label = enc(Dec,n);
+  >Out "P3\n"++enc(Dec,w)++" "++enc(Dec,h)++"\n255\n";
+  fold(0,0..h-1,(_,y) -> (
+    >Out row(label,w,h,y as N);
+    0
+  ))
+
+step(s:{n:N,w:N,h:N,turn:N}) =
+  x = dec(Dec,@In.line);
+  y = dec(Dec,@In.line);
+  n = update(s.n,s.w,s.h,x,y);
+  shown = draw(n,s.w,s.h);
+  {n:n,w:s.w,h:s.h,turn:s.turn+1}
+
+main =
+  w = dec(Dec,@In.line) as N;
+  h = dec(Dec,@In.line) as N;
+  shown = draw(0,w,h);
+  until(s -> s.turn >= 1000,step,{n:0,w:w,h:h,turn:0},1000)
