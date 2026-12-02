@@ -128,8 +128,8 @@ class Checker:
                 # allowed (an intermediate or the result needs more than int64), listed for review
                 self.count['beyond-interp-ok'] = self.count.get('beyond-interp-ok', 0) + 1
                 v = a.stdout.strip()
-                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and '9223372036854775807' not in src \
-                        and '4611686018427387904' not in src and 'shl' not in src and '*' not in src:
+                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and '9223372036854775807' not in src + expr \
+                        and '4611686018427387904' not in src + expr and 'shl' not in src and '*' not in src:
                     self.bad(name, f'beyond on a program with small values: {expr} -> {v!r}')
         else:
             ok = False

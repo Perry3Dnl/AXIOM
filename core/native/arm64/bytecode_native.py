@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / 'compiler'))
 import axfacts as F  # noqa: E402
 import direct  # noqa: E402
+import lowering as L  # noqa: E402
 
 need = direct.need
 CompileError = direct.CompileError
@@ -126,20 +127,22 @@ def msub(c, d, n, m, a):       # d = a - n*m
 
 
 class Function:
-    """One native function: its slots, their homes (a saved register or a stack word) and its frame."""
+    """One native function: its code after inlining and cleanup (lowering.py), its slots, their homes
+    (a machine register or a stack word) and its frame."""
 
-    def __init__(self, f, consts, by_index, names):
+    def __init__(self, f, consts, by_index, names, inline_ok, sccs):
         self.f, self.consts, self.by_index = f, consts, by_index
         self.name = names[f.index] if f.index < len(names) else f'fn{f.index}'
         need(f.ok, f'{self.name}: not native ({f.why})')
         for k, (at, e, a) in enumerate(f.ins):
             need(e['name'] in SUPPORTED, f'{self.name}: unsupported instruction {e["name"]}')
-        kinds = dict(f.regkind)
-        for p, k in enumerate(f.params):
-            kinds[p] = k
+        kinds = kinds_of(f)
         for r, k in kinds.items():
             need(scalar_kind(k), f'{self.name}: unsupported value kind {F.show(k)}')
-        need(scalar_kind(f.ret) and F.nslots(f.ret) <= 8, f'{self.name}: unsupported result {F.show(f.ret)}')
+        need(F.nslots(f.ret) <= 8, f'{self.name}: result too wide')
+        low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
+        self.low, self.code = low, low.code
+        kinds = {r: k for r, k in low.K.items() if isinstance(r, int)}
         self.K = kinds
         # Slots: every register's machine values, in order.
         self.slots, n = {}, 0
@@ -150,64 +153,48 @@ class Function:
         # A register the facts cannot prove set before a read gets a flag slot: 0 until written, and a
         # read of it while 0 is the interpreter's failure for an unset register.
         self.flag = {}
-        for r in sorted(x for x in f.need_def if x >= f.nparams):
+        for r in sorted(low.flagged):
             self.flag[r] = n
             n += 1
         self.nslots = n
-        self.params = [s for p in range(f.nparams) for s in self.slots.get(p, [])]
+        self.params = [s for r in low.param_regs for s in self.slots[r]]
         need(sum(F.nslots(k) for k in f.params) == len(self.params), f'{self.name}: parameter layout')
-        self.home = self.assign_homes()
-        self.allocates = any(e['name'] in ('SEQ', 'CAT') and kinds.get(a[0]) == F.STK for at, e, a in f.ins)
+        code = self.code
+        self.allocates = any(i.name in ('SEQ', 'CAT') and kinds.get(i.a[0]) == F.STK for i in code)
         # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
-        pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
-        targets = {a[-1] for at, e, a in f.ins if e['name'] in ('JMP', 'JF', 'JT')}
+        targets = {i.a[-1] for i in code if i.name in L.JUMPS}
         self.fused = set()
-        for k in range(len(f.ins) - 1):
-            (at, e, a), (at2, e2, a2) = f.ins[k], f.ins[k + 1]
-            if (e['name'] == 'SEQ' and e2['name'] == 'CAT' and kinds.get(a[0]) == F.STK and a2[2] == a[0]
-                    and a2[1] != a[0] and at2 not in targets and a[0] not in self.flag):
-                if not any(j != k + 1 and (any(r == a[0] for r, _ in F.reads(e3['name'], a3))
-                                           or (j != k and F.writes(e3['name'], a3) == a[0]))
-                           for j, (_, e3, a3) in enumerate(f.ins)):
+        for k in range(len(code) - 1):
+            i, j = code[k], code[k + 1]
+            if (i.name == 'SEQ' and j.name == 'CAT' and kinds.get(i.a[0]) == F.STK and j.a[2] == i.a[0]
+                    and j.a[1] != i.a[0] and k + 1 not in targets and i.a[0] not in self.flag):
+                if not any(q != k + 1 and (i.a[0] in L.reads(x) or (q != k and i.a[0] in L.defs(x)))
+                           for q, x in enumerate(code)):
                     self.fused.add(k)
+        # a comparison read only by the jump right after it: one compare-and-branch
+        uses = {}
+        defs = {}
+        for k, i in enumerate(code):
+            for r in L.reads(i):
+                uses[r] = uses.get(r, 0) + 1
+            for w in L.defs(i):
+                defs[w] = defs.get(w, 0) + 1
+        self.branch_fused = set()
+        for k in range(len(code) - 1):
+            i, j = code[k], code[k + 1]
+            if (i.name in ('LT', 'LE', 'EQ') and j.name in ('JF', 'JT') and j.a[0] == i.a[0]
+                    and uses.get(i.a[0]) == 1 and defs.get(i.a[0]) == 1 and i.a[0] not in self.flag
+                    and k + 1 not in targets and F.nslots(kinds[i.a[1]]) == 1 and plain(kinds[i.a[1]])):
+                self.branch_fused.add(k)
+        self.home = self.assign_homes()
 
     def callees(self):
-        out = set()
-        for at, e, a in self.f.ins:
-            if e['name'] == 'CALLF':
-                out.add(a[1])
-            elif e['name'] == 'CLOS':
-                out.add(a[1])
-        return out
+        return {i.a[1] for i in self.code if i.name in ('CALLF', 'CLOS')}
 
     def assign_homes(self):
-        """The most used slots (uses weighted by loop depth) live in callee-saved registers."""
-        f = self.f
-        pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
-        depth = [0] * len(f.ins)
-        for k, (at, e, a) in enumerate(f.ins):
-            if e['name'] in ('JMP', 'JF', 'JT'):
-                t = pos[a[-1]]
-                if t <= k:
-                    for j in range(t, k + 1):
-                        depth[j] += 1
-        weight = [0] * self.nslots
-        for k, (at, e, a) in enumerate(f.ins):
-            regs = [r for r, _ in F.reads(e['name'], a)]
-            w = F.writes(e['name'], a)
-            if w is not None:
-                regs.append(w)
-            for r in regs:
-                for s in self.slots.get(r, []):
-                    weight[s] += 8 ** min(depth[k], 6)
-        order = sorted(range(self.nslots), key=lambda s: (-weight[s], s))
-        home = {}
-        self.saved = []
-        for s in order:
-            if weight[s] and len(self.saved) < len(SAVED):
-                home[s] = ('r', SAVED[len(self.saved)])
-                self.saved.append(SAVED[len(self.saved)])
-        # Frame: [0, out) outgoing stack arguments, then x30, saved registers, then stack slots.
+        regs = L.allocate(self.low, self.slots, list(self.flag.values()), self.params)
+        self.saved = sorted({h[1] for h in regs.values() if h and h[1] in L.CALLEE})
+        # Frame: [0, out) outgoing stack arguments, then x30, saved registers, the arena mark, stack slots.
         self.out = 8 * max([0] + [max(0, n - 8) for n in self.call_widths()])
         at = self.out
         self.lr = at
@@ -216,8 +203,11 @@ class Function:
         at += 8 * len(self.saved)
         self.mark_at = at
         at += 8
+        home = {}
         for s in range(self.nslots):
-            if s not in home:
+            if regs.get(s):
+                home[s] = regs[s]
+            else:
                 home[s] = ('m', at)
                 at += 8
         self.frame = (at + 15) // 16 * 16
@@ -225,12 +215,19 @@ class Function:
         return home
 
     def call_widths(self):
-        for at, e, a in self.f.ins:
-            n = e['name']
-            if n == 'CALLF':
-                yield sum(len(self.slots[r]) for r in a[2])
-            elif n == 'CALL':
-                yield len(self.slots[a[1]]) + sum(len(self.slots[r]) for r in a[2])
+        for i in self.code:
+            if i.name == 'CALLF':
+                yield sum(len(self.slots[r]) for r in i.a[2])
+            elif i.name == 'CALL':
+                yield len(self.slots[i.a[1]]) + sum(len(self.slots[r]) for r in i.a[2])
+
+
+def kinds_of(f):
+    kinds = dict(f.regkind)
+    for p, k in enumerate(f.params):
+        kinds[p] = k
+    kinds['ret'] = f.ret
+    return kinds
 
 
 class Compiler:
@@ -288,16 +285,26 @@ class Compiler:
     # ---- the program
     def compile(self):
         todo = self.reachable()
-        for i in todo:
-            self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names)
-        alloc = {i for i, fn in self.funcs.items() if fn.allocates}
+        calls = {i: {a[1] for at, e, a in self.by_index[i].ins if e['name'] in ('CALLF', 'CLOS')} for i in todo}
+        alloc = {i for i in todo if any(e['name'] in ('SEQ', 'CAT') and self.by_index[i].regkind.get(a[0]) == F.STK
+                                        for at, e, a in self.by_index[i].ins)}
         changed = True
         while changed:
             changed = False
-            for i, fn in self.funcs.items():
-                if i not in alloc and fn.callees() & alloc:
+            for i in todo:
+                if i not in alloc and calls[i] & alloc:
                     alloc.add(i)
                     changed = True
+        sccs = F.components({i: calls[i] for i in todo})
+
+        def inline_ok(g):
+            # small, native, every value representable, no unset reads, makes no sequences
+            return (g.ok and g.index in calls and g.index not in alloc and len(g.ins) <= L.INLINE_MAX
+                    and not any(r >= g.nparams for r in g.need_def)
+                    and all(scalar_kind(k) for k in kinds_of(g).values())
+                    and all(e['name'] in SUPPORTED for at, e, a in g.ins))
+        for i in todo:
+            self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
@@ -470,16 +477,6 @@ class Compiler:
 
     def exits(self):
         c = self.c
-        # copy-cells: x2 words from x1 to x0 (x0, x1 advance); uses x0..x3 only
-        c.mark('copy-cells')
-        c.branch('copy-done', 'zero', 2)
-        c.mark('copy-loop')
-        c.emit(0xF8408423)                # ldr x3, [x1], #8
-        c.emit(0xF8008403)                # str x3, [x0], #8
-        c.emit(0xF1000442)                # subs x2, x2, #1
-        c.branch('copy-loop', 'cond', NE)
-        c.mark('copy-done')
-        c.emit(0xD65F03C0)
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack); run it with the interpreter\n', BEYOND_EXIT),
@@ -491,6 +488,36 @@ class Compiler:
             c.mov(0, code); c.mov(8, 93); c.svc()
 
     # ---- functions
+    def parallel(self, fn, moves):
+        """Simultaneous moves [(dst, src)]: dst ('r', reg), ('m', off) or ('o', off) (outgoing stack
+        argument); src ('r', reg) or ('m', off). Sources are all read before any is overwritten."""
+        c = self.c
+        moves = [(d, s) for d, s in moves if d != s]
+        for d, s in [m for m in moves if m[0][0] in ('m', 'o')]:
+            r = s[1] if s[0] == 'r' else 17
+            if s[0] == 'm':
+                c.ldr(17, s[1])
+            c.str_(r, d[1])
+        pend = [m for m in moves if m[0][0] == 'r']
+        while pend:
+            srcs = {s[1] for d, s in pend if s[0] == 'r'}
+            ready = [m for m in pend if m[0][1] not in srcs or (m[1] == m[0])]
+            if ready:
+                d, s = ready[0]
+                pend.remove(ready[0])
+                if s[0] == 'r':
+                    c.mov_r(d[1], s[1])
+                else:
+                    c.ldr(d[1], s[1])
+                continue
+            d, s = pend[0]                                 # a cycle: one value through x17
+            c.mov_r(17, s[1])
+            pend = [(dd, ('r', 17) if ss == s else ss) for dd, ss in pend]
+
+    def where(self, fn, s):
+        h = fn.home[s]
+        return h if h[0] == 'r' else ('m', h[1])
+
     def function(self, fn):
         f, c = fn.f, self.c
         c.mark(f'f{f.index}')
@@ -500,42 +527,47 @@ class Compiler:
         c.str_(30, fn.lr)
         for i, r in enumerate(fn.saved):
             c.str_(r, fn.save_at + 8 * i)
-        for i, s in enumerate(fn.params):
-            if i < 8:
-                self.commit(fn, s, i)
-            else:
-                c.ldr(9, fn.frame + 8 * (i - 8))
-                self.commit(fn, s, 9)
+        self.parallel(fn, [(self.where(fn, s), ('r', i) if i < 8 else ('m', fn.frame + 8 * (i - 8)))
+                           for i, s in enumerate(fn.params)])
         if fn.release:
             c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # ldur x9, [x28, #TOP]
             c.str_(9, fn.mark_at)
         for r, s in fn.flag.items():
             self.commit(fn, s, 31)
-        pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
-        targets = {pos[a[-1]] for at, e, a in f.ins if e['name'] in ('JMP', 'JF', 'JT')}
-        for k, (at, e, a) in enumerate(f.ins):
+        code = fn.code
+        targets = {i.a[-1] for i in code if i.name in L.JUMPS}
+        for k, ins in enumerate(code):
             if k in targets:
-                c.mark(f'f{f.index}-{at}')
-            n = e['name']
+                c.mark(self.jump(fn, k))
+            n, a = ins.name, ins.a
             carry = n == 'MOVE' and a[0] in fn.flag and a[1] in fn.flag
             if not carry:
-                for r in dict.fromkeys(r for r, _ in F.reads(n, a)):
+                for r in dict.fromkeys(L.reads(ins)):
                     if r in fn.flag:
                         c.branch('fail', 'zero', self.src(fn, fn.flag[r], 9))
-            self.instruction(fn, k, n, a)
-            w = F.writes(n, a)
-            if w in fn.flag:
-                if carry:
-                    self.commit(fn, fn.flag[w], self.src(fn, fn.flag[a[1]], 9))
-                else:
-                    c.mov(9, 1); self.commit(fn, fn.flag[w], 9)
+            if k - 1 in fn.branch_fused:
+                continue                                  # emitted with the comparison before it
+            self.instruction(fn, k, ins)
+            for w in L.defs(ins):
+                if w in fn.flag:
+                    if carry:
+                        self.commit(fn, fn.flag[w], self.src(fn, fn.flag[a[1]], 9))
+                    else:
+                        c.mov(9, 1); self.commit(fn, fn.flag[w], 9)
 
-    def jump(self, fn, at):
-        return f'f{fn.f.index}-{at}'
+    def jump(self, fn, k):
+        return f'f{fn.f.index}-{k}'
 
-    def instruction(self, fn, k, n, a):
+    def instruction(self, fn, k, ins):
         c, f, S, K = self.c, fn.f, fn.slots, fn.K
-        safe = k in f.safe
+        n, a, safe = ins.name, ins.a, ins.safe
+        if k in fn.branch_fused:
+            j = fn.code[k + 1]
+            x, y = self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10)
+            c.cmp(x, y)
+            cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[n]
+            c.branch(self.jump(fn, j.a[1]), 'cond', cond if j.name == 'JT' else cond ^ 1)
+            return
         if n == 'LINT' and not F.INT64_MIN <= a[1] <= F.INT64_MAX:
             c.branch('beyond')            # reached only if this literal is used: the interpreter's job
         elif n == 'LINT':
@@ -548,7 +580,7 @@ class Compiler:
             need(len(S[a[0]]) == len(S[a[1]]), f'{fn.name}: move between kinds')
             self.copy(fn, S[a[0]], S[a[1]])
         elif n in F.ARITH:
-            self.arith(fn, n, a, safe, k)
+            self.arith(fn, n, a, safe, ins.mask)
         elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
             self.unary(fn, n, a, safe)
         elif n in ('LT', 'LE'):
@@ -580,27 +612,20 @@ class Compiler:
             self.copy(fn, S[a[0]], S[a[1]][off:off + F.nslots(fk)])
         elif n == 'CLOS':
             self.copy(fn, S[a[0]], [s for r in a[2] for s in S[r]])
+        elif n == 'SLOTS':                      # an inlined closure's captures as parameters
+            self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'):
             self.sequence(fn, k, n, a)
-        elif n in ('CALLF', 'CALL'):
-            if n == 'CALLF':
-                target, args = a[1], [s for r in a[2] for s in S[r]]
-            else:
-                target = K[a[1]][1]
-                args = S[a[1]] + [s for r in a[2] for s in S[r]]
+        elif n == 'CALLF':
+            target, args = a[1], [s for r in a[2] for s in S[r]]
             g = self.funcs[target]
             need(len(args) == len(g.params), f'{fn.name}: call of {g.name} with {len(args)} values')
-            for i, s in enumerate(args):
-                if i < 8:
-                    c.mov_r(i, self.src(fn, s, i))
-                else:
-                    c.str_(self.src(fn, s, 9), 8 * (i - 8))
+            self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
+                               for i, s in enumerate(args)])
             c.bl(f'f{target}')
-            for i, s in enumerate(S[a[0]]):
-                self.commit(fn, s, i)
+            self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
         elif n == 'RET':
-            for i, s in enumerate(S[a[0]]):
-                c.mov_r(i, self.src(fn, s, i))
+            self.parallel(fn, [(('r', i), self.where(fn, s)) for i, s in enumerate(x for r in a[0] for x in S[r])])
             if fn.release:
                 c.ldr(9, fn.mark_at)
                 c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # stur x9, [x28, #TOP]
@@ -624,6 +649,19 @@ class Compiler:
         c.branch('beyond', 'cond', HI)
         c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 17)   # stur x17, [x28, #TOP]
 
+    def copy_loop(self, dst, src, cnt):
+        """cnt words from [src] to [dst]; all three advance (cnt to 0); x9 carries each word. Only
+        scratch registers: a value in x0..x8 stays where it is."""
+        c = self.c
+        L = self.label('cp')
+        c.branch(L + 'done', 'zero', cnt)
+        c.mark(L + 'loop')
+        c.emit(0xF8408400 | (src << 5) | 9)                                # ldr x9, [src], #8
+        c.emit(0xF8008400 | (dst << 5) | 9)                                # str x9, [dst], #8
+        c.emit(0xF1000400 | (cnt << 5) | cnt)                              # subs cnt, cnt, #1
+        c.branch(L + 'loop', 'cond', NE)
+        c.mark(L + 'done')
+
     def sequence(self, fn, k, n, a):
         c, S, K = self.c, fn.slots, fn.K
         if n == 'SEQ':
@@ -643,7 +681,7 @@ class Compiler:
         elif n == 'CAT':
             need(K[a[0]] == K[a[1]] == F.STK, f'{fn.name}: ++ of {F.show(K[a[1]])}')
             x = S[a[1]]
-            items = fn.f.ins[k - 1][2][1] if k - 1 in fn.fused else None
+            items = fn.code[k - 1].a[1] if k - 1 in fn.fused else None
             L = self.label('cat')
             c.mov_r(12, self.src(fn, x[0], 12))
             c.mov_r(13, self.src(fn, x[1], 13))
@@ -664,14 +702,14 @@ class Compiler:
             c.branch(L + 'tail')
             c.mark(L + 'copy')                                             # otherwise a fresh copy of xs
             self.alloc(10)
-            c.mov_r(0, 16); c.mov_r(1, 12); c.mov_r(2, 13)
-            c.bl('copy-cells')
+            c.mov_r(15, 16)
+            self.copy_loop(15, 12, 13)
             c.mov_r(12, 16)
-            c.mov_r(16, 0)                                                 # just after the copy of xs
+            c.mov_r(16, 15)                                                # just after the copy of xs
             c.mark(L + 'tail')                                             # x16 = where ys goes
             if items is None:
-                c.mov_r(0, 16); c.mov_r(1, 14); c.mov_r(2, 11)
-                c.bl('copy-cells')
+                c.mov_r(15, 16)
+                self.copy_loop(15, 14, 11)
             else:
                 for i, r in enumerate(items):
                     c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
@@ -737,7 +775,7 @@ class Compiler:
             c.rrr(SUB, d, 13, 12)
         self.commit(fn, S[a[0]][0], d)
 
-    def arith(self, fn, n, a, safe, k):
+    def arith(self, fn, n, a, safe, mask):
         c, S, f = self.c, fn.slots, fn.f
         x = self.src(fn, S[a[1]][0], 9)
         y = self.src(fn, S[a[2]][0], 10)
@@ -790,7 +828,7 @@ class Compiler:
                 c.csel(d, 14, 13, LT)
         elif n == 'SHL':
             if safe:
-                if k in getattr(f, 'mask_cand', {}):                 # low 64 bits; 0 for k >= 64
+                if mask:                                             # low 64 bits; 0 for k >= 64
                     c.rrr(LSLV, 12, x, y)
                     c.cmp_i(y, 64)
                     c.csel(d, 31, 12, HS)
