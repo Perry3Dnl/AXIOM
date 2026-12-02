@@ -18,6 +18,9 @@ public class PixelActivity extends Activity {
     protected String programAsset() { return "pixels.axiom"; }
     final FrameTiming timing=new FrameTiming();
     private int pendingX=-1,pendingY=-1;
+    private int run;
+    private boolean active,bound,started;
+    private Messenger worker;
     private final Runnable pulse=() -> {
         if(!active||worker==null||!surface.ready||!labMode()) return;
         surface.ready=false; deadline();
@@ -27,9 +30,6 @@ public class PixelActivity extends Activity {
         pendingX=pendingY=-1; m.setData(b); timing.sent(SystemClock.elapsedRealtimeNanos());
         try { worker.send(m); } catch(RemoteException e) { fail("Engine unavailable"); }
     };
-    private int run;
-    private boolean active,bound,started;
-    private Messenger worker;
     private ServiceConnection connection;
     private final Runnable timeout=() -> fail("AXIOM display response timeout");
     private final Messenger replies=new Messenger(new Handler(Looper.getMainLooper(),m -> {
