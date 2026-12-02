@@ -14,7 +14,7 @@ CASES=(
  ("segmented-sieve","solver.axc","segbits(100,1)",25,False),
  ("nqueens","nqueens.axc","nqtasks(8)",64,True),
  ("nqueens","nqueens.axc","nqmirror(8)",92,True),
- ("nqueens","nqueens.axc","nqsym(8)",92,False),
+ ("nqueens","nqueens.axc","nqsym(8)",92,True),
 )
 def main():
     # Off ARM64, qemu-aarch64 (user mode) runs the same images: a local check before using CI.

@@ -1,4 +1,4 @@
-"""N-Queens (mirror symmetry) as a direct ARM64 executable from AXIOM bytecode, against C on the same
+"""N-Queens (mirror symmetry and all 8 symmetries, single thread) as a direct ARM64 executable from AXIOM bytecode, against C on the same
 ARM64 worker. C is a reference only (gcc -O3 -march=native). Times include process start and output.
 Usage: python3 benchmarks/nqueens/direct_arm64.py [N ...] [--runs R]
 """
@@ -38,8 +38,8 @@ def main(argv):
         subprocess.run(['cc', '-O3', '-march=native', '-std=c11', '-pthread', str(HERE / 'reference.c'),
                         '-o', str(ref)], check=True)
         env = dict(os.environ, PATH=str(empty))
-        for n in sizes:
-            (root / 'p.axc').write_text(source + f'\nmain = >Out enc(Dec, nqmirror({n}))\n', encoding='utf-8')
+        for solver, n in [(s, n) for s in ('mirror', 'sym') for n in sizes]:
+            (root / 'p.axc').write_text(source + f'\nmain = >Out enc(Dec, nq{solver}({n}))\n', encoding='utf-8')
             subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(root / 'p.axc'),
                             '-o', str(root / 'p.axiom')], check=True, capture_output=True)
             t = time.perf_counter_ns()
@@ -51,7 +51,7 @@ def main(argv):
             samples = {'direct': [], 'C': []}
             for i in range(runs):
                 for mode in (('direct', 'C') if i % 2 == 0 else ('C', 'direct')):
-                    cmd = [str(exe)] if mode == 'direct' else [str(ref), str(n), 'mirror']
+                    cmd = [str(exe)] if mode == 'direct' else [str(ref), str(n), solver]
                     t = time.perf_counter_ns()
                     p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
                     samples[mode].append((time.perf_counter_ns() - t) / 1e6)
@@ -59,7 +59,7 @@ def main(argv):
                     got = (words[1] if mode == 'C' else words[0]) if words else ''   # C prints "N count secs"
                     assert p.returncode == 0 and got == str(KNOWN[n]), (mode, n, p.returncode, p.stdout, p.stderr)
             a, b = min(samples['direct']), min(samples['C'])
-            print(json.dumps({'n': n, 'solutions': KNOWN[n], 'direct_ms': round(a, 2), 'c_ms': round(b, 2),
+            print(json.dumps({'solver': solver, 'n': n, 'solutions': KNOWN[n], 'direct_ms': round(a, 2), 'c_ms': round(b, 2),
                               'direct_over_c': round(a / b, 3), 'compile_ms': round(compile_ms, 1),
                               'median_direct_ms': round(statistics.median(samples['direct']), 2),
                               'median_c_ms': round(statistics.median(samples['C']), 2)}), flush=True)

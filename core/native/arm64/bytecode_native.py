@@ -37,17 +37,21 @@ SCRATCH = (9, 10, 11, 12, 13, 14, 15)
 SAVED = (19, 20, 21, 22, 23, 24, 25, 26, 27)   # x28 holds the stack floor
 FLOOR = 28
 STACK_BYTES = 256 << 20
+ARENA_BYTES = 1 << 30
 GUARD = 64 << 10
+TOP = -8                          # [x28 - 8]: the arena's top (globals live in the guard below the stack)
+MAX_RANGE = 1 << 28               # the interpreter's largest sequence
 MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
-                        'EVEN', 'BITLEN'})
+                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'})
 
 
 def scalar_kind(k):
-    """Kinds this backend represents: integers, Booleans, records and closures of those."""
-    if k in (F.I, F.B):
+    """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
+    into the arena and a length), records and closures of those."""
+    if k in (F.I, F.B, F.RNG, F.STK):
         return True
     if isinstance(k, tuple) and k[0] == 'rec':
         return all(scalar_kind(v) for _, v in k[1])
@@ -153,6 +157,19 @@ class Function:
         self.params = [s for p in range(f.nparams) for s in self.slots.get(p, [])]
         need(sum(F.nslots(k) for k in f.params) == len(self.params), f'{self.name}: parameter layout')
         self.home = self.assign_homes()
+        self.allocates = any(e['name'] in ('SEQ', 'CAT') and kinds.get(a[0]) == F.STK for at, e, a in f.ins)
+        # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
+        pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
+        targets = {a[-1] for at, e, a in f.ins if e['name'] in ('JMP', 'JF', 'JT')}
+        self.fused = set()
+        for k in range(len(f.ins) - 1):
+            (at, e, a), (at2, e2, a2) = f.ins[k], f.ins[k + 1]
+            if (e['name'] == 'SEQ' and e2['name'] == 'CAT' and kinds.get(a[0]) == F.STK and a2[2] == a[0]
+                    and a2[1] != a[0] and at2 not in targets and a[0] not in self.flag):
+                if not any(j != k + 1 and (any(r == a[0] for r, _ in F.reads(e3['name'], a3))
+                                           or (j != k and F.writes(e3['name'], a3) == a[0]))
+                           for j, (_, e3, a3) in enumerate(f.ins)):
+                    self.fused.add(k)
 
     def callees(self):
         out = set()
@@ -197,6 +214,8 @@ class Function:
         at += 8
         self.save_at = at
         at += 8 * len(self.saved)
+        self.mark_at = at
+        at += 8
         for s in range(self.nslots):
             if s not in home:
                 home[s] = ('m', at)
@@ -271,6 +290,18 @@ class Compiler:
         todo = self.reachable()
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names)
+        alloc = {i for i, fn in self.funcs.items() if fn.allocates}
+        changed = True
+        while changed:
+            changed = False
+            for i, fn in self.funcs.items():
+                if i not in alloc and fn.callees() & alloc:
+                    alloc.add(i)
+                    changed = True
+        for i, fn in self.funcs.items():
+            # Sequences made during a call die with it unless the result holds one: the arena's top
+            # goes back to where it was at entry.
+            fn.release = i in alloc and not F.has_stk(fn.f.ret)
         self.start()
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
@@ -299,7 +330,7 @@ class Compiler:
         c = self.c
         c.mark('_start')
         c.mov(0, 0)
-        c.mov(1, STACK_BYTES)
+        c.mov(1, ARENA_BYTES + GUARD + STACK_BYTES)
         c.mov(2, 3)                       # PROT_READ | PROT_WRITE
         c.mov(3, 0x22 | 0x4000)           # MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
         c.mov(4, (1 << 64) - 1)
@@ -308,19 +339,14 @@ class Compiler:
         c.svc()
         c.mov(9, (1 << 64) - 4096)
         c.cmp(0, 9)
-        c.branch('own-stack', 'cond', LO)
-        # no mapping: keep the process stack and leave a margin below it
-        c.emit(0x910003E9)                # mov x9, sp
-        c.mov(10, 4 << 20)
-        c.rrr(SUB, FLOOR, 9, 10)
-        c.branch('stack-ready')
-        c.mark('own-stack')
-        c.mov(10, GUARD)
+        c.branch('beyond', 'cond', HS)    # no memory for the stack and arena
+        # [x0, +ARENA) arena | [+ARENA, +GUARD) globals, never stack | x28 = floor | stack | top
+        c.mov(10, ARENA_BYTES + GUARD)
         c.rrr(ADD, FLOOR, 0, 10)
+        c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 0)   # stur x0, [x28, #TOP]
         c.mov(10, STACK_BYTES)
-        c.rrr(ADD, 9, 0, 10)
+        c.rrr(ADD, 9, FLOOR, 10)
         c.emit(0x9100013F)                # mov sp, x9
-        c.mark('stack-ready')
         self.entry()
 
     def entry(self):
@@ -444,6 +470,16 @@ class Compiler:
 
     def exits(self):
         c = self.c
+        # copy-cells: x2 words from x1 to x0 (x0, x1 advance); uses x0..x3 only
+        c.mark('copy-cells')
+        c.branch('copy-done', 'zero', 2)
+        c.mark('copy-loop')
+        c.emit(0xF8408423)                # ldr x3, [x1], #8
+        c.emit(0xF8008403)                # str x3, [x0], #8
+        c.emit(0xF1000442)                # subs x2, x2, #1
+        c.branch('copy-loop', 'cond', NE)
+        c.mark('copy-done')
+        c.emit(0xD65F03C0)
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack); run it with the interpreter\n', BEYOND_EXIT),
@@ -470,6 +506,9 @@ class Compiler:
             else:
                 c.ldr(9, fn.frame + 8 * (i - 8))
                 self.commit(fn, s, 9)
+        if fn.release:
+            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # ldur x9, [x28, #TOP]
+            c.str_(9, fn.mark_at)
         for r, s in fn.flag.items():
             self.commit(fn, s, 31)
         pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
@@ -518,7 +557,7 @@ class Compiler:
             c.cmp(x, y); c.cset(d, LT if n == 'LT' else LE)
             self.commit(fn, S[a[0]][0], d)
         elif n == 'EQ':
-            need(K[a[1]] == K[a[2]] and not has_closure(K[a[1]]), f'{fn.name}: equality of {F.show(K[a[1]])}')
+            need(K[a[1]] == K[a[2]] and plain(K[a[1]]), f'{fn.name}: equality of {F.show(K[a[1]])}')
             d = self.dst(fn, S[a[0]][0], 11)
             for i, (s, t) in enumerate(zip(S[a[1]], S[a[2]])):
                 x, y = self.src(fn, s, 9), self.src(fn, t, 10)
@@ -541,6 +580,8 @@ class Compiler:
             self.copy(fn, S[a[0]], S[a[1]][off:off + F.nslots(fk)])
         elif n == 'CLOS':
             self.copy(fn, S[a[0]], [s for r in a[2] for s in S[r]])
+        elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'):
+            self.sequence(fn, k, n, a)
         elif n in ('CALLF', 'CALL'):
             if n == 'CALLF':
                 target, args = a[1], [s for r in a[2] for s in S[r]]
@@ -560,6 +601,9 @@ class Compiler:
         elif n == 'RET':
             for i, s in enumerate(S[a[0]]):
                 c.mov_r(i, self.src(fn, s, i))
+            if fn.release:
+                c.ldr(9, fn.mark_at)
+                c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # stur x9, [x28, #TOP]
             for i, r in enumerate(fn.saved):
                 c.ldr(r, fn.save_at + 8 * i)
             c.ldr(30, fn.lr)
@@ -569,6 +613,100 @@ class Compiler:
             c.branch('fail')
         else:
             raise CompileError(f'{fn.name}: unsupported instruction {n}')
+
+    def alloc(self, words_reg):
+        """x16 = the arena's top, claimed for x[words_reg] words (exit 3 when the arena is full)."""
+        c = self.c
+        c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)    # ldur x16, [x28, #TOP]
+        c.emit(ADD | (words_reg << 16) | (3 << 10) | (16 << 5) | 17)      # add x17, x16, xw, lsl #3
+        c.emit(0xD1400000 | ((GUARD >> 12) << 10) | (FLOOR << 5) | 15)   # sub x15, x28, #GUARD
+        c.cmp(17, 15)
+        c.branch('beyond', 'cond', HI)
+        c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 17)   # stur x17, [x28, #TOP]
+
+    def sequence(self, fn, k, n, a):
+        c, S, K = self.c, fn.slots, fn.K
+        if n == 'SEQ':
+            if K[a[0]] == F.RNG:                       # [] where ranges flow: the empty range
+                for s, v in zip(S[a[0]], (0, 1, 0)):
+                    c.mov(9, v); self.commit(fn, s, 9)
+                return
+            need(K[a[0]] == F.STK, f'{fn.name}: sequence of kind {F.show(K[a[0]])}')
+            if k in fn.fused:
+                return                                 # made by the CAT that follows
+            c.mov(12, len(a[1]))
+            self.alloc(12)
+            for i, r in enumerate(a[1]):
+                c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
+            self.commit(fn, S[a[0]][0], 16)
+            self.commit(fn, S[a[0]][1], 12)
+        elif n == 'CAT':
+            need(K[a[0]] == K[a[1]] == F.STK, f'{fn.name}: ++ of {F.show(K[a[1]])}')
+            x = S[a[1]]
+            items = fn.f.ins[k - 1][2][1] if k - 1 in fn.fused else None
+            L = self.label('cat')
+            c.mov_r(12, self.src(fn, x[0], 12))
+            c.mov_r(13, self.src(fn, x[1], 13))
+            if items is None:
+                y = S[a[2]]
+                c.mov_r(14, self.src(fn, y[0], 14))
+                c.mov_r(11, self.src(fn, y[1], 11))
+            else:
+                c.mov(11, len(items))
+            c.rrr(ADD, 10, 13, 11)                                         # the new length
+            c.mov(9, MAX_RANGE); c.cmp(10, 9); c.branch('beyond', 'cond', HI)
+            # xs ends at the arena's top: ys goes right after it, xs's own cells stay as they are
+            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)
+            c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 17)          # x17 = xs end
+            c.cmp(17, 16)
+            c.branch(L + 'copy', 'cond', NE)
+            self.alloc(11)
+            c.branch(L + 'tail')
+            c.mark(L + 'copy')                                             # otherwise a fresh copy of xs
+            self.alloc(10)
+            c.mov_r(0, 16); c.mov_r(1, 12); c.mov_r(2, 13)
+            c.bl('copy-cells')
+            c.mov_r(12, 16)
+            c.mov_r(16, 0)                                                 # just after the copy of xs
+            c.mark(L + 'tail')                                             # x16 = where ys goes
+            if items is None:
+                c.mov_r(0, 16); c.mov_r(1, 14); c.mov_r(2, 11)
+                c.bl('copy-cells')
+            else:
+                for i, r in enumerate(items):
+                    c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
+            self.commit(fn, S[a[0]][0], 12)
+            self.commit(fn, S[a[0]][1], 10)
+        elif n == 'LEN':
+            need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: length of {F.show(K[a[1]])}')
+            self.copy(fn, S[a[0]], [S[a[1]][1 if K[a[1]] == F.STK else 2]])
+        elif n == 'IDX':
+            need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: index into {F.show(K[a[1]])}')
+            i = self.src(fn, S[a[2]][0], 10)
+            d = self.dst(fn, S[a[0]][0], 11)
+            if K[a[1]] == F.STK:
+                p, m = self.src(fn, S[a[1]][0], 12), self.src(fn, S[a[1]][1], 13)
+                c.cmp(i, m); c.branch('fail', 'cond', HS)                  # !Oob
+                c.emit(0xF8607800 | (i << 16) | (p << 5) | d)              # ldr d, [p, i, lsl #3]
+            else:
+                first, step, count = (self.src(fn, s, r) for s, r in zip(S[a[1]], (12, 13, 14)))
+                c.cmp(i, count); c.branch('fail', 'cond', HS)
+                c.emit(0x9B000000 | (step << 16) | (first << 10) | (i << 5) | d)   # madd d, i, step, first
+            self.commit(fn, S[a[0]][0], d)
+        elif n == 'RANGE':
+            lo, hi, st = (self.src(fn, S[r][0], q) for r, q in zip(a[1:4], (9, 10, 11)))
+            L = self.label('range')
+            c.cmp_i(st, 0); c.branch('fail', 'cond', LE)                   # !Range
+            c.mov(12, 0)
+            c.cmp(lo, hi); c.branch(L + 'done', 'cond', GT)
+            c.rrr(SUB, 12, hi, lo)
+            c.rrr(0x9AC00800, 12, 12, st)                                  # udiv
+            c.immediate(12, 12, 1)
+            c.mov(13, MAX_RANGE); c.cmp(12, 13); c.branch('beyond', 'cond', HI)
+            c.mark(L + 'done')
+            d = S[a[0]]
+            c.mov_r(13, lo); c.mov_r(14, st)
+            self.commit(fn, d[0], 13); self.commit(fn, d[1], 14); self.commit(fn, d[2], 12)
 
     def unary(self, fn, n, a, safe):
         c, S = self.c, fn.slots
@@ -624,6 +762,7 @@ class Compiler:
         elif n in ('IDIV', 'MOD'):
             if not safe:
                 c.branch('fail', 'zero', y)                          # !Div0
+            if not safe and n == 'IDIV':                             # MIN // -1 = 2^63; MIN % -1 = 0 fits
                 c.emit(0xB100041F | (y << 5))                        # cmn y, #1
                 c.branch(L + 'ok', 'cond', NE)
                 c.mov(16, 1 << 63); c.cmp(x, 16); c.branch('beyond', 'cond', EQ)
@@ -682,6 +821,13 @@ MAIN_FOLD = {
     'IDIV': lambda x, y: None if y == 0 else (x - x % abs(y)) // y,
     'MOD': lambda x, y: None if y == 0 else x % abs(y),
 }
+
+
+def plain(k):
+    """Integers, Booleans and records of those: compared field by field."""
+    if k in (F.I, F.B):
+        return True
+    return isinstance(k, tuple) and k[0] == 'rec' and all(plain(v) for _, v in k[1])
 
 
 def has_closure(k):

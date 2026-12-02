@@ -57,6 +57,19 @@ TARGETED = [
     ('bitlen', 'f(a:N) : N = bitlen(a)', f'f({BIG})', None),
     ('deep-recursion', 'f(n:N, acc:N) : N = n == 0 ? true -> acc | false -> f(n - 1, acc + 1)', 'f(100000, 0)', 0),
     ('records', 'g(r:{a: I, b: I}) : I = r.a * 10 + r.b\nf(x:I) : I = g({a: x, b: x + 1}) + g({b: 1, a: 2})', 'f(4)', None),
+    ('nqsym', NQ, 'nqsym(9)', None),
+    ('nqsym-small', NQ, 'nqsym(5)', None),
+    ('range-fold', 'f(n:I) : I = fold(0, 1..n, (acc, i) -> acc + i * i)', 'f(100)', None),
+    ('range-step', 'f(a:I, b:I) : I = fold(0, a..b by 7, (acc, i) -> acc * 3 + i)', 'f(0 - 20, 30)', None),
+    ('range-empty', 'f(a:I, b:I) : I = fold(5, a..b, (acc, i) -> acc + i)', 'f(10, 3)', None),
+    ('range-index', 'f(a:I, i:N) : I = (a..(a + 100) by 3)[i]', 'f(0 - 7, 20)', None),
+    ('range-oob', 'f(a:I, i:N) : I = (a..(a + 100) by 3)[i]', 'f(0 - 7, 40)', 1),
+    ('seq-build', 'g(xs:Seq[I], k:N) : I = k == 0 ? true -> xs[0] * 1000 + len(xs) | false -> g(xs ++ [k * k], k - 1)\n'
+                  'f(n:N) : I = g([7], n)', 'f(30)', None),
+    ('seq-siblings', 'h(xs:Seq[I]) : I = fold(0, 0..(len(xs) - 1), (acc, i) -> acc * 10 + xs[i])\n'
+                     'f(a:I) : I = (xs = [a, 2]; ys = xs ++ [3]; zs = xs ++ [4, 5]; h(ys) * 100000 + h(zs) + h(xs ++ ys))', 'f(1)', None),
+    ('seq-cat2', 'f(a:I) : I = (xs = [a, 2]; ys = [3, a]; zs = ys ++ xs; ws = xs ++ ys; zs[0] * 1000 + ws[3] * 10 + len(zs ++ ws))', 'f(9)', None),
+    ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
     ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
                     'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),
 ]
@@ -111,6 +124,13 @@ class Checker:
         elif b.returncode == 3:
             ok = b'beyond' in b.stderr
             self.count['beyond'] += ok
+            if a.returncode == 0:
+                # allowed (an intermediate or the result needs more than int64), listed for review
+                self.count['beyond-interp-ok'] = self.count.get('beyond-interp-ok', 0) + 1
+                v = a.stdout.strip()
+                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and '9223372036854775807' not in src \
+                        and '4611686018427387904' not in src and 'shl' not in src and '*' not in src:
+                    self.bad(name, f'beyond on a program with small values: {expr} -> {v!r}')
         else:
             ok = False
         if want is not None and b.returncode != want:
@@ -132,8 +152,15 @@ def gen_program(rng):
     for k in range(rng.randrange(2, 6)):
         n = rng.randrange(1, 4)
         params = ', '.join(f'p{i}:I' for i in range(n))
-        if rng.random() < 0.7 or not callables:
+        r = rng.random()
+        if r < 0.55 or not callables:
             body = gen_expr(rng, 4, n, callables)
+        elif r < 0.75:      # a fold over a range: closure, range, loop
+            lo = f'p0 % 5 - {rng.randrange(3)}'
+            hi = f'p0 % 5 + {rng.randrange(1, 30)}'
+            step = rng.choice(['', ' by 3'])
+            lam = gen_expr(rng, 3, ['acc', 'i'] + [f'p{j}' for j in range(n)], callables)
+            body = f'fold({gen_expr(rng, 2, n, [])}, ({lo})..({hi}){step}, (acc, i) -> {lam})'
         else:
             upd = gen_expr(rng, 3, ['s.a', 's.k'] + [f'p{j}' for j in range(n)], callables)
             body = (f'(st = until(s -> s.k >= 12 or s.a > 1000000, s -> {{a: {upd}, k: s.k + 1}}, '

@@ -84,8 +84,9 @@ See [SINGLE_POINT.md](SINGLE_POINT.md) for the source-level inlining/record path
 (compiler/axnative.py) reads, with the same proven facts from compiler/axfacts.py: kinds, exact
 intervals and unset registers. It is the shared-IR plan in ../ROADMAP.md. Every function reachable
 from `main` becomes a machine function (BL/RET, its own frame, the most used values in callee-saved
-registers x19..x27), so recursion, loops, `until`, records (their fields) and closures of known
-functions (their captures) run directly. `main` may call such functions with integer literals and
+registers x19..x27), so recursion, loops, `until`, `fold` over ranges, records (their fields),
+closures of known functions (their captures), ranges (first, step, count) and sequences built in
+native code (`[a, b]`, `xs ++ ys`, indexing, len) run directly. `main` may call such functions with integer literals and
 print `enc(Dec, ...)` of the results.
 
 Exactness is the same as the C path, with a different answer when a check fires: an operation whose
@@ -94,7 +95,13 @@ fires stops the program with exit code 3 ("beyond this native realization") inst
 number, and AXIOM failures (need, division by zero, an unset register, a negative N) exit 1. The
 program runs on its own 256 MB stack, checked at every call (exit 3). Step budgets are not enforced.
 
+Sequences live in a 1 GB arena (exit 3 when full). `xs ++ ys` writes ys right after xs, without
+copying xs, when xs ends at the arena's top: nothing live lies above the top, so xs's own cells never
+change and siblings in a search (`board ++ [a]`, then `board ++ [b]`) reuse the same cells; otherwise
+it copies. A call whose result holds no sequence puts the top back where it was at entry, so the
+sequences it made die with it. Both are proofs about the bump arena, not runtime checks.
+
 `test_bytecode_native.py` compares targeted programs (N-Queens, int64 edges, Euclidean division,
 shifts, failures, deep recursion, records, many parameters) and random integer programs with the
-interpreter. `benchmarks/nqueens/direct_arm64.py` times nqmirror against C on the ARM64 runner.
-Not yet: sequences, ranges and tables (nqsym's board, the segmented sieve).
+interpreter. `benchmarks/nqueens/direct_arm64.py` times nqmirror and nqsym against C on the ARM64
+runner. Not yet: tables (`[c | i <- r]`, `t with t[i] = v`, scatter), needed by the segmented sieve.
