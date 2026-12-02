@@ -338,6 +338,42 @@ main = >Out enc(Json, try({b}))''', True) for b in (14925, 14926)] + [
 inner(i:N) : N = fold(0, 0..i % 30, (s, j) -> s + j * i)
 outer(n:N) : N = fold(0, 0..n, (s, i) -> s + inner(i))
 main = >Out enc(Json, [outer(50), outer(1)])''', True),
+    # until loops whose step adds a term independent of the sum (the shape of a backtracking count)
+    ('par-until-queens', '''
+q(mask:N, cols:N, l:N, r:N, rows:N) : N =
+  free = band(mask, 0 - 1 - bor(bor(cols, l), r));
+  rows == 1 ? true -> (free == 0 ? true -> 0 | false -> 1)
+  | false -> (need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1), total: x.total + q(mask, bor(cols, b), band(mask, shl(bor(l, b), 1)), shr(bor(r, b), 1), rows - 1)}),
+      {free: free, total: 0}, rows);
+    s.total)
+queens(n:N) : N = (t = shl(1, n); need t >= 1 !Range; need n >= 1 !Range; q(t - 1, 0, 0, 0, n))
+main = >Out enc(Json, [queens(n) | n <- 1..9])''', True),
+    ('par-until-failure', '''
+term(i:N) = (need i != 37 !Range; until(x -> x == 0, x -> x - 1, i, 1000))
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + term(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, [walk(30), walk(60) ? !Range -> 0 - 1 | v -> v])''', True),
+    ('par-until-overflow', '''
+big(i:N) : N = shl(1, 61) + i
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + big(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, [walk(2), walk(3), walk(40)])''', True),
+    ('par-until-step-budget', '''
+spin(i:N) = until(x -> x == 0, x -> x - 1, 50 + i, 1000)
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + spin(x.k) + x.k}, {k: 0, s: 0}, n + 1).s
+try(b:N) : I = budget({steps: b}, () -> walk(40)) ? !Budget -> 0 - 1 | v -> v
+main = c = cost(() -> walk(40)).steps;
+  need c >= 2 !Range;
+  >Out enc(Json, [c, try(c), try(c - 1), try(c - 2), try(c // 2), try(10), try(100000)])''', True),
+    ('par-until-limit', '''
+term(i:N) = until(x -> x == 0, x -> x - 1, i, 1000)
+walk(n:N, lim:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + term(x.k)}, {k: 0, s: 0}, lim).s
+main = >Out enc(Json, [walk(20, 21), walk(20, 20) ? !Bound -> 0 - 1 | v -> v])''', True),
+    ('par-until-not-a-sum', '''
+term(i:N) = until(x -> x == 0, x -> x - 1, i, 1000)
+walk(n:N) = until(x -> x.k >= n, x -> {k: x.k + 1 + x.s % 2, s: x.s + term(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, walk(50))''', False),
     ('par-not-a-sum', '''
 tot(n:N) : N = fold(1, 1..n, (s, i) -> s * 2 % 1000003 + i)
 main = >Out enc(Json, tot(500))''', False),

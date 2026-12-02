@@ -182,8 +182,9 @@ on any thread:
 - `axnative.py` recognizes the loop `fold` compiles to, over a range, whose function returns `s + t` where
   `s` is read by nothing else (also `t + s`, and captured values such as `(s, i) -> s + f(n, i)`).
 - The terms first run on the calling thread until they have taken 2,000,000 steps, so short loops never
-  start a thread. The remaining items are taken one at a time from a shared counter by `AXIOM_THREADS`
-  threads (default: the processors online; `AXIOM_THREADS=1` turns this off). Each thread computes
+  start a thread. The remaining items are taken in chunks (about 32 per thread, one at a time when there
+  are fewer) from a shared counter by `AXIOM_THREADS` threads (default: the processors online;
+  `AXIOM_THREADS=1` turns this off). Each thread computes
   `t(x)` with its own copy of the step budget and its own bail point.
 - **The meaning cannot change.** Every term runs exactly the steps it runs in order (its control flow
   does not depend on `s`), so the steps of all threads plus one backward jump per item are added to the
@@ -199,6 +200,42 @@ on any thread:
 
 This is how the N-Queens benchmark uses all cores: `nqsym(n)` is a `fold` over independent tasks
 (first-row x second-row choices), the way record-holding solvers split the search.
+
+### Parallel until: a recursion that adds up independent results
+
+A backtracking count is usually written as a loop over choices that adds up what each choice leads to:
+
+```
+until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1),                    # the next choice
+            total: x.total + count(..., band(x.free, 0 - x.free), ...)},   # what this one leads to
+      {free: free, total: 0}, rows).total
+```
+
+Nobody split this into tasks by hand, but its meaning already allows it. `axnative.py` recognizes an
+`until` whose step function is straight-line code returning a record in which:
+
+- one field (the sum) is the old sum plus terms, through a chain of additions, and is read nowhere
+  else, not by the step and not by the condition;
+- every other field (the driver: here `free`) is computed without calls and without the sum.
+
+Then the loop is two loops. The driver runs alone first, which is cheap: it lists the states the loop
+passes through and checks the condition and the `until` limit at each, as the loop would. The terms are
+then computed for those states in parallel, exactly as in a parallel `fold`, and added to the sum. The
+term of a state is the step function run with the sum set to 0, so it is the same code. Steps are the
+same as in order: the driver takes the condition and backward-jump steps and each term the step
+function's entry and everything below it. Any bail bails the whole call (the interpreter runs the loop in
+order), and a step budget that runs out in the driver is a plain bail too, since a term still to come
+might fail first.
+
+Each recursive call is such a loop, so where should it split? Any loop may go parallel once it has taken
+2,000,000 steps (`AXIOM_PAR_WARM`), so the first loop that turns out to be big splits, and everything
+below it runs sequentially in the threads. Testing that at every loop of a deep recursion would cost
+the tight inner levels about 15%, so the test is only in a second copy of each function on such a cycle
+(`f..._s`), which calls go to within 12 levels of the engine's entry; deeper calls go to the plain
+version, which is the code that ran before. On 4 cores, N-Queens N = 16 with the plain mirror search
+(`nqmirror`, no hand-made tasks) went from 4.0 s to 1.3 s, with the same count and step count; one
+thread is unchanged within noise. Sites whose state or captures hold a native sequence stay serial.
 
 ### The one documented difference: C stack
 
