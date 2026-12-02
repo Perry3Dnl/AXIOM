@@ -31,6 +31,7 @@ translated functions. A kind analysis over the bytecode must prove the kind of e
 | range `a..b by k` | (first, step, count); `len` and indexing are arithmetic; no list is built |
 | sequence argument (`Seq[I]` passed in by the interpreter) | one pointer to a read-only descriptor of the engine's packed table (bytes, int64, bits or a range); `len` and indexing (out of range bails) only |
 | sequence built in native code (`[a, b]`, `xs ++ ys`, integers) | (region, n, stamp): the first n cells of a region in a per-thread arena; see "Sequences built in native code" |
+| table built and changed in native code (a comprehension, `scatter`, `t[i] = v`) | (header, n): one block of bits, bytes or int64, the width chosen from the values it can hold; see "Tables" |
 
 Parameter and result kinds come from the body's own uses and from the translated callers. So the loop
 that `until`, `fold` or a comprehension compiles to, together with its lambdas and its record state, runs
@@ -40,8 +41,8 @@ The engine enters native code at functions whose parameters are integers, Boolea
 whose result is an integer, a Boolean or a range. A sequence parameter is inferred when the body indexes
 it or takes its length and nothing else gives it a kind, and only in **loop-free** functions (per-element
 callbacks: a `scatter` step that looks up `ps[q]` and returns `o[q]..hi by p`, a comprehension body).
-A loop over a whole table stays interpreted, where the VM already runs its common shapes fused over the
-packed storage (a byte or bit `sum`, a constant scatter). At entry the engine passes a sequence only if
+A loop over a whole table passed in by the engine stays interpreted, where the VM runs its common shapes
+fused over the packed storage; a table the function builds itself is native (see "Tables"). At entry the engine passes a sequence only if
 its storage is packed (byte, int64, bit or range); a generic table (big integers, text, records) is
 interpreted. The table is borrowed: the caller holds it and native code neither writes nor allocates.
 A range result is built by the engine exactly as RANGE builds it (same storage, same cells); such a
@@ -50,7 +51,7 @@ reads is accepted with any value (`'x'`). Functions that take or return records 
 only called from other native code. Library ABI 3 (`axiom_native.h`): parameter kinds `s`/`x`, result
 kind `r` in `ctx->out`.
 
-Not translated (yet): sequences of anything but integers, comprehensions, `grow` and `scatter` tables, text,
+Not translated (yet): sequences of anything but integers, `grow` tables, tables returned or stored in records, text,
 `==` on records, effects, failure matching inside the function (`try`; the caller can still match a
 failure: see below), `cost`, `budget`, rationals.
 
@@ -82,6 +83,49 @@ Self-avoiding walks of 17 steps (46,466,676 walks, the path as a sequence, `seen
 interpreted, 2.9 s native, 1.3 s for the same search in C with one array. N-Queens with the board as a
 sequence runs as fast as the earlier version that packed the board into two words of 5-bit hash codes
 (3.5 s against 3.4-3.5 s at N = 16), and its source no longer needs the hash trick.
+
+### Tables
+
+A table that a function builds (`[1 | i <- 0..k]`), changes (`scatter`, which compiles to `t[i] = v`
+in a loop) and reads (`t[i]`, `len`, `sum`) is one block of memory, (header, n), in the per-thread arena.
+
+- **Width from proof, not from a type.** The translator's range analysis finds every value the function
+  can store. Only 0 and 1: one bit per item. Up to 255: bytes. Otherwise int64. A store that could still
+  leave the width (a value the analysis bounded only loosely) is checked and bails. A sieve's table of
+  0/1 flags is eight times smaller than C's byte array, so at 10 million it stays in the processor's
+  caches. This is the engine's own bit table, chosen the same way.
+- **In place only where nothing else can see it.** Liveness shows whether any other register that may
+  hold a table is still read after a write. If none is, the write is in place, as the interpreter does
+  when the reference count is 1. Otherwise the table is copied first, so `u = scatter(t, ...)` leaves
+  `t` unchanged.
+- **Lent, not shared.** A call receives the table as a borrowed read-only sequence. A table is never
+  returned or put in a record (such a function stays interpreted), so none outlives the native call.
+- **Whole loops at once, with the steps counted up front.** Three loop shapes run as one operation when
+  the budget left covers all their steps (otherwise the loop runs item by item and runs out at the same
+  step as the interpreter):
+  - a comprehension of a constant over a range fills its items with one `memset`;
+  - a `sum` over a table counts bits 64 at a time, or adds bytes without an overflow check per item
+    (fewer than 2^56 bytes cannot overflow), checking the total once;
+  - a scatter's writes over a range `a..b by p`: a range runs one way, so its two ends inside the table
+    prove every index between them. The loop then reads, calls the value function and writes with no
+    check per item. The value function must take no steps of its own (no loop, no call).
+- **The step budget in a register.** A table write is a byte store, and C lets a byte store alias anything,
+  so with the budget in memory every iteration would store it and load it back. Each looping function now
+  keeps its budget in a local, writes it back before a call, a return or a steps-out, and needs nothing on
+  a bail (the engine reruns the call from its own count).
+
+Prime count at 10 million (`benchmarks/prime-count`, x86 sandbox, best of 15, whole process):
+
+| | odd sieve | dense sieve |
+|---|---|---|
+| native, first table version (bytes, per-item checks) | 78 ms | 108 ms |
+| native, bits + whole-loop shapes + budget in a register | 10.0 ms | 20.5 ms |
+| interpreter (its fused loops over bit tables) | 9.9 ms | 19.9 ms |
+| C reference (byte flags, `cc -O3`) | 20 ms | 42 ms |
+
+Native and interpreter now tie because both run the same three loops over the same bit table. The
+native gain is that the whole function, not only those loops, is machine code. Programs whose loops are
+not one of the three shapes are where this will show.
 
 ## Why the meaning cannot change
 
@@ -316,7 +360,7 @@ also does not inline its 12-parameter recursion the way it does the C one.
 
 ## Next steps
 
-1. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
-   rule for anything that does not fit.
+1. `grow` tables and tables passed between native functions by value; bounds proofs for loops that are
+   not one of the whole-loop shapes (an index proven inside the table by the loop's own range).
 2. Facts from the checker (bounds proven by `need`, ranges, `N`) to remove overflow checks where the
    bytecode alone cannot prove them.
