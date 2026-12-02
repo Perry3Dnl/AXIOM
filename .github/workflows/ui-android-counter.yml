@@ -49,7 +49,17 @@ jobs:
       - name: Install Android build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" "system-images;android-29;default;x86_64"
       - name: Build ARM64 and x86_64 APKs
-        run: gradle -p ui/platforms/android :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --stacktrace
+        run: gradle -p ui/platforms/android :app:assembleDebug :app:assembleDebugAndroidTest :app:bundleRelease :app:lintDebug --stacktrace
+      - name: Validate release AAB and derive a test APK
+        run: |
+          curl --fail --location --retry 3 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar' -o "$RUNNER_TEMP/bundletool.jar"
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$RUNNER_TEMP/bundletool.jar" | sha256sum --check
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=ui/platforms/android/app/build/outputs/bundle/release/app-release.aab
+          gradle -p ui/platforms/android :app:signingReport --console=plain > "$RUNNER_TEMP/signing-report.txt"
+          debug_keystore="$(awk '/^Variant: debug$/ { debug_variant=1; next } debug_variant && /^Store: / { sub(/^Store: /, ""); print; exit }' "$RUNNER_TEMP/signing-report.txt")"
+          test -f "$debug_keystore"
+          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks --bundle=ui/platforms/android/app/build/outputs/bundle/release/app-release.aab --output="$RUNNER_TEMP/pixels-release.apks" --mode=universal --ks="$debug_keystore" --ks-pass=pass:android --ks-key-alias=androiddebugkey --key-pass=pass:android
+          unzip -p "$RUNNER_TEMP/pixels-release.apks" universal.apk > "$RUNNER_TEMP/pixels-from-bundle.apk"
       - name: Boot hosted Android emulator
         env:
           ANDROID_USER_HOME: ${{ runner.temp }}/axiom-android
@@ -77,6 +87,12 @@ jobs:
           exit 1
       - name: Test AXIOM pixels, raw touches, dirty patches and worker lifecycle
         run: gradle -p ui/platforms/android :app:connectedDebugAndroidTest --stacktrace
+      - name: Exercise APK generated from the release AAB
+        run: |
+          adb install -r -t "$RUNNER_TEMP/pixels-from-bundle.apk"
+          adb install -r -t ui/platforms/android/app/build/outputs/apk/androidTest/debug/*.apk
+          adb shell am instrument -w nl.perry3d.axiom.ui.pixels.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/aab-instrumentation.txt"
+          grep -F 'OK (6 tests)' "$RUNNER_TEMP/aab-instrumentation.txt"
       - name: Capture app preview
         if: success()
         run: |
@@ -99,3 +115,9 @@ jobs:
             emulator.log
             display-activity.txt
             ui/platforms/android/app/build/reports/lint-results-debug.*
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: axiom-ui-pixels-unsigned-aab
+          retention-days: 14
+          path: ui/platforms/android/app/build/outputs/bundle/release/app-release.aab
