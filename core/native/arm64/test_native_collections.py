@@ -8,6 +8,7 @@ from fractions import Fraction
 import direct
 import source_native as sn
 from native_collections import ByteBuffer,counted
+from collection_source import CollectionNative
 
 def program(count,invalid=None):
     n=sn.Native("main = 0")
@@ -40,6 +41,15 @@ def main():
         for count in (0,1,7,256,257,10000):
             p=run(program(count).image)
             assert p.returncode==0 and p.stdout==str(sum(i%256 for i in range(count))).encode(),(count,p.returncode,p.stdout,p.stderr)
+        for count,value in ((1,0),(7,3),(10000,255)):
+            source=f"main = t = [{value} | i <- 0..{count-1}]; >Out enc(Dec, sum(t))"
+            p=run(CollectionNative(source).build().image)
+            assert p.returncode==0 and p.stdout==str(count*value).encode(),(source,p.returncode,p.stdout,p.stderr)
+        for source in ("main = >Out enc(Dec, sum([256 | i <- 0..3]))",
+                       "main = >Out enc(Dec, sum([i | i <- 0..3]))"):
+            try: CollectionNative(source).build()
+            except direct.CompileError: pass
+            else: raise AssertionError("unsupported comprehension accepted")
         for bad in ((-1,0),(8,0),(0,256),(0,-1)):
             p=run(program(8,bad).image)
             assert p.returncode==2 and not p.stdout,(bad,p.returncode,p.stdout)
