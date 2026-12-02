@@ -127,6 +127,17 @@ Native and interpreter now tie because both run the same three loops over the sa
 native gain is that the whole function, not only those loops, is machine code. Programs whose loops are
 not one of the three shapes are where this will show.
 
+### Shared facts (`compiler/axfacts.py`)
+
+The analyses above (kinds, exact intervals, table widths, liveness, alias classes of tables, the call
+graph) live in `compiler/axfacts.py`, apart from any code generation, so that every native backend reads
+the same proofs about the same bytecode: this one (C through gcc) and the direct ARM64 compiler in
+`core/native/arm64`. Each fact is a proof. A backend may add runtime guards, and it decides what a failed
+guard does: here a bail (the interpreter reruns the call exactly), in a direct backend the AXIOM failure
+or a refusal to compile. `python3 compiler/axfacts.py prog.axiom` prints the facts as JSON: per function,
+the kind of every register, its interval before every instruction, the table width, `live_out` and the
+functions it calls.
+
 ## Why the meaning cannot change
 
 Native code computes with 64-bit integers, which are exact as long as values fit. It never decides an
