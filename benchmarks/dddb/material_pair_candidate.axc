@@ -1,0 +1,52 @@
+# Experimental DDDB material pair kernel. Not a validated fluid solver.
+Vec = {x:Q,y:Q,z:Q}
+Material = {rho0:Q,p0:Q,bulk:Q,mu:Q}
+Packet = {p:Vec,v:Vec,m:Q,rho:Q,mat:Material}
+add(a:Vec,b:Vec) : Vec = {x:a.x+b.x,y:a.y+b.y,z:a.z+b.z}
+sub(a:Vec,b:Vec) : Vec = {x:a.x-b.x,y:a.y-b.y,z:a.z-b.z}
+scale(a:Vec,k:Q) : Vec = {x:a.x*k,y:a.y*k,z:a.z*k}
+dot(a:Vec,b:Vec) : Q = a.x*b.x+a.y*b.y+a.z*b.z
+zero() : Vec = {x:0/1,y:0/1,z:0/1}
+# Linear barotropic candidate, gauge/reference pressure explicit.
+pressure(rho:Q,mat:Material) : Q = (
+  need rho > 0 and mat.rho0 > 0 and mat.bulk >= 0 !Range;
+  mat.p0+mat.bulk*(rho/mat.rho0-1)
+)
+# Symmetric finite support; w is dimensionless. h is length.
+# cP is length, cD dimensionless; pressure term uses Pa * length * displacement.
+# mu * h * relative velocity has units N.
+pair(a:Packet,b:Packet,h:Q,cP:Q,cD:Q) : Vec = (
+  need h > 0 and cP >= 0 and cD >= 0 !Range;
+  need a.mat.mu >= 0 and b.mat.mu >= 0 !Range;
+  d = sub(a.p,b.p);
+  dv = sub(a.v,b.v);
+  d2 = dot(d,d);
+  w = d2 < h*h ? true -> 1-d2/(h*h) | false -> 0/1;
+  p = (pressure(a.rho,a.mat)+pressure(b.rho,b.mat))/2;
+  mu = (a.mat.mu+b.mat.mu)/2;
+  add(scale(d,cP*w*p),scale(dv,0-cD*mu*h*w))
+)
+drag_power(a:Packet,b:Packet,h:Q,cD:Q) : Q = (
+  need h > 0 and cD >= 0 and a.mat.mu >= 0 and b.mat.mu >= 0 !Range;
+  d = sub(a.p,b.p);
+  dv = sub(a.v,b.v);
+  d2 = dot(d,d);
+  w = d2 < h*h ? true -> 1-d2/(h*h) | false -> 0/1;
+  0-cD*(a.mat.mu+b.mat.mu)/2*h*w*dot(dv,dv)
+)
+# Exact rest criterion only. Dependency validity must be established by caller.
+idle(v:Vec,net:Vec,dependencies_valid:B) : B =
+  dependencies_valid and dot(v,v) == 0 and dot(net,net) == 0
+# Rational fixture: synthetic coefficients, no claim of calibrated EOS.
+fixture() : B = (
+  water = {rho0:1025/1,p0:101325/1,bulk:100000/1,mu:109/100000};
+  air = {rho0:1225/1000,p0:101325/1,bulk:100000/1,mu:181/10000000};
+  a = {p:zero(),v:{x:1/1,y:0/1,z:0/1},m:1025/1,rho:1025/1,mat:water};
+  b = {p:{x:1/2,y:0/1,z:0/1},v:zero(),m:1225/1000,rho:1225/1000,mat:air};
+  f = pair(a,b,1/1,1/1,1/1);
+  opposite = pair(b,a,1/1,1/1,1/1);
+  dot(add(f,opposite),add(f,opposite)) == 0 and
+  drag_power(a,b,1/1,1/1) < 0 and
+  idle(zero(),zero(),true) and not idle(zero(),zero(),false)
+)
+main = >Out (fixture() ? true -> "PASS\n" | false -> "FAIL\n")
