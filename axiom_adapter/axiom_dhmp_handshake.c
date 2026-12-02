@@ -1,7 +1,6 @@
 #include "axiom_dhmp_handshake.h"
 #include "axiom_dhmp_psk.h"
-#include <openssl/crypto.h>
-#include <openssl/rand.h>
+#include "axiom_crypto.h"
 #include <string.h>
 enum { FRESH, WAIT_OFFER, WAIT_CHALLENGE, WAIT_CONFIRM, WAIT_ACCEPT,
        ACCEPT_PENDING, READY, FAILED };
@@ -16,10 +15,10 @@ static int fail(AxDhmpHandshake *h) {
     ax_dhmp_hs_clear(h); h->state=FAILED; return 0;
 }
 void ax_dhmp_hs_clear(AxDhmpHandshake *h) {
-    if(h) OPENSSL_cleanse(h,sizeof *h);
+    if(h) ax_wipe(h,sizeof *h);
 }
 static int fresh(uint8_t *p,int n) {
-    return RAND_bytes(p,n)==1 && nz(p,(size_t)n);
+    return ax_random(p,(size_t)n) && nz(p,(size_t)n);
 }
 static int emit(AxDhmpHandshake *h,unsigned type,uint8_t out[64]) {
     memcpy(out,h->transcript,64);out[5]=(uint8_t)type;

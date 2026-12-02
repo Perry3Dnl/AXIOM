@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "axiom_web.h"
+#include "axiom_crypto.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -586,13 +587,46 @@ out:
      - the person names it: AXIOM_DHMP_PEERS="example.org=udp:[2001:db8::7]:9400, svc:8080=udp:10.0.0.5:9400"
      - or the origin advertises it in an HTTP answer: Alt-Svc: dhmp=":9400"; ma=86400 (same host, UDP)
    Known peers are tried first; a peer that does not answer the OPEN within the first-contact time is
-   set aside for ten minutes and the request goes over HTTP(S) instead. DHMP-M1 is plaintext, so it
-   carries an https:// request only when the person named the peer and set AXIOM_DHMP_ALLOW_PLAINTEXT=1. */
+   set aside for ten minutes and the request goes over HTTP(S) instead. An https:// request goes to
+   a DHMP peer only when the person named that peer and either gave a key (sealed records, the peer
+   proves it holds the same key) or set AXIOM_DHMP_ALLOW_PLAINTEXT=1. */
 enum { MAX_PEERS = 64, OPEN_MS = 1500 };
 typedef struct { char host[256]; unsigned port; int any_port, named; AxDmPeer peer; uint64_t expires, down_until; } Known;
 static Known known[MAX_PEERS];
 static int peers_loaded;
 static int env_is_one(const char *n) { const char *v=getenv(n); return v && !strcmp(v,"1"); }
+/* Protection (DHMP PSK setup V2 + sealed records): AXIOM_DHMP_PSK_FILE names a file with the 32-byte
+   key, as 64 hex digits or 32 raw bytes, and AXIOM_DHMP_PSK_ID its number (1..4294967295). The key
+   never reaches the program, a trace or a log. A key that is named but unusable shuts the DHMP carrier
+   (requests go over HTTP(S), serving is off) rather than falling back to plaintext DHMP. */
+static int psk_state;   /* 0 not read yet, 1 protected, 2 no key, -1 named but unusable */
+static int hexval(int c) { return c>='0'&&c<='9' ? c-'0' : c>='a'&&c<='f' ? c-'a'+10 : c>='A'&&c<='F' ? c-'A'+10 : -1; }
+static int psk_load(void) {
+    if (psk_state) return psk_state;
+    const char *path=getenv("AXIOM_DHMP_PSK_FILE"), *idv=getenv("AXIOM_DHMP_PSK_ID");
+    if (!path || !*path) return psk_state=2;
+    psk_state=-1;
+    char *e=NULL; unsigned long long id = idv && *idv ? strtoull(idv,&e,10) : 0;
+    if (!id || id>0xFFFFFFFFull || !e || *e) return psk_state;
+    unsigned char raw[200]; uint8_t key[32]; size_t n=0;
+    FILE *f=fopen(path,"rb"); if (!f) return psk_state;
+    n=fread(raw,1,sizeof raw,f); fclose(f);
+    int ok=0;
+    if (n==32) { memcpy(key,raw,32); ok=1; }
+    else {
+        size_t k=0; ok=1;
+        for (size_t i=0;i<n && ok;i++) {
+            if (raw[i]==' '||raw[i]=='\t'||raw[i]=='\r'||raw[i]=='\n') continue;
+            int h=hexval(raw[i]), l = i+1<n ? hexval(raw[i+1]) : -1;
+            if (h<0 || l<0 || k>=32) ok=0; else { key[k++]=(uint8_t)(h<<4|l); i++; }
+        }
+        ok = ok && k==32;
+    }
+    if (ok && ax_dm_set_psk(key,(uint32_t)id)) psk_state=1;
+    ax_wipe(key,sizeof key); ax_wipe(raw,sizeof raw);
+    return psk_state;
+}
+int ax_web_dhmp_protection(void) { int s=psk_load(); return s==1 ? 1 : s==-1 ? -1 : 0; }
 static Known *known_add(void) {
     Known *k=NULL; uint64_t oldest=UINT64_MAX;
     for (int i=0;i<MAX_PEERS;i++) {
@@ -740,7 +774,8 @@ int ax_web_http(void *context, const AxHttpRequest *request, AxHttpResponse *res
     Url u; if (!parse_url(request->url,&u)) return -2;
     if (!ax_web_allowed(u.host,u.port)) return -1;
     Known *k=known_for(u.host,u.port);
-    if (k && k->down_until<=now_ms() && (!u.https || (k->named && env_is_one("AXIOM_DHMP_ALLOW_PLAINTEXT")))) {
+    int prot=psk_load();
+    if (k && prot!=-1 && k->down_until<=now_ms() && (!u.https || (k->named && (prot==1 || env_is_one("AXIOM_DHMP_ALLOW_PLAINTEXT"))))) {
         int r=dhmp_exchange(&u,&k->peer,request,response);
         if (r!=AX_DM_NO_PEER) return r;
         k->down_until=now_ms()+600000;   /* nobody speaks DHMP there now: the next carrier, and not again for a while */
@@ -750,10 +785,10 @@ int ax_web_http(void *context, const AxHttpRequest *request, AxHttpResponse *res
     return r;
 }
 
-/* --- serving: AXIOM_DHMP_SERVE=udp:[::1]:9400 (and AXIOM_DHMP_ALLOW_PLAINTEXT=1) */
+/* --- serving: AXIOM_DHMP_SERVE=udp:[::1]:9400, with a key (AXIOM_DHMP_PSK_FILE) or AXIOM_DHMP_ALLOW_PLAINTEXT=1 */
 static int serve_spec(AxDmPeer *where) {
-    const char *spec=getenv("AXIOM_DHMP_SERVE");
-    if (!spec || !*spec || !env_is_one("AXIOM_DHMP_ALLOW_PLAINTEXT") || !ax_dm_peer_parse(spec,where)) return 0;
+    const char *spec=getenv("AXIOM_DHMP_SERVE"); int prot=psk_load();
+    if (!spec || !*spec || prot==-1 || (prot!=1 && !env_is_one("AXIOM_DHMP_ALLOW_PLAINTEXT")) || !ax_dm_peer_parse(spec,where)) return 0;
     return where->mode!=AX_DM_RAW6 || env_is_one("AXIOM_DHMP_ALLOW_EXPERIMENTAL");
 }
 int ax_web_serve_configured(void) { AxDmPeer w; return serve_spec(&w); }
