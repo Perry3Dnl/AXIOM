@@ -148,9 +148,8 @@ def check_bounds():
     dynamic=sn.Value("q",Q(0),n.alloc(),(100000,1))
     v=n.arithmetic("+",dynamic,n.num(Q(1,3)))
     assert v.limit==(300001,3),v.limit
-    try:n.compare("<",dynamic,n.num(1))
-    except direct.CompileError:pass
-    else:raise AssertionError("unsupported dynamic comparison accepted")
+    comparison=n.compare("<",dynamic,n.num(1))
+    assert comparison.kind=="b" and comparison.limit==(1,1)
     print("PASS conservative dynamic numerator/denominator bound and reject checks",flush=True)
 
 def main():

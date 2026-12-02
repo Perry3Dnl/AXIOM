@@ -1,0 +1,36 @@
+name: DDDB native exact droplet benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - 'benchmarks/dddb/**'
+      - '.github/workflows/dddb-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: dddb-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  force-test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check native pair math and dynamic branch bounds
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 60 python3 benchmarks/dddb/verify.py
+      - name: Native Tier-1 force and rigid-body tests
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 120 python3 benchmarks/dddb/native.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dddb-native-results
+          retention-days: 1
+          path: |
+            benchmarks/dddb/out/results.json
+            benchmarks/dddb/out/sealed-0-C.elf
+          if-no-files-found: warn
