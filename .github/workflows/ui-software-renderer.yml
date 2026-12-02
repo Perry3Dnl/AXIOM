@@ -25,5 +25,5 @@ jobs:
         if: success()
         with:
           name: axiom-rendered-counter
-          retention-days: 14
+          retention-days: 1
           path: ui/renderer/out/*.png

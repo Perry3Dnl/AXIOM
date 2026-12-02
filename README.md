@@ -228,5 +228,16 @@ hosts), `axiom_memory/` (memory subsystem), `ui/`, `android/`, `challenges/`, `b
 ## CI budget
 
 GitHub Actions has a limited budget. Workflows are manually dispatched or narrowly path-filtered, run on
-GitHub-hosted runners (never the owner's PC); runtime archives expire after 14 days. Do not add schedules or paid
-runners without the owner's approval.
+GitHub-hosted runners (never the owner's PC). Do not add schedules or paid runners without the owner's
+approval.
+
+**Artifacts count against the budget too** (artifact storage counts toward the account's Actions storage quota), so keep
+them few and short-lived:
+
+- Upload an artifact only when someone needs to download it (an APK, a runtime archive, a binary to
+  inspect). Results a test already prints belong in the log, not in an artifact.
+- Always set `retention-days`: at most **3** for downloadable builds, **1** for test reports, screenshots
+  and other diagnostics. Never rely on the 90-day default.
+- Anything meant to last goes in a GitHub release (as the
+  [AXIOM Pixels preview](https://github.com/Perry3Dnl/AXIOM/releases/tag/axiom-pixels-v0.1-preview) does),
+  not in a workflow artifact.

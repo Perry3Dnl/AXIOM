@@ -28,7 +28,7 @@ jobs:
         if: success()
         with:
           name: axiom-direct-arm64
-          retention-days: 14
+          retention-days: 3
           path: |
             core/native/arm64/out/arithmetic.elf
             core/native/arm64/out/arithmetic.axiom

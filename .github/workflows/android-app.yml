@@ -75,7 +75,7 @@ jobs:
         if: always()
         with:
           name: axiom-android-preview
-          retention-days: 14
+          retention-days: 3
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/androidTest-results/**
