@@ -482,6 +482,9 @@ class Compiler:
         if k == 'call' and e.fn == 'powmod' and len(e.args) == 3:   # its own atom; bounds in b_powmod
             xs = [self.lin(a, sc) for a in e.args]
             return atom(('powmod',) + tuple(x.key() for x in xs)) if all(x is not None for x in xs) else None
+        if k == 'call' and e.fn == 'bitlen' and len(e.args) == 1:   # its own atom; bounds in b_bitlen
+            a = self.lin(e.args[0], sc)
+            return atom(('bitlen', a.key())) if a is not None else None
         if k == 'call' and e.fn in BITOPS and len(e.args) == 2:   # band/bor/xor/shl/shr as their own atom; bounds in bitop()
             a, b = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
             return atom((e.fn, a.key(), b.key())) if a is not None and b is not None else None
@@ -1186,6 +1189,22 @@ class Compiler:
             elif lm is not None and sc.facts.ge0(lm.scale(-1) - const(1)): sc.facts.add_ge(lm.scale(-1) - const(1) - lr)
         if not sc.facts.ne0(lm): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "modulus of powmod is not proven != 0")
         return R(r, 'N', F, E)
+    def b_bitlen(self, e, sc):
+        """bitlen(n): the number of binary digits of n (Python's int.bit_length), bitlen(0) = 0. Opcode 76
+        (provisional). n must be N. No failures. Facts: 0 <= r <= n, and r >= 1 for n >= 1."""
+        self.need_args(e, 1)
+        a = self.expr(e.args[0], sc)
+        if a.t is not None and not isint(a.t): self.err(e.pos, f"bitlen expects an integer, got {show(a.t)}")
+        elif a.t is not None and not sub(a.t, 'N'):
+            self.err(e.pos, f"bitlen's argument must be N (not proven >= 0), got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('BITLEN', r, a.reg)
+        la, lr = self.lin(e.args[0], sc), self.lin(e, sc)
+        if lr is not None:
+            sc.facts.add_ge(lr)
+            if la is not None:
+                sc.facts.add_ge(la - lr)                                       # bitlen(n) <= n
+                if sc.facts.ge0(la - const(1)): sc.facts.add_ge(lr - const(1))   # n >= 1: at least one digit
+        return R(r, 'N', a.F, a.E)
     def b_band(self, e, sc): return self.bitop(e, sc, 'BAND')
     def b_bor(self, e, sc): return self.bitop(e, sc, 'BOR')
     def b_xor(self, e, sc): return self.bitop(e, sc, 'BXOR')

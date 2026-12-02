@@ -49,7 +49,7 @@ SEQK = ('seq',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD',
+                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE'}
 
@@ -158,7 +158,7 @@ def reads(name, a):
         return [(a[1], I), (a[2], I)]
     if name == 'POWMOD':
         return [(a[1], I), (a[2], I), (a[3], I)]
-    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI'):
+    if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
         return [(a[1], I)]
     if name == 'EQ':
         return [(a[1], None), (a[2], None)]
@@ -283,6 +283,13 @@ static inline int64_t axn_powmod(AxNatCtx *c, int64_t b, int64_t e, int64_t m) {
     uint64_t r = 1 % M, k = (uint64_t)e;
     for (; k; k >>= 1) { if (k & 1) r = axn_mulmod(r, x, M); x = axn_mulmod(x, x, M); }
     return (int64_t)r;
+}
+/* bitlen(n): binary digits of n >= 0, bitlen(0) = 0. n < 0 (not N): bail. */
+static inline int64_t axn_bitlen(AxNatCtx *c, int64_t a) {
+    if (AXN_UNLIKELY(a < 0)) axn_bail(c);
+    int64_t r = 0; uint64_t u = (uint64_t)a;
+    while (u) { ++r; u >>= 1; }
+    return r;
 }
 static inline int64_t axn_asn(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0)) axn_bail(c); return a; }
 static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 || a > 255)) axn_bail(c); return a; }
@@ -478,7 +485,7 @@ class Analysis:
                         need_def.add(reg)
             out = None
             kind = lambda r: st[r][0]
-            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD'):
+            if n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -672,6 +679,8 @@ def gen_function(f, by_index, consts):
             line = assign(a[0], [c_lit(a[1])])
         elif n == 'LBOOL':
             line = assign(a[0], ['1' if a[1] else '0'])
+        elif n == 'BITLEN':
+            line = assign(a[0], [f'axn_bitlen(c, {V(a[1])[0]})'])
         elif n == 'POWMOD':
             line = assign(a[0], [f'axn_powmod(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]})'])
         elif n in binop:

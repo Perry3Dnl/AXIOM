@@ -92,6 +92,7 @@ static size_t bit_length(const AxBig *a) {
     while (top) { ++bits; top >>= 1; }
     return bits;
 }
+size_t axb_bit_length(const AxBig *a) { return bit_length(a); }
 bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
     /* Magnitude long division, one bit at a time; then signs: q negative iff signs differ, r takes a's sign. */
     if (!reserve(q, a->n) ) return false;

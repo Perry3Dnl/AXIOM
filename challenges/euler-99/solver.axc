@@ -1,0 +1,93 @@
+# Project Euler 99: Largest exponential. All of it runs in AXIOM, including reading the file.
+# Each line of the file is "base,exponent". Find the line whose base^exponent is greatest, without building
+# any of the powers (each has about three million decimal digits).
+# Method: an interval for e * log2(b), from bitlen (the integer part) and a fixed-point log2 of the mantissa
+# (the fraction), rounded down on one path and up on the other, so every interval contains the true value.
+# Lines whose upper end is below the best lower end are out. The precision doubles until one line is left.
+# Equal powers (2^6 and 4^3, or 8^2 and 4^3) can never be separated by intervals, so they are compared exactly
+# by their primitive roots: b = r^j with r not a perfect power, and b^e = r^(j * e).
+
+# ---- reading the file: lines "b,e", CR and spaces ignored, blank lines skipped. A line without exactly one
+# comma, or a field that is not digits, is !Parse; a negative field is !Range.
+e99clean(t:Text) = dec(Utf8, [c | c <- enc(Utf8, t), c != 9 and c != 13 and c != 32])
+e99pair(l:Text, i:N) =
+  fs = split(l, ',');
+  need len(fs) == 2 !Parse;
+  {i: i, b: dec(Dec, fs[0]) as N, e: dec(Dec, fs[1]) as N}
+e99pairs(t:Text) =
+  ls = [l | l <- split(e99clean(t), '\n'), len(l) > 0];
+  [e99pair(ls[i], i) | i <- 0..len(ls) - 1]
+
+# ---- fixed-point log2
+# The p fractional bits of log2(x / 2^p) for a mantissa 2^p <= x <= 2^(p+1), one bit per squaring: if the
+# square is at least 2 the bit is 1 and the square is halved. Rounding every square down (up = false) or up
+# (up = true) keeps the state below (above) the exact one, and the bits are monotone in the state, so
+#   down: log2(x / 2^p) >= v / 2^p        up: log2(x / 2^p) <= (v + 1) / 2^p
+# (the state stays within [1, 2], whose log2 is at most 1).
+e99half(q:N, k:N, up:B) : N = (f = shr(q, k); up and shl(f, k) != q ? true -> f + 1 | false -> f)
+e99frac(x0:N, p:N, up:B) : N =
+  r = fold({x: x0, v: 0}, 1..p, (s, j) ->
+        (q = s.x * s.x; two = q >= shl(1, 2 * p + 1);
+         two ? true -> {x: e99half(q, p + 1, up), v: 2 * s.v + 1} | false -> {x: e99half(q, p, up), v: 2 * s.v}));
+  r.v
+# 2^p * log2(b) lies in [lo, hi] (b >= 1): bitlen(b) = n gives 2^(n-1) <= b < 2^n, and the mantissa
+# b * 2^(p+1) / 2^n is rounded down for lo and up for hi before its fraction is taken.
+e99log(b:N, p:N) =
+  need b >= 1 !Range;
+  n = bitlen(b);
+  t = shl(b, p + 1);
+  w = shl(n, p) - shl(1, p);
+  {lo: w + e99frac(e99half(t, n, false), p, false), hi: w + e99frac(e99half(t, n, true), p, true) + 1}
+# 2^p * e * log2(b) lies in [lo, hi].
+e99iv(x:{i:N, b:N, e:N}, p:N) = (g = e99log(x.b, p); {i: x.i, lo: x.e * g.lo, hi: x.e * g.hi})
+
+# ---- exact equality: b^e as r^k with r not a perfect power (1 for the value 1)
+e99ipow(x:N, j:N) : N = fold(1, 1..j, (a, u) -> a * x)
+# floor(b^(1/j)) for b >= 1, j >= 1, by bisection: lo^j <= b < hi^j, starting from hi = 2^bitlen(b) > b,
+# so at most bitlen(b) halvings.
+e99iroot(b:N, j:N) : N =
+  h = shl(1, bitlen(b));
+  s = until(s -> s.hi - s.lo <= 1, s -> (m = (s.lo + s.hi) // 2; e99ipow(m, j) <= b ? true -> {lo: m, hi: s.hi} | false -> {lo: s.lo, hi: m}),
+            {lo: 1, hi: h}, bitlen(b) + 2);
+  s.lo
+# The largest j with b = r^j (b >= 2): j runs over 1 .. bitlen(b), since 2^j <= b.
+e99canon(x:{i:N, b:N, e:N}) =
+  x.b == 1 or x.e == 0 ? true -> {r: 1, k: 0}
+  | false -> fold({r: x.b, k: x.e}, 2..bitlen(x.b), (c, j) -> (r = e99iroot(x.b, j); e99ipow(r, j) == x.b ? true -> {r: r, k: j * x.e} | false -> c))
+e99equal(x:{i:N, b:N, e:N}, y:{i:N, b:N, e:N}) : B = (c = e99canon(x); d = e99canon(y); c.r == d.r and c.k == d.k)
+
+# ---- the greatest power
+# The candidates that may still be greatest at precision p: an interval whose upper end is below the best
+# lower end belongs to a smaller power. Every greatest line is always kept.
+e99keep(cs:Seq[{i:N, b:N, e:N}], p:N) =
+  need len(cs) >= 1 !Empty;
+  ivs = [e99iv(x, p) | x <- cs];
+  top = fold(ivs[0].lo, ivs, (m, v) -> v.lo > m ? true -> v.lo | false -> m);
+  [cs[j] | j <- 0..len(cs) - 1, ivs[j].hi >= top]
+# Done when one candidate is left, or when all are equal powers (then all of them are greatest).
+e99done(cs:Seq[{i:N, b:N, e:N}]) : B = len(cs) <= 1 or (c0 = cs[0]; len([x | x <- cs, not e99equal(c0, x)]) == 0)
+# The index (from 0) of the line with the greatest power; the first one if several are equal. Precision
+# 32, 64, ..., 8192 bits; distinct powers whose logs agree that closely are !Range (none in this problem).
+e99best(ps:Seq[{i:N, b:N, e:N}]) : N =
+  s = until(s -> e99done(s.cs) or s.p >= 8192, s -> {p: 2 * s.p, cs: e99keep(s.cs, 2 * s.p)},
+            {p: 32, cs: e99keep(ps, 32)}, 10);
+  need e99done(s.cs) !Range;
+  s.cs[0].i
+# The answer: the line number (from 1).
+e99file(path:Text) : N = e99best(e99pairs(@File[path])) + 1
+
+# Three-way comparison of two powers: -1, 0, 1.
+e99cmp(x:{i:N, b:N, e:N}, y:{i:N, b:N, e:N}) : I =
+  e99equal(x, y) ? true -> 0
+  | false -> (s = until(s -> s.c != 0 or s.p >= 8192,
+                        s -> (p = 2 * s.p; a = e99iv(x, p); b = e99iv(y, p); {p: p, c: a.hi < b.lo ? true -> 0 - 1 | false -> (a.lo > b.hi ? true -> 1 | false -> 0)}),
+                        {p: 16, c: 0}, 10);
+              need s.c != 0 !Range;
+              s.c)
+
+# ---- cross-check: exact powers (affordable only for small exponents)
+e99exact(ps:Seq[{i:N, b:N, e:N}]) : N =
+  need len(ps) >= 1 !Empty;
+  vs = [e99ipow(x.b, x.e) | x <- ps];
+  r = fold({i: 0, v: vs[0]}, 0..len(ps) - 1, (m, j) -> vs[j] > m.v ? true -> {i: j, v: vs[j]} | false -> m);
+  r.i

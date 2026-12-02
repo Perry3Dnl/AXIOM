@@ -108,6 +108,10 @@ main = >Out enc(Json, [s(-5, 3), s(3, 61), s(3, 62), s(3, 70), s(-3, 70), s(0, 1
 b(x:I, y:I) = band(x, y) + bor(x, y) * 3 - xor(x, y)
 low(x:N) = band(x, 0 - x)
 main = >Out enc(Json, [b(12, 10), b(-12, 10), b(-1, -1), low(40), low(0), b(4611686018427387904, 4611686018427387904)])''', 1, None),
+    ('bitlen', '''
+bl(n:N) : N = bitlen(n)
+lg(n:N) : N = n >= 1 ? true -> bitlen(n) - 1 | false -> 0
+main = >Out enc(Json, [bl(0), bl(1), bl(255), bl(256), bl(9223372036854775807), bl(9223372036854775807 + 1), bl(shl(1, 300)), lg(1000)])''', 1, None),
     ('powmod', '''
 pm(b:I, e:N, m:I) = powmod(b, e, m)
 q(b:I, e:N, m:N) : N = powmod(b, e, m + 1) + powmod(b, e + 1, m + 2) * 7
@@ -299,6 +303,8 @@ def challenge_programs():
         'euler-301': ['[e301count(n) | n <- 0..300]', '[e301lose(n) | n <- 0..300]', 'e301(30)', 'e301brute(70000)'],
         'euler-60': ['e60solve(4, 1000)', '[n | n <- 0..3000, e60prime(n)]', 'e60tdsolve(3, 300)',
                      '[e60prime(n) | n <- [2147483647, 3215031751, 25326001, 1000000007, 2152302898745]]'],
+        'euler-99': ['e99best([{i: 0, b: 2, e: 12}, {i: 1, b: 3, e: 7}, {i: 2, b: 4, e: 6}, {i: 3, b: 632382, e: 518061}, {i: 4, b: 519432, e: 525806}])',
+                     'e99log(999999, 64)', 'e99cmp({i: 0, b: 2, e: 6}, {i: 1, b: 4, e: 3})'],
         'euler-83': ['e83min(e83grid(e83rows("131,673,234\\n201,96,342\\n630,803,746\\n")))'],
         'euler-639': None, 'euler-684': None, 'euler-59': None,   # 59 reads files; 639/684 have own drivers
     }
