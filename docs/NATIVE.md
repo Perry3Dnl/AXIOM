@@ -107,6 +107,18 @@ where it has *proven* that it can never fire, so the C operation then computes e
   depth limit is lowered to what the remaining stack budget can hold. Lambdas of `until` and `fold` then
   carry only their step count, and the C compiler inlines them into their loops.
 
+- **Step checks.** Every step is still counted, but only some are checked against the budget. A step
+  decrements `c->left`, which may go below zero (as `int64_t`; the wrapper sets aside any budget above
+  2^62 for the call, so it never wraps). The check sits where execution can repeat: every backward jump,
+  the entry of every function on a call cycle, and every return to the engine or to a parallel sum.
+  Between two checks only a bounded acyclic path runs, so a run that takes more steps than the budget
+  allows still bails, and the interpreter reruns it and stops at exactly the right step. A run that
+  returns has taken exactly the steps it would have taken interpreted. A function entry's step is taken by
+  the caller just before the call, so it merges with the caller's own steps.
+- **Inlined lambdas.** An unchecked function on a call cycle (the lambda of an `until` or `fold` whose
+  body recurses) is marked always-inline. The checked function that calls it then calls itself directly
+  in C, and the C compiler inlines that recursion a few levels deep, as it does for the C reference.
+
 The step count is never left out: it is part of the meaning (`cost`, step budgets).
 `compiler/tests/test_native.py` also runs with the libraries built under UBSan
 (`AXNATIVE_CFLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined"`), which turns any signed
@@ -182,25 +194,46 @@ the known counts (both versions), check removal at the edges (masked shifts by 0
 one below and exactly at the parallel total), and the refusal of a mismatched library. The test also checks that native code really
 ran (entries and bails), so a pass cannot come from everything silently staying interpreted.
 
-## Measurements (2026-12-01, Linux sandbox, 4 cores, gcc, best of 3)
+## Measurements (2026-12-02, Linux sandbox, 4 cores, gcc, best of 3)
 
 N-Queens, `benchmarks/nqueens` (full table and method there). AXIOM native against C with the same
 algorithm; counts checked against the known values; AXIOM includes host start-up.
 
 | N | C mirror | AXIOM mirror | C 8 symmetries | AXIOM 8 symmetries | C 4 threads | AXIOM 4 threads |
 |---:|---:|---:|---:|---:|---:|---:|
-| 15 | 0.555 s | 0.864 s | 0.250 s | 0.385 s | 0.061 s | 0.113 s |
-| 16 | 3.445 s | 4.808 s | 1.664 s | 2.977 s | 0.376 s | 0.691 s |
-| 17 | 27.29 s | 41.50 s | 11.69 s | 20.75 s | 2.82 s | 5.23 s |
+| 15 | 0.719 s | 0.821 s | 0.293 s | 0.501 s | 0.076 s | 0.131 s |
+| 16 | 4.418 s | 5.096 s | 2.030 s | 3.357 s | 0.500 s | 0.861 s |
+| 17 | 33.32 s | 39.05 s | 14.30 s | 24.11 s | 3.51 s | 6.11 s |
 
-The earlier version of this backend ran the mirror solver at N = 15 in 1.16 s (1.8x C); dropping the
-checks that cannot fire and the per-call stack/depth checks of acyclic functions brings it to about 1.5x.
-The 8-symmetry solver is 1.8x C on one thread and on four: its recursive function takes 12 parameters, 6
-of them constant through the search, which C keeps in one struct.
+Mirror is now 1.15x C (1.46x before this round, 1.8x two rounds ago); 8 symmetries 1.65x (1.79x).
+
+### Where the time goes (mirror, N = 16, one thread)
+
+The C reference was rebuilt with AXIOM's run-time duties added one at a time (`benchmarks/nqueens/duties.c`,
+same machine, best of 5):
+
+| C mirror solver plus ... | time | |
+|---|---:|---|
+| nothing (the reference) | 4.6 s | |
+| `until`'s iteration bound and a rows parameter | 4.8 s | +4% |
+| a context pointer and depth check | 4.7 s | noise |
+| a checked step budget at every step (as AXIOM did) | 6.2-6.5 s | +35% |
+| the same steps, checked only once per call | 4.8 s | +4% |
+| overflow-checked sums | +0.4-0.7 s | |
+| no recursive inlining by gcc | +1.2 s | |
+
+AXIOM generated code sat on the "checked at every step, no recursive inlining" line (6.7 s): the C it
+emits is as good as hand-written C with the same duties. This round removed the two big items without
+changing any count: deferred step checks (6.7 to 6.4 s) and inlining the `until` lambdas so gcc unrolls
+the recursion (6.4 to 5.1 s). Things measured and left out: hoisting the 6 constant parameters of the
+8-symmetry search (1%, within noise, not worth the analysis), and proving the `until` counter and the
+sum cannot overflow (no measurable gain once the steps were cheap).
+
+The 8-symmetry solver keeps a 1.65x gap: its board lives in two 64-bit words with a hash per row,
+because values cannot be changed in place (about 8% of its time; C writes `board[row] = bit`), and gcc
+does not inline its 12-parameter recursion the way it does the C one.
 
 ## Next steps
-
-0. Hoist parameters that no recursive call changes (passed on the stack today) into one block per entry.
 
 1. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
    rule for anything that does not fit.
