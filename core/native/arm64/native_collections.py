@@ -96,7 +96,7 @@ class ByteBuffer:
         c.immediate(20,20,1,subtract=True);c.branch(top);c.mark(end)
         return 21
 
-    def write_range_constant(self,lo,hi,step,value):
+    def write_range_constant(self,lo,hi,step,value,tight=False):
         """Inclusive increasing range. Check endpoints once, then keep
         induction, limit, stride, base and replacement in registers."""
         c=self.n.c
@@ -111,11 +111,28 @@ class ByteBuffer:
         c.mov(24,self.capacity);c.load(22,self.slot);c.mov(23,value)
         checked=self.n.label()+"checked"
         c.emit(0xEB00001F|(24<<16)|(20<<5));c.branch(checked,"cond",2)
-        c.mark(top)
-        c.emit(0x38206800|(19<<16)|(22<<5)|23) # STRB W23,[X22,X19]
-        c.emit(0xAB000000|(21<<16)|(19<<5)|19);c.branch(done,"cond",6)
-        c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(top,"cond",13)
-        c.branch(done)
+        if tight:
+            # Here 0 <= lo <= hi < capacity <= 2**30 and stride > 0.
+            # A stride larger than hi-lo gives exactly one write; otherwise
+            # every increment is <= 2**31, proving signed overflow impossible.
+            c.emit(0xCB000000|(19<<16)|(20<<5)|25) # remaining span
+            c.emit(0xEB00001F|(25<<16)|(21<<5))
+            many=self.n.label()+"many"
+            c.branch(many,"cond",9) # unsigned <=
+            c.emit(0x38206800|(19<<16)|(22<<5)|23)
+            c.branch(done)
+            c.mark(many)
+            c.mark(top)
+            c.emit(0x38206800|(19<<16)|(22<<5)|23)
+            c.emit(0x8B000000|(21<<16)|(19<<5)|19)
+            c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(top,"cond",13)
+            c.branch(done)
+        else:
+            c.mark(top)
+            c.emit(0x38206800|(19<<16)|(22<<5)|23)
+            c.emit(0xAB000000|(21<<16)|(19<<5)|19);c.branch(done,"cond",6)
+            c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(top,"cond",13)
+            c.branch(done)
         c.mark(checked)
         c.emit(0xEB00001F|(24<<16)|(19<<5));c.branch("native-failure","cond",2)
         c.emit(0x38206800|(19<<16)|(22<<5)|23)
