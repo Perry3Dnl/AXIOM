@@ -55,6 +55,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils strace
+      - name: Verify native collection primitives and AXIOM source lowering
+        run: timeout 60 python3 core/native/arm64/test_native_collections.py
       - name: Run original point update directly on ARM64 without QEMU or C engine
         env:
           AXIOM_NATIVE_HOST: '1'
