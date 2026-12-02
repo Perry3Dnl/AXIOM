@@ -12,6 +12,7 @@ class CollectionNative(sn.Native):
         super().__init__(*args,**kwargs)
         self.buffers=[]
         self.bulk=True
+        self.vector=True
 
     def expr(self,e,env):
         if e.kind in ("assert","and","or","not"):
@@ -67,7 +68,8 @@ class CollectionNative(sn.Native):
             def fill(i):
                 self.c.mov(21,e.head.value)
                 buf.put(i,21)
-            if self.bulk:buf.fill_constant(e.head.value)
+            if self.bulk and self.vector:buf.fill_vector(e.head.value)
+            elif self.bulk:buf.fill_constant(e.head.value)
             else:counted(self,count,19,fill)
             return sn.Value("buffer",(buf,count))
         if e.kind=="call" and e.fn in ("len","sum") and len(e.args)==1:
@@ -80,7 +82,8 @@ class CollectionNative(sn.Native):
                 def accumulate(i):
                     buf.get(21,i)
                     c.emit(0x8B000000|(21<<16)|(20<<5)|20)
-                if self.bulk:total=buf.sum_bytes()
+                if self.bulk and self.vector:total=buf.sum_bytes_vector()
+                elif self.bulk:total=buf.sum_bytes()
                 else:
                     counted(self,count,19,accumulate);total=20
                 slot=self.alloc();c.store(total,slot);c.mov(9,1);c.store(9,slot+8)
