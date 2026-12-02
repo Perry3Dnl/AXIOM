@@ -80,8 +80,11 @@ jobs:
       - name: Capture app preview
         if: success()
         run: |
-          adb shell am start -n nl.perry3d.axiom.ui.pixels/nl.perry3d.axiom.ui.PixelActivity
-          sleep 2
+          adb install -r -t ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n nl.perry3d.axiom.ui.pixels/nl.perry3d.axiom.ui.PixelActivity
+          sleep 4
+          adb shell dumpsys activity activities > display-activity.txt
+          grep -E 'mResumedActivity.*nl.perry3d.axiom.ui.pixels.*PixelActivity' display-activity.txt
           adb exec-out screencap -p > android-preview.png
       - uses: actions/upload-artifact@v4
         if: always()
@@ -94,4 +97,5 @@ jobs:
             ui/platforms/android/app/build/reports/androidTests/**
             android-preview.png
             emulator.log
+            display-activity.txt
             ui/platforms/android/app/build/reports/lint-results-debug.*
