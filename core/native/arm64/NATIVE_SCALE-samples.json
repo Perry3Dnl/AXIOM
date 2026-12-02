@@ -1,0 +1,180 @@
+{
+  "run_url": "https://github.com/Perry3Dnl/AXIOM/actions/runs/46881002658",
+  "metadata": {
+    "architecture": "aarch64",
+    "runner": "Linux-7.0.0-1020-azure-aarch64-with-glibc2.39",
+    "commit": "0117d6976b9e6cc93fcb377b96425569e60e0f6f",
+    "repeats": 5,
+    "warmups": 1,
+    "row_bytes": 96,
+    "method": "Distinct x=i, y=-2/0/+2, v=(1,-1,1), U=1. Original exact variant C. Native mmap double buffers, input loads/output stores and fixture guards in timed loop. Raw clock syscalls; setup and binary stdout outside timer.",
+    "scope": "Independent one-step batches. Input reused between passes; no state feedback or growing fractions. Scalar int64 bounds proved for x range; other inputs guarded to tested fixtures. Not general native scene/run support."
+  },
+  "cases": [
+    {
+      "points": 10,
+      "passes": 10000,
+      "median_ns_per_update": 1038.85976,
+      "median_ms_per_batch": 0.0103885976,
+      "updates_per_second": 962593.8346095915,
+      "input_output_mib": 0.0018310546875,
+      "samples": [
+        {
+          "elapsed_ns": 103901415,
+          "init_ns": 27774
+        },
+        {
+          "elapsed_ns": 103766152,
+          "init_ns": 14503
+        },
+        {
+          "elapsed_ns": 103775839,
+          "init_ns": 18943
+        },
+        {
+          "elapsed_ns": 103927725,
+          "init_ns": 16447
+        },
+        {
+          "elapsed_ns": 103885976,
+          "init_ns": 14431
+        }
+      ],
+      "state_sha256": "4cf80289a85fbe16df684fd75528977b83925e92e7c55791778cfea186a2e37b",
+      "code_bytes": 36436,
+      "frame_bytes": 9824
+    },
+    {
+      "points": 100,
+      "passes": 1000,
+      "median_ns_per_update": 1041.59086,
+      "median_ms_per_batch": 0.104159086,
+      "updates_per_second": 960069.8685086388,
+      "input_output_mib": 0.018310546875,
+      "samples": [
+        {
+          "elapsed_ns": 104078411,
+          "init_ns": 22367
+        },
+        {
+          "elapsed_ns": 104216547,
+          "init_ns": 18182
+        },
+        {
+          "elapsed_ns": 104191541,
+          "init_ns": 18671
+        },
+        {
+          "elapsed_ns": 104159086,
+          "init_ns": 13623
+        },
+        {
+          "elapsed_ns": 104056901,
+          "init_ns": 16823
+        }
+      ],
+      "state_sha256": "ef758d05a53660bfed6d30e1466e91c955d8e9f5376e5e839960bbbc17751549",
+      "code_bytes": 36436,
+      "frame_bytes": 9824
+    },
+    {
+      "points": 1000,
+      "passes": 100,
+      "median_ns_per_update": 1042.34562,
+      "median_ms_per_batch": 1.04234562,
+      "updates_per_second": 959374.6841858461,
+      "input_output_mib": 0.18310546875,
+      "samples": [
+        {
+          "elapsed_ns": 104220906,
+          "init_ns": 52861
+        },
+        {
+          "elapsed_ns": 104220451,
+          "init_ns": 47437
+        },
+        {
+          "elapsed_ns": 104311181,
+          "init_ns": 47733
+        },
+        {
+          "elapsed_ns": 104234562,
+          "init_ns": 46565
+        },
+        {
+          "elapsed_ns": 104240065,
+          "init_ns": 46789
+        }
+      ],
+      "state_sha256": "6891b4fc991bc086a0e99f0b07c177f83379b62bae3b18a421e918e283417aa3",
+      "code_bytes": 36448,
+      "frame_bytes": 9824
+    },
+    {
+      "points": 10000,
+      "passes": 10,
+      "median_ns_per_update": 1045.35894,
+      "median_ms_per_batch": 10.4535894,
+      "updates_per_second": 956609.2197958339,
+      "input_output_mib": 1.8310546875,
+      "samples": [
+        {
+          "elapsed_ns": 104644175,
+          "init_ns": 261160
+        },
+        {
+          "elapsed_ns": 104562708,
+          "init_ns": 266455
+        },
+        {
+          "elapsed_ns": 104535894,
+          "init_ns": 297229
+        },
+        {
+          "elapsed_ns": 104522255,
+          "init_ns": 264863
+        },
+        {
+          "elapsed_ns": 104520887,
+          "init_ns": 259160
+        }
+      ],
+      "state_sha256": "2fda1e4ffe659c6abd519766e1b52069158592d78739e65f62ed6165e8bc41c8",
+      "code_bytes": 36448,
+      "frame_bytes": 9824
+    },
+    {
+      "points": 100000,
+      "passes": 1,
+      "median_ns_per_update": 1065.96257,
+      "median_ms_per_batch": 106.59625699999998,
+      "updates_per_second": 938119.2437179104,
+      "input_output_mib": 18.310546875,
+      "samples": [
+        {
+          "elapsed_ns": 106622239,
+          "init_ns": 2852192
+        },
+        {
+          "elapsed_ns": 106556620,
+          "init_ns": 3166668
+        },
+        {
+          "elapsed_ns": 107025693,
+          "init_ns": 2627479
+        },
+        {
+          "elapsed_ns": 106474769,
+          "init_ns": 3050844
+        },
+        {
+          "elapsed_ns": 106596257,
+          "init_ns": 2640758
+        }
+      ],
+      "state_sha256": "35053cbf2057b62ddba1b05e42cce3b48cd7b69f957983e865715fea0ad72e14",
+      "code_bytes": 36472,
+      "frame_bytes": 9824
+    }
+  ]
+}
