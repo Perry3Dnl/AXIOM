@@ -38,6 +38,60 @@ class ByteBuffer:
         c.branch("native-failure","cond",8)
         c.emit(0x39000000|(9<<5)|value)
 
+    def fill_constant(self,value):
+        """Whole-buffer write: allocation proves every byte address valid."""
+        direct.need(isinstance(value,int) and 0<=value<=255,"native byte fill")
+        if value==0:
+            # Do not assume fresh memory: this primitive may fill an existing buffer.
+            pass
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity//8)
+        c.mov(21,value*0x0101010101010101)
+        top=self.n.label()+"fill";tail=self.n.label()+"tail"
+        c.mark(top);c.branch(tail,"zero",20)
+        c.emit(0xF8008400|(19<<5)|21) # STR X21,[X19],#8
+        c.immediate(20,20,1,sub=True);c.branch(top);c.mark(tail)
+        for i in range(self.capacity%8):
+            c.emit(0x39000000|(i<<10)|(19<<5)|21)
+
+    def sum_bytes(self):
+        """Exact byte sum with an allocation-bounded pointer loop."""
+        c=self.n.c
+        c.load(19,self.slot);c.mov(20,self.capacity);c.mov(21,0)
+        top=self.n.label()+"sum";end=self.n.label()+"sumend"
+        c.mark(top);c.branch(end,"zero",20)
+        c.emit(0x38401400|(19<<5)|22) # LDRB W22,[X19],#1
+        c.emit(0x8B000000|(22<<16)|(21<<5)|21)
+        c.immediate(20,20,1,sub=True);c.branch(top);c.mark(end)
+        return 21
+
+    def write_range_constant(self,lo,hi,step,value):
+        """Inclusive increasing range. Check endpoints once, then keep
+        induction, limit, stride, base and replacement in registers."""
+        c=self.n.c
+        direct.need(0<=value<=255,"native byte replacement")
+        c.load(19,lo.slot);c.load(20,hi.slot);c.load(21,step.slot)
+        c.emit(0xF100001F|(21<<5));c.branch("native-failure","cond",13)
+        done=self.n.label()+"writeend";top=self.n.label()+"write"
+        c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(done,"cond",12)
+        c.emit(0xF100001F|(19<<5));c.branch("native-failure","cond",11)
+        # Upper endpoint may be beyond capacity even if the last visited
+        # element is valid. In that case retain a check on each visited index.
+        c.mov(24,self.capacity);c.load(22,self.slot);c.mov(23,value)
+        checked=self.n.label()+"checked"
+        c.emit(0xEB00001F|(24<<16)|(20<<5));c.branch(checked,"cond",2)
+        c.mark(top)
+        c.emit(0x38206800|(19<<16)|(22<<5)|23) # STRB W23,[X22,X19]
+        c.emit(0xAB000000|(21<<16)|(19<<5)|19);c.branch(done,"cond",6)
+        c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(top,"cond",13)
+        c.branch(done)
+        c.mark(checked)
+        c.emit(0xEB00001F|(24<<16)|(19<<5));c.branch("native-failure","cond",2)
+        c.emit(0x38206800|(19<<16)|(22<<5)|23)
+        c.emit(0xAB000000|(21<<16)|(19<<5)|19);c.branch(done,"cond",6)
+        c.emit(0xEB00001F|(20<<16)|(19<<5));c.branch(checked,"cond",13)
+        c.mark(done)
+
     def release(self):
         c=self.n.c
         c.load(0,self.slot); c.mov(1,self.capacity)
