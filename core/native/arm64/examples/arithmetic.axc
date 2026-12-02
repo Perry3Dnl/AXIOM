@@ -1,0 +1,8 @@
+main =
+  a = 1234567;
+  b = 7654321;
+  product = a*b;
+  >Out "Direct ARM64: ";
+  >Out enc(Dec,product);
+  >Out "\n";
+  0
