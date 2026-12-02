@@ -268,7 +268,15 @@ class CollectionNative(sn.Native):
             bound=aa if op=="shr" else aa<<bb
             direct.need(bound<=direct.MAX_I,"native left shift exceeds int64 bound")
             c.emit((0x9AC02800 if op=="shr" else 0x9AC02000)|(12<<16)|(11<<5)|13)
-        return self.runtime_int(13,bound)
+        result=self.runtime_int(13,bound)
+        if a.limit is None and b.limit is None:
+            x,y=int(a.value),int(b.value)
+            direct.need(op not in ("shl","shr") or y>=0,"native negative shift")
+            v={"band":lambda:x&y,"bor":lambda:x|y,"bxor":lambda:x^y,
+               "shl":lambda:x<<y,"shr":lambda:x>>y}[op]()
+            direct.need(-direct.MAX_I<=v<=direct.MAX_I,"native bit result range")
+            return sn.Value("q",Fraction(v),result.slot)
+        return result
 
     def int_bound(self,v):
         direct.need(v.kind=="q" and v.value.denominator==1 and
