@@ -273,7 +273,8 @@ def main():
             ct = lambda t: "content-type=" + t
             check("chunked body, 404 is a result, header names lower-case, values trimmed",
                   got[0] == "404|not found é 世界|transfer-encoding=chunked;x-multi=spaced value", got[0])
-            check("HEAD has no body", got[1] == f"200||{ct('text/plain')};content-length=10", got[1])
+            head = got[1].split("|")
+            check("HEAD has no body", head[:2] == ["200", ""] and set(head[2].split(";")) == {ct("text/plain"), "content-length=10"}, got[1])
             check("redirects are not followed", got[2].startswith("302||") and "location=/elsewhere" in got[2], got[2])
             check("PUT with a UTF-8 body", got[3].startswith("200|ü|"), got[3])
             check("a body that is not UTF-8: !Parse", got[4] == "!Parse", got[4])

@@ -526,6 +526,9 @@ static int http_exchange(const AxHttpRequest *rq, AxHttpResponse *rs) {
     req=WinHttpOpenRequest(conn,wmethod,wtarget,NULL,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,u.https?WINHTTP_FLAG_SECURE:0);
     if (!req) goto out;
     DWORD off=WINHTTP_DISABLE_REDIRECTS; WinHttpSetOption(req,WINHTTP_OPTION_DISABLE_FEATURE,&off,sizeof off);
+    /* waiting for the answer's headers has its own timeout (default 90 s); bound it too */
+    DWORD wait=(DWORD)ms; WinHttpSetTimeouts(req,ms,ms,ms,ms);
+    WinHttpSetOption(req,WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,&wait,sizeof wait);
     if (!WinHttpSendRequest(req,wheaders?wheaders:WINHTTP_NO_ADDITIONAL_HEADERS,wheaders?(DWORD)-1L:0,
                             rq->body_length?(LPVOID)rq->body:WINHTTP_NO_REQUEST_DATA,(DWORD)rq->body_length,(DWORD)rq->body_length,0)
         || !WinHttpReceiveResponse(req,NULL)) goto out;
