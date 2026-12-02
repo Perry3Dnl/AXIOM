@@ -186,6 +186,12 @@ class Function:
                     and uses.get(i.a[0]) == 1 and defs.get(i.a[0]) == 1 and i.a[0] not in self.flag
                     and k + 1 not in targets and F.nslots(kinds[i.a[1]]) == 1 and plain(kinds[i.a[1]])):
                 self.branch_fused.add(k)
+        # registers set once, by a literal: their value where read (never unset: not flagged)
+        self.const = {}
+        for i in code:
+            if (i.name == 'LINT' and defs.get(i.a[0]) == 1 and i.a[0] not in self.flag
+                    and F.INT64_MIN <= i.a[1] <= F.INT64_MAX):
+                self.const[i.a[0]] = i.a[1]
         self.home = self.assign_homes()
 
     def callees(self):
@@ -563,9 +569,15 @@ class Compiler:
         n, a, safe = ins.name, ins.a, ins.safe
         if k in fn.branch_fused:
             j = fn.code[k + 1]
-            x, y = self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10)
-            c.cmp(x, y)
             cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[n]
+            xc, yc = fn.const.get(a[1]), fn.const.get(a[2])
+            if yc is not None and 0 <= yc < 4096:
+                c.cmp_i(self.src(fn, S[a[1]][0], 9), yc)
+            elif xc is not None and 0 <= xc < 4096:          # c < y is y > c: swap the condition
+                c.cmp_i(self.src(fn, S[a[2]][0], 10), xc)
+                cond = {LT: GT, LE: GE, EQ: EQ}[cond]
+            else:
+                c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
             c.branch(self.jump(fn, j.a[1]), 'cond', cond if j.name == 'JT' else cond ^ 1)
             return
         if n == 'LINT' and not F.INT64_MIN <= a[1] <= F.INT64_MAX:
@@ -746,6 +758,43 @@ class Compiler:
             c.mov_r(13, lo); c.mov_r(14, st)
             self.commit(fn, d[0], 13); self.commit(fn, d[1], 14); self.commit(fn, d[2], 12)
 
+    def immediate_form(self, fn, n, a, safe, mask):
+        """An operation with a literal operand, as one instruction with that literal inside it."""
+        c, S, K = self.c, fn.slots, fn.const
+        xc, yc = K.get(a[1]), K.get(a[2])
+        if n == 'ADD' and xc is not None and yc is None:
+            a = [a[0], a[2], a[1]]
+            xc, yc = yc, xc
+        d_slot = S[a[0]][0]
+        if n in ('ADD', 'SUB') and yc is not None and 0 <= yc < 4096:
+            x = self.src(fn, S[a[1]][0], 9)
+            d = self.dst(fn, d_slot, 11)
+            base = (0x91000000 if n == 'ADD' else 0xD1000000) | (0 if safe else 1 << 29)   # add/sub(s) imm
+            c.emit(base | (yc << 10) | (x << 5) | d)
+            if not safe:
+                c.branch('beyond', 'cond', VS)
+        elif n == 'SUB' and xc == 0:
+            y = self.src(fn, S[a[2]][0], 10)
+            d = self.dst(fn, d_slot, 11)
+            c.rrr(SUB if safe else SUBS, d, 31, y)
+            if not safe:
+                c.branch('beyond', 'cond', VS)
+        elif n == 'SHL' and safe and yc is not None and yc >= 0 and (mask or yc < 64):
+            x = self.src(fn, S[a[1]][0], 9)
+            d = self.dst(fn, d_slot, 11)
+            if yc >= 64:
+                c.mov(d, 0)
+            else:
+                c.emit(0xD3400000 | (((64 - yc) % 64) << 16) | ((63 - yc) << 10) | (x << 5) | d)   # lsl
+        elif n == 'SHR' and safe and yc is not None and yc >= 0:
+            x = self.src(fn, S[a[1]][0], 9)
+            d = self.dst(fn, d_slot, 11)
+            c.emit(0x9340FC00 | (min(yc, 63) << 16) | (x << 5) | d)                           # asr
+        else:
+            return False
+        self.commit(fn, d_slot, d)
+        return True
+
     def unary(self, fn, n, a, safe):
         c, S = self.c, fn.slots
         x = self.src(fn, S[a[1]][0], 9)
@@ -777,6 +826,8 @@ class Compiler:
 
     def arith(self, fn, n, a, safe, mask):
         c, S, f = self.c, fn.slots, fn.f
+        if self.immediate_form(fn, n, a, safe, mask):
+            return
         x = self.src(fn, S[a[1]][0], 9)
         y = self.src(fn, S[a[2]][0], 10)
         d = self.dst(fn, S[a[0]][0], 11)
