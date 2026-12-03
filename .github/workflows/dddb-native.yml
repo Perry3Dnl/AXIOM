@@ -25,8 +25,8 @@ jobs:
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 120 python3 benchmarks/dddb/native.py
-      - name: Measure maximum tested fixed-probe particle capacity at 200 Hz
-        run: timeout 120 python3 benchmarks/dddb/scale.py
+      - name: Validate AXIOM source scaling workload (no hand-emitted fallback)
+        run: timeout 60 python3 benchmarks/dddb/check_scale_source.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
