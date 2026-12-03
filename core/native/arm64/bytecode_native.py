@@ -51,6 +51,28 @@ SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT',
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, SLOTS
 
 
+def nslots(k):
+    """Machine words of a value of kind k here: a sequence built here (STK) is a pointer and a length;
+    the facts' third word of it is not used by this backend, so it is neither kept nor moved."""
+    if k == F.STK:
+        return 2
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return sum(nslots(v) for _, v in k[1])
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return sum(nslots(v) for v in k[2])
+    return F.nslots(k)
+
+
+def field(k, name):
+    """The first word and the kind of field `name` of record kind k, in this backend's words."""
+    off = 0
+    for n, v in k[1]:
+        if n == name:
+            return off, v
+        off += nslots(v)
+    raise AssertionError(name)
+
+
 def scalar_kind(k):
     """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
     into the arena and a length), records and closures of those."""
@@ -141,7 +163,7 @@ class Function:
         kinds = kinds_of(f)
         for r, k in kinds.items():
             need(scalar_kind(k), f'{self.name}: unsupported value kind {F.show(k)}')
-        need(F.nslots(f.ret) <= 8, f'{self.name}: result too wide')
+        need(nslots(f.ret) <= 8, f'{self.name}: result too wide')
         low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
         self.low, self.code = low, low.code
         kinds = {r: k for r, k in low.K.items() if isinstance(r, int)}
@@ -149,7 +171,7 @@ class Function:
         # Slots: every register's machine values, in order.
         self.slots, n = {}, 0
         for r in sorted(kinds):
-            w = F.nslots(kinds[r])
+            w = nslots(kinds[r])
             self.slots[r] = list(range(n, n + w))
             n += w
         # A register the facts cannot prove set before a read gets a flag slot: 0 until written, and a
@@ -160,7 +182,7 @@ class Function:
             n += 1
         self.nslots = n
         self.all_params = [s for r in low.param_regs for s in self.slots[r]]
-        need(sum(F.nslots(k) for k in f.params) == len(self.all_params), f'{self.name}: parameter layout')
+        need(sum(nslots(k) for k in f.params) == len(self.all_params), f'{self.name}: parameter layout')
         # recursion invariants (lowering.recursion_invariants) live in global words: the body's own
         # parameters are the others
         self.inv = [r for r in low.param_regs if r in low.invariant]
@@ -797,8 +819,8 @@ class Compiler:
             src = {self.consts[ci]: r for ci, r in a[1]}
             self.copy(fn, S[a[0]], [s for name, _ in K[a[0]][1] for s in S[src[name]]])
         elif n == 'GET':
-            off, fk = F.field(K[a[1]], self.consts[a[2]])
-            self.copy(fn, S[a[0]], S[a[1]][off:off + F.nslots(fk)])
+            off, fk = field(K[a[1]], self.consts[a[2]])
+            self.copy(fn, S[a[0]], S[a[1]][off:off + nslots(fk)])
         elif n == 'CLOS':
             self.copy(fn, S[a[0]], [s for r in a[2] for s in S[r]])
         elif n == 'MARK':
