@@ -110,8 +110,18 @@ def rename(i, reg, tgt):
 def from_bytecode(f):
     pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
     out = []
+    origins = F.table_origins(f)
+    live = F.liveness(f)
     for k, (at, e, a) in enumerate(f.ins):
-        i = Ins(e['name'], a, k in f.safe, k in getattr(f, 'mask_cand', {}))
+        safe = k in f.safe
+        if e['name'] in ('PUSH', 'SETX'):
+            d, x = a[:2]
+            mine = origins.get(x, set())
+            safe = bool(mine) and not any(
+                r != d and F.has_kind(f.regkind.get(r), F.TAB)
+                and (not origins.get(r) or origins[r] & mine)
+                for r in live[k])
+        i = Ins(e['name'], a, safe, k in getattr(f, 'mask_cand', {}))
         out.append(rename(i, lambda r: r, lambda t: pos[t]))
     return out
 
@@ -176,6 +186,12 @@ class Lowered:
         self.scalar_replace()
         self.cleanup()
         self.resume = None
+        # Table lifetimes are not yet modeled by the stack-sequence loop and
+        # recursion reclamation passes. Keep them out of those passes.
+        if any(F.has_kind(k, F.TAB) or F.has_kind(k, F.SEQK) for k in self.K.values()):
+            self.invariant = set()
+            self.loopstack = False
+            return
         if self.rotate():
             self.cleanup()
         self.invariant = self.recursion_invariants()
@@ -431,7 +447,7 @@ class Lowered:
         code, me = self.code, self.f.index
         if self.flagged or not any(i.name == 'CALLF' and i.a[1] == me for i in code):
             return
-        if F.has_stk(self.K['ret']):
+        if F.has_stk(self.K['ret']) or F.has_kind(self.K['ret'], F.TAB):
             return                       # the result may hold the callee's sequences: keep them its own
         heads = sorted({i.a[-1] for k, i in enumerate(code) if i.name in JUMPS and i.a[-1] <= k})
         for b in heads:
@@ -1126,9 +1142,9 @@ class Lowered:
                 return K.get(i.a[0]) != STK
             if i.name == 'CALLF':
                 g = by_index.get(i.a[1])
-                return g is not None and not F.has_stk(g.ret)
+                return g is not None and not F.has_stk(g.ret) and not F.has_kind(g.ret, F.TAB)
             if i.name == 'CALLR':
-                return not F.has_stk(self.f.ret)
+                return not F.has_stk(self.f.ret) and not F.has_kind(self.f.ret, F.TAB)
             return i.name not in ('CALL', 'CLOS')
 
         def make(top, groups):
