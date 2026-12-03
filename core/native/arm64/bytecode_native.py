@@ -1119,17 +1119,24 @@ class Compiler:
         c.mov_r(12, self.src(fn, S[a[1]][0], 12))
         c.ldur(13, -16, 12); c.ldur(14, -8, 12)
         label = self.label('table')
+        fast = n == 'PUSH' and fn.code[k].safe
+        if fast:
+            # in place with room (n < capacity <= what the arena holds): store, count, done
+            c.cmp(13, 14); c.branch(label + 'grow', 'cond', HS)
+            v = self.src(fn, S[a[2]][0], 9)
+            c.emit(0xF8207800 | (13 << 16) | (12 << 5) | v)                   # str v, [p, n, lsl #3]
+            c.immediate(13, 13, 1); c.stur(13, -16, 12)
+            self.commit(fn, S[a[0]][0], 12)
+            c.branch(label + 'done')
+            c.mark(label + 'grow')
         if n == 'SETX':
             c.mov_r(11, self.src(fn, S[a[2]][0], 11))
             if not fn.code[k].mask:                       # mask: lowering.prove_bounds proved it in bounds
                 c.cmp(11, 13); c.branch('fail', 'cond', HS)
         else:
             c.mov(10, MAX_RANGE); c.cmp(13, 10); c.branch('beyond', 'cond', HS)
-        if fn.code[k].safe:
-            if n == 'SETX':
-                c.branch(label + 'reuse')
-            else:
-                c.cmp(13, 14); c.branch(label + 'reuse', 'cond', LO)
+        if fn.code[k].safe and n == 'SETX':
+            c.branch(label + 'reuse')
         # Copy into a fresh allocation. A full table doubles; an aliased table
         # keeps its capacity. All allocated tables fit in the bounded arena.
         if n == 'PUSH':
@@ -1151,6 +1158,8 @@ class Compiler:
         value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
         c.emit(0xF8207800 | (11 << 16) | (12 << 5) | value)          # str v, [p, i, lsl #3]
         self.commit(fn, S[a[0]][0], 12)
+        if fast:
+            c.mark(label + 'done')
 
     def sequence(self, fn, k, n, a):
         c, S, K = self.c, fn.slots, fn.K
