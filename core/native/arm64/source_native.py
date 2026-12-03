@@ -101,6 +101,22 @@ class Native:
             return Value("s",[self.metadata(x,y) for x,y in zip(target.value,actual.value)])
         return Value(target.kind,actual.value,target.slot,actual.limit)
 
+    def merged(self,target,actual,alternatives):
+        """Conservative bounds over every native branch, not just the representative input."""
+        if target.kind=="r":
+            return Value("r",{k:self.merged(v,actual.value[k],[a.value[k] for a in alternatives])
+                              for k,v in target.value.items()})
+        if target.kind=="s":
+            return Value("s",[self.merged(v,actual.value[i],[a.value[i] for a in alternatives])
+                              for i,v in enumerate(target.value)])
+        if target.kind=="q":
+            limits=[a.limit if a.limit is not None else (abs(a.value.numerator),a.value.denominator)
+                    for a in alternatives]
+            bound=(max(x[0] for x in limits),max(x[1] for x in limits))
+        elif target.kind=="b":bound=(1,1)
+        else:raise direct.CompileError("dynamic branch result kind unsupported")
+        return Value(target.kind,actual.value,target.slot,bound)
+
     def arithmetic(self,op,a,b=None):
         direct.need(a.kind=="q" and (b is None or b.kind=="q"),"native numeric operands required")
         av=a.value;bv=b.value if b else Fraction(0)
@@ -147,11 +163,14 @@ class Native:
         return Value("q",Fraction(n,d),slot,bounds)
 
     def compare(self,op,a,b):
-        direct.need(a.limit is None and b.limit is None,"dynamic native comparisons unsupported")
         direct.need(a.kind==b.kind and a.kind in ("q","b"),"native comparison kinds")
         c=self.c
         c.load(9,a.slot);c.load(10,b.slot)
         if a.kind=="q":
+            aa=a.limit if a.limit is not None else (abs(a.value.numerator),a.value.denominator)
+            bb=b.limit if b.limit is not None else (abs(b.value.numerator),b.value.denominator)
+            direct.need(aa[0]*bb[1]<=direct.MAX_I and bb[0]*aa[1]<=direct.MAX_I,
+                        "dynamic comparison intermediate exceeds range")
             direct.need(abs(a.value.numerator*b.value.denominator)<=direct.MAX_I and
                         abs(b.value.numerator*a.value.denominator)<=direct.MAX_I,
                         "native comparison intermediate exceeds range")
@@ -167,7 +186,7 @@ class Native:
         f={"==":lambda:a.value==b.value,"!=":lambda:a.value!=b.value,
            "<":lambda:a.value<b.value,"<=":lambda:a.value<=b.value,
            ">":lambda:a.value>b.value,">=":lambda:a.value>=b.value}[op]
-        return Value("b",f(),slot)
+        return Value("b",f(),slot,(1,1) if a.limit is not None or b.limit is not None else None)
 
     def call(self,name,args):
         direct.need(name in self.defs,"unsupported native call "+name)
@@ -237,7 +256,7 @@ class Native:
             subject=self.expr(e.subject,env)
             direct.need(subject.kind in ("b","q"),"native literal match subject")
             end=self.label()+"join"
-            phi=None;selected=None;covered=False
+            phi=None;selected=None;covered=False;alternatives=[]
             for pat,body,pos in e.arms:
                 direct.need(not covered,"native arms after wildcard")
                 p=self.label();tag,value=pat
@@ -252,6 +271,7 @@ class Native:
                 local=dict(env)
                 if tag=="var":local[value]=subject
                 result=self.expr(body,local)
+                alternatives.append(result)
                 if phi is None:phi=self.fresh(result)
                 self.copy(phi,result)
                 if selected is None and applies:selected=result
@@ -260,7 +280,7 @@ class Native:
             direct.need(selected is not None,"native match is nonexhaustive for literal input")
             if not covered:self.c.branch("native-failure")
             self.c.mark(end)
-            return self.metadata(phi,selected)
+            return self.merged(phi,selected,alternatives) if subject.limit is not None else self.metadata(phi,selected)
         if k=="enc":
             direct.need(e.rep in ("Json","Dec"),"native text representation")
             return Value("encoded",(self.expr(e.a,env),e.rep))
