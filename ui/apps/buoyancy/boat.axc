@@ -7,9 +7,10 @@ sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 # 320 half-pixel hull strips; area remains in pixel squared units.
 depth(i:I) = 30+(80-absval(i-80))*44//80
+depth_half(i:I) = 30+(160-absval(i-160))*44//160
 surface() = 448
 displacement(y:I) =
-  fold(0,0..319,(a,i) -> a+clamp(y+depth(i//2)-surface(),0,depth(i//2)))//2
+  fold(0,0..319,(a,i) -> a+clamp(y+depth_half(i)-surface(),0,depth_half(i)))//2
 # Weight is the target displaced area. Net acceleration follows displaced area
 # and linear drag. Fixed-point, symplectic Euler, one step per 60 Hz frame.
 physics() =
@@ -89,7 +90,7 @@ glyph(c:I) = c ?
   51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
   54 -> 15621129262 | 55 -> 2216829471 | 56 -> 15621113390 |
   57 -> 15587034670 | 65 -> 18842895918 | 66 -> 16694887983 |
-  67 -> 15603893806 | 68 -> 16179037743 | 71 -> 15652391470 | 69 -> 33321092159 | 70 -> 1108837439 |
+  67 -> 15603893806 | 68 -> 16694953519 | 71 -> 15621588526 | 69 -> 33321092159 | 70 -> 1108837439 |
   72 -> 18842895921 | 73 -> 15170932878 | 76 -> 33320633377 |
   77 -> 18842572657 | 78 -> 19119394417 | 79 -> 15621211694 |
   80 -> 1108854319 | 82 -> 18561353263 | 83 -> 16660235326 |
