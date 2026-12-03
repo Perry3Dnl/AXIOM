@@ -50,7 +50,7 @@ contact_gain(i:I,j:I) = i<air_n() or j<air_n() ? true -> 1 | false -> 256
 # acceleration is raw DDDB numerator / 65536 at gain 256.
 accel(force:I,m:I) = sdiv(force*128125,m*2097152)
 gravity_step() = 3
-# Initial grid spacing differs by medium. No decorative layer.
+# Initial grid spacing differs boat_y_before medium. No decorative layer.
 init_particle(i:I) =
   i<air_n() ? true -> (
     x=8+i%80*6+(i//80)%2*3; y=96+i//80*8;
@@ -298,7 +298,7 @@ physics_active() =
   g=rebuild_grid();
   work=prepare_work();
   pairs=fold(0,0..total_n()-1,(_,i) -> native_load(116928+i)>0 ? true -> scan_particle(i) | false -> 0);
-  bx=native_get(0); by=native_get(1); lx0=native_get(17); ly0=native_get(18); angle0=native_get(20);
+  bx=native_get(0); boat_y_before=native_get(1); lx0=native_get(17); ly0=native_get(18); angle0=native_get(20);
   a=body_step(fluid_n(),boat_n(),1,2,native_get(3));
   hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
   rotation=log_turn();
@@ -308,7 +308,7 @@ physics_active() =
     step=native_load(116928+i)==2 ? true -> fluid_step(i) | false -> 0;
     count+1-particle_idle(i)));
   count_save=native_store(130241,active);
-  moved=bx!=native_get(0) or by!=native_get(1) or lx0!=native_get(17) or ly0!=native_get(18) or angle0!=native_get(20);
+  moved=bx!=native_get(0) or boat_y_before!=native_get(1) or lx0!=native_get(17) or ly0!=native_get(18) or angle0!=native_get(20);
   still=not moved and native_get(2)==0 and native_get(28)==0 and native_get(19)==0 and native_get(29)==0 and native_get(21)==0 and native_get(3)==0;
   idle_save=native_store(130240,active==0 and still ? true -> 1 | false -> 0);
   moved ? true -> sync_solids() | false -> 0
