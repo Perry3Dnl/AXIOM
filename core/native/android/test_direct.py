@@ -3,6 +3,7 @@ import sys,struct,unittest,zipfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent))
 from direct import *
+import direct as backend
 from axc_parse import CompileError
 from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_HOOK_CODE,UC_HOOK_INTR
 from unicorn.arm64_const import *
@@ -12,14 +13,14 @@ class Machine:
     def __init__(self,src):
         self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
-        self.uc.mem_map(BASE,0x80000); self.uc.mem_write(BASE,image)
-        self.uc.mem_write(BASE+FRAME,bytes(FRAMES*FRAME_BYTES))
-        for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+STATE+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
+        self.uc.mem_map(BASE,align(max(len(image),self.c.labels['frame']+FRAMES*backend.FRAME_BYTES),4096)); self.uc.mem_write(BASE,image)
+        self.uc.mem_write(BASE+self.c.labels['frame'],bytes(FRAMES*backend.FRAME_BYTES))
+        for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+self.c.labels['state']+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
         self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
         self.uc.hook_add(UC_HOOK_CODE,self.step)
-        self.state=BASE+STATE
+        self.state=BASE+self.c.labels['state']
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
         self.fake={}; self.logs=[]; self.dirty_int=False; self.uc.mem_map(0x5000000,0x1000)
@@ -56,9 +57,9 @@ class Machine:
         return self.uc.reg_read(UC_ARM64_REG_X0)
     def get(self,i): return struct.unpack("<Q",self.uc.mem_read(self.state+256+i*8,8))[0]
     def word(self,off): return struct.unpack("<Q",self.uc.mem_read(self.state+off,8))[0]
-    def frame_at(self,i): return BASE+self.c.labels["frame"]+i*FRAME_BYTES
-    def pixel(self,x,y): return tuple(self.uc.mem_read(self.frame_at(self.word(WRITE))+(y*160+x)*4,4))
-    def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),FRAME_BYTES))
+    def frame_at(self,i): return BASE+self.c.labels["frame"]+i*backend.FRAME_BYTES
+    def pixel(self,x,y): return tuple(self.uc.mem_read(self.frame_at(self.word(WRITE))+(y*backend.W+x)*4,4))
+    def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),backend.FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
     def test_real_axiom_ui_and_touches(self):
@@ -147,6 +148,24 @@ class NativeTests(unittest.TestCase):
             m.call("frame_callback",t); t+=8333333
         m.clock+=2000000000; m.call("frame_callback",t)
         self.assertEqual(m.get(14),120); self.assertEqual(m.get(10),0)
+    def test_buoyancy_touch_and_displacement(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True
+        try:
+            m=Machine((ROOT/"ui/apps/buoyancy/boat.axc").read_text())
+            m.call("axiom:ui_init"); self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:displacement",100),0)
+            self.assertGreater(m.call("axiom:displacement",600),4200)
+            m.call("queue_touch",250,420,0)
+            m.call("queue_touch",300,650,2)
+            m.call("render_step"); self.assertFalse(m.fault)
+            self.assertEqual(m.get(3),1); self.assertEqual(m.get(0),226)
+            self.assertEqual(m.get(1),650*256)
+            m.call("queue_touch",300,650,1)
+            m.call("render_step"); self.assertFalse(m.fault)
+            self.assertEqual(m.get(3),0); self.assertLess(m.get(1),650*256)
+            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
