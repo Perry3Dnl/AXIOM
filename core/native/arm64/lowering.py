@@ -19,7 +19,6 @@ never overflow; a shift whose only use is a band with a value >= 0) from the ins
 import axfacts as F
 
 INLINE_MAX = 64            # callee instructions
-UNROLL_MAX = 160           # a recursive function copied into its own loop up to this size
 GROWTH = 4                 # a function may grow to GROWTH times its size (+ INLINE_MAX)
 CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
@@ -180,8 +179,6 @@ class Lowered:
         if self.rotate():
             self.cleanup()
         self.invariant = self.recursion_invariants()
-        if self.unroll_recursion():
-            self.cleanup()
         self.self_inline()
         self.loop_release()
         if self.count_down() | self.arena_marks():
@@ -425,71 +422,6 @@ class Lowered:
             if all(len(i.a[2]) == len(self.param_regs) and i.a[2][q] == p for i in sites):
                 out.add(p)
         return out
-
-    def unroll_recursion(self):
-        """The one self-call replaced by the whole function (its own self-call stays, for self_inline):
-        two levels of the recursion per frame, the inner one running in the outer one's loop. With
-        recursion_loop, levels are pushed only every other level: a child's loop over its children
-        runs right inside its parent's turn, with no push, pop or moves for it."""
-        code, me = self.code, self.f.index
-        sites = [k for k, i in enumerate(code) if i.name == 'CALLF' and i.a[1] == me]
-        if (len(sites) != 1 or self.flagged or F.has_stk(self.K['ret']) or len(code) > UNROLL_MAX
-                or len(code[sites[0]].a[2]) != len(self.param_regs)):
-            return False
-        site = sites[0]
-        call = code[site]
-        regs = sorted({r for i in code for r in reads(i) + defs(i)} | set(self.param_regs))
-        ren = {}
-        for r in regs:
-            if r in self.invariant:
-                ren[r] = r
-                continue
-            ren[r] = self.nreg
-            self.K[self.nreg] = self.K[r]
-            self.nreg += 1
-        # the copy makes sequences (itself, or a callee other than the function): they die where the
-        # call returned. A call of the function itself makes none that outlive it unless others do.
-        heavy = any(i.name in ('SEQ', 'CAT', 'CALL', 'MARK') or (i.name == 'CALLF' and i.a[1] != me) for i in code)
-        body = [Ins('MOVE', [ren[p], x]) for p, x in zip(self.param_regs, call.a[2]) if ren[p] != x]
-        mark = None
-        if heavy:
-            mark = self.nreg                         # the copy's sequences die where the call returned
-            self.K[mark] = F.I
-            self.nreg += 1
-            body.append(Ins('MARK', [mark]))
-        start = len(body)
-        at = {}
-        for q, x in enumerate(code):
-            at[q] = len(body)
-            if x.name == 'RET':
-                body += [Ins('MOVE', [dd, ren[rr]]) for dd, rr in zip(call.a[0], x.a[0])]
-                if mark is not None:
-                    body.append(Ins('RELEASE', [mark]))
-                body.append(Ins('JMP', [('after',)]))
-                continue
-            body.append(rename(x, lambda r: ren[r], lambda t: ('at', t)))
-        body.append(Ins('JMP', [('after',)]))           # (never reached: the function ends in RET/FAIL/JMP)
-        at[len(code)] = len(body) - 1
-        del start
-        out = code[:site]
-        base = len(out)
-        out += body
-        tail = len(out)
-        out += code[site + 1:]
-
-        def tgt_outer(t):
-            return t if t <= site else tail + (t - site - 1)
-
-        def fix(k, i):
-            if base <= k < tail:
-                def tgt(t):
-                    if t == ('after',):
-                        return tail
-                    return base + at[t[1]]
-                return rename(i, lambda r: r, tgt)
-            return rename(i, lambda r: r, tgt_outer)
-        self.code = [fix(k, i) for k, i in enumerate(out)]
-        return True
 
     def self_inline(self):
         """A recursive call's first steps, up to the loop that does the work, copied into the caller:
