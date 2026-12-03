@@ -168,6 +168,7 @@ class Lowered:
         if self.rotate():
             self.cleanup()
         self.self_inline()
+        self.loop_release()
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -393,8 +394,8 @@ class Lowered:
         code, me = self.code, self.f.index
         if self.flagged or not any(i.name == 'CALLF' and i.a[1] == me for i in code):
             return
-        simple = {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT', 'RET', 'FAIL',
-                  'BIC', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'} | F.ARITH
+        if F.has_stk(self.K['ret']):
+            return                       # the result may hold the callee's sequences: keep them its own
         heads = sorted({i.a[-1] for k, i in enumerate(code) if i.name in JUMPS and i.a[-1] <= k})
         for b in heads:
             region, work, ok = set(), [0], b > 0
@@ -402,7 +403,7 @@ class Lowered:
                 k = work.pop()
                 if k in region:
                     continue
-                if k >= len(code) or code[k].name not in simple or len(region) > 40:
+                if k >= len(code) or code[k].name == 'CALLR' or len(region) > 80:
                     ok = False
                     break
                 region.add(k)
@@ -420,6 +421,7 @@ class Lowered:
         live = sorted(live_in[b])
         regs = sorted({r for k in region for r in reads(code[k]) + defs(code[k])} | set(live) | set(self.param_regs))
         order = sorted(region)
+        heavy = any(code[k].name in ('SEQ', 'CAT', 'CALLF', 'CALL', 'MARK') for k in region)
         out, new = [], {}                 # out: (instruction, its copy's context or None)
         for k, i in enumerate(code):
             new[k] = len(out)
@@ -432,19 +434,31 @@ class Lowered:
                 self.K[self.nreg] = self.K[r]
                 self.nreg += 1
             body = [Ins('MOVE', [ren[p], x]) for p, x in zip(self.param_regs, i.a[2])]
+            mark = None
+            if heavy:
+                # sequences the copy makes die where the callee would have returned
+                mark = self.nreg
+                self.K[mark] = F.I
+                self.nreg += 1
+                body.append(Ins('MARK', [mark]))
             at = {}
             for idx, q in enumerate(order):
                 at[q] = len(body)
                 x = code[q]
                 if x.name == 'RET':
                     body += [Ins('MOVE', [dd, ren[rr]]) for dd, rr in zip(i.a[0], x.a[0])]
+                    if mark is not None:
+                        body.append(Ins('RELEASE', [mark]))
                     body.append(Ins('JMP', [('after',)]))
                     continue
                 body.append(rename(x, lambda r: ren[r], lambda t: ('at', t)))
                 if x.name not in ('JMP', 'FAIL') and (idx + 1 == len(order) or order[idx + 1] != q + 1):
                     body.append(Ins('JMP', [('at', q + 1)]))
             stub = len(body)
-            body += [Ins('CALLR', [list(i.a[0]), me, [ren[r] for r in live]]), Ins('JMP', [('after',)])]
+            body.append(Ins('CALLR', [list(i.a[0]), me, [ren[r] for r in live]]))
+            if mark is not None:
+                body.append(Ins('RELEASE', [mark]))
+            body.append(Ins('JMP', [('after',)]))
             ctx = {'start': len(out), 'at': at, 'stub': stub, 'after': k + 1}
             out += [(x, ctx) for x in body]
         new[len(code)] = len(out)
@@ -459,6 +473,57 @@ class Lowered:
             return rename(x, lambda r: r, tgt)
         self.code = [resolve(x, ctx) for x, ctx in out]
         self.resume = (new[b], live)
+
+    def loop_release(self):
+        """A loop whose turns make sequences that no later turn reads (none is live at its head) gives
+        their arena space back at the end of each turn: the arena's top is saved where the loop starts
+        and put back before each jump to its head. So the next turn's xs ++ [v] finds xs at the top again
+        and appends in place."""
+        code = self.code
+        live_in, _ = liveness(code)
+        back = {}
+        for j, i in enumerate(code):
+            if i.name in JUMPS and i.a[-1] <= j:
+                back.setdefault(i.a[-1], []).append(j)
+        chosen = {}
+        for h, js in back.items():
+            end = max(js)
+            body = range(h, end + 1)
+            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL') or any(code[j].name != 'JMP' for j in js):
+                continue
+            made = {w for k in body for w in defs(code[k]) if self.K.get(w) == F.STK}
+            if not made or made & live_in[h]:
+                continue
+            if any(i.name in JUMPS and not h <= k <= end and h <= i.a[-1] <= end for k, i in enumerate(code)):
+                continue                              # entered other than at its head
+            if any(i.name in JUMPS and i.a[-1] == h and not h <= k <= end for k, i in enumerate(code)):
+                continue
+            chosen[h] = js
+        if not chosen:
+            return
+        backjumps = {j: h for h, js in chosen.items() for j in js}
+        marks = {}
+        out, new = [], {}
+        for k, i in enumerate(code):
+            if k in chosen:
+                marks[k] = self.nreg
+                self.K[self.nreg] = F.I
+                self.nreg += 1
+                new[k] = len(out)
+                out.append((Ins('MARK', [marks[k]]), None))
+                out.append((i, None))
+                continue
+            new[k] = len(out)
+            if k in backjumps:
+                out.append((Ins('RELEASE', [marks[backjumps[k]]]), None))
+                out.append((i, 'back'))
+                continue
+            out.append((i, None))
+        new[len(code)] = len(out)
+        self.code = [rename(i, lambda r: r, (lambda t: new[t] + 1) if tag == 'back' else (lambda t: new[t]))
+                     for i, tag in out]
+        if self.resume:
+            self.resume = (new[self.resume[0]], self.resume[1])
 
     def defs(self):
         d = {}

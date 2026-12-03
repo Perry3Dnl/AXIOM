@@ -297,23 +297,9 @@ class Compiler:
             self.c.str_(reg, where)
 
     def copy(self, fn, dsts, srcs):
-        """dsts[i] = srcs[i], correct even when the two lists share slots."""
-        if set(dsts) & set(srcs):
-            need(len(srcs) <= len(SCRATCH) + 2, f'{fn.name}: overlapping move too wide')
-            regs = list(SCRATCH) + [16, 17]
-            vals = [self.src(fn, s, regs[i]) for i, s in enumerate(srcs)]
-            # values already in saved registers may be overwritten below: take them to scratch first
-            for i, v in enumerate(vals):
-                if v != regs[i]:
-                    self.c.mov_r(regs[i], v)
-            for i, d in enumerate(dsts):
-                self.commit(fn, d, regs[i])
-        else:
-            for d, s in zip(dsts, srcs):
-                if fn.home[s][0] == 'k' and fn.home[d][0] == 'r':
-                    self.c.mov(fn.home[d][1], fn.home[s][1])
-                else:
-                    self.commit(fn, d, self.src(fn, s, 9))
+        """dsts[i] = srcs[i] at once: correct when homes are shared (a register's value moving to the
+        next slot's register, say)."""
+        self.parallel(fn, [(fn.home[d], fn.home[s]) for d, s in zip(dsts, srcs)])
 
     # ---- the program
     def compile(self):
@@ -588,6 +574,8 @@ class Compiler:
             self.commit(fn, s, 31)
         code = fn.code
         targets = {i.a[-1] for i in code if i.name in L.JUMPS}
+        if fn.low.resume:
+            targets.add(fn.low.resume[0])
         for k, ins in enumerate(code):
             if k in targets:
                 c.mark(self.jump(fn, k))
