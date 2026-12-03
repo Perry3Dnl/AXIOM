@@ -158,8 +158,14 @@ class Function:
             self.flag[r] = n
             n += 1
         self.nslots = n
-        self.params = [s for r in low.param_regs for s in self.slots[r]]
-        need(sum(F.nslots(k) for k in f.params) == len(self.params), f'{self.name}: parameter layout')
+        self.all_params = [s for r in low.param_regs for s in self.slots[r]]
+        need(sum(F.nslots(k) for k in f.params) == len(self.all_params), f'{self.name}: parameter layout')
+        # recursion invariants (lowering.recursion_invariants) live in global words: the body's own
+        # parameters are the others
+        self.inv = [r for r in low.param_regs if r in low.invariant]
+        self.inv_slots = [s for r in self.inv for s in self.slots[r]]
+        self.params = [s for r in low.param_regs if r not in low.invariant for s in self.slots[r]]
+        self.self_pos = [q for q, r in enumerate(low.param_regs) if r not in low.invariant]
         code = self.code
         self.allocates = any(i.name in ('SEQ', 'CAT') and kinds.get(i.a[0]) == F.STK for i in code)
         # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
@@ -202,7 +208,7 @@ class Function:
 
     def assign_homes(self):
         konst = {self.slots[r][0]: v for r, v in self.const.items()}
-        regs = L.allocate(self.low, self.slots, list(self.flag.values()) + list(konst), self.params)
+        regs = L.allocate(self.low, self.slots, list(self.flag.values()) + list(konst) + self.inv_slots, self.params)
         self.saved = sorted({h[1] for h in regs.values() if h and h[1] in L.CALLEE})
         # Frame: [0, out) outgoing stack arguments, then x30, saved registers, the arena mark, stack slots.
         self.out = 8 * max([0] + [max(0, n - 8) for n in self.call_widths()])
@@ -223,6 +229,8 @@ class Function:
                 home[s] = ('m', None)             # in no instruction: no stack word
             elif s in konst:
                 home[s] = ('k', konst[s])         # a literal: made where it is read, never stored
+            elif s in self.inv_slots:
+                home[s] = ('g', None)             # a global word, placed by the compiler
             elif regs.get(s):
                 home[s] = regs[s]
             else:
@@ -237,16 +245,22 @@ class Function:
         but not its literals (made where read on both sides)."""
         out = []
         for r, x in zip(self.low.resume[1], args):
-            if r not in self.const:
+            if r not in self.const and r not in self.low.invariant:
                 out += list(zip(self.slots[r], self.slots[x]))
         return out
+
+    def call_regs(self, i):
+        """The registers a CALLF passes: a self-call leaves out the recursion invariants."""
+        if i.a[1] == self.f.index and self.inv:
+            return [i.a[2][q] for q in self.self_pos]
+        return i.a[2]
 
     def call_widths(self):
         for i in self.code:
             if i.name == 'CALLR':
                 yield len(self.resume_pairs(i.a[2]))
             if i.name == 'CALLF':
-                yield sum(len(self.slots[r]) for r in i.a[2])
+                yield sum(len(self.slots[r]) for r in self.call_regs(i))
             elif i.name == 'CALL':
                 yield len(self.slots[i.a[1]]) + sum(len(self.slots[r]) for r in i.a[2])
 
@@ -291,6 +305,9 @@ class Compiler:
             return where
         if kind == 'k':
             self.c.mov(scratch, where)
+            return scratch
+        if kind == 'g':
+            self.c.emit(0xF8400000 | ((where & 0x1FF) << 12) | (FLOOR << 5) | scratch)   # ldur scratch, [x28, #where]
             return scratch
         self.c.ldr(scratch, where)
         return scratch
@@ -338,10 +355,15 @@ class Compiler:
             return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
+        goff = TOP
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
             fn.release = i in alloc and not F.has_stk(fn.f.ret)
+            for s in fn.inv_slots:                  # recursion invariants: words below the arena's top
+                goff -= 8
+                need(goff >= -256, 'too many recursion invariants')
+                fn.home[s] = ('g', goff)
         self.start()
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
@@ -429,7 +451,7 @@ class Compiler:
             elif n == 'CALLF':
                 g = self.funcs[a[1]]
                 need(all(kinds.get(r) in ('i', 'b') for r in a[2]), 'main: calls take integers or Booleans')
-                need(len(g.params) == len(a[2]) and g.f.ret in (F.I, F.B), f'main: call of {g.name}')
+                need(len(g.all_params) == len(a[2]) and g.f.ret in (F.I, F.B), f'main: call of {g.name}')
                 for i, r in enumerate(a[2]):
                     want = F.I if kinds[r] == 'i' else F.B
                     need(g.f.params[i] == want, f'main: argument {i} of {g.name}')
@@ -532,6 +554,8 @@ class Compiler:
                 c.ldr(17, s[1])
             elif s[0] == 'k':
                 c.mov(17, s[1])
+            elif s[0] == 'g':
+                c.emit(0xF8400000 | ((s[1] & 0x1FF) << 12) | (FLOOR << 5) | 17)
             c.str_(r, d[1])
         pend = [m for m in moves if m[0][0] == 'r']
         while pend:
@@ -544,6 +568,8 @@ class Compiler:
                     c.mov_r(d[1], s[1])
                 elif s[0] == 'k':
                     c.mov(d[1], s[1])
+                elif s[0] == 'g':
+                    c.emit(0xF8400000 | ((s[1] & 0x1FF) << 12) | (FLOOR << 5) | d[1])
                 else:
                     c.ldr(d[1], s[1])
                 continue
@@ -567,9 +593,45 @@ class Compiler:
     def where(self, fn, s):
         return fn.home[s]
 
+    def wrapper(self, fn):
+        """The entry of a function with recursion invariants: their global words take the arguments
+        (the values there before are kept and put back), then the body runs with the other ones."""
+        c = self.c
+        inv = [(fn.all_params.index(s), fn.home[s][1]) for s in fn.inv_slots]
+        body = [i for i, s in enumerate(fn.all_params) if s not in fn.inv_slots]
+        out = 8 * max(0, len(body) - 8)
+        fw = (out + 8 + 8 * len(inv) + 15) // 16 * 16
+        c.mark(f'f{fn.f.index}')
+        c.sp_sub(fw)
+        c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))
+        c.branch('beyond', 'cond', LO)
+        c.str_(30, out)
+        for j, (i, off) in enumerate(inv):
+            c.emit(0xF8400000 | ((off & 0x1FF) << 12) | (FLOOR << 5) | 9)       # ldur x9, [x28, #off]
+            c.str_(9, out + 8 + 8 * j)
+            if i < 8:
+                reg = i
+            else:
+                c.ldr(9, fw + 8 * (i - 8))
+                reg = 9
+            c.emit(0xF8000000 | ((off & 0x1FF) << 12) | (FLOOR << 5) | reg)     # stur reg, [x28, #off]
+        self.parallel(fn, [(('r', j) if j < 8 else ('o', 8 * (j - 8)), ('r', i) if i < 8 else ('m', fw + 8 * (i - 8)))
+                           for j, i in enumerate(body)])
+        c.bl(f'f{fn.f.index}-self')
+        for j, (i, off) in enumerate(inv):
+            c.ldr(9, out + 8 + 8 * j)
+            c.emit(0xF8000000 | ((off & 0x1FF) << 12) | (FLOOR << 5) | 9)
+        c.ldr(30, out)
+        c.sp_add(fw)
+        c.emit(0xD65F03C0)
+
     def function(self, fn):
         f, c = fn.f, self.c
-        c.mark(f'f{f.index}')
+        if fn.inv:
+            self.wrapper(fn)
+            c.mark(f'f{f.index}-self')
+        else:
+            c.mark(f'f{f.index}')
         c.sp_sub(fn.frame)
         c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))   # cmp sp, x28 (extended register: 31 is sp)
         c.branch('beyond', 'cond', LO)
@@ -719,12 +781,14 @@ class Compiler:
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'):
             self.sequence(fn, k, n, a)
         elif n == 'CALLF':
-            target, args = a[1], [s for r in a[2] for s in S[r]]
+            target = a[1]
+            mine = target == fn.f.index and fn.inv
+            args = [s for r in (fn.call_regs(ins) if mine else a[2]) for s in S[r]]
             g = self.funcs[target]
-            need(len(args) == len(g.params), f'{fn.name}: call of {g.name} with {len(args)} values')
+            need(len(args) == len(g.params if mine else g.all_params), f'{fn.name}: call of {g.name} with {len(args)} values')
             self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
                                for i, s in enumerate(args)])
-            c.bl(f'f{target}')
+            c.bl(f'f{target}-self' if mine else f'f{target}')
             self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
         elif n == 'CALLR':                      # the callee entered where its loop starts (lowering.self_inline)
             args = [x for _, x in fn.resume_pairs(a[2])]

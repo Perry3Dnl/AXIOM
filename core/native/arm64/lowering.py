@@ -167,6 +167,7 @@ class Lowered:
         self.resume = None
         if self.rotate():
             self.cleanup()
+        self.invariant = self.recursion_invariants()
         self.self_inline()
         self.loop_release()
 
@@ -386,6 +387,23 @@ class Lowered:
             return True
         return False
 
+    def recursion_invariants(self):
+        """Parameters every self-call passes on unchanged (and the function never sets): the same value
+        in every frame of the recursion, so it lives in one global word instead of a register saved,
+        restored and passed at every level (bytecode_native: the entry stores it, self-calls skip it)."""
+        me = self.f.index
+        sites = [i for i in self.code if i.name == 'CALLF' and i.a[1] == me]
+        if not sites or self.flagged:
+            return set()
+        d = self.defs()
+        out = set()
+        for q, p in enumerate(self.param_regs):
+            if d.get(p) or self.K.get(p) not in (F.I, F.B):
+                continue
+            if all(len(i.a[2]) == len(self.param_regs) and i.a[2][q] == p for i in sites):
+                out.add(p)
+        return out
+
     def self_inline(self):
         """A recursive call's first steps, up to the loop that does the work, copied into the caller:
         a call that ends there (a leaf, a dead end) is no call at all. Where the copy reaches that loop,
@@ -430,10 +448,13 @@ class Lowered:
                 continue
             ren = {}
             for r in regs:
+                if r in self.invariant:
+                    ren[r] = r                # the same value in the copy: read where it lives
+                    continue
                 ren[r] = self.nreg
                 self.K[self.nreg] = self.K[r]
                 self.nreg += 1
-            body = [Ins('MOVE', [ren[p], x]) for p, x in zip(self.param_regs, i.a[2])]
+            body = [Ins('MOVE', [ren[p], x]) for p, x in zip(self.param_regs, i.a[2]) if ren[p] != x]
             mark = None
             if heavy:
                 # sequences the copy makes die where the callee would have returned

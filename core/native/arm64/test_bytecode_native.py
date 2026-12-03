@@ -47,6 +47,12 @@ TARGETED = [
   n == 0 ? true -> (need k < 3 !Range; k) | false -> (
     s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + v(n - 1, k + 1)}, {i: 0, t: 0}, 5);
     s.t)''', 'v(4, 0)', 1),
+    # recursion invariants in global words: re-entered with other values through another function
+    ('invariant-reenter', '''r(a:I, n:N) : I =
+  n == 0 ? true -> a | false -> (
+    s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + r(a, n - 1) * 3 + q(a, n - 1)}, {i: 0, t: 0}, 5);
+    s.t - a)
+q(a:I, n:N) : I = n == 0 ? true -> 1 | false -> r(a + 7, n - 1)''', 'r(5, 6)', 0),
     ('add-edge', 'f(a:I, b:I) : I = a + b', f'f({BIG - 1}, 1)', None),
     # loop counters: x <= b at the start and the exit x == b prove x + 1 fits; without that it stays checked
     ('counter-to-max', 'f(a:I, b:I) : I = (need a <= b !Range; until(x -> x == b, x -> x + 1, a, 100))',
