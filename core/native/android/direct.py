@@ -26,6 +26,10 @@ WRITE=520                # frame the render thread draws into (render thread onl
 SHOWN=528                # frame the main thread shows (main thread only)
 HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
 POSTS,SECOND=832,840     # frames shown and start of the current second (main thread only)
+# Pointer while a finger is down (main writes, render reads): position (x low 32 bits, y high 32 bits),
+# number of finger-downs so far, a sequence number moved on with release order after both, and the
+# sequence number the render thread has handled. Only the newest position matters, so nothing queues.
+POINTER,GESTURES,MOVED,SEEN=848,856,864,872
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
@@ -231,6 +235,11 @@ def platform(c):
     c.mark(full); c.emit(0xd65f03c0)
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
+    # The newest pointer position first (if it moved since the last step), then queued taps in order.
+    nomove=c.unique(); c.imm(10,19,MOVED); ldar(c,11,10); c.ld(12,19,SEEN); c.cmp(11,12); c.branch(nomove,"cond",0)
+    c.st(11,19,SEEN); c.ld(9,19,POINTER); c.emit(0x93407c00|(9<<5)|0)     # sxtw x0,w9
+    c.emit(0x9340fc00|(32<<16)|(9<<5)|1)                                  # asr x1,x9,#32
+    c.ld(2,19,GESTURES); c.call("axiom:ui_move"); c.mark(nomove)
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
     c.mov(12,15); c.op("and",13,21,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,19)
     c.ld(0,13,RING); c.ld(1,13,RING+8); c.call("axiom:ui_touch")
@@ -288,11 +297,19 @@ def platform(c):
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
     c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9); c.cmpi(0,1); c.branch(finish,"cond",1)
+    # Action: 0 down, 1 up (a tap, queued for ui_touch), 2 move. Down and move update the pointer for ui_move.
+    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",23,0,9); c.cmpi(23,2); c.branch(finish,"cond",8)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
-    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("queue_touch"); c.mov(20,1)
+    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9)
+    tap=c.unique(); c.cmpi(23,1); c.branch(tap,"cond",0)
+    nodown=c.unique(); c.branch(nodown,"nonzero",23); c.ld(9,19,GESTURES); c.imm(9,9,1); c.st(9,19,GESTURES); c.mark(nodown)
+    c.emit(0xd3407c09)                                                    # ubfx x9,x0,#0,#32
+    c.emit(0xd3607c2a)                                                    # lsl x10,x1,#32
+    c.emit(0xaa0a0129); c.st(9,19,POINTER)                                # orr x9,x9,x10
+    c.ld(10,19,MOVED); c.imm(10,10,1); c.imm(11,19,MOVED); stlr(c,10,11); c.mov(20,1); c.branch(finish)
+    c.mark(tap); c.call("queue_touch"); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
     # Destroy: move the generation on and wake the render thread so that it exits.
@@ -345,6 +362,7 @@ class ScalarCompiler:
             self.defs[d.name]=d
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,2],"UI entry arity")
+        require("ui_move" not in self.defs or len(self.defs["ui_move"].params)==3,"ui_move(x,y,gesture) takes 3 values")
         self.graph={n:set() for n in self.defs}
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
@@ -433,6 +451,8 @@ class ScalarCompiler:
             env={}
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
             self.body(d.body,env); c.leave(4080)
+        if "ui_move" not in self.defs:                                     # optional entry: no drag handling
+            c.mark("axiom:ui_move"); c.mov(0,0); c.emit(0xd65f03c0)
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})

@@ -147,6 +147,19 @@ class NativeTests(unittest.TestCase):
             m.call("frame_callback",t); t+=8333333
         m.clock+=2000000000; m.call("frame_callback",t)
         self.assertEqual(m.get(14),120); self.assertEqual(m.get(10),0)
+    def test_pointer_moves_reach_ui_move(self):
+        src=("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = native_set(20,x)\n"
+             "ui_move(x:I,y:I,g:I) =\n  a = native_set(21,x);\n  b = native_set(22,y);\n  c = native_set(23,g);\n  native_set(24,native_get(24)+1)\n")
+        m=Machine(src)
+        def pointer(x,y,g,seq):
+            m.uc.mem_write(m.state+POINTER,struct.pack("<Q",((y&0xffffffff)<<32)|(x&0xffffffff)))
+            m.uc.mem_write(m.state+GESTURES,struct.pack("<Q",g)); m.uc.mem_write(m.state+MOVED,struct.pack("<Q",seq))
+        pointer(37,-5,2,1); m.call("render_step")
+        self.assertEqual([m.get(i) for i in (21,23,24)],[37,2,1]); self.assertEqual(m.get(22),(-5)&((1<<64)-1))
+        m.call("render_step"); self.assertEqual(m.get(24),1)            # no new position: not called again
+        pointer(150,90,2,2); m.call("queue_touch",11,12); m.call("render_step")
+        self.assertEqual([m.get(i) for i in (21,22,24,20)],[150,90,2,11])
+        m=Machine(APP); m.call("axiom:ui_init"); pointer(1,1,1,1); m.call("render_step"); self.assertFalse(m.fault)   # no ui_move: ignored
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
