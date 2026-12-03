@@ -1,6 +1,6 @@
 # Android front end. Physics source is core/physics/dddb/dynamic.axc.
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
-ui_init() = init_scene(2400,4800,640)
+ui_init() = init_scene(2400,9600,640)
 ui_touch(x:I,y:I,phase:I) =
   spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
   bx=native_get(0); boat_y=native_get(1)//16;
@@ -38,7 +38,8 @@ num(n:I,x:I,y:I) =
     d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
     letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
 
-draw_particle(i:I) =
+draw_particle(i:I) = particle_idle(i)==1 ? true -> 0 | false -> paint_particle(i)
+paint_particle(i:I) =
   colour=i<air_n() ? true -> rgba(170,202,225) | false -> (
     i<fluid_n() ? true -> rgba(60,196,240) | false -> rgba(244,178,91));
   native_fill(clamp(px(i)//16,0,509),clamp(py(i)//16,0,893),3,3,colour)
