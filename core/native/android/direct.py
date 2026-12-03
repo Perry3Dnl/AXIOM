@@ -22,6 +22,7 @@ def set_frame(w,h):
 FRAMES=3
 TOUCH_EVENTS=False
 FPS_CAP=0
+BUFFER_WORDS=0
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
 WRITE=520                # frame the render thread draws into (render thread only)
@@ -134,6 +135,15 @@ def platform(c):
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.ld(0,9); c.emit(0xd65f03c0)
     c.mark("native_set"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.st(1,9); c.mov(0,0); c.emit(0xd65f03c0)
+    # Optional persistent signed-int64 scratch buffer, indexed by AXIOM source.
+    # No physics, layout, or particle semantics in the platform adapter.
+    if BUFFER_WORDS:
+        for name in ("native_load","native_store"):
+            c.mark(name); c.mov(10,BUFFER_WORDS); c.cmp(0,10); c.branch("native_fault","cond",2)
+            c.adr(9,"buffer"); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10)
+            if name=="native_load": c.ld(0,9)
+            else: c.st(1,9); c.mov(0,0)
+            c.emit(0xd65f03c0)
     # native_clear fills the AXIOM area only; Android's dirty-rectangle lock keeps the margins.
     c.mark("native_clear"); global_(c,9); c.st(0,9,200); c.reg(4,0); c.mov(0,0); c.mov(1,0); c.mov(2,W); c.mov(3,H); c.branch("native_fill")
     # Fills write AXIOM's own W x H frame at logical resolution; presenting scales it.
@@ -356,7 +366,7 @@ def span(c,ptr,pitch,w,h,colour):
     c.mark(tail); c.op("add",ptr,ptr,pitch); c.imm(h,h,1,True); c.branch(row,"nonzero",h)
     c.mark(end)
 
-CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0}
+CAPS={"native_load":1,"native_store":2,"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0}
 class ScalarCompiler:
     def __init__(self,c,source):
         p=Parser(source); defs,types=p.program()
@@ -442,6 +452,7 @@ class ScalarCompiler:
                 c.op("and" if n.fn=="band" else "lsr",0,9,10)
             else:
                 arity=CAPS.get(n.fn)
+                if n.fn in ("native_load","native_store"): require(BUFFER_WORDS>0,"native buffer not enabled")
                 if arity is None:
                     require(n.fn in self.defs,"unsupported native capability "+n.fn); arity=len(self.defs[n.fn].params); self.graph[self.current].add(n.fn)
                 require(len(n.args)==arity,"native call arity")
@@ -468,7 +479,7 @@ def elf(c):
     # (1 MiB from any instruction to the state and frame labels) is checked when labels resolve.
     global DATA,STATE,FRAME
     grow=4*(len(c.words)+2*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
-    DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192
+    DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192+align(BUFFER_WORDS*8,PAGE)
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
     lib=string("libandroid.so"); log=string("liblog.so"); soname=string("libaxiom_native.so")
@@ -486,7 +497,7 @@ def elf(c):
     rel=bytearray()
     for i,name in enumerate(IMPORTS):
         off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
-    rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME
+    rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME; c.labels["buffer"]=DATA+8192
     dynamic=[(1,lib),(1,log),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
     dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
     dyn_off=DATA+1024
@@ -521,9 +532,10 @@ def elf(c):
 def compile_source(source):
     c=A64(); platform(c); ScalarCompiler(c,source).compile(); return elf(c)
 def main():
-    global TOUCH_EVENTS,FPS_CAP
+    global TOUCH_EVENTS,FPS_CAP,BUFFER_WORDS
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
-    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); a=p.parse_args()
+    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); p.add_argument("--buffer-words",type=int,default=0); a=p.parse_args()
+    require(0<=a.buffer_words<=65536,"native buffer words"); BUFFER_WORDS=a.buffer_words
     require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     image=compile_source(a.source.read_text()); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
