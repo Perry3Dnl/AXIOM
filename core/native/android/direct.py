@@ -20,12 +20,14 @@ def set_frame(w,h):
     require(w%4==0 and 4<=w<=1024 and 4<=h<=1024,"frame: width a multiple of 4, both 4..1024")
     W,H,FRAME_BYTES=w,h,w*h*4
 FRAMES=3
+TOUCH_EVENTS=False
+FPS_CAP=0
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
 WRITE=520                # frame the render thread draws into (render thread only)
 SHOWN=528                # frame the main thread shows (main thread only)
 HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
-POSTS,SECOND=832,840     # frames shown and start of the current second (main thread only)
+POSTS,SECOND=944,952     # frames shown and start of the current second (main thread only)
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
@@ -226,14 +228,18 @@ def platform(c):
     # Touch queue, main thread side: drop the touch when 16 are waiting.
     c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
     full=c.unique(); c.op("sub",13,11,12); c.cmpi(13,16); c.branch(full,"cond",10)
-    c.mov(12,15); c.op("and",13,11,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,9)
-    c.st(0,13,RING); c.st(1,13,RING+8); c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10)
+    c.mov(12,15); c.op("and",13,11,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
+    c.st(0,13,RING); c.st(1,13,RING+8)
+    if TOUCH_EVENTS: c.st(2,13,RING+16)
+    c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10)
     c.mark(full); c.emit(0xd65f03c0)
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
     c.mov(12,15); c.op("and",13,21,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,19)
-    c.ld(0,13,RING); c.ld(1,13,RING+8); c.call("axiom:ui_touch")
+    c.ld(0,13,RING); c.ld(1,13,RING+8)
+    if TOUCH_EVENTS: c.ld(2,13,RING+16)
+    c.call("axiom:ui_touch")
     c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
     c.mark(td); c.call("render"); c.call("publish"); c.leave()
     # The render thread: a raw thread (no C library) that runs only AXIOM code and syscalls.
@@ -243,7 +249,19 @@ def platform(c):
     c.mark(loop); global_(c); c.ld(9,19,GEN); c.cmp(9,28); c.branch(quit,"cond",1)
     c.imm(10,19,24); ldar(c,9,10); c.branch(work,"nonzero",9)
     c.imm(0,19,24); c.mov(1,128); c.mov(2,0); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
-    c.mark(work); c.call("render_step"); c.branch(loop)
+    c.mark(work)
+    if FPS_CAP:
+        # monotonic absolute deadline, render thread only. No spin or catch-up burst.
+        c.call("native_us"); c.reg(24,0)
+    c.call("render_step")
+    if FPS_CAP:
+        c.call("native_us"); c.op("sub",9,0,24); c.mov(10,(1000000+FPS_CAP-1)//FPS_CAP)
+        c.cmp(9,10); c.branch(loop,"cond",10)
+        c.op("sub",9,10,9); c.mov(10,1000); c.op("mul",9,9,10)
+        c.imm(31,31,16,True); c.st(31,31,0); c.st(9,31,8)
+        c.emit(0x910003e0); c.mov(1,0); syscall(c,101)
+        c.imm(31,31,16)
+    c.branch(loop)
     c.mark(quit); c.mov(0,0); syscall(c,93)
     c.mark("wake_render"); global_(c,9); c.imm(0,9,24); c.mov(1,129); c.mov(2,1); syscall(c,98); c.emit(0xd65f03c0)
     # Frames follow the display: Choreographer calls back once per refresh while running.
@@ -288,11 +306,17 @@ def platform(c):
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
     c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9); c.cmpi(0,1); c.branch(finish,"cond",1)
+    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9)
+    if TOUCH_EVENTS:
+        c.reg(23,0); c.cmpi(0,3); c.branch(finish,"cond",8)
+    else:
+        c.cmpi(0,1); c.branch(finish,"cond",1)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
-    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("queue_touch"); c.mov(20,1)
+    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9)
+    if TOUCH_EVENTS: c.reg(2,23)
+    c.call("queue_touch"); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
     # Destroy: move the generation on and wake the render thread so that it exits.
@@ -344,7 +368,7 @@ class ScalarCompiler:
             require(not d.effects and not d.fails and d.ann is None,"annotations unsupported in scalar profile")
             self.defs[d.name]=d
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
-        require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,2],"UI entry arity")
+        require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         self.graph={n:set() for n in self.defs}
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
@@ -497,8 +521,10 @@ def elf(c):
 def compile_source(source):
     c=A64(); platform(c); ScalarCompiler(c,source).compile(); return elf(c)
 def main():
+    global TOUCH_EVENTS,FPS_CAP
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
-    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); a=p.parse_args()
+    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); a=p.parse_args()
+    require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     image=compile_source(a.source.read_text()); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
 if __name__=="__main__": main()
