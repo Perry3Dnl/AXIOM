@@ -1,0 +1,514 @@
+# axs: the AXIOM compiler, written in AXIOM.
+#
+# Stage 0 (docs: core/native/self/README.md). It reads AXIOM source text and writes an AArch64 Linux
+# executable: ELF header, machine code and data, every byte decided here. No Python, C, assembler,
+# linker or libc is involved in turning source into machine code.
+#
+# Input (two lines on standard input): the source path, then the output path.
+#   printf 'prog.axc\nprog.elf\n' | axiom-host axs.axiom
+# The executable is written with >File[path] bytes; mark it executable (chmod +x) to run it.
+#
+# What stage 0 compiles: definitions over integers and Booleans (N, I, U8, B parameters), bindings,
+# need, blocks, matches with literal, name and _ arms, and / or / not, comparisons, + - * // %,
+# band / bor / xor, as N / as U8, direct calls and recursion, and a main of >Out statements whose text
+# is built from literals, enc(Dec, e) and enc(BoolText, e) joined with ++. Anything else is rejected
+# with a message and a line:column, never compiled into something that means something else.
+#
+# Exactness and safety: AXIOM integers are unbounded, here they are 64-bit machine words, so every
+# + - * // and negation checks its result. A result that does not fit stops the program with exit
+# code 3 (beyond this native realization; the engine computes it exactly). AXIOM failures (need,
+# division by zero, as N of a negative value, an N or U8 parameter outside its domain) stop it with
+# exit code 1. The call stack and the value stack are checked at every function entry (exit 3).
+# Output of a >Out is written only once its whole text has been computed.
+#
+# The pipeline: bytes -> tokens (lex) -> stack instructions (parse; one flat list per definition, no
+# tree) -> resolve calls -> machine words (emit) -> ELF bytes (image).
+
+# ============================================================== small helpers
+hexv(b:N) = b <= 57 ? true -> b - 48 | false -> b - 55
+hx(t:Text) = fold(0, enc(Utf8, t), (a, b) -> a * 16 + hexv(b))
+lastt(xs) = need len(xs) >= 1 !Empty; xs[len(xs) - 1]
+le(v:I, n:N) = [band(shr(v, 8 * k), 255) as U8 | k <- 0..n - 1]
+bytes(t:Text) = enc(Utf8, t)
+
+# ============================================================== lexer
+# A token: k kind (0 end, 1 name, 2 integer, 3 text, 4 symbol, 9 bad character), s..e its bytes,
+# v the integer value or the symbol code (one byte c, two bytes a*256+b; the arrow '→' is '->').
+at(bs:Seq[U8], j:N) : N = j < len(bs) ? true -> bs[j] | false -> 0
+isdig(b:N) = b >= 48 and b <= 57
+isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+isalnum(b:N) = isdig(b) or isalpha(b)
+isws(b:N) = b == 32 or b == 9 or b == 10 or b == 13
+skipline(bs:Seq[U8], j:N) : N = until(i -> i >= len(bs) or at(bs, i) == 10, i -> i + 1, j, len(bs) + 1)
+skip(bs:Seq[U8], j:N) : N =
+  until(i -> not (isws(at(bs, i)) or at(bs, i) == 35),
+        i -> (at(bs, i) == 35 ? true -> skipline(bs, i) | false -> i + 1), j, len(bs) + 1)
+namend(bs:Seq[U8], j:N) : N = until(i -> not isalnum(at(bs, i)), i -> i + 1, j, len(bs) + 1)
+digend(bs:Seq[U8], j:N) : N = until(i -> not isdig(at(bs, i)), i -> i + 1, j, len(bs) + 1)
+numval(bs:Seq[U8], s:N, e:N) = fold(0, slice(bs, s, e), (a, d) -> a * 10 + d - 48)
+strend(bs:Seq[U8], j:N) : N =
+  until(i -> i >= len(bs) or at(bs, i) == 34, i -> (at(bs, i) == 92 ? true -> i + 2 | false -> i + 1), j + 1, len(bs) + 1)
+istwo(c:N) = c == 11582 or c == 15405 or c == 11822 or c == 12079 or c == 11051 or c == 15677 or c == 8509 or c == 15421 or c == 15933
+isone(b:N) = len([x | x <- bytes("-+*/%=;(),[]{}:.?|!@<>"), x == b]) > 0
+symtok(bs:Seq[U8], j:N) =
+  c = at(bs, j) * 256 + at(bs, j + 1);
+  at(bs, j) == 226 and at(bs, j + 1) == 134 and at(bs, j + 2) == 146 ? true -> {k: 4, s: j, e: j + 3, v: 11582} | false ->
+  (istwo(c) ? true -> {k: 4, s: j, e: j + 2, v: c} | false ->
+   (isone(at(bs, j)) ? true -> {k: 4, s: j, e: j + 1, v: at(bs, j)} | false -> {k: 9, s: j, e: j + 1, v: 0}))
+strtok(bs:Seq[U8], j:N) =
+  e = strend(bs, j);
+  e >= len(bs) ? true -> {k: 9, s: j, e: len(bs), v: 0} | false -> {k: 3, s: j, e: e + 1, v: 0}
+tok(bs:Seq[U8], j0:N) =
+  j = skip(bs, j0); b = at(bs, j);
+  j >= len(bs) ? true -> {k: 0, s: j, e: j, v: 0} | false ->
+  (isalpha(b) ? true -> {k: 1, s: j, e: namend(bs, j), v: 0} | false ->
+   (isdig(b) ? true -> (e = digend(bs, j); {k: 2, s: j, e: e, v: numval(bs, j, e)}) | false ->
+    (b == 34 ? true -> strtok(bs, j) | false -> symtok(bs, j))))
+lex(bs:Seq[U8]) =
+  ts = grow(ts -> lastt(ts).k == 0, ts -> tok(bs, lastt(ts).e), [{k: 5, s: 0, e: 0, v: 0}], len(bs) + 2);
+  slice(ts, 1, len(ts))
+
+# ============================================================== stack instructions
+# {o, a, b}. o: 1 CONST a · 2 LOAD slot a · 3 STORE slot a · 4 POP · 5 ADD · 6 SUB · 7 MUL · 8 DIV (//)
+# 9 MOD (%) · 10 NEG · 11 CMP condition a · 12 NOT · 13 BAND · 14 BOR · 15 XOR · 16 JMP label a
+# 17 JF label a (pop, jump if false) · 18 JT label a · 19 LABEL a · 20 CALL (name token a, then
+# entry label a after resolve) with b arguments · 21 RET · 22 FAIL · 23 CHKN · 24 CHKU8 (top of stack)
+# 25 OUTB (start a text) · 26 PUTLIT (text token a) · 27 PUTDEC · 28 PUTBOOL · 29 OUTE (write the text,
+# push the unit value) · 30 ERR (token a, message b) · 31 ENTER (a parameters, b slots)
+# 32 PCHKN slot a · 33 PCHKU8 slot a.
+# Conditions are AArch64's: EQ 0, NE 1, GE 10, LT 11, GT 12, LE 13.
+Op = {o:N, a:I, b:I}
+op(o:N, a:I, b:I) : Op = {o: o, a: a, b: b}
+
+# ============================================================== parser
+# c = {bs, ts}: the source bytes and tokens. sc: the names in scope, as token indexes; a name's slot is
+# its position (the last one wins). A parse result is {p: next token, l: next free label, code}.
+# Every parse function takes d, a depth allowance that each nested call lowers (the measure that
+# proves the recursion ends); an error records ERR and jumps to the end token, so parsing stops.
+R = {p:N, l:N, code:Seq[Op]}
+tk(c, i:N) = i < len(c.ts) ? true -> c.ts[i] | false -> {k: 0, s: 0, e: 0, v: 0}
+eofi(c) : N = len(c.ts) ? 0 -> 0 | n -> n - 1
+issym(c, i:N, code:I) = (t = tk(c, i); t.k == 4 and t.v == code)
+isname(c, i:N) = tk(c, i).k == 1
+word(c, i:N) = (t = tk(c, i); slice(c.bs, t.s, t.e))
+iskw(c, i:N, w:Text) = tk(c, i).k == 1 and word(c, i) == bytes(w)
+iskeyword(c, i:N) =
+  iskw(c, i, "need") or iskw(c, i, "and") or iskw(c, i, "or") or iskw(c, i, "not") or iskw(c, i, "true") or
+  iskw(c, i, "false") or iskw(c, i, "as") or iskw(c, i, "by")
+isvar(c, i:N) = isname(c, i) and not iskeyword(c, i)
+res(p:N, l:N, code) = {p: p, l: l, code: code}
+bad(c, p:N, l:N, m:N) = {p: eofi(c), l: l, code: [op(30, p, m)]}
+# Where name token t is in scope: its slot, or -1.
+slotof(c, sc, t:N) : I =
+  w = word(c, t);
+  hits = [i | i <- 0..len(sc) - 1, word(c, sc[i]) == w];
+  len(hits) == 0 ? true -> 0 - 1 | false -> lastt(hits)
+islam(c, p:N) = isname(c, p) and issym(c, p + 1, 11582)
+
+expr(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  islam(c, p) ? true -> bad(c, p, l, 3) | false ->
+  (e = or_(d - 1, c, sc, p, l);
+   issym(c, e.p, 63) ? true -> match(d - 1, c, sc, e) | false -> e)
+exprna(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  islam(c, p) ? true -> bad(c, p, l, 3) | false -> or_(d - 1, c, sc, p, l)
+
+# e ? arm | arm ...: the subject goes to slot len(sc); each literal arm tests it and jumps on.
+match(d:N, c, sc, e) : R =
+  need d >= 1 !Bound;
+  s = len(sc); lend = e.l;
+  a = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend);
+  res(a.p, a.l, e.code ++ [op(3, s, 0)] ++ a.code ++ [op(22, 2, 0), op(19, lend, 0)])
+# A pattern: {k: 0 literal value v, 1 name, 2 '_', 9 none; n tokens}.
+pat(c, p:N) =
+  t = tk(c, p);
+  t.k == 2 ? true -> {k: 0, v: t.v, n: 1} | false ->
+  (issym(c, p, 45) and tk(c, p + 1).k == 2 ? true -> {k: 0, v: 0 - tk(c, p + 1).v, n: 2} | false ->
+   (iskw(c, p, "true") ? true -> {k: 0, v: 1, n: 1} | false ->
+    (iskw(c, p, "false") ? true -> {k: 0, v: 0, n: 1} | false ->
+     (isname(c, p) and word(c, p) == bytes("_") ? true -> {k: 2, v: 0, n: 1} | false ->
+      (isvar(c, p) ? true -> {k: 1, v: 0, n: 1} | false -> {k: 9, v: 0, n: 0})))))
+armfollows(c, p:N) =
+  k = issym(c, p + 1, 33) ? true -> 3 | false -> (issym(c, p + 1, 45) and tk(c, p + 2).k == 2 ? true -> 3 | false -> 2);
+  issym(c, p + k, 11582)
+arms(d:N, c, sc, s:N, p:N, l:N, lend:N) : R =
+  need d >= 1 !Bound;
+  pt = pat(c, p); q = p + pt.n;
+  pt.k == 9 ? true -> bad(c, p, l, 4) | false ->
+  (issym(c, q, 11582) ? false -> bad(c, q, l, 5) | true ->
+   (nm = (pt.k == 1 ? true -> p | false -> q);
+    b = exprna(d - 1, c, sc ++ [nm], q + 1, l + 1);
+    test = (pt.k == 0 ? true -> [op(2, s, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)] | false -> []);
+    code = test ++ b.code ++ [op(16, lend, 0), op(19, l, 0)];
+    issym(c, b.p, 124) and armfollows(c, b.p) ? false -> res(b.p, b.l, code) | true ->
+    (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend); res(r.p, r.l, code ++ r.code))))
+
+or_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  orrest(d - 1, c, sc, and_(d - 1, c, sc, p, l))
+orrest(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  iskw(c, a.p, "or") ? false -> a | true ->
+  (b = and_(d - 1, c, sc, a.p + 1, a.l + 2);
+   orrest(d - 1, c, sc, res(b.p, b.l, a.code ++ [op(18, a.l, 0)] ++ b.code ++
+                     [op(16, a.l + 1, 0), op(19, a.l, 0), op(1, 1, 0), op(19, a.l + 1, 0)])))
+and_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  andrest(d - 1, c, sc, not_(d - 1, c, sc, p, l))
+andrest(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  iskw(c, a.p, "and") ? false -> a | true ->
+  (b = not_(d - 1, c, sc, a.p + 1, a.l + 2);
+   andrest(d - 1, c, sc, res(b.p, b.l, a.code ++ [op(17, a.l, 0)] ++ b.code ++
+                      [op(16, a.l + 1, 0), op(19, a.l, 0), op(1, 0, 0), op(19, a.l + 1, 0)])))
+not_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  iskw(c, p, "not") ? true -> (a = not_(d - 1, c, sc, p + 1, l); res(a.p, a.l, a.code ++ [op(12, 0, 0)])) | false ->
+  cmp(d - 1, c, sc, p, l)
+cmpcond(c, p:N) : I =
+  issym(c, p, 15677) ? true -> 0 | false -> (issym(c, p, 8509) ? true -> 1 | false ->
+  (issym(c, p, 15421) ? true -> 13 | false -> (issym(c, p, 15933) ? true -> 10 | false ->
+  (issym(c, p, 60) ? true -> 11 | false -> (issym(c, p, 62) ? true -> 12 | false -> 0 - 1)))))
+cmp(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  a = add(d - 1, c, sc, p, l);
+  issym(c, a.p, 11822) ? true -> bad(c, a.p, a.l, 15) | false ->
+  (cc = cmpcond(c, a.p);
+   cc < 0 ? true -> a | false ->
+   (b = add(d - 1, c, sc, a.p + 1, a.l); res(b.p, b.l, a.code ++ b.code ++ [op(11, cc, 0)])))
+addop(c, p:N) : N = issym(c, p, 43) ? true -> 5 | false -> (issym(c, p, 45) ? true -> 6 | false -> 0)
+add(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  addrest(d - 1, c, sc, mul(d - 1, c, sc, p, l))
+addrest(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  issym(c, a.p, 11051) ? true -> bad(c, a.p, a.l, 12) | false ->
+  (o = addop(c, a.p);
+   o == 0 ? true -> a | false ->
+   (b = mul(d - 1, c, sc, a.p + 1, a.l); addrest(d - 1, c, sc, res(b.p, b.l, a.code ++ b.code ++ [op(o, 0, 0)]))))
+mulop(c, p:N) : N =
+  issym(c, p, 42) ? true -> 7 | false -> (issym(c, p, 12079) ? true -> 8 | false -> (issym(c, p, 37) ? true -> 9 | false -> 0))
+mul(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  mulrest(d - 1, c, sc, unary(d - 1, c, sc, p, l))
+mulrest(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  issym(c, a.p, 47) ? true -> bad(c, a.p, a.l, 15) | false ->
+  (o = mulop(c, a.p);
+   o == 0 ? true -> a | false ->
+   (b = unary(d - 1, c, sc, a.p + 1, a.l); mulrest(d - 1, c, sc, res(b.p, b.l, a.code ++ b.code ++ [op(o, 0, 0)]))))
+big() = 9223372036854775807
+unary(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  issym(c, p, 45) ? false -> postfix(d - 1, c, sc, primary(d - 1, c, sc, p, l)) | true ->
+  (tk(c, p + 1).k == 2 ? true ->
+     (v = tk(c, p + 1).v; v > big() + 1 ? true -> bad(c, p + 1, l, 13) | false ->
+      postfix(d - 1, c, sc, res(p + 2, l, [op(1, 0 - v, 0)])))
+   | false -> (a = unary(d - 1, c, sc, p + 1, l); res(a.p, a.l, a.code ++ [op(10, 0, 0)])))
+postfix(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  issym(c, a.p, 46) or issym(c, a.p, 91) ? true -> bad(c, a.p, a.l, 15) | false ->
+  (iskw(c, a.p, "as") or (issym(c, a.p, 58) and isname(c, a.p + 1)) ? false -> a | true ->
+   (t = a.p + 1;
+    ck = (iskw(c, t, "N") ? true -> [op(23, 0, 0)] | false -> (iskw(c, t, "U8") ? true -> [op(24, 0, 0)] | false -> []));
+    iskw(c, t, "N") or iskw(c, t, "U8") or iskw(c, t, "I") or iskw(c, t, "B") ? false -> bad(c, t, a.l, 21) | true ->
+    postfix(d - 1, c, sc, res(t + 1, a.l, a.code ++ ck))))
+builtin(c, t:N) : N =
+  iskw(c, t, "band") ? true -> 13 | false -> (iskw(c, t, "bor") ? true -> 14 | false -> (iskw(c, t, "xor") ? true -> 15 | false -> 0))
+primary(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  t = tk(c, p);
+  t.k == 2 ? true -> (t.v > big() ? true -> bad(c, p, l, 13) | false -> res(p + 1, l, [op(1, t.v, 0)])) | false ->
+  (iskw(c, p, "true") ? true -> res(p + 1, l, [op(1, 1, 0)]) | false ->
+  (iskw(c, p, "false") ? true -> res(p + 1, l, [op(1, 0, 0)]) | false ->
+  (issym(c, p, 40) ? true -> (b = body(d - 1, c, sc, p + 1, l);
+                              issym(c, b.p, 41) ? true -> res(b.p + 1, b.l, b.code) | false -> bad(c, b.p, b.l, 7)) | false ->
+  (issym(c, p, 62) ? true -> write(d - 1, c, sc, p, l) | false ->
+  (iskw(c, p, "enc") or iskw(c, p, "dec") ? true -> bad(c, p, l, 12) | false ->
+  (isvar(c, p) and issym(c, p + 1, 40) ? true ->
+     (issym(c, p + 2, 41) ? true -> res(p + 3, l, [op(20, p, 0)]) | false -> args(d - 1, c, sc, p, p + 2, l, 0)) | false ->
+  (isvar(c, p) ? true -> (s = slotof(c, sc, p); s < 0 ? true -> res(p + 1, l, [op(20, p, 0)]) | false -> res(p + 1, l, [op(2, s, 0)]))
+   | false -> bad(c, p, l, 2))))))))
+# Arguments of the call of name token f, k of them parsed so far.
+args(d:N, c, sc, f:N, p:N, l:N, k:N) : R =
+  need d >= 1 !Bound;
+  e = expr(d - 1, c, sc, p, l);
+  issym(c, e.p, 44) ? true -> (r = args(d - 1, c, sc, f, e.p + 1, e.l, k + 1); res(r.p, r.l, e.code ++ r.code)) | false ->
+  (issym(c, e.p, 41) ? false -> bad(c, e.p, e.l, 7) | true ->
+   (bi = builtin(c, f);
+    bi > 0 and k + 1 == 2 ? true -> res(e.p + 1, e.l, e.code ++ [op(bi, 0, 0)]) | false ->
+    res(e.p + 1, e.l, e.code ++ [op(20, f, k + 1)])))
+
+# >Out text: the text is built in the output buffer piece by piece and written at the end.
+write(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  iskw(c, p + 1, "Out") ? false -> bad(c, p, l, 11) | true ->
+  (t = text(d - 1, c, sc, p + 2, l); res(t.p, t.l, [op(25, 0, 0)] ++ t.code ++ [op(29, 0, 0)]))
+text(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  a = piece(d - 1, c, sc, p, l);
+  issym(c, a.p, 11051) ? false -> a | true -> (b = text(d - 1, c, sc, a.p + 1, a.l); res(b.p, b.l, a.code ++ b.code))
+piece(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  tk(c, p).k == 3 ? true -> res(p + 1, l, [op(26, p, 0)]) | false ->
+  (issym(c, p, 40) ? true -> (t = text(d - 1, c, sc, p + 1, l); issym(c, t.p, 41) ? true -> res(t.p + 1, t.l, t.code) | false -> bad(c, t.p, t.l, 7)) | false ->
+  (iskw(c, p, "enc") and issym(c, p + 1, 40) and issym(c, p + 3, 44) and (iskw(c, p + 2, "Dec") or iskw(c, p + 2, "BoolText")) ? false -> bad(c, p, l, 12) | true ->
+   (e = expr(d - 1, c, sc, p + 4, l);
+    pr = (iskw(c, p + 2, "Dec") ? true -> 27 | false -> 28);
+    issym(c, e.p, 41) ? true -> res(e.p + 1, e.l, e.code ++ [op(pr, 0, 0)]) | false -> bad(c, e.p, e.l, 7))))
+
+# A body: items separated by ';' (need, binding, expression); its value is the last expression's.
+body(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  iskw(c, p, "need") ? true ->
+    (e = expr(d - 1, c, sc, p + 1, l);
+     issym(c, e.p, 33) and isname(c, e.p + 1) ? false -> bad(c, e.p, e.l, 10) | true ->
+     (issym(c, e.p + 2, 59) ? false -> bad(c, e.p + 2, e.l, 9) | true ->
+      (r = body(d - 1, c, sc, e.p + 3, e.l + 1);
+       res(r.p, r.l, e.code ++ [op(18, e.l, 0), op(22, 1, 0), op(19, e.l, 0)] ++ r.code)))) | false ->
+  (isvar(c, p) and issym(c, p + 1, 61) ? true ->
+    (e = expr(d - 1, c, sc, p + 2, l);
+     issym(c, e.p, 59) ? false -> bad(c, e.p, e.l, 9) | true ->
+     (r = body(d - 1, c, sc ++ [p], e.p + 1, e.l); res(r.p, r.l, e.code ++ [op(3, len(sc), 0)] ++ r.code))) | false ->
+   (e = expr(d - 1, c, sc, p, l);
+    issym(c, e.p, 59) ? false -> e | true ->
+    (r = body(d - 1, c, sc, e.p + 1, e.l); res(r.p, r.l, e.code ++ [op(4, 0, 0)] ++ r.code))))
+
+# Parameters: name or name:T with T one of N, U8, I, B. N and U8 are checked on entry.
+params(d:N, c, p:N, sc, chk) =
+  need d >= 1 !Bound;
+  issym(c, p, 41) ? true -> {p: p + 1, sc: sc, chk: chk} | false ->
+  (isvar(c, p) ? false -> {p: eofi(c), sc: sc, chk: chk ++ [op(30, p, 6)]} | true ->
+   (typed = issym(c, p + 1, 58);
+    q = (typed ? true -> p + 3 | false -> p + 1);
+    tn = p + 2;
+    okt = not typed or iskw(c, tn, "N") or iskw(c, tn, "U8") or iskw(c, tn, "I") or iskw(c, tn, "B");
+    ck = (typed and iskw(c, tn, "N") ? true -> [op(32, len(sc), 0)] | false ->
+          (typed and iskw(c, tn, "U8") ? true -> [op(33, len(sc), 0)] | false -> []));
+    okt ? false -> {p: eofi(c), sc: sc, chk: chk ++ [op(30, tn, 14)]} | true ->
+    (issym(c, q, 44) ? true -> params(d - 1, c, q + 1, sc ++ [p], chk ++ ck) | false ->
+     (issym(c, q, 41) ? true -> {p: q + 1, sc: sc ++ [p], chk: chk ++ ck} | false ->
+      {p: eofi(c), sc: sc, chk: chk ++ [op(30, q, 7)]}))))
+nslots(np:N, code) : I = fold(np, code, (m, o) -> (o.o == 3 and o.a + 1 > m ? true -> o.a + 1 | false -> m))
+# One definition: {name token, np parameters, entry label, code, p, l}.
+def_(c, p:N, l:N) =
+  isvar(c, p) ? false -> {name: p, np: 0, entry: l, code: [op(30, p, 6)], p: eofi(c), l: l} | true ->
+  (ps = (issym(c, p + 1, 40) ? true -> params(len(c.ts) + 1, c, p + 2, [], []) | false -> {p: p + 1, sc: [], chk: []});
+   q = ps.p;
+   ann = issym(c, q, 58) and isname(c, q + 1);
+   rc = (ann and iskw(c, q + 1, "N") ? true -> [op(23, 0, 0)] | false -> (ann and iskw(c, q + 1, "U8") ? true -> [op(24, 0, 0)] | false -> []));
+   bq = (ann ? true -> q + 2 | false -> q);
+   issym(c, bq, 61) ? false -> {name: p, np: 0, entry: l, code: ps.chk ++ [op(30, bq, 8)], p: eofi(c), l: l} | true ->
+   (b = body(16 * len(c.ts) + 64, c, ps.sc, bq + 1, l + 1);
+    np = len(ps.sc);
+    {name: p, np: np, entry: l, code: [op(19, l, 0), op(31, np, nslots(np, b.code))] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, 0)],
+     p: b.p, l: b.l}))
+defs(c) =
+  d0 = {name: 0, np: 0, entry: 0, code: [op(19, 0, 0)], p: 0, l: 0};
+  ds = grow(ds -> tk(c, lastt(ds).p).k == 0, ds -> def_(c, lastt(ds).p, lastt(ds).l), [d0], len(c.ts) + 1);
+  slice(ds, 1, len(ds))
+
+# ============================================================== checks and call resolution
+findef(c, ds, t:N) : I =
+  w = word(c, t);
+  hits = [i | i <- 0..len(ds) - 1, word(c, ds[i].name) == w];
+  len(hits) == 0 ? true -> 0 - 1 | false -> hits[0]
+resolve(c, ds, o) =
+  o.o != 20 ? true -> o | false ->
+  (i = findef(c, ds, o.a as N);
+   i < 0 ? true -> op(30, o.a, 16) | false ->
+   (df = ds[i as N]; df.np != o.b ? true -> op(30, o.a, 17) | false -> op(20, df.entry, o.b)))
+# Rules this stage checks itself: one main, >Out only in main, slots within reach of one load.
+rules(c, ds) =
+  mains = [i | i <- 0..len(ds) - 1, word(c, ds[i].name) == bytes("main")];
+  outs = [op(30, df.name, 18) | df <- ds, word(c, df.name) != bytes("main"), len([o | o <- df.code, o.o == 25]) > 0];
+  wide = [op(30, df.name, 19) | df <- ds, o <- df.code, o.o == 31, o.b > 4000];
+  (len(mains) == 0 ? true -> [op(30, 0, 20)] | false -> []) ++ outs ++ wide
+
+# ============================================================== machine words
+# Instruction encodings (AArch64). r = register numbers; offsets are in instruction words.
+movz(d:N, imm:I, hw:N) = hx("D2800000") + hw * 2097152 + imm * 32 + d
+movk(d:N, imm:I, hw:N) = hx("F2800000") + hw * 2097152 + imm * 32 + d
+imm64(d:N, v:I) = [movz(d, band(v, 65535), 0), movk(d, band(shr(v, 16), 65535), 1),
+                   movk(d, band(shr(v, 32), 65535), 2), movk(d, band(shr(v, 48), 65535), 3)]
+b_(from:I, to:I) = hx("14000000") + band(to - from, 67108863)
+bl(from:I, to:I) = hx("94000000") + band(to - from, 67108863)
+bc(cond:N, from:I, to:I) = hx("54000000") + band(to - from, 524287) * 32 + cond
+cbz(t:N, from:I, to:I) = hx("B4000000") + band(to - from, 524287) * 32 + t
+cbnz(t:N, from:I, to:I) = hx("B5000000") + band(to - from, 524287) * 32 + t
+push0() = hx("F8008780")           # str x0, [x28], #8
+pop(t:N) = hx("F85F8F80") + t      # ldr xt, [x28, #-8]!
+svc() = hx("D4000001")
+ret() = hx("D65F03C0")
+nop() = hx("D503201F")
+
+# Fixed places. The executable is mapped at 0x400000: headers, then code from 0x400100, then data
+# ("truefalse" and the text literals). Writable memory (no file bytes) at 0x10000000: the output
+# buffer (1 MiB and scratch for digits), then the value stack (64 MiB, the last MiB kept free so a
+# function's temporaries always fit).
+base() = hx("400000")
+codeat() = hx("400100")
+bss() = hx("10000000")
+outcap() = hx("100000")
+evalat() = hx("10200000")
+evalend() = hx("14200000")
+# Runtime routines, at fixed word positions after _start.
+rfail() = 18
+rbeyond() = 21
+rputlit() = 24
+rputdec() = 36
+rflush() = 67
+rdivmod() = 80
+rputbool() = 100
+prelen() = 113
+
+# _start and the runtime, written as machine words. g = {main: word of main, ro: address of data}.
+prelude(g) =
+  [hx("910003FA"), hx("D15C035A")] ++                     # x26 = sp - 7 MiB: the call stack floor
+  imm64(19, bss()) ++ imm64(28, evalat()) ++ imm64(25, evalend() - outcap()) ++
+  [bl(14, g.main), movz(0, 0, 0), movz(8, 93, 0), svc()] ++   # main, then exit(0)
+  [movz(0, 1, 0), movz(8, 93, 0), svc()] ++                     # 18 fail: exit(1)
+  [movz(0, 3, 0), movz(8, 93, 0), svc()] ++                     # 21 beyond: exit(3)
+  # 24 putlit: copy x2 bytes from x1 to the buffer
+  [hx("8B0202A9"), hx("D2A0020A"), hx("EB0A013F"), bc(8, 27, rbeyond()), hx("8B15026A"), hx("AA0903F5"),
+   hx("B40000A2"), hx("38401423"), hx("38001543"), hx("D1000442"), hx("17FFFFFC"), ret()] ++
+  # 36 putdec: x0 in decimal; digits from the negative side, so the smallest value has no special case
+  [hx("910062A9"), hx("D2A0020A"), hx("EB0A013F"), bc(8, 39, rbeyond()), hx("8B15026A"), hx("F100001F"),
+   hx("540000AA"), movz(3, 45, 0), hx("38001543"), hx("AA0003E4"), hx("14000002"), hx("CB0003E4"),
+   movz(12, 10, 0), movz(13, 48, 0), hx("D2A0020B"), hx("9101016B"), hx("8B0B026B"), hx("AA0B03EE"),
+   hx("9ACC0C85"), hx("9B0C90A6"), hx("CB0601A6"), hx("381FFD66"), hx("AA0503E4"), hx("B5FFFF64"),
+   hx("EB0E017F"), hx("54000080"), hx("38401563"), hx("38001543"), hx("17FFFFFC"), hx("CB130155"), ret()] ++
+  # 67 flush: write(x21, 1, buffer) until all is written; a failed write is !Io
+  [hx("AA1303E1"), hx("AA1503E2"), hx("B4000122"), movz(0, 1, 0), movz(8, 64, 0), svc(), hx("F100001F"),
+   bc(13, 74, rfail()), hx("8B000021"), hx("CB000042"), hx("17FFFFF8"), movz(21, 0, 0), ret()] ++
+  # 80 divmod: x0 // x1 and x0 % x1, Euclidean (0 <= r < |b|); b = 0 is !Div0, min // -1 is beyond
+  [cbz(1, 80, rfail()), hx("B100043F"), hx("54000081"), hx("EB0003E9"), bc(6, 84, rbeyond()), nop(),
+   hx("9AC10C02"), hx("9B018043"), hx("F100007F"), hx("5400010A"), hx("F100003F"), hx("5400008B"),
+   hx("D1000442"), hx("8B010063"), hx("14000003"), hx("91000442"), hx("CB010063"), hx("AA0203E0"),
+   hx("AA0303E1"), ret()] ++
+  # 100 putbool: "true" or "false" from the data
+  [cbz(0, 100, 107)] ++ imm64(1, g.ro) ++ [movz(2, 4, 0), b_(106, rputlit())] ++
+  imm64(1, g.ro + 4) ++ [movz(2, 5, 0), b_(112, rputlit())]
+
+# Words of each instruction kind (fixed, so positions are known before encoding).
+size(o) : N =
+  o.o ? 1 -> 5 | 2 -> 2 | 3 -> 2 | 4 -> 1 | 5 -> 5 | 6 -> 5 | 7 -> 8 | 8 -> 4 | 9 -> 4 | 10 -> 4 | 11 -> 5 | 12 -> 3
+      | 13 -> 4 | 14 -> 4 | 15 -> 4 | 16 -> 1 | 17 -> 2 | 18 -> 2 | 19 -> 0 | 20 -> 2 | 21 -> 4 | 22 -> 1 | 23 -> 3
+      | 24 -> 3 | 25 -> 1 | 26 -> 9 | 27 -> 2 | 28 -> 2 | 29 -> 2 | 31 -> 9 | 32 -> 3 | 33 -> 3 | _ -> 0
+
+ldrslot(s:I) = hx("F9400360") + s * 1024      # ldr x0, [x27, #8s]
+strslot(s:I) = hx("F9000360") + s * 1024      # str x0, [x27, #8s]
+# The words of instruction o at word w. g: labels (word of each label), lit (data address per
+# instruction), litlen (length per instruction).
+emit(g, o, w:I, i:N) =
+  o.o ? 1 -> imm64(0, o.a) ++ [push0()]
+      | 2 -> [ldrslot(o.a), push0()]
+      | 3 -> [pop(0), strslot(o.a)]
+      | 4 -> [hx("D100239C")]                                                  # sub x28, x28, #8
+      | 5 -> [pop(1), pop(0), hx("AB010000"), bc(6, w + 3, rbeyond()), push0()]  # adds; b.vs
+      | 6 -> [pop(1), pop(0), hx("EB010000"), bc(6, w + 3, rbeyond()), push0()]  # subs; b.vs
+      | 7 -> [pop(1), pop(0), hx("9B017C02"), hx("9B417C03"), hx("EB82FC7F"), bc(1, w + 5, rbeyond()), hx("AA0203E0"), push0()]
+      | 8 -> [pop(1), pop(0), bl(w + 2, rdivmod()), push0()]
+      | 9 -> [pop(1), pop(0), bl(w + 2, rdivmod()), hx("F8008781")]           # push x1, the remainder
+      | 10 -> [pop(0), hx("EB0003E0"), bc(6, w + 2, rbeyond()), push0()]      # negs; b.vs
+      | 11 -> [pop(1), pop(0), hx("EB01001F"), hx("9A9F07E0") + xor(o.a, 1) * 4096, push0()]   # cmp; cset
+      | 12 -> [pop(0), hx("D2400000"), push0()]                               # eor x0, x0, #1
+      | 13 -> [pop(1), pop(0), hx("8A010000"), push0()]
+      | 14 -> [pop(1), pop(0), hx("AA010000"), push0()]
+      | 15 -> [pop(1), pop(0), hx("CA010000"), push0()]
+      | 16 -> [b_(w, g.lab[o.a as N])]
+      | 17 -> [pop(0), cbz(0, w + 1, g.lab[o.a as N])]
+      | 18 -> [pop(0), cbnz(0, w + 1, g.lab[o.a as N])]
+      | 20 -> [bl(w, g.lab[o.a as N]), push0()]
+      | 21 -> [pop(0), hx("AA1B03FC"), hx("A8C17BFB"), ret()]                # x28 = x27; restore x27, x30
+      | 22 -> [b_(w, rfail())]
+      | 23 -> [hx("F85F8380"), hx("F100001F"), bc(11, w + 2, rfail())]        # top < 0: !Range
+      | 24 -> [hx("F85F8380"), hx("F103FC1F"), bc(8, w + 2, rfail())]         # top > 255 (unsigned): !Range
+      | 25 -> [movz(21, 0, 0)]
+      | 26 -> imm64(1, g.lit[i]) ++ imm64(2, g.litlen[i]) ++ [bl(w + 8, rputlit())]
+      | 27 -> [pop(0), bl(w + 1, rputdec())]
+      | 28 -> [pop(0), bl(w + 1, rputbool())]
+      | 29 -> [bl(w, rflush()), hx("F800879F")]                               # push the unit value
+      | 31 -> [hx("A9BF7BFB"), hx("D100039B") + o.a * 8 * 1024, hx("910003E9"), hx("EB1A013F"), bc(3, w + 4, rbeyond()),
+               movz(9, o.b * 8, 0), hx("8B09037C"), hx("EB19039F"), bc(8, w + 8, rbeyond())]
+      | 32 -> [ldrslot(o.a), hx("F100001F"), bc(11, w + 2, rfail())]
+      | 33 -> [ldrslot(o.a), hx("F103FC1F"), bc(8, w + 2, rfail())]
+      | _ -> []
+
+# A text literal's bytes, escapes decoded.
+escv(b:N) : N = b == 110 ? true -> 10 | false -> (b == 116 ? true -> 9 | false -> b)
+unesc(bs:Seq[U8], s:N, e:N) =
+  r = until(st -> st.i + 1 >= e, st -> (b = at(bs, st.i);
+              b == 92 ? true -> {i: st.i + 2, out: st.out ++ [escv(at(bs, st.i + 1))]} | false -> {i: st.i + 1, out: st.out ++ [b]}),
+            {i: s + 1, out: []}, e + 1);
+  [b as U8 | b <- r.out]
+litof(c, o) = o.o == 26 ? true -> (t = tk(c, o.a as N); unesc(c.bs, t.s, t.e)) | false -> []
+
+# ============================================================== the executable
+# ELF64 header and three program headers: code+data (read, execute), writable memory, stack.
+elfhead(entry:I, filesz:I) =
+  [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] ++ le(2, 2) ++ le(183, 2) ++ le(1, 4) ++ le(entry, 8) ++
+  le(64, 8) ++ le(0, 8) ++ le(0, 4) ++ le(64, 2) ++ le(56, 2) ++ le(3, 2) ++ le(0, 2) ++ le(0, 2) ++ le(0, 2) ++
+  le(1, 4) ++ le(5, 4) ++ le(0, 8) ++ le(base(), 8) ++ le(base(), 8) ++ le(filesz, 8) ++ le(filesz, 8) ++ le(4096, 8) ++
+  le(1, 4) ++ le(6, 4) ++ le(0, 8) ++ le(bss(), 8) ++ le(bss(), 8) ++ le(0, 8) ++ le(evalend() - bss(), 8) ++ le(4096, 8) ++
+  le(1685382481, 4) ++ le(6, 4) ++ le(0, 8) ++ le(0, 8) ++ le(0, 8) ++ le(0, 8) ++ le(0, 8) ++ le(16, 8) ++
+  [0 | i <- 1..24]
+
+image(c, code, mainlab:N, nlab:N) =
+  offs = scan(prelen(), code, (w, o) -> w + size(o));
+  nw = lastt(offs);
+  labs = [i | i <- 0..len(code) - 1, code[i].o == 19];
+  lab = scatter([0 | i <- 0..nlab], labs, (t, i) -> [code[i].a as N], (v, i) -> offs[i]);
+  lits = [litof(c, o) | o <- code];
+  lofs = scan(9, lits, (a, x) -> a + len(x));
+  ro = codeat() + 4 * nw;
+  g = {lab: lab, lit: [ro + x | x <- lofs], litlen: [len(x) | x <- lits], main: lab[mainlab], ro: ro};
+  words = prelude(g) ++ [x | i <- 0..len(code) - 1, x <- emit(g, code[i], offs[i], i)];
+  data = bytes("truefalse") ++ [b | x <- lits, b <- x];
+  filesz = 256 + 4 * len(words) + len(data);
+  [b as U8 | b <- elfhead(codeat(), filesz)] ++ [b | x <- words, b <- le(x, 4)] ++ data
+
+# ============================================================== errors
+message(m:I) =
+  m ? 1 -> "unexpected character" | 2 -> "expected an expression"
+    | 3 -> "function values are not compiled by this stage yet" | 4 -> "expected a pattern"
+    | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
+    | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
+    | 11 -> "only >Out is compiled by this stage"
+    | 12 -> "text must be a literal, enc(Dec, e) or enc(BoolText, e), joined with ++, directly in >Out"
+    | 13 -> "integer literal beyond 64 bits" | 14 -> "parameter types compiled by this stage: N, U8, I, B"
+    | 15 -> "not compiled by this stage yet" | 16 -> "unknown definition" | 17 -> "wrong number of arguments"
+    | 18 -> ">Out is compiled only in main by this stage" | 19 -> "too many values in one definition"
+    | 20 -> "no main definition" | 21 -> "expected N, U8, I or B" | _ -> "error"
+where(bs:Seq[U8], s:N) =
+  nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
+  col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
+  "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
+
+# ============================================================== main
+compile(bs:Seq[U8]) =
+  ts = lex(bs);
+  c = {bs: bs, ts: ts};
+  lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
+  ds = defs(c);
+  code = [resolve(c, ds, o) | df <- ds, o <- df.code];
+  errs = lexerr ++ [o | o <- code, o.o == 30] ++ rules(c, ds);
+  mainlab = [df.entry | df <- ds, word(c, df.name) == bytes("main")];
+  nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
+  len(errs) > 0 ? true -> {ok: false, err: errs[0], out: []} | false ->
+  {ok: true, err: op(0, 0, 0), out: image(c, code, mainlab[0], nlab)}
+
+main =
+  src = @In.line;
+  dst = @In.line;
+  bs = enc(Utf8, @File[src]);
+  r = compile(bs);
+  r.ok ? false ->
+    (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
+     >Out src ++ ": " ++ where(bs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
+     need false !Parse;
+     0) | true ->
+  (>File[dst] r.out;
+   >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
+   0)

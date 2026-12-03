@@ -438,6 +438,9 @@ class Compiler:
         if sp is None:
             sp = self.specs[key] = Spec(len(self.funcs)); self.funcs.append(None); self.order.append(key)
             sp.busy = False
+            # A declared result domain is the assumption a recursive call starts from (instead of
+            # Never); check_signature then proves the body stays within it, so the assumption holds.
+            if d.ann is not None: sp.result = self.tyann(d.ann, d.pos)
         if sp.done or sp.busy: return sp, pts
         sp.busy = True
         summary = lambda: (sp.result, sp.F, sp.E, tuple((n, tuple(g.key() for g in ge), tuple(x.key() for x in ne)) for n, ge, ne in sp.pre))
@@ -942,13 +945,14 @@ class Compiler:
             if e.target is None: self.err(e.pos, ">File needs a path: >File[\"name.json\"] text")
             p = self.expr(e.target, sc); a = self.expr(e.value, sc)
             if p.t != TEXT: self.err(e.pos, f">File[path] needs a Text path, got {show(p.t)}")
-            if a.t != TEXT: self.err(e.pos, f">File writes Text, got {show(a.t)} (use enc(Json, …) for structured data)")
+            if a.t != TEXT and not sub(a.t, BYTES):
+                self.err(e.pos, f">File writes Text or Bytes, got {show(a.t)} (use enc(Json, …) for structured data)")
             sc.code.emit('FWRITE', p.reg, a.reg)
             return R(sc.code.reg(), 'Unit', p.F | a.F | {'Io', 'Deny'}, p.E | a.E | {'>File'})
         if e.dev != 'Out': self.err(e.pos, f"'>' writes to Out or File, not {e.dev}")
         if e.target is not None: self.err(e.pos, ">Out takes no target")
         a = self.expr(e.value, sc)
-        if a.t != TEXT: self.err(e.pos, f">Out expects Text, got {show(a.t)}")
+        if a.t != TEXT and not sub(a.t, BYTES): self.err(e.pos, f">Out expects Text or Bytes, got {show(a.t)}")
         sc.code.emit('OUT', a.reg)
         return R(sc.code.reg(), 'Unit', a.F | {'Io'}, a.E | {'>Out'})
     def x_block(self, e, sc):

@@ -459,6 +459,20 @@ static bool text_to_utf8(Val v, unsigned char **out, size_t *len, bool *typeerr)
     }
     *out=b; *len=k; return true;
 }
+/* What >Out and >File write: Text as UTF-8, or Bytes (Seq[U8]) as the raw bytes themselves. */
+static bool out_bytes(Val v, unsigned char **out, size_t *len, bool *typeerr) {
+    SeqObj *s=as_seq(v); *typeerr=false;
+    if (!s) { *typeerr=true; return false; }
+    if (s->n==0 || seq_get(s,0).k==K_CH) return text_to_utf8(v,out,len,typeerr);
+    unsigned char *b=malloc(s->n+1);
+    if (!b) return false;
+    for (size_t i=0;i<s->n;i++) {
+        Val x=seq_get(s,i);
+        if (x.k!=K_INT || x.u.i<0 || x.u.i>255) { free(b); *typeerr=true; return false; }
+        b[i]=(unsigned char)x.u.i;
+    }
+    *out=b; *len=s->n; return true;
+}
 static Val text_val(const char *ascii, size_t n, bool *ok) {
     SeqObj *s=text_from_utf8((const unsigned char*)ascii,n);
     *ok = s!=NULL; return s ? seq_val(s) : unit();
@@ -1739,7 +1753,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (x!=X_OK) goto out;
             SET(d,v); break; }
         case 39: { uint64_t a=rd(&pc); unsigned char *b; size_t n; bool typeerr;
-            if (!text_to_utf8(R(a),&b,&n,&typeerr)) { x = typeerr ? bad_type(vm) : oom(vm); goto out; }
+            if (!out_bytes(R(a),&b,&n,&typeerr)) { x = typeerr ? bad_type(vm) : oom(vm); goto out; }
             int ok = n==0 || vm->host.write_text(vm->host.context,b,n); free(b);
             if (!ok) { x=fail(vm,F_IO); goto out; } break; }
         case 40: { uint64_t d=rd(&pc), a=rd(&pc); size_t n;
@@ -1840,9 +1854,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             int a=ax_host_offers(&vm->host,(unsigned)(id>UINT32_MAX?0:id));
             if (a<0) { x=bad_type(vm); goto out; }
             SET(d,mk_bool(a>0)); break; }
-        case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text */
+        case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text or bytes */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
-            if (!text_to_utf8(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (!out_bytes(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
             char *cpath=malloc(pn+1); int w=-1;
             if (cpath && pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
                 w = vm->host.write_file ? vm->host.write_file(vm->host.context,cpath,bytes,bn) : -1; }

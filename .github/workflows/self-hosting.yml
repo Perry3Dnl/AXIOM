@@ -1,0 +1,24 @@
+name: AXIOM-written compiler (self-hosting)
+on:
+  pull_request:
+    paths:
+      - 'core/native/self/**'
+      - 'compiler/axc.py'
+      - 'axiom_adapter/axiom_vm2.c'
+      - '.github/workflows/self-hosting.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: self-hosting-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  axs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the interpreter (runs axs and is the reference)
+        run: make -C axiom_adapter axiom-host
+      - name: axs compiles programs to ARM64 executables; they run natively and match the interpreter
+        run: timeout 480 python3 core/native/self/test_axs.py axiom_adapter/axiom-host --fuzz 150
