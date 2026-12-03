@@ -1,0 +1,67 @@
+# Fixed-probe DDDB scaling workload. All traversal, indexing and force arithmetic
+# are AXIOM. Coordinates are twice physical coordinates; exact scale 80,000,000.
+# The scene has one water packet per occupied cell, five layers, no role filtering.
+# Occupancy is an explicit table of packet IDs (0 means empty).
+cell(x:N,y:N,z:N,s:N) : N = x+s*y+s*s*z
+
+# A rectangular sheet of n solids in a square of width w, with a one-cell margin.
+# The water table is built by scattering actual packet IDs into their cells.
+water_index(n:N,w:N,s:N) : Seq[N] =
+  need w>=1 !Range;
+  need n>=1 !Range;
+  need s>=w+2 !Range;
+  need s>=7 !Range;
+  need n<=w*w !Range;
+  scatter([0 | k <- 0..s*s*s-1], 0..5*n-1,
+    (t,j) -> (
+      i=j//5;
+      x=i%w+1;
+      z=i//w+1;
+      y=j%5+1;
+      [cell(x,y,z,s)]),
+    (old,j) -> j+1)
+
+# Exact integer representation of pair_grid_b and force_scaled for v=(1,0,0).
+# Unlike a precomputed force table, this reads every candidate's actual packet ID.
+contact(id:N,x:N,y:N,z:N,w:N) =
+  need w>=1 !Range;
+  id==0 ? true -> {u:0,rx:0,ry:0,rz:0,visits:0}
+  | false -> (
+    need id>=1 !Range;
+    j=id-1;
+    i=j//5;
+    dx=2*x-(2*(i%w+1)+1);
+    dy=2*y-2*(j%5+1);
+    dz=2*z-(2*(i//w+1)+1);
+    d=dx*dx+dy*dy+dz*dz;
+    u=d<4 ? true -> 4-d | false -> 0;
+    {u:u,rx:u*dx,ry:u*dy,rz:u*dz,visits:1})
+
+# 27 neighbor cells. The bounds checks are language-level, not a hidden emitter.
+solid_force(t:Seq[N],i:N,w:N,s:N) =
+  need w>=1 !Range;
+  x=i%w+1; y=3; z=i//w+1;
+  p=fold({u:0,rx:0,ry:0,rz:0,visits:0},0..26,(a,k) -> (
+    cx=x+k%3-1; cy=y+(k//3)%3-1; cz=z+k//9-1;
+    need cx>=0 !Range; need cy>=0 !Range; need cz>=0 !Range;
+    c=contact(t[cell(cx as N,cy as N,cz as N,s)],x,y,z,w);
+    {u:a.u+c.u,rx:a.rx+c.rx,ry:a.ry+c.ry,rz:a.rz+c.rz,visits:a.visits+c.visits}));
+  wet=p.u<4 ? true -> p.u | false -> 4;
+  drag=724+10719*wet+24500000+5118875000*wet;
+  {fx:10000000*p.rx-drag,
+   fy:10000000*p.ry+201105000000*p.u-784800000*400,
+   fz:10000000*p.rz,u:p.u,rx:p.rx,ry:p.ry,rz:p.rz,visits:p.visits}
+
+# Integer record output, force-only. Equal/opposite water totals are obtained by
+# summing the negative pair contributions; per-water rows are not materialized.
+scale(n:N,w:N,s:N) =
+  need n>=1 !Range;
+  need w>=1 !Range;
+  need n<=w*w !Range;
+  need s>=w+2 !Range;
+  need s>=7 !Range;
+  t=water_index(n,w,s);
+  fold({fx:0,fy:0,fz:0,u:0,rx:0,ry:0,rz:0,visits:0},0..n-1,(a,i) -> (
+    p=solid_force(t,i,w,s);
+    {fx:a.fx+p.fx,fy:a.fy+p.fy,fz:a.fz+p.fz,u:a.u+p.u,
+     rx:a.rx+p.rx,ry:a.ry+p.ry,rz:a.rz+p.rz,visits:a.visits+p.visits}))
