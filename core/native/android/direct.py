@@ -12,8 +12,13 @@ PAGE=16384
 TEXT=PAGE
 DATA=PAGE*8
 STATE=DATA+4096
-FRAME=DATA+8192          # three of AXIOM's own 160x128 RGBA frames (zero-initialised, not in the file)
-FRAME_BYTES=160*128*4
+FRAME=DATA+8192          # three of AXIOM's own W x H RGBA frames (zero-initialised, not in the file)
+W,H=160,128              # logical frame size; --frame WxH changes it (W a multiple of 4)
+FRAME_BYTES=W*H*4
+def set_frame(w,h):
+    global W,H,FRAME_BYTES
+    require(w%4==0 and 4<=w<=1024 and 4<=h<=1024,"frame: width a multiple of 4, both 4..1024")
+    W,H,FRAME_BYTES=w,h,w*h*4
 FRAMES=3
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
@@ -120,21 +125,24 @@ def platform(c):
         c.mark(name); c.enter(); c.mov(0,1); c.imm(1,31,112); syscall(c,113)
         c.branch("native_fault","nonzero",0); c.ld(9,31,112); c.mov(10,1000000000//div); c.op("mul",9,9,10)
         c.ld(11,31,120); c.mov(10,div); c.op("udiv",11,11,10); c.op("add",0,9,11); c.leave()
+    # native_frame: which of the 3 frames this ui_frame call draws into (0..2), so a program can
+    # tell whether that frame already holds what it would draw.
+    c.mark("native_frame"); global_(c,9); c.ld(0,9,WRITE); c.emit(0xd65f03c0)
     c.mark("native_get"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.ld(0,9); c.emit(0xd65f03c0)
     c.mark("native_set"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.st(1,9); c.mov(0,0); c.emit(0xd65f03c0)
     # native_clear fills the AXIOM area only; Android's dirty-rectangle lock keeps the margins.
-    c.mark("native_clear"); global_(c,9); c.st(0,9,200); c.reg(4,0); c.mov(0,0); c.mov(1,0); c.mov(2,160); c.mov(3,128); c.branch("native_fill")
-    # Fills write AXIOM's own 160x128 frame at logical resolution; presenting scales it.
+    c.mark("native_clear"); global_(c,9); c.st(0,9,200); c.reg(4,0); c.mov(0,0); c.mov(1,0); c.mov(2,W); c.mov(3,H); c.branch("native_fill")
+    # Fills write AXIOM's own W x H frame at logical resolution; presenting scales it.
     c.mark("native_fill")
     for r in range(4):
         c.cmpi(r,0); c.branch("native_fault","cond",11)
-        c.cmpi(r,160 if r in (0,2) else 128); c.branch("native_fault","cond",12)
-    c.op("add",9,0,2); c.cmpi(9,160); c.branch("native_fault","cond",8)
-    c.op("add",9,1,3); c.cmpi(9,128); c.branch("native_fault","cond",8)
+        c.cmpi(r,W if r in (0,2) else H); c.branch("native_fault","cond",12)
+    c.op("add",9,0,2); c.cmpi(9,W); c.branch("native_fault","cond",8)
+    c.op("add",9,1,3); c.cmpi(9,H); c.branch("native_fault","cond",8)
     done=c.unique()
-    c.mov(10,640); c.op("mul",1,1,10); c.mov(11,4); c.op("mul",0,0,11); c.op("add",0,0,1)
+    c.mov(10,W*4); c.op("mul",1,1,10); c.mov(11,4); c.op("mul",0,0,11); c.op("add",0,0,1)
     global_(c,9); c.ld(12,9,WRITE); c.mov(11,FRAME_BYTES); c.op("mul",12,12,11)
     c.adr(9,"frame"); c.op("add",9,9,12); c.op("add",9,9,0)
     span(c,9,10,2,3,4)
@@ -146,10 +154,10 @@ def platform(c):
     c.reg(0,20); c.call("ANativeWindow_getHeight"); c.emit(0x93407c16)  # sxtw x22,w0
     for r in (21,22):
         c.cmpi(r,0); c.branch(end,"cond",13); c.mov(10,8192); c.cmp(r,10); c.branch("native_fault","cond",8)
-    c.mov(10,160); c.op("udiv",9,21,10); c.mov(10,128); c.op("udiv",10,22,10)
+    c.mov(10,W); c.op("udiv",9,21,10); c.mov(10,H); c.op("udiv",10,22,10)
     small=c.unique(); c.cmp(9,10); c.branch(small,"cond",13); c.reg(9,10); c.mark(small)
     c.branch(end,"zero",9); c.st(9,19,64)
-    for dim,logical,out,lo,hi in ((21,160,72,184,192),(22,128,80,188,196)):
+    for dim,logical,out,lo,hi in ((21,W,72,184,192),(22,H,80,188,196)):
         c.mov(11,logical); c.op("mul",11,9,11); c.op("sub",10,dim,11)
         c.mov(12,2); c.op("udiv",10,10,12); c.st(10,19,out)
         c.st(10,19,lo,w=True); c.op("add",10,10,11); c.st(10,19,hi,w=True)
@@ -176,9 +184,9 @@ def platform(c):
     c.ld(9,19,32); c.ld(10,19,56); c.mov(11,4); c.op("mul",10,10,11)     # x9 bits, x10 pitch bytes
     c.ld(11,19,80); c.op("mul",11,11,10); c.op("add",9,9,11)
     c.ld(11,19,72); c.mov(12,4); c.op("mul",11,11,12); c.op("add",9,9,11)   # x9 = area origin
-    c.ld(21,19,64); c.adr(22,"frame"); c.op("add",22,22,27); c.mov(23,128)    # x21 scale, x22 source
+    c.ld(21,19,64); c.adr(22,"frame"); c.op("add",22,22,27); c.mov(23,H)    # x21 scale, x22 source
     row,px,pair,one,copy,cl,nextp=[c.unique() for _ in range(7)]
-    c.mark(row); c.reg(12,9); c.mov(24,160)
+    c.mark(row); c.reg(12,9); c.mov(24,W)
     c.mark(px); c.emit(0xb8404400|(22<<5))                                 # ldr w0,[x22],#4
     c.emit(0xaa000000|(0<<16)|(32<<10)|(0<<5)|13)                       # orr x13,x0,x0,lsl #32
     c.reg(11,21)
@@ -187,8 +195,8 @@ def platform(c):
     c.imm(11,11,2,True); c.branch(pair)
     c.mark(one); c.branch(nextp,"zero",11); c.emit(0xb8004400|(12<<5)|0)  # str w0,[x12],#4
     c.mark(nextp); c.imm(24,24,1,True); c.branch(px,"nonzero",24)
-    # x9 = built row; copy 640*scale bytes (a multiple of 16) to the next scale-1 rows.
-    c.mov(11,640); c.op("mul",25,21,11); c.imm(26,21,1,True); c.reg(12,9)
+    # x9 = built row; copy W*4*scale bytes (a multiple of 16) to the next scale-1 rows.
+    c.mov(11,W*4); c.op("mul",25,21,11); c.imm(26,21,1,True); c.reg(12,9)
     done=c.unique(); c.branch(done,"zero",26)
     c.mark(copy); c.reg(13,9); c.op("add",12,12,10); c.reg(14,12); c.reg(11,25)
     c.mark(cl); c.emit(0xa8c10000|(16<<10)|(13<<5)|15)                   # ldp x15,x16,[x13],#16
@@ -324,7 +332,7 @@ def span(c,ptr,pitch,w,h,colour):
     c.mark(tail); c.op("add",ptr,ptr,pitch); c.imm(h,h,1,True); c.branch(row,"nonzero",h)
     c.mark(end)
 
-CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2}
+CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0}
 class ScalarCompiler:
     def __init__(self,c,source):
         p=Parser(source); defs,types=p.program()
@@ -432,6 +440,11 @@ class ScalarCompiler:
 
 def elf(c):
     # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
+    # The data segment starts after the code, at PAGE*8 or later for a large program; ADR reach
+    # (1 MiB from any instruction to the state and frame labels) is checked when labels resolve.
+    global DATA,STATE,FRAME
+    grow=4*(len(c.words)+2*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
+    DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
     lib=string("libandroid.so"); log=string("liblog.so"); soname=string("libaxiom_native.so")
@@ -484,6 +497,8 @@ def elf(c):
 def compile_source(source):
     c=A64(); platform(c); ScalarCompiler(c,source).compile(); return elf(c)
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
+    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); a=p.parse_args()
+    fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     image=compile_source(a.source.read_text()); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
 if __name__=="__main__": main()
