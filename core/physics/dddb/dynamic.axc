@@ -1,0 +1,189 @@
+# DDDB-derived moving 2D particle preview. Fixed point: 16 units/pixel.
+# Contact cutoff 128 units; exact squared-distance weight numerator.
+# Grid stores linked lists only, never constrains particle movement.
+# 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words, 1024 solid-only wet-weight words.
+clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
+absval(v:I) = v<0 ? true -> 0-v | false -> v
+sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
+
+sin_knot(a:I) = a ? 0 -> 0 | 1 -> 98 | 2 -> 181 | 3 -> 237 | 4 -> 256 | 5 -> 237 | 6 -> 181 | 7 -> 98 | 8 -> 0 | 9 -> 0-98 | 10 -> 0-181 | 11 -> 0-237 | 12 -> 0-256 | 13 -> 0-237 | 14 -> 0-181 | 15 -> 0-98 | _ -> 0
+sine(a:I) =
+  k=a//256; f=a%256;
+  sdiv(sin_knot(k)*(256-f)+sin_knot((k+1)%16)*f,256)
+cosine(a:I) = sine((a+1024)%4096)
+log_x(i:I,a:I) = sdiv((i%32*4-62)*cosine(a)-(i//32*4-14)*sine(a),256)
+log_y(i:I,a:I) = sdiv((i%32*4-62)*sine(a)+(i//32*4-14)*cosine(a),256)
+
+px(i:I) = native_load(i)
+py(i:I) = native_load(8192+i)
+vx(i:I) = native_load(16384+i)
+vy(i:I) = native_load(24576+i)
+put(i:I,x:I,y:I,u:I,v:I) =
+  a=native_store(i,x);
+  b=native_store(8192+i,y);
+  c=native_store(16384+i,u);
+  d=native_store(24576+i,v);
+  0
+cell(x:I,y:I) = clamp(x//128,0,63)+64*clamp(y//128,0,111)
+air_n() = native_get(24)
+water_n() = native_get(25)
+boat_n() = native_get(26)
+fluid_n() = air_n()+water_n()
+total_n() = fluid_n()+boat_n()+native_get(16)*256
+# Initial grid spacing differs by medium. No decorative layer.
+init_particle(i:I) =
+  i<air_n() ? true -> (
+    x=8+i%80*6; y=96+i//80*11;
+    put(i,x*16,y*16,(i*37%97)-48,(i*53%97)-48)
+  ) | false -> (
+    j=i-air_n(); x=8+j%80*6; y=450+j//80*5;
+    put(i,x*16,y*16,0,0)
+  )
+boat_dx(i:I) = i%80*2-79
+boat_dy(i:I) = 8+i//80*(30+(80-absval(i%80*2-80))*44//80)//8
+solid_pos(i:I) =
+  j=i-fluid_n();
+  j<boat_n() ? true -> put(i,(native_get(0)+boat_dx(j))*16,native_get(1)+boat_dy(j)*16,0,0)
+  | false -> (
+    k=j-boat_n(); angle=native_get(20);
+    put(i,(native_get(17)+log_x(k,angle))*16,native_get(18)+log_y(k,angle)*16,0,0)
+  )
+sync_solids() = fold(0,fluid_n()..total_n()-1,(_,i) -> solid_pos(i))
+init_scene(a:I,w:I,b:I) =
+  p=native_set(24,a); q=native_set(25,w); r=native_set(26,b);
+  x=native_set(0,256); y=native_set(1,350*16); v=native_set(2,0);
+  h=native_set(3,0); l=native_set(16,0);
+  tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
+  hr=native_set(30,0); lr=native_set(31,0);
+  f=fold(0,0..fluid_n()-1,(_,i) -> init_particle(i));
+  sync_solids()
+# Packed cell word: count*16384 + first particle index+1.
+# Links use index+1; zero is the end sentinel.
+insert_particle(i:I) =
+  k=cell(px(i),py(i));
+  h=native_load(32768+k);
+  a=native_store(39936+i,h%16384);
+  native_store(32768+k,(h//16384+1)*16384+i+1)
+rebuild_grid() =
+  a=fold(0,0..7167,(_,i) -> native_store(32768+i,0));
+  wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(64512+i,0));
+  b=fold(0,0..total_n()-1,(_,i) -> (
+    p=native_store(48128+i,0);
+    q=native_store(56320+i,0);
+    insert_particle(i)));
+  0
+# Original DDDB w numerator, with 2r=128 and denominator 16384.
+contact_units(dx:I,dy:I) =
+  d=dx*dx+dy*dy;
+  d<16384 ? true -> 16384-d | false -> 0
+same_body(i:I,j:I) =
+  i>=fluid_n() and j>=fluid_n() and ((i<fluid_n()+boat_n() and j<fluid_n()+boat_n()) or (i>=fluid_n()+boat_n() and j>=fluid_n()+boat_n()))
+add_force(i:I,x:I,y:I) =
+  a=native_store(48128+i,native_load(48128+i)+x);
+  native_store(56320+i,native_load(56320+i)+y)
+# Contact numerator is symmetric, including air/water and different rigid bodies.
+# Raw weighted displacement is accumulated separately for solid-water pairs.
+# Coefficients are preview tuning values; the original benchmark is unchanged.
+pair_contact(i:I,j:I) =
+  i<j and not same_body(i,j) ? true -> (
+    dx=px(i)-px(j); dy=py(i)-py(j);
+    w=contact_units(dx,dy);
+    w>0 ? true -> (
+      sx=dx; sy=dy;
+      a=add_force(i,w*sx,w*sy);
+      b=add_force(j,0-w*sx,0-w*sy);
+      wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
+        slot=64512+j-fluid_n();
+        native_store(slot,native_load(slot)+w)
+      ) | false -> 0;
+      0
+    ) | false -> 0
+  ) | false -> 0
+scan_cell(i:I,k:I) =
+  h=native_load(32768+k);
+  count=h//8192;
+  count>0 ? true -> fold(h%8192,0..count-1,(link,_) -> (
+    j=link-1;
+    a=pair_contact(i,j);
+    native_load(39936+j)
+  )) | false -> 0
+scan_particle(i:I) =
+  k=cell(px(i),py(i));
+  cx=k%64; cy=k//64;
+  fold(0,0..8,(_,n) -> (
+    xx=cx+n%3-1; yy=cy+n//3-1;
+    xx>=0 and xx<64 and yy>=0 and yy<112 ? true -> scan_cell(i,xx+64*yy) | false -> 0))
+# Each contact is evaluated once; positions remain frozen until all pairs finish.
+fluid_step(i:I) =
+  gas=i<air_n();
+  x=px(i); y=py(i);
+  # Light gas has strong thermal motion and weaker gravity per simulation tick.
+  gravity=gas ? true -> (native_get(27)%8==0 ? true -> 1 | false -> 0) | false -> 3;
+  heat=gas ? true -> ((i*17+native_get(27)*13)%11-5) | false -> 0;
+  heat_y=gas ? true -> ((i*11+native_get(27)*17)%11-5) | false -> 0;
+  divisor=gas ? true -> 32768 | false -> 65536;
+  u=clamp(vx(i)+sdiv(native_load(48128+i),divisor)+heat-sdiv(vx(i),gas ? true -> 96 | false -> 12),0-64,64);
+  v=clamp(vy(i)+sdiv(native_load(56320+i),divisor)+gravity+heat_y-sdiv(vy(i),gas ? true -> 96 | false -> 12),0-64,64);
+  nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
+  uu=nx==x+u ? true -> u | false -> 0-u;
+  vv=ny==y+v ? true -> v | false -> 0-v;
+  put(i,nx,ny,uu,vv)
+# Rigid translation aggregates actual contact forces and weighted water displacement.
+# 1025 water density / 400 nominal wood density, with synthetic scaled gravity.
+# Full exact DDDB drag and physical unit mapping remain separate benchmark work.
+body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
+  fy=fold(0,first..first+n-1,(a,i) -> a+native_load(56320+i));
+  y=native_get(ys); v=native_get(vs);
+  wet=fold(0,first..first+n-1,(a,i) -> a+native_load(64512+i-fluid_n()));
+  lift=wet*1025*target//(400*n*16384);
+  acc=clamp(target-lift+sdiv(fy,n*8192)-sdiv(v,10),0-24,24);
+  nv=clamp(v+acc,0-96,96);
+  ny=clamp(y+nv,170*16,730*16);
+  a=held==0 ? true -> native_set(ys,ny) | false -> 0;
+  b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
+  wet
+# Horizontal rigid-body motion, with fractional pixel residual retained.
+body_horizontal(first:I,n:I,xs:I,vs:I,rs:I,held:I) =
+  held==0 ? true -> (
+    fx=fold(0,first..first+n-1,(a,i) -> a+native_load(48128+i));
+    u=clamp(native_get(vs)+sdiv(fx,n*8192)-sdiv(native_get(vs),10),0-96,96);
+    full=u+native_get(rs);
+    step=sdiv(full,16);
+    x=native_get(xs); nx=clamp(x+step,86,426);
+    a=native_set(xs,nx);
+    b=native_set(vs,nx==x+step ? true -> u | false -> 0);
+    native_set(rs,nx==x+step ? true -> full-step*16 | false -> 0)
+  ) | false -> 0
+# Coarse angular integration of the log, from real sample lever arms.
+# Angle uses 4096 phase units per full turn, interpolated fixed-point sine.
+log_turn() =
+  native_get(16)==1 ? true -> (
+    first=fluid_n()+boat_n();
+    cx=native_get(17)*16; cy=native_get(18);
+    moment=fold(0,first..first+255,(a,i) -> (
+      dx=px(i)-cx; dy=py(i)-cy;
+      a+dx*native_load(56320+i)-dy*native_load(48128+i)));
+    speed=clamp(native_get(21)+sdiv(moment,1073741824)-sdiv(native_get(21),8),0-64,64);
+    angle=native_get(20);
+    p=native_set(21,speed);
+    native_set(20,(angle+speed+4096)%4096)
+  ) | false -> 0
+physics() =
+  tick=native_set(27,(native_get(27)+1)%1000000);
+  g=rebuild_grid();
+  pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
+  a=body_step(fluid_n(),boat_n(),1,2,4,native_get(3));
+  hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
+  rotation=log_turn();
+  lx=native_get(16)==1 ? true -> body_horizontal(fluid_n()+boat_n(),256,17,29,31,0) | false -> 0;
+  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,2,0) | false -> 0;
+  f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
+  sync_solids()
+spawn_log() =
+  seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
+  a=native_set(23,seed); b=native_set(16,1);
+  c=native_set(17,100+seed%312); d=native_set(18,170*16);
+  e=native_set(19,0); f=native_set(20,(seed//65536)%4096);
+  av=native_set(21,0); ap=native_set(22,0);
+  hv=native_set(29,0); rem=native_set(31,0);
+  sync_solids()
