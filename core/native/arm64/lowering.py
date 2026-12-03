@@ -1044,9 +1044,32 @@ class Lowered:
             if L in self.flagged or K.get(L) != F.I or not self.stable(ki, set(d.get(L, [])), c):
                 continue
             ranges = self.fold_branches(ranges_only=True)
-            at = ranges[ki] if ranges else None
+
+            def at_least(k, r, v):
+                st = ranges[k] if ranges else None
+                if K.get(r) == F.I and len(d.get(r, [])) == 1 and code[d[r][0]].name == 'LINT':
+                    return code[d[r][0]].a[1] >= v
+                return st is not None and r in st and st[r][0] >= v
+
+            # the loop entered again at the resume point (the recursion): c comes from the call's
+            # arguments, so the call passes L - c instead; L must come along or be the same there
+            resume_args = {}
+            if self.resume and c in self.resume[1]:
+                live = self.resume[1]
+                if L not in live and not (L in self.invariant or (len(d.get(L, [])) == 1
+                                                                  and code[d[L][0]].name == 'LINT')):
+                    continue
+                for k, i in enumerate(code):
+                    if i.name == 'CALLR':
+                        args = i.a[2]
+                        resume_args[k] = (args[live.index(c)], args[live.index(L)] if L in live else L)
             # L >= 0 where the count starts: L - c stays >= 0 (it stops at 0), the step needs no check
-            safe = at is not None and L in at and at[L][0] >= 0
+            safe = at_least(ki, L, 0) and all(
+                at_least(k, aL, 0) and ranges and ranges[k] is not None and ac in ranges[k]
+                and ranges[k][ac][0] >= 0 and ranges[k][ac][1] <= 0 or
+                (len(d.get(ac, [])) == 1 and code[d[ac][0]].name == 'LINT' and code[d[ac][0]].a[1] == 0
+                 and at_least(k, aL, 0))
+                for k, (ac, aL) in resume_args.items())
             zero = self.nreg
             self.K[zero] = F.I
             self.nreg += 1
@@ -1054,9 +1077,22 @@ class Lowered:
             code[kst] = Ins('SUB', [c, c, one], safe)
             for k in uses:
                 code[k] = Ins('EQ', [code[k].a[0], c, zero])
-            self.code = [Ins('LINT', [zero, 0])] + [rename(i, lambda r: r, lambda t: t + 1) for i in code]
+            out, new = [Ins('LINT', [zero, 0])], {}
+            for k, i in enumerate(code):
+                new[k] = len(out)
+                if k in resume_args:
+                    ac, aL = resume_args[k]
+                    t = self.nreg
+                    self.K[t] = F.I
+                    self.nreg += 1
+                    out.append(Ins('SUB', [t, aL, ac]))
+                    j = self.resume[1].index(c)
+                    i = Ins('CALLR', [i.a[0], i.a[1], [t if q == j else r for q, r in enumerate(i.a[2])]])
+                out.append(i)
+            new[len(code)] = len(out)
+            self.code = [rename(i, lambda r: r, lambda t: new[t]) for i in out]
             if self.resume:
-                self.resume = (self.resume[0] + 1, self.resume[1])
+                self.resume = (new[self.resume[0]], self.resume[1])
             return True
         return False
 

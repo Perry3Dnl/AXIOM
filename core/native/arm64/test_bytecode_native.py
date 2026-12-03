@@ -109,6 +109,25 @@ f(a:N) : N = w([a], 6)''', 'f(1)', None),
     # the step counter of until counts down from its limit (the limit is N)
     ('fuel-short', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(3)', None),
     ('fuel-enough', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(7)', None),
+    # ... also in the levels of a recursion: each level's count starts from its own limit
+    ('fuel-levels', '''g(mask:N, free0:N, rows:N) : N =
+  rows == 1 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1), total: x.total + g(mask, mask, rows - 1)},
+      {free: free0, total: 0}, rows);
+    s.total)
+h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(3)', None),
+    ('fuel-levels-short', '''g(mask:N, free0:N, rows:N) : N =
+  rows == 1 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1), total: x.total + g(mask, mask, rows - 1)},
+      {free: free0, total: 0}, rows);
+    s.total)
+h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
     ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
     ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
                     'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),
