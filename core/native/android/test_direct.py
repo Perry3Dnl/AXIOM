@@ -164,6 +164,28 @@ class NativeTests(unittest.TestCase):
             m.call("render_step"); self.assertFalse(m.fault)
             self.assertEqual(m.get(3),0); self.assertLess(m.get(1),650*256)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            # Verify all 256 rotated log samples, dry and fully submerged.
+            for angle in range(8):
+                self.assertEqual(m.call("axiom:log_wet",170,angle),0)
+                self.assertFalse(m.fault)
+                self.assertEqual(m.call("axiom:log_wet",650,angle),256)
+                self.assertFalse(m.fault)
+            # Button activates a separately integrated log; release does not spawn twice.
+            m.call("axiom:ui_touch",410,20,0)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.get(16),1)
+            self.assertTrue(0<=m.get(20)<8)
+            self.assertTrue(100<=m.get(17)<=411)
+            seed=m.get(23)
+            m.call("axiom:ui_touch",410,20,1)
+            self.assertEqual(m.get(23),seed)
+            m.call("axiom:log_step")
+            self.assertFalse(m.fault)
+            self.assertGreater(m.get(18),170*256)
+            m.call("axiom:draw_log")
+            self.assertFalse(m.fault)
+            m.call("axiom:ui_frame")
+            self.assertFalse(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False
     def test_unsupported_features_reject(self):
