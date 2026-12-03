@@ -23,10 +23,6 @@ put(i:I,x:I,y:I,u:I,v:I) =
   d=native_store(24576+i,v);
   0
 cell(x:I,y:I) = clamp(x//128,0,63)+64*clamp(y//128,0,111)
-count_at(base:I,k:I) = k>=0 and k<7168 ? true -> native_load(base+k) | false -> 0
-left_count(base:I,k:I) = k%64==0 ? true -> 0 | false -> count_at(base,k-1)
-right_count(base:I,k:I) = k%64==63 ? true -> 0 | false -> count_at(base,k+1)
-bump(base:I,k:I) = native_store(base+k,native_load(base+k)+1)
 air_n() = native_get(24)
 water_n() = native_get(25)
 boat_n() = native_get(26)
@@ -55,6 +51,8 @@ init_scene(a:I,w:I,b:I) =
   p=native_set(24,a); q=native_set(25,w); r=native_set(26,b);
   x=native_set(0,256); y=native_set(1,350*16); v=native_set(2,0);
   h=native_set(3,0); l=native_set(16,0);
+  tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
+  hr=native_set(30,0); lr=native_set(31,0);
   f=fold(0,0..fluid_n()-1,(_,i) -> init_particle(i));
   sync_solids()
 ui_init() = init_scene(2400,4800,640)
@@ -146,6 +144,18 @@ body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
   a=held==0 ? true -> native_set(ys,ny) | false -> 0;
   b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
   wet
+# Horizontal rigid-body motion, with fractional pixel residual retained.
+body_horizontal(first:I,n:I,xs:I,vs:I,rs:I,held:I) =
+  held==0 ? true -> (
+    fx=fold(0,first..first+n-1,(a,i) -> a+native_load(48128+i));
+    u=clamp(native_get(vs)+sdiv(fx,n*8192)-sdiv(native_get(vs),10),0-96,96);
+    full=u+native_get(rs);
+    step=sdiv(full,16);
+    x=native_get(xs); nx=clamp(x+step,86,426);
+    a=native_set(xs,nx);
+    b=native_set(vs,nx==x+step ? true -> u | false -> 0);
+    native_set(rs,nx==x+step ? true -> full-step*16 | false -> 0)
+  ) | false -> 0
 # Coarse angular integration of the log, from real sample lever arms.
 # Angle is quantized to eight orientations over 180 degrees.
 log_turn() =
@@ -168,7 +178,9 @@ physics() =
   g=rebuild_grid();
   pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
   a=body_step(fluid_n(),boat_n(),1,2,4,native_get(3));
+  hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
   rotation=log_turn();
+  lx=native_get(16)==1 ? true -> body_horizontal(fluid_n()+boat_n(),256,17,29,31,0) | false -> 0;
   l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,2,0) | false -> 0;
   f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
   sync_solids()
@@ -178,6 +190,7 @@ spawn_log() =
   c=native_set(17,100+seed%312); d=native_set(18,170*16);
   e=native_set(19,0); f=native_set(20,(seed//65536)%8);
   av=native_set(21,0); ap=native_set(22,0);
+  hv=native_set(29,0); rem=native_set(31,0);
   sync_solids()
 ui_touch(x:I,y:I,phase:I) =
   spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
@@ -186,7 +199,7 @@ ui_touch(x:I,y:I,phase:I) =
     hit=y>=88 and x>=bx-85 and x<=bx+85 and y>=boat_y-10 and y<=boat_y+85;
     a=native_set(3,hit ? true -> 1 | false -> 0);
     b=native_set(11,x-bx); c=native_set(12,y-boat_y);
-    d=native_set(2,0); 0
+    d=native_set(2,0); e=native_set(28,0); f=native_set(30,0); 0
   ) | false -> 0;
   move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
     a=native_set(0,clamp(x-native_get(11),86,426));
