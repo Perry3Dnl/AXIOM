@@ -22,7 +22,7 @@ INLINE_MAX = 64            # callee instructions
 GROWTH = 4                 # a function may grow to GROWTH times its size (+ INLINE_MAX)
 CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
-JUMPS = ('JMP', 'JF', 'JT')
+JUMPS = ('JMP', 'JF', 'JT', 'JEMPTY')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
         'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
@@ -39,6 +39,10 @@ class Ins:
 
 
 def reads(i):
+    if i.name == 'FPUSH':
+        return list(i.a[0])
+    if i.name in ('FPOP', 'JEMPTY'):
+        return []
     if i.name == 'BIC':
         return [i.a[1], i.a[2]]
     if i.name == 'RELEASE':
@@ -60,8 +64,10 @@ def defs(i):
         return [i.a[0]]
     if i.name == 'RELEASE':
         return []
-    if i.name == 'CALLR':
+    if i.name in ('CALLR', 'FPOP'):
         return list(i.a[0])
+    if i.name in ('FPUSH', 'JEMPTY'):
+        return []
     w = F.writes(i.name, i.a)
     return [] if w is None else list(w) if isinstance(w, list) else [w]
 
@@ -74,8 +80,10 @@ def rename(i, reg, tgt):
         return [reg(y) for y in x] if isinstance(x, list) else reg(x)
     if n in ('LINT', 'LBOOL'):
         b = [reg(a[0]), a[1]]
-    elif n == 'JMP':
+    elif n in ('JMP', 'JEMPTY'):
         b = [tgt(a[0])]
+    elif n in ('FPUSH', 'FPOP'):
+        b = [[reg(r) for r in a[0]]]
     elif n in ('JF', 'JT'):
         b = [reg(a[0]), tgt(a[1])]
     elif n in ('CALLF', 'CLOS', 'CALLR'):
@@ -114,6 +122,8 @@ def successors(code, k):
         return [i.a[0]]
     if i.name in ('JF', 'JT'):
         return [k + 1, i.a[1]]
+    if i.name == 'JEMPTY':
+        return [k + 1, i.a[0]]
     if i.name in ('RET', 'FAIL'):
         return []
     return [k + 1]
@@ -170,6 +180,8 @@ class Lowered:
         self.invariant = self.recursion_invariants()
         self.self_inline()
         self.loop_release()
+        self.loopstack = False
+        self.recursion_loop()
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -494,6 +506,63 @@ class Lowered:
             return rename(x, lambda r: r, tgt)
         self.code = [resolve(x, ctx) for x, ctx in out]
         self.resume = (new[b], live)
+
+    def recursion_loop(self):
+        """The recursion as a loop: where the copy (self_inline) would enter the callee at its loop,
+        the values still needed after the call are pushed on the machine stack and the code jumps to
+        that loop with the callee's values; a return pops them back and goes on after the call, or
+        returns for real when nothing is pushed. No call, no frame, no saved registers per level:
+        every value can sit in any register. (bytecode_native: frame slots are addressed from x29.)"""
+        code = self.code
+        if not self.resume or self.flagged:
+            return
+        sites = [k for k, i in enumerate(code) if i.name == 'CALLR']
+        if len(sites) != 1 or any(i.name == 'CALLF' and i.a[1] == self.f.index for i in code):
+            return
+        for i in code:
+            if i.name in ('CALLF', 'CALL'):
+                if sum(F.nslots(self.K[r]) for r in i.a[2]) + (F.nslots(self.K[i.a[1]]) if i.name == 'CALL' else 0) > 8:
+                    return
+        if sum(F.nslots(self.K[r]) for r in code[sites[0]].a[0]) > 8:
+            return
+        b, live = self.resume
+        _, live_out = liveness(code)
+        site = sites[0]
+        dst = list(code[site].a[0])
+        keep = sorted(live_out[site] - set(dst) - self.invariant)
+        allocating = any(i.name in ('SEQ', 'CAT', 'CALLF', 'CALL') for i in code)
+        m0 = None
+        if allocating:
+            m0 = self.nreg
+            self.K[m0] = F.I
+            self.nreg += 1
+            keep = sorted(set(keep) | {m0})
+        out, new = [], {}
+        if m0 is not None:
+            out.append((Ins('MARK', [m0]), None))
+        for k, i in enumerate(code):
+            new[k] = len(out)
+            if k == site:
+                out.append((Ins('FPUSH', [keep]), None))
+                out += [(Ins('MOVE', [r, x]), None) for r, x in zip(live, i.a[2]) if r != x]
+                if m0 is not None:
+                    out.append((Ins('MARK', [m0]), None))
+                out.append((Ins('JMP', [b]), None))
+            elif i.name == 'RET':
+                if m0 is not None:
+                    out.append((Ins('RELEASE', [m0]), None))
+                out.append((Ins('JEMPTY', [('real', k)]), 'x'))
+                out += [(Ins('MOVE', [dd, r]), None) for dd, r in zip(dst, i.a[0])]
+                out.append((Ins('FPOP', [keep]), None))
+                out.append((Ins('JMP', [site + 1]), None))
+                new[('real', k)] = len(out)
+                out.append((i, None))
+            else:
+                out.append((i, None))
+        new[len(code)] = len(out)
+        self.code = [rename(i, lambda r: r, lambda t: new[t]) for i, _ in out]
+        self.resume = None
+        self.loopstack = True
 
     def loop_release(self):
         """A loop whose turns make sequences that no later turn reads (none is live at its head) gives

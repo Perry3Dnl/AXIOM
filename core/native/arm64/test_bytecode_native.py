@@ -53,6 +53,11 @@ TARGETED = [
     s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + r(a, n - 1) * 3 + q(a, n - 1)}, {i: 0, t: 0}, 5);
     s.t - a)
 q(a:I, n:N) : I = n == 0 ? true -> 1 | false -> r(a + 7, n - 1)''', 'r(5, 6)', 0),
+    # the recursion as a loop with pushed levels: deep (100000 levels) and correct
+    ('levels-deep', '''d(n:N) : N =
+  n == 0 ? true -> 1 | false -> (
+    s = until(x -> x.i == 1, x -> {i: x.i + 1, t: x.t + d(n - 1) + n % 3}, {i: 0, t: 0}, 3);
+    s.t)''', 'd(100000)', 0),
     ('add-edge', 'f(a:I, b:I) : I = a + b', f'f({BIG - 1}, 1)', None),
     # loop counters: x <= b at the start and the exit x == b prove x + 1 fits; without that it stays checked
     ('counter-to-max', 'f(a:I, b:I) : I = (need a <= b !Range; until(x -> x == b, x -> x + 1, a, 100))',

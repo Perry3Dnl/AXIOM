@@ -166,6 +166,8 @@ class Function:
         self.inv_slots = [s for r in self.inv for s in self.slots[r]]
         self.params = [s for r in low.param_regs if r not in low.invariant for s in self.slots[r]]
         self.self_pos = [q for q, r in enumerate(low.param_regs) if r not in low.invariant]
+        self.loopstack = low.loopstack
+        self.base = 29 if self.loopstack else 31       # frame slots: from x29 while levels are pushed
         code = self.code
         self.allocates = any(i.name in ('SEQ', 'CAT') and kinds.get(i.a[0]) == F.STK for i in code)
         # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
@@ -209,7 +211,7 @@ class Function:
     def assign_homes(self):
         konst = {self.slots[r][0]: v for r, v in self.const.items()}
         regs = L.allocate(self.low, self.slots, list(self.flag.values()) + list(konst) + self.inv_slots, self.params)
-        self.saved = sorted({h[1] for h in regs.values() if h and h[1] in L.CALLEE})
+        self.saved = sorted({h[1] for h in regs.values() if h and h[1] in L.CALLEE} | ({29} if self.loopstack else set()))
         # Frame: [0, out) outgoing stack arguments, then x30, saved registers, the arena mark, stack slots.
         self.out = 8 * max([0] + [max(0, n - 8) for n in self.call_widths()])
         at = self.out
@@ -238,6 +240,7 @@ class Function:
                 at += 8
         self.frame = (at + 15) // 16 * 16
         need(self.frame <= MAX_FRAME, f'{self.name}: frame too large')
+        need(not self.loopstack or self.out == 0, f'{self.name}: stack arguments with pushed levels')
         return home
 
     def resume_pairs(self, args):
@@ -309,7 +312,7 @@ class Compiler:
         if kind == 'g':
             self.c.emit(0xF8400000 | ((where & 0x1FF) << 12) | (FLOOR << 5) | scratch)   # ldur scratch, [x28, #where]
             return scratch
-        self.c.ldr(scratch, where)
+        self.c.ldr(scratch, where, base=fn.base)
         return scratch
 
     def dst(self, fn, s, scratch):
@@ -321,7 +324,7 @@ class Compiler:
         if kind == 'r':
             self.c.mov_r(where, reg)
         else:
-            self.c.str_(reg, where)
+            self.c.str_(reg, where, base=fn.base)
 
     def copy(self, fn, dsts, srcs):
         """dsts[i] = srcs[i] at once: correct when homes are shared (a register's value moving to the
@@ -359,7 +362,7 @@ class Compiler:
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
-            fn.release = i in alloc and not F.has_stk(fn.f.ret)
+            fn.release = i in alloc and not F.has_stk(fn.f.ret) and not fn.loopstack
             for s in fn.inv_slots:                  # recursion invariants: words below the arena's top
                 goff -= 8
                 need(goff >= -256, 'too many recursion invariants')
@@ -543,20 +546,21 @@ class Compiler:
             c.mov(0, code); c.mov(8, 93); c.svc()
 
     # ---- functions
-    def parallel(self, fn, moves):
+    def parallel(self, fn, moves, base=None):
         """Simultaneous moves [(dst, src)]: dst ('r', reg), ('m', off) or ('o', off) (outgoing stack
         argument); src ('r', reg) or ('m', off). Sources are all read before any is overwritten."""
         c = self.c
+        base = fn.base if base is None else base
         moves = [(d, s) for d, s in moves if d != s]
         for d, s in [m for m in moves if m[0][0] in ('m', 'o')]:
             r = s[1] if s[0] == 'r' else 17
             if s[0] == 'm':
-                c.ldr(17, s[1])
+                c.ldr(17, s[1], base=base)
             elif s[0] == 'k':
                 c.mov(17, s[1])
             elif s[0] == 'g':
                 c.emit(0xF8400000 | ((s[1] & 0x1FF) << 12) | (FLOOR << 5) | 17)
-            c.str_(r, d[1])
+            c.str_(r, d[1], base=base if d[0] == 'm' else 31)
         pend = [m for m in moves if m[0][0] == 'r']
         while pend:
             srcs = {s[1] for d, s in pend if s[0] == 'r'}
@@ -571,7 +575,7 @@ class Compiler:
                 elif s[0] == 'g':
                     c.emit(0xF8400000 | ((s[1] & 0x1FF) << 12) | (FLOOR << 5) | d[1])
                 else:
-                    c.ldr(d[1], s[1])
+                    c.ldr(d[1], s[1], base=base)
                 continue
             d, s = pend[0]                                 # a cycle: one value through x17
             c.mov_r(17, s[1])
@@ -616,7 +620,7 @@ class Compiler:
                 reg = 9
             c.emit(0xF8000000 | ((off & 0x1FF) << 12) | (FLOOR << 5) | reg)     # stur reg, [x28, #off]
         self.parallel(fn, [(('r', j) if j < 8 else ('o', 8 * (j - 8)), ('r', i) if i < 8 else ('m', fw + 8 * (i - 8)))
-                           for j, i in enumerate(body)])
+                           for j, i in enumerate(body)], base=31)
         c.bl(f'f{fn.f.index}-self')
         for j, (i, off) in enumerate(inv):
             c.ldr(9, out + 8 + 8 * j)
@@ -637,6 +641,8 @@ class Compiler:
         c.branch('beyond', 'cond', LO)
         c.str_(30, fn.lr)
         self.save_pairs(fn, store=True)
+        if fn.loopstack:
+            c.emit(0x910003FD)                            # mov x29, sp: the frame, while levels are pushed below
         self.parallel(fn, [(self.where(fn, s), ('r', i) if i < 8 else ('m', fn.frame + 8 * (i - 8)))
                            for i, s in enumerate(fn.params)])
         if fn.release:
@@ -790,6 +796,11 @@ class Compiler:
                                for i, s in enumerate(args)])
             c.bl(f'f{target}-self' if mine else f'f{target}')
             self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
+        elif n == 'JEMPTY':                     # no level pushed: the real return
+            c.emit(0xEB20601F | (29 << 16) | (31 << 5))   # cmp sp, x29
+            c.branch(self.jump(fn, a[0]), 'cond', EQ)
+        elif n in ('FPUSH', 'FPOP'):
+            self.levels(fn, n == 'FPUSH', [x for r in a[0] for x in S[r] if fn.home[x][0] in ('r', 'm')])
         elif n == 'CALLR':                      # the callee entered where its loop starts (lowering.self_inline)
             args = [x for _, x in fn.resume_pairs(a[2])]
             self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
@@ -809,6 +820,30 @@ class Compiler:
             c.branch('fail')
         else:
             raise CompileError(f'{fn.name}: unsupported instruction {n}')
+
+    def levels(self, fn, push, slots):
+        """The values a level keeps, pushed (two per stp, sp moving down) or popped in reverse."""
+        c = self.c
+        pairs = [slots[i:i + 2] for i in range(0, len(slots), 2)]
+        if push:
+            for pr in pairs:
+                regs = [self.src(fn, x, 9 + j) for j, x in enumerate(pr)]
+                if len(regs) == 2:
+                    c.emit(0xA9800000 | ((-2 & 0x7F) << 15) | (regs[1] << 10) | (31 << 5) | regs[0])  # stp a, b, [sp, #-16]!
+                else:
+                    c.emit(0xF8000C00 | ((-16 & 0x1FF) << 12) | (31 << 5) | regs[0])            # str a, [sp, #-16]!
+            c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))                                      # cmp sp, x28
+            c.branch('beyond', 'cond', LO)
+        else:
+            for pr in reversed(pairs):
+                regs = [self.dst(fn, x, 9 + j) for j, x in enumerate(pr)]
+                if len(regs) == 2:
+                    c.emit(0xA8C00000 | (2 << 15) | (regs[1] << 10) | (31 << 5) | regs[0])        # ldp a, b, [sp], #16
+                else:
+                    c.emit(0xF8400400 | (16 << 12) | (31 << 5) | regs[0])                         # ldr a, [sp], #16
+                for x, r in zip(pr, regs):
+                    if fn.home[x][0] == 'm':
+                        self.commit(fn, x, r)
 
     def alloc(self, words_reg):
         """x16 = the arena's top, claimed for x[words_reg] words (exit 3 when the arena is full)."""
