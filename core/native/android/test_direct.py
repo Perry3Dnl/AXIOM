@@ -215,6 +215,12 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("axiom:px",48),old+30*16)
             m.call("axiom:ui_touch",286,390,1)
             self.assertEqual(m.get(3),0)
+            self.assertGreater(m.get(28),0)
+            self.assertGreater(m.get(2),0)
+            # Unrelated touches must not erase the thrown body velocity.
+            momentum=m.get(28)
+            m.call("axiom:ui_touch",10,10,0)
+            self.assertEqual(m.get(28),momentum)
             m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<4096)
@@ -349,6 +355,23 @@ class NativeTests(unittest.TestCase):
             a=m.call("native_load",73729); b=m.call("native_load",73730)
             self.assertEqual((a+b)%(1<<64),0)
             self.assertGreater(b,(16384-32*32)*32*256)
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_supported_residual_settles(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            m.call("axiom:put",1,450*16,805*16,1,0)
+            m.call("native_store",73729,16777216)
+            for _ in range(12): m.call("axiom:fluid_step",1)
+            self.assertEqual(m.call("axiom:particle_idle",1),1)
+            self.assertEqual(m.call("axiom:px",1),450*16)
+            m.call("native_store",73729,167772160)
+            m.call("axiom:fluid_step",1)
+            self.assertEqual(m.call("axiom:particle_idle",1),0)
+            self.assertGreater(m.call("axiom:px",1),450*16)
             self.assertFalse(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
