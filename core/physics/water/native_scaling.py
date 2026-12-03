@@ -3,7 +3,8 @@ in Unicorn, for pools of growing size. TEST CODE ONLY: Python counts executed in
 physics is the compiled AXIOM. No APK, no CI job.
 
 python3 core/physics/water/native_scaling.py [--ticks 6]
-Instruction counts are exact for the emitted code; they are not phone timings.
+Instruction counts are exact for the emitted code (every instruction is counted); they are not
+phone timings.
 """
 import argparse
 import sys
@@ -11,14 +12,14 @@ import time
 
 import test_native as T
 from test_native import machine, words, UC_HOOK_CODE  # noqa: F401
-from unicorn import UC_HOOK_BLOCK
 
 POOLS = [(4, 4), (8, 6), (12, 8), (16, 10), (20, 12)]
 
 
 def count(m, name, *args):
     n = [0]
-    h = m.uc.hook_add(UC_HOOK_BLOCK, lambda uc, at, size, user: n.__setitem__(0, n[0] + size // 4))
+    # Every instruction is counted: Unicorn's block hook under-counts chained blocks.
+    h = m.uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, user: n.__setitem__(0, n[0] + 1))
     m.call("axiom:" + name, *args, limit=10**12)
     m.uc.hook_del(h)
     assert not m.fault

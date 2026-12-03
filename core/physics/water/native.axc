@@ -14,7 +14,7 @@
 wnCap() = 1024
 wnMaxNb() = 40
 wnCells() = 96
-wnArrays() = 40
+wnArrays() = 43
 
 # ---- header slots ---------------------------------------------------------------------------------
 wnHn() = 0
@@ -79,6 +79,10 @@ wnNL() = 36
 wnXN() = 37
 wnYN() = 38
 wnNCN() = 39
+# Per-packet sums over its pairs, made with the pair data of a solve pass: c (psi-weighted W), sx, sy.
+wnCS() = 40
+wnSXS() = 41
+wnSYS() = 42
 
 wnB(a:I) = 64 + a * wnCap()
 ld(a:I, i:I) = native_load(wnB(a) + i)
@@ -107,11 +111,15 @@ wnTrunc(a:I, d:I) = a < 0 ? true -> 0 - ((0 - a) // d) | false -> a // d
 wnDiv(a:I, d:I) = a < 0 ? true -> 0 - ((0 - a + d // 2) // d) | false -> (a + d // 2) // d
 # Floor division (AXIOM's //), d >= 1.
 wnFloor(a:I, d:I) = a < 0 ? true -> 0 - ((0 - a + d - 1) // d) | false -> a // d
-# Exact floor square root pby Newton's method from above. s is a start >= sqrt(n); iterations
+# Exact floor square root by Newton's method from above. s is a start >= sqrt(n); iterations
 # stop changing once the floor root is reached.
 wnNewton(n:I, s:I, k:I) = fold(s, 1..k, (x, t) -> (y = (x + n // x) // 2; y < x ? true -> y | false -> x))
-# n < 2^27 (pair distances: |dx|, |dy| < 8192).
-wnSqrtPair(n:I) = n == 0 ? true -> 0 | false -> wnNewton(n, 11586, 16)
+# Pair distances. Only r < 8192 matters (W = 0 beyond), so n >= 2^26 gives 8192.
+# Start: one Newton step from a = 2^(j-1), where n < 4^j, which is never below the floor root;
+# then 4 steps. Checked against the exact floor root for every n below 2^26.
+wnSqrtPair(n:I) = n == 0 ? true -> 0 | false -> (n >= 67108864 ? true -> 8192 | false -> (
+  a = wnRootBase(n); wnNewton(n, (a + n // a) // 2, 4)))
+wnRootBase(n:I) = (n < 16384 ? true -> (n < 256 ? true -> (n < 16 ? true -> (n < 4 ? true -> 1 | false -> 2) | false -> (n < 64 ? true -> 4 | false -> 8)) | false -> (n < 4096 ? true -> (n < 1024 ? true -> 16 | false -> 32) | false -> 64)) | false -> (n < 1048576 ? true -> (n < 262144 ? true -> (n < 65536 ? true -> 128 | false -> 256) | false -> 512) | false -> (n < 16777216 ? true -> (n < 4194304 ? true -> 1024 | false -> 2048) | false -> 4096)))
 # n < 2^62.
 wnSqrt(n:I) = n == 0 ? true -> 0 | false -> wnNewton(n, 2147483648, 40)
 
@@ -184,16 +192,23 @@ wnStart(i:I) =
 wsCell(x:I, y:I) =
   m = wnCells();
   wnClamp(wnFloor(x, 8192) + 2, 0, m - 1) + m * wnClamp(wnFloor(y, 8192) + 2, 0, m - 1)
-# Counting sort pby cell, ascending index inside a cell (the stable sort of solver.axc).
+# Counting sort by cell, ascending index inside a cell (the stable sort of solver.axc).
+# Only cells lo..hi are counted: every key lies in kmin..kmax, and a neighbour query reads cells
+# k - m - 1 .. k + m + 2 (a start and the next start). Cells outside hold stale numbers but are
+# never read. gs, gf: base addresses of the cell starts and fill cursors.
 wnGrid(px:I, py:I) =
-  n = wnN(); mm = wnCells() * wnCells();
-  a = fold(0, 0..mm, (s, c) -> native_store(wnGS(c), 0));
-  b = fold(0, 0..n - 1, (s, i) -> (k = wsCell(ld(px, i), ld(py, i)); ka = st(wnKEY(), i, k);
-                                   native_store(wnGS(k + 1), native_load(wnGS(k + 1)) + 1)));
-  c = fold(0, 1..mm, (s, k) -> native_store(wnGS(k), native_load(wnGS(k)) + native_load(wnGS(k - 1))));
-  d = fold(0, 0..mm - 1, (s, k) -> native_store(wnGF(k), native_load(wnGS(k))));
-  fold(0, 0..n - 1, (s, i) -> (k = ld(wnKEY(), i); f = native_load(wnGF(k));
-                               fa = st(wnORD(), f, i); native_store(wnGF(k), f + 1)))
+  n = wnN(); m = wnCells(); mm = m * m; gs = wnGS(0); gf = wnGF(0); pk = wnB(wnKEY()); pd = wnB(wnORD());
+  pbx = wnB(px); pby = wnB(py);
+  a = fold(0, 0..n - 1, (s, i) -> native_store(pk + i, wsCell(native_load(pbx + i), native_load(pby + i))));
+  kmin = fold(mm, 0..n - 1, (s, i) -> (k = native_load(pk + i); k < s ? true -> k | false -> s));
+  kmax = fold(0, 0..n - 1, (s, i) -> (k2 = native_load(pk + i); k2 > s ? true -> k2 | false -> s));
+  lo = wnClamp(kmin - m - 1, 0, mm); hi = wnClamp(kmax + m + 2, 0, mm);
+  b = fold(0, lo..hi, (s, c) -> native_store(gs + c, 0));
+  d = fold(0, 0..n - 1, (s, i) -> (k3 = native_load(pk + i) + 1; native_store(gs + k3, native_load(gs + k3) + 1)));
+  e = fold(0, lo + 1..hi, (s, c) -> native_store(gs + c, native_load(gs + c) + native_load(gs + c - 1)));
+  f = fold(0, lo..hi - 1, (s, c) -> native_store(gf + c, native_load(gs + c)));
+  fold(0, 0..n - 1, (s, i) -> (k4 = native_load(pk + i); at = native_load(gf + k4);
+                               g = native_store(pd + at, i); native_store(gf + k4, at + 1)))
 # Neighbour list of packet i for flag array fl (empty when fl[i] = 0), from the grid of px, py.
 # Hot loops bind their base addresses once (pbx, pby: arrays px, py; row: this packet's list row).
 wnList(fl:I, px:I, py:I, i:I) =
@@ -210,25 +225,46 @@ wnList(fl:I, px:I, py:I, i:I) =
           b + 1) | false -> b)) | false -> a))) | false -> 0;
   native_store(wnLB(4) + i, wnClamp(cnt, 0, wnMaxNb()))
 wnLists(fl:I, px:I, py:I) = fold(0, 0..wnN() - 1, (s, i) -> wnList(fl, px, py, i))
+# The solve set's lists: the awake packets already have theirs (same grid, same positions), and every
+# packet outside the solve has none, so only the trial halo (in the solve, not awake) is built.
+wnListsHalo() =
+  pm = wnB(wnMOB()); pa = wnB(wnAW());
+  fold(0, 0..wnN() - 1, (s, i) -> native_load(pm + i) == 1 and native_load(pa + i) == 0 ? true -> wnList(wnMOB(), wnSX(), wnSY(), i) | false -> 0)
 
 # Pair data of every list entry at positions px, py (wsPair of solver.axc). at: the entry's
-# offset in the lists, q: words per list array (wnCap() * wnMaxNb()).
-wnPair(pbx:I, pby:I, xi:I, yi:I, i:I, at:I, q:I) =
-  l0 = wnLB(0); j = native_load(l0 + at);
+# offset in the lists. psi = 0: pair data only, result 0. psi = base of the wall weights (a solve
+# pass): also the sums its constraint needs, sx and sy into header slots 18 and 19, and the result
+# trunc(psi_j W / 64) for c.
+wnPair(pbx:I, pby:I, xi:I, yi:I, i:I, at:I, psi:I) =
+  q = wnCap() * wnMaxNb(); l0 = wnLB(0); j = native_load(l0 + at);
   dx = xi - native_load(pbx + j); dy = yi - native_load(pby + j);
   r = wnSqrtPair(dx * dx + dy * dy);
-  r >= 8192 ? true -> (a0 = native_store(l0 + q + at, 0); b0 = native_store(l0 + 2 * q + at, 0); native_store(l0 + 3 * q + at, 0))
-  | false -> (
-    e = 8192 - r; a = (3 * e * e) // 4096;
-    r == 0 ? true -> (a1 = native_store(l0 + q + at, wsW0());
-                      b1 = native_store(l0 + 2 * q + at, i < j ? true -> a | false -> 0 - a); native_store(l0 + 3 * q + at, 0))
-    | false -> (a2 = native_store(l0 + q + at, (e * e * e) // 262144);
-                b2 = native_store(l0 + 2 * q + at, 0 - wnTrunc(a * dx, r)); native_store(l0 + 3 * q + at, 0 - wnTrunc(a * dy, r))))
+  e = 8192 - r; a = (3 * e * e) // 4096;
+  w = r >= 8192 ? true -> 0 | false -> (r == 0 ? true -> wsW0() | false -> (e * e * e) // 262144);
+  gx = r >= 8192 ? true -> 0 | false -> (r == 0 ? true -> (i < j ? true -> a | false -> 0 - a) | false -> 0 - wnTrunc(a * dx, r));
+  gy = r >= 8192 or r == 0 ? true -> 0 | false -> 0 - wnTrunc(a * dy, r);
+  s1 = native_store(l0 + q + at, w); s2 = native_store(l0 + 2 * q + at, gx); s3 = native_store(l0 + 3 * q + at, gy);
+  psi == 0 ? true -> 0 | false -> (
+    p = native_load(psi + j); v = p * gx; v2 = p * gy; v3 = p * w;
+    sa = native_store(18, native_load(18) + (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64));
+    sb = native_store(19, native_load(19) + (v2 < 0 ? true -> 0 - ((0 - v2) // 64) | false -> v2 // 64));
+    v3 // 64)
 wnPairs(px:I, py:I) =
-  pbx = wnB(px); pby = wnB(py); mx = wnMaxNb(); q = wnCap() * mx; l4 = wnLB(4);
+  pbx = wnB(px); pby = wnB(py); mx = wnMaxNb(); l4 = wnLB(4);
   fold(0, 0..wnN() - 1, (s, i) -> (
     xi = native_load(pbx + i); yi = native_load(pby + i);
-    fold(0, i * mx..i * mx + native_load(l4 + i) - 1, (z, at) -> wnPair(pbx, pby, xi, yi, i, at, q))))
+    fold(0, i * mx..i * mx + native_load(l4 + i) - 1, (z, at) -> wnPair(pbx, pby, xi, yi, i, at, 0))))
+# A solve pass (positions the constraint rounds use): the pair data, and per packet the sums
+# c = sum trunc(psi_j W / 64), sx, sy = sum trunc(psi_j G / 64) that its constraint needs.
+wnPairsSolve(px:I, py:I) =
+  pbx = wnB(px); pby = wnB(py); mx = wnMaxNb(); l4 = wnLB(4); psi = wnB(wnPSI());
+  sxs = wnB(wnSXS()); sys = wnB(wnSYS()); cs = wnB(wnCS());
+  fold(0, 0..wnN() - 1, (s, i) -> (
+    xi = native_load(pbx + i); yi = native_load(pby + i);
+    z0 = native_store(18, 0); z1 = native_store(19, 0);
+    c = fold(0, i * mx..i * mx + native_load(l4 + i) - 1, (z, at) -> z + wnPair(pbx, pby, xi, yi, i, at, psi));
+    z2 = native_store(sxs + i, native_load(18)); z3 = native_store(sys + i, native_load(19));
+    native_store(cs + i, c)))
 wnBound(f:I, v:I) = hs(wnHb(f), wnMax(hd(wnHb(f)), wnAbs(v)))
 
 # ---- inertia (added mass) -----------------------------------------------------------------------------
@@ -250,43 +286,44 @@ wsLam(i:I) =
   ld(wnMOB(), i) == 0 ? true -> (a0 = st(wnDL(), i, 0); st(wnDOM(), i, n)) | false -> (
     m = wnCnt(i) - 1; q = wnCap() * wnMaxNb();
     rj = wnLB(0) + i * wnMaxNb(); rw = rj + q; rx = rw + q; ry = rx + q;
-    psi = wnB(wnPSI()); wv = wnB(wnWV());
-    c = wsW0() + fold(0, 0..m, (a, t) -> (v = native_load(psi + native_load(rj + t)) * native_load(rw + t);
-                                           a + (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64))) - wsD0();
-    sx = fold(0, 0..m, (a, t) -> (v = native_load(psi + native_load(rj + t)) * native_load(rx + t);
-                                  a + (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64)));
-    sy = fold(0, 0..m, (a, t) -> (v = native_load(psi + native_load(rj + t)) * native_load(ry + t);
-                                  a + (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64)));
+    wv = wnB(wnWV());
+    c = wsW0() + ld(wnCS(), i) - wsD0();
+    sx = ld(wnSXS(), i); sy = ld(wnSYS(), i);
     own = native_load(wv + i) * (sx * sx + sy * sy);
     s0 = hs(wnHs(), own); k0 = hs(wnHk(), i);
     den = own + fold(0, 0..m, (a, t) -> (
       j = native_load(rj + t); gx = native_load(rx + t); gy = native_load(ry + t);
       sh = native_load(wv + j) * (gx * gx + gy * gy);
-      top = sh > hd(wnHs()) ? true -> (s1 = hs(wnHs(), sh); hs(wnHk(), j)) | false -> 0;
+      top = sh > native_load(14) ? true -> (s1 = native_store(14, sh); native_store(15, j)) | false -> 0;
+      gb = native_load(25);
+      gt = gx > gb or 0 - gx > gb or gy > gb or 0 - gy > gb ? true -> native_store(25, wnMax(wnAbs(gx), wnAbs(gy))) | false -> 0;
       a + sh));
     num = c * 68719476736;
     b1 = wnBound(0, c); b2 = wnBound(1, den); b3 = wnBound(2, num);
     l1 = st(wnDL(), i, wnTrunc(num, den + 1));
     st(wnDOM(), i, 2 * hd(wnHs()) >= den ? true -> hd(wnHk()) | false -> n))
-# Shared mobility: divide each step pby the number of constraints with the same dominant packet.
+# Shared mobility: divide each step by the number of constraints with the same dominant packet.
 wsShare() =
   n = wnN();
   a = fold(0, 0..n, (s, i) -> st(wnCNT(), i, 0));
   b = fold(0, 0..n - 1, (s, i) -> (k = ld(wnDOM(), i); st(wnCNT(), k, ld(wnCNT(), k) + 1)));
   fold(0, 0..n - 1, (s, i) -> (k = ld(wnDOM(), i);
     k == n ? true -> 0 | false -> st(wnDL(), i, wnTrunc(ld(wnDL(), i), ld(wnCNT(), k)))))
-# Move of packet j for multiplier changes in array dd: into MVX, MVY.
-wsMove(dd:I, j:I) =
+# Move of packet j for multiplier changes in array dd: into MVX, MVY. gw = 1 also records the
+# largest gradient component (the warm start; in the rounds wsLam records it on its own walk).
+wsMove(dd:I, j:I, gw:I) =
   ld(wnMOB(), j) == 0 ? true -> (a0 = st(wnMVX(), j, 0); st(wnMVY(), j, 0)) | false -> (
     m = wnCnt(j) - 1; lj = ld(dd, j); q = wnCap() * wnMaxNb();
     rj = wnLB(0) + j * wnMaxNb(); rx = rj + 2 * q; ry = rx + q;
     psi = wnB(wnPSI()); bd = wnB(dd);
-    px = fold(0, 0..m, (a, t) -> (k = native_load(rj + t); v = lj * native_load(psi + k); g = native_load(rx + t);
-                                  a + (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64) * g + native_load(bd + k) * g));
-    py = fold(0, 0..m, (a, t) -> (k2 = native_load(rj + t); v2 = lj * native_load(psi + k2); g2 = native_load(ry + t);
-                                  a + (v2 < 0 ? true -> 0 - ((0 - v2) // 64) | false -> v2 // 64) * g2 + native_load(bd + k2) * g2));
+    # One walk: px in the fold, py in header slot 18.
+    z = native_store(18, 0);
+    px = fold(0, 0..m, (a, t) -> (k = native_load(rj + t); v = lj * native_load(psi + k); f = (v < 0 ? true -> 0 - ((0 - v) // 64) | false -> v // 64) + native_load(bd + k);
+                                  g2 = native_load(ry + t); y2 = native_store(18, native_load(18) + f * g2);
+                                  a + f * native_load(rx + t)));
+    py = native_load(18);
     s = 1073741824 * 2; w = ld(wnWV(), j);
-    gm = fold(0, 0..m, (a, t) -> (g3 = native_load(rx + t); g4 = native_load(ry + t);
+    gm = gw == 0 ? true -> 0 | false -> fold(0, 0..m, (a, t) -> (g3 = native_load(rx + t); g4 = native_load(ry + t);
                                   g3 > a or 0 - g3 > a or g4 > a or 0 - g4 > a ? true -> wnMax(wnAbs(g3), wnAbs(g4)) | false -> a));
     b1 = wnBound(5, gm); b2 = wnBound(6, wnMax(wnAbs(px), wnAbs(py))); b3 = wnBound(7, wnMax(wnAbs(w * px), wnAbs(w * py)));
     a1 = st(wnMVX(), j, 0 - wnDiv(w * px, s)); st(wnMVY(), j, 0 - wnDiv(w * py, s)))
@@ -304,10 +341,10 @@ wsRigid() =
       qx = ld(wnRQX(), k); qy = ld(wnRQY(), k);
       b = st(wnXN(), wa + k, cx + wnDiv(qx * d12 - qy * n12, nr));
       st(wnYN(), wa + k, cy + wnDiv(qx * n12 + qy * d12, nr)))))
-# Move every packet in the solve pby multiplier changes dd from QX, QY; rigid fit; hard stops.
-wsApply(dd:I) =
+# Move every packet in the solve by multiplier changes dd from QX, QY; rigid fit; hard stops.
+wsApply(dd:I, gw:I) =
   n = wnN();
-  a = fold(0, 0..n - 1, (s, i) -> wsMove(dd, i));
+  a = fold(0, 0..n - 1, (s, i) -> wsMove(dd, i, gw));
   b = fold(0, 0..n - 1, (s, i) -> (
     mob = ld(wnMOB(), i) == 1;
     xa = st(wnXN(), i, mob ? true -> wnClamp(ld(wnQX(), i) + ld(wnMVX(), i), 0, hd(wnHxw())) | false -> ld(wnQX(), i));
@@ -316,7 +353,7 @@ wsApply(dd:I) =
   fold(0, 0..n - 1, (s, i) -> (xa = st(wnQX(), i, ld(wnXN(), i)); st(wnQY(), i, ld(wnYN(), i))))
 wsRound() =
   n = wnN();
-  p = wnPairs(wnQX(), wnQY());
+  p = wnPairsSolve(wnQX(), wnQY());
   a = fold(0, 0..n - 1, (s, i) -> wsLam(i));
   b = wsShare();
   c = fold(0, 0..n - 1, (s, i) -> (
@@ -324,7 +361,7 @@ wsRound() =
     nl = ld(wnMOB(), i) == 0 ? true -> ql | false -> (v = ql + dl; v < 0 ? true -> 0 | false -> v);
     b1 = wnBound(3, dl); b2 = wnBound(4, nl);
     d = st(wnLW(), i, nl - ql); st(wnNL(), i, nl)));
-  e = wsApply(wnLW());
+  e = wsApply(wnLW(), 0);
   fold(0, 0..n - 1, (s, i) -> st(wnQL(), i, ld(wnNL(), i)))
 
 # ---- viscosity -------------------------------------------------------------------------------------
@@ -366,7 +403,7 @@ wnPhase1() =
 # Neighbour lists of the solve set, inertia, inverse masses, fall, warm start.
 wnPhase2() =
   n = wnN(); wn = hd(wnHwn()); wa = hd(wnHwa());
-  l = wnLists(wnMOB(), wnSX(), wnSY());
+  l = wnListsHalo();
   p = wnPairs(wnSX(), wnSY());
   a = fold(0, 0..n - 1, (s, i) -> st(wnMI(), i, ld(wnMOB(), i) == 1 ? true -> wsInertia(i) | false -> wsMassG(ld(wnPH(), i))));
   mb = wn > 0 ? true -> wnDiv(fold(0, 0..wn - 1, (s, j) -> s + ld(wnMI(), wa + j)), wn) | false -> 0;
@@ -383,7 +420,7 @@ wnPhase2() =
     c5 = st(wnQL(), i, lw); c6 = st(wnQX(), i, ld(wnSX(), i)); c7 = st(wnQY(), i, ld(wnPY(), i));
     st(wnLW(), i, mob ? true -> lw | false -> 0)));
   q = wnPairs(wnSX(), wnPY());
-  wsApply(wnLW())
+  wsApply(wnLW(), 1)
 # Sleep bookkeeping, new state, viscosity.
 wnPhase3() =
   n = wnN(); tr = wnTr(); wn = hd(wnHwn()); wa = hd(wnHwa());

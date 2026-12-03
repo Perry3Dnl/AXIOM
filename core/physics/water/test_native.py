@@ -10,6 +10,7 @@ Each tick compares x, y, u, v, kept pressure, rest counters, neighbour counts an
 """
 from pathlib import Path
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -22,7 +23,7 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "core/native/android"))
 from test_direct import Machine, BASE, backend, UC_HOOK_CODE  # noqa: E402
 
-NATIVE = (HERE / "native.axc").read_text(encoding="utf-8")
+NATIVE = Path(os.environ.get("WN_SRC", HERE / "native.axc")).read_text(encoding="utf-8")
 UI = "\nui_init() = 0\nui_frame() = 0\nui_touch(x:I, y:I) = 0\n"
 
 # Scenes: walls (cols, rows), then blocks (phase, c0, r0, w, h) in order; single packets as 1 x 1 blocks.
