@@ -540,7 +540,16 @@ class Lowered:
             m0 = self.nreg
             self.K[m0] = F.I
             self.nreg += 1
-            out, new = [Ins('MARK', [m0])], {}
+            # a list parameter that is appended to starts at the arena's top: if the caller's list
+            # does not end there, it is copied there once (xs ++ []), so the appends find it at the top
+            tips = []
+            for p in self.param_regs:
+                if self.K.get(p) == F.STK and any(i.name == 'CAT' and i.a[1] == p for i in code):
+                    e = self.nreg
+                    self.K[e] = F.STK
+                    self.nreg += 1
+                    tips += [Ins('SEQ', [e, []]), Ins('CAT', [p, p, e])]
+            out, new = tips + [Ins('MARK', [m0])], {}
             for k, i in enumerate(code):
                 new[k] = len(out)
                 if i.name == 'RET':
@@ -1098,18 +1107,23 @@ class Lowered:
         return False
 
     def arena_marks(self):
-        """Where the arena's top is known to equal a register (no sequence made since that register
-        was marked or released to), a MARK is a copy of that register and a RELEASE to it does nothing.
-        A call whose result holds no sequence leaves the top where it was (the callee gives its space
-        back); so does a level of the recursion loop: between FPUSH and its FPOP the level pushed
-        releases to its own mark, which was the top at the FPUSH."""
+        """Equalities with the arena's top. Where the top is known to equal a register (no sequence
+        made since that register was marked or released to), a MARK is a copy of that register and a
+        RELEASE to it does nothing; where a list is known to end at the top, its xs ++ ys appends in
+        place without looking (the CAT is marked safe). Values known equal to each other are kept as
+        classes, so a release to one of them puts the top back to all of them. A call whose result
+        holds no sequence leaves the top where it was (the callee gives its space back); so does a
+        level of the recursion loop: between FPUSH and its FPOP the level pushed releases to its own
+        mark, which was the top at the FPUSH. Elements: a register (its value) or ('end', r) (where
+        list r ends)."""
         code, K = self.code, self.K
         n = len(code)
         by_index = getattr(self, 'by_index', {})
+        STK = F.STK
 
         def keeps_top(i):
             if i.name in ('SEQ', 'CAT'):
-                return self.K.get(i.a[0]) != F.STK
+                return K.get(i.a[0]) != STK
             if i.name == 'CALLF':
                 g = by_index.get(i.a[1])
                 return g is not None and not F.has_stk(g.ret)
@@ -1117,31 +1131,105 @@ class Lowered:
                 return not F.has_stk(self.f.ret)
             return i.name not in ('CALL', 'CLOS')
 
-        pushed = [None]                              # the registers equal to the top at FPUSH
+        def make(top, groups):
+            return (frozenset(top), frozenset(frozenset(g) for g in groups if len(g) >= 2))
+
+        def kill(st, elems):
+            top, groups = st
+            return make(top - elems, [g - elems for g in groups])
+
+        def elems_of(regs):
+            out = set()
+            for r in regs:
+                out.add(r)
+                out.add(('end', r))
+            return out
+
+        def merge(a, b):
+            (t1, g1), (t2, g2) = a, b
+            groups = []
+            for x in list(g1) + [t1]:
+                for y in list(g2) + [t2]:
+                    if x is t1 and y is t2:
+                        continue
+                    c = x & y
+                    if len(c) >= 2:
+                        groups.append(c)
+            return make(t1 & t2, groups)
+
+        def cls(st, e):
+            top, groups = st
+            if e in top:
+                return top
+            for g in groups:
+                if e in g:
+                    return g
+            return None
+
+        # [v...] read only by the xs ++ right after it: bytecode_native makes no list for it (the CAT
+        # writes v... after xs), so it does not move the top
+        nreads = {}
+        for i in code:
+            for r in reads(i):
+                nreads[r] = nreads.get(r, 0) + 1
+        fused = {k for k in range(n - 1)
+                 if code[k].name == 'SEQ' and K.get(code[k].a[0]) == STK and code[k + 1].name == 'CAT'
+                 and code[k + 1].a[2] == code[k].a[0] and code[k + 1].a[1] != code[k].a[0]
+                 and nreads.get(code[k].a[0]) == 1}
+
+        pushed = [None]                              # the classes among pushed values at FPUSH
 
         def transfer(k, st):
             i = code[k]
-            if i.name == 'MARK':
-                return (st - {i.a[0]}) | {i.a[0]}
-            if i.name == 'RELEASE':
-                return st if i.a[0] in st else frozenset({i.a[0]})
-            if i.name == 'FPUSH':
-                here = st & set(i.a[0])
-                pushed[0] = here if pushed[0] is None else pushed[0] & here
+            nm = i.name
+            top, groups = st
+            if nm == 'MARK':
+                st = kill(st, {i.a[0]})
+                return make(st[0] | {i.a[0]}, st[1])
+            if nm == 'RELEASE':
+                m = i.a[0]
+                if m in top:
+                    return st
+                g = cls(st, m)
+                rest = [x for x in groups if x is not g]
+                return make(g if g is not None else {m}, rest + [top])
+            if nm == 'FPUSH':
+                P = elems_of(i.a[0])
+                snap = make(top & P, [g & P for g in groups])
+                pushed[0] = snap if pushed[0] is None else merge(pushed[0], snap)
                 return st
-            if i.name == 'FPOP':
+            if nm == 'FPOP':
                 if pushed[0] is None:
                     return None                        # optimistic: the next round sees it
-                return (st - set(i.a[0])) | pushed[0]
-            if not keeps_top(i):
-                return frozenset()
+                st = kill(st, elems_of(i.a[0]))
+                return make(st[0] | pushed[0][0], list(st[1]) + list(pushed[0][1]))
+            if nm == 'MOVE' and i.a[0] != i.a[1]:
+                r, x = i.a
+                st = kill(st, elems_of([r]))
+                e, f = (('end', r), ('end', x)) if K.get(r) == STK else (r, x)
+                c = cls(st, f)
+                if c is None:
+                    return st
+                top, groups = st
+                if c is top:
+                    return make(top | {e}, groups)
+                return make(top, [g | {e} if g is c else g for g in groups])
             ws = defs(i)
-            return st - set(ws) if ws else st
+            if k in fused:
+                return kill(st, elems_of(ws))
+            if not keeps_top(i):
+                st = make((), list(groups) + [top])   # the top moves on; old equalities stay
+                st = kill(st, elems_of(ws))
+                if nm in ('SEQ', 'CAT') and K.get(i.a[0]) == STK:
+                    st = make({('end', i.a[0])}, st[1])
+                return st
+            return kill(st, elems_of(ws)) if ws else st
 
+        empty = make((), ())
         for _round in range(8):
             before = pushed[0]
             state = [None] * n
-            state[0] = frozenset()
+            state[0] = empty
             work = [0]
             while work:
                 k = work.pop()
@@ -1151,28 +1239,36 @@ class Lowered:
                 for t in successors(code, k):
                     if t >= n:
                         continue
-                    new = out if state[t] is None else state[t] & out
+                    new = out if state[t] is None else merge(state[t], out)
                     if new != state[t]:
                         state[t] = new
                         work.append(t)
             if pushed[0] == before:
                 break
         else:
+            for k, i in enumerate(code):
+                if i.name == 'CAT' and i.safe:
+                    code[k] = Ins('CAT', i.a)
             return False
         changed = False
         for k, i in enumerate(code):
             st = state[k]
+            if i.name == 'CAT' and K.get(i.a[0]) == STK:
+                at_top = st is not None and ('end', i.a[1]) in st[0]
+                if at_top != i.safe:
+                    code[k] = Ins('CAT', i.a, at_top)
             if st is None:
                 continue
+            top = st[0]
             if i.name == 'MARK':
-                others = sorted(st - {i.a[0]})
-                if i.a[0] in st and not others:
+                others = sorted(e for e in top if isinstance(e, int) and e != i.a[0])
+                if i.a[0] in top and not others:
                     code[k] = Ins('JMP', [k + 1])
                     changed = True
                 elif others:
                     code[k] = Ins('MOVE', [i.a[0], others[0]])
                     changed = True
-            elif i.name == 'RELEASE' and i.a[0] in st:
+            elif i.name == 'RELEASE' and i.a[0] in top:
                 code[k] = Ins('JMP', [k + 1])
                 changed = True
         if changed and getattr(self, "loopstack", False):

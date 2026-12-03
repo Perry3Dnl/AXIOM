@@ -985,20 +985,26 @@ class Compiler:
                 c.immediate(10, 13, len(items))
             # No check of the new length against the largest sequence: every list lives in the
             # arena, so each part has at most ARENA_BYTES / 8 cells and both together fit.
-            # xs ends at the arena's top: ys goes right after it, xs's own cells stay as they are
-            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)
-            c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 17)          # x17 = xs end
-            c.cmp(17, 16)
-            c.branch(L + 'copy', 'cond', NE)
-            self.alloc(11, None if items is None else len(items), loaded=True)
-            c.branch(L + 'tail')
-            c.mark(L + 'copy')                                             # otherwise a fresh copy of xs
-            self.alloc(10)
-            c.mov_r(15, 16)
-            self.copy_loop(15, 12, 13)
-            c.mov_r(12, 16)
-            c.mov_r(16, 15)                                                # just after the copy of xs
-            c.mark(L + 'tail')                                             # x16 = where ys goes
+            prev = fn.code[k - 1] if k else None
+            unfused_seq = items is None and prev is not None and prev.name == 'SEQ' and prev.a[0] == a[2]
+            if fn.code[k].safe and not unfused_seq:
+                # lowering proved xs ends at the arena's top (arena_marks; [v...] made by this CAT)
+                self.alloc(11, None if items is None else len(items))
+            else:
+                # xs ends at the arena's top: ys goes right after it, xs's own cells stay as they are
+                c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)
+                c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 17)      # x17 = xs end
+                c.cmp(17, 16)
+                c.branch(L + 'copy', 'cond', NE)
+                self.alloc(11, None if items is None else len(items), loaded=True)
+                c.branch(L + 'tail')
+                c.mark(L + 'copy')                                         # otherwise a fresh copy of xs
+                self.alloc(10)
+                c.mov_r(15, 16)
+                self.copy_loop(15, 12, 13)
+                c.mov_r(12, 16)
+                c.mov_r(16, 15)                                            # just after the copy of xs
+                c.mark(L + 'tail')                                         # x16 = where ys goes
             if items is None:
                 c.mov_r(15, 16)
                 self.copy_loop(15, 14, 11)

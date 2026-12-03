@@ -106,6 +106,16 @@ q(a:I, n:N) : I = n == 0 ? true -> 1 | false -> r(a + 7, n - 1)''', 'r(5, 6)', 0
             {i: x.i + 1, t: x.t + r + ys[0] + ys[1] + zs[(len(zs) - 1) as N]}), {i: 0, t: 0}, 4);
     s.t)
 f(a:N) : N = w([a], 6)''', 'f(1)', None),
+    # the list handed to the recursion does not end at the arena's top (another list was made after
+    # it): it is copied there once, and the appends of every level then work in place
+    ('levels-arena-tip', '''w(board:Seq[N], n:N) : N =
+  n == 0 ? true -> board[0] + 2 * board[(len(board) - 1) as N] + len(board)
+  | false -> (
+    s = until(x -> x.i == 3,
+      x -> (zs = board ++ [n * 3 + x.i]; r = w(zs, n - 1);
+            {i: x.i + 1, t: x.t + r + zs[(len(zs) - 1) as N]}), {i: 0, t: 0}, 4);
+    s.t)
+f(a:N) : N = (xs = [a, a + 1]; ys = [a + 2, a + 3, a + 4]; w(xs, 5) + ys[2] + xs[1])''', 'f(1)', None),
     # the step counter of until counts down from its limit (the limit is N)
     ('fuel-short', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(3)', None),
     ('fuel-enough', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(7)', None),
