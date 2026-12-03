@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Execute emitted ARM64 instructions and build the native library
+      - name: Verify emitted ARM64 instructions and build the native library
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
