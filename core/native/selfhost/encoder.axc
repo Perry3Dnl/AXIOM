@@ -1,0 +1,26 @@
+# First self-hosted component: AArch64 instruction fields.
+# Restricted scalar AXIOM, using exact integer arithmetic.
+# Inputs are checked by caller: register 0..31, imm12 0..4095,
+# half 0..3, imm16 0..65535, branch displacement in signed words.
+movz(rd:I,imm:I) = 3531603968+imm*32+rd
+movk(rd:I,imm:I,half:I) = 4068474880+half*2097152+imm*32+rd
+add_imm(rd:I,rn:I,imm:I) = 2432696320+imm*1024+rn*32+rd
+sub_imm(rd:I,rn:I,imm:I) = 3506438144+imm*1024+rn*32+rd
+ldr64(rd:I,rn:I,offset:I) = 4181721088+offset//8*1024+rn*32+rd
+str64(rd:I,rn:I,offset:I) = 4177526784+offset//8*1024+rn*32+rd
+add_reg(rd:I,rn:I,rm:I) = 2332033024+rm*65536+rn*32+rd
+sub_reg(rd:I,rn:I,rm:I) = 3405774848+rm*65536+rn*32+rd
+mul_reg(rd:I,rn:I,rm:I) = 2600500224+rm*65536+rn*32+rd
+branch_bits(delta:I,modulus:I) = delta<0 ? true -> modulus+delta | false -> delta
+branch(delta:I) = 335544320+branch_bits(delta,67108864)
+branch_link(delta:I) = 2483027968+branch_bits(delta,67108864)
+branch_cond(delta:I,cond:I) = 1409286144+branch_bits(delta,524288)*32+cond
+cbz(delta:I,rt:I) = 3019898880+branch_bits(delta,524288)*32+rt
+cbnz(delta:I,rt:I) = 3036676096+branch_bits(delta,524288)*32+rt
+ret_word() = 3596551104
+# Fixed-width byte extraction, independent of host endianness.
+byte_at(word:I,i:I) = band(shr(word,i*8),255)
+# Bootstrap profile entry points; encoder functions are callable machine code.
+ui_init() = 0
+ui_frame() = 0
+ui_touch(x:I,y:I) = 0
