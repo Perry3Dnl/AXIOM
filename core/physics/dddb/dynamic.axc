@@ -30,6 +30,20 @@ water_n() = native_get(25)
 boat_n() = native_get(26)
 fluid_n() = air_n()+water_n()
 total_n() = fluid_n()+boat_n()+native_get(16)*256
+# Nominal equal packet volume 1 litre. Mass in milligrams; not a calibrated
+# mapping of the 2D pixel geometry to physical volume.
+air_mass() = 1225
+water_mass() = 1025000
+wood_mass() = 400000
+particle_mass(i:I) = i<air_n() ? true -> air_mass() | false -> (i<fluid_n() ? true -> water_mass() | false -> wood_mass())
+body_mass(n:I) = n*wood_mass()
+# Force accumulator in common scaled units. Material-dependent contact
+# coefficient: gas pairs 1/256 of liquid/solid pairs, symmetric.
+contact_gain(i:I,j:I) = i<air_n() or j<air_n() ? true -> 1 | false -> 256
+# Convert common force units to fixed-point acceleration. Reference water
+# acceleration is raw DDDB numerator / 65536 at gain 256.
+accel(force:I,m:I) = sdiv(force*128125,m*2097152)
+gravity_step() = 3
 # Initial grid spacing differs by medium. No decorative layer.
 init_particle(i:I) =
   i<air_n() ? true -> (
@@ -89,9 +103,10 @@ pair_contact(i:I,j:I) =
     dx=px(i)-px(j); dy=py(i)-py(j);
     w=contact_units(dx,dy);
     w>0 ? true -> (
-      sx=dx; sy=dy;
-      a=add_force(i,w*sx,w*sy);
-      b=add_force(j,0-w*sx,0-w*sy);
+      gain=contact_gain(i,j);
+      fx=w*dx*gain; fy=w*dy*gain;
+      a=add_force(i,fx,fy);
+      b=add_force(j,0-fx,0-fy);
       wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
         slot=64512+j-fluid_n();
         native_store(slot,native_load(slot)+w)
@@ -117,26 +132,27 @@ scan_particle(i:I) =
 fluid_step(i:I) =
   gas=i<air_n();
   x=px(i); y=py(i);
-  # Light gas has strong thermal motion and weaker gravity per simulation tick.
-  gravity=gas ? true -> (native_get(27)%8==0 ? true -> 1 | false -> 0) | false -> 3;
-  heat=gas ? true -> ((i*17+native_get(27)*13)%11-5) | false -> 0;
-  heat_y=gas ? true -> ((i*11+native_get(27)*17)%11-5) | false -> 0;
-  divisor=gas ? true -> 32768 | false -> 65536;
-  u=clamp(vx(i)+sdiv(native_load(48128+i),divisor)+heat-sdiv(vx(i),gas ? true -> 96 | false -> 12),0-64,64);
-  v=clamp(vy(i)+sdiv(native_load(56320+i),divisor)+gravity+heat_y-sdiv(vy(i),gas ? true -> 96 | false -> 12),0-64,64);
+  # Shared gravity, with driven thermal gas motion as an explicit approximation.
+  gravity=gravity_step();
+  heat=gas ? true -> ((i*17+native_get(27)*13)%31-15) | false -> 0;
+  heat_y=gas ? true -> ((i*11+native_get(27)*17)%31-15) | false -> 0;
+  mass=particle_mass(i);
+  cap=gas ? true -> 192 | false -> 64;
+  u=clamp(vx(i)+accel(native_load(48128+i),mass)+heat-sdiv(vx(i),gas ? true -> 96 | false -> 12),0-cap,cap);
+  v=clamp(vy(i)+accel(native_load(56320+i),mass)+gravity+heat_y-sdiv(vy(i),gas ? true -> 96 | false -> 12),0-cap,cap);
   nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
   uu=nx==x+u ? true -> u | false -> 0-u;
   vv=ny==y+v ? true -> v | false -> 0-v;
   put(i,nx,ny,uu,vv)
 # Rigid translation aggregates actual contact forces and weighted water displacement.
-# 1025 water density / 400 nominal wood density, with synthetic scaled gravity.
+# Equal nominal packet volume, material mass and shared scaled gravity.
 # Full exact DDDB drag and physical unit mapping remain separate benchmark work.
-body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
+body_step(first:I,n:I,ys:I,vs:I,held:I) =
   fy=fold(0,first..first+n-1,(a,i) -> a+native_load(56320+i));
   y=native_get(ys); v=native_get(vs);
   wet=fold(0,first..first+n-1,(a,i) -> a+native_load(64512+i-fluid_n()));
-  lift=wet*1025*target//(400*n*16384);
-  acc=clamp(target-lift+sdiv(fy,n*8192)-sdiv(v,10),0-24,24);
+  lift=wet*1025*gravity_step()//(400*n*16384);
+  acc=clamp(gravity_step()-lift+accel(sdiv(fy,n),wood_mass())-sdiv(v,10),0-24,24);
   nv=clamp(v+acc,0-96,96);
   ny=clamp(y+nv,170*16,730*16);
   a=held==0 ? true -> native_set(ys,ny) | false -> 0;
@@ -146,7 +162,7 @@ body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
 body_horizontal(first:I,n:I,xs:I,vs:I,rs:I,held:I) =
   held==0 ? true -> (
     fx=fold(0,first..first+n-1,(a,i) -> a+native_load(48128+i));
-    u=clamp(native_get(vs)+sdiv(fx,n*8192)-sdiv(native_get(vs),10),0-96,96);
+    u=clamp(native_get(vs)+accel(sdiv(fx,n),wood_mass())-sdiv(native_get(vs),10),0-96,96);
     full=u+native_get(rs);
     step=sdiv(full,16);
     x=native_get(xs); nx=clamp(x+step,86,426);
@@ -162,7 +178,7 @@ log_turn() =
     cx=native_get(17)*16; cy=native_get(18);
     moment=fold(0,first..first+255,(a,i) -> (
       dx=px(i)-cx; dy=py(i)-cy;
-      a+dx*native_load(56320+i)-dy*native_load(48128+i)));
+      a+dx*sdiv(native_load(56320+i),256)-dy*sdiv(native_load(48128+i),256)));
     speed=clamp(native_get(21)+sdiv(moment,1073741824)-sdiv(native_get(21),8),0-64,64);
     angle=native_get(20);
     p=native_set(21,speed);
@@ -172,11 +188,11 @@ physics() =
   tick=native_set(27,(native_get(27)+1)%1000000);
   g=rebuild_grid();
   pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
-  a=body_step(fluid_n(),boat_n(),1,2,4,native_get(3));
+  a=body_step(fluid_n(),boat_n(),1,2,native_get(3));
   hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
   rotation=log_turn();
   lx=native_get(16)==1 ? true -> body_horizontal(fluid_n()+boat_n(),256,17,29,31,0) | false -> 0;
-  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,2,0) | false -> 0;
+  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,0) | false -> 0;
   f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
   sync_solids()
 spawn_log() =
