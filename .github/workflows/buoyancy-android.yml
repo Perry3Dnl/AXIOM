@@ -21,7 +21,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/apps/buoyancy/particles.axc --source-prefix core/physics/dddb/dynamic.axc --buffer-words 131072 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py ui/apps/buoyancy/particles.axc --source-prefix core/physics/dddb/dynamic.axc --buffer-words 147456 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4
@@ -117,7 +117,7 @@ jobs:
           cp tested/axiom-native.apk release/AXIOM-Buoyancy.apk
           (cd release && sha256sum AXIOM-Buoyancy.apk > SHA256SUMS.txt)
           cat > release/NOTES.md <<NOTES
-          AXIOM Buoyancy Lab, developer preview. Moving 2D particles with the DDDB squared-distance contact kernel, half-stencil linked-cell neighbor discovery, coarse gas pressure and lateral water pressure redistribution, weighted water displacement and interpolated log angular response. Explicit nominal 1-litre packet masses: air 1.225 g, water 1.025 kg, wood 400 g. Mass-dependent acceleration, gas contact stiffness 1/256 of other contacts. Damped bulk gas packets, reciprocal submerged gas lift, tolerance-based sleep/wake integration, inactive-region contact traversal culling, full-scene idle fast path, liquid compression penalty and density-pressure correction; gas weight balanced by approximate background pressure. Fixed-point tuned approximation, not the complete exact DDDB solver. 12,640 initial particles; 12,896 with one log, including 9,600 water particles. Sleeping fluid particles remain in the simulation but are not rendered; solid bodies remain visible. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
+          AXIOM Buoyancy Lab, developer preview. Moving 2D particles with the DDDB squared-distance contact kernel, half-stencil linked-cell neighbor discovery, coarse gas pressure and lateral water pressure redistribution, weighted water displacement and interpolated log angular response. Explicit nominal 1-litre packet masses: air 1.225 g, water 1.025 kg, wood 400 g. Mass-dependent acceleration, gas contact stiffness 1/256 of other contacts. Material-dependent reciprocal fluid viscosity, bounded neighbour relaxation, cached pressure gradients, damped bulk gas packets, reciprocal submerged gas lift, tolerance-based sleep/wake integration, inactive-region contact traversal culling, full-scene idle fast path, liquid compression penalty and density-pressure correction; gas weight balanced by approximate background pressure. Fixed-point tuned approximation, not the complete exact DDDB solver. 12,640 initial particles; 12,896 with one log, including 9,600 water particles. Sleeping fluid particles remain in the simulation but are not rendered; solid bodies remain visible. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
 
           Install AXIOM-Buoyancy.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Buoyancy Lab" before installing a newer build.
 
