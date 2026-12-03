@@ -64,7 +64,8 @@ class A64:
     def imm(self,d,s,v,sub=False): require(0<=v<4096,"immediate"); self.emit((0xd1000000 if sub else 0x91000000)|(v<<10)|(s<<5)|d)
     def ld(self,d,b,o=0,w=False): self.emit((0xb9400000 if w else 0xf9400000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
     def st(self,d,b,o=0,w=False): self.emit((0xb9000000 if w else 0xf9000000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
-    def adr(self,d,n): self.fix.append((len(self.words),n,"adr",d)); self.emit(0)
+    def adr(self,d,n):
+        self.fix.append((len(self.words),n,"adrp",d)); self.emit(0); self.emit(0)
     def branch(self,n,kind="b",arg=0):
         if n=="native_fault" and self.context!="fault":
             # Every fault site gets its own stub and message, written to logcat before the exit.
@@ -98,9 +99,11 @@ class A64:
         self.mark("fault_tag"); self.words.extend(struct.unpack("<2I",b"AXIOM\0\0\0"))
         for at,n,k,r in self.fix:
             target=self.labels[n]; pc=TEXT+at*4; delta=target-pc
-            if k=="adr":
-                require(-(1<<20)<=delta<(1<<20),"ADR reach")
-                v=delta&((1<<21)-1); word=0x10000000|((v&3)<<29)|((v>>2)<<5)|r
+            if k=="adrp":
+                pages=(target>>12)-(pc>>12)
+                require(-(1<<20)<=pages<(1<<20),"ADRP reach")
+                v=pages&((1<<21)-1); word=0x90000000|((v&3)<<29)|((v>>2)<<5)|r
+                self.words[at+1]=0x91000000|((target&4095)<<10)|(r<<5)|r
             elif k in ("b","bl"):
                 require(delta%4==0 and -(1<<27)<=delta<(1<<27),"branch reach")
                 word=(0x94000000 if k=="bl" else 0x14000000)|((delta//4)&0x3ffffff)
@@ -476,9 +479,9 @@ class ScalarCompiler:
 def elf(c):
     # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
     # The data segment starts after the code, at PAGE*8 or later for a large program; ADR reach
-    # (1 MiB from any instruction to the state and frame labels) is checked when labels resolve.
+    # (ADRP page-relative reach) is checked when labels resolve.
     global DATA,STATE,FRAME
-    grow=4*(len(c.words)+2*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
+    grow=4*(len(c.words)+3*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
     DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192+align(BUFFER_WORDS*8,PAGE)
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
@@ -535,7 +538,7 @@ def main():
     global TOUCH_EVENTS,FPS_CAP,BUFFER_WORDS
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
     p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); p.add_argument("--source-prefix",type=Path,action="append",default=[]); p.add_argument("--buffer-words",type=int,default=0); a=p.parse_args()
-    require(0<=a.buffer_words<=73728,"native buffer words"); BUFFER_WORDS=a.buffer_words
+    require(0<=a.buffer_words<=131072,"native buffer words"); BUFFER_WORDS=a.buffer_words
     require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     image=compile_source('\n'.join(p.read_text() for p in [*a.source_prefix,a.source])); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
