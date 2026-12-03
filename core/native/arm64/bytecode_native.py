@@ -47,7 +47,7 @@ MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
-                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'})
+                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, SLOTS
 
 
@@ -56,11 +56,17 @@ def nslots(k):
     the facts' third word of it is not used by this backend, so it is neither kept nor moved."""
     if k == F.STK:
         return 2
+    if k in (F.TAB, F.SEQK):
+        return 1
     if isinstance(k, tuple) and k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
     if isinstance(k, tuple) and k[0] == 'clo':
         return sum(nslots(v) for v in k[2])
     return F.nslots(k)
+
+
+def arena_value(k):
+    return F.has_stk(k) or F.has_kind(k, F.TAB)
 
 
 def field(k, name):
@@ -76,7 +82,7 @@ def field(k, name):
 def scalar_kind(k):
     """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
     into the arena and a length), records and closures of those."""
-    if k in (F.I, F.B, F.RNG, F.STK):
+    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK):
         return True
     if isinstance(k, tuple) and k[0] == 'rec':
         return all(scalar_kind(v) for _, v in k[1])
@@ -192,7 +198,7 @@ class Function:
         self.loopstack = low.loopstack
         self.base = 29 if self.loopstack else 31       # frame slots: from x29 while levels are pushed
         code = self.code
-        self.allocates = any(i.name in ('SEQ', 'CAT') and kinds.get(i.a[0]) == F.STK for i in code)
+        self.allocates = any(i.name in ('SEQ', 'CAT', 'PUSH', 'SETX') and kinds.get(i.a[0]) in (F.STK, F.TAB) for i in code)
         # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
         targets = {i.a[-1] for i in code if i.name in L.JUMPS} | {resolve(code, i.a[-1]) for i in code if i.name in L.JUMPS}
         if low.resume:
@@ -358,7 +364,7 @@ class Compiler:
     def compile(self):
         todo = self.reachable()
         calls = {i: {a[1] for at, e, a in self.by_index[i].ins if e['name'] in ('CALLF', 'CLOS')} for i in todo}
-        alloc = {i for i in todo if any(e['name'] in ('SEQ', 'CAT') and self.by_index[i].regkind.get(a[0]) == F.STK
+        alloc = {i for i in todo if any(e['name'] in ('SEQ', 'CAT', 'PUSH', 'SETX') and self.by_index[i].regkind.get(a[0]) in (F.STK, F.TAB)
                                         for at, e, a in self.by_index[i].ins)}
         changed = True
         while changed:
@@ -377,7 +383,7 @@ class Compiler:
                   and all(scalar_kind(k) for k in kinds_of(g).values())
                   and all(e['name'] in SUPPORTED for at, e, a in g.ins))
             if ok and g.index in alloc:
-                return 'mark' if not F.has_stk(g.ret) else False
+                return 'mark' if not arena_value(g.ret) else False
             return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
@@ -385,7 +391,7 @@ class Compiler:
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
-            fn.release = i in alloc and not F.has_stk(fn.f.ret) and not fn.loopstack
+            fn.release = i in alloc and not arena_value(fn.f.ret) and not fn.loopstack
             for s in fn.inv_slots:                  # recursion invariants: words below the arena's top
                 goff -= 8
                 need(goff >= -256, 'too many recursion invariants')
@@ -862,7 +868,7 @@ class Compiler:
             c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | x)      # stur x, [x28, #TOP]
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
-        elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'):
+        elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
         elif n == 'CALLF':
             target = a[1]
@@ -953,8 +959,64 @@ class Compiler:
         c.branch(L + 'loop', 'cond', NE)
         c.mark(L + 'done')
 
+    def table(self, fn, k, n, a):
+        """General int64 table, [length, capacity, cells...]. No borrowed writes.
+        Shared original-bytecode alias proof travels on PUSH/SETX as safe.
+        Copy on alias; geometric growth on unique append. Arena bounds checked."""
+        c, S, K = self.c, fn.slots, fn.K
+        need(K[a[0]] == F.TAB, 'table result required')
+        if n == 'SEQ':
+            count = len(a[1])
+            cap = max(4, count)
+            c.mov(12, cap + 2); self.alloc(12)
+            c.mov(9, count); c.str_(9, 0, base=16)
+            c.mov(9, cap); c.str_(9, 8, base=16)
+            for i, r in enumerate(a[1]):
+                c.str_(self.src(fn, S[r][0], 9), 16 + 8*i, base=16)
+            self.commit(fn, S[a[0]][0], 16)
+            return
+        need(K[a[1]] == F.TAB, 'cannot modify borrowed sequence')
+        c.mov_r(12, self.src(fn, S[a[1]][0], 12))
+        c.ldr(13, 0, base=12); c.ldr(14, 8, base=12)
+        label = self.label('table')
+        if n == 'SETX':
+            c.mov_r(11, self.src(fn, S[a[2]][0], 11))
+            c.cmp(11, 13); c.branch('fail', 'cond', HS)
+        else:
+            c.mov(10, MAX_RANGE); c.cmp(13, 10); c.branch('beyond', 'cond', HS)
+        if fn.code[k].safe:
+            if n == 'SETX':
+                c.branch(label + 'reuse')
+            else:
+                c.cmp(13, 14); c.branch(label + 'reuse', 'cond', LO)
+        # Copy into a fresh allocation. A full table doubles; an aliased table
+        # keeps its capacity. All allocated tables fit in the bounded arena.
+        if n == 'PUSH':
+            c.cmp(13, 14); c.branch(label + 'cap', 'cond', LO)
+            c.rrr(ADD, 14, 14, 14)
+            c.mark(label + 'cap')
+        c.immediate(10, 14, 2)
+        self.alloc(10)
+        c.str_(13, 0, base=16); c.str_(14, 8, base=16)
+        c.immediate(14, 12, 16)
+        c.immediate(15, 16, 16)
+        c.mov_r(10, 13)
+        self.copy_loop(15, 14, 10)
+        c.mov_r(12, 16)
+        c.mark(label + 'reuse')
+        if n == 'PUSH':
+            c.mov_r(11, 13)
+            c.immediate(13, 13, 1); c.str_(13, 0, base=12)
+        c.immediate(14, 12, 16)
+        value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
+        c.emit(0xF8207800 | (11 << 16) | (14 << 5) | value)
+        self.commit(fn, S[a[0]][0], 12)
+
     def sequence(self, fn, k, n, a):
         c, S, K = self.c, fn.slots, fn.K
+        if n in ('PUSH', 'SETX') or (n == 'SEQ' and K[a[0]] == F.TAB):
+            self.table(fn, k, n, a)
+            return
         if n == 'SEQ':
             if K[a[0]] == F.RNG:                       # [] where ranges flow: the empty range
                 for s, v in zip(S[a[0]], (0, 1, 0)):
@@ -1014,9 +1076,22 @@ class Compiler:
             self.commit(fn, S[a[0]][0], 12)
             self.commit(fn, S[a[0]][1], 10)
         elif n == 'LEN':
+            if K[a[1]] in (F.TAB, F.SEQK):
+                c.ldr(9, 0, base=self.src(fn, S[a[1]][0], 10))
+                self.commit(fn, S[a[0]][0], 9)
+                return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: length of {F.show(K[a[1]])}')
             self.copy(fn, S[a[0]], [S[a[1]][1 if K[a[1]] == F.STK else 2]])
         elif n == 'IDX':
+            if K[a[1]] in (F.TAB, F.SEQK):
+                p = self.src(fn, S[a[1]][0], 12)
+                i = self.src(fn, S[a[2]][0], 10)
+                c.ldr(13, 0, base=p)
+                c.cmp(i, 13); c.branch('fail', 'cond', HS)
+                c.immediate(12, p, 16)
+                c.emit(0xF8607800 | (i << 16) | (12 << 5) | 9)
+                self.commit(fn, S[a[0]][0], 9)
+                return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: index into {F.show(K[a[1]])}')
             i = self.src(fn, S[a[2]][0], 10)
             d = self.dst(fn, S[a[0]][0], 11)
