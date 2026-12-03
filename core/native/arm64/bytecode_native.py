@@ -988,7 +988,7 @@ class Compiler:
             c.mark(L_ + 'done')
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
-        elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX'):
+        elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
         elif n == 'CALLF':
             target = a[1]
@@ -1103,7 +1103,8 @@ class Compiler:
         label = self.label('table')
         if n == 'SETX':
             c.mov_r(11, self.src(fn, S[a[2]][0], 11))
-            c.cmp(11, 13); c.branch('fail', 'cond', HS)
+            if not fn.code[k].mask:                       # mask: lowering.prove_bounds proved it in bounds
+                c.cmp(11, 13); c.branch('fail', 'cond', HS)
         else:
             c.mov(10, MAX_RANGE); c.cmp(13, 10); c.branch('beyond', 'cond', HS)
         if fn.code[k].safe:
@@ -1204,13 +1205,15 @@ class Compiler:
                 return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: length of {F.show(K[a[1]])}')
             self.copy(fn, S[a[0]], [S[a[1]][1 if K[a[1]] == F.STK else 2]])
-        elif n == 'IDX':
+        elif n in ('IDX', 'IDXU'):              # IDXU: lowering.prove_bounds proved 0 <= i < len
+            check = n == 'IDX'
             if K[a[1]] in (F.TAB, F.SEQK):
                 p = self.src(fn, S[a[1]][0], 12)
                 i = self.src(fn, S[a[2]][0], 10)
                 d = self.dst(fn, S[a[0]][0], 9)
-                c.ldur(13, -16, p)
-                c.cmp(i, 13); c.branch('fail', 'cond', HS)
+                if check:
+                    c.ldur(13, -16, p)
+                    c.cmp(i, 13); c.branch('fail', 'cond', HS)
                 c.emit(0xF8607800 | (i << 16) | (p << 5) | d)          # ldr d, [p, i, lsl #3]
                 self.commit(fn, S[a[0]][0], d)
                 return
@@ -1218,12 +1221,16 @@ class Compiler:
             i = self.src(fn, S[a[2]][0], 10)
             d = self.dst(fn, S[a[0]][0], 11)
             if K[a[1]] == F.STK:
-                p, m = self.src(fn, S[a[1]][0], 12), self.src(fn, S[a[1]][1], 13)
-                c.cmp(i, m); c.branch('fail', 'cond', HS)                  # !Oob
+                p = self.src(fn, S[a[1]][0], 12)
+                if check:
+                    m = self.src(fn, S[a[1]][1], 13)
+                    c.cmp(i, m); c.branch('fail', 'cond', HS)              # !Oob
                 c.emit(0xF8607800 | (i << 16) | (p << 5) | d)              # ldr d, [p, i, lsl #3]
             else:
-                first, step, count = (self.src(fn, s, r) for s, r in zip(S[a[1]], (12, 13, 14)))
-                c.cmp(i, count); c.branch('fail', 'cond', HS)
+                first, step = (self.src(fn, s, r) for s, r in zip(S[a[1]][:2], (12, 13)))
+                if check:
+                    count = self.src(fn, S[a[1]][2], 14)
+                    c.cmp(i, count); c.branch('fail', 'cond', HS)
                 c.emit(0x9B000000 | (step << 16) | (first << 10) | (i << 5) | d)   # madd d, i, step, first
             self.commit(fn, S[a[0]][0], d)
         elif n == 'RANGE':

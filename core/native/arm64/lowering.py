@@ -24,7 +24,7 @@ CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
 JUMPS = ('JMP', 'JF', 'JT', 'JEMPTY')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
-        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE'}
+        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE', 'IDXU'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
 
 
@@ -62,7 +62,7 @@ def reads(i):
         return list(i.a[0])
     if i.name == 'CALLR':
         return list(i.a[2])
-    return [r for r, _ in F.reads(i.name, i.a)]
+    return [r for r, _ in F.reads('IDX' if i.name == 'IDXU' else i.name, i.a)]
 
 
 def defs(i):
@@ -77,7 +77,7 @@ def defs(i):
         return list(i.a[0])
     if i.name in ('FPUSH', 'JEMPTY'):
         return []
-    w = F.writes(i.name, i.a)
+    w = F.writes('IDX' if i.name == 'IDXU' else i.name, i.a)
     return [] if w is None else list(w) if isinstance(w, list) else [w]
 
 
@@ -204,7 +204,16 @@ class Lowered:
         if any(F.has_kind(k, F.TAB) or F.has_kind(k, F.SEQK) for k in self.K.values()):
             self.invariant = set()
             self.loopstack = False
+            for _ in range(16):                 # every loop, one at a time
+                if not self.rotate():
+                    break
+                self.cleanup()
             self.table_compact()
+            for _ in range(4):
+                if not (self.fold_branches() | self.drop_dead()):
+                    break
+            if self.prove_bounds():
+                self.drop_dead()
             return
         if self.rotate():
             self.cleanup()
@@ -219,6 +228,8 @@ class Lowered:
         for _ in range(4):
             if not (self.fold_branches() | self.drop_dead()):
                 break
+        if self.prove_bounds():
+            self.drop_dead()
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -388,7 +399,7 @@ class Lowered:
         self.params_set = set(self.param_regs)
         for _ in range(12):
             if not (self.fold_constants() | self.selects() | self.local_cse() | self.branch_nots() | self.not_compares() | self.bool_compares() | self.forward_moves() | self.backward_moves()
-                    | self.thread_jumps()
+                    | self.thread_jumps() | self.invert_jumps()
                     | self.drop_dead() | self.prove_defined()):
                 break
 
@@ -1028,6 +1039,108 @@ class Lowered:
             p = passed or k in kx
             todo += [(s, p) for s in successors(self.code, k)]
         return True
+
+    def prove_bounds(self):
+        """Indexes proven in bounds need no check. Facts that hold on every path (an intersection):
+        ('len', L, r) L is the length of r; ('nn', i) i >= 0; ('in', i, r) 0 <= i < len(r);
+        ('lt', b, x, y) b holds x < y. They come from LEN, literals, sums of non-negatives, an index
+        that passed its check, and the edge where x < len(r) is true for an x >= 0; a write to a
+        register drops the facts about it (SETX and PUSH keep their table's indexes: same or longer).
+        An IDX proven in bounds becomes IDXU (no check; pure, so dropped when unread); a SETX
+        proven in bounds gets mask set (no check)."""
+        code = self.code
+        n = len(code)
+        if any(i.name in ('FPUSH', 'FPOP', 'JEMPTY', 'CALLR') for i in code):
+            return False                          # frames of levels: not modelled here
+
+        def kill(st, w):
+            return {f for f in st if w not in f[1:]}
+
+        def step(k, st):
+            i = code[k]
+            nm, a = i.name, i.a
+            st = set(st)
+            old = set(st)
+            ws = defs(i)
+            for w in ws:
+                st = kill(st, w)
+            if nm == 'LT' and a[0] not in (a[1], a[2]):
+                st.add(('lt', a[0], a[1], a[2]))
+            elif nm == 'LEN' and a[0] != a[1]:
+                st |= {('len', a[0], a[1]), ('nn', a[0])}
+            elif nm == 'LINT' and isinstance(a[1], int) and a[1] >= 0 and self.K.get(a[0]) == F.I:
+                st.add(('nn', a[0]))
+            elif nm == 'MOVE' and a[0] != a[1]:
+                d, x = a
+                for f in old:
+                    if x in f[1:] and d not in f[1:]:
+                        st.add(tuple(d if (q > 0 and v == x) else v for q, v in enumerate(f)))
+            elif nm == 'ADD' and i.safe and ('nn', a[1]) in old and ('nn', a[2]) in old:
+                st.add(('nn', a[0]))
+            elif nm in ('IDX', 'IDXU') and a[0] not in (a[1], a[2]):
+                st |= {('in', a[2], a[1]), ('nn', a[2])}
+            elif nm in ('SETX', 'PUSH'):
+                d, t = a[0], a[1]
+                for f in old:
+                    if f[0] == 'in' and f[2] == t and f[1] != d:
+                        st.add(('in', f[1], d))
+                    if nm == 'SETX' and f[0] == 'len' and f[2] == t and f[1] != d:
+                        st.add(('len', f[1], d))
+                if nm == 'SETX' and a[2] != d:
+                    st |= {('in', a[2], d), ('nn', a[2])}
+            return st
+
+        def edge(st, b, truth):
+            if not truth:
+                return st
+            st = set(st)
+            for f in list(st):
+                if f[0] == 'lt' and f[1] == b and ('nn', f[2]) in st:
+                    for g in list(st):
+                        if g[0] == 'len' and g[1] == f[3]:
+                            st.add(('in', f[2], g[2]))
+            return st
+
+        IN = [None] * n
+        IN[0] = set()
+        work = [0]
+        while work:
+            k = work.pop()
+            out = step(k, IN[k])
+            i = code[k]
+            for s in successors(code, k):
+                if s >= n:
+                    continue
+                st = out
+                if i.name in ('JF', 'JT') and i.a[1] != k + 1:
+                    st = edge(out, i.a[0], (i.name == 'JT') == (s == i.a[1]))
+                new = st if IN[s] is None else (IN[s] & st)
+                if IN[s] is None or new != IN[s]:
+                    IN[s] = new
+                    work.append(s)
+        changed = False
+        for k, i in enumerate(code):
+            if IN[k] is None:
+                continue
+            if i.name == 'IDX' and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
+                code[k] = Ins('IDXU', list(i.a), i.safe, i.mask)
+                changed = True
+            elif i.name == 'SETX' and not i.mask and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
+                i.mask = True                     # for SETX: the index is proven in bounds
+                changed = True
+        return changed
+
+    def invert_jumps(self):
+        """JF b, k+2; JMP t (a rotated loop's test and its jump back) is JT b, t: one branch."""
+        changed = False
+        for k in range(len(self.code) - 1):
+            i, j = self.code[k], self.code[k + 1]
+            if (i.name in ('JF', 'JT') and i.a[1] == k + 2 and j.name == 'JMP' and i.a[0] not in self.flagged
+                    and j.a[0] != k + 1):
+                self.code[k] = Ins('JT' if i.name == 'JF' else 'JF', [i.a[0], j.a[0]], i.safe, i.mask)
+                self.code[k + 1] = Ins('JMP', [k + 2])          # now a jump to the next instruction
+                changed = True
+        return changed
 
     def thread_jumps(self):
         """A jump on b whose target tests b again (or not b, set right there and read nowhere else) goes

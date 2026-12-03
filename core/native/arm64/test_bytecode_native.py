@@ -45,6 +45,11 @@ TARGETED = [
     ('compact-fold-new-table', 'step(o:Seq[I], g:I) : Seq[I] = (t = [o[i as N]*g+1 | i <- 0..len(o)-1]; [t[i as N] % 1000 + i | i <- 0..len(o)-1])\nf1(n:N) : I = (r = fold([i+1 | i <- 0..4], 0..n, (o,g) -> step(o, g)); r[4] - r[0])', 'f1(3000)', 0),
     ('compact-append-garbage', 'f2(n:N) : I = (r = fold([0], 1..n, (o,g) -> (junk = [g, g+1, g+2]; o ++ [junk[1]])); len(r) * 1000 + r[(len(r)-1) as N])', 'f2(5000)', 0),
     ('compact-scatter-garbage', 'f3(n:N) : I = (t = scatter([0 | i <- 0..99], 0..n, (t,j) -> (junk = [j, j+1]; [junk[1] % 100]), (v,j) -> v+1); sum(t))', 'f3(20000)', 0),
+    # lowering.prove_bounds: proven indexes lose their check, the rest keep it
+    ('bounds-loop', 'f(n:N) : I = (t = [k*k | k <- 0..n]; fold(0, 0..n, (a,k) -> a + t[k]))', 'f(500)', 0),
+    ('bounds-off-by-one', 'f(n:N) : I = (t = [k | k <- 0..n]; fold(0, 0..n+1, (a,k) -> a + t[k]))', 'f(10)', 1),
+    ('bounds-other-table', 'f(n:N) : I = (t = [k | k <- 0..n]; u = [k | k <- 0..2]; fold(0, 0..n, (a,k) -> a + t[k] + u[k]))', 'f(10)', 1),
+    ('bounds-after-push', 'f(n:N) : I = (t = [k | k <- 0..n]; u = scatter(t, 0..2, (t,j) -> [j], (v,j) -> v+1); fold(0, 0..n+1, (a,k) -> a + u[k]))', 'f(10)', 1),
     ('table-oob', 'f(n:N) : I = (t=[i | i<-0..n]; t[n+1])', 'f(8)', 1),
     ('nqmirror', NQ, 'nqmirror(9)', None),
     ('nqmirror-1', NQ, 'nqmirror(1)', None),
