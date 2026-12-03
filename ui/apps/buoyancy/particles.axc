@@ -1,7 +1,7 @@
 # DDDB-derived moving 2D particle preview. Fixed point: 16 units/pixel.
 # Contact cutoff 128 units; exact squared-distance weight numerator.
 # Grid stores linked lists only, never constrains particle movement.
-# 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words.
+# 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words, 1024 solid-only wet-weight words.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -67,6 +67,7 @@ insert_particle(i:I) =
   native_store(32768+k,(h//8192+1)*8192+i+1)
 rebuild_grid() =
   a=fold(0,0..7167,(_,i) -> native_store(32768+i,0));
+  wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(64512+i,0));
   b=fold(0,0..total_n()-1,(_,i) -> (
     p=native_store(48128+i,0);
     q=native_store(56320+i,0);
@@ -82,8 +83,8 @@ add_force(i:I,x:I,y:I) =
   a=native_store(48128+i,native_load(48128+i)+x);
   native_store(56320+i,native_load(56320+i)+y)
 # Contact numerator is symmetric, including air/water and different rigid bodies.
-# Displacement and drag terms from DDDB are not yet ported.
-# Coefficients are preview tuning values.
+# Raw weighted displacement is accumulated separately for solid-water pairs.
+# Coefficients are preview tuning values; the original benchmark is unchanged.
 pair_contact(i:I,j:I) =
   i<j and not same_body(i,j) ? true -> (
     dx=px(i)-px(j); dy=py(i)-py(j);
@@ -95,6 +96,10 @@ pair_contact(i:I,j:I) =
       sy=dy;
       a=add_force(i,w*sx,w*sy);
       b=add_force(j,0-w*sx,0-w*sy);
+      wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
+        slot=64512+j-fluid_n();
+        native_store(slot,native_load(slot)+w)
+      ) | false -> 0;
       0
     ) | false -> 0
   ) | false -> 0
@@ -127,22 +132,43 @@ fluid_step(i:I) =
   uu=nx==x+u ? true -> u | false -> 0-u;
   vv=ny==y+v ? true -> v | false -> 0-v;
   put(i,nx,ny,uu,vv)
-# Rigid translation aggregates actual contact forces. No cell-density lift.
-# Gravity coefficients approximate differing mass; log is lighter.
+# Rigid translation aggregates actual contact forces and weighted water displacement.
+# 1025 water density / 400 nominal wood density, with synthetic scaled gravity.
+# Full exact DDDB drag and physical unit mapping remain separate benchmark work.
 body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
   fy=fold(0,first..first+n-1,(a,i) -> a+native_load(56320+i));
   y=native_get(ys); v=native_get(vs);
-  acc=clamp(target+sdiv(fy,n*8192)-sdiv(v,10),0-24,24);
+  wet=fold(0,first..first+n-1,(a,i) -> a+native_load(64512+i-fluid_n()));
+  lift=wet*1025*target//(400*n*16384);
+  acc=clamp(target-lift+sdiv(fy,n*8192)-sdiv(v,10),0-24,24);
   nv=clamp(v+acc,0-96,96);
   ny=clamp(y+nv,170*16,730*16);
   a=held==0 ? true -> native_set(ys,ny) | false -> 0;
   b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
-  fy
+  wet
+# Coarse angular integration of the log, from real sample lever arms.
+# Angle is quantized to eight orientations over 180 degrees.
+log_turn() =
+  native_get(16)==1 ? true -> (
+    first=fluid_n()+boat_n();
+    cx=native_get(17)*16; cy=native_get(18);
+    moment=fold(0,first..first+255,(a,i) -> (
+      dx=px(i)-cx; dy=py(i)-cy;
+      a+dx*native_load(56320+i)-dy*native_load(48128+i)));
+    speed=clamp(native_get(21)+sdiv(moment,1073741824)-sdiv(native_get(21),8),0-64,64);
+    phase=native_get(22)+speed+2048;
+    angle=native_get(20);
+    step=phase//256-8;
+    p=native_set(21,speed);
+    q=native_set(22,phase%256);
+    native_set(20,(angle+step+16)%8)
+  ) | false -> 0
 physics() =
   tick=native_set(27,(native_get(27)+1)%1000000);
   g=rebuild_grid();
   pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
   a=body_step(fluid_n(),boat_n(),1,2,4,native_get(3));
+  rotation=log_turn();
   l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,2,0) | false -> 0;
   f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
   sync_solids()
@@ -151,6 +177,7 @@ spawn_log() =
   a=native_set(23,seed); b=native_set(16,1);
   c=native_set(17,100+seed%312); d=native_set(18,170*16);
   e=native_set(19,0); f=native_set(20,(seed//65536)%8);
+  av=native_set(21,0); ap=native_set(22,0);
   sync_solids()
 ui_touch(x:I,y:I,phase:I) =
   spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
