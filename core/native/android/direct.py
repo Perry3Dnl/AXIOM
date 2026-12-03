@@ -236,7 +236,7 @@ def platform(c):
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
-    c.mov(12,15); c.op("and",13,21,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.mov(12,15); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
     c.ld(0,13,RING); c.ld(1,13,RING+8)
     if TOUCH_EVENTS: c.ld(2,13,RING+16)
     c.call("axiom:ui_touch")
