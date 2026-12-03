@@ -338,7 +338,7 @@ class Lowered:
     def cleanup(self):
         self.params_set = set(self.param_regs)
         for _ in range(12):
-            if not (self.fold_constants() | self.selects() | self.bool_compares() | self.forward_moves() | self.backward_moves()
+            if not (self.fold_constants() | self.selects() | self.local_cse() | self.branch_nots() | self.bool_compares() | self.forward_moves() | self.backward_moves()
                     | self.thread_jumps()
                     | self.drop_dead() | self.prove_defined()):
                 break
@@ -627,6 +627,75 @@ class Lowered:
             code[k + 3] = Ins('JMP', [k + 4])
             return True
         return False
+
+    def local_cse(self):
+        """An operation already done on the same registers on every path here (none of them set again
+        since) is that earlier result: a move instead. Checked arithmetic too: it gave a value before,
+        so it gives the same one now. Available expressions, met over all paths."""
+        pure = F.ARITH | {'NEG', 'BIC', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'BITLEN', 'ASN', 'ASU8', 'ASI'}
+        code = self.code
+        n = len(code)
+
+        def transfer(k, avail):
+            i = code[k]
+            ws = defs(i)
+            out = dict(avail)
+            if ws:
+                out = {key: u for key, u in out.items() if u not in ws and not any(w in key[1] for w in ws)}
+            if i.name in pure and i.a[0] not in i.a[1:] and i.a[0] not in self.flagged:
+                out[(i.name, tuple(i.a[1:]))] = i.a[0]
+            return out
+        inn = [None] * n
+        inn[0] = {}
+        work = [0]
+        while work:
+            k = work.pop()
+            out = transfer(k, inn[k])
+            for t in successors(code, k):
+                if t >= n:
+                    continue
+                if inn[t] is None:
+                    inn[t] = dict(out)
+                    work.append(t)
+                else:
+                    m = {key: u for key, u in inn[t].items() if out.get(key) == u}
+                    if m != inn[t]:
+                        inn[t] = m
+                        work.append(t)
+        changed = False
+        for k, i in enumerate(code):
+            if inn[k] is None or i.name not in pure or i.a[0] in self.flagged:
+                continue
+            u = inn[k].get((i.name, tuple(i.a[1:])))
+            if u is not None and u != i.a[0] and self.K.get(u) == self.K.get(i.a[0]) and u not in self.flagged:
+                code[k] = Ins('MOVE', [i.a[0], u])
+                changed = True
+        return changed
+
+    def branch_nots(self):
+        """t = not b; JF t: JT b (t read nowhere else)."""
+        d = self.defs()
+        uses = {}
+        for i in self.code:
+            for r in reads(i):
+                uses[r] = uses.get(r, 0) + 1
+        changed = False
+        for k, i in enumerate(self.code):
+            if i.name not in ('JF', 'JT') or i.a[0] in self.flagged:
+                continue
+            t = i.a[0]
+            dt = d.get(t, [])
+            if len(dt) != 1 or uses.get(t) != 1 or t in self.params_set:
+                continue
+            j = self.code[dt[0]]
+            if j.name != 'NOT' or j.a[1] in self.flagged or j.a[1] == t:
+                continue
+            x = j.a[1]
+            if d.get(x) and not self.stable(dt[0], set(d[x]), t):
+                continue
+            self.code[k] = Ins('JT' if i.name == 'JF' else 'JF', [x, i.a[1]])
+            changed = True
+        return changed
 
     def bool_compares(self):
         d = self.defs()
