@@ -191,7 +191,7 @@ class NativeTests(unittest.TestCase):
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False
     def test_real_particle_state(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=73728
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",16,32,80)
@@ -219,11 +219,11 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<4096)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
-            m.call("native_load",65536); self.assertTrue(m.fault)
+            m.call("native_load",73728); self.assertTrue(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_dddb_contact_index(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=73728
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,1,1)
@@ -247,9 +247,23 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("axiom:contact_gain",1,2),256)
             expected=12288*64
             self.assertGreater(m.call("axiom:accel",expected,1225),m.call("axiom:accel",expected*256,1025000))
-            self.assertEqual(force(0),(-expected,0))
-            self.assertEqual(force(1),(expected,0))
+            lift=12288*50271495//16384
+            self.assertEqual(force(0),(-expected,-lift))
+            self.assertEqual(force(1),(expected,lift))
             self.assertEqual(force(2),(0,0))
+            m.call("axiom:fluid_step",0)
+            self.assertLess(m.call("axiom:py",0),3200)
+            m.call("axiom:put",0,1279,3200,0,0)
+            m.call("native_store",48128,0)
+            m.call("native_store",56320,0)
+            for _ in range(12): m.call("axiom:fluid_step",0)
+            self.assertEqual(m.call("native_load",65536),12)
+            self.assertEqual(m.call("axiom:py",0),3200)
+            m.call("native_store",48128,1000000)
+            m.call("axiom:fluid_step",0)
+            self.assertEqual(m.call("native_load",65536),0)
+            self.assertGreater(m.call("axiom:px",0),1279)
+            m.call("axiom:put",0,1279,3200,0,0)
             # Strict contact threshold, no force at radius sum.
             m.call("axiom:put",1,1407,3200,0,0)
             m.call("axiom:rebuild_grid")
