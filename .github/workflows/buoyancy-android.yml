@@ -20,7 +20,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/apps/buoyancy/boat.axc --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py ui/apps/buoyancy/particles.axc --buffer-words 65536 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4
@@ -63,6 +63,13 @@ jobs:
           timeout 60 adb shell am start -W -n nl.perry3d.axiom.buoyancy/android.app.NativeActivity || echo 'am start did not complete'
           sleep 4
           adb exec-out screencap -p > boat-before.png
+          # Map the logical ADD LOG button to the centered integer-scaled frame.
+          read X Y < <(adb shell wm size | tail -1 | tr -d '\r' | awk '{split($NF,a,"x"); print a[1],a[2]}')
+          SCALE=$(( X/512 < Y/896 ? X/512 : Y/896 ))
+          test "$SCALE" -ge 1
+          adb shell input tap $(( (X-512*SCALE)/2+410*SCALE )) $(( (Y-896*SCALE)/2+20*SCALE ))
+          sleep 2
+          adb exec-out screencap -p > boat-log.png
           adb shell input swipe 350 850 350 1400 600
           adb exec-out screencap -p > boat-after.png
           sleep 3
@@ -109,11 +116,11 @@ jobs:
           cp tested/axiom-native.apk release/AXIOM-Buoyancy.apk
           (cd release && sha256sum AXIOM-Buoyancy.apk > SHA256SUMS.txt)
           cat > release/NOTES.md <<NOTES
-          AXIOM Buoyancy Lab, developer preview. 2D fixed-point hydrostatic strip model, not the DDDB interacting-particle solver. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
+          AXIOM Buoyancy Lab, developer preview. Persistent 2D particle state with a reduced cell-density force model, not full DDDB. 7,840 initial particles; 8,096 with one log. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
 
           Install AXIOM-Buoyancy.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Buoyancy Lab" before installing a newer build.
 
-          Drag the boat, submerge it, release it. F = displayed frames per second, U = physics microseconds, A = displaced hull area. 60 FPS render cap; 512x896 logical framebuffer.
+          Drag the boat, submerge it, release it. F = displayed frames per second, U = physics microseconds, P = actual particle count, R = particle drawing microseconds. 60 FPS render cap; 512x896 logical framebuffer.
 
           Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
           NOTES
