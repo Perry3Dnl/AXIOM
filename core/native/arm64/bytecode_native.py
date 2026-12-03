@@ -193,7 +193,7 @@ class Function:
         self.branch_fused = set()
         for k in range(len(code) - 1):
             i, j = code[k], code[k + 1]
-            if (i.name in ('LT', 'LE', 'EQ') and j.name in ('JF', 'JT') and j.a[0] == i.a[0]
+            if (i.name in ('LT', 'LE', 'EQ', 'NE') and j.name in ('JF', 'JT') and j.a[0] == i.a[0]
                     and uses.get(i.a[0]) == 1 and defs.get(i.a[0]) == 1 and i.a[0] not in self.flag
                     and k + 1 not in targets and F.nslots(kinds[i.a[1]]) == 1 and plain(kinds[i.a[1]])):
                 self.branch_fused.add(k)
@@ -704,13 +704,13 @@ class Compiler:
         n, a, safe = ins.name, ins.a, ins.safe
         if k in fn.branch_fused:
             j = fn.code[k + 1]
-            cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[n]
+            cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
             xc, yc = fn.const.get(a[1]), fn.const.get(a[2])
             if yc is not None and 0 <= yc < 4096:
                 c.cmp_i(self.src(fn, S[a[1]][0], 9), yc)
             elif xc is not None and 0 <= xc < 4096:          # c < y is y > c: swap the condition
                 c.cmp_i(self.src(fn, S[a[2]][0], 10), xc)
-                cond = {LT: GT, LE: GE, EQ: EQ}[cond]
+                cond = {LT: GT, LE: GE, EQ: EQ, NE: NE}[cond]
             else:
                 c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
             c.branch(self.jump(fn, j.a[1]), 'cond', cond if j.name == 'JT' else cond ^ 1)
@@ -737,15 +737,15 @@ class Compiler:
             self.commit(fn, S[a[0]][0], d)
         elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
             self.unary(fn, n, a, safe)
-        elif n in ('LT', 'LE') or (n == 'EQ' and len(S[a[1]]) == 1 and plain(K[a[1]]) and K[a[1]] == K[a[2]]):
-            cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[n]
+        elif n in ('LT', 'LE', 'NE') or (n == 'EQ' and len(S[a[1]]) == 1 and plain(K[a[1]]) and K[a[1]] == K[a[2]]):
+            cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
             xc, yc = fn.const.get(a[1]), fn.const.get(a[2])
             d = self.dst(fn, S[a[0]][0], 11)
             if yc is not None and 0 <= yc < 4096:
                 c.cmp_i(self.src(fn, S[a[1]][0], 9), yc)
             elif xc is not None and 0 <= xc < 4096:
                 c.cmp_i(self.src(fn, S[a[2]][0], 10), xc)
-                cond = {LT: GT, LE: GE, EQ: EQ}[cond]
+                cond = {LT: GT, LE: GE, EQ: EQ, NE: NE}[cond]
             else:
                 c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
             c.cset(d, cond)

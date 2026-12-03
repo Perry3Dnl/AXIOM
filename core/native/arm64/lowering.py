@@ -24,7 +24,7 @@ CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
 JUMPS = ('JMP', 'JF', 'JT', 'JEMPTY')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
-        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC'}
+        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
 
 
@@ -43,7 +43,7 @@ def reads(i):
         return list(i.a[0])
     if i.name in ('FPOP', 'JEMPTY'):
         return []
-    if i.name == 'BIC':
+    if i.name in ('BIC', 'NE'):
         return [i.a[1], i.a[2]]
     if i.name == 'RELEASE':
         return [i.a[0]]
@@ -350,7 +350,7 @@ class Lowered:
     def cleanup(self):
         self.params_set = set(self.param_regs)
         for _ in range(12):
-            if not (self.fold_constants() | self.selects() | self.local_cse() | self.branch_nots() | self.bool_compares() | self.forward_moves() | self.backward_moves()
+            if not (self.fold_constants() | self.selects() | self.local_cse() | self.branch_nots() | self.not_compares() | self.bool_compares() | self.forward_moves() | self.backward_moves()
                     | self.thread_jumps()
                     | self.drop_dead() | self.prove_defined()):
                 break
@@ -537,14 +537,32 @@ class Lowered:
             self.K[m0] = F.I
             self.nreg += 1
             keep = sorted(set(keep) | {m0})
+        # recursion invariants: one register each, set once at the entry (no level changes them)
+        cache = {}
+        for p in sorted(self.invariant):
+            cache[p] = self.nreg
+            self.K[self.nreg] = self.K[p]
+            self.nreg += 1
+        code = [rename(i, lambda r: cache.get(r, r), lambda t: t) for i in code]
+        for i, o in zip(code, self.code):
+            if defs(o):
+                i.a[0] = o.a[0]
+        keep = [r for r in keep if r not in cache.values()]
+        # a live value set only by one literal is that literal at every level: neither moved nor kept
+        d = self.defs()
+        lit = {r for r in set(live) | set(keep)
+               if d.get(r) and all(code[q].name == 'LINT' for q in d[r])
+               and len({code[q].a[1] for q in d[r]}) == 1}
+        keep = [r for r in keep if r not in lit]
         out, new = [], {}
+        out += [(Ins('MOVE', [q, p]), None) for p, q in cache.items()]
         if m0 is not None:
             out.append((Ins('MARK', [m0]), None))
         for k, i in enumerate(code):
             new[k] = len(out)
             if k == site:
                 out.append((Ins('FPUSH', [keep]), None))
-                out += [(Ins('MOVE', [r, x]), None) for r, x in zip(live, i.a[2]) if r != x]
+                out += [(Ins('MOVE', [r, x]), None) for r, x in zip(live, i.a[2]) if r != x and r not in lit]
                 if m0 is not None:
                     out.append((Ins('MARK', [m0]), None))
                 out.append((Ins('JMP', [b]), None))
@@ -701,7 +719,7 @@ class Lowered:
         """An operation already done on the same registers on every path here (none of them set again
         since) is that earlier result: a move instead. Checked arithmetic too: it gave a value before,
         so it gives the same one now. Available expressions, met over all paths."""
-        pure = F.ARITH | {'NEG', 'BIC', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'BITLEN', 'ASN', 'ASU8', 'ASI'}
+        pure = F.ARITH | {'NEG', 'BIC', 'EQ', 'NE', 'LT', 'LE', 'NOT', 'EVEN', 'BITLEN', 'ASN', 'ASU8', 'ASI'}
         code = self.code
         n = len(code)
 
@@ -740,6 +758,31 @@ class Lowered:
                 code[k] = Ins('MOVE', [i.a[0], u])
                 changed = True
         return changed
+
+    def not_compares(self):
+        """not (x == y) is x != y, not (x < y) is y <= x, not (x <= y) is y < x (the comparison read
+        nowhere else)."""
+        d = self.defs()
+        uses = {}
+        for i in self.code:
+            for r in reads(i):
+                uses[r] = uses.get(r, 0) + 1
+        for k, i in enumerate(self.code):
+            if i.name != 'NOT' or i.a[0] in self.flagged or i.a[1] in self.flagged:
+                continue
+            t = i.a[1]
+            dt = d.get(t, [])
+            if len(dt) != 1 or uses.get(t) != 1 or t in self.params_set:
+                continue
+            j = self.code[dt[0]]
+            if j.name not in ('EQ', 'LT', 'LE') or self.K.get(j.a[1]) not in (F.I, F.B) or self.K.get(j.a[2]) != self.K.get(j.a[1]):
+                continue
+            x, y = j.a[1], j.a[2]
+            if any(d.get(r) and not self.stable(dt[0], set(d[r]), t) for r in (x, y)):
+                continue
+            self.code[k] = Ins({'EQ': 'NE', 'LT': 'LE', 'LE': 'LT'}[j.name], [i.a[0], x, y] if j.name == 'EQ' else [i.a[0], y, x])
+            return True
+        return False
 
     def branch_nots(self):
         """t = not b; JF t: JT b (t read nowhere else)."""
