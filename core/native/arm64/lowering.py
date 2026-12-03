@@ -38,6 +38,11 @@ class Ins:
         return f'{self.name} {self.a}{" safe" if self.safe else ""}'
 
 
+def holds_arena(k):
+    """A value of kind k may point into the arena: a sequence built here or a table."""
+    return k is not None and (F.has_stk(k) or F.has_kind(k, F.TAB))
+
+
 def reads(i):
     if i.name == 'FPUSH':
         return list(i.a[0])
@@ -49,6 +54,8 @@ def reads(i):
         return [i.a[0]]
     if i.name == 'MARK':
         return []
+    if i.name == 'COMPACT':
+        return [i.a[0], i.a[1]]
     if i.name == 'SLOTS':
         return [i.a[1]]
     if i.name == 'RET' and isinstance(i.a[0], list):
@@ -64,6 +71,8 @@ def defs(i):
         return [i.a[0]]
     if i.name == 'RELEASE':
         return []
+    if i.name == 'COMPACT':
+        return [i.a[1]]
     if i.name in ('CALLR', 'FPOP'):
         return list(i.a[0])
     if i.name in ('FPUSH', 'JEMPTY'):
@@ -195,6 +204,7 @@ class Lowered:
         if any(F.has_kind(k, F.TAB) or F.has_kind(k, F.SEQK) for k in self.K.values()):
             self.invariant = set()
             self.loopstack = False
+            self.table_compact()
             return
         if self.rotate():
             self.cleanup()
@@ -680,6 +690,78 @@ class Lowered:
                      for i, tag in out]
         if self.resume:
             self.resume = (new[self.resume[0]], self.resume[1])
+
+    def table_compact(self):
+        """A loop whose turns make tables and sequences, of which at most one table is carried to the
+        next turn (live at its head), gives their arena space back at the end of each turn: the top is
+        saved where the loop starts (m); before each jump to its head, COMPACT m t keeps only t: a table
+        made before the loop (below m) stays where it is; one already at m keeps its room; any other is
+        copied down to m with its capacity (the copy never overwrites what it still reads), so a table
+        that grows by doubling is copied once per doubling, not once per turn. A fold that makes a new
+        table each turn, or fills one while making garbage, then runs in a fixed arena region."""
+        code = self.code
+        live_in, _ = liveness(code)
+        cleared = {i.a[0] for i in code if i.name == 'LINT' and self.K.get(i.a[0]) == F.TAB}
+        back = {}
+        for j, i in enumerate(code):
+            if i.name in JUMPS and i.a[-1] <= j:
+                back.setdefault(i.a[-1], []).append(j)
+        chosen = {}
+        for h, js in back.items():
+            end = max(js)
+            body = range(h, end + 1)
+            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL') or any(code[j].name != 'JMP' for j in js):
+                continue
+            made = {w for k in body for w in defs(code[k]) if holds_arena(self.K.get(w))}
+            if not made:
+                continue
+            carried = made & live_in[h]
+            # garbage: something made here and dropped, or a call's result made in the callee's arena
+            calls = any(code[k].name == 'CALLF' and code[k].a[1] in self.by_index
+                        and holds_arena(self.by_index[code[k].a[1]].ret) for k in body)
+            if not (made - carried) and not calls:
+                continue                              # nothing to give back
+            if len(carried) > 1 or any(self.K.get(w) != F.TAB or w in self.flagged or w in cleared for w in carried):
+                continue
+            # a table appended to (or changed) by this loop's own turns, not by a loop inside it, would be
+            # copied every turn: quadratic. Such a loop is left as it is.
+            inner = {k for h2, js2 in back.items() if h < h2 and max(js2) < end
+                     for k in range(h2, max(js2) + 1)}
+            if any(code[k].name in ('PUSH', 'SETX') and code[k].a[0] in carried and k not in inner for k in body):
+                continue
+            if any(i.name in JUMPS and not h <= k <= end and h <= i.a[-1] <= end for k, i in enumerate(code)):
+                continue                              # entered other than at its head
+            if any(i.name in JUMPS and i.a[-1] == h and not h <= k <= end for k, i in enumerate(code)):
+                continue
+            chosen[h] = (js, sorted(carried))
+        if not chosen:
+            return
+        backjumps = {j: h for h, (js, _) in chosen.items() for j in js}
+        marks = {}
+        out, new = [], {}
+        for k, i in enumerate(code):
+            if k in chosen:
+                marks[k] = self.nreg
+                self.K[self.nreg] = F.I
+                self.nreg += 1
+                new[k] = len(out)
+                out.append((Ins('MARK', [marks[k]]), None))
+                out.append((i, None))
+                continue
+            new[k] = len(out)
+            if k in backjumps:
+                h = backjumps[k]
+                carried = chosen[h][1]
+                if carried:
+                    out.append((Ins('COMPACT', [marks[h], carried[0]]), None))
+                else:
+                    out.append((Ins('RELEASE', [marks[h]]), None))
+                out.append((i, 'back'))
+                continue
+            out.append((i, None))
+        new[len(code)] = len(out)
+        self.code = [rename(i, lambda r: r, (lambda t: new[t] + 1) if tag == 'back' else (lambda t: new[t]))
+                     for i, tag in out]
 
     def defs(self):
         d = {}

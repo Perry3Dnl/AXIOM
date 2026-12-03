@@ -41,6 +41,10 @@ TARGETED = [
     ('isqrt-square-edge', 'f(n:N) : N = isqrt(n)', 'f(9223372030926249000)', 0),
     ('isqrt-sum', 'f(n:N) : N = fold(0, 0..n, (a,k) -> a + isqrt(k*k+k) + isqrt(k*k))', 'f(3000)', 0),
     ('fold-big-constant', 'f(b:N) : I = b == 63 ? true -> 0 - shl(1,63) | false -> shl(1,b)', 'f(63)', 0),
+    # lowering.table_compact: a loop carrying one table while making garbage
+    ('compact-fold-new-table', 'step(o:Seq[I], g:I) : Seq[I] = (t = [o[i as N]*g+1 | i <- 0..len(o)-1]; [t[i as N] % 1000 + i | i <- 0..len(o)-1])\nf1(n:N) : I = (r = fold([i+1 | i <- 0..4], 0..n, (o,g) -> step(o, g)); r[4] - r[0])', 'f1(3000)', 0),
+    ('compact-append-garbage', 'f2(n:N) : I = (r = fold([0], 1..n, (o,g) -> (junk = [g, g+1, g+2]; o ++ [junk[1]])); len(r) * 1000 + r[(len(r)-1) as N])', 'f2(5000)', 0),
+    ('compact-scatter-garbage', 'f3(n:N) : I = (t = scatter([0 | i <- 0..99], 0..n, (t,j) -> (junk = [j, j+1]; [junk[1] % 100]), (v,j) -> v+1); sum(t))', 'f3(20000)', 0),
     ('table-oob', 'f(n:N) : I = (t=[i | i<-0..n]; t[n+1])', 'f(8)', 1),
     ('nqmirror', NQ, 'nqmirror(9)', None),
     ('nqmirror-1', NQ, 'nqmirror(1)', None),

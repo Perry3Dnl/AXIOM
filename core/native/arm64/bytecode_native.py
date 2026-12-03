@@ -48,7 +48,7 @@ FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
                         'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT'})
-# made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, SLOTS
+# made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
 def nslots(k):
@@ -962,6 +962,30 @@ class Compiler:
         elif n == 'RELEASE':
             x = self.src(fn, S[a[0]][0], 9)
             c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | x)      # stur x, [x28, #TOP]
+        elif n == 'COMPACT':                    # lowering.table_compact: keep only the carried table above the mark
+            L_ = self.label('compact')
+            c.mov_r(16, self.src(fn, S[a[0]][0], 16))
+            c.mov_r(12, self.src(fn, S[a[1]][0], 12))
+            c.cmp(12, 16); c.branch(L_ + 'below', 'cond', LO)                # made before the loop
+            c.immediate(17, 16, 16)
+            c.cmp(12, 17); c.branch(L_ + 'keep', 'cond', EQ)                 # already at the mark
+            c.ldur(13, -16, 12); c.ldur(14, -8, 12)                            # n, capacity
+            c.immediate(10, 14, 2)
+            self.alloc(10, loaded=True)
+            c.immediate(16, 16, 16)
+            c.stur(13, -16, 16); c.stur(14, -8, 16)
+            c.mov_r(15, 16); c.mov_r(10, 13)
+            self.copy_loop(15, 12, 10)                                         # forward: the copy is never above its source
+            self.commit(fn, S[a[1]][0], 16)
+            c.branch(L_ + 'done')
+            c.mark(L_ + 'keep')
+            c.ldur(14, -8, 12)
+            c.emit(ADD | (14 << 16) | (3 << 10) | (12 << 5) | 17)             # x17 = its cells' end
+            c.stur(17, TOP, FLOOR)
+            c.branch(L_ + 'done')
+            c.mark(L_ + 'below')
+            c.stur(16, TOP, FLOOR)
+            c.mark(L_ + 'done')
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX'):
