@@ -22,7 +22,9 @@ put(i:I,x:I,y:I,u:I,v:I) =
   d=native_store(24576+i,v);
   0
 cell(x:I,y:I) = clamp(x//128,0,63)+64*clamp(y//128,0,111)
-count_at(base:I,k:I) = native_load(base+clamp(k,0,7167))
+count_at(base:I,k:I) = k>=0 and k<7168 ? true -> native_load(base+k) | false -> 0
+left_count(base:I,k:I) = k%64==0 ? true -> 0 | false -> count_at(base,k-1)
+right_count(base:I,k:I) = k%64==63 ? true -> 0 | false -> count_at(base,k+1)
 bump(base:I,k:I) = native_store(base+k,native_load(base+k)+1)
 air_n() = native_get(24)
 water_n() = native_get(25)
@@ -50,7 +52,7 @@ solid_pos(i:I) =
 sync_solids() = fold(0,fluid_n()..total_n()-1,(_,i) -> solid_pos(i))
 init_scene(a:I,w:I,b:I) =
   p=native_set(24,a); q=native_set(25,w); r=native_set(26,b);
-  x=native_set(0,256); y=native_set(1,420*16); v=native_set(2,0);
+  x=native_set(0,256); y=native_set(1,350*16); v=native_set(2,0);
   h=native_set(3,0); l=native_set(16,0);
   f=fold(0,0..fluid_n()-1,(_,i) -> init_particle(i));
   sync_solids()
@@ -65,7 +67,7 @@ rebuild_grid() =
 fluid_step(i:I) =
   x=px(i); y=py(i); k=cell(x,y);
   base=i<air_n() ? true -> 32768 | false -> 39936;
-  gx=count_at(base,k-1)-count_at(base,k+1);
+  gx=left_count(base,k)-right_count(base,k);
   gy=count_at(base,k-64)-count_at(base,k+64);
   gravity=i<air_n() ? true -> 0-1 | false -> 3;
   u=clamp(vx(i)+gx*2-sdiv(vx(i),12),0-48,48);
@@ -81,7 +83,7 @@ fluid_step(i:I) =
 # Buoyancy is derived from nearby actual water samples, not a waterline.
 wet(i:I) =
   k=cell(px(i),py(i));
-  clamp(count_at(39936,k)+count_at(39936,k+64)+count_at(39936,k-64)+count_at(39936,k-1)+count_at(39936,k+1),0,4)
+  clamp(count_at(39936,k)+count_at(39936,k+64)+count_at(39936,k-64)+left_count(39936,k)+right_count(39936,k),0,4)
 body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
   support=fold(0,first..first+n-1,(a,i) -> a+wet(i));
   y=native_get(ys); v=native_get(vs);
@@ -149,6 +151,7 @@ ui_frame() =
   start=native_us(); p=physics(); finish=native_us();
   bg=native_clear(rgba(18,30,48));
   points=fold(0,0..total_n()-1,(_,i) -> draw_particle(i));
+  painted=native_us();
   head=native_fill(0,0,512,88,rgba(13,23,37));
   button=native_fill(336,8,164,36,rgba(39,112,104));
   l0=letter(65,345,15,3,4294967295); l1=letter(68,363,15,3,4294967295);
@@ -157,4 +160,5 @@ ui_frame() =
   a=letter(70,18,14,3,4294967295); b=num(native_get(13),40,14);
   c=letter(85,160,14,3,4294967295); d=num(finish-start,184,14);
   e=letter(80,18,52,3,4294967295); f=num(total_n(),40,52);
+  g=letter(82,160,52,3,4294967295); h=num(painted-finish,184,52);
   0
