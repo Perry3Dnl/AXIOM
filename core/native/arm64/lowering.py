@@ -181,7 +181,7 @@ class Lowered:
         self.invariant = self.recursion_invariants()
         self.self_inline()
         self.loop_release()
-        if self.arena_marks():
+        if self.count_down() | self.arena_marks():
             self.cleanup()
         self.loopstack = False
         self.recursion_loop()
@@ -1007,6 +1007,59 @@ class Lowered:
         self.code = compact(self.code, keep)
         return True
 
+    def count_down(self):
+        """A step counter c (0, then c + 1 proven not to overflow) read only by c == L, with L the same
+        value at every such read: the steps left, L - c, counts down to 0 instead. The test is a
+        compare with zero and L need not stay live (or pushed) for it. Where L >= 0 is known at the
+        start, L - c never goes below 0 and its step is unchecked; otherwise the step is checked."""
+        changed = False
+        while self._count_down_one():
+            changed = True
+        return changed
+
+    def _count_down_one(self):
+        code, K = self.code, self.K
+        d = self.defs()
+        for c, ks in d.items():
+            if len(ks) != 2 or c in self.flagged or c in self.params_set or K.get(c) != F.I:
+                continue
+            init = [k for k in ks if code[k].name == 'LINT' and code[k].a[1] == 0]
+            step = [k for k in ks if code[k].name == 'ADD' and code[k].safe and c in code[k].a[1:]]
+            if len(init) != 1 or len(step) != 1:
+                continue
+            ki, kst = init[0], step[0]
+            si = code[kst]
+            one = si.a[2] if si.a[1] == c else si.a[1]
+            if one == c or not (len(d.get(one, [])) == 1 and code[d[one][0]].name == 'LINT'
+                                and code[d[one][0]].a[1] == 1):
+                continue
+            uses = [k for k, i in enumerate(code) if c in reads(i) and k != kst]
+            if not uses or any(code[k].name != 'EQ' or c not in code[k].a[1:] or code[k].a[1] == code[k].a[2]
+                               for k in uses):
+                continue
+            limits = {code[k].a[2] if code[k].a[1] == c else code[k].a[1] for k in uses}
+            if len(limits) != 1:
+                continue
+            L = limits.pop()
+            if L in self.flagged or K.get(L) != F.I or not self.stable(ki, set(d.get(L, [])), c):
+                continue
+            ranges = self.fold_branches(ranges_only=True)
+            at = ranges[ki] if ranges else None
+            # L >= 0 where the count starts: L - c stays >= 0 (it stops at 0), the step needs no check
+            safe = at is not None and L in at and at[L][0] >= 0
+            zero = self.nreg
+            self.K[zero] = F.I
+            self.nreg += 1
+            code[ki] = Ins('MOVE', [c, L])
+            code[kst] = Ins('SUB', [c, c, one], safe)
+            for k in uses:
+                code[k] = Ins('EQ', [code[k].a[0], c, zero])
+            self.code = [Ins('LINT', [zero, 0])] + [rename(i, lambda r: r, lambda t: t + 1) for i in code]
+            if self.resume:
+                self.resume = (self.resume[0] + 1, self.resume[1])
+            return True
+        return False
+
     def arena_marks(self):
         """Where the arena's top is known to equal a register (no sequence made since that register
         was marked or released to), a MARK is a copy of that register and a RELEASE to it does nothing.
@@ -1101,7 +1154,7 @@ class Lowered:
                         if j.name in ('FPUSH', 'FPOP'):
                             code[q] = Ins(j.name, [list(keep)])
 
-    def fold_branches(self):
+    def fold_branches(self, ranges_only=False):
         """Interval facts on the lowered code (literals, x + c, comparisons on each edge, parameter
         ranges from the facts): a comparison whose outcome they decide is no branch. This sees what
         the copies of inlining and self_inline know at their place (rows - 1 > 1 once rows - 1 != 1
@@ -1219,7 +1272,9 @@ class Lowered:
             if pushed == before_push:
                 break
         else:
-            return False
+            return None if ranges_only else False
+        if ranges_only:
+            return state                               # per position: register -> (lo, hi) before it
         changed = False
         for k, i in enumerate(code):
             if i.name not in ('JF', 'JT') or k == 0 or state[k - 1] is None:
