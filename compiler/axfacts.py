@@ -133,6 +133,24 @@ def lend(k):
     return k
 
 
+def lent_ranges(kinds, vals):
+    """Slot ranges vals of values of these kinds, as a callee sees them (lend): a table's two slots
+    become its borrowed sequence's one, which may be anything."""
+    out, off = [], 0
+    for k in kinds:
+        n = nslots(k)
+        if k == TAB:
+            out.append(FULL)
+        elif isinstance(k, tuple) and k[0] == 'rec':
+            out += lent_ranges([v for _, v in k[1]], vals[off:off + n])
+        elif isinstance(k, tuple) and k[0] == 'clo':
+            out += lent_ranges(list(k[2]), vals[off:off + n])
+        else:
+            out += vals[off:off + n]
+        off += n
+    return out
+
+
 def field(k, name):
     """(offset, kind) of a record field, or None."""
     off = 0
@@ -939,7 +957,9 @@ class Ranges:
                     g, pre = self.by_index[a[1]], []
                 else:
                     g, pre = self.by_index[K[a[1]][1]], list(st[a[1]])
-                args = pre + [x for r in a[2] for x in st[r]]
+                # what the callee sees: each table lent as a borrowed sequence (lend: one slot)
+                caps = list(K[a[1]][2]) if n == 'CALL' else []
+                args = lent_ranges(caps, pre) + [x for r in a[2] for x in lent_ranges([K[r]], st[r])]
                 if not final:
                     grow_params(g, args)
                 if g.rr is not None:

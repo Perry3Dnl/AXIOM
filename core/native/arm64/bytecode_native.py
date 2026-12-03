@@ -447,17 +447,19 @@ class Compiler:
         """main: integer literals, calls of native functions, enc(Dec, n), >Out, RET."""
         f, c = self.main, self.c
         kinds, known = {}, {}
-        frame_slots = f.nregs * 2
+        # each register gets W words: two for text, or a call's whole result (a record of scalars)
+        W = max([2] + [nslots(self.funcs[a[1]].f.ret) for at, e, a in f.ins
+                       if e['name'] == 'CALLF' and a[1] in self.funcs])
         bufs = sum(1 for at, e, a in f.ins if e['name'] == 'ENC')
         out = 8 * max([0] + [max(0, len(a[2]) - 8) for at, e, a in f.ins if e['name'] == 'CALLF'])
         base = out
-        frame = (base + 16 * frame_slots // 2 + 32 * bufs + 15) // 16 * 16
+        frame = (base + 8 * W * f.nregs + 32 * bufs + 15) // 16 * 16
         need(frame <= MAX_FRAME, 'main: frame too large')
         c.sp_sub(frame)
 
         def at(r, half=0):
-            return base + 16 * r + 8 * half
-        buf = base + 16 * f.nregs
+            return base + 8 * W * r + 8 * half
+        buf = base + 8 * W * f.nregs
         for k, (pos, e, a) in enumerate(f.ins):
             n = e['name']
             if n == 'LINT' or (n in MAIN_FOLD and all(r in known for r in a[1:])):
@@ -477,13 +479,21 @@ class Compiler:
                 need(a[1] in kinds, 'main: read of an unset register')
                 if a[1] in known:
                     known[a[0]] = known[a[1]]
-                for h in (0, 1):
+                for h in range(W):
                     c.ldr(9, at(a[1], h)); c.str_(9, at(a[0], h))
                 kinds[a[0]] = kinds[a[1]]
+            elif n == 'GET':
+                rk = kinds.get(a[1])
+                need(isinstance(rk, tuple) and rk[0] == 'rec', 'main: field of a non-record')
+                off, fk = field(rk, self.consts[a[2]])
+                need(fk in (F.I, F.B), 'main: only integer or Boolean fields')
+                c.ldr(9, at(a[1], off)); c.str_(9, at(a[0]))
+                kinds[a[0]] = 'i' if fk == F.I else 'b'
             elif n == 'CALLF':
                 g = self.funcs[a[1]]
                 need(all(kinds.get(r) in ('i', 'b') for r in a[2]), 'main: calls take integers or Booleans')
-                need(len(g.all_params) == len(a[2]) and g.f.ret in (F.I, F.B), f'main: call of {g.name}')
+                plain = isinstance(g.f.ret, tuple) and g.f.ret[0] == 'rec' and all(v in (F.I, F.B) for _, v in g.f.ret[1])
+                need(len(g.all_params) == len(a[2]) and (g.f.ret in (F.I, F.B) or plain), f'main: call of {g.name}')
                 for i, r in enumerate(a[2]):
                     want = F.I if kinds[r] == 'i' else F.B
                     need(g.f.params[i] == want, f'main: argument {i} of {g.name}')
@@ -495,7 +505,12 @@ class Compiler:
                     if i >= 8:
                         c.str_(9, 8 * (i - 8))
                 c.bl(f'f{a[1]}')
-                c.str_(0, at(a[0])); kinds[a[0]] = 'i' if g.f.ret == F.I else 'b'
+                if plain:                       # a record of integers and Booleans: one word each
+                    for h in range(nslots(g.f.ret)):
+                        c.str_(h, at(a[0], h))
+                    kinds[a[0]] = g.f.ret
+                else:
+                    c.str_(0, at(a[0])); kinds[a[0]] = 'i' if g.f.ret == F.I else 'b'
             elif n == 'ENC':
                 need(a[1] == 1 and kinds.get(a[2]) == 'i', 'main: only enc(Dec, integer)')
                 end = buf + 32
