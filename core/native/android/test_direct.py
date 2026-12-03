@@ -302,6 +302,56 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("native_load",100352),16384)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_idle_region_and_scene_sleep(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            m.call("axiom:put",0,300*16,200*16,0,0)
+            m.call("axiom:put",1,450*16,805*16,0,0)
+            m.call("native_set",1,730*16)
+            m.call("axiom:sync_solids")
+            # Boundary reaction balances gravity; both isolated fluids settle
+            # while the test body rests on its lower travel boundary.
+            for _ in range(12):
+                m.call("axiom:physics",limit=20000000)
+                self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:active_count"),0)
+            self.assertEqual(m.call("native_load",130240),1)
+            tick=m.get(27)
+            m.call("axiom:physics",limit=1000)
+            self.assertEqual(m.get(27),tick)
+            self.assertEqual(m.call("axiom:py",1),805*16)
+            # Sleeping particles remain in the index but distant work is skipped.
+            m.call("axiom:rebuild_grid")
+            m.call("axiom:prepare_work")
+            self.assertEqual(m.call("native_load",116928),0)
+            self.assertEqual(m.call("native_load",116929),0)
+            self.assertEqual(m.call("native_load",116930),2)
+            m.call("axiom:ui_touch",256,740,0)
+            self.assertEqual(m.call("native_load",130240),0)
+            m.call("axiom:physics",limit=20000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.get(27),tick+1)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_liquid_compression_penalty(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,2,1)
+            m.call("axiom:put",0,6000,2000,0,0)
+            m.call("axiom:put",1,4000,8000,0,0)
+            m.call("axiom:put",2,4032,8000,0,0)
+            m.call("axiom:put",3,6000,10000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            a=m.call("native_load",73729); b=m.call("native_load",73730)
+            self.assertEqual((a+b)%(1<<64),0)
+            self.assertGreater(b,(16384-32*32)*32*256)
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_expanded_particle_capacity(self):
         backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
         try:
