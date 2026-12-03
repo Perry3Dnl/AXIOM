@@ -47,6 +47,7 @@ FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
                         'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE'})
+# made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, SLOTS
 
 
 def scalar_kind(k):
@@ -211,8 +212,14 @@ class Function:
         self.mark_at = at
         at += 8
         home = {}
+        used = set(self.params) | set(self.flag.values())
+        for i in self.code:
+            for r in L.reads(i) + L.defs(i):
+                used |= set(self.slots.get(r, []))
         for s in range(self.nslots):
-            if s in konst:
+            if s not in used:
+                home[s] = ('m', None)             # in no instruction: no stack word
+            elif s in konst:
                 home[s] = ('k', konst[s])         # a literal: made where it is read, never stored
             elif regs.get(s):
                 home[s] = regs[s]
@@ -292,7 +299,10 @@ class Compiler:
                 self.commit(fn, d, regs[i])
         else:
             for d, s in zip(dsts, srcs):
-                self.commit(fn, d, self.src(fn, s, 9))
+                if fn.home[s][0] == 'k' and fn.home[d][0] == 'r':
+                    self.c.mov(fn.home[d][1], fn.home[s][1])
+                else:
+                    self.commit(fn, d, self.src(fn, s, 9))
 
     # ---- the program
     def compile(self):
@@ -620,6 +630,11 @@ class Compiler:
             self.copy(fn, S[a[0]], S[a[1]])
         elif n in F.ARITH:
             self.arith(fn, n, a, safe, ins.mask)
+        elif n == 'BIC':                        # a[1] and not a[2]
+            m, x = self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10)
+            d = self.dst(fn, S[a[0]][0], 11)
+            c.emit(0x8A200000 | (x << 16) | (m << 5) | d)
+            self.commit(fn, S[a[0]][0], d)
         elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
             self.unary(fn, n, a, safe)
         elif n in ('LT', 'LE'):
@@ -806,6 +821,10 @@ class Compiler:
             c.emit(base | (yc << 10) | (x << 5) | d)
             if not safe:
                 c.branch('beyond', 'cond', VS)
+        elif n == 'SUB' and xc == -1:                     # -1 - y: the complement of y, never overflows
+            y = self.src(fn, S[a[2]][0], 10)
+            d = self.dst(fn, d_slot, 11)
+            c.emit(0xAA2003E0 | (y << 16) | d)             # mvn d, y
         elif n == 'SUB' and xc == 0:
             y = self.src(fn, S[a[2]][0], 10)
             d = self.dst(fn, d_slot, 11)

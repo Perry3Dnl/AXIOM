@@ -24,7 +24,7 @@ CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
 JUMPS = ('JMP', 'JF', 'JT')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
-        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY'}
+        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
 
 
@@ -39,6 +39,8 @@ class Ins:
 
 
 def reads(i):
+    if i.name == 'BIC':
+        return [i.a[1], i.a[2]]
     if i.name == 'RELEASE':
         return [i.a[0]]
     if i.name == 'MARK':
@@ -52,7 +54,7 @@ def reads(i):
 
 def defs(i):
     """The registers i sets (after scalar replacement a call sets one per value of its result)."""
-    if i.name in ('SLOTS', 'MARK'):
+    if i.name in ('SLOTS', 'MARK', 'BIC'):
         return [i.a[0]]
     if i.name == 'RELEASE':
         return []
@@ -326,8 +328,9 @@ class Lowered:
     def cleanup(self):
         self.params_set = set(self.param_regs)
         for _ in range(12):
-            if not (self.bool_compares() | self.forward_moves() | self.thread_jumps() | self.drop_dead()
-                    | self.prove_defined()):
+            if not (self.fold_constants() | self.bool_compares() | self.forward_moves() | self.backward_moves()
+                    | self.thread_jumps()
+                    | self.drop_dead() | self.prove_defined()):
                 break
 
     def defs(self):
@@ -336,6 +339,55 @@ class Lowered:
             for w in defs(i):
                 d.setdefault(w, []).append(k)
         return d
+
+    def literal(self, r, d):
+        """The value of r if it is set once, by a literal (and is not a parameter or unset), else None."""
+        ks = d.get(r, [])
+        if len(ks) != 1 or r in self.params_set or r in self.flagged:
+            return None
+        i = self.code[ks[0]]
+        return i.a[1] if i.name == 'LINT' and F.INT64_MIN <= i.a[1] <= F.INT64_MAX else None
+
+    def fold_constants(self):
+        """Arithmetic of literals is its exact value, when that fits; band(m, -1 - x) is one and-not."""
+        d = self.defs()
+        uses = {}
+        for i in self.code:
+            for r in reads(i):
+                uses[r] = uses.get(r, 0) + 1
+        changed = False
+        ops = {'ADD': lambda x, y: x + y, 'SUB': lambda x, y: x - y, 'MUL': lambda x, y: x * y,
+               'BAND': lambda x, y: x & y, 'BOR': lambda x, y: x | y, 'BXOR': lambda x, y: x ^ y}
+        for k, i in enumerate(self.code):
+            n, a = i.name, i.a
+            if n in ops:
+                x, y = self.literal(a[1], d), self.literal(a[2], d)
+                if x is not None and y is not None:
+                    v = ops[n](x, y)
+                    if F.INT64_MIN <= v <= F.INT64_MAX:
+                        self.code[k] = Ins('LINT', [a[0], v])
+                        changed = True
+                        continue
+            if n == 'NEG':
+                x = self.literal(a[1], d)
+                if x is not None and -x <= F.INT64_MAX:
+                    self.code[k] = Ins('LINT', [a[0], -x])
+                    changed = True
+                    continue
+            if n == 'BAND' and a[0] not in self.flagged:
+                for m, t in ((a[1], a[2]), (a[2], a[1])):
+                    kt = d.get(t, [])
+                    if len(kt) != 1 or uses.get(t) != 1 or t in self.params_set or t in self.flagged:
+                        continue
+                    j = self.code[kt[0]]
+                    if (j.name == 'SUB' and self.literal(j.a[1], d) == -1 and j.a[2] != t
+                            and (not d.get(j.a[2]) or self.stable(kt[0], set(d[j.a[2]]), t))):
+                        # -1 - x is the complement of x (never overflows); m and not x
+                        self.code[k] = Ins('BIC', [a[0], m, j.a[2]])
+                        self.code[kt[0]] = Ins('SUB', j.a, True, j.mask)
+                        changed = True
+                        break
+        return changed
 
     def bool_compares(self):
         d = self.defs()
@@ -381,6 +433,35 @@ class Lowered:
                 new.a[0] = i.a[0]                 # what an instruction sets keeps its name
             self.code[k] = new
         return True
+
+    def backward_moves(self):
+        """t = op(...); ...; u = t, with t read only by that move and u neither read nor set between:
+        the op sets u itself (an accumulator updated in place) and the move goes."""
+        d = self.defs()
+        uses = {}
+        for i in self.code:
+            for r in reads(i):
+                uses[r] = uses.get(r, 0) + 1
+        targets = {i.a[-1] for i in self.code if i.name in JUMPS}
+        for k, i in enumerate(self.code):
+            if i.name != 'MOVE':
+                continue
+            u, t = i.a
+            if (u == t or uses.get(t) != 1 or len(d.get(t, [])) != 1 or t in self.flagged or u in self.flagged
+                    or t in self.params_set or self.K.get(u) != self.K.get(t)):
+                continue
+            j = d[t][0]
+            if j >= k or defs(self.code[j]) != [t] or self.code[j].name in CALL_LIKE + ('MARK',):
+                continue
+            between = self.code[j + 1:k]
+            if any(x in targets for x in range(j + 1, k + 1)) or any(b.name in JUMPS + ('RET', 'FAIL') for b in between):
+                continue
+            if any(u in reads(b) or u in defs(b) for b in between):
+                continue
+            self.code[j].a[0] = u
+            self.code[k] = Ins('JMP', [k + 1])
+            return True
+        return False
 
     def stable(self, ku, kx, u):
         """No path from ku reaches a read of u after passing a set of x (kx, a set of positions),
@@ -459,8 +540,17 @@ class Lowered:
 
     def drop_dead(self):
         _, live_out = liveness(self.code)
+        reach, work = {0}, [0]
+        while work:
+            for s in successors(self.code, work.pop()):
+                if s < len(self.code) and s not in reach:
+                    reach.add(s)
+                    work.append(s)
         keep = []
         for k, i in enumerate(self.code):
+            if k not in reach:
+                keep.append(False)
+                continue
             if i.name in JUMPS and i.a[-1] == k + 1 and (i.name == 'JMP' or i.a[0] not in self.flagged):
                 keep.append(False)               # a jump to the next instruction
                 continue
