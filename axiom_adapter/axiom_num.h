@@ -34,6 +34,10 @@ bool axb_shr(AxBig *r, const AxBig *a, uint64_t k);     /* floor(a / 2^k) */
 bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m);
 /* Number of binary digits of |a| (0 for 0). */
 size_t axb_bit_length(const AxBig *a);
+/* floor(sqrt(a)) for a >= 0: the largest r with r * r <= a (Newton from above, exact). */
+bool axb_isqrt(AxBig *r, const AxBig *a);
+/* The same for one machine word. */
+uint64_t ax_isqrt64(uint64_t n);
 static inline bool axb_is_zero(const AxBig *a) { return a->n == 0; }
 static inline bool axb_is_odd(const AxBig *a) { return a->n && (a->d[0] & 1u); }
 #endif

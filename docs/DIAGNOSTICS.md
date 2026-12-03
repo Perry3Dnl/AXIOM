@@ -19,7 +19,7 @@ f.axc: line 1:8: exported f can fail with !Range, which its signature does not d
 Effects read the same way: `(declared: none; inferred: @Net)` and `@Net: from a call to dhmp_close at line 1:52`.
 A leading need on the parameters is reported as a precondition (callers that cannot prove it get the failure).
 
-**Linear facts.** An `I` index, a range step, a shift count, a `powmod` exponent, a `bitlen` argument and an
+**Linear facts.** An `I` index, a range step, a shift count, a `powmod` exponent, a `bitlen` or `isqrt` argument and an
 assertion `e : N` add `needs …; known: …; not ruled out: …` when the goal is linear in named values.
 
 The counterexample comes from Fourier–Motzkin elimination with integer back-substitution over the facts
