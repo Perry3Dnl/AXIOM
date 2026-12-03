@@ -3,14 +3,14 @@ CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
 # AX_TLS=none builds without OpenSSL (no https).
 AX_TLS ?= openssl
 ifeq ($(AX_TLS),none)
-TLS_FLAGS = -DAX_NO_TLS
+TLS_FLAGS = -DAX_NO_TLS -DAX_NO_CRYPTO
 TLS_LIBS =
 else
 TLS_FLAGS =
 TLS_LIBS = -lssl -lcrypto
 endif
 LDLIBS_HOST ?= -ldl
-SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_trace.c axiom_net.c axiom_web.c axiom_dhmp_msg.c axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c axiom_dhmp_mailbox.c console_host.c ../axiom_memory/axiom_memory.c
+SOURCES = axiom_runtime.c axiom_vm2.c axiom_num.c axiom_trace.c axiom_net.c axiom_web.c axiom_dhmp_msg.c axiom_crypto.c axiom_dhmp_psk.c axiom_dhmp_handshake.c axiom_dhmp.c axiom_dhmp_carrier.c axiom_dhmp_session.c axiom_dhmp_mailbox.c console_host.c ../axiom_memory/axiom_memory.c
 
 .PHONY: test sanitize clean
 axiom-host: $(SOURCES) axiom_registry.h axiom_runtime.h axiom_native.h axiom_num.h axiom_trace.h axiom_net.h axiom_web.h axiom_dhmp_msg.h axiom_dhmp.h axiom_dhmp_carrier.h axiom_dhmp_session.h ../axiom_memory/axiom_memory.h
@@ -56,7 +56,7 @@ test-dhmp-mailbox: dhmp_mailbox
 # Optional OpenSSL 3 security regression; not required for base runtime.
 .PHONY: test-dhmp-psk
 test-dhmp-psk:
-	$(CC) $(CFLAGS) axiom_dhmp_psk.c test_dhmp_psk.c -o test_dhmp_psk -lcrypto
+	$(CC) $(CFLAGS) axiom_crypto.c axiom_dhmp_psk.c axiom_dhmp_handshake.c test_dhmp_psk.c -o test_dhmp_psk -lcrypto
 	./test_dhmp_psk
 
 .PHONY: test-dhmp-trace

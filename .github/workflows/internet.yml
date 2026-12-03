@@ -16,6 +16,10 @@ on:
       - 'compiler/axc_parse.py'
       - 'compiler/tests/test_internet.py'
       - 'compiler/tests/test_dhmp_request.py'
+      - 'compiler/tests/test_dhmp_protect.py'
+      - 'axiom_adapter/axiom_crypto.*'
+      - 'axiom_adapter/axiom_dhmp_psk.*'
+      - 'axiom_adapter/axiom_dhmp_handshake.*'
       - 'docs/DHMP_MESSAGES.md'
       - 'compiler/examples/ask_claude.axc'
       - '.github/workflows/internet.yml'
@@ -64,6 +68,8 @@ jobs:
         run: python compiler/tests/test_internet.py ${{ matrix.host }} --live
       - name: DHMP-M1, AXIOM to AXIOM (direct, 10% and 30% loss, Python peer, Alt-Svc, fallback, replay)
         run: python compiler/tests/test_dhmp_request.py ${{ matrix.host }}
+      - name: DHMP-M1 protected with a pre-shared key (setup V2, sealed records, tamper, wrong key, fallback)
+        run: python compiler/tests/test_dhmp_protect.py ${{ matrix.host }}
       - name: Host description and offers
         run: |
           python compiler/tests/test_describe.py ${{ matrix.host }}
@@ -74,4 +80,4 @@ jobs:
           python compiler/tests/test_trace.py ${{ matrix.host }}
       - name: Build without TLS still works (Linux)
         if: runner.os == 'Linux'
-        run: make -C axiom_adapter -B axiom-host AX_TLS=none && python compiler/tests/test_internet.py axiom_adapter/axiom-host && python compiler/tests/test_dhmp_request.py axiom_adapter/axiom-host
+        run: make -C axiom_adapter -B axiom-host AX_TLS=none && python compiler/tests/test_internet.py axiom_adapter/axiom-host && python compiler/tests/test_dhmp_request.py axiom_adapter/axiom-host && python compiler/tests/test_dhmp_protect.py axiom_adapter/axiom-host

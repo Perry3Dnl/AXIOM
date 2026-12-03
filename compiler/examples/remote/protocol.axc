@@ -42,10 +42,6 @@ factor(n:N) : Work =
   p * p > n ? true → {ans: "prime cert", certs: certify(n, 64)}
             | false → plain("ok " ++ enc(Dec, p) ++ " " ++ enc(Dec, n // p))
 
-newton(n:N) : N =
-  s = until(s -> s.y >= s.x, s -> {x: s.y, y: (s.y + n // s.y) // 2}, {x: n, y: (n + 1) // 2}, n);
-  s.x
-isqrt(n:N) : N = n ? 0 → 0 | m → newton(m)
 
 gcd_answer(a:N, b:N) : Text =
   need a + b > 0 !Range;

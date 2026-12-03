@@ -112,6 +112,11 @@ main = >Out enc(Json, [b(12, 10), b(-12, 10), b(-1, -1), low(40), low(0), b(4611
 bl(n:N) : N = bitlen(n)
 lg(n:N) : N = n >= 1 ? true -> bitlen(n) - 1 | false -> 0
 main = >Out enc(Json, [bl(0), bl(1), bl(255), bl(256), bl(9223372036854775807), bl(9223372036854775807 + 1), bl(shl(1, 300)), lg(1000)])''', 1, None),
+    ('isqrt', '''
+sq(n:N) : N = isqrt(n)
+d(x:N, y:N) : N = isqrt(x * x + y * y)
+main = >Out enc(Json, [sq(0), sq(1), sq(15), sq(16), sq(9223372036854775807), sq(9223372036854775807 + 1), sq(shl(1, 300)),
+  d(3, 4), d(5, 12), d(3037000499, 3037000499)])''', 2, 1),
     ('powmod', '''
 pm(b:I, e:N, m:I) = powmod(b, e, m)
 q(b:I, e:N, m:N) : N = powmod(b, e, m + 1) + powmod(b, e + 1, m + 2) * 7
@@ -156,6 +161,16 @@ main = s = cost(() -> fib(16)).steps;
 fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
 try(k:N) = budget({steps: k}, () -> fib(15)) ? !Budget -> 0 - 1 | v -> v
 main = >Out enc(Json, [try(k) | k <- 1970..1976])''', None, None),
+    # a step budget that runs out in native code fails there (!Budget), without a rerun: no bails, and
+    # the function stays native for the next budget
+    ('step-budget-out-no-rerun', '''
+walk(n:N, k:N) : N = until(x -> x.k == 0, x -> {k: x.k - 1, a: (x.a * 7 + x.k) % 1000003}, {k: k, a: n}, k + 1).a
+rec(n:N, k:N) : N = k == 0 ? true -> n | false -> rec((n * 7 + k) % 1000003, k - 1)
+inner(n:N, s:N) : I = budget({steps: s}, () -> walk(n, 300)) ? !Budget -> 0 - 1 | v -> v
+outer(n:N, s:N, t:N) : I = budget({steps: t}, () -> inner(n, s) + inner(n + 1, s)) ? !Budget -> 0 - 2 | v -> v
+r1(s:N) : I = budget({steps: s}, () -> rec(3, 500)) ? !Budget -> 0 - 1 | v -> v
+main = >Out enc(Json, [[inner(5, s) | s <- 895..910], [outer(5, s, t) | s <- [300, 905, 2000], t <- [1000, 1810, 1815, 1830, 5000]],
+  [r1(s) | s <- 495..510], [cost(() -> r1(s)).steps | s <- 495..510]])''', 2, 0),
     ('time-budget', '''
 fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
 main = >Out enc(Dec, budget({ms: 1000000}, () -> fib(15)))''', None, None),
@@ -286,6 +301,57 @@ main = c = cost(() -> go(7));
   s = cost(() -> go(8)).steps;
   need s >= 1 !Range;
   >Out enc(Json, [c.value, c.steps, c.cells, s, try(s), try(s - 1), try(s // 2)])''', None, None),
+    # native tables: a comprehension filled at once, a scatter over ranges with its two ends checked,
+    # bits for a 0/1 table, and a sum counted a word at a time; steps and budgets exactly as interpreted
+    ('tables-sieve-steps-and-budget', '''
+odd(n:N) : N =
+  n < 2 ? true -> 0 | false -> (
+    need n>0 !Range;
+    k = (n-1)//2;
+    r = isqrt(n);
+    need r>0 !Range;
+    t = scatter([1 | i<-0..k],1..(r-1)//2,
+      (t,i) -> (
+        need i>=1 !Range;
+        p = 2*i+1;
+        t[i as N] == 1 ?
+          true -> (p*p-1)//2..k by p | false -> []),
+      (v,i) -> 0);
+    sum(t))
+try(s:N) : I = budget({steps: s}, () -> odd(3000)) ? !Budget -> 0 - 1 | v -> v
+main = c = cost(() -> odd(3000)).steps;
+  need c >= 3 !Range;
+  >Out enc(Json, [odd(n) | n <- [0, 1, 2, 3, 4, 10, 100, 1000, 10007]]); >Out enc(Json, [c]); >Out enc(Json, [try(s) | s <- 1..(c + 3) by 97]); >Out enc(Json, [try(s) | s <- (c - 3)..(c + 1)])''', 1, None),
+    # byte and int64 tables, values that leave a byte (rerun), a shared table (copied, not written in
+    # place), and an index past the end (!Oob, caught)
+    ('tables-widths-sharing-oob', '''
+marks(n:N, v:N) : N =
+  t = scatter([3 | i <- 0..n], 1..n, (t, i) -> 0..n by i, (old, i) -> old + v);
+  sum(t)
+neg(n:N) : I =
+  t = scatter([0 - 2 | i <- 0..n], 2..n, (t, i) -> i..n by i, (old, i) -> old - i);
+  sum(t)
+shared(n:N) : N =
+  t = [1 | i <- 0..n];
+  u = scatter(t, 2..n, (t, i) -> i*2..n by i, (old, i) -> 0);
+  sum(t) * 1000 + sum(u)
+oob(n:N) : I = (t = scatter([1 | i <- 0..n], 2..3, (t, i) -> 0..(n + i) by i, (old, i) -> 0); sum(t)) ? !Oob -> 0 - 1 | v -> v
+main = >Out enc(Json, [marks(10, 1), marks(10, 30), marks(40, 7), neg(30), shared(50), oob(20)])''', 1, None),
+    # tables that leave a function: in a fold's record state, returned, captured by a closure; two
+    # fields or a closure holding the same table keep it from being written in place; tables and stack
+    # sequences freed where they die; arithmetic on constants beyond int64 folded exactly (-2^63)
+    ('tables-escape-free-fold', '''
+mk(n:N) : Seq[N] = [i * i | i <- 0..n]
+step(s, g) = (t = scatter([0 | i <- 0..9], 0..len(s.o) - 1, (t, q) -> [(s.o[q as N] + g) % 10], (v, q) -> v + 1);
+  {c: s.c + sum(t), o: [x + 1 | x <- s.o]})
+walk(n:N) : N = (r = fold({c: 0, o: mk(n)}, 0..n, step); r.c * 1000 + sum(r.o))
+twice(n:N) : N = (t = mk(n); r = {a: t, b: t}; u = scatter(r.a, 0..n, (t, i) -> [i], (v, i) -> 7); sum(r.b) * 1000 + sum(u))
+keep(n:N) : N = (t = mk(n); f = i -> t[i as N]; u = scatter(t, 0..n, (t, i) -> [i], (v, i) -> 0); f(n) * 1000 + sum(u))
+pick(n:N) : N = sum([p | q <- 0..n, p <- [q * 2], p >= 3])
+low(b:N) : I = b == 63 ? true -> 0 - shl(1, 63) | false -> shl(1, b)
+big(k:N) : I = (shl(1, 64) - shl(1, 63)) - shl(1, 62) + k
+over(k:N) : I = shl(1, 63) + k - k
+main = >Out enc(Json, [walk(5), walk(20), twice(6), keep(6), pick(10), low(63), low(5), big(3), over(1) ? !_ -> 0 | v -> v - 1])''', 1, None),
 ]
 
 
@@ -323,6 +389,42 @@ main = >Out enc(Json, try({b}))''', True) for b in (14925, 14926)] + [
 inner(i:N) : N = fold(0, 0..i % 30, (s, j) -> s + j * i)
 outer(n:N) : N = fold(0, 0..n, (s, i) -> s + inner(i))
 main = >Out enc(Json, [outer(50), outer(1)])''', True),
+    # until loops whose step adds a term independent of the sum (the shape of a backtracking count)
+    ('par-until-queens', '''
+q(mask:N, cols:N, l:N, r:N, rows:N) : N =
+  free = band(mask, 0 - 1 - bor(bor(cols, l), r));
+  rows == 1 ? true -> (free == 0 ? true -> 0 | false -> 1)
+  | false -> (need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1), total: x.total + q(mask, bor(cols, b), band(mask, shl(bor(l, b), 1)), shr(bor(r, b), 1), rows - 1)}),
+      {free: free, total: 0}, rows);
+    s.total)
+queens(n:N) : N = (t = shl(1, n); need t >= 1 !Range; need n >= 1 !Range; q(t - 1, 0, 0, 0, n))
+main = >Out enc(Json, [queens(n) | n <- 1..9])''', True),
+    ('par-until-failure', '''
+term(i:N) = (need i != 37 !Range; until(x -> x == 0, x -> x - 1, i, 1000))
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + term(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, [walk(30), walk(60) ? !Range -> 0 - 1 | v -> v])''', True),
+    ('par-until-overflow', '''
+big(i:N) : N = shl(1, 61) + i
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + big(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, [walk(2), walk(3), walk(40)])''', True),
+    ('par-until-step-budget', '''
+spin(i:N) = until(x -> x == 0, x -> x - 1, 50 + i, 1000)
+walk(n:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + spin(x.k) + x.k}, {k: 0, s: 0}, n + 1).s
+try(b:N) : I = budget({steps: b}, () -> walk(40)) ? !Budget -> 0 - 1 | v -> v
+main = c = cost(() -> walk(40)).steps;
+  need c >= 2 !Range;
+  >Out enc(Json, [c, try(c), try(c - 1), try(c - 2), try(c // 2), try(10), try(100000)])''', True),
+    ('par-until-limit', '''
+term(i:N) = until(x -> x == 0, x -> x - 1, i, 1000)
+walk(n:N, lim:N) = until(x -> x.k == n, x -> {k: x.k + 1, s: x.s + term(x.k)}, {k: 0, s: 0}, lim).s
+main = >Out enc(Json, [walk(20, 21), walk(20, 20) ? !Bound -> 0 - 1 | v -> v])''', True),
+    ('par-until-not-a-sum', '''
+term(i:N) = until(x -> x == 0, x -> x - 1, i, 1000)
+walk(n:N) = until(x -> x.k >= n, x -> {k: x.k + 1 + x.s % 2, s: x.s + term(x.k)}, {k: 0, s: 0}, n + 1).s
+main = >Out enc(Json, walk(50))''', False),
     ('par-not-a-sum', '''
 tot(n:N) : N = fold(1, 1..n, (s, i) -> s * 2 % 1000003 + i)
 main = >Out enc(Json, tot(500))''', False),

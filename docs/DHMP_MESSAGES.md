@@ -1,6 +1,7 @@
 # DHMP Message Profile 1 (DHMP-M1): large messages over DHMP
 
-Status: implemented and tested (Linux and Windows, UDP carrier); provisional. Raw IPv6 carrier built on
+Status: implemented and tested (Linux and Windows, UDP carrier), with optional PSK protection;
+provisional. Raw IPv6 carrier built on
 Linux, not yet exercised in CI.
 
 DHMP V1 moves one fixed-size record per packet, about 1.2 KB, and promises nothing about loss or order.
@@ -33,7 +34,7 @@ All numbers big-endian. Offsets in bytes.
 |---|---|---|
 | 0 | 2 | `D` `M` |
 | 2 | 1 | profile version, 1 |
-| 3 | 1 | kind: 1 OPEN, 2 OPENED, 3 PIECE, 4 MAP, 5 CLOSE, 6 REFUSE |
+| 3 | 1 | kind: 1 OPEN, 2 OPENED, 3 PIECE, 4 MAP, 5 CLOSE, 6 REFUSE, 7 SETUP, 8 SEALED (see Protection) |
 | 4 | 1 | flags: bit 0 set when the opener (client) sent it; other bits 0 |
 | 5 | 1 | 0 |
 | 6 | 2 | payload length |
@@ -117,20 +118,66 @@ one(i:N) : B = reply(dhmp_serve(60000))
 main = (done = [one(i) | i <- 1..100]; >Out "served " ++ enc(Dec, len(done)) ++ "\n")
 ```
 
+## Protection
+
+With a pre-shared key, every DHMP-M1 session is protected: both peers prove they hold the key, and
+from then on every record is encrypted and authenticated. The setup and the keys are DHMP's own
+**PSK setup V2** (`perry3dnl/dhmp`, `docs/SECURITY_PSK_V2.md`), not a new protocol; the record
+envelope is DHMP-M1's, because its records are fixed at 1232 bytes.
+
+**Setup.** Instead of OPEN/OPENED the opener sends the four 64-byte DHMS packets of setup V2
+(OFFER, CHALLENGE, CONFIRM, ACCEPT), each as the payload of a SETUP record (kind 7, plaintext; the
+packets carry their own truncated HMAC-SHA256). A lost packet is sent again after 100, 200, 400 ms
+...; a repeated packet gets the same answer again. A packet that does not verify (another key, another
+key number, a changed byte) ends the attempt: the opener reports "no DHMP peer" and the request goes
+to the next carrier. The first-contact time doubles (four messages instead of two).
+
+**Keys.** As in the reference: the DHMP session id is SHA-256("DHMP-PSK-SETUP-V2-ID" || challenge
+body), first 16 bytes; HKDF-SHA256(key, salt = session id, info "DHMP-S1-I2R" or "DHMP-S1-R2I", 36
+bytes) gives each direction a 32-byte ChaCha20-Poly1305 key and a 4-byte nonce prefix.
+
+**Sealed records** (kind 8). The inner record is an ordinary DHMP-M1 record (PIECE, MAP, CLOSE) of
+1192 bytes, so a piece carries at most 1152 payload bytes and a map covers 9216 pieces:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | outer header: `D` `M`, 1, 8, flags (bit 0 opener), 0, 0, 0, session number (8) |
+| 16 | 8 | record counter, starting at 1 per direction, never reused |
+| 24 | 1192 | the inner record, encrypted |
+| 1216 | 16 | Poly1305 tag |
+
+Nonce = prefix (4) || counter (8, big-endian). Associated data = DHMP session id (16) || outer header
+(16). The receiver checks the tag before it looks at anything inside, keeps a replay window of 1024
+counters, and moves it only for authentic records. A record that fails is dropped silently, so a
+changed record costs a resend, nothing more. A protected session answers no plaintext record except
+SETUP and REFUSE; a protected server refuses plaintext OPEN, and an unprotected server refuses SETUP.
+
+**What it gives and what it does not.** Confidentiality and integrity of every request and answer,
+and proof that the other side holds the same key. Like the reference: no forward secrecy (whoever
+later learns the key can read recorded sessions), no certificates (a public `https://` site still
+needs TLS), and the key must reach both machines some other way. A forged plaintext REFUSE can end a
+session (the opener starts a new one), as anyone on the path could also drop its records.
+
 ## Authority
 
 | Setting | Meaning |
 |---|---|
 | `AXIOM_DHMP_SERVE=udp:[::1]:9400` | listen here (also `udp:0.0.0.0:9400`, or `raw6:[2001:db8::7]` on Linux with `AXIOM_DHMP_ALLOW_EXPERIMENTAL=1`) |
-| `AXIOM_DHMP_ALLOW_PLAINTEXT=1` | required to serve; DHMP-M1 has no encryption or authentication yet |
+| `AXIOM_DHMP_PSK_FILE=path`, `AXIOM_DHMP_PSK_ID=n` | protect every session with this key: the file holds 32 bytes, as 64 hex digits or raw; *n* is the key's number, 1 to 4294967295, the same on both sides |
+| `AXIOM_DHMP_ALLOW_PLAINTEXT=1` | serve, or send `https://` requests, without a key (plaintext) |
 | `AXIOM_DHMP_PEERS=example.org=udp:[2001:db8::7]:9400, api.test:8080=udp:10.0.0.5:9400` | the person names DHMP peers for origins (a name without a port means every port) |
 
-Without `AXIOM_DHMP_SERVE` and the plaintext permission, `dhmp_serve` is `!Deny`. `--describe` shows
-`"dhmp": {"profile": "DHMP-M1", "named_peers": n, "serve": "udp:…" | false}` under `Net`.
+Serving needs `AXIOM_DHMP_SERVE` and either a key or the plaintext permission; otherwise `dhmp_serve`
+is `!Deny`. A key that is named but unusable (missing file, wrong length, no key number, no
+cryptographic provider) turns the DHMP carrier off altogether: serving is `!Deny` and requests go over
+HTTP(S). It never falls back to plaintext DHMP. The key is read by the host only; it never reaches the
+program, a trace (not even with `--record-secrets`) or the console. `--describe` shows
+`"dhmp": {"profile": "DHMP-M1", "named_peers": n, "serve": "udp:…" | false, "protected": true | false,
+"crypto": "openssl" | "cng" | "none"}` under `Net`.
 
 ## Not yet
 
-Encryption and peer authentication (the DHMP security plan); several requests at once in one session;
+Keys agreed per session (forward secrecy) and identity by certificate; several requests at once in one session;
 more than one message in flight per direction; IPv6 path MTU above 1280; a raw IPv6 test in CI. The
 congestion control is basic: a window with pacing, not yet tuned for shared, congested paths.
 
@@ -139,7 +186,11 @@ congestion control is basic: a window with pacing, not yet tuned for shared, con
 | Part | File |
 |---|---|
 | records, maps, resending, pacing, sessions, client and server | `axiom_adapter/axiom_dhmp_msg.c` |
-| request and answer messages, carrier choice, Alt-Svc, serving | `axiom_adapter/axiom_web.c` |
+| request and answer messages, carrier choice, Alt-Svc, serving, reading the key | `axiom_adapter/axiom_web.c` |
+| PSK setup V2 packets and states | `axiom_adapter/axiom_dhmp_psk.c`, `axiom_adapter/axiom_dhmp_handshake.c` |
+| SHA-256, HMAC, HKDF, ChaCha20-Poly1305, random (OpenSSL libcrypto; Windows CNG) | `axiom_adapter/axiom_crypto.c` |
 | opcodes 80 DHSERVE and 81 DHANSWER | `axiom_adapter/axiom_vm2.c` |
 | record/replay `dsv`, `dan` | `axiom_adapter/axiom_trace.c` |
 | tests: AXIOM to AXIOM directly and through a relay losing 10% and 30%, an independent Python peer, Alt-Svc, fallback, record/replay | `compiler/tests/test_dhmp_request.py` |
+| tests: protected calls directly and under loss, no plaintext on the wire, tampered records, wrong key and mixed peers fall back, https over a protected peer, key never in traces | `compiler/tests/test_dhmp_protect.py` |
+| tests: setup V2 packets against the reference vector | `axiom_adapter/test_dhmp_psk.c` (`make test-dhmp-psk`) |

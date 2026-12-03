@@ -37,4 +37,9 @@ int ax_dm_answer(uint32_t id, const unsigned char *msg, size_t n, unsigned timeo
 /* End of run: finish answers still in flight (at most linger_ms), say goodbye, close sockets. */
 void ax_dm_shutdown(unsigned linger_ms);
 uint32_t ax_dm_crc32(const unsigned char *p, size_t n);
+/* Protection: with a pre-shared key every session (client and server) first runs DHMP's PSK setup V2
+   and then sends only sealed records (ChaCha20-Poly1305, HKDF-SHA256 keys per direction). A server
+   with a key refuses plaintext sessions. 0 when no cryptographic provider is built in. */
+int ax_dm_set_psk(const uint8_t key[32], uint32_t keyid);
+int ax_dm_protected(void);
 #endif

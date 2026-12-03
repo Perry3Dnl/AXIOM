@@ -91,6 +91,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 79 | DHCONN | `rrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 | 80 | DHSERVE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 | 81 | DHANSWER | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 83 | ISQRT | `rr` | arithmetic | provisional (claude/project-thread-ipvbil) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -149,6 +150,7 @@ User-named failures are numbered from 16.
 | `amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}` | !Oob (fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)) |
 | `band(a:I, b:I) : I` |  (bitwise and, infinite two's complement (-1 is all ones); N if a or b is N) |
 | `bitlen(n:N) : N` |  (number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n) |
+| `isqrt(n:N) : N` |  (exact integer square root: the largest r with r * r <= n (Python's math.isqrt); r <= n) |
 | `bor(a:I, b:I) : I` |  (bitwise or, infinite two's complement; N if both are N) |
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
 | `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
@@ -199,6 +201,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`5a5f89f59496ce4389657f63b28bba84f9a25cf317857daf1655c96929ed842a`
+`c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

@@ -16,6 +16,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "axiom_dhmp_msg.h"
+#include "axiom_crypto.h"
+#include "axiom_dhmp_handshake.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,9 +65,11 @@ static uint64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,
 static uint64_t pid_bits(void) { return (uint64_t)getpid(); }
 #endif
 
-enum { K_OPEN=1, K_OPENED=2, K_PIECE=3, K_MAP=4, K_CLOSE=5, K_REFUSE=6 };
+enum { K_OPEN=1, K_OPENED=2, K_PIECE=3, K_MAP=4, K_CLOSE=5, K_REFUSE=6, K_SETUP=7, K_SEALED=8 };
 enum { F_OPENER=1 };
-enum { REC=AX_DM_RECORD, HEAD=AX_DM_HEAD, PAY=AX_DM_PAYLOAD, MAPBITS=PAY*8 };
+enum { REC=AX_DM_RECORD, HEAD=AX_DM_HEAD, PAY=AX_DM_PAYLOAD };
+/* Sealed: 16 clear bytes, an 8-byte counter, the first 1192 bytes of the inner record encrypted, a 16-byte tag. */
+enum { OUTER=16, CTR=8, TAG=16, INNER=REC-OUTER-CTR-TAG, SPAY=INNER-HEAD, WINDOW=1024 };
 enum { MAX_CLIENT=8, MAX_SERVER=16, MIN_WINDOW=16 };
 enum { S_UNSENT=0, S_FLIGHT=1, S_LOST=2, S_ACKED=3 };
 static const char PROFILE[8]="DHMP-M1";
@@ -94,14 +98,14 @@ static void seal(unsigned char *b, unsigned kind, unsigned flags, uint64_t sid, 
     put32(b+36,0); put32(b+36,ax_dm_crc32(b,REC));
 }
 static int unseal(unsigned char *b, Rec *r) {
-    if (b[0]!='D' || b[1]!='M' || b[2]!=1 || b[3]<K_OPEN || b[3]>K_REFUSE || b[5]) return 0;
+    if (b[0]!='D' || b[1]!='M' || b[2]!=1 || b[3]<K_OPEN || b[3]>K_SETUP || b[5]) return 0;
     uint32_t crc=get32(b+36); put32(b+36,0);
     if (ax_dm_crc32(b,REC)!=crc) return 0;
     r->kind=b[3]; r->flags=b[4]; r->len=get16(b+6); r->sid=get64(b+8); r->msg=get32(b+16); r->index=get32(b+20);
     r->count=get32(b+24); r->total=get32(b+28); r->stamp=get32(b+32); r->pay=b+HEAD;
     return r->len<=PAY;
 }
-static uint32_t pieces_of(uint32_t total) { return total ? (uint32_t)((total+PAY-1)/PAY) : 1; }
+static uint32_t pieces_of(uint32_t total, uint32_t cap) { return total ? (uint32_t)((total+cap-1)/cap) : 1; }
 
 /* ------------------------------------------------------------------ sessions */
 typedef struct {
@@ -123,10 +127,15 @@ typedef struct {
     uint32_t serve_id, serve_num;         /* server: handed to the program, not answered yet */
     uint32_t want;                        /* client: the answer it waits for (its request's number) */
     double cwnd, ssthresh; uint64_t srtt, rttvar, last_loss, next_send, heard; int have_rtt;
+    uint32_t cap;                         /* payload bytes per piece: 1192, or 1152 when sealed */
+    /* protection (PSK setup V2, then ChaCha20-Poly1305 records) */
+    int protect, sealed; AxDhmpHandshake hs; uint8_t last_setup[64], offer[64]; int have_last, have_offer;
+    uint8_t id16[16], skey[32], rkey[32], sprefix[4], rprefix[4]; uint64_t sctr, rhigh; uint8_t rwin[WINDOW/8];
 } Sess;
 
 static Sess clients[MAX_CLIENT], servers[MAX_SERVER];
 static Sock listen_sock=BAD_SOCK; static int listen_mode; static char listen_spec[300];
+static uint8_t psk[32]; static uint32_t psk_id; static int psk_set;
 static uint32_t next_serve_id;
 
 static void out_clear(Out *o) { free(o->data); free(o->st); free(o->sent); memset(o,0,sizeof *o); }
@@ -134,19 +143,20 @@ static void in_clear(In *i) { free(i->data); free(i->bits); memset(i,0,sizeof *i
 static void sess_free(Sess *s, int close_socket) {
     out_clear(&s->out); in_clear(&s->in); free(s->ready);
     if (close_socket && s->s!=BAD_SOCK) close_sock(s->s);
-    memset(s,0,sizeof *s); s->s=BAD_SOCK;
+    ax_wipe(s,sizeof *s); s->s=BAD_SOCK;
 }
 static void sess_init(Sess *s, Sock sock, int mode, int opener) {
     memset(s,0,sizeof *s);
     s->used=1; s->s=sock; s->mode=mode; s->opener=opener;
-    s->cwnd=16; s->ssthresh=1e9; s->srtt=50000; s->rttvar=25000; s->heard=now_us();
+    s->cwnd=16; s->ssthresh=1e9; s->srtt=50000; s->rttvar=25000; s->heard=now_us(); s->cap=PAY;
+    s->protect=psk_set;
 }
 static uint64_t rto(const Sess *s) {
     uint64_t r=s->srtt+4*s->rttvar; if (r<20000) r=20000;
     for (unsigned i=0;i<s->out.backoff && r<2000000;i++) r*=2;
     return r>2000000 ? 2000000 : r;
 }
-static int send_rec(Sess *s, const unsigned char *b) {   /* 1 sent, 0 try later, -1 failed */
+static int send_raw(Sess *s, const unsigned char *b) {   /* 1 sent, 0 try later, -1 failed */
 #ifdef _WIN32
     int k=sendto(s->s,(const char*)b,REC,0,(const struct sockaddr*)&s->peer,s->plen);
 #else
@@ -154,6 +164,50 @@ static int send_rec(Sess *s, const unsigned char *b) {   /* 1 sent, 0 try later,
 #endif
     if (k==REC) return 1;
     return k<0 && transient() ? 0 : -1;
+}
+static void nonce_of(uint8_t n[12], const uint8_t prefix[4], uint64_t ctr) { memcpy(n,prefix,4); put64(n+4,ctr); }
+static void ad_of(uint8_t ad[16+OUTER], const Sess *s, const unsigned char *outer) { memcpy(ad,s->id16,16); memcpy(ad+16,outer,OUTER); }
+static int send_rec(Sess *s, const unsigned char *b) {
+    if (!s->sealed) return send_raw(s,b);
+    unsigned char o[REC]; uint8_t nonce[12], ad[16+OUTER];
+    if (s->sctr==UINT64_MAX) return -1;                 /* counter exhausted: never reuse a nonce */
+    memset(o,0,OUTER); o[0]='D'; o[1]='M'; o[2]=1; o[3]=K_SEALED; o[4]=(unsigned char)(s->opener ? F_OPENER : 0); put64(o+8,s->sid);
+    put64(o+OUTER,++s->sctr);
+    nonce_of(nonce,s->sprefix,s->sctr); ad_of(ad,s,o);
+    if (!ax_aead_seal(s->skey,nonce,ad,sizeof ad,b,INNER,o+OUTER+CTR,o+OUTER+CTR+INNER)) return -1;
+    return send_raw(s,o);
+}
+/* A sealed record for session s into the inner record b (REC bytes, zero past INNER). 1 ok. */
+static int open_rec(Sess *s, const unsigned char *o, unsigned char *b) {
+    uint64_t ctr=get64(o+OUTER); uint8_t nonce[12], ad[16+OUTER];
+    if (!s->sealed || !ctr) return 0;
+    if (ctr+WINDOW<=s->rhigh) return 0;                                    /* too old */
+    if (ctr<=s->rhigh && (s->rwin[(ctr%WINDOW)>>3]&(1u<<(ctr%8)))) return 0;  /* seen */
+    nonce_of(nonce,s->rprefix,ctr); ad_of(ad,s,o);
+    memset(b+INNER,0,REC-INNER);
+    if (!ax_aead_open(s->rkey,nonce,ad,sizeof ad,o+OUTER+CTR,INNER,o+OUTER+CTR+INNER,b)) return 0;
+    /* only an authentic record moves the replay window */
+    if (ctr>s->rhigh) {
+        uint64_t step=ctr-s->rhigh; if (step>WINDOW) step=WINDOW;
+        for (uint64_t k=1;k<=step;k++) { uint64_t c=s->rhigh+k; s->rwin[(c%WINDOW)>>3]&=(uint8_t)~(1u<<(c%8)); }
+        s->rhigh=ctr;
+    }
+    s->rwin[(ctr%WINDOW)>>3]|=(uint8_t)(1u<<(ctr%8));
+    return 1;
+}
+/* After setup: the session id from the transcript, then directional keys as DHMP's PSK profile does. */
+static int derive(Sess *s) {
+    uint8_t i2r[36], r2i[36];
+    if (!ax_dhmp_hs_session_id(&s->hs,s->id16)) return 0;
+    int ok = ax_hkdf_sha256(psk,32,s->id16,16,(const uint8_t*)"DHMP-S1-I2R",11,i2r,36)
+          && ax_hkdf_sha256(psk,32,s->id16,16,(const uint8_t*)"DHMP-S1-R2I",11,r2i,36);
+    if (ok) {
+        const uint8_t *snd = s->opener ? i2r : r2i, *rcv = s->opener ? r2i : i2r;
+        memcpy(s->skey,snd,32); memcpy(s->sprefix,snd+32,4); memcpy(s->rkey,rcv,32); memcpy(s->rprefix,rcv+32,4);
+        s->sealed=1; s->cap=SPAY; s->sctr=0; s->rhigh=0; memset(s->rwin,0,sizeof s->rwin);
+    }
+    ax_wipe(i2r,sizeof i2r); ax_wipe(r2i,sizeof r2i); ax_dhmp_hs_clear(&s->hs);
+    return ok;
 }
 static unsigned my_flags(const Sess *s) { return s->opener ? F_OPENER : 0; }
 static int send_simple(Sess *s, unsigned kind) {
@@ -167,7 +221,7 @@ static int send_simple(Sess *s, unsigned kind) {
 static int send_map(Sess *s, uint32_t num, uint32_t base, uint32_t count, const uint8_t *bits) {
     unsigned char b[REC]; memset(b,0,sizeof b);
     unsigned len=0;
-    if (bits) for (uint32_t j=0; j<MAPBITS && base+j<count; j++) {
+    if (bits) for (uint32_t j=0; j<s->cap*8 && base+j<count; j++) {
         uint32_t i=base+j;
         if (bits[i>>3]&(1u<<(i&7))) { b[HEAD+(j>>3)]|=(unsigned char)(1u<<(j&7)); len=(j>>3)+1; }
     }
@@ -187,7 +241,7 @@ static void on_piece(Sess *s, const Rec *r, uint64_t now) {
         if (in->active && r->msg<in->num) return;
         if (!s->opener && (s->has_ready || s->serve_id)) return;      /* one request at a time per session */
         uint32_t limit = s->opener ? AX_DM_MAX_MESSAGE : AX_DM_MAX_REQUEST;
-        if (r->total>limit || r->count!=pieces_of(r->total)) return;
+        if (r->total>limit || r->count!=pieces_of(r->total,s->cap)) return;
         in_clear(in);
         in->data=malloc(r->total ? r->total : 1); in->bits=calloc((r->count+7)/8,1);
         if (!in->data || !in->bits) { in_clear(in); return; }
@@ -195,7 +249,7 @@ static void on_piece(Sess *s, const Rec *r, uint64_t now) {
         if (!s->opener && s->out.active && r->msg>s->out.num) out_finish(s);   /* a new request: the last answer arrived */
     }
     if (r->total!=in->total || r->count!=in->count || r->index>=in->count) return;
-    uint32_t off=r->index*(uint32_t)PAY, want=in->total-off; if (want>PAY) want=PAY;
+    uint32_t off=r->index*s->cap, want=in->total-off; if (want>s->cap) want=s->cap;
     if (r->len!=want) return;
     in->echo=r->stamp;
     if (in->bits[r->index>>3]&(1u<<(r->index&7))) in->urgent=1;      /* a resend we did not need: our map was lost */
@@ -225,7 +279,7 @@ static void in_tick(Sess *s, uint64_t now) {
 /* --- sending side */
 static int out_start(Sess *s, uint32_t num, const unsigned char *p, size_t n) {
     Out *o=&s->out; out_clear(o);
-    o->total=(uint32_t)n; o->count=pieces_of(o->total); o->num=num;
+    o->total=(uint32_t)n; o->count=pieces_of(o->total,s->cap); o->num=num;
     o->data=malloc(n?n:1); o->st=calloc(o->count,1); o->sent=calloc(o->count,sizeof *o->sent);
     if (!o->data || !o->st || !o->sent) { out_clear(o); return 0; }
     if (n) memcpy(o->data,p,n);
@@ -233,7 +287,7 @@ static int out_start(Sess *s, uint32_t num, const unsigned char *p, size_t n) {
 }
 static int send_piece(Sess *s, uint32_t i, uint64_t now) {
     Out *o=&s->out; unsigned char b[REC];
-    uint32_t off=i*(uint32_t)PAY, len=o->total-off; if (len>PAY) len=PAY;
+    uint32_t off=i*s->cap, len=o->total-off; if (len>s->cap) len=s->cap;
     if (len) memcpy(b+HEAD,o->data+off,len);
     memset(b+HEAD+len,0,PAY-len);
     seal(b,K_PIECE,my_flags(s),s->sid,o->num,i,o->count,o->total,len,(uint32_t)now);
@@ -253,7 +307,7 @@ static int out_tick(Sess *s, uint64_t now) {   /* -1 on a socket failure */
             while (i<o->next_new && o->st[i]!=S_LOST) i++;
             if (i>=o->next_new) { for (i=o->base;i<o->next_new && o->st[i]!=S_LOST;i++) {} }
             if (i>=o->next_new) { o->lost=0; continue; }   /* (cannot happen; keeps the count honest) */
-        } else if (o->next_new<o->count && o->next_new<o->base+MAPBITS) i=o->next_new;
+        } else if (o->next_new<o->count && o->next_new<o->base+s->cap*8) i=o->next_new;
         else break;
         int k=send_piece(s,i,now);
         if (k<0) return -1;
@@ -350,28 +404,77 @@ static uint64_t fresh_sid(void) {
 }
 
 /* ------------------------------------------------------------------ the loop */
+static int send_setup(Sess *s, const uint8_t pkt[64]) {   /* a DHMS packet (PSK setup V2) in a SETUP record */
+    unsigned char b[REC]; memset(b,0,sizeof b); memcpy(b+HEAD,pkt,64);
+    seal(b,K_SETUP,my_flags(s),s->sid,0,0,0,0,64,(uint32_t)now_us());
+    if (pkt!=s->last_setup) { memcpy(s->last_setup,pkt,64); s->have_last=1; }
+    return send_raw(s,b);
+}
+/* One step of the four-message setup. Duplicates (our answer was lost) get the same answer again;
+   anything else that does not verify ends the attempt, as the reference state machine does. */
+static void on_setup(Sess *s, const Rec *r, int server) {
+    if (r->len!=64 || !s->protect) return;
+    const uint8_t *in=r->pay; uint8_t out[64]; size_t ol=0;
+    if (s->sealed) { if (s->have_last && in[5]==(server?3:2)) send_setup(s,s->last_setup); return; }
+    if (server) {
+        if (in[5]==1 && s->have_offer) { if (!memcmp(in,s->offer,64) && s->have_last) send_setup(s,s->last_setup); return; }
+        if (!ax_dhmp_hs_receive(&s->hs,in,64,out,&ol)) { s->refused=1; return; }
+        if (in[5]==1) { memcpy(s->offer,in,64); s->have_offer=1; }
+        if (ol && send_setup(s,out)<0) { s->refused=1; return; }
+        if (in[5]==3) { if (!ax_dhmp_hs_accept_sent(&s->hs) || !derive(s)) { s->refused=1; return; } s->opened=1; }
+        return;
+    }
+    if (in[5]==2 && s->have_offer) { if (s->have_last) send_setup(s,s->last_setup); return; }   /* we confirmed already */
+    if (in[5]!=2 && in[5]!=4) return;
+    if (!ax_dhmp_hs_receive(&s->hs,in,64,out,&ol)) { s->refused=1; return; }
+    if (in[5]==2) { s->have_offer=1; if (ol) send_setup(s,out); return; }
+    if (!derive(s)) { s->refused=1; return; }
+    s->opened=1;
+}
 static void handle(Sess *list, int n, int server, unsigned char *b, const struct sockaddr_storage *from, AddrLen flen, uint64_t now) {
-    Rec r;
+    Rec r; int mode = server ? listen_mode : list[0].mode; Sess *s=NULL;
+    if (b[0]=='D' && b[1]=='M' && b[2]==1 && b[3]==K_SEALED) {         /* protected: find the session, then open */
+        int theirs_opener=(b[4]&F_OPENER)!=0; uint64_t sid=get64(b+8);
+        if (theirs_opener==!server) return;
+        for (int i=0;i<n;i++) if (list[i].used && list[i].sid==sid && same_addr(mode,&list[i].peer,from)) { s=&list[i]; break; }
+        if (!s) {
+            if (server) { Sess tmp; memset(&tmp,0,sizeof tmp); tmp.s=listen_sock; tmp.sid=sid; memcpy(&tmp.peer,from,(size_t)flen); tmp.plen=flen; send_simple(&tmp,K_REFUSE); }
+            return;
+        }
+        unsigned char inner[REC];
+        if (!open_rec(s,b,inner) || !unseal(inner,&r) || r.sid!=sid || (r.flags&F_OPENER)!=(unsigned)(b[4]&F_OPENER)) return;
+        s->heard=now;
+        switch (r.kind) {
+        case K_CLOSE: if (server) sess_free(s,0); else s->refused=1; break;
+        case K_PIECE: on_piece(s,&r,now); break;
+        case K_MAP: on_map(s,&r,now); break;
+        }
+        return;
+    }
     if (!unseal(b,&r)) return;
     int theirs_opener = (r.flags&F_OPENER)!=0;
     if (theirs_opener==!server) return;                   /* our own records (raw IPv6 sees them) or a confused peer */
-    int mode = server ? listen_mode : list[0].mode;
-    Sess *s=NULL;
     for (int i=0;i<n;i++) if (list[i].used && list[i].sid==r.sid && same_addr(mode,&list[i].peer,from)) { s=&list[i]; break; }
     if (server && !s) {
-        if (r.kind!=K_OPEN && r.kind!=K_PIECE) return;
+        if (r.kind!=K_OPEN && r.kind!=K_PIECE && r.kind!=K_SETUP) return;
         Sess tmp; memset(&tmp,0,sizeof tmp); tmp.s=listen_sock; tmp.sid=r.sid; memcpy(&tmp.peer,from,(size_t)flen); tmp.plen=flen;
-        if (r.kind==K_PIECE || r.len<8 || memcmp(r.pay,PROFILE,8)) { send_simple(&tmp,K_REFUSE); return; }
+        int ok = r.kind==K_SETUP ? psk_set && r.len==64 && r.pay[5]==1
+                                 : r.kind==K_OPEN && !psk_set && r.len>=8 && !memcmp(r.pay,PROFILE,8);
+        if (!ok) { send_simple(&tmp,K_REFUSE); return; }   /* a protected server takes no plaintext session */
         for (int i=0;i<n && !s;i++) if (!list[i].used) s=&list[i];
         if (!s) {   /* full: let the oldest quiet session go, or refuse */
             for (int i=0;i<n;i++) if (!list[i].serve_id && !list[i].has_ready && !list[i].out.active && now-list[i].heard>5000000) { sess_free(&list[i],0); s=&list[i]; break; }
             if (!s) { send_simple(&tmp,K_REFUSE); return; }
         }
-        sess_init(s,listen_sock,listen_mode,0); s->sid=r.sid; memcpy(&s->peer,from,(size_t)flen); s->plen=flen; s->opened=1;
+        sess_init(s,listen_sock,listen_mode,0); s->sid=r.sid; memcpy(&s->peer,from,(size_t)flen); s->plen=flen;
+        if (r.kind==K_OPEN) s->opened=1;
+        else if (!ax_dhmp_hs_start(&s->hs,0,psk,psk_id,NULL)) { sess_free(s,0); return; }
     }
     if (!s) return;
     s->heard=now;
+    if (s->protect && r.kind!=K_SETUP && r.kind!=K_REFUSE) return;   /* protected sessions speak only sealed records */
     switch (r.kind) {
+    case K_SETUP: on_setup(s,&r,server); if (server && s->refused) sess_free(s,0); break;
     case K_OPEN: if (server) send_simple(s,K_OPENED); break;
     case K_OPENED: if (!server && r.len>=8 && !memcmp(r.pay,PROFILE,8)) s->opened=1; break;
     case K_REFUSE: if (!server) s->refused=1; break;
@@ -425,6 +528,11 @@ static int pump(Sock sock, Sess *list, int n, int server, uint64_t until, DoneFn
 /* ------------------------------------------------------------------ client */
 static int opened_or_refused(void *a) { Sess *s=a; return s->opened || s->refused; }
 static int answered(void *a) { Sess *s=a; return s->refused || (s->has_ready && s->ready_num==s->want); }
+int ax_dm_set_psk(const uint8_t key[32], uint32_t keyid) {
+    if (!key || !keyid || !ax_crypto_available()) return 0;
+    memcpy(psk,key,32); psk_id=keyid; psk_set=1; return 1;
+}
+int ax_dm_protected(void) { return psk_set; }
 int ax_dm_peer_parse(const char *spec, AxDmPeer *out) {
     memset(out,0,sizeof *out);
     const char *p;
@@ -465,9 +573,13 @@ int ax_dm_call(const AxDmPeer *p, const unsigned char *msg, size_t n, unsigned c
         Sock sock=open_sock(p->mode,a.ss_family,NULL,0);
         if (sock==BAD_SOCK) return AX_DM_IO;
         s=&clients[slot]; sess_init(s,sock,p->mode,1); s->key=*p; s->sid=fresh_sid(); s->peer=a; s->plen=alen;
+        if (psk_set) open_ms*=2;          /* four setup messages instead of two */
         uint64_t open_until=start+(uint64_t)(open_ms<timeout_ms?open_ms:timeout_ms)*1000u, gap=100000, t=start;
-        while (!s->opened && !s->refused) {   /* OPEN again after 100, 200, 400 ms ... */
-            if (send_simple(s,K_OPEN)<0) break;
+        uint8_t offer[64];
+        if (psk_set && !ax_dhmp_hs_start(&s->hs,1,psk,psk_id,offer)) { sess_free(s,1); return AX_DM_IO; }
+        while (!s->opened && !s->refused) {   /* OPEN (or the last setup message) again after 100, 200, 400 ms ... */
+            int sent = !psk_set ? send_simple(s,K_OPEN) : send_setup(s, s->have_last ? s->last_setup : offer);
+            if (sent<0) break;
             t+=gap; gap*=2; if (t>open_until) t=open_until;
             int k=pump(sock,s,1,0,t,opened_or_refused,s);
             if (k==0) break;

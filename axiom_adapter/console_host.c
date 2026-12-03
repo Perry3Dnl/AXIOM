@@ -7,6 +7,7 @@
 #include "axiom_web.h"
 #include "axiom_dhmp_session.h"
 #include "axiom_dhmp_mailbox.h"
+#include "axiom_crypto.h"
 #include "axiom_native.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -404,9 +405,9 @@ static int run_file(FILE *file,TraceOptions trace) {
     AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
     ax_web_shutdown();
     if(native_module && getenv("AXIOM_NATIVE_STATS")) {
-        uint64_t entries,bails; ax_native_stats(&entries,&bails);
-        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu}}\n",
-                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails);
+        uint64_t entries,bails,outs; ax_native_stats(&entries,&bails); ax_native_budget_stats(&outs);
+        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu,\"steps_out\":%llu}}\n",
+                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails,(unsigned long long)outs);
     }
     ax_dhmp_session_close(dhmp.session);
     free(bytes);
@@ -514,7 +515,7 @@ static int describe(void) {
            "\"Scr\":{\"offered\":%s,\"built\":%s},"
            "\"Clock\":{\"offered\":true,\"monotonic\":true,\"unit\":\"ms\"},"
            "\"Relay\":{\"offered\":%s,\"transport\":\"mailbox\"},"
-           "\"Net\":{\"offered\":%s,\"http\":true,\"https\":%s,\"tls\":\"%s\",\"tcp\":true,\"dhmp\":{\"profile\":\"DHMP-M1\",\"named_peers\":%d,\"serve\":%s%s%s}}},"
+           "\"Net\":{\"offered\":%s,\"http\":true,\"https\":%s,\"tls\":\"%s\",\"tcp\":true,\"dhmp\":{\"profile\":\"DHMP-M1\",\"named_peers\":%d,\"serve\":%s%s%s,\"protected\":%s,\"crypto\":\"%s\"}}},"
            "\"dhmp\":{\"configured\":%s,\"transport\":\"%s\",\"raw_ipv6_built\":%s,"
            "\"data_protocol\":%u,\"control_protocol\":%u,\"record_limit\":%u},"
            "\"trace\":{\"format\":1,\"record\":true,\"replay\":true}}\n",
@@ -527,6 +528,7 @@ static int describe(void) {
            json_bool(ax_host_offers(&host,AX_SERVICE_RELAY)),
            json_bool(ax_host_offers(&host,AX_SERVICE_NET)),json_bool(strcmp(ax_web_tls(),"none")!=0),ax_web_tls(),
            named_peers,serving?"\"":"",serving?getenv("AXIOM_DHMP_SERVE"):"false",serving?"\"":"",
+           json_bool(ax_web_dhmp_protection()),ax_crypto_provider(),
            json_bool(dhmp_ready),!dhmp_ready?"none":dhmp.mode==AX_DHMP_RAW6?"raw6":"udp",
            json_bool(raw_built),dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?253u:0u,
            dhmp_ready&&dhmp.mode==AX_DHMP_RAW6?254u:0u,

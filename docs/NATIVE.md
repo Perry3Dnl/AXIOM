@@ -18,7 +18,7 @@ after the run: F functions the engine may enter natively, E entries from the int
 
 `axnative.py` reads the program's bytecode (not the source) and translates each function whose every
 instruction is one of `LINT LBOOL MOVE ADD SUB MUL IDIV MOD NEG EQ LT LE NOT EVEN JMP JF JT CALLF RET FAIL
-ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD BITLEN REC GET CLOS CALL RANGE LEN IDX SEQ CAT`, and which calls only other
+ASN ASU8 ASI BAND BOR BXOR SHL SHR POWMOD BITLEN ISQRT REC GET CLOS CALL RANGE LEN IDX SEQ CAT`, and which calls only other
 translated functions. A kind analysis over the bytecode must prove the kind of every register the function reads
 (registers that may be unset on some path get a definedness flag). The kinds are:
 
@@ -31,6 +31,7 @@ translated functions. A kind analysis over the bytecode must prove the kind of e
 | range `a..b by k` | (first, step, count); `len` and indexing are arithmetic; no list is built |
 | sequence argument (`Seq[I]` passed in by the interpreter) | one pointer to a read-only descriptor of the engine's packed table (bytes, int64, bits or a range); `len` and indexing (out of range bails) only |
 | sequence built in native code (`[a, b]`, `xs ++ ys`, integers) | (region, n, stamp): the first n cells of a region in a per-thread arena; see "Sequences built in native code" |
+| table built and changed in native code (a comprehension, `scatter`, `t[i] = v`) | (header, n): one block of bits, bytes or int64, the width chosen from the values it can hold; see "Tables" |
 
 Parameter and result kinds come from the body's own uses and from the translated callers. So the loop
 that `until`, `fold` or a comprehension compiles to, together with its lambdas and its record state, runs
@@ -40,8 +41,8 @@ The engine enters native code at functions whose parameters are integers, Boolea
 whose result is an integer, a Boolean or a range. A sequence parameter is inferred when the body indexes
 it or takes its length and nothing else gives it a kind, and only in **loop-free** functions (per-element
 callbacks: a `scatter` step that looks up `ps[q]` and returns `o[q]..hi by p`, a comprehension body).
-A loop over a whole table stays interpreted, where the VM already runs its common shapes fused over the
-packed storage (a byte or bit `sum`, a constant scatter). At entry the engine passes a sequence only if
+A loop over a whole table passed in by the engine stays interpreted, where the VM runs its common shapes
+fused over the packed storage; a table the function builds itself is native (see "Tables"). At entry the engine passes a sequence only if
 its storage is packed (byte, int64, bit or range); a generic table (big integers, text, records) is
 interpreted. The table is borrowed: the caller holds it and native code neither writes nor allocates.
 A range result is built by the engine exactly as RANGE builds it (same storage, same cells); such a
@@ -50,7 +51,7 @@ reads is accepted with any value (`'x'`). Functions that take or return records 
 only called from other native code. Library ABI 3 (`axiom_native.h`): parameter kinds `s`/`x`, result
 kind `r` in `ctx->out`.
 
-Not translated (yet): sequences of anything but integers, comprehensions, `grow` and `scatter` tables, text,
+Not translated (yet): sequences of anything but integers, `grow` tables, tables returned or stored in records, text,
 `==` on records, effects, failure matching inside the function (`try`; the caller can still match a
 failure: see below), `cost`, `budget`, rationals.
 
@@ -83,6 +84,89 @@ interpreted, 2.9 s native, 1.3 s for the same search in C with one array. N-Quee
 sequence runs as fast as the earlier version that packed the board into two words of 5-bit hash codes
 (3.5 s against 3.4-3.5 s at N = 16), and its source no longer needs the hash trick.
 
+### Tables
+
+A table that a function builds (`[1 | i <- 0..k]`), changes (`scatter`, which compiles to `t[i] = v`
+in a loop) and reads (`t[i]`, `len`, `sum`) is one block of memory, (header, n), in the per-thread arena.
+
+- **Width from proof, not from a type.** The translator's range analysis finds every value the function
+  can store. Only 0 and 1: one bit per item. Up to 255: bytes. Otherwise int64. A store that could still
+  leave the width (a value the analysis bounded only loosely) is checked and bails. A sieve's table of
+  0/1 flags is eight times smaller than C's byte array, so at 10 million it stays in the processor's
+  caches. This is the engine's own bit table, chosen the same way.
+- **In place only where nothing else can see it.** Liveness shows whether any other register that may
+  hold a table is still read after a write. If none is, the write is in place, as the interpreter does
+  when the reference count is 1. Otherwise the table is copied first, so `u = scatter(t, ...)` leaves
+  `t` unchanged.
+- **Lent, not shared.** A call receives the table as a borrowed read-only sequence (also inside a record
+  or a closure's captures). A table may be returned, kept in a record (a `fold`'s state) or captured by
+  a closure. A callee only returns tables it made, never what it borrowed: a function whose result could
+  hold a borrowed sequence stays interpreted, since the caller's table behind it could later change in
+  place. The width travels in the table's header: code reading a table it did not make reads the width
+  there; code that made it knows it as a constant.
+- **Origins instead of counts.** Every table is labelled with the instructions that may have made it (a
+  literal, a copying write, a call's result), through moves, records, closures and loops
+  (`table_origins` in `compiler/axfacts.py`). Two registers whose origins are disjoint never hold the same
+  table. A write is in place when no register still live may hold the same table; a table is freed where
+  its register dies (also on the edge out of a loop) when no register still live may hold it. What is not
+  proven free is freed when the engine next enters native code. Stack sequences that die at the top of the
+  arena give their room back the same way. So a `fold` whose state carries a table runs in constant
+  memory: each step's new table replaces the old one, which is freed.
+- **Whole loops at once, with the steps counted up front.** Three loop shapes run as one operation when
+  the budget left covers all their steps (otherwise the loop runs item by item and runs out at the same
+  step as the interpreter):
+  - a comprehension of a constant over a range fills its items with one `memset`;
+  - a `sum` over a table counts bits 64 at a time, or adds bytes without an overflow check per item
+    (fewer than 2^56 bytes cannot overflow), checking the total once;
+  - a scatter's writes over a range `a..b by p`: a range runs one way, so its two ends inside the table
+    prove every index between them. The loop then reads, calls the value function and writes with no
+    check per item. The value function must take no steps of its own (no loop, no call).
+- **The step budget in a register.** A table write is a byte store, and C lets a byte store alias anything,
+  so with the budget in memory every iteration would store it and load it back. Each looping function now
+  keeps its budget in a local, writes it back before a call, a return or a steps-out, and needs nothing on
+  a bail (the engine reruns the call from its own count).
+
+Prime count at 10 million (`benchmarks/prime-count`, x86 sandbox, best of 15, whole process):
+
+| | odd sieve | dense sieve |
+|---|---|---|
+| native, first table version (bytes, per-item checks) | 78 ms | 108 ms |
+| native, bits + whole-loop shapes + budget in a register | 10.0 ms | 20.5 ms |
+| interpreter (its fused loops over bit tables) | 9.9 ms | 19.9 ms |
+| C reference (byte flags, `cc -O3`) | 20 ms | 42 ms |
+
+**Constants beyond int64.** Arithmetic on literals is computed exactly at translation time, as the
+engine's unbounded integers (`fold_constants`, shared with the range analysis). `0 - shl(1, 63)` is
+-2^63 even though `shl(1, 63)` does not fit in int64: a constant beyond int64 needs no code when only such
+folded instructions read it. Before, it bailed.
+
+Segmented sieve (`benchmarks/segmented-sieve`, same machine): with tables in the `fold` state, returned by
+`baseprimes` and captured by the marking closures, `segbytes` and `segbits` run as one native call.
+
+| | segbytes 10^8 | segbytes 10^9 | segbits 10^7 |
+|---|---|---|---|
+| native before (callbacks only) | 106 ms | 2.0 s | 2.7 s |
+| native now | 68 ms | 0.76 s | 0.14 s |
+| C reference, bit window | 63 ms | 0.77 s | 8 ms |
+
+`segbits` builds a list of every mark position before scattering it into words, so it does far more work
+than its C counterpart; `segbytes` is the program that matches C's loop.
+
+Native and interpreter now tie on prime count because both run the same three loops over the same bit table. The
+native gain is that the whole function, not only those loops, is machine code. Programs whose loops are
+not one of the three shapes are where this will show.
+
+### Shared facts (`compiler/axfacts.py`)
+
+The analyses above (kinds, exact intervals, table widths, liveness, alias classes of tables, the call
+graph) live in `compiler/axfacts.py`, apart from any code generation, so that every native backend reads
+the same proofs about the same bytecode: this one (C through gcc) and the direct ARM64 compiler in
+`core/native/arm64`. Each fact is a proof. A backend may add runtime guards, and it decides what a failed
+guard does: here a bail (the interpreter reruns the call exactly), in a direct backend the AXIOM failure
+or a refusal to compile. `python3 compiler/axfacts.py prog.axiom` prints the facts as JSON: per function,
+the kind of every register, its interval before every instruction, the table width, `live_out` and the
+functions it calls.
+
 ## Why the meaning cannot change
 
 Native code computes with 64-bit integers, which are exact as long as values fit. It never decides an
@@ -96,11 +180,24 @@ outcome that the interpreter would decide differently, because of one rule: **an
   the native attempt. A translated function is pure (no effects, no allocation, nothing observable), so
   running it again from the start is indistinguishable from running it once. The interpreter produces the
   big-integer result, or the failure, exactly as it would have without the library.
-- After a bail, the engine does not enter that function natively again during the run, so a call pattern
-  that keeps bailing costs at most one wasted native attempt per function.
+- After a bail, the next 2^b entries of that function are interpreted (b = its bails so far, at most
+  30), then native code is tried again. A call pattern that keeps bailing costs one wasted native attempt
+  per doubling. A function whose large calls need big integers while its small calls fit keeps running
+  the small ones natively, including inside the interpreted large call: `fib(100)` is interpreted only
+  near the top of the call tree, where the values pass 2^63, and the subtrees below run natively.
+- Running out of steps is not a bail. Native code checks the step budget only at backward jumps,
+  entries on call cycles and returns, so it notices late, but nothing it did on the way failed (a failure
+  bails at once). The interpreter would run the same steps and stop where the budget ends, so the engine
+  fails the budget there itself (`!Budget`, exactly as the interpreter would, step count included)
+  instead of interpreting the call again, and the function stays native. A search that tries many
+  budgeted attempts keeps its speed: 300 budgeted runs that mostly run out took 2.6 s (each one
+  interpreted again) and now take 0.13 s.
 - `powmod(b, e, m)` on int64 arguments always fits (the result is below |m| ≤ 2^63) and uses 128-bit
   products, so it bails only where the interpreter fails or rejects: `m = 0` (`!Div0`) and `e < 0`.
 - `bitlen(n)` on an int64 always fits (at most 63); it bails only on `n < 0`, which the checker rejects.
+- `isqrt(n)` on an int64 always fits (below 2^32); it bails only on `n < 0`, which the checker rejects. On
+  x86-64 and ARM64 the processor's square root instruction (on a double) gives a guess, and two integer
+  loops correct it to the exact answer, so rounding in the double can never change the result.
 - The engine enters a native function only when every argument has the compiled kind (an integer that
   fits int64, or a Boolean). A big integer argument is interpreted.
 - Steps are counted exactly as the interpreter counts them: one per function entry and one per backward
@@ -169,8 +266,9 @@ on any thread:
 - `axnative.py` recognizes the loop `fold` compiles to, over a range, whose function returns `s + t` where
   `s` is read by nothing else (also `t + s`, and captured values such as `(s, i) -> s + f(n, i)`).
 - The terms first run on the calling thread until they have taken 2,000,000 steps, so short loops never
-  start a thread. The remaining items are taken one at a time from a shared counter by `AXIOM_THREADS`
-  threads (default: the processors online; `AXIOM_THREADS=1` turns this off). Each thread computes
+  start a thread. The remaining items are taken in chunks (about 32 per thread, one at a time when there
+  are fewer) from a shared counter by `AXIOM_THREADS` threads (default: the processors online;
+  `AXIOM_THREADS=1` turns this off). Each thread computes
   `t(x)` with its own copy of the step budget and its own bail point.
 - **The meaning cannot change.** Every term runs exactly the steps it runs in order (its control flow
   does not depend on `s`), so the steps of all threads plus one backward jump per item are added to the
@@ -186,6 +284,42 @@ on any thread:
 
 This is how the N-Queens benchmark uses all cores: `nqsym(n)` is a `fold` over independent tasks
 (first-row x second-row choices), the way record-holding solvers split the search.
+
+### Parallel until: a recursion that adds up independent results
+
+A backtracking count is usually written as a loop over choices that adds up what each choice leads to:
+
+```
+until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1),                    # the next choice
+            total: x.total + count(..., band(x.free, 0 - x.free), ...)},   # what this one leads to
+      {free: free, total: 0}, rows).total
+```
+
+Nobody split this into tasks by hand, but its meaning already allows it. `axnative.py` recognizes an
+`until` whose step function is straight-line code returning a record in which:
+
+- one field (the sum) is the old sum plus terms, through a chain of additions, and is read nowhere
+  else, not by the step and not by the condition;
+- every other field (the driver: here `free`) is computed without calls and without the sum.
+
+Then the loop is two loops. The driver runs alone first, which is cheap: it lists the states the loop
+passes through and checks the condition and the `until` limit at each, as the loop would. The terms are
+then computed for those states in parallel, exactly as in a parallel `fold`, and added to the sum. The
+term of a state is the step function run with the sum set to 0, so it is the same code. Steps are the
+same as in order: the driver takes the condition and backward-jump steps and each term the step
+function's entry and everything below it. Any bail bails the whole call (the interpreter runs the loop in
+order), and a step budget that runs out in the driver is a plain bail too, since a term still to come
+might fail first.
+
+Each recursive call is such a loop, so where should it split? Any loop may go parallel once it has taken
+2,000,000 steps (`AXIOM_PAR_WARM`), so the first loop that turns out to be big splits, and everything
+below it runs sequentially in the threads. Testing that at every loop of a deep recursion would cost
+the tight inner levels about 15%, so the test is only in a second copy of each function on such a cycle
+(`f..._s`), which calls go to within 12 levels of the engine's entry; deeper calls go to the plain
+version, which is the code that ran before. On 4 cores, N-Queens N = 16 with the plain mirror search
+(`nqmirror`, no hand-made tasks) went from 4.0 s to 1.3 s, with the same count and step count; one
+thread is unchanged within noise. Sites whose state or captures hold a native sequence stay serial.
 
 ### The one documented difference: C stack
 
@@ -266,7 +400,7 @@ also does not inline its 12-parameter recursion the way it does the C one.
 
 ## Next steps
 
-1. Sequences of integers (`len`, indexing, `grow`/`scatter` tables) as native arrays, with the same bail
-   rule for anything that does not fit.
+1. `grow` tables and tables passed between native functions by value; bounds proofs for loops that are
+   not one of the whole-loop shapes (an index proven inside the table by the loop's own range).
 2. Facts from the checker (bounds proven by `need`, ranges, `N`) to remove overflow checks where the
    bytecode alone cannot prove them.
