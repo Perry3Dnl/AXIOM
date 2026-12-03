@@ -121,7 +121,7 @@ jobs:
 
           Install AXIOM-Buoyancy.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Buoyancy Lab" before installing a newer build.
 
-          Drag the boat, submerge it, release it. F = displayed frames per second, U = physics microseconds, P = actual particle count, R = particle drawing microseconds, A = active fluid particles. 60 FPS render cap; 512x896 logical framebuffer.
+          Drag the boat, submerge it, release it with retained touch velocity. Supported fluid residual settling and zero relative velocity viscosity fast path. F = displayed frames per second, U = physics microseconds, P = actual particle count, R = particle drawing microseconds, A = active fluid particles. 60 FPS render cap; 512x896 logical framebuffer.
 
           Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
           NOTES
