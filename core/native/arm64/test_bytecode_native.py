@@ -151,6 +151,24 @@ h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
 ]
 
 
+# Programs reading their integers from input: (name, source, main, input, expected native exit)
+READ3 = ('main = (n = dec(Dec, @In.line); w = dec(Dec, @In.line);\n'
+         '  >Out enc(Dec, f(n as N, w)))')
+INPUTS = [
+    ('in-plain', 'f(n:N, w:I) : I = n*w-1', READ3, b'6\n-7\n', 0),
+    ('in-zeros', 'f(n:N, w:I) : I = n*w-1', READ3, b'007\n-0\n', 0),
+    ('in-no-newline', 'f(n:N, w:I) : I = n*w-1', READ3, b'5\n9', 0),
+    ('in-min', 'f(n:N, w:I) : I = w+n', READ3, b'0\n-9223372036854775808\n', 0),
+    ('in-negative-as-N', 'f(n:N, w:I) : I = n', READ3, b'-3\n1\n', 1),
+    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 3),
+    ('in-crlf', 'f(n:N, w:I) : I = n*w', READ3, b'3\r\n4\r\n', 0),
+    ('in-cr-inside', 'f(n:N, w:I) : I = n*w', READ3, b'3\r5\n4\n', None),
+    ('in-big', 'f(n:N, w:I) : I = n', READ3, b'9223372036854775808\n1\n', 3),
+    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 3),
+    ('in-table', 'f(n:N, w:I) : I = (t = [k*w | k <- 0..n]; t[n] + len(t))', READ3, b'50\n3\n', 0),
+]
+
+
 def runner():
     if platform.machine().lower() in ('aarch64', 'arm64'):
         return []
@@ -166,9 +184,9 @@ class Checker:
         self.fails = 0
         self.count = {'pass': 0, 'beyond': 0, 'failure': 0, 'rejected': 0}
 
-    def run(self, name, src, expr, want=None, reject_ok=False):
+    def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
         p = self.work / 'p.axc'
-        p.write_text(src + f'\nmain = >Out enc(Dec, {expr})\n', encoding='utf-8')
+        p.write_text(src + '\n' + (main or f'main = >Out enc(Dec, {expr})') + '\n', encoding='utf-8')
         prog = self.work / 'p.axiom'
         r = subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(p), '-o', str(prog)],
                            capture_output=True, text=True)
@@ -184,8 +202,8 @@ class Checker:
         exe = self.work / 'p.elf'
         exe.write_bytes(image)
         exe.chmod(0o755)
-        a = subprocess.run([self.host, str(prog)], capture_output=True, timeout=120)
-        b = subprocess.run(self.q + [str(exe)], capture_output=True, timeout=120,
+        a = subprocess.run([self.host, str(prog)], capture_output=True, timeout=120, input=stdin)
+        b = subprocess.run(self.q + [str(exe)], capture_output=True, timeout=120, input=stdin,
                            env=dict(os.environ, PATH=str(self.work / 'empty')))
         if b'F_RESOURCE_LIMIT' in a.stderr and want in (None, b.returncode):
             # the interpreter's own environmental limit (its measured C stack): not compared
@@ -270,6 +288,9 @@ def main(argv):
         ch = Checker(host, d)
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
+                print(f'PASS {name}')
+        for name, src, main_, stdin, want in INPUTS:
+            if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)
         for i in range(fuzz):

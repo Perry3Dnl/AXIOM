@@ -450,7 +450,7 @@ class Compiler:
         # each register gets W words: two for text, or a call's whole result (a record of scalars)
         W = max([2] + [nslots(self.funcs[a[1]].f.ret) for at, e, a in f.ins
                        if e['name'] == 'CALLF' and a[1] in self.funcs])
-        bufs = sum(1 for at, e, a in f.ins if e['name'] == 'ENC')
+        bufs = sum(1 for at, e, a in f.ins if e['name'] in ('ENC', 'INLINE'))
         out = 8 * max([0] + [max(0, len(a[2]) - 8) for at, e, a in f.ins if e['name'] == 'CALLF'])
         base = out
         frame = (base + 8 * W * f.nregs + 32 * bufs + 15) // 16 * 16
@@ -511,6 +511,19 @@ class Compiler:
                     kinds[a[0]] = g.f.ret
                 else:
                     c.str_(0, at(a[0])); kinds[a[0]] = 'i' if g.f.ret == F.I else 'b'
+            elif n == 'INLINE':
+                end = buf + 32
+                self.read_line(buf, at(a[0]), at(a[0], 1))
+                buf = end
+                kinds[a[0]] = 't'
+            elif n == 'DEC':
+                need(a[1] == 1 and kinds.get(a[2]) == 't', 'main: only dec(Dec, text)')
+                self.parse_decimal(at(a[2]), at(a[2], 1), at(a[0]))
+                kinds[a[0]] = 'i'
+            elif n == 'ASN' and kinds.get(a[1]) == 'i':
+                c.ldr(9, at(a[1]))
+                c.cmp_i(9, 0); c.branch('fail', 'cond', LT)         # a negative value as N
+                c.str_(9, at(a[0])); kinds[a[0]] = 'i'
             elif n == 'ENC':
                 need(a[1] == 1 and kinds.get(a[2]) == 'i', 'main: only enc(Dec, integer)')
                 end = buf + 32
@@ -534,6 +547,66 @@ class Compiler:
             c.mov(16, lo); c.cmp(reg, 16); c.branch('beyond', 'cond', LT)
         if hi < F.INT64_MAX:
             c.mov(16, hi); c.cmp(reg, 16); c.branch('beyond', 'cond', GT)
+
+    def read_line(self, buf, ptr, length):
+        """@In.line: the bytes before the next newline (or the end of input) into the 32 bytes at
+        [sp+buf], one read at a time so later lines stay unread. What this exact path does not cover
+        (no input at all, a read error, a line of 32 bytes or more) bails, so the engine decides."""
+        c = self.c
+        L = self.label('line')
+        c.mov(11, 0)
+        c.mark(L + 'next')
+        c.emit(0x910003EA | (buf << 10))                       # add x10, sp, #buf
+        c.mov(0, 0); c.rrr(ADD, 1, 10, 11); c.mov(2, 1); c.mov(8, 63); c.svc()   # read(0, x1, 1)
+        c.mov(9, (1 << 64) - 4)
+        c.cmp(0, 9); c.branch(L + 'next', 'cond', EQ)          # EINTR: again
+        c.cmp_i(0, 1); c.branch(L + 'end', 'cond', NE)         # end of input (or an error)
+        c.emit(0x38606800 | (11 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x11]
+        c.cmp_i(9, 10); c.branch(L + 'eol', 'cond', EQ)
+        c.immediate(11, 11, 1)
+        c.cmp_i(11, 32); c.branch('beyond', 'cond', HS)
+        c.branch(L + 'next')
+        c.mark(L + 'end')
+        c.cmp_i(0, 0); c.branch('beyond', 'cond', NE)          # a read error
+        c.branch('beyond', 'zero', 11)                         # no line at all (!Empty): the engine's
+        c.branch(L + 'done')
+        c.mark(L + 'eol')                                      # "\r\n" ends a line as "\n" does
+        c.branch(L + 'done', 'zero', 11)
+        c.immediate(12, 11, 1, subtract=True)
+        c.emit(0x38606800 | (12 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x12]
+        c.cmp_i(9, 13); c.branch(L + 'done', 'cond', NE)
+        c.mov_r(11, 12)
+        c.mark(L + 'done')
+        c.str_(10, ptr); c.str_(11, length)
+
+    def parse_decimal(self, ptr, length, dst):
+        """dec(Dec, text) for text of an optional '-' and decimal digits whose value fits int64; any
+        other text bails, so the engine gives its own answer (a !Parse, or a big integer)."""
+        c = self.c
+        L = self.label('dec')
+        c.ldr(10, ptr); c.ldr(11, length)
+        c.branch('beyond', 'zero', 11)
+        c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10)
+        c.emit(0x39400149)                                     # ldrb w9, [x10]
+        c.cmp_i(9, 45); c.branch(L + 'digit', 'cond', NE)      # '-'
+        c.mov(12, 1); c.mov(13, 1)
+        c.cmp_i(11, 1); c.branch('beyond', 'cond', EQ)
+        c.mark(L + 'digit')                                    # x14 = -(the value so far), never > 0
+        c.emit(0x38606800 | (13 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x13]
+        c.immediate(9, 9, 48, subtract=True)
+        c.cmp_i(9, 9); c.branch('beyond', 'cond', HI)
+        c.rrr(SMULH, 16, 14, 15); c.rrr(MUL, 14, 14, 15)
+        c.emit(0xEB80FC1F | (14 << 16) | (16 << 5))            # cmp x16, x14, asr #63
+        c.branch('beyond', 'cond', NE)
+        c.rrr(SUBS, 14, 14, 9); c.branch('beyond', 'cond', VS)
+        c.immediate(13, 13, 1)
+        c.cmp(13, 11); c.branch(L + 'digit', 'cond', LO)
+        c.branch(L + 'pos', 'zero', 12)                        # negative: as accumulated
+        c.branch(L + 'store')
+        c.mark(L + 'pos')
+        c.rrr(SUBS, 14, 31, 14); c.branch('beyond', 'cond', VS)    # negs x14, x14
+        c.mark(L + 'store')
+        c.str_(14, dst)
 
     def decimal(self, src, end, ptr, length):
         """Signed decimal text of the int64 at [sp+src] into the bytes before [sp+end]."""
