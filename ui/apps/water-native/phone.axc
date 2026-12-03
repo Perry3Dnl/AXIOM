@@ -15,7 +15,7 @@ ui_init() =
 screen_x(i:I) = 16+wnTrunc(ld(wnX(),i)*24,4096)
 screen_y(i:I) = 820-wnTrunc(ld(wnY(),i)*24,4096)
 # Tap applies a downward velocity impulse to nearby actual fluid or wood.
-# All members of the selected rigid body wake together. No position teleport.
+# The solver expands mobility to the rigid body. No position teleport.
 ui_push(i:I,x:I,y:I) =
   ph=ld(wnPH(),i);
   dx=screen_x(i)-x; dy=screen_y(i)-y;
