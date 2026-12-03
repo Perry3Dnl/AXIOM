@@ -163,7 +163,9 @@ class Function:
         code = self.code
         self.allocates = any(i.name in ('SEQ', 'CAT') and kinds.get(i.a[0]) == F.STK for i in code)
         # [v...] only appended (xs ++ [v...] next, the list itself read nowhere else): no list is made
-        targets = {i.a[-1] for i in code if i.name in L.JUMPS}
+        targets = {i.a[-1] for i in code if i.name in L.JUMPS} | {resolve(code, i.a[-1]) for i in code if i.name in L.JUMPS}
+        if low.resume:
+            targets.add(low.resume[0])
         self.fused = set()
         for k in range(len(code) - 1):
             i, j = code[k], code[k + 1]
@@ -247,6 +249,14 @@ class Function:
                 yield sum(len(self.slots[r]) for r in i.a[2])
             elif i.name == 'CALL':
                 yield len(self.slots[i.a[1]]) + sum(len(self.slots[r]) for r in i.a[2])
+
+
+def resolve(code, k):
+    """Where a jump to k really goes: through any jumps there."""
+    for _ in range(8):
+        if k < len(code) and code[k].name == 'JMP' and code[k].a[0] != k:
+            k = code[k].a[0]
+    return k
 
 
 def kinds_of(f):
@@ -573,7 +583,7 @@ class Compiler:
         for r, s in fn.flag.items():
             self.commit(fn, s, 31)
         code = fn.code
-        targets = {i.a[-1] for i in code if i.name in L.JUMPS}
+        targets = {self.resolve(fn, i.a[-1]) for i in code if i.name in L.JUMPS}
         if fn.low.resume:
             targets.add(fn.low.resume[0])
         for k, ins in enumerate(code):
@@ -614,8 +624,12 @@ class Compiler:
             c.str_(9, fn.mark_at)
         c.branch(self.jump(fn, fn.low.resume[0]))
 
+    @staticmethod
+    def resolve(fn, k):
+        return resolve(fn.code, k)
+
     def jump(self, fn, k):
-        return f'f{fn.f.index}-{k}'
+        return f'f{fn.f.index}-{self.resolve(fn, k)}'
 
     def instruction(self, fn, k, ins):
         c, f, S, K = self.c, fn.f, fn.slots, fn.K
@@ -655,10 +669,18 @@ class Compiler:
             self.commit(fn, S[a[0]][0], d)
         elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
             self.unary(fn, n, a, safe)
-        elif n in ('LT', 'LE'):
-            x, y = self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10)
+        elif n in ('LT', 'LE') or (n == 'EQ' and len(S[a[1]]) == 1 and plain(K[a[1]]) and K[a[1]] == K[a[2]]):
+            cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[n]
+            xc, yc = fn.const.get(a[1]), fn.const.get(a[2])
             d = self.dst(fn, S[a[0]][0], 11)
-            c.cmp(x, y); c.cset(d, LT if n == 'LT' else LE)
+            if yc is not None and 0 <= yc < 4096:
+                c.cmp_i(self.src(fn, S[a[1]][0], 9), yc)
+            elif xc is not None and 0 <= xc < 4096:
+                c.cmp_i(self.src(fn, S[a[2]][0], 10), xc)
+                cond = {LT: GT, LE: GE, EQ: EQ}[cond]
+            else:
+                c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
+            c.cset(d, cond)
             self.commit(fn, S[a[0]][0], d)
         elif n == 'EQ':
             need(K[a[1]] == K[a[2]] and plain(K[a[1]]), f'{fn.name}: equality of {F.show(K[a[1]])}')
@@ -672,7 +694,8 @@ class Compiler:
                     c.cset(12, EQ); c.rrr(AND, d, d, 12)
             self.commit(fn, S[a[0]][0], d)
         elif n == 'JMP':
-            c.branch(self.jump(fn, a[0]))
+            if self.resolve(fn, a[0]) != k + 1:
+                c.branch(self.jump(fn, a[0]))
         elif n in ('JF', 'JT'):
             x = self.src(fn, S[a[0]][0], 9)
             c.branch(self.jump(fn, a[1]), 'zero' if n == 'JF' else 'nonzero', x)

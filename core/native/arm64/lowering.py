@@ -337,7 +337,7 @@ class Lowered:
     def cleanup(self):
         self.params_set = set(self.param_regs)
         for _ in range(12):
-            if not (self.fold_constants() | self.bool_compares() | self.forward_moves() | self.backward_moves()
+            if not (self.fold_constants() | self.selects() | self.bool_compares() | self.forward_moves() | self.backward_moves()
                     | self.thread_jumps()
                     | self.drop_dead() | self.prove_defined()):
                 break
@@ -580,6 +580,32 @@ class Lowered:
                         changed = True
                         break
         return changed
+
+    def selects(self):
+        """b ? 1 : 0 is b, b ? 0 : 1 is not b: `JF b L; d = 1; JMP M; L: d = 0; M:` with nothing else
+        jumping into it becomes one move (no branch)."""
+        code = self.code
+        targets = {}
+        for k, i in enumerate(code):
+            if i.name in JUMPS:
+                targets.setdefault(i.a[-1], []).append(k)
+        for k in range(len(code) - 3):
+            j, x, m, y = code[k:k + 4]
+            if not (j.name in ('JF', 'JT') and j.a[1] == k + 3 and x.name == 'LINT' and m.name == 'JMP'
+                    and m.a[0] == k + 4 and y.name == 'LINT' and x.a[0] == y.a[0]):
+                continue
+            if {x.a[1], y.a[1]} != {0, 1} or j.a[0] in self.flagged or x.a[0] in self.flagged:
+                continue
+            if targets.get(k + 1) or targets.get(k + 2) or targets.get(k + 3) != [k]:
+                continue
+            # falling through means b is true for JF (false for JT): d takes x's value then
+            same = (x.a[1] == 1) == (j.name == 'JF')
+            code[k] = Ins('MOVE' if same else 'NOT', [x.a[0], j.a[0]])
+            code[k + 1] = Ins('JMP', [k + 4])
+            code[k + 2] = Ins('JMP', [k + 4])
+            code[k + 3] = Ins('JMP', [k + 4])
+            return True
+        return False
 
     def bool_compares(self):
         d = self.defs()
