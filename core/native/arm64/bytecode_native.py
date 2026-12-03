@@ -654,6 +654,7 @@ class Compiler:
         targets = {self.resolve(fn, i.a[-1]) for i in code if i.name in L.JUMPS}
         if fn.low.resume:
             targets.add(fn.low.resume[0])
+        fn.targets, fn.skip = targets, set()
         for k, ins in enumerate(code):
             if k in targets:
                 c.mark(self.jump(fn, k))
@@ -663,8 +664,8 @@ class Compiler:
                 for r in dict.fromkeys(L.reads(ins)):
                     if r in fn.flag:
                         c.branch('fail', 'zero', self.src(fn, fn.flag[r], 9))
-            if k - 1 in fn.branch_fused:
-                continue                                  # emitted with the comparison before it
+            if k - 1 in fn.branch_fused or k in fn.skip:
+                continue                                  # emitted with the instruction before it
             self.instruction(fn, k, ins)
             for w in L.defs(ins):
                 if w in fn.flag:
@@ -696,6 +697,19 @@ class Compiler:
     def resolve(fn, k):
         return resolve(fn.code, k)
 
+    def over(self, fn, k, t):
+        """The jump at k + 1 that the conditional jump at k skips (its target is k + 2), as a label:
+        then one inverted conditional jump to that label does both (no taken branch on the way on)."""
+        code = fn.code
+        if self.resolve(fn, t) != k + 2 or k + 1 >= len(code) or k + 1 in fn.targets:
+            return None
+        i = code[k + 1]
+        if i.name == 'FAIL':
+            return 'fail'
+        if i.name == 'JMP':
+            return self.jump(fn, i.a[0])
+        return None
+
     def jump(self, fn, k):
         return f'f{fn.f.index}-{self.resolve(fn, k)}'
 
@@ -713,7 +727,13 @@ class Compiler:
                 cond = {LT: GT, LE: GE, EQ: EQ, NE: NE}[cond]
             else:
                 c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
-            c.branch(self.jump(fn, j.a[1]), 'cond', cond if j.name == 'JT' else cond ^ 1)
+            cond = cond if j.name == 'JT' else cond ^ 1
+            over = self.over(fn, k + 1, j.a[1])
+            if over:                                      # a branch over a jump: the jump, conditional
+                fn.skip.add(k + 2)
+                c.branch(over, 'cond', cond ^ 1)
+            else:
+                c.branch(self.jump(fn, j.a[1]), 'cond', cond)
             return
         if n == 'LINT' and not F.INT64_MIN <= a[1] <= F.INT64_MAX:
             c.branch('beyond')            # reached only if this literal is used: the interpreter's job
@@ -766,7 +786,12 @@ class Compiler:
                 c.branch(self.jump(fn, a[0]))
         elif n in ('JF', 'JT'):
             x = self.src(fn, S[a[0]][0], 9)
-            c.branch(self.jump(fn, a[1]), 'zero' if n == 'JF' else 'nonzero', x)
+            over = self.over(fn, k, a[1])
+            if over:
+                fn.skip.add(k + 1)
+                c.branch(over, 'nonzero' if n == 'JF' else 'zero', x)
+            else:
+                c.branch(self.jump(fn, a[1]), 'zero' if n == 'JF' else 'nonzero', x)
         elif n == 'REC':
             src = {self.consts[ci]: r for ci, r in a[1]}
             self.copy(fn, S[a[0]], [s for name, _ in K[a[0]][1] for s in S[src[name]]])

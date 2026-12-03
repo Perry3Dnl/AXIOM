@@ -182,6 +182,9 @@ class Lowered:
         self.loop_release()
         self.loopstack = False
         self.recursion_loop()
+        for _ in range(4):
+            if not (self.fold_branches() | self.drop_dead()):
+                break
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -971,7 +974,7 @@ class Lowered:
             if k not in reach:
                 keep.append(False)
                 continue
-            if i.name in JUMPS and i.a[-1] == k + 1 and (i.name == 'JMP' or i.a[0] not in self.flagged):
+            if i.name in JUMPS and i.a[-1] == k + 1 and (i.name in ('JMP', 'JEMPTY') or i.a[0] not in self.flagged):
                 keep.append(False)               # a jump to the next instruction
                 continue
             ws = defs(i)
@@ -979,10 +982,195 @@ class Lowered:
                     and (i.name in PURE or (i.name in SAFE_PURE and i.safe)
                          or (i.name == 'SEQ' and self.K.get(ws[0]) != F.STK)))
             keep.append(not dead)
+        if getattr(self, 'resume', None):
+            keep[self.resume[0]] = True
         if all(keep):
             return False
+        if getattr(self, 'resume', None):
+            self.resume = (sum(keep[:self.resume[0]]), self.resume[1])
         self.code = compact(self.code, keep)
         return True
+
+    def fold_branches(self):
+        """Interval facts on the lowered code (literals, x + c, comparisons on each edge, parameter
+        ranges from the facts): a comparison whose outcome they decide is no branch. This sees what
+        the copies of inlining and self_inline know at their place (rows - 1 > 1 once rows - 1 != 1
+        where rows >= 2), which the facts of the callee alone cannot."""
+        code, K = self.code, self.K
+        n = len(code)
+        FULL = (F.INT64_MIN, F.INT64_MAX)
+        entry = {}
+        pr = getattr(self.f, 'pr', None) or []
+        off = 0
+        for p in range(self.f.nparams):
+            w = F.nslots(self.f.params[p])
+            if self.f.params[p] == F.I and off < len(pr) and pr[off] is not None and p in self.param_regs:
+                entry[p] = tuple(pr[off])
+            off += w
+
+        def get(st, r):
+            return st.get(r, FULL)
+
+        def refine(st, cmp, truth):
+            name, x, y = cmp.name, cmp.a[1], cmp.a[2]
+            if K.get(x) != F.I or K.get(y) != F.I:
+                return st
+            if not truth:
+                name, x, y = {'EQ': ('NE', x, y), 'NE': ('EQ', x, y), 'LT': ('LE', y, x), 'LE': ('LT', y, x)}[name]
+            a, b = get(st, x), get(st, y)
+            st = dict(st)
+            if name == 'EQ':
+                lo, hi = max(a[0], b[0]), min(a[1], b[1])
+                if lo > hi:
+                    return None                          # this edge is never taken
+                st[x] = st[y] = (lo, hi)
+            elif name == 'NE':
+                for u, v, w in ((x, a, b), (y, b, a)):
+                    if w[0] == w[1]:
+                        if v[0] == w[0]:
+                            v = (v[0] + 1, v[1])
+                        if v[1] == w[0]:
+                            v = (v[0], v[1] - 1)
+                        if v[0] > v[1]:
+                            return None
+                        st[u] = v
+            else:
+                e = 1 if name == 'LT' else 0
+                na, nb = (a[0], min(a[1], b[1] - e)), (max(b[0], a[0] + e), b[1])
+                if na[0] > na[1] or nb[0] > nb[1]:
+                    return None
+                st[x], st[y] = na, nb
+            return st
+
+        def outcome(st, cmp):
+            name, x, y = cmp.name, cmp.a[1], cmp.a[2]
+            if K.get(x) != F.I or K.get(y) != F.I:
+                return None
+            a, b = get(st, x), get(st, y)
+            if name in ('EQ', 'NE'):
+                if a[0] == a[1] == b[0] == b[1]:
+                    v = True
+                elif a[1] < b[0] or b[1] < a[0]:
+                    v = False
+                else:
+                    return None
+                return v if name == 'EQ' else not v
+            e = 1 if name == 'LT' else 0
+            if a[1] + e <= b[0]:
+                return True
+            if a[0] + e > b[1]:
+                return False
+            return None
+
+        pushed = {}                                    # register -> its range at FPUSH (what FPOP gives back)
+        widen = [False]
+
+        def transfer(k, st):
+            i = code[k]
+            if i.name == 'FPUSH':
+                for r in i.a[0]:
+                    if r in st:
+                        old = pushed.get(r, st[r])
+                        v = (min(old[0], st[r][0]), max(old[1], st[r][1]))
+                        pushed[r] = v if not widen[0] or r not in pushed or v == old else FULL
+                    else:
+                        pushed[r] = FULL
+            ws = defs(i)
+            if not ws:
+                return st
+            st = {r: v for r, v in st.items() if r not in ws}
+            nm, a = i.name, i.a
+            if nm == 'FPOP':
+                # optimistic: a value no FPUSH has given yet is not popped yet (the next round sees it)
+                if any(r not in pushed for r in ws):
+                    return None
+                for r in ws:
+                    if pushed[r] != FULL:
+                        st[r] = pushed[r]
+                return st
+            if nm == 'LINT' and F.INT64_MIN <= a[1] <= F.INT64_MAX:
+                st[a[0]] = (a[1], a[1])
+            elif nm == 'MOVE' and a[1] in st and K.get(a[0]) == F.I:
+                st[a[0]] = st[a[1]]
+            elif nm in ('ADD', 'SUB') and K.get(a[0]) == F.I:
+                x, y = get(st, a[1]), get(st, a[2])
+                lo, hi = (x[0] + y[0], x[1] + y[1]) if nm == 'ADD' else (x[0] - y[1], x[1] - y[0])
+                if (lo, hi) != (x[0] + y[0], x[1] + y[1]) or nm == 'SUB':
+                    pass
+                lo, hi = max(lo, F.INT64_MIN), min(hi, F.INT64_MAX)   # the result when it did not bail
+                if (lo, hi) != FULL:
+                    st[a[0]] = (lo, hi)
+            return st
+
+        for _round in range(6):
+            widen[0] = _round >= 3                     # what still grows after three rounds is unknown
+            before_push = dict(pushed)
+            state = self._ranges(code, n, entry, transfer, refine, FULL)
+            if pushed == before_push:
+                break
+        else:
+            return False
+        changed = False
+        for k, i in enumerate(code):
+            if i.name not in ('JF', 'JT') or k == 0 or state[k - 1] is None:
+                continue
+            cmp = code[k - 1]
+            if cmp.name not in ('EQ', 'NE', 'LT', 'LE') or cmp.a[0] != i.a[0]:
+                continue
+            v = outcome(state[k - 1], cmp)
+            if v is None:
+                continue
+            taken = v == (i.name == 'JT')
+            code[k] = Ins('JMP', [i.a[1] if taken else k + 1])
+            changed = True
+        return changed
+
+    @staticmethod
+    def _ranges(code, n, entry, transfer, refine, FULL):
+        state = [None] * n
+        visits = [0] * n
+        state[0] = dict(entry)
+        work = [0]
+        while work:
+            k = work.pop()
+            st = transfer(k, state[k])
+            if st is None:
+                continue
+            i = code[k]
+            edges = []
+            if i.name in ('JF', 'JT') and k > 0 and code[k - 1].name in ('EQ', 'NE', 'LT', 'LE') \
+                    and code[k - 1].a[0] == i.a[0]:
+                cmp = code[k - 1]
+                before = state[k - 1] if state[k - 1] is not None else {}
+                jt = refine(before, cmp, i.name == 'JT')
+                ft = refine(before, cmp, i.name != 'JT')
+                # the compare's operands are not changed by the compare itself (it sets only its flag)
+                if jt is not None:
+                    jt = {r: v for r, v in jt.items() if r != cmp.a[0]}
+                if ft is not None:
+                    ft = {r: v for r, v in ft.items() if r != cmp.a[0]}
+                edges = [(i.a[1], jt), (k + 1, ft)]
+            else:
+                edges = [(t, st) for t in successors(code, k)]
+            for t, s2 in edges:
+                if t >= n or s2 is None:
+                    continue
+                if state[t] is None:
+                    state[t] = dict(s2)
+                    work.append(t)
+                    continue
+                old = state[t]
+                m = {}
+                for r in old:
+                    if r in s2:
+                        m[r] = (min(old[r][0], s2[r][0]), max(old[r][1], s2[r][1]))
+                visits[t] += 1
+                if visits[t] > 6:                         # widen: what still moves is unknown
+                    m = {r: v for r, v in m.items() if v == old[r]}
+                if m != old:
+                    state[t] = m
+                    work.append(t)
+        return state
 
 
 def loop_depth(code):
