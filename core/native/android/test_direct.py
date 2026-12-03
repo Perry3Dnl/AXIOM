@@ -191,7 +191,7 @@ class NativeTests(unittest.TestCase):
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False
     def test_real_particle_state(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",16,32,80)
@@ -219,11 +219,11 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<4096)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
-            m.call("native_load",131072); self.assertTrue(m.fault)
+            m.call("native_load",147456); self.assertTrue(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_dddb_contact_index(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,1,1)
@@ -303,7 +303,7 @@ class NativeTests(unittest.TestCase):
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_idle_region_and_scene_sleep(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,1,1)
@@ -336,7 +336,7 @@ class NativeTests(unittest.TestCase):
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_liquid_compression_penalty(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,2,1)
@@ -352,8 +352,34 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_reciprocal_viscosity(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,2,1)
+            m.call("axiom:put",0,6000,2000,0,0)
+            m.call("axiom:put",1,4000,8000,0,16)
+            m.call("axiom:put",2,4080,8000,0,-16)
+            m.call("axiom:put",3,6000,10000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            a=m.call("native_load",87041); b=m.call("native_load",87042)
+            self.assertEqual((a+b)%(1<<64),0)
+            self.assertGreater(b,0)
+            self.assertLess(b,1<<63)
+            self.assertGreater(m.call("axiom:accel",b,1025000),0)
+            self.assertLess(m.call("axiom:accel",b,1025000),16)
+            self.assertFalse(m.fault)
+            # Equal velocities produce no tangential viscous force.
+            m.call("axiom:put",2,4080,8000,0,16)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            self.assertEqual(m.call("native_load",87041),0)
+            self.assertEqual(m.call("native_load",87042),0)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_expanded_particle_capacity(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:ui_init",limit=50000000)
