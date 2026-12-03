@@ -31,6 +31,11 @@ BIG = (1 << 63) - 1
 
 # (name, source without main, expression, expected native exit or None for "as the interpreter")
 TARGETED = [
+    ('table-fill-grow', 'f(n:N) : I = (need n>=1 !Range; t=[i*3-7 | i<-0..n-1]; t[n-1]+len(t))', 'f(300)', 0),
+    ('table-scatter', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->i*3-7); sum(t))', 'f(100)', 0),
+    ('table-alias', 'f(n:N) : I = (need n>=2 !Range; t=[i+1 | i<-0..n-1]; u=scatter(t,0..n-1,(t,i)->[i],(v,i)->v+10); t[0]*1000+u[0]*10+t[n-1])', 'f(20)', 0),
+    ('table-return-borrow', 'make(n:N) : Seq[I] = [i*3-7 | i<-0..n]\nget(t:Seq[I],i:N) : I = t[i]\nf(n:N) : I = (t=make(n); get(t,n)+len(t))', 'f(40)', 0),
+    ('table-oob', 'f(n:N) : I = (t=[i | i<-0..n]; t[n+1])', 'f(8)', 1),
     ('nqmirror', NQ, 'nqmirror(9)', None),
     ('nqmirror-1', NQ, 'nqmirror(1)', None),
     ('nqmirror-0', NQ, 'nqmirror(0)', None),
