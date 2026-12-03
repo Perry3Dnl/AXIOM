@@ -20,7 +20,7 @@ ui_push(i:I,x:I,y:I) =
   ph=ld(wnPH(),i);
   dx=screen_x(i)-x; dy=screen_y(i)-y;
   ph!=3 and dx*dx+dy*dy<=1600 ? true -> (
-    a=st(wnV(),i,0-1024); b=st(wnREST(),i,0);
+    a=ph==2 ? true -> fold(0,hd(wnHwa())..hd(wnHwa())+hd(wnHwn())-1,(_,j) -> (q=st(wnV(),j,0-1024); st(wnREST(),j,0))) | false -> (q2=st(wnV(),i,0-1024); st(wnREST(),i,0));
     hs(wnHawake(),1)
   ) | false -> 0
 ui_touch(x:I,y:I,phase:I) =
@@ -43,7 +43,7 @@ letter(c:I,x:I,y:I,s:I,col:I) =
   mask=glyph(c);
   fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
     true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
-num(n:I,x:I,y:I) =
+show_num(n:I,x:I,y:I) =
   v=wnClamp(n,0,99999);
   fold(0,0..4,(_,i) -> (
     d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
@@ -66,8 +66,8 @@ ui_frame() =
   head=native_fill(0,0,512,96,rgba(13,23,37));
   button=native_fill(336,8,164,36,rgba(39,112,104));
   a=letter(82,350,15,3,4294967295); b=letter(69,368,15,3,4294967295); c=letter(83,386,15,3,4294967295); d=letter(69,404,15,3,4294967295); e=letter(84,422,15,3,4294967295);
-  f=letter(70,18,14,3,4294967295); g=num(native_get(13),40,14);
-  h=letter(85,160,14,3,4294967295); j=num((finish-start)//1000,184,14);
-  k=letter(80,18,52,3,4294967295); l=num(248,40,52);
-  m=letter(65,160,52,3,4294967295); n=num(hd(wnHawake()),184,52);
-  o=letter(69,336,52,3,4294967295); num(hd(wnHover()),358,52)
+  f=letter(70,18,14,3,4294967295); g=show_num(native_get(13),40,14);
+  h=letter(85,160,14,3,4294967295); j=show_num((finish-start)//1000,184,14);
+  k=letter(80,18,52,3,4294967295); l=show_num(248,40,52);
+  m=letter(65,160,52,3,4294967295); n=show_num(hd(wnHawake()),184,52);
+  o=letter(69,336,52,3,4294967295); show_num(hd(wnHover()),358,52)
