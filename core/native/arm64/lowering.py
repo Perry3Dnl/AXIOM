@@ -1085,7 +1085,8 @@ class Lowered:
                     t = self.nreg
                     self.K[t] = F.I
                     self.nreg += 1
-                    out.append(Ins('SUB', [t, aL, ac]))
+                    is_zero = len(d.get(ac, [])) == 1 and code[d[ac][0]].name == 'LINT' and code[d[ac][0]].a[1] == 0
+                    out.append(Ins('MOVE', [t, aL]) if is_zero else Ins('SUB', [t, aL, ac]))
                     j = self.resume[1].index(c)
                     i = Ins('CALLR', [i.a[0], i.a[1], [t if q == j else r for q, r in enumerate(i.a[2])]])
                 out.append(i)

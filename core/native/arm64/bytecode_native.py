@@ -676,7 +676,7 @@ class Compiler:
         code = fn.code
         targets = {self.resolve(fn, i.a[-1]) for i in code if i.name in L.JUMPS}
         if fn.low.resume:
-            targets.add(fn.low.resume[0])
+            targets.add(self.resolve(fn, fn.low.resume[0]))
         fn.targets, fn.skip = targets, set()
         for k, ins in enumerate(code):
             if k in targets:
@@ -718,7 +718,27 @@ class Compiler:
 
     @staticmethod
     def resolve(fn, k):
-        return resolve(fn.code, k)
+        """Where a jump to k really goes: through jumps, and through moves and literals that make no
+        code (a move between values in the same homes, a literal made where it is read)."""
+        code, S = fn.code, fn.slots
+        for _ in range(16):
+            if k >= len(code):
+                break
+            i = code[k]
+            if i.name == 'JMP' and i.a[0] != k:
+                k = i.a[0]
+                continue
+            if any(r in fn.flag for r in L.reads(i) + L.defs(i)):
+                break
+            if i.name == 'MOVE' and len(S[i.a[0]]) == len(S[i.a[1]]) and all(
+                    fn.home[x] == fn.home[y] for x, y in zip(S[i.a[0]], S[i.a[1]])):
+                k += 1
+                continue
+            if i.name == 'LINT' and F.INT64_MIN <= i.a[1] <= F.INT64_MAX and fn.home[S[i.a[0]][0]][0] == 'k':
+                k += 1
+                continue
+            break
+        return k
 
     def over(self, fn, k, t):
         """The jump at k + 1 that the conditional jump at k skips (its target is k + 2), as a label:
@@ -743,6 +763,16 @@ class Compiler:
             j = fn.code[k + 1]
             cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
             xc, yc = fn.const.get(a[1]), fn.const.get(a[2])
+            if n in ('EQ', 'NE') and 0 in (xc, yc) and xc != yc:     # against zero: cbz / cbnz
+                x = self.src(fn, S[a[2] if xc == 0 else a[1]][0], 9)
+                zero = (n == 'EQ') == (j.name == 'JT')               # the jump is taken when x == 0
+                over = self.over(fn, k + 1, j.a[1])
+                if over:
+                    fn.skip.add(k + 2)
+                    c.branch(over, 'nonzero' if zero else 'zero', x)
+                else:
+                    c.branch(self.jump(fn, j.a[1]), 'zero' if zero else 'nonzero', x)
+                return
             if yc is not None and 0 <= yc < 4096:
                 c.cmp_i(self.src(fn, S[a[1]][0], 9), yc)
             elif xc is not None and 0 <= xc < 4096:          # c < y is y > c: swap the condition
