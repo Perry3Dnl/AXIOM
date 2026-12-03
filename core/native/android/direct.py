@@ -12,9 +12,25 @@ PAGE=16384
 TEXT=PAGE
 DATA=PAGE*8
 STATE=DATA+4096
-FRAME=DATA+8192          # AXIOM's own 160x128 RGBA frame (zero-initialised, not in the file)
+FRAME=DATA+8192          # three of AXIOM's own 160x128 RGBA frames (zero-initialised, not in the file)
 FRAME_BYTES=160*128*4
-IMPORTS=["ALooper_forThread","ALooper_addFd","ALooper_removeFd","AChoreographer_getInstance","AChoreographer_postFrameCallback",
+FRAMES=3
+# Shared between the render thread and the main thread (offsets from "state"):
+READY=512                # frame index | 4 when it is new; swapped atomically by both threads
+WRITE=520                # frame the render thread draws into (render thread only)
+SHOWN=528                # frame the main thread shows (main thread only)
+HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
+POSTS,SECOND=832,840     # frames shown and start of the current second (main thread only)
+GEN=1024                 # render thread generation; kept across onCreate, never zeroed
+STACK=1024*1024; GUARD=65536
+def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
+def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
+def ldar(c,t,n): c.emit(0xc8dffc00|(n<<5)|t)
+def stlr(c,t,n): c.emit(0xc89ffc00|(n<<5)|t)
+def swap(c,addr,new,old):
+    """old = *addr; *addr = new, atomically (acquire/release exclusive pair). Uses x15."""
+    again=c.unique(); c.mark(again); ldaxr(c,old,addr); stlxr(c,15,new,addr); c.branch(again,"nonzero",15)
+IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFrameCallback",
  "ANativeWindow_getWidth","ANativeWindow_getHeight",
  "ANativeActivity_finish","ANativeActivity_setWindowFlags",
  "ANativeWindow_acquire","ANativeWindow_release","ANativeWindow_setBuffersGeometry",
@@ -89,12 +105,12 @@ class A64:
 def fault(c): c.branch("native_fault")
 def syscall(c,n): c.mov(8,n); c.emit(0xd4000001)
 def global_(c,r=19): c.adr(r,"state")
-# State layout (offsets from "state"): 0 window, 8 input queue, 16 render eventfd, 24 running, 32 bits, 40 width,
+# State layout (offsets from "state"): 0 window, 8 input queue, 24 running (futex word), 32 bits, 40 width,
 # 48 height, 56 stride, 64 scale, 72 ox, 80 oy, 96 ANativeWindow_Buffer (bits at 112),
 # 160 event, 168 activity, 176 draw start us, 184 ARect (4 x int32), 200 margin colour,
-# 208 frame callback pending, 216 last frame time ns, 224 render callback registered, 256.. native_get/native_set slots 0..31
+# 208 frame callback pending, 216 last frame time ns, 512.. see READY..GEN below, 256.. native_get/native_set slots 0..31
 # (platform-written: 5 AXIOM draw us, 8 lock wait us, 9 post us, 10 shortest display interval us,
-# 12 frames shown since AXIOM last cleared it).
+# 13 frames shown per second, 14 display refresh Hz).
 def platform(c):
     # All callbacks execute on Android's main looper; no worker or asynchronous window access.
     # x2 = message of the failing site. Log it (priority 6 = error, tag AXIOM), then exit_group(70).
@@ -119,7 +135,8 @@ def platform(c):
     c.op("add",9,1,3); c.cmpi(9,128); c.branch("native_fault","cond",8)
     done=c.unique()
     c.mov(10,640); c.op("mul",1,1,10); c.mov(11,4); c.op("mul",0,0,11); c.op("add",0,0,1)
-    c.adr(9,"frame"); c.op("add",9,9,0)
+    global_(c,9); c.ld(12,9,WRITE); c.mov(11,FRAME_BYTES); c.op("mul",12,12,11)
+    c.adr(9,"frame"); c.op("add",9,9,12); c.op("add",9,9,0)
     span(c,9,10,2,3,4)
     c.mark(done); c.mov(0,0); c.emit(0xd65f03c0)
     # Draw once. AXIOM source owns the pixels of its area; the platform owns lock/post and timing.
@@ -155,10 +172,11 @@ def platform(c):
     c.ld(2,19,40); c.ld(3,19,48); c.ld(4,19,200); span(c,9,10,2,3,4)
     c.mark(keep)
     # Scale AXIOM's newest frame into the area: build each scaled row once, copy it scale-1 times.
+    c.call("take_frame"); c.mov(11,FRAME_BYTES); c.op("mul",27,0,11)       # x27 = offset of SHOWN frame
     c.ld(9,19,32); c.ld(10,19,56); c.mov(11,4); c.op("mul",10,10,11)     # x9 bits, x10 pitch bytes
     c.ld(11,19,80); c.op("mul",11,11,10); c.op("add",9,9,11)
     c.ld(11,19,72); c.mov(12,4); c.op("mul",11,11,12); c.op("add",9,9,11)   # x9 = area origin
-    c.ld(21,19,64); c.adr(22,"frame"); c.mov(23,128)                     # x21 scale, x22 source
+    c.ld(21,19,64); c.adr(22,"frame"); c.op("add",22,22,27); c.mov(23,128)    # x21 scale, x22 source
     row,px,pair,one,copy,cl,nextp=[c.unique() for _ in range(7)]
     c.mark(row); c.reg(12,9); c.mov(24,160)
     c.mark(px); c.emit(0xb8404400|(22<<5))                                 # ldr w0,[x22],#4
@@ -179,24 +197,47 @@ def platform(c):
     c.imm(26,26,1,True); c.branch(copy,"nonzero",26)
     c.mark(done); c.op("mul",11,10,21); c.op("add",9,9,11)
     c.imm(23,23,1,True); c.branch(row,"nonzero",23)
-    c.ld(9,19,256+12*8); c.imm(9,9,1); c.st(9,19,256+12*8)               # slot 12: frames shown
     c.call("native_us"); c.reg(25,0)          # slot 9: time to hand the buffer to the compositor
     c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
     c.call("native_us"); c.op("sub",1,0,25); c.mov(0,9); c.call("native_set")
+    c.mov(0,1); c.leave()
     c.mark(end); c.mov(0,0); c.leave()
     # One AXIOM frame into its own buffer. Slot 5: microseconds it took.
     c.mark("render"); c.enter(); global_(c); c.call("native_us"); c.st(0,19,176)
     c.call("axiom:ui_frame")
     c.call("native_us"); c.ld(9,19,176); c.op("sub",1,0,9); c.mov(0,5); c.call("native_set"); c.leave()
-    # Unlimited AXIOM frames: an always-readable eventfd makes the looper call this on every
-    # pass, between input and display callbacks, so frames are made as fast as the CPU allows.
-    c.mark("render_callback"); c.enter(); global_(c); stop=c.unique(); c.ld(9,19,24); c.branch(stop,"zero",9)
-    c.call("render"); c.mov(0,1); c.leave()
-    c.mark(stop); c.st(31,19,224); c.mov(0,0); c.leave()
-    c.mark("start_render"); c.enter(); global_(c); c.ld(9,19,224); skip=c.unique(); c.branch(skip,"nonzero",9)
-    c.call("ALooper_forThread"); c.ld(1,19,16); c.mov(2,-1); c.mov(3,1); c.adr(4,"render_callback"); c.mov(5,0)
-    c.callint("ALooper_addFd"); c.cmpi(0,1); c.branch("native_fault","cond",1); c.mov(9,1); c.st(9,19,224)
-    c.mark(skip); c.leave()
+    # Frame hand-off: three frames, so the render thread never waits and the screen never
+    # shows a frame that is still being drawn. publish: WRITE becomes READY (marked new) and the
+    # old READY frame becomes WRITE. take_frame: a new READY frame becomes SHOWN. Returns SHOWN.
+    c.mark("publish"); global_(c,9); c.ld(12,9,WRITE); c.imm(12,12,4); c.imm(10,9,READY)
+    swap(c,10,12,11); c.mov(12,3); c.op("and",11,11,12); c.st(11,9,WRITE); c.emit(0xd65f03c0)
+    c.mark("take_frame"); global_(c,9); c.imm(10,9,READY); ldar(c,11,10); old=c.unique()
+    c.mov(12,4); c.op("and",12,11,12); c.branch(old,"zero",12)
+    c.ld(12,9,SHOWN); swap(c,10,12,11); c.mov(12,3); c.op("and",11,11,12); c.st(11,9,SHOWN)
+    c.mark(old); c.ld(0,9,SHOWN); c.emit(0xd65f03c0)
+    # Touch queue, main thread side: drop the touch when 16 are waiting.
+    c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
+    full=c.unique(); c.op("sub",13,11,12); c.cmpi(13,16); c.branch(full,"cond",10)
+    c.mov(12,15); c.op("and",13,11,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,9)
+    c.st(0,13,RING); c.st(1,13,RING+8); c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10)
+    c.mark(full); c.emit(0xd65f03c0)
+    # One step of the render thread: apply queued touches, draw a frame, publish it.
+    c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
+    c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
+    c.mov(12,15); c.op("and",13,21,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.ld(0,13,RING); c.ld(1,13,RING+8); c.call("axiom:ui_touch")
+    c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
+    c.mark(td); c.call("render"); c.call("publish"); c.leave()
+    # The render thread: a raw thread (no C library) that runs only AXIOM code and syscalls.
+    # x28 = its generation; it exits when onCreate or destroy moves the generation on.
+    # While paused it sleeps on the running word with futex.
+    c.mark("render_main"); loop=c.unique(); work=c.unique(); quit=c.unique()
+    c.mark(loop); global_(c); c.ld(9,19,GEN); c.cmp(9,28); c.branch(quit,"cond",1)
+    c.imm(10,19,24); ldar(c,9,10); c.branch(work,"nonzero",9)
+    c.imm(0,19,24); c.mov(1,128); c.mov(2,0); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
+    c.mark(work); c.call("render_step"); c.branch(loop)
+    c.mark(quit); c.mov(0,0); syscall(c,93)
+    c.mark("wake_render"); global_(c,9); c.imm(0,9,24); c.mov(1,129); c.mov(2,1); syscall(c,98); c.emit(0xd65f03c0)
     # Frames follow the display: Choreographer calls back once per refresh while running.
     # x0 = frame time in ns. Slot 10 keeps the shortest frame interval in microseconds since
     # the AXIOM program last cleared it, i.e. the display refresh period.
@@ -205,15 +246,26 @@ def platform(c):
     c.op("sub",10,0,9); c.mov(11,1000); c.op("udiv",10,10,11); c.branch(nov,"zero",10)
     c.ld(11,19,256+10*8); c.branch(setv,"zero",11); c.cmp(10,11); c.branch(nov,"cond",10)
     c.mark(setv); c.st(10,19,256+10*8); c.mark(nov)
-    off=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9); c.call("draw")
-    c.ld(9,19,24); c.branch(off,"zero",9); c.call("post_frame"); c.mark(off); c.leave()
+    # Show a frame only when the render thread has made a new one.
+    off=c.unique(); nodraw=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9)
+    c.imm(10,19,READY); ldar(c,9,10); c.mov(10,4); c.op("and",9,9,10); c.branch(nodraw,"zero",9)
+    c.call("draw"); c.ld(9,19,POSTS); c.op("add",9,9,0); c.st(9,19,POSTS)
+    c.mark(nodraw)
+    # Once a second: slot 13 = frames shown per second, slot 14 = display refresh in Hz.
+    c.call("native_ms"); c.ld(9,19,SECOND); first=c.unique(); later=c.unique(); c.branch(first,"zero",9)
+    c.op("sub",10,0,9); c.mov(11,1000); c.cmp(10,11); c.branch(later,"cond",3)
+    c.ld(9,19,POSTS); c.op("mul",9,9,11); c.op("udiv",9,9,10); c.st(9,19,256+13*8)
+    c.ld(9,19,256+10*8); c.mov(12,0); hz=c.unique(); c.branch(hz,"zero",9)
+    c.mov(12,1000000); c.mov(13,2); c.op("udiv",13,9,13); c.op("add",12,12,13); c.op("udiv",12,12,9)
+    c.mark(hz); c.st(12,19,256+14*8); c.st(31,19,256+10*8); c.st(31,19,POSTS)
+    c.mark(first); c.st(0,19,SECOND)
+    c.mark(later); c.ld(9,19,24); c.branch(off,"zero",9); c.call("post_frame"); c.mark(off); c.leave()
     c.mark("post_frame"); c.enter(); global_(c); c.ld(9,19,208); skip=c.unique(); c.branch(skip,"nonzero",9)
     c.mov(9,1); c.st(9,19,208); c.call("AChoreographer_getInstance"); c.branch("native_fault","zero",0)
     c.adr(1,"frame_callback"); c.mov(2,0); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
-    c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.st(9,19,24); c.call("post_frame"); c.call("start_render"); c.leave()
-    c.mark("pause"); global_(c,9); c.st(31,9,24); c.st(31,9,216); c.emit(0xd65f03c0)
+    c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
+    c.mark("pause"); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216); c.emit(0xd65f03c0)
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
-    c.call("render")
     c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
     c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
     c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
@@ -232,16 +284,27 @@ def platform(c):
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
-    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("axiom:ui_touch"); c.mov(20,1)
+    c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9); c.call("queue_touch"); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
-    c.mark("destroy"); c.enter(); global_(c); c.st(31,19,24); c.call("input_destroyed"); c.call("window_destroyed")
-    c.call("ALooper_forThread"); c.ld(1,19,16); c.call("ALooper_removeFd"); c.st(31,19,224); c.ld(0,19,16); syscall(c,57); c.leave()
-    c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,64)
+    # Destroy: move the generation on and wake the render thread so that it exits.
+    c.mark("destroy"); c.enter(); global_(c); c.ld(9,19,GEN); c.imm(9,9,1); c.imm(10,19,GEN); stlr(c,9,10)
+    c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render")
+    c.call("input_destroyed"); c.call("window_destroyed"); c.leave()
+    c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,GEN//8)
     zero=c.unique(); c.mark(zero); c.st(9,10); c.imm(10,10,8); c.imm(11,11,1,True); c.branch(zero,"nonzero",11)
     c.mov(9,0xff000000); c.st(9,19,200)
-    c.mov(0,1); c.mov(1,526336); syscall(c,19); c.cmpi(0,0); c.branch("native_fault","cond",11); c.st(0,19,16)  # eventfd2(1, NONBLOCK|CLOEXEC)
-    c.st(20,19,168); c.call("axiom:ui_init"); c.ld(21,20)
+    c.mov(9,1); c.st(9,19,SHOWN); c.mov(9,2); c.st(9,19,READY)              # WRITE 0, SHOWN 1, READY 2
+    c.ld(9,19,GEN); c.imm(9,9,1); c.st(9,19,GEN)                            # an older render thread exits
+    c.st(20,19,168); c.call("axiom:ui_init")
+    # Start the render thread: mmap a stack with a guard page below it, then clone.
+    c.mov(0,0); c.mov(1,STACK+GUARD); c.mov(2,3); c.mov(3,0x22); c.mov(4,-1); c.mov(5,0); syscall(c,222)
+    c.cmpi(0,0); c.branch("native_fault","cond",11); c.reg(21,0)
+    c.reg(0,21); c.mov(1,GUARD); c.mov(2,0); syscall(c,226); c.branch("native_fault","nonzero",0)
+    c.mov(9,STACK+GUARD); c.op("add",1,21,9); c.ld(28,19,GEN)
+    c.mov(0,0x50f00); c.mov(2,0); c.mov(3,0); c.mov(4,0); syscall(c,220)   # CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
+    c.branch("render_main","zero",0); c.cmpi(0,0); c.branch("native_fault","cond",11)
+    c.ld(21,20)
     for index,name in ((1,"resume"),(3,"pause"),(5,"destroy"),(7,"window_created"),(8,"redraw"),(9,"redraw"),(10,"window_destroyed"),(11,"input_created"),(12,"input_destroyed")):
         c.adr(9,name); c.st(9,21,index*8)
     c.reg(0,20); c.mov(1,1024|128); c.mov(2,0); c.call("ANativeActivity_setWindowFlags"); c.leave()
@@ -395,7 +458,7 @@ def elf(c):
     ident=b"\x7fELF"+bytes((2,1,1,0))+bytes(8)
     ph=[(1,4,0,0,0,len(ro),len(ro),PAGE),
         (1,5,TEXT,TEXT,TEXT,len(code),len(code),PAGE),
-        (1,6,DATA,DATA,DATA,len(rw),FRAME-DATA+FRAME_BYTES,PAGE),
+        (1,6,DATA,DATA,DATA,len(rw),FRAME-DATA+FRAMES*FRAME_BYTES,PAGE),
         (2,6,dyn_off,dyn_off,dyn_off,len(dyn),len(dyn),8),
         (0x6474e551,6,0,0,0,0,0,16)]
     image=ro.ljust(TEXT,b"\0")+code

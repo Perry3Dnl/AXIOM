@@ -181,11 +181,6 @@ ui_frame() =
   elapsed = now-native_get(7);
   update = elapsed >= 1000 ? true -> (
     a = native_set(4,frames*1000//elapsed);
-    shown = native_set(13,native_get(12)*1000//elapsed);
-    shown_reset = native_set(12,0);
-    interval = native_get(10);
-    hz = native_set(14,interval > 0 ? true -> (1000000+interval//2)//interval | false -> 0);
-    interval_reset = native_set(10,0);
     b = native_set(6,0);
     c = native_set(7,now);
     0

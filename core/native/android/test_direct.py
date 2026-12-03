@@ -12,8 +12,9 @@ class Machine:
     def __init__(self,src):
         self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
-        self.uc.mem_map(BASE,0x40000); self.uc.mem_write(BASE,image)
-        self.uc.mem_write(BASE+FRAME,bytes(FRAME_BYTES))   # the loader zero-fills memsz beyond filesz
+        self.uc.mem_map(BASE,0x80000); self.uc.mem_write(BASE,image)
+        self.uc.mem_write(BASE+FRAME,bytes(FRAMES*FRAME_BYTES))
+        for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+STATE+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
         self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
@@ -54,8 +55,10 @@ class Machine:
         self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=10000000)
         return self.uc.reg_read(UC_ARM64_REG_X0)
     def get(self,i): return struct.unpack("<Q",self.uc.mem_read(self.state+256+i*8,8))[0]
-    def pixel(self,x,y): return tuple(self.uc.mem_read(BASE+self.c.labels["frame"]+(y*160+x)*4,4))
-    def frame(self): return bytes(self.uc.mem_read(BASE+self.c.labels["frame"],160*128*4))
+    def word(self,off): return struct.unpack("<Q",self.uc.mem_read(self.state+off,8))[0]
+    def frame_at(self,i): return BASE+self.c.labels["frame"]+i*FRAME_BYTES
+    def pixel(self,x,y): return tuple(self.uc.mem_read(self.frame_at(self.word(WRITE))+(y*160+x)*4,4))
+    def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
     def test_real_axiom_ui_and_touches(self):
@@ -101,7 +104,7 @@ class NativeTests(unittest.TestCase):
                 for x in range(w*15,w*15+w): frame[(y*160+x)*4:(y*160+x)*4+4]=struct.pack("<I",4278190080+w)
         for W,H,P in ((490,400,503),(160,128,160),(1116,2484,1120),(700,620,704)):
             m=Machine(src); m.call("axiom:ui_frame"); self.assertFalse(m.fault)
-            self.assertEqual(m.frame(),bytes(frame))
+            self.assertEqual(m.frame(),bytes(frame)); m.call("publish")
             rects=[];posted=[]; self.window(m,W,H,P,False,rects,posted)
             m.uc.mem_write(0x2000000,b"\x07"*(P*H*4)); m.call("draw"); self.assertFalse(m.fault)
             S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
@@ -111,27 +114,39 @@ class NativeTests(unittest.TestCase):
                 src_row=frame[(y//S)*640:(y//S+1)*640]
                 row=b"".join(src_row[i*4:i*4+4]*S for i in range(160))
                 at=((OY+y)*P+OX)*4; want[at:at+len(row)]=row
-            self.assertEqual(got,bytes(want),(W,H,S)); self.assertEqual(m.get(12),1)
+            self.assertEqual(got,bytes(want),(W,H,S))
     def test_draw_full_repaint_paints_margins(self):
         src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = native_clear(4278255360)\n"
         W,H=500,420
         for full in (False,True):
-            m=Machine(src); m.call("axiom:ui_frame"); posted=[]; rects=[]; self.window(m,W,H,W,full,rects,posted)
+            m=Machine(src); m.call("axiom:ui_frame"); m.call("publish"); posted=[]; rects=[]; self.window(m,W,H,W,full,rects,posted)
             m.uc.mem_write(0x2000000,b"\x07"*(W*H*4)); m.call("draw"); self.assertFalse(m.fault)
             S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
             self.assertEqual(tuple(m.uc.mem_read(0x2000000+((OY+1)*W+OX+1)*4,4)),(0,255,0,255))
             self.assertEqual(tuple(m.uc.mem_read(0x2000000,4)),(4278255360).to_bytes(4,"little") and ((0,255,0,255) if full else (7,7,7,7)))
-    def test_unlimited_render_loop_and_display_interval(self):
-        m=Machine(APP); m.call("axiom:ui_init"); added=[]
-        m.platform_stubs({"ALooper_forThread":lambda *a:0x77,"ALooper_addFd":lambda *a:added.append(a) or 1,
-            "AChoreographer_getInstance":lambda *a:0x99,"AChoreographer_postFrameCallback":lambda *a:0})
-        m.call("resume"); m.call("resume"); self.assertEqual(len(added),1)   # registered once
-        for _ in range(5): self.assertEqual(m.call("render_callback"),1)
-        self.assertLess(m.get(5),1000000)
-        m.call("pause"); self.assertEqual(m.call("render_callback"),0)        # leaves the looper
-        m.call("resume"); self.assertEqual(len(added),2)
-        for t in (1000000000,1008333333,1025000000,1033333333): m.call("frame_callback",t)
-        self.assertEqual(m.get(10),8333)                                      # 120 Hz
+    def test_frame_handoff_touch_queue_and_display_rates(self):
+        m=Machine(APP); m.call("axiom:ui_init")
+        m.platform_stubs({"AChoreographer_getInstance":lambda *a:0x99,"AChoreographer_postFrameCallback":lambda *a:0})
+        def indices():
+            r=m.word(READY); i=(m.word(WRITE),m.word(SHOWN),r&3)
+            self.assertEqual(sorted(i),[0,1,2],i); return r&4
+        import random; rnd=random.Random(5)
+        for _ in range(40):            # any interleaving keeps three distinct frames
+            if rnd.random()<.5: m.call("render_step"); self.assertTrue(indices())
+            else: shown=m.call("take_frame"); self.assertEqual(shown,m.word(SHOWN)); self.assertFalse(indices())
+        # Touches go through the queue and are applied by the render step, in order.
+        for _ in range(3): m.call("queue_touch",10,84)
+        self.assertEqual(m.get(1),0); m.call("render_step"); self.assertEqual(m.get(1),1)
+        for _ in range(17): m.call("queue_touch",10,84)          # one more than the queue holds
+        m.call("render_step"); self.assertEqual(m.get(1),1)    # 16 toggles applied, the 17th dropped
+        m.call("queue_touch",110,84); m.call("render_step"); self.assertEqual(m.get(2),2)
+        # Display: shortest frame interval -> Hz once a second; frames shown counted.
+        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("render_step")
+        t=1000000000
+        for k in range(6):
+            m.call("frame_callback",t); t+=8333333
+        m.clock+=2000000000; m.call("frame_callback",t)
+        self.assertEqual(m.get(14),120); self.assertEqual(m.get(10),0)
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',

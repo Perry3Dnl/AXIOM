@@ -25,13 +25,18 @@ invalid primitive bounds and unsupported syntax fail; no silent VM/C fallback. N
 division is rejected at runtime until exact AXIOM floor-division semantics are implemented.
 This does not make the entire AXIOM language native.
 
-Making frames and showing them are separate. AXIOM draws into its own 160x128 frame as fast
-as the CPU allows: an always-readable eventfd makes Android's main looper call the render step
-on every pass, between input and display callbacks, so the AXIOM frame rate has no cap. Once per
-display refresh a Choreographer callback copies the newest frame, scaled, into the window. The
-screen itself cannot show more frames than its refresh rate, so FPS (frames AXIOM made), S (frames
-that reached the screen) and V (the display's refresh rate) are shown separately. Animation
-advances by the clock (one step per 8 ms), not per frame. Window access is
+Making frames and showing them are separate, on two threads. AXIOM runs on its own render
+thread: a raw thread started with clone (no C library, own mmap'd stack with a guard page) that
+runs only AXIOM code and system calls. It applies queued touches, draws a 160x128 frame and
+publishes it, as fast as the CPU allows. Three frames rotate with one atomic swap each way, so
+the render thread never waits and the screen never shows a frame that is still being drawn.
+The main thread keeps everything Android: input (touches go into a 16-entry queue), the window,
+and a Choreographer callback that, once per display refresh, takes the newest frame and copies
+it, scaled, into the window. Waiting for a free window buffer (L) now happens only on the main
+thread and never pauses AXIOM. While paused the render thread sleeps on a futex; destroy moves
+a generation counter on so that the thread exits. FPS (frames AXIOM made), S (frames that reached
+the screen) and V (the display's refresh rate) are shown separately. Animation advances by the
+clock (one step per 8 ms), not per frame. Window access is
 synchronous on that thread; destroyed input queues are detached and windows released before
 callbacks return. Resume starts the frame callbacks, pause stops them.
 
