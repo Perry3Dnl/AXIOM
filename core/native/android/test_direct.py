@@ -188,6 +188,27 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False
+    def test_real_particle_state(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
+        try:
+            m=Machine((ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",16,32,80)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),128)
+            self.assertEqual(m.call("axiom:px",0),8*16)
+            y=m.call("axiom:py",16)
+            m.call("axiom:physics"); self.assertFalse(m.fault)
+            self.assertGreater(m.call("axiom:py",16),y)
+            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            x=m.call("axiom:px",16)//16; y=m.call("axiom:py",16)//16
+            self.assertEqual(m.pixel(x,y),(60,196,240,255))
+            m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),384)
+            self.assertTrue(0<=m.get(20)<8)
+            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            m.call("native_load",65536); self.assertTrue(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
