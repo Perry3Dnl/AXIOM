@@ -17,6 +17,9 @@ branch_link(delta:I) = 2483027968+branch_bits(delta,67108864)
 branch_cond(delta:I,cond:I) = 1409286144+branch_bits(delta,524288)*32+cond
 cbz(delta:I,rt:I) = 3019898880+branch_bits(delta,524288)*32+rt
 cbnz(delta:I,rt:I) = 3036676096+branch_bits(delta,524288)*32+rt
+adr_word(rd:I,delta:I) =
+  bits=branch_bits(delta,2097152);
+  268435456+bits%4*536870912+bits//4*32+rd
 ret_word() = 3596551104
 # Fixed-width byte extraction, independent of host endianness.
 byte_at(word:I,i:I) = band(shr(word,i*8),255)
