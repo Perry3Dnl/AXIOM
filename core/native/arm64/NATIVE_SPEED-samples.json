@@ -1,0 +1,397 @@
+{
+  "run_url": "https://github.com/Perry3Dnl/AXIOM/actions/runs/46879166571",
+  "metadata": {
+    "architecture": "aarch64",
+    "runner": "Linux-7.0.0-1020-azure-aarch64-with-glibc2.39",
+    "cpu": "0xd49",
+    "count": 100000,
+    "repeats": 5,
+    "warmups": 1,
+    "candidate": "c83f114f00b9950eb946ccead083d8c3536c34ba",
+    "method": "Direct ARM64, clock_gettime syscalls around a native counted loop; unchanged advance() inlined once. Material/initial state outside loop; final JSON after timer. One identical initial point reset per iteration. No C/QEMU, no interpreter.",
+    "scope": "Cache-hot, independent one-step updates with int64 exact fractions. Not a changing-state simulation, distinct-point scaling, 144 FPS or phone result.",
+    "sample_note": "P95 nearest rank over five samples is the maximum, not a robust tail estimate."
+  },
+  "cases": [
+    {
+      "case": "counter-only",
+      "variant": "counter",
+      "iterations": 100000,
+      "median_ns_per_update": 0.29846,
+      "max_ns_per_update": 0.3339,
+      "updates_per_second": 3350532734.7048182,
+      "samples": [
+        {
+          "elapsed_ns": 29814,
+          "init_ns": 5120,
+          "process_wall_ns": 523151
+        },
+        {
+          "elapsed_ns": 29846,
+          "init_ns": 2408,
+          "process_wall_ns": 504248
+        },
+        {
+          "elapsed_ns": 29806,
+          "init_ns": 2232,
+          "process_wall_ns": 510103
+        },
+        {
+          "elapsed_ns": 29902,
+          "init_ns": 1944,
+          "process_wall_ns": 482185
+        },
+        {
+          "elapsed_ns": 33390,
+          "init_ns": 4544,
+          "process_wall_ns": 468922
+        }
+      ],
+      "elf_sha256": "e38e277c6607052b2f5c90fc1e1614b9508e648491bdfd04cd4a52e5c578a9ab",
+      "code_bytes": 13312,
+      "frame_bytes": 3056
+    },
+    {
+      "case": "water",
+      "variant": "A",
+      "iterations": 100000,
+      "median_ns_per_update": 1159.18895,
+      "max_ns_per_update": 1160.55887,
+      "updates_per_second": 862672.129509171,
+      "samples": [
+        {
+          "elapsed_ns": 115924007,
+          "init_ns": 8496,
+          "process_wall_ns": 116681368
+        },
+        {
+          "elapsed_ns": 115918895,
+          "init_ns": 6352,
+          "process_wall_ns": 116701934
+        },
+        {
+          "elapsed_ns": 115860891,
+          "init_ns": 4704,
+          "process_wall_ns": 116606813
+        },
+        {
+          "elapsed_ns": 115855900,
+          "init_ns": 4015,
+          "process_wall_ns": 116681680
+        },
+        {
+          "elapsed_ns": 116055887,
+          "init_ns": 7712,
+          "process_wall_ns": 116843309
+        }
+      ],
+      "elf_sha256": "f9e760651b7cd6712a1ea785a0e5e3e8e8c00c4f809d096868f2e4e001b1d3bc",
+      "code_bytes": 22828,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "water",
+      "variant": "B",
+      "iterations": 100000,
+      "median_ns_per_update": 980.79141,
+      "max_ns_per_update": 982.03582,
+      "updates_per_second": 1019584.7861269503,
+      "samples": [
+        {
+          "elapsed_ns": 98120131,
+          "init_ns": 3768,
+          "process_wall_ns": 98861868
+        },
+        {
+          "elapsed_ns": 97999714,
+          "init_ns": 4368,
+          "process_wall_ns": 98694830
+        },
+        {
+          "elapsed_ns": 98203582,
+          "init_ns": 7727,
+          "process_wall_ns": 98941887
+        },
+        {
+          "elapsed_ns": 98070414,
+          "init_ns": 7607,
+          "process_wall_ns": 98843389
+        },
+        {
+          "elapsed_ns": 98079141,
+          "init_ns": 7272,
+          "process_wall_ns": 98804072
+        }
+      ],
+      "elf_sha256": "930a638b1234a024c0501f11afadb3c379144f3fbdb2ceac1f0ef8704600e534",
+      "code_bytes": 22828,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "water",
+      "variant": "C",
+      "iterations": 100000,
+      "median_ns_per_update": 960.06248,
+      "max_ns_per_update": 961.00402,
+      "updates_per_second": 1041598.8759398242,
+      "samples": [
+        {
+          "elapsed_ns": 95970354,
+          "init_ns": 5192,
+          "process_wall_ns": 96782423
+        },
+        {
+          "elapsed_ns": 96006248,
+          "init_ns": 3944,
+          "process_wall_ns": 96715227
+        },
+        {
+          "elapsed_ns": 96100402,
+          "init_ns": 6360,
+          "process_wall_ns": 96827468
+        },
+        {
+          "elapsed_ns": 95974866,
+          "init_ns": 8375,
+          "process_wall_ns": 96724714
+        },
+        {
+          "elapsed_ns": 96020519,
+          "init_ns": 4672,
+          "process_wall_ns": 96740034
+        }
+      ],
+      "elf_sha256": "a802641ac392cd63211c44e49af48d4807839fe7c029862214d74d7d58347664",
+      "code_bytes": 22828,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "boundary",
+      "variant": "A",
+      "iterations": 100000,
+      "median_ns_per_update": 1150.33912,
+      "max_ns_per_update": 1150.8654,
+      "updates_per_second": 869308.869544487,
+      "samples": [
+        {
+          "elapsed_ns": 114730043,
+          "init_ns": 4968,
+          "process_wall_ns": 115499555
+        },
+        {
+          "elapsed_ns": 114806262,
+          "init_ns": 8135,
+          "process_wall_ns": 115656648
+        },
+        {
+          "elapsed_ns": 115033912,
+          "init_ns": 8352,
+          "process_wall_ns": 115868371
+        },
+        {
+          "elapsed_ns": 115074189,
+          "init_ns": 4056,
+          "process_wall_ns": 115917912
+        },
+        {
+          "elapsed_ns": 115086540,
+          "init_ns": 3680,
+          "process_wall_ns": 115835333
+        }
+      ],
+      "elf_sha256": "8bd5ad4e6d156336a55fd4c47e1c150f3ff903eba28fe7ae5f50fb58421883c7",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "boundary",
+      "variant": "B",
+      "iterations": 100000,
+      "median_ns_per_update": 974.79011,
+      "max_ns_per_update": 975.96188,
+      "updates_per_second": 1025861.8647659443,
+      "samples": [
+        {
+          "elapsed_ns": 97479011,
+          "init_ns": 7136,
+          "process_wall_ns": 98343700
+        },
+        {
+          "elapsed_ns": 97498970,
+          "init_ns": 4247,
+          "process_wall_ns": 98307487
+        },
+        {
+          "elapsed_ns": 97456061,
+          "init_ns": 4079,
+          "process_wall_ns": 98305183
+        },
+        {
+          "elapsed_ns": 97596188,
+          "init_ns": 7920,
+          "process_wall_ns": 98320430
+        },
+        {
+          "elapsed_ns": 97459373,
+          "init_ns": 8967,
+          "process_wall_ns": 98232395
+        }
+      ],
+      "elf_sha256": "443ed6430b13922e2752c26a00001e9af0143a4f1c82a618a4985395feb307ec",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "boundary",
+      "variant": "C",
+      "iterations": 100000,
+      "median_ns_per_update": 955.46709,
+      "max_ns_per_update": 955.555,
+      "updates_per_second": 1046608.5231674489,
+      "samples": [
+        {
+          "elapsed_ns": 95509935,
+          "init_ns": 6072,
+          "process_wall_ns": 96326244
+        },
+        {
+          "elapsed_ns": 95553421,
+          "init_ns": 4159,
+          "process_wall_ns": 96291734
+        },
+        {
+          "elapsed_ns": 95555500,
+          "init_ns": 6224,
+          "process_wall_ns": 96270311
+        },
+        {
+          "elapsed_ns": 95492712,
+          "init_ns": 7896,
+          "process_wall_ns": 96235690
+        },
+        {
+          "elapsed_ns": 95546709,
+          "init_ns": 7624,
+          "process_wall_ns": 96326555
+        }
+      ],
+      "elf_sha256": "540c1fc83bc9807b8376f6b7a8ddbe161e3c7f6abb7fd79cdf5eed26b6671b25",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "air",
+      "variant": "A",
+      "iterations": 100000,
+      "median_ns_per_update": 1295.98961,
+      "max_ns_per_update": 1296.85012,
+      "updates_per_second": 771611.1242589359,
+      "samples": [
+        {
+          "elapsed_ns": 129685012,
+          "init_ns": 5767,
+          "process_wall_ns": 130440372
+        },
+        {
+          "elapsed_ns": 129598961,
+          "init_ns": 4544,
+          "process_wall_ns": 130486209
+        },
+        {
+          "elapsed_ns": 129522182,
+          "init_ns": 4808,
+          "process_wall_ns": 130378023
+        },
+        {
+          "elapsed_ns": 129586522,
+          "init_ns": 8343,
+          "process_wall_ns": 130565316
+        },
+        {
+          "elapsed_ns": 129603562,
+          "init_ns": 5432,
+          "process_wall_ns": 130453805
+        }
+      ],
+      "elf_sha256": "6d7ccb6c4ecc7efbf7b8c767139344314e2f8542e65f4cdb36cf3673f892cfd1",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "air",
+      "variant": "B",
+      "iterations": 100000,
+      "median_ns_per_update": 1118.28943,
+      "max_ns_per_update": 1118.51189,
+      "updates_per_second": 894222.8846784325,
+      "samples": [
+        {
+          "elapsed_ns": 111840022,
+          "init_ns": 6376,
+          "process_wall_ns": 112591581
+        },
+        {
+          "elapsed_ns": 111851189,
+          "init_ns": 7615,
+          "process_wall_ns": 112606284
+        },
+        {
+          "elapsed_ns": 111828943,
+          "init_ns": 7519,
+          "process_wall_ns": 112584086
+        },
+        {
+          "elapsed_ns": 111802768,
+          "init_ns": 5376,
+          "process_wall_ns": 112640889
+        },
+        {
+          "elapsed_ns": 111811920,
+          "init_ns": 4360,
+          "process_wall_ns": 112677784
+        }
+      ],
+      "elf_sha256": "39bdf1ff4bb9a57f39e825c2e75d8ca50364c6357570f2b89ef5abc46df175bd",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    },
+    {
+      "case": "air",
+      "variant": "C",
+      "iterations": 100000,
+      "median_ns_per_update": 1100.88782,
+      "max_ns_per_update": 1101.83473,
+      "updates_per_second": 908357.7652807531,
+      "samples": [
+        {
+          "elapsed_ns": 110088782,
+          "init_ns": 14463,
+          "process_wall_ns": 111078135
+        },
+        {
+          "elapsed_ns": 110183473,
+          "init_ns": 6280,
+          "process_wall_ns": 110950423
+        },
+        {
+          "elapsed_ns": 110040522,
+          "init_ns": 7495,
+          "process_wall_ns": 110838038
+        },
+        {
+          "elapsed_ns": 110042762,
+          "init_ns": 4688,
+          "process_wall_ns": 110725526
+        },
+        {
+          "elapsed_ns": 110123052,
+          "init_ns": 4944,
+          "process_wall_ns": 110808881
+        }
+      ],
+      "elf_sha256": "5df7eca6a234ec33cfdb51cb270aae9daed6d91bcb63fa86cff81dffa09a9fab",
+      "code_bytes": 22816,
+      "frame_bytes": 5616
+    }
+  ]
+}

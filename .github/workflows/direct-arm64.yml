@@ -24,6 +24,8 @@ jobs:
         run: make -C axiom_adapter axiom-host
       - name: Verify direct machine code and standalone execution
         run: timeout 120 python3 core/native/arm64/test_rational.py
+      - name: Execute original single-point physics as standalone ARM64
+        run: timeout 120 python3 core/native/arm64/test_single_point.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -38,3 +40,48 @@ jobs:
             core/native/arm64/out/rational-0.elf
             core/native/arm64/out/rational-disassembly.txt
             core/native/arm64/out/rational-syscalls.txt
+            core/native/arm64/out/single-point.elf
+            core/native/arm64/out/single-point.axc
+            core/native/arm64/out/single-point-output.json
+            core/native/arm64/out/single-point-disassembly.txt
+            core/native/arm64/out/single-point-syscalls.txt
+            core/native/arm64/out/single-point-elf.txt
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install inspection tools only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils strace
+      - name: Run original point update directly on ARM64 without QEMU or C engine
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 120 python3 core/native/arm64/test_single_point.py
+      - name: Time native point updates without startup or JSON
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 150 python3 core/native/arm64/native_speed.py
+      - name: Scale distinct native point buffers
+        env:
+          AXIOM_NATIVE_HOST: '1'
+        run: timeout 150 python3 core/native/arm64/native_scale.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: axiom-single-point-arm64
+          retention-days: 1
+          path: |
+            core/native/arm64/out/single-point.elf
+            core/native/arm64/out/single-point.axc
+            core/native/arm64/out/single-point-output.json
+            core/native/arm64/out/single-point-disassembly.txt
+            core/native/arm64/out/single-point-syscalls.txt
+            core/native/arm64/out/single-point-elf.txt
+            core/native/arm64/out/native-speed.json
+            core/native/arm64/out/native-speed.md
+            core/native/arm64/out/timing-water-2.elf
+            core/native/arm64/out/native-scale.json
+            core/native/arm64/out/native-scale.md
+            core/native/arm64/out/batch-100000.elf
