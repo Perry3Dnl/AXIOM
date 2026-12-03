@@ -1,50 +1,81 @@
-# Android front end. Physics source is core/physics/dddb/dynamic.axc.
+# Buoyancy Lab: actual shared native density solver. Select scene size and reset.
+# Three resolutions. Largest scene: 80 columns, 120 water rows, 30 air rows in side strips.
+# Boat and log samples use the same nominal spacing as fluid.
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
-ui_init() = init_scene(2400,9600,640)
-# Touch velocity in fixed units per nominal 60 Hz simulation step.
-# Keep the last moving sample on immediate release; discard stale throws.
-drag_velocity(delta:I,elapsed:I) = clamp(sdiv(delta*16667,clamp(elapsed,1000,250000)),0-96,96)
+lab_cols() = native_get(15) ? 0 -> 20 | 1 -> 40 | _ -> 80
+lab_water() = lab_cols()*3//2
+lab_air() = lab_cols()*3//8
+lab_scale() = 480//lab_cols()
+lab_sx(q:I) = 16+wnTrunc(q*lab_scale(),4096)
+lab_sy(q:I) = 820-wnTrunc(q*lab_scale(),4096)
+lab_qx(q:I) = wnTrunc((q-16)*4096,lab_scale())
+lab_qy(q:I) = wnTrunc((820-q)*4096,lab_scale())
+lab_body_w() = lab_cols()*3//10
+lab_hull() =
+  a=wnBodyOpen(400000);
+  b=fold(0,0..lab_body_w()-1,(_,j) -> (
+    xx=wsAt(lab_cols()//2-lab_body_w()//2+j);
+    yy=wsAt(lab_water()+2+wnAbs(2*j-lab_body_w()+1)//4);
+    wnBodyAdd(xx,yy)));
+  c=fold(0,1..lab_body_w()//5,(_,j) -> (
+    p=wnBodyAdd(wsAt(lab_cols()//2-lab_body_w()//2),wsAt(lab_water()+2+lab_body_w()//4+j));
+    wnBodyAdd(wsAt(lab_cols()//2+lab_body_w()-lab_body_w()//2-1),wsAt(lab_water()+2+lab_body_w()//4+j))));
+  wnBodyClose()
+# Log is appended only on request.
+lab_log() = wnBody(2,lab_water()+1,wnMax(2,lab_cols()//10),2,400000)
+lab_reset() =
+  a=native_set(3,0);
+  b=wnReset();
+  c=wnWalls(lab_cols(),lab_water()+lab_air()+8);
+  d=wnBlock(1,0,0,lab_cols(),lab_water());
+  # Air above water, with a central gap for the hull, preventing initial overlap.
+  e=wnBlock(0,0,lab_water(),lab_cols()//4,lab_air());
+  f=wnBlock(0,lab_cols()*3//4,lab_water(),lab_cols()-lab_cols()*3//4,lab_air());
+  g=lab_hull();
+  wnFinish(24,2,128,400000)
+ui_init() =
+  a=native_set(15,0);
+  lab_reset()
+# Append one real body without resetting the existing fluid state.
+lab_spawn() =
+  wnBodies()>=2 ? true -> 0 | false -> (
+    bi=lab_log();
+    lo=ld(wnBA(),bi); hi=lo+ld(wnBN(),bi)-1;
+    p=wnBodyFinish(bi);
+    q=fold(0,lo..hi,(_,j) -> (p1=st(wnPSI(),j,64); wnStart(j)));
+    wnPushBody(bi,0,0))
+lab_hit(tx:I,ty:I) =
+  fold(0,0..wnN()-1,(best,j) -> (
+    ld(wnPH(),j)==2 and wnAbs(lab_sx(ld(wnX(),j))-tx)<=wnMax(8,lab_scale()) and wnAbs(lab_sy(ld(wnY(),j))-ty)<=wnMax(8,lab_scale()) ? true -> wnBodyOf(j)+1 | false -> best))
+lab_vel(delta:I,elapsed:I) = wnClamp(wnTrunc(delta*16667,wnClamp(elapsed,1000,250000)),0-4096,4096)
+lab_move(tx:I,ty:I) =
+  nx=lab_qx(tx)+native_get(11); ny=lab_qy(ty)+native_get(12);
+  tm=native_us(); dt=tm-native_get(16);
+  dx=nx-native_get(17); dy=ny-native_get(18);
+  a=dx!=0 or dy!=0 ? true -> (
+    p=native_set(28,lab_vel(dx,dt)); q=native_set(29,lab_vel(dy,dt));
+    native_set(19,tm)) | false -> 0;
+  b=native_set(16,tm); c=native_set(17,nx); d=native_set(18,ny);
+  wnHold(native_get(3)-1,nx,ny)
+lab_down(tx:I,ty:I) =
+  hit=lab_hit(tx,ty);
+  a=native_set(3,hit);
+  hit==0 ? true -> 0 | false -> (
+    bi=hit-1; cx=wnBodyX(bi); cy=wnBodyY(bi); tm=native_us();
+    p=native_set(11,cx-lab_qx(tx)); q=native_set(12,cy-lab_qy(ty));
+    r=native_set(16,tm); s=native_set(19,tm); t=native_set(17,cx); u=native_set(18,cy);
+    v=native_set(28,0); w=native_set(29,0); wnHold(bi,cx,cy))
+lab_up(cancel:I) =
+  bi=native_get(3)-1;
+  stale=cancel==1 or native_us()-native_get(19)>100000;
+  a=wnRelease(bi,stale ? true -> 0 | false -> native_get(28),stale ? true -> 0 | false -> native_get(29));
+  native_set(3,0)
 ui_touch(x:I,y:I,phase:I) =
-  spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
-  bx=native_get(0); boat_y=native_get(1)//16;
-  now=native_us();
-  down=phase==0 ? true -> (
-    hit=y>=88 and x>=bx-85 and x<=bx+85 and y>=boat_y-10 and y<=boat_y+85;
-    a=native_set(3,hit ? true -> 1 | false -> 0);
-    hit ? true -> (
-      wake=wake_scene();
-      b=native_set(11,x-bx); c=native_set(12,y-boat_y);
-      d=native_set(2,0); e=native_set(28,0); f=native_set(30,0);
-      t=native_store(140032,now);
-      native_store(140033,now)
-    ) | false -> 0
-  ) | false -> 0;
-  move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
-    nx=clamp(x-native_get(11),86,426);
-    ny=clamp(y-native_get(12),100,720)*16;
-    dx=(nx-native_get(0))*16; dy=ny-native_get(1);
-    elapsed=clamp(now-native_load(140032),1000,250000);
-    changed=dx!=0 or dy!=0;
-    changed ? true -> (
-      wake=wake_solid_range(fluid_n(),boat_n());
-      a=native_set(0,nx); b=native_set(1,ny);
-      u=native_set(28,drag_velocity(dx,elapsed));
-      v=native_set(2,drag_velocity(dy,elapsed));
-      t=native_store(140033,now);
-      sample=native_store(140032,now);
-      sync_solids()
-    ) | false -> (
-      stale=now-native_load(140033)>100000;
-      stale ? true -> (
-        u=native_set(28,0); native_set(2,0)
-      ) | false -> 0
-    )
-  ) | false -> 0;
-  cancel=phase==3 and native_get(3)==1 ? true -> (
-    u=native_set(28,0); native_set(2,0)
-  ) | false -> 0;
-  release=phase==1 or phase==3 ? true -> native_set(3,0) | false -> 0;
-  0
+  phase==0 ? true -> (
+    y<44 and x>=336 ? true -> lab_spawn() | false -> (
+      y>=44 and y<88 and x>=336 ? true -> (a=native_set(15,(native_get(15)+1)%3); lab_reset()) | false -> lab_down(x,y)))
+  | false -> (native_get(3)==0 ? true -> 0 | false -> (
+    phase==2 ? true -> lab_move(x,y) | false -> (phase==1 ? true -> (a2=lab_move(x,y); lab_up(0)) | false -> lab_up(1))))
 glyph(c:I) = c ?
   48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
   51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
@@ -60,30 +91,38 @@ letter(c:I,x:I,y:I,s:I,col:I) =
   mask=glyph(c);
   fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
     true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
-num(n:I,x:I,y:I) =
-  v=clamp(n,0,99999);
+show_num(n:I,x:I,y:I) =
+  v=wnClamp(n,0,99999);
   fold(0,0..4,(_,i) -> (
     d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
     letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
 
-draw_particle(i:I) = particle_idle(i)==1 ? true -> 0 | false -> paint_particle(i)
-paint_particle(i:I) =
-  colour=i<air_n() ? true -> rgba(170,202,225) | false -> (
-    i<fluid_n() ? true -> rgba(60,196,240) | false -> rgba(244,178,91));
-  native_fill(clamp(px(i)//16,0,509),clamp(py(i)//16,0,893),3,3,colour)
+
+lab_draw(j:I) =
+  ph=ld(wnPH(),j);
+  ph==3 ? true -> 0 | false -> (
+    idle=ld(wnREST(),j)>=wnTr();
+    ph<=1 and idle ? true -> 0 | false -> (
+      sz=wnMax(2,lab_scale()//2);
+      xx=wnClamp(lab_sx(ld(wnX(),j))-sz//2,0,512-sz);
+      yy=wnClamp(lab_sy(ld(wnY(),j))-sz//2,88,896-sz);
+      co=ph==2 ? true -> rgba(244,178,91) | false -> (ph==0 ? true -> rgba(170,202,225) | false -> rgba(60,196,240));
+      native_fill(xx,yy,sz,sz,co)))
+lab_count() = fold(0,0..wnN()-1,(a,j) -> ld(wnPH(),j)==3 ? true -> a | false -> a+1)
 ui_frame() =
-  start=native_us(); p=physics(); finish=native_us();
+  start=native_us(); p=wnTick(4); finish=native_us();
   bg=native_clear(rgba(18,30,48));
-  points=fold(0,0..total_n()-1,(_,i) -> draw_particle(i));
+  points=fold(0,0..wnN()-1,(_,j) -> lab_draw(j));
   painted=native_us();
   head=native_fill(0,0,512,88,rgba(13,23,37));
   button=native_fill(336,8,164,36,rgba(39,112,104));
+  sizebtn=native_fill(336,48,164,36,rgba(39,112,104));
   l0=letter(65,345,15,3,4294967295); l1=letter(68,363,15,3,4294967295);
   l2=letter(68,381,15,3,4294967295); l3=letter(76,417,15,3,4294967295);
   l4=letter(79,435,15,3,4294967295); l5=letter(71,453,15,3,4294967295);
-  a=letter(70,18,14,3,4294967295); b=num(native_get(13),40,14);
-  c=letter(85,160,14,3,4294967295); d=num(finish-start,184,14);
-  e=letter(80,18,52,3,4294967295); f=num(total_n(),40,52);
-  g=letter(82,160,52,3,4294967295); h=num(painted-finish,184,52);
-  ac=letter(65,336,52,3,4294967295); an=num(active_count(),358,52);
+  a=letter(70,18,14,3,4294967295); b=show_num(native_get(13),40,14);
+  c=letter(85,160,14,3,4294967295); d=show_num((finish-start)//1000,184,14);
+  e=letter(80,18,52,3,4294967295); f=show_num(lab_count(),40,52);
+  g=letter(65,160,52,3,4294967295); h=show_num(hd(wnHawake()),184,52);
+  ac=letter(78,345,55,3,4294967295); an=show_num(lab_cols(),370,55);
   0
