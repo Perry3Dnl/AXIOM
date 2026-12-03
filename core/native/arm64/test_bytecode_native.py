@@ -97,6 +97,15 @@ q(a:I, n:N) : I = n == 0 ? true -> 1 | false -> r(a + 7, n - 1)''', 'r(5, 6)', 0
     ('seq-siblings', 'h(xs:Seq[I]) : I = fold(0, 0..(len(xs) - 1), (acc, i) -> acc * 10 + xs[i])\n'
                      'f(a:I) : I = (xs = [a, 2]; ys = xs ++ [3]; zs = xs ++ [4, 5]; h(ys) * 100000 + h(zs) + h(xs ++ ys))', 'f(1)', None),
     ('seq-cat2', 'f(a:I) : I = (xs = [a, 2]; ys = [3, a]; zs = ys ++ xs; ws = xs ++ ys; zs[0] * 1000 + ws[3] * 10 + len(zs ++ ws))', 'f(9)', None),
+    # levels of a recursion that make sequences: one arena mark per level, lists kept across a level
+    ('levels-arena', '''w(board:Seq[N], n:N) : N =
+  n == 0 ? true -> board[0] + 2 * board[(len(board) - 1) as N] + len(board)
+  | false -> (
+    s = until(x -> x.i == 3,
+      x -> (ys = [x.i, n]; zs = board ++ [n * 3 + x.i]; r = w(zs, n - 1);
+            {i: x.i + 1, t: x.t + r + ys[0] + ys[1] + zs[(len(zs) - 1) as N]}), {i: 0, t: 0}, 4);
+    s.t)
+f(a:N) : N = w([a], 6)''', 'f(1)', None),
     ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
     ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
                     'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),

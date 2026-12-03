@@ -171,6 +171,7 @@ class Lowered:
         self.flagged = {r for r in f.need_def if r >= f.nparams}
         self.code = from_bytecode(f)
         self.nreg = max([f.nregs] + [r + 1 for r in self.K if isinstance(r, int)])
+        self.by_index = by_index
         self.inline(by_index, inline_ok, sccs, kinds_of)
         self.scalar_replace()
         self.cleanup()
@@ -180,8 +181,11 @@ class Lowered:
         self.invariant = self.recursion_invariants()
         self.self_inline()
         self.loop_release()
+        if self.arena_marks():
+            self.cleanup()
         self.loopstack = False
         self.recursion_loop()
+        self.arena_marks()
         for _ in range(4):
             if not (self.fold_branches() | self.drop_dead()):
                 break
@@ -528,18 +532,34 @@ class Lowered:
                     return
         if sum(F.nslots(self.K[r]) for r in code[sites[0]].a[0]) > 8:
             return
+        allocating = any(i.name in ('SEQ', 'CAT', 'CALLF', 'CALL') for i in code)
+        m0 = None
+        if allocating:
+            # each level's arena space goes back where it returns: the top marked at the entry, put
+            # back before each RET. Marks the level took at the same top are then copies of m0.
+            m0 = self.nreg
+            self.K[m0] = F.I
+            self.nreg += 1
+            out, new = [Ins('MARK', [m0])], {}
+            for k, i in enumerate(code):
+                new[k] = len(out)
+                if i.name == 'RET':
+                    out.append(Ins('RELEASE', [m0]))
+                out.append(i)
+            new[len(code)] = len(out)
+            self.code = [rename(i, lambda r: r, lambda t: new[t]) for i in out]   # into a RET: its RELEASE
+            self.resume = (new[self.resume[0]], self.resume[1])
+            if self.arena_marks():
+                self.cleanup()
+            code = self.code
+            sites = [k for k, i in enumerate(code) if i.name == 'CALLR']
+            if len(sites) != 1 or not self.resume:
+                raise AssertionError('recursion_loop: the call site went away')
         b, live = self.resume
         _, live_out = liveness(code)
         site = sites[0]
         dst = list(code[site].a[0])
         keep = sorted(live_out[site] - set(dst) - self.invariant)
-        allocating = any(i.name in ('SEQ', 'CAT', 'CALLF', 'CALL') for i in code)
-        m0 = None
-        if allocating:
-            m0 = self.nreg
-            self.K[m0] = F.I
-            self.nreg += 1
-            keep = sorted(set(keep) | {m0})
         # recursion invariants: one register each, set once at the entry (no level changes them)
         cache = {}
         for p in sorted(self.invariant):
@@ -559,8 +579,6 @@ class Lowered:
         keep = [r for r in keep if r not in lit]
         out, new = [], {}
         out += [(Ins('MOVE', [q, p]), None) for p, q in cache.items()]
-        if m0 is not None:
-            out.append((Ins('MARK', [m0]), None))
         for k, i in enumerate(code):
             new[k] = len(out)
             if k == site:
@@ -570,8 +588,6 @@ class Lowered:
                     out.append((Ins('MARK', [m0]), None))
                 out.append((Ins('JMP', [b]), None))
             elif i.name == 'RET':
-                if m0 is not None:
-                    out.append((Ins('RELEASE', [m0]), None))
                 out.append((Ins('JEMPTY', [('real', k)]), 'x'))
                 out += [(Ins('MOVE', [dd, r]), None) for dd, r in zip(dst, i.a[0])]
                 out.append((Ins('FPOP', [keep]), None))
@@ -990,6 +1006,100 @@ class Lowered:
             self.resume = (sum(keep[:self.resume[0]]), self.resume[1])
         self.code = compact(self.code, keep)
         return True
+
+    def arena_marks(self):
+        """Where the arena's top is known to equal a register (no sequence made since that register
+        was marked or released to), a MARK is a copy of that register and a RELEASE to it does nothing.
+        A call whose result holds no sequence leaves the top where it was (the callee gives its space
+        back); so does a level of the recursion loop: between FPUSH and its FPOP the level pushed
+        releases to its own mark, which was the top at the FPUSH."""
+        code, K = self.code, self.K
+        n = len(code)
+        by_index = getattr(self, 'by_index', {})
+
+        def keeps_top(i):
+            if i.name in ('SEQ', 'CAT'):
+                return self.K.get(i.a[0]) != F.STK
+            if i.name == 'CALLF':
+                g = by_index.get(i.a[1])
+                return g is not None and not F.has_stk(g.ret)
+            if i.name == 'CALLR':
+                return not F.has_stk(self.f.ret)
+            return i.name not in ('CALL', 'CLOS')
+
+        pushed = [None]                              # the registers equal to the top at FPUSH
+
+        def transfer(k, st):
+            i = code[k]
+            if i.name == 'MARK':
+                return (st - {i.a[0]}) | {i.a[0]}
+            if i.name == 'RELEASE':
+                return st if i.a[0] in st else frozenset({i.a[0]})
+            if i.name == 'FPUSH':
+                here = st & set(i.a[0])
+                pushed[0] = here if pushed[0] is None else pushed[0] & here
+                return st
+            if i.name == 'FPOP':
+                if pushed[0] is None:
+                    return None                        # optimistic: the next round sees it
+                return (st - set(i.a[0])) | pushed[0]
+            if not keeps_top(i):
+                return frozenset()
+            ws = defs(i)
+            return st - set(ws) if ws else st
+
+        for _round in range(8):
+            before = pushed[0]
+            state = [None] * n
+            state[0] = frozenset()
+            work = [0]
+            while work:
+                k = work.pop()
+                out = transfer(k, state[k])
+                if out is None:
+                    continue
+                for t in successors(code, k):
+                    if t >= n:
+                        continue
+                    new = out if state[t] is None else state[t] & out
+                    if new != state[t]:
+                        state[t] = new
+                        work.append(t)
+            if pushed[0] == before:
+                break
+        else:
+            return False
+        changed = False
+        for k, i in enumerate(code):
+            st = state[k]
+            if st is None:
+                continue
+            if i.name == 'MARK':
+                others = sorted(st - {i.a[0]})
+                if i.a[0] in st and not others:
+                    code[k] = Ins('JMP', [k + 1])
+                    changed = True
+                elif others:
+                    code[k] = Ins('MOVE', [i.a[0], others[0]])
+                    changed = True
+            elif i.name == 'RELEASE' and i.a[0] in st:
+                code[k] = Ins('JMP', [k + 1])
+                changed = True
+        if changed and getattr(self, "loopstack", False):
+            self.prune_levels()
+        return changed
+
+    def prune_levels(self):
+        """A value pushed at FPUSH that nothing reads after the FPOP is not pushed."""
+        code = self.code
+        _, live_out = liveness(code)
+        for k, i in enumerate(code):
+            if i.name == 'FPOP':
+                keep = [r for r in i.a[0] if r in live_out[k]]
+                if keep != i.a[0]:
+                    for q, j in enumerate(code):
+                        if j.name in ('FPUSH', 'FPOP'):
+                            code[q] = Ins(j.name, [list(keep)])
 
     def fold_branches(self):
         """Interval facts on the lowered code (literals, x + c, comparisons on each edge, parameter

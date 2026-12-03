@@ -42,6 +42,7 @@ ARENA_BYTES = 1 << 30
 GUARD = 64 << 10
 TOP = -8                          # [x28 - 8]: the arena's top (globals live in the guard below the stack)
 MAX_RANGE = 1 << 28               # the interpreter's largest sequence
+assert 2 * (ARENA_BYTES // 8) <= MAX_RANGE   # two arena lists joined never pass it (CAT checks no length)
 MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
@@ -870,11 +871,18 @@ class Compiler:
                     if fn.home[x][0] == 'm':
                         self.commit(fn, x, r)
 
-    def alloc(self, words_reg):
-        """x16 = the arena's top, claimed for x[words_reg] words (exit 3 when the arena is full)."""
+    def alloc(self, words_reg, words=None, loaded=False):
+        """x16 = the arena's top, claimed for x[words_reg] words, or `words` words when that literal is
+        given (exit 3 when the arena is full). loaded: x16 holds the top already."""
         c = self.c
-        c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)    # ldur x16, [x28, #TOP]
-        c.emit(ADD | (words_reg << 16) | (3 << 10) | (16 << 5) | 17)      # add x17, x16, xw, lsl #3
+        if not loaded:
+            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)    # ldur x16, [x28, #TOP]
+        if words is not None and 8 * words < 4096:
+            c.immediate(17, 16, 8 * words)                                 # add x17, x16, #8 * words
+        else:
+            if words is not None:
+                c.mov(words_reg, words)
+            c.emit(ADD | (words_reg << 16) | (3 << 10) | (16 << 5) | 17)  # add x17, x16, xw, lsl #3
         c.emit(0xD1400000 | ((GUARD >> 12) << 10) | (FLOOR << 5) | 15)   # sub x15, x28, #GUARD
         c.cmp(17, 15)
         c.branch('beyond', 'cond', HI)
@@ -920,16 +928,17 @@ class Compiler:
                 y = S[a[2]]
                 c.mov_r(14, self.src(fn, y[0], 14))
                 c.mov_r(11, self.src(fn, y[1], 11))
+                c.rrr(ADD, 10, 13, 11)                                     # the new length
             else:
-                c.mov(11, len(items))
-            c.rrr(ADD, 10, 13, 11)                                         # the new length
-            c.mov(9, MAX_RANGE); c.cmp(10, 9); c.branch('beyond', 'cond', HI)
+                c.immediate(10, 13, len(items))
+            # No check of the new length against the largest sequence: every list lives in the
+            # arena, so each part has at most ARENA_BYTES / 8 cells and both together fit.
             # xs ends at the arena's top: ys goes right after it, xs's own cells stay as they are
             c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)
             c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 17)          # x17 = xs end
             c.cmp(17, 16)
             c.branch(L + 'copy', 'cond', NE)
-            self.alloc(11)
+            self.alloc(11, None if items is None else len(items), loaded=True)
             c.branch(L + 'tail')
             c.mark(L + 'copy')                                             # otherwise a fresh copy of xs
             self.alloc(10)
