@@ -12,7 +12,7 @@ ui_touch(x:I,y:I,phase:I) =
     d=native_set(2,0); e=native_set(28,0); f=native_set(30,0); 0
   ) | false -> 0;
   move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
-    wake=wake_scene();
+    wake=wake_solid_range(fluid_n(),boat_n());
     a=native_set(0,clamp(x-native_get(11),86,426));
     b=native_set(1,clamp(y-native_get(12),100,720)*16);
     sync_solids()
