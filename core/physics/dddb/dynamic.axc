@@ -3,7 +3,10 @@
 # Grid stores linked lists only, never constrains particle movement.
 # Capacity 13312 particles; position/velocity arrays at 0,13312,26624,39936.
 # Heads 53248, links 60416, forces 73728/87040, wet 100352,
-# sleep 101376, coarse gas/water counts 114688/115136. 131072 words allocated.
+# sleep 101376, coarse gas/water counts 114688/115136.
+# 115584 seed, 116032 integration mask, 116480 traversal mask (448 cells each).
+# 116928..130239 per-particle work flags; 130240 scene idle; 130241 active fluid count.
+# 131072 words allocated. Idle regions retain particle positions and spatial membership.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -73,6 +76,8 @@ init_scene(a:I,w:I,b:I) =
   h=native_set(3,0); l=native_set(16,0);
   tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
   hr=native_set(30,0); lr=native_set(31,0);
+  reset= native_store(130240,0);
+  active_init=native_store(130241,fluid_n());
   f=fold(0,0..fluid_n()-1,(_,i) -> (
     a0=native_store(101376+i,0);
     init_particle(i)));
@@ -92,6 +97,7 @@ pressure_insert(i:I) =
     native_store(base+k,native_load(base+k)+1)
   ) | false -> 0
 rebuild_grid() =
+  clear_seed=fold(0,115584..116031,(_,i) -> native_store(i,0));
   clear_pressure=fold(0,114688..115583,(_,i) -> native_store(i,0));
   a=fold(0,0..7167,(_,i) -> native_store(53248+i,0));
   wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(100352+i,0));
@@ -99,8 +105,27 @@ rebuild_grid() =
     p=native_store(73728+i,0);
     q=native_store(87040+i,0);
     q0=pressure_insert(i);
+    seed_region(i);
     insert_particle(i)));
   0
+# Active cells and a one-cell halo receive complete current forces. The
+# second halo ensures the half-stencil sees pairs even if the outer particle
+# is on the inactive side. Static solids always seed their surroundings.
+seed_region(i:I) =
+  particle_idle(i)==0 ? true -> native_store(115584+coarse_cell(px(i),py(i)),1) | false -> 0
+mask_neighbor(k:I,base:I,n:I) =
+  x=k%16+n%3-1; y=k//16+n//3-1;
+  x>=0 and x<16 and y>=0 and y<28 ? true -> native_load(base+x+16*y) | false -> 0
+expand_mask(src:I,dst:I) = fold(0,0..447,(_,k) -> (
+  found=fold(0,0..8,(a,n) -> a==1 ? true -> 1 | false -> mask_neighbor(k,src,n));
+  native_store(dst+k,found)))
+work_flag(i:I) =
+  k=coarse_cell(px(i),py(i));
+  native_load(116032+k)==1 ? true -> 2 | false -> native_load(116480+k)
+prepare_work() =
+  a=expand_mask(115584,116032);
+  b=expand_mask(116032,116480);
+  fold(0,0..total_n()-1,(_,i) -> native_store(116928+i,work_flag(i)))
 # Original DDDB w numerator, with 2r=128 and denominator 16384.
 contact_units(dx:I,dy:I) =
   d=dx*dx+dy*dy;
@@ -120,8 +145,14 @@ ordered_contact(i:I,j:I) =
     dx=px(i)-px(j); dy=py(i)-py(j);
     w=contact_units(dx,dy);
     w>0 ? true -> (
-      gain=contact_gain(i,j);
-      fx=w*dx*gain; fy=w*dy*gain;
+      # Increase resistance below nominal liquid spacing (80 fixed units).
+      # This is a penalty approximation, not an exact incompressibility solve.
+      liquid=i>=air_n() and j<fluid_n();
+      overlap=liquid ? true -> clamp(w-9984,0,6400) | false -> 0;
+      gain=contact_gain(i,j)+overlap*768//6400;
+      # Deterministic separation for coincident liquid samples only.
+      ddx=liquid and dx==0 and dy==0 ? true -> 16 | false -> dx;
+      fx=w*ddx*gain; fy=w*dy*gain;
       a=add_force(i,fx,fy);
       b=add_force(j,0-fx,0-fy);
       bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
@@ -168,7 +199,7 @@ damp(v:I,divisor:I) =
     loss=clamp(absval(v)//divisor,1,absval(v));
     v<0 ? true -> v+loss | false -> v-loss)
 pressure_value(k:I,gas:I) =
-  gas==1 ? true -> native_load(114688+k)+native_load(115136+k)//2 | false -> native_load(115136+k)
+  gas==1 ? true -> native_load(114688+k)+native_load(115136+k)//2 | false -> (gas==2 ? true -> clamp(native_load(115136+k)-40,0,13312) | false -> native_load(115136+k))
 pressure_x(k:I,gas:I) =
   l=k%16==0 ? true -> pressure_value(k,gas) | false -> pressure_value(k-1,gas);
   r=k%16==15 ? true -> pressure_value(k,gas) | false -> pressure_value(k+1,gas);
@@ -181,26 +212,33 @@ fluid_step(i:I) =
   gas=i<air_n();
   k=coarse_cell(px(i),py(i));
   kind=gas ? true -> 1 | false -> 0;
-  gx=sdiv(pressure_x(k,kind),gas ? true -> 4 | false -> 12);
-  gy=gas ? true -> sdiv(pressure_y(k,kind),4) | false -> 0;
+  gx=sdiv(pressure_x(k,kind),gas ? true -> 4 | false -> 12)+(gas ? true -> 0 | false -> sdiv(pressure_x(k,2),4));
+  gy=gas ? true -> sdiv(pressure_y(k,kind),4) | false -> sdiv(pressure_y(k,2),4);
   mass=particle_mass(i);
-  ax=accel(native_load(73728+i),mass)+gx;
-  ay=accel(native_load(87040+i),mass)+gy+(gas ? true -> 0 | false -> gravity_step());
+  raw_x=accel(native_load(73728+i),mass)+gx;
+  raw_y=accel(native_load(87040+i),mass)+gy+(gas ? true -> 0 | false -> gravity_step());
+  x=px(i); y=py(i);
+  ax=(x==4*16 and raw_x<0) or (x==507*16 and raw_x>0) ? true -> 0 | false -> raw_x;
+  ay=(y==90*16 and raw_y<0) or (y==805*16 and raw_y>0) ? true -> 0 | false -> raw_y;
   old_u=vx(i); old_v=vy(i);
-  quiet=absval(old_u)<=1 and absval(old_v)<=1 and ax==0 and ay==0;
   age=native_load(101376+i);
+  # Hysteresis: quantized residuals must remain small before sleep, and
+  # a larger force wakes immediately. Do not sleep overcrowded water.
+  tolerance=gas ? true -> 0 | false -> (age==12 ? true -> 3 | false -> 2);
+  density_ok=gas or native_load(115136+k)<=48;
+  quiet=absval(old_u)<=2 and absval(old_v)<=2 and absval(ax)<=tolerance and absval(ay)<=tolerance and density_ok;
   next_age=quiet ? true -> clamp(age+1,0,12) | false -> 0;
   mark=native_store(101376+i,next_age);
   next_age==12 ? true -> (
     old_u==0 and old_v==0 ? true -> 0 | false -> (
       a=native_store(26624+i,0); native_store(39936+i,0))
   ) | false -> (
-    x=px(i); y=py(i);
-    u=clamp(damp(old_u,gas ? true -> 8 | false -> 24)+ax,0-64,64);
-    v=clamp(damp(old_v,gas ? true -> 8 | false -> 24)+ay,0-64,64);
+    cap=gas ? true -> 64 | false -> 32;
+    u=clamp(damp(old_u,8)+ax,0-cap,cap);
+    v=clamp(damp(old_v,8)+ay,0-cap,cap);
     nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
-    uu=nx==x+u ? true -> u | false -> sdiv(0-u,2);
-    vv=ny==y+v ? true -> v | false -> sdiv(0-v,2);
+    uu=nx==x+u ? true -> u | false -> (gas ? true -> sdiv(0-u,2) | false -> 0);
+    vv=ny==y+v ? true -> v | false -> (gas ? true -> sdiv(0-v,2) | false -> 0);
     put(i,nx,ny,uu,vv)
   )
 particle_idle(i:I) = i<fluid_n() ? true -> (native_load(101376+i)==12 ? true -> 1 | false -> 0) | false -> 0
@@ -245,18 +283,30 @@ log_turn() =
     p=native_set(21,speed);
     native_set(20,(angle+speed+4096)%4096)
   ) | false -> 0
-physics() =
+wake_scene() = native_store(130240,0)
+active_count() = native_load(130241)
+physics() = native_load(130240)==1 and native_get(3)==0 ? true -> 0 | false -> physics_active()
+physics_active() =
   tick=native_set(27,(native_get(27)+1)%1000000);
   g=rebuild_grid();
-  pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
+  work=prepare_work();
+  pairs=fold(0,0..total_n()-1,(_,i) -> native_load(116928+i)>0 ? true -> scan_particle(i) | false -> 0);
+  bx=native_get(0); by=native_get(1); lx0=native_get(17); ly0=native_get(18); angle0=native_get(20);
   a=body_step(fluid_n(),boat_n(),1,2,native_get(3));
   hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
   rotation=log_turn();
   lx=native_get(16)==1 ? true -> body_horizontal(fluid_n()+boat_n(),256,17,29,31,0) | false -> 0;
   l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,0) | false -> 0;
-  f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
-  sync_solids()
+  active=fold(0,0..fluid_n()-1,(count,i) -> (
+    step=native_load(116928+i)==2 ? true -> fluid_step(i) | false -> 0;
+    count+1-particle_idle(i)));
+  count_save=native_store(130241,active);
+  moved=bx!=native_get(0) or by!=native_get(1) or lx0!=native_get(17) or ly0!=native_get(18) or angle0!=native_get(20);
+  still=not moved and native_get(2)==0 and native_get(28)==0 and native_get(19)==0 and native_get(29)==0 and native_get(21)==0 and native_get(3)==0;
+  idle_save=native_store(130240,active==0 and still ? true -> 1 | false -> 0);
+  moved ? true -> sync_solids() | false -> 0
 spawn_log() =
+  wake=wake_scene();
   seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
   a=native_set(23,seed); b=native_set(16,1);
   c=native_set(17,100+seed%312); d=native_set(18,170*16);
