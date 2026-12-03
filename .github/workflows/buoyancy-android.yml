@@ -1,0 +1,121 @@
+name: AXIOM Buoyancy Lab Android
+on:
+  pull_request:
+    paths:
+      - 'ui/apps/buoyancy/**'
+      - '.github/workflows/buoyancy-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: buoyancy-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute emitted ARM64 instructions and build the native library
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          python3 -m unittest discover -s core/native/android -v
+          python3 core/native/android/direct.py ui/apps/buoyancy/boat.axc --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package native app without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore native-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks ui/apps/buoyancy/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-native.apk
+          sha256sum axiom-native.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-native-android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-native --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-native.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-native -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > native-emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82
+              adb shell getprop ro.product.cpu.abilist | tee native-abis.txt
+              grep -F arm64-v8a native-abis.txt
+              exit 0
+            fi
+            sleep 2
+          done
+          cat native-emulator.log
+          exit 1
+      - name: Exercise the emitted ARM64 app on Android
+        timeout-minutes: 8
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-native.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.buoyancy/android.app.NativeActivity || echo 'am start did not complete'
+          sleep 4
+          adb exec-out screencap -p > boat-before.png
+          adb shell input swipe 350 850 350 1400 600
+          adb exec-out screencap -p > boat-after.png
+          sleep 3
+          adb shell pidof nl.perry3d.axiom.buoyancy
+          adb exec-out screencap -p > boat-released.png
+          ! adb logcat -d -s AXIOM:E | grep -q 'native fault'
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > native-logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' native-logcat.txt | tail -200 || true
+          timeout 10 adb exec-out screencap -p > native-final.png || true
+          timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-buoyancy-android
+          retention-days: 14
+          path: |
+            axiom-native.apk
+            native-*.txt
+            native-*.png
+            native-emulator.log
+            boat-*.png
+  publish:
+    # A direct public download of the exact APK that just passed the emulator checks.
+    needs: native
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-buoyancy-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-buoyancy-android
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-native.apk release/AXIOM-Buoyancy.apk
+          (cd release && sha256sum AXIOM-Buoyancy.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Buoyancy Lab, developer preview. 2D fixed-point hydrostatic strip model, not the DDDB interacting-particle solver. AXIOM code compiled directly to ARM64 machine code; no interpreter, no app Java or C.
+
+          Install AXIOM-Buoyancy.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Buoyancy Lab" before installing a newer build.
+
+          Drag the boat, submerge it, release it. F = displayed frames per second, U = physics microseconds, A = displaced hull area. 60 FPS render cap; 512x896 logical framebuffer.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-Buoyancy.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM Buoyancy Lab preview" --prerelease --notes-file release/NOTES.md
