@@ -1,0 +1,7 @@
+# Project Euler 161
+
+Status: unsolved in AXIOM.
+
+Problem: https://projecteuler.net/problem=161
+
+No implementation or verification workflow yet.
