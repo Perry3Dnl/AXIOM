@@ -1,21 +1,47 @@
 # Android front end. Physics source is core/physics/dddb/dynamic.axc.
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 ui_init() = init_scene(2400,9600,640)
+# Touch velocity in fixed units per nominal 60 Hz simulation step.
+# Keep the last moving sample on immediate release; discard stale throws.
+drag_velocity(delta:I,elapsed:I) = clamp(sdiv(delta*16667,clamp(elapsed,1000,250000)),0-96,96)
 ui_touch(x:I,y:I,phase:I) =
   spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
   bx=native_get(0); boat_y=native_get(1)//16;
+  now=native_us();
   down=phase==0 ? true -> (
     hit=y>=88 and x>=bx-85 and x<=bx+85 and y>=boat_y-10 and y<=boat_y+85;
     a=native_set(3,hit ? true -> 1 | false -> 0);
-    wake=hit ? true -> wake_scene() | false -> 0;
-    b=native_set(11,x-bx); c=native_set(12,y-boat_y);
-    d=native_set(2,0); e=native_set(28,0); f=native_set(30,0); 0
+    hit ? true -> (
+      wake=wake_scene();
+      b=native_set(11,x-bx); c=native_set(12,y-boat_y);
+      d=native_set(2,0); e=native_set(28,0); f=native_set(30,0);
+      t=native_store(140032,now);
+      native_store(140033,now)
+    ) | false -> 0
   ) | false -> 0;
   move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
-    wake=wake_solid_range(fluid_n(),boat_n());
-    a=native_set(0,clamp(x-native_get(11),86,426));
-    b=native_set(1,clamp(y-native_get(12),100,720)*16);
-    sync_solids()
+    nx=clamp(x-native_get(11),86,426);
+    ny=clamp(y-native_get(12),100,720)*16;
+    dx=(nx-native_get(0))*16; dy=ny-native_get(1);
+    elapsed=clamp(now-native_load(140032),1000,250000);
+    changed=dx!=0 or dy!=0;
+    changed ? true -> (
+      wake=wake_solid_range(fluid_n(),boat_n());
+      a=native_set(0,nx); b=native_set(1,ny);
+      u=native_set(28,drag_velocity(dx,elapsed));
+      v=native_set(2,drag_velocity(dy,elapsed));
+      t=native_store(140033,now);
+      sample=native_store(140032,now);
+      sync_solids()
+    ) | false -> (
+      stale=now-native_load(140033)>100000;
+      stale ? true -> (
+        u=native_set(28,0); native_set(2,0)
+      ) | false -> 0
+    )
+  ) | false -> 0;
+  cancel=phase==3 and native_get(3)==1 ? true -> (
+    u=native_set(28,0); native_set(2,0)
   ) | false -> 0;
   release=phase==1 or phase==3 ? true -> native_set(3,0) | false -> 0;
   0
