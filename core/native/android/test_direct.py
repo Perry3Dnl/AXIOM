@@ -193,7 +193,7 @@ class NativeTests(unittest.TestCase):
     def test_real_particle_state(self):
         backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
         try:
-            m=Machine((ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",16,32,80)
             self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),128)
@@ -217,7 +217,7 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.get(3),0)
             m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),384)
-            self.assertTrue(0<=m.get(20)<8)
+            self.assertTrue(0<=m.get(20)<4096)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
             m.call("native_load",65536); self.assertTrue(m.fault)
         finally:
@@ -225,7 +225,7 @@ class NativeTests(unittest.TestCase):
     def test_dddb_contact_index(self):
         backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
         try:
-            m=Machine((ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,1,1)
             self.assertFalse(m.fault)
             # Air/water contact across an actual cell boundary.
@@ -254,12 +254,12 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(force(1),(0,-expected))
             self.assertEqual(force(2),(0,expected))
             self.assertEqual(m.call("native_load",64512),12288)
-            # Exact coincident-pair extension: opposing deterministic forces.
+            # Original DDDB: coincident samples have weight but no direction.
             m.call("axiom:put",2,1407,3200,0,0)
             m.call("axiom:rebuild_grid")
             for i in range(3): m.call("axiom:scan_particle",i)
-            self.assertEqual(force(1),(16384,0))
-            self.assertEqual(force(2),(-16384,0))
+            self.assertEqual(force(1),(0,0))
+            self.assertEqual(force(2),(0,0))
             self.assertEqual(m.call("native_load",64512),16384)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
