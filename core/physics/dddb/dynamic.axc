@@ -2,6 +2,7 @@
 # Contact cutoff 128 units; exact squared-distance weight numerator.
 # Grid stores linked lists only, never constrains particle movement.
 # 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words, 1024 solid-only wet-weight words.
+# 65536..73727 fluid sleep ages; 73728..81919 gas-water overlap weights.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -47,8 +48,8 @@ gravity_step() = 3
 # Initial grid spacing differs by medium. No decorative layer.
 init_particle(i:I) =
   i<air_n() ? true -> (
-    x=8+i%80*6; y=96+i//80*11;
-    put(i,x*16,y*16,(i*37%97)-48,(i*53%97)-48)
+    x=5+i%80*6+(i//80)%2*3; y=96+i//80*8;
+    put(i,x*16,y*16,(i*37%25)-12,(i*53%25)-12)
   ) | false -> (
     j=i-air_n(); x=8+j%80*6; y=450+j//80*5;
     put(i,x*16,y*16,0,0)
@@ -69,7 +70,9 @@ init_scene(a:I,w:I,b:I) =
   h=native_set(3,0); l=native_set(16,0);
   tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
   hr=native_set(30,0); lr=native_set(31,0);
-  f=fold(0,0..fluid_n()-1,(_,i) -> init_particle(i));
+  f=fold(0,0..fluid_n()-1,(_,i) -> (
+    a0=native_store(65536+i,0);
+    init_particle(i)));
   sync_solids()
 # Packed cell word: count*16384 + first particle index+1.
 # Links use index+1; zero is the end sentinel.
@@ -83,6 +86,7 @@ rebuild_grid() =
   wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(64512+i,0));
   b=fold(0,0..total_n()-1,(_,i) -> (
     p=native_store(48128+i,0);
+    gas_clear=i<air_n() ? true -> native_store(73728+i,0) | false -> 0;
     q=native_store(56320+i,0);
     insert_particle(i)));
   0
@@ -107,6 +111,15 @@ pair_contact(i:I,j:I) =
       fx=w*dx*gain; fy=w*dy*gain;
       a=add_force(i,fx,fy);
       b=add_force(j,0-fx,0-fy);
+      bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
+        slot=73728+i;
+        a0=native_store(slot,native_load(slot)+w);
+        # Reciprocal density lift in common force units. One fully weighted
+        # packet displaces nominal water mass; cap each pair, not total.
+        lift=w*50271495//16384;
+        reaction=add_force(j,0,lift);
+        add_force(i,0,0-lift)
+      ) | false -> 0;
       wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
         slot=64512+j-fluid_n();
         native_store(slot,native_load(slot)+w)
@@ -129,21 +142,38 @@ scan_particle(i:I) =
     xx=cx+n%3-1; yy=cy+n//3-1;
     xx>=0 and xx<64 and yy>=0 and yy<112 ? true -> scan_cell(i,xx+64*yy) | false -> 0))
 # Each contact is evaluated once; positions remain frozen until all pairs finish.
+# Coarse gas packets represent bulk air, not molecules. Background gas
+# pressure balances gas weight in this small chamber; no thermal energy input.
+# Dry gas retains local contact pressure. Submerged gas gets reciprocal lift
+# from actual water contacts. Sleeping is conservative: contact forces still
+# recomputed each tick and a net acceleration immediately wakes a packet.
+damp(v:I,divisor:I) =
+  v==0 ? true -> 0 | false -> (
+    loss=clamp(absval(v)//divisor,1,absval(v));
+    v<0 ? true -> v+loss | false -> v-loss)
 fluid_step(i:I) =
   gas=i<air_n();
-  x=px(i); y=py(i);
-  # Shared gravity, with driven thermal gas motion as an explicit approximation.
-  gravity=gravity_step();
-  heat=gas ? true -> ((i*17+native_get(27)*13)%31-15) | false -> 0;
-  heat_y=gas ? true -> ((i*11+native_get(27)*17)%31-15) | false -> 0;
   mass=particle_mass(i);
-  cap=gas ? true -> 192 | false -> 64;
-  u=clamp(vx(i)+accel(native_load(48128+i),mass)+heat-sdiv(vx(i),gas ? true -> 96 | false -> 12),0-cap,cap);
-  v=clamp(vy(i)+accel(native_load(56320+i),mass)+gravity+heat_y-sdiv(vy(i),gas ? true -> 96 | false -> 12),0-cap,cap);
-  nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
-  uu=nx==x+u ? true -> u | false -> 0-u;
-  vv=ny==y+v ? true -> v | false -> 0-v;
-  put(i,nx,ny,uu,vv)
+  ax=accel(native_load(48128+i),mass);
+  ay=accel(native_load(56320+i),mass)+(gas ? true -> 0 | false -> gravity_step());
+  old_u=vx(i); old_v=vy(i);
+  quiet=absval(old_u)<=1 and absval(old_v)<=1 and ax==0 and ay==0;
+  age=native_load(65536+i);
+  next_age=quiet ? true -> clamp(age+1,0,12) | false -> 0;
+  mark=native_store(65536+i,next_age);
+  next_age==12 ? true -> (
+    old_u==0 and old_v==0 ? true -> 0 | false -> (
+      a=native_store(16384+i,0); native_store(24576+i,0))
+  ) | false -> (
+    x=px(i); y=py(i);
+    u=clamp(damp(old_u,gas ? true -> 8 | false -> 12)+ax,0-64,64);
+    v=clamp(damp(old_v,gas ? true -> 8 | false -> 12)+ay,0-64,64);
+    nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
+    uu=nx==x+u ? true -> u | false -> sdiv(0-u,2);
+    vv=ny==y+v ? true -> v | false -> sdiv(0-v,2);
+    put(i,nx,ny,uu,vv)
+  )
+sleeping_count() = fold(0,0..fluid_n()-1,(a,i) -> a+(native_load(65536+i)==12 ? true -> 1 | false -> 0))
 # Rigid translation aggregates actual contact forces and weighted water displacement.
 # Equal nominal packet volume, material mass and shared scaled gravity.
 # Full exact DDDB drag and physical unit mapping remain separate benchmark work.
