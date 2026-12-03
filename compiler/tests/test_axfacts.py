@@ -46,6 +46,14 @@ wide(n:N) : N = sum(scatter([3 | i <- 0..n], 1..n, (t, i) -> 0..n by i, (old, i)
 main = >Out enc(Json, [odd(1000), bytes(10), wide(10)])
 '''
 
+COUNT = '''
+steps(n:N) : N =
+  need n >= 1 !Range;
+  s = until(x -> x.i == n, x -> {i: x.i + 1, t: x.t + x.i}, {i: 0, t: 0}, n + 1);
+  s.t
+main = >Out enc(Dec, steps(10))
+'''
+
 
 def main():
     with tempfile.TemporaryDirectory() as d:
@@ -63,6 +71,21 @@ def main():
     check('sieve: isqrt interval [1, 3037000499] after need r>0', bool(seen))
     check('sieve: liveness present', bool(odd and odd['live_out']))
     check('sieve: calls its scatter step', bool(odd and odd['calls']))
+    # Loop counters: the hidden step counter of until starts at 0, stops when it equals the step limit
+    # (an equality exit) and grows by 1, so it never passes the limit and its + 1 cannot overflow.
+    # The limit n + 1 itself stays checked (n may be the largest N).
+    with tempfile.TemporaryDirectory() as d:
+        data = compile_src(COUNT.strip(), Path(d), 'count')
+    funcs, consts, _ = axfacts.decode(data)
+    native = axfacts.Analysis(funcs, consts).run()
+    axfacts.Ranges(native, consts).run()
+    f = max(native, key=lambda g: len(g.ins))
+    adds = [k for k, (at, e, a) in enumerate(f.ins) if e['name'] == 'ADD']
+    eq = [k for k, (at, e, a) in enumerate(f.ins) if e['name'] == 'EQ']
+    counter = [k for k in adds if eq and k > eq[-1]]
+    check('loop counter: step counter + 1 proven', bool(counter) and all(k in f.safe for k in counter),
+          f'adds {adds} safe {sorted(f.safe)}')
+    check('loop counter: the limit n + 1 checked', adds and adds[0] not in f.safe, f'adds {adds}')
     print('ALL PASS' if not failures else f'{len(failures)} FAILED: ' + ', '.join(failures))
     return 1 if failures else 0
 

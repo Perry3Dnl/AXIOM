@@ -1,0 +1,333 @@
+"""bytecode_native.py against the interpreter: targeted programs and random integer programs.
+
+Every program is compiled by compiler/axc.py, run by the interpreter (axiom-host) and, as a direct
+ARM64 executable, natively (on ARM64, or under qemu-aarch64 elsewhere). The rule, for each run:
+- native exit 0: the interpreter succeeded with exactly the same output;
+- native exit 1 (AXIOM failure): the interpreter failed too;
+- native exit 3 (exact result beyond int64 or the native stack): allowed, never a wrong number;
+  targeted programs say when they expect it.
+Usage: python3 core/native/arm64/test_bytecode_native.py [axiom-host] [--fuzz N] [--seed S]
+"""
+import os
+from pathlib import Path
+import platform
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / 'compiler' / 'tests'))
+import bytecode_native  # noqa: E402
+import direct  # noqa: E402
+from test_native import gen_expr, NQUEENS, NQUEENS_UNTIL  # noqa: E402
+
+NQ = (ROOT / 'benchmarks' / 'nqueens' / 'nqueens.axc').read_text(encoding='utf-8')
+BIG = (1 << 63) - 1
+
+# (name, source without main, expression, expected native exit or None for "as the interpreter")
+TARGETED = [
+    ('table-fill-grow', 'f(n:N) : I = (need n>=1 !Range; t=[i*3-7 | i<-0..n-1]; t[n-1]+len(t))', 'f(300)', 0),
+    ('table-scatter', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->i*3-7); sum(t))', 'f(100)', 0),
+    ('table-alias', 'f(n:N) : I = (need n>=2 !Range; t=[i+1 | i<-0..n-1]; u=scatter(t,0..n-1,(t,i)->[i],(v,i)->v+10); t[0]*1000+u[0]*10+t[n-1])', 'f(20)', 0),
+    ('table-return-borrow', 'make(n:N) : Seq[I] = [i*3-7 | i<-0..n]\nget(t:Seq[I],i:N) : I = t[i]\nf(n:N) : I = (t=make(n); get(t,n)+len(t))', 'f(40)', 0),
+    ('table-borrow-range', 'mk(n:N) : Seq[I] = [k*k | k <- 0..n-1]\nf(n:N) : I = (t=mk(n); fold(0, 0..n-1, (a,k) -> a*7+t[k] % 1003))', 'f(100)', 3),
+    ('main-record', 'f(n:N) = {a: n+1, b: n*2, c: n>3}', 'f(5).b', None),
+    ('isqrt-max', 'f(n:N) : N = isqrt(n)', 'f(9223372036854775807)', 0),
+    ('isqrt-square-edge', 'f(n:N) : N = isqrt(n)', 'f(9223372030926249000)', 0),
+    ('isqrt-sum', 'f(n:N) : N = fold(0, 0..n, (a,k) -> a + isqrt(k*k+k) + isqrt(k*k))', 'f(3000)', 0),
+    ('fold-big-constant', 'f(b:N) : I = b == 63 ? true -> 0 - shl(1,63) | false -> shl(1,b)', 'f(63)', 0),
+    # lowering.table_compact: a loop carrying one table while making garbage
+    ('compact-fold-new-table', 'step(o:Seq[I], g:I) : Seq[I] = (t = [o[i as N]*g+1 | i <- 0..len(o)-1]; [t[i as N] % 1000 + i | i <- 0..len(o)-1])\nf1(n:N) : I = (r = fold([i+1 | i <- 0..4], 0..n, (o,g) -> step(o, g)); r[4] - r[0])', 'f1(3000)', 0),
+    ('compact-append-garbage', 'f2(n:N) : I = (r = fold([0], 1..n, (o,g) -> (junk = [g, g+1, g+2]; o ++ [junk[1]])); len(r) * 1000 + r[(len(r)-1) as N])', 'f2(5000)', 0),
+    ('compact-scatter-garbage', 'f3(n:N) : I = (t = scatter([0 | i <- 0..99], 0..n, (t,j) -> (junk = [j, j+1]; [junk[1] % 100]), (v,j) -> v+1); sum(t))', 'f3(20000)', 0),
+    # lowering.prove_bounds: proven indexes lose their check, the rest keep it
+    ('bounds-loop', 'f(n:N) : I = (t = [k*k | k <- 0..n]; fold(0, 0..n, (a,k) -> a + t[k]))', 'f(500)', 0),
+    ('bounds-off-by-one', 'f(n:N) : I = (t = [k | k <- 0..n]; fold(0, 0..n+1, (a,k) -> a + t[k]))', 'f(10)', 1),
+    ('bounds-other-table', 'f(n:N) : I = (t = [k | k <- 0..n]; u = [k | k <- 0..2]; fold(0, 0..n, (a,k) -> a + t[k] + u[k]))', 'f(10)', 1),
+    ('bounds-after-push', 'f(n:N) : I = (t = [k | k <- 0..n]; u = scatter(t, 0..2, (t,j) -> [j], (v,j) -> v+1); fold(0, 0..n+1, (a,k) -> a + u[k]))', 'f(10)', 1),
+    ('table-oob', 'f(n:N) : I = (t=[i | i<-0..n]; t[n+1])', 'f(8)', 1),
+    ('nqmirror', NQ, 'nqmirror(9)', None),
+    ('nqmirror-1', NQ, 'nqmirror(1)', None),
+    ('nqmirror-0', NQ, 'nqmirror(0)', None),
+    ('nqueens-recursive', NQUEENS, 'nqueens(8)', None),
+    ('nqueens-until', NQUEENS_UNTIL, 'nqu(7)', None),
+    # a recursive call's first steps copied into the caller, the callee resumed at its loop with many
+    # live values (more than eight: some on the stack)
+    ('resume-wide', '''w(a:I, b:I, c:I, d:I, e:I, f:I, g:I, h:I, n:I) : I =
+  n <= 0 ? true -> a - b + c * d - e + f - g + h | false -> (
+    s = until(x -> x.i == 3, x -> {i: x.i + 1, t: x.t + w(a + x.i, b, c - 1, d, e + 2, f, g, h - x.t % 7, n - 1)},
+      {i: 0, t: 0}, 10);
+    s.t + a * 3 - h)''', 'w(1, 2, 3, 4, 5, 6, 7, 8, 5)', 0),
+    ('resume-fail', '''v(n:N, k:I) : I =
+  n == 0 ? true -> (need k < 3 !Range; k) | false -> (
+    s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + v(n - 1, k + 1)}, {i: 0, t: 0}, 5);
+    s.t)''', 'v(4, 0)', 1),
+    # recursion invariants in global words: re-entered with other values through another function
+    ('invariant-reenter', '''r(a:I, n:N) : I =
+  n == 0 ? true -> a | false -> (
+    s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + r(a, n - 1) * 3 + q(a, n - 1)}, {i: 0, t: 0}, 5);
+    s.t - a)
+q(a:I, n:N) : I = n == 0 ? true -> 1 | false -> r(a + 7, n - 1)''', 'r(5, 6)', 0),
+    # the recursion as a loop with pushed levels: deep (100000 levels) and correct
+    ('levels-deep', '''d(n:N) : N =
+  n == 0 ? true -> 1 | false -> (
+    s = until(x -> x.i == 1, x -> {i: x.i + 1, t: x.t + d(n - 1) + n % 3}, {i: 0, t: 0}, 3);
+    s.t)''', 'd(100000)', 0),
+    ('add-edge', 'f(a:I, b:I) : I = a + b', f'f({BIG - 1}, 1)', None),
+    # loop counters: x <= b at the start and the exit x == b prove x + 1 fits; without that it stays checked
+    ('counter-to-max', 'f(a:I, b:I) : I = (need a <= b !Range; until(x -> x == b, x -> x + 1, a, 100))',
+     f'f({BIG - 3}, {BIG})', 0),
+    ('counter-unproven', 'f(a:I, b:I) : I = until(x -> x == b, x -> x + 1, a, 100)', f'f({BIG - 3}, {BIG})', 0),
+    ('counter-above', 'f(a:I, b:I) : I = until(x -> x == b, x -> x + 1, a, 100)', f'f({BIG - 1}, 5)', 3),
+    ('add-over', 'f(a:I, b:I) : I = a + b', f'f({BIG}, 1)', 3),
+    ('sub-min', 'f(a:I, b:I) : I = a - b', f'f(0 - {BIG}, 1)', None),
+    ('sub-over', 'f(a:I, b:I) : I = a - b', f'f(0 - {BIG}, 2)', 3),
+    ('mul-over', 'f(a:I, b:I) : I = a * b', 'f(4294967296, 4294967296)', 3),
+    ('mul-neg', 'f(a:I, b:I) : I = a * b', 'f(0 - 4294967296, 2147483648)', None),
+    ('neg-min', 'f(a:I) : I = 0 - a', f'f(0 - {BIG} - 1)', 3),
+    ('div-euclid', 'f(a:I, b:I) : I = a // b * 1000 + a % b', 'f(0 - 7, 2)', None),
+    ('div-euclid-negb', 'f(a:I, b:I) : I = a // b * 1000 + a % b', 'f(0 - 7, 0 - 2)', None),
+    ('div-zero', 'f(a:I, b:I) : I = a // b', 'f(7, 0)', 1),
+    ('div-min', 'f(a:I, b:I) : I = a // b', f'f(0 - {BIG} - 1, 0 - 1)', 3),
+    ('mod-min', 'f(a:I, b:I) : I = a % b', f'f(0 - {BIG} - 1, 0 - 1)', None),
+    ('shl-edge', 'f(a:I, k:N) : I = shl(a, k)', 'f(1, 62)', None),
+    ('shl-over', 'f(a:I, k:N) : I = shl(a, k)', 'f(1, 63)', 3),
+    ('shl-negone', 'f(a:I, k:N) : I = shl(a, k)', 'f(0 - 1, 63)', 3),
+    ('shl-zero', 'f(a:I, k:N) : I = shl(a, k)', 'f(0, 1000)', None),
+    ('shr-far', 'f(a:I, k:N) : I = shr(a, k)', 'f(0 - 5, 1000)', None),
+    ('shr-neg', 'f(a:I, k:N) : I = shr(a, k)', 'f(0 - 5, 1)', None),
+    ('need-fails', 'f(a:I) : I = (need a > 3 !Range; a)', 'f(2)', 1),
+    ('bitlen', 'f(a:N) : N = bitlen(a)', f'f({BIG})', None),
+    ('deep-recursion', 'f(n:N, acc:N) : N = n == 0 ? true -> acc | false -> f(n - 1, acc + 1)', 'f(100000, 0)', 0),
+    ('records', 'g(r:{a: I, b: I}) : I = r.a * 10 + r.b\nf(x:I) : I = g({a: x, b: x + 1}) + g({b: 1, a: 2})', 'f(4)', None),
+    ('nqsym', NQ, 'nqsym(9)', None),
+    ('nqsym-small', NQ, 'nqsym(5)', None),
+    ('range-fold', 'f(n:I) : I = fold(0, 1..n, (acc, i) -> acc + i * i)', 'f(100)', None),
+    ('range-step', 'f(a:I, b:I) : I = fold(0, a..b by 7, (acc, i) -> acc * 3 + i)', 'f(0 - 20, 30)', None),
+    ('range-empty', 'f(a:I, b:I) : I = fold(5, a..b, (acc, i) -> acc + i)', 'f(10, 3)', None),
+    ('range-index', 'f(a:I, i:N) : I = (a..(a + 100) by 3)[i]', 'f(0 - 7, 20)', None),
+    ('range-oob', 'f(a:I, i:N) : I = (a..(a + 100) by 3)[i]', 'f(0 - 7, 40)', 1),
+    ('seq-build', 'g(xs:Seq[I], k:N) : I = k == 0 ? true -> xs[0] * 1000 + len(xs) | false -> g(xs ++ [k * k], k - 1)\n'
+                  'f(n:N) : I = g([7], n)', 'f(30)', None),
+    ('seq-siblings', 'h(xs:Seq[I]) : I = fold(0, 0..(len(xs) - 1), (acc, i) -> acc * 10 + xs[i])\n'
+                     'f(a:I) : I = (xs = [a, 2]; ys = xs ++ [3]; zs = xs ++ [4, 5]; h(ys) * 100000 + h(zs) + h(xs ++ ys))', 'f(1)', None),
+    ('seq-cat2', 'f(a:I) : I = (xs = [a, 2]; ys = [3, a]; zs = ys ++ xs; ws = xs ++ ys; zs[0] * 1000 + ws[3] * 10 + len(zs ++ ws))', 'f(9)', None),
+    # levels of a recursion that make sequences: one arena mark per level, lists kept across a level
+    ('levels-arena', '''w(board:Seq[N], n:N) : N =
+  n == 0 ? true -> board[0] + 2 * board[(len(board) - 1) as N] + len(board)
+  | false -> (
+    s = until(x -> x.i == 3,
+      x -> (ys = [x.i, n]; zs = board ++ [n * 3 + x.i]; r = w(zs, n - 1);
+            {i: x.i + 1, t: x.t + r + ys[0] + ys[1] + zs[(len(zs) - 1) as N]}), {i: 0, t: 0}, 4);
+    s.t)
+f(a:N) : N = w([a], 6)''', 'f(1)', None),
+    # the list handed to the recursion does not end at the arena's top (another list was made after
+    # it): it is copied there once, and the appends of every level then work in place
+    ('levels-arena-tip', '''w(board:Seq[N], n:N) : N =
+  n == 0 ? true -> board[0] + 2 * board[(len(board) - 1) as N] + len(board)
+  | false -> (
+    s = until(x -> x.i == 3,
+      x -> (zs = board ++ [n * 3 + x.i]; r = w(zs, n - 1);
+            {i: x.i + 1, t: x.t + r + zs[(len(zs) - 1) as N]}), {i: 0, t: 0}, 4);
+    s.t)
+f(a:N) : N = (xs = [a, a + 1]; ys = [a + 2, a + 3, a + 4]; w(xs, 5) + ys[2] + xs[1])''', 'f(1)', None),
+    # the step counter of until counts down from its limit (the limit is N)
+    ('fuel-short', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(3)', None),
+    ('fuel-enough', 'f(a:N) : I = until(x -> x > 5, x -> x + 1, 0, a)', 'f(7)', None),
+    # ... also in the levels of a recursion: each level's count starts from its own limit
+    ('fuel-levels', '''g(mask:N, free0:N, rows:N) : N =
+  rows == 1 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1), total: x.total + g(mask, mask, rows - 1)},
+      {free: free0, total: 0}, rows);
+    s.total)
+h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(3)', None),
+    ('fuel-levels-short', '''g(mask:N, free0:N, rows:N) : N =
+  rows == 1 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    need rows > 1 !Range;
+    s = until(x -> x.free == 0,
+      x -> {free: band(x.free, x.free - 1), total: x.total + g(mask, mask, rows - 1)},
+      {free: free0, total: 0}, rows);
+    s.total)
+h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
+    ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
+    ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
+                    'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),
+]
+
+
+# Programs reading their integers from input: (name, source, main, input, expected native exit)
+READ3 = ('main = (n = dec(Dec, @In.line); w = dec(Dec, @In.line);\n'
+         '  >Out enc(Dec, f(n as N, w)))')
+INPUTS = [
+    ('in-plain', 'f(n:N, w:I) : I = n*w-1', READ3, b'6\n-7\n', 0),
+    ('in-zeros', 'f(n:N, w:I) : I = n*w-1', READ3, b'007\n-0\n', 0),
+    ('in-no-newline', 'f(n:N, w:I) : I = n*w-1', READ3, b'5\n9', 0),
+    ('in-min', 'f(n:N, w:I) : I = w+n', READ3, b'0\n-9223372036854775808\n', 0),
+    ('in-negative-as-N', 'f(n:N, w:I) : I = n', READ3, b'-3\n1\n', 1),
+    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 3),
+    ('in-crlf', 'f(n:N, w:I) : I = n*w', READ3, b'3\r\n4\r\n', 0),
+    ('in-cr-inside', 'f(n:N, w:I) : I = n*w', READ3, b'3\r5\n4\n', None),
+    ('in-big', 'f(n:N, w:I) : I = n', READ3, b'9223372036854775808\n1\n', 3),
+    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 3),
+    ('in-table', 'f(n:N, w:I) : I = (t = [k*w | k <- 0..n]; t[n] + len(t))', READ3, b'50\n3\n', 0),
+]
+
+
+def runner():
+    if platform.machine().lower() in ('aarch64', 'arm64'):
+        return []
+    q = shutil.which('qemu-aarch64')
+    if not q:
+        raise SystemExit('Use a native ARM64 runner, or install qemu-aarch64')
+    return [q]
+
+
+class Checker:
+    def __init__(self, host, work):
+        self.host, self.work, self.q = host, Path(work), runner()
+        self.fails = 0
+        self.count = {'pass': 0, 'beyond': 0, 'failure': 0, 'rejected': 0}
+
+    def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
+        p = self.work / 'p.axc'
+        p.write_text(src + '\n' + (main or f'main = >Out enc(Dec, {expr})') + '\n', encoding='utf-8')
+        prog = self.work / 'p.axiom'
+        r = subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(p), '-o', str(prog)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return self.bad(name, 'axc: ' + r.stderr.strip()[:300])
+        try:
+            image = bytecode_native.compile_program(prog.read_bytes())
+        except direct.CompileError as e:
+            if reject_ok:
+                self.count['rejected'] += 1
+                return True
+            return self.bad(name, f'rejected: {e}')
+        exe = self.work / 'p.elf'
+        exe.write_bytes(image)
+        exe.chmod(0o755)
+        a = subprocess.run([self.host, str(prog)], capture_output=True, timeout=120, input=stdin)
+        b = subprocess.run(self.q + [str(exe)], capture_output=True, timeout=120, input=stdin,
+                           env=dict(os.environ, PATH=str(self.work / 'empty')))
+        if b'F_RESOURCE_LIMIT' in a.stderr and want in (None, b.returncode):
+            # the interpreter's own environmental limit (its measured C stack): not compared
+            self.count['env-limit'] = self.count.get('env-limit', 0) + 1
+            return True
+        if b.returncode == 0:
+            ok = a.returncode == 0 and a.stdout == b.stdout
+            self.count['pass'] += ok
+        elif b.returncode == 1:
+            ok = a.returncode != 0 and b'failure' in b.stderr
+            self.count['failure'] += ok
+        elif b.returncode == 3:
+            ok = b'beyond' in b.stderr
+            self.count['beyond'] += ok
+            if a.returncode == 0:
+                # allowed (an intermediate or the result needs more than int64), listed for review
+                self.count['beyond-interp-ok'] = self.count.get('beyond-interp-ok', 0) + 1
+                v = a.stdout.strip()
+                big = any(len(w) >= 19 for w in re.findall(r'\d+', src + expr))   # a literal near or past int64
+                if v.lstrip(b'-').isdigit() and abs(int(v)) < 1 << 40 and not big and 'shl' not in src and '*' not in src:
+                    self.bad(name, f'beyond on a program with small values: {expr} -> {v!r}')
+        else:
+            ok = False
+        if want is not None and b.returncode != want:
+            ok = False
+        if not ok:
+            return self.bad(name, f'{expr}\n      interpreted {(a.returncode, a.stdout, a.stderr[:200])!r}\n'
+                                  f'      native {(b.returncode, b.stdout, b.stderr[:200])!r}')
+        return True
+
+    def bad(self, name, why):
+        self.fails += 1
+        print(f'FAIL {name}: {why}')
+        return False
+
+
+def gen_program(rng):
+    """Random integer functions (plain, recursive-free calls, until with a record state) and one call."""
+    defs, callables = [], []
+    for k in range(rng.randrange(2, 6)):
+        n = rng.randrange(1, 4)
+        params = ', '.join(f'p{i}:I' for i in range(n))
+        r = rng.random()
+        if r < 0.55 or not callables:
+            body = gen_expr(rng, 4, n, callables)
+        elif r < 0.75:      # a fold over a range: closure, range, loop
+            lo = f'p0 % 5 - {rng.randrange(3)}'
+            hi = f'p0 % 5 + {rng.randrange(1, 30)}'
+            step = rng.choice(['', ' by 3'])
+            lam = gen_expr(rng, 3, ['acc', 'i'] + [f'p{j}' for j in range(n)], callables)
+            body = f'fold({gen_expr(rng, 2, n, [])}, ({lo})..({hi}){step}, (acc, i) -> {lam})'
+        else:
+            upd = gen_expr(rng, 3, ['s.a', 's.k'] + [f'p{j}' for j in range(n)], callables)
+            body = (f'(st = until(s -> s.k >= 12 or s.a > 1000000, s -> {{a: {upd}, k: s.k + 1}}, '
+                    f'{{a: {gen_expr(rng, 1, n, [])}, k: 0}}, 13); st.a + st.k)')
+        defs.append(f'f{k}({params}) : I = {body}')
+        callables.append((f'f{k}', n))
+    vals = [0, 1, -1, 2, 7, -13, 1000, 1 << 40, -(1 << 40), (1 << 62), BIG, -BIG - 1]
+    name, n = rng.choice(callables)
+    args = ', '.join(lit(rng.choice(vals) if rng.random() < 0.8 else rng.randrange(-50, 50)) for _ in range(n))
+    return '\n'.join(defs), f'{name}({args})'
+
+
+def lit(v):
+    return str(v) if v >= 0 else f'(0 - {-v})' if v > -BIG - 1 else f'(0 - {BIG} - 1)'
+
+
+def main(argv):
+    args = list(argv[1:])
+
+    def opt(name, default):
+        if name in args:
+            i = args.index(name)
+            v = args[i + 1]
+            del args[i:i + 2]
+            return int(v)
+        return default
+    fuzz, seed = opt('--fuzz', 40), opt('--seed', 20261202)
+    host = args[0] if args else str(ROOT / 'axiom_adapter' / 'axiom-host')
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / 'empty').mkdir()
+        ch = Checker(host, d)
+        for name, src, expr, want in TARGETED:
+            if ch.run(name, src, expr, want):
+                print(f'PASS {name}')
+        # the shape passes rely on: the segment fold of the sieve gives its garbage back each turn
+        sieve = (ROOT / 'benchmarks' / 'segmented-sieve' / 'solver.axc').read_text(encoding='utf-8')
+        for expr in ('segbytes(1000, 16)', 'segbits(1000, 1)'):
+            (Path(d) / 'shape.axc').write_text(sieve + f'\nmain = >Out enc(Dec, {expr})\n', encoding='utf-8')
+            subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(Path(d) / 'shape.axc'), '-o',
+                            str(Path(d) / 'shape.axiom')], check=True, capture_output=True)
+            comp = bytecode_native.Compiler((Path(d) / 'shape.axiom').read_bytes())
+            comp.compile()
+            if any(i.name == 'COMPACT' for fn in comp.funcs.values() for i in fn.code):
+                print(f'PASS shape-compact {expr}')
+            else:
+                ch.bad('shape-compact', f'{expr}: no COMPACT in the lowered code')
+        for name, src, main_, stdin, want in INPUTS:
+            if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
+                print(f'PASS {name}')
+        rng = random.Random(seed)
+        for i in range(fuzz):
+            src, expr = gen_program(rng)
+            ch.run(f'fuzz-{i}', src, expr, reject_ok=True)
+        print(f'fuzz {fuzz} programs (seed {seed}): {ch.count}')
+        if ch.fails:
+            print(f'FAILED: {ch.fails}')
+            return 1
+    print('ALL PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

@@ -133,6 +133,24 @@ def lend(k):
     return k
 
 
+def lent_ranges(kinds, vals):
+    """Slot ranges vals of values of these kinds, as a callee sees them (lend): a table's two slots
+    become its borrowed sequence's one, which may be anything."""
+    out, off = [], 0
+    for k in kinds:
+        n = nslots(k)
+        if k == TAB:
+            out.append(FULL)
+        elif isinstance(k, tuple) and k[0] == 'rec':
+            out += lent_ranges([v for _, v in k[1]], vals[off:off + n])
+        elif isinstance(k, tuple) and k[0] == 'clo':
+            out += lent_ranges(list(k[2]), vals[off:off + n])
+        else:
+            out += vals[off:off + n]
+        off += n
+    return out
+
+
 def field(k, name):
     """(offset, kind) of a record field, or None."""
     off = 0
@@ -829,6 +847,9 @@ class Ranges:
             f.folded, f.bigconst = fold_constants(f, jump_targets(f.ins))
             f.safe = set()                                      # instruction positions needing no check
             self.masked_shifts(f)
+            # register pairs some comparison relates: the only order facts worth keeping (see close)
+            f.cmp_pairs = {(a[1], a[2]) for at, e, a in f.ins if e['name'] in ('EQ', 'LT', 'LE')}
+            f.cmp_pairs |= {(y, x) for x, y in f.cmp_pairs}
 
     def run(self):
         for _ in range(200):
@@ -936,7 +957,9 @@ class Ranges:
                     g, pre = self.by_index[a[1]], []
                 else:
                     g, pre = self.by_index[K[a[1]][1]], list(st[a[1]])
-                args = pre + [x for r in a[2] for x in st[r]]
+                # what the callee sees: each table lent as a borrowed sequence (lend: one slot)
+                caps = list(K[a[1]][2]) if n == 'CALL' else []
+                args = lent_ranges(caps, pre) + [x for r in a[2] for x in lent_ranges([K[r]], st[r])]
                 if not final:
                     grow_params(g, args)
                 if g.rr is not None:
@@ -976,8 +999,11 @@ class Ranges:
                 want = nslots(K[d])
                 st[d] = res if res is not None and len(res) == want else slot_ranges(K[d])
                 fa = {b: c for b, c in fa.items() if b == 'rel' or (b != d and d not in c[1:])}
+                step = self.stepped(n, a, g1, fa.get('rel', frozenset()), d)
                 if 'rel' in fa:
                     fa['rel'] = frozenset(t for t in fa['rel'] if d not in t[1:])
+                if step:
+                    fa['rel'] = fa.get('rel', frozenset()) | step
                 if n in ('LT', 'LE', 'EQ') and a[1] != d and a[2] != d and K.get(a[1]) in (I, B):
                     fa[d] = (n, a[1], a[2])
                 elif n == 'NOT' and a[1] != d:
@@ -996,14 +1022,17 @@ class Ranges:
                 if s >= len(ins):
                     continue
                 if states[s] is None:
-                    states[s], facts[s] = st2, fa2
+                    states[s], facts[s] = st2, self.close(f, st2, fa2)
                     work.append(s)
                 else:
                     op = iwiden if s <= k else ijoin       # widen at loop heads only
                     merged = {r: [op(o, v) for o, v in zip(states[s][r], st2[r])] for r in states[s]}
                     mf = {b: c for b, c in facts[s].items() if b != 'rel' and fa2.get(b) == c}
-                    if 'rel' in facts[s] and 'rel' in fa2:
-                        mf['rel'] = facts[s]['rel'] & fa2['rel']
+                    # an order fact survives a merge when each side holds it or its ranges imply it
+                    r1, r2 = facts[s].get('rel', frozenset()), self.close(f, st2, fa2).get('rel', frozenset())
+                    keep = r1 & r2
+                    if keep:
+                        mf['rel'] = keep
                     if merged != states[s] or mf != facts[s]:
                         states[s], facts[s] = merged, mf
                         work.append(s)
@@ -1057,6 +1086,14 @@ class Ranges:
                     if b_[0] == b_[1] and a_ in fa:
                         st, fa = self.assume(st, fa, a_, b_[0] == 1, depth + 1)
             else:
+                rel = fa.get('rel', frozenset())
+                for p_, q_, pr, qr in ((c[1], c[2], x, y), (c[2], c[1], y, x)):
+                    if ('LE', p_, q_) in rel:          # p <= q and p != q: p < q
+                        fa = dict(fa)
+                        fa['rel'] = rel = rel | {('LT', p_, q_)}
+                        put(p_, INT64_MIN, qr[1] - 1)
+                        put(q_, pr[0] + 1, INT64_MAX)
+                x, y = get(c[1]), get(c[2])
                 for a_, b_ in ((c[1], y), (c[2], x)):
                     if b_[0] == b_[1]:
                         v, cur = b_[0], get(a_)
@@ -1067,6 +1104,45 @@ class Ranges:
                         if a_ in fa and v in (0, 1):
                             st, fa = self.assume(st, fa, a_, v == 0, depth + 1)
         return st, fa
+
+    def close(self, f, st, fa):
+        """fa with the order facts that the ranges in st imply, over the pairs comparisons relate. Every
+        stored state is closed this way, so a merge (which keeps what both sides hold) only shrinks."""
+        rel = set(fa.get('rel', ()))
+        for x, y in f.cmp_pairs:
+            rx, ry = st.get(x), st.get(y)
+            if rx and ry and len(rx) == 1 and len(ry) == 1 and rx[0] and ry[0]:
+                if rx[0][1] <= ry[0][0]:
+                    rel.add(('LE', x, y))
+                if rx[0][1] < ry[0][0]:
+                    rel.add(('LT', x, y))
+        if not rel:
+            return fa
+        fa = dict(fa)
+        fa['rel'] = frozenset(rel)
+        return fa
+
+    @staticmethod
+    def stepped(n, a, g1, rel, d):
+        """Order facts about d = x + c (c a known range): a loop counter stepped by 1 below a bound
+        stays at most the bound. From x < y and c <= 1: d <= y; from x <= y (x < y) and c <= 0: the same."""
+        if n not in ('ADD', 'SUB'):
+            return None
+        for x, c in ((a[1], a[2]), (a[2], a[1])) if n == 'ADD' else ((a[1], a[2]),):
+            cr = g1(c)
+            if cr is None:
+                continue
+            hi = cr[1] if n == 'ADD' else -cr[0]
+            out = set()
+            for t in rel:
+                if t[1] == x and t[2] != d:
+                    if t[0] == 'LT' and hi <= 1:
+                        out.add(('LE', d, t[2]))
+                    if hi <= 0:
+                        out.add((t[0], d, t[2]))
+            if out:
+                return out
+        return None
 
     def arith(self, f, k, n, x, y):
         """Range of the C result of instruction k (exact whenever the instruction did not bail)."""
@@ -1239,6 +1315,7 @@ def facts(data):
             'table_width': None if tv is None else ('i64' if tv[0] < 0 or tv[1] > 255 else 'u8' if tv[1] > 1 else 'bit'),
             'live_out': {str(f.ins[k][0]): sorted(v) for k, v in enumerate(getattr(f, 'live_out', []) or [])},
             'calls': sorted(call_edges(native).get(f.index, ())),
+            'unchecked': sorted(f.ins[k][0] for k in f.safe),   # bytecode offsets proven never to bail
         })
     return out
 

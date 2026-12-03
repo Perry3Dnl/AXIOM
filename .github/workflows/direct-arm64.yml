@@ -48,13 +48,27 @@ jobs:
             core/native/arm64/out/single-point-elf.txt
   native-arm64:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Install inspection tools only
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils strace
+      - name: Verify native collection primitives and AXIOM source lowering
+        run: timeout 60 python3 core/native/arm64/test_native_collections.py
+      - name: Compare original Prime Count direct ARM64 against C
+        run: timeout 90 python3 benchmarks/prime-count/direct_benchmark.py
+      - name: Check direct coverage of original segmented sieve and N-Queens
+        run: timeout 60 python3 core/native/arm64/benchmark_coverage.py
+      - name: Build unchanged interpreter for comparison only
+        run: make -C axiom_adapter axiom-host
+      - name: Bytecode path against the interpreter (targeted and random integer programs)
+        run: timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
+      - name: Compare N-Queens (mirror) from bytecode against C
+        run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 13 14 --runs 5
+      - name: Compare segmented sieve (bytes, bits) from bytecode against C
+        run: timeout 240 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 10000000 100000000 --runs 5
       - name: Run original point update directly on ARM64 without QEMU or C engine
         env:
           AXIOM_NATIVE_HOST: '1'
