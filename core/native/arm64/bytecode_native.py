@@ -134,6 +134,14 @@ class Asm(direct.Code):
         need(off % 8 == 0 and 0 <= off < 32768, 'stack offset')
         self.emit(0xF9000000 | ((off // 8) << 10) | (base << 5) | t)
 
+    def ldur(self, t, off, base):
+        need(-256 <= off < 256, 'unscaled offset')
+        self.emit(0xF8400000 | ((off & 0x1FF) << 12) | (base << 5) | t)
+
+    def stur(self, t, off, base):
+        need(-256 <= off < 256, 'unscaled offset')
+        self.emit(0xF8000000 | ((off & 0x1FF) << 12) | (base << 5) | t)
+
     def sp_sub(self, n):
         need(0 <= n < 4096, 'frame size')
         self.emit(0xD1000000 | (n << 10) | (31 << 5) | 31)
@@ -1048,24 +1056,26 @@ class Compiler:
         c.mark(L + 'done')
 
     def table(self, fn, k, n, a):
-        """General int64 table, [length, capacity, cells...]. No borrowed writes.
-        Shared original-bytecode alias proof travels on PUSH/SETX as safe.
-        Copy on alias; geometric growth on unique append. Arena bounds checked."""
+        """General int64 table: a pointer to its cells, with its length and capacity in the two words
+        before them ([p-16], [p-8]), so an index is one load. No borrowed writes. The shared alias
+        proof (lowering.from_bytecode) travels on PUSH / SETX as safe: such a write changes the table in
+        place; otherwise it copies. A full table doubles. Arena bounds checked."""
         c, S, K = self.c, fn.slots, fn.K
         need(K[a[0]] == F.TAB, 'table result required')
         if n == 'SEQ':
             count = len(a[1])
             cap = max(4, count)
             c.mov(12, cap + 2); self.alloc(12)
-            c.mov(9, count); c.str_(9, 0, base=16)
-            c.mov(9, cap); c.str_(9, 8, base=16)
+            c.immediate(16, 16, 16)
+            c.mov(9, count); c.stur(9, -16, 16)
+            c.mov(9, cap); c.stur(9, -8, 16)
             for i, r in enumerate(a[1]):
-                c.str_(self.src(fn, S[r][0], 9), 16 + 8*i, base=16)
+                c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
             self.commit(fn, S[a[0]][0], 16)
             return
         need(K[a[1]] == F.TAB, 'cannot modify borrowed sequence')
         c.mov_r(12, self.src(fn, S[a[1]][0], 12))
-        c.ldr(13, 0, base=12); c.ldr(14, 8, base=12)
+        c.ldur(13, -16, 12); c.ldur(14, -8, 12)
         label = self.label('table')
         if n == 'SETX':
             c.mov_r(11, self.src(fn, S[a[2]][0], 11))
@@ -1085,19 +1095,18 @@ class Compiler:
             c.mark(label + 'cap')
         c.immediate(10, 14, 2)
         self.alloc(10)
-        c.str_(13, 0, base=16); c.str_(14, 8, base=16)
-        c.immediate(14, 12, 16)
-        c.immediate(15, 16, 16)
+        c.immediate(16, 16, 16)
+        c.stur(13, -16, 16); c.stur(14, -8, 16)
+        c.mov_r(15, 16)
         c.mov_r(10, 13)
-        self.copy_loop(15, 14, 10)
+        self.copy_loop(15, 12, 10)
         c.mov_r(12, 16)
         c.mark(label + 'reuse')
         if n == 'PUSH':
             c.mov_r(11, 13)
-            c.immediate(13, 13, 1); c.str_(13, 0, base=12)
-        c.immediate(14, 12, 16)
+            c.immediate(13, 13, 1); c.stur(13, -16, 12)
         value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
-        c.emit(0xF8207800 | (11 << 16) | (14 << 5) | value)
+        c.emit(0xF8207800 | (11 << 16) | (12 << 5) | value)          # str v, [p, i, lsl #3]
         self.commit(fn, S[a[0]][0], 12)
 
     def sequence(self, fn, k, n, a):
@@ -1165,8 +1174,9 @@ class Compiler:
             self.commit(fn, S[a[0]][1], 10)
         elif n == 'LEN':
             if K[a[1]] in (F.TAB, F.SEQK):
-                c.ldr(9, 0, base=self.src(fn, S[a[1]][0], 10))
-                self.commit(fn, S[a[0]][0], 9)
+                d = self.dst(fn, S[a[0]][0], 9)
+                c.ldur(d, -16, self.src(fn, S[a[1]][0], 10))
+                self.commit(fn, S[a[0]][0], d)
                 return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: length of {F.show(K[a[1]])}')
             self.copy(fn, S[a[0]], [S[a[1]][1 if K[a[1]] == F.STK else 2]])
@@ -1174,11 +1184,11 @@ class Compiler:
             if K[a[1]] in (F.TAB, F.SEQK):
                 p = self.src(fn, S[a[1]][0], 12)
                 i = self.src(fn, S[a[2]][0], 10)
-                c.ldr(13, 0, base=p)
+                d = self.dst(fn, S[a[0]][0], 9)
+                c.ldur(13, -16, p)
                 c.cmp(i, 13); c.branch('fail', 'cond', HS)
-                c.immediate(12, p, 16)
-                c.emit(0xF8607800 | (i << 16) | (12 << 5) | 9)
-                self.commit(fn, S[a[0]][0], 9)
+                c.emit(0xF8607800 | (i << 16) | (p << 5) | d)          # ldr d, [p, i, lsl #3]
+                self.commit(fn, S[a[0]][0], d)
                 return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: index into {F.show(K[a[1]])}')
             i = self.src(fn, S[a[2]][0], 10)
