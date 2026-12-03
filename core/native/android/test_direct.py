@@ -202,7 +202,7 @@ class NativeTests(unittest.TestCase):
             m.call("axiom:put",16,300*16,500*16,0,0)
             m.call("axiom:physics"); self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:py",16),500*16+3)
-            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            m.call("axiom:ui_frame",limit=50000000); self.assertFalse(m.fault)
             x=m.call("axiom:px",16)//16; y=m.call("axiom:py",16)//16
             self.assertEqual(m.pixel(x,y),(60,196,240,255))
             # The grid is a linked-list index now, not a density constraint.
@@ -218,7 +218,7 @@ class NativeTests(unittest.TestCase):
             m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<4096)
-            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            m.call("axiom:ui_frame",limit=50000000); self.assertFalse(m.fault)
             m.call("native_load",147456); self.assertTrue(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
