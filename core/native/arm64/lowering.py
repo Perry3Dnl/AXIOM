@@ -62,6 +62,8 @@ def reads(i):
         return list(i.a[0])
     if i.name == 'CALLR':
         return list(i.a[2])
+    if i.name == 'IDXC':
+        return [i.a[0], i.a[1]]
     return [r for r, _ in F.reads('IDX' if i.name == 'IDXU' else i.name, i.a)]
 
 
@@ -73,6 +75,8 @@ def defs(i):
         return []
     if i.name == 'COMPACT':
         return [i.a[1]]
+    if i.name == 'IDXC':
+        return []
     if i.name in ('CALLR', 'FPOP'):
         return list(i.a[0])
     if i.name in ('FPUSH', 'JEMPTY'):
@@ -1052,6 +1056,12 @@ class Lowered:
         n = len(code)
         if any(i.name in ('FPUSH', 'FPOP', 'JEMPTY', 'CALLR') for i in code):
             return False                          # frames of levels: not modelled here
+        changed = False
+        _, live_out = liveness(code)
+        for k, i in enumerate(code):
+            if i.name == 'IDX' and i.a[0] not in live_out[k] and i.a[0] not in self.flagged:
+                code[k] = Ins('IDXC', [i.a[1], i.a[2]])      # read only for its check: the check alone
+                changed = True
 
         def kill(st, w):
             return {f for f in st if w not in f[1:]}
@@ -1079,6 +1089,8 @@ class Lowered:
                 st.add(('nn', a[0]))
             elif nm in ('IDX', 'IDXU') and a[0] not in (a[1], a[2]):
                 st |= {('in', a[2], a[1]), ('nn', a[2])}
+            elif nm == 'IDXC':
+                st |= {('in', a[1], a[0]), ('nn', a[1])}
             elif nm in ('SETX', 'PUSH'):
                 d, t = a[0], a[1]
                 for f in old:
@@ -1118,12 +1130,14 @@ class Lowered:
                 if IN[s] is None or new != IN[s]:
                     IN[s] = new
                     work.append(s)
-        changed = False
         for k, i in enumerate(code):
             if IN[k] is None:
                 continue
             if i.name == 'IDX' and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
                 code[k] = Ins('IDXU', list(i.a), i.safe, i.mask)
+                changed = True
+            elif i.name == 'IDXC' and ('in', i.a[1], i.a[0]) in IN[k]:
+                code[k] = Ins('JMP', [k + 1])                   # proven: nothing left (drop_dead removes it)
                 changed = True
             elif i.name == 'SETX' and not i.mask and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
                 i.mask = True                     # for SETX: the index is proven in bounds

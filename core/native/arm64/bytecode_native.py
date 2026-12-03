@@ -988,6 +988,13 @@ class Compiler:
             c.mark(L_ + 'done')
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
+        elif n == 'IDXC':                       # an index read only for its check (lowering.prove_bounds)
+            i = self.src(fn, S[a[1]][0], 10)
+            if K[a[0]] in (F.TAB, F.SEQK):
+                c.ldur(13, -16, self.src(fn, S[a[0]][0], 12)); m = 13
+            else:
+                m = self.src(fn, S[a[0]][1 if K[a[0]] == F.STK else 2], 13)
+            c.cmp(i, m); c.branch('fail', 'cond', HS)                          # !Oob
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
         elif n == 'CALLF':
@@ -1098,6 +1105,17 @@ class Compiler:
             self.commit(fn, S[a[0]][0], 16)
             return
         need(K[a[1]] == F.TAB, 'cannot modify borrowed sequence')
+        if n == 'SETX' and fn.code[k].safe:
+            # in place (the alias proof): the store alone, after the bounds check unless proven
+            p = self.src(fn, S[a[1]][0], 12)
+            i = self.src(fn, S[a[2]][0], 11)
+            if not fn.code[k].mask:
+                c.ldur(13, -16, p)
+                c.cmp(i, 13); c.branch('fail', 'cond', HS)                     # !Oob
+            v = self.src(fn, S[a[3]][0], 9)
+            c.emit(0xF8207800 | (i << 16) | (p << 5) | v)                      # str v, [p, i, lsl #3]
+            self.commit(fn, S[a[0]][0], p)
+            return
         c.mov_r(12, self.src(fn, S[a[1]][0], 12))
         c.ldur(13, -16, 12); c.ldur(14, -8, 12)
         label = self.label('table')
