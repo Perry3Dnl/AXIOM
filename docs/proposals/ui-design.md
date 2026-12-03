@@ -8,6 +8,22 @@ Like [modules-v2.md](modules-v2.md), this is written for AI models that read and
 and for the people reviewing them. Syntax shown here is a proposal and does not compile yet.
 Where Claude changed Perry's write-up, the change is marked **Adjusted** with the reason.
 
+## Implementation status (2026-12-03)
+
+Perry approved this design and the first build is in [ui/axui](../../ui/axui/README.md): theme modules
+(`ui/themes/perry/theme.axt`), the app language (`.axu`), every check in §6 with Proven/Invalid/Conditional,
+the width proof, compiled style tables, transitions, scales, the invalidation and resource reports, and a
+native emitter for the direct ARM64 Android path. The UI test app (`ui/apps/perry/ui_test.axu`) is built as
+its own APK. Small changes found while building, kept in the theme syntax:
+
+- `fade` names what it fades into: `fade(fill, color.surface)`, so no hidden background is assumed.
+- Styles gained `mark` (check mark, switch knob, slider bar) and `min_size` (tap targets). Only colors may
+  differ between modes, and states may change only the look, never a size field.
+- One line per field, so two axes can never both set a field; combinations are written as a match.
+- A `switch` reserves the room of its largest case, and a number reserves room for its largest value, so a
+  state change never moves the layout. Run-time axes may change only the look.
+- `canvas` elements, scrolling by drag, text input and TalkBack are not built yet (see the README).
+
 ## 0. Why not CSS
 
 CSS was built for documents written by people, styled later by other people, in a browser that must

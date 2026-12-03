@@ -4,13 +4,14 @@
 # No Gradle, no Java/Kotlin sources, no dexer: the APK has no classes.dex at all.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-LIB=${1:?usage: package.sh libaxiom_native.so out.apk keystore}
+LIB=${1:?usage: package.sh libaxiom_native.so out.apk keystore [AndroidManifest.xml]}
 OUT=${2:?}
 KS=${3:?}
+MANIFEST=${4:-$HERE/app/src/main/AndroidManifest.xml}
 BT=${ANDROID_HOME:?}/build-tools/35.0.0
 JAR=$ANDROID_HOME/platforms/android-35/android.jar
 WORK=$(mktemp -d)
-"$BT/aapt2" link -o "$WORK/base.apk" --manifest "$HERE/app/src/main/AndroidManifest.xml" -I "$JAR"
+"$BT/aapt2" link -o "$WORK/base.apk" --manifest "$MANIFEST" -I "$JAR"
 mkdir -p "$WORK/stage/lib/arm64-v8a"
 cp "$LIB" "$WORK/stage/lib/arm64-v8a/libaxiom_native.so"
 (cd "$WORK/stage" && zip -q -0 -X "$WORK/base.apk" lib/arm64-v8a/libaxiom_native.so)

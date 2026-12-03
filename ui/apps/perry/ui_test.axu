@@ -1,0 +1,98 @@
+# AXIOM UI test app: one page per group of elements, a live mode switch and a frame readout.
+# Compile: python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report
+app perry.ui_test
+theme => perry.theme#d5ff070f790355f4
+
+target 360u x 640u
+check width 320u..1440u font 1.0, 1.5, 2.0
+
+state
+  page     0..4 = 0
+  count    0..9999 = 0
+  agree    0..1 = 0
+  wifi     0..1 = 1
+  sound    0..1 = 0
+  temp     0..100 = 40
+  mode     light | dark | contrast = light
+  reduce   0..1 = 0
+  busy     0..1 = 0
+  dialog   0..1 = 0
+
+motion reduced when reduce == 1
+
+screen
+  with mode mode
+    column theme.screen gap: space.m inset: space.m overflow: scroll
+      Text theme.title "AXIOM UI" overflow: wrap
+      row gap: space.s overflow: wrap
+        Button theme.button(tone: page ? 0 -> primary | _ -> ghost) "TEXT" on: page = 0
+        Button theme.button(tone: page ? 1 -> primary | _ -> ghost) "BUTTONS" on: page = 1
+        Button theme.button(tone: page ? 2 -> primary | _ -> ghost) "TOGGLES" on: page = 2
+        Button theme.button(tone: page ? 3 -> primary | _ -> ghost) "LAYOUT" on: page = 3
+        Button theme.button(tone: page ? 4 -> primary | _ -> ghost) "COLOR" on: page = 4
+      switch page
+        0
+          column theme.card gap: space.s
+            Text theme.title "TITLE 28T" overflow: wrap
+            Text "BODY TEXT 14T. LONG LINES WRAP AT WORD BREAKS WHEN THE SCREEN IS NARROW." overflow: wrap
+            Text theme.body(tone: muted) "MUTED TEXT, ALSO CHECKED FOR CONTRAST" overflow: wrap
+            Text "CUT WITH ELLIPSIS WHEN IT DOES NOT FIT ON ONE LINE AT ALL" overflow: ellipsis
+            Text "COUNT {count}  FPS {fps}  DRAW {draw_us} US"  overflow: wrap
+        1
+          column theme.card gap: space.s
+            Text "COUNT {count}"
+            row gap: space.s overflow: wrap
+              Button "ADD" on: count = min(count + 1, 9999)
+              Button theme.button(tone: ghost) "RESET" on: count = 0
+              Button theme.button(tone: danger) "MINUS" on: count = max(count - 1, 0)
+            Button theme.button(size: l) "BIG" on: count = min(count + 10, 9999)
+            Button "LOADING" loading: busy == 1 on: busy = 1 - busy
+            Button "IDLE ONLY" enabled: busy == 0 on: count = 0
+        2
+          column theme.card gap: space.s
+            Checkbox "I AGREE" value: agree
+            Switch "WIFI" value: wifi
+            Switch "SOUND" value: sound
+            Checkbox "LESS MOTION" value: reduce
+            Text "TEMPERATURE {temp}" overflow: wrap
+            Slider value: temp a11y: "TEMPERATURE"
+        3
+          column theme.card gap: space.s
+            Text "ROW WITH GROW" overflow: wrap
+            row gap: space.s
+              Box
+              Box grow: 1
+              Box
+            Text "GRID 3 COLUMNS" overflow: wrap
+            grid cols: 3 gap: space.s
+              Box
+              Box
+              Box
+              Box
+              Box
+            fit
+              compact
+                column gap: space.s
+                  Text "FIT: COMPACT = COLUMN" overflow: wrap
+                  Button "OPEN DIALOG" on: dialog = 1
+              _
+                row gap: space.s overflow: wrap
+                  Text "FIT: WIDE = ROW" overflow: wrap
+                  Button "OPEN DIALOG" on: dialog = 1
+        4
+          column theme.card gap: space.s
+            Text "MODE"
+            row gap: space.s overflow: wrap
+              Button theme.button(tone: mode ? light -> primary | _ -> ghost) "LIGHT" on: mode = light
+              Button theme.button(tone: mode ? dark -> primary | _ -> ghost) "DARK" on: mode = dark
+              Button theme.button(tone: mode ? contrast -> primary | _ -> ghost) "CONTRAST" on: mode = contrast
+            Text "HEAT SCALE {temp}" overflow: wrap
+            Box fill: theme.heat(temp) a11y: "HEAT"
+            row gap: space.s overflow: wrap
+              Button theme.button(tone: ghost) "COLDER" on: temp = max(temp - 10, 0)
+              Button theme.button(tone: ghost) "WARMER" on: temp = min(temp + 10, 100)
+      Overlay open: dialog == 1
+        column theme.card gap: space.m inset: space.l
+          Text theme.title "DIALOG"
+          Text "ON TOP OF EVERYTHING" overflow: wrap
+          Button "CLOSE" on: dialog = 0
