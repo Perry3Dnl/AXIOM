@@ -1,0 +1,19 @@
+name: AXIOM self-host encoder
+on:
+  pull_request:
+    paths:
+      - 'core/native/selfhost/**'
+      - 'core/native/android/test_selfhost.py'
+      - 'core/native/android/direct.py'
+      - '.github/workflows/selfhost-encoder.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2
+      - run: python3 core/native/android/test_selfhost.py -v
