@@ -98,8 +98,20 @@ in a loop) and reads (`t[i]`, `len`, `sum`) is one block of memory, (header, n),
   hold a table is still read after a write. If none is, the write is in place, as the interpreter does
   when the reference count is 1. Otherwise the table is copied first, so `u = scatter(t, ...)` leaves
   `t` unchanged.
-- **Lent, not shared.** A call receives the table as a borrowed read-only sequence. A table is never
-  returned or put in a record (such a function stays interpreted), so none outlives the native call.
+- **Lent, not shared.** A call receives the table as a borrowed read-only sequence (also inside a record
+  or a closure's captures). A table may be returned, kept in a record (a `fold`'s state) or captured by
+  a closure. A callee only returns tables it made, never what it borrowed: a function whose result could
+  hold a borrowed sequence stays interpreted, since the caller's table behind it could later change in
+  place. The width travels in the table's header: code reading a table it did not make reads the width
+  there; code that made it knows it as a constant.
+- **Origins instead of counts.** Every table is labelled with the instructions that may have made it (a
+  literal, a copying write, a call's result), through moves, records, closures and loops
+  (`table_origins` in `compiler/axfacts.py`). Two registers whose origins are disjoint never hold the same
+  table. A write is in place when no register still live may hold the same table; a table is freed where
+  its register dies (also on the edge out of a loop) when no register still live may hold it. What is not
+  proven free is freed when the engine next enters native code. Stack sequences that die at the top of the
+  arena give their room back the same way. So a `fold` whose state carries a table runs in constant
+  memory: each step's new table replaces the old one, which is freed.
 - **Whole loops at once, with the steps counted up front.** Three loop shapes run as one operation when
   the budget left covers all their steps (otherwise the loop runs item by item and runs out at the same
   step as the interpreter):
@@ -123,7 +135,24 @@ Prime count at 10 million (`benchmarks/prime-count`, x86 sandbox, best of 15, wh
 | interpreter (its fused loops over bit tables) | 9.9 ms | 19.9 ms |
 | C reference (byte flags, `cc -O3`) | 20 ms | 42 ms |
 
-Native and interpreter now tie because both run the same three loops over the same bit table. The
+**Constants beyond int64.** Arithmetic on literals is computed exactly at translation time, as the
+engine's unbounded integers (`fold_constants`, shared with the range analysis). `0 - shl(1, 63)` is
+-2^63 even though `shl(1, 63)` does not fit in int64: a constant beyond int64 needs no code when only such
+folded instructions read it. Before, it bailed.
+
+Segmented sieve (`benchmarks/segmented-sieve`, same machine): with tables in the `fold` state, returned by
+`baseprimes` and captured by the marking closures, `segbytes` and `segbits` run as one native call.
+
+| | segbytes 10^8 | segbytes 10^9 | segbits 10^7 |
+|---|---|---|---|
+| native before (callbacks only) | 106 ms | 2.0 s | 2.7 s |
+| native now | 68 ms | 0.76 s | 0.14 s |
+| C reference, bit window | 63 ms | 0.77 s | 8 ms |
+
+`segbits` builds a list of every mark position before scattering it into words, so it does far more work
+than its C counterpart; `segbytes` is the program that matches C's loop.
+
+Native and interpreter now tie on prime count because both run the same three loops over the same bit table. The
 native gain is that the whole function, not only those loops, is machine code. Programs whose loops are
 not one of the three shapes are where this will show.
 

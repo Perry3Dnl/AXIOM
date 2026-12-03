@@ -110,6 +110,29 @@ def has_stk(k):
     return False
 
 
+def has_kind(k, want):
+    """k is want, or a record or closure holding a want anywhere."""
+    if k == want:
+        return True
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return any(has_kind(v, want) for _, v in k[1])
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return any(has_kind(v, want) for v in k[2])
+    return False
+
+
+def lend(k):
+    """The kind a callee sees for an argument of kind k: every table in it is lent as a borrowed,
+    read-only sequence (SEQK)."""
+    if k == TAB:
+        return SEQK
+    if isinstance(k, tuple) and k[0] == 'rec':
+        return ('rec', tuple((n, lend(v)) for n, v in k[1]))
+    if isinstance(k, tuple) and k[0] == 'clo':
+        return ('clo', k[1], tuple(lend(v) for v in k[2]))
+    return k
+
+
 def field(k, name):
     """(offset, kind) of a record field, or None."""
     off = 0
@@ -301,8 +324,46 @@ def seq_classes(f):
                 tag[r] = 'stk'
         elif n == 'SEQ':
             tag.setdefault(r, 'empty')
+    f.seqroot = {r: find(r) for r in list(parent)}
     return {r: tag[find(r)] for r in parent if find(r) in tag} | \
         {a[0]: tag[find(a[0])] for at, e, a in f.ins if e['name'] == 'SEQ' and find(a[0]) in tag}
+
+
+def table_origins(f):
+    """{register: the instructions that may have made the tables (or native stack sequences) it holds
+    (itself, or inside a record or closure)}. A table is made by SEQ, a copying PUSH or SETX, or comes fresh from a call (a callee
+    only returns tables it made: what it borrows is a SEQK, never a table). Two registers whose sets
+    are disjoint never hold the same table. Flow-insensitive: one set per register."""
+    K = f.regkind
+    org = {}
+    changed = True
+    while changed:
+        changed = False
+        for k, (at, e, a) in enumerate(f.ins):
+            n = e['name']
+            d = writes(n, a)
+            if d is None or not (has_kind(K.get(d), TAB) or has_stk(K.get(d))) or k in getattr(f, 'deadclear', ()):
+                continue
+            if n == 'SEQ' or n in ('CALL', 'CALLF'):
+                new = {k}
+            elif n == 'CAT':        # xs ++ ys writes in xs's region (and may reuse ys's)
+                new = org.get(a[1], set()) | org.get(a[2], set()) | {k}
+            elif n in ('PUSH', 'SETX'):
+                new = org.get(a[1], set()) | {k}
+            elif n == 'MOVE':
+                new = set(org.get(a[1], set()))
+            elif n == 'REC':
+                new = set().union(*(org.get(r, set()) for _, r in a[1]))
+            elif n == 'GET':
+                new = set(org.get(a[1], set()))
+            elif n == 'CLOS':
+                new = set().union(*(org.get(r, set()) for r in a[2]))
+            else:
+                new = {k}
+            if not new <= org.get(d, set()):
+                org[d] = org.get(d, set()) | new
+                changed = True
+    return org
 
 
 class Analysis:
@@ -499,8 +560,6 @@ class Analysis:
                 out = TAB
             elif n == 'REC':
                 parts = [kind(r) for _, r in a[1]]
-                if TAB in parts:
-                    return fail(f'a native table in a record at {at}')
                 names = [self.consts[c] for c, _ in a[1]]
                 out = bounded(compose(parts, lambda: ('rec', tuple(sorted(zip(names, parts))))))
             elif n == 'GET':
@@ -515,8 +574,6 @@ class Analysis:
                     out = TOP
             elif n == 'CLOS':
                 parts = [kind(r) for r in a[2]]
-                if TAB in parts:
-                    return fail(f'a native table captured at {at}')
                 out = bounded(compose(parts, lambda: ('clo', a[1], tuple(parts))))
             elif n in ('CALLF', 'CALL'):
                 if n == 'CALLF':
@@ -539,8 +596,7 @@ class Analysis:
                     if len(args) != g.nparams:
                         return fail(f'arity at {at}')
                     for p, ak in enumerate(args):
-                        if ak == TAB:
-                            ak = SEQK        # passed borrowed, read-only
+                        ak = lend(ak)        # tables are passed borrowed, read-only
                         if final:
                             if ak != g.params[p]:
                                 return fail(f'argument {p} of the call at {at} is {show(ak)}, '
@@ -550,8 +606,11 @@ class Analysis:
                     out = g.ret
             elif n == 'RET':
                 rk = kind(a[0])
-                if rk == TAB:
-                    return fail(f'returns a native table at {at}')
+                # A table may be returned (it was made by this call or the calls it made; a borrowed
+                # sequence never becomes one), but a borrowed sequence may not: the caller's table
+                # behind it could change in place, or its descriptor end, while the result lives on.
+                if has_kind(rk, SEQK):
+                    return fail(f'returns a borrowed sequence at {at}')
                 if final:
                     if rk != f.ret:
                         return fail(f'returns {show(rk)} and {show(f.ret)}')
@@ -672,6 +731,88 @@ def slot_ranges(k):
     return [FULL]
 
 
+FOLD = {'ADD': lambda x, y: x + y, 'SUB': lambda x, y: x - y, 'MUL': lambda x, y: x * y,
+        'BAND': lambda x, y: x & y, 'BOR': lambda x, y: x | y, 'BXOR': lambda x, y: x ^ y,
+        'SHL': lambda x, y: x << y if 0 <= y <= 4096 else None, 'SHR': lambda x, y: x >> y if y >= 0 else None,
+        'NEG': lambda x: -x, 'ASN': lambda x: x if x >= 0 else None}
+
+
+def fold_constants(f, targets):
+    """Arithmetic on constants, computed exactly at translation time (Python integers, as the engine's
+    unbounded ones), within a straight run of code. Returns ({k: value} for the instructions whose
+    result is known, {k: ...} for the constants beyond int64 that only folded instructions read: they
+    need no code, where an int64 slot would have bailed). E.g. `0 - shl(1, 63)` is -2^63."""
+    ins, K = f.ins, f.regkind
+    known, folded = {}, {}
+    for k, (at, e, a) in enumerate(ins):
+        n = e['name']
+        if at in targets:
+            known = {}
+        d = writes(n, a)
+        val = None
+        if n == 'LINT' and K.get(a[0]) == I:
+            val = a[1]
+        elif n in FOLD and K.get(a[0]) == I:
+            ops = a[1:3] if n not in ('NEG', 'ASN') else a[1:2]
+            if all(r in known for r in ops):
+                val = FOLD[n](*[known[r] for r in ops])
+        if d is not None:
+            known.pop(d, None)
+        if val is not None and d is not None:
+            known[d] = val
+            folded[k] = val
+        if n in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+            known = {}
+    # A value beyond int64 needs no code if every read of it (until it is rewritten, within its run) is
+    # an instruction that itself needs no code: a folded result that fits, or another such value. Shrink
+    # to a fixpoint: a big value read by anything else keeps its instruction, which bails as before.
+    fits = {k: v for k, v in folded.items() if INT64_MIN <= v <= INT64_MAX}
+    readers = {}
+    for k, v in folded.items():
+        if k in fits:
+            continue
+        d = ins[k][2][0]
+        rs, ok = [], True
+        j = k + 1
+        while j < len(ins):
+            at, e, a = ins[j]
+            if at in targets:
+                ok = d not in f.live_out[j - 1]
+                break
+            if any(r == d for r, _ in reads(e['name'], a)):
+                rs.append(j)
+            if writes(e['name'], a) == d:
+                break
+            if e['name'] in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+                ok = d not in f.live_out[j]
+                break
+            j += 1
+        else:
+            ok = False
+        if ok:
+            readers[k] = rs
+    big = set(readers)
+    changed = True
+    while changed:
+        changed = False
+        for k in list(big):
+            if any(j not in fits and j not in big for j in readers[k]):
+                big.discard(k)
+                changed = True
+    return fits, {k: folded[k] for k in big}
+
+
+
+def jump_targets(ins):
+    t = set()
+    for at, e, a in ins:
+        if e['name'] == 'JMP':
+            t.add(a[0])
+        elif e['name'] in ('JF', 'JT'):
+            t.add(a[1])
+    return t
+
+
 class Ranges:
     def __init__(self, native, consts):
         self.native, self.consts = native, consts
@@ -685,6 +826,7 @@ class Ranges:
             if f.index not in called:
                 f.pr = [x for k in f.params for x in slot_ranges(k)]
             f.rr = None                                         # result slot ranges
+            f.folded, f.bigconst = fold_constants(f, jump_targets(f.ins))
             f.safe = set()                                      # instruction positions needing no check
             self.masked_shifts(f)
             # register pairs some comparison relates: the only order facts worth keeping (see close)
@@ -741,6 +883,7 @@ class Ranges:
         operand = {}               # final: instruction -> the ranges of its operands
         if final:
             f.intervals = {}       # instruction -> the slot ranges of every register before it (facts())
+            f.tabcls = {}          # table class (seq_classes root) -> the values its tables hold
 
         def grow_params(g, vals):
             nonlocal changed
@@ -820,6 +963,8 @@ class Ranges:
                 vals = [a[2]] if n == 'PUSH' else [a[3]] if n == 'SETX' else list(a[1])
                 for r in vals if final else ():
                     f.tabvals = ijoin(getattr(f, 'tabvals', None), g1(r) or FULL)
+                    root = f.seqroot.get(a[0], a[0])
+                    f.tabcls[root] = ijoin(f.tabcls.get(root), g1(r) or FULL)
                 res = [FULL, (0, MAX_SEQ)]
             elif n == 'RET':
                 if not final:
@@ -827,6 +972,8 @@ class Ranges:
                     if new != f.rr:
                         f.rr = new
                         changed = True
+            if k in f.folded:      # computed exactly at translation time (fold_constants)
+                res = [(f.folded[k], f.folded[k])]
             d = writes(n, a) if k not in f.deadclear else None
             if d is not None and d in K:
                 want = nslots(K[d])
