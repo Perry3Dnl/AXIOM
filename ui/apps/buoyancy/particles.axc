@@ -7,10 +7,12 @@ ui_touch(x:I,y:I,phase:I) =
   down=phase==0 ? true -> (
     hit=y>=88 and x>=bx-85 and x<=bx+85 and y>=boat_y-10 and y<=boat_y+85;
     a=native_set(3,hit ? true -> 1 | false -> 0);
+    wake=hit ? true -> wake_scene() | false -> 0;
     b=native_set(11,x-bx); c=native_set(12,y-boat_y);
     d=native_set(2,0); e=native_set(28,0); f=native_set(30,0); 0
   ) | false -> 0;
   move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
+    wake=wake_scene();
     a=native_set(0,clamp(x-native_get(11),86,426));
     b=native_set(1,clamp(y-native_get(12),100,720)*16);
     sync_solids()
@@ -57,4 +59,5 @@ ui_frame() =
   c=letter(85,160,14,3,4294967295); d=num(finish-start,184,14);
   e=letter(80,18,52,3,4294967295); f=num(total_n(),40,52);
   g=letter(82,160,52,3,4294967295); h=num(painted-finish,184,52);
+  ac=letter(65,336,52,3,4294967295); an=num(active_count(),358,52);
   0
