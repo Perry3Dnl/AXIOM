@@ -25,8 +25,13 @@ invalid primitive bounds and unsupported syntax fail; no silent VM/C fallback. N
 division is rejected at runtime until exact AXIOM floor-division semantics are implemented.
 This does not make the entire AXIOM language native.
 
-Android's main looper delivers Choreographer frame callbacks and input callbacks, so frames
-follow the display's own refresh (60, 90 or 120 Hz) instead of a fixed timer. Window access is
+Making frames and showing them are separate. AXIOM draws into its own 160x128 frame as fast
+as the CPU allows: an always-readable eventfd makes Android's main looper call the render step
+on every pass, between input and display callbacks, so the AXIOM frame rate has no cap. Once per
+display refresh a Choreographer callback copies the newest frame, scaled, into the window. The
+screen itself cannot show more frames than its refresh rate, so FPS (frames AXIOM made), S (frames
+that reached the screen) and V (the display's refresh rate) are shown separately. Animation
+advances by the clock (one step per 8 ms), not per frame. Window access is
 synchronous on that thread; destroyed input queues are detached and windows released before
 callbacks return. Resume starts the frame callbacks, pause stops them.
 
@@ -38,7 +43,7 @@ four pixels per 16-byte store. The source draws rectangles directly; no decimal-
 serialization, IPC patch handshake or Java bitmap decoding.
 
 RUN/STOP, +/- load 1..16 and the checkbox exercise the native AXIOM UI. FPS is a windowed
-integer frame count. US is the time the previous frame's AXIOM drawing took, in microseconds
+integer count of AXIOM frames made per second. US is the time the previous frame's AXIOM drawing took, in microseconds
 (capped at 9999); the bar below the scene shows it at 0.1 ms per logical pixel, so a full bar
 is 14.4 ms, close to a whole 60 Hz frame.
 All compilation/execution is hosted. Unicorn checks actual emitted UI/arithmetic instructions;

@@ -13,7 +13,8 @@ class Machine:
         self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,0x40000); self.uc.mem_write(BASE,image)
-        self.uc.mem_map(0x2000000,0x400000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
+        self.uc.mem_write(BASE+FRAME,bytes(FRAME_BYTES))   # the loader zero-fills memsz beyond filesz
+        self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
         self.uc.hook_add(UC_HOOK_CODE,self.step)
@@ -53,7 +54,8 @@ class Machine:
         self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=10000000)
         return self.uc.reg_read(UC_ARM64_REG_X0)
     def get(self,i): return struct.unpack("<Q",self.uc.mem_read(self.state+256+i*8,8))[0]
-    def pixel(self,x,y): return tuple(self.uc.mem_read(0x2000000+(y*160+x)*4,4))
+    def pixel(self,x,y): return tuple(self.uc.mem_read(BASE+self.c.labels["frame"]+(y*160+x)*4,4))
+    def frame(self): return bytes(self.uc.mem_read(BASE+self.c.labels["frame"],160*128*4))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
     def test_real_axiom_ui_and_touches(self):
@@ -65,11 +67,12 @@ class NativeTests(unittest.TestCase):
             m.call("axiom:ui_touch",110,84); self.assertEqual(m.get(2),expected)
         m.call("axiom:ui_touch",14,108); self.assertEqual(m.get(3),1)
         m.call("axiom:ui_touch",10,84); self.assertEqual(m.get(1),1)
-        m.call("axiom:ui_frame"); self.assertEqual(m.get(0),1)
+        m.clock+=10000000; m.call("axiom:ui_frame"); self.assertEqual(m.get(0),1)
         self.assertEqual(m.pixel(8,36),(226,235,246,255))
-        m.call("axiom:ui_frame"); self.assertEqual(m.get(0),2)
+        m.call("axiom:ui_frame"); self.assertEqual(m.get(0),1)        # under 8 ms later: same step
+        m.clock+=10000000; m.call("axiom:ui_frame"); self.assertEqual(m.get(0),2)
         self.assertEqual(m.pixel(8,36),(22,36,58,255))
-        m.call("axiom:ui_touch",10,84); m.call("axiom:ui_frame"); self.assertEqual(m.get(0),2)
+        m.call("axiom:ui_touch",10,84); m.clock+=10000000; m.call("axiom:ui_frame"); self.assertEqual(m.get(0),2)
         m.call("axiom:ui_touch",60,84); self.assertEqual(m.get(2),8)
         m.call("axiom:ui_touch",76,97); self.assertEqual(m.get(2),8)
     def test_checked_arithmetic_failures_and_exact_results(self):
@@ -81,38 +84,54 @@ class NativeTests(unittest.TestCase):
             m=Machine(template%expr); m.call("axiom:ui_frame"); self.assertTrue(m.fault,expr)
             self.assertEqual(len(m.logs),1,expr); prio,tag,msg=m.logs[0]
             self.assertEqual((prio,tag),(6,"AXIOM")); self.assertRegex(msg,r"^AXIOM native fault \d+ \(direct.py line \d+",expr)
-    def test_fill_exact_with_scale_offset_and_stride(self):
-        # Every width 0..9 hits the 4-pixel STP path and the single-pixel tail.
+    def window(self,m,W,H,stride,full,rects,posted):
+        def lock(win,buf,rect,*_):
+            r=struct.unpack("<iiii",m.uc.mem_read(rect,16)); rects.append(r)
+            if full: m.uc.mem_write(rect,struct.pack("<iiii",0,0,W,H))
+            m.uc.mem_write(buf,struct.pack("<iiiiQ",W,H,stride,1,0x2000000)); return 0
+        m.platform_stubs({"ANativeWindow_getWidth":lambda *a:W,"ANativeWindow_getHeight":lambda *a:H,
+            "ANativeWindow_lock":lock,"ANativeWindow_unlockAndPost":lambda *a:posted.append(1)})
+        m.dirty_int=True; m.uc.mem_write(m.state,struct.pack("<Q",0x1234))
+    def test_fill_frame_then_scaled_present_exact(self):
+        # Every width 0..9 hits the 4-pixel STP path and the single-pixel tail of the frame fill.
         src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = fold(0,0..9,(a,w) -> native_fill(w*15,w*3,w,3,4278190080+w))\n"
-        m=Machine(src); W,H,P,S,OX,OY=490,400,503,3,5,7
-        for off,val in ((40,W),(48,H),(56,P),(64,S),(72,OX),(80,OY)):
-            m.uc.mem_write(m.state+off,struct.pack("<Q",val))
-        m.uc.mem_write(0x2000000,bytes(P*H*4)); m.call("axiom:ui_frame"); self.assertFalse(m.fault)
-        got=m.uc.mem_read(0x2000000,P*H*4); want=bytearray(P*H*4)
+        frame=bytearray(160*128*4)
         for w in range(10):
-            for y in range(OY+w*3*S,OY+(w*3+3)*S):
-                for x in range(OX+w*15*S,OX+(w*15+w)*S): want[(y*P+x)*4:(y*P+x)*4+4]=struct.pack("<I",4278190080+w)
-        self.assertEqual(bytes(got),bytes(want))
-    def test_draw_dirty_rectangle_and_full_repaint(self):
+            for y in range(w*3,w*3+3):
+                for x in range(w*15,w*15+w): frame[(y*160+x)*4:(y*160+x)*4+4]=struct.pack("<I",4278190080+w)
+        for W,H,P in ((490,400,503),(160,128,160),(1116,2484,1120),(700,620,704)):
+            m=Machine(src); m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            self.assertEqual(m.frame(),bytes(frame))
+            rects=[];posted=[]; self.window(m,W,H,P,False,rects,posted)
+            m.uc.mem_write(0x2000000,b"\x07"*(P*H*4)); m.call("draw"); self.assertFalse(m.fault)
+            S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
+            self.assertEqual(rects,[(OX,OY,OX+160*S,OY+128*S)]); self.assertEqual(posted,[1])
+            got=bytes(m.uc.mem_read(0x2000000,P*H*4)); want=bytearray(b"\x07"*(P*H*4))
+            for y in range(128*S):
+                src_row=frame[(y//S)*640:(y//S+1)*640]
+                row=b"".join(src_row[i*4:i*4+4]*S for i in range(160))
+                at=((OY+y)*P+OX)*4; want[at:at+len(row)]=row
+            self.assertEqual(got,bytes(want),(W,H,S)); self.assertEqual(m.get(12),1)
+    def test_draw_full_repaint_paints_margins(self):
         src="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = native_clear(4278255360)\n"
         W,H=500,420
         for full in (False,True):
-            m=Machine(src); posted=[]; rects=[]
-            def lock(win,buf,rect,*_):
-                r=struct.unpack("<iiii",m.uc.mem_read(rect,16)); rects.append(r)
-                if full: m.uc.mem_write(rect,struct.pack("<iiii",0,0,W,H))
-                m.uc.mem_write(buf,struct.pack("<iiiiQ",W,H,W,1,0x2000000)); return 0
-            m.platform_stubs({"ANativeWindow_getWidth":lambda *a:W,"ANativeWindow_getHeight":lambda *a:H,
-                "ANativeWindow_lock":lock,"ANativeWindow_unlockAndPost":lambda *a:posted.append(1)})
-            m.dirty_int=True
-            m.uc.mem_write(m.state,struct.pack("<Q",0x1234)); m.uc.mem_write(m.state+200,struct.pack("<Q",0xff000000))
+            m=Machine(src); m.call("axiom:ui_frame"); posted=[]; rects=[]; self.window(m,W,H,W,full,rects,posted)
             m.uc.mem_write(0x2000000,b"\x07"*(W*H*4)); m.call("draw"); self.assertFalse(m.fault)
             S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
-            self.assertEqual(rects,[(OX,OY,OX+160*S,OY+128*S)]); self.assertEqual(posted,[1])
             self.assertEqual(tuple(m.uc.mem_read(0x2000000+((OY+1)*W+OX+1)*4,4)),(0,255,0,255))
-            margin=tuple(m.uc.mem_read(0x2000000,4))
-            self.assertEqual(margin,(0,0,0,255) if full else (7,7,7,7))
-            self.assertLess(m.get(5),1000000)
+            self.assertEqual(tuple(m.uc.mem_read(0x2000000,4)),(4278255360).to_bytes(4,"little") and ((0,255,0,255) if full else (7,7,7,7)))
+    def test_unlimited_render_loop_and_display_interval(self):
+        m=Machine(APP); m.call("axiom:ui_init"); added=[]
+        m.platform_stubs({"ALooper_forThread":lambda *a:0x77,"ALooper_addFd":lambda *a:added.append(a) or 1,
+            "AChoreographer_getInstance":lambda *a:0x99,"AChoreographer_postFrameCallback":lambda *a:0})
+        m.call("resume"); m.call("resume"); self.assertEqual(len(added),1)   # registered once
+        for _ in range(5): self.assertEqual(m.call("render_callback"),1)
+        self.assertLess(m.get(5),1000000)
+        m.call("pause"); self.assertEqual(m.call("render_callback"),0)        # leaves the looper
+        m.call("resume"); self.assertEqual(len(added),2)
+        for t in (1000000000,1008333333,1025000000,1033333333): m.call("frame_callback",t)
+        self.assertEqual(m.get(10),8333)                                      # 120 Hz
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
