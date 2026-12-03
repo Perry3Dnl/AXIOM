@@ -9,6 +9,7 @@
 # 130242..130689 pending wake cells for moved or replaced solids.
 # 131072..138239 per-cell upper bound on contact degree.
 # 138240..140031 cached gas and water pressure accelerations (4 x 448).
+# 140032..140033 touch timestamps.
 # 147456 words allocated. Idle regions retain particle positions and spatial membership.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
@@ -166,8 +167,7 @@ water_viscosity() = 10900
 # Water relaxation is half that of air, reflecting lower kinematic viscosity.
 viscous_gain(i:I,j:I) =
   m=i<air_n() ? true -> air_mass() | false -> water_mass();
-  mu=i<air_n() ? true -> air_viscosity() | false -> water_viscosity();
-  nu_scale=mu==air_viscosity() ? true -> 8 | false -> 4;
+  nu_scale=i<air_n() ? true -> 8 | false -> 4;
   a=native_load(131072+cell(px(i),py(i)));
   b=native_load(131072+cell(px(j),py(j)));
   degree=a>b ? true -> a | false -> b;
@@ -186,9 +186,11 @@ ordered_contact(i:I,j:I) =
       # Deterministic separation for coincident liquid samples only.
       ddx=liquid and dx==0 and dy==0 ? true -> 16 | false -> dx;
       # Pair viscosity uses frozen velocities, never sequentially modified.
-      visc=j<fluid_n() ? true -> viscous_gain(i,j) | false -> 0;
-      fx=w*ddx*gain+viscous_component(w,visc,vx(j)-vx(i));
-      fy=w*dy*gain+viscous_component(w,visc,vy(j)-vy(i));
+      du=j<fluid_n() ? true -> vx(j)-vx(i) | false -> 0;
+      dv=j<fluid_n() ? true -> vy(j)-vy(i) | false -> 0;
+      visc=du!=0 or dv!=0 ? true -> viscous_gain(i,j) | false -> 0;
+      fx=w*ddx*gain+(du==0 ? true -> 0 | false -> viscous_component(w,visc,du));
+      fy=w*dy*gain+(dv==0 ? true -> 0 | false -> viscous_component(w,visc,dv));
       a=add_force(i,fx,fy);
       b=add_force(j,0-fx,0-fy);
       bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
@@ -265,11 +267,15 @@ fluid_step(i:I) =
   age=native_load(101376+i);
   # Hysteresis: quantized residuals must remain small before sleep, and
   # a larger force wakes immediately. Do not sleep overcrowded water.
-  tolerance=age==12 ? true -> 4 | false -> 2;
-  density_ok=gas or native_load(115136+k)<=56;
+  count=native_load(115136+k);
+  # A static water packet must be supported by contacts or the floor.
+  # Never suppress gravity on an isolated falling packet.
+  supported=not gas and (y==805*16 or (count>=24 and native_load(87040+i)<0));
+  tolerance=age==12 ? true -> (supported ? true -> 6 | false -> 4) | false -> (supported ? true -> 4 | false -> 2);
+  density_ok=gas or count<=56;
   kinetic=old_u*old_u+old_v*old_v;
   residual=ax*ax+ay*ay;
-  quiet=kinetic<=8 and residual<=tolerance*tolerance and density_ok;
+  quiet=kinetic<=8 and residual<=tolerance*tolerance and density_ok and (gas or supported);
   next_age=quiet ? true -> clamp(age+1,0,12) | false -> 0;
   mark=native_store(101376+i,next_age);
   next_age==12 ? true -> (
@@ -277,8 +283,12 @@ fluid_step(i:I) =
       a=native_store(26624+i,0); native_store(39936+i,0))
   ) | false -> (
     cap=gas ? true -> 64 | false -> 32;
-    u=clamp(damp(old_u,8)+ax,0-cap,cap);
-    v=clamp(damp(old_v,8)+ay,0-cap,cap);
+    # Damping after acceleration prevents a one-unit residual from being
+    # re-injected after the velocity has already been damped to zero.
+    # Near equilibrium use a small force dead zone only on supported water.
+    settle=quiet and (supported or gas);
+    u=settle ? true -> 0 | false -> clamp(damp(old_u,8)+ax,0-cap,cap);
+    v=settle ? true -> 0 | false -> clamp(damp(old_v,8)+ay,0-cap,cap);
     nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
     uu=nx==x+u ? true -> u | false -> 0;
     vv=ny==y+v ? true -> v | false -> 0;
@@ -351,7 +361,10 @@ physics_active() =
   moved=bx!=native_get(0) or boat_y_before!=native_get(1) or lx0!=native_get(17) or ly0!=native_get(18) or angle0!=native_get(20);
   still=not moved and native_get(2)==0 and native_get(28)==0 and native_get(19)==0 and native_get(29)==0 and native_get(21)==0 and native_get(3)==0;
   idle_save=native_store(130240,active==0 and still ? true -> 1 | false -> 0);
-  moved ? true -> sync_solids() | false -> 0
+  moved ? true -> (
+    wake_old=wake_solid_range(fluid_n(),total_n()-fluid_n());
+    sync_solids()
+  ) | false -> 0
 spawn_log() =
   wake=native_get(16)==1 ? true -> wake_solid_range(fluid_n()+boat_n(),256) | false -> wake_scene();
   seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
