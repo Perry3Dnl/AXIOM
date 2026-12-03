@@ -14,7 +14,7 @@
 #   then       grid: start offsets (cells + 1) and fill cursors (cells)
 # wnCap() must exceed the packet count (the dominance counts use index n).
 
-wnCap() = 1024
+wnCap() = 16384
 wnMaxNb() = 40
 wnCells() = 96
 wnArrays() = 54
