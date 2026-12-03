@@ -6,6 +6,7 @@
 # sleep 101376, coarse gas/water counts 114688/115136.
 # 115584 seed, 116032 integration mask, 116480 traversal mask (448 cells each).
 # 116928..130239 per-particle work flags; 130240 scene idle; 130241 active fluid count.
+# 130242..130689 pending wake cells for moved or replaced solids.
 # 131072 words allocated. Idle regions retain particle positions and spatial membership.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
@@ -76,7 +77,8 @@ init_scene(a:I,w:I,b:I) =
   h=native_set(3,0); l=native_set(16,0);
   tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
   hr=native_set(30,0); lr=native_set(31,0);
-  reset= native_store(130240,0);
+  pending_clear=fold(0,130242..130689,(_,i) -> native_store(i,0));
+  reset=native_store(130240,0);
   active_init=native_store(130241,fluid_n());
   f=fold(0,0..fluid_n()-1,(_,i) -> (
     a0=native_store(101376+i,0);
@@ -97,7 +99,9 @@ pressure_insert(i:I) =
     native_store(base+k,native_load(base+k)+1)
   ) | false -> 0
 rebuild_grid() =
-  clear_seed=fold(0,115584..116031,(_,i) -> native_store(i,0));
+  clear_seed=fold(0,0..447,(_,k) -> (
+    saved=native_store(115584+k,native_load(130242+k));
+    native_store(130242+k,0)));
   clear_pressure=fold(0,114688..115583,(_,i) -> native_store(i,0));
   a=fold(0,0..7167,(_,i) -> native_store(53248+i,0));
   wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(100352+i,0));
@@ -225,7 +229,7 @@ fluid_step(i:I) =
   # Hysteresis: quantized residuals must remain small before sleep, and
   # a larger force wakes immediately. Do not sleep overcrowded water.
   tolerance=gas ? true -> 0 | false -> (age==12 ? true -> 3 | false -> 2);
-  density_ok=gas or native_load(115136+k)<=48;
+  density_ok=gas or native_load(115136+k)<=56;
   quiet=absval(old_u)<=2 and absval(old_v)<=2 and absval(ax)<=tolerance and absval(ay)<=tolerance and density_ok;
   next_age=quiet ? true -> clamp(age+1,0,12) | false -> 0;
   mark=native_store(101376+i,next_age);
@@ -284,6 +288,9 @@ log_turn() =
     native_set(20,(angle+speed+4096)%4096)
   ) | false -> 0
 wake_scene() = native_store(130240,0)
+wake_solid_range(first:I,n:I) =
+  awake=wake_scene();
+  fold(0,first..first+n-1,(_,i) -> native_store(130242+coarse_cell(px(i),py(i)),1))
 active_count() = native_load(130241)
 physics() = native_load(130240)==1 and native_get(3)==0 ? true -> 0 | false -> physics_active()
 physics_active() =
@@ -306,7 +313,7 @@ physics_active() =
   idle_save=native_store(130240,active==0 and still ? true -> 1 | false -> 0);
   moved ? true -> sync_solids() | false -> 0
 spawn_log() =
-  wake=wake_scene();
+  wake=native_get(16)==1 ? true -> wake_solid_range(fluid_n()+boat_n(),256) | false -> wake_scene();
   seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
   a=native_set(23,seed); b=native_set(16,1);
   c=native_set(17,100+seed%312); d=native_set(18,170*16);
