@@ -1,0 +1,73 @@
+# Reduced-scale phone benchmark for the actual native constraint solver.
+# 20 x 12 fluid packets, 8 rigid wood samples; fixed wall packets not drawn.
+# Screen units: 24 pixels per 4096 solver units; upward solver y.
+rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+ui_init() =
+  a=wnReset();
+  b=wnWalls(20,26);
+  c=wnBlock(1,0,0,20,2);
+  d=wnBlock(1,0,2,9,1);
+  e=wnBlock(0,9,2,1,1);
+  f=wnBlock(1,10,2,10,1);
+  g=wnBlock(1,0,3,20,9);
+  h=wnBlock(2,8,15,4,2);
+  wnFinish(24,2,128,400000)
+screen_x(i:I) = 16+wnTrunc(ld(wnX(),i)*24,4096)
+screen_y(i:I) = 820-wnTrunc(ld(wnY(),i)*24,4096)
+# Tap applies a downward velocity impulse to nearby actual fluid or wood.
+# All members of the selected rigid body wake together. No position teleport.
+ui_push(i:I,x:I,y:I) =
+  ph=ld(wnPH(),i);
+  dx=screen_x(i)-x; dy=screen_y(i)-y;
+  ph!=3 and dx*dx+dy*dy<=1600 ? true -> (
+    a=st(wnV(),i,0-1024); b=st(wnREST(),i,0);
+    hs(wnHawake(),1)
+  ) | false -> 0
+ui_touch(x:I,y:I,phase:I) =
+  phase==0 ? true -> (
+    y<44 and x>=336 ? true -> ui_init() | false -> (
+      y>=96 ? true -> fold(0,0..wnN()-1,(_,i) -> ui_push(i,x,y)) | false -> 0)
+  ) | false -> 0
+glyph(c:I) = c ?
+  48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
+  51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
+  54 -> 15621129262 | 55 -> 2216829471 | 56 -> 15621113390 |
+  57 -> 15587034670 | 65 -> 18842895918 | 66 -> 16694887983 |
+  67 -> 15603893806 | 68 -> 16694953519 | 71 -> 15621588526 | 69 -> 33321092159 | 70 -> 1108837439 |
+  72 -> 18842895921 | 73 -> 15170932878 | 76 -> 33320633377 |
+  77 -> 18842572657 | 78 -> 19119394417 | 79 -> 15621211694 |
+  80 -> 1108854319 | 82 -> 18561353263 | 83 -> 16660235326 |
+  84 -> 4433514655 | 85 -> 15621211697 | 86 -> 4648912433 |
+  88 -> 18834663985 | _ -> 0
+letter(c:I,x:I,y:I,s:I,col:I) =
+  mask=glyph(c);
+  fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
+    true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
+num(n:I,x:I,y:I) =
+  v=wnClamp(n,0,99999);
+  fold(0,0..4,(_,i) -> (
+    d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
+    letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
+
+
+draw_packet(i:I) =
+  ph=ld(wnPH(),i);
+  ph==3 ? true -> 0 | false -> (
+    x=wnClamp(screen_x(i)-4,0,504); y=wnClamp(screen_y(i)-4,96,884);
+    col=ph==2 ? true -> rgba(244,178,91) | false -> (ph==0 ? true -> rgba(180,220,245) | false -> (ld(wnREST(),i)>=wnTr() ? true -> rgba(30,77,104) | false -> rgba(60,196,240)));
+    native_fill(x,y,8,8,col))
+ui_frame() =
+  start=native_us(); step=hd(wnHover())==0 ? true -> wnTick(4) | false -> 0; finish=native_us();
+  bg=native_clear(rgba(18,30,48));
+  floor=native_fill(12,820,488,4,rgba(100,116,139));
+  left=native_fill(12,196,4,624,rgba(100,116,139));
+  right=native_fill(496,196,4,624,rgba(100,116,139));
+  points=fold(0,0..wnN()-1,(_,i) -> draw_packet(i));
+  head=native_fill(0,0,512,96,rgba(13,23,37));
+  button=native_fill(336,8,164,36,rgba(39,112,104));
+  a=letter(82,350,15,3,4294967295); b=letter(69,368,15,3,4294967295); c=letter(83,386,15,3,4294967295); d=letter(69,404,15,3,4294967295); e=letter(84,422,15,3,4294967295);
+  f=letter(70,18,14,3,4294967295); g=num(native_get(13),40,14);
+  h=letter(85,160,14,3,4294967295); j=num((finish-start)//1000,184,14);
+  k=letter(80,18,52,3,4294967295); l=num(248,40,52);
+  m=letter(65,160,52,3,4294967295); n=num(hd(wnHawake()),184,52);
+  o=letter(69,336,52,3,4294967295); num(hd(wnHover()),358,52)
