@@ -2,7 +2,8 @@
 # Contact cutoff 128 units; exact squared-distance weight numerator.
 # Grid stores linked lists only, never constrains particle movement.
 # 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words, 1024 solid-only wet-weight words.
-# 65536..73727 fluid sleep ages.
+# 65536..72735 fluid sleep ages (7200 max), 72736..73183 gas coarse counts,
+# 73184..73631 water coarse counts. 32-pixel pressure grid, 16 x 28.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -81,12 +82,21 @@ insert_particle(i:I) =
   h=native_load(32768+k);
   a=native_store(39936+i,h%16384);
   native_store(32768+k,(h//16384+1)*16384+i+1)
+coarse_cell(x:I,y:I) = clamp(x//512,0,15)+16*clamp(y//512,0,27)
+pressure_insert(i:I) =
+  i<fluid_n() ? true -> (
+    k=coarse_cell(px(i),py(i));
+    base=i<air_n() ? true -> 72736 | false -> 73184;
+    native_store(base+k,native_load(base+k)+1)
+  ) | false -> 0
 rebuild_grid() =
+  clear_pressure=fold(0,72736..73631,(_,i) -> native_store(i,0));
   a=fold(0,0..7167,(_,i) -> native_store(32768+i,0));
   wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(64512+i,0));
   b=fold(0,0..total_n()-1,(_,i) -> (
     p=native_store(48128+i,0);
     q=native_store(56320+i,0);
+    q0=pressure_insert(i);
     insert_particle(i)));
   0
 # Original DDDB w numerator, with 2r=128 and denominator 16384.
@@ -102,6 +112,8 @@ add_force(i:I,x:I,y:I) =
 # Raw weighted displacement is accumulated separately for solid-water pairs.
 # Coefficients are preview tuning values; the original benchmark is unchanged.
 pair_contact(i:I,j:I) =
+  i<j ? true -> ordered_contact(i,j) | false -> ordered_contact(j,i)
+ordered_contact(i:I,j:I) =
   i<j and not same_body(i,j) ? true -> (
     dx=px(i)-px(j); dy=py(i)-py(j);
     w=contact_units(dx,dy);
@@ -119,25 +131,30 @@ pair_contact(i:I,j:I) =
       ) | false -> 0;
       wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
         slot=64512+j-fluid_n();
-        native_store(slot,native_load(slot)+w)
+        stored=native_store(slot,native_load(slot)+w);
+        add_force(i,0,w*50331648//16384)
       ) | false -> 0;
       0
     ) | false -> 0
   ) | false -> 0
-scan_cell(i:I,k:I) =
+# Half stencil: same-cell pairs use index ordering; cross-cell pairs
+# visit only right and the three cells in the following row.
+scan_cell(i:I,k:I,own:I) =
   h=native_load(32768+k);
   count=h//16384;
   count>0 ? true -> fold(h%16384,0..count-1,(link,_) -> (
     j=link-1;
-    a=pair_contact(i,j);
+    a=own==0 or i<j ? true -> pair_contact(i,j) | false -> 0;
     native_load(39936+j)
   )) | false -> 0
 scan_particle(i:I) =
   k=cell(px(i),py(i));
   cx=k%64; cy=k//64;
-  fold(0,0..8,(_,n) -> (
-    xx=cx+n%3-1; yy=cy+n//3-1;
-    xx>=0 and xx<64 and yy>=0 and yy<112 ? true -> scan_cell(i,xx+64*yy) | false -> 0))
+  a=scan_cell(i,k,1);
+  b=cx<63 ? true -> scan_cell(i,k+1,0) | false -> 0;
+  c=cy<111 and cx>0 ? true -> scan_cell(i,k+63,0) | false -> 0;
+  d=cy<111 ? true -> scan_cell(i,k+64,0) | false -> 0;
+  cy<111 and cx<63 ? true -> scan_cell(i,k+65,0) | false -> 0
 # Each contact is evaluated once; positions remain frozen until all pairs finish.
 # Coarse gas packets represent bulk air, not molecules. Background gas
 # pressure balances gas weight in this small chamber; no thermal energy input.
@@ -148,11 +165,25 @@ damp(v:I,divisor:I) =
   v==0 ? true -> 0 | false -> (
     loss=clamp(absval(v)//divisor,1,absval(v));
     v<0 ? true -> v+loss | false -> v-loss)
+pressure_value(k:I,gas:I) =
+  gas==1 ? true -> native_load(72736+k)+native_load(73184+k)//2 | false -> native_load(73184+k)
+pressure_x(k:I,gas:I) =
+  l=k%16==0 ? true -> pressure_value(k,gas) | false -> pressure_value(k-1,gas);
+  r=k%16==15 ? true -> pressure_value(k,gas) | false -> pressure_value(k+1,gas);
+  l-r
+pressure_y(k:I,gas:I) =
+  t=k<16 ? true -> pressure_value(k,gas) | false -> pressure_value(k-16,gas);
+  b=k>=432 ? true -> pressure_value(k,gas) | false -> pressure_value(k+16,gas);
+  t-b
 fluid_step(i:I) =
   gas=i<air_n();
+  k=coarse_cell(px(i),py(i));
+  kind=gas ? true -> 1 | false -> 0;
+  gx=sdiv(pressure_x(k,kind),gas ? true -> 4 | false -> 12);
+  gy=gas ? true -> sdiv(pressure_y(k,kind),4) | false -> 0;
   mass=particle_mass(i);
-  ax=accel(native_load(48128+i),mass);
-  ay=accel(native_load(56320+i),mass)+(gas ? true -> 0 | false -> gravity_step());
+  ax=accel(native_load(48128+i),mass)+gx;
+  ay=accel(native_load(56320+i),mass)+gy+(gas ? true -> 0 | false -> gravity_step());
   old_u=vx(i); old_v=vy(i);
   quiet=absval(old_u)<=1 and absval(old_v)<=1 and ax==0 and ay==0;
   age=native_load(65536+i);
@@ -163,8 +194,8 @@ fluid_step(i:I) =
       a=native_store(16384+i,0); native_store(24576+i,0))
   ) | false -> (
     x=px(i); y=py(i);
-    u=clamp(damp(old_u,gas ? true -> 8 | false -> 12)+ax,0-64,64);
-    v=clamp(damp(old_v,gas ? true -> 8 | false -> 12)+ay,0-64,64);
+    u=clamp(damp(old_u,gas ? true -> 8 | false -> 24)+ax,0-64,64);
+    v=clamp(damp(old_v,gas ? true -> 8 | false -> 24)+ay,0-64,64);
     nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
     uu=nx==x+u ? true -> u | false -> sdiv(0-u,2);
     vv=ny==y+v ? true -> v | false -> sdiv(0-v,2);
