@@ -1,5 +1,6 @@
 """Bootstrap direct AArch64/ELF emitter. No assembler, linker, generated C or runtime VM."""
 import argparse
+from fractions import Fraction
 from dataclasses import dataclass
 from pathlib import Path
 import struct
@@ -7,8 +8,8 @@ import sys
 
 MIN_I, MAX_I = -(1 << 63), (1 << 63)-1
 BASE, TEXT = 0x400000, 0x1000
-SUPPORTED = {1:"LINT",2:"LTXT",4:"MOVE",5:"ADD",6:"SUB",7:"MUL",11:"NEG",
-             30:"RET",37:"ENC",39:"OUT"}
+SUPPORTED = {1:"LINT",2:"LTXT",4:"MOVE",5:"ADD",6:"SUB",7:"MUL",8:"DIV",11:"NEG",
+             30:"RET",37:"ENC",39:"OUT",54:"JSON"}
 
 class CompileError(ValueError):
     pass
@@ -77,11 +78,15 @@ def decode(data):
             need(c < len(constants), "constant out of bounds"); args = (d,c)
         elif op in (4,11):
             args = (reg(),reg())
-        elif op in (5,6,7):
+        elif op in (5,6,7,8):
             args = (reg(),reg(),reg())
         elif op == 37:
             d, rep, a = reg(), code.u(), reg()
             need(rep == 1, "only enc(Dec, integer) supported"); args = (d,a)
+        elif op == 54:
+            d,a,k = reg(),reg(),code.u()
+            need(k < len(constants), "JSON descriptor out of bounds")
+            args = (d,a,k)
         else:
             args = (reg(),)
         instructions.append((op,args))
@@ -184,6 +189,67 @@ def write(c, source, regs, prefix):
     c.branch("io-error")
     c.mark(prefix+"done")
 
+
+def normalize(c, prefix):
+    """x9/x10 -> canonical signed numerator / positive denominator.
+    The straight-line validator proves all products and sign changes fit int64.
+    GCD and both divisions still execute in the emitted program."""
+    c.emit(0xF100001F | (10 << 5))
+    c.branch(prefix+"den-positive", "cond", 10)
+    c.emit(0xCB0003E0 | (9 << 16) | 9)
+    c.emit(0xCB0003E0 | (10 << 16) | 10)
+    c.mark(prefix+"den-positive")
+    c.emit(0xAA0003E0 | (9 << 16) | 12)
+    c.emit(0xF100001F | (12 << 5))
+    c.branch(prefix+"abs", "cond", 10)
+    c.emit(0xCB0003E0 | (12 << 16) | 12)
+    c.mark(prefix+"abs")
+    c.emit(0xAA0003E0 | (10 << 16) | 13)
+    c.mark(prefix+"gcd")
+    c.branch(prefix+"reduced", "zero", 13)
+    c.emit(0x9AC00800 | (13 << 16) | (12 << 5) | 14)
+    c.emit(0x9B008000 | (13 << 16) | (12 << 10) | (14 << 5) | 15)
+    c.emit(0xAA0003E0 | (13 << 16) | 12)
+    c.emit(0xAA0003E0 | (15 << 16) | 13)
+    c.branch(prefix+"gcd")
+    c.mark(prefix+"reduced")
+    c.emit(0x9AC00C00 | (12 << 16) | (9 << 5) | 9)  # sdiv numerator
+    c.emit(0x9AC00800 | (12 << 16) | (10 << 5) | 10) # udiv denominator
+
+def number_text(c, source, dest, regs, end, prefix, fraction, quoted):
+    c.immediate(10,31,end)
+    c.mov(11,0)
+    def char(value):
+        c.mov(15,value); c.immediate(10,10,1,True)
+        c.emit(0x39000000 | (10 << 5) | 15)
+        c.immediate(11,11,1)
+    def digits(part, signed):
+        if signed:
+            c.mov(12,0)
+            c.emit(0xF100001F | (9 << 5))
+            c.branch(prefix+part+"positive","cond",10)
+            c.emit(0xCB0003E0 | (9 << 16) | 9)
+            c.mov(12,1)
+            c.mark(prefix+part+"positive")
+        c.mov(13,10); c.mark(prefix+part+"digits")
+        c.emit(0x9AC00800 | (13 << 16) | (9 << 5) | 14)
+        c.emit(0x9B008000 | (13 << 16) | (9 << 10) | (14 << 5) | 15)
+        c.immediate(15,15,48); c.immediate(10,10,1,True)
+        c.emit(0x39000000 | (10 << 5) | 15)
+        c.immediate(11,11,1)
+        c.emit(0xAA0003E0 | (14 << 16) | 9)
+        c.branch(prefix+part+"digits","nonzero",9)
+        if signed:
+            c.branch(prefix+part+"done","zero",12)
+            char(45)
+            c.mark(prefix+part+"done")
+    if quoted: char(34)
+    if fraction:
+        c.load(9,8*(regs+source)); digits("den-",False); char(47)
+    c.load(9,8*source); digits("num-",True)
+    if quoted: char(34)
+    c.store(10,8*dest); c.store(11,8*(regs+dest))
+
 @dataclass
 class Compiled:
     image: bytes
@@ -192,9 +258,9 @@ class Compiled:
 
 def compile_program(data):
     constants, regs, instructions = decode(data)
-    encs = sum(op == 37 for op,_ in instructions)
+    encs = sum(op in (37,54) for op,_ in instructions)
     need(encs <= 32, "too many formatting buffers")
-    frame_size = ((16*regs+32*encs+15)//16)*16
+    frame_size = ((16*regs+64*encs+15)//16)*16
     need(frame_size < 4096, "stack frame too large")
     c = Code(); c.immediate(31,31,frame_size,True)
     values = {}
@@ -208,7 +274,8 @@ def compile_program(data):
         prefix = f"i{index}-"
         if op == 1:
             d,n = args; need(MIN_I <= n <= MAX_I, "literal outside int64")
-            c.mov(9,n); c.store(9,8*d); values[d] = ("i",n)
+            c.mov(9,n); c.store(9,8*d)
+            c.mov(9,1); c.store(9,8*(regs+d)); values[d] = ("i",Fraction(n))
         elif op == 2:
             d,k = args; raw = constants[k]
             c.address(9,raw); c.store(9,8*d); c.mov(9,len(raw)); c.store(9,8*(regs+d))
@@ -216,25 +283,62 @@ def compile_program(data):
         elif op == 4:
             d,a = args; get(a); kind,value = values[a]
             c.load(9,8*a); c.store(9,8*d)
-            if kind == "t": c.load(9,8*(regs+a)); c.store(9,8*(regs+d))
+            c.load(9,8*(regs+a)); c.store(9,8*(regs+d))
             values[d] = (kind,value)
-        elif op in (5,6,7,11):
-            d,a = args[:2]; av = get(a,"i")
-            bv = get(args[2],"i") if op != 11 else 0
-            result = av+bv if op == 5 else av-bv if op == 6 else av*bv if op == 7 else -av
-            need(MIN_I <= result <= MAX_I, "exact arithmetic result outside int64")
-            c.load(9,8*a)
-            if op == 11: c.emit(0xCB0003E0 | (9 << 16) | 11)
+        elif op in (5,6,7,8,11):
+            d,a = args[:2]
+            av = get(a)
+            need(values[a][0] in ("i","q"), "unsupported numeric operand kind")
+            bv = Fraction(0)
+            if op != 11:
+                b = args[2]; bv = get(b)
+                need(values[b][0] in ("i","q"), "unsupported numeric operand kind")
+            if op == 8: need(bv != 0, "division by zero unsupported")
+            an,ad = av.numerator,av.denominator
+            bn,bd = bv.numerator,bv.denominator
+            if op in (5,6):
+                terms = [an*bd,bn*ad]
+                raw_num = terms[0]+terms[1] if op==5 else terms[0]-terms[1]
+                raw_den = ad*bd
+            elif op == 7: terms=[]; raw_num=an*bn; raw_den=ad*bd
+            elif op == 8: terms=[]; raw_num=an*bd; raw_den=ad*bn
+            else: terms=[]; raw_num=-an; raw_den=ad
+            for n in terms+[raw_num]:
+                need(MIN_I <= n <= MAX_I, "exact arithmetic intermediate outside int64")
+            need(0 < abs(raw_den) <= MAX_I, "exact denominator outside supported range")
+            need(raw_den > 0 or MIN_I <= -raw_num <= MAX_I, "numerator sign change outside int64")
+            result = Fraction(raw_num,raw_den)
+            c.load(9,8*a); c.load(10,8*(regs+a))
+            if op == 11:
+                c.emit(0xCB0003E0 | (9 << 16) | 9)
             else:
-                c.load(10,8*args[2])
-                base = {5:0x8B000000,6:0xCB000000,7:0x9B007C00}[op]
-                c.emit(base | (10 << 16) | (9 << 5) | 11)
-            c.store(11,8*d); values[d] = ("i",result)
-        elif op == 37:
-            d,a = args; number = get(a,"i")
+                c.load(11,8*b); c.load(12,8*(regs+b))
+                def mul(d,x,y):
+                    c.emit(0x9B007C00 | (y << 16) | (x << 5) | d)
+                if op in (5,6):
+                    mul(13,9,12); mul(14,11,10)
+                    c.emit((0x8B000000 if op==5 else 0xCB000000) | (14 << 16) | (13 << 5) | 9)
+                    mul(10,10,12)
+                elif op == 7:
+                    mul(9,9,11); mul(10,10,12)
+                else:
+                    mul(9,9,12); mul(10,10,11)
+            normalize(c,prefix)
+            c.store(9,8*d); c.store(10,8*(regs+d))
+            values[d] = ("i" if result.denominator==1 else "q",result)
+        elif op in (37,54):
+            d,a = args[:2]; number = get(a)
+            need(values[a][0] in ("i","q"), "unsupported numeric formatting kind")
+            if op == 54:
+                descriptor = constants[args[2]]
+                need(descriptor in (b"n",b"q"), "unsupported JSON descriptor")
+                need(descriptor == b"q" or number.denominator == 1, "integer JSON descriptor with fraction")
             enc_index += 1
-            decimal(c,a,d,regs,16*regs+32*enc_index,prefix)
-            values[d] = ("t",str(number).encode())  # validation only; not embedded as output data
+            fraction = number.denominator != 1
+            number_text(c,a,d,regs,16*regs+64*enc_index,prefix,fraction,op==54 and fraction)
+            text = str(number).encode()
+            if op == 54 and fraction: text = b'"'+text+b'"'
+            values[d] = ("t",text) # validation metadata only; never embedded as calculated output
         elif op == 39:
             get(args[0],"t"); write(c,args[0],regs,prefix)
         elif op == 30:

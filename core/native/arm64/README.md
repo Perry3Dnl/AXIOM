@@ -1,4 +1,4 @@
-# Direct ARM64 backend: first bootstrap milestone
+# Direct ARM64 backend: bounded scalar integers and rationals
 
 This backend emits AArch64 instruction words and an ELF64 Linux executable directly
 from a **restricted subset** of AXIOM format-2 bytecode. It does not generate C,
@@ -16,13 +16,13 @@ AXIOM implementation, an Android APK, a phone display driver, or an OS replaceme
 
 One zero-parameter straight-line entry function, 1..64 working registers, format 2
 revision 2 or structurally valid revision-3 annexes. Instructions: LINT, LTXT, MOVE,
-ADD, SUB, MUL, NEG, ENC with Dec on integers, OUT on text, RET.
+ADD, SUB, MUL, DIV, NEG, ENC with Dec on numbers, scalar numeric JSON, OUT on text, RET. Exact rationals use a signed int64 numerator and positive denominator up to INT64_MAX. Runtime machine instructions perform normalization by GCD and canonical text formatting.
 
 The compiler statically tracks definedness/kinds and exact values, because this
 subset has only literals and straight-line operations. All integer literals and
-arithmetic results must fit signed int64. Oversized values, use-before-definition,
+arithmetic intermediates and normalized numerators must fit signed int64; denominator magnitudes must fit 1..INT64_MAX. This is a bounded implementation subset, not AXIOM's arbitrary-precision numeric domain. Oversized values, use-before-definition,
 wrong kinds, input, calls, branches, loops, budgets, failure matching, sequences,
-rationals and every other opcode are explicitly rejected. There is no silent
+non-numeric JSON and every other opcode are explicitly rejected. There is no silent
 interpreter/C fallback. The output is created exclusively after full validation.
 
 Arithmetic still executes as arithmetic instructions. Decimal formatting runs as
@@ -64,6 +64,12 @@ References:
 - Arm AArch64 ELF ABI: https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst
 - A64 instruction reference: https://developer.arm.com/documentation/ddi0602/latest
 - Linux syscall numbering: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h
+
+## Rational milestone limitations
+
+DIV, rational arithmetic, sign normalization, Euclidean GCD, exact signed/unsigned division and canonical Dec/JSON formatting execute as ARM64 instructions. Calculated answers are not embedded. Python Fraction is used only for compile-time range validation and tests. The straight-line subset allows static proof of all intermediate ranges; zero division and unsupported widths reject before an executable is created. There is no truncation, floating-point approximation or C/interpreter fallback. Encoding buffers have independent lifetimes.
+
+This does **not** make the complete ARTP benchmark native. Its calls, control flow, records, sequences, budgets and multi-limb rationals are not yet supported; the acceptance suite explicitly requires the full solver to reject. No native ARTP performance claim is made. The next required stages are control flow/calls, structured storage, and arbitrary-precision runtime support. Build-time bootstrap tooling remains Python; generated executables contain only code/literals and Linux syscalls.
 
 Next stages are tracked in ../ROADMAP.md. Do not equate this small executable
 milestone with removing all C/Java from the existing Android app.
