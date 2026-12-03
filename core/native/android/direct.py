@@ -23,6 +23,7 @@ FRAMES=3
 TOUCH_EVENTS=False
 FPS_CAP=0
 BUFFER_WORDS=0
+OPTIMIZE=True  # generic scalar codegen; False retains the reference lowering
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
 WRITE=520                # frame the render thread draws into (render thread only)
@@ -383,6 +384,13 @@ class ScalarCompiler:
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         self.graph={n:set() for n in self.defs}
+        # Only literal zero-argument bodies are substituted. All definitions
+        # still compile and validate, including unused ones.
+        self.constants={}
+        if OPTIMIZE:
+            for name,d in self.defs.items():
+                if not d.params and len(d.body)==1 and d.body[0].kind=="stmt" and d.body[0].expr.kind in ("int","bool","char"):
+                    self.constants[name]=d.body[0].expr
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
     def body(self,items,env):
@@ -459,18 +467,43 @@ class ScalarCompiler:
                 if arity is None:
                     require(n.fn in self.defs,"unsupported native capability "+n.fn); arity=len(self.defs[n.fn].params); self.graph[self.current].add(n.fn)
                 require(len(n.args)==arity,"native call arity")
-                slots=[]
-                for arg in n.args: self.expr(arg,env); slots.append(self.save())
-                for i,s in enumerate(slots): c.ld(i,31,s)
-                c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
+                if OPTIMIZE and n.fn in self.constants:
+                    self.expr(self.constants[n.fn],env)
+                elif OPTIMIZE and n.fn in ("native_load","native_store"):
+                    # Evaluate arguments once and in source order. The unsigned
+                    # comparison rejects negative indices as well as >= size.
+                    self.expr(n.args[0],env)
+                    if n.fn=="native_store":
+                        index=self.save(); self.expr(n.args[1],env); c.reg(1,0); c.ld(0,31,index)
+                    c.mov(10,BUFFER_WORDS); c.cmp(0,10); c.branch("native_fault","cond",2)
+                    c.adr(9,"buffer")
+                    c.emit(0x8b000000|(0<<16)|(3<<10)|(9<<5)|9) # add x9,x9,x0,lsl #3
+                    if n.fn=="native_load": c.ld(0,9)
+                    else: c.st(1,9); c.mov(0,0)
+                else:
+                    slots=[]
+                    for arg in n.args: self.expr(arg,env); slots.append(self.save())
+                    for i,s in enumerate(slots): c.ld(i,31,s)
+                    c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
         else: raise ValueError("unsupported native expression "+k)
     def compile(self):
         c=self.c
         for name,d in self.defs.items():
-            self.current=name; c.context="AXIOM function "+name; self.slot=96; c.mark("axiom:"+name); start=len(c.words); c.enter(4095-15)
+            self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; c.mark("axiom:"+name)
+            start=len(c.words)
+            if OPTIMIZE:
+                # Scalar codegen uses only caller-saved x0..x12. Preserve LR
+                # for calls, not the platform adapter's x19..x28 registers.
+                c.emit(0); c.st(30,31,0)
+            else: c.enter(4080)
             env={}
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
-            self.body(d.body,env); c.leave(4080)
+            self.body(d.body,env)
+            if OPTIMIZE:
+                frame=align(self.slot,16); require(frame<4096,"native frame limit")
+                c.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
+                c.ld(30,31,0); c.imm(31,31,frame); c.emit(0xd65f03c0)
+            else: c.leave(4080)
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})
