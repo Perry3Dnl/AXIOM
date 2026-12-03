@@ -19,7 +19,7 @@ class Machine:
         self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
-        self.uc.hook_add(UC_HOOK_CODE,self.step)
+        self.code_hook=self.uc.hook_add(UC_HOOK_CODE,self.step)
         self.state=BASE+self.c.labels['state']
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
