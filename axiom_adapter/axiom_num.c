@@ -93,6 +93,59 @@ static size_t bit_length(const AxBig *a) {
     return bits;
 }
 size_t axb_bit_length(const AxBig *a) { return bit_length(a); }
+uint64_t ax_isqrt64(uint64_t n) {
+    if (n < 2) return n;
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(AX_NO_HW_SQRT)
+    /* The processor's square root instruction gives a guess within 1 of the answer (the double is
+       rounded twice); the two loops below then make it exact, whatever the guess was. */
+    double d = (double)n, s;
+#if defined(__x86_64__)
+    __asm__("sqrtsd %1, %0" : "=x"(s) : "x"(d));
+#else
+    __asm__("fsqrt %d0, %d1" : "=w"(s) : "w"(d));
+#endif
+    uint64_t r = s >= 4294967295.0 ? 4294967295u : (uint64_t)s;   /* floor(sqrt(n)) < 2^32 */
+    while (r * r > n) r--;
+    while (r < 4294967295u && (r + 1) * (r + 1) <= n) r++;
+    return r;
+#else
+    /* Newton from above: x0 = 2^ceil(bits/2) >= sqrt(n); x(k+1) = (x + n/x) / 2 decreases strictly
+       until it reaches floor(sqrt(n)), then would not decrease. Integers only. */
+    unsigned bits = 0; uint64_t u = n;
+    while (u) { ++bits; u >>= 1; }
+    uint64_t x = (uint64_t)1 << ((bits + 1) / 2);   /* bits <= 64: x <= 2^32 */
+    for (;;) {
+        uint64_t y = (x + n / x) / 2;                /* x <= 2^32, n/x < 2^64 - 2^32: no wrap */
+        if (y >= x) return x;
+        x = y;
+    }
+#endif
+}
+bool axb_isqrt(AxBig *r, const AxBig *a) {
+    if (a->n <= 2) {                                 /* fits in 64 bits */
+        uint64_t m = a->n ? a->d[0] : 0;
+        if (a->n > 1) m |= (uint64_t)a->d[1] << 32;
+        uint64_t s = ax_isqrt64(m);
+        if (!reserve(r, 2)) return false;
+        r->d[0] = (uint32_t)s; r->d[1] = (uint32_t)(s >> 32); trim(r); return true;
+    }
+    /* x0 = 2^ceil(bits/2) > sqrt(a) */
+    AxBig x, one;
+    if (!axb_from_i64(&one, 1)) return false;
+    if (!axb_shl(&x, &one, (bit_length(a) + 1) / 2)) { axb_free(&one); return false; }
+    axb_free(&one);
+    for (;;) {
+        AxBig q, m, s, y;
+        if (!axb_divmod_trunc(&q, &m, a, &x)) { axb_free(&x); return false; }
+        axb_free(&m);
+        bool ok = axb_add(&s, &x, &q); axb_free(&q);
+        if (!ok) { axb_free(&x); return false; }
+        ok = axb_shr(&y, &s, 1); axb_free(&s);
+        if (!ok) { axb_free(&x); return false; }
+        if (axb_cmp(&y, &x) >= 0) { axb_free(&y); *r = x; return true; }
+        axb_free(&x); x = y;
+    }
+}
 /* Magnitude division in base 2^32. Inputs are normalized; b != 0.
    Multi-limb divisors use normalized quotient-digit estimates and correction,
    rather than visiting every numerator bit. All intermediates fit uint64_t. */
