@@ -20,6 +20,20 @@ typedef struct {
     int failure_site;
     size_t failure_function, failure_offset;
 } AxRunResult;
+/* One HTTP/1.1 exchange (AxHost.http). Strings are UTF-8 and NUL-terminated; header names are
+   HTTP tokens and values contain no CR, LF or NUL (the engine checks before calling). */
+typedef struct AxHttpRequest {
+    const char *method, *url;
+    size_t header_count; const char *const *names; const char *const *values;
+    const unsigned char *body; size_t body_length;
+    unsigned timeout_ms;
+} AxHttpRequest;
+/* head: the header lines after the status line, "Name: value\r\n" each (folded lines not allowed). */
+typedef struct AxHttpResponse {
+    unsigned status;
+    unsigned char *head; size_t head_length;
+    unsigned char *body; size_t body_length;
+} AxHttpResponse;
 typedef int (*AxWriteText)(void *context, const unsigned char *utf8, size_t length);
 /* Optional host services (NULL = not offered; using them then fails !Deny).
    entropy: fill n unpredictable bytes (n may be 0: authorization check); return 1, or 0 if denied.
@@ -34,6 +48,20 @@ typedef void (*AxScreenEnd)(void *context);
    Return 1 with the line, 0 at end of input, -1 if input is not available. Output written so far
    must be visible before the host waits (flush). */
 typedef int (*AxReadLine)(void *context, unsigned char **line, size_t *length);
+/* A request taken by dhmp_serve. method and url are NUL-terminated; head is "name: value\r\n" lines. */
+typedef struct AxServed {
+    uint32_t id;
+    char *method, *url;
+    unsigned char *head; size_t head_length;
+    unsigned char *body; size_t body_length;
+} AxServed;
+/* An answer given by dhmp_answer (same checks on names and values as AxHttpRequest). */
+typedef struct AxAnswer {
+    uint32_t id; unsigned status;
+    size_t header_count; const char *const *names; const char *const *values;
+    const unsigned char *body; size_t body_length;
+    unsigned timeout_ms;
+} AxAnswer;
 typedef struct {
     AxWriteText write_text; void *context;
     AxEntropy entropy;
@@ -67,9 +95,26 @@ typedef struct {
        1 ok, 0 I/O failure (missing, a directory, unreadable), -1 denied. Kept last so positional
        initializers of older hosts stay valid (missing = NULL = !Deny). */
     int (*read_file)(void *context, const char *path, unsigned char **bytes, size_t *length);
+    /* Ordinary internet (@Net, docs/INTERNET.md). Appended after read_file for the same reason.
+       Status: 1 ok, 0 I/O (connect, TLS, reset, timeout), -1 denied (not allowed by the host's
+       configured authority), -2 range (bad URL, header or size), -3 nothing arrived in time (tcp_recv),
+       -4 malformed peer data (not HTTP). The host must own its own allowlist: the program has none.
+       http: one request; on 1 the host fills *response (head and body malloc'ed, freed by the engine). */
+    int (*http)(void *context, const struct AxHttpRequest *request, struct AxHttpResponse *response);
+    /* tcp_open: plain TCP to host:port; *handle is a program-local id > 0.
+       tcp_recv: 1 .. capacity bytes, or *n = 0 when the peer has closed. */
+    int (*tcp_open)(void *context, const char *host, unsigned port, unsigned timeout_ms, uint32_t *handle);
+    int (*tcp_send)(void *context, uint32_t handle, const unsigned char *bytes, size_t n);
+    int (*tcp_recv)(void *context, uint32_t handle, unsigned timeout_ms, unsigned char *buffer, size_t capacity, size_t *n);
+    int (*tcp_close)(void *context, uint32_t handle);
+    /* Serving DHMP requests (dhmp_serve / dhmp_answer, docs/DHMP_MESSAGES.md). Appended last.
+       serve: the next complete request; on 1 the host fills *request (all malloc'ed, freed by the engine).
+       answer: the answer to request id; 1 once every piece has been sent, -2 for an unknown id. */
+    int (*serve)(void *context, unsigned timeout_ms, struct AxServed *request);
+    int (*answer)(void *context, const struct AxAnswer *answer);
 } AxHost;
-/* Service ids for offers (format-2 opcode 57). 7 is reserved for Net. */
-enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };   /* 7 reserved for Net (#9) */
+/* Service ids for offers (format-2 opcode 57). Net (7): http or tcp. */
+enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_NET=7, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };
 
 /* Same AXIOM bytes and semantics on every host. No generated source code. */
 AxRunResult ax_run(const unsigned char *program, size_t length, AxHost host);
