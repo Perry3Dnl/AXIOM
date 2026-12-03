@@ -1,0 +1,1130 @@
+{
+  "run_url": "https://github.com/Perry3Dnl/AXIOM/actions/runs/46861024467",
+  "tested_commit": "2ac6c9dfc8063bba0ed819721c3767dc7d8c05e8",
+  "note": "Per-process summaries extracted from the job log. Full per-frame samples and environment metadata are in the run artifact. P95 is maximum of five process mean frame times; RSS is post-exec Linux VmHWM.",
+  "cases": [
+    {
+      "n": 10,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 63.902525,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.047175,
+        "p95_nearest_rank": 0.048923,
+        "samples": [
+          0.046319,
+          0.047175,
+          0.048923,
+          0.044955,
+          0.047669
+        ]
+      },
+      "frame_ms": {
+        "median": 1.2191835,
+        "p95_nearest_rank": 1.239507,
+        "samples": [
+          1.239507,
+          1.213724,
+          1.218278,
+          1.2191835,
+          1.2218905
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.103567,
+        "p95_nearest_rank": 0.115001,
+        "samples": [
+          0.115001,
+          0.105878,
+          0.09708,
+          0.100317,
+          0.103567
+        ]
+      },
+      "point_updates_per_second": 8202.210741861254,
+      "peak_rss_kib": 1860,
+      "logical_initial": {
+        "cells": 327,
+        "steps": 37
+      },
+      "state_sha256": "fc144cfa78d54d0730c62c72b0079a8ea1d40dd83e92ed265df7c4fe921ec6af",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 64.094966,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.048393,
+        "p95_nearest_rank": 0.067657,
+        "samples": [
+          0.048393,
+          0.049454,
+          0.046388,
+          0.046359,
+          0.067657
+        ]
+      },
+      "frame_ms": {
+        "median": 1.167297,
+        "p95_nearest_rank": 1.179978,
+        "samples": [
+          1.167297,
+          1.179978,
+          1.1571555,
+          1.1673425,
+          1.159866
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.096086,
+        "p95_nearest_rank": 0.100842,
+        "samples": [
+          0.094132,
+          0.096086,
+          0.095363,
+          0.097586,
+          0.100842
+        ]
+      },
+      "point_updates_per_second": 8566.800051743472,
+      "peak_rss_kib": 1856,
+      "logical_initial": {
+        "cells": 327,
+        "steps": 37
+      },
+      "state_sha256": "fc144cfa78d54d0730c62c72b0079a8ea1d40dd83e92ed265df7c4fe921ec6af",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 65.724063,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.046707,
+        "p95_nearest_rank": 0.04813,
+        "samples": [
+          0.046229,
+          0.047766,
+          0.046707,
+          0.045438,
+          0.04813
+        ]
+      },
+      "frame_ms": {
+        "median": 1.144939,
+        "p95_nearest_rank": 1.1568015,
+        "samples": [
+          1.1568015,
+          1.1414495,
+          1.144939,
+          1.1350705,
+          1.146681
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.100911,
+        "p95_nearest_rank": 0.103409,
+        "samples": [
+          0.103409,
+          0.100769,
+          0.100911,
+          0.10313,
+          0.094614
+        ]
+      },
+      "point_updates_per_second": 8734.089763734139,
+      "peak_rss_kib": 1852,
+      "logical_initial": {
+        "cells": 327,
+        "steps": 37
+      },
+      "state_sha256": "fc144cfa78d54d0730c62c72b0079a8ea1d40dd83e92ed265df7c4fe921ec6af",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 63.629641,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.201436,
+        "p95_nearest_rank": 0.20739,
+        "samples": [
+          0.199726,
+          0.201764,
+          0.20739,
+          0.201436,
+          0.200825
+        ]
+      },
+      "frame_ms": {
+        "median": 11.771879,
+        "p95_nearest_rank": 11.899024,
+        "samples": [
+          11.746862,
+          11.771879,
+          11.7178195,
+          11.899024,
+          11.8720585
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.734129,
+        "p95_nearest_rank": 0.788866,
+        "samples": [
+          0.732196,
+          0.734129,
+          0.749261,
+          0.711532,
+          0.788866
+        ]
+      },
+      "point_updates_per_second": 8494.820580469779,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2452,
+        "steps": 141
+      },
+      "state_sha256": "f78f1bb0801ec922bdea89de009023d6d663f3b3dc0b010f7f59fdb9935698cb",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 64.549853,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.21548,
+        "p95_nearest_rank": 0.226194,
+        "samples": [
+          0.226194,
+          0.200936,
+          0.221425,
+          0.21548,
+          0.202453
+        ]
+      },
+      "frame_ms": {
+        "median": 11.156459,
+        "p95_nearest_rank": 11.245397,
+        "samples": [
+          11.1509865,
+          11.1743005,
+          11.156459,
+          11.152853,
+          11.245397
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.722592,
+        "p95_nearest_rank": 0.751585,
+        "samples": [
+          0.751585,
+          0.712406,
+          0.700549,
+          0.722592,
+          0.723905
+        ]
+      },
+      "point_updates_per_second": 8963.417514464043,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2452,
+        "steps": 141
+      },
+      "state_sha256": "f78f1bb0801ec922bdea89de009023d6d663f3b3dc0b010f7f59fdb9935698cb",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 64.711347,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.202183,
+        "p95_nearest_rank": 0.221299,
+        "samples": [
+          0.221299,
+          0.202587,
+          0.19834,
+          0.202183,
+          0.197868
+        ]
+      },
+      "frame_ms": {
+        "median": 10.990148,
+        "p95_nearest_rank": 11.247625,
+        "samples": [
+          10.900661,
+          10.9121735,
+          11.247625,
+          10.990148,
+          11.218612
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.748711,
+        "p95_nearest_rank": 0.759912,
+        "samples": [
+          0.753485,
+          0.732421,
+          0.759912,
+          0.748711,
+          0.725096
+        ]
+      },
+      "point_updates_per_second": 9099.058538611127,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2452,
+        "steps": 141
+      },
+      "state_sha256": "f78f1bb0801ec922bdea89de009023d6d663f3b3dc0b010f7f59fdb9935698cb",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 64.801191,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.213474,
+        "p95_nearest_rank": 0.232107,
+        "samples": [
+          0.218938,
+          0.210641,
+          0.213474,
+          0.232107,
+          0.211741
+        ]
+      },
+      "frame_ms": {
+        "median": 11.7746545,
+        "p95_nearest_rank": 11.7830375,
+        "samples": [
+          11.7439515,
+          11.7119065,
+          11.7746545,
+          11.7830375,
+          11.7809215
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.721536,
+        "p95_nearest_rank": 0.756762,
+        "samples": [
+          0.756762,
+          0.720201,
+          0.721536,
+          0.72647,
+          0.700564
+        ]
+      },
+      "point_updates_per_second": 8492.818196916096,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2599,
+        "steps": 217
+      },
+      "state_sha256": "d9aa31f3b1be33f5bc0bbdf51858aa345de1e9c7d394ad27c0371b35cbb112a0",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 64.633271,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.212877,
+        "p95_nearest_rank": 0.234026,
+        "samples": [
+          0.209928,
+          0.212877,
+          0.218465,
+          0.210042,
+          0.234026
+        ]
+      },
+      "frame_ms": {
+        "median": 11.184329,
+        "p95_nearest_rank": 11.220239,
+        "samples": [
+          11.143023,
+          11.220239,
+          11.184329,
+          11.206007,
+          11.1831655
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.755747,
+        "p95_nearest_rank": 0.772425,
+        "samples": [
+          0.758146,
+          0.772425,
+          0.755747,
+          0.722024,
+          0.73252
+        ]
+      },
+      "point_updates_per_second": 8941.081758235116,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2599,
+        "steps": 217
+      },
+      "state_sha256": "d9aa31f3b1be33f5bc0bbdf51858aa345de1e9c7d394ad27c0371b35cbb112a0",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 65.427763,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 0.212564,
+        "p95_nearest_rank": 0.218155,
+        "samples": [
+          0.212564,
+          0.218155,
+          0.193052,
+          0.213189,
+          0.211219
+        ]
+      },
+      "frame_ms": {
+        "median": 11.1067565,
+        "p95_nearest_rank": 11.1117345,
+        "samples": [
+          11.1067565,
+          11.111079,
+          11.0586855,
+          11.0992435,
+          11.1117345
+        ]
+      },
+      "serialization_ms": {
+        "median": 0.779967,
+        "p95_nearest_rank": 0.786567,
+        "samples": [
+          0.783441,
+          0.7711,
+          0.747072,
+          0.779967,
+          0.786567
+        ]
+      },
+      "point_updates_per_second": 9003.528617918293,
+      "peak_rss_kib": 2852,
+      "logical_initial": {
+        "cells": 2599,
+        "steps": 217
+      },
+      "state_sha256": "d9aa31f3b1be33f5bc0bbdf51858aa345de1e9c7d394ad27c0371b35cbb112a0",
+      "verified_against": "independent Fraction oracle + variant/repetition equality",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 65.491673,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.597939,
+        "p95_nearest_rank": 1.641114,
+        "samples": [
+          1.616201,
+          1.641114,
+          1.577154,
+          1.597939,
+          1.584219
+        ]
+      },
+      "frame_ms": {
+        "median": 116.9910875,
+        "p95_nearest_rank": 117.559117,
+        "samples": [
+          117.559117,
+          117.002714,
+          116.9910875,
+          116.6817795,
+          116.814495
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.402404,
+        "p95_nearest_rank": 10.415665,
+        "samples": [
+          10.415665,
+          10.16207,
+          9.201117,
+          9.048269,
+          9.402404
+        ]
+      },
+      "point_updates_per_second": 8547.659666810088,
+      "peak_rss_kib": 12708,
+      "logical_initial": {
+        "cells": 22788,
+        "steps": 1131
+      },
+      "state_sha256": "ef5eaeaf8386c49df095291d84f58fd1acd932fb018a7797c68765f3a287f3c9",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 64.409445,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.606068,
+        "p95_nearest_rank": 1.624942,
+        "samples": [
+          1.624942,
+          1.605551,
+          1.600517,
+          1.613662,
+          1.606068
+        ]
+      },
+      "frame_ms": {
+        "median": 111.104447,
+        "p95_nearest_rank": 111.2851665,
+        "samples": [
+          111.1910265,
+          111.0198835,
+          110.87991,
+          111.104447,
+          111.2851665
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.607738,
+        "p95_nearest_rank": 10.183523,
+        "samples": [
+          10.183523,
+          9.222913,
+          9.321972,
+          10.022176,
+          9.607738
+        ]
+      },
+      "point_updates_per_second": 9000.539825377107,
+      "peak_rss_kib": 12708,
+      "logical_initial": {
+        "cells": 22788,
+        "steps": 1131
+      },
+      "state_sha256": "ef5eaeaf8386c49df095291d84f58fd1acd932fb018a7797c68765f3a287f3c9",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 65.907898,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.588207,
+        "p95_nearest_rank": 1.663944,
+        "samples": [
+          1.591599,
+          1.663944,
+          1.588207,
+          1.576455,
+          1.583519
+        ]
+      },
+      "frame_ms": {
+        "median": 108.6005715,
+        "p95_nearest_rank": 109.148107,
+        "samples": [
+          108.5772065,
+          108.4546385,
+          108.6468425,
+          109.148107,
+          108.6005715
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.079638,
+        "p95_nearest_rank": 9.50214,
+        "samples": [
+          9.079638,
+          9.279166,
+          8.805419,
+          9.50214,
+          8.833638
+        ]
+      },
+      "point_updates_per_second": 9208.054674003257,
+      "peak_rss_kib": 12708,
+      "logical_initial": {
+        "cells": 22788,
+        "steps": 1131
+      },
+      "state_sha256": "ef5eaeaf8386c49df095291d84f58fd1acd932fb018a7797c68765f3a287f3c9",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 64.808759,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.78284,
+        "p95_nearest_rank": 1.797165,
+        "samples": [
+          1.784875,
+          1.78284,
+          1.776576,
+          1.781639,
+          1.797165
+        ]
+      },
+      "frame_ms": {
+        "median": 116.3924705,
+        "p95_nearest_rank": 116.4858155,
+        "samples": [
+          116.22744,
+          116.193024,
+          116.393877,
+          116.4858155,
+          116.3924705
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.558478,
+        "p95_nearest_rank": 9.862857,
+        "samples": [
+          9.470223,
+          9.697832,
+          9.862857,
+          9.378461,
+          9.558478
+        ]
+      },
+      "point_updates_per_second": 8591.621053356712,
+      "peak_rss_kib": 12856,
+      "logical_initial": {
+        "cells": 25095,
+        "steps": 2017
+      },
+      "state_sha256": "e73b1d246a2c6c62cccc114dce563a2da8093b86f0839f444efb6137d44c7f01",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 64.543455,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.781779,
+        "p95_nearest_rank": 1.833206,
+        "samples": [
+          1.790619,
+          1.728314,
+          1.781779,
+          1.773062,
+          1.833206
+        ]
+      },
+      "frame_ms": {
+        "median": 110.916638,
+        "p95_nearest_rank": 111.0090635,
+        "samples": [
+          110.916638,
+          110.709513,
+          110.947684,
+          110.906906,
+          111.0090635
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.420907,
+        "p95_nearest_rank": 9.659562,
+        "samples": [
+          9.560346,
+          9.659562,
+          9.366913,
+          9.266111,
+          9.420907
+        ]
+      },
+      "point_updates_per_second": 9015.779940967917,
+      "peak_rss_kib": 12856,
+      "logical_initial": {
+        "cells": 25095,
+        "steps": 2017
+      },
+      "state_sha256": "e73b1d246a2c6c62cccc114dce563a2da8093b86f0839f444efb6137d44c7f01",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 64.763187,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 1.787095,
+        "p95_nearest_rank": 1.810951,
+        "samples": [
+          1.78173,
+          1.803368,
+          1.718104,
+          1.810951,
+          1.787095
+        ]
+      },
+      "frame_ms": {
+        "median": 110.0649095,
+        "p95_nearest_rank": 110.560814,
+        "samples": [
+          110.560814,
+          110.0876045,
+          109.8544495,
+          110.0649095,
+          109.936634
+        ]
+      },
+      "serialization_ms": {
+        "median": 9.488774,
+        "p95_nearest_rank": 10.876857,
+        "samples": [
+          10.876857,
+          9.322582,
+          9.453484,
+          9.488774,
+          9.492102
+        ]
+      },
+      "point_updates_per_second": 9085.547833026656,
+      "peak_rss_kib": 12852,
+      "logical_initial": {
+        "cells": 25095,
+        "steps": 2017
+      },
+      "state_sha256": "e73b1d246a2c6c62cccc114dce563a2da8093b86f0839f444efb6137d44c7f01",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 65.674049,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 15.517144,
+        "p95_nearest_rank": 15.558555,
+        "samples": [
+          15.418649,
+          15.517144,
+          15.540556,
+          15.069766,
+          15.558555
+        ]
+      },
+      "frame_ms": {
+        "median": 1171.965282,
+        "p95_nearest_rank": 1173.576213,
+        "samples": [
+          1173.254661,
+          1173.576213,
+          1171.965282,
+          1168.452919,
+          1169.945899
+        ]
+      },
+      "serialization_ms": {
+        "median": 91.894634,
+        "p95_nearest_rank": 94.35947,
+        "samples": [
+          94.35947,
+          91.894634,
+          90.360858,
+          93.200823,
+          91.414787
+        ]
+      },
+      "point_updates_per_second": 8532.675970515653,
+      "peak_rss_kib": 109988,
+      "logical_initial": {
+        "cells": 232548,
+        "steps": 11031
+      },
+      "state_sha256": "680c9d13e45f243d831f27a55e3051362918ca580acc0b3604e1858d82f3e921",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 66.301865,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 15.419537,
+        "p95_nearest_rank": 15.822149,
+        "samples": [
+          15.349577,
+          15.124921,
+          15.435947,
+          15.822149,
+          15.419537
+        ]
+      },
+      "frame_ms": {
+        "median": 1106.9114235,
+        "p95_nearest_rank": 1109.423314,
+        "samples": [
+          1109.423314,
+          1106.9580735,
+          1105.964487,
+          1106.9114235,
+          1106.734522
+        ]
+      },
+      "serialization_ms": {
+        "median": 89.704287,
+        "p95_nearest_rank": 91.84363,
+        "samples": [
+          89.704287,
+          91.633457,
+          89.245925,
+          91.84363,
+          88.59203
+        ]
+      },
+      "point_updates_per_second": 9034.146533948026,
+      "peak_rss_kib": 109984,
+      "logical_initial": {
+        "cells": 232548,
+        "steps": 11031
+      },
+      "state_sha256": "680c9d13e45f243d831f27a55e3051362918ca580acc0b3604e1858d82f3e921",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 66.940748,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 15.423987,
+        "p95_nearest_rank": 15.801427,
+        "samples": [
+          15.098962,
+          15.801427,
+          15.024571,
+          15.513659,
+          15.423987
+        ]
+      },
+      "frame_ms": {
+        "median": 1086.0815255,
+        "p95_nearest_rank": 1087.502186,
+        "samples": [
+          1086.4657235,
+          1086.0815255,
+          1083.1941915,
+          1086.0462035,
+          1087.502186
+        ]
+      },
+      "serialization_ms": {
+        "median": 91.546272,
+        "p95_nearest_rank": 91.943958,
+        "samples": [
+          91.943958,
+          88.598314,
+          88.904063,
+          91.736222,
+          91.546272
+        ]
+      },
+      "point_updates_per_second": 9207.411934749827,
+      "peak_rss_kib": 109980,
+      "logical_initial": {
+        "cells": 232548,
+        "steps": 11031
+      },
+      "state_sha256": "680c9d13e45f243d831f27a55e3051362918ca580acc0b3604e1858d82f3e921",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "A",
+      "compile_ms": 67.050807,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 17.456827,
+        "p95_nearest_rank": 17.635284,
+        "samples": [
+          17.456827,
+          17.541961,
+          17.378662,
+          17.635284,
+          17.253378
+        ]
+      },
+      "frame_ms": {
+        "median": 1169.204895,
+        "p95_nearest_rank": 1185.985434,
+        "samples": [
+          1185.985434,
+          1168.6155925,
+          1169.204895,
+          1173.1232745,
+          1166.6616855
+        ]
+      },
+      "serialization_ms": {
+        "median": 94.972513,
+        "p95_nearest_rank": 97.158305,
+        "samples": [
+          94.972513,
+          97.158305,
+          93.366461,
+          94.062022,
+          95.254868
+        ]
+      },
+      "point_updates_per_second": 8552.820846683164,
+      "peak_rss_kib": 112680,
+      "logical_initial": {
+        "cells": 256455,
+        "steps": 20017
+      },
+      "state_sha256": "56907a2cd9c50f48f9f7888a325d4fb797a5910f8f65c6f5d0161ad58852bb5d",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "B",
+      "compile_ms": 65.798497,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 17.354265,
+        "p95_nearest_rank": 17.44213,
+        "samples": [
+          17.44213,
+          17.323329,
+          17.354265,
+          17.435205,
+          17.331508
+        ]
+      },
+      "frame_ms": {
+        "median": 1109.3692905,
+        "p95_nearest_rank": 1138.6383285,
+        "samples": [
+          1138.6383285,
+          1107.631789,
+          1108.8996305,
+          1109.3692905,
+          1110.036532
+        ]
+      },
+      "serialization_ms": {
+        "median": 91.705977,
+        "p95_nearest_rank": 94.297587,
+        "samples": [
+          94.297587,
+          90.253884,
+          92.505614,
+          90.817129,
+          91.705977
+        ]
+      },
+      "point_updates_per_second": 9014.130899092163,
+      "peak_rss_kib": 112676,
+      "logical_initial": {
+        "cells": 256455,
+        "steps": 20017
+      },
+      "state_sha256": "56907a2cd9c50f48f9f7888a325d4fb797a5910f8f65c6f5d0161ad58852bb5d",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10000,
+      "r": 1,
+      "frames": 2,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 66.346466,
+      "status": "ok",
+      "completed_measured_samples": 5,
+      "init_ms": {
+        "median": 17.4582,
+        "p95_nearest_rank": 17.715004,
+        "samples": [
+          17.4582,
+          17.715004,
+          17.288247,
+          17.464703,
+          17.17132
+        ]
+      },
+      "frame_ms": {
+        "median": 1097.63764,
+        "p95_nearest_rank": 1099.8670575,
+        "samples": [
+          1097.5586835,
+          1097.836937,
+          1099.8670575,
+          1097.63764,
+          1095.381542
+        ]
+      },
+      "serialization_ms": {
+        "median": 94.27337,
+        "p95_nearest_rank": 95.175394,
+        "samples": [
+          93.629479,
+          95.175394,
+          94.27337,
+          90.701458,
+          95.072804
+        ]
+      },
+      "point_updates_per_second": 9110.474746474621,
+      "peak_rss_kib": 112676,
+      "logical_initial": {
+        "cells": 256455,
+        "steps": 20017
+      },
+      "state_sha256": "56907a2cd9c50f48f9f7888a325d4fb797a5910f8f65c6f5d0161ad58852bb5d",
+      "verified_against": "variant/repetition equality (C-only growth cases: repetition equality)",
+      "max_numerator_bits": 143,
+      "max_denominator_bits": 143
+    },
+    {
+      "n": 10,
+      "r": 1,
+      "frames": 10,
+      "tilted": false,
+      "variant": "C",
+      "compile_ms": 66.317447,
+      "status": "external_timeout",
+      "completed_measured_samples": 0
+    }
+  ]
+}

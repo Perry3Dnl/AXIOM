@@ -1,0 +1,83 @@
+Flat profile:
+
+Each sample counts as 0.01 seconds.
+  %   cumulative   self              self     total           
+ time   seconds   seconds    calls   s/call   s/call  name    
+ 88.13      1.93     1.93 14909430     0.00     0.00  axb_divmod_trunc
+  1.83      1.97     0.04        1     0.04     2.15  exec
+  1.83      2.01     0.04                             _init
+  1.37      2.04     0.03   815108     0.00     0.00  new_obj
+  1.37      2.07     0.03    60028     0.00     0.00  text_from_utf8
+  0.91      2.09     0.02 11966334     0.00     0.00  bit_put
+  0.91      2.11     0.02  8874938     0.00     0.00  axb_free
+  0.91      2.13     0.02  1742174     0.00     0.00  axb_mul
+  0.91      2.15     0.02        1     0.02     0.06  json_value
+  0.46      2.16     0.01  1580170     0.00     0.00  rat_of
+  0.46      2.17     0.01   885112     0.00     0.00  axb_to_i64
+  0.46      2.18     0.01   760084     0.00     0.00  rat_result
+  0.46      2.19     0.01   750084     0.00     0.00  axb_gcd
+  0.00      2.19     0.00 11584820     0.00     0.00  seq_get
+  0.00      2.19     0.00  3363256     0.00     0.00  axb_copy
+  0.00      2.19     0.00  1402252     0.00     0.00  axb_from_i64
+  0.00      2.19     0.00   645066     0.00     0.00  arith
+  0.00      2.19     0.00   615116     0.00     0.00  charge
+  0.00      2.19     0.00   288007     0.00     0.00  equal
+  0.00      2.19     0.00   222004     0.00     0.00  signed_add
+  0.00      2.19     0.00   156004     0.00     0.00  axb_add
+  0.00      2.19     0.00   140011     0.00     0.00  new_rec
+  0.00      2.19     0.00   135028     0.00     0.00  int_result
+  0.00      2.19     0.00   105000     0.00     0.00  axb_to_decimal
+  0.00      2.19     0.00    90000     0.00     0.00  sub_mag
+  0.00      2.19     0.00    80000     0.00     0.00  json_char
+  0.00      2.19     0.00    66000     0.00     0.00  axb_sub
+  0.00      2.19     0.00    62031     0.00     0.00  num_cmp
+  0.00      2.19     0.00    62031     0.00     0.00  order
+  0.00      2.19     0.00    60040     0.00     0.00  seq_new_kind
+  0.00      2.19     0.00    60000     0.00     0.00  encode
+  0.00      2.19     0.00    40010     0.00     0.00  bit_fill
+  0.00      2.19     0.00    40010     0.00     0.00  seq_push_copy
+  0.00      2.19     0.00    10001     0.00     0.00  axb_cmp
+  0.00      2.19     0.00       74     0.00     0.00  vu
+  0.00      2.19     0.00       27     0.00     0.00  utf8_ok
+  0.00      2.19     0.00        7     0.00     0.00  range_seq
+  0.00      2.19     0.00        5     0.00     0.00  fast_loop
+  0.00      2.19     0.00        2     0.00     0.00  now_ns
+  0.00      2.19     0.00        1     0.00     2.15  ax_run
+  0.00      2.19     0.00        1     0.00     2.15  ax_run2
+  0.00      2.19     0.00        1     0.00     0.00  budget_caps
+  0.00      2.19     0.00        1     0.00     0.00  output
+
+ %         the percentage of the total running time of the
+time       program used by this function.
+
+cumulative a running sum of the number of seconds accounted
+ seconds   for by this function and those listed above it.
+
+ self      the number of seconds accounted for by this
+seconds    function alone.  This is the major sort for this
+           listing.
+
+calls      the number of times this function was invoked, if
+           this function is profiled, else blank.
+
+ self      the average number of milliseconds spent in this
+ms/call    function per call, if this function is profiled,
+	   else blank.
+
+ total     the average number of milliseconds spent in this
+ms/call    function and its descendents per call, if this
+	   function is profiled, else blank.
+
+name       the name of the function.  This is the minor sort
+           for this listing. The index shows the location of
+	   the function in the gprof listing. If the index is
+	   in parenthesis it shows where it would appear in
+	   the gprof listing if it were to be printed.
+
+Copyright (C) 2012-2026 Free Software Foundation, Inc.
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.
+
+		     

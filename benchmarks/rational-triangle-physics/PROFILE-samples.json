@@ -1,0 +1,117 @@
+{
+  "run_url": "https://github.com/Perry3Dnl/AXIOM/actions/runs/46868606600",
+  "tested_commit": "e03dfe2c1fdc9eb647756796ac68d2c0c4bc1798",
+  "cases": [
+    {
+      "case": "raw",
+      "points": 1000,
+      "samples": [
+        {
+          "init_ms": 1.974029,
+          "frame1_ms": 14.903195,
+          "frame2_ms": 222.984678,
+          "mean_frame_ms": 118.9439365
+        },
+        {
+          "init_ms": 2.055961,
+          "frame1_ms": 15.034041,
+          "frame2_ms": 223.958017,
+          "mean_frame_ms": 119.496029
+        },
+        {
+          "init_ms": 2.076412,
+          "frame1_ms": 15.055203,
+          "frame2_ms": 220.835737,
+          "mean_frame_ms": 117.94547
+        }
+      ],
+      "median_mean_frame_ms": 118.9439365
+    },
+    {
+      "case": "cost",
+      "points": 1000,
+      "samples": [
+        {
+          "init_ms": 2.146537,
+          "frame1_ms": 14.62628,
+          "frame2_ms": 220.188007,
+          "mean_frame_ms": 117.4071435
+        },
+        {
+          "init_ms": 2.093477,
+          "frame1_ms": 14.974693,
+          "frame2_ms": 218.633947,
+          "mean_frame_ms": 116.80432
+        },
+        {
+          "init_ms": 2.023002,
+          "frame1_ms": 14.868203,
+          "frame2_ms": 220.022048,
+          "mean_frame_ms": 117.4451255
+        }
+      ],
+      "median_mean_frame_ms": 117.4071435
+    },
+    {
+      "case": "copy",
+      "points": 1000,
+      "samples": [
+        {
+          "init_ms": 1.96161,
+          "frame1_ms": 0.651647,
+          "frame2_ms": 0.660189,
+          "mean_frame_ms": 0.655918
+        },
+        {
+          "init_ms": 1.947038,
+          "frame1_ms": 0.629223,
+          "frame2_ms": 0.611827,
+          "mean_frame_ms": 0.620525
+        },
+        {
+          "init_ms": 2.914758,
+          "frame1_ms": 0.904265,
+          "frame2_ms": 0.896053,
+          "mean_frame_ms": 0.900159
+        }
+      ],
+      "median_mean_frame_ms": 0.655918
+    },
+    {
+      "case": "ordinary-host",
+      "median_process_ms": 251.277421,
+      "samples": [
+        {
+          "process_ms": 251.277421,
+          "stderr": ""
+        },
+        {
+          "process_ms": 248.196884,
+          "stderr": ""
+        },
+        {
+          "process_ms": 254.275123,
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "case": "native-attached",
+      "median_process_ms": 252.52347,
+      "samples": [
+        {
+          "process_ms": 251.971831,
+          "stderr": "{\"native\":{\"functions\":0,\"entries\":0,\"bails\":0}}"
+        },
+        {
+          "process_ms": 253.554683,
+          "stderr": "{\"native\":{\"functions\":0,\"entries\":0,\"bails\":0}}"
+        },
+        {
+          "process_ms": 252.52347,
+          "stderr": "{\"native\":{\"functions\":0,\"entries\":0,\"bails\":0}}"
+        }
+      ]
+    }
+  ]
+}
