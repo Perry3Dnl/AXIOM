@@ -1,7 +1,7 @@
-# AXIOM particle lab: native persistent state, not decorative dots.
-# Fixed point 16 units/pixel. Reduced cell-density physics, not DDDB.
-# Four 8192-word arrays, followed by four 7168-cell grids.
-# Fourth grid reserves fluid occupancy during movement, preventing cell overpacking.
+# DDDB-derived moving 2D particle preview. Fixed point: 16 units/pixel.
+# Contact cutoff 128 units; exact squared-distance weight numerator.
+# Grid stores linked lists only, never constrains particle movement.
+# 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -36,7 +36,7 @@ total_n() = fluid_n()+boat_n()+native_get(16)*256
 init_particle(i:I) =
   i<air_n() ? true -> (
     x=8+i%80*6; y=96+i//80*11;
-    put(i,x*16,y*16,0,0)
+    put(i,x*16,y*16,(i*37%97)-48,(i*53%97)-48)
   ) | false -> (
     j=i-air_n(); x=8+j%80*6; y=450+j//80*5;
     put(i,x*16,y*16,0,0)
@@ -58,68 +58,92 @@ init_scene(a:I,w:I,b:I) =
   f=fold(0,0..fluid_n()-1,(_,i) -> init_particle(i));
   sync_solids()
 ui_init() = init_scene(2400,4800,640)
-rebuild_grid() =
-  a=fold(0,0..28671,(_,i) -> native_store(32768+i,0));
-  b=fold(0,0..fluid_n()-1,(_,i) -> (
-    k=cell(px(i),py(i));
-    p=bump(i<air_n() ? true -> 32768 | false -> 39936,k);
-    bump(54272,k)));
-  c=fold(0,fluid_n()..total_n()-1,(_,i) -> native_store(47104+cell(px(i),py(i)),i<fluid_n()+boat_n() ? true -> 1 | false -> 2));
-  0
-# The previous gas acceleration was upward. Gravity is downward in both media.
-# Gas pressure has a stronger density response; deterministic thermal kicks
-# maintain mixing without applying a net directional acceleration.
-# Occupancy reservations use the current mixed population, while pressure
-# reads the frozen start-of-step density. No all-pairs traversal.
-mixed(base:I,k:I) = count_at(base,k)+count_at(base==32768 ? true -> 39936 | false -> 32768,k)
-pressure(base:I,k:I) = mixed(base,k)
-available(k:I,old:I,limit:I) =
-  k==old ? true -> 1 | false -> (
-    count_at(47104,k)==0 and count_at(54272,k)<limit ? true -> 1 | false -> 0)
-fluid_step(i:I) =
-  x=px(i); y=py(i); k=cell(x,y);
-  gas=i<air_n();
-  base=gas ? true -> 32768 | false -> 39936;
-  gx=(k%64==0 ? true -> pressure(base,k) | false -> pressure(base,k-1))-(k%64==63 ? true -> pressure(base,k) | false -> pressure(base,k+1));
-  gy=(k<64 ? true -> pressure(base,k) | false -> pressure(base,k-64))-(k>=7104 ? true -> pressure(base,k) | false -> pressure(base,k+64));
-  gravity=gas ? true -> 1 | false -> 3;
-  heat=gas ? true -> ((i*17+native_get(27)*13)%7-3) | false -> 0;
-  heat_y=gas ? true -> ((i*11+native_get(27)*17)%7-3) | false -> 0;
-  gain=gas ? true -> 5 | false -> 6;
-  u=clamp(vx(i)+gx*gain+heat-sdiv(vx(i),12),0-48,48);
-  v=clamp(vy(i)+gy*gain+gravity+heat_y-sdiv(vy(i),12),0-48,48);
-  nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
-  sx=available(cell(nx,y),k,3);
-  xx=sx==1 ? true -> nx | false -> x;
-  sy=available(cell(xx,ny),k,3);
-  yy=sy==1 ? true -> ny | false -> y;
-  uu=sx==1 and nx==x+u ? true -> u | false -> sdiv(0-u,2);
-  vv=sy==1 and ny==y+v ? true -> v | false -> sdiv(0-v,2);
-  dest=cell(xx,yy);
-  reservation=dest!=k ? true -> (
-    a=native_store(54272+k,native_load(54272+k)-1);
-    bump(54272,dest)
-  ) | false -> 0;
-  put(i,xx,yy,uu,vv)
-# Buoyancy is derived from nearby actual water samples, not a waterline.
-wet(i:I) =
+# Packed cell word: count*8192 + first particle index+1.
+# Links use index+1; zero is the end sentinel.
+insert_particle(i:I) =
   k=cell(px(i),py(i));
-  clamp(count_at(39936,k)+count_at(39936,k+64)+count_at(39936,k-64)+left_count(39936,k)+right_count(39936,k),0,4)
+  h=native_load(32768+k);
+  a=native_store(39936+i,h%8192);
+  native_store(32768+k,(h//8192+1)*8192+i+1)
+rebuild_grid() =
+  a=fold(0,0..7167,(_,i) -> native_store(32768+i,0));
+  b=fold(0,0..total_n()-1,(_,i) -> (
+    p=native_store(48128+i,0);
+    q=native_store(56320+i,0);
+    insert_particle(i)));
+  0
+# Original DDDB w numerator, with 2r=128 and denominator 16384.
+contact_units(dx:I,dy:I) =
+  d=dx*dx+dy*dy;
+  d<16384 ? true -> 16384-d | false -> 0
+same_body(i:I,j:I) =
+  i>=fluid_n() and j>=fluid_n() and ((i<fluid_n()+boat_n() and j<fluid_n()+boat_n()) or (i>=fluid_n()+boat_n() and j>=fluid_n()+boat_n()))
+add_force(i:I,x:I,y:I) =
+  a=native_store(48128+i,native_load(48128+i)+x);
+  native_store(56320+i,native_load(56320+i)+y)
+# Contact numerator is symmetric, including air/water and different rigid bodies.
+# Displacement and drag terms from DDDB are not yet ported.
+# Coefficients are preview tuning values.
+pair_contact(i:I,j:I) =
+  i<j and not same_body(i,j) ? true -> (
+    dx=px(i)-px(j); dy=py(i)-py(j);
+    w=contact_units(dx,dy);
+    w>0 ? true -> (
+      # A coincident pair uses a deterministic separation direction; this
+      # is an extension to DDDB, whose coincident repulsion is zero.
+      sx=dx==0 and dy==0 ? true -> 1 | false -> dx;
+      sy=dy;
+      a=add_force(i,w*sx,w*sy);
+      b=add_force(j,0-w*sx,0-w*sy);
+      0
+    ) | false -> 0
+  ) | false -> 0
+scan_cell(i:I,k:I) =
+  h=native_load(32768+k);
+  count=h//8192;
+  count>0 ? true -> fold(h%8192,0..count-1,(link,_) -> (
+    j=link-1;
+    a=pair_contact(i,j);
+    native_load(39936+j)
+  )) | false -> 0
+scan_particle(i:I) =
+  k=cell(px(i),py(i));
+  cx=k%64; cy=k//64;
+  fold(0,0..8,(_,n) -> (
+    xx=cx+n%3-1; yy=cy+n//3-1;
+    xx>=0 and xx<64 and yy>=0 and yy<112 ? true -> scan_cell(i,xx+64*yy) | false -> 0))
+# Each contact is evaluated once; positions remain frozen until all pairs finish.
+fluid_step(i:I) =
+  gas=i<air_n();
+  x=px(i); y=py(i);
+  # Light gas has strong thermal motion and weaker gravity per simulation tick.
+  gravity=gas ? true -> (native_get(27)%8==0 ? true -> 1 | false -> 0) | false -> 3;
+  heat=gas ? true -> ((i*17+native_get(27)*13)%11-5) | false -> 0;
+  heat_y=gas ? true -> ((i*11+native_get(27)*17)%11-5) | false -> 0;
+  divisor=gas ? true -> 32768 | false -> 65536;
+  u=clamp(vx(i)+sdiv(native_load(48128+i),divisor)+heat-sdiv(vx(i),gas ? true -> 96 | false -> 12),0-64,64);
+  v=clamp(vy(i)+sdiv(native_load(56320+i),divisor)+gravity+heat_y-sdiv(vy(i),gas ? true -> 96 | false -> 12),0-64,64);
+  nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
+  uu=nx==x+u ? true -> u | false -> 0-u;
+  vv=ny==y+v ? true -> v | false -> 0-v;
+  put(i,nx,ny,uu,vv)
+# Rigid translation aggregates actual contact forces. No cell-density lift.
+# Gravity coefficients approximate differing mass; log is lighter.
 body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
-  support=fold(0,first..first+n-1,(a,i) -> a+wet(i));
+  fy=fold(0,first..first+n-1,(a,i) -> a+native_load(56320+i));
   y=native_get(ys); v=native_get(vs);
-  acc=clamp(5-sdiv(support*5,target)-sdiv(v,10),0-12,12);
+  acc=clamp(target+sdiv(fy,n*8192)-sdiv(v,10),0-24,24);
   nv=clamp(v+acc,0-96,96);
   ny=clamp(y+nv,170*16,730*16);
   a=held==0 ? true -> native_set(ys,ny) | false -> 0;
   b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
-  support
+  fy
 physics() =
   tick=native_set(27,(native_get(27)+1)%1000000);
   g=rebuild_grid();
-  a=body_step(fluid_n(),boat_n(),1,2,boat_n()*2,native_get(3));
-  b=native_set(6,a);
-  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,256,0) | false -> 0;
+  pairs=fold(0,0..total_n()-1,(_,i) -> scan_particle(i));
+  a=body_step(fluid_n(),boat_n(),1,2,4,native_get(3));
+  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,2,0) | false -> 0;
   f=fold(0,0..fluid_n()-1,(_,i) -> fluid_step(i));
   sync_solids()
 spawn_log() =
