@@ -191,7 +191,7 @@ class NativeTests(unittest.TestCase):
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False
     def test_real_particle_state(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=73728
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",16,32,80)
@@ -219,11 +219,11 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<4096)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
-            m.call("native_load",73728); self.assertTrue(m.fault)
+            m.call("native_load",131072); self.assertTrue(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_dddb_contact_index(self):
-        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=73728
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
         try:
             m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
             m.call("axiom:init_scene",1,1,1)
@@ -236,7 +236,7 @@ class NativeTests(unittest.TestCase):
             for i in range(3): m.call("axiom:scan_particle",i)
             self.assertFalse(m.fault)
             def signed(v): return v if v < 1<<63 else v-(1<<64)
-            def force(i): return tuple(signed(m.call("native_load",base+i)) for base in (48128,56320))
+            def force(i): return tuple(signed(m.call("native_load",base+i)) for base in (73728,87040))
             self.assertEqual(m.call("axiom:particle_mass",0),1225)
             self.assertEqual(m.call("axiom:particle_mass",1),1025000)
             self.assertEqual(m.call("axiom:particle_mass",2),400000)
@@ -254,16 +254,23 @@ class NativeTests(unittest.TestCase):
             m.call("axiom:fluid_step",0)
             self.assertLess(m.call("axiom:py",0),3200)
             m.call("axiom:put",0,1279,3200,0,0)
-            m.call("native_store",48128,0)
-            m.call("native_store",56320,0)
-            for k in range(72736,73632): m.call("native_store",k,0)
+            m.call("native_store",73728,0)
+            m.call("native_store",87040,0)
+            for k in range(114688,115584): m.call("native_store",k,0)
             for _ in range(12): m.call("axiom:fluid_step",0)
-            self.assertEqual(m.call("native_load",65536),12)
+            self.assertEqual(m.call("native_load",101376),12)
             self.assertEqual(m.call("axiom:py",0),3200)
-            m.call("native_store",48128,1000000)
+            self.assertEqual(m.call("axiom:particle_idle",0),1)
+            m.call("native_clear",4281343506)
+            m.call("axiom:draw_particle",0)
+            self.assertEqual(m.pixel(1279//16,3200//16),(18,30,48,255))
+            m.call("native_store",73728,1000000)
             m.call("axiom:fluid_step",0)
-            self.assertEqual(m.call("native_load",65536),0)
+            self.assertEqual(m.call("native_load",101376),0)
             self.assertGreater(m.call("axiom:px",0),1279)
+            self.assertEqual(m.call("axiom:particle_idle",0),0)
+            m.call("axiom:draw_particle",0)
+            self.assertEqual(m.pixel(m.call("axiom:px",0)//16,m.call("axiom:py",0)//16),(170,202,225,255))
             m.call("axiom:put",0,1279,3200,0,0)
             # Reverse spatial order must not lose a cross-cell pair.
             m.call("axiom:put",0,1343,3200,0,0)
@@ -285,14 +292,33 @@ class NativeTests(unittest.TestCase):
             for i in range(3): m.call("axiom:scan_particle",i)
             self.assertEqual(force(1),(0,-expected*256+12288*50331648//16384))
             self.assertEqual(force(2),(0,expected*256))
-            self.assertEqual(m.call("native_load",64512),12288)
+            self.assertEqual(m.call("native_load",100352),12288)
             # Original DDDB: coincident samples have weight but no direction.
             m.call("axiom:put",2,1407,3200,0,0)
             m.call("axiom:rebuild_grid")
             for i in range(3): m.call("axiom:scan_particle",i)
             self.assertEqual(force(1),(0,50331648))
             self.assertEqual(force(2),(0,0))
-            self.assertEqual(m.call("native_load",64512),16384)
+            self.assertEqual(m.call("native_load",100352),16384)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_expanded_particle_capacity(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=131072
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:ui_init",limit=50000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:water_n"),9600)
+            self.assertEqual(m.call("axiom:total_n"),12640)
+            self.assertEqual(m.call("axiom:py",11999),800*16)
+            m.call("axiom:spawn_log")
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),12896)
+            m.call("axiom:rebuild_grid",limit=50000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("native_load",101376+11999),0)
+            m.call("axiom:draw_particle",12895)
+            self.assertFalse(m.fault)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_unsupported_features_reject(self):
