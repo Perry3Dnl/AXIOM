@@ -1,8 +1,7 @@
 # AXIOM UI design: styles, layout and checks
 
 Status: **proposal** (no code yet). Structure and wording base by Perry; adjustments by Claude; review
-additions by GPT (marked "from GPT's review"); compiler
-notes by Claude, 2026-12-03. Perry decides every open point. This comes before the UI test app,
+additions by GPT (marked "from GPT's review"); compiler notes by Perry. 2026-12-03. Perry decides every open point. This comes before the UI test app,
 which should exercise every element and rule listed here.
 
 Like [modules-v2.md](modules-v2.md), this is written for AI models that read and write AXIOM UI code,
