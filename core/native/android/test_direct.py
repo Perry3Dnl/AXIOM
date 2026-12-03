@@ -49,11 +49,13 @@ class Machine:
             uc.reg_write(UC_ARM64_REG_X0,0); self.clock+=1000000
         elif call==94 or call==93: self.fault=True; uc.emu_stop()
         else: raise AssertionError("unexpected syscall "+str(call))
-    def call(self,name,*args):
+    def call(self,name,*args,limit=10000000):
         self.uc.reg_write(UC_ARM64_REG_SP,0x301f000); self.uc.reg_write(UC_ARM64_REG_X30,0x4000000)
         for i,v in enumerate(args): self.uc.reg_write(REG[i],v&((1<<64)-1))
         self.fault=False
-        self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=10000000)
+        self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=limit)
+        if not self.fault:
+            assert self.uc.reg_read(UC_ARM64_REG_PC)==0x4000000, f"{name}: instruction budget exhausted"
         return self.uc.reg_read(UC_ARM64_REG_X0)
     def get(self,i): return struct.unpack("<Q",self.uc.mem_read(self.state+256+i*8,8))[0]
     def word(self,off): return struct.unpack("<Q",self.uc.mem_read(self.state+off,8))[0]
@@ -196,12 +198,24 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),128)
             self.assertEqual(m.call("axiom:px",0),8*16)
-            y=m.call("axiom:py",16)
+            # Isolate a water particle so its first step has zero pressure gradient.
+            m.call("axiom:put",16,300*16,500*16,0,0)
             m.call("axiom:physics"); self.assertFalse(m.fault)
-            self.assertGreater(m.call("axiom:py",16),y)
+            self.assertEqual(m.call("axiom:py",16),500*16+3)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
             x=m.call("axiom:px",16)//16; y=m.call("axiom:py",16)//16
             self.assertEqual(m.pixel(x,y),(60,196,240,255))
+            # Horizontal boundary never reads the next/previous row.
+            m.call("native_store",39936+64,7)
+            self.assertEqual(m.call("axiom:right_count",39936,63),0)
+            self.assertEqual(m.call("axiom:left_count",39936,65),7)
+            # Drag an actual rigid sample; not an overlay.
+            m.call("axiom:ui_touch",256,360,0)
+            old=m.call("axiom:px",48)
+            m.call("axiom:ui_touch",286,390,2)
+            self.assertEqual(m.call("axiom:px",48),old+30*16)
+            m.call("axiom:ui_touch",286,390,1)
+            self.assertEqual(m.get(3),0)
             m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
             self.assertEqual(m.call("axiom:total_n"),384)
             self.assertTrue(0<=m.get(20)<8)
