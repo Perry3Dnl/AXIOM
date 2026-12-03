@@ -122,6 +122,10 @@ def from_bytecode(f):
                 and (not origins.get(r) or origins[r] & mine)
                 for r in live[k])
         i = Ins(e['name'], a, safe, k in getattr(f, 'mask_cand', {}))
+        if e['name'] != 'LINT' and k in getattr(f, 'folded', {}):
+            i = Ins('LINT', [a[0], f.folded[k]])        # arithmetic of constants, computed exactly
+        elif k in getattr(f, 'bigconst', {}):
+            i = Ins('LINT', [a[0], 0])                  # beyond int64, read only by folded ones: unused
         out.append(rename(i, lambda r: r, lambda t: pos[t]))
     return out
 

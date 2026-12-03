@@ -67,6 +67,8 @@ jobs:
         run: timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
       - name: Compare N-Queens (mirror) from bytecode against C
         run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 13 14 --runs 5
+      - name: Compare segmented sieve (bytes, bits) from bytecode against C
+        run: timeout 240 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 10000000 100000000 --runs 5
       - name: Run original point update directly on ARM64 without QEMU or C engine
         env:
           AXIOM_NATIVE_HOST: '1'

@@ -47,7 +47,7 @@ MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
-                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX'})
+                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, SLOTS
 
 
@@ -910,7 +910,7 @@ class Compiler:
             d = self.dst(fn, S[a[0]][0], 11)
             c.emit(0x8A200000 | (x << 16) | (m << 5) | d)
             self.commit(fn, S[a[0]][0], d)
-        elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'):
+        elif n in ('NEG', 'NOT', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN', 'ISQRT'):
             self.unary(fn, n, a, safe)
         elif n in ('LT', 'LE', 'NE') or (n == 'EQ' and len(S[a[1]]) == 1 and plain(K[a[1]]) and K[a[1]] == K[a[2]]):
             cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
@@ -1280,6 +1280,32 @@ class Compiler:
             c.mov_r(d, x)
         elif n == 'ASI':
             c.mov_r(d, x)
+        elif n == 'ISQRT':
+            # The FP square root gives a guess within 1 (the double is rounded twice); the two loops
+            # make it exact whatever the guess, comparing squares as unsigned 128-bit products.
+            L = self.label('isqrt')
+            c.cmp_i(x, 0); c.branch('beyond', 'cond', LT)
+            c.emit(0x9E620000 | (x << 5))              # scvtf d0, x
+            c.emit(0x1E61C000)                         # fsqrt d0, d0
+            c.emit(0x9E790000 | 12)                    # fcvtzu x12, d0
+            c.mark(L + 'down')                         # while x12^2 > x: x12 -= 1
+            c.rrr(0x9BC07C00, 14, 12, 12)              # umulh x14, x12, x12
+            c.rrr(MUL, 13, 12, 12)
+            c.branch(L + 'dec', 'nonzero', 14)
+            c.cmp(13, x); c.branch(L + 'up', 'cond', LS)
+            c.mark(L + 'dec')
+            c.immediate(12, 12, 1, subtract=True)
+            c.branch(L + 'down')
+            c.mark(L + 'up')                           # while (x12+1)^2 <= x: x12 += 1
+            c.immediate(15, 12, 1)
+            c.rrr(0x9BC07C00, 14, 15, 15)
+            c.rrr(MUL, 13, 15, 15)
+            c.branch(L + 'done', 'nonzero', 14)
+            c.cmp(13, x); c.branch(L + 'done', 'cond', HI)
+            c.mov_r(12, 15)
+            c.branch(L + 'up')
+            c.mark(L + 'done')
+            c.mov_r(d, 12)
         elif n == 'BITLEN':
             c.cmp_i(x, 0); c.branch('fail', 'cond', LT)
             c.emit(0xDAC01000 | (x << 5) | 12)         # clz x12, x
