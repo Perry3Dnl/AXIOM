@@ -33,22 +33,22 @@ awake, moved, pair and reset counts. At the end it also compares the nine larges
 
 ## Layout
 
-One buffer of `wnWords()` = 227,393 words (1.73 MiB) for `wnCap()` = 1024 packets. The tests compile
+One buffer of `wnWords()` = 238,657 words (1.82 MiB) for `wnCap()` = 1024 packets. The tests compile
 with a 400,000-word buffer (3.05 MiB) and check that `wnWords()` fits.
 
 | words | what |
 |---|---|
-| 0..63 | header: packet count, wood range, wall x limit, scene parameters, tick results, scratch (14, 15, 18, 19), bounds (20..28) |
-| 64.. | 43 arrays of `wnCap()` words: phase, wall weight, x, y, u, v, kept pressure, rest counter, neighbour count, and per-tick scratch (including each constraint's sums) |
+| 0..63 | header: packet count, first body, wall x limit, scene parameters, tick results, scratch (14, 15, 18, 19), bounds (20..28), body count (29), all-tick overflow count (30) |
+| 64.. | 54 arrays of `wnCap()` words: phase, wall weight, x, y, u, v, kept pressure, rest counter, neighbour count, per-tick scratch (including each constraint's sums), each packet's body and weight, and the body table (first sample, count, mass, held flag and target, scratch) |
 | then | 4 neighbour arrays of `wnCap() × 40`: neighbour index, kernel value, gradient x, gradient y; then the counts |
 | then | grid: 96 × 96 cell starts and fill cursors |
 
-The size grows as 204 words per packet plus 18,497. A 12,640-packet pool would need about 2.60 M
-words (20.8 MiB). `direct.py`'s command line allows 147,456 words today, so the full pool needs that limit
+The size grows as 215 words per packet plus 18,497. A 12,640-packet pool would need about 2.74 M
+words (21.9 MiB). `direct.py`'s command line allows 147,456 words today, so the full pool needs that limit
 raised. The tests set it directly.
 
-A packet keeps at most 40 neighbours. More sets an overflow flag (header 13), and the tests fail on it.
-The reference has no cap. A fold index may not pass 1,000,000, so the list offsets limit a pool to 25,000
+A packet keeps at most 40 neighbours (see the interface below for what happens past that). The
+reference has no cap, and the parity tests fail if any list is cut. A fold index may not pass 1,000,000, so the list offsets limit a pool to 25,000
 packets.
 
 ## Precision and overflow
@@ -115,12 +115,65 @@ By pool size (`native_scaling.py`):
   today's code the extra loads, stores and reverse-index walk cost more: 77.6 M per tick against 66.6 M.
   Worth trying again once loads are inline and values stay in registers.
 
+## Interface for the Buoyancy Lab app
+
+Everything is in solver units: 4096 per packet spacing, y up, velocities per tick. Packets are numbered in
+the order they are added, and a body's samples are contiguous.
+
+**Scene (once, or on reset)**
+- `wnReset()`
+- `wnWalls(cols, rows)`: a box `cols` packets wide, walls `rows` high, two layers thick.
+- `wnBlock(ph, c0, r0, w, h)`: fluid on the lattice (ph 0 air, 1 water). ph 2 makes one rigid body with
+  the default mass.
+- `wnBody(c0, r0, w, h, mw)`: a rectangular rigid body. Returns its index b (0, 1, 2, ...).
+- Any shape: `wnBodyOpen(mw)`, then `wnBodyAdd(x, y)` for each sample, then `wnBodyClose()`, which
+  returns b. `mw` is the mass per sample in mg (water is 1,025,000; 0 takes the default).
+- `wnFinish(zz, ca, g, mw)`: sleep after zz quiet ticks (0 never), added mass ca in halves (2 = 1.0), fall
+  g per tick², default body mass mw.
+
+**Each frame**
+- `wnTick(k)`: one tick with k constraint rounds (the fixtures use 2–4).
+- `wnN()`, `ld(wnX(), i)`, `ld(wnY(), i)`, `ld(wnPH(), i)`, `ld(wnREST(), i) >= wnTr()` (asleep),
+  `wnBodyOf(i)`: drawing.
+- `hd(wnHawake())`: awake packets.
+- `hd(wnHover())`: lists over the neighbour cap this tick. `hd(wnHoverAll())`: the same, over all ticks.
+
+**Touch**
+- `wnKick(i, vy)`: wake one fluid packet with a vertical velocity.
+- `wnPushBody(b, vx, vy)`: give a whole body one velocity and wake it (a tap on a body).
+- `wnHold(b, tx, ty)`: hold body b with its centroid at (tx, ty) from the next tick on. Call it every
+  frame while the finger is down.
+  - A held body is placed, not simulated. It keeps its shape and turn, it pushes the fluid aside, the
+    fluid does not push it back (inverse mass 0), and it does not fall.
+  - The walls stop it: no sample goes past a wall's inner face or below the floor.
+- `wnRelease(b, vx, vy)`: let go with a velocity. Use the finger's last motion per tick.
+- `wnBodies()`, `wnBodyX(b)`, `wnBodyY(b)` (centroid), `wnHeldBody(b)`.
+
+**Limits**
+- `wnCap()` is the packet capacity and, with it, the buffer (`wnWords()` words). It is a source constant:
+  - 1024 needs 238,657 words (1.8 MiB).
+  - 16,384 (the full pool) needs about 3.54 M words (27 MiB).
+  - A fold index may not pass 1,000,000, so the capacity tops out at 25,000.
+- A packet keeps at most `wnMaxNb()` = 40 neighbours. Past that, the list keeps the first 40 in grid
+  order and the tick goes on. Header 13 counts the lists this happened to in the tick.
+  - The exchanges between those packets are then no longer exactly equal and opposite.
+  - The parity fixtures require zero.
+
+**What is tested**
+- `test_native.py`: one body and no input still give the reference's bits.
+- `test_bodies.py` covers the new parts, without a reference run because the reference has one body and
+  no input:
+  - two bodies of different mass and shape float apart and keep their shape (within 32 units)
+  - a held log is placed exactly and is pushed into the water, which rises
+  - release gives the log the velocity; the water halves it in one tick, and it keeps moving
+  - a push moves the whole hull
+  - an overfull scene counts its lists and runs on
+
 ## Not done
 
-- **The UI contract.** The buoyancy app (`ui/apps/buoyancy`) drives `core/physics/dddb/dynamic.axc` through
-  `init_scene`, `physics`, `spawn_log`, `wake_scene`, the drag slots and `drag_velocity`. This port does
-  not plug into it yet. That needs a log made of wood packets that can be dragged, and the app's pixel
-  scale, and it should follow a decision on the speed above.
+- **The app itself.** The interface above is what the Buoyancy Lab needs from the solver: a boat and a
+  log, touch, drag and release. Wiring it into the app (pixel scale, drawing, gestures) is on GPT's
+  consolidation branch.
 - **Speed.** The levers left are in the compiler: inline constants and small functions, inline
   `native_load`/`native_store`, keep values in registers, right-size frames, and an exact `isqrt` (a
   hardware square-root guess with integer correction). On the solver side, computing each pair once comes

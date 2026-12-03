@@ -2,7 +2,10 @@
 # the restricted scalar AXIOM that core/native/android/direct.py compiles to ARM64: integer
 # functions, folds over ranges, and one word-addressed buffer (native_load / native_store).
 # No records, no lists, no recursion. Every value and every rounding step is the same as in
-# solver.axc, so a run gives the same positions, bit for bit (test: test_water_native.py).
+# solver.axc, so a scene with one rigid body and no outside input gives the same positions, bit for
+# bit (test_native.py). Beyond the reference: several rigid bodies with their own masses and shapes,
+# touch (wnKick, wnPushBody), held bodies (wnHold, wnRelease) and safe neighbour-list overflow
+# (test_bodies.py). The interface is listed in NATIVE.md.
 #
 # Buffer layout (words):
 #   0..63      header: scene parameters, tick results, largest intermediates (wnH* below)
@@ -14,7 +17,7 @@
 wnCap() = 1024
 wnMaxNb() = 40
 wnCells() = 96
-wnArrays() = 43
+wnArrays() = 54
 
 # ---- header slots ---------------------------------------------------------------------------------
 wnHn() = 0
@@ -35,6 +38,9 @@ wnHs() = 14
 wnHk() = 15
 wnHtop() = 16
 wnHmax() = 17
+# Rigid bodies so far; lists truncated (over the cap) in total.
+wnHnb() = 29
+wnHoverAll() = 30
 # Largest magnitudes seen: c, den, num, dl, lam, g, p, wp, visc at 20..28.
 wnHb(f:I) = 20 + f
 
@@ -83,6 +89,20 @@ wnNCN() = 39
 wnCS() = 40
 wnSXS() = 41
 wnSYS() = 42
+# Rigid bodies. Per packet: its body (-1 for none) and its weight in mg. Per body b (index < wnCap()):
+# first packet, packet count, mass per packet (0: the scene default), held flag, held target centroid,
+# and per-tick scratch (largest move, in the solve, summed inertia).
+wnBOD() = 43
+wnMG() = 44
+wnBA() = 45
+wnBN() = 46
+wnBM() = 47
+wnBH() = 48
+wnBTX() = 49
+wnBTY() = 50
+wnBQ() = 51
+wnBMOB() = 52
+wnBDX() = 53
 
 wnB(a:I) = 64 + a * wnCap()
 ld(a:I, i:I) = native_load(wnB(a) + i)
@@ -131,6 +151,7 @@ wsWake() = 256
 wsRest() = 24
 wsTopo() = 2
 wsMassG(ph:I) = ph ? 0 -> 1225 | 1 -> 1025000 | 2 -> hd(wnHmw()) | _ -> 0
+wnMass(i:I) = ld(wnMG(), i)
 wsFluid(ph:I) = ph <= 1
 wsJit(ph:I, i:I, k:I) = ph >= 2 ? true -> 0 | false -> (i * 2654435761 + k * 40503) % 513 - 256
 wsAt(c:I) = 4096 * c + 2048
@@ -148,8 +169,27 @@ wnWalls(cols:I, rows:I) =
   fold(0, 0..rows - 1, (z, r) -> (
     p = wnAdd(3, wsAt(0 - 1), wsAt(r)); q = wnAdd(3, wsAt(0 - 2), wsAt(r));
     s = wnAdd(3, wsAt(cols), wsAt(r)); wnAdd(3, wsAt(cols + 1), wsAt(r))))
+# A block of packets on the lattice. Phase 2 makes it one rigid body with the scene's default mass.
 wnBlock(ph:I, c0:I, r0:I, w:I, h:I) =
-  fold(0, r0..r0 + h - 1, (z, r) -> fold(0, c0..c0 + w - 1, (z2, c) -> wnAdd(ph, wsAt(c), wsAt(r))))
+  ph == 2 ? true -> wnBody(c0, r0, w, h, 0)
+  | false -> fold(0, r0..r0 + h - 1, (z, r) -> fold(0, c0..c0 + w - 1, (z2, c) -> wnAdd(ph, wsAt(c), wsAt(r))))
+# Rigid bodies of any shape: wnBodyOpen(mw), then wnBodyAdd(x, y) for each sample (solver units),
+# then wnBodyClose(). Its samples are contiguous. mw: mass per sample in mg (water is 1,025,000;
+# 0 takes wnFinish's default). The result is the body's index b, counted from 0.
+wnBodyOpen(mw:I) =
+  b = hd(wnHnb());
+  a = st(wnBA(), b, wnN()); c = st(wnBN(), b, 0); d = st(wnBM(), b, mw); e = st(wnBH(), b, 0);
+  f = hs(wnHnb(), b + 1);
+  b
+wnBodyAdd(x:I, y:I) =
+  b = hd(wnHnb()) - 1;
+  a = st(wnBN(), b, ld(wnBN(), b) + 1);
+  wnAdd(2, x, y)
+wnBodyClose() = hd(wnHnb()) - 1
+wnBody(c0:I, r0:I, w:I, h:I, mw:I) =
+  b = wnBodyOpen(mw);
+  a = fold(0, r0..r0 + h - 1, (z, r) -> fold(0, c0..c0 + w - 1, (z2, c) -> wnBodyAdd(wsAt(c), wsAt(r))));
+  wnBodyClose()
 
 wsR(dx:I, dy:I) = wnSqrt(dx * dx + dy * dy)
 wsKer(dx:I, dy:I) =
@@ -163,25 +203,30 @@ wnPsi(i:I) =
     wnDiv(64 * wsD0(), dw))
   | false -> 64
 
-# After the packets are added (wood contiguous): scene parameters, weights, rest shape, start state.
+# After the packets are added: scene parameters, weights, masses, rest shapes, start state.
+# mw: mass per sample of a body opened with mass 0.
 wnFinish(zz:I, ca:I, g:I, mw:I) =
-  n = wnN();
+  n = wnN(); nb = hd(wnHnb());
   a = hs(wnHzz(), zz); b = hs(wnHca(), ca); c = hs(wnHg(), g); d = hs(wnHmw(), mw);
-  wn = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) == 2 ? true -> s + 1 | false -> s);
-  wa = fold(n, 0..n - 1, (s, i) -> ld(wnPH(), i) == 2 and i < s ? true -> i | false -> s);
-  e = hs(wnHwn(), wn); f = hs(wnHwa(), wn > 0 ? true -> wa | false -> 0);
+  e = fold(0, 0..n - 1, (s, i) -> (z1 = st(wnBOD(), i, 0 - 1); st(wnMG(), i, wsMassG(ld(wnPH(), i)))));
+  f = fold(0, 0..nb - 1, (s, bi) -> wnBodyFinish(bi));
+  e2 = hs(wnHwn(), nb > 0 ? true -> ld(wnBN(), 0) | false -> 0); f2 = hs(wnHwa(), nb > 0 ? true -> ld(wnBA(), 0) | false -> 0);
   xw = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) == 3 and ld(wnXN(), i) > s ? true -> ld(wnXN(), i) | false -> s) - 6144;
   h = hs(wnHxw(), xw);
-  cx = wn > 0 ? true -> wnDiv(fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) == 2 ? true -> s + ld(wnXN(), i) | false -> s), wn) | false -> 0;
-  cy = wn > 0 ? true -> wnDiv(fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) == 2 ? true -> s + ld(wnYN(), i) | false -> s), wn) | false -> 0;
-  q = fold(0, 0..wn - 1, (s, k) -> (
-    qa = st(wnRQX(), k, ld(wnXN(), hd(wnHwa()) + k) - cx); st(wnRQY(), k, ld(wnYN(), hd(wnHwa()) + k) - cy)));
   p = fold(0, 0..n - 1, (s, i) -> st(wnPSI(), i, wnPsi(i)));
   r = fold(0, 0..n - 1, (s, i) -> wnStart(i));
   aw = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 ? true -> s + 1 | false -> s);
   t = hs(wnHawake(), aw);
-  zero = fold(0, 9..28, (s, k) -> k == 12 or k == 13 or k >= 20 or k <= 11 ? true -> hs(k, 0) | false -> 0);
+  zero = fold(0, 9..30, (s, k) -> k == 12 or k == 13 or k >= 20 or k <= 11 ? true -> (k == 29 ? true -> 0 | false -> hs(k, 0)) | false -> 0);
   0
+# Body bi: sample owner, mass, rest shape about the rounded centroid.
+wnBodyFinish(bi:I) =
+  wa = ld(wnBA(), bi); wn = ld(wnBN(), bi); m = ld(wnBM(), bi);
+  mm = m == 0 ? true -> hd(wnHmw()) | false -> m;
+  a = fold(0, wa..wa + wn - 1, (s, i) -> (z = st(wnBOD(), i, bi); st(wnMG(), i, mm)));
+  cx = wn > 0 ? true -> wnDiv(fold(0, wa..wa + wn - 1, (s, i) -> s + ld(wnXN(), i)), wn) | false -> 0;
+  cy = wn > 0 ? true -> wnDiv(fold(0, wa..wa + wn - 1, (s, i) -> s + ld(wnYN(), i)), wn) | false -> 0;
+  fold(0, wa..wa + wn - 1, (s, i) -> (qa = st(wnRQX(), i, ld(wnXN(), i) - cx); st(wnRQY(), i, ld(wnYN(), i) - cy)))
 wnStart(i:I) =
   ph = ld(wnPH(), i);
   a = st(wnX(), i, ld(wnXN(), i) + wsJit(ph, i, 1)); b = st(wnY(), i, ld(wnYN(), i) + wsJit(ph, i, 2));
@@ -221,7 +266,11 @@ wnList(fl:I, px:I, py:I, i:I) =
       c >= 0 and c < m * m ? true -> fold(a, native_load(gs + c)..native_load(gs + c + 1) - 1, (b, t) -> (
         j = native_load(ord + t); dx = xi - native_load(pbx + j); dy = yi - native_load(pby + j);
         j != i and dx < 8192 and dx > 0 - 8192 and dy < 8192 and dy > 0 - 8192 ? true -> (
-          over = b >= mx ? true -> hs(wnHover(), 1) | false -> native_store(row + b, j);
+          # Over the cap: the list keeps its first wnMaxNb() entries (grid order) and the tick counts
+          # it once in header 13 (and 30, all ticks). The run goes on; parity with the uncapped
+          # reference no longer holds for that tick.
+          over = b >= mx ? true -> (b == mx ? true -> (o1 = hs(wnHover(), hd(wnHover()) + 1); hs(wnHoverAll(), hd(wnHoverAll()) + 1)) | false -> 0)
+                 | false -> native_store(row + b, j);
           b + 1) | false -> b)) | false -> a))) | false -> 0;
   native_store(wnLB(4) + i, wnClamp(cnt, 0, wnMaxNb()))
 wnLists(fl:I, px:I, py:I) = fold(0, 0..wnN() - 1, (s, i) -> wnList(fl, px, py, i))
@@ -269,7 +318,7 @@ wnBound(f:I, v:I) = hs(wnHb(f), wnMax(hd(wnHb(f)), wnAbs(v)))
 
 # ---- inertia (added mass) -----------------------------------------------------------------------------
 wsInertia(i:I) =
-  ph = ld(wnPH(), i); mg = wsMassG(ph);
+  ph = ld(wnPH(), i); mg = wnMass(i);
   ph == 3 ? true -> 0 | false -> (
     rj = wnLB(0) + i * wnMaxNb(); rw = rj + wnCap() * wnMaxNb(); bp = wnB(wnPH());
     sw = fold(0, 0..wnCnt(i) - 1, (a, t) -> (q = native_load(bp + native_load(rj + t)); q <= 1 and q != ph ? true -> a + native_load(rw + t) | false -> a));
@@ -327,20 +376,21 @@ wsMove(dd:I, j:I, gw:I) =
                                   g3 > a or 0 - g3 > a or g4 > a or 0 - g4 > a ? true -> wnMax(wnAbs(g3), wnAbs(g4)) | false -> a));
     b1 = wnBound(5, gm); b2 = wnBound(6, wnMax(wnAbs(px), wnAbs(py))); b3 = wnBound(7, wnMax(wnAbs(w * px), wnAbs(w * py)));
     a1 = st(wnMVX(), j, 0 - wnDiv(w * px, s)); st(wnMVY(), j, 0 - wnDiv(w * py, s)))
-# Shape matching of the wood onto XN, YN (in place).
-wsRigid() =
-  wa = hd(wnHwa()); wn = hd(wnHwn());
+# Shape matching of every free body onto XN, YN (in place). A held body is placed, not fitted.
+wsRigid() = fold(0, 0..hd(wnHnb()) - 1, (s, bi) -> ld(wnBH(), bi) == 1 ? true -> 0 | false -> wsRigidBody(bi))
+wsRigidBody(bi:I) =
+  wa = ld(wnBA(), bi); wn = ld(wnBN(), bi);
   wn == 0 ? true -> 0 | false -> (
-    cx = wnDiv(fold(0, 0..wn - 1, (a, k) -> a + ld(wnXN(), wa + k)), wn);
-    cy = wnDiv(fold(0, 0..wn - 1, (a, k) -> a + ld(wnYN(), wa + k)), wn);
-    sd = fold(0, 0..wn - 1, (a, k) -> a + ld(wnRQX(), k) * (ld(wnXN(), wa + k) - cx) + ld(wnRQY(), k) * (ld(wnYN(), wa + k) - cy));
-    sn = fold(0, 0..wn - 1, (a, k) -> a + ld(wnRQX(), k) * (ld(wnYN(), wa + k) - cy) - ld(wnRQY(), k) * (ld(wnXN(), wa + k) - cx));
+    cx = wnDiv(fold(0, wa..wa + wn - 1, (a, i) -> a + ld(wnXN(), i)), wn);
+    cy = wnDiv(fold(0, wa..wa + wn - 1, (a, i) -> a + ld(wnYN(), i)), wn);
+    sd = fold(0, wa..wa + wn - 1, (a, i) -> a + ld(wnRQX(), i) * (ld(wnXN(), i) - cx) + ld(wnRQY(), i) * (ld(wnYN(), i) - cy));
+    sn = fold(0, wa..wa + wn - 1, (a, i) -> a + ld(wnRQX(), i) * (ld(wnYN(), i) - cy) - ld(wnRQY(), i) * (ld(wnXN(), i) - cx));
     d12 = wnFloor(sd, 4096); n12 = wnFloor(sn, 4096);
     nr = wnSqrt(d12 * d12 + n12 * n12);
-    nr == 0 ? true -> 0 | false -> fold(0, 0..wn - 1, (a, k) -> (
-      qx = ld(wnRQX(), k); qy = ld(wnRQY(), k);
-      b = st(wnXN(), wa + k, cx + wnDiv(qx * d12 - qy * n12, nr));
-      st(wnYN(), wa + k, cy + wnDiv(qx * n12 + qy * d12, nr)))))
+    nr == 0 ? true -> 0 | false -> fold(0, wa..wa + wn - 1, (a, i) -> (
+      qx = ld(wnRQX(), i); qy = ld(wnRQY(), i);
+      b = st(wnXN(), i, cx + wnDiv(qx * d12 - qy * n12, nr));
+      st(wnYN(), i, cy + wnDiv(qx * n12 + qy * d12, nr)))))
 # Move every packet in the solve by multiplier changes dd from QX, QY; rigid fit; hard stops.
 wsApply(dd:I, gw:I) =
   n = wnN();
@@ -387,7 +437,8 @@ wnTickAwake(k:I) =
   wnPhase3()
 
 wnTr() = hd(wnHzz()) == 0 ? true -> 1000000000 | false -> hd(wnHzz())
-wnWood(i:I) = i >= hd(wnHwa()) and i < hd(wnHwa()) + hd(wnHwn())
+wnWood(i:I) = ld(wnBOD(), i) >= 0
+wnHeld(i:I) = ld(wnBOD(), i) >= 0 and ld(wnBH(), ld(wnBOD(), i)) == 1
 # Awake flags, predicted positions, grid, trial halo, solve set.
 wnPhase1() =
   n = wnN(); tr = wnTr();
@@ -395,25 +446,45 @@ wnPhase1() =
     aw = ld(wnPH(), i) != 3 and ld(wnREST(), i) < tr;
     a1 = st(wnAW(), i, aw ? true -> 1 | false -> 0); a2 = st(wnNEAR(), i, aw ? true -> 1 | false -> 0);
     a3 = st(wnSX(), i, ld(wnX(), i) + ld(wnU(), i)); st(wnSY(), i, ld(wnY(), i) + ld(wnV(), i))));
+  ov = hs(wnHover(), 0);
+  hp = fold(0, 0..hd(wnHnb()) - 1, (s, bi) -> ld(wnBH(), bi) == 1 ? true -> wnPlace(bi) | false -> 0);
   g = wnGrid(wnSX(), wnSY());
   l = wnLists(wnAW(), wnSX(), wnSY());
   m = fold(0, 0..n - 1, (s, i) -> ld(wnAW(), i) == 1 ? true -> fold(0, 0..wnCnt(i) - 1, (z, t) -> st(wnNEAR(), wnNbJ(i, t), 1)) | false -> 0);
-  body = hd(wnHwn()) > 0 ? true -> fold(0, 0..hd(wnHwn()) - 1, (s, j) -> (w = hd(wnHwa()) + j; v = ld(wnPH(), w) == 3 ? true -> 0 | false -> ld(wnNEAR(), w); v > s ? true -> v | false -> s)) | false -> 0;
-  fold(0, 0..n - 1, (s, i) -> st(wnMOB(), i, wnWood(i) ? true -> body | false -> (ld(wnPH(), i) == 3 ? true -> 0 | false -> ld(wnNEAR(), i))))
+  # A body is in the solve as a whole when any of its samples is.
+  body = fold(0, 0..hd(wnHnb()) - 1, (s, bi) -> (wa = ld(wnBA(), bi);
+    st(wnBMOB(), bi, fold(0, wa..wa + ld(wnBN(), bi) - 1, (z, j) -> (v = ld(wnNEAR(), j); v > z ? true -> v | false -> z)))));
+  fold(0, 0..n - 1, (s, i) -> st(wnMOB(), i, wnWood(i) ? true -> ld(wnBMOB(), ld(wnBOD(), i)) | false -> (ld(wnPH(), i) == 3 ? true -> 0 | false -> ld(wnNEAR(), i))))
+# A held body's predicted pose: its current pose moved so its centroid is at the target, as far as the
+# walls allow (no sample past a wall's inner face, none below the floor). The shape is kept exactly.
+wnPlace(bi:I) =
+  wa = ld(wnBA(), bi); wn = ld(wnBN(), bi); hi = wa + wn - 1;
+  wn == 0 ? true -> 0 | false -> (
+    cx = wnDiv(fold(0, wa..hi, (a, i) -> a + ld(wnX(), i)), wn);
+    cy = wnDiv(fold(0, wa..hi, (a, i) -> a + ld(wnY(), i)), wn);
+    lx = fold(1000000000, wa..hi, (a, i) -> (x = ld(wnX(), i); x < a ? true -> x | false -> a));
+    hx = fold(0 - 1000000000, wa..hi, (a, i) -> (x2 = ld(wnX(), i); x2 > a ? true -> x2 | false -> a));
+    ly = fold(1000000000, wa..hi, (a, i) -> (y = ld(wnY(), i); y < a ? true -> y | false -> a));
+    dx = wnClamp(ld(wnBTX(), bi) - cx, 0 - lx, hd(wnHxw()) - hx);
+    dy = wnMax(ld(wnBTY(), bi) - cy, 0 - ly);
+    fold(0, wa..hi, (a, i) -> (p = st(wnSX(), i, ld(wnX(), i) + dx); st(wnSY(), i, ld(wnY(), i) + dy))))
 # Neighbour lists of the solve set, inertia, inverse masses, fall, warm start.
 wnPhase2() =
-  n = wnN(); wn = hd(wnHwn()); wa = hd(wnHwa());
+  n = wnN();
   l = wnListsHalo();
   p = wnPairs(wnSX(), wnSY());
-  a = fold(0, 0..n - 1, (s, i) -> st(wnMI(), i, ld(wnMOB(), i) == 1 ? true -> wsInertia(i) | false -> wsMassG(ld(wnPH(), i))));
-  mb = wn > 0 ? true -> wnDiv(fold(0, 0..wn - 1, (s, j) -> s + ld(wnMI(), wa + j)), wn) | false -> 0;
-  b = fold(0, 0..wn - 1, (s, j) -> st(wnMI(), wa + j, mb));
+  a = fold(0, 0..n - 1, (s, i) -> st(wnMI(), i, ld(wnMOB(), i) == 1 ? true -> wsInertia(i) | false -> wnMass(i)));
+  # A body's inertia is the mean over its samples.
+  b = fold(0, 0..hd(wnHnb()) - 1, (s, bi) -> (ba = ld(wnBA(), bi); bn = ld(wnBN(), bi);
+    mb = bn > 0 ? true -> wnDiv(fold(0, ba..ba + bn - 1, (z, j) -> z + ld(wnMI(), j)), bn) | false -> 0;
+    fold(0, ba..ba + bn - 1, (z, j) -> st(wnMI(), j, mb))));
   c = fold(0, 0..n - 1, (s, i) -> (
-    mob = ld(wnMOB(), i) == 1; mi = ld(wnMI(), i);
-    c1 = st(wnWV(), i, mob and mi > 0 ? true -> 1073741824 // mi | false -> 0);
+    mob = ld(wnMOB(), i) == 1; mi = ld(wnMI(), i); held = wnHeld(i);
+    # A held body is placed: it pushes the fluid and is not pushed back (inverse mass 0), and does not fall.
+    c1 = st(wnWV(), i, mob and mi > 0 and not held ? true -> 1073741824 // mi | false -> 0);
     nc = mob ? true -> fold(0, 0..wnCnt(i) - 1, (z, t) -> wnPW(i, t) > 0 ? true -> z + 1 | false -> z) | false -> ld(wnNC(), i);
     c2 = st(wnNCN(), i, nc);
-    c3 = st(wnPY(), i, mob and mi > 0 ? true -> ld(wnSY(), i) - wnDiv(hd(wnHg()) * wsMassG(ld(wnPH(), i)), mi) | false -> ld(wnSY(), i));
+    c3 = st(wnPY(), i, mob and mi > 0 and not held ? true -> ld(wnSY(), i) - wnDiv(hd(wnHg()) * wnMass(i), mi) | false -> ld(wnSY(), i));
     inv = mob and (nc == 0 or wnAbs(nc - ld(wnNC(), i)) > wsTopo());
     c4 = st(wnINV(), i, inv ? true -> 1 | false -> 0);
     lw = mob ? true -> (inv ? true -> 0 | false -> wnTrunc(ld(wnL(), i) * 1, 2)) | false -> ld(wnL(), i);
@@ -423,16 +494,18 @@ wnPhase2() =
   wsApply(wnLW(), 1)
 # Sleep bookkeeping, new state, viscosity.
 wnPhase3() =
-  n = wnN(); tr = wnTr(); wn = hd(wnHwn()); wa = hd(wnHwa());
+  n = wnN(); tr = wnTr();
   a = fold(0, 0..n - 1, (s, i) -> st(wnDQ(), i, wnAbs(ld(wnQX(), i) - ld(wnX(), i)) + wnAbs(ld(wnQY(), i) - ld(wnY(), i))));
-  bodyq = wn > 0 ? true -> fold(0, 0..wn - 1, (s, j) -> wnMax(s, ld(wnDQ(), wa + j))) | false -> 0;
-  b = fold(0, 0..wn - 1, (s, j) -> st(wnDQ(), wa + j, bodyq));
+  # A body wakes and sleeps as one: every sample takes the body's largest move.
+  b = fold(0, 0..hd(wnHnb()) - 1, (s, bi) -> (ba = ld(wnBA(), bi); bn = ld(wnBN(), bi);
+    bq = fold(0, ba..ba + bn - 1, (z, j) -> wnMax(z, ld(wnDQ(), j)));
+    fold(0, ba..ba + bn - 1, (z, j) -> st(wnDQ(), j, bq))));
   c = fold(0, 0..n - 1, (s, i) -> (
     mob = ld(wnMOB(), i) == 1; dq = ld(wnDQ(), i); rest = ld(wnREST(), i);
     keep = mob and ld(wnAW(), i) == 0 and dq <= wsWake();
     c1 = st(wnKEEP(), i, keep ? true -> 1 | false -> 0);
-    st(wnR1(), i, not mob ? true -> rest | false -> (keep ? true -> rest
-         | false -> (dq <= wsEps() ? true -> (rest + 1 < tr ? true -> rest + 1 | false -> tr - 1) | false -> 0)))));
+    st(wnR1(), i, wnHeld(i) ? true -> 0 | false -> (not mob ? true -> rest | false -> (keep ? true -> rest
+         | false -> (dq <= wsEps() ? true -> (rest + 1 < tr ? true -> rest + 1 | false -> tr - 1) | false -> 0))))));
   all = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 and ld(wnR1(), i) < tr - 1 ? true -> s + 1 | false -> s) == 0;
   d = fold(0, 0..n - 1, (s, i) -> (
     r1 = ld(wnR1(), i);
@@ -447,7 +520,9 @@ wnPhase3() =
   e = wnPairs(wnX(), wnY());
   f = fold(0, 0..n - 1, (s, i) -> (
     gone = ld(wnREST(), i) >= tr or ld(wnPH(), i) == 3;
-    vu = wsVisc(wnU0(), i); vv = wsVisc(wnV0(), i);
+    # A held body moves exactly as placed: no viscosity on it.
+    hv = wnHeld(i);
+    vu = hv ? true -> 0 | false -> wsVisc(wnU0(), i); vv = hv ? true -> 0 | false -> wsVisc(wnV0(), i);
     f1 = st(wnU(), i, gone ? true -> 0 | false -> ld(wnU0(), i) + vu);
     st(wnV(), i, gone ? true -> 0 | false -> ld(wnV0(), i) + vv)));
   h1 = hs(wnHawake(), fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 and ld(wnREST(), i) < tr ? true -> s + 1 | false -> s));
@@ -460,3 +535,24 @@ wnPhase3() =
 wnKick(i:I, vy:I) =
   a = st(wnV(), i, vy); b = st(wnREST(), i, 0);
   hs(wnHawake(), hd(wnHawake()) + 1)
+
+# Rigid bodies from outside (touch and drag). All velocities are per tick, in solver units.
+wnBodies() = hd(wnHnb())
+wnBodyOf(i:I) = ld(wnBOD(), i)
+wnBodyX(bi:I) = wnDiv(fold(0, ld(wnBA(), bi)..ld(wnBA(), bi) + ld(wnBN(), bi) - 1, (a, i) -> a + ld(wnX(), i)), wnMax(ld(wnBN(), bi), 1))
+wnBodyY(bi:I) = wnDiv(fold(0, ld(wnBA(), bi)..ld(wnBA(), bi) + ld(wnBN(), bi) - 1, (a, i) -> a + ld(wnY(), i)), wnMax(ld(wnBN(), bi), 1))
+# Give the whole body one velocity and wake it (a tap, or letting go of a held body).
+wnPushBody(bi:I, vx:I, vy:I) =
+  wa = ld(wnBA(), bi);
+  a = st(wnBH(), bi, 0);
+  b = fold(0, wa..wa + ld(wnBN(), bi) - 1, (s, i) -> (u = st(wnU(), i, vx); v = st(wnV(), i, vy); st(wnREST(), i, 0)));
+  hs(wnHawake(), hd(wnHawake()) + 1)
+wnRelease(bi:I, vx:I, vy:I) = wnPushBody(bi, vx, vy)
+# Hold the body with its centroid at (tx, ty) from the next tick on, keeping its shape and turn.
+# Call it every tick while the finger moves; wnRelease lets go.
+wnHold(bi:I, tx:I, ty:I) =
+  wa = ld(wnBA(), bi);
+  a = st(wnBH(), bi, 1); b = st(wnBTX(), bi, tx); c = st(wnBTY(), bi, ty);
+  d = fold(0, wa..wa + ld(wnBN(), bi) - 1, (s, i) -> st(wnREST(), i, 0));
+  hs(wnHawake(), hd(wnHawake()) + 1)
+wnHeldBody(bi:I) = ld(wnBH(), bi)
