@@ -205,10 +205,9 @@ class NativeTests(unittest.TestCase):
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
             x=m.call("axiom:px",16)//16; y=m.call("axiom:py",16)//16
             self.assertEqual(m.pixel(x,y),(60,196,240,255))
-            # Horizontal boundary never reads the next/previous row.
-            m.call("native_store",39936+64,7)
-            self.assertEqual(m.call("axiom:right_count",39936,63),0)
-            self.assertEqual(m.call("axiom:left_count",39936,65),7)
+            # The grid is a linked-list index now, not a density constraint.
+            self.assertEqual(m.call("axiom:contact_units",128,0),0)
+            self.assertEqual(m.call("axiom:contact_units",64,0),12288)
             # Drag an actual rigid sample; not an overlay.
             m.call("axiom:ui_touch",256,360,0)
             old=m.call("axiom:px",48)
@@ -221,6 +220,47 @@ class NativeTests(unittest.TestCase):
             self.assertTrue(0<=m.get(20)<8)
             m.call("axiom:ui_frame"); self.assertFalse(m.fault)
             m.call("native_load",65536); self.assertTrue(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_dddb_contact_index(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=65536
+        try:
+            m=Machine((ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            self.assertFalse(m.fault)
+            # Air/water contact across an actual cell boundary.
+            m.call("axiom:put",0,1279,3200,0,0)
+            m.call("axiom:put",1,1343,3200,0,0)
+            m.call("axiom:put",2,6000,7000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertFalse(m.fault)
+            def signed(v): return v if v < 1<<63 else v-(1<<64)
+            def force(i): return tuple(signed(m.call("native_load",base+i)) for base in (48128,56320))
+            expected=12288*64
+            self.assertEqual(force(0),(-expected,0))
+            self.assertEqual(force(1),(expected,0))
+            self.assertEqual(force(2),(0,0))
+            # Strict contact threshold, no force at radius sum.
+            m.call("axiom:put",1,1407,3200,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(0),(0,0))
+            self.assertEqual(force(1),(0,0))
+            # Water-solid displacement weight and reciprocal contact.
+            m.call("axiom:put",2,1407,3264,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(1),(0,-expected))
+            self.assertEqual(force(2),(0,expected))
+            self.assertEqual(m.call("native_load",64512),12288)
+            # Exact coincident-pair extension: opposing deterministic forces.
+            m.call("axiom:put",2,1407,3200,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(1),(16384,0))
+            self.assertEqual(force(2),(-16384,0))
+            self.assertEqual(m.call("native_load",64512),16384)
         finally:
             backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_unsupported_features_reject(self):
