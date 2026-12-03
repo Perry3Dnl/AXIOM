@@ -2,7 +2,7 @@
 # Contact cutoff 128 units; exact squared-distance weight numerator.
 # Grid stores linked lists only, never constrains particle movement.
 # 32768 positions/velocities, 7168 packed heads, 8192 links, 2*8192 force words, 1024 solid-only wet-weight words.
-# 65536..73727 fluid sleep ages; 73728..81919 gas-water overlap weights.
+# 65536..73727 fluid sleep ages.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -48,7 +48,7 @@ gravity_step() = 3
 # Initial grid spacing differs by medium. No decorative layer.
 init_particle(i:I) =
   i<air_n() ? true -> (
-    x=5+i%80*6+(i//80)%2*3; y=96+i//80*8;
+    x=8+i%80*6+(i//80)%2*3; y=96+i//80*8;
     put(i,x*16,y*16,(i*37%25)-12,(i*53%25)-12)
   ) | false -> (
     j=i-air_n(); x=8+j%80*6; y=450+j//80*5;
@@ -86,7 +86,6 @@ rebuild_grid() =
   wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(64512+i,0));
   b=fold(0,0..total_n()-1,(_,i) -> (
     p=native_store(48128+i,0);
-    gas_clear=i<air_n() ? true -> native_store(73728+i,0) | false -> 0;
     q=native_store(56320+i,0);
     insert_particle(i)));
   0
@@ -112,8 +111,6 @@ pair_contact(i:I,j:I) =
       a=add_force(i,fx,fy);
       b=add_force(j,0-fx,0-fy);
       bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
-        slot=73728+i;
-        a0=native_store(slot,native_load(slot)+w);
         # Reciprocal density lift in common force units. One fully weighted
         # packet displaces nominal water mass; cap each pair, not total.
         lift=w*50271495//16384;
