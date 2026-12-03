@@ -34,9 +34,11 @@ ran about 25% slower than on 2026-12-01, so compare ratios, not seconds, with ol
 - **Where the gap went:** see docs/NATIVE.md, "Where the time goes". The generated C was already as good
   as hand-written C carrying the same duties; the cost was the step budget checked at every step and gcc
   not unrolling a recursion that went through a lambda. Both are fixed without changing any count.
-- **Where the remaining 1.65x goes (8 symmetries):** the board for the symmetry check is kept as 5-bit
-  codes per row in two words (a hash per node, about 8%), because AXIOM values are not changed in place,
-  and gcc does not inline the 12-parameter recursion the way it inlines the C one.
+- **Where the remaining 1.65x goes (8 symmetries):** the board for the symmetry check (about 8%), and gcc
+  not inlining the 12-parameter recursion the way it inlines the C one. The board is a plain sequence
+  (`board ++ [b]`), which native code keeps in place like a C array while checking that no value it
+  overwrote is still read (docs/NATIVE.md, "Sequences built in native code"); that runs at the speed of
+  the earlier version that packed it into two words of 5-bit hash codes.
 - **Fastest AXIOM run:** N=17 in 6.1 s on 4 threads, 6.4x faster than single-thread AXIOM with mirror
   symmetry only (39.1 s): about 1.6x from the 8 symmetries and 3.9x from the threads.
 - **Against the world's best:** far behind in absolute terms, and that is about hardware and algorithm

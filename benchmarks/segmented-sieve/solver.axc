@@ -4,9 +4,6 @@
 # lo..hi; every base prime p starts at its carried offset (first (p*p-1)//2, then the first index past
 # the previous segment), so the offsets are a second table carried from segment to segment.
 
-isqrt(n:N) : N =
-  until(x -> (x+1)*(x+1)>n, x -> x+1, 0, n)
-
 # The odd primes p <= r, in order.
 baseprimes(r:N) : Seq[N] =
   r < 3 ? true -> [] | false -> (
