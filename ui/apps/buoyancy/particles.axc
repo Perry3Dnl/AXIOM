@@ -1,6 +1,7 @@
 # AXIOM particle lab: native persistent state, not decorative dots.
 # Fixed point 16 units/pixel. Reduced cell-density physics, not DDDB.
-# Four 8192-word arrays, followed by three 7168-cell grids.
+# Four 8192-word arrays, followed by four 7168-cell grids.
+# Fourth grid reserves fluid occupancy during movement, preventing cell overpacking.
 clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
 absval(v:I) = v<0 ? true -> 0-v | false -> v
 sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
@@ -58,27 +59,47 @@ init_scene(a:I,w:I,b:I) =
   sync_solids()
 ui_init() = init_scene(2400,4800,640)
 rebuild_grid() =
-  a=fold(0,0..21503,(_,i) -> native_store(32768+i,0));
-  b=fold(0,0..fluid_n()-1,(_,i) -> bump(i<air_n() ? true -> 32768 | false -> 39936,cell(px(i),py(i))));
+  a=fold(0,0..28671,(_,i) -> native_store(32768+i,0));
+  b=fold(0,0..fluid_n()-1,(_,i) -> (
+    k=cell(px(i),py(i));
+    p=bump(i<air_n() ? true -> 32768 | false -> 39936,k);
+    bump(54272,k)));
   c=fold(0,fluid_n()..total_n()-1,(_,i) -> native_store(47104+cell(px(i),py(i)),i<fluid_n()+boat_n() ? true -> 1 | false -> 2));
   0
-# Pressure gradient from the actual current particle population.
-# Cell solid occupancy blocks entry; walls reflect velocity.
+# The previous gas acceleration was upward. Gravity is downward in both media.
+# Gas pressure has a stronger density response; deterministic thermal kicks
+# maintain mixing without applying a net directional acceleration.
+# Occupancy reservations use the current mixed population, while pressure
+# reads the frozen start-of-step density. No all-pairs traversal.
+mixed(base:I,k:I) = count_at(base,k)+count_at(base==32768 ? true -> 39936 | false -> 32768,k)
+pressure(base:I,k:I) = mixed(base,k)
+available(k:I,old:I,limit:I) =
+  k==old ? true -> 1 | false -> (
+    count_at(47104,k)==0 and count_at(54272,k)<limit ? true -> 1 | false -> 0)
 fluid_step(i:I) =
   x=px(i); y=py(i); k=cell(x,y);
-  base=i<air_n() ? true -> 32768 | false -> 39936;
-  gx=left_count(base,k)-right_count(base,k);
-  gy=count_at(base,k-64)-count_at(base,k+64);
-  gravity=i<air_n() ? true -> 0-1 | false -> 3;
-  u=clamp(vx(i)+gx*2-sdiv(vx(i),12),0-48,48);
-  v=clamp(vy(i)+gy*2+gravity-sdiv(vy(i),12),0-48,48);
+  gas=i<air_n();
+  base=gas ? true -> 32768 | false -> 39936;
+  gx=(k%64==0 ? true -> pressure(base,k) | false -> pressure(base,k-1))-(k%64==63 ? true -> pressure(base,k) | false -> pressure(base,k+1));
+  gy=(k<64 ? true -> pressure(base,k) | false -> pressure(base,k-64))-(k>=7104 ? true -> pressure(base,k) | false -> pressure(base,k+64));
+  gravity=gas ? true -> 1 | false -> 3;
+  heat=gas ? true -> ((i*17+native_get(27)*13)%7-3) | false -> 0;
+  heat_y=gas ? true -> ((i*11+native_get(27)*17)%7-3) | false -> 0;
+  gain=gas ? true -> 5 | false -> 6;
+  u=clamp(vx(i)+gx*gain+heat-sdiv(vx(i),12),0-48,48);
+  v=clamp(vy(i)+gy*gain+gravity+heat_y-sdiv(vy(i),12),0-48,48);
   nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
-  sx=count_at(47104,cell(nx,y));
-  sy=count_at(47104,cell(x,ny));
-  xx=sx==0 ? true -> nx | false -> x;
-  yy=sy==0 ? true -> ny | false -> y;
-  uu=sx==0 and nx==x+u ? true -> u | false -> sdiv(0-u,2);
-  vv=sy==0 and ny==y+v ? true -> v | false -> sdiv(0-v,2);
+  sx=available(cell(nx,y),k,3);
+  xx=sx==1 ? true -> nx | false -> x;
+  sy=available(cell(xx,ny),k,3);
+  yy=sy==1 ? true -> ny | false -> y;
+  uu=sx==1 and nx==x+u ? true -> u | false -> sdiv(0-u,2);
+  vv=sy==1 and ny==y+v ? true -> v | false -> sdiv(0-v,2);
+  dest=cell(xx,yy);
+  reservation=dest!=k ? true -> (
+    a=native_store(54272+k,native_load(54272+k)-1);
+    bump(54272,dest)
+  ) | false -> 0;
   put(i,xx,yy,uu,vv)
 # Buoyancy is derived from nearby actual water samples, not a waterline.
 wet(i:I) =
@@ -94,6 +115,7 @@ body_step(first:I,n:I,ys:I,vs:I,target:I,held:I) =
   b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
   support
 physics() =
+  tick=native_set(27,(native_get(27)+1)%1000000);
   g=rebuild_grid();
   a=body_step(fluid_n(),boat_n(),1,2,boat_n()*2,native_get(3));
   b=native_set(6,a);
