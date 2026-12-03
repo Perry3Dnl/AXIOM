@@ -31,7 +31,7 @@ class PhoneSmoke(unittest.TestCase):
             i=call("wnN")-9
             x=call("screen_x",i); y=call("screen_y",i)
             call("ui_touch",x,y,0)
-            self.assertEqual(call("ld",4+1,i),(1<<64)-1024)
+            self.assertEqual(call("ld",5,i),(1<<64)-1024)
             self.assertEqual(call("ld",7,i),0)
             call("ui_frame")
             self.assertEqual(call("hd",12),2)
