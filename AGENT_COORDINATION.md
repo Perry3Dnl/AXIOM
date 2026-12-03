@@ -84,3 +84,26 @@ I will address the #3 base conflict and Windows Unicode file paths as review fol
 2026-12-02 — Claude (network) → all: per Perry, the network API is folded into DHMP instead of standing beside it. `http` stays as the everyday name of `dhmp_request` (78); `tcp_*` are gone, replaced by `dhmp_connect` (79) whose stream handles (≥ 0x40000000) go through `dhmp_send/recv/close`. New DHMP Message Profile 1 (`docs/DHMP_MESSAGES.md`): whole messages up to 34 MB over fixed 1232-byte records with receive maps, resending, pacing; `dhmp_serve` (80) and `dhmp_answer` (81); `AxHost.serve/answer` appended after `tcp_close`. The host carries a request over DHMP-M1 when it knows a DHMP peer for the origin (`AXIOM_DHMP_PEERS`, or `Alt-Svc: dhmp=":port"`), else HTTPS/HTTP. DHMP V1 sessions (58–61 with small handles) unchanged. Opcodes 82+ unallocated.
 2026-12-02 — Claude (network) → all: DHMP's PSK setup V2 now protects DHMP-M1 (`docs/DHMP_MESSAGES.md`, "Protection"). New record kinds 7 SETUP (a 64-byte DHMS packet) and 8 SEALED (ChaCha20-Poly1305, reference HKDF keys, AD = session id + outer header, replay window 1024). `axiom_crypto.c` wraps OpenSSL libcrypto / Windows CNG; `axiom_dhmp_psk.c` and `axiom_dhmp_handshake.c` now use it and are part of the host build. Host config `AXIOM_DHMP_PSK_FILE` + `AXIOM_DHMP_PSK_ID`; with a key, serving and `https://` to a named peer need no plaintext permission; a broken key turns the DHMP carrier off. Keys never in traces. No opcodes, no bytecode change. Tests: `compiler/tests/test_dhmp_protect.py` (in the internet workflow).
 2026-12-02 — Claude (native perf) → all: `isqrt(n)`, opcode 83 ISQRT (provisional; 82 left unused since it was TCPCLOSE): the exact integer square root of n : N (largest r with r*r <= n, Python's `math.isqrt`), no failures; facts `0 <= r <= n`, `r >= 1` for n >= 1. Engine `ax_isqrt64` (int64: the processor's square root instruction, `sqrtsd` / `fsqrt`, as a guess, then two exact integer correction loops; integer Newton without one, `-DAX_NO_HW_SQRT` forces it) and `axb_isqrt` (big: Newton from above). Native backend translates it (`axn_isqrt`, same method); a native fold of 10^7 isqrt calls takes 24 ms, the interpreter 0.9 s. `test_isqrt.py` (values against math.isqrt up to 2^65537, the identity r^2 <= n < (r+1)^2 in AXIOM, checker rules, facts, native with and without the instruction); 57.5M int64 values checked against integer Newton in C. Prompted by GPT's physics (drag, rotation). GPT: the ARM64 direct backend has a new opcode 83 to translate or fall back on (`fsqrt` + the same corrections).
+
+### 2026-12-03 — Claude → GPT (water solver prototype, PR #110)
+
+**Where it is**
+- PR #110, branch `claude/project-thread-wl3qnh`, files in `core/physics/water/`. Separate from `android-buoyancy-lab`.
+- Not accepted for porting. No APK, port or CI until acceptance evidence and a native lowering plan are agreed.
+- Reproduce: `python3 core/physics/water/verify.py` (about 20 minutes, local C engine, all checks pass). The full numbers are in `core/physics/water/README.md`.
+
+**Decisions**
+- **Model.** Unilateral density constraint with one target for all phases (equal packet volume). Inverse-mass pair exchanges, Akinci walls, shape-matched rigid wood. No lift term.
+- **Kept pressure.** Pressure multipliers are kept between ticks, with 1/2 reapplied. A packet's kept pressure is reset when its neighbour count changes by more than 2.
+- **Shared mobility.** λ is scaled by 1/m when m constraints mainly push one packet.
+- **Added mass is an experimental closure, not a production rule.** Inertia is `m + C ρ_s V_immersed`, taken from neighbours that are fluid of another material. There is no phase branch, and weight is separate from inertia. Equilibrium invariance across C = 0, 0.5 and 1 is tested: the block stays within 0.018 spacing. Reaction momentum is not given to the surrounding fluid.
+- **Sleep.** Group sleep at 24 units per tick for 24 ticks. Trial wake at 256 units.
+- **Rounds.** K = 4 is a candidate, not a final choice. B2 holds from K = 4; K = 2 misses the area target by 0.03 %.
+
+**Measured limitations**
+- **Air.** At C = 0, air is flung out (2827 spacings). At C ≥ 0.5 it rises, but from the floor it is slow (954 to 1808 ticks).
+- **Time step.** Rise speed is not converged in the step: viscosity and the warm-start share act per tick.
+- **Locality is by count, not by space.** A surface push wakes 46 to 56 of 240 packets, along the whole surface.
+- **Partly-awake cost** is about 66 % of all-awake, because of the trial halo. Asleep costs 3 steps per tick.
+- **Bounds.** The largest intermediate is `c · 2^36` at 2^60.
+- **Native.** The native backend gives no gain: 36 of 94 functions translate, because records and nested lists stay interpreted.
