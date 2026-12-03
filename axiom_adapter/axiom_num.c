@@ -146,52 +146,160 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
         axb_free(&x); x = y;
     }
 }
+/* Magnitude division in base 2^32. Inputs are normalized; b != 0.
+   Multi-limb divisors use normalized quotient-digit estimates and correction,
+   rather than visiting every numerator bit. All intermediates fit uint64_t. */
 bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
-    /* Magnitude long division, one bit at a time; then signs: q negative iff signs differ, r takes a's sign. */
-    if (!reserve(q, a->n) ) return false;
-    if (b->n == 1) {   /* single-limb fast path */
-        uint64_t rem = 0;
-        for (size_t i = a->n; i > 0; --i) {
-            uint64_t cur = (rem << 32) | a->d[i-1];
-            q->d[i-1] = (uint32_t)(cur / b->d[0]); rem = cur % b->d[0];
-        }
-        if (!reserve(r, 1)) { axb_free(q); return false; }
-        r->d[0] = (uint32_t)rem;
-    } else {
-        if (!reserve(r, b->n + 1)) { axb_free(q); return false; }
-        r->n = 0;
-        for (size_t bit = bit_length(a); bit > 0; --bit) {
-            size_t i = bit - 1;
-            /* r = r*2 + bit_i(a) */
-            uint32_t carry = (a->d[i / 32] >> (i % 32)) & 1u;
-            for (size_t k = 0; k < r->n; ++k) { uint32_t top = r->d[k] >> 31; r->d[k] = (r->d[k] << 1) | carry; carry = top; }
-            if (carry) r->d[r->n++] = carry;
-            if (cmp_mag(r, b) >= 0) {      /* r -= |b| in place */
-                int64_t borrow = 0;
-                for (size_t k = 0; k < r->n; ++k) {
-                    int64_t s = (int64_t)r->d[k] - (k < b->n ? b->d[k] : 0) - borrow;
-                    borrow = s < 0; r->d[k] = (uint32_t)(s + (borrow ? ((int64_t)1 << 32) : 0));
-                }
-                while (r->n && !r->d[r->n - 1]) --r->n;
-                q->d[i / 32] |= 1u << (i % 32);
-            }
-        }
+    int order = cmp_mag(a,b);
+    if (order < 0) {
+        if (!reserve(q,0)) return false;
+        if (!axb_copy(r,a)) { axb_free(q); return false; }
+        return true;
     }
-    q->neg = (a->neg != b->neg); trim(q);
-    r->neg = a->neg; trim(r);
+    if (order == 0) {
+        if (!reserve(q,1)) return false;
+        if (!reserve(r,0)) { axb_free(q); return false; }
+        q->d[0]=1; q->neg=a->neg!=b->neg;
+        return true;
+    }
+    if (a->n<=2) {
+        uint64_t av=a->d[0], bv=b->d[0];
+        if (a->n==2) av|=(uint64_t)a->d[1]<<32;
+        if (b->n==2) bv|=(uint64_t)b->d[1]<<32;
+        if (!reserve(q,2)) return false;
+        if (!reserve(r,2)) { axb_free(q); return false; }
+        uint64_t quotient=av/bv, remainder=av%bv;
+        q->d[0]=(uint32_t)quotient; q->d[1]=(uint32_t)(quotient>>32);
+        r->d[0]=(uint32_t)remainder; r->d[1]=(uint32_t)(remainder>>32);
+    } else if (b->n==1) {
+        if (!reserve(q,a->n)) return false;
+        if (!reserve(r,1)) { axb_free(q); return false; }
+        uint64_t remainder=0;
+        for (size_t i=a->n;i>0;--i) {
+            uint64_t digit=(remainder<<32)|a->d[i-1];
+            q->d[i-1]=(uint32_t)(digit/b->d[0]);
+            remainder=digit%b->d[0];
+        }
+        r->d[0]=(uint32_t)remainder;
+    } else {
+        size_t n=b->n, digits=a->n-n+1;
+        if (!reserve(q,digits)) return false;
+        if (!reserve(r,n)) { axb_free(q); return false; }
+        uint32_t *u=calloc(a->n+1,sizeof *u), *v=calloc(n,sizeof *v);
+        if (!u || !v) { free(u); free(v); axb_free(q); axb_free(r); return false; }
+        unsigned shift=0;
+        for (uint32_t top=b->d[n-1]; !(top&UINT32_C(0x80000000)); top<<=1) ++shift;
+        uint64_t carry=0;
+        for (size_t i=0;i<n;++i) {
+            uint64_t x=((uint64_t)b->d[i]<<shift)|carry;
+            v[i]=(uint32_t)x; carry=x>>32;
+        }
+        carry=0;
+        for (size_t i=0;i<a->n;++i) {
+            uint64_t x=((uint64_t)a->d[i]<<shift)|carry;
+            u[i]=(uint32_t)x; carry=x>>32;
+        }
+        u[a->n]=(uint32_t)carry;
+        const uint64_t base=UINT64_C(1)<<32;
+        for (size_t jj=digits;jj>0;--jj) {
+            size_t j=jj-1;
+            uint64_t estimate, remainder;
+            if (u[j+n]==v[n-1]) {
+                estimate=base-1;
+                remainder=(uint64_t)u[j+n-1]+v[n-1];
+            } else {
+                uint64_t top=((uint64_t)u[j+n]<<32)|u[j+n-1];
+                estimate=top/v[n-1]; remainder=top%v[n-1];
+            }
+            while (remainder<base &&
+                   estimate*v[n-2] > (remainder<<32)+u[j+n-2]) {
+                --estimate; remainder+=v[n-1];
+            }
+            uint64_t borrow=0;
+            for (size_t i=0;i<n;++i) {
+                uint64_t product=estimate*v[i]+borrow;
+                uint32_t low=(uint32_t)product, old=u[j+i];
+                u[j+i]=old-low;
+                borrow=(product>>32)+(old<low);
+            }
+            bool negative=(uint64_t)u[j+n]<borrow;
+            u[j+n]-=(uint32_t)borrow;
+            if (negative) {
+                --estimate;
+                uint64_t add=0;
+                for (size_t i=0;i<n;++i) {
+                    uint64_t sum=(uint64_t)u[j+i]+v[i]+add;
+                    u[j+i]=(uint32_t)sum; add=sum>>32;
+                }
+                u[j+n]+=(uint32_t)add;
+            }
+            q->d[j]=(uint32_t)estimate;
+        }
+        for (size_t i=0;i<n;++i)
+            r->d[i]=shift ? (u[i]>>shift)|(u[i+1]<<(32-shift)) : u[i];
+        free(u); free(v);
+    }
+    q->neg=a->neg!=b->neg; trim(q);
+    r->neg=a->neg; trim(r);
     return true;
 }
-bool axb_gcd(AxBig *r, const AxBig *a, const AxBig *b) {
-    AxBig x, y;
-    if (!axb_copy(&x, a)) return false;
-    if (!axb_copy(&y, b)) { axb_free(&x); return false; }
-    x.neg = y.neg = false;
-    while (y.n) {
-        AxBig q, m;
-        if (!axb_divmod_trunc(&q, &m, &x, &y)) { axb_free(&x); axb_free(&y); return false; }
-        axb_free(&q); axb_free(&x); x = y; y = m;
+/* Divide an owned magnitude by all its powers of two, in place. */
+static size_t strip_twos(AxBig *a) {
+    size_t words=0;
+    while (words<a->n && !a->d[words]) ++words;
+    if (words==a->n) return 0; /* caller normally excludes zero */
+    unsigned bits=0;
+    uint32_t low=a->d[words];
+    while (!(low&1u)) { ++bits; low>>=1; }
+    size_t count=a->n-words;
+    for (size_t i=0;i<count;++i) {
+        uint32_t lo=a->d[i+words];
+        uint32_t hi=i+words+1<a->n ? a->d[i+words+1] : 0;
+        a->d[i]=bits ? (lo>>bits)|(hi<<(32-bits)) : lo;
     }
-    axb_free(&y); *r = x; return true;
+    a->n=count; trim(a);
+    return words*32+bits;
+}
+/* Nonnegative GCD: two owned work buffers, no quotient/remainder allocation
+   per iteration. Switch to hardware Euclid once both magnitudes fit uint64_t. */
+bool axb_gcd(AxBig *r, const AxBig *a, const AxBig *b) {
+    AxBig x,y;
+    if (!axb_copy(&x,a)) return false;
+    if (!axb_copy(&y,b)) { axb_free(&x); return false; }
+    x.neg=y.neg=false;
+    if (!x.n) { axb_free(&x); *r=y; return true; }
+    if (!y.n) { axb_free(&y); *r=x; return true; }
+    size_t xs=strip_twos(&x), ys=strip_twos(&y), common=xs<ys ? xs:ys;
+    for (;;) {
+        if (x.n<=2 && y.n<=2) {
+            uint64_t xv=x.d[0], yv=y.d[0];
+            if (x.n==2) xv|=(uint64_t)x.d[1]<<32;
+            if (y.n==2) yv|=(uint64_t)y.d[1]<<32;
+            while (yv) { uint64_t t=xv%yv; xv=yv; yv=t; }
+            x.d[0]=(uint32_t)xv;
+            if (x.n==2) x.d[1]=(uint32_t)(xv>>32);
+            trim(&x);
+            break;
+        }
+        int order=cmp_mag(&x,&y);
+        if (!order) break;
+        if (order>0) { AxBig tmp=x; x=y; y=tmp; }
+        /* y -= x, with y > x. Reuse y's original allocation. */
+        uint64_t borrow=0;
+        for (size_t i=0;i<y.n;++i) {
+            uint64_t sub=(i<x.n ? (uint64_t)x.d[i]:0)+borrow;
+            uint32_t old=y.d[i];
+            y.d[i]=(uint32_t)((uint64_t)old-sub);
+            borrow=(uint64_t)old<sub;
+        }
+        trim(&y);
+        strip_twos(&y);
+    }
+    axb_free(&y);
+    if (!common) { *r=x; return true; }
+    bool ok=axb_shl(r,&x,(uint64_t)common);
+    axb_free(&x);
+    return ok;
 }
 bool axb_from_zigzag(AxBig *r, const unsigned char *p, size_t len) {
     size_t limbs = (len * 7 + 31) / 32 + 1;
