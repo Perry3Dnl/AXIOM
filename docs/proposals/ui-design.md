@@ -1,6 +1,7 @@
 # AXIOM UI design: styles, layout and checks
 
-Status: **proposal** (no code yet). Structure and wording base by Perry; adjustments and compiler
+Status: **proposal** (no code yet). Structure and wording base by Perry; adjustments by Claude; review
+additions by GPT (marked "from GPT's review"); compiler
 notes by Claude, 2026-12-03. Perry decides every open point. This comes before the UI test app,
 which should exercise every element and rule listed here.
 
@@ -137,6 +138,20 @@ compiler still knows every look that can appear. `theme.button(tone: red)` fails
 `red is not a tone of button; tones are primary, ghost, danger`.
 `Button(theme.button(), "Run", ink: color.danger)` fails: `ink is not a layout field`.
 
+### Data-driven visuals (from GPT's review)
+
+Some colors and shapes are data, not decoration: a heat map colors a cell by temperature, a chart
+draws bars from numbers. Naming a variant per temperature is impossible. Two typed ways in, neither
+of which reopens free decorative overrides:
+
+- **Scales.** The theme declares a typed scale: `scale heat: N 0..100 -> color.cold .. color.hot`.
+  The app writes `fill: theme.heat(s.temp)`. The input type and range are declared, so the compiler
+  proves contrast for the **whole range**, not one value.
+- **Canvas elements.** A `canvas(width, height)` element draws its own geometry with raw numbers in its
+  own coordinates, clipped to its box. Raw values are allowed there because the canvas is a declared
+  drawing area, not styling. Text drawn on a canvas still gets the contrast check against the
+  canvas's declared background.
+
 ## 3. Layout, units and responsive guarantees
 
 - **Primitives.** `row`, `column` (a line of children with `gap`, children may `grow`), `grid`
@@ -183,8 +198,21 @@ compiler still knows every look that can appear. `theme.button(tone: red)` fails
   the WCAG levels), minimum tap target 48u × 48u, and a label on every control (an `a11y:` label for
   icon-only controls). **Adjusted**: contrast is checked for **every mode × every axis combination ×
   every state**, and colors must be opaque so the background is always known from child order.
-- **Motion.** **Adjusted**, added: transitions use motion tokens and happen only between declared
-  states. When the system asks for reduced motion, every transition is instant.
+- **Typed transitions.** Animation is a typed transition between two declared states, never per-frame
+  app logic (shape from GPT's review):
+
+  ```
+  transition button.pressed
+    duration motion.quick
+    scale    1.0 -> 0.96
+    opacity  1.0 -> 0.85
+    reduced  instant            # required: what happens under reduced motion
+  ```
+
+  Only motion tokens give durations and curves. Each transition must say what it does under reduced
+  motion (`instant` or a smaller transition); missing is a compile error. The compiler knows whether a
+  transition touches layout (`width`) or only composition (`scale`, `opacity`, `translate`), and
+  precomputes the interpolation data.
 - **Effect-tracked surgical redraws.** A state change is an effect. The compiler maps each state field
   to the elements that read it and redraws only those. Details in §5. Lists use a key
   (`each s.items key item.id`) so elements keep their identity and state when items move.
@@ -226,18 +254,66 @@ These are the places where a strict static UI compiler usually hits edge cases.
 - Lists of run-time length must be inside `scroll`, or declare `max N items`.
 - Static literals need neither; their size is known.
 
-### 5.4 Two kinds of dirty: paint and layout
+### 5.4 Property-level invalidation
 
-- **Paint-only** changes: a mode switch, a state transition (pressed, focused), a color or icon swap.
-  Sizes do not change, so only the bound elements' rectangles are repainted.
-- **Layout** changes: text content, list length, a layout field (`width`, `gap`), an axis whose values
-  change size. These trigger a relayout bounded by the **nearest fixed-size ancestor**, then a repaint
-  of that area.
-- The compiler marks each state field with which kind it can cause, from the styles and layout that
-  read it, so the renderer keeps two separate dirty flags. This fits the current Android renderer,
-  which already locks and redraws only a dirty area.
+Perry's note split paint from layout; GPT's review made it finer. Each change does only its own kind of work:
 
-### 5.5 Diagnostics built for AI
+| What changed | Work done |
+|---|---|
+| Fill or ink color, mode switch, pressed/focused state | Repaint the element's rectangle |
+| Opacity, translate, scale | Recomposite only (no repaint where the platform can) |
+| Width, gap, inset, an axis that changes size | Relayout up to the nearest fixed-size ancestor, then repaint that area |
+| Text size or text content | Remeasure the text, then as for width |
+| Child count (list length) | Structural relayout of that container |
+| Accessibility label | Accessibility tree only |
+| Event handler | Nothing visible |
+
+The compiler builds this from the effect graph: for every state field it knows which elements read it
+and through which property, so the runtime never has to discover it. A button's color change never
+recalculates the whole screen. This fits the current Android renderer, which already locks and
+redraws only a dirty area.
+
+### 5.5 Three outcomes: Proven, Invalid, Conditional
+
+Not everything can be decided at compile time (run-time text, user content, real fonts). From GPT's
+review, every check ends in exactly one of three outcomes, and the report says which:
+
+| Outcome | Meaning | What the compiler does |
+|---|---|---|
+| **Proven** | Holds for every input within the declared bounds | Nothing at run time |
+| **Invalid** | The compiler found a counterexample | Compile error naming it |
+| **Conditional** | Holds only if a run-time condition holds | Requires the condition to be written in the code (`max 40 chars`); the compiler inserts the check at the boundary, and a breach takes the declared overflow path |
+
+Conditional is not a "trusted" mode: the condition is written down and checked every time, like an
+array bound. An unverified layout is never reported as Proven.
+
+### 5.6 Compiled style tables
+
+No style interpreter at run time (GPT's review, and AXIOM's "compile, don't interpret" direction):
+
+- The compiler resolves tokens, `extend`, axes, states and modes into a flat **style table**: one
+  row per distinct final style, per mode. Each element stores a small row number.
+- **Structural deduplication.** Two styles that resolve to the same values share one row, whatever
+  their names. Less memory, constant-time "same style?" checks, and more drawing that can be batched.
+- **Modes and environments are precompiled.** Each mode (light, dark, contrast), plus reduced motion
+  and each checked font scale, is its own compiled table. Switching picks a table; nothing is rebuilt.
+- The pipeline is: UI source → resolution and checks → style tables + layout program + effect graph +
+  draw program → native code. No CSS parser, selector engine or generated C/Java/Python in between.
+
+### 5.7 Resource report
+
+`axc --ui-report` prints what the compiler knows before the app runs, for example:
+
+```
+ui nodes 128   distinct styles 18   style table 2.4 KB
+allocations per idle frame 0   worst relayout area 320u x 96u
+checks: styles Proven  states Proven  contrast Proven  layout Conditional (3 text bounds)
+```
+
+The UI test app then measures the real numbers on Perry's phone, so predictions and reality can be
+compared. (Figures above are illustrative.)
+
+### 5.8 Diagnostics built for AI
 
 Every check failure is printed in plain text **and** as one machine-readable line (JSON) with
 everything needed to fix it in one step. Examples:
@@ -288,6 +364,21 @@ One screen per group:
 7. A frame-time readout, as the lab has today, showing paint-only changes redraw only what changed.
 
 Each compiler check gets one failing example in the tests, with its exact message.
+
+## 8a. Build order
+
+Based on GPT's phasing, adjusted so each phase can be seen working in the test app:
+
+1. Typed tokens and pinned theme modules with modes.
+2. Styles, axes, states and `extend`/`override`, compiled to deduplicated style tables.
+3. Layout primitives (row, column, stack, scroll, then grid and `fit`) with gaps, insets and overflow;
+   hit testing from layout instead of hand-written rectangles.
+4. Property-level invalidation from the effect graph.
+5. Width-range and font-scale verification with Proven/Invalid/Conditional.
+6. Accessibility checks (contrast across all combinations, tap size, labels).
+7. Typed transitions and composition.
+8. Scales and canvas elements.
+9. Resource report, compared against measurements on the phone.
 
 ## 9. Open questions for Perry
 
