@@ -36,6 +36,17 @@ TARGETED = [
     ('nqmirror-0', NQ, 'nqmirror(0)', None),
     ('nqueens-recursive', NQUEENS, 'nqueens(8)', None),
     ('nqueens-until', NQUEENS_UNTIL, 'nqu(7)', None),
+    # a recursive call's first steps copied into the caller, the callee resumed at its loop with many
+    # live values (more than eight: some on the stack)
+    ('resume-wide', '''w(a:I, b:I, c:I, d:I, e:I, f:I, g:I, h:I, n:I) : I =
+  n <= 0 ? true -> a - b + c * d - e + f - g + h | false -> (
+    s = until(x -> x.i == 3, x -> {i: x.i + 1, t: x.t + w(a + x.i, b, c - 1, d, e + 2, f, g, h - x.t % 7, n - 1)},
+      {i: 0, t: 0}, 10);
+    s.t + a * 3 - h)''', 'w(1, 2, 3, 4, 5, 6, 7, 8, 5)', 0),
+    ('resume-fail', '''v(n:N, k:I) : I =
+  n == 0 ? true -> (need k < 3 !Range; k) | false -> (
+    s = until(x -> x.i == 2, x -> {i: x.i + 1, t: x.t + v(n - 1, k + 1)}, {i: 0, t: 0}, 5);
+    s.t)''', 'v(4, 0)', 1),
     ('add-edge', 'f(a:I, b:I) : I = a + b', f'f({BIG - 1}, 1)', None),
     # loop counters: x <= b at the start and the exit x == b prove x + 1 fits; without that it stays checked
     ('counter-to-max', 'f(a:I, b:I) : I = (need a <= b !Range; until(x -> x == b, x -> x + 1, a, 100))',

@@ -230,8 +230,19 @@ class Function:
         need(self.frame <= MAX_FRAME, f'{self.name}: frame too large')
         return home
 
+    def resume_pairs(self, args):
+        """(live slot, argument slot) for a resume call: the values live where the callee resumes,
+        but not its literals (made where read on both sides)."""
+        out = []
+        for r, x in zip(self.low.resume[1], args):
+            if r not in self.const:
+                out += list(zip(self.slots[r], self.slots[x]))
+        return out
+
     def call_widths(self):
         for i in self.code:
+            if i.name == 'CALLR':
+                yield len(self.resume_pairs(i.a[2]))
             if i.name == 'CALLF':
                 yield sum(len(self.slots[r]) for r in i.a[2])
             elif i.name == 'CALL':
@@ -595,6 +606,25 @@ class Compiler:
                         self.commit(fn, fn.flag[w], self.src(fn, fn.flag[a[1]], 9))
                     else:
                         c.mov(9, 1); self.commit(fn, fn.flag[w], 9)
+        if fn.low.resume:
+            self.resume_entry(fn)
+
+    def resume_entry(self, fn):
+        """The second entry: the same frame, the values live at the loop's start from the caller."""
+        c = self.c
+        c.mark(f'f{fn.f.index}-resume')
+        c.sp_sub(fn.frame)
+        c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))
+        c.branch('beyond', 'cond', LO)
+        c.str_(30, fn.lr)
+        self.save_pairs(fn, store=True)
+        live = [s for s, _ in fn.resume_pairs(fn.low.resume[1])]
+        self.parallel(fn, [(self.where(fn, s), ('r', i) if i < 8 else ('m', fn.frame + 8 * (i - 8)))
+                           for i, s in enumerate(live)])
+        if fn.release:
+            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)
+            c.str_(9, fn.mark_at)
+        c.branch(self.jump(fn, fn.low.resume[0]))
 
     def jump(self, fn, k):
         return f'f{fn.f.index}-{k}'
@@ -684,6 +714,12 @@ class Compiler:
             self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
                                for i, s in enumerate(args)])
             c.bl(f'f{target}')
+            self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
+        elif n == 'CALLR':                      # the callee entered where its loop starts (lowering.self_inline)
+            args = [x for _, x in fn.resume_pairs(a[2])]
+            self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
+                               for i, s in enumerate(args)])
+            c.bl(f'f{a[1]}-resume')
             self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
         elif n == 'RET':
             self.parallel(fn, [(('r', i), self.where(fn, s)) for i, s in enumerate(x for r in a[0] for x in S[r])])

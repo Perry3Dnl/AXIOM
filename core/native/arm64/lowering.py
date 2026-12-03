@@ -49,6 +49,8 @@ def reads(i):
         return [i.a[1]]
     if i.name == 'RET' and isinstance(i.a[0], list):
         return list(i.a[0])
+    if i.name == 'CALLR':
+        return list(i.a[2])
     return [r for r, _ in F.reads(i.name, i.a)]
 
 
@@ -58,6 +60,8 @@ def defs(i):
         return [i.a[0]]
     if i.name == 'RELEASE':
         return []
+    if i.name == 'CALLR':
+        return list(i.a[0])
     w = F.writes(i.name, i.a)
     return [] if w is None else list(w) if isinstance(w, list) else [w]
 
@@ -74,7 +78,7 @@ def rename(i, reg, tgt):
         b = [tgt(a[0])]
     elif n in ('JF', 'JT'):
         b = [reg(a[0]), tgt(a[1])]
-    elif n in ('CALLF', 'CLOS'):
+    elif n in ('CALLF', 'CLOS', 'CALLR'):
         b = [regs(a[0]), a[1], [reg(r) for r in a[2]]]
     elif n == 'CALL':
         b = [reg(a[0]), reg(a[1]), [reg(r) for r in a[2]]]
@@ -160,6 +164,10 @@ class Lowered:
         self.inline(by_index, inline_ok, sccs, kinds_of)
         self.scalar_replace()
         self.cleanup()
+        self.resume = None
+        if self.rotate():
+            self.cleanup()
+        self.self_inline()
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -332,6 +340,125 @@ class Lowered:
                     | self.thread_jumps()
                     | self.drop_dead() | self.prove_defined()):
                 break
+
+    # ---- 3. loops and recursion
+    def rotate(self):
+        """A loop's tests at its head (literals, comparisons, conditional jumps out) are repeated at
+        its end instead of jumping back to them: one jump less per turn, and the first turn's tests
+        stand before the loop, in straight-line code (which self_inline can copy)."""
+        code = self.code
+        for j, i in enumerate(code):
+            if i.name != 'JMP' or i.a[0] > j:
+                continue
+            h = i.a[0]
+            b = h
+            last = None
+            while b < len(code) and b - h < 10 and code[b].name in ('LINT', 'LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'JF', 'JT'):
+                if code[b].name in ('JF', 'JT'):
+                    last = b
+                b += 1
+            if last is None or last >= j:
+                continue
+            b = last + 1
+            head = code[h:b]
+            # registers the head sets and only the head reads: the copy gets its own
+            local = {}
+            inside = set()
+            for x in head:
+                inside |= set(defs(x))
+            for r in sorted(inside):
+                if all(r not in reads(x) and r not in defs(x) for q, x in enumerate(code) if not h <= q < b):
+                    if r not in self.flagged and r not in self.params_set:
+                        local[r] = self.nreg
+                        self.K[self.nreg] = self.K[r]
+                        self.nreg += 1
+            copy = [rename(x, lambda r: local.get(r, r), lambda t: t) for x in head] + [Ins('JMP', [b])]
+            out, new = [], {}
+            for k, x in enumerate(code):
+                new[k] = len(out)
+                if k == j:
+                    out += [('copy', x) for x in copy]
+                else:
+                    out.append(('orig', x))
+            new[len(code)] = len(out)
+            self.code = [rename(x, lambda r: r, lambda t: new[t]) for _, x in out]
+            return True
+        return False
+
+    def self_inline(self):
+        """A recursive call's first steps, up to the loop that does the work, copied into the caller:
+        a call that ends there (a leaf, a dead end) is no call at all. Where the copy reaches that loop,
+        the callee is entered right at it (its resume entry), with the values live there, so nothing is
+        done twice."""
+        code, me = self.code, self.f.index
+        if self.flagged or not any(i.name == 'CALLF' and i.a[1] == me for i in code):
+            return
+        simple = {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT', 'RET', 'FAIL',
+                  'BIC', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN'} | F.ARITH
+        heads = sorted({i.a[-1] for k, i in enumerate(code) if i.name in JUMPS and i.a[-1] <= k})
+        for b in heads:
+            region, work, ok = set(), [0], b > 0
+            while work and ok:
+                k = work.pop()
+                if k in region:
+                    continue
+                if k >= len(code) or code[k].name not in simple or len(region) > 40:
+                    ok = False
+                    break
+                region.add(k)
+                for t in successors(code, k):
+                    if t == b:
+                        continue
+                    if t <= k:
+                        ok = False
+                    work.append(t)
+            if ok and any(code[k].name == 'RET' for k in region):
+                break
+        else:
+            return
+        live_in, _ = liveness(code)
+        live = sorted(live_in[b])
+        regs = sorted({r for k in region for r in reads(code[k]) + defs(code[k])} | set(live) | set(self.param_regs))
+        order = sorted(region)
+        out, new = [], {}                 # out: (instruction, its copy's context or None)
+        for k, i in enumerate(code):
+            new[k] = len(out)
+            if not (i.name == 'CALLF' and i.a[1] == me and len(i.a[2]) == len(self.param_regs)):
+                out.append((i, None))
+                continue
+            ren = {}
+            for r in regs:
+                ren[r] = self.nreg
+                self.K[self.nreg] = self.K[r]
+                self.nreg += 1
+            body = [Ins('MOVE', [ren[p], x]) for p, x in zip(self.param_regs, i.a[2])]
+            at = {}
+            for idx, q in enumerate(order):
+                at[q] = len(body)
+                x = code[q]
+                if x.name == 'RET':
+                    body += [Ins('MOVE', [dd, ren[rr]]) for dd, rr in zip(i.a[0], x.a[0])]
+                    body.append(Ins('JMP', [('after',)]))
+                    continue
+                body.append(rename(x, lambda r: ren[r], lambda t: ('at', t)))
+                if x.name not in ('JMP', 'FAIL') and (idx + 1 == len(order) or order[idx + 1] != q + 1):
+                    body.append(Ins('JMP', [('at', q + 1)]))
+            stub = len(body)
+            body += [Ins('CALLR', [list(i.a[0]), me, [ren[r] for r in live]]), Ins('JMP', [('after',)])]
+            ctx = {'start': len(out), 'at': at, 'stub': stub, 'after': k + 1}
+            out += [(x, ctx) for x in body]
+        new[len(code)] = len(out)
+
+        def resolve(x, ctx):
+            def tgt(t):
+                if ctx is None:
+                    return new[t]
+                if t == ('after',):
+                    return new[ctx['after']]
+                return ctx['start'] + (ctx['stub'] if t[1] == b else ctx['at'][t[1]])
+            return rename(x, lambda r: r, tgt)
+        self.code = [resolve(x, ctx) for x, ctx in out]
+        self.resume = (new[b], live)
 
     def defs(self):
         d = {}
@@ -574,75 +701,72 @@ def loop_depth(code):
     return depth
 
 
-CALL_LIKE = ('CALL', 'CALLF')
+CALL_LIKE = ('CALL', 'CALLF', 'CALLR')
 
 
 def allocate(low, slots, flags, params):
-    """{slot: ('r', reg) or None}: registers by linear scan; None means a stack word."""
+    """{slot: ('r', reg) or None}: registers by weighted coloring of live points. A value occupies
+    the instructions where it is live on entry, live on exit or set; two values share a register when
+    they never occupy the same instruction (a move's source that dies there leaves it to the
+    destination). Heaviest values first (uses weighted by loop depth); a value live across a call
+    takes a callee-saved register; hints (call argument and result positions, a move's other side)
+    are tried before the lowest free register. None means a stack word."""
     code = low.code
     live_in, live_out = liveness(code)
     depth = loop_depth(code)
-    span, cross, weight = {}, set(), {}
+    occ, cross, weight, hint = {}, set(), {}, {}
     for k, i in enumerate(code):
         ws = defs(i)
-        regs = set(live_in[k]) | set(live_out[k]) | set(ws)
-        for r in regs:
-            lo, hi = span.get(r, (k, k))
-            span[r] = (min(lo, k), max(hi, k))
+        dying_move = i.a[1] if i.name == 'MOVE' and i.a[1] not in live_out[k] else None
+        for r in set(live_in[k]) | set(live_out[k]) | set(ws):
+            if r == dying_move and r not in live_out[k] and r not in ws:
+                continue
+            occ.setdefault(r, set()).add(k)
         for r in reads(i) + ws:
             weight[r] = weight.get(r, 0) + 8 ** min(depth[k], 6)
         if i.name in CALL_LIKE:
             cross |= {r for r in live_out[k] if r not in ws}
-    for p in low.param_regs:                      # parameters are live from the entry
-        span[p] = (-1, span[p][1] if p in span else -1)
-    items = []
-    for r, (lo, hi) in span.items():
-        for s in slots.get(r, []):
-            items.append((lo, hi, s, r))
-    items.sort()
+            for q, r in enumerate(i.a[2]):
+                hint.setdefault(r, []).append(('pos', q))
+            for q, r in enumerate(i.a[0]):
+                hint.setdefault(r, []).append(('pos', q))
+        elif i.name == 'RET':
+            for q, r in enumerate(i.a[0]):
+                hint.setdefault(r, []).append(('pos', q))
+        elif i.name == 'MOVE':
+            hint.setdefault(i.a[0], []).append(('reg', i.a[1]))
+            hint.setdefault(i.a[1], []).append(('reg', i.a[0]))
+    for q, p in enumerate(low.param_regs):
+        occ.setdefault(p, set()).add(-1)               # parameters arrive at the entry
+    flags = set(flags)
+    taken = {}                                     # machine register -> occupied instructions
     home = {}
-    active = []                                   # (hi, slot, reg, weight)
-    free_caller, free_callee = list(CALLER), list(CALLEE)
-    hint = {s: i for i, s in enumerate(params) if i < 8}
-    for lo, hi, s, r in items:
-        for a in [a for a in active if a[0] < lo]:
-            active.remove(a)
-            (free_caller if a[2] in CALLER else free_callee).append(a[2])
-        wt = weight.get(r, 0)
-        # a move's destination takes the register of a source that dies right there
-        if 0 <= lo < len(code) and code[lo].name == 'MOVE' and code[lo].a[0] == r and len(slots.get(r, [])) == 1:
-            x = code[lo].a[1]
-            same = [a for a in active if a[0] == lo and slots.get(x) == [a[1]]]
-            if same and (r not in cross or same[0][2] in CALLEE):
-                active.remove(same[0])
-                home[s] = ('r', same[0][2])
-                active.append((hi, s, same[0][2], wt))
+    order = sorted(occ, key=lambda r: (-weight.get(r, 0), r))
+    pslot = {s_: q for q, s_ in enumerate(params)}
+    for r in order:
+        rs = [x for x in slots.get(r, []) if x not in flags]
+        if not rs:
+            continue
+        pool = list(CALLEE) if r in cross else list(CALLER) + list(CALLEE)
+        for s_ in rs:
+            want = []
+            if s_ in pslot and pslot[s_] < 8:
+                want.append(pslot[s_])
+            for kind, v in hint.get(r, []):
+                if kind == 'pos' and len(rs) == 1 and v < 8:
+                    want.append(v)
+                elif kind == 'reg' and len(rs) == 1 and slots.get(v) and home.get(slots[v][0]):
+                    want.append(home[slots[v][0]][1])
+            reg = None
+            for m in want + pool:
+                if m in pool and not (taken.get(m, set()) & occ[r]):
+                    reg = m
+                    break
+            if reg is None:
+                home[s_] = None
                 continue
-        if r in cross:
-            pools = [free_callee]
-        else:
-            pools = [free_caller, free_callee]
-        reg = None
-        for pool in pools:
-            if s in hint and hint[s] in pool:
-                reg = hint[s]
-            elif pool:
-                reg = min(pool)
-            if reg is not None:
-                pool.remove(reg)
-                break
-        if reg is None:                           # take a register from a lighter value
-            ok = [a for a in active if (a[2] in CALLEE or r not in cross) and a[3] < wt]
-            if ok:
-                victim = min(ok, key=lambda a: a[3])
-                active.remove(victim)
-                home[victim[1]] = None
-                reg = victim[2]
-        if reg is not None:
-            home[s] = ('r', reg)
-            active.append((hi, s, reg, wt))
-        else:
-            home[s] = None
-    for s in flags:
-        home[s] = None
+            home[s_] = ('r', reg)
+            taken[reg] = taken.get(reg, set()) | occ[r]
+    for s_ in flags:
+        home[s_] = None
     return home
