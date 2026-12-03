@@ -302,6 +302,18 @@ def main(argv):
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
                 print(f'PASS {name}')
+        # the shape passes rely on: the segment fold of the sieve gives its garbage back each turn
+        sieve = (ROOT / 'benchmarks' / 'segmented-sieve' / 'solver.axc').read_text(encoding='utf-8')
+        for expr in ('segbytes(1000, 16)', 'segbits(1000, 1)'):
+            (Path(d) / 'shape.axc').write_text(sieve + f'\nmain = >Out enc(Dec, {expr})\n', encoding='utf-8')
+            subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(Path(d) / 'shape.axc'), '-o',
+                            str(Path(d) / 'shape.axiom')], check=True, capture_output=True)
+            comp = bytecode_native.Compiler((Path(d) / 'shape.axiom').read_bytes())
+            comp.compile()
+            if any(i.name == 'COMPACT' for fn in comp.funcs.values() for i in fn.code):
+                print(f'PASS shape-compact {expr}')
+            else:
+                ch.bad('shape-compact', f'{expr}: no COMPACT in the lowered code')
         for name, src, main_, stdin, want in INPUTS:
             if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')

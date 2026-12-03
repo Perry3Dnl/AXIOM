@@ -208,11 +208,11 @@ class Lowered:
         if any(F.has_kind(k, F.TAB) or F.has_kind(k, F.SEQK) for k in self.K.values()):
             self.invariant = set()
             self.loopstack = False
+            self.table_compact()                # before rotate: it needs a loop's jump back to its head
             for _ in range(16):                 # every loop, one at a time
                 if not self.rotate():
                     break
                 self.cleanup()
-            self.table_compact()
             for _ in range(4):
                 if not (self.fold_branches() | self.drop_dead()):
                     break
