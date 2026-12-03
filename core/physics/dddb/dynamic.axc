@@ -101,8 +101,8 @@ pair_contact(i:I,j:I) =
   ) | false -> 0
 scan_cell(i:I,k:I) =
   h=native_load(32768+k);
-  count=h//8192;
-  count>0 ? true -> fold(h%8192,0..count-1,(link,_) -> (
+  count=h//16384;
+  count>0 ? true -> fold(h%16384,0..count-1,(link,_) -> (
     j=link-1;
     a=pair_contact(i,j);
     native_load(39936+j)
