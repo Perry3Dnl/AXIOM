@@ -72,3 +72,28 @@ ARM64 and actual lifecycle integration remain open. No cursor is configured.
 The window scales the diagnostic image to the client rectangle for now.
 Build and native execution have not been verified. Re-run local PE checks
 and inspect callback disassembly before running the probe on Windows.
+
+## AXIOM apps on Windows (app.py, x86-64)
+
+`python3 core/native/windows/app.py SOURCE.axc -o app.exe [--frame WxH] [--touch-events] [--fps-cap N] [--buffer-words N]`
+builds a real AXIOM UI app as one x86-64 .exe: the shared ScalarCompiler with the x86-64 emitter
+(`core/native/x64`), plus a Windows platform layer written as machine code in `app.py`, packed by
+`pe.py`. Same app ABI as Android (`ui_init`, `ui_frame`, `ui_touch`, `native_*`), same faults.
+
+- Frame pacing: `PeekMessageW` drains input; `MsgWaitForMultipleObjectsEx` waits for the next frame
+  deadline (60/s or `--fps-cap`) or for input. `timeBeginPeriod(1)` for accurate waits.
+- Presentation: the app's W x H BGRA frame is shown with `StretchDIBits`, integer-scaled and centred;
+  the margins get the `native_clear` colour. `CS_HREDRAW|CS_VREDRAW`, arrow cursor,
+  `WM_ERASEBKGND` handled, per-monitor DPI aware v2 with `WM_DPICHANGED`.
+- Input: left button = finger, with capture. Logical point = (client - origin) / scale, truncating,
+  as on Android. Phases with `--touch-events`: 0 down, 2 move, 1 up, 3 cancel (capture lost or
+  `WM_CANCELMODE`, which still reaches `DefWindowProcW`). Without it, `ui_touch(x, y)` on release.
+- Slots written by the platform, as on Android: 5 = ui_frame µs, 9 = present µs, 13 = frames shown per second.
+- Faults: a message box naming the AXIOM function, then exit code 70.
+- Every function that opens a frame has a `.pdata`/`.xdata` record (one UWOP_ALLOC_LARGE).
+- Not yet: device effects (`@Sensor`, `@File`, ...), keyboard, ARM64 PE, the CPU-picking launcher.
+
+`sh core/native/windows/build-demo.sh OUT.zip` builds the demo zip (Buoyancy Lab, Lab, UI Test).
+Executed under Wine 9.0 (Xvfb + openbox): all three start, draw at 60 FPS, take mouse input, scale on
+resize/maximize and exit 0 on close; a faulting test app shows the box and exits 70.
+`.github/workflows/windows-demo.yml` starts them on real Windows x64 and ARM64 runners.

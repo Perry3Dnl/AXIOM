@@ -1,0 +1,69 @@
+name: Windows demo (direct x86-64)
+# Builds the demo zip on Linux, then starts each .exe on a real Windows desktop (x64 and ARM64,
+# the latter through Windows' x64 emulation), takes a screenshot and closes it. Only runs when
+# the Windows platform files change.
+on:
+  pull_request:
+    paths:
+      - 'core/native/windows/**'
+      - 'core/native/x64/**'
+      - '.github/workflows/windows-demo.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-demo-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh core/native/windows/build-demo.sh AXIOM-Windows-Demo.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AXIOM-Windows-Demo
+          path: AXIOM-Windows-Demo.zip
+          retention-days: 3
+  run:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AXIOM-Windows-Demo
+      - name: Start each app, screenshot, close
+        shell: pwsh
+        run: |
+          Expand-Archive AXIOM-Windows-Demo.zip -DestinationPath .
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          New-Item -ItemType Directory shots | Out-Null
+          $failed = 0
+          foreach ($name in 'AXIOM Buoyancy Lab','AXIOM Lab','AXIOM UI Test') {
+            $p = Start-Process -FilePath "AXIOM-Windows-Demo\$name.exe" -PassThru
+            Start-Sleep -Seconds 6
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("shots\$name.png")
+            if ($p.HasExited) { Write-Host "$name exited early: $($p.ExitCode)"; $failed = 1; continue }
+            $p.Refresh()
+            Write-Host "$name running: window '$($p.MainWindowTitle)', CPU $($p.TotalProcessorTime), working set $([int]($p.WorkingSet64/1MB)) MB"
+            [void]$p.CloseMainWindow()
+            if (-not $p.WaitForExit(10000)) { Write-Host "$name did not close"; $p.Kill(); $failed = 1; continue }
+            Write-Host "$name exit code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { $failed = 1 }
+          }
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: shots
+          retention-days: 3
