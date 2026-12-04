@@ -2,8 +2,8 @@
 
 No assembler, linker, generated C or runtime dependency in the emitted image.
 This bootstrap module must eventually migrate to AXIOM with the emitter.
-Only leaf smoke stubs are supported by the initial milestone; non-leaf
-application code needs Windows unwind metadata before production integration.
+Supports caller-supplied relocation and unwind records. The emitter remains
+responsible for correct machine code and matching unwind descriptions.
 """
 import struct
 
@@ -21,13 +21,17 @@ def pack(fmt, *values):
     return struct.pack("<" + fmt, *values)
 
 
-def image(target, code, *, entry=0, imports=(), data=b"", bss=0):
+def image(target, code, *, entry=0, imports=(), data=b"", bss=0,
+          relocations=(), unwind=()):
     """Build deterministic PE bytes and return (bytes, section RVAs, IAT RVAs).
 
     imports: sequence of (DLL ASCII name, tuple of symbol ASCII names).
     code must be position independent; IAT/data RVAs are deterministic for
     fixed section lengths. Emit placeholder code then rebuild with fixups.
-    No absolute VA fixups or unwind directory are supported at this stage.
+    relocations: (section, byte_offset) pairs for initialized DIR64 values.
+    unwind: x64 (begin, end, UNWIND_INFO bytes); ARM64 (begin, packed word).
+    Offsets are relative to .text. ARM64 unpacked xdata is not supported yet.
+    Supplied metadata must describe the actual prologue/epilogue.
     """
     machine = MACHINES[target]
     if not isinstance(code, bytes) or not code or not 0 <= entry < len(code):
@@ -81,20 +85,77 @@ def image(target, code, *, entry=0, imports=(), data=b"", bss=0):
             addresses[(dll, name)] = idata_rva + iats[g] + 8*j
         struct.pack_into("<IIIII", blob, 20*g, idata_rva + ilts[g], 0, 0,
                          idata_rva + dll_off, idata_rva + iats[g])
-    # A relocation directory with one ABSOLUTE padding entry pair. There are
-    # no absolute addresses in supported code, so rebasing needs no patches.
+    # DIR64 fixups grouped by 4 KiB page. Only initialized bytes may be
+    # relocated; the caller must have encoded preferred-base addresses.
+    pages = {}
+    seen_fixups = set()
+    for section, off in relocations:
+        if section == ".text":
+            base, length = text_rva, len(code)
+        elif section == ".data":
+            base, length = data_rva, len(data)
+        else:
+            raise ValueError("invalid relocation section")
+        if not isinstance(off, int) or off < 0 or off + 8 > length:
+            raise ValueError("relocation outside initialized bytes")
+        rva = base + off
+        if any(rva + k in seen_fixups for k in range(8)):
+            raise ValueError("overlapping relocation")
+        seen_fixups.update(rva + k for k in range(8))
+        pages.setdefault(rva & ~4095, []).append(0xA000 | (rva & 4095))
+    reloc = bytearray()
+    for page, entries in sorted(pages.items()):
+        entries.sort()
+        if len(entries) % 2:
+            entries.append(0)
+        reloc.extend(pack("II", page, 8 + 2*len(entries)))
+        reloc.extend(pack("H"*len(entries), *entries))
+    if not reloc:
+        reloc.extend(pack("IIHH", text_rva, 12, 0, 0))
     reloc_rva = align(idata_rva + max(1, len(blob)), SECTION_ALIGN)
-    reloc = pack("IIHH", text_rva, 12, 0, 0)
+    pdata_rva = align(reloc_rva + len(reloc), SECTION_ALIGN)
+    records = sorted(unwind, key=lambda x: x[0])
+    pdata = bytearray()
+    xdata = bytearray()
+    xdata_rva = align(pdata_rva + len(records)*(12 if target == "x64" else 8),
+                      SECTION_ALIGN)
+    previous_end = 0
+    for record in records:
+        if target == "x64":
+            begin, end, info = record
+            if (not isinstance(info, bytes) or len(info) < 4 or
+                    info[0] != 1 or info[1] > end-begin or
+                    len(info) != align(4+2*info[2], 4)):
+                raise ValueError("expected standalone version-1 UNWIND_INFO")
+            info_off = len(xdata)
+            xdata.extend(info)
+            pdata.extend(pack("III", text_rva+begin, text_rva+end,
+                              xdata_rva+info_off))
+        else:
+            begin, word = record
+            if not isinstance(word, int) or not 0 <= word <= 0xffffffff or word & 3 != 1:
+                raise ValueError("expected ARM64 packed function record")
+            end = begin + 4*((word >> 2) & 0x7ff)
+            if begin % 4:
+                raise ValueError("unaligned ARM64 unwind function")
+            pdata.extend(pack("II", text_rva+begin, word))
+        if not previous_end <= begin < end <= len(code):
+            raise ValueError("invalid or overlapping unwind function")
+        previous_end = end
     sections = [
         (b".text", text_rva, len(code), code, 0x60000020),
         (b".data", data_rva, max(1, len(data)+bss), data, 0xC0000040),
         (b".idata", idata_rva, len(blob), bytes(blob), 0xC0000040),
-        (b".reloc", reloc_rva, len(reloc), reloc, 0x42000040),
+        (b".reloc", reloc_rva, len(reloc), bytes(reloc), 0x42000040),
     ]
+    if pdata:
+        sections.append((b".pdata", pdata_rva, len(pdata), bytes(pdata), 0x40000040))
+    if xdata:
+        sections.append((b".xdata", xdata_rva, len(xdata), bytes(xdata), 0x40000040))
     peoff = 0x80
     optsize = 240
     headers = align(peoff + 4 + 20 + optsize + 40*len(sections), FILE_ALIGN)
-    size_image = align(reloc_rva + len(reloc), SECTION_ALIGN)
+    size_image = align(sections[-1][1] + sections[-1][2], SECTION_ALIGN)
     if size_image >= 0x80000000:
         raise ValueError("image too large")
     dos = bytearray(peoff)
@@ -117,6 +178,8 @@ def image(target, code, *, entry=0, imports=(), data=b"", bss=0):
         directory(1, idata_rva, 20*(len(groups)+1))
         directory(12, idata_rva+iat_start, iat_size)
     directory(5, reloc_rva, len(reloc))
+    if pdata:
+        directory(3, pdata_rva, len(pdata))
     out.extend(opt)
     offset = headers
     for (name, rva, vsize, payload, flags), raw in zip(sections, raw_sizes):
