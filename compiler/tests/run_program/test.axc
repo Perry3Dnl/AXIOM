@@ -1,0 +1,30 @@
+# run_program: an AXIOM program runs other AXIOM programs, isolated (compiler/tests/run_program).
+# Each check prints one line; the expected output is test.expected. A wrong line is a failure.
+R = {out:Text, status:Text, steps:N}
+show(name:Text, r:R) = >Out name ++ ": " ++ r.status ++ " | " ++ r.out ++ "\n"
+go(name:Text, file:Text, input:Text, steps:N, cells:N) =
+  run_program(file, input, steps, cells) ? r → show(name, r) | !Io → >Out name ++ ": parent !Io\n" | !Range → >Out name ++ ": parent !Range\n" | !Deny → >Out name ++ ": parent !Deny\n" | !Parse → >Out name ++ ": parent !Parse\n"
+main =
+  go("echo", "echo.axiom", "one\ntwo\n", 100, 10000);
+  go("echo no final newline", "echo.axiom", "one\ntwo", 100, 10000);
+  go("echo short input", "echo.axiom", "one\n", 100, 10000);
+  go("oob", "oob.axiom", "", 100, 10000);
+  go("userfail", "userfail.axiom", "", 100, 10000);
+  go("spin", "spin.axiom", "", 5000, 10000);
+  go("grow", "grow.axiom", "", 100000, 1000);
+  go("deep", "deep.axiom", "", 100000000, 100000000);
+  go("authority", "authority.axiom", "", 1000, 100000);
+  go("own budget", "budget.axiom", "", 1000, 10000);
+  go("not a program", "test.axc", "", 100, 1000);
+  go("missing", "no-such-file.axiom", "", 100, 1000);
+  # the same child twice gives the same answer, steps included
+  a = run_program("spin.axiom", "", 5000, 10000);
+  b = run_program("spin.axiom", "", 5000, 10000);
+  >Out "repeatable: " ++ (a.steps == b.steps and a.status == b.status ? true → "yes" | false → "no") ++ " steps " ++ enc(Dec, a.steps) ++ "\n";
+  # a child's steps count for the parent's own budgets
+  >Out (budget({steps: 1000}, () -> run_program("spin.axiom", "", 5000, 10000)) ? r → "parent budget not charged\n" | !Budget → "parent !Budget\n" | !_ → "parent other\n");
+  # exactly enough steps, and one fewer
+  e = run_program("echo.axiom", "p\nq\n", 100, 10000);
+  f = run_program("echo.axiom", "p\nq\n", e.steps, 10000);
+  g = run_program("echo.axiom", "p\nq\n", (e.steps - 1) as N, 10000);
+  >Out "edge: " ++ f.status ++ " / " ++ g.status ++ "\n"

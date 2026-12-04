@@ -84,7 +84,8 @@
     {"code": 79, "name": "DHCONN", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
     {"code": 80, "name": "DHSERVE", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
     {"code": 81, "name": "DHANSWER", "operands": "rrrrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
-    {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]}
+    {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]},
+    {"code": 84, "name": "RUN", "operands": "rrrrr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-w6c094", "defs": [0], "observes": "@File", "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -140,6 +141,7 @@
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
     {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
+    {"name": "run_program", "sig": "run_program(path, input, steps, cells)", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@File"], "note": "runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}"},
     {"name": "http", "sig": "http(method, url, headers, body[, timeoutMs])", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@Net"], "note": "the same as dhmp_request"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
     {"name": "mbox_open", "sig": "mbox_open(role:N, size:N, schema:Bytes, corr:N) : N", "fails": ["Deny", "Range", "Io"], "effects": ["@Relay"]},

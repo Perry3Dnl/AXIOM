@@ -1,0 +1,22 @@
+echo: ok | a=one b=two
+
+echo no final newline: ok | a=one b=two
+
+echo short input: !Empty | 
+oob: !Oob | before
+
+userfail: !TooSmall | 
+spin: F_RESOURCE_LIMIT | 
+grow: F_RESOURCE_LIMIT | 
+deep: F_RESOURCE_LIMIT | 
+authority: ok | In yes Out yes File no Net no Clock no Rnd no Relay no Scr no
+file !Deny
+nested !Deny
+
+own budget: ok | own !Budget
+
+not a program: F_PROGRAM_FORMAT | 
+missing: parent !Io
+repeatable: yes steps 5001
+parent !Budget
+edge: ok / F_RESOURCE_LIMIT

@@ -1,0 +1,24 @@
+# Local test entry point (docs/CI.md): make -C tools/check [fast|full]
+# The runner and the tests are AXIOM. Transitional glue, until AXIOM compiles itself (axs, #112):
+# this Makefile, and compiler/axc.py to turn the listed .axc sources into .axiom programs.
+ROOT := $(abspath ../..)
+HOST := $(ROOT)/axiom_adapter/axiom-host
+AXC  := python3 $(ROOT)/compiler/axc.py
+RP   := $(ROOT)/compiler/tests/run_program
+# every program the manifest names, plus run_program's own test and its children
+PROGRAMS := $(addprefix $(ROOT)/,$(shell awk '!/^#/ && NF==8 {print $$3}' manifest.txt)) \
+            $(patsubst %.axc,%.axiom,$(wildcard $(RP)/*.axc)) $(ROOT)/tools/check/check.axiom
+
+.PHONY: fast full build
+fast full: build
+	cd $(RP) && $(HOST) test.axiom > $(RP)/test.out; status=$$?; \
+	  if [ $$status -eq 0 ] && cmp -s test.out test.expected; then echo "PASS run_program"; \
+	  else echo "FAIL run_program (exit $$status): diff $(RP)/test.out $(RP)/test.expected"; exit 1; fi
+	cd $(ROOT) && echo $@ | $(HOST) tools/check/check.axiom
+
+build: $(HOST) $(PROGRAMS)
+$(HOST): FORCE
+	$(MAKE) -s -C $(ROOT)/axiom_adapter axiom-host
+%.axiom: %.axc $(HOST)
+	$(AXC) $< -o $@
+FORCE:

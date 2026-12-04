@@ -1,0 +1,4 @@
+# tier name program stdin expected status steps cells   (tools/check/check.axc; paths from the repository root)
+# Programs are compiled from the .axc next to them by `make -C tools/check` (transitional: compiler/axc.py).
+fast step1 compiler/tests/step1.axiom - compiler/tests/step1.expected ok 1000000 10000000
+fast step2 compiler/tests/step2.axiom - compiler/tests/step2.expected ok 1000000 10000000
