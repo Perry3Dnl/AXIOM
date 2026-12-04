@@ -21,20 +21,26 @@ def set_frame(w,h):
     require(w%4==0 and 4<=w<=1024 and 4<=h<=1024,"frame: width a multiple of 4, both 4..1024")
     W,H,FRAME_BYTES=w,h,w*h*4
 FRAMES=3
+TOUCH_EVENTS=False
+FPS_CAP=0
+BUFFER_WORDS=0
+OPTIMIZE=True  # generic scalar codegen; False retains the reference lowering
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
 WRITE=520                # frame the render thread draws into (render thread only)
 SHOWN=528                # frame the main thread shows (main thread only)
 HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
-POSTS,SECOND=832,840     # frames shown and start of the current second (main thread only)
+POSTS,SECOND=944,952     # frames shown and start of the current second (main thread only)
 # Pointer while a finger is down (main writes, render reads): position (x low 32 bits, y high 32 bits),
 # number of finger-downs so far, a sequence number moved on with release order after both, and the
 # sequence number the render thread has handled. Only the newest position matters, so nothing queues.
-POINTER,GESTURES,MOVED,SEEN=848,856,864,872
+# (After the touch ring, which holds 16 x 24 bytes with --touch-events.)
+POINTER,GESTURES,MOVED,SEEN=960,968,976,984
 # Pointer queue rule shared with every backend (core/native/device/INTERFACE.md, "Pointer input"):
-# KINDS = one byte per queue entry (0 up, 1 cancel); ACTIVE = a gesture is down (main thread only);
-# LOST = the queue overflowed and the app has not drained it yet (main sets, render swaps to 0).
-KINDS,ACTIVE,LOST=808,880,888
+# ACTIVE = a gesture is down (main thread only); LOST = the queue overflowed and the app has not
+# drained it yet (main sets, render swaps to 0); KINDS = one byte per queue entry (0 up, 1 cancel)
+# without --touch-events (with it, the entry's third word holds the action, 3 = cancel).
+ACTIVE,LOST,KINDS=992,1000,1008
 CAP=16                   # queue entries; normal events use CAP-1, one slot stays free for a cancel
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
 STACK=1024*1024; GUARD=65536
@@ -71,7 +77,8 @@ class A64:
     def imm(self,d,s,v,sub=False): require(0<=v<4096,"immediate"); self.emit((0xd1000000 if sub else 0x91000000)|(v<<10)|(s<<5)|d)
     def ld(self,d,b,o=0,w=False): self.emit((0xb9400000 if w else 0xf9400000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
     def st(self,d,b,o=0,w=False): self.emit((0xb9000000 if w else 0xf9000000)|((o//(4 if w else 8))<<10)|(b<<5)|d)
-    def adr(self,d,n): self.fix.append((len(self.words),n,"adr",d)); self.emit(0)
+    def adr(self,d,n):
+        self.fix.append((len(self.words),n,"adrp",d)); self.emit(0); self.emit(0)
     def branch(self,n,kind="b",arg=0):
         if n=="native_fault" and self.context!="fault":
             # Every fault site gets its own stub and message, written to logcat before the exit.
@@ -89,9 +96,32 @@ class A64:
     def callint(self,n):
         # An Android C int result defines only w0; sign-extend before any 64-bit test of x0.
         self.call(n); self.emit(0x93407c00)                                 # sxtw x0,w0
+    # Target-neutral operations used by ScalarCompiler (an x86-64 emitter implements the same set).
+    # Virtual registers: 0 result, 1 second value, 0..6 call arguments, 9/10 left/right operand,
+    # 11/12 scratch, 31 the frame (stack) base. Conditions use the ARM64 numbering:
+    # 0 eq, 1 ne, 2 hs, 3 lo, 6 vs, 7 vc, 8 hi, 9 ls, 10 ge, 11 lt, 12 gt, 13 le.
+    def cset(self,cond): self.emit(0x9a9f07e0|((cond^1)<<12))                    # cset x0,cond
+    def addsub_flags(self,plus,imm=None):
+        """x0 = x9 + or - (x10 or imm 0..4095), setting the overflow condition (6) for branch()."""
+        if imm is None: self.emit((0xab000000 if plus else 0xeb000000)|(10<<16)|(9<<5))
+        else: self.emit((0xb1000000 if plus else 0xf1000000)|(imm<<10)|(9<<5))
+    def neg_flags(self): self.emit(0xeb0003e0)                                     # negs x0,x0
+    def mul_checked(self):
+        """x0 = x9*x10, or a fault when the product does not fit int64."""
+        self.op("mul",0,9,10); self.emit(0x9b407c0b|(10<<16)|(9<<5))             # smulh x11,x9,x10
+        self.emit(0x937ffc0c)                                                     # asr x12,x0,#63
+        self.cmp(11,12); self.branch("native_fault","cond",1)
+    def index_addr(self): self.emit(0x8b000000|(0<<16)|(3<<10)|(9<<5)|9)          # add x9,x9,x0,lsl #3
+    def frame_open(self):
+        """Function entry: reserve a frame (size patched by frame_close) and keep the return address."""
+        start=len(self.words); self.emit(0); self.st(30,31,0); return start
+    def frame_close(self,start,frame):
+        self.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
+        self.ld(30,31,0); self.imm(31,31,frame); self.emit(0xd65f03c0)
     def enter(self,size=256):
         self.imm(31,31,size,True); self.st(30,31,0)
         for r in range(19,29): self.st(r,31,8*(r-18))
+    def ret(self): self.emit(0xd65f03c0)
     def leave(self,size=256):
         for r in range(19,29): self.ld(r,31,8*(r-18))
         self.ld(30,31,0); self.imm(31,31,size); self.emit(0xd65f03c0)
@@ -105,9 +135,11 @@ class A64:
         self.mark("fault_tag"); self.words.extend(struct.unpack("<2I",b"AXIOM\0\0\0"))
         for at,n,k,r in self.fix:
             target=self.labels[n]; pc=TEXT+at*4; delta=target-pc
-            if k=="adr":
-                require(-(1<<20)<=delta<(1<<20),"ADR reach")
-                v=delta&((1<<21)-1); word=0x10000000|((v&3)<<29)|((v>>2)<<5)|r
+            if k=="adrp":
+                pages=(target>>12)-(pc>>12)
+                require(-(1<<20)<=pages<(1<<20),"ADRP reach")
+                v=pages&((1<<21)-1); word=0x90000000|((v&3)<<29)|((v>>2)<<5)|r
+                self.words[at+1]=0x91000000|((target&4095)<<10)|(r<<5)|r
             elif k in ("b","bl"):
                 require(delta%4==0 and -(1<<27)<=delta<(1<<27),"branch reach")
                 word=(0x94000000 if k=="bl" else 0x14000000)|((delta//4)&0x3ffffff)
@@ -143,6 +175,15 @@ def platform(c,uses=frozenset()):
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.ld(0,9); c.emit(0xd65f03c0)
     c.mark("native_set"); c.cmpi(0,32); c.branch("native_fault","cond",2)
     global_(c,9); c.imm(9,9,256); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10); c.st(1,9); c.mov(0,0); c.emit(0xd65f03c0)
+    # Optional persistent signed-int64 scratch buffer, indexed by AXIOM source.
+    # No physics, layout, or particle semantics in the platform adapter.
+    if BUFFER_WORDS:
+        for name in ("native_load","native_store"):
+            c.mark(name); c.mov(10,BUFFER_WORDS); c.cmp(0,10); c.branch("native_fault","cond",2)
+            c.adr(9,"buffer"); c.mov(10,8); c.op("mul",10,0,10); c.op("add",9,9,10)
+            if name=="native_load": c.ld(0,9)
+            else: c.st(1,9); c.mov(0,0)
+            c.emit(0xd65f03c0)
     # native_clear fills the AXIOM area only; Android's dirty-rectangle lock keeps the margins.
     c.mark("native_clear"); global_(c,9); c.st(0,9,200); c.reg(4,0); c.mov(0,0); c.mov(1,0); c.mov(2,W); c.mov(3,H); c.branch("native_fill")
     # Fills write AXIOM's own W x H frame at logical resolution; presenting scales it.
@@ -244,12 +285,15 @@ def platform(c,uses=frozenset()):
     # a cancel goes into the reserved entry so that gesture is closed exactly once.
     c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
     over,push,done=c.unique(),c.unique(),c.unique(); c.op("sub",13,11,12); c.cmpi(13,CAP-1); c.branch(over,"cond",10)
-    c.mark(push); c.mov(12,CAP-1); c.op("and",13,11,12); c.imm(14,9,KINDS); c.emit(0x38206800|(13<<16)|(14<<5)|2)  # strb w2,[x14,x13]
-    c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,9)
-    c.st(0,13,RING); c.st(1,13,RING+8); c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10); c.emit(0xd65f03c0)
+    c.mark(push); c.mov(12,CAP-1); c.op("and",13,11,12)
+    if not TOUCH_EVENTS: c.imm(14,9,KINDS); c.emit(0x38206800|(13<<16)|(14<<5)|2)  # strb w2,[x14,x13]
+    c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
+    c.st(0,13,RING); c.st(1,13,RING+8)
+    if TOUCH_EVENTS: c.st(2,13,RING+16)
+    c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10); c.emit(0xd65f03c0)
     c.mark(over); c.mov(14,1); c.imm(10,9,LOST); stlr(c,14,10)
     c.ld(14,9,ACTIVE); c.branch(done,"zero",14); c.cmpi(13,CAP); c.branch(done,"cond",10)
-    c.st(31,9,ACTIVE); c.mov(2,1); c.branch(push)
+    c.st(31,9,ACTIVE); c.mov(2,3 if TOUCH_EVENTS else 1); c.branch(push)
     c.mark(done); c.emit(0xd65f03c0)
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
@@ -259,11 +303,14 @@ def platform(c,uses=frozenset()):
     c.emit(0x9340fc00|(32<<16)|(9<<5)|1)                                  # asr x1,x9,#32
     c.ld(2,19,GESTURES); c.call("axiom:ui_move"); c.mark(nomove)
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
-    c.mov(12,15); c.op("and",13,21,12); c.mov(12,16); c.op("mul",13,13,12); c.op("add",13,13,19)
-    c.mov(12,CAP-1); c.op("and",14,21,12); c.imm(15,19,KINDS); c.emit(0x38606800|(14<<16)|(15<<5)|22)  # ldrb w22,[x15,x14]
-    c.ld(0,13,RING); c.ld(1,13,RING+8); up,next_=c.unique(),c.unique(); c.branch(up,"zero",22)
-    c.call("axiom:ui_cancel"); c.branch(next_)
-    c.mark(up); c.call("axiom:ui_touch"); c.mark(next_)
+    c.mov(12,CAP-1); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.ld(0,13,RING); c.ld(1,13,RING+8)
+    if TOUCH_EVENTS: c.ld(2,13,RING+16); c.call("axiom:ui_touch")
+    else:
+        c.mov(12,CAP-1); c.op("and",14,21,12); c.imm(15,19,KINDS); c.emit(0x38606800|(14<<16)|(15<<5)|22)  # ldrb w22,[x15,x14]
+        up,next_=c.unique(),c.unique(); c.branch(up,"zero",22)
+        c.call("axiom:ui_cancel"); c.branch(next_)
+        c.mark(up); c.call("axiom:ui_touch"); c.mark(next_)
     c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
     # Drained: report a loss once, then the main thread accepts a new gesture again.
     c.mark(td); c.imm(10,19,LOST); c.mov(9,0); swap(c,10,9,11); nolost=c.unique(); c.branch(nolost,"zero",11)
@@ -276,7 +323,19 @@ def platform(c,uses=frozenset()):
     c.mark(loop); global_(c); c.ld(9,19,GEN); c.cmp(9,28); c.branch(quit,"cond",1)
     c.imm(10,19,24); ldar(c,9,10); c.branch(work,"nonzero",9)
     c.imm(0,19,24); c.mov(1,128); c.mov(2,0); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
-    c.mark(work); c.call("render_step"); c.branch(loop)
+    c.mark(work)
+    if FPS_CAP:
+        # monotonic absolute deadline, render thread only. No spin or catch-up burst.
+        c.call("native_us"); c.reg(24,0)
+    c.call("render_step")
+    if FPS_CAP:
+        c.call("native_us"); c.op("sub",9,0,24); c.mov(10,(1000000+FPS_CAP-1)//FPS_CAP)
+        c.cmp(9,10); c.branch(loop,"cond",10)
+        c.op("sub",9,10,9); c.mov(10,1000); c.op("mul",9,9,10)
+        c.imm(31,31,16,True); c.st(31,31,0); c.st(9,31,8)
+        c.emit(0x910003e0); c.mov(1,0); syscall(c,101)
+        c.imm(31,31,16)
+    c.branch(loop)
     c.mark(quit); c.mov(0,0); syscall(c,93)
     c.mark("wake_render"); global_(c,9); c.imm(0,9,24); c.mov(1,129); c.mov(2,1); syscall(c,98); c.emit(0xd65f03c0)
     # Frames follow the display: Choreographer calls back once per refresh while running.
@@ -322,27 +381,34 @@ def platform(c,uses=frozenset()):
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
     c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    # Action: 0 down, 1 up (queued for ui_touch), 2 move, 3 cancel (queued for ui_cancel). Down and
-    # move update the pointer for ui_move. A gesture is ACTIVE from down to up/cancel; while LOST
-    # (an overflow the app has not drained) no new gesture starts.
+    # Action: 0 down, 1 up, 2 move, 3 cancel. A gesture is ACTIVE from down to up/cancel; while LOST
+    # (an overflow the app has not drained) no new gesture starts, and up/move/cancel of no gesture
+    # are ignored. With --touch-events every action is queued for ui_touch(x, y, action); without,
+    # up is queued for ui_touch, cancel for ui_cancel, and down/move update the pointer for ui_move.
     c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",23,0,9); c.cmpi(23,3); c.branch(finish,"cond",8)
     c.mov(20,1); c.cmpi(23,0); notdown=c.unique(); c.branch(notdown,"cond",1)
     c.imm(10,19,LOST); ldar(c,9,10); c.branch(finish,"nonzero",9); c.mov(9,1); c.st(9,19,ACTIVE); c.mark(notdown)
-    c.ld(9,19,ACTIVE); c.branch(finish,"zero",9)                         # up/move/cancel of no gesture
-    notcancel=c.unique(); c.cmpi(23,3); c.branch(notcancel,"cond",1)
-    c.mov(0,0); c.mov(1,0); c.mov(2,1); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.branch(finish)
-    c.mark(notcancel)
+    c.ld(9,19,ACTIVE); c.branch(finish,"zero",9)
+    if not TOUCH_EVENTS:
+        notcancel=c.unique(); c.cmpi(23,3); c.branch(notcancel,"cond",1)
+        c.mov(0,0); c.mov(1,0); c.mov(2,1); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.branch(finish)
+        c.mark(notcancel)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
     c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9)
-    tap=c.unique(); c.cmpi(23,1); c.branch(tap,"cond",0)
-    nodown=c.unique(); c.branch(nodown,"nonzero",23); c.ld(9,19,GESTURES); c.imm(9,9,1); c.st(9,19,GESTURES); c.mark(nodown)
-    c.emit(0xd3407c09)                                                    # ubfx x9,x0,#0,#32
-    c.emit(0xd3607c2a)                                                    # lsl x10,x1,#32
-    c.emit(0xaa0a0129); c.st(9,19,POINTER)                                # orr x9,x9,x10
-    c.ld(10,19,MOVED); c.imm(10,10,1); c.imm(11,19,MOVED); stlr(c,10,11); c.mov(20,1); c.branch(finish)
-    c.mark(tap); c.mov(2,0); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.mov(20,1)
+    if TOUCH_EVENTS:
+        c.reg(2,23); c.call("queue_touch"); global_(c); keep=c.unique()
+        c.mov(9,1); c.op("and",9,23,9); c.branch(keep,"zero",9); c.st(31,19,ACTIVE); c.mark(keep)   # up (1) or cancel (3) ends it
+        c.mov(20,1)
+    else:
+        tap=c.unique(); c.cmpi(23,1); c.branch(tap,"cond",0)
+        nodown=c.unique(); c.branch(nodown,"nonzero",23); c.ld(9,19,GESTURES); c.imm(9,9,1); c.st(9,19,GESTURES); c.mark(nodown)
+        c.emit(0xd3407c09)                                                    # ubfx x9,x0,#0,#32
+        c.emit(0xd3607c2a)                                                    # lsl x10,x1,#32
+        c.emit(0xaa0a0129); c.st(9,19,POINTER)                                # orr x9,x9,x10
+        c.ld(10,19,MOVED); c.imm(10,10,1); c.imm(11,19,MOVED); stlr(c,10,11); c.mov(20,1); c.branch(finish)
+        c.mark(tap); c.mov(2,0); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
     # Destroy: move the generation on and wake the render thread so that it exits.
@@ -385,7 +451,7 @@ def span(c,ptr,pitch,w,h,colour):
     c.mark(tail); c.op("add",ptr,ptr,pitch); c.imm(h,h,1,True); c.branch(row,"nonzero",h)
     c.mark(end)
 
-CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0,**device.CAPS}
+CAPS={"native_load":1,"native_store":2,"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0,**device.CAPS}
 class ScalarCompiler:
     def __init__(self,c,source):
         p=Parser(source); defs,types=p.program()
@@ -399,15 +465,73 @@ class ScalarCompiler:
             require(not unknown,"%s: unknown effect %s (device effects: %s)"%(d.name," ".join(sorted(unknown))," ".join(sorted(device.KNOWN_EFFECTS))))
             self.defs[d.name]=d
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
-        require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,2],"UI entry arity")
+        require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         require("ui_move" not in self.defs or len(self.defs["ui_move"].params)==3,"ui_move(x,y,gesture) takes 3 values")
         for name in ("ui_cancel","ui_lost"):
             require(name not in self.defs or not self.defs[name].params,name+"() takes no values")
         self.graph={n:set() for n in self.defs}
         self.direct={n:set() for n in self.defs}    # device effects each function causes itself
         self.uses=frozenset()
+        # Only literal zero-argument bodies are substituted. All definitions
+        # still compile and validate, including unused ones.
+        self.constants={}
+        if OPTIMIZE:
+            for name,d in self.defs.items():
+                if not d.params and len(d.body)==1 and d.body[0].kind=="stmt" and d.body[0].expr.kind in ("int","bool","char"):
+                    self.constants[name]=d.body[0].expr
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
+    # Operand-aware lowering (OPTIMIZE only). A leaf is a value that loads into any register
+    # without running code: a named slot, a literal or an inlined literal constant. Leaves
+    # cannot fault or have effects, so loading them out of source order is unobservable.
+    def leaf(self,n,env):
+        if not OPTIMIZE: return None
+        if n.kind=="call" and n.fn in self.constants and not n.args: n=self.constants[n.fn]
+        if n.kind=="name" and n.name in env: return ("slot",env[n.name])
+        if n.kind in ("int","bool","char"):
+            v=ord(n.value) if n.kind=="char" else int(n.value); require(-(1<<63)<=v<(1<<63),"int64 literal"); return ("imm",v)
+        return None
+    def load(self,r,lf):
+        if lf[0]=="slot": self.c.ld(r,31,lf[1])
+        else: self.c.mov(r,lf[1])
+    def operands(self,a,b,env):
+        """a in x9, b in x10 (b may stay an immediate 0..4095: returned instead of loaded)."""
+        c=self.c; la,lb=self.leaf(a,env),self.leaf(b,env)
+        if lb is not None:
+            if la is not None: self.load(9,la)
+            else: self.expr(a,env); c.reg(9,0)
+            if lb[0]=="imm" and 0<=lb[1]<4096: return lb[1]
+            self.load(10,lb)
+        elif la is not None: self.expr(b,env); c.reg(10,0); self.load(9,la)
+        else: self.expr(a,env); t=self.save(); self.expr(b,env); c.reg(10,0); c.ld(9,31,t)
+        return None
+    def boolarms(self,n):
+        """(body if true, body if false) for a match on a boolean condition with true/false/_ arms
+        (first match wins, as in the general lowering); None when the shape differs."""
+        if n.subject.kind not in ("cmp","and","or","not"): return None
+        arms={}
+        for pat,body,_ in n.arms:
+            if pat[0]=="any": arms.setdefault(True,body); arms.setdefault(False,body); break
+            if pat[0]!="lit" or not isinstance(pat[1],bool): return None
+            arms.setdefault(pat[1],body)
+        return (arms[True],arms[False]) if len(arms)==2 else None
+    def jump(self,n,env,label,when):
+        """Branch to label when the boolean n equals when; fall through otherwise. Evaluates
+        exactly what the value lowering evaluates (and/or short-circuit the same way)."""
+        c=self.c; k=n.kind
+        if k=="cmp":
+            imm=self.operands(n.a,n.b,env)
+            if imm is None: c.cmp(9,10)
+            else: c.cmpi(9,imm)
+            cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[n.op]
+            c.branch(label,"cond",cond if when else cond^1)
+        elif k=="not": self.jump(n.a,env,label,not when)
+        elif k in ("and","or"):
+            if (k=="and")!=when: self.jump(n.a,env,label,when); self.jump(n.b,env,label,when)
+            else: skip=c.unique(); self.jump(n.a,env,skip,not when); self.jump(n.b,env,label,when); c.mark(skip)
+        elif k=="bool":
+            if (n.value in (True,"true"))==when: c.branch(label)
+        else: self.expr(n,env); c.branch(label,"nonzero" if when else "zero",0)
     def body(self,items,env):
         env=env.copy(); result=None
         for it in items:
@@ -425,15 +549,27 @@ class ScalarCompiler:
         elif k=="name":
             require(n.name in env,"unknown value "+n.name); c.ld(0,31,env[n.name])
         elif k=="block": self.body(n.items,env)
+        elif OPTIMIZE and k=="cmp":
+            imm=self.operands(n.a,n.b,env)
+            if imm is None: c.cmp(9,10)
+            else: c.cmpi(9,imm)
+            cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[n.op]
+            c.cset(cond)
         elif k in ("bin","cmp"):
-            self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
+            if OPTIMIZE:
+                imm=self.operands(n.a,n.b,env)
+                if imm is not None:
+                    if n.op in ("+","-"):   # adds/subs x0,x9,#imm then the same overflow check
+                        c.addsub_flags(n.op=="+",imm); c.branch("native_fault","cond",6)
+                        return
+                    c.mov(10,imm)
+            else:
+                self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
             op=n.op
             if op in ("+","-"):
-                c.emit((0xab000000 if op=="+" else 0xeb000000)|(10<<16)|(9<<5)); c.branch("native_fault","cond",6)
+                c.addsub_flags(op=="+"); c.branch("native_fault","cond",6)
             elif op=="*":
-                c.op("mul",0,9,10); c.emit(0x9b407c0b|(10<<16)|(9<<5)) # smulh x11,x9,x10
-                c.emit(0x937ffc0c) # asr x12,x0,#63
-                c.cmp(11,12); c.branch("native_fault","cond",1)
+                c.mul_checked()
             elif op in ("//","%"):
                 c.branch("native_fault","zero",10)
                 # truncation equals AXIOM floor/mod here only for nonnegative operands.
@@ -445,11 +581,15 @@ class ScalarCompiler:
                 yes,end=c.unique(),c.unique(); c.branch(yes,"cond",cond); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
             else: raise ValueError("unsupported operator "+op)
         elif k=="neg":
-            self.expr(n.a,env); c.emit(0xeb0003e0); c.branch("native_fault","cond",6)
+            self.expr(n.a,env); c.neg_flags(); c.branch("native_fault","cond",6)
         elif k in ("and","or"):
             end=c.unique(); self.expr(n.a,env); c.branch(end,"zero" if k=="and" else "nonzero",0); self.expr(n.b,env); c.mark(end)
         elif k=="not":
             self.expr(n.a,env); yes,end=c.unique(),c.unique(); c.branch(yes,"zero",0); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
+        elif k=="match" and OPTIMIZE and self.boolarms(n):
+            yes,no=self.boolarms(n); other,end=c.unique(),c.unique()
+            self.jump(n.subject,env,other,False); self.expr(yes,env); c.branch(end)
+            c.mark(other); self.expr(no,env); c.mark(end)
         elif k=="match":
             self.expr(n.subject,env); subject=self.save(); end=c.unique(); exhaustive=False
             for pat,body,_ in n.arms:
@@ -478,24 +618,48 @@ class ScalarCompiler:
                 c.op("and" if n.fn=="band" else "lsr",0,9,10)
             else:
                 arity=CAPS.get(n.fn)
+                if n.fn in ("native_load","native_store"): require(BUFFER_WORDS>0,"native buffer not enabled")
                 if arity is None:
                     require(n.fn in self.defs,"unsupported native capability "+n.fn); arity=len(self.defs[n.fn].params); self.graph[self.current].add(n.fn)
                 require(len(n.args)==arity,"native call arity")
-                if n.fn in device.EFFECTS: self.direct[self.current].add(device.EFFECTS[n.fn])
-                slots=[]
-                for arg in n.args: self.expr(arg,env); slots.append(self.save())
-                for i,s in enumerate(slots): c.ld(i,31,s)
-                c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
+                if OPTIMIZE and n.fn in self.constants:
+                    self.expr(self.constants[n.fn],env)
+                elif OPTIMIZE and n.fn in ("native_load","native_store"):
+                    # Evaluate arguments once and in source order. The unsigned
+                    # comparison rejects negative indices as well as >= size.
+                    self.expr(n.args[0],env)
+                    if n.fn=="native_store":
+                        index=self.save(); self.expr(n.args[1],env); c.reg(1,0); c.ld(0,31,index)
+                    c.mov(10,BUFFER_WORDS); c.cmp(0,10); c.branch("native_fault","cond",2)
+                    c.adr(9,"buffer")
+                    c.index_addr()
+                    if n.fn=="native_load": c.ld(0,9)
+                    else: c.st(1,9); c.mov(0,0)
+                else:
+                    if n.fn in device.EFFECTS: self.direct[self.current].add(device.EFFECTS[n.fn])
+                    slots=[]
+                    for arg in n.args: self.expr(arg,env); slots.append(self.save())
+                    for i,s in enumerate(slots): c.ld(i,31,s)
+                    c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
         else: raise ValueError("unsupported native expression "+k)
     def compile(self):
         c=self.c
         for name,d in self.defs.items():
-            self.current=name; c.context="AXIOM function "+name; self.slot=96; c.mark("axiom:"+name); start=len(c.words); c.enter(4095-15)
+            self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; c.mark("axiom:"+name)
+            if OPTIMIZE:
+                # Scalar codegen uses only caller-saved x0..x12. Preserve LR
+                # for calls, not the platform adapter's x19..x28 registers.
+                start=c.frame_open()
+            else: c.enter(4080)
             env={}
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
-            self.body(d.body,env); c.leave(4080)
+            self.body(d.body,env)
+            if OPTIMIZE:
+                frame=align(self.slot,16); require(frame<4096,"native frame limit")
+                c.frame_close(start,frame)
+            else: c.leave(4080)
         for name in ("ui_move","ui_cancel","ui_lost"):                        # optional entries
-            if name not in self.defs: c.mark("axiom:"+name); c.mov(0,0); c.emit(0xd65f03c0)
+            if name not in self.defs: c.mark("axiom:"+name); c.mov(0,0); c.ret()
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})
@@ -519,10 +683,10 @@ class ScalarCompiler:
 def elf(c):
     # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
     # The data segment starts after the code, at PAGE*8 or later for a large program; ADR reach
-    # (1 MiB from any instruction to the state and frame labels) is checked when labels resolve.
+    # (ADRP page-relative reach) is checked when labels resolve.
     global DATA,STATE,FRAME
-    grow=4*(len(c.words)+2*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
-    DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192
+    grow=4*(len(c.words)+3*len(c.faults))+sum(len(m)+8 for _,m in c.faults)+64
+    DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192+align(BUFFER_WORDS*8,PAGE)
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
     lib=string("libandroid.so"); log=string("liblog.so"); soname=string("libaxiom_native.so")
@@ -540,7 +704,7 @@ def elf(c):
     rel=bytearray()
     for i,name in enumerate(IMPORTS):
         off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
-    rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME
+    rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME; c.labels["buffer"]=DATA+8192
     dynamic=[(1,lib),(1,log),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
     dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
     dyn_off=DATA+1024
@@ -591,14 +755,17 @@ def manifest(uses,package,label,debuggable=False):
       '   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n'
       '  </activity>\n </application>\n</manifest>\n')%(package,label,debug,turn)
 def main():
+    global TOUCH_EVENTS,FPS_CAP,BUFFER_WORDS
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
-    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)")
+    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); p.add_argument("--source-prefix",type=Path,action="append",default=[]); p.add_argument("--buffer-words",type=int,default=0)
     p.add_argument("--manifest",type=Path,help="also write the app's AndroidManifest.xml here")
     p.add_argument("--package",default="nl.perry3d.axiom.ui.nativeapp"); p.add_argument("--label",default="AXIOM Native")
     p.add_argument("--debuggable",action="store_true",help="manifest: debuggable (emulator checks read app files with run-as)")
     a=p.parse_args()
+    require(0<=a.buffer_words<=147456,"native buffer words"); BUFFER_WORDS=a.buffer_words
+    require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
-    source=a.source.read_text(); image=compile_source(source); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
+    source='\n'.join(p.read_text() for p in [*a.source_prefix,a.source]); image=compile_source(source); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
     if a.manifest:
         program=ScalarCompiler(A64(),source); program.compile()
         a.manifest.parent.mkdir(parents=True,exist_ok=True); a.manifest.write_text(manifest(program.uses,a.package,a.label,a.debuggable))
