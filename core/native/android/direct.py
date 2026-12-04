@@ -84,6 +84,28 @@ class A64:
     def callint(self,n):
         # An Android C int result defines only w0; sign-extend before any 64-bit test of x0.
         self.call(n); self.emit(0x93407c00)                                 # sxtw x0,w0
+    # Target-neutral operations used by ScalarCompiler (an x86-64 emitter implements the same set).
+    # Virtual registers: 0 result, 1 second value, 0..6 call arguments, 9/10 left/right operand,
+    # 11/12 scratch, 31 the frame (stack) base. Conditions use the ARM64 numbering:
+    # 0 eq, 1 ne, 2 hs, 3 lo, 6 vs, 7 vc, 8 hi, 9 ls, 10 ge, 11 lt, 12 gt, 13 le.
+    def cset(self,cond): self.emit(0x9a9f07e0|((cond^1)<<12))                    # cset x0,cond
+    def addsub_flags(self,plus,imm=None):
+        """x0 = x9 + or - (x10 or imm 0..4095), setting the overflow condition (6) for branch()."""
+        if imm is None: self.emit((0xab000000 if plus else 0xeb000000)|(10<<16)|(9<<5))
+        else: self.emit((0xb1000000 if plus else 0xf1000000)|(imm<<10)|(9<<5))
+    def neg_flags(self): self.emit(0xeb0003e0)                                     # negs x0,x0
+    def mul_checked(self):
+        """x0 = x9*x10, or a fault when the product does not fit int64."""
+        self.op("mul",0,9,10); self.emit(0x9b407c0b|(10<<16)|(9<<5))             # smulh x11,x9,x10
+        self.emit(0x937ffc0c)                                                     # asr x12,x0,#63
+        self.cmp(11,12); self.branch("native_fault","cond",1)
+    def index_addr(self): self.emit(0x8b000000|(0<<16)|(3<<10)|(9<<5)|9)          # add x9,x9,x0,lsl #3
+    def frame_open(self):
+        """Function entry: reserve a frame (size patched by frame_close) and keep the return address."""
+        start=len(self.words); self.emit(0); self.st(30,31,0); return start
+    def frame_close(self,start,frame):
+        self.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
+        self.ld(30,31,0); self.imm(31,31,frame); self.emit(0xd65f03c0)
     def enter(self,size=256):
         self.imm(31,31,size,True); self.st(30,31,0)
         for r in range(19,29): self.st(r,31,8*(r-18))
@@ -466,24 +488,22 @@ class ScalarCompiler:
             if imm is None: c.cmp(9,10)
             else: c.cmpi(9,imm)
             cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[n.op]
-            c.emit(0x9a9f07e0|((cond^1)<<12))   # cset x0,cond
+            c.cset(cond)
         elif k in ("bin","cmp"):
             if OPTIMIZE:
                 imm=self.operands(n.a,n.b,env)
                 if imm is not None:
                     if n.op in ("+","-"):   # adds/subs x0,x9,#imm then the same overflow check
-                        c.emit((0xb1000000 if n.op=="+" else 0xf1000000)|(imm<<10)|(9<<5)); c.branch("native_fault","cond",6)
+                        c.addsub_flags(n.op=="+",imm); c.branch("native_fault","cond",6)
                         return
                     c.mov(10,imm)
             else:
                 self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
             op=n.op
             if op in ("+","-"):
-                c.emit((0xab000000 if op=="+" else 0xeb000000)|(10<<16)|(9<<5)); c.branch("native_fault","cond",6)
+                c.addsub_flags(op=="+"); c.branch("native_fault","cond",6)
             elif op=="*":
-                c.op("mul",0,9,10); c.emit(0x9b407c0b|(10<<16)|(9<<5)) # smulh x11,x9,x10
-                c.emit(0x937ffc0c) # asr x12,x0,#63
-                c.cmp(11,12); c.branch("native_fault","cond",1)
+                c.mul_checked()
             elif op in ("//","%"):
                 c.branch("native_fault","zero",10)
                 # truncation equals AXIOM floor/mod here only for nonnegative operands.
@@ -495,7 +515,7 @@ class ScalarCompiler:
                 yes,end=c.unique(),c.unique(); c.branch(yes,"cond",cond); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
             else: raise ValueError("unsupported operator "+op)
         elif k=="neg":
-            self.expr(n.a,env); c.emit(0xeb0003e0); c.branch("native_fault","cond",6)
+            self.expr(n.a,env); c.neg_flags(); c.branch("native_fault","cond",6)
         elif k in ("and","or"):
             end=c.unique(); self.expr(n.a,env); c.branch(end,"zero" if k=="and" else "nonzero",0); self.expr(n.b,env); c.mark(end)
         elif k=="not":
@@ -546,7 +566,7 @@ class ScalarCompiler:
                         index=self.save(); self.expr(n.args[1],env); c.reg(1,0); c.ld(0,31,index)
                     c.mov(10,BUFFER_WORDS); c.cmp(0,10); c.branch("native_fault","cond",2)
                     c.adr(9,"buffer")
-                    c.emit(0x8b000000|(0<<16)|(3<<10)|(9<<5)|9) # add x9,x9,x0,lsl #3
+                    c.index_addr()
                     if n.fn=="native_load": c.ld(0,9)
                     else: c.st(1,9); c.mov(0,0)
                 else:
@@ -559,19 +579,17 @@ class ScalarCompiler:
         c=self.c
         for name,d in self.defs.items():
             self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; c.mark("axiom:"+name)
-            start=len(c.words)
             if OPTIMIZE:
                 # Scalar codegen uses only caller-saved x0..x12. Preserve LR
                 # for calls, not the platform adapter's x19..x28 registers.
-                c.emit(0); c.st(30,31,0)
+                start=c.frame_open()
             else: c.enter(4080)
             env={}
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
             self.body(d.body,env)
             if OPTIMIZE:
                 frame=align(self.slot,16); require(frame<4096,"native frame limit")
-                c.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
-                c.ld(30,31,0); c.imm(31,31,frame); c.emit(0xd65f03c0)
+                c.frame_close(start,frame)
             else: c.leave(4080)
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
