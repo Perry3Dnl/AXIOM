@@ -198,6 +198,10 @@ A direct ARM64 Android application is being developed separately in
 It has not established performance or compatibility on physical phones.
 See [rendering architecture](ui/RENDERING.md) and the [Android runner](android/README.md).
 
+## AXIOM.Web
+
+[AXIOM.Web](web/README.md) is the proposed independent browser subproject, written in AXIOM and built through the shared engine for supported platforms. Native AXIOM websites are first-class; existing web formats are compatibility inputs. The plan includes explicit sandbox and conformance gates. Browser implementation has not started.
+
 ## Solved problems
 
 Each folder in [challenges/](challenges/) has an AXIOM `solver.axc`, a README with the method, and an
