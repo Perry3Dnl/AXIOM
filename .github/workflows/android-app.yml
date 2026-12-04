@@ -1,6 +1,7 @@
 name: Android app
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'android/**'
       - 'axiom_adapter/**'
@@ -16,7 +17,17 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR; no SDK, emulator or artifacts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable example bytecode
+        run: python3 tools/build_android_assets.py
   apk:
+    # Packaging and emulator: dispatch, or a PR labelled 'platform' (see docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -72,10 +83,10 @@ jobs:
           sleep 2
           adb exec-out screencap -p > android-preview.png
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-android-preview
-          retention-days: 3
+          retention-days: 2
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/androidTest-results/**

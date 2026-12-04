@@ -1,6 +1,7 @@
 name: AXIOM UI Android counter
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'ui/platforms/android/**'
       - 'ui/tools/**'
@@ -20,7 +21,26 @@ concurrency:
   group: ui-android-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR; no SDK, emulator or artifacts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable example bytecode
+        run: |
+          python3 ui/tools/build_counter.py
+          python3 ui/tools/build_pixels.py
+      - name: Exercise AXIOM counter and reference contract
+        run: |
+          make -C axiom_adapter axiom-host
+          python3 -m unittest discover -s ui/tests -v
+          python3 ui/tools/test_counter.py
+          python3 ui/renderer/test_display.py
+          python3 ui/renderer/test_lab.py
   apk:
+    # Packaging and emulator: dispatch, or a PR labelled 'platform' (see docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -105,10 +125,10 @@ jobs:
           adb exec-out screencap -p > android-preview.png
           sha256sum ui/platforms/android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-ui-pixels-preview
-          retention-days: 3
+          retention-days: 2
           path: |
             ui/platforms/android/app/build/outputs/apk/debug/*.apk
             ui/platforms/android/app/build/outputs/androidTest-results/**
@@ -118,8 +138,8 @@ jobs:
             display-activity.txt
             ui/platforms/android/app/build/reports/lint-results-debug.*
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-ui-pixels-unsigned-aab
-          retention-days: 3
+          retention-days: 2
           path: ui/platforms/android/app/build/outputs/bundle/release/app-release.aab

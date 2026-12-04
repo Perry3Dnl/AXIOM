@@ -1,6 +1,7 @@
 name: AXIOM direct native Android
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'core/native/android/**'
       - 'ui/platforms/android-native/**'
@@ -13,7 +14,22 @@ concurrency:
   group: native-android-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR; no SDK, emulator or artifacts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute emitted ARM64 instructions and build the native library
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          python3 -m unittest discover -s core/native/android -v
+          python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
   native:
+    # Packaging and emulator: dispatch, or a PR labelled 'platform' (see docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -72,10 +88,10 @@ jobs:
           timeout 10 adb exec-out screencap -p > native-final.png || true
           timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-direct-native-android
-          retention-days: 14
+          retention-days: 2
           path: |
             axiom-native.apk
             native-*.txt
@@ -84,7 +100,8 @@ jobs:
   publish:
     # A direct public download of the exact APK that just passed the emulator checks.
     needs: native
-    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Public preview release: only when someone asks for it.
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
