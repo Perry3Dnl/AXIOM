@@ -210,4 +210,21 @@ class DeviceTests(unittest.TestCase):
         m.call("device_file_write",1,1<<20,0); self.assertTrue(m.fault)            # index limit
         m.call("device_file_size",-1); self.assertTrue(m.fault)
 
+    def test_device_demo_app(self):
+        src=(test_direct.ROOT/"ui/apps/device/device.axc").read_text()
+        m=self.machine(src); self.assertEqual(m.get(0),1)                  # first launch
+        self.assertEqual(sorted(m.registered),[])
+        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("frame_callback",1000)
+        self.assertEqual(sorted(m.registered),[(1,16666),(4,16666),(5,100000)])  # no magnetometer here
+        m.events=[(1,(-4.9,4.9,7.0))]; m.run_at(m.queue_cb,0,1,0)
+        rects,posted=[],[]; test_direct.NativeTests.window(None,m,1080,2400,1088,False,rects,posted)
+        m.call("axiom:ui_frame"); m.call("publish"); m.call("draw"); self.assertFalse(m.fault)
+        m.clock+=1500000000; m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+        with open(os.path.join(self.folder,"2.axw"),"rb") as f: snap=struct.unpack("<8q",f.read())
+        self.assertEqual(snap,(millionths(-4.9),millionths(4.9),millionths(7.0),1,1080,2400,1,1))
+        # The ball sits right of centre (tilted right edge down) and low (top up).
+        x=76+4900*70//9807; y=92+4900*30//9807
+        self.assertEqual(m.pixel(x+3,y+3),(80,223,192,255))
+        m.create(); self.assertEqual(m.get(0),2)                              # launches kept in file 1
+
 if __name__=="__main__": unittest.main()
