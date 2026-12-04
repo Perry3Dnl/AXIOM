@@ -41,6 +41,10 @@ SCENES = {
     "bare": dict(cols=5, rows=9, blocks=[(1, 0, 0, 5, 1), (0, 2, 1, 1, 1), (1, 0, 1, 2, 1), (1, 3, 1, 2, 1),
                                          (1, 0, 2, 5, 3)],
                  zz=0, ca=0, g=128, mw=400000, k=2, ticks=200),
+    # EXPERIMENTAL, not baseline: air on the floor under five rows of water jams in the packing until the
+    # exchange rule (a quiet packet under a heavier one trades places with it) lets it up.
+    "bubble_swap": dict(swap=1, cols=6, rows=10, blocks=[(1, 0, 0, 2, 1), (0, 2, 0, 1, 1), (1, 3, 0, 3, 1), (1, 0, 1, 6, 5)],
+                   zz=24, ca=2, g=128, mw=400000, k=3, ticks=400, rise=4),
 }
 FIELDS = ["x", "y", "u", "v", "l", "rest", "nc"]
 ARRAY = {"x": 2, "y": 3, "u": 4, "v": 5, "l": 6, "rest": 7, "nc": 8}
@@ -60,7 +64,7 @@ wsKick(z) =
     moved: z.moved, pairs: z.pairs, inval: z.inval, b: z.b}}
 main =
   sc = wsSceneP({ps}, {s['zz']}, {s['ca']}, {s['g']}, {s['mw']});
-  r = fold({{st: wsStart(sc), log: []}}, 1..{s['ticks']}, (a, t) -> (q = wsTick(sc, {s['k']}, t == {kt} ? true -> wsKick(a.st) | false -> a.st);
+  r = fold({{st: wsStart(sc), log: []}}, 1..{s['ticks']}, (a, t) -> (q = {"wsTickSwap" if s.get("swap") else "wsTick"}(sc, {s['k']}, t == {kt} ? true -> wsKick(a.st) | false -> a.st);
           {{st: q, log: a.log ++ [{{x: q.x, y: q.y, u: q.u, v: q.v, l: q.l, rest: q.rest, nc: q.nc, awake: q.awake,
                                    moved: q.moved, pairs: q.pairs, inval: q.inval}}]}}));
   >Out enc(Json, {{ph: sc.ph, log: r.log, b: r.st.b}}) ++ "\\n"
@@ -108,6 +112,7 @@ def native(s, budget=4_000_000_000):
     for b in s["blocks"]:
         assert not call("wnBlock", *b)
     assert not call("wnFinish", s["zz"], s["ca"], s["g"], s["mw"])
+    assert not call("wnSwapRule", s.get("swap", 0))
     n = words(m, 0, 1)[0]
     assert n < cap
     log, secs = [], []
@@ -158,6 +163,11 @@ def make(name, s):
             again = next((t + 1 for t, e in enumerate(ref["log"]) if t + 1 > kt and e["awake"] == 0), None)
             self.assertTrue(asleep < kt and woke > len(s["kick"][1]) and again, name + ": kick must wake neighbours, then sleep")
             print(f"\n  {name}: pushed at tick {kt}, up to {woke} awake, asleep again at tick {again}", end="")
+        if "rise" in s:
+            air = ref["ph"].index(0)
+            y0, y1 = ref["log"][0]["y"][air] / 4096, last["y"][air] / 4096
+            self.assertGreater(y1 - y0, s["rise"], name + ": the air must get out from under the water")
+            print(f"\n  {name}: air from {y0:.2f} to {y1:.2f} spacings", end="")
         print(f"\n  {name}: {len(ref['ph'])} packets, {s['ticks']} ticks bit-identical; asleep from tick {asleep}; "
               f"final awake {last['awake']}; reference {t1 - t0:.1f} s, native (emulated) {t2 - t1:.1f} s", flush=True)
     return test

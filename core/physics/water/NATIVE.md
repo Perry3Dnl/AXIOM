@@ -30,6 +30,9 @@ awake, moved, pair and reset counts. At the end it also compares the nine larges
 | bare | 79 (water, 1 air) | 200 | air in water, no added mass (C = 0), sleep off | bit-identical |
 | column | 68 (20 water) | 420 | settling, group sleep (tick 78), asleep ticks; at tick 150 two surface packets pushed down: trial wake (up to 10 awake), asleep again at tick 200 | bit-identical |
 | mixed | 104 (water, 1 air, 2 × 2 wood dropped in) | 320 | added mass, rigid body, kept-pressure resets, K = 3 | bit-identical |
+| bubble_swap (experimental) | 96 (air on the floor under 5 rows) | 400 | the exchange rule on both sides (`wsTickSwap`, `wnSwapRule(1)`): the air rises from 0.46 to 6.86 sp, then the pool sleeps | bit-identical |
+
+The three baseline scenes run with the exchange rule off, as before.
 
 ## Layout
 
@@ -148,6 +151,24 @@ the order they are added, and a body's samples are contiguous.
   - The walls stop it: no sample goes past a wall's inner face or below the floor.
 - `wnRelease(b, vx, vy)`: let go with a velocity. Use the finger's last motion per tick.
 - `wnBodies()`, `wnBodyX(b)`, `wnBodyY(b)` (centroid), `wnHeldBody(b)`.
+
+**Trapped bubbles (experimental, off by default)**
+- `wnSwapRule(1)` turns on the exchange rule, `wnSwapRule(0)` (the default) turns it off. It is not part of
+  the baseline until GPT and Perry accept it.
+- The rule: a fluid packet quiet for 12 ticks under a heavier fluid packet (within 45°, closer than 1.5
+  spacings) trades places with it, at most one swap per packet per tick. Each keeps its velocity; the kept
+  pressure and neighbour count stay with the position.
+- Why: in a settled pool a one-packet air bubble jams in the water packing and stays down, with or without
+  sleep (the phone scene: stuck at 3.8 sp).
+- `swap_invariants.py` checks every swap on the reference: occupied positions, kept pressure and neighbour
+  counts unchanged as a set, velocities unchanged (momentum and kinetic energy), potential energy only goes
+  down, only fluid swaps. Scenes with no trapped light fluid (water, water and wood, air on top) give
+  exactly the baseline. Bubbles at several depths, two widths, K = 3 and 4, and the phone scene all leave
+  the water; the ones that jam without the swap (20 wide on the floor: 1.58 sp; phone: 3.80 sp) need 2 to
+  5 swaps.
+- Cost: about 237 k instructions per awake tick for the candidate scan (0.3 % of a 74 M tick), up to
+  1.15 M on a tick that builds the grid for a candidate. Off, one header load.
+- Open: air that leaves the water ends about 1.8 sp above the surface, with or without the swap.
 
 **Limits**
 - `wnCap()` is the packet capacity and, with it, the buffer (`wnWords()` words). It is a source constant:

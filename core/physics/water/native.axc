@@ -41,6 +41,8 @@ wnHmax() = 17
 # Rigid bodies so far; lists truncated (over the cap) in total.
 wnHnb() = 29
 wnHoverAll() = 30
+# Exchange rule on (1) or off (0, the default and the baseline): wnSwapRule.
+wnHswap() = 31
 # Largest magnitudes seen: c, den, num, dl, lam, g, p, wp, visc at 20..28.
 wnHb(f:I) = 20 + f
 
@@ -434,7 +436,8 @@ wnTickAwake(k:I) =
   a = wnPhase1();
   b = wnPhase2();
   c = fold(0, 1..k, (s, r) -> wsRound());
-  wnPhase3()
+  d = wnPhase3();
+  hd(wnHswap()) == 1 ? true -> wnExchange() | false -> 0
 
 wnTr() = hd(wnHzz()) == 0 ? true -> 1000000000 | false -> hd(wnHzz())
 wnWood(i:I) = ld(wnBOD(), i) >= 0
@@ -529,6 +532,50 @@ wnPhase3() =
   h2 = hs(wnHmoved(), fold(0, 0..n - 1, (s, i) -> wnMax(s, wnAbs(ld(wnU0(), i)) + wnAbs(ld(wnV0(), i)))));
   h3 = hs(wnHpairs(), fold(0, 0..n - 1, (s, i) -> s + wnCnt(i)));
   hs(wnHinval(), fold(0, 0..n - 1, (s, i) -> s + ld(wnINV(), i)))
+
+# ---- exchange (experimental, off unless wnSwapRule(1)) --------------------------------------------------------------------------------
+# A fluid packet that has been quiet for wsSwapRest() ticks under a heavier fluid packet trades places
+# with it (wsExchange of solver.axc). Packets have equal volumes, so the occupied positions, and so the
+# density field, are unchanged. Each keeps its own velocity; the kept pressure and neighbour count stay
+# with the position; both restart their rest counter. A packet swaps at most once per tick.
+# Scratch: AW candidate flag, DL partner (or -1), DOM claims on a partner.
+wsSwapRest() = 12
+wnSwapRule(on:I) = hs(wnHswap(), on)
+# Only a packet lighter than the heaviest fluid can find a heavier one above, so only those are
+# candidates; the reference finds no partner for the others, so the result is the same.
+wnSwapCand(i:I, tr:I) =
+  ph = ld(wnPH(), i); r = ld(wnREST(), i);
+  ph <= 1 and wsMassG(ph) < wnMax(wsMassG(0), wsMassG(1)) and r >= wsSwapRest() and r < tr
+# The heavier fluid packet above i (within 45 degrees, closer than 1.5 spacings) with the smallest
+# horizontal offset, the first in list order on a tie; -1 if none. One fold keeps dx * 65536 + t.
+wnUp(i:I) =
+  pbx = wnB(wnX()); pby = wnB(wnY()); xi = native_load(pbx + i); yi = native_load(pby + i);
+  mi = wsMassG(ld(wnPH(), i)); row = wnLB(0) + i * wnMaxNb(); big = 1000000000;
+  best = fold(big, 0..wnCnt(i) - 1, (a, t) -> (
+    j = native_load(row + t); pj = ld(wnPH(), j);
+    dx = wnAbs(native_load(pbx + j) - xi); dy = native_load(pby + j) - yi;
+    pj <= 1 and wsMassG(pj) > mi and dy > 0 and dx < dy and dx * dx + dy * dy < 6144 * 6144 and dx * 65536 + t < a
+      ? true -> dx * 65536 + t | false -> a));
+  best == big ? true -> 0 - 1 | false -> native_load(row + best % 65536)
+wnSwap(i:I, j:I) =
+  xa = ld(wnX(), i); ya = ld(wnY(), i); la = ld(wnL(), i); na = ld(wnNC(), i);
+  a1 = st(wnX(), i, ld(wnX(), j)); a2 = st(wnY(), i, ld(wnY(), j)); a3 = st(wnL(), i, ld(wnL(), j)); a4 = st(wnNC(), i, ld(wnNC(), j));
+  b1 = st(wnX(), j, xa); b2 = st(wnY(), j, ya); b3 = st(wnL(), j, la); b4 = st(wnNC(), j, na);
+  c1 = st(wnREST(), i, 0); c2 = st(wnREST(), j, 0);
+  1
+wnExchange() =
+  n = wnN(); tr = wnTr();
+  nc = fold(0, 0..n - 1, (s, i) -> (c = wnSwapCand(i, tr) ? true -> 1 | false -> 0; t = st(wnAW(), i, c); s + c));
+  nc == 0 ? true -> 0 | false -> wnExchangeRun(n, tr)
+wnExchangeRun(n:I, tr:I) =
+  g = wnGrid(wnX(), wnY());
+  a = fold(0, 0..n - 1, (s, i) -> st(wnDL(), i, ld(wnAW(), i) == 1 ? true -> (l = wnList(wnAW(), wnX(), wnY(), i); wnUp(i)) | false -> 0 - 1));
+  b = fold(0, 0..n - 1, (s, i) -> st(wnDOM(), i, 0));
+  c = fold(0, 0..n - 1, (s, i) -> (p = ld(wnDL(), i); p >= 0 ? true -> st(wnDOM(), p, ld(wnDOM(), p) + 1) | false -> 0));
+  # The claims are all made before any swap, and a swap changes neither DL nor DOM.
+  d = fold(0, 0..n - 1, (s, i) -> (q = ld(wnDL(), i);
+    q >= 0 and ld(wnDOM(), q) == 1 and ld(wnDOM(), i) == 0 and ld(wnDL(), q) < 0 ? true -> s + wnSwap(i, q) | false -> s));
+  d == 0 ? true -> 0 | false -> hs(wnHawake(), fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 and ld(wnREST(), i) < tr ? true -> s + 1 | false -> s))
 
 # ---- outside input ------------------------------------------------------------------------------------
 # Wake packet i with vertical velocity vy (a touch or a push). Its neighbours join by the trial wake.
