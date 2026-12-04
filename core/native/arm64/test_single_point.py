@@ -64,7 +64,9 @@ main = >Out enc(Json, advance(
 '''
 
 def main():
-    if os.environ.get("GITHUB_ACTIONS")!="true":raise SystemExit("Use hosted Actions")
+    # Hosted Actions, or a local run that asks for it (core/native/arm64/check_tier.py sets this).
+    if os.environ.get("GITHUB_ACTIONS")!="true" and os.environ.get("AXIOM_ARM64_LOCAL")!="1":
+        raise SystemExit("Use hosted Actions, or core/native/arm64/check_tier.py locally")
     count=0
     digests={}
     for y in (-2,0,2):
