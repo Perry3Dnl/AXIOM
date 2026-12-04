@@ -1389,7 +1389,9 @@ static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out) {
            sampled while the child runs; its step limit is what bounds it. */
         uint64_t step_room = vm->step_cap==UINT64_MAX ? UINT64_MAX : vm->step_cap>vm->steps ? vm->step_cap-vm->steps : 0;
         int64_t cell_room = cell_cap==INT64_MAX ? INT64_MAX : cell_cap>live_cells ? cell_cap-live_cells : 0;
-        bool cells_bind = (int64_t)cells > cell_room;
+        /* Tie rule: when the request is at least the caller's room, the caller's budget is the one the
+           child runs into (caller !Budget), the same as for steps. */
+        bool cells_bind = (int64_t)cells >= cell_room;
         ChildLimits lim={(uint64_t)steps<step_room?(uint64_t)steps:step_room, cells_bind?cell_room:(int64_t)cells, vm->stack_base,0,false,false};
         if (!lim.stack_base) { char here; lim.stack_base=(uintptr_t)&here; }
         /* The engine's per-run globals belong to this (parent) run: keep them across the child. */
@@ -2545,7 +2547,9 @@ static AxRunResult run2(const unsigned char *program, size_t length, AxHost host
     release(ret);
     if (child) {
         child->steps_used=vm.steps;
-        if (x==X_BUDGET) { child->out_steps = vm.steps>child->steps; child->out_cells = !child->out_steps; }
+        /* Only the inherited limit (bud[0]) can unwind out of exec: a child's own budget() is caught at
+           its BUDGET instruction and becomes the child's !Budget. Attribute by owner, then by kind. */
+        if (x==X_BUDGET && vm.budget_owner==0) { child->out_steps = vm.steps>child->steps; child->out_cells = !child->out_steps; }
     }
     screen_close(&vm);
     result.instruction=0;

@@ -23,8 +23,10 @@ This runs the compiled AXIOM program in the file at `path` (opcode 84 RUN, provi
   live while it runs. Its recursion shares the caller's stack budget. Afterwards its steps count
   toward every budget the caller has active. When the child exhausts a caller budget, the caller gets
   `!Budget` from the innermost exhausted budget, whatever the child asked for. A loose inner budget
-  cannot catch a tight outer one. When the child's own limit is the smaller one, the result is the
-  child status `F_RESOURCE_LIMIT`.
+  cannot catch a tight outer one. When the child's own limit is strictly smaller, the result is the
+  child status `F_RESOURCE_LIMIT`. On a tie (the request equals what the caller has left) the caller
+  wins and gets `!Budget`, for steps and cells alike. A `budget()` inside the child is the child's
+  own: it never becomes the caller's `!Budget`.
 - **Not a wall-clock or OS sandbox.** Steps and cells are the engine's abstract units (`BUDGETS.md`),
   not time. Built-ins cost no steps but are bounded by their sizes, so a child's wall time depends on
   what it does. A caller's `ms` budget is not sampled while a child runs. The isolation is the
@@ -45,7 +47,9 @@ This runs the compiled AXIOM program in the file at `path` (opcode 84 RUN, provi
 - a non-program file, a missing file
 - repeatability and the exact step edge
 - caller budgets: a 10^12-step request under a 1,000-step caller budget, a 10^9-cell request
-  under a 1,000-cell budget, and which of two nested caller budgets fails
+  under a 1,000-cell budget, which of two nested caller budgets fails, and the cell tie rule
+  (a request one below, equal to and one above the caller's room, plus a child's own cell budget
+  at the tie)
 
 The Makefile runs it under `timeout 120`. It passes under ASan and
 UBSan, and its record/replay was checked with the child file removed.

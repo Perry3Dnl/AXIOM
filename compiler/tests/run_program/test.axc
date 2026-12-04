@@ -4,6 +4,7 @@ R = {out:Text, status:Text, steps:N}
 show(name:Text, r:R) = >Out name ++ ": " ++ r.status ++ " | " ++ r.out ++ "\n"
 go(name:Text, file:Text, input:Text, steps:N, cells:N) =
   run_program(file, input, steps, cells) ? r → show(name, r) | !Io → >Out name ++ ": parent !Io\n" | !Range → >Out name ++ ": parent !Range\n" | !Deny → >Out name ++ ": parent !Deny\n" | !Parse → >Out name ++ ": parent !Parse\n"
+cellcap(c:N, file:Text) : Text = budget({cells: 1000}, () -> run_program(file, "", 1000000000, c)) ? r → r.status ++ " [" ++ r.out ++ "]" | !Budget → "caller !Budget" | !_ → "other"
 main =
   go("echo", "echo.axiom", "one\ntwo\n", 100, 10000);
   go("echo no final newline", "echo.axiom", "one\ntwo", 100, 10000);
@@ -26,6 +27,11 @@ main =
   # a child asking for far more than the caller's budget has left stops when that budget runs out
   >Out "huge request, small caller budget: " ++ (budget({steps: 1000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "not stopped (" ++ r.status ++ ")" | !Budget → "caller !Budget" | !_ → "other") ++ "\n";
   >Out "huge cells, small caller cell budget: " ++ (budget({cells: 1000}, () -> run_program("grow.axiom", "", 1000000000, 1000000000)) ? r → "not stopped (" ++ r.status ++ ")" | !Budget → "caller !Budget" | !_ → "other") ++ "\n";
+  # Cell tie rule: inside budget({cells: 1000}) the caller's room is exactly 1000 cells here.
+  >Out "cells one below caller room: " ++ cellcap(999, "grow.axiom") ++ "\n";
+  >Out "cells equal to caller room: " ++ cellcap(1000, "grow.axiom") ++ "\n";
+  >Out "cells one above caller room: " ++ cellcap(1001, "grow.axiom") ++ "\n";
+  >Out "child's own cells budget at the tie: " ++ cellcap(1000, "owncells.axiom") ++ "\n";
   # the right caller budget fails: a tight outer one cannot be caught by a loose inner one, and the reverse
   >Out "tight outer, loose inner: " ++ (budget({steps: 1000}, () -> (budget({steps: 1000000000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "inner ok" | !Budget → "inner caught")) ? v → v | !Budget → "outer !Budget") ++ "\n";
   >Out "loose outer, tight inner: " ++ (budget({steps: 1000000000}, () -> (budget({steps: 1000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "inner ok" | !Budget → "inner caught")) ? v → v | !Budget → "outer !Budget") ++ "\n";

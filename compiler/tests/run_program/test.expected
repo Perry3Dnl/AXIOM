@@ -21,6 +21,10 @@ repeatable: yes steps 5001
 parent !Budget
 huge request, small caller budget: caller !Budget
 huge cells, small caller cell budget: caller !Budget
+cells one below caller room: F_RESOURCE_LIMIT []
+cells equal to caller room: caller !Budget
+cells one above caller room: caller !Budget
+child's own cells budget at the tie: ok [own cells !Budget]
 tight outer, loose inner: outer !Budget
 loose outer, tight inner: inner caught
 child limit smaller: F_RESOURCE_LIMIT
