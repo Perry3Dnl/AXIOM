@@ -42,3 +42,7 @@ the existing C-backed native backend remain separate until integration is
 reviewed. Preserve exact semantics, reject unsupported programs, and keep
 reference C confined to independent verification. Cross-benchmark correctness
 is mandatory; compare performance on the same runner before making claims.
+
+## Platform compatibility priority
+
+See [shared device implementation roadmap](device/PLATFORM_ROADMAP.md) for desktop parity, acceptance tests and coordination with ongoing Android and self-hosting work.
