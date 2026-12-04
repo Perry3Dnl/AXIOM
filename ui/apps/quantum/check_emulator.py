@@ -49,7 +49,7 @@ tap(128, 237)                                                   # PROOF: 1000 ro
 im = wait(lambda im: ACCENT in line_colours(im, 276), 'proof finished', 120)
 cols = line_colours(im, 276); assert DANGER not in cols, 'proof reported drift'; im.save('quantum-proof.png')
 tap(164, 237); time.sleep(3); shot().save('quantum-bench.png')  # BENCH
-for _ in range(4): tap(20, 237); time.sleep(.4)                 # -> QFT 3Q
+for _ in range(3): tap(20, 237); time.sleep(.6)                 # Grover 3Q -> Deutsch-Jozsa, teleport, QFT 3Q
 im = wait(lambda im: all(bar_filled(i, 205)(im) for i in range(8)) and not bar_filled(8, 205)(im), 'QFT: 8 equal bars')
 assert len({px(im, 2 + i * 11 + 5, 205) for i in range(8)}) == 8, 'QFT phases: 8 different colours'
 im.save('quantum-qft.png')
