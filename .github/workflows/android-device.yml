@@ -63,6 +63,13 @@ jobs:
           timeout 10 adb logcat -d > logcat.txt || true
           grep -iE 'axiom|linker|NativeActivity|FATAL|sensor' logcat.txt | tail -150 || true
       - uses: actions/upload-artifact@v4
+        # A dispatch is a deliberate build request: keep the tested APK (2 days) for download.
+        if: success() && github.event_name == 'workflow_dispatch'
+        with:
+          name: axiom-device-apk
+          retention-days: 2
+          path: axiom-device.apk
+      - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: axiom-device-diagnostics
