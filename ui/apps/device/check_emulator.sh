@@ -14,7 +14,7 @@ snap() {   # prints: ax ay az orientation width height launches readings
 }
 wait_for() {  # wait_for <description> <shell test on $1..$8>
   what=$1; test=$2; i=0
-  while [ $i -lt 40 ]; do
+  while [ $i -lt 20 ]; do
     set -- $(snap)
     if [ $# -ge 8 ] && eval "$test"; then echo "ok: $what: $*"; return 0; fi
     sleep 2; i=$((i+1))
@@ -29,7 +29,10 @@ adb exec-out screencap -p > device-portrait.png || true
 # Hold the phone sideways: gravity along x. The app follows (fullSensor) and AXIOM sees it.
 adb emu sensor set acceleration 9.6:0.5:1.2
 wait_for "landscape after turning the device" 'near "$1" 9600000 && near "$2" 500000 && near "$3" 1200000 && [ "$4" = 2 ] && [ "$5" -gt "$6" ] && [ "$8" -gt 0 ]' || {
-  adb emu rotate; wait_for "landscape after emulator rotate" 'near "$1" 9600000 && near "$2" 500000 && near "$3" 1200000 && [ "$4" = 2 ] && [ "$5" -gt "$6" ] && [ "$8" -gt 0 ]'; }
+  adb emu rotate
+  # rotate also resets the synthetic sensor pose; restore the requested inputs.
+  adb emu sensor set acceleration 9.6:0.5:1.2
+  wait_for "landscape after emulator rotate" 'near "$1" 9600000 && near "$2" 500000 && near "$3" 1200000 && [ "$4" = 2 ] && [ "$5" -gt "$6" ] && [ "$8" -gt 0 ]'; }
 adb exec-out screencap -p > device-landscape.png || true
 # Launch count lives in file 1: a fresh start reads it and adds one.
 adb shell am force-stop $PKG

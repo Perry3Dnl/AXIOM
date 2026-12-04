@@ -60,7 +60,10 @@ class DeviceMachine(Machine):
                 assert s(a[0])==-100; path=self.text(a[1]); f=a[2]
                 assert f&0o2000000, "O_CLOEXEC"
                 flags=(os.O_RDWR if f&3==2 else os.O_RDONLY)|(os.O_CREAT if f&0o100 else 0)|(os.O_DIRECTORY if f&0o40000 else 0)
-                if f&dv.O_NOFOLLOW: flags|=os.O_NOFOLLOW
+                # Translate fixed ARM64 ABI flags independently of emitter
+                # constants; a wrong target flag must not pass on this host.
+                assert not f&0o200000, "ARM64 O_DIRECT must not be used for word files"
+                if f&0o100000: flags|=os.O_NOFOLLOW
                 if f&dv.O_NONBLOCK: flags|=os.O_NONBLOCK
                 assert path.startswith(self.folder),path
                 fd=os.open(path,flags,a[3]&0o777); self.fds[fd]=path; ret(fd)
@@ -189,6 +192,18 @@ class DeviceTests(unittest.TestCase):
         test_direct.NativeTests.window(None,m,2400,1080,2400,True,rects,posted)
         m.call("axiom:ui_frame"); m.call("publish"); m.call("draw"); self.assertFalse(m.fault)
         m.call("axiom:ui_frame"); self.assertEqual([m.get(i) for i in range(5)],[2400,1080,2,420,8])
+
+    def test_orientation_follows_surface_with_stale_asset_configuration(self):
+        m=self.machine(SCREEN)
+        rects,posted=[],[]
+        # The hosted run resized the surface to landscape while the asset
+        # manager still reported portrait. Orientation must match the surface.
+        for width,height,stale,want in ((1920,1080,1,2),(1080,1920,2,1)):
+            m.uc.mem_write(m.state+dv.ORIENT,struct.pack("<Q",stale))
+            test_direct.NativeTests.window(None,m,width,height,width,True,rects,posted)
+            m.call("axiom:ui_frame"); m.call("publish"); m.call("draw"); m.call("axiom:ui_frame")
+            self.assertFalse(m.fault)
+            self.assertEqual([m.get(i) for i in range(3)],[width,height,want])
 
     def test_files_are_real_and_numbered(self):
         m=self.machine(FILES)

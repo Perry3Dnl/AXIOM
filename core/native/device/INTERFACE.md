@@ -83,6 +83,9 @@ can remain at count 0; permission prompts belong to the next interface phase.
 
 A program that uses `@Screen` can adapt to how the device is held, so its app turns with the
 device. A program without `@Screen` keeps a fixed orientation (portrait on phones).
+On Android, orientation follows the current surface's aspect ratio. Configuration
+is used before a surface exists or for a square surface; a stale asset-manager
+configuration must not report portrait alongside landscape surface dimensions.
 
 ### Files
 
@@ -101,7 +104,7 @@ entry itself and never follows a symlink target.
 On 2026-12-04 the original branch's 13 local tests passed independently. Review
 added regressions for sensor kind 0, regular-file isolation (real directories,
 symlinks and FIFOs, including descriptor cleanup), and escaped manifest labels.
-The expanded 17 tests pass locally, executing emitted ARM64 in Unicorn and using
+The expanded 18 tests pass locally, executing emitted ARM64 in Unicorn and using
 real host filesystem operations. No app Java or C, runtime interpreter, or new
 permanent build dependency was added; Python and Unicorn remain bootstrap/test tools.
 
@@ -111,6 +114,13 @@ saved file but failed its exact-value assertion: requested 9.6 m/s² arrived as
 the right signs, units, nonzero reading count, orientation and dimensions. Local
 mutation checks accept that recorded sample and reject wrong units, wrong signs
 and missing readings. This does not change AXIOM's numeric conversion.
+
+A subsequent emulator check reproduced a stale configuration: width/height were
+1920/1080 while the reported orientation remained portrait. A regression fails
+on that combination before the surface-orientation fix and passes afterwards.
+The file-isolation check also decodes ARM64 open flags independently of the
+emitter; a wrong x86 `O_NOFOLLOW` mutation is caught. Target constants follow
+Android's ARM64 UAPI, where `O_NOFOLLOW` is octal 0100000.
 
 The `device` label selects one focused emulator workflow. It also suppresses the
 other full Android app/emulator and ARM64 benchmark jobs for that PR; their normal

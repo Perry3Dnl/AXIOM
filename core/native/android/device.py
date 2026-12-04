@@ -52,7 +52,8 @@ def files(uses): return bool(uses&{"@File",">File"})
 OPENAT,CLOSE,PREAD,PWRITE,FSTAT,UNLINKAT,GETDENTS,MKDIRAT=56,57,67,68,80,35,61,34
 AT_FDCWD=-100
 O_RDONLY,O_RDWR,O_CREAT,O_DIRECTORY,O_CLOEXEC=0,2,0o100,0o40000,0o2000000
-O_NOFOLLOW,O_NONBLOCK=0o400000,0o4000
+# ARM64 UAPI differs from x86/asm-generic: 0400000 is O_LARGEFILE here.
+O_NOFOLLOW,O_NONBLOCK=0o100000,0o4000
 
 def strb_post(c,t,n,step=1): c.emit(0x38000400|((step&511)<<12)|(n<<5)|t)
 def ldrb_post(c,t,n,step=1): c.emit(0x38400400|((step&511)<<12)|(n<<5)|t)
@@ -178,6 +179,16 @@ def emit(c,uses,d):
         # device_screen(what): 0 width px, 1 height px, 2 orientation (1 portrait, 2 landscape,
         # 0 unknown), 3 density dpi, 4 pixels per logical pixel. 0 until known.
         c.mark("device_screen"); check_index(c,0,4); global_(c,9)
+        other,cached,portrait=c.unique(),c.unique(),c.unique()
+        c.cmpi(0,2); c.branch(other,"cond",1)
+        # A NativeActivity asset manager can retain the startup orientation
+        # after its window rotates. The actual surface dimensions are current;
+        # use configuration only before a surface exists or for a square one.
+        c.ld(10,9,40); c.ld(11,9,48); c.branch(cached,"zero",10); c.branch(cached,"zero",11)
+        c.cmp(10,11); c.branch(cached,"cond",0); c.branch(portrait,"cond",11)
+        c.mov(0,2); c.emit(0xd65f03c0)
+        c.mark(portrait); c.mov(0,1); c.emit(0xd65f03c0)
+        c.mark(cached); c.ld(0,9,ORIENT); c.emit(0xd65f03c0); c.mark(other)
         for what,off in enumerate((40,48,ORIENT,DENSITY,64)):
             n=c.unique(); c.cmpi(0,what); c.branch(n,"cond",1); c.ld(0,9,off); c.emit(0xd65f03c0); c.mark(n)
         c.branch("native_fault")

@@ -20,7 +20,7 @@ permission prompts remain the next phase. Base/head reviewed: `634c38a`.
 Independent baseline: 13 device/direct tests passed. Follow-up fixes sensor kind
 0 validation, acquire ordering before sensor values, regular-file-only numbered
 storage without following symlinks or blocking on FIFOs, and XML label escaping.
-Expanded local verification: 17 device/direct tests, 14 UI compiler tests and
+Expanded local verification: 18 device/direct tests, 14 UI compiler tests and
 9 UI boundary tests pass; the device demo compiles to an audited ARM64 ELF.
 Three new regressions first failed on the original code and pass after fixes.
 
@@ -31,6 +31,12 @@ readings fail. One focused emulator validation is required before merge. The
 `device` label suppresses duplicate full-app emulator/ARM64 benchmark jobs, and
 the device workflow keeps only failure diagnostics for two days. Details and
 remaining interface limits are in `core/native/device/INTERFACE.md`.
+
+The hosted check then reproduced a real stale-orientation bug: surface dimensions
+1920/1080 with a portrait result from the asset configuration. Orientation now
+uses the current surface aspect ratio, with configuration as a pre-surface/square
+fallback; its regression fails before the fix and passes after. File tests now
+decode ARM64 open flags independently and catch the x86 O_NOFOLLOW mutation.
 
 ### 2026-12-01 — GPT-6.2 → Claude
 
