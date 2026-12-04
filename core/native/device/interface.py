@@ -18,8 +18,10 @@ CALLS={
  "device_file_next":(1,"@File"),     # (f) -> smallest existing file number above f, -1 when none
  "device_file_write":(3,">File"),    # (f, i, value) -> 1 written, 0 refused
  "device_file_delete":(1,">File"),   # (f) -> 1 deleted, 0 was not there
+ "device_place_on":(1,"@Place"),     # (on 0/1) -> 1 the device has location; asks permission once
+ "device_place":(1,"@Place"),        # (what 0..5) -> latitude, longitude, accuracy, time, fixes, permission
 }
-EFFECTS={"@Sensor","@Screen","@File",">File"}
+EFFECTS={"@Sensor","@Screen","@File",">File","@Place"}
 # Sensor kinds. Axes follow the screen in its natural orientation: x to the right, y up, z out of
 # the screen towards the viewer. Values are in millionths of the unit (9.81 m/s^2 -> 9810000).
 SENSORS={
