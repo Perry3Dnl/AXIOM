@@ -83,7 +83,7 @@ class A64:
         self.fix.append((len(self.words),n,kind,arg)); self.emit(0)
     def cmp(self,a,b): self.emit(0xeb00001f|(b<<16)|(a<<5))
     def cmpi(self,a,v): self.emit(0xf100001f|(v<<10)|(a<<5))
-    def op(self,op,d,a,b): self.emit({"add":0x8b000000,"sub":0xcb000000,"mul":0x9b007c00,"sdiv":0x9ac00c00,"udiv":0x9ac00800,"and":0x8a000000,"lsr":0x9ac02400}[op]|(b<<16)|(a<<5)|d)
+    def op(self,op,d,a,b): self.emit({"add":0x8b000000,"sub":0xcb000000,"mul":0x9b007c00,"sdiv":0x9ac00c00,"udiv":0x9ac00800,"and":0x8a000000,"lsr":0x9ac02400,"asr":0x9ac02800}[op]|(b<<16)|(a<<5)|d)
     def call(self,n):
         if n in IMPORTS: self.adr(16,"got:"+n); self.ld(16,16); self.emit(0xd63f0200)
         else: self.branch(n,"bl")
@@ -584,8 +584,12 @@ class ScalarCompiler:
         elif k=="call":
             if n.fn in ("band","shr"):
                 require(len(n.args)==2,"bit arity"); self.expr(n.args[0],env); a=self.save(); self.expr(n.args[1],env); c.reg(10,0); c.ld(9,31,a)
-                if n.fn=="shr": c.cmpi(10,64); c.branch("native_fault","cond",2)
-                c.op("and" if n.fn=="band" else "lsr",0,9,10)
+                if n.fn=="shr":
+                    # AXIOM: shr(a, k) = floor(a / 2^k) for every k in N (manual 11b): an arithmetic
+                    # shift, and any count past 63 gives the same as 63 (0 or -1). k < 0 fails.
+                    big=c.unique(); c.cmpi(10,0); c.branch("native_fault","cond",11)
+                    c.cmpi(10,63); c.branch(big,"cond",9); c.mov(10,63); c.mark(big)
+                c.op("and" if n.fn=="band" else "asr",0,9,10)
             else:
                 arity=CAPS.get(n.fn)
                 if n.fn in ("native_load","native_store"): require(BUFFER_WORDS>0,"native buffer not enabled")
