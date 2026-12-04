@@ -1,0 +1,44 @@
+# Native-language regression fixture for the hosted software UI lab.
+# Compose with the real counter.axc and lab.axc definitions (omit their main
+# definitions). Do not copy production geometry into a substitute renderer.
+# This is a source fragment; see README.md for the temporary build procedure.
+S = {tick:N,load:N,running:N,checked:N,fps:N,ms:N,turn:N}
+case(s:S,x:I,y:I,t:N,n:N,r:N,c:N) : S =
+  next = lab_update(s,x,y,7,123);
+  need next.tick == t and next.load == n and next.running == r and next.checked == c !UiState;
+  need next.turn == s.turn+1 and next.fps == 7 and next.ms == 123 !UiMetrics;
+  next
+# Expected half-open hit boundaries are literal, not calculated with contains().
+edges() =
+  need lab_hit(7,80) == 0 and lab_hit(8,80) == 1 and lab_hit(51,95) == 1 and lab_hit(52,80) == 0 !HitRun;
+  need lab_hit(8,96) == 0 and lab_hit(58,80) == 2 and lab_hit(101,95) == 2 and lab_hit(102,80) == 0 !HitMinus;
+  need lab_hit(108,80) == 3 and lab_hit(151,95) == 3 and lab_hit(152,80) == 0 !HitPlus;
+  need lab_hit(8,100) == 4 and lab_hit(151,115) == 4 and lab_hit(152,100) == 0 and lab_hit(8,116) == 0 !HitCheck;
+  need lab_hit(-1,-1) == 0 !HitOutside;
+  0
+main =
+  e = edges();
+  a = {tick:0,load:1,running:0,checked:0,fps:0,ms:0,turn:0};
+  need lab_pixel(a,8,36) == 3 and lab_pixel(a,15,43) == 3 and lab_pixel(a,16,36) == 1 and lab_pixel(a,8,44) == 1 !InitialPixels;
+  b = case(a,-1,-1,0,1,0,0);
+  c = case(b,9,81,1,1,1,0);
+  need lab_pixel(c,8,36) == 1 and lab_pixel(c,11,37) == 3 and lab_pixel(c,18,44) == 3 and lab_pixel(c,19,37) == 1 !MovedPixels;
+  d = case(c,-1,-1,2,1,1,0);
+  f = case(d,109,81,3,2,1,0);
+  g = case(f,109,81,4,4,1,0);
+  h = case(g,109,81,5,8,1,0);
+  i = case(h,109,81,6,16,1,0);
+  j = case(i,109,81,7,16,1,0);
+  k = case(j,9,101,8,16,1,1);
+  need lab_pixel(k,14,108) == 3 !CheckedPixel;
+  l = case(k,9,81,8,16,0,1);
+  m = case(l,-1,-1,8,16,0,1);
+  n = case(m,59,81,8,8,0,1);
+  o = case(n,76,97,8,8,0,1);
+  p = case(o,9,101,8,8,0,0);
+  need lab_pixel(p,14,108) == 1 !UncheckedPixel;
+  q = case(p,59,81,8,4,0,0);
+  r = case(q,59,81,8,2,0,0);
+  s = case(r,59,81,8,1,0,0);
+  t = case(s,59,81,8,1,0,0);
+  >Out "PASS hosted lab hit boundaries, state replay and sampled pixels\n"
