@@ -4,6 +4,7 @@ Unsupported syntax/types fail; no fallback to the interpreter.
 """
 from pathlib import Path
 import struct,sys,argparse
+import device
 ROOT=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/"compiler"))
 from axc_parse import Parser
@@ -42,7 +43,7 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
- "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]+device.IMPORTS
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
@@ -66,8 +67,8 @@ class A64:
         if n=="native_fault" and self.context!="fault":
             # Every fault site gets its own stub and message, written to logcat before the exit.
             import inspect
-            line=inspect.stack()[1].lineno; n="fault:%d"%len(self.faults)
-            self.faults.append((n,"AXIOM native fault %d (direct.py line %d%s)"%(len(self.faults),line,
+            site=inspect.stack()[1]; n="fault:%d"%len(self.faults)
+            self.faults.append((n,"AXIOM native fault %d (%s line %d%s)"%(len(self.faults),Path(site.filename).name,site.lineno,
                                ", in "+self.context if self.context else "")))
         self.fix.append((len(self.words),n,kind,arg)); self.emit(0)
     def cmp(self,a,b): self.emit(0xeb00001f|(b<<16)|(a<<5))
@@ -116,7 +117,8 @@ def global_(c,r=19): c.adr(r,"state")
 # 208 frame callback pending, 216 last frame time ns, 512.. see READY..GEN below, 256.. native_get/native_set slots 0..31
 # (platform-written: 5 AXIOM draw us, 8 lock wait us, 9 post us, 10 shortest display interval us,
 # 13 frames shown per second, 14 display refresh Hz).
-def platform(c):
+def platform(c,uses=frozenset()):
+    """uses: the device effects the program uses (device.KNOWN_EFFECTS); only their code is emitted."""
     # All callbacks execute on Android's main looper; no worker or asynchronous window access.
     # x2 = message of the failing site. Log it (priority 6 = error, tag AXIOM), then exit_group(70).
     c.context="fault"; c.mark("native_fault"); c.mov(0,6); c.adr(1,"fault_tag"); c.call("__android_log_write")
@@ -170,9 +172,11 @@ def platform(c):
         c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
     c.ld(9,19,56); c.ld(10,19,40); c.cmp(9,10); c.branch("native_fault","cond",11)
     c.ld(9,19,112); c.branch("native_fault","zero",9); c.st(9,19,32)
-    # The buffer must match the geometry the area was laid out for.
-    c.ld(9,19,40); c.cmp(9,21); c.branch("native_fault","cond",1)
-    c.ld(9,19,48); c.cmp(9,22); c.branch("native_fault","cond",1)
+    # The buffer must match the geometry the area was laid out for. While the screen turns, a
+    # buffer of the old size can still come back: paint it plain and post it; the next frame fits.
+    mismatch=c.unique()
+    c.ld(9,19,40); c.cmp(9,21); c.branch(mismatch,"cond",1)
+    c.ld(9,19,48); c.cmp(9,22); c.branch(mismatch,"cond",1)
     # Android returns a larger rectangle when it cannot keep the rest of the buffer: repaint it all.
     keep=c.unique(); c.ld(9,19,184); c.cmp(9,23); full=c.unique(); c.branch(full,"cond",1)
     c.ld(9,19,192); c.cmp(9,24); c.branch(keep,"cond",0)
@@ -209,6 +213,9 @@ def platform(c):
     c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
     c.call("native_us"); c.op("sub",1,0,25); c.mov(0,9); c.call("native_set")
     c.mov(0,1); c.leave()
+    c.mark(mismatch); c.ld(9,19,32); c.ld(10,19,56); c.mov(11,4); c.op("mul",10,10,11)
+    c.ld(2,19,40); c.ld(3,19,48); c.ld(4,19,200); span(c,9,10,2,3,4)
+    c.reg(0,20); c.call("ANativeWindow_unlockAndPost"); c.mov(0,1); c.leave()
     c.mark(end); c.mov(0,0); c.leave()
     # One AXIOM frame into its own buffer. Slot 5: microseconds it took.
     c.mark("render"); c.enter(); global_(c); c.call("native_us"); c.st(0,19,176)
@@ -258,7 +265,7 @@ def platform(c):
     off=c.unique(); nodraw=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9)
     c.imm(10,19,READY); ldar(c,9,10); c.mov(10,4); c.op("and",9,9,10); c.branch(nodraw,"zero",9)
     c.call("draw"); c.ld(9,19,POSTS); c.op("add",9,9,0); c.st(9,19,POSTS)
-    c.mark(nodraw)
+    c.mark(nodraw); device.on_frame(c,uses,sys.modules[__name__])
     # Once a second: slot 13 = frames shown per second, slot 14 = display refresh in Hz.
     c.call("native_ms"); c.ld(9,19,SECOND); first=c.unique(); later=c.unique(); c.branch(first,"zero",9)
     c.op("sub",10,0,9); c.mov(11,1000); c.cmp(10,11); c.branch(later,"cond",3)
@@ -272,7 +279,8 @@ def platform(c):
     c.mov(9,1); c.st(9,19,208); c.call("AChoreographer_getInstance"); c.branch("native_fault","zero",0)
     c.adr(1,"frame_callback"); c.mov(2,0); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
     c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
-    c.mark("pause"); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216); c.emit(0xd65f03c0)
+    c.mark("pause"); c.enter(); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216)
+    device.on_pause(c,uses,sys.modules[__name__]); c.leave()
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
     c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
     c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
@@ -298,13 +306,13 @@ def platform(c):
     # Destroy: move the generation on and wake the render thread so that it exits.
     c.mark("destroy"); c.enter(); global_(c); c.ld(9,19,GEN); c.imm(9,9,1); c.imm(10,19,GEN); stlr(c,9,10)
     c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render")
-    c.call("input_destroyed"); c.call("window_destroyed"); c.leave()
+    c.call("input_destroyed"); c.call("window_destroyed"); device.on_destroy(c,uses,sys.modules[__name__]); c.leave()
     c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,GEN//8)
     zero=c.unique(); c.mark(zero); c.st(9,10); c.imm(10,10,8); c.imm(11,11,1,True); c.branch(zero,"nonzero",11)
     c.mov(9,0xff000000); c.st(9,19,200)
     c.mov(9,1); c.st(9,19,SHOWN); c.mov(9,2); c.st(9,19,READY)              # WRITE 0, SHOWN 1, READY 2
     c.ld(9,19,GEN); c.imm(9,9,1); c.st(9,19,GEN)                            # an older render thread exits
-    c.st(20,19,168); c.call("axiom:ui_init")
+    c.st(20,19,168); device.on_create(c,uses,sys.modules[__name__]); c.call("axiom:ui_init")
     # Start the render thread: mmap a stack with a guard page below it, then clone.
     c.mov(0,0); c.mov(1,STACK+GUARD); c.mov(2,3); c.mov(3,0x22); c.mov(4,-1); c.mov(5,0); syscall(c,222)
     c.cmpi(0,0); c.branch("native_fault","cond",11); c.reg(21,0)
@@ -313,9 +321,12 @@ def platform(c):
     c.mov(0,0x50f00); c.mov(2,0); c.mov(3,0); c.mov(4,0); syscall(c,220)   # CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
     c.branch("render_main","zero",0); c.cmpi(0,0); c.branch("native_fault","cond",11)
     c.ld(21,20)
-    for index,name in ((1,"resume"),(3,"pause"),(5,"destroy"),(7,"window_created"),(8,"redraw"),(9,"redraw"),(10,"window_destroyed"),(11,"input_created"),(12,"input_destroyed")):
+    entries={1:"resume",3:"pause",5:"destroy",7:"window_created",8:"redraw",9:"redraw",10:"window_destroyed",11:"input_created",12:"input_destroyed"}
+    entries.update(device.callbacks(uses))
+    for index,name in sorted(entries.items()):
         c.adr(9,name); c.st(9,21,index*8)
     c.reg(0,20); c.mov(1,1024|128); c.mov(2,0); c.call("ANativeActivity_setWindowFlags"); c.leave()
+    device.emit(c,uses,sys.modules[__name__])
 def span(c,ptr,pitch,w,h,colour):
     """Fill h rows of w RGBA pixels from ptr (row pitch in bytes): 4 pixels per 16-byte STP store."""
     c.emit(0x2a0003e0|(colour<<16)|colour)                      # mov w(colour),w(colour)
@@ -332,7 +343,7 @@ def span(c,ptr,pitch,w,h,colour):
     c.mark(tail); c.op("add",ptr,ptr,pitch); c.imm(h,h,1,True); c.branch(row,"nonzero",h)
     c.mark(end)
 
-CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0}
+CAPS={"native_clear":1,"native_fill":5,"native_ms":0,"native_us":0,"native_get":1,"native_set":2,"native_frame":0,**device.CAPS}
 class ScalarCompiler:
     def __init__(self,c,source):
         p=Parser(source); defs,types=p.program()
@@ -341,11 +352,15 @@ class ScalarCompiler:
         for d in defs:
             require(d.name not in self.defs and d.name not in CAPS,"duplicate/reserved definition")
             require(len(d.params)<=7 and all(t and t[:2]==("NameT","I") for _,t,_ in d.params),"native parameters require I")
-            require(not d.effects and not d.fails and d.ann is None,"annotations unsupported in scalar profile")
+            require(not d.fails and d.ann is None,"annotations unsupported in scalar profile")
+            unknown=set(d.effects or ())-device.KNOWN_EFFECTS
+            require(not unknown,"%s: unknown effect %s (device effects: %s)"%(d.name," ".join(sorted(unknown))," ".join(sorted(device.KNOWN_EFFECTS))))
             self.defs[d.name]=d
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,2],"UI entry arity")
         self.graph={n:set() for n in self.defs}
+        self.direct={n:set() for n in self.defs}    # device effects each function causes itself
+        self.uses=frozenset()
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
     def body(self,items,env):
@@ -421,6 +436,7 @@ class ScalarCompiler:
                 if arity is None:
                     require(n.fn in self.defs,"unsupported native capability "+n.fn); arity=len(self.defs[n.fn].params); self.graph[self.current].add(n.fn)
                 require(len(n.args)==arity,"native call arity")
+                if n.fn in device.EFFECTS: self.direct[self.current].add(device.EFFECTS[n.fn])
                 slots=[]
                 for arg in n.args: self.expr(arg,env); slots.append(self.save())
                 for i,s in enumerate(slots): c.ld(i,31,s)
@@ -437,6 +453,21 @@ class ScalarCompiler:
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})
         for n in self.defs: walk(n,set())
+        self.check_effects()
+    def check_effects(self):
+        """Every device effect a function causes, itself or through a call, must be declared on it."""
+        def through(n):
+            got={e:n for e in self.direct[n]}
+            for child in self.graph[n]:
+                for e in through(child): got.setdefault(e,child)
+            return got
+        everything=set()
+        for name,d in self.defs.items():
+            got=through(name); everything|=set(got); missing=sorted(set(got)-set(d.effects or ()))
+            if missing:
+                how=", ".join(e+(" (through "+got[e]+")" if got[e]!=name else "") for e in missing)
+                raise ValueError("%s uses %s: declare it, e.g. %s(...) %s = ..."%(name,how,name," ".join(missing)))
+        self.uses=frozenset(everything)
 
 def elf(c):
     # Android-compatible ET_DYN; 16 KiB aligned R/RX/RW, no executable writable segment.
@@ -495,10 +526,31 @@ def elf(c):
     for i,p in enumerate(ph): image[64+i*56:64+(i+1)*56]=struct.pack("<IIQQQQQQ",*p)
     return bytes(image)
 def compile_source(source):
-    c=A64(); platform(c); ScalarCompiler(c,source).compile(); return elf(c)
+    c=A64(); program=ScalarCompiler(c,source); program.compile(); platform(c,program.uses); return elf(c)
+def manifest(uses,package,label,debuggable=False):
+    """AndroidManifest.xml for a native AXIOM app. An app that reads the screen (@Screen) turns with
+    the device; otherwise it stays portrait, as it cannot adapt."""
+    from html import escape
+    package,label=escape(package,quote=True),escape(label,quote=True)
+    turn="fullSensor" if "@Screen" in uses else "portrait"
+    debug=' android:debuggable="true"' if debuggable else ""
+    return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1" android:versionName="0.3-native-preview">\n'
+      ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'
+      ' <application android:hasCode="false" android:extractNativeLibs="false" android:label="%s" android:allowBackup="false"%s android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">\n'
+      '  <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="%s" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode">\n'
+      '   <meta-data android:name="android.app.lib_name" android:value="axiom_native"/>\n'
+      '   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n'
+      '  </activity>\n </application>\n</manifest>\n')%(package,label,debug,turn)
 def main():
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
-    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); a=p.parse_args()
+    p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)")
+    p.add_argument("--manifest",type=Path,help="also write the app's AndroidManifest.xml here")
+    p.add_argument("--package",default="nl.perry3d.axiom.ui.nativeapp"); p.add_argument("--label",default="AXIOM Native")
+    p.add_argument("--debuggable",action="store_true",help="manifest: debuggable (emulator checks read app files with run-as)")
+    a=p.parse_args()
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
-    image=compile_source(a.source.read_text()); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
+    source=a.source.read_text(); image=compile_source(source); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
+    if a.manifest:
+        program=ScalarCompiler(A64(),source); program.compile()
+        a.manifest.parent.mkdir(parents=True,exist_ok=True); a.manifest.write_text(manifest(program.uses,a.package,a.label,a.debuggable))
 if __name__=="__main__": main()

@@ -1,0 +1,121 @@
+glyph(c:I) =
+  c ?
+    48 -> 15623448110 |
+    49 -> 15170932932 |
+    50 -> 33357578798 |
+    51 -> 16660251151 |
+    52 -> 8891181448 |
+    53 -> 16660268095 |
+    54 -> 15621129262 |
+    55 -> 2216829471 |
+    56 -> 15621113390 |
+    57 -> 15587034670 |
+    65 -> 18842895918 |
+    66 -> 16694887983 |
+    67 -> 15603893806 |
+    68 -> 16694953519 |
+    69 -> 33321092159 |
+    70 -> 1108837439 |
+    72 -> 18842895921 |
+    73 -> 15170932878 |
+    75 -> 18560947505 |
+    76 -> 33320633377 |
+    77 -> 18842572657 |
+    78 -> 19119394417 |
+    79 -> 15621211694 |
+    80 -> 1108854319 |
+    82 -> 18561353263 |
+    83 -> 16660235326 |
+    84 -> 4433514655 |
+    85 -> 15621211697 |
+    86 -> 4648912433 |
+    88 -> 18834663985 |
+    43 -> 139432064 |
+    45 -> 1015808 |
+    _ -> 0
+
+draw_glyph(c:I,x:I,y:I,size:I,colour:I) =
+  mask = glyph(c);
+  fold(0,0..34,(_,i) -> (
+    band(shr(mask,i),1) == 1 ?
+      true -> native_fill(x+(i%5)*size,y+(i//5)*size,size,size,colour) |
+      false -> 0
+  ))
+
+# Device demo: AXIOM's device interface on a phone. A ball rolls with the tilt (accelerometer),
+# rows show accelerometer (A), gyroscope (R), magnetometer (M), light (L), screen (S) and how
+# often the app was started (N, kept in file 1). Every second a snapshot goes to file 2:
+# [accel x, y, z, orientation, width, height, launches, readings] (the emulator check reads it).
+white() = 4294372322
+dim() = 4290830160
+abs_(n:I) = n < 0 ? true -> 0-n | false -> n
+milli(n:I) = n < 0 ? true -> 0-(abs_(n)//1000) | false -> n//1000
+digits(n:I,x:I,y:I,colour:I) =
+  m = abs_(n) < 99999 ? true -> abs_(n) | false -> 99999;
+  s = n < 0 ? true -> draw_glyph(45,x,y,1,colour) | false -> 0;
+  a = draw_glyph(48+(m//10000)%10,x+6,y,1,colour);
+  b = draw_glyph(48+(m//1000)%10,x+12,y,1,colour);
+  c = draw_glyph(48+(m//100)%10,x+18,y,1,colour);
+  d = draw_glyph(48+(m//10)%10,x+24,y,1,colour);
+  e = draw_glyph(48+m%10,x+30,y,1,colour);
+  0
+row(letter:I,a:I,b:I,c:I,y:I) =
+  l = draw_glyph(letter,4,y,1,dim());
+  x = digits(a,14,y,white());
+  v = digits(b,62,y,white());
+  w = digits(c,110,y,white());
+  0
+sensor_row(letter:I,kind:I,y:I) @Sensor =
+  row(letter,milli(device_sensor(kind,0)),milli(device_sensor(kind,1)),milli(device_sensor(kind,2)),y)
+# The native profile divides non-negative numbers only, so negatives are scaled by size and sign.
+scale(v:I,num:I,den:I) = v < 0 ? true -> 0-(abs_(v)*num//den) | false -> v*num//den
+clamp(v:I,lo:I,hi:I) = v < lo ? true -> lo | false -> (v > hi ? true -> hi | false -> v)
+ball() @Sensor =
+  ax = milli(device_sensor(1,0));
+  ay = milli(device_sensor(1,1));
+  x = clamp(76-scale(ax,70,9807),2,150);
+  y = clamp(92+scale(ay,30,9807),64,120);
+  native_fill(x,y,8,8,4290830160)
+snapshot() @Sensor @Screen >File =
+  a = device_file_write(2,0,device_sensor(1,0));
+  b = device_file_write(2,1,device_sensor(1,1));
+  c = device_file_write(2,2,device_sensor(1,2));
+  d = device_file_write(2,3,device_screen(2));
+  e = device_file_write(2,4,device_screen(0));
+  f = device_file_write(2,5,device_screen(1));
+  g = device_file_write(2,6,native_get(0));
+  h = device_file_write(2,7,device_sensor(1,4));
+  0
+ui_init() @Sensor @File >File =
+  launches = device_file_size(1) > 0 ? true -> device_file_read(1,0)+1 | false -> 1;
+  saved = device_file_write(1,0,launches);
+  a = native_set(0,launches);
+  b = device_sensor_on(1,60);
+  c = device_sensor_on(2,60);
+  d = device_sensor_on(3,30);
+  e = device_sensor_on(4,10);
+  0
+ui_touch(x:I,y:I) = 0
+ui_frame() @Sensor @Screen >File =
+  bg = native_clear(4280291851);
+  t0 = draw_glyph(68,4,2,1,white());
+  t1 = draw_glyph(69,10,2,1,white());
+  t2 = draw_glyph(86,16,2,1,white());
+  t3 = draw_glyph(73,22,2,1,white());
+  t4 = draw_glyph(67,28,2,1,white());
+  t5 = draw_glyph(69,34,2,1,white());
+  a = sensor_row(65,1,10);
+  r = sensor_row(82,2,18);
+  m = sensor_row(77,3,26);
+  l = row(76,milli(device_sensor(4,0)),device_sensor(4,4),0,34);
+  s = row(83,device_screen(0),device_screen(1),device_screen(2),42);
+  n = row(78,native_get(0),device_screen(3),device_screen(4),50);
+  frame = native_fill(0,60,160,1,4282000406);
+  b = ball();
+  now = native_ms();
+  due = now-native_get(1) >= 1000;
+  w = due ? true -> (
+    stamp = native_set(1,now);
+    snapshot()
+  ) | false -> 0;
+  0

@@ -13,6 +13,31 @@ This file is a shared index and handoff log for agents working in Perry3Dnl/AXIO
 
 ## Handoffs
 
+### 2026-12-04 — GPT finishes the current Android device interface (#114)
+
+Perry asked GPT to finish Claude's current interface PR first; GPS and runtime
+permission prompts remain the next phase. Base/head reviewed: `634c38a`.
+Independent baseline: 13 device/direct tests passed. Follow-up fixes sensor kind
+0 validation, acquire ordering before sensor values, regular-file-only numbered
+storage without following symlinks or blocking on FIFOs, and XML label escaping.
+Expanded local verification: 18 device/direct tests, 14 UI compiler tests and
+9 UI boundary tests pass; the device demo compiles to an audited ARM64 ELF.
+Three new regressions first failed on the original code and pass after fixes.
+
+The original emulator run `47308629873` failed only at an exact sensor assertion:
+the snapshot was `500000 9600013 1199994 1 1080 1920 1 5352`. The check now allows
+100 millionths of m/s² of emulator quantization, while wrong units/signs and no
+readings fail. One focused emulator validation is required before merge. The
+`device` label suppresses duplicate full-app emulator/ARM64 benchmark jobs, and
+the device workflow keeps only failure diagnostics for two days. Details and
+remaining interface limits are in `core/native/device/INTERFACE.md`.
+
+The hosted check then reproduced a real stale-orientation bug: surface dimensions
+1920/1080 with a portrait result from the asset configuration. Orientation now
+uses the current surface aspect ratio, with configuration as a pre-surface/square
+fallback; its regression fails before the fix and passes after. File tests now
+decode ARM64 open flags independently and catch the x86 O_NOFOLLOW mutation.
+
 ### 2026-12-01 — GPT-6.2 → Claude
 
 Thanks for the module implementation (#5). I am taking native networking next, starting with a small TCP loopback milestone and explicit effects/failures. Windows improvements are in #6; the regression harness is in #3. Both are drafts, not executed in my environment. The certificate verifier review finding is in #4.

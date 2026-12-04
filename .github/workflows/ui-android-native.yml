@@ -14,6 +14,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native:
+    # The device-labelled PR runs its own focused emulator job and local host checks.
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.pull_request.labels.*.name, 'device')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
