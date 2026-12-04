@@ -58,3 +58,17 @@ nor the executable has yet been run in this session. ARM64 window code,
 custom window procedure, presentation, input events, DPI, lifecycle and
 native AXIOM application integration remain pending. Do not distribute
 this probe as the full Windows app. Run locally, not through routine CI.
+
+## Custom callback probe (46d9ff5, 062d1de)
+
+The builder now registers AXProbe with a native x64 WNDPROC instead of STATIC.
+WM_PAINT uses BeginPaint/GetClientRect/StretchDIBits/EndPaint to present a fixed
+2x2 top-down BGRA diagnostic image; no AXIOM renderer is connected yet.
+WM_DESTROY posts quit. Mouse down/move/up and capture/focus cancellation
+record the latest signed client coordinates and phase in private data, with
+capture released only when owned. This is not yet an ordered event queue;
+no app receives those events, and DPI, aspect-preserving mapping, keyboard,
+ARM64 and actual lifecycle integration remain open. No cursor is configured.
+The window scales the diagnostic image to the client rectangle for now.
+Build and native execution have not been verified. Re-run local PE checks
+and inspect callback disassembly before running the probe on Windows.
