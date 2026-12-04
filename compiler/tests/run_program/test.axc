@@ -23,6 +23,14 @@ main =
   >Out "repeatable: " ++ (a.steps == b.steps and a.status == b.status ? true → "yes" | false → "no") ++ " steps " ++ enc(Dec, a.steps) ++ "\n";
   # a child's steps count for the parent's own budgets
   >Out (budget({steps: 1000}, () -> run_program("spin.axiom", "", 5000, 10000)) ? r → "parent budget not charged\n" | !Budget → "parent !Budget\n" | !_ → "parent other\n");
+  # a child asking for far more than the caller's budget has left stops when that budget runs out
+  >Out "huge request, small caller budget: " ++ (budget({steps: 1000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "not stopped (" ++ r.status ++ ")" | !Budget → "caller !Budget" | !_ → "other") ++ "\n";
+  >Out "huge cells, small caller cell budget: " ++ (budget({cells: 1000}, () -> run_program("grow.axiom", "", 1000000000, 1000000000)) ? r → "not stopped (" ++ r.status ++ ")" | !Budget → "caller !Budget" | !_ → "other") ++ "\n";
+  # the right caller budget fails: a tight outer one cannot be caught by a loose inner one, and the reverse
+  >Out "tight outer, loose inner: " ++ (budget({steps: 1000}, () -> (budget({steps: 1000000000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "inner ok" | !Budget → "inner caught")) ? v → v | !Budget → "outer !Budget") ++ "\n";
+  >Out "loose outer, tight inner: " ++ (budget({steps: 1000000000}, () -> (budget({steps: 1000}, () -> run_program("forever.axiom", "", 1000000000000, 1000000)) ? r → "inner ok" | !Budget → "inner caught")) ? v → v | !Budget → "outer !Budget") ++ "\n";
+  # the child's own limit, when it is the smaller one, is a child status and not a caller failure
+  >Out "child limit smaller: " ++ (budget({steps: 1000000}, () -> run_program("forever.axiom", "", 1000, 1000000)) ? r → r.status | !Budget → "caller !Budget") ++ "\n";
   # exactly enough steps, and one fewer
   e = run_program("echo.axiom", "p\nq\n", 100, 10000);
   f = run_program("echo.axiom", "p\nq\n", e.steps, 10000);

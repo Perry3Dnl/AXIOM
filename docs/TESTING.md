@@ -17,10 +17,19 @@ This runs the compiled AXIOM program in the file at `path` (opcode 84 RUN, provi
 - **Isolated.** The child's only host services are its stdin, which is `input`, and its stdout,
   which is returned as `out` (at most 16 MB). It has no File, Net, Clock, Rnd, Scr or relay
   authority, `offers()` reports that, and it cannot start further programs.
-- **Bounded.** The child stops after `steps` steps or `cells` net live cells (`BUDGETS.md`). Its
-  recursion shares the caller's stack budget. A child that loops forever ends with
-  `F_RESOURCE_LIMIT`; it can never hang the caller. The child's steps count toward every budget the
-  caller has active.
+- **Bounded in steps and cells.** The child stops after `steps` steps or `cells` net live cells
+  (`BUDGETS.md`). Both are first capped by what the caller's active budgets have left. The child gets
+  at most one step past the remaining steps, and at most the remaining cells, because its objects are
+  live while it runs. Its recursion shares the caller's stack budget. Afterwards its steps count
+  toward every budget the caller has active. When the child exhausts a caller budget, the caller gets
+  `!Budget` from the innermost exhausted budget, whatever the child asked for. A loose inner budget
+  cannot catch a tight outer one. When the child's own limit is the smaller one, the result is the
+  child status `F_RESOURCE_LIMIT`.
+- **Not a wall-clock or OS sandbox.** Steps and cells are the engine's abstract units (`BUDGETS.md`),
+  not time. Built-ins cost no steps but are bounded by their sizes, so a child's wall time depends on
+  what it does. A caller's `ms` budget is not sampled while a child runs. The isolation is the
+  engine's: the child has no host services. It is not a process or OS boundary. Run untrusted
+  programs under an OS limit as well.
 - **status** is `"ok"`, the child's unhandled failure (`"!Oob"`, `"!Budget"`, a user failure such as
   `"!TooSmall"`), or the host issue that ended it (`"F_RESOURCE_LIMIT"`, `"F_HOST_OUTPUT"`,
   `"F_PROGRAM_FORMAT"`, ...). A child's failure is data for the caller, not a failure of the caller.
@@ -29,9 +38,16 @@ This runs the compiled AXIOM program in the file at `path` (opcode 84 RUN, provi
 - **Replay.** Only the file read is recorded. The child is deterministic given its bytes and
   input, so `--replay` reruns it from the recording without the file being present.
 
-`compiler/tests/run_program/` tests all of this: faults, user failures, the step and cell limits,
-deep recursion, missing authority, nesting, the child's own budgets, a non-program file, a missing
-file, repeatability, charging the caller's budget, and the exact step edge. It passes under ASan and
+`compiler/tests/run_program/` tests all of this:
+- faults and user failures
+- the step and cell limits, deep recursion
+- missing authority, nesting, the child's own budgets
+- a non-program file, a missing file
+- repeatability and the exact step edge
+- caller budgets: a 10^12-step request under a 1,000-step caller budget, a 10^9-cell request
+  under a 1,000-cell budget, and which of two nested caller budgets fails
+
+The Makefile runs it under `timeout 120`. It passes under ASan and
 UBSan, and its record/replay was checked with the child file removed.
 
 ## Adding a test
@@ -42,7 +58,7 @@ Put the program next to its expected output and add one manifest line:
 
 `tier` is `fast` (default runs) or `full`. Paths are from the repository root, and `-` means no
 input. `status` is the expected `run_program` status. Give `steps` and `cells` enough headroom for
-the test. A test that needs more fails; it never hangs.
+the test. A test that needs more steps or cells fails at that limit.
 
 ## Transitional parts
 

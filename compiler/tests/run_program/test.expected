@@ -19,4 +19,9 @@ not a program: F_PROGRAM_FORMAT |
 missing: parent !Io
 repeatable: yes steps 5001
 parent !Budget
+huge request, small caller budget: caller !Budget
+huge cells, small caller cell budget: caller !Budget
+tight outer, loose inner: outer !Budget
+loose outer, tight inner: inner caught
+child limit smaller: F_RESOURCE_LIMIT
 edge: ok / F_RESOURCE_LIMIT

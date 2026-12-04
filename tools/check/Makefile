@@ -11,10 +11,10 @@ PROGRAMS := $(addprefix $(ROOT)/,$(shell awk '!/^#/ && NF==8 {print $$3}' manife
 
 .PHONY: fast full build
 fast full: build
-	cd $(RP) && $(HOST) test.axiom > $(RP)/test.out; status=$$?; \
+	cd $(RP) && timeout 120 $(HOST) test.axiom > $(RP)/test.out; status=$$?; \
 	  if [ $$status -eq 0 ] && cmp -s test.out test.expected; then echo "PASS run_program"; \
 	  else echo "FAIL run_program (exit $$status): diff $(RP)/test.out $(RP)/test.expected"; exit 1; fi
-	cd $(ROOT) && echo $@ | $(HOST) tools/check/check.axiom
+	cd $(ROOT) && echo $@ | timeout 600 $(HOST) tools/check/check.axiom
 
 build: $(HOST) $(PROGRAMS)
 $(HOST): FORCE

@@ -1,0 +1,2 @@
+# Child: effectively endless (10^15 steps).
+main = >Out enc(Dec, until(s -> s < 0, s -> s + 1, 0, 1000000000000000)) ++ "\n"

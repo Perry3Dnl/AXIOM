@@ -1328,7 +1328,7 @@ static void skip_varint(const unsigned char **p) { while (*(*p)++&128) {} }
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret);
 /* A child run (opcode 84 RUN): limits that hold for the whole child, and the parent's C stack base so
    that parent and child share one stack budget. NULL for an ordinary top-level run. */
-typedef struct { uint64_t steps; int64_t cells; uintptr_t stack_base; uint64_t steps_used; } ChildLimits;
+typedef struct { uint64_t steps; int64_t cells; uintptr_t stack_base; uint64_t steps_used; bool out_steps, out_cells; } ChildLimits;
 static uint64_t nat_entries, nat_bails, nat_budget_outs;   /* defined with the native gate below */
 static AxRunResult run2(const unsigned char *program, size_t length, AxHost host, ChildLimits *child);
 /* The child's whole world: its stdin is the given text, its stdout a bounded buffer. Every other host
@@ -1362,9 +1362,11 @@ static int child_read(void *context, unsigned char **line, size_t *length) {
    or the host issue that ended it ("F_RESOURCE_LIMIT" when a limit or the shared stack ran out,
    "F_HOST_OUTPUT" past 16 MB of output, "F_PROGRAM_FORMAT", ...). Reading the file is this program's
    @File observation (traced and replayed like @File[path]); the child itself is deterministic given
-   its bytes and input, so a replay reruns it without touching the disk. The child's steps then count
-   for every budget active in this program, as if this program had taken them. */
-static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out, uint64_t *used_out) {
+   its bytes and input, so a replay reruns it without touching the disk. The child's limits are capped
+   by what this program's active step and cell budgets have left, and its steps then count for every
+   budget active here, as if this program had taken them: a caller budget the child exhausts fails as
+   the caller's !Budget (the innermost exhausted one), whatever the child asked for. */
+static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out) {
     unsigned char *path=NULL, *input=NULL, *prog=NULL; size_t pn, in_n, bn=0; bool te; Exit x=X_OK;
     size_t steps, cells;
     if (!is_intv(sv) || !is_intv(cv)) return bad_type(vm);
@@ -1381,7 +1383,14 @@ static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out, uint64_t
     {
         ChildIO io; memset(&io,0,sizeof io); io.in=input; io.in_n=in_n;
         AxHost h; memset(&h,0,sizeof h); h.write_text=child_write; h.read_line=child_read; h.context=&io;
-        ChildLimits lim={(uint64_t)steps,(int64_t)cells,vm->stack_base,0};
+        /* The child never gets more than the caller's tightest active budgets have left: at most one
+           step past the remaining steps (so the caller's own budget is the one that runs out), and at
+           most the remaining cells (child objects are live while it runs). Time budgets are not
+           sampled while the child runs; its step limit is what bounds it. */
+        uint64_t step_room = vm->step_cap==UINT64_MAX ? UINT64_MAX : vm->step_cap>vm->steps ? vm->step_cap-vm->steps : 0;
+        int64_t cell_room = cell_cap==INT64_MAX ? INT64_MAX : cell_cap>live_cells ? cell_cap-live_cells : 0;
+        bool cells_bind = (int64_t)cells > cell_room;
+        ChildLimits lim={(uint64_t)steps<step_room?(uint64_t)steps:step_room, cells_bind?cell_room:(int64_t)cells, vm->stack_base,0,false,false};
         if (!lim.stack_base) { char here; lim.stack_base=(uintptr_t)&here; }
         /* The engine's per-run globals belong to this (parent) run: keep them across the child. */
         int64_t s_live=live_cells, s_cap=cell_cap, s_want=cell_want, s_peak=live_peak; bool s_trip=cell_trip;
@@ -1395,16 +1404,24 @@ static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out, uint64_t
         live_cells=s_live; cell_cap=s_cap; cell_want=s_want; live_peak=s_peak; cell_trip=s_trip;
         track_depth=s_track; compact_sequences=s_compact; bit_sequences=s_bits; pool_on=s_pool;
         nat_entries=s_ne; nat_bails=s_nb; nat_budget_outs=s_no;
+        /* Charge the child's work before anything else can fail: its steps count for every budget
+           active here, and a caller budget it ran out is the caller's !Budget, not a child status. */
+        uint64_t used = lim.steps_used>(uint64_t)INT64_MAX ? (uint64_t)INT64_MAX : lim.steps_used;
+        vm->steps = used > UINT64_MAX-1-vm->steps ? UINT64_MAX-1 : vm->steps+used;
+        if (lim.out_cells && cells_bind) {
+            cell_trip=true; cell_want = cell_room>=INT64_MAX-live_cells ? INT64_MAX : live_cells+cell_room+1;
+            free(io.out); x=oom(vm); goto done;
+        }
+        if (vm->steps>=vm->next_check && (x=tick(vm))!=X_OK) { free(io.out); goto done; }
         if (!utf8_ok(io.out,io.n)) { free(io.out); x=fail(vm,F_PARSE); goto done; }
         SeqObj *ot=text_from_utf8(io.out,io.n); free(io.out);
         SeqObj *st=ot ? text_from_utf8((const unsigned char*)status,strlen(status)) : NULL;
         RecObj *rec=st ? new_rec(3) : NULL;
         if (!rec) { if (ot) release(seq_val(ot)); if (st) release(seq_val(st)); x=oom(vm); goto done; }
-        uint64_t used = lim.steps_used>(uint64_t)INT64_MAX ? (uint64_t)INT64_MAX : lim.steps_used;
         rec->names[0]=(Name){(const unsigned char*)"out",3}; rec->vals[0]=seq_val(ot);
         rec->names[1]=(Name){(const unsigned char*)"status",6}; rec->vals[1]=seq_val(st);
         rec->names[2]=(Name){(const unsigned char*)"steps",5}; rec->vals[2]=mk_int((int64_t)used); rec->n=3;
-        Val rv=unit(); rv.k=K_REC; rv.u.o=&rec->h; *out=rv; *used_out=used;
+        Val rv=unit(); rv.k=K_REC; rv.u.o=&rec->h; *out=rv;
     }
 done:
     free(path); free(input); free(prog);
@@ -1947,13 +1964,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    else r=(int64_t)axb_bit_length(&((BigObj*)va.u.o)->v);   /* below 2^32 * 32: fits */
                    SET(d,mk_int(r)); break; }
         case 84: { uint64_t d=rd(&pc), pr=rd(&pc), ir=rd(&pc), sr=rd(&pc), cr=rd(&pc);   /* run_program(path, input, steps, cells) */
-            Val v=unit(); uint64_t used=0; x=run_child(vm,R(pr),R(ir),R(sr),R(cr),&v,&used);
+            Val v=unit(); x=run_child(vm,R(pr),R(ir),R(sr),R(cr),&v);   /* charges the child's steps */
             if (x!=X_OK) goto out;
-            SET(d,v);
-            /* the child's steps count for every budget active here, like the parent's own steps */
-            vm->steps = used > UINT64_MAX-1-vm->steps ? UINT64_MAX-1 : vm->steps+used;
-            if (vm->steps>=vm->next_check && (x=tick(vm))!=X_OK) goto out;
-            break; }
+            SET(d,v); break; }
         case 83: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* ISQRT: floor(sqrt(n)) for n >= 0 */
                    if (!is_intv(va)) { x=bad_type(vm); goto out; }
                    bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
@@ -2530,7 +2543,10 @@ static AxRunResult run2(const unsigned char *program, size_t length, AxHost host
     Val ret=unit();
     Exit x=exec(&vm,(uint32_t)entry,NULL,0,&ret);
     release(ret);
-    if (child) child->steps_used=vm.steps;
+    if (child) {
+        child->steps_used=vm.steps;
+        if (x==X_BUDGET) { child->out_steps = vm.steps>child->steps; child->out_cells = !child->out_steps; }
+    }
     screen_close(&vm);
     result.instruction=0;
     if (x==X_OK) result.status=AX_RUN_OK;
