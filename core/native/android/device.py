@@ -16,6 +16,7 @@ import struct,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"device"))
 import interface as ax
+import place
 
 # Device region of the state (offsets from "state"), after GEN; onCreate zeroes it.
 DEVICE=1536
@@ -94,13 +95,17 @@ def on_create(c,uses,d):
         c.mark(done); c.st(11,19,PATHLEN); strb_post(c,31,10)
         c.mov(0,AT_FDCWD); c.imm(1,19,PATH); c.mov(2,0o700); d.syscall(c,MKDIRAT)   # EEXIST is fine
         c.mark(none)
+    if "@Place" in uses: place.on_create(c,d)
 
 def on_frame(c,uses,d):
     """Main thread, each display frame while running (x19 = state)."""
     if "@Sensor" in uses: c.mov(0,0); c.call("sensor_sync")
+    if "@Place" in uses: c.mov(0,0); c.call("place_sync")
 def on_pause(c,uses,d):
     if "@Sensor" in uses: c.mov(0,1); c.call("sensor_sync")              # sensors off while paused
+    if "@Place" in uses: c.mov(0,1); c.call("place_sync")                # location too
 def on_destroy(c,uses,d):
+    if "@Place" in uses: c.mov(0,1); c.call("place_sync")
     if "@Sensor" in uses:
         c.mov(0,1); c.call("sensor_sync"); d.global_(c)
         z=c.unique(); c.ld(1,19,SQUEUE); c.branch(z,"zero",1); c.ld(0,19,SMANAGER)
@@ -113,6 +118,7 @@ def emit(c,uses,d):
     """Platform routines and AXIOM capabilities for the device effects in use."""
     global_,syscall,ldar,stlr=d.global_,d.syscall,d.ldar,d.stlr
     c.mark("empty_text"); c.emit(0)
+    if "@Place" in uses: place.emit(c,d,ldar,stlr,global_)
     if "@Sensor" in uses:
         table(c,"android_types",[ANDROID_TYPE.get(k,0) for k in range(SENSOR_KINDS)])
         back=[0]*ANDROID_TYPES

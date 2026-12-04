@@ -44,6 +44,8 @@ All values are signed 64-bit integers.
 | `device_file_next(f)` | `@File` | the smallest existing file number above `f` (start with -1), -1 when none |
 | `device_file_write(f, i, v)` | `>File` | writes word `i`; writing past the end lengthens the file, words in between read 0. 1 written, 0 refused (full, no storage) |
 | `device_file_delete(f)` | `>File` | 1 when `f` existed and is gone, else 0 |
+| `device_place_on(on)` | `@Place` | asks for location fixes (1) or stops them (0). 1 when the device has location. Asking shows the platform's permission prompt once per run if location is not allowed yet |
+| `device_place(what)` | `@Place` | 0 latitude, 1 longitude (millionths of a degree), 2 accuracy (mm), 3 time of the fix (ms since 1970), 4 fixes received (0 = none yet), 5 permission (0 not allowed (yet), 1 precise, 2 approximate) |
 
 Out-of-range arguments (unknown kind, hz over 200, axis over 4, file number outside
 0..999,999,999, word index outside 0..2^20-1) are faults, like an index out of range.
@@ -86,6 +88,12 @@ device. A program without `@Screen` keeps a fixed orientation (portrait on phone
 On Android, orientation follows the current surface's aspect ratio. Configuration
 is used before a surface exists or for a square surface; a stale asset-manager
 configuration must not report portrait alongside landscape surface dimensions.
+
+### Place
+
+Fixes arrive about once a second while the app is in front and AXIOM has asked for them; the
+backend stops the location service while the app is paused and when AXIOM stops asking. A program
+tells "no fix yet" (what 4 = 0) and "not allowed" (what 5 = 0) apart from a real position at 0,0.
 
 ### Files
 
@@ -130,14 +138,11 @@ GPS, permission prompts, Windows and Apple backends remain outside this first PR
 
 ## Planned
 
-- `@Place` (location): latitude/longitude in millionths of a degree, accuracy in mm, through the
-  platform's location service with its permission prompt (Android: framework calls via JNI;
-  Perry approved 2026-12-04).
 - Haptics, sound out (Android AAudio), keys/back button, multi-touch.
 
 ## Backends
 
-| Backend | Sensors | Screen | Files | Status |
-|---|---|---|---|---|
-| Android (ARM64) | ASensorManager on the main looper | AConfiguration, window size; turns with the device | Linux syscalls in internalDataPath | built, Unicorn-tested |
-| Windows 11 (x86-64) | most PCs: none (answers 0); Windows sensor API later | window size, DPI, landscape/portrait from the window | Win32 files under `%LOCALAPPDATA%` | planned |
+| Backend | Sensors | Screen | Files | Place | Status |
+|---|---|---|---|---|---|
+| Android (ARM64) | ASensorManager on the main looper | AConfiguration, window size; turns with the device | Linux syscalls in internalDataPath | LocationManager + permission prompt through JNI framework calls (no app Java) | built; emulator-checked |
+| Windows 11 (x86-64) | most PCs: none (answers 0); Windows sensor API later | window size, DPI, landscape/portrait from the window | Win32 files under `%LOCALAPPDATA%` | Windows location API later (answers 0) | planned |

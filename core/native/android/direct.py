@@ -554,8 +554,10 @@ def manifest(uses,package,label,debuggable=False):
     package,label=escape(package,quote=True),escape(label,quote=True)
     turn="fullSensor" if "@Screen" in uses else "portrait"
     debug=' android:debuggable="true"' if debuggable else ""
+    # Location (@Place): Android shows its permission prompt when the app first asks.
+    perms="".join(' <uses-permission android:name="%s"/>\n'%p for p in device.place.PERMISSIONS) if "@Place" in uses else ""
     return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1" android:versionName="0.3-native-preview">\n'
-      ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'
+      ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'+perms+
       ' <application android:hasCode="false" android:extractNativeLibs="false" android:label="%s" android:allowBackup="false"%s android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">\n'
       '  <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="%s" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode">\n'
       '   <meta-data android:name="android.app.lib_name" android:value="axiom_native"/>\n'
