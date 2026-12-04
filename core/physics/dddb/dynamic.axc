@@ -1,0 +1,376 @@
+# DDDB-derived moving 2D particle preview. Fixed point: 16 units/pixel.
+# Contact cutoff 128 units; exact squared-distance weight numerator.
+# Grid stores linked lists only, never constrains particle movement.
+# Capacity 13312 particles; position/velocity arrays at 0,13312,26624,39936.
+# Heads 53248, links 60416, forces 73728/87040, wet 100352,
+# sleep 101376, coarse gas/water counts 114688/115136.
+# 115584 seed, 116032 integration mask, 116480 traversal mask (448 cells each).
+# 116928..130239 per-particle work flags; 130240 scene idle; 130241 active fluid count.
+# 130242..130689 pending wake cells for moved or replaced solids.
+# 131072..138239 per-cell upper bound on contact degree.
+# 138240..140031 cached gas and water pressure accelerations (4 x 448).
+# 140032..140033 touch timestamps.
+# 147456 words allocated. Idle regions retain particle positions and spatial membership.
+clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
+absval(v:I) = v<0 ? true -> 0-v | false -> v
+sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
+
+sin_knot(a:I) = a ? 0 -> 0 | 1 -> 98 | 2 -> 181 | 3 -> 237 | 4 -> 256 | 5 -> 237 | 6 -> 181 | 7 -> 98 | 8 -> 0 | 9 -> 0-98 | 10 -> 0-181 | 11 -> 0-237 | 12 -> 0-256 | 13 -> 0-237 | 14 -> 0-181 | 15 -> 0-98 | _ -> 0
+sine(a:I) =
+  k=a//256; f=a%256;
+  sdiv(sin_knot(k)*(256-f)+sin_knot((k+1)%16)*f,256)
+cosine(a:I) = sine((a+1024)%4096)
+log_x(i:I,a:I) = sdiv((i%32*4-62)*cosine(a)-(i//32*4-14)*sine(a),256)
+log_y(i:I,a:I) = sdiv((i%32*4-62)*sine(a)+(i//32*4-14)*cosine(a),256)
+
+px(i:I) = native_load(i)
+py(i:I) = native_load(13312+i)
+vx(i:I) = native_load(26624+i)
+vy(i:I) = native_load(39936+i)
+put(i:I,x:I,y:I,u:I,v:I) =
+  a=native_store(i,x);
+  b=native_store(13312+i,y);
+  c=native_store(26624+i,u);
+  d=native_store(39936+i,v);
+  0
+cell(x:I,y:I) = clamp(x//128,0,63)+64*clamp(y//128,0,111)
+air_n() = native_get(24)
+water_n() = native_get(25)
+boat_n() = native_get(26)
+fluid_n() = air_n()+water_n()
+total_n() = fluid_n()+boat_n()+native_get(16)*256
+# Nominal equal packet volume 1 litre. Mass in milligrams; not a calibrated
+# mapping of the 2D pixel geometry to physical volume.
+air_mass() = 1225
+water_mass() = 1025000
+wood_mass() = 400000
+particle_mass(i:I) = i<air_n() ? true -> air_mass() | false -> (i<fluid_n() ? true -> water_mass() | false -> wood_mass())
+body_mass(n:I) = n*wood_mass()
+# Force accumulator in common scaled units. Material-dependent contact
+# coefficient: gas pairs 1/256 of liquid/solid pairs, symmetric.
+contact_gain(i:I,j:I) = i<air_n() or j<air_n() ? true -> 1 | false -> 256
+# Convert common force units to fixed-point acceleration. Reference water
+# acceleration is raw DDDB numerator / 65536 at gain 256.
+accel(force:I,m:I) = sdiv(force*128125,m*2097152)
+gravity_step() = 3
+# Initial grid spacing differs by medium. No decorative layer.
+init_particle(i:I) =
+  i<air_n() ? true -> (
+    x=8+i%80*6+(i//80)%2*3; y=96+i//80*8;
+    put(i,x*16,y*16,(i*37%25)-12,(i*53%25)-12)
+  ) | false -> (
+    j=i-air_n(); cols=water_n()>4800 ? true -> 100 | false -> 80;
+    x=8+j%cols*(water_n()>4800 ? true -> 5 | false -> 6);
+    y=(water_n()>4800 ? true -> 325 | false -> 450)+j//cols*5;
+    put(i,x*16,y*16,0,0)
+  )
+boat_dx(i:I) = i%80*2-79
+boat_dy(i:I) = 8+i//80*(30+(80-absval(i%80*2-80))*44//80)//8
+solid_pos(i:I) =
+  j=i-fluid_n();
+  j<boat_n() ? true -> put(i,(native_get(0)+boat_dx(j))*16,native_get(1)+boat_dy(j)*16,0,0)
+  | false -> (
+    k=j-boat_n(); angle=native_get(20);
+    put(i,(native_get(17)+log_x(k,angle))*16,native_get(18)+log_y(k,angle)*16,0,0)
+  )
+sync_solids() = fold(0,fluid_n()..total_n()-1,(_,i) -> solid_pos(i))
+init_scene(a:I,w:I,b:I) =
+  p=native_set(24,a); q=native_set(25,w); r=native_set(26,b);
+  x=native_set(0,256); y=native_set(1,(w>4800 ? true -> 200 | false -> 350)*16); v=native_set(2,0);
+  h=native_set(3,0); l=native_set(16,0);
+  tick=native_set(27,0); hu=native_set(28,0); lu=native_set(29,0);
+  hr=native_set(30,0); lr=native_set(31,0);
+  pending_clear=fold(0,130242..130689,(_,i) -> native_store(i,0));
+  reset=native_store(130240,0);
+  active_init=native_store(130241,fluid_n());
+  f=fold(0,0..fluid_n()-1,(_,i) -> (
+    a0=native_store(101376+i,0);
+    init_particle(i)));
+  sync_solids()
+# Packed cell word: count*16384 + first particle index+1.
+# Links use index+1; zero is the end sentinel.
+insert_particle(i:I) =
+  k=cell(px(i),py(i));
+  h=native_load(53248+k);
+  a=native_store(60416+i,h%16384);
+  native_store(53248+k,(h//16384+1)*16384+i+1)
+coarse_cell(x:I,y:I) = clamp(x//512,0,15)+16*clamp(y//512,0,27)
+pressure_insert(i:I) =
+  i<fluid_n() ? true -> (
+    k=coarse_cell(px(i),py(i));
+    base=i<air_n() ? true -> 114688 | false -> 115136;
+    native_store(base+k,native_load(base+k)+1)
+  ) | false -> 0
+rebuild_grid() =
+  clear_seed=fold(0,0..447,(_,k) -> (
+    saved=native_store(115584+k,native_load(130242+k));
+    native_store(130242+k,0)));
+  clear_pressure=fold(0,114688..115583,(_,i) -> native_store(i,0));
+  a=fold(0,0..7167,(_,i) -> native_store(53248+i,0));
+  wet_clear=fold(0,0..total_n()-fluid_n()-1,(_,i) -> native_store(100352+i,0));
+  b=fold(0,0..total_n()-1,(_,i) -> (
+    p=native_store(73728+i,0);
+    q=native_store(87040+i,0);
+    q0=pressure_insert(i);
+    seed_region(i);
+    insert_particle(i)));
+  degree=fold(0,0..7167,(_,k) -> cache_degree(k));
+  0
+# Upper bound on the number of neighbours: count all samples in the
+# fine-cell stencil, including self. Cached once per occupied fine cell.
+cache_degree(k:I) =
+  native_load(53248+k)==0 ? true -> native_store(131072+k,1) | false -> (
+    cx=k%64; cy=k//64;
+    n=fold(0,0..8,(a,t) -> (
+      xx=cx+t%3-1; yy=cy+t//3-1;
+      a+(xx>=0 and xx<64 and yy>=0 and yy<112 ? true -> native_load(53248+xx+64*yy)//16384 | false -> 0)));
+    native_store(131072+k,clamp(n,1,13312)))
+# Active cells and a one-cell halo receive complete current forces. The
+# second halo ensures the half-stencil sees pairs even if the outer particle
+# is on the inactive side. Static solids always seed their surroundings.
+seed_region(i:I) =
+  particle_idle(i)==0 ? true -> native_store(115584+coarse_cell(px(i),py(i)),1) | false -> 0
+mask_neighbor(k:I,base:I,n:I) =
+  x=k%16+n%3-1; y=k//16+n//3-1;
+  x>=0 and x<16 and y>=0 and y<28 ? true -> native_load(base+x+16*y) | false -> 0
+expand_mask(src:I,dst:I) = fold(0,0..447,(_,k) -> (
+  found=fold(0,0..8,(a,n) -> a==1 ? true -> 1 | false -> mask_neighbor(k,src,n));
+  native_store(dst+k,found)))
+work_flag(i:I) =
+  k=coarse_cell(px(i),py(i));
+  native_load(116032+k)==1 ? true -> 2 | false -> native_load(116480+k)
+prepare_work() =
+  a=expand_mask(115584,116032);
+  b=expand_mask(116032,116480);
+  fold(0,0..total_n()-1,(_,i) -> native_store(116928+i,work_flag(i)))
+# Original DDDB w numerator, with 2r=128 and denominator 16384.
+contact_units(dx:I,dy:I) =
+  d=dx*dx+dy*dy;
+  d<16384 ? true -> 16384-d | false -> 0
+same_body(i:I,j:I) =
+  i>=fluid_n() and j>=fluid_n() and ((i<fluid_n()+boat_n() and j<fluid_n()+boat_n()) or (i>=fluid_n()+boat_n() and j>=fluid_n()+boat_n()))
+add_force(i:I,x:I,y:I) =
+  a=native_store(73728+i,native_load(73728+i)+x);
+  native_store(87040+i,native_load(87040+i)+y)
+# Contact numerator is symmetric, including air/water and different rigid bodies.
+# Raw weighted displacement is accumulated separately for solid-water pairs.
+# Coefficients are preview tuning values; the original benchmark is unchanged.
+pair_contact(i:I,j:I) =
+  i<j ? true -> ordered_contact(i,j) | false -> ordered_contact(j,i)
+# Representative dynamic viscosities in units of 1e-7 Pa s.
+# Convert to a bounded discrete relaxation, not calibrated SI time/length.
+air_viscosity() = 181
+water_viscosity() = 10900
+# Use lighter mass for mixed pairs; symmetric force and bounded degree.
+# With the current force conversion (128125/2097152), coefficient
+# 8*m gives at most 0.489 of a packet velocity per complete neighbour set.
+# Water relaxation is half that of air, reflecting lower kinematic viscosity.
+viscous_gain(i:I,j:I) =
+  m=i<air_n() ? true -> air_mass() | false -> water_mass();
+  nu_scale=i<air_n() ? true -> 8 | false -> 4;
+  a=native_load(131072+cell(px(i),py(i)));
+  b=native_load(131072+cell(px(j),py(j)));
+  degree=a>b ? true -> a | false -> b;
+  m*nu_scale//clamp(degree,1,13312)
+viscous_component(w:I,gain:I,dv:I) = sdiv(w*gain*dv,16384)
+ordered_contact(i:I,j:I) =
+  i<j and not same_body(i,j) ? true -> (
+    dx=px(i)-px(j); dy=py(i)-py(j);
+    w=contact_units(dx,dy);
+    w>0 ? true -> (
+      # Increase resistance below nominal liquid spacing (80 fixed units).
+      # This is a penalty approximation, not an exact incompressibility solve.
+      liquid=i>=air_n() and j<fluid_n();
+      overlap=liquid ? true -> clamp(w-9984,0,6400) | false -> 0;
+      gain=contact_gain(i,j)+overlap*768//6400;
+      # Deterministic separation for coincident liquid samples only.
+      ddx=liquid and dx==0 and dy==0 ? true -> 16 | false -> dx;
+      # Pair viscosity uses frozen velocities, never sequentially modified.
+      du=j<fluid_n() ? true -> vx(j)-vx(i) | false -> 0;
+      dv=j<fluid_n() ? true -> vy(j)-vy(i) | false -> 0;
+      visc=du!=0 or dv!=0 ? true -> viscous_gain(i,j) | false -> 0;
+      fx=w*ddx*gain+(du==0 ? true -> 0 | false -> viscous_component(w,visc,du));
+      fy=w*dy*gain+(dv==0 ? true -> 0 | false -> viscous_component(w,visc,dv));
+      a=add_force(i,fx,fy);
+      b=add_force(j,0-fx,0-fy);
+      bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
+        # Reciprocal density lift in common force units. One fully weighted
+        # packet displaces nominal water mass; cap each pair, not total.
+        lift=w*50271495//16384;
+        reaction=add_force(j,0,lift);
+        add_force(i,0,0-lift)
+      ) | false -> 0;
+      wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
+        slot=100352+j-fluid_n();
+        stored=native_store(slot,native_load(slot)+w);
+        add_force(i,0,w*50331648//16384)
+      ) | false -> 0;
+      0
+    ) | false -> 0
+  ) | false -> 0
+# Half stencil: same-cell pairs use index ordering; cross-cell pairs
+# visit only right and the three cells in the following row.
+scan_cell(i:I,k:I,own:I) =
+  h=native_load(53248+k);
+  count=h//16384;
+  count>0 ? true -> fold(h%16384,0..count-1,(link,_) -> (
+    j=link-1;
+    a=own==0 or i<j ? true -> pair_contact(i,j) | false -> 0;
+    native_load(60416+j)
+  )) | false -> 0
+scan_particle(i:I) =
+  k=cell(px(i),py(i));
+  cx=k%64; cy=k//64;
+  a=scan_cell(i,k,1);
+  b=cx<63 ? true -> scan_cell(i,k+1,0) | false -> 0;
+  c=cy<111 and cx>0 ? true -> scan_cell(i,k+63,0) | false -> 0;
+  d=cy<111 ? true -> scan_cell(i,k+64,0) | false -> 0;
+  cy<111 and cx<63 ? true -> scan_cell(i,k+65,0) | false -> 0
+# Each contact is evaluated once; positions remain frozen until all pairs finish.
+# Coarse gas packets represent bulk air, not molecules. Background gas
+# pressure balances gas weight in this small chamber; no thermal energy input.
+# Dry gas retains local contact pressure. Submerged gas gets reciprocal lift
+# from actual water contacts. Sleeping is conservative: contact forces still
+# recomputed each tick and a net acceleration immediately wakes a packet.
+damp(v:I,divisor:I) =
+  v==0 ? true -> 0 | false -> (
+    loss=clamp(absval(v)//divisor,1,absval(v));
+    v<0 ? true -> v+loss | false -> v-loss)
+pressure_value(k:I,gas:I) =
+  gas==1 ? true -> native_load(114688+k)+native_load(115136+k)//2 | false -> (gas==2 ? true -> clamp(native_load(115136+k)-40,0,13312) | false -> native_load(115136+k))
+pressure_x(k:I,gas:I) =
+  l=k%16==0 ? true -> pressure_value(k,gas) | false -> pressure_value(k-1,gas);
+  r=k%16==15 ? true -> pressure_value(k,gas) | false -> pressure_value(k+1,gas);
+  l-r
+pressure_y(k:I,gas:I) =
+  t=k<16 ? true -> pressure_value(k,gas) | false -> pressure_value(k-16,gas);
+  b=k>=432 ? true -> pressure_value(k,gas) | false -> pressure_value(k+16,gas);
+  t-b
+cache_pressure(k:I) =
+  a=native_store(138240+k,sdiv(pressure_x(k,1),4));
+  b=native_store(138688+k,sdiv(pressure_y(k,1),4));
+  c=native_store(139136+k,sdiv(pressure_x(k,0),12)+sdiv(pressure_x(k,2),4));
+  native_store(139584+k,sdiv(pressure_y(k,2),4))
+prepare_pressure() = fold(0,0..447,(_,k) -> cache_pressure(k))
+fluid_step(i:I) =
+  gas=i<air_n();
+  k=coarse_cell(px(i),py(i));
+  gx=native_load((gas ? true -> 138240 | false -> 139136)+k);
+  gy=native_load((gas ? true -> 138688 | false -> 139584)+k);
+  mass=particle_mass(i);
+  raw_x=accel(native_load(73728+i),mass)+gx;
+  raw_y=accel(native_load(87040+i),mass)+gy+(gas ? true -> 0 | false -> gravity_step());
+  x=px(i); y=py(i);
+  ax=(x==4*16 and raw_x<0) or (x==507*16 and raw_x>0) ? true -> 0 | false -> raw_x;
+  ay=(y==90*16 and raw_y<0) or (y==805*16 and raw_y>0) ? true -> 0 | false -> raw_y;
+  old_u=vx(i); old_v=vy(i);
+  age=native_load(101376+i);
+  # Hysteresis: quantized residuals must remain small before sleep, and
+  # a larger force wakes immediately. Do not sleep overcrowded water.
+  count=native_load(115136+k);
+  # A static water packet must be supported by contacts or the floor.
+  # Never suppress gravity on an isolated falling packet.
+  supported=not gas and (y==805*16 or (count>=24 and native_load(87040+i)<0));
+  tolerance=age==12 ? true -> (supported ? true -> 6 | false -> 4) | false -> (supported ? true -> 4 | false -> 2);
+  density_ok=gas or count<=56;
+  kinetic=old_u*old_u+old_v*old_v;
+  residual=ax*ax+ay*ay;
+  quiet=kinetic<=8 and residual<=tolerance*tolerance and density_ok and (gas or supported);
+  next_age=quiet ? true -> clamp(age+1,0,12) | false -> 0;
+  mark=native_store(101376+i,next_age);
+  next_age==12 ? true -> (
+    old_u==0 and old_v==0 ? true -> 0 | false -> (
+      a=native_store(26624+i,0); native_store(39936+i,0))
+  ) | false -> (
+    cap=gas ? true -> 64 | false -> 32;
+    # Damping after acceleration prevents a one-unit residual from being
+    # re-injected after the velocity has already been damped to zero.
+    # Near equilibrium use a small force dead zone only on supported water.
+    settle=quiet and (supported or gas);
+    u=settle ? true -> 0 | false -> clamp(damp(old_u,8)+ax,0-cap,cap);
+    v=settle ? true -> 0 | false -> clamp(damp(old_v,8)+ay,0-cap,cap);
+    nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
+    uu=nx==x+u ? true -> u | false -> 0;
+    vv=ny==y+v ? true -> v | false -> 0;
+    put(i,nx,ny,uu,vv)
+  )
+particle_idle(i:I) = i<fluid_n() ? true -> (native_load(101376+i)==12 ? true -> 1 | false -> 0) | false -> 0
+sleeping_count() = fold(0,0..fluid_n()-1,(a,i) -> a+(native_load(101376+i)==12 ? true -> 1 | false -> 0))
+# Rigid translation aggregates actual contact forces and weighted water displacement.
+# Equal nominal packet volume, material mass and shared scaled gravity.
+# Full exact DDDB drag and physical unit mapping remain separate benchmark work.
+body_step(first:I,n:I,ys:I,vs:I,held:I) =
+  fy=fold(0,first..first+n-1,(a,i) -> a+native_load(87040+i));
+  y=native_get(ys); v=native_get(vs);
+  wet=fold(0,first..first+n-1,(a,i) -> a+native_load(100352+i-fluid_n()));
+  lift=wet*1025*gravity_step()//(400*n*16384);
+  acc=clamp(gravity_step()-lift+accel(sdiv(fy,n),wood_mass())-sdiv(v,10),0-24,24);
+  nv=clamp(v+acc,0-96,96);
+  ny=clamp(y+nv,170*16,730*16);
+  a=held==0 ? true -> native_set(ys,ny) | false -> 0;
+  b=held==0 ? true -> native_set(vs,ny==y+nv ? true -> nv | false -> 0) | false -> 0;
+  wet
+# Horizontal rigid-body motion, with fractional pixel residual retained.
+body_horizontal(first:I,n:I,xs:I,vs:I,rs:I,held:I) =
+  held==0 ? true -> (
+    fx=fold(0,first..first+n-1,(a,i) -> a+native_load(73728+i));
+    u=clamp(native_get(vs)+accel(sdiv(fx,n),wood_mass())-sdiv(native_get(vs),10),0-96,96);
+    full=u+native_get(rs);
+    step=sdiv(full,16);
+    x=native_get(xs); nx=clamp(x+step,86,426);
+    a=native_set(xs,nx);
+    b=native_set(vs,nx==x+step ? true -> u | false -> 0);
+    native_set(rs,nx==x+step ? true -> full-step*16 | false -> 0)
+  ) | false -> 0
+# Coarse angular integration of the log, from real sample lever arms.
+# Angle uses 4096 phase units per full turn, interpolated fixed-point sine.
+log_turn() =
+  native_get(16)==1 ? true -> (
+    first=fluid_n()+boat_n();
+    cx=native_get(17)*16; cy=native_get(18);
+    moment=fold(0,first..first+255,(a,i) -> (
+      dx=px(i)-cx; dy=py(i)-cy;
+      a+dx*sdiv(native_load(87040+i),256)-dy*sdiv(native_load(73728+i),256)));
+    speed=clamp(native_get(21)+sdiv(moment,1073741824)-sdiv(native_get(21),8),0-64,64);
+    angle=native_get(20);
+    p=native_set(21,speed);
+    native_set(20,(angle+speed+4096)%4096)
+  ) | false -> 0
+wake_scene() = native_store(130240,0)
+wake_solid_range(first:I,n:I) =
+  awake=wake_scene();
+  fold(0,first..first+n-1,(_,i) -> native_store(130242+coarse_cell(px(i),py(i)),1))
+active_count() = native_load(130241)
+physics() = native_load(130240)==1 and native_get(3)==0 ? true -> 0 | false -> physics_active()
+physics_active() =
+  tick=native_set(27,(native_get(27)+1)%1000000);
+  g=rebuild_grid();
+  work=prepare_work();
+  pressure=prepare_pressure();
+  pairs=fold(0,0..total_n()-1,(_,i) -> native_load(116928+i)>0 ? true -> scan_particle(i) | false -> 0);
+  bx=native_get(0); boat_y_before=native_get(1); lx0=native_get(17); ly0=native_get(18); angle0=native_get(20);
+  a=body_step(fluid_n(),boat_n(),1,2,native_get(3));
+  hx=body_horizontal(fluid_n(),boat_n(),0,28,30,native_get(3));
+  rotation=log_turn();
+  lx=native_get(16)==1 ? true -> body_horizontal(fluid_n()+boat_n(),256,17,29,31,0) | false -> 0;
+  l=native_get(16)==1 ? true -> body_step(fluid_n()+boat_n(),256,18,19,0) | false -> 0;
+  active=fold(0,0..fluid_n()-1,(count,i) -> (
+    step=native_load(116928+i)==2 ? true -> fluid_step(i) | false -> 0;
+    count+1-particle_idle(i)));
+  count_save=native_store(130241,active);
+  moved=bx!=native_get(0) or boat_y_before!=native_get(1) or lx0!=native_get(17) or ly0!=native_get(18) or angle0!=native_get(20);
+  still=not moved and native_get(2)==0 and native_get(28)==0 and native_get(19)==0 and native_get(29)==0 and native_get(21)==0 and native_get(3)==0;
+  idle_save=native_store(130240,active==0 and still ? true -> 1 | false -> 0);
+  moved ? true -> (
+    wake_old=wake_solid_range(fluid_n(),total_n()-fluid_n());
+    sync_solids()
+  ) | false -> 0
+spawn_log() =
+  wake=native_get(16)==1 ? true -> wake_solid_range(fluid_n()+boat_n(),256) | false -> wake_scene();
+  seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
+  a=native_set(23,seed); b=native_set(16,1);
+  c=native_set(17,100+seed%312); d=native_set(18,170*16);
+  e=native_set(19,0); f=native_set(20,(seed//65536)%4096);
+  av=native_set(21,0); ap=native_set(22,0);
+  hv=native_set(29,0); rem=native_set(31,0);
+  sync_solids()
