@@ -17,6 +17,7 @@ never overflow; a shift whose only use is a band with a value >= 0) from the ins
    (x19..x27); the most used values (by loop depth) win, the rest live in the frame.
 """
 import axfacts as F
+from direct import need
 
 INLINE_MAX = 64            # callee instructions
 GROWTH = 4                 # a function may grow to GROWTH times its size (+ INLINE_MAX)
@@ -50,7 +51,7 @@ def reads(i):
         return []
     if i.name in ('BIC', 'NE'):
         return [i.a[1], i.a[2]]
-    if i.name == 'RELEASE':
+    if i.name in ('RELEASE', 'REF', 'UNREF'):
         return [i.a[0]]
     if i.name == 'MARK':
         return []
@@ -71,7 +72,7 @@ def defs(i):
     """The registers i sets (after scalar replacement a call sets one per value of its result)."""
     if i.name in ('SLOTS', 'MARK', 'BIC'):
         return [i.a[0]]
-    if i.name == 'RELEASE':
+    if i.name in ('RELEASE', 'REF', 'UNREF'):
         return []
     if i.name == 'COMPACT':
         return [i.a[1]]
@@ -218,6 +219,7 @@ class Lowered:
                     break
             if self.prove_bounds():
                 self.drop_dead()
+            self.ownership()
             return
         if self.rotate():
             self.cleanup()
@@ -229,11 +231,157 @@ class Lowered:
         self.loopstack = False
         self.recursion_loop()
         self.arena_marks()
+        self.arena_checked = True
         for _ in range(4):
             if not (self.fold_branches() | self.drop_dead()):
                 break
         if self.prove_bounds():
             self.drop_dead()
+        self.ownership()
+
+    # ---- ownership: the engine's reference counts, placed by liveness
+    def ownership(self):
+        """Every sequence or table value (owned_kind) is one object, freed when its last reference goes,
+        as the engine frees its objects. Each register holding one owns one reference. An instruction
+        that hands a value on (consumed: a move, a call's sequence argument, the list xs of xs ++ ys or
+        of a write, a return, a pushed level) takes that register's reference; where the register is
+        still read afterwards (or is handed on twice) an INC first makes the extra reference. Where a
+        register's value is read for the last time, or is made and never read, or stops being live on
+        one branch, a DEC drops it (DEC of the last reference frees the object). Arena marks of the
+        older passes are dropped: no memory is given back by position any more."""
+        if not getattr(self, 'arena_checked', False):
+            # CAT.safe means "nothing made after xs is alive" only where arena_marks proved it
+            self.code = [Ins('CAT', i.a) if i.name == 'CAT' else i for i in self.code]
+        code = [i for i in self.code if i.name not in ('MARK', 'RELEASE', 'COMPACT')]
+        keep = [i.name not in ('MARK', 'RELEASE', 'COMPACT') for i in self.code]
+        if not all(keep):
+            code = compact(self.code, keep)
+            if self.resume:
+                self.resume = (sum(keep[:self.resume[0]]), self.resume[1])
+        K = self.K
+        live_in, live_out = liveness(code)
+        own = lambda rs: [r for r in rs if owned_kind(K.get(r))]
+        # definitely set registers (forward must): a DEC must never see an unset register
+        n = len(code)
+        allregs = set(own(K.keys()))
+        setin = [None] * n
+        entry = set(self.param_regs)
+        if self.resume:
+            entry |= set(self.resume[1])
+        setin[0] = entry
+        preds = [[] for _ in code]
+        for k in range(n):
+            for s_ in successors(code, k):
+                if s_ < n:
+                    preds[s_].append(k)
+        changed = True
+        while changed:
+            changed = False
+            for k in range(n):
+                if k == 0 or (self.resume and k == self.resume[0]):
+                    inn = entry if k == 0 else entry
+                    if k and preds[k]:
+                        inn = entry & set.intersection(*[(setin[p] or allregs) | set(defs(code[p])) for p in preds[k]])
+                elif preds[k]:
+                    inn = set.intersection(*[(setin[p] if setin[p] is not None else allregs) | set(defs(code[p]))
+                                              for p in preds[k]])
+                else:
+                    inn = allregs
+                if inn != setin[k]:
+                    setin[k] = inn
+                    changed = True
+        before, after, edge = {}, {}, {}
+        # [v...] only appended by the CAT right after it: no object is made (bytecode_native writes the
+        # items straight into the result), so it is neither counted nor dropped (SEQ.mask marks it)
+        targets = {i.a[-1] for i in code if i.name in JUMPS}
+        if self.resume:
+            targets.add(self.resume[0])
+        fused = set()
+        for k in range(n - 1):
+            i, j = code[k], code[k + 1]
+            r = i.a[0]
+            if (i.name == 'SEQ' and j.name == 'CAT' and K.get(r) == F.STK and j.a[2] == r and j.a[1] != r
+                    and k + 1 not in targets and r not in self.flagged
+                    and not any(q not in (k, k + 1) and (r in reads(x) or r in defs(x)) for q, x in enumerate(code))):
+                fused.add(k)
+                code[k] = Ins('SEQ', i.a, i.safe, True)
+
+        def dec(r, k):
+            need(r in (setin[k] or set()) | set(defs(code[k])), f'ownership: {r} may be unset at {k}')
+            return Ins('UNREF', [r])
+        for k, i in enumerate(code):
+            if k in fused:
+                before[k], after[k] = [], []
+                continue
+            C = consumed(i, K)
+            d = set(defs(i))
+            b, af = [], []
+
+            clash = [r for r in set(own(reads(i))) if r not in C and r in d]
+            ren = {}
+            if clash and i.name in ('CALLF', 'CALLR'):
+                # t = f(t) with t lent: the old t stays referenced by a fresh register until the call returns
+                for r in clash:
+                    t = self.nreg
+                    self.nreg += 1
+                    K[t] = K[r]
+                    ren[r] = t
+                    b.append(Ins('MOVE', [t, r]))
+                i = code[k] = Ins(i.name, [i.a[0], i.a[1], [ren.get(r, r) for r in i.a[2]]], i.safe, i.mask)
+                for r, t in ren.items():
+                    live_out[k] = set(live_out[k])
+                    setin[k] = (setin[k] or set()) | {t}
+                    af.append(Ins('UNREF', [t]))
+            for r in set(C):
+                extra = C.count(r) - 1 + (1 if r in live_out[k] and r not in d else 0)
+                b += [Ins('REF', [r])] * extra
+            for r in set(own(reads(i))):
+                if r in C or r in ren.values() or (k - 1 in fused and r == code[k - 1].a[0]):
+                    continue
+                need(r not in d, f'ownership: {r} read and set by {i}')
+                if r not in live_out[k]:
+                    af.append(dec(r, k))
+            for r in own(list(d)):
+                if r not in live_out[k]:
+                    af.append(Ins('UNREF', [r]))
+            if i.name in JUMPS:
+                need(not af, 'ownership: a jump releases')
+                for s_ in successors(code, k):
+                    gone = [r for r in own(live_out[k]) if r not in live_in[s_]]
+                    if gone:
+                        edge[(k, s_)] = [dec(r, k) for r in sorted(gone)]
+            if k - 1 in fused:
+                before[k - 1], b = b, []
+            before[k], after[k] = b, af
+        out, start, tramp = [], {}, []
+        for k, i in enumerate(code):
+            start[k] = len(out)
+            out += [(x, None) for x in before[k]]
+            if i.name in JUMPS and (k, i.a[-1]) in edge:
+                tramp.append((k, i.a[-1]))
+                out.append((i, ('tramp', len(tramp) - 1)))
+            else:
+                out.append((i, None))
+            out += [(x, None) for x in after[k]]
+            if i.name in ('JF', 'JT', 'JEMPTY') and (k, k + 1) in edge:
+                out += [(x, None) for x in edge[(k, k + 1)]]
+        start[n] = len(out)
+        tstart = []
+        for (k, t) in tramp:
+            tstart.append(len(out))
+            out += [(x, None) for x in edge[(k, t)]]
+            out.append((Ins('JMP', [t]), 'orig'))
+        res = []
+        for idx, (i, tag) in enumerate(out):
+            if tag is None:
+                res.append(rename(i, lambda r: r, lambda t: start[t]))
+            elif tag == 'orig':
+                res.append(rename(i, lambda r: r, lambda t: start[t]))
+            else:
+                res.append(rename(i, lambda r: r, lambda t: tstart[tag[1]]))
+        self.code = res
+        if self.resume:
+            self.resume = (start[self.resume[0]], self.resume[1])
 
     # ---- 1. inlining
     def inline(self, by_index, inline_ok, sccs, kinds_of):
@@ -1698,6 +1846,33 @@ class Lowered:
                     state[t] = m
                     work.append(t)
         return state
+
+
+OWNED = (F.STK, F.TAB)
+
+
+def owned_kind(k):
+    """A value that is one object of its own: a sequence or table made in native code. It is placed
+    anywhere in the object memory and counted (bytecode_native: [p-24] its count), as the engine counts
+    its objects; a borrowed sequence (SEQK) is the lender's and is never counted here."""
+    return k in OWNED
+
+
+def consumed(i, K):
+    """The registers whose reference instruction i takes over (one per listed occurrence)."""
+    n, a = i.name, i.a
+    own = lambda rs: [r for r in rs if owned_kind(K.get(r))]
+    if n == 'MOVE':
+        return own([a[1]])
+    if n in ('CAT', 'PUSH', 'SETX'):
+        return own([a[1]])
+    if n == 'CALLF':                     # a sequence is handed over; a table is only lent (SEQK)
+        return [r for r in a[2] if K.get(r) == F.STK]
+    if n == 'CALLR':                     # the callee carries on with these very values
+        return own(a[2])
+    if n in ('RET', 'FPUSH'):
+        return own(a[0])
+    return []
 
 
 def loop_depth(code):

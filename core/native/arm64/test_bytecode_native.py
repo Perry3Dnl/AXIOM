@@ -197,6 +197,18 @@ class Checker:
         self.fails = 0
         self.count = {'pass': 0, 'beyond': 0, 'failure': 0, 'rejected': 0}
 
+    def memory_reuse(self):
+        import resource
+        src = ('mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\n'
+               'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(999, g) % 7)')
+        before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        if not self.run('memory-reuse', src, 'f(99999)', 0):
+            return False
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss     # KiB, the largest child so far
+        if peak > max(before, 300 * 1024):
+            return self.bad('memory-reuse', f'a child reached {peak // 1024} MiB: objects are not reused')
+        return True
+
     def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
         p = self.work / 'p.axc'
         p.write_text(src + '\n' + (main or f'main = >Out enc(Dec, {expr})') + '\n', encoding='utf-8')
@@ -302,18 +314,22 @@ def main(argv):
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
                 print(f'PASS {name}')
-        # the shape passes rely on: the segment fold of the sieve gives its garbage back each turn
-        sieve = (ROOT / 'benchmarks' / 'segmented-sieve' / 'solver.axc').read_text(encoding='utf-8')
-        for expr in ('segbytes(1000, 16)', 'segbits(1000, 1)'):
-            (Path(d) / 'shape.axc').write_text(sieve + f'\nmain = >Out enc(Dec, {expr})\n', encoding='utf-8')
-            subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(Path(d) / 'shape.axc'), '-o',
-                            str(Path(d) / 'shape.axiom')], check=True, capture_output=True)
-            comp = bytecode_native.Compiler((Path(d) / 'shape.axiom').read_bytes())
-            comp.compile()
-            if any(i.name == 'COMPACT' for fn in comp.funcs.values() for i in fn.code):
-                print(f'PASS shape-compact {expr}')
-            else:
-                ch.bad('shape-compact', f'{expr}: no COMPACT in the lowered code')
+        # memory is given back: lists made and dropped in a loop reuse the same objects. 800 MB are made
+        # in all; with every object freed at its last use the process stays small.
+        if ch.memory_reuse():
+            print('PASS memory-reuse')
+        # no fixed amount of memory: with 64 KiB chunks, live lists and tables take many new chunks
+        keep = bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES
+        bytecode_native.ARENA_BYTES = bytecode_native.CHUNK_BYTES = 1 << 16
+        try:
+            for name, src, expr in (
+                    ('memory-chunks-table', 'f(n:N) : I = (t = [k * 3 | k <- 0..n]; t[n] + t[n // 2] + len(t))', 'f(4000000)'),
+                    ('memory-chunks-lists', 'g(n:N) : I = (xs = fold([0], 1..n, (o, k) -> o ++ [k]); ys = fold([1], 1..n, (o, k) -> o ++ [o[k - 1] + k]); xs[n] + ys[n] + len(xs))', 'g(30000)'),
+                    ('memory-chunks-reuse', 'mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\nf(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(9999, g) % 7)', 'f(3000)')):
+                if ch.run(name, src, expr, 0):
+                    print(f'PASS {name}')
+        finally:
+            bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES = keep
         for name, src, main_, stdin, want in INPUTS:
             if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
