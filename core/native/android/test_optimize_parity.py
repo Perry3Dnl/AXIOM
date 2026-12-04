@@ -72,6 +72,31 @@ loop(n:I) = fold(0, 0..n, (s, i) -> s + chain3(i))
 """, [("seven", 1, 2, 3, 4, 5, 6, 7), ("seven", -1, -2, -3, -4, -5, -6, -7), ("temps", 0), ("temps", 99),
       ("chain3", 5), ("chain3", -5), ("loop", 20), ("loop", 0)]),
 
+    "conditions": ("""
+lim() = 9223372036854775807
+three() = 3
+inc(a:I) = a + 1
+dec(a:I) = a - 1
+add4095(a:I) = a + 4095
+sub4096(a:I) = a - 4096
+left(a:I) = 5 - a
+cmpk(a:I) = (a < three()) + (3 >= a)*2 + (a == 0)*4 + (a != 4095)*8 + (lim() > a)*16 + (a <= -1)*32
+tick(v:I) = (s=native_set(2, native_get(2) + 1); v)
+pick(a:I, b:I) = a < b and tick(b) > 0 ? true -> 1 | false -> 2
+anyof(a:I, b:I) = a == 0 or 10 // b > 2 ? true -> a | false -> b
+nots(a:I) = not (a > 5 or a < 0) ? false -> 7 | true -> 8
+wild(a:I) = a > 2 ? true -> 1 | _ -> 0
+order(a:I) = (a > 1 and a < 9) or not (a != 20) ? true -> tick(a) | false -> tick(0 - a)
+""", [("inc", a) for a in (0, -1, 9223372036854775806, 9223372036854775807)] +
+        [("dec", a) for a in (0, -9223372036854775807, -9223372036854775808)] +
+        [("add4095", a) for a in (0, 9223372036854771712, 9223372036854771713)] +
+        [("sub4096", a) for a in (4096, -9223372036854771712, -9223372036854771713)] +
+        [("left", a) for a in (0, -9223372036854775803, -9223372036854775804)] +
+        [("cmpk", a) for a in (-5, -1, 0, 2, 3, 4, 4095, 9223372036854775807)] +
+        [("pick", 1, 2), ("pick", 2, 1), ("pick", 1, -3), ("anyof", 0, 0), ("anyof", 1, 0), ("anyof", 1, 3),
+         ("anyof", 1, 5), ("nots", 3), ("nots", 6), ("nots", -1), ("wild", 2), ("wild", 3)] +
+        [("order", a) for a in (0, 1, 2, 8, 9, 20, 21)]),
+
     "faults": ("""
 lim() = 9223372036854775807
 over(a:I) = lim() + a
@@ -87,6 +112,12 @@ def build(src, optimize, words):
     backend.OPTIMIZE = optimize
     backend.BUFFER_WORDS = words
     m = Machine(src + UI)
+    # Machine writes the whole file image, whose trailing section table lands on the buffer
+    # (DATA+8192 onward). The Android loader maps only the segment's filesz and zero-fills the
+    # rest, so a device starts with a zero buffer; do the same, or the initial contents would
+    # depend on the code size (which is exactly what the optimizer changes).
+    if words:
+        m.uc.mem_write(BASE + m.c.labels["buffer"], bytes(8 * words))
     m.uc.hook_del(m.code_hook)   # only the return sentinel and platform stubs need Python
     m.uc.hook_add(UC_HOOK_CODE, m.step, begin=0x4000000, end=0x4000000)
     m.uc.hook_add(UC_HOOK_CODE, m.step, begin=0x5000000, end=0x5000fff)

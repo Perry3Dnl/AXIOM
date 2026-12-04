@@ -393,6 +393,57 @@ class ScalarCompiler:
                     self.constants[name]=d.body[0].expr
     def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
+    # Operand-aware lowering (OPTIMIZE only). A leaf is a value that loads into any register
+    # without running code: a named slot, a literal or an inlined literal constant. Leaves
+    # cannot fault or have effects, so loading them out of source order is unobservable.
+    def leaf(self,n,env):
+        if not OPTIMIZE: return None
+        if n.kind=="call" and n.fn in self.constants and not n.args: n=self.constants[n.fn]
+        if n.kind=="name" and n.name in env: return ("slot",env[n.name])
+        if n.kind in ("int","bool","char"):
+            v=ord(n.value) if n.kind=="char" else int(n.value); require(-(1<<63)<=v<(1<<63),"int64 literal"); return ("imm",v)
+        return None
+    def load(self,r,lf):
+        if lf[0]=="slot": self.c.ld(r,31,lf[1])
+        else: self.c.mov(r,lf[1])
+    def operands(self,a,b,env):
+        """a in x9, b in x10 (b may stay an immediate 0..4095: returned instead of loaded)."""
+        c=self.c; la,lb=self.leaf(a,env),self.leaf(b,env)
+        if lb is not None:
+            if la is not None: self.load(9,la)
+            else: self.expr(a,env); c.reg(9,0)
+            if lb[0]=="imm" and 0<=lb[1]<4096: return lb[1]
+            self.load(10,lb)
+        elif la is not None: self.expr(b,env); c.reg(10,0); self.load(9,la)
+        else: self.expr(a,env); t=self.save(); self.expr(b,env); c.reg(10,0); c.ld(9,31,t)
+        return None
+    def boolarms(self,n):
+        """(body if true, body if false) for a match on a boolean condition with true/false/_ arms
+        (first match wins, as in the general lowering); None when the shape differs."""
+        if n.subject.kind not in ("cmp","and","or","not"): return None
+        arms={}
+        for pat,body,_ in n.arms:
+            if pat[0]=="any": arms.setdefault(True,body); arms.setdefault(False,body); break
+            if pat[0]!="lit" or not isinstance(pat[1],bool): return None
+            arms.setdefault(pat[1],body)
+        return (arms[True],arms[False]) if len(arms)==2 else None
+    def jump(self,n,env,label,when):
+        """Branch to label when the boolean n equals when; fall through otherwise. Evaluates
+        exactly what the value lowering evaluates (and/or short-circuit the same way)."""
+        c=self.c; k=n.kind
+        if k=="cmp":
+            imm=self.operands(n.a,n.b,env)
+            if imm is None: c.cmp(9,10)
+            else: c.cmpi(9,imm)
+            cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[n.op]
+            c.branch(label,"cond",cond if when else cond^1)
+        elif k=="not": self.jump(n.a,env,label,not when)
+        elif k in ("and","or"):
+            if (k=="and")!=when: self.jump(n.a,env,label,when); self.jump(n.b,env,label,when)
+            else: skip=c.unique(); self.jump(n.a,env,skip,not when); self.jump(n.b,env,label,when); c.mark(skip)
+        elif k=="bool":
+            if (n.value in (True,"true"))==when: c.branch(label)
+        else: self.expr(n,env); c.branch(label,"nonzero" if when else "zero",0)
     def body(self,items,env):
         env=env.copy(); result=None
         for it in items:
@@ -410,8 +461,22 @@ class ScalarCompiler:
         elif k=="name":
             require(n.name in env,"unknown value "+n.name); c.ld(0,31,env[n.name])
         elif k=="block": self.body(n.items,env)
+        elif OPTIMIZE and k=="cmp":
+            imm=self.operands(n.a,n.b,env)
+            if imm is None: c.cmp(9,10)
+            else: c.cmpi(9,imm)
+            cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[n.op]
+            c.emit(0x9a9f07e0|((cond^1)<<12))   # cset x0,cond
         elif k in ("bin","cmp"):
-            self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
+            if OPTIMIZE:
+                imm=self.operands(n.a,n.b,env)
+                if imm is not None:
+                    if n.op in ("+","-"):   # adds/subs x0,x9,#imm then the same overflow check
+                        c.emit((0xb1000000 if n.op=="+" else 0xf1000000)|(imm<<10)|(9<<5)); c.branch("native_fault","cond",6)
+                        return
+                    c.mov(10,imm)
+            else:
+                self.expr(n.a,env); a=self.save(); self.expr(n.b,env); c.reg(10,0); c.ld(9,31,a)
             op=n.op
             if op in ("+","-"):
                 c.emit((0xab000000 if op=="+" else 0xeb000000)|(10<<16)|(9<<5)); c.branch("native_fault","cond",6)
@@ -435,6 +500,10 @@ class ScalarCompiler:
             end=c.unique(); self.expr(n.a,env); c.branch(end,"zero" if k=="and" else "nonzero",0); self.expr(n.b,env); c.mark(end)
         elif k=="not":
             self.expr(n.a,env); yes,end=c.unique(),c.unique(); c.branch(yes,"zero",0); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)
+        elif k=="match" and OPTIMIZE and self.boolarms(n):
+            yes,no=self.boolarms(n); other,end=c.unique(),c.unique()
+            self.jump(n.subject,env,other,False); self.expr(yes,env); c.branch(end)
+            c.mark(other); self.expr(no,env); c.mark(end)
         elif k=="match":
             self.expr(n.subject,env); subject=self.save(); end=c.unique(); exhaustive=False
             for pat,body,_ in n.arms:
