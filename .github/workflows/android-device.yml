@@ -77,3 +77,33 @@ jobs:
           path: |
             logcat.txt
             emulator.log
+  publish:
+    # A dispatch publishes the exact APK that just passed the emulator checks as a direct download.
+    needs: device
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-device-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-device-apk
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-device.apk release/AXIOM-Device.apk
+          (cd release && sha256sum AXIOM-Device.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Device demo, developer preview: motion sensor, the screen turning with the phone, a launch counter kept in an app file, and GPS (asks for location permission). AXIOM compiled directly to ARM64 machine code; no interpreter, no app Java or C.
+
+          Install AXIOM-Device.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Device" before installing a newer build.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-Device.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --title "AXIOM Device demo preview" --prerelease --notes-file release/NOTES.md
