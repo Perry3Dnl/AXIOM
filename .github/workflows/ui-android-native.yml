@@ -8,14 +8,21 @@ on:
       - 'compiler/axc_parse.py'
       - '.github/workflows/ui-android-native.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: replace the public preview release with this run's APK
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: native-android-${{ github.ref }}
+  group: native-android-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
   cancel-in-progress: true
 jobs:
   host:
-    # Cheap host checks on every matching PR; no SDK, emulator or artifacts.
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -28,8 +35,8 @@ jobs:
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
   native:
-    # Packaging and emulator: dispatch, or a PR labelled 'platform' (see docs/CI.md).
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'platform')
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -100,8 +107,8 @@ jobs:
   publish:
     # A direct public download of the exact APK that just passed the emulator checks.
     needs: native
-    # Public preview release: only when someone asks for it.
-    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch'
+    # Public preview release: only from a dispatch with publish ticked.
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

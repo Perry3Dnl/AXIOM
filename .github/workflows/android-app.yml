@@ -14,11 +14,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
   cancel-in-progress: true
 jobs:
   host:
-    # Cheap host checks on every matching PR; no SDK, emulator or artifacts.
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,8 +28,8 @@ jobs:
       - name: Compile portable example bytecode
         run: python3 tools/build_android_assets.py
   apk:
-    # Packaging and emulator: dispatch, or a PR labelled 'platform' (see docs/CI.md).
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'platform')
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
