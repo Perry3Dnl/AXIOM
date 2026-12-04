@@ -47,6 +47,9 @@ def main(out):
     print('proof', m.load(6), m.load(5), 'exact' if m.load(7) == 1 else 'DRIFT', frames, 'frames', round(time.time() - t, 1), 's')
     assert m.load(6) == 4 and m.load(5) == 1000 and m.load(7) == 1
     m.png(out / 'proof.png')
+    # long numbers (a slow phone, huge counts) never draw past the frame's edge
+    m.store(8, 98765432100); m.store(5, 123456789012); m.call('ui_frame')
+    m.store(5, 1000); m.store(8, 4321000); m.call('ui_frame'); m.png(out / 'proof-ms.png')
     tap(160, 237); print('bench gates', m.load(10), 'us/gate (unicorn clock)', m.load(9)); assert m.load(10) == 58
     m.png(out / 'bench.png')
     # teleport has measurements: the proof says it has no inverse

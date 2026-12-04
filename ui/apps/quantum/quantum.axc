@@ -120,7 +120,8 @@ draw_glyph(c:I,x:I,y:I,colour:I) =
 pen(y:I,colour:I) =
   a=native_store(24,y); b=native_store(25,colour);
   0
-ch(x:I,c:I) = c==0 ? true -> x | false -> (g=draw_glyph(c,x,native_load(24),native_load(25)); x+6)
+# Characters that would cross the frame's right edge are left out (a fill outside the frame is a fault).
+ch(x:I,c:I) = c==0 ? true -> x | false -> (x>175 ? true -> x+6 | false -> (g=draw_glyph(c,x,native_load(24),native_load(25)); x+6))
 t6(x:I,a:I,b:I,c:I,d:I,e:I,f:I) = ch(ch(ch(ch(ch(ch(x,a),b),c),d),e),f)
 pow10(n:I) = fold(1,1..n,(p,_) -> p*10)
 ndigits(n:I) = fold(1,1..18,(d,i) -> n>=pow10(i) ? true -> i+1 | false -> d)
@@ -351,7 +352,7 @@ draw_proof() =
     _ -> (
       done=st==4 and native_load(7)==1 ? true -> pen(276,accent()) | false -> 0;
       a=num(4,native_load(5),1); b=ch(a,'/'); c=num(b,1000,1);
-      d=t6(c,' ','T','R','I','P','S');
+      d=t6(c,' ',0,0,0,0,0);
       e=native_load(7)==1 ? true -> t6(ch(d,' '),'E','X','A','C','T','!') | false -> (r=pen(276,danger()); t6(ch(d,' '),'D','R','I','F','T','!'));
       st==4 ? true -> t6(num(ch(e,' '),native_load(8)//1000,1),' ','M','S',0,0,0) | false -> e)
 draw_bench() =
