@@ -11,7 +11,7 @@ compiler that compiles itself.
 
 | Part | Language | What it does | Replaced by |
 |---|---|---|---|
-| `compiler/axc_parse.py` | Python | lexer and parser | axs lexer/parser (stage 0 has a subset) |
+| `compiler/axc_parse.py` | Python | lexer and parser | axs lexer/parser (covers the language axs is written in) |
 | `compiler/axc.py`, `axc_modules.py`, `axc_registry.py` | Python | checker (domains, failures, effects, linear facts, recursion measures, match coverage), modules, bytecode | axs checker (stage 4) |
 | `compiler/axfacts.py` | Python | proven value facts for native code | axs facts (stage 5) |
 | `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py` | Python | bytecode to ARM64 ELF, optimizer | axs code generator (stage 0 started) |
@@ -30,30 +30,23 @@ A compiler written in AXIOM has to be run by something the first time. That is t
 that the compiler runs as its own native executable and compiles itself; the Python and C tools then
 only serve as an independent cross-check until they are retired.
 
-**Stage 0 (this PR): AXIOM writes machine code.** `axs.axc` reads AXIOM source and writes an AArch64
-Linux executable, every byte decided in AXIOM: lexer, parser, code generator, runtime routines
-(decimal output, Euclidean division, buffered writes) and the ELF header. It runs on the engine today.
-It compiles the integer subset: definitions over N, I, U8 and B, bindings, need, blocks, matches,
-and / or / not, comparisons, + - * // %, band / bor / xor, as N / as U8, calls and recursion, and a
-main of `>Out` statements built from text literals, `enc(Dec, …)` and `enc(BoolText, …)`.
-Everything else is refused with a message and a line:column.
-One language addition makes it possible: `>File[path] bytes` writes raw bytes (`>Out` too).
+**Stage 0: AXIOM writes machine code.** Done. `axs.axc` reads AXIOM source and writes an AArch64 Linux
+executable, every byte decided in AXIOM: lexer, parser, code generator, runtime routines and the ELF
+header. One language addition made it possible: `>File[path] bytes` writes raw bytes (`>Out` too).
 
-**Stage 1: the rest of the integer language.** Records (as separate machine values, as
-bytecode_native does), `until` and `fold` with function values, ranges, `shl` / `shr`, `bitlen`,
-`isqrt`, `powmod`, failure arms (`e ? !F -> …`), `>Out` of computed Text in any function.
+**Stages 1 and 2: the language axs is written in.** Done. Records, sequences, Text and Bytes; list
+literals and comprehensions (generators over sequences and ranges, conditions); `++`, indexing, `len`,
+`slice`, `==` on any values; `fold`, `until`, `scan`, `grow`, `scatter` with function values written in
+place; text-literal match arms; `enc`/`dec` with Dec, Utf8 and BoolText; `@In.line`, `@File[path]`,
+`>Out`, `>File[path]` as Linux system calls. A program that uses something else is refused with a
+message and a line:column (for example a function value stored in a name).
 
-**Stage 2: sequences, Text and Bytes.** A memory runtime that axs writes in machine code: sequences
-with an owner (a sequence used once is changed in place, a shared one is copied; the ownership is
-proven, not counted at run time where the proof exists), `++`, indexing, `slice`, comprehensions,
-`scan`, `grow`, `scatter`, `split`, `enc(Utf8, …)`, `dec(Dec, …)`, `@In.line`, `@File[…]` and
-`>File[…]` as Linux system calls. This is exactly the part of AXIOM that axs itself is written in.
-
-**Stage 3: the fixed point.** The engine runs axs on its own source once and writes `axs1`, a native
-executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. `axs2` and `axs3`
-must be identical, byte for byte. From then on compiling AXIOM needs no Python and no C: the seed is
-the committed `axs` executable plus its source, and anyone can rebuild the seed from the source with
-the engine and get the same bytes (the engine is only needed to check that, not to build).
+**Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
+a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
+are the same bytes, and the native axs writes the same executable as the engine-run axs for every test
+program (test_axs.py checks both). From here compiling AXIOM (the part axs covers) needs no Python and
+no C: the engine is only needed to build the first `axs1`, or to check that anyone rebuilding from the
+source gets the same bytes. Under qemu on x86-64, axs1 compiles its own 1,040 lines in about 2 seconds.
 
 **Stage 4: the checker in AXIOM.** Domains, failures and effects, linear facts (Fourier–Motzkin),
 recursion measures, match coverage, modules with pinned full names. Until then axc.py stays the gate
@@ -77,22 +70,23 @@ layer, continuing the native Android UI work); an x86-64 Linux code generator. T
 hosts are retired, and the reference for tests becomes cross-stage parity, the manual's derived
 examples and independent oracles.
 
-## Running stage 0
+## Running axs
 
 ```
 make -C axiom_adapter axiom-host
-python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom
-printf 'prog.axc\nprog.elf\n' | axiom_adapter/axiom-host axs.axiom
-chmod +x prog.elf && ./prog.elf          # on ARM64 Linux, or: qemu-aarch64 ./prog.elf
-python3 core/native/self/test_axs.py     # every program against the interpreter (qemu on x86-64)
+python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # the checker (stage 4 retires it)
+printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
+chmod +x axs1
+printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
+python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
 ```
 
-Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Range of `as N` or a
-parameter domain, !Io on output); 3 the exact result is beyond 64 bits, or the call or value stack
+Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Oob, !Range, !Parse,
+!Io, !Empty, !Bound); 3 the exact result is beyond 63 bits, or the call stack, value stack or memory
 is full (the interpreter computes it). A `>Out` writes only once its whole text is computed, so a
 failure in the middle never prints half a line.
 
-## How axs works (stage 0)
+## How axs works
 
 - **Lexer**: `grow` over the source bytes, one token per step (kind, byte range, value).
 - **Parser**: recursive descent straight into a flat list of stack instructions per definition: no
@@ -100,11 +94,19 @@ failure in the middle never prints half a line.
   instructions too (ERR with a token and a message), so parsing never needs exceptions. Every parse
   function takes a depth allowance as its first argument; it goes down by one per nested call, which
   is the measure that proves the parser terminates (manual §8).
-- **Machine code**: each instruction kind has a fixed number of machine words, so `scan` gives every
-  instruction's address before any word is written, and labels resolve in one `scatter`. Values live
-  on a value stack (x28) beside the call stack; a definition's names are slots in its frame (x27).
-- **Image**: ELF header, program headers (code+data read/execute, 64 MiB writable memory without file
-  bytes, stack), then the words and the text data.
+- **Values**: one 64-bit word each. An integer v is 2v (so integers are 63-bit), a Boolean 0 or 2,
+  everything else a pointer to an object with its low bit set, so telling them apart is one bit test.
+- **Memory**: objects are reference counted, with free lists per power-of-two size. Ownership follows
+  the instructions: a value on the value stack or in a frame slot owns one reference, reading a name
+  takes a new reference, a name's last use moves it. A sequence with one owner grows in place, so
+  `xs ++ [x]` in a loop does not copy. Literals live in the data segment and are never freed.
+- **Prelude in AXIOM**: Dec and UTF-8 conversion, output, files and input lines are AXIOM source inside
+  axs (`prelude()`), compiled with the user's program. Only a few primitive routines are machine code
+  (raw system calls, allocation, copying).
+- **Machine code**: a small assembler in AXIOM (words, labels, branches); every item has a known size,
+  so `scan` gives every address before any word is written and labels resolve in one `scatter`.
+- **Image**: ELF header, program headers (code, data, 1.25 GiB of memory without file bytes, stack),
+  then the words and the data.
 
-Stage 0 keeps the code generator simple on purpose (stack machine, one instruction kind at a time). It
-is correct first; the register allocator and proofs of stage 5 make it fast.
+Stage 0 to 3 keep the code generator simple on purpose (stack machine, one instruction kind at a time).
+It is correct first; the register allocator and proofs of stage 5 make it fast.

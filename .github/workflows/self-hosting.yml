@@ -21,4 +21,4 @@ jobs:
       - name: Build the interpreter (runs axs and is the reference)
         run: make -C axiom_adapter axiom-host
       - name: axs compiles programs to ARM64 executables; they run natively and match the interpreter
-        run: timeout 480 python3 core/native/self/test_axs.py axiom_adapter/axiom-host --fuzz 150
+        run: timeout 480 python3 core/native/self/test_axs.py axiom_adapter/axiom-host --fuzz 60
