@@ -1,0 +1,272 @@
+# AXIOM exact quantum engine: a state-vector quantum computer that never rounds.
+#
+# Amplitudes live in Z[w], w = e^(i pi/4): every amplitude is a + b w + c w^2 + d w^3 with
+# integer a, b, c, d. H, X, Y, Z, S, S+, T, T+, any number of controls, SWAP and mid-circuit
+# measurement map such vectors to such vectors, so the whole gate set (Clifford+T, a universal
+# set) is computed exactly with 64-bit integers. The vector is kept up to a positive scale:
+# the probability of basis state x is |v_x|^2 / sum |v|^2, and both are exact numbers
+# p + q sqrt2 (p, q integers). Nothing is ever divided away, so nothing drifts.
+#
+# Instead of floats, the engine keeps numbers small by dividing the whole vector by 2 or by
+# sqrt2 whenever every coefficient allows it exactly (q_reduce). An H applied twice returns
+# the very same integers. If numbers would grow past what int64 holds safely (norm above
+# 2^50) a gate is refused (q_refused = 1) and the state is left as it was: never a wrong answer.
+#
+# Written in the native scalar profile of AXIOM, so direct.py (ARM64) and the x86-64 emitter
+# turn it into machine code with no runtime; every buffer access and every + - * is checked.
+#
+# A region is any block of native buffer words the program gives the engine (start r,
+# q_words(n) words), so a program can hold several quantum registers anywhere in its memory.
+#   r+0 qubits n          r+1 dimension 2^n       r+2 words owned        r+3 random state
+#   r+4 norm p            r+5 norm q (norm = p + q sqrt2, the sum of all |v_x|^2)
+#   r+6 operations done   r+7 1 when the last operation was refused
+#   r+8..23 classical bit of qubit t (-1 = not measured)   r+24..31 scratch
+#   r+32.. 4 words per basis state x: coefficients of 1, w, w^2, w^3
+# Basis state x has qubit t set when bit t of x is 1 (qubit 0 is the lowest bit).
+#
+# Operations for q_run (4 words each: kind, target, arg, control mask):
+#   1 H   2 X   3 Y   4 phase w^arg on |1> (arg 4 = Z, 2 = S, 6 = S+, 1 = T, 7 = T+)
+#   5 SWAP target with qubit arg   6 measure target   7 reset target to |0>
+# Every gate is applied only where all qubits in the control mask are 1.
+
+q_pow2(n:I) = fold(1,1..n,(p,_) -> p*2)
+q_words(n:I) = 32+4*q_pow2(n)
+q_limit() = 1125899906842624
+q_n(r:I) = native_load(r)
+q_dim(r:I) = native_load(r+1)
+q_norm_p(r:I) = native_load(r+4)
+q_norm_q(r:I) = native_load(r+5)
+q_ops(r:I) = native_load(r+6)
+q_refused(r:I) = native_load(r+7)
+q_cbit(r:I,t:I) = native_load(r+8+t)
+q_coef(r:I,x:I,e:I) = native_load(r+32+4*x+e)
+q_abs(v:I) = v<0 ? true -> 0-v | false -> v
+q_half(v:I) = v<0 ? true -> 0-((0-v)//2) | false -> v//2
+q_sdiv(v:I,k:I) = v<0 ? true -> 0-((0-v)//k) | false -> v//k
+q_bit(x:I,t:I) = band(shr(x,t),1)
+q_bitlen(v:I) = fold(0,0..62,(n,i) -> shr(v,i)>0 ? true -> i+1 | false -> n)
+q_put(r:I,x:I,a:I,b:I,c:I,d:I) =
+  at=r+32+4*x;
+  s0=native_store(at,a); s1=native_store(at+1,b); s2=native_store(at+2,c); s3=native_store(at+3,d);
+  0
+
+# |a + b w + c w^2 + d w^3|^2 = (a^2+b^2+c^2+d^2) + (ab - ad + cb + cd) sqrt2
+q_pp(a:I,b:I,c:I,d:I) = a*a+b*b+c*c+d*d
+q_pq(a:I,b:I,c:I,d:I) = a*b-a*d+c*b+c*d
+q_prob_p(r:I,x:I) = q_pp(q_coef(r,x,0),q_coef(r,x,1),q_coef(r,x,2),q_coef(r,x,3))
+q_prob_q(r:I,x:I) = q_pq(q_coef(r,x,0),q_coef(r,x,1),q_coef(r,x,2),q_coef(r,x,3))
+q_renorm(r:I) =
+  last=q_dim(r)-1;
+  p=fold(0,0..last,(s,x) -> s+q_prob_p(r,x));
+  q=fold(0,0..last,(s,x) -> s+q_prob_q(r,x));
+  a=native_store(r+4,p); b=native_store(r+5,q);
+  0
+
+# ---- Setting up a register -------------------------------------------------------------
+q_basis(r:I,x:I) =
+  x>=0 and x<q_dim(r) ? true -> (
+    z=fold(0,0..q_dim(r)-1,(_,i) -> q_put(r,i,0,0,0,0));
+    one=q_put(r,x,1,0,0,0);
+    a=native_store(r+4,1); b=native_store(r+5,0); c=native_store(r+7,0);
+    k=fold(0,0..q_n(r)-1,(_,t) -> native_store(r+8+t,0-1));
+    1
+  ) | false -> 0
+q_seed(r:I,s:I) = native_store(r+3,1+q_abs(s)%2147483646)
+q_init(r:I,n:I,words:I) =
+  n>=1 and n<=15 and words>=q_words(n) ? true -> (
+    a=native_store(r,n); b=native_store(r+1,q_pow2(n)); c=native_store(r+2,words);
+    d=q_seed(r,1); e=native_store(r+6,0);
+    k=fold(0,0..15,(_,t) -> native_store(r+8+t,0-1));
+    q_basis(r,0)
+  ) | false -> 0
+q_copy(r:I,to:I) =
+  q_words(q_n(r))<=native_load(to+2) ? true -> (
+    w=fold(0,0..q_words(q_n(r))-1,(_,i) -> i==2 ? true -> 0 | false -> native_store(to+i,native_load(r+i)));
+    1
+  ) | false -> 0
+# 1 when two registers hold exactly the same integers (same state, same scale).
+q_same(r:I,s:I) =
+  q_n(r)==q_n(s) ? true -> fold(1,0..4*q_dim(r)-1,(ok,i) -> ok==1 and native_load(r+32+i)==native_load(s+32+i) ? true -> 1 | false -> 0) | false -> 0
+
+# Park-Miller generator; the state stays in 1..2^31-2.
+q_random(r:I) =
+  s=native_load(r+3)*48271%2147483647;
+  k=native_store(r+3,s);
+  s-1
+
+# ---- Exact reduction: divide the whole vector by 2 or by sqrt2 when every coefficient allows --
+q_all_even(r:I) = fold(1,0..4*q_dim(r)-1,(ok,i) -> ok==1 and band(native_load(r+32+i),1)==0 ? true -> 1 | false -> 0)
+# v / sqrt2 = v sqrt2 / 2 and v sqrt2 = (b-d) + (a+c) w + (b+d) w^2 + (c-a) w^3: that needs a+c and b+d even.
+q_root2_divides(r:I) = fold(1,0..q_dim(r)-1,(ok,x) -> ok==1 and band(q_coef(r,x,0)+q_coef(r,x,2),1)==0 and band(q_coef(r,x,1)+q_coef(r,x,3),1)==0 ? true -> 1 | false -> 0)
+q_halve(r:I) = fold(0,0..4*q_dim(r)-1,(_,i) -> native_store(r+32+i,q_half(native_load(r+32+i))))
+q_root2(r:I,x:I) =
+  a=q_coef(r,x,0); b=q_coef(r,x,1); c=q_coef(r,x,2); d=q_coef(r,x,3);
+  q_put(r,x,b-d,a+c,b+d,c-a)
+q_unroot2(r:I,x:I) =
+  a=q_coef(r,x,0); b=q_coef(r,x,1); c=q_coef(r,x,2); d=q_coef(r,x,3);
+  q_put(r,x,q_half(b-d),q_half(a+c),q_half(b+d),q_half(c-a))
+q_reduce(r:I) =
+  fold(0,0..127,(done,_) -> done==1 ? true -> 1 | false -> (
+    q_all_even(r)==1 ? true -> (h=q_halve(r); 0) | false -> (
+      q_root2_divides(r)==1 ? true -> (h=fold(0,0..q_dim(r)-1,(_,x) -> q_unroot2(r,x)); 0) | false -> 1)))
+
+# ---- Gates -----------------------------------------------------------------------------
+# Coefficient e of w^m v: w^4 = -1, so the coefficient comes from e-m (mod 8), negated past w^3.
+q_src(r:I,x:I,m:I,e:I) =
+  j=(e-m+16)%8;
+  j<4 ? true -> q_coef(r,x,j) | false -> 0-q_coef(r,x,(e+4-m+16)%8)
+q_rot(r:I,x:I,m:I) =
+  a=q_src(r,x,m,0); b=q_src(r,x,m,1); c=q_src(r,x,m,2); d=q_src(r,x,m,3);
+  q_put(r,x,a,b,c,d)
+# One pair (i has the target 0, j = i with the target 1). H is kept unscaled: (x+y, x-y).
+q_pair(r:I,g:I,m:I,i:I,j:I) =
+  a=q_coef(r,i,0); b=q_coef(r,i,1); c=q_coef(r,i,2); d=q_coef(r,i,3);
+  e=q_coef(r,j,0); f=q_coef(r,j,1); k=q_coef(r,j,2); h=q_coef(r,j,3);
+  g ?
+    1 -> (u=q_put(r,i,a+e,b+f,c+k,d+h); q_put(r,j,a-e,b-f,c-k,d-h)) |
+    2 -> (u=q_put(r,i,e,f,k,h); q_put(r,j,a,b,c,d)) |
+    3 -> (u=q_put(r,i,k,h,0-e,0-f); q_put(r,j,0-c,0-d,a,b)) |
+    4 -> q_rot(r,j,m) |
+    _ -> 0
+q_refuse(r:I) =
+  a=native_store(r+7,1);
+  0
+q_done(r:I) =
+  a=native_store(r+7,0); b=native_store(r+6,q_ops(r)+1);
+  1
+# Apply gate g (1 H, 2 X, 3 Y, 4 phase w^m) to qubit t where every qubit in cm is 1.
+# An H with controls leaves the other states unscaled, so they are multiplied by sqrt2 to match.
+q_gate(r:I,g:I,t:I,m:I,cm:I) =
+  t>=0 and t<q_n(r) and g>=1 and g<=4 and m>=0 and m<=7 and cm>=0 and cm<q_dim(r) and q_norm_p(r)<=q_limit() ? true -> (
+    s=q_pow2(t);
+    band(cm,s)==0 ? true -> (
+      w=fold(0,0..q_dim(r)//2-1,(_,h) -> (
+        i=(h//s)*(s*2)+h%s;
+        band(i,cm)==cm ? true -> q_pair(r,g,m,i,i+s) | false -> (
+          g==1 ? true -> (u=q_root2(r,i); q_root2(r,i+s)) | false -> 0)
+      ));
+      settle=g==1 ? true -> (a=q_reduce(r); q_renorm(r)) | false -> 0;
+      q_done(r)
+    ) | false -> q_refuse(r)
+  ) | false -> q_refuse(r)
+# Swap qubits a and b where every qubit in cm is 1 (a Fredkin gate with one control).
+q_swap(r:I,a:I,b:I,cm:I) =
+  a>=0 and b>=0 and a<q_n(r) and b<q_n(r) and a!=b and cm>=0 and cm<q_dim(r) ? true -> (
+    sa=q_pow2(a); sb=q_pow2(b);
+    band(cm,sa)==0 and band(cm,sb)==0 ? true -> (
+      w=fold(0,0..q_dim(r)-1,(_,i) -> q_bit(i,a)==1 and q_bit(i,b)==0 and band(i,cm)==cm ? true -> (
+        j=i-sa+sb;
+        p0=q_coef(r,i,0); p1=q_coef(r,i,1); p2=q_coef(r,i,2); p3=q_coef(r,i,3);
+        u=q_put(r,i,q_coef(r,j,0),q_coef(r,j,1),q_coef(r,j,2),q_coef(r,j,3));
+        q_put(r,j,p0,p1,p2,p3)
+      ) | false -> 0);
+      q_done(r)
+    ) | false -> q_refuse(r)
+  ) | false -> q_refuse(r)
+
+# ---- Exact comparisons ----------------------------------------------------------------
+# sign(a^2 - 2 b^2) for 0 <= a, b < 2^62, with base-2^31 limbs so nothing overflows.
+q_sqcmp(a:I,b:I) =
+  B=2147483648;
+  ah=a//B; al=a%B; t0=al*al; a0=t0%B; t1=2*ah*al+t0//B; a1=t1%B; t2=ah*ah+t1//B; a2=t2%B; a3=t2//B;
+  bh=b//B; bl=b%B; u0=bl*bl; b0=u0%B; u1=2*bh*bl+u0//B; b1=u1%B; u2=bh*bh+u1//B; b2=u2%B; b3=u2//B;
+  d0=2*b0; e0=d0%B; d1=2*b1+d0//B; e1=d1%B; d2=2*b2+d1//B; e2=d2%B; e3=2*b3+d2//B;
+  a3!=e3 ? true -> (a3>e3 ? true -> 1 | false -> 0-1) | false -> (
+  a2!=e2 ? true -> (a2>e2 ? true -> 1 | false -> 0-1) | false -> (
+  a1!=e1 ? true -> (a1>e1 ? true -> 1 | false -> 0-1) | false -> (
+  a0!=e0 ? true -> (a0>e0 ? true -> 1 | false -> 0-1) | false -> 0)))
+# The exact sign of a + b sqrt2 (|a|, |b| < 2^62).
+q_sign(a:I,b:I) =
+  a>=0 and b>=0 ? true -> (a==0 and b==0 ? true -> 0 | false -> 1) | false -> (
+  a<=0 and b<=0 ? true -> 0-1 | false -> (
+  a>0 ? true -> q_sqcmp(a,0-b) | false -> 0-q_sqcmp(0-a,b)))
+# How many random bits a draw can use so that the comparison below stays inside int64.
+q_bits(r:I) =
+  k=61-q_bitlen(q_norm_p(r));
+  k>30 ? true -> 30 | false -> (k<8 ? true -> 8 | false -> k)
+# 1 when u / 2^bits < (cp + cq sqrt2) / norm, decided exactly (no rounding of sqrt2).
+q_below(r:I,u:I,bits:I,cp:I,cq:I) =
+  s=q_pow2(bits);
+  q_sign(s*cp-u*q_norm_p(r),s*cq-u*q_norm_q(r))>0 ? true -> 1 | false -> 0
+
+# ---- Measurement -----------------------------------------------------------------------
+# Measure qubit t: outcome 1 with probability |part with t=1|^2 / norm, exactly. The other part
+# is zeroed; the state stays exact (it is kept up to scale, so no square root is needed).
+q_measure(r:I,t:I) =
+  t>=0 and t<q_n(r) ? true -> (
+    last=q_dim(r)-1;
+    p1=fold(0,0..last,(s,x) -> q_bit(x,t)==1 ? true -> s+q_prob_p(r,x) | false -> s);
+    q1=fold(0,0..last,(s,x) -> q_bit(x,t)==1 ? true -> s+q_prob_q(r,x) | false -> s);
+    bits=q_bits(r);
+    u=q_random(r)//q_pow2(31-bits);
+    o=q_below(r,u,bits,p1,q1);
+    z=fold(0,0..last,(_,x) -> q_bit(x,t)!=o ? true -> q_put(r,x,0,0,0,0) | false -> 0);
+    a=q_reduce(r); b=q_renorm(r);
+    c=native_store(r+8+t,o); d=q_done(r);
+    o
+  ) | false -> 0-1+q_refuse(r)
+# One shot without collapsing: walk the exact cumulative distribution.
+q_sample(r:I) =
+  bits=q_bits(r);
+  u=q_random(r)//q_pow2(31-bits);
+  a=native_store(r+24,0-1); b=native_store(r+25,0); c=native_store(r+26,0);
+  w=fold(0,0..q_dim(r)-1,(_,x) -> native_load(r+24)>=0 ? true -> 0 | false -> (
+    cp=native_load(r+25)+q_prob_p(r,x); cq=native_load(r+26)+q_prob_q(r,x);
+    s1=native_store(r+25,cp); s2=native_store(r+26,cq);
+    q_below(r,u,bits,cp,cq)==1 ? true -> native_store(r+24,x) | false -> 0));
+  found=native_load(r+24);
+  found<0 ? true -> q_dim(r)-1 | false -> found
+q_measure_all(r:I) = fold(0,0..q_n(r)-1,(x,t) -> x+q_measure(r,t)*q_pow2(t))
+
+# ---- Programs --------------------------------------------------------------------------
+q_op(r:I,at:I) =
+  kind=native_load(at); t=native_load(at+1); a=native_load(at+2); cm=native_load(at+3);
+  kind ?
+    1 -> q_gate(r,1,t,0,cm) |
+    2 -> q_gate(r,2,t,0,cm) |
+    3 -> q_gate(r,3,t,0,cm) |
+    4 -> q_gate(r,4,t,a,cm) |
+    5 -> q_swap(r,t,a,cm) |
+    6 -> (q_measure(r,t)>=0 ? true -> 1 | false -> 0) |
+    7 -> (q_measure(r,t)==1 ? true -> q_gate(r,2,t,0,0) | false -> (q_refused(r)==1 ? true -> 0 | false -> 1)) |
+    _ -> q_refuse(r)
+# The inverse of one operation; measurement and reset have none.
+q_op_inverse(r:I,at:I) =
+  kind=native_load(at); t=native_load(at+1); a=native_load(at+2); cm=native_load(at+3);
+  kind ?
+    4 -> q_gate(r,4,t,(8-a%8)%8,cm) |
+    5 -> q_swap(r,t,a,cm) |
+    _ -> (kind>=1 and kind<=3 ? true -> q_gate(r,kind,t,0,cm) | false -> q_refuse(r))
+# Run len operations stored at prog (4 words each). Returns how many ran; it stops at a refusal.
+q_run(r:I,prog:I,len:I) = fold(0,0..len-1,(done,k) -> done<k ? true -> done | false -> done+q_op(r,prog+4*k))
+# Run the inverse program (last operation first, each inverted).
+q_run_inverse(r:I,prog:I,len:I) = fold(0,0..len-1,(done,k) -> done<k ? true -> done | false -> done+q_op_inverse(r,prog+4*(len-1-k)))
+q_reversible(prog:I,len:I) = fold(1,0..len-1,(ok,k) -> native_load(prog+4*k)>=6 ? true -> 0 | false -> ok)
+
+# ---- Reading the state -----------------------------------------------------------------
+# Probability of x in millionths (rounded down), for display; the exact value is q_prob_p/q over q_norm_p/q.
+q_shift(v:I,s:I) = v<0 ? true -> 0-shr(0-v,s) | false -> shr(v,s)
+q_scale(v:I,l:I) = l>30 ? true -> q_shift(v,l-30) | false -> v*q_pow2(30-l)
+q_ppm(r:I,x:I) =
+  l=q_bitlen(q_norm_p(r));
+  top=q_scale(q_prob_p(r,x),l)*1000000+q_scale(q_prob_q(r,x),l)*1414214;
+  den=(q_scale(q_norm_p(r),l)*1000000+q_scale(q_norm_q(r),l)*1414214)//1000000;
+  top<=0 ? true -> 0 | false -> (top//den>1000000 ? true -> 1000000 | false -> top//den)
+q_gcd(r:I,a:I,b:I) =
+  s=native_store(r+27,q_abs(a)); t=native_store(r+28,q_abs(b));
+  w=fold(0,0..92,(_,i) -> native_load(r+28)==0 ? true -> 0 | false -> (
+    m=native_load(r+27)%native_load(r+28); u=native_store(r+27,native_load(r+28)); native_store(r+28,m)));
+  native_load(r+27)
+# Exact probability of x as (a + b sqrt2) / c in lowest terms: part 0 = a, 1 = b, 2 = c;
+# part 3 = 1 when it fits (0 when the numbers are too large to rationalise in int64).
+q_exact(r:I,x:I,part:I) =
+  p=q_prob_p(r,x); q=q_prob_q(r,x); P=q_norm_p(r); Q=q_norm_q(r);
+  fits=P<1073741824;
+  fits ? true -> (
+    a=Q==0 ? true -> p | false -> p*P-2*q*Q;
+    b=Q==0 ? true -> q | false -> q*P-p*Q;
+    c=Q==0 ? true -> P | false -> P*P-2*Q*Q;
+    g=q_gcd(r,q_gcd(r,a,b),c);
+    k=g==0 ? true -> 1 | false -> g;
+    part ? 0 -> q_sdiv(a,k) | 1 -> q_sdiv(b,k) | 2 -> c//k | _ -> 1
+  ) | false -> (part==3 ? true -> 0 | false -> 0)
