@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.pull_request.labels.*.name, 'device')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -47,6 +48,7 @@ jobs:
             core/native/arm64/out/single-point-syscalls.txt
             core/native/arm64/out/single-point-elf.txt
   native-arm64:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.pull_request.labels.*.name, 'device')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 12
     steps:

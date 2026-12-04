@@ -530,6 +530,8 @@ def compile_source(source):
 def manifest(uses,package,label,debuggable=False):
     """AndroidManifest.xml for a native AXIOM app. An app that reads the screen (@Screen) turns with
     the device; otherwise it stays portrait, as it cannot adapt."""
+    from html import escape
+    package,label=escape(package,quote=True),escape(label,quote=True)
     turn="fullSensor" if "@Screen" in uses else "portrait"
     debug=' android:debuggable="true"' if debuggable else ""
     return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1" android:versionName="0.3-native-preview">\n'

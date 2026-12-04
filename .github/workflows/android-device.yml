@@ -3,7 +3,7 @@ name: AXIOM device interface on Android
 # (python3 -m unittest discover -s core/native/android).
 on:
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   device:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'device'
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'device') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'device'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -63,12 +63,10 @@ jobs:
           timeout 10 adb logcat -d > logcat.txt || true
           grep -iE 'axiom|linker|NativeActivity|FATAL|sensor' logcat.txt | tail -150 || true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
-          name: axiom-device-android
+          name: axiom-device-diagnostics
           retention-days: 2
           path: |
-            axiom-device.apk
-            device-*.png
             logcat.txt
             emulator.log

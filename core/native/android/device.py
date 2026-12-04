@@ -52,6 +52,7 @@ def files(uses): return bool(uses&{"@File",">File"})
 OPENAT,CLOSE,PREAD,PWRITE,FSTAT,UNLINKAT,GETDENTS,MKDIRAT=56,57,67,68,80,35,61,34
 AT_FDCWD=-100
 O_RDONLY,O_RDWR,O_CREAT,O_DIRECTORY,O_CLOEXEC=0,2,0o100,0o40000,0o2000000
+O_NOFOLLOW,O_NONBLOCK=0o400000,0o4000
 
 def strb_post(c,t,n,step=1): c.emit(0x38000400|((step&511)<<12)|(n<<5)|t)
 def ldrb_post(c,t,n,step=1): c.emit(0x38400400|((step&511)<<12)|(n<<5)|t)
@@ -64,6 +65,9 @@ def table(c,label,data):
 def check_index(c,r,limit):
     """Fault unless 0 <= x(r) <= limit (one unsigned compare also rejects negatives)."""
     c.mov(10,limit); c.cmp(r,10); c.branch("native_fault","cond",8)
+def check_kind(c):
+    # Kind 0 is not a sensor. The unsigned check rejects it and negatives.
+    c.imm(9,0,1,True); check_index(c,9,SENSOR_KINDS-2)
 
 def on_create(c,uses,d):
     """Main thread, before ui_init and before the render thread starts. x19 = state, x20 = activity."""
@@ -148,16 +152,19 @@ def emit(c,uses,d):
         c.mark(nxt); c.imm(21,21,1); c.cmpi(21,SENSOR_KINDS); c.branch(kinds,"cond",11)
         c.mark(out); c.leave()
         # device_sensor_on(kind, hz): ask for kind at hz (1..200) or off (0). 1 = the device has it.
-        c.mark("device_sensor_on"); check_index(c,0,SENSOR_KINDS-1); check_index(c,1,200)
+        c.mark("device_sensor_on"); check_kind(c); check_index(c,1,200)
         global_(c,9); c.mov(10,SENSOR_SIZE); c.op("mul",10,0,10); c.op("add",9,9,10); c.imm(9,9,SENSOR)
         absent=c.unique(); c.ld(10,9,S_SENSOR); c.branch(absent,"zero",10)
         c.mov(11,0); z=c.unique(); c.branch(z,"zero",1); c.mov(11,1000000); c.op("udiv",11,11,1); c.mark(z)
         c.imm(10,9,S_WANTED); stlr(c,11,10); c.mov(0,1); c.emit(0xd65f03c0)
         c.mark(absent); c.mov(0,0); c.emit(0xd65f03c0)
         # device_sensor(kind, axis): axis 0..3 = newest value in millionths, 4 = events received.
-        c.mark("device_sensor"); check_index(c,0,SENSOR_KINDS-1); check_index(c,1,4)
+        c.mark("device_sensor"); check_kind(c); check_index(c,1,4)
         global_(c,9); c.mov(10,SENSOR_SIZE); c.op("mul",10,0,10); c.op("add",9,9,10); c.imm(9,9,SENSOR)
         count=c.unique(); c.cmpi(1,4); c.branch(count,"cond",0)
+        # Acquire the writer's publication before reading a value on the render
+        # thread. Different calls may still see different sensor events.
+        c.imm(11,9,S_COUNT); ldar(c,12,11)
         c.mov(10,8); c.op("mul",10,1,10); c.op("add",9,9,10); c.ld(0,9,S_VALUES); c.emit(0xd65f03c0)
         c.mark(count); c.imm(9,9,S_COUNT); ldar(c,0,9); c.emit(0xd65f03c0)
     if "@Screen" in uses:
@@ -187,13 +194,22 @@ def emit(c,uses,d):
         def opened(flags,missing):
             """x0 = file number (checked). Opens it; x20 = fd. Branches to missing on failure."""
             c.reg(21,0); global_(c); c.ld(9,19,PATHLEN); c.branch(missing,"zero",9)
-            c.reg(0,21); c.call("file_path"); c.reg(1,0); c.mov(0,AT_FDCWD); c.mov(2,flags|O_CLOEXEC); c.mov(3,0o600)
+            c.reg(0,21); c.call("file_path"); c.reg(1,0); c.mov(0,AT_FDCWD); c.mov(2,flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK); c.mov(3,0o600)
             syscall(c,OPENAT); c.cmpi(0,0); c.branch(missing,"cond",11); c.reg(20,0)
+            # A numbered entry must be a regular file. O_NOFOLLOW prevents a
+            # symlink from escaping app storage; O_NONBLOCK prevents FIFO opens
+            # from hanging before fstat can reject them. Keep caller data at
+            # SP+96 intact (device_file_write stores its value there).
+            bad,ok=c.unique(),c.unique()
+            c.reg(0,20); c.imm(1,31,112); syscall(c,FSTAT); c.branch(bad,"nonzero",0)
+            c.ld(9,31,128,w=True); c.mov(10,0o170000); c.op("and",9,9,10)
+            c.mov(10,0o100000); c.cmp(9,10); c.branch(ok,"cond",0)
+            c.mark(bad); c.reg(0,20); syscall(c,CLOSE); c.branch(missing); c.mark(ok)
         def close(): c.reg(0,20); syscall(c,CLOSE)
         # device_file_size(f): number of 64-bit words in file f, -1 when it does not exist.
         c.mark("device_file_size"); check_index(c,0,FILE_LIMIT); c.enter(); missing=c.unique()
-        opened(O_RDONLY,missing); c.reg(0,20); c.imm(1,31,96); syscall(c,FSTAT); c.reg(22,0); close()
-        c.branch(missing,"nonzero",22); c.ld(0,31,96+48); c.mov(9,3); c.op("lsr",0,0,9); c.leave()
+        opened(O_RDONLY,missing); close()
+        c.ld(0,31,112+48); c.mov(9,3); c.op("lsr",0,0,9); c.leave()
         c.mark(missing); c.mov(0,-1); c.leave()
         # device_file_read(f, i): word i of file f. A missing file or word is a fault, like an index
         # out of range: check device_file_size first.
@@ -208,6 +224,11 @@ def emit(c,uses,d):
         c.enter(); c.reg(22,1); c.st(2,31,96); missing=c.unique(); opened(O_RDWR|O_CREAT,missing)
         c.reg(0,20); c.imm(1,31,96); c.mov(2,8); c.mov(9,8); c.op("mul",3,22,9); syscall(c,PWRITE); c.reg(22,0); close()
         c.cmpi(22,8); c.branch(missing,"cond",1); c.mov(0,1); c.leave()
+        c.mark(missing); c.mov(0,0); c.leave()
+        # Directory enumeration must apply the same regular-file rule as open.
+        # Check with fstat rather than relying on d_type (which may be unknown).
+        c.mark("file_regular"); c.enter(); missing=c.unique()
+        opened(O_RDONLY,missing); close(); c.mov(0,1); c.leave()
         c.mark(missing); c.mov(0,0); c.leave()
         # device_file_delete(f): 1 when f existed and is gone, 0 otherwise.
         c.mark("device_file_delete"); check_index(c,0,FILE_LIMIT); c.enter(); global_(c); missing=c.unique()
@@ -231,7 +252,8 @@ def emit(c,uses,d):
         c.mov(11,10); c.op("mul",26,26,11); c.op("add",26,26,10); c.imm(27,27,1); c.branch(dl)
         c.mark(notd); c.branch(skip,"zero",27); c.cmpi(9,ord(".")); c.branch(skip,"cond",1)
         for ch in b"axw\0": ldrb_post(c,9,25); c.cmpi(9,ch); c.branch(skip,"cond",1)
-        c.cmp(26,21); c.branch(skip,"cond",13); c.cmp(26,22); c.branch(skip,"cond",10); c.reg(22,26)
+        c.cmp(26,21); c.branch(skip,"cond",13); c.cmp(26,22); c.branch(skip,"cond",10)
+        c.reg(0,26); c.call("file_regular"); c.branch(skip,"zero",0); c.reg(22,26)
         c.mark(skip); ldrh(c,9,23,16); c.op("add",23,23,9); c.branch(entry)
         c.mark(done); close(); c.mov(9,1<<62); c.cmp(22,9); c.branch(missing,"cond",0); c.reg(0,22); c.leave(4080)
         c.mark(missing); c.mov(0,-1); c.leave(4080)

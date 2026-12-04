@@ -39,7 +39,7 @@ All values are signed 64-bit integers.
 | `device_sensor_on(kind, hz)` | `@Sensor` | asks for readings of `kind` about `hz` times a second (1..200), or stops them (0). 1 when the device has that sensor, else 0 |
 | `device_sensor(kind, axis)` | `@Sensor` | newest reading of axis 0..3, in millionths of the unit; axis 4 = readings received so far (0 = none yet) |
 | `device_screen(what)` | `@Screen` | 0 width px, 1 height px, 2 orientation (1 portrait, 2 landscape, 0 unknown), 3 density dpi, 4 device pixels per logical pixel. 0 until known |
-| `device_file_size(f)` | `@File` | number of words in file `f`, -1 when it does not exist |
+| `device_file_size(f)` | `@File` | number of words in regular file `f`, -1 when missing or unusable |
 | `device_file_read(f, i)` | `@File` | word `i` of file `f`; a missing file or word is a fault (check the size first) |
 | `device_file_next(f)` | `@File` | the smallest existing file number above `f` (start with -1), -1 when none |
 | `device_file_write(f, i, v)` | `>File` | writes word `i`; writing past the end lengthens the file, words in between read 0. 1 written, 0 refused (full, no storage) |
@@ -71,6 +71,14 @@ towards the viewer.
 Readings are taken while the app is in front; a backend stops sensors while the app is paused
 and restarts what was asked for when it resumes.
 
+Kind 0 is invalid. Axis 4 distinguishes a real zero reading from no reading yet.
+Android publishes each event's values before its reading count; readers acquire that
+publication before loading a value. Separate calls can observe different events, so
+the individual-axis API does not promise a coherent multi-axis snapshot. Availability
+from `device_sensor_on` means hardware exists, not that registration or permission
+has succeeded. Sensors requiring runtime permission (notably steps on Android 10+)
+can remain at count 0; permission prompts belong to the next interface phase.
+
 ### Screen
 
 A program that uses `@Screen` can adapt to how the device is held, so its app turns with the
@@ -82,6 +90,33 @@ Files are the app's own: numbered, private to the app, made of 64-bit words, kep
 There are no paths, so a program cannot reach anything outside its own storage.
 On disk a file is `<n>.axw`, little-endian words, in the platform's private app folder
 (Android: the activity's internalDataPath; Windows: the app's folder under `%LOCALAPPDATA%`).
+
+Android reads, writes and enumeration accept regular files only and never follow a
+numbered symlink. Directories, symlinks and special files are omitted by enumeration;
+reads fault and writes return 0 for such entries. Deletion unlinks the numbered
+entry itself and never follows a symlink target.
+
+## Verification of the first Android interface
+
+On 2026-12-04 the original branch's 13 local tests passed independently. Review
+added regressions for sensor kind 0, regular-file isolation (real directories,
+symlinks and FIFOs, including descriptor cleanup), and escaped manifest labels.
+The expanded 17 tests pass locally, executing emitted ARM64 in Unicorn and using
+real host filesystem operations. No app Java or C, runtime interpreter, or new
+permanent build dependency was added; Python and Unicorn remain bootstrap/test tools.
+
+The first hosted emulator run, 47308629873, delivered sensor readings into AXIOM's
+saved file but failed its exact-value assertion: requested 9.6 m/s² arrived as
+9.600013. The check now tolerates 100 millionths (0.0001 m/s²) while still requiring
+the right signs, units, nonzero reading count, orientation and dimensions. Local
+mutation checks accept that recorded sample and reject wrong units, wrong signs
+and missing readings. This does not change AXIOM's numeric conversion.
+
+The `device` label selects one focused emulator workflow. It also suppresses the
+other full Android app/emulator and ARM64 benchmark jobs for that PR; their normal
+behaviour remains available without the label or by explicit dispatch. The device
+workflow uploads compact diagnostics only on failure, with two-day retention.
+GPS, permission prompts, Windows and Apple backends remain outside this first PR.
 
 ## Planned
 

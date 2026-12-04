@@ -60,12 +60,17 @@ class DeviceMachine(Machine):
                 assert s(a[0])==-100; path=self.text(a[1]); f=a[2]
                 assert f&0o2000000, "O_CLOEXEC"
                 flags=(os.O_RDWR if f&3==2 else os.O_RDONLY)|(os.O_CREAT if f&0o100 else 0)|(os.O_DIRECTORY if f&0o40000 else 0)
+                if f&dv.O_NOFOLLOW: flags|=os.O_NOFOLLOW
+                if f&dv.O_NONBLOCK: flags|=os.O_NONBLOCK
                 assert path.startswith(self.folder),path
                 fd=os.open(path,flags,a[3]&0o777); self.fds[fd]=path; ret(fd)
             elif call==57: os.close(a[0]); self.fds.pop(a[0]); self.listing.pop(a[0],None); ret(0)
             elif call==67: data=os.pread(a[0],a[2],a[3]); uc.mem_write(a[1],data); ret(len(data))
             elif call==68: ret(os.pwrite(a[0],bytes(uc.mem_read(a[1],a[2])),a[3]))
-            elif call==80: st=os.fstat(a[0]); uc.mem_write(a[1],bytes(48)+struct.pack("<q",st.st_size)+bytes(72)); ret(0)
+            elif call==80:
+                st=os.fstat(a[0]); data=bytearray(128)
+                struct.pack_into("<I",data,16,st.st_mode); struct.pack_into("<q",data,48,st.st_size)
+                uc.mem_write(a[1],bytes(data)); ret(0)
             elif call==35: assert s(a[0])==-100; os.unlink(self.text(a[1])); ret(0)
             elif call==61:
                 if a[0] not in self.listing:
@@ -209,6 +214,49 @@ class DeviceTests(unittest.TestCase):
         m.call("device_file_read",77,0); self.assertTrue(m.fault)                  # missing
         m.call("device_file_write",1,1<<20,0); self.assertTrue(m.fault)            # index limit
         m.call("device_file_size",-1); self.assertTrue(m.fault)
+
+    def test_sensor_zero_is_not_a_known_kind(self):
+        m=self.machine(SENSORS)
+        for name,args in (("device_sensor_on",(0,20)),("device_sensor",(0,0))):
+            m.call(name,*args); self.assertTrue(m.fault,(name,args))
+
+    def test_numbered_files_ignore_directories_and_symlinks(self):
+        m=self.machine(FILES)
+        outside=os.path.join(self.tmp.name,"outside.axw")
+        Path(outside).write_bytes(struct.pack("<q",123))
+        os.symlink(outside,os.path.join(self.folder,"2.axw"))
+        os.mkdir(os.path.join(self.folder,"3.axw"))
+        os.mkfifo(os.path.join(self.folder,"4.axw"))
+        self.assertEqual(m.signed(m.call("device_file_next",1)),-1)
+        for f in (2,3,4):
+            self.assertEqual(m.signed(m.call("device_file_size",f)),-1)
+            self.assertEqual(m.call("device_file_write",f,0,456),0)
+            m.call("device_file_read",f,0); self.assertTrue(m.fault)
+        self.assertEqual(Path(outside).read_bytes(),struct.pack("<q",123))
+        self.assertEqual(m.fds,{})
+
+    def test_manifest_escapes_app_label(self):
+        import xml.etree.ElementTree as ET
+        label='AXIOM "device" & screen <test>'
+        doc=ET.fromstring(manifest(frozenset(),"a.b",label))
+        self.assertEqual(doc.find("application").get("{http://schemas.android.com/apk/res/android}label"),label)
+
+    def test_emulator_checks_allow_quantization_but_reject_wrong_units(self):
+        import subprocess
+        script=test_direct.ROOT/"ui/apps/device/check_emulator.sh"
+        # Exercise the actual shell predicates with the failed run's sensor
+        # snapshot, and with a wrong-unit mutation. No Android emulator here.
+        near=next(line for line in script.read_text().splitlines() if line.startswith("near()"))
+        predicates=[line.strip().strip("' ") for line in script.read_text().splitlines()
+                    if line.strip().startswith("'near")]
+        self.assertEqual(len(predicates),1)
+        predicate=predicates[0]
+        for values,want in (("500000 9600013 1199994 1 1080 1920 1 5352",0),
+                            ("500 9600 1200 1 1080 1920 1 5352",1),
+                            ("500000 -9600013 1199994 1 1080 1920 1 5352",1),
+                            ("500000 9600013 1199994 1 1080 1920 1 0",1)):
+            r=subprocess.run(["sh","-c",near+"\nset -- "+values+"\n"+predicate])
+            self.assertEqual(r.returncode,want,values)
 
     def test_device_demo_app(self):
         src=(test_direct.ROOT/"ui/apps/device/device.axc").read_text()
