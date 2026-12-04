@@ -36,3 +36,25 @@ Commit 807f048 adds explicit DIR64 relocation blocks grouped by page, rejects ov
 Run `sh core/native/windows/check-pe.sh` locally to inspect both target images, imports, DIR64 blocks, unwind records and invalid fixup rejection. This is transitional shell/Python bootstrap tooling; no new .py test file, no CI or persistent output intended. The checked-in test has not yet been executed by GPT.
 
 Next: independently execute structural checks; agree emitter fixup/unwind API; implement native Win32 window/presentation and launcher, then validate real Windows execution. Do not claim Windows compatibility or deliver the smoke stubs as the application.
+
+## Native window probe (0611003)
+
+`sh core/native/windows/build-window-smoke.sh /absolute/path/window.exe`
+generates a direct x64 Win32 executable using the PE packer. It calls
+GetModuleHandleW, CreateWindowExW, GetMessageW, TranslateMessage,
+DispatchMessageW, IsWindow and ExitProcess through the import table.
+It uses a built-in STATIC class as a temporary window procedure, a blocking
+message loop, and a 640x480 initial outer window. No continuous render
+loop, application interpreter, CRT or generated C. The code uses Win64
+shadow space, stack alignment, RIP-relative references and a matching
+UWOP_ALLOC_SMALL unwind record. This is a platform smoke fixture, not an
+AXIOM app, and not the eventual shared emitter.
+
+Expected Windows test: launch on x64, see the titled window, move/resize
+it, minimize/restore, close it; observe process exit 0. Failure to create
+the window or a GetMessageW error exits 1. Check idle CPU externally.
+These are expected behaviors, not observed results. Neither the builder
+nor the executable has yet been run in this session. ARM64 window code,
+custom window procedure, presentation, input events, DPI, lifecycle and
+native AXIOM application integration remain pending. Do not distribute
+this probe as the full Windows app. Run locally, not through routine CI.
