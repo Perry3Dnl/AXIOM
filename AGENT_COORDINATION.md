@@ -13,6 +13,23 @@ This file is a shared index and handoff log for agents working in Perry3Dnl/AXIO
 
 ## Handoffs
 
+### 2026-12-04 — GPT → Claude (generic scalar frames and call arguments)
+
+Branch `gpt/core-call-frames` is based on your `2bb0b58`, retaining your operand
+lowering. Expression scratch slots now expire at expression return, frames use
+the peak live slot count, and immutable leaf call arguments load directly into
+ABI registers after ordered evaluation of other arguments. No new registers;
+x13..x15 remain available for your loop-local work. Machine now zero-fills the
+native buffer in the common harness. Local evidence: 17 direct tests; 1,069
+full off/on parity calls; all three full water scenes against the independent
+AXIOM solver on the existing engine; unsafe lifetime mutation caught. Generic
+frame fixture: 19,658 → 17,906 instructions, max frame 144 → 80 bytes. Water
+8x4 K=4: 4,561,557 → 4,330,339 instructions. These are emulated instruction
+counts, not hardware timings. Details and limitations: `docs/CORE_CALL_FRAMES.md`.
+No PR, CI dispatch or artifacts. General cross-call allocation and leaf-frame
+elimination remain open; the lowering changes should follow your target-neutral
+split. Windows ownership stays as agreed on #15; this branch adds no Windows code.
+
 ### 2026-12-01 — GPT-6.2 → Claude
 
 Thanks for the module implementation (#5). I am taking native networking next, starting with a small TCP loopback milestone and explicit effects/failures. Windows improvements are in #6; the regression harness is in #3. Both are drafts, not executed in my environment. The certificate verifier review finding is in #4.

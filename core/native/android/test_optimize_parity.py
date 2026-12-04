@@ -97,6 +97,16 @@ order(a:I) = (a > 1 and a < 9) or not (a != 20) ? true -> tick(a) | false -> tic
          ("anyof", 1, 5), ("nots", 3), ("nots", 6), ("nots", -1), ("wild", 2), ("wild", 3)] +
         [("order", a) for a in (0, 1, 2, 8, 9, 20, 21)]),
 
+    "lifetimes": ("""
+sum7(a:I,b:I,c:I,d:I,e:I,f:I,g:I) = a + b*2 + c*3 + d*4 + e*5 + f*6 + g*7
+effect(v:I) = (s=native_set(3,(native_get(3)%1000000)*10+v); v)
+args(a:I) = sum7(a,effect(1),a+2,effect(2),a,7,effect(3))
+choose(a:I) = a > 0 ? true -> (x=args(a); y=x+1; y*x) | false -> (x=args(0-a); x-2)
+nested(n:I) = fold(5,0..n,(s,i) -> (x=choose(i); y=fold(s,0..2,(t,j) -> t+x+j); y+s))
+outer(a:I) = sum7(choose(a),args(a),a,choose(0-a),a+1,3,a)
+""", [("args", a) for a in (0, 7, -7)] + [("choose", a) for a in (-2, 0, 2)] +
+        [("nested", n) for n in (0, 1, 3)] + [("outer", a) for a in (-1, 0, 1)]),
+
     "faults": ("""
 lim() = 9223372036854775807
 over(a:I) = lim() + a
@@ -112,12 +122,7 @@ def build(src, optimize, words):
     backend.OPTIMIZE = optimize
     backend.BUFFER_WORDS = words
     m = Machine(src + UI)
-    # Machine writes the whole file image, whose trailing section table lands on the buffer
-    # (DATA+8192 onward). The Android loader maps only the segment's filesz and zero-fills the
-    # rest, so a device starts with a zero buffer; do the same, or the initial contents would
-    # depend on the code size (which is exactly what the optimizer changes).
-    if words:
-        m.uc.mem_write(BASE + m.c.labels["buffer"], bytes(8 * words))
+    # Machine zero-fills the buffer like the device loader, regardless of image size.
     m.uc.hook_del(m.code_hook)   # only the return sentinel and platform stubs need Python
     m.uc.hook_add(UC_HOOK_CODE, m.step, begin=0x4000000, end=0x4000000)
     m.uc.hook_add(UC_HOOK_CODE, m.step, begin=0x5000000, end=0x5000fff)

@@ -391,7 +391,9 @@ class ScalarCompiler:
             for name,d in self.defs.items():
                 if not d.params and len(d.body)==1 and d.body[0].kind=="stmt" and d.body[0].expr.kind in ("int","bool","char"):
                     self.constants[name]=d.body[0].expr
-    def temp(self): v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit"); return v
+    def temp(self):
+        v=self.slot; self.slot+=8; require(self.slot<4000,"native frame limit")
+        self.peak=max(self.peak,self.slot); return v
     def save(self,r=0): v=self.temp(); self.c.st(r,31,v); return v
     # Operand-aware lowering (OPTIMIZE only). A leaf is a value that loads into any register
     # without running code: a named slot, a literal or an inlined literal constant. Leaves
@@ -455,6 +457,14 @@ class ScalarCompiler:
             result=it
         require(result is not None,"empty native body")
     def expr(self,n,env):
+        # A child expression returns only x0. Its scratch slots are dead on return;
+        # slots saved by its caller (arguments, fold state, enclosing bindings) stay
+        # below this mark. Track the high-water mark separately for the frame size.
+        mark=self.slot
+        try: self.emit_expr(n,env)
+        finally:
+            if OPTIMIZE: self.slot=mark
+    def emit_expr(self,n,env):
         c=self.c; k=n.kind
         if k in ("int","bool","char"):
             v=ord(n.value) if k=="char" else int(n.value); require(-(1<<63)<=v<(1<<63),"int64 literal"); c.mov(0,v)
@@ -551,14 +561,21 @@ class ScalarCompiler:
                     else: c.st(1,9); c.mov(0,0)
                 else:
                     slots=[]
-                    for arg in n.args: self.expr(arg,env); slots.append(self.save())
-                    for i,s in enumerate(slots): c.ld(i,31,s)
+                    for arg in n.args:
+                        lf=self.leaf(arg,env)
+                        if lf is None:
+                            self.expr(arg,env); lf=("slot",self.save())
+                        slots.append(lf)
+                    # Leaves have no effects and refer only to immutable lexical
+                    # values. Load them after all effectful arguments, directly
+                    # into the ABI register. Nested calls cannot clobber them.
+                    for i,lf in enumerate(slots): self.load(i,lf)
                     c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
         else: raise ValueError("unsupported native expression "+k)
     def compile(self):
         c=self.c
         for name,d in self.defs.items():
-            self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; c.mark("axiom:"+name)
+            self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; self.peak=self.slot; c.mark("axiom:"+name)
             start=len(c.words)
             if OPTIMIZE:
                 # Scalar codegen uses only caller-saved x0..x12. Preserve LR
@@ -569,7 +586,7 @@ class ScalarCompiler:
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
             self.body(d.body,env)
             if OPTIMIZE:
-                frame=align(self.slot,16); require(frame<4096,"native frame limit")
+                frame=align(self.peak,16); require(frame<4096,"native frame limit")
                 c.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
                 c.ld(30,31,0); c.imm(31,31,frame); c.emit(0xd65f03c0)
             else: c.leave(4080)

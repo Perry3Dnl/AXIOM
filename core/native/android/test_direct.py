@@ -15,6 +15,8 @@ class Machine:
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,align(max(len(image),self.c.labels['frame']+FRAMES*backend.FRAME_BYTES),4096)); self.uc.mem_write(BASE,image)
         self.uc.mem_write(BASE+self.c.labels['frame'],bytes(FRAMES*backend.FRAME_BYTES))
+        if backend.BUFFER_WORDS:
+            self.uc.mem_write(BASE+self.c.labels['buffer'],bytes(8*backend.BUFFER_WORDS))
         for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+self.c.labels['state']+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
         self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
@@ -425,6 +427,26 @@ class NativeTests(unittest.TestCase):
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
                      'ui_init() = missing(1)\nui_frame() = 0\nui_touch(x:I,y:I) = 0'):
             with self.assertRaises((ValueError,CompileError)): compile_source(text)
+    def test_expression_temporaries_reused(self):
+        # More sequential expressions than fit in a monotonic 4KB frame. Only
+        # one call's argument and arithmetic scratch are live at any point.
+        keep=backend.OPTIMIZE
+        try:
+            backend.OPTIMIZE=True
+            statements="; ".join("native_set(0,native_get(0)+1)" for _ in range(600))
+            src="ui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=("+statements+";native_get(0))\n"
+            m=Machine(src); self.assertEqual(m.call("axiom:ui_frame"),600); self.assertFalse(m.fault)
+            at=(m.c.labels["axiom:ui_frame"]-TEXT)//4
+            frame=(m.c.words[at]>>10)&4095
+            self.assertLessEqual(frame,32)
+        finally: backend.OPTIMIZE=keep
+    def test_initial_buffer_matches_loader(self):
+        keep=backend.BUFFER_WORDS
+        try:
+            backend.BUFFER_WORDS=16
+            m=Machine("ui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=native_load(0)\n")
+            self.assertEqual(bytes(m.uc.mem_read(BASE+m.c.labels['buffer'],128)),bytes(128))
+        finally: backend.BUFFER_WORDS=keep
     def test_elf_wx_alignment_imports(self):
         image=compile_source(APP); hdr=struct.unpack_from("<16sHHIQQQIHHHHHH",image)
         self.assertEqual((hdr[1],hdr[2]),(3,183))
