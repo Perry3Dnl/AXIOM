@@ -320,27 +320,27 @@ fraction(x:I) =
       e=a==0 ? true -> two | false -> ch(two,')');
       c==1 ? true -> e | false -> num(ch(e,'/'),c,1)))
 draw_info() =
-  b=box(0,226,180,62,panel());
+  b=box(0,252,180,68,panel());
   x=selected();
-  p1=pen(229,ink());
+  p1=pen(256,ink());
   k=ch(4,'|'); k0=ch(k,48+q_bit(x,0)); k1=ch(k0,48+q_bit(x,1)); k2=ch(k1,48+q_bit(x,2)); k3=ch(k2,48+q_bit(x,3)); k4=ch(k3,'⟩');
   pc=percent(ch(k4+6,' '),q_ppm(REG(),x));
-  p2=pen(239,accent());
+  p2=pen(266,accent());
   ex=fraction(t6(4,'E','X','A','C','T',' '));
-  p3=pen(249,muted());
+  p3=pen(296,muted());
   z=t6(4,'Z','[','ω',']',' ',0);
   z0=num(z,q_coef(REG(),x,0),1); z1=num(ch(z0,' '),q_coef(REG(),x,1),1);
   z2=num(ch(z1,' '),q_coef(REG(),x,2),1); z3=num(ch(z2,' '),q_coef(REG(),x,3),1);
   nm=t6(ch(z3,' '),' ','N','O','R','M',' ');
   nq=num(nm,q_norm_p(REG()),1);
   nr=q_norm_q(REG())==0 ? true -> nq | false -> (s=q_norm_q(REG())<0 ? true -> ch(nq,'-') | false -> ch(nq,'+'); qq=num(s,q_norm_q(REG())<0 ? true -> 0-q_norm_q(REG()) | false -> q_norm_q(REG()),1); ch(ch(qq,'√'),'2'));
-  p4=pen(259,muted());
+  p4=pen(306,muted());
   o=t6(4,'O','P','S',' ',0,0); o1=num(o,q_ops(REG()),1);
   sh=shots()>0 ? true -> (s1=t6(o1,' ',' ','S','H','O','T'); num(ch(ch(s1,'S'),' '),shots(),1)) | false -> o1;
   rf=native_load(16)==1 ? true -> t6(ch(sh,' '),' ','R','E','F','U','S') | false -> 0;
-  p5=pen(269,ink());
+  p5=pen(276,ink());
   pr=draw_proof();
-  p6=pen(279,ink());
+  p6=pen(286,ink());
   draw_bench()
 draw_proof() =
   st=native_load(6);
@@ -349,9 +349,10 @@ draw_proof() =
     2 -> (a=t6(4,'N','O',' ','I','N','V'); b=t6(a,'E','R','S','E',':',' '); t6(b,'H','A','S',' ','M',0)) |
     3 -> (a=t6(4,'A','D','D',' ','G','A'); t6(a,'T','E','S',0,0,0)) |
     _ -> (
+      done=st==4 and native_load(7)==1 ? true -> pen(276,accent()) | false -> 0;
       a=num(4,native_load(5),1); b=ch(a,'/'); c=num(b,1000,1);
       d=t6(c,' ','T','R','I','P','S');
-      e=native_load(7)==1 ? true -> t6(ch(d,' '),'E','X','A','C','T','!') | false -> (r=pen(269,danger()); t6(ch(d,' '),'D','R','I','F','T','!'));
+      e=native_load(7)==1 ? true -> t6(ch(d,' '),'E','X','A','C','T','!') | false -> (r=pen(276,danger()); t6(ch(d,' '),'D','R','I','F','T','!'));
       st==4 ? true -> t6(num(ch(e,' '),native_load(8)//1000,1),' ','M','S',0,0,0) | false -> e)
 draw_bench() =
   native_load(10)==0 ? true -> (a=t6(4,'B','E','N','C','H',':'); b=t6(a,' ','1','2',' ','Q','U'); t6(b,'B','I','T','S',0,0)) | false -> (
@@ -359,8 +360,8 @@ draw_bench() =
     d=num(ch(c,' '),native_load(9),1); e=t6(d,' ','U','S',' ','E','A'); t6(e,'C','H',0,0,0,0))
 button(i:I,label:I) =
   x=2+i*36; on=label==1;
-  b=box(x,292,34,24,on ? true -> accent() | false -> track());
-  pen(301,on ? true -> on_accent() | false -> ink())
+  b=box(x,226,34,23,on ? true -> accent() | false -> track());
+  pen(234,on ? true -> on_accent() | false -> ink())
 draw_buttons() =
   a=button(0,0); a1=t6(8,'N','E','X','T',0,0);
   b=button(1,0); b1=t6(44,'S','T','E','P',0,0);
@@ -435,8 +436,8 @@ ui_touch(x:I,y:I) >File =
     i=(y-92)//17*6+((x-2)//30 > 5 ? true -> 5 | false -> (x-2)//30);
     native_store(0,tool_at(i))
   ) | false -> (
-  y>=128 and y<226 and x>=2 and x<178 ? true -> native_store(3,(x-2)//11) | false -> (
-  y>=290 ? true -> (
+  y>=128 and y<224 and x>=2 and x<178 ? true -> native_store(3,(x-2)//11) | false -> (
+  y>=224 and y<252 ? true -> (
     (x-2)//36 ?
       0 -> (a=load_preset(preset()%9+1); b=native_store(6,0); save()) |
       1 -> step_once() |

@@ -1,7 +1,8 @@
 """Hosted adb checks of AXIOM Quantum on an Android emulator: finds the 180x320 frame on screen,
 taps the real buttons and reads pixels back (bars, the PROOF result line, the saved circuit file).
 Writes quantum-*.png screenshots in the current folder."""
-import subprocess, time, io, sys
+import subprocess, time, io, sys, functools
+print = functools.partial(print, flush=True)
 from PIL import Image
 PKG = 'nl.perry3d.axiom.quantum'
 FW, FH = 180, 320
@@ -16,8 +17,8 @@ def locate(im):
     for s in range(min(im.width // FW, im.height // FH), 0, -1):
         ox = (im.width - FW * s) // 2
         for oy in range(0, im.height - FH * s + 1, max(1, s // 2)):
-            if all(im.getpixel((ox + x * s + s // 2, oy + y * s + s // 2)) == BG for x, y in ((1, 1), (FW - 2, 1), (1, 289), (FW - 2, 289))) \
-               and im.getpixel((ox + 1 * s + s // 2, oy + 230 * s + s // 2)) == PANEL:
+            if all(im.getpixel((ox + x * s + s // 2, oy + y * s + s // 2)) == BG for x, y in ((1, 1), (FW - 2, 1), (1, 222), (FW - 2, 222))) \
+               and im.getpixel((ox + 1 * s + s // 2, oy + 260 * s + s // 2)) == PANEL:
                 geo = (ox, oy, s); return True
     return False
 def px(im, x, y):
@@ -38,17 +39,17 @@ def line_colours(im, y):
     return {px(im, x, yy) for x in range(4, 176) for yy in range(y, y + 7)}
 
 wait(locate, 'app frame on screen', 60)
-print('frame at', geo)
+print('frame at', geo, adb('shell', 'wm', 'size').decode().strip())
 im = wait(bar_filled(3, 205), 'Grover 2Q: all probability on |11>'); im.save('quantum-grover2.png')
 assert px(im, 2 + 0 * 11 + 5, 200) == PANEL, 'other bars empty'
-tap(20, 302)                                                    # NEXT -> Grover 3Q
+tap(20, 237)                                                    # NEXT -> Grover 3Q
 im = wait(bar_filled(7, 136), 'Grover 3Q: 121/128 on |111>'); im.save('quantum-grover3.png')
-tap(92, 302); time.sleep(1.5); shot().save('quantum-shots.png')  # SHOTS
-tap(128, 302)                                                   # PROOF: 1000 round trips
-im = wait(lambda im: px(im, 3 * 36 + 2 + 2, 294) == TRACK and INK in line_colours(im, 269), 'proof finished', 120)
-cols = line_colours(im, 269); assert DANGER not in cols, 'proof reported drift'; im.save('quantum-proof.png')
-tap(164, 302); time.sleep(3); shot().save('quantum-bench.png')  # BENCH
-for _ in range(4): tap(20, 302); time.sleep(.4)                 # -> QFT 3Q
+tap(92, 237); time.sleep(1.5); shot().save('quantum-shots.png')  # SHOTS
+tap(128, 237)                                                   # PROOF: 1000 round trips
+im = wait(lambda im: ACCENT in line_colours(im, 276), 'proof finished', 120)
+cols = line_colours(im, 276); assert DANGER not in cols, 'proof reported drift'; im.save('quantum-proof.png')
+tap(164, 237); time.sleep(3); shot().save('quantum-bench.png')  # BENCH
+for _ in range(4): tap(20, 237); time.sleep(.4)                 # -> QFT 3Q
 im = wait(lambda im: all(bar_filled(i, 205)(im) for i in range(8)) and not bar_filled(8, 205)(im), 'QFT: 8 equal bars')
 assert len({px(im, 2 + i * 11 + 5, 205) for i in range(8)}) == 8, 'QFT phases: 8 different colours'
 im.save('quantum-qft.png')
