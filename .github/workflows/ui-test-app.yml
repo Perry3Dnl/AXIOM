@@ -24,7 +24,8 @@ jobs:
   host:
     # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
     # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
-    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
+    # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
