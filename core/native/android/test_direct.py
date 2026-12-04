@@ -3,6 +3,7 @@ import sys,struct,unittest,zipfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent))
 from direct import *
+import direct as backend
 from axc_parse import CompileError
 from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_HOOK_CODE,UC_HOOK_INTR
 from unicorn.arm64_const import *
@@ -12,14 +13,14 @@ class Machine:
     def __init__(self,src):
         self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
-        self.uc.mem_map(BASE,0x80000); self.uc.mem_write(BASE,image)
-        self.uc.mem_write(BASE+FRAME,bytes(FRAMES*FRAME_BYTES))
-        for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+STATE+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
+        self.uc.mem_map(BASE,align(max(len(image),self.c.labels['frame']+FRAMES*backend.FRAME_BYTES),4096)); self.uc.mem_write(BASE,image)
+        self.uc.mem_write(BASE+self.c.labels['frame'],bytes(FRAMES*backend.FRAME_BYTES))
+        for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+self.c.labels['state']+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz
         self.uc.mem_map(0x2000000,0xc00000); self.uc.mem_map(0x3000000,0x20000); self.uc.mem_map(0x4000000,4096)
         self.clock=1000000000; self.fault=False
         self.uc.hook_add(UC_HOOK_INTR,self.interrupt)
-        self.uc.hook_add(UC_HOOK_CODE,self.step)
-        self.state=BASE+STATE
+        self.code_hook=self.uc.hook_add(UC_HOOK_CODE,self.step)
+        self.state=BASE+self.c.labels['state']
         for off,val in ((32,0x2000000),(40,160),(48,128),(56,160),(64,1)):
             self.uc.mem_write(self.state+off,struct.pack("<Q",val))
         self.fake={}; self.logs=[]; self.dirty_int=False; self.uc.mem_map(0x5000000,0x1000)
@@ -48,17 +49,19 @@ class Machine:
             uc.reg_write(UC_ARM64_REG_X0,0); self.clock+=1000000
         elif call==94 or call==93: self.fault=True; uc.emu_stop()
         else: raise AssertionError("unexpected syscall "+str(call))
-    def call(self,name,*args):
+    def call(self,name,*args,limit=10000000):
         self.uc.reg_write(UC_ARM64_REG_SP,0x301f000); self.uc.reg_write(UC_ARM64_REG_X30,0x4000000)
         for i,v in enumerate(args): self.uc.reg_write(REG[i],v&((1<<64)-1))
         self.fault=False
-        self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=10000000)
+        self.uc.emu_start(BASE+self.c.labels[name],0x4000000,count=limit)
+        if not self.fault:
+            assert self.uc.reg_read(UC_ARM64_REG_PC)==0x4000000, f"{name}: instruction budget exhausted"
         return self.uc.reg_read(UC_ARM64_REG_X0)
     def get(self,i): return struct.unpack("<Q",self.uc.mem_read(self.state+256+i*8,8))[0]
     def word(self,off): return struct.unpack("<Q",self.uc.mem_read(self.state+off,8))[0]
-    def frame_at(self,i): return BASE+self.c.labels["frame"]+i*FRAME_BYTES
-    def pixel(self,x,y): return tuple(self.uc.mem_read(self.frame_at(self.word(WRITE))+(y*160+x)*4,4))
-    def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),FRAME_BYTES))
+    def frame_at(self,i): return BASE+self.c.labels["frame"]+i*backend.FRAME_BYTES
+    def pixel(self,x,y): return tuple(self.uc.mem_read(self.frame_at(self.word(WRITE))+(y*backend.W+x)*4,4))
+    def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),backend.FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
     def test_real_axiom_ui_and_touches(self):
@@ -147,6 +150,276 @@ class NativeTests(unittest.TestCase):
             m.call("frame_callback",t); t+=8333333
         m.clock+=2000000000; m.call("frame_callback",t)
         self.assertEqual(m.get(14),120); self.assertEqual(m.get(10),0)
+    def test_buoyancy_touch_and_displacement(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True
+        try:
+            m=Machine((ROOT/"ui/apps/buoyancy/boat.axc").read_text())
+            m.call("axiom:ui_init"); self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:displacement",100),0)
+            self.assertGreater(m.call("axiom:displacement",600),4200)
+            m.call("queue_touch",250,420,0)
+            m.call("queue_touch",300,650,2)
+            m.call("render_step"); self.assertFalse(m.fault)
+            self.assertEqual(m.get(3),1); self.assertEqual(m.get(0),226)
+            self.assertEqual(m.get(1),650*256)
+            m.call("queue_touch",300,650,1)
+            m.call("render_step"); self.assertFalse(m.fault)
+            self.assertEqual(m.get(3),0); self.assertLess(m.get(1),650*256)
+            m.call("axiom:ui_frame"); self.assertFalse(m.fault)
+            # Verify all 256 rotated log samples, dry and fully submerged.
+            for angle in range(8):
+                self.assertEqual(m.call("axiom:log_wet",170,angle),0)
+                self.assertFalse(m.fault)
+                self.assertEqual(m.call("axiom:log_wet",650,angle),256)
+                self.assertFalse(m.fault)
+            # Button activates a separately integrated log; release does not spawn twice.
+            m.call("axiom:ui_touch",410,20,0)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.get(16),1)
+            self.assertTrue(0<=m.get(20)<8)
+            self.assertTrue(100<=m.get(17)<=411)
+            seed=m.get(23)
+            m.call("axiom:ui_touch",410,20,1)
+            self.assertEqual(m.get(23),seed)
+            m.call("axiom:log_step")
+            self.assertFalse(m.fault)
+            self.assertGreater(m.get(18),170*256)
+            m.call("axiom:draw_log")
+            self.assertFalse(m.fault)
+            m.call("axiom:ui_frame")
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False
+    def test_real_particle_state(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",16,32,80)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),128)
+            self.assertEqual(m.call("axiom:px",0),8*16)
+            # Isolate a water particle so its first step has zero pressure gradient.
+            m.call("axiom:put",16,300*16,500*16,0,0)
+            m.call("axiom:physics"); self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:py",16),500*16+3)
+            m.call("axiom:ui_frame",limit=50000000); self.assertFalse(m.fault)
+            x=m.call("axiom:px",16)//16; y=m.call("axiom:py",16)//16
+            self.assertEqual(m.pixel(x,y),(60,196,240,255))
+            # The grid is a linked-list index now, not a density constraint.
+            self.assertEqual(m.call("axiom:contact_units",128,0),0)
+            self.assertEqual(m.call("axiom:contact_units",64,0),12288)
+            # Drag an actual rigid sample; not an overlay.
+            m.call("axiom:ui_touch",256,360,0)
+            old=m.call("axiom:px",48)
+            m.call("axiom:ui_touch",286,390,2)
+            self.assertEqual(m.call("axiom:px",48),old+30*16)
+            m.call("axiom:ui_touch",286,390,1)
+            self.assertEqual(m.get(3),0)
+            self.assertGreater(m.get(28),0)
+            self.assertGreater(m.get(2),0)
+            # Unrelated touches must not erase the thrown body velocity.
+            momentum=m.get(28)
+            m.call("axiom:ui_touch",10,10,0)
+            self.assertEqual(m.get(28),momentum)
+            m.call("axiom:ui_touch",410,20,0); self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),384)
+            self.assertTrue(0<=m.get(20)<4096)
+            m.call("axiom:ui_frame",limit=50000000); self.assertFalse(m.fault)
+            m.call("native_load",147456); self.assertTrue(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_dddb_contact_index(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            self.assertFalse(m.fault)
+            # Air/water contact across an actual cell boundary.
+            m.call("axiom:put",0,1279,3200,0,0)
+            m.call("axiom:put",1,1343,3200,0,0)
+            m.call("axiom:put",2,6000,7000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertFalse(m.fault)
+            def signed(v): return v if v < 1<<63 else v-(1<<64)
+            def force(i): return tuple(signed(m.call("native_load",base+i)) for base in (73728,87040))
+            self.assertEqual(m.call("axiom:particle_mass",0),1225)
+            self.assertEqual(m.call("axiom:particle_mass",1),1025000)
+            self.assertEqual(m.call("axiom:particle_mass",2),400000)
+            self.assertEqual(m.call("axiom:body_mass",640),256000000)
+            self.assertEqual(m.call("axiom:body_mass",256),102400000)
+            self.assertEqual(m.call("axiom:contact_gain",0,2),1)
+            self.assertEqual(m.call("axiom:contact_gain",2,0),1)
+            self.assertEqual(m.call("axiom:contact_gain",1,2),256)
+            expected=12288*64
+            self.assertGreater(m.call("axiom:accel",expected,1225),m.call("axiom:accel",expected*256,1025000))
+            lift=12288*50271495//16384
+            self.assertEqual(force(0),(-expected,-lift))
+            self.assertEqual(force(1),(expected,lift))
+            self.assertEqual(force(2),(0,0))
+            m.call("axiom:fluid_step",0)
+            self.assertLess(m.call("axiom:py",0),3200)
+            m.call("axiom:put",0,1279,3200,0,0)
+            m.call("native_store",73728,0)
+            m.call("native_store",87040,0)
+            for k in range(114688,115584): m.call("native_store",k,0)
+            for _ in range(12): m.call("axiom:fluid_step",0)
+            self.assertEqual(m.call("native_load",101376),12)
+            self.assertEqual(m.call("axiom:py",0),3200)
+            self.assertEqual(m.call("axiom:particle_idle",0),1)
+            m.call("native_clear",4281343506)
+            m.call("axiom:draw_particle",0)
+            self.assertEqual(m.pixel(1279//16,3200//16),(18,30,48,255))
+            m.call("native_store",73728,1000000)
+            m.call("axiom:fluid_step",0)
+            self.assertEqual(m.call("native_load",101376),0)
+            self.assertGreater(m.call("axiom:px",0),1279)
+            self.assertEqual(m.call("axiom:particle_idle",0),0)
+            m.call("axiom:draw_particle",0)
+            self.assertEqual(m.pixel(m.call("axiom:px",0)//16,m.call("axiom:py",0)//16),(170,202,225,255))
+            m.call("axiom:put",0,1279,3200,0,0)
+            # Reverse spatial order must not lose a cross-cell pair.
+            m.call("axiom:put",0,1343,3200,0,0)
+            m.call("axiom:put",1,1279,3200,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(0),(expected,-lift))
+            self.assertEqual(force(1),(-expected,lift))
+            m.call("axiom:put",0,1279,3200,0,0)
+            # Strict contact threshold, no force at radius sum.
+            m.call("axiom:put",1,1407,3200,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(0),(0,0))
+            self.assertEqual(force(1),(0,0))
+            # Water-solid displacement weight and reciprocal contact.
+            m.call("axiom:put",2,1407,3264,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(1),(0,-expected*256+12288*50331648//16384))
+            self.assertEqual(force(2),(0,expected*256))
+            self.assertEqual(m.call("native_load",100352),12288)
+            # Original DDDB: coincident samples have weight but no direction.
+            m.call("axiom:put",2,1407,3200,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(3): m.call("axiom:scan_particle",i)
+            self.assertEqual(force(1),(0,50331648))
+            self.assertEqual(force(2),(0,0))
+            self.assertEqual(m.call("native_load",100352),16384)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_idle_region_and_scene_sleep(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            m.call("axiom:put",0,300*16,200*16,0,0)
+            m.call("axiom:put",1,450*16,805*16,0,0)
+            m.call("native_set",1,730*16)
+            m.call("axiom:sync_solids")
+            # Boundary reaction balances gravity; both isolated fluids settle
+            # while the test body rests on its lower travel boundary.
+            for _ in range(12):
+                m.call("axiom:physics",limit=20000000)
+                self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:active_count"),0)
+            self.assertEqual(m.call("native_load",130240),1)
+            tick=m.get(27)
+            m.call("axiom:physics",limit=1000)
+            self.assertEqual(m.get(27),tick)
+            self.assertEqual(m.call("axiom:py",1),805*16)
+            # Sleeping particles remain in the index but distant work is skipped.
+            m.call("axiom:rebuild_grid")
+            m.call("axiom:prepare_work")
+            self.assertEqual(m.call("native_load",116928),0)
+            self.assertEqual(m.call("native_load",116929),0)
+            self.assertEqual(m.call("native_load",116930),2)
+            m.call("axiom:ui_touch",256,740,0)
+            self.assertEqual(m.call("native_load",130240),0)
+            m.call("axiom:physics",limit=20000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.get(27),tick+1)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_liquid_compression_penalty(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,2,1)
+            m.call("axiom:put",0,6000,2000,0,0)
+            m.call("axiom:put",1,4000,8000,0,0)
+            m.call("axiom:put",2,4032,8000,0,0)
+            m.call("axiom:put",3,6000,10000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            a=m.call("native_load",73729); b=m.call("native_load",73730)
+            self.assertEqual((a+b)%(1<<64),0)
+            self.assertGreater(b,(16384-32*32)*32*256)
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_supported_residual_settles(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,1,1)
+            m.call("axiom:put",1,450*16,805*16,1,0)
+            m.call("native_store",73729,16777216)
+            for _ in range(12): m.call("axiom:fluid_step",1)
+            self.assertEqual(m.call("axiom:particle_idle",1),1)
+            self.assertEqual(m.call("axiom:px",1),450*16)
+            m.call("native_store",73729,167772160)
+            m.call("axiom:fluid_step",1)
+            self.assertEqual(m.call("axiom:particle_idle",1),0)
+            self.assertGreater(m.call("axiom:px",1),450*16)
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_reciprocal_viscosity(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:init_scene",1,2,1)
+            m.call("axiom:put",0,6000,2000,0,0)
+            m.call("axiom:put",1,4000,8000,0,16)
+            m.call("axiom:put",2,4080,8000,0,-16)
+            m.call("axiom:put",3,6000,10000,0,0)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            a=m.call("native_load",87041); b=m.call("native_load",87042)
+            self.assertEqual((a+b)%(1<<64),0)
+            self.assertGreater(b,0)
+            self.assertLess(b,1<<63)
+            self.assertGreater(m.call("axiom:accel",b,1025000),0)
+            self.assertLess(m.call("axiom:accel",b,1025000),16)
+            self.assertFalse(m.fault)
+            # Equal velocities produce no tangential viscous force.
+            m.call("axiom:put",2,4080,8000,0,16)
+            m.call("axiom:rebuild_grid")
+            for i in range(4): m.call("axiom:scan_particle",i)
+            self.assertEqual(m.call("native_load",87041),0)
+            self.assertEqual(m.call("native_load",87042),0)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
+    def test_expanded_particle_capacity(self):
+        backend.set_frame(512,896); backend.TOUCH_EVENTS=True; backend.BUFFER_WORDS=147456
+        try:
+            m=Machine((ROOT/"core/physics/dddb/dynamic.axc").read_text()+"\n"+(ROOT/"ui/apps/buoyancy/particles.axc").read_text())
+            m.call("axiom:ui_init",limit=50000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:water_n"),9600)
+            self.assertEqual(m.call("axiom:total_n"),12640)
+            self.assertEqual(m.call("axiom:py",11999),800*16)
+            m.call("axiom:spawn_log")
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("axiom:total_n"),12896)
+            m.call("axiom:rebuild_grid",limit=50000000)
+            self.assertFalse(m.fault)
+            self.assertEqual(m.call("native_load",101376+11999),0)
+            m.call("axiom:draw_particle",12895)
+            self.assertFalse(m.fault)
+        finally:
+            backend.set_frame(160,128); backend.TOUCH_EVENTS=False; backend.BUFFER_WORDS=0
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',
