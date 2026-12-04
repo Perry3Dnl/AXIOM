@@ -107,6 +107,20 @@ outer(a:I) = sum7(choose(a),args(a),a,choose(0-a),a+1,3,a)
 """, [("args", a) for a in (0, 7, -7)] + [("choose", a) for a in (-2, 0, 2)] +
         [("nested", n) for n in (0, 1, 3)] + [("outer", a) for a in (-1, 0, 1)]),
 
+    "transfers": ("""
+literal() = 123
+leaf(a:I,b:I) = a*7-b
+forward(a:I) = leaf(a,3)
+cap() = native_get(4)
+nested(a:I) = leaf(cap(),a)
+work(a:I) = forward(a)+forward(a+1)
+pick(a:I) = a > 0 ? true -> forward(a) | false -> nested(a)
+fault(a:I) = leaf(9223372036854775807,a)
+fault2(a:I) = fault(a)
+loop(n:I) = fold(0,0..n,(s,i) -> s+work(i)+pick(i))
+""", [("literal",), ("cap",)] + [(name,a) for name in ("forward","nested","work","pick","fault2")
+          for a in (-2,0,3)] + [("loop",0),("loop",8)]),
+
     "faults": ("""
 lim() = 9223372036854775807
 over(a:I) = lim() + a

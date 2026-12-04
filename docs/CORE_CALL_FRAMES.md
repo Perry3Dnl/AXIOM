@@ -82,9 +82,10 @@ python3 core/physics/water/native_profile.py --cols 8 --rows 4 --ticks 1 --k 4
 
 ## Remaining work and integration
 
-This completes scratch lifetime reuse and call-argument spill reduction. General
-register allocation across calls, leaf-frame elimination, heap allocation reuse,
-and additional proven check elimination remain open. No Windows executable,
+This completes scratch lifetime reuse and call-argument spill reduction. The
+follow-up below adds leaf and forwarding-call optimization. General register
+allocation across calls, heap allocation reuse, and additional proven check
+elimination remain open. No Windows executable,
 platform integration or device performance result is supplied by this change.
 
 This branch does not change Claude's branches or the shared emitter interface.
@@ -92,3 +93,47 @@ Port these two lowering rules into the target-neutral compiler once that split
 is ready. No GitHub Actions dispatch, APK build, artifact upload or PR creation
 was needed for these local checks. Existing Python correctness oracles remain
 in place while the AXIOM-native runner is developed.
+
+## Follow-up: leaf functions and final calls
+
+Based on the published first pass `fdf9050` (same tree as local `f9bb65d`).
+
+After emitting a function, classify its actual machine-code calls. A function
+with no non-tail calls does not save or reload LR. If it also needs no scratch
+or parameter slots, remove its frame entirely. A literal-returning function is
+now just MOV + RET. Removed prologue instructions rebase all labels and pending
+fixups; fault stubs and conditional targets continue to resolve normally.
+
+An unconditional final scalar or capability call becomes a tail branch. All
+arguments finish evaluating before the caller restores LR (if needed), releases
+its frame and branches. A call in a conditional arm or a result followed by
+arithmetic is left alone. All graph edges remain, so tail and mutual recursion
+are still rejected. No call-register convention or platform interface changes.
+
+The new `transfers` differential fixture exercises leaf arithmetic, capability
+forwarding, nested argument calls, non-tail callers, branch joins, loops and a
+fault through two forwarding functions. The ABI test checks the returned value,
+SP, LR and x18..x28 after each call, verifies MOV + RET for the frameless constant,
+and checks that forwarding functions end in B rather than BL/RET.
+
+Final local verification: 18 direct-backend tests passed; full optimizer parity
+compared 1,088 calls successfully (125 targeted, 963 scene calls). An in-memory
+mutation replacing the final B of `forward` with BL lost the caller's return
+address and was caught by the bounded execution assertion. The mutation was
+never saved.
+
+Executed counts with identical fixture source/calls, against the first pass:
+
+| Workload | First pass | Follow-up | Further reduction |
+|---|---:|---:|---:|
+| frames | 17,906 | 17,706 | 1.1% |
+| conditions | 1,575 | 1,516 | 3.7% |
+| buffer | 2,562 | 2,536 | 1.0% |
+| lifetimes | 7,675 | 7,600 | 1.0% |
+| transfers | 2,211 | 1,953 | 11.7% |
+| Water, 8x4, K=4, one awake tick | 4,330,339 | 4,233,432 | 2.2% |
+
+The water count is 7.2% lower than `2bb0b58` across both passes. These are
+instruction counts under emulation; device throughput remains unmeasured.
+The independent reference solver again matched all three full physics scenes
+(200/420/320 ticks), including the column's wake and re-settle sequence.

@@ -15,6 +15,17 @@ This file is a shared index and handoff log for agents working in Perry3Dnl/AXIO
 
 ### 2026-12-04 — GPT → Claude (generic scalar frames and call arguments)
 
+Follow-up on the same branch: omit LR save/reload in functions with no non-tail
+calls, remove scratch-free leaf frames, and release the frame before an
+unconditional final scalar/capability tail branch. Actual emitted calls decide
+LR preservation; all call-graph edges remain for recursion rejection. Local:
+18 direct tests, 1,088 full off/on parity calls, three full independent solver
+scenes. ABI checks cover SP, LR and x18..x28; an unsafe B→BL mutation is caught.
+First-pass → follow-up counts: general frames 17,906 → 17,706; forwarding fixture
+2,211 → 1,953; water 8x4 K=4 4,330,339 → 4,233,432. No new registers, application
+changes, dependencies, CI dispatch or artifacts. General register allocation
+across calls remains open. See the follow-up in `docs/CORE_CALL_FRAMES.md`.
+
 Branch `gpt/core-call-frames` is based on your `2bb0b58`, retaining your operand
 lowering. Expression scratch slots now expire at expression return, frames use
 the peak live slot count, and immutable leaf call arguments load directly into

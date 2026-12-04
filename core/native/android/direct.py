@@ -576,7 +576,7 @@ class ScalarCompiler:
         c=self.c
         for name,d in self.defs.items():
             self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; self.peak=self.slot; c.mark("axiom:"+name)
-            start=len(c.words)
+            start=len(c.words); fix_start=len(c.fix)
             if OPTIMIZE:
                 # Scalar codegen uses only caller-saved x0..x12. Preserve LR
                 # for calls, not the platform adapter's x19..x28 registers.
@@ -586,9 +586,33 @@ class ScalarCompiler:
             for i,(p,_,_) in enumerate(d.params): env[p]=self.save(i)
             self.body(d.body,env)
             if OPTIMIZE:
-                frame=align(self.peak,16); require(frame<4096,"native frame limit")
-                c.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
-                c.ld(30,31,0); c.imm(31,31,frame); c.emit(0xd65f03c0)
+                # Only a final, unconditional scalar/capability call can be a
+                # tail transfer. Its arguments are already in ABI registers;
+                # no scalar value points into this frame. Keep the graph edge
+                # so recursion is still rejected, including tail recursion.
+                tail=None
+                if (d.body[-1].kind=="stmt" and d.body[-1].expr.kind=="call" and
+                    len(c.fix)>fix_start and c.fix[-1][0]==len(c.words)-1 and c.fix[-1][2]=="bl"):
+                    _,tail,_,_=c.fix.pop(); c.words.pop()
+                calls=any(k=="bl" for _,_,k,_ in c.fix[fix_start:])
+                frame=align(self.peak,16) if calls or self.peak>8 else 0
+                require(frame<4096,"native frame limit")
+                if not calls:
+                    # Delete the unused LR save and, for scratch-free leaves,
+                    # the frame allocation. Rebase labels and pending fixups;
+                    # the function entry itself stays at its original address.
+                    cut=start+(1 if frame else 0); count=2-(1 if frame else 0)
+                    lo,hi=TEXT+4*cut,TEXT+4*(cut+count)
+                    require(all(not lo<=v<hi or (n=="axiom:"+name and v==lo) for n,v in c.labels.items()),"prologue label")
+                    require(all(not cut<=at<cut+count for at,_,_,_ in c.fix),"prologue fixup")
+                    del c.words[cut:cut+count]
+                    c.labels={n:v-4*count if v>=hi else v for n,v in c.labels.items()}
+                    c.fix=[(at-count if at>=cut+count else at,n,k,r) for at,n,k,r in c.fix]
+                if frame: c.words[start]=0xd1000000|(frame<<10)|(31<<5)|31
+                if calls: c.ld(30,31,0)
+                if frame: c.imm(31,31,frame)
+                if tail is None: c.emit(0xd65f03c0)
+                else: c.branch(tail)
             else: c.leave(4080)
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")

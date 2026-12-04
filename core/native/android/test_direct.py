@@ -447,6 +447,38 @@ class NativeTests(unittest.TestCase):
             m=Machine("ui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=native_load(0)\n")
             self.assertEqual(bytes(m.uc.mem_read(BASE+m.c.labels['buffer'],128)),bytes(128))
         finally: backend.BUFFER_WORDS=keep
+    def test_leaf_and_tail_call_abi(self):
+        src="""literal()=123
+leaf(a:I,b:I)=a*7-b
+forward(a:I)=leaf(a,3)
+cap()=native_get(4)
+nested(a:I)=leaf(cap(),a)
+work(a:I)=forward(a)+forward(a+1)
+ui_init()=0
+ui_touch(x:I,y:I)=0
+ui_frame()=work(5)
+after()=1
+"""
+        m=Machine(src); m.call("native_set",4,11)
+        for name,args,want in (("literal",(),123),("leaf",(5,3),32),("forward",(5,),32),
+                               ("cap",(),11),("nested",(5,),72),("work",(5,),71),("ui_frame",(),71)):
+            saved={r:0x1234567800000000+r for r in range(18,29)}
+            for r,v in saved.items(): m.uc.reg_write(REG[r],v)
+            self.assertEqual(m.call("axiom:"+name,*args),want,name); self.assertFalse(m.fault,name)
+            self.assertEqual(m.uc.reg_read(UC_ARM64_REG_SP),0x301f000,name)
+            self.assertEqual(m.uc.reg_read(UC_ARM64_REG_X30),0x4000000,name)
+            self.assertEqual({r:m.uc.reg_read(REG[r]) for r in saved},saved,name)
+        at=(m.c.labels["axiom:literal"]-TEXT)//4
+        self.assertEqual(m.c.words[at:at+2],[0xd2800000|(123<<5),0xd65f03c0])
+        for name in ("forward","cap","nested","ui_frame"):
+            entry=m.c.labels["axiom:"+name]
+            next_entry=min(v for n,v in m.c.labels.items() if n.startswith("axiom:") and v>entry)
+            last=m.c.words[(next_entry-TEXT)//4-1]
+            self.assertEqual(last>>26,0b000101,name) # B, not BL or RET
+        for source in ("ui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=ui_frame()\n",
+                       "ui_init()=0\nui_touch(x:I,y:I)=0\na()=b()\nb()=a()\nui_frame()=a()\n"):
+            with self.assertRaisesRegex(ValueError,"recursive native calls"):
+                compile_source(source)
     def test_elf_wx_alignment_imports(self):
         image=compile_source(APP); hdr=struct.unpack_from("<16sHHIQQQIHHHHHH",image)
         self.assertEqual((hdr[1],hdr[2]),(3,183))
