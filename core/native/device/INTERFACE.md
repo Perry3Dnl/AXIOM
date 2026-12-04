@@ -1,0 +1,98 @@
+# The AXIOM device interface
+
+AXIOM programs talk to one interface. Each platform (Android today; Windows 11 and Apple next)
+has a backend that implements it in that platform's own machine code and system calls. A program
+written against the interface runs unchanged on every platform with a backend, and the list of
+features can grow without changing what a program means.
+
+```
+ AXIOM program (ui_init / ui_frame / ui_touch, device_* calls, declared effects)
+        |
+ AXIOM device interface   core/native/device/interface.py  (names, kinds, units, effects)
+        |
+ platform backend         core/native/android/device.py    (ARM64, libandroid, Linux syscalls)
+                          Windows 11 backend               (x86-64 PE, Win32)        planned
+                          Apple backend                                              planned
+```
+
+Rules for every backend:
+
+- Same meaning everywhere: same call names, same kinds, same units, same axes. A backend converts
+  its platform's conventions into the interface's (for example a platform that reports
+  acceleration in g multiplies by 9.80665, and flips signs if its axes differ).
+- A device that lacks something says so through the answer (`device_sensor_on` returns 0,
+  `device_file_size` returns -1). A call never silently means something else.
+- Every call is an effect. A function that makes a call declares the effect, and so does every
+  function that calls it, up to the UI entries; the compiler rejects a program that does not.
+  Effects are what a person (or a store listing) reads to know what an app touches.
+- Only the code for effects a program uses is emitted.
+- No app-level Java, C, interpreter or generated source on any platform. Calling the platform's
+  own system libraries or framework (libandroid, JNI into Android's framework, Win32) is allowed;
+  each such use sits behind an effect.
+
+## Calls
+
+All values are signed 64-bit integers.
+
+| Call | Effect | Answer |
+|---|---|---|
+| `device_sensor_on(kind, hz)` | `@Sensor` | asks for readings of `kind` about `hz` times a second (1..200), or stops them (0). 1 when the device has that sensor, else 0 |
+| `device_sensor(kind, axis)` | `@Sensor` | newest reading of axis 0..3, in millionths of the unit; axis 4 = readings received so far (0 = none yet) |
+| `device_screen(what)` | `@Screen` | 0 width px, 1 height px, 2 orientation (1 portrait, 2 landscape, 0 unknown), 3 density dpi, 4 device pixels per logical pixel. 0 until known |
+| `device_file_size(f)` | `@File` | number of words in file `f`, -1 when it does not exist |
+| `device_file_read(f, i)` | `@File` | word `i` of file `f`; a missing file or word is a fault (check the size first) |
+| `device_file_next(f)` | `@File` | the smallest existing file number above `f` (start with -1), -1 when none |
+| `device_file_write(f, i, v)` | `>File` | writes word `i`; writing past the end lengthens the file, words in between read 0. 1 written, 0 refused (full, no storage) |
+| `device_file_delete(f)` | `>File` | 1 when `f` existed and is gone, else 0 |
+
+Out-of-range arguments (unknown kind, hz over 200, axis over 4, file number outside
+0..999,999,999, word index outside 0..2^20-1) are faults, like an index out of range.
+
+### Sensor kinds
+
+Axes follow the screen in its natural orientation: x to the right, y up, z out of the screen
+towards the viewer.
+
+| Kind | Sensor | Unit / axes |
+|---|---|---|
+| 1 | accelerometer | m/s², includes gravity: lying flat face up reads z = +9.81 |
+| 2 | gyroscope | rad/s, counter-clockwise positive around each axis |
+| 3 | magnetometer | microtesla |
+| 4 | light | lux, axis 0 |
+| 5 | pressure | hPa, axis 0 |
+| 6 | proximity | cm, axis 0 |
+| 7 | gravity | m/s², gravity alone |
+| 8 | linear_acceleration | m/s², without gravity |
+| 9 | rotation | unit quaternion x, y, z, w (axes 0..3) relative to east-north-up |
+| 10 | steps | steps since the device started, axis 0 |
+| 11 | humidity | percent, axis 0 |
+| 12 | temperature | air, degrees Celsius, axis 0 |
+
+Readings are taken while the app is in front; a backend stops sensors while the app is paused
+and restarts what was asked for when it resumes.
+
+### Screen
+
+A program that uses `@Screen` can adapt to how the device is held, so its app turns with the
+device. A program without `@Screen` keeps a fixed orientation (portrait on phones).
+
+### Files
+
+Files are the app's own: numbered, private to the app, made of 64-bit words, kept between runs.
+There are no paths, so a program cannot reach anything outside its own storage.
+On disk a file is `<n>.axw`, little-endian words, in the platform's private app folder
+(Android: the activity's internalDataPath; Windows: the app's folder under `%LOCALAPPDATA%`).
+
+## Planned
+
+- `@Place` (location): latitude/longitude in millionths of a degree, accuracy in mm, through the
+  platform's location service with its permission prompt (Android: framework calls via JNI;
+  Perry approved 2026-12-04).
+- Haptics, sound out (Android AAudio), keys/back button, multi-touch.
+
+## Backends
+
+| Backend | Sensors | Screen | Files | Status |
+|---|---|---|---|---|
+| Android (ARM64) | ASensorManager on the main looper | AConfiguration, window size; turns with the device | Linux syscalls in internalDataPath | built, Unicorn-tested |
+| Windows 11 (x86-64) | most PCs: none (answers 0); Windows sensor API later | window size, DPI, landscape/portrait from the window | Win32 files under `%LOCALAPPDATA%` | planned |

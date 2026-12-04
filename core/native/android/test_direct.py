@@ -10,7 +10,7 @@ REG=[UC_ARM64_REG_X0+i for i in range(29)] # x29/x30 use separate constants belo
 BASE=0x1000000
 class Machine:
     def __init__(self,src):
-        self.c=A64(); platform(self.c); ScalarCompiler(self.c,src).compile()
+        self.c=A64(); program=ScalarCompiler(self.c,src); program.compile(); platform(self.c,program.uses)
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,0x80000); self.uc.mem_write(BASE,image)
         self.uc.mem_write(BASE+FRAME,bytes(FRAMES*FRAME_BYTES))
