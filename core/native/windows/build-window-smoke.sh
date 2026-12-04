@@ -15,7 +15,7 @@ imports = (
     ("user32.dll", ("CreateWindowExW", "GetMessageW", "TranslateMessage",
                     "DispatchMessageW", "IsWindow", "RegisterClassW", "DefWindowProcW",
                     "PostQuitMessage", "BeginPaint", "EndPaint", "GetClientRect",
-                    "SetCapture", "ReleaseCapture", "InvalidateRect")),
+                    "SetCapture", "GetCapture", "ReleaseCapture")),
     ("gdi32.dll", ("StretchDIBits",)),
 )
 data = bytearray(512)
@@ -210,7 +210,11 @@ jump("0f84","zero")
 store32(ACTIVE,0)
 store32(PHASE,3)
 # Only release capture if still ours (capture-change may mean another
-# window now owns it). The current probe has no other windows/controls.
+# window now owns it). ACTIVE is already zero before a reentrant callback.
+call("user32","GetCapture")
+emit("483b442470")
+jump("0f85","zero")
+call("user32","ReleaseCapture")
 label("zero")
 emit("31c0")
 label("return")
