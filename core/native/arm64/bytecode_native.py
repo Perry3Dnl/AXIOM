@@ -184,8 +184,15 @@ class Function:
         for r, k in kinds.items():
             need(scalar_kind(k), f'{self.name}: unsupported value kind {F.show(k)}')
         need(nslots(f.ret) <= 8, f'{self.name}: result too wide')
-        low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
-        self.low, self.code = low, low.code
+        self.low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
+
+    def setup(self, lent):
+        """After every function is lowered: references placed (lowering.ownership, knowing which
+        parameters each callee only borrows), then slots, homes and frame."""
+        f, low = self.f, self.low
+        self.lent = lent(f.index)
+        low.ownership(self.lent, lent)
+        self.code = low.code
         kinds = {r: k for r, k in low.K.items() if isinstance(r, int)}
         self.K = kinds
         # Slots: every register's machine values, in order.
@@ -395,6 +402,10 @@ class Compiler:
             return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
+        borrow = {i: fn.low.borrowable() for i, fn in self.funcs.items()}
+        lent = lambda i: borrow.get(i, frozenset())
+        for i in todo:
+            self.funcs[i].setup(lent)
         goff = LIMIT
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
@@ -1066,21 +1077,25 @@ class Compiler:
                     if fn.home[x][0] == 'm':
                         self.commit(fn, x, r)
 
-    def alloc(self, words_reg, words=None, loaded=False):
+    def alloc(self, words_reg, words=None, loaded=False, grow=False):
         """x16 = a new object with room for x[words_reg] cells (or `words`, a literal), placed wherever
         memory is free, as the engine places its objects: its capacity is the power of two 2^c >= the
         cells wanted (at least 4), and it comes from the free list of size class c, or else from the
         unused part of the current memory chunk, or else from a new chunk (heap-grow). Count 1,
         capacity set; the caller writes the length. Leaves x[words_reg]; uses x9, x15, x17.
-        More than the interpreter's largest sequence: exit 3."""
+        More than the interpreter's largest sequence: exit 3. `grow`: a list outgrowing its object gets
+        room for twice its cells, so the lists made from it next (the same prefix, longer) fit."""
         c = self.c
         L = self.label('new')
         if words is not None:
             c.mov(words_reg, words)
         c.mov(9, MAX_RANGE); c.cmp(words_reg, 9); c.branch('beyond', 'cond', HI)
+        want = words_reg
+        if grow:
+            c.rrr(ADD, 9, words_reg, words_reg); want = 9
         c.mov(15, 4)
-        c.cmp_i(words_reg, 4); c.branch(L + 'cap', 'cond', LS)
-        c.immediate(17, words_reg, 1, True)                          # sub x17, n, #1
+        c.cmp_i(want, 4); c.branch(L + 'cap', 'cond', LS)
+        c.immediate(17, want, 1, True)                               # sub x17, n, #1
         c.emit(0xDAC01000 | (17 << 5) | 17)                          # clz x17, x17
         c.mov(9, 64); c.rrr(SUB, 17, 9, 17)                          # bits of n - 1
         c.mov(15, 1); c.rrr(LSLV, 15, 15, 17)                        # capacity 2^bits
@@ -1279,7 +1294,7 @@ class Compiler:
             c.mov_r(16, 12)
             c.branch(L + 'tail')
             c.mark(L + 'new')
-            self.alloc(10)
+            self.alloc(10, grow=True)
             c.mov_r(15, 16)
             c.mov_r(9, 12)
             self.copy_cells(15, 9, 13)                                     # xs (x13 counts down)

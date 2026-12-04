@@ -219,7 +219,6 @@ class Lowered:
                     break
             if self.prove_bounds():
                 self.drop_dead()
-            self.ownership()
             return
         if self.rotate():
             self.cleanup()
@@ -237,10 +236,21 @@ class Lowered:
                 break
         if self.prove_bounds():
             self.drop_dead()
-        self.ownership()
+
+    def borrowable(self):
+        """Positions (in param_regs) of the sequence parameters this function only reads: the caller
+        keeps its reference for the call and the function counts nothing for them, as the engine's
+        callee does not own the frame slots it was handed. Only plain bodies (no resumed or pushed
+        levels, no self-entry) and parameters never set again."""
+        code = self.code
+        if self.resume or any(i.name in ('CALLR', 'FPUSH', 'FPOP', 'JEMPTY') for i in code):
+            return frozenset()
+        set_ = {r for i in code for r in defs(i)}
+        return frozenset(q for q, r in enumerate(self.param_regs)
+                         if self.K.get(r) == F.STK and r not in set_ and r not in self.invariant)
 
     # ---- ownership: the engine's reference counts, placed by liveness
-    def ownership(self):
+    def ownership(self, mine=frozenset(), lent=lambda f: frozenset()):
         """Every sequence or table value (owned_kind) is one object, freed when its last reference goes,
         as the engine frees its objects. Each register holding one owns one reference. An instruction
         that hands a value on (consumed: a move, a call's sequence argument, the list xs of xs ++ ys or
@@ -260,7 +270,8 @@ class Lowered:
                 self.resume = (sum(keep[:self.resume[0]]), self.resume[1])
         K = self.K
         live_in, live_out = liveness(code)
-        own = lambda rs: [r for r in rs if owned_kind(K.get(r))]
+        B = {self.param_regs[q] for q in mine}     # borrowed: the caller's reference, never dropped here
+        own = lambda rs: [r for r in rs if owned_kind(K.get(r)) and r not in B]
         # definitely set registers (forward must): a DEC must never see an unset register
         n = len(code)
         allregs = set(own(K.keys()))
@@ -313,7 +324,7 @@ class Lowered:
             if k in fused:
                 before[k], after[k] = [], []
                 continue
-            C = consumed(i, K)
+            C = consumed(i, K, lent)
             d = set(defs(i))
             b, af = [], []
 
@@ -333,7 +344,8 @@ class Lowered:
                     setin[k] = (setin[k] or set()) | {t}
                     af.append(Ins('UNREF', [t]))
             for r in set(C):
-                extra = C.count(r) - 1 + (1 if r in live_out[k] and r not in d else 0)
+                extra = (C.count(r) if r in B else
+                         C.count(r) - 1 + (1 if r in live_out[k] and r not in d else 0))
                 b += [Ins('REF', [r])] * extra
             for r in set(own(reads(i))):
                 if r in C or r in ren.values() or (k - 1 in fused and r == code[k - 1].a[0]):
@@ -1858,8 +1870,9 @@ def owned_kind(k):
     return k in OWNED
 
 
-def consumed(i, K):
-    """The registers whose reference instruction i takes over (one per listed occurrence)."""
+def consumed(i, K, lent=lambda f: frozenset()):
+    """The registers whose reference instruction i takes over (one per listed occurrence). A call's
+    argument in a position the callee only borrows (lent(callee)) stays the caller's."""
     n, a = i.name, i.a
     own = lambda rs: [r for r in rs if owned_kind(K.get(r))]
     if n == 'MOVE':
@@ -1867,7 +1880,8 @@ def consumed(i, K):
     if n in ('CAT', 'PUSH', 'SETX'):
         return own([a[1]])
     if n == 'CALLF':                     # a sequence is handed over; a table is only lent (SEQK)
-        return [r for r in a[2] if K.get(r) == F.STK]
+        keep = lent(a[1])
+        return [r for q, r in enumerate(a[2]) if K.get(r) == F.STK and q not in keep]
     if n == 'CALLR':                     # the callee carries on with these very values
         return own(a[2])
     if n in ('RET', 'FPUSH'):
