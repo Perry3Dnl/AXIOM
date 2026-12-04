@@ -37,7 +37,7 @@ All values are signed 64-bit integers.
 | Call | Effect | Answer |
 |---|---|---|
 | `device_sensor_on(kind, hz)` | `@Sensor` | asks for readings of `kind` about `hz` times a second (1..200), or stops them (0). 1 when the device has that sensor, else 0 |
-| `device_sensor(kind, axis)` | `@Sensor` | newest reading of axis 0..3, in millionths of the unit; axis 4 = readings received so far (0 = none yet) |
+| `device_sensor(kind, axis)` | `@Sensor` | newest reading of axis 0..3, in millionths of the unit; axis 4 = readings received so far (0 = none yet); axis 5 = time of the newest reading, monotonic microseconds |
 | `device_screen(what)` | `@Screen` | 0 width px, 1 height px, 2 orientation (1 portrait, 2 landscape, 0 unknown), 3 density dpi, 4 device pixels per logical pixel. 0 until known |
 | `device_file_size(f)` | `@File` | number of words in regular file `f`, -1 when missing or unusable |
 | `device_file_read(f, i)` | `@File` | word `i` of file `f`; a missing file or word is a fault (check the size first) |
@@ -46,9 +46,41 @@ All values are signed 64-bit integers.
 | `device_file_delete(f)` | `>File` | 1 when `f` existed and is gone, else 0 |
 | `device_place_on(on)` | `@Place` | asks for location fixes (1) or stops them (0). 1 when the device has location. Asking shows the platform's permission prompt once per run if location is not allowed yet |
 | `device_place(what)` | `@Place` | 0 latitude, 1 longitude (millionths of a degree), 2 accuracy (mm), 3 time of the fix (ms since 1970), 4 fixes received (0 = none yet), 5 permission (0 not allowed (yet), 1 precise, 2 approximate) |
+| `device_sensor_state(kind, field)` | `@Sensor` | state code, see "State" |
+| `device_screen_state(field)` | `@Screen` | state code |
+| `device_file_state(field)` | `@File` | state code |
+| `device_place_state(field)` | `@Place` | state code |
 
-Out-of-range arguments (unknown kind, hz over 200, axis over 4, file number outside
+Out-of-range arguments (unknown kind, hz over 200, axis over 5, field over 2, file number outside
 0..999,999,999, word index outside 0..2^20-1) are faults, like an index out of range.
+
+### State
+
+A state call tells a program why a reading is missing, so a valid zero is never confused with
+"not there". It never prompts and never starts anything. `field` 0 = support, 1 = availability,
+2 = permission; 0 always means unknown:
+
+| Field | Codes |
+|---|---|
+| 0 support | 1 supported, 2 unsupported |
+| 1 availability | 1 ready, 2 temporarily unavailable |
+| 2 permission | 1 not required, 2 granted, 3 promptable, 4 denied, 5 restricted |
+
+Android: sensors are supported when the device has that kind (permission not required); the
+screen is temporarily unavailable while there is no drawable surface (`scale` 0); the app's files
+need no permission; place reports 4 once it asked and was not granted, 2 when allowed, and
+availability 2 when the location service refused to start. When the language-level typed API
+arrives, the same codes become `!Unsupported`, `!Unavailable` and `!Deny`.
+
+### Pointer input (shared rule, agreed on #15)
+
+The pointer queue holds `cap` events; normal events use at most `cap-1`, so one slot is always
+free for a cancel. On overflow the queued events are kept, `lost` is set, and a cancel is added
+only if a gesture is active; down, up and cancel are never dropped silently. A drain returns the
+events and `lost` and clears `lost`, after which a new down is accepted. With `scale` 0 (no
+drawable surface) presentation stops, no pointer events are delivered and state is kept.
+Android still has the older tap-only queue (it drops the newest tap when full); it moves to this
+rule together with drag events.
 
 ### Sensor kinds
 

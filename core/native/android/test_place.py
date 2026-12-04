@@ -94,7 +94,9 @@ class Framework:
 APP='''
 ui_init() @Place = device_place_on(1)
 ui_touch(x:I,y:I) @Place = device_place_on(0)
-ui_frame() @Place = fold(0,0..5,(_,i) -> native_set(i,device_place(i)))
+ui_frame() @Place =
+  a = fold(0,0..5,(_,i) -> native_set(i,device_place(i)));
+  fold(0,0..2,(_,i) -> native_set(6+i,device_place_state(i)))
 '''
 class PlaceTests(unittest.TestCase):
     def setUp(self): self.tmp=tempfile.TemporaryDirectory()
@@ -119,7 +121,7 @@ class PlaceTests(unittest.TestCase):
                                   ("requestPermissions",(pl.FINE,pl.COARSE),7)])
         f.calls.clear(); self.tick(m,f,0.2); self.assertEqual(f.calls,[])          # at most once a second
         self.tick(m,f); self.assertEqual(f.calls,[("checkSelfPermission",pl.FINE),("checkSelfPermission",pl.COARSE)])  # asked once only
-        m.call("axiom:ui_frame"); self.assertEqual([m.get(i) for i in range(6)],[0,0,0,0,0,0])
+        m.call("axiom:ui_frame"); self.assertEqual([m.get(i) for i in range(9)],[0,0,0,0,0,0, 1,0,4])   # asked, not granted
         # The person allows precise location: the provider starts.
         f.granted.add(pl.FINE); f.calls.clear(); self.tick(m,f)
         self.assertEqual(f.calls,[("checkSelfPermission",pl.FINE),("getSystemService",),("getPackageName",),("setPackage",),
@@ -130,7 +132,7 @@ class PlaceTests(unittest.TestCase):
         m.call("axiom:ui_frame"); self.assertEqual(m.get(4),0)                      # no fix yet
         f.location=(52.370216,-4.895168,3.5,1733300000123); self.tick(m,f)
         m.call("axiom:ui_frame")
-        self.assertEqual([m.signed(m.get(i)) for i in range(6)],[52370216,-4895168,3500,1733300000123,1,1])
+        self.assertEqual([m.signed(m.get(i)) for i in range(9)],[52370216,-4895168,3500,1733300000123,1,1, 1,1,2])
         self.tick(m,f); m.call("axiom:ui_frame"); self.assertEqual(m.get(4),1)     # same fix: not counted again
         f.location=(52.5,-4.75,12.25,1733300001123); self.tick(m,f); m.call("axiom:ui_frame")
         self.assertEqual([m.signed(m.get(i)) for i in range(5)],[52500000,-4750000,12250,1733300001123,2])
@@ -153,6 +155,7 @@ class PlaceTests(unittest.TestCase):
         m,f=self.machine(); f.granted.add(pl.FINE); f.throw.add("requestLocationUpdates"); self.tick(m,f)
         self.assertIn(("ExceptionClear",),f.calls); self.assertFalse(f.pending)
         f.calls.clear(); self.tick(m,f); self.assertEqual(f.calls,[("checkSelfPermission",pl.FINE)])   # failed: no retry loop
+        m.call("axiom:ui_frame"); self.assertEqual([m.get(6+i) for i in range(3)],[1,2,2])        # temporarily unavailable
         m.call("axiom:ui_touch",0,0); self.tick(m,f); self.assertEqual(f.globals,set())
 
     def test_bad_arguments_fault(self):

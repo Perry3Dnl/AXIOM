@@ -21,14 +21,14 @@ import place
 # Device region of the state (offsets from "state"), after GEN; onCreate zeroes it.
 DEVICE=1536
 SENSOR_KINDS=ax.SENSOR_KINDS+1   # AXIOM sensor kinds 1..12 (entry 0 is never present)
-SENSOR=1536; SENSOR_SIZE=64
+SENSOR=1536; SENSOR_SIZE=80
 # AXIOM sensor kind -> Android sensor type (ASENSOR_TYPE_*). Values, units and axes already match.
 ANDROID_TYPE={1:1,2:4,3:2,4:5,5:6,6:8,7:9,8:10,9:11,10:19,11:12,12:13}
 ANDROID_TYPES=21         # Android types 0..20 map back to AXIOM kinds (0 = not one of ours)
 assert set(ANDROID_TYPE)==set(ax.SENSORS) and max(ANDROID_TYPE.values())<ANDROID_TYPES
 # per kind: +0 ASensor* (main, set once in onCreate), +8 wanted period in us (render writes),
 # +16 period last applied (main), +24 events received (main, release store), +32.. 4 values
-S_SENSOR,S_WANTED,S_ACTIVE,S_COUNT,S_VALUES=0,8,16,24,32
+S_SENSOR,S_WANTED,S_ACTIVE,S_COUNT,S_VALUES,S_TIME=0,8,16,24,32,72   # S_TIME = axis 5
 EVENT=2880               # one ASensorEvent (104 bytes), main thread only
 SQUEUE,SMANAGER=2992,3000
 ORIENT,DENSITY=3016,3024 # AConfiguration orientation (1 portrait, 2 landscape) and density dpi
@@ -143,7 +143,8 @@ def emit(c,uses,d):
             c.st(11,10,S_VALUES+8*a)
         c.branch(stored)
         c.mark(steps); c.ld(11,19,EVENT+24); c.mov(12,1000000); c.op("mul",11,11,12); c.st(11,10,S_VALUES)  # step counter: u64
-        c.mark(stored); c.ld(11,10,S_COUNT); c.imm(11,11,1); c.imm(12,10,S_COUNT); stlr(c,11,12); c.branch(loop)
+        c.mark(stored); c.ld(11,19,EVENT+16); c.mov(12,1000); c.op("udiv",11,11,12); c.st(11,10,S_TIME)   # ns -> us
+        c.ld(11,10,S_COUNT); c.imm(11,11,1); c.imm(12,10,S_COUNT); stlr(c,11,12); c.branch(loop)
         c.mark(done); c.mov(0,1); c.leave()
         # sensor_sync(x0 = 1: all off): apply what AXIOM asked for. Main thread only.
         c.mark("sensor_sync"); c.enter(); global_(c); c.reg(22,0); c.ld(23,19,SQUEUE)
@@ -165,8 +166,9 @@ def emit(c,uses,d):
         c.mov(11,0); z=c.unique(); c.branch(z,"zero",1); c.mov(11,1000000); c.op("udiv",11,11,1); c.mark(z)
         c.imm(10,9,S_WANTED); stlr(c,11,10); c.mov(0,1); c.emit(0xd65f03c0)
         c.mark(absent); c.mov(0,0); c.emit(0xd65f03c0)
-        # device_sensor(kind, axis): axis 0..3 = newest value in millionths, 4 = events received.
-        c.mark("device_sensor"); check_kind(c); check_index(c,1,4)
+        # device_sensor(kind, axis): axis 0..3 = newest value in millionths, 4 = events received,
+        # 5 = time of the newest event in microseconds (monotonic, the device's sensor clock).
+        c.mark("device_sensor"); check_kind(c); check_index(c,1,5)
         global_(c,9); c.mov(10,SENSOR_SIZE); c.op("mul",10,0,10); c.op("add",9,9,10); c.imm(9,9,SENSOR)
         count=c.unique(); c.cmpi(1,4); c.branch(count,"cond",0)
         # Acquire the writer's publication before reading a value on the render
@@ -174,6 +176,15 @@ def emit(c,uses,d):
         c.imm(11,9,S_COUNT); ldar(c,12,11)
         c.mov(10,8); c.op("mul",10,1,10); c.op("add",9,9,10); c.ld(0,9,S_VALUES); c.emit(0xd65f03c0)
         c.mark(count); c.imm(9,9,S_COUNT); ldar(c,0,9); c.emit(0xd65f03c0)
+        # device_sensor_state(kind, field): support 1/2 (0 when Android gave no sensor manager),
+        # availability 1 for a sensor the device has, permission 1 (not required).
+        c.mark("device_sensor_state"); check_kind(c); check_index(c,1,2)
+        global_(c,9); c.mov(10,SENSOR_SIZE); c.op("mul",10,0,10); c.op("add",10,9,10); c.imm(10,10,SENSOR)
+        c.ld(10,10,S_SENSOR); f1,f2,ret=c.unique(),c.unique(),c.unique()
+        c.cmpi(1,1); c.branch(f1,"cond",0); c.cmpi(1,2); c.branch(f2,"cond",0)
+        c.mov(0,1); c.branch(ret,"nonzero",10); c.ld(10,9,SMANAGER); c.mov(0,0); c.branch(ret,"zero",10); c.mov(0,2); c.branch(ret)
+        c.mark(f1); c.mov(0,0); c.branch(ret,"zero",10); c.mov(0,1); c.branch(ret)
+        c.mark(f2); c.mov(0,1); c.mark(ret); c.emit(0xd65f03c0)
     if "@Screen" in uses:
         c.mark("configuration_changed"); c.enter(); c.call("read_configuration"); c.leave()
         # Orientation and density from the activity's configuration (main thread).
@@ -198,6 +209,11 @@ def emit(c,uses,d):
         for what,off in enumerate((40,48,ORIENT,DENSITY,64)):
             n=c.unique(); c.cmpi(0,what); c.branch(n,"cond",1); c.ld(0,9,off); c.emit(0xd65f03c0); c.mark(n)
         c.branch("native_fault")
+        # device_screen_state(field): supported; ready while there is a drawable surface (scale > 0),
+        # temporarily unavailable without one (minimised, too small, no window yet); no permission.
+        c.mark("device_screen_state"); check_index(c,0,2); global_(c,9); ret=c.unique()
+        c.mov(10,1); c.cmp(0,10); c.mov(0,1); c.branch(ret,"cond",1)
+        c.ld(10,9,64); c.branch(ret,"nonzero",10); c.mov(0,2); c.mark(ret); c.emit(0xd65f03c0)
     if files(uses):
         # file_path(x0 = n): "<files folder>/<n>.axw" in the state; returns its address.
         c.mark("file_path"); global_(c,9); c.ld(10,9,PATHLEN); c.imm(11,9,PATH); c.op("add",11,11,10)
@@ -248,6 +264,13 @@ def emit(c,uses,d):
         opened(O_RDONLY,missing); close(); c.mov(0,1); c.leave()
         c.mark(missing); c.mov(0,0); c.leave()
         # device_file_delete(f): 1 when f existed and is gone, 0 otherwise.
+        # device_file_state(field): supported and ready when the app has a files folder (else
+        # unsupported, availability unknown); no permission needed for the app's own files.
+        c.mark("device_file_state"); check_index(c,0,2); global_(c,9); c.ld(10,9,PATHLEN); ret=c.unique()
+        f1,f2=c.unique(),c.unique(); c.cmpi(0,1); c.branch(f1,"cond",0); c.cmpi(0,2); c.branch(f2,"cond",0)
+        c.mov(0,1); c.branch(ret,"nonzero",10); c.mov(0,2); c.branch(ret)
+        c.mark(f1); c.mov(0,1); c.branch(ret,"nonzero",10); c.mov(0,0); c.branch(ret)
+        c.mark(f2); c.mov(0,1); c.mark(ret); c.emit(0xd65f03c0)
         c.mark("device_file_delete"); check_index(c,0,FILE_LIMIT); c.enter(); global_(c); missing=c.unique()
         c.ld(9,19,PATHLEN); c.branch(missing,"zero",9); c.call("file_path"); c.reg(1,0); c.mov(0,AT_FDCWD); c.mov(2,0)
         syscall(c,UNLINKAT); c.branch(missing,"nonzero",0); c.mov(0,1); c.leave()

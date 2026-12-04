@@ -18,9 +18,9 @@ AXIOM (render thread) only writes the request word and reads the stored values.
 """
 import struct
 # State offsets (inside device.py's region, which onCreate zeroes)
-P_WANTED,P_STAGE,P_PERM,P_ASKED,P_LM,P_PI,P_NEXT=2400,2408,2416,2424,2432,2440,2448
-P_LAT,P_LON,P_ACC,P_TIME,P_COUNT=2456,2464,2472,2480,2488
-JENV,JARGS=2496,2504                       # main thread JNIEnv*, 5 jvalue arguments
+P_WANTED,P_STAGE,P_PERM,P_ASKED,P_LM,P_PI,P_NEXT=2600,2608,2616,2624,2632,2640,2648
+P_LAT,P_LON,P_ACC,P_TIME,P_COUNT=2656,2664,2672,2680,2688
+JENV,JARGS=2696,2704                       # main thread JNIEnv*, 5 jvalue arguments
 STAGE_IDLE,STAGE_RUNNING,STAGE_FAILED=0,2,3
 # JNINativeInterface indexes (checked against jni.h)
 FindClass,ExceptionClear,PushLocalFrame,PopLocalFrame,NewGlobalRef,DeleteGlobalRef=6,17,19,20,21,22
@@ -76,6 +76,17 @@ def emit(c,d,ldar,stlr,global_):
         n=c.unique(); c.cmpi(0,what); c.branch(n,"cond",1); c.ld(0,9,off); c.emit(0xd65f03c0); c.mark(n)
     n=c.unique(); c.cmpi(0,4); c.branch(n,"cond",1); c.imm(9,9,P_COUNT); ldar(c,0,9); c.emit(0xd65f03c0); c.mark(n)
     c.ld(0,9,P_PERM); c.emit(0xd65f03c0)
+    # device_place_state(field): 0 support (1: Android has a location service), 1 availability
+    # (1 fixes arriving, 2 the location service refused to start, 0 not known yet), 2 permission
+    # (2 granted, 4 asked and not granted, 0 not asked yet). Never prompts.
+    c.mark("device_place_state"); c.mov(10,2); c.cmp(0,10); c.branch("native_fault","cond",8); global_(c,9)
+    f1,f2,ret=c.unique(),c.unique(),c.unique()
+    c.cmpi(0,1); c.branch(f1,"cond",0); c.cmpi(0,2); c.branch(f2,"cond",0); c.mov(0,1); c.emit(0xd65f03c0)
+    c.mark(f1); c.ld(10,9,P_STAGE); c.mov(0,2); c.cmpi(10,STAGE_FAILED); c.branch(ret,"cond",0)
+    c.imm(10,9,P_COUNT); ldar(c,10,10); c.mov(0,0); c.branch(ret,"zero",10); c.mov(0,1); c.branch(ret)
+    c.mark(f2); c.ld(10,9,P_PERM); c.mov(0,2); c.branch(ret,"nonzero",10)
+    c.ld(10,9,P_ASKED); c.mov(0,4); c.branch(ret,"nonzero",10); c.mov(0,0)
+    c.mark(ret); c.emit(0xd65f03c0)
 
     # place_sync(x0 = 1: stop now, as on pause). Main thread.
     out,pop,stop,failed,poll,start,granted,ask_done,stopped=[c.unique() for _ in range(9)]
