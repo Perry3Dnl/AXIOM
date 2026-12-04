@@ -11,10 +11,9 @@ repeats only what a change can break.
 - **Public preview releases** (`ui-android-native`, `ui-test-app`) are published only
   from a `workflow_dispatch` run.
 - **Artifacts** are uploaded only when a job fails or the run was dispatched, and kept
-  for 2 days. Artifacts that one job hands to the next (`runtime-bundles`) are kept
-  for 1 day.
-- **Every workflow** has a `concurrency` group that cancels superseded runs of the
-  same ref.
+  for 2 days.
+- **Every PR-triggered workflow** should have a `concurrency` group that cancels
+  superseded runs of the same ref.
 - **No duplicate triggers.** A change is checked on its PR and not again on push.
 - **Nothing runs on a schedule.**
 

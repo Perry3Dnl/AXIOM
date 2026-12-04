@@ -7,9 +7,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: challenge-24-game-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   native-challenge:
     if: github.event_name == 'workflow_dispatch' || github.head_ref == 'gpt/challenge-24-game'

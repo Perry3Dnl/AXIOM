@@ -60,7 +60,7 @@ jobs:
           name: axiom-runtime-${{ matrix.target }}
           path: ${{ matrix.archive }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
   portable-programs:
     needs: package
     runs-on: ubuntu-latest

@@ -7,9 +7,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: day9-part1-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   native:
     runs-on: ubuntu-latest
