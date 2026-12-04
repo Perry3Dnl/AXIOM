@@ -175,7 +175,7 @@ def main():
         elif args[i] == '--seed':
             seed = int(args[i + 1]); i += 2
         else:
-            host = args[i]; i += 1
+            host = str(Path(args[i]).resolve()); i += 1
     run = runner()
     work = Path(tempfile.mkdtemp(prefix='axs-'))
     prog = work / 'axs.axiom'
