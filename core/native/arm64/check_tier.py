@@ -2,14 +2,13 @@
 
 python3 core/native/arm64/check_tier.py            # full tier (about 1 minute under qemu)
 python3 core/native/arm64/check_tier.py --quick    # smaller fuzz
-python3 core/native/arm64/check_tier.py --require  # missing qemu/binutils is a failure, not a skip
 
 Runs the same scripts as .github/workflows/direct-arm64*.yml, under qemu-aarch64 on x86-64 hosts
 (or natively on ARM64 with AXIOM_NATIVE_HOST=1). Each script starts from an empty out/ directory,
 because direct.py never overwrites an executable and the scripts share file names there.
 Timing scripts (native_speed.py, native_scale.py, the benchmark runners) are left out on purpose:
 speed claims come from the hosted ARM64 runner, never from emulation.
-Exit status: 0 pass or skip, 1 a test failed, 2 tools missing with --require.
+Exit status: 0 pass, 1 a test failed, 2 qemu/binutils missing (a requested tier never passes by skipping).
 """
 import argparse
 import os
@@ -38,12 +37,11 @@ def tools():
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--quick", action="store_true", help="fuzz 10 programs instead of 60")
-    p.add_argument("--require", action="store_true", help="fail when qemu/binutils are missing")
     o = p.parse_args()
     native, missing = tools()
     if missing:
-        print("SKIP arm64 tier: missing " + ", ".join(missing))
-        return 2 if o.require else 0
+        print("FAIL arm64 tier: missing " + ", ".join(missing))
+        return 2
     if not HOST.exists():
         subprocess.run(["make", "-s", "-C", str(ROOT / "axiom_adapter"), "axiom-host"], check=True)
     env = dict(os.environ, AXIOM_ARM64_LOCAL="1")

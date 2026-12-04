@@ -9,7 +9,8 @@ two runs must agree on: the returned x0, whether it faulted, the function named 
 (an inlined buffer check may name its caller where the reference names none), the 32 native_get/set slots and every word of the native buffer. No result is predicted by Python: the
 reference lowering is the oracle. Needs unicorn (as test_direct.py). No APK, no CI job, no device.
 
-If direct.py has no OPTIMIZE switch (a branch without the optimizer) this prints SKIP and exits 0.
+If direct.py has no OPTIMIZE switch (a branch without the optimizer) this fails with exit status 2:
+a requested check never passes by skipping.
 """
 import argparse
 import re
@@ -24,8 +25,8 @@ sys.path.insert(0, str(HERE))
 import direct  # noqa: E402
 
 if __name__ == "__main__" and not hasattr(direct, "OPTIMIZE"):
-    print("SKIP optimizer parity: direct.py on this branch has no OPTIMIZE switch")
-    sys.exit(0)
+    print("FAIL optimizer parity: direct.py on this branch has no OPTIMIZE switch")
+    sys.exit(2)
 from test_direct import Machine, backend, BASE, UC_HOOK_CODE  # noqa: E402
 
 UI = "\nui_init() = 0\nui_frame() = 0\nui_touch(x:I, y:I) = 0\n"
