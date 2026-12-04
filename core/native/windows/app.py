@@ -16,7 +16,8 @@ What the platform does (the same app ABI as Android):
     integer-scaled and centred in the window (StretchDIBits); the margins get the native_clear colour.
   - Mouse: the left button is the finger. Coordinates are mapped to the logical frame exactly as
     on Android ((client - origin) / scale, truncating). Without --touch-events ui_touch(x, y) runs on
-    release, like an Android tap. With --touch-events ui_touch(x, y, phase) gets 0 down, 2 move,
+    release, like an Android tap, and press/drag go to ui_move(x, y, number of presses so far).
+    With --touch-events ui_touch(x, y, phase) gets 0 down, 2 move,
     1 up and 3 cancel (lost capture), Android's action codes.
   - native_ms/native_us from QueryPerformanceCounter. native_frame is always 0 (one frame buffer).
   - A fault shows a message box naming the AXIOM function and exits with code 70.
@@ -146,7 +147,7 @@ def platform(c, W, H, touch_events, fps, words, title):
     d.put("bmi", struct.pack("<IiiHHIIiiII", 40, W, -H, 1, 32, 0, 0, 0, 0, 0, 0) + bytes(8))
     d.reserve("state", 4096)                 # native_get/set slots at +256 (emit.memory_capabilities)
     for n in ("hwnd", "hinst", "freq", "deadline", "clear", "active", "scale", "ox", "oy", "sw",
-              "sh", "lastx", "lasty", "posts", "second"):
+              "sh", "lastx", "lasty", "posts", "second", "gestures"):
         d.reserve(n, 8, 8)
     d.reserve("wc", 72)                      # WNDCLASSW
     d.reserve("msg", 48)                     # MSG
@@ -275,7 +276,16 @@ def platform(c, W, H, touch_events, fps, words, title):
     a.ref("488905", "d:lastx"); a.ref("48890d", "d:lasty")
     if touch_events:
         a.h("4c89da")                                 # rdx = phase
-    c.call("axiom:ui_touch")
+        c.call("axiom:ui_touch")
+    else:
+        # As on Android: up is a tap (ui_touch); down and move go to ui_move(x, y, finger-downs so far).
+        a.h("4983fb01"); a.jcc(JE, "deliver_tap")
+        a.h("4d85db"); a.jcc(JNE, "deliver_move")
+        a.ref("48ff05", "d:gestures")
+        a.label("deliver_move")
+        a.ref("488b15", "d:gestures"); c.call("axiom:ui_move"); a.jmp("deliver_out")
+        a.label("deliver_tap")
+        c.call("axiom:ui_touch")
     a.label("deliver_out")
     a.unframe(0x28)
 
@@ -305,13 +315,11 @@ def platform(c, W, H, touch_events, fps, words, title):
     a.label("w_down")
     a.call("SetCapture")                              # rcx = hwnd still
     a.ref("48c705", "d:active", "01000000")
-    if touch_events:
-        a.h("31c9 8b542458"); c.call("deliver")
+    a.h("31c9 8b542458"); c.call("deliver")
     a.jmp("w_zero")
     a.label("w_move")
     a.ref("48833d", "d:active", "00"); a.jcc(JE, "w_zero")
-    if touch_events:
-        a.h("b902000000 8b542458"); c.call("deliver")
+    a.h("b902000000 8b542458"); c.call("deliver")
     a.jmp("w_zero")
     a.label("w_up")
     a.ref("48833d", "d:active", "00"); a.jcc(JE, "w_zero")

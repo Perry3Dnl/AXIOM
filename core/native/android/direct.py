@@ -31,6 +31,11 @@ WRITE=520                # frame the render thread draws into (render thread onl
 SHOWN=528                # frame the main thread shows (main thread only)
 HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
 POSTS,SECOND=944,952     # frames shown and start of the current second (main thread only)
+# Pointer while a finger is down (main writes, render reads): position (x low 32 bits, y high 32 bits),
+# number of finger-downs so far, a sequence number moved on with release order after both, and the
+# sequence number the render thread has handled. Only the newest position matters, so nothing queues.
+# (After the touch ring, which holds 16 x 24 bytes with --touch-events.)
+POINTER,GESTURES,MOVED,SEEN=960,968,976,984
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
@@ -110,6 +115,7 @@ class A64:
     def enter(self,size=256):
         self.imm(31,31,size,True); self.st(30,31,0)
         for r in range(19,29): self.st(r,31,8*(r-18))
+    def ret(self): self.emit(0xd65f03c0)
     def leave(self,size=256):
         for r in range(19,29): self.ld(r,31,8*(r-18))
         self.ld(30,31,0); self.imm(31,31,size); self.emit(0xd65f03c0)
@@ -278,6 +284,11 @@ def platform(c,uses=frozenset()):
     c.mark(full); c.emit(0xd65f03c0)
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
+    # The newest pointer position first (if it moved since the last step), then queued taps in order.
+    nomove=c.unique(); c.imm(10,19,MOVED); ldar(c,11,10); c.ld(12,19,SEEN); c.cmp(11,12); c.branch(nomove,"cond",0)
+    c.st(11,19,SEEN); c.ld(9,19,POINTER); c.emit(0x93407c00|(9<<5)|0)     # sxtw x0,w9
+    c.emit(0x9340fc00|(32<<16)|(9<<5)|1)                                  # asr x1,x9,#32
+    c.ld(2,19,GESTURES); c.call("axiom:ui_move"); c.mark(nomove)
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
     c.mov(12,15); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
     c.ld(0,13,RING); c.ld(1,13,RING+8)
@@ -350,17 +361,26 @@ def platform(c,uses=frozenset()):
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
     c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",0,0,9)
+    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255)
     if TOUCH_EVENTS:
-        c.reg(23,0); c.cmpi(0,3); c.branch(finish,"cond",8)
+        c.op("and",0,0,9); c.reg(23,0); c.cmpi(0,3); c.branch(finish,"cond",8)
     else:
-        c.cmpi(0,1); c.branch(finish,"cond",1)
+        # Action: 0 down, 1 up (a tap, queued for ui_touch), 2 move. Down and move update the pointer for ui_move.
+        c.op("and",23,0,9); c.cmpi(23,2); c.branch(finish,"cond",8)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
     c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9)
-    if TOUCH_EVENTS: c.reg(2,23)
-    c.call("queue_touch"); c.mov(20,1)
+    if TOUCH_EVENTS:
+        c.reg(2,23); c.call("queue_touch"); c.mov(20,1)
+    else:
+        tap=c.unique(); c.cmpi(23,1); c.branch(tap,"cond",0)
+        nodown=c.unique(); c.branch(nodown,"nonzero",23); c.ld(9,19,GESTURES); c.imm(9,9,1); c.st(9,19,GESTURES); c.mark(nodown)
+        c.emit(0xd3407c09)                                                    # ubfx x9,x0,#0,#32
+        c.emit(0xd3607c2a)                                                    # lsl x10,x1,#32
+        c.emit(0xaa0a0129); c.st(9,19,POINTER)                                # orr x9,x9,x10
+        c.ld(10,19,MOVED); c.imm(10,10,1); c.imm(11,19,MOVED); stlr(c,10,11); c.mov(20,1); c.branch(finish)
+        c.mark(tap); c.call("queue_touch"); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
     # Destroy: move the generation on and wake the render thread so that it exits.
@@ -418,6 +438,7 @@ class ScalarCompiler:
             self.defs[d.name]=d
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
+        require("ui_move" not in self.defs or len(self.defs["ui_move"].params)==3,"ui_move(x,y,gesture) takes 3 values")
         self.graph={n:set() for n in self.defs}
         self.direct={n:set() for n in self.defs}    # device effects each function causes itself
         self.uses=frozenset()
@@ -607,6 +628,8 @@ class ScalarCompiler:
                 frame=align(self.slot,16); require(frame<4096,"native frame limit")
                 c.frame_close(start,frame)
             else: c.leave(4080)
+        if "ui_move" not in self.defs:                                     # optional entry: no drag handling
+            c.mark("axiom:ui_move"); c.mov(0,0); c.ret()
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})
@@ -692,8 +715,10 @@ def manifest(uses,package,label,debuggable=False):
     package,label=escape(package,quote=True),escape(label,quote=True)
     turn="fullSensor" if "@Screen" in uses else "portrait"
     debug=' android:debuggable="true"' if debuggable else ""
+    # Location (@Place): Android shows its permission prompt when the app first asks.
+    perms="".join(' <uses-permission android:name="%s"/>\n'%p for p in device.place.PERMISSIONS) if "@Place" in uses else ""
     return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1" android:versionName="0.3-native-preview">\n'
-      ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'
+      ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'+perms+
       ' <application android:hasCode="false" android:extractNativeLibs="false" android:label="%s" android:allowBackup="false"%s android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">\n'
       '  <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="%s" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode">\n'
       '   <meta-data android:name="android.app.lib_name" android:value="axiom_native"/>\n'

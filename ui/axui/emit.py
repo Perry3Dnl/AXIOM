@@ -21,6 +21,10 @@ FIELDS = ('fill', 'ink', 'ring', 'mark')
 CURVES = {'linear': 0, 'ease_out': 1, 'ease_in': 2, 'ease_in_out': 3}
 PRESSED_ID, PRESSED_AT, FRAMES, SECOND, FPS, VERSION = 0, 1, 2, 3, 4, 6
 DRAWN = (11, 12, 15)          # per frame buffer: version it holds (-1 while animating)
+# Drag: scroll offset (px), a drag moved more than a tap allows, offset and y where it started,
+# what it grabbed (control id + 1, or GRAB_SCROLL), and the finger-down number it belongs to.
+SCROLL, MOVED, START_OFF, START_Y, GRABBED, GESTURE = 26, 27, 28, 29, 30, 31
+GRAB_SCROLL, TAP_SLOP = 100000, 6
 
 def px(u): return int(F(u) // 2)
 
@@ -76,13 +80,17 @@ class Emitter:
         out.append('max2(a:I,b:I) = a > b ? true -> a | false -> b')
         arms = ' |\n    '.join(f"{i + 1} -> {font.mask(ch)}" for i, ch in enumerate(self.chars) if font.mask(ch))
         out.append(f"glyph(c:I) =\n  c ?\n    {arms} |\n    _ -> 0")
-        out.append('''draw_glyph(c:I,x:I,y:I,s:I,col:I) =
-  mask = glyph(c);
-  fold(0,0..34,(_,i) -> (
-    band(shr(mask,i),1) == 1 ?
-      true -> native_fill(x+(i%5)*s,y+(i//5)*s,s,s,col) |
-      false -> 0
-  ))''')
+        # Slot 7 is the scroll offset of what is being drawn; glyphs not wholly on screen are skipped.
+        out.append(f'''draw_glyph(c:I,x:I,y:I,s:I,col:I) =
+  yy = y-native_get(7);
+  yy < 0 or yy+7*s > {self.FH} ? true -> 0 | false -> (
+    mask = glyph(c);
+    fold(0,0..34,(_,i) -> (
+      band(shr(mask,i),1) == 1 ?
+        true -> native_fill(x+(i%5)*s,yy+(i//5)*s,s,s,col) |
+        false -> 0
+    ))
+  )''')
         out.append('''dtext(p:I,x:I,y:I,s:I,col:I) =
   fold(0,0..9,(_,i) -> (
     ch = band(shr(p,6*i),63);
@@ -111,13 +119,17 @@ class Emitter:
   native_get(0) == id and e < dur ? true -> ease(e*256//dur,curve) | false -> 256''')
         out.append('inside(x:I,y:I,x0:I,y0:I,w:I,h:I) = x >= x0 and y >= y0 and x < x0+w and y < y0+h')
         out.append('bump() = native_set(6,native_get(6)+1)')
-        out.append('''rectc(x:I,y:I,w:I,h:I,col:I) = col == 0 ? true -> 0 | false -> native_fill(x,y,w,h,col)''')
+        out.append(f'''rectc(x:I,y:I,w:I,h:I,col:I) =
+  yy = y-native_get(7);
+  y0 = max2(yy,0);
+  y1 = min2(yy+h,{self.FH});
+  col == 0 or y1 <= y0 or w <= 0 ? true -> 0 | false -> native_fill(x,y0,w,y1-y0,col)''')
         out.append('''outline(x:I,y:I,w:I,h:I,col:I) =
   col == 0 ? true -> 0 | false -> (
-    a = native_fill(x,y,w,1,col);
-    b = native_fill(x,y+h-1,w,1,col);
-    c = native_fill(x,y,1,h,col);
-    d = native_fill(x+w-1,y,1,h,col);
+    a = rectc(x,y,w,1,col);
+    b = rectc(x,y+h-1,w,1,col);
+    c = rectc(x,y,1,h,col);
+    d = rectc(x+w-1,y,1,h,col);
     0
   )''')
         return out
@@ -268,7 +280,8 @@ class Emitter:
         x, y, w, h = self.lay.rect[n.id]
         X, Y = px(x), px(y); Wd, Hd = px(x + w) - X, px(y + h) - Y
         self.stats['elements'] += 1
-        if X < 0 or Y < 0 or X + Wd > self.FW or Y + Hd > self.FH or Wd <= 0 or Hd <= 0:
+        if Y + Hd > self.FH: self.stats['offscreen'] += 1          # reached by scrolling
+        if X < 0 or Y < 0 or X + Wd > self.FW or Wd <= 0 or Hd <= 0:
             self.stats['offscreen'] += 1; return None
         self.stats['drawn'] += 1
         if e.sname is None: return None
@@ -394,6 +407,66 @@ class Emitter:
         cond = ' and '.join(f"({c})" for c in conds + [f"inside(x,y,{X},{Y},{Wd},{Hd})"])
         return f"{cond} ? true -> act{n.id}(x) | false -> 0"
 
+    def drag(self, touches, ov_touch, any_open):
+        """ui_move: a finger-down grabs a slider under it, or else the scrolling screen; moves drive it."""
+        from common import UIError
+        top = max([st.slot for st in self.app.state.values()] + [15])
+        if top >= SCROLL:
+            raise UIError(f"drag needs native slots {SCROLL}..31; this app has {len(self.app.state)} state values, at most 10 fit", self.app.path, 1)
+        maxoff = max(0, px(self.lay.content_h) - self.FH)
+        # A switch reserves its tallest case; a shorter case scrolls only as far as its own content goes.
+        maxexpr = str(maxoff)
+        sw = next((n for n in self.app.nodes if n.kind == 'switch' and n.id in self.lay.rect and
+                   not any(k for k, v in n.path if v != 'overlay')), None)
+        if sw is not None and maxoff:
+            sh = self.lay.rect[sw.id][3]; arms = []
+            for v, c in sw.cases:
+                off = max(0, px(self.lay.content_h - (sh - self.lay.rect[c.id][3])) - self.FH)
+                arms.append(f"{v} -> {off}")
+            if not any(v == '_' for v, _ in sw.cases): arms.append(f"_ -> {maxoff}")
+            maxexpr = f"(native_get({self.app.state[sw.subject].slot}) ? {' | '.join(arms)})"
+        fns = []
+        def chain(items, last):
+            expr = last
+            for cond, val in reversed(items): expr = f"({cond}) ? true -> {val} | false -> ({expr})"
+            return expr
+        def grabs(lst):
+            out = []
+            for n, conds in lst:
+                if n.kind != 'Slider': continue
+                x, y, w, h = self.lay.rect[n.id]; X, Y = px(x), px(y); Wd, Hd = px(x + w) - X, px(y + h) - Y
+                en = [self.boolex(n.props['enabled'])] if 'enabled' in n.props else []
+                out.append((' and '.join(f"({c})" for c in conds + en + [f"inside(x,y,{X},{Y},{Wd},{Hd})"]), n.id + 1))
+                sv = self.app.state[n.props['value']]
+                fns.append(f"slide{n.id}(x:I) =\n  xc = min2({X + Wd - 1},max2({X},x));\n"
+                           f"  native_set({sv.slot},min2({sv.hi},{sv.lo}+((xc-{X})*{sv.hi - sv.lo}+{max(1, Wd - 1) // 2})//{max(1, Wd - 1)}))")
+            return out
+        base, over = grabs(touches), grabs(ov_touch)
+        fns.append(f"grab_base(x:I,y:I) = {chain(base, str(GRAB_SCROLL) if maxoff else '0')}")
+        fns.append(f"grab_over(x:I,y:I) = {chain(over, '0')}")
+        fns.append(f'''grab(x:I,y:I,g:I) =
+  a = native_set({GESTURE},g);
+  b = native_set({MOVED},0);
+  c = native_set({START_Y},y);
+  d = native_set({START_OFF},native_get({SCROLL}));
+  hit = ({any_open}) ? true -> grab_over(x,y) | false -> grab_base(x,y+native_get({SCROLL}));
+  native_set({GRABBED},hit)''')
+        arms = [f"{i} -> slide{i - 1}(x)" for _, i in base + over]
+        fns.append(f'''drag(c:I,x:I,y:I) =
+  dy = y-native_get({START_Y});
+  m = dy > {TAP_SLOP} or dy < 0-{TAP_SLOP} ? true -> native_set({MOVED},1) | false -> 0;
+  c ?
+    {' | '.join(arms + [f"{GRAB_SCROLL} -> native_set({SCROLL},min2({maxexpr},max2(0,native_get({START_OFF})-dy)))", '_ -> 0'])}''')
+        fns.append(f"clamp_scroll() = native_set({SCROLL},min2(native_get({SCROLL}),{maxexpr}))")
+        fns.append(f'''ui_move(x:I,y:I,g:I) =
+  s = native_get({GESTURE}) != g ? true -> grab(x,y,g) | false -> 0;
+  c = native_get({GRABBED});
+  d = c == 0 ? true -> 0 | false -> drag(c,x,y);
+  b = bump();
+  0''')
+        self.maxoff = maxoff
+        return fns
+
     def emit(self):
         self.modes = {}; self.overlay_list = []
         base, touches = [], []
@@ -435,16 +508,21 @@ class Emitter:
                 prog.append(f"{name}_{j}({','.join(p + ':I' for p in params.split(',') if p)}) =\n  " + ';\n  '.join([f"h{i} = {x}" for i, x in enumerate(ch)] + ['0']))
                 calls.append(fn)
             return calls
-        draw = seq('draw_base', base) + seq('draw_over', ov_draw)
+        seq_base = seq('draw_base', base); draw = seq_base + seq('draw_over', ov_draw)
         tb = seq('touch_base', handlers, 'x,y'); to = seq('touch_over', ohandlers, 'x,y')
         any_open = ' or '.join(f"({o})" for o in ov_open) or 'false'
         bg = None
-        prog.append("draw_all() =\n  " + ';\n  '.join([f"bg = native_clear({self.clear_color()})"] + [f"v{i} = {c}" for i, c in enumerate(draw)] + ['0']))
+        nb = len(seq_base)
+        prog.append("draw_all() =\n  " + ';\n  '.join([f"bg = native_clear({self.clear_color()})", f"o0 = clamp_scroll()", f"o1 = native_set(7,native_get({SCROLL}))"]
+            + [f"v{i} = {c}" for i, c in enumerate(draw[:nb])] + ["o2 = native_set(7,0)"] + [f"w{i} = {c}" for i, c in enumerate(draw[nb:])] + ['0']))
+        prog += self.drag(touches, ov_touch, any_open)
         inits = [f"i{st.slot} = native_set({st.slot},{st.init})" for st in self.app.state.values()]
-        prog.append("ui_init() =\n  " + ';\n  '.join(inits + ['v = native_set(6,1)', 'a = native_set(11,0-1)', 'b = native_set(12,0-1)', 'c = native_set(15,0-1)', '0']))
+        prog.append("ui_init() =\n  " + ';\n  '.join(inits + ['v = native_set(6,1)', f'g = native_set({GESTURE},0-1)', 'a = native_set(11,0-1)', 'b = native_set(12,0-1)', 'c = native_set(15,0-1)', '0']))
         prog.append("ui_touch(x:I,y:I) =\n  " + ';\n  '.join([
             f"o = {any_open} ? true -> 1 | false -> 0",
-            "h = o == 1 ? true -> (" + '; '.join(f"t{i} = {c}" for i, c in enumerate(to)) + "; 0) | false -> (" + '; '.join(f"t{i} = {c}" for i, c in enumerate(tb)) + "; 0)",
+            f"y2 = y+native_get({SCROLL})",
+            f"skip = native_get({MOVED}) == 1",
+            f"h = skip ? true -> native_set({MOVED},0) | false -> (o == 1 ? true -> (" + '; '.join(f"t{i} = {c}" for i, c in enumerate(to)) + "; 0) | false -> (" + '; '.join(f"t{i} = {c.replace('(x,y)', '(x,y2)')}" for i, c in enumerate(tb)) + "; 0))",
             "b = bump()", '0']))
         maxdur = max([self.transition(self.app.elems[n.id])[0] for n, _ in touches + ov_touch] + [0])
         loading = [self.boolex(n.props['loading']) for n in self.app.nodes if 'loading' in n.props]

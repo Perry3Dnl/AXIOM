@@ -45,7 +45,8 @@ draw_glyph(c:I,x:I,y:I,size:I,colour:I) =
 # Device demo: AXIOM's device interface on a phone. A ball rolls with the tilt (accelerometer),
 # rows show accelerometer (A), gyroscope (R), magnetometer (M), light (L), screen (S) and how
 # often the app was started (N, kept in file 1). Every second a snapshot goes to file 2:
-# [accel x, y, z, orientation, width, height, launches, readings] (the emulator check reads it).
+# [accel x, y, z, orientation, width, height, launches, readings, latitude, longitude,
+# accuracy, fixes, location permission] (the emulator check reads it). P: place (milli-degrees, m).
 white() = 4294372322
 dim() = 4290830160
 abs_(n:I) = n < 0 ? true -> 0-n | false -> n
@@ -74,9 +75,9 @@ ball() @Sensor =
   ax = milli(device_sensor(1,0));
   ay = milli(device_sensor(1,1));
   x = clamp(76-scale(ax,70,9807),2,150);
-  y = clamp(92+scale(ay,30,9807),64,120);
+  y = clamp(94+scale(ay,26,9807),68,120);
   native_fill(x,y,8,8,4290830160)
-snapshot() @Sensor @Screen >File =
+snapshot() @Sensor @Screen @Place >File =
   a = device_file_write(2,0,device_sensor(1,0));
   b = device_file_write(2,1,device_sensor(1,1));
   c = device_file_write(2,2,device_sensor(1,2));
@@ -85,8 +86,9 @@ snapshot() @Sensor @Screen >File =
   f = device_file_write(2,5,device_screen(1));
   g = device_file_write(2,6,native_get(0));
   h = device_file_write(2,7,device_sensor(1,4));
+  i = fold(0,0..4,(_,k) -> device_file_write(2,8+k,device_place(k == 3 ? true -> 4 | false -> (k == 4 ? true -> 5 | false -> k))));
   0
-ui_init() @Sensor @File >File =
+ui_init() @Sensor @Place @File >File =
   launches = device_file_size(1) > 0 ? true -> device_file_read(1,0)+1 | false -> 1;
   saved = device_file_write(1,0,launches);
   a = native_set(0,launches);
@@ -94,9 +96,10 @@ ui_init() @Sensor @File >File =
   c = device_sensor_on(2,60);
   d = device_sensor_on(3,30);
   e = device_sensor_on(4,10);
+  f = device_place_on(1);
   0
 ui_touch(x:I,y:I) = 0
-ui_frame() @Sensor @Screen >File =
+ui_frame() @Sensor @Screen @Place >File =
   bg = native_clear(4280291851);
   t0 = draw_glyph(68,4,2,1,white());
   t1 = draw_glyph(69,10,2,1,white());
@@ -110,7 +113,8 @@ ui_frame() @Sensor @Screen >File =
   l = row(76,milli(device_sensor(4,0)),device_sensor(4,4),0,34);
   s = row(83,device_screen(0),device_screen(1),device_screen(2),42);
   n = row(78,native_get(0),device_screen(3),device_screen(4),50);
-  frame = native_fill(0,60,160,1,4282000406);
+  p = row(80,milli(device_place(0)),milli(device_place(1)),device_place(2)//1000,58);
+  frame = native_fill(0,66,160,1,4282000406);
   b = ball();
   now = native_ms();
   due = now-native_get(1) >= 1000;
