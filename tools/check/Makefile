@@ -22,3 +22,8 @@ $(HOST): FORCE
 %.axiom: %.axc $(HOST)
 	$(AXC) $< -o $@
 FORCE:
+# Composed sources (transitional, until the module system imports production functions in tests):
+# the hosted UI lab fixture is the real counter.axc and lab.axc definitions plus GPT's assertions.
+UI := $(ROOT)/ui/renderer
+$(ROOT)/tools/check/ui_lab.axc: $(UI)/counter.axc $(UI)/lab.axc $(UI)/regression/lab_fixture.axc
+	{ sed '/^main =/,$$d' $(UI)/counter.axc; sed '/^main =/,$$d' $(UI)/lab.axc; cat $(UI)/regression/lab_fixture.axc; } > $@

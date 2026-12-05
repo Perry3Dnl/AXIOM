@@ -64,12 +64,17 @@ Put the program next to its expected output and add one manifest line:
 input. `status` is the expected `run_program` status. Give `steps` and `cells` enough headroom for
 the test. A test that needs more steps or cells fails at that limit.
 
+Current fast tests: `step1`, `step2`, `module_report` (the module-system example) and `ui_lab`
+(GPT's hosted UI fixture: hit boundaries, state replay and sampled pixels of the real
+`ui/renderer/lab.axc`). `ui_lab` is composed from the production sources by a Makefile rule
+(`tools/check/ui_lab.axc`, generated, not checked in) until tests can import them as modules.
+
 ## Transitional parts
 
 Everything a test checks is AXIOM, but these pieces are not AXIOM yet:
 
 - **The `.axc` → `.axiom` step** uses `compiler/axc.py` until AXIOM compiles itself (`axs`, #112).
-- **The Makefile glue.**
+- **The Makefile glue**, including composing `ui_lab.axc` from the production UI sources.
 - **Tests that need more than stdin and stdout.** These are the native ARM64 executables under
   qemu, Android packaging, and tests that read files. They still use their Python scripts, which
   remain as legacy oracles until an AXIOM equivalent passes.
