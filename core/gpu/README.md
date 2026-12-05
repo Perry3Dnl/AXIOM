@@ -91,16 +91,39 @@ analysis checks.
 While this was being built, the tests caught a wrong opcode for the atomic OR (it was the atomic
 XOR, so two failing items cancelled out).
 
+## The machine-code host (ARM64)
+
+`core/native/arm64/bytecode_native.py` gives every chosen site a GPU path. AXIOM programs need
+no special code for this, because the engine picks the path. The steps:
+
+- **Rewrite.** `lowering.Lowered.gpu_site` puts a `GPU` instruction in front of the loop. When it
+  answers, a fold combines the value into the state, and a map appends the results with the loop's
+  own counter and `PUSH`. When it declines, the original loop runs.
+- **Host.** `core/gpu/host_arm64.py` emits the host as ARM64 words: `gpu:init`, `gpu:buffer` and
+  `gpu:site<k>`.
+- **Imports.** The executable imports only `dlopen` and `dlsym` from the system's libc. On first
+  use it opens `libvulkan.so.1`, takes `vkGetInstanceProcAddr`, and asks that for everything else.
+  A system without Vulkan runs every site on the CPU.
+- **Setup data.** Every Vulkan setup record sits ready in a data segment at a fixed address
+  (`RW_BASE`). The pointers between records are known when the program is compiled, so the code
+  only fills in handles.
+- **Run-time test.** The `n >= breakeven` test runs in `gpu:site<k>`. Programs without GPU sites
+  are still fully static executables.
+
+`python3 core/gpu/test_native_gpu.py` runs 9 programs three ways: in the C engine, as an
+executable with Vulkan (lavapipe; under qemu-aarch64 when not on ARM64), and with no Vulkan
+driver. All three must agree. In the Vulkan run, the GPU must answer exactly in the cases where it
+can. Those cases are folds with `+` and `xor`, 32-bit and 64-bit maps, Euclidean `%` with a
+negative divisor, inlined calls and captured values. In the other cases the site goes back to the
+CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
+
 ## Next
 
-1. **Machine-code host.** The direct backends call Vulkan themselves. Android imports
-   `libvulkan.so` the way `core/native/android/direct.py` already imports `libandroid.so`. Linux
-   imports only `vkGetInstanceProcAddr` from `libvulkan.so.1` and fetches every other entry from
-   it. Vulkan's setup records are mostly constant, so the compiler lays them out in the image ahead
-   of time. At run time, machine code only fills in the handles and makes the calls.
-2. **Engine hook.** The native backends emit both paths at each GPU site, with the `n >= breakeven`
-   test (to be coordinated with the native-engine work).
-3. **More shapes.** Branches as selects (`? :`), `min`/`max` folds, particle steps (read the old
-   state, write your own new value), and 2-D grids.
-4. **Self-hosting.** Port the SPIR-V writer into `axs`, so that AXIOM writes its GPU code in AXIOM.
-5. **Calibration.** Measure launch cost and throughput on first use, per device.
+1. **Android.** Use the same host in the direct Android app, through the `libdl.so` and
+   `libvulkan.so` imports next to `libandroid.so`, and on Perry's phone.
+2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
+3. **More shapes.** Branches as selects (`? :`), `min`/`max` folds, maps over lists, particle steps
+   (read the old state, write your own new value), and 2-D grids.
+4. **Self-hosting.** Port the SPIR-V writer and the host into `axs`.
+5. **Calibration.** Measure launch cost and throughput on first use, per device, instead of using
+   `PROFILES`.

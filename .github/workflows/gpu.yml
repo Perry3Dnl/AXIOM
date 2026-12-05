@@ -5,6 +5,8 @@ on:
       - 'core/gpu/**'
       - 'compiler/axfacts.py'
       - 'compiler/axc.py'
+      - 'core/native/arm64/bytecode_native.py'
+      - 'core/native/arm64/lowering.py'
       - '.github/workflows/gpu.yml'
   workflow_dispatch:
 permissions:
@@ -24,3 +26,14 @@ jobs:
         run: make -C axiom_adapter axiom-host
       - name: AXIOM's own kernels on Vulkan, checked exactly and against the engine
         run: timeout 480 python3 core/gpu/test_gpu.py
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Software Vulkan (lavapipe)
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+      - name: Build the C engine (the reference)
+        run: make -C axiom_adapter axiom-host
+      - name: AXIOM executables call Vulkan from their own machine code; same answers with and without a GPU
+        run: timeout 480 python3 core/gpu/test_native_gpu.py

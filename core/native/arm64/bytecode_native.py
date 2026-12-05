@@ -17,6 +17,12 @@ is beyond this native realization (the interpreter computes it). AXIOM failures 
 by zero, a negative N) stop with exit code 1. The stack is checked at every function entry (exit 3).
 Step budgets are not enforced (the console host's default budget is not part of this subset).
 Unsupported programs are rejected at compile time, before an executable exists.
+
+GPU. Loops core/gpu/kernel.py proves fit the GPU (a map or a +/xor/or/and fold over a range of
+straight-line integer items) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
+the Vulkan host core/gpu/host_arm64.py emits into the executable. Such an executable is dynamic:
+it imports dlopen and dlsym from libc and opens libvulkan.so.1 itself; without it, the CPU path
+runs. Results are the same either way (core/gpu/test_native_gpu.py).
 """
 import argparse
 from pathlib import Path
@@ -28,6 +34,15 @@ sys.path.insert(0, str(HERE.parents[2] / 'compiler'))
 import axfacts as F  # noqa: E402
 import direct  # noqa: E402
 import lowering as L  # noqa: E402
+sys.path.insert(0, str(HERE.parents[1] / 'gpu'))
+import kernel as gpu_kernel  # noqa: E402  (core/gpu: which loops go to the GPU, and their kernels)
+import host_arm64 as gpu_host  # noqa: E402  (the Vulkan host in machine code)
+
+# Tests: GPU sites from this many items on (None: the cost model decides), and a 'G' on stderr each
+# time the GPU answers.
+GPU_MIN = None
+GPU_TRACE = False
+GPU_PROFILE = 'phone'
 
 need = direct.need
 CompileError = direct.CompileError
@@ -363,6 +378,7 @@ class Compiler:
         self.by_index = {f.index: f for f in funcs}
         self.main = funcs[0]
         self.c = Asm()
+        self.gpu_sites(data)
         self.funcs = {}
         self.labels = 0
 
@@ -448,8 +464,10 @@ class Compiler:
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
         self.exits()
+        if self.host:
+            self.host.emit(self.c)
         code, data = self.c.finish()
-        return elf(code, data)
+        return elf(code, data, self.host)
 
     def reachable(self):
         seen, stack = [], []
@@ -586,7 +604,7 @@ class Compiler:
                 c.ldr(1, at(a[0])); c.ldr(2, at(a[0], 1))
                 self.write(1)
             elif n == 'RET':
-                c.mov(0, 0); c.mov(8, 93); c.svc()
+                c.mov(0, 0); c.mov(8, 94); c.svc()
             else:
                 raise CompileError(f'main: unsupported instruction {n}')
 
@@ -712,7 +730,7 @@ class Compiler:
             if text:
                 c.address(1, text); c.mov(2, len(text))
                 self.write(2)
-            c.mov(0, code); c.mov(8, 93); c.svc()
+            c.mov(0, code); c.mov(8, 94); c.svc()
 
     # ---- functions
     def parallel(self, fn, moves, base=None):
@@ -1144,6 +1162,14 @@ class Compiler:
             c.cmp(i, m); c.branch('fail', 'cond', HS)                          # !Oob
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
+        elif n == 'GPU':
+            self.gpu(fn, a)
+        elif n == 'GPUGET':
+            h = self.src(fn, S[a[1]][0], 9)
+            i = self.src(fn, S[a[2]][0], 10)
+            d = self.dst(fn, S[a[0]][0], 11)
+            c.emit((0xF8607800 if a[3] == 64 else 0xB8A07800) | (i << 16) | (h << 5) | d)   # ldr / ldrsw, scaled
+            self.commit(fn, S[a[0]][0], d)
         elif n == 'CALLF':
             target = a[1]
             mine = target == fn.f.index and fn.inv
@@ -1489,6 +1515,44 @@ class Compiler:
             c.mov_r(13, lo); c.mov_r(14, st)
             self.commit(fn, d[0], 13); self.commit(fn, d[1], 14); self.commit(fn, d[2], 12)
 
+    def gpu(self, fn, a):
+        """The GPU path of a site (core/gpu/host_arm64.py): hand the range, count and captured values
+        to gpu:site<k> through its block, then take ok and the value back. The routine keeps every
+        register but x16, x17 and x30; x30 is kept in the block around the call."""
+        c, S, H = self.c, fn.slots, gpu_host
+        ok, v, sid, xs, n, caps = a
+        b = self.host.blocks[sid]
+        need(fn.K.get(xs) == F.RNG, f'{fn.name}: GPU site over {F.show(fn.K.get(xs))}')
+        c.mov(17, b); c.str_(30, H.B_LR, base=17)
+        for slot, off in [(S[xs][0], H.B_LO), (S[xs][1], H.B_STEP), (S[n][0], H.B_N)] + \
+                         [(S[r][0], H.B_CAPS + 8 * q) for q, r in enumerate(caps)]:
+            r = self.src(fn, slot, 9)
+            c.mov(17, b); c.str_(r, off, base=17)
+        c.bl(f'gpu:site{sid}')
+        c.mov(17, b); c.ldr(30, H.B_LR, base=17)
+        c.ldr(9, H.B_OK, base=17); self.commit(fn, S[ok][0], 9)
+        c.mov(17, b); c.ldr(9, H.B_VAL, base=17); self.commit(fn, S[v][0], 9)
+
+    def gpu_sites(self, data):
+        """The loops that get a GPU path, numbered, on their functions (f.gpu_sites, read by
+        lowering.Lowered.gpu_site), and the host for them."""
+        chosen = []
+        for r in gpu_kernel.plan(data, int64=True, profile=GPU_PROFILE):
+            site = r.get('site')
+            if site is None or site.source[0] != 'range':
+                continue
+            be = r['breakeven'] if GPU_MIN is None else GPU_MIN
+            if be is None or (GPU_MIN is None and not r['gpu']):
+                continue
+            f = self.by_index.get(site.func)
+            if f is None or not f.ok:
+                continue
+            sid = len(chosen)
+            chosen.append((site, r['spirv'], be))
+            f.gpu_sites = getattr(f, 'gpu_sites', []) + [(sid, site)]
+        self.host = gpu_host.Host([(s, spv) for s, spv, _ in chosen], [be for _, _, be in chosen],
+                                  trace=GPU_TRACE) if chosen else None
+
     def immediate_form(self, fn, n, a, safe, mask):
         """An operation with a literal operand, as one instruction with that literal inside it."""
         c, S, K = self.c, fn.slots, fn.const
@@ -1694,7 +1758,9 @@ def has_closure(k):
     return False
 
 
-def elf(code, data):
+def elf(code, data, host=None):
+    if host is not None:
+        return dynamic_elf(code, data, host)
     size = direct.TEXT + len(code) + len(data)
     ident = b'\x7fELF' + bytes((2, 1, 1, 0, 0)) + b'\0' * 7
     entry = direct.BASE + direct.TEXT
@@ -1702,6 +1768,30 @@ def elf(code, data):
     load = struct.pack('<IIQQQQQQ', 1, 5, 0, direct.BASE, direct.BASE, size, size, 0x1000)
     stack = struct.pack('<IIQQQQQQ', 0x6474E551, 6, 0, 0, 0, 0, 0, 16)
     return (header + load + stack).ljust(direct.TEXT, b'\0') + code + data
+
+
+def dynamic_elf(code, data, host):
+    """The executable with a GPU host: the system's dynamic loader (PT_INTERP) fills two slots, dlopen
+    and dlsym from libc, with which the host opens libvulkan.so.1 when a site first runs (no Vulkan:
+    every site runs on the CPU). The code segment as before, then the read-only dynamic tables; the
+    data segment at gpu_host.RW_BASE holds the Vulkan records, the kernels and the slots."""
+    at = direct.BASE + direct.TEXT + len(code) + len(data)
+    tables, interp, interp_len = host.dynamic_tables(at)
+    rx = direct.TEXT + len(code) + len(data) + len(tables)
+    rw = bytes(host.d.b)
+    rw_off = (rx + 0xFFF) & ~0xFFF
+    ident = b'\x7fELF' + bytes((2, 1, 1, 0, 0)) + b'\0' * 7
+    ph = [(3, 4, interp - direct.BASE, interp, interp, interp_len, interp_len, 1),           # PT_INTERP
+          (1, 5, 0, direct.BASE, direct.BASE, rx, rx, 0x1000),
+          (1, 6, rw_off, gpu_host.RW_BASE, gpu_host.RW_BASE, len(rw), len(rw), 0x1000),
+          (2, 6, rw_off + host.dynamic - gpu_host.RW_BASE, host.dynamic, host.dynamic, 256, 256, 8),
+          (0x6474E551, 6, 0, 0, 0, 0, 0, 16)]
+    need(64 + 56 * len(ph) <= direct.TEXT, 'program headers')
+    header = struct.pack('<16sHHIQQQIHHHHHH', ident, 2, 183, 1, direct.BASE + direct.TEXT, 64, 0, 0, 64, 56,
+                         len(ph), 0, 0, 0)
+    phs = b''.join(struct.pack('<IIQQQQQQ', *p) for p in ph)
+    image = (header + phs).ljust(direct.TEXT, b'\0') + code + data + tables
+    return image.ljust(rw_off, b'\0') + rw
 
 
 def compile_program(data):
