@@ -88,6 +88,20 @@ biggest(a:I, b:I, m:I) : I =
 smallest(a:I, b:I) : I =
   fold(1000000000000, a..b, (s, x) -> (v = x * x - 50 * x; v <= s ? true -> v | false -> s))
 """,
+    # particle steps: each item reads other items of captured lists, by index
+    'move': """
+move(ps:Seq[I], vs:Seq[I], g:I) : Seq[I] =
+  [ (p = ps[i] + vs[i] - g; p < 0 ? true -> 0 - p | false -> p) | i <- 0..len(ps)-1 ]
+""",
+    'smooth': """
+smooth(ps:Seq[I]) : Seq[I] =
+  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])
+     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 | i <- 0..len(ps)-1 ]
+""",
+    'shifted': """
+shifted(ps:Seq[I], d:N) : I =
+  fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)
+""",
     # refused: a filter (items are not one per input), and an order-dependent fold
     'filtered': """
 filtered(n:N) : Seq[N] =
@@ -107,6 +121,7 @@ EXPECT = {   # program -> (kind, op, width) of its GPU site, or None when refuse
     'filtered': None, 'ordered': None,
     'collatz': ('fold', 'ADD', 64), 'tent': ('map', None, 64), 'safediv': ('fold', 'ADD', 64),
     'guarded': ('fold', 'ADD', 64), 'biggest': ('fold', 'MAX', 64), 'smallest': ('fold', 'MIN', 64),
+    'move': ('map', None, 64), 'smooth': ('map', None, 64), 'shifted': ('fold', 'ADD', 64),
 }
 
 FAILS = []
@@ -176,8 +191,11 @@ def test_spirv_val(plans, tmp):
 
 
 def cases(name, rng):
-    """(caps, source) pairs for a site: source ('range', lo, step, count) or ('list', items)."""
+    """(caps, source) or (caps, source, tables) for a site: source ('range', lo, step, count) or
+    ('list', items); tables: the captured lists the items read, in the site's order."""
     I32, I64 = 1 << 31, 1 << 63
+    whole = lambda ps: ('range', 0, 1, len(ps))
+    rand = lambda n, b: [rng.randrange(-b, b) for _ in range(n)]
     if name == 'emod':
         for n, m in [(0, 5), (5, -3), (1000, 13), (1000, -13), (100000, 1), (300, 0), (50, I32 + 5),
                      (2000, -(I64 // 2)), (10, 1 - I64)]:
@@ -218,45 +236,61 @@ def cases(name, rng):
     elif name == 'smallest':
         for a, b in [(-1000, 1000), (25, 25), (100, 90000), (-3037000500, -3037000400)]:
             yield [], ('range', a, 1, b - a + 1)
+    elif name == 'move':
+        for n, b, g in [(0, 10, 1), (1, 10, 3), (5000, 1000, 7), (20000, I32, -5), (300, I64 // 2, 1),
+                        (300, I64 // 4, I64 // 2)]:
+            ps, vs = rand(n, b), rand(n, b)
+            yield [g], whole(ps), [ps, vs]
+        yield [0], ('range', 0, 1, 10), [list(range(10)), list(range(9))]      # vs too short: !Oob
+    elif name == 'smooth':
+        for n, b in [(0, 5), (1, 5), (2, 5), (30000, 1 << 40), (500, I64 // 2), (500, I64 // 8)]:
+            ps = rand(n, b)
+            yield [], whole(ps), [ps]
+    elif name == 'shifted':
+        for n, d in [(1000, 0), (1000, 1), (0, 3), (1, 0), (40000, 0)]:
+            ps = rand(n, 1 << 30)
+            yield [d], ('range', 0, 1, max(0, len(ps) - d)) if d else whole(ps), [ps]
+        ps = rand(1000, 1 << 30)
+        yield [5], whole(ps), [ps]                                              # reads past the end: !Oob
     elif name == 'small':
         for n in (0, 10, 10000):
             yield [], ('range', 0, 1, n + 1)
 
 
-def run_site(gpu, s, caps, src):
+def run_site(gpu, s, caps, src, tabs=()):
     spv = s.spirv_cache
     if src[0] == 'range':
         _, lo, step, count = src
-        return gpu.run(s, spv, caps, lo=lo, step=step, count=count)
-    return gpu.run(s, spv, caps, items=src[1])
+        return gpu.run(s, spv, caps, lo=lo, step=step, count=count, tables=tabs)
+    return gpu.run(s, spv, caps, items=src[1], tables=tabs)
 
 
-def exact(s, caps, src):
+def exact(s, caps, src, tabs=()):
     xs = range(src[1], src[1] + src[2] * src[3], src[2]) if src[0] == 'range' else src[1]
     try:
-        return 'ok', kernel.reference(s, caps, xs)
+        return 'ok', kernel.reference(s, caps, xs, tables=tabs)
     except kernel.Failure as f:
         return 'fail', str(f)
 
 
-def needs_cpu(s, caps, src):
+def needs_cpu(s, caps, src, tabs=()):
     """True when the exact computation fails or leaves the kernel's width somewhere: the only reasons
     the GPU may hand a site back."""
     xs = list(range(src[1], src[1] + src[2] * src[3], src[2])) if src[0] == 'range' else src[1]
     try:
-        res = kernel.reference(s, caps, xs, width=s.width)
+        res = kernel.reference(s, caps, xs, width=s.width, tables=tabs)
     except (kernel.Failure, kernel.Beyond):
         return True
     if s.kind == 'fold' and s.fold_op == 'ADD':      # running partial sums in the accumulator's width
         return not kernel.fits((res, res), s.acc_width) or any(
-            not kernel.fits((p, p), s.acc_width) for p in partial_sums(s, caps, xs))
+            not kernel.fits((p, p), s.acc_width) for p in partial_sums(s, caps, xs, tabs))
     return False
 
 
-def partial_sums(s, caps, xs):
+def partial_sums(s, caps, xs, tabs=()):
     acc, out = 0, []
     for i, x in enumerate(xs):
-        acc += kernel.item(s, caps, x, i)
+        acc += kernel.item(s, caps, x, i, tables=tabs)
         out.append(acc)
     return out
 
@@ -265,16 +299,17 @@ def test_differential(gpu, plans, rng, label):
     n_gpu = n_cpu = 0
     for name, r in plans.items():
         s = r['site']
-        for caps, src in cases(name, rng):
-            how, got = run_site(gpu, s, caps, src)
-            st, want = exact(s, caps, src)
+        for case in cases(name, rng):
+            caps, src, tabs = (tuple(case) + ((),))[:3]
+            how, got = run_site(gpu, s, caps, src, tabs)
+            st, want = exact(s, caps, src, tabs)
             if how == 'gpu':
                 n_gpu += 1
                 check(st == 'ok' and got == want, '%s %s caps=%s src=%s: GPU %s, exact %s %s' % (
                     label, name, caps, str(src)[:60], str(got)[:80], st, str(want)[:80]))
             else:
                 n_cpu += 1
-                check(needs_cpu(s, caps, src), '%s %s caps=%s src=%s: handed to the CPU without cause (%s)' % (
+                check(needs_cpu(s, caps, src, tabs), '%s %s caps=%s src=%s: handed to the CPU without cause (%s)' % (
                     label, name, caps, str(src)[:60], got))
     print('  %s: %d runs answered on the GPU, %d handed back to the CPU (all justified)' % (label, n_gpu, n_cpu))
 

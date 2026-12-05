@@ -66,7 +66,7 @@ def reads(i):
     if i.name == 'IDXC':
         return [i.a[0], i.a[1]]
     if i.name == 'GPU':
-        return [i.a[3], i.a[4]] + list(i.a[5])
+        return [i.a[3], i.a[4]] + list(i.a[5]) + list(i.a[6])
     if i.name == 'GPUGET':
         return [i.a[1], i.a[2]]
     return [r for r, _ in F.reads('IDX' if i.name == 'IDXU' else i.name, i.a)]
@@ -122,8 +122,8 @@ def rename(i, reg, tgt):
         b = list(a)
     elif n == 'SEQ':
         b = [reg(a[0]), [reg(r) for r in a[1]]]
-    elif n == 'GPU':                        # ok, value, site number, range, count, captured values
-        b = [reg(a[0]), reg(a[1]), a[2], reg(a[3]), reg(a[4]), [reg(r) for r in a[5]]]
+    elif n == 'GPU':                        # ok, value, site number, range, count, captured values, lists
+        b = [reg(a[0]), reg(a[1]), a[2], reg(a[3]), reg(a[4]), [reg(r) for r in a[5]], [reg(r) for r in a[6]]]
     elif n == 'GPUGET':                     # value, results address, index, width in bits
         b = [reg(a[0]), reg(a[1]), reg(a[2]), a[3]]
     else:                                   # d, operands...: every operand a register
@@ -273,7 +273,7 @@ class Lowered:
             return r
         ok, v = new(F.B), new(F.I)
         m = 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
-        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps)]), Ins('JF', [ok, h + m])]
+        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), list(site.tables)]), Ins('JF', [ok, h + m])]
         if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
             s = last.a[0]
             t = new(F.B)

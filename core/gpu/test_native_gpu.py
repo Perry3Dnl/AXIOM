@@ -69,6 +69,25 @@ CASES = [
      'lm(20000)', True),
     ('list-fold', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
                   'lf(n:N) : I = (t = mk(n); fold(0, t, (s, x) -> s + x * x))\n', 'lf(30000)', True),
+    ('particles-move', 'mk(n:N, a:I) : Seq[I] = [ (k * 7919 + a) % 10007 - 5000 | k <- 0..n ]\n'
+                       'move(ps:Seq[I], vs:Seq[I], g:I) : Seq[I] =\n'
+                       '  [ (p = ps[i] + vs[i] - g; p < 0 ? true -> 0 - p | false -> p) | i <- 0..len(ps)-1 ]\n'
+                       'pm(n:N) : I = (u = move(mk(n, 0), mk(n, 33), 7); fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'pm(20000)', True),
+    ('particles-smooth', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                         'smooth(ps:Seq[I]) : Seq[I] =\n'
+                         '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+                         '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 | i <- 0..len(ps)-1 ]\n'
+                         'sm(n:N) : I = (u = smooth(smooth(mk(n))); fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'sm(20000)', True),
+    ('particles-out-of-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
+                               'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)\n'
+                               'po(n:N, d:N) : I = shifted(mk(n), d)\n',
+     'po(5000, 2)', False),
+    ('particles-in-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
+                           'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1-d, (s, i) -> s + ps[i + d] * i)\n'
+                           'po(n:N, d:N) : I = shifted(mk(n), d)\n',
+     'po(5000, 2)', True),                                  # reads past the end: !Oob on the CPU
     ('captured', 'cap(a:I, k:I, m:I) : I = fold(0, a..a+5000, (s, x) -> s + (x * k) % m)\n',
      'cap(-777, 12345, -97)', True),
 ]

@@ -19,7 +19,7 @@ Step budgets are not enforced (the console host's default budget is not part of 
 Unsupported programs are rejected at compile time, before an executable exists.
 
 GPU. Loops core/gpu/kernel.py proves fit the GPU (a map, or a fold with + xor or and min max, over
-a range or a list of integers, each item integer arithmetic with choices) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
+a range or a list of integers, each item integer arithmetic with choices, reading lists by index) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
 the Vulkan host core/gpu/host_arm64.py emits into the executable. Such an executable is dynamic:
 it imports dlopen and dlsym from libc and opens libvulkan.so.1 itself; without it, the CPU path
 runs. Results are the same either way (core/gpu/test_native_gpu.py).
@@ -1520,7 +1520,7 @@ class Compiler:
         to gpu:site<k> through its block, then take ok and the value back. The routine keeps every
         register but x16, x17 and x30; x30 is kept in the block around the call."""
         c, S, H = self.c, fn.slots, gpu_host
-        ok, v, sid, xs, n, caps = a
+        ok, v, sid, xs, n, caps, tabs = a
         b = self.host.blocks[sid]
         kx = fn.K.get(xs)
         need(kx in (F.RNG, F.TAB, F.SEQK, F.STK), f'{fn.name}: GPU site over {F.show(kx)}')
@@ -1531,6 +1531,17 @@ class Compiler:
                          [(S[r][0], H.B_CAPS + 8 * q) for q, r in enumerate(caps)]:
             r = self.src(fn, slot, 9)
             c.mov(17, b); c.str_(r, off, base=17)
+        for t, reg in enumerate(tabs):                    # captured lists: cells and length
+            kt = fn.K.get(reg)
+            need(kt in (F.TAB, F.SEQK, F.STK), f'{fn.name}: GPU reads a {F.show(kt)} by index')
+            p = self.src(fn, S[reg][0], 9)
+            c.mov(17, b); c.str_(p, H.B_TAB + 8 * t, base=17)
+            if kt == F.STK:
+                m = self.src(fn, S[reg][1], 10)
+            else:
+                c.ldur(10, -16, p)
+                m = 10
+            c.mov(17, b); c.str_(m, H.B_TLEN + 8 * t, base=17)
         c.bl(f'gpu:site{sid}')
         c.mov(17, b); c.ldr(30, H.B_LR, base=17)
         c.ldr(9, H.B_OK, base=17); self.commit(fn, S[ok][0], 9)
@@ -1553,6 +1564,8 @@ class Compiler:
             item_reg = f.ins[site.loop[0] + 2][2][0]          # IDX x xs i: a list's items must be integers
             if site.source[0] == 'list' and f.regkind.get(item_reg) != F.I:
                 continue
+            if any(f.regkind.get(r) not in (F.TAB, F.SEQK, F.STK) for r in site.tables):
+                continue                                      # lists read by index: integer cells
             sid = len(chosen)
             chosen.append((site, r['spirv'], be))
             f.gpu_sites = getattr(f, 'gpu_sites', []) + [(sid, site)]

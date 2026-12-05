@@ -142,7 +142,7 @@ class GPU:
         self.vk.vkFreeMemory(self.dev, m, None)
 
     # ---- pipelines ----
-    def pipeline(self, spv):
+    def pipeline(self, spv, nb=3):
         if spv in self.pipes:
             return self.pipes[spv]
         vk, dev = self.vk, self.dev
@@ -150,9 +150,9 @@ class GPU:
         mod = H()
         self.check(vk.vkCreateShaderModule(dev, C.byref(ShaderCI(16, None, 0, len(spv), C.cast(code, P))), None,
                                            C.byref(mod)), 'shader module')
-        binds = (Binding * 3)(*[Binding(i, STORAGE_BUFFER, 1, COMPUTE_STAGE, None) for i in range(3)])
+        binds = (Binding * nb)(*[Binding(i, STORAGE_BUFFER, 1, COMPUTE_STAGE, None) for i in range(nb)])
         sl = H()
-        self.check(vk.vkCreateDescriptorSetLayout(dev, C.byref(SetLayoutCI(32, None, 0, 3, binds)), None, C.byref(sl)), 'set layout')
+        self.check(vk.vkCreateDescriptorSetLayout(dev, C.byref(SetLayoutCI(32, None, 0, nb, binds)), None, C.byref(sl)), 'set layout')
         pl = H()
         self.check(vk.vkCreatePipelineLayout(dev, C.byref(PipeLayoutCI(30, None, 0, 1, C.pointer(sl), 0, None)), None,
                                              C.byref(pl)), 'pipeline layout')
@@ -160,7 +160,7 @@ class GPU:
         pipe = H()
         self.check(vk.vkCreateComputePipelines(dev, H(0), 1, C.byref(ComputeCI(29, None, 0, stage, pl, 0, -1)), None,
                                                C.byref(pipe)), 'compute pipeline')
-        ps = PoolSize(STORAGE_BUFFER, 3)
+        ps = PoolSize(STORAGE_BUFFER, nb)
         pool = H()
         self.check(vk.vkCreateDescriptorPool(dev, C.byref(PoolCI(33, None, 1, 1, 1, C.pointer(ps))), None, C.byref(pool)), 'descriptor pool')
         ds = H()
@@ -168,13 +168,15 @@ class GPU:
         self.pipes[spv] = (pipe, pl, ds)
         return self.pipes[spv]
 
-    def dispatch(self, spv, ctl, inp, out, groups):
+    def dispatch(self, spv, ctl, inp, out, groups, tabs=()):
         vk, dev = self.vk, self.dev
-        pipe, pl, ds = self.pipeline(spv)
-        infos = [BufInfo(b[0], 0, b[3]) for b in (ctl, inp, out)]
-        writes = (Write * 3)(*[Write(35, None, ds, i, 0, 1, STORAGE_BUFFER, None, C.pointer(infos[i]), None)
-                               for i in range(3)])
-        vk.vkUpdateDescriptorSets(dev, 3, writes, 0, None)
+        bufs = (ctl, inp, out) + tuple(tabs)
+        nb = len(bufs)
+        pipe, pl, ds = self.pipeline(spv, nb)
+        infos = [BufInfo(b[0], 0, b[3]) for b in bufs]
+        writes = (Write * nb)(*[Write(35, None, ds, i, 0, 1, STORAGE_BUFFER, None, C.pointer(infos[i]), None)
+                                for i in range(nb)])
+        vk.vkUpdateDescriptorSets(dev, nb, writes, 0, None)
         cb = P()
         self.check(vk.vkAllocateCommandBuffers(dev, C.byref(CmdAlloc(40, None, self.cmdpool, 0, 1)), C.byref(cb)), 'cmdbuf')
         vk.vkBeginCommandBuffer(cb, C.byref(Begin(42, None, 1, None)))
@@ -191,7 +193,7 @@ class GPU:
         vk.vkFreeCommandBuffers(dev, self.cmdpool, 1, cbs)
 
     # ---- one site ----
-    def run(self, site, spv, caps, lo=None, step=None, count=None, items=None):
+    def run(self, site, spv, caps, lo=None, step=None, count=None, items=None, tables=()):
         """Run a site. Returns ('gpu', values) or ('cpu', why): the caller then computes it exactly on
         the CPU. values: the list (map) or the combined fold of the items, without s0."""
         W = site.width
@@ -199,6 +201,8 @@ class GPU:
         ok = lambda v: isinstance(v, int) and lo_w <= v <= hi_w
         if not all(ok(c) for c in caps):
             return 'cpu', 'a captured value does not fit %d bits' % W
+        if not all(ok(v) for t in tables for v in t):
+            return 'cpu', 'an item of a captured list does not fit %d bits' % W
         if items is not None:
             count = len(items)
             if not all(ok(v) for v in items):
@@ -213,12 +217,14 @@ class GPU:
         else:
             groups = min((count + L * 32 - 1) // (L * 32), 1024)
         inv = groups * L
-        words = [0] * (8 + 2 * kernel.MAX_CAPS)
+        words = [0] * kernel.CTL_WORDS
         for k, v in ((0, lo or 0), (2, step or 0)):
             words[k], words[k + 1] = v & 0xffffffff, (v >> 32) & 0xffffffff
         words[4], words[5], words[6] = count, 0, inv
         for k, v in enumerate(caps):
             words[8 + 2 * k], words[9 + 2 * k] = v & 0xffffffff, (v >> 32) & 0xffffffff
+        for t, tab in enumerate(tables):
+            words[8 + 2 * kernel.MAX_CAPS + 2 * t] = len(tab)
         ctl = self.buffer(4 * len(words))
         C.memmove(ctl[2], struct.pack('<%dI' % len(words), *words), 4 * len(words))
         fmt = {32: 'i', 64: 'q'}
@@ -228,14 +234,19 @@ class GPU:
         AW = site.acc_width if site.kind == 'fold' else W
         nout = count if site.kind == 'map' else inv
         out = self.buffer((AW // 8) * nout)
+        tabs = []
+        for tab in tables:                              # at least one item: index 0 is always readable
+            tb = self.buffer((W // 8) * max(1, len(tab)))
+            C.memmove(tb[2], struct.pack('<%d%s' % (len(tab), fmt[W]), *tab), (W // 8) * len(tab))
+            tabs.append(tb)
         try:
-            self.dispatch(site.spirv_cache, ctl, inp, out, groups)
+            self.dispatch(site.spirv_cache, ctl, inp, out, groups, tabs)
             fail = struct.unpack("<I", C.string_at(ctl[2].value + 20, 4))[0]
             if fail:
                 return 'cpu', 'an item failed a check on the GPU'
             vals = list(struct.unpack('<%d%s' % (nout, fmt[AW]), C.string_at(out[2], (AW // 8) * nout)))
         finally:
-            for b in (ctl, inp, out):
+            for b in [ctl, inp, out] + tabs:
                 self.free(b)
         if site.kind == 'map':
             return 'gpu', vals
