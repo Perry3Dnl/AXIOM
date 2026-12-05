@@ -571,7 +571,7 @@ def main():
     global TOUCH_EVENTS,FPS_CAP,BUFFER_WORDS
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
     p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); p.add_argument("--source-prefix",type=Path,action="append",default=[]); p.add_argument("--buffer-words",type=int,default=0); a=p.parse_args()
-    require(0<=a.buffer_words<=400000,"native buffer words"); BUFFER_WORDS=a.buffer_words
+    require(0<=a.buffer_words<=4000000,"native buffer words"); BUFFER_WORDS=a.buffer_words
     require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     image=compile_source('\n'.join(p.read_text() for p in [*a.source_prefix,a.source])); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)

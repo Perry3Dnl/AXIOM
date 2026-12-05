@@ -1,25 +1,28 @@
 # AXIOM Water Boats: the native constraint solver (core/physics/water/native.axc) with a boat, a log,
 # an air bubble, drag and throw, and the experimental bubble swap rule as a toggle.
-# 20 x 12 water packets; fixed wall packets not drawn. Screen: 24 pixels per 4096 solver units, y up.
+# 12,000 movable packets of one size in a tank 96 packets wide and 125 high: water in rows 0..67 with
+# a 4 x 4 air bubble, air above it to the top, a boat hull of 114 packets and a log of 75 packets in
+# the air above the water. Each packet carries its material's mass: air 1.225 g, water 1,025 g,
+# boat 300 g, log 600 g. Fixed wall packets are not drawn. Screen: 5 pixels per packet (4096
+# solver units), y up.
 # UI state in solver header words 40..49 (wnReset clears them): 40 held body + 1 (0: none),
 # 41/42 grab offset from the body centre, 43/44 finger target, 45/46 target at the last frame,
-# 47/48 finger velocity per tick, 49 swap setting kept across resets.
+# 47/48 finger velocity per tick, 49 swap setting, kept across resets.
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+boat_cell(c:I,r:I) = (r>=70 and r<=72 and c>=14 and c<=37) or (r>=73 and r<=79 and ((c>=14 and c<=16) or (c>=35 and c<=37)))
+log_cell(c:I,r:I) = r>=70 and r<=74 and c>=60 and c<=74
+bubble_cell(c:I,r:I) = r>=8 and r<=11 and c>=46 and c<=49
+pos(v:I) = 4096*v+2048
+fluid(c:I,r:I) =
+  r<68 ? true -> wnAdd(bubble_cell(c,r) ? true -> 0 | false -> 1,pos(c),pos(r))
+    | false -> (boat_cell(c,r) or log_cell(c,r) ? true -> 0 | false -> wnAdd(0,pos(c),pos(r)))
 scene() =
-  a=wnWalls(20,26);
-  b=wnBlock(1,0,0,20,2);
-  c=wnBlock(1,0,2,9,1);
-  d=wnBlock(0,9,2,1,1);
-  e=wnBlock(1,10,2,10,1);
-  f=wnBlock(1,0,3,20,9);
-  # the boat: a hull of five bottom samples and two sides, light (300 g per sample)
+  a=wnWalls(96,125);
+  b=fold(0,0..124,(_,r) -> fold(0,0..95,(_,c) -> fluid(c,r)));
   g=wnBodyOpen(300000);
-  h=fold(0,0..4,(_,k) -> wnBodyAdd(4096*(4+k)+2048,4096*14+2048));
-  i=wnBodyAdd(4096*4+2048,4096*15+2048);
-  j=wnBodyAdd(4096*8+2048,4096*15+2048);
-  k2=wnBodyClose();
-  # the log: 3 x 1, 600 g per sample
-  l=wnBody(13,15,3,1,600000);
+  h=fold(0,70..79,(_,r2) -> fold(0,14..37,(_,c2) -> boat_cell(c2,r2) ? true -> wnBodyAdd(pos(c2),pos(r2)) | false -> 0));
+  j=wnBodyClose();
+  l=wnBody(60,70,15,5,600000);
   wnFinish(24,2,128,400000)
 ui_init() =
   keep=hd(49)==1 ? true -> 1 | false -> 0;
@@ -27,10 +30,10 @@ ui_init() =
   b=scene();
   c=hs(49,keep);
   wnSwapRule(keep)
-screen_x(i:I) = 16+wnTrunc(ld(wnX(),i)*24,4096)
-screen_y(i:I) = 820-wnTrunc(ld(wnY(),i)*24,4096)
-solver_x(x:I) = wnTrunc((x-16)*4096,24)
-solver_y(y:I) = wnTrunc((820-y)*4096,24)
+screen_x(i:I) = 16+wnTrunc(ld(wnX(),i)*5,4096)
+screen_y(i:I) = 820-wnTrunc(ld(wnY(),i)*5,4096)
+solver_x(x:I) = wnTrunc((x-16)*4096,5)
+solver_y(y:I) = wnTrunc((820-y)*4096,5)
 near2(i:I,x:I,y:I) = (dx=screen_x(i)-x; dy=screen_y(i)-y; dx*dx+dy*dy)
 # the body with a sample closest to (x, y) within 40 pixels, as body + 1 (0: none)
 pick(x:I,y:I) =
@@ -61,7 +64,8 @@ toggle() =
 ui_touch(x:I,y:I,phase:I) =
   phase==0 ? true -> (
     y<44 and x>=336 ? true -> ui_init() | false -> (
-      y>=52 and y<92 and x>=256 ? true -> toggle() | false -> (y>=96 ? true -> grab(x,y) | false -> 0))
+      y>=52 and y<92 and x>=256 ? true -> toggle() | false -> (
+        y>=96 ? true -> grab(x,y) | false -> 0))
   ) | false -> (phase==2 ? true -> drag(x,y) | false -> (phase==1 ? true -> letgo() | false -> 0))
 glyph(c:I) = c ?
   48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
@@ -86,11 +90,12 @@ show_num(n:I,x:I,y:I) =
 draw_packet(i:I) =
   ph=ld(wnPH(),i);
   ph==3 ? true -> 0 | false -> (
-    x=wnClamp(screen_x(i)-4,0,504); y=wnClamp(screen_y(i)-4,96,884);
+    z=4;
+    x=wnClamp(screen_x(i)-z//2,0,511-z); y=wnClamp(screen_y(i)-z//2,96,895-z);
     b=wnBodyOf(i);
     col=ph==2 ? true -> (b==0 ? true -> rgba(236,98,70) | false -> rgba(244,178,91))
-      | false -> (ph==0 ? true -> rgba(235,245,255) | false -> (ld(wnREST(),i)>=wnTr() ? true -> rgba(30,77,104) | false -> rgba(60,196,240)));
-    native_fill(x,y,8,8,col))
+      | false -> (ph==0 ? true -> rgba(52,70,96) | false -> (ld(wnREST(),i)>=wnTr() ? true -> rgba(30,77,104) | false -> rgba(60,196,240)));
+    native_fill(x,y,z,z,col))
 # the finger's motion per tick, measured once per frame (one tick per frame)
 track() =
   b1=hd(40);
@@ -112,7 +117,7 @@ ui_frame() =
   s4=letter(66,320,59,3,4294967295); s5=letter(76,338,59,3,4294967295); s6=letter(69,356,59,3,4294967295);
   s7=on ? true -> (o1=letter(79,392,59,3,4294967295); letter(78,410,59,3,4294967295))
         | false -> (o2=letter(79,392,59,3,4294967295); o3=letter(70,410,59,3,4294967295); letter(70,428,59,3,4294967295));
-  f=letter(70,18,14,3,4294967295); g=show_num(native_get(13),40,14);
-  h=letter(85,160,14,3,4294967295); j=show_num((finish-start)//1000,184,14);
-  m=letter(65,18,59,3,4294967295); n=show_num(hd(wnHawake()),40,59);
-  o=letter(69,160,59,3,4294967295); show_num(hd(wnHover()),184,59)
+  f=letter(70,18,14,3,4294967295); g=show_num(native_get(13),36,14);
+  r1=letter(80,136,14,3,4294967295); r2=show_num(wnN(),154,14);
+  m=letter(65,18,59,3,4294967295); n=show_num(hd(wnHawake()),36,59);
+  h=letter(85,132,59,3,4294967295); show_num((finish-start)//1000,150,59)

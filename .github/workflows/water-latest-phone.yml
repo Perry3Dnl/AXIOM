@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify emitted ARM64 instructions and build the native library
         run: |
-          python3 core/native/android/direct.py ui/apps/water-latest/phone.axc --source-prefix core/physics/water/native.axc --buffer-words 400000 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py ui/apps/water-latest/phone.axc --source-prefix core/physics/water/native.axc --buffer-words 3600000 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4
@@ -120,10 +120,11 @@ jobs:
           cp tested/axiom-native.apk release/AXIOM-Water-Boats.apk
           (cd release && sha256sum AXIOM-Water-Boats.apk > SHA256SUMS.txt)
           cat > release/NOTES.md <<NOTES
-          AXIOM Water Boats: the newest native constraint water solver (PR #111) compiled directly to ARM64, with no interpreter, generated C, Java or DEX. 20 x 12 water packets, one trapped air bubble, a light boat hull (7 samples, 300 g each) and a log (3 samples, 600 g each). Four pressure rounds per tick.
+          AXIOM Water Boats: the newest native constraint water solver (PR #111) compiled directly to ARM64, with no interpreter, generated C, Java or DEX. 12,000 moving particles of one size: 6,512 water, a 16-particle air bubble, 5,283 air above the water, a boat hull of 114 particles (300 g each) and a log of 75 (600 g each); water 1,025 g, air 1.2 g. Four pressure rounds per tick.
+          Speed: about 2.2 billion instructions per tick while everything moves (about 180,000 per particle), so expect around 1 to 2 frames per second until the water settles; a settled tank costs almost nothing.
           Drag the boat or the log with a finger: it is held where you put it and pushes the water aside. Let go and it keeps the finger's speed. Tap water to push it down. BUBBLE ON/OFF switches the experimental swap rule that lets trapped air out (off by default). RESET rebuilds the scene and keeps the switch.
-          F = frames per second, U = physics milliseconds per tick, A = awake packets, E = neighbour-list overflows this tick. Water that has fallen asleep is drawn dark blue.
-          Install on an Android 9+ ARM64 phone. It is a separate app from the other water and buoyancy previews. This preview uses a temporary signing key: uninstall it before installing a newer build.
+          F = frames per second, P = particles including the fixed walls, A = awake particles, U = physics milliseconds per tick. Water that has fallen asleep is drawn dark blue.
+          Install on an Android 9+ ARM64 phone. This preview uses a temporary signing key: uninstall the previous Water Boats before installing this build.
           Built and checked in run ${{ github.run_id }} from commit ${{ github.sha }}.
           NOTES
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

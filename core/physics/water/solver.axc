@@ -181,7 +181,8 @@ wsLam(sc, mob:Seq[I], wv:Seq[I], i:N, pr) =
     den = own + sum(sh);
     num = c * shl(1, wsShift());
     top = fold({s: own, k: i}, 0..len(pr) - 1, (a, t) -> sh[t] > a.s ? true -> {s: sh[t], k: pr[t].j} | false -> a);
-    {l: wsTrunc(num, den + 1), dom: 2 * top.s >= den ? true -> top.k | false -> n, c: wsAbs(c), den: den, num: wsAbs(num)})
+    # den = 0: nothing this constraint touches can move (never in a scene without held bodies).
+    {l: den == 0 ? true -> 0 | false -> wsTrunc(num, den + 1), dom: 2 * top.s >= den ? true -> top.k | false -> n, c: wsAbs(c), den: den, num: wsAbs(num)})
 
 # Shared mobility: when m constraints in one round each push mainly the same light packet, each
 # alone would move it the full distance, so together they overshoot m times. Each of them keeps
