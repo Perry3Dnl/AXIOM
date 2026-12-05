@@ -3,7 +3,12 @@
 # this Makefile, and compiler/axc.py to turn the listed .axc sources into .axiom programs.
 ROOT := $(abspath ../..)
 HOST := $(ROOT)/axiom_adapter/axiom-host
-AXC  := python3 $(ROOT)/compiler/axc.py
+# Module roots for tests that import project modules (e.g. water.solver lives in core/physics/water).
+MODULE_ROOTS := $(ROOT)/core/physics
+AXC  := python3 $(ROOT)/compiler/axc.py $(addprefix --path=,$(MODULE_ROOTS))
+# Wall-clock guard for the whole runner: fast stays short; full holds the long physics checks.
+TIMEOUT_fast := 600
+TIMEOUT_full := 3600
 RP   := $(ROOT)/compiler/tests/run_program
 # every program the manifest names, plus run_program's own test and its children
 PROGRAMS := $(addprefix $(ROOT)/,$(shell awk '!/^#/ && NF==8 {print $$3}' manifest.txt)) \
@@ -14,7 +19,7 @@ fast full: build
 	cd $(RP) && timeout 120 $(HOST) test.axiom > $(RP)/test.out; status=$$?; \
 	  if [ $$status -eq 0 ] && cmp -s test.out test.expected; then echo "PASS run_program"; \
 	  else echo "FAIL run_program (exit $$status): diff $(RP)/test.out $(RP)/test.expected"; exit 1; fi
-	cd $(ROOT) && echo $@ | timeout 600 $(HOST) tools/check/check.axiom
+	cd $(ROOT) && echo $@ | timeout $(TIMEOUT_$@) $(HOST) tools/check/check.axiom
 
 build: $(HOST) $(PROGRAMS)
 $(HOST): FORCE
