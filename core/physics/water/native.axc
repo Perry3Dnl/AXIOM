@@ -148,8 +148,10 @@ wnSqrt(n:I) = n == 0 ? true -> 0 | false -> wnNewton(n, 2147483648, 40)
 # ---- constants (as in solver.axc) -------------------------------------------------------------------
 wsW0() = 2097152
 wsD0() = 3356664
-wsEps() = 24
-wsWake() = 256
+# Dead-band (demo branch): a packet that moves at most wsEps() per tick counts as quiet; a sleeping
+# packet pushed by less than wsWake() ignores the push and stays where it is.
+wsEps() = 128
+wsWake() = 1024
 wsRest() = 24
 wsTopo() = 2
 wsMassG(ph:I) = ph ? 0 -> 1225 | 1 -> 1025000 | 2 -> hd(wnHmw()) | _ -> 0
@@ -518,10 +520,10 @@ wnPhase3() =
     c1 = st(wnKEEP(), i, keep ? true -> 1 | false -> 0);
     st(wnR1(), i, wnHeld(i) ? true -> 0 | false -> (not mob ? true -> rest | false -> (keep ? true -> rest
          | false -> (dq <= wsEps() ? true -> (rest + 1 < tr ? true -> rest + 1 | false -> tr - 1) | false -> 0))))));
-  all = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 and ld(wnR1(), i) < tr - 1 ? true -> s + 1 | false -> s) == 0;
+  # Each packet (a body as a whole) falls asleep on its own once it has been quiet for tr ticks.
   d = fold(0, 0..n - 1, (s, i) -> (
     r1 = ld(wnR1(), i);
-    d1 = st(wnREST(), i, all and ld(wnPH(), i) != 3 and r1 == tr - 1 ? true -> tr | false -> r1);
+    d1 = st(wnREST(), i, ld(wnPH(), i) != 3 and r1 == tr - 1 ? true -> tr | false -> r1);
     keep = ld(wnKEEP(), i) == 1;
     x = keep ? true -> ld(wnX(), i) | false -> ld(wnQX(), i);
     y = keep ? true -> ld(wnY(), i) | false -> ld(wnQY(), i);

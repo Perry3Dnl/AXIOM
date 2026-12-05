@@ -1,6 +1,6 @@
 # AXIOM Water Boats: the native constraint solver (core/physics/water/native.axc) with a boat, a log,
 # an air bubble, drag and throw, and the experimental bubble swap rule as a toggle.
-# 12,000 movable packets of one size in a tank 96 packets wide and 125 high: water in rows 0..67 with
+# 12,000 movable packets of one size in a closed tank 96 packets wide and 140 high (15 rows of headroom): water in rows 0..67 with
 # a 4 x 4 air bubble, air above it to the top, a boat hull of 114 packets and a log of 75 packets in
 # the air above the water. Each packet carries its material's mass: air 1.225 g, water 1,025 g,
 # boat 300 g, log 600 g. Fixed wall packets are not drawn. Screen: 5 pixels per packet (4096
@@ -17,7 +17,8 @@ fluid(c:I,r:I) =
   r<68 ? true -> wnAdd(bubble_cell(c,r) ? true -> 0 | false -> 1,pos(c),pos(r))
     | false -> (boat_cell(c,r) or log_cell(c,r) ? true -> 0 | false -> wnAdd(0,pos(c),pos(r)))
 scene() =
-  a=wnWalls(96,125);
+  a=wnWalls(96,140);
+  lid=fold(0,0..99,(_,c3) -> fold(0,0..1,(_,r3) -> wnAdd(3,pos(c3-2),pos(140+r3))));
   b=fold(0,0..124,(_,r) -> fold(0,0..95,(_,c) -> fluid(c,r)));
   g=wnBodyOpen(300000);
   h=fold(0,70..79,(_,r2) -> fold(0,14..37,(_,c2) -> boat_cell(c2,r2) ? true -> wnBodyAdd(pos(c2),pos(r2)) | false -> 0));
@@ -106,8 +107,9 @@ ui_frame() =
   start=native_us(); step=hd(wnHover())==0 ? true -> wnTick(4) | false -> 0; finish=native_us();
   bg=native_clear(rgba(18,30,48));
   floor=native_fill(12,820,488,4,rgba(100,116,139));
-  left=native_fill(12,196,4,624,rgba(100,116,139));
-  right=native_fill(496,196,4,624,rgba(100,116,139));
+  left=native_fill(12,120,4,700,rgba(100,116,139));
+  right=native_fill(496,120,4,700,rgba(100,116,139));
+  top=native_fill(12,116,488,4,rgba(100,116,139));
   points=fold(0,0..wnN()-1,(_,i) -> draw_packet(i));
   head=native_fill(0,0,512,96,rgba(13,23,37));
   button=native_fill(336,8,164,36,rgba(39,112,104));
