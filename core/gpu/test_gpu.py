@@ -12,8 +12,8 @@ What it checks:
 4. the same kernels with no 64-bit integers on the device (checked 32-bit), as on older phone GPUs;
 5. end to end: the C engine (axiom_adapter/axiom-host, built by `make -C axiom_adapter axiom-host`) runs the program and its printed answer must
    equal the GPU's;
-6. mutations: a kernel writer with its overflow checks or its Euclidean correction removed must be
-   caught by the tests above.
+6. mutations: a kernel writer with its overflow checks or its Euclidean correction removed, or with
+   checks that ignore which arm of a choice runs, must be caught by the tests above.
 """
 import random
 import shutil
@@ -60,6 +60,34 @@ small(n:N) : N =
   need n <= 10000 !Bound;
   fold(0, 0..n, (s, x) -> s + band(x, 7))
 """,
+    # choices inside an item, as GPU selects
+    'collatz': """
+collatz(a:I, b:I) : I =
+  fold(0, a..b, (s, x) -> s + (even(x) ? true -> x // 2 | false -> 3 * x + 1))
+""",
+    'tent': """
+tent(n:N, m:I) : Seq[I] =
+  need n <= 100000 !Bound;
+  [ x < m ? true -> x | false -> 2 * m - x | x <- -n..n ]
+""",
+    'safediv': """
+safediv(a:I, b:I, k:I) : I =
+  fold(0, a..b, (s, x) -> s + (x == 0 ? true -> k | false -> k // x))
+""",
+    'guarded': """
+g(x:I) : I = (need x != 7 !Bad; x * 3)
+
+guarded(a:I, b:I) : I =
+  fold(0, a..b, (s, x) -> s + g(x))
+""",
+    'biggest': """
+biggest(a:I, b:I, m:I) : I =
+  fold(0 - 1000000000000, a..b, (s, x) -> (v = (x * 37) % m; s < v ? true -> v | false -> s))
+""",
+    'smallest': """
+smallest(a:I, b:I) : I =
+  fold(1000000000000, a..b, (s, x) -> (v = x * x - 50 * x; v <= s ? true -> v | false -> s))
+""",
     # refused: a filter (items are not one per input), and an order-dependent fold
     'filtered': """
 filtered(n:N) : Seq[N] =
@@ -77,6 +105,8 @@ EXPECT = {   # program -> (kind, op, width) of its GPU site, or None when refuse
     'emod': ('map', None, 64), 'mix': ('map', None, 64), 'hashx': ('fold', 'BXOR', 64),
     'poly': ('fold', 'ADD', 64), 'scale': ('map', None, 64), 'small': ('fold', 'ADD', 32),
     'filtered': None, 'ordered': None,
+    'collatz': ('fold', 'ADD', 64), 'tent': ('map', None, 64), 'safediv': ('fold', 'ADD', 64),
+    'guarded': ('fold', 'ADD', 64), 'biggest': ('fold', 'MAX', 64), 'smallest': ('fold', 'MIN', 64),
 }
 
 FAILS = []
@@ -170,6 +200,24 @@ def cases(name, rng):
         for items, k in [([], 3), ([1, -2, 3], -5), ([rng.randrange(-I32, I32) for _ in range(5000)], 12345),
                          ([I64 - 1], 1), ([I64 // 3], 3), ([rng.randrange(-I64, I64) for _ in range(100)], 0)]:
             yield [k], ('list', items)
+    elif name == 'collatz':
+        for a, b in [(-5000, 5000), (1, 100000), (I64 // 4 - 100, I64 // 4 + 100), (I64 // 3 - 10, I64 // 3 + 10)]:
+            yield [], ('range', a, 1, b - a + 1)
+    elif name == 'tent':
+        for n, m in [(1000, 0), (5000, 1234), (100, -40), (10, I64 // 2 + 3), (10, -(I64 // 2))]:
+            yield [m], ('range', -n, 1, 2 * n + 1)
+    elif name == 'safediv':
+        for a, b, k in [(-3000, 3000, 1000003), (-10, 10, -7), (5, 20000, I64 - 1), (-20000, -1, -I64)]:
+            yield [k], ('range', a, 1, b - a + 1)
+    elif name == 'guarded':
+        for a, b in [(-1000, 6), (8, 50000), (0, 10), (7, 7), (I64 // 3 - 5, I64 // 3 + 5)]:
+            yield [], ('range', a, 1, b - a + 1)
+    elif name == 'biggest':
+        for a, b, m in [(0, 100000, 1001), (-5000, 5000, -97), (1, 10, 0), (I64 // 40, I64 // 40 + 1000, 1 << 40)]:
+            yield [m], ('range', a, 1, b - a + 1)
+    elif name == 'smallest':
+        for a, b in [(-1000, 1000), (25, 25), (100, 90000), (-3037000500, -3037000400)]:
+            yield [], ('range', a, 1, b - a + 1)
     elif name == 'small':
         for n in (0, 10, 10000):
             yield [], ('range', 0, 1, n + 1)
@@ -194,29 +242,23 @@ def exact(s, caps, src):
 def needs_cpu(s, caps, src):
     """True when the exact computation fails or leaves the kernel's width somewhere: the only reasons
     the GPU may hand a site back."""
-    W = s.width
-    ok = lambda v: kernel.fits((v, v), W)
     xs = list(range(src[1], src[1] + src[2] * src[3], src[2])) if src[0] == 'range' else src[1]
-    if not all(ok(v) for v in caps + xs):
+    try:
+        res = kernel.reference(s, caps, xs, width=s.width)
+    except (kernel.Failure, kernel.Beyond):
         return True
-    for i, x in enumerate(xs):
-        vals = {'x': x, 'i': i}
-        for k, v in enumerate(caps):
-            vals[('cap', k)] = v
-        get = lambda nm: nm[1] if isinstance(nm, tuple) and nm[0] == 'c' else vals[nm]
-        for op, d, a, b in s.body:
-            p, q = get(a), (get(b) if b is not None else None)
-            if op in ('IDIV', 'MOD') and q == 0:
-                return True
-            r = kernel.exact_op(op, p, q)
-            if not ok(r):
-                return True
-            vals[d] = r
     if s.kind == 'fold' and s.fold_op == 'ADD':      # running partial sums in the accumulator's width
-        res = kernel.reference(s, caps, xs)
-        if not kernel.fits((res, res), s.acc_width):
-            return True
+        return not kernel.fits((res, res), s.acc_width) or any(
+            not kernel.fits((p, p), s.acc_width) for p in partial_sums(s, caps, xs))
     return False
+
+
+def partial_sums(s, caps, xs):
+    acc, out = 0, []
+    for i, x in enumerate(xs):
+        acc += kernel.item(s, caps, x, i)
+        out.append(acc)
+    return out
 
 
 def test_differential(gpu, plans, rng, label):
@@ -246,10 +288,15 @@ def test_engine(gpu, tmp):
          ('range', -3000, 1, 6001), None),
         ('mix', 'main =\n  >Out join([enc(Dec, v) | v <- mix(-4000, 4000, -9)], ",") ++ "\\n"\n', [-9],
          ('range', -4000, 1, 8001), None),
+        ('collatz', 'main =\n  >Out enc(Dec, collatz(-30000, 30000)) ++ "\\n"\n', [], ('range', -30000, 1, 60001), None),
+        ('biggest', 'main =\n  >Out enc(Dec, biggest(-9000, 9000, 1009)) ++ "\\n"\n', [1009],
+         ('range', -9000, 1, 18001), -1000000000000),
+        ('smallest', 'main =\n  >Out enc(Dec, smallest(-9000, 9000)) ++ "\\n"\n', [], ('range', -9000, 1, 18001),
+         1000000000000),
     ]
     if not ENGINE.exists():
         subprocess.run(['make', '-s', '-C', str(ROOT / 'axiom_adapter'), 'axiom-host'], check=True)
-    for name, main, caps, src, _ in runs:
+    for name, main, caps, src, s0 in runs:
         prog = compile_program(name + '_main', PROGRAMS[name] + '\n', tmp, main)
         out = subprocess.run([str(ENGINE), str(tmp / (name + '_main.axiom'))], capture_output=True, text=True,
                              timeout=120).stdout.strip()
@@ -257,10 +304,18 @@ def test_engine(gpu, tmp):
                 and r['site'].body][0]['site']
         how, got = run_site(gpu, site, caps, src)
         check(how == 'gpu', 'engine %s: GPU handed it back (%s)' % (name, got))
+        if s0 is not None:                     # the fold's start value, combined as the engine does
+            got = kernel.combine_exact(site.fold_op, s0, got)
         text = ','.join(str(v) for v in got) if isinstance(got, list) else str(got)
         if text == out:
             print('  engine %-6s agrees (%d chars of output)' % (name, len(out)))
         check(text == out, 'engine %s: GPU %s vs engine %s' % (name, text[:60], out[:60]))
+
+
+def unguarded(self, cond):
+    """A check that fails even in the arm the engine doesn't run."""
+    self.checks += 1
+    self.bad = self.m.op('LogicalOr', self.bool, self.bad, cond)
 
 
 def test_mutations(gpu, plans, rng):
@@ -268,6 +323,7 @@ def test_mutations(gpu, plans, rng):
     mutants = {
         'no overflow checks': ('flag', lambda self, cond: None),
         'truncating %': ('arith', None),
+        'checks ignore their guard': ('flag', unguarded),
     }
     real_arith = kernel.Lower.arith
 

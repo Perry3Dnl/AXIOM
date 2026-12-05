@@ -52,6 +52,23 @@ CASES = [
     ('map-64-zero-divisor', MAP64, 'emod(50, 0)', False),               # !Div0 on the CPU, exit 1
     ('map-32-negative', MAP32, 'lin(20000)', True),
     ('map-empty-range', 'e(a:I, b:I) : I = (t = [ x * 2 | x <- a..b ]; len(t))\n', 'e(5, 4)', False),
+    ('choice-collatz', 'collatz(a:I, b:I) : I =\n  fold(0, a..b, (s, x) -> s + (even(x) ? true -> x // 2 | false -> 3 * x + 1))\n',
+     'collatz(-30000, 30000)', True),
+    ('choice-safe-division', 'sd(a:I, b:I, k:I) : I =\n  fold(0, a..b, (s, x) -> s + (x == 0 ? true -> k | false -> k // x))\n',
+     'sd(-3000, 3000, 1000003)', True),
+    ('need-in-callee', 'g(x:I) : I = (need x != 7 !Bad; x * 3)\nga(a:I, b:I) : I = fold(0, a..b, (s, x) -> s + g(x))\n',
+     'ga(8, 50000)', True),
+    ('need-fails', 'g(x:I) : I = (need x != 7 !Bad; x * 3)\nga(a:I, b:I) : I = fold(0, a..b, (s, x) -> s + g(x))\n',
+     'ga(-1000, 50)', False),                                         # !Bad at x = 7 on the CPU, exit 1
+    ('max-fold', 'mx(a:I, b:I, m:I) : I =\n  fold(0 - 1000000000000, a..b, (s, x) -> (v = (x * 37) % m; s < v ? true -> v | false -> s))\n',
+     'mx(-9000, 9000, 1009)', True),
+    ('min-fold', 'mn(a:I, b:I) : I =\n  fold(1000000000000, a..b, (s, x) -> (v = x * x - 50 * x; v <= s ? true -> v | false -> s))\n',
+     'mn(-9000, 9000)', True),
+    ('list-map', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                 'lm(n:N) : I = (t = mk(n); u = [ x * x - 3 * x | x <- t ]; fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'lm(20000)', True),
+    ('list-fold', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                  'lf(n:N) : I = (t = mk(n); fold(0, t, (s, x) -> s + x * x))\n', 'lf(30000)', True),
     ('captured', 'cap(a:I, k:I, m:I) : I = fold(0, a..a+5000, (s, x) -> s + (x * k) % m)\n',
      'cap(-777, 12345, -97)', True),
 ]

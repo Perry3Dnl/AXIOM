@@ -392,14 +392,16 @@ class Host:
         self.li(9, self.breakeven[n])                      # fewer items: the CPU is faster
         c.cmp(20, 9)
         c.branch(out, 'cond', LO)
+        fits = lambda r: (c.emit(0x93407C00 | (r << 5) | 10), c.cmp(10, r), c.branch(out, 'cond', NE))
+        listed = site.source[0] == 'list'
         if site.width == 32:                               # every value handed over must fit 32 bits
-            fits = lambda r: (c.emit(0x93407C00 | (r << 5) | 10), c.cmp(10, r), c.branch(out, 'cond', NE))
-            self.ldo(9, 19, B_LO); fits(9)
-            self.ldo(11, 19, B_STEP); fits(11)
-            c.immediate(12, 20, 1, subtract=True)
-            c.emit(0x9B007C00 | (11 << 16) | (12 << 5) | 12)   # mul x12, x12, x11 (|step*(n-1)| < 2^60)
-            c.rrr(0x8B000000, 9, 9, 12)                        # last = lo + (n-1)*step
-            fits(9)
+            if not listed:                                 # (a list's items: checked while copied)
+                self.ldo(9, 19, B_LO); fits(9)
+                self.ldo(11, 19, B_STEP); fits(11)
+                c.immediate(12, 20, 1, subtract=True)
+                c.emit(0x9B007C00 | (11 << 16) | (12 << 5) | 12)   # mul x12, x12, x11 (|step*(n-1)| < 2^60)
+                c.rrr(0x8B000000, 9, 9, 12)                        # last = lo + (n-1)*step
+                fits(9)
             for q in range(len(site.caps)):
                 self.ldo(9, 19, B_CAPS + 8 * q); fits(9)
         # the pipeline, made on first use
@@ -443,8 +445,32 @@ class Host:
         AW = (site.acc_width if site.kind == 'fold' else site.width) // 8
         self.li(0, CTL_BYTES); self.li(1, b + S_BUFS)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
-        self.li(0, 16); self.li(1, b + S_BUFS + 24)
+        if listed:                                         # the items, at the kernel's width
+            self.li(9, site.width // 8)
+            c.emit(0x9B007C00 | (9 << 16) | (20 << 5) | 0)     # x0 = n * width
+        else:
+            self.li(0, 16)
+        self.li(1, b + S_BUFS + 24)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
+        if listed:
+            self.ldo(9, 19, B_LO)                          # the list's int64 cells
+            self.ldo(10, 19, S_BUFS + 24 + 16)             # the mapped input buffer
+            self.li(11, 0)
+            loop, done = 'gpu:%d-copy' % n, 'gpu:%d-copied' % n
+            c.mark(loop)
+            c.cmp(11, 20)
+            c.branch(done, 'cond', HS)
+            c.emit(0xF8607800 | (11 << 16) | (9 << 5) | 12)        # ldr x12, [x9, x11, lsl #3]
+            if site.width == 32:
+                c.emit(0x93407C00 | (12 << 5) | 13)                # sxtw x13, w12
+                c.cmp(13, 12)
+                c.branch(out, 'cond', NE)                          # an item past 32 bits: the CPU
+                c.emit(0xB8207800 | (11 << 16) | (10 << 5) | 12)   # str w12, [x10, x11, lsl #2]
+            else:
+                c.emit(0xF8207800 | (11 << 16) | (10 << 5) | 12)   # str x12, [x10, x11, lsl #3]
+            c.immediate(11, 11, 1)
+            c.branch(loop)
+            c.mark(done)
         self.li(9, AW)
         c.emit(0x9B007C00 | (9 << 16) | ((20 if site.kind == 'map' else 22) << 5) | 0)   # x0 = items * AW
         self.li(1, b + S_BUFS + 48)
@@ -483,7 +509,7 @@ class Host:
             self.sto(9, 19, B_VAL)
         else:
             op = site.fold_op
-            self.li(10, kernel.FOLD_OPS[op])
+            self.li(10, kernel.identity(op, 8 * AW) & ((1 << 64) - 1))
             self.li(11, 0)
             loop, done = 'gpu:%d-sum' % n, 'gpu:%d-summed' % n
             c.mark(loop)
@@ -496,6 +522,9 @@ class Host:
             if op == 'ADD':
                 c.rrr(0xAB000000, 10, 10, 12)              # adds: beyond int64 -> the CPU decides
                 c.branch(out, 'cond', VS)
+            elif op in ('MAX', 'MIN'):
+                c.cmp(10, 12)
+                c.csel(10, 12, 10, LT if op == 'MAX' else GT)   # the larger (smaller) so far
             else:
                 c.rrr({'BXOR': 0xCA000000, 'BOR': 0xAA000000, 'BAND': 0x8A000000}[op], 10, 10, 12)
             c.immediate(11, 11, 1)

@@ -18,8 +18,8 @@ by zero, a negative N) stop with exit code 1. The stack is checked at every func
 Step budgets are not enforced (the console host's default budget is not part of this subset).
 Unsupported programs are rejected at compile time, before an executable exists.
 
-GPU. Loops core/gpu/kernel.py proves fit the GPU (a map or a +/xor/or/and fold over a range of
-straight-line integer items) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
+GPU. Loops core/gpu/kernel.py proves fit the GPU (a map, or a fold with + xor or and min max, over
+a range or a list of integers, each item integer arithmetic with choices) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
 the Vulkan host core/gpu/host_arm64.py emits into the executable. Such an executable is dynamic:
 it imports dlopen and dlsym from libc and opens libvulkan.so.1 itself; without it, the CPU path
 runs. Results are the same either way (core/gpu/test_native_gpu.py).
@@ -1522,9 +1522,12 @@ class Compiler:
         c, S, H = self.c, fn.slots, gpu_host
         ok, v, sid, xs, n, caps = a
         b = self.host.blocks[sid]
-        need(fn.K.get(xs) == F.RNG, f'{fn.name}: GPU site over {F.show(fn.K.get(xs))}')
+        kx = fn.K.get(xs)
+        need(kx in (F.RNG, F.TAB, F.SEQK, F.STK), f'{fn.name}: GPU site over {F.show(kx)}')
         c.mov(17, b); c.str_(30, H.B_LR, base=17)
-        for slot, off in [(S[xs][0], H.B_LO), (S[xs][1], H.B_STEP), (S[n][0], H.B_N)] + \
+        # a range: its first value and step; a list: the address of its int64 cells (B_LO)
+        src = [(S[xs][0], H.B_LO), (S[xs][1], H.B_STEP)] if kx == F.RNG else [(S[xs][0], H.B_LO)]
+        for slot, off in src + [(S[n][0], H.B_N)] + \
                          [(S[r][0], H.B_CAPS + 8 * q) for q, r in enumerate(caps)]:
             r = self.src(fn, slot, 9)
             c.mov(17, b); c.str_(r, off, base=17)
@@ -1539,13 +1542,16 @@ class Compiler:
         chosen = []
         for r in gpu_kernel.plan(data, int64=True, profile=GPU_PROFILE):
             site = r.get('site')
-            if site is None or site.source[0] != 'range':
+            if site is None:
                 continue
             be = r['breakeven'] if GPU_MIN is None else GPU_MIN
             if be is None or (GPU_MIN is None and not r['gpu']):
                 continue
             f = self.by_index.get(site.func)
             if f is None or not f.ok:
+                continue
+            item_reg = f.ins[site.loop[0] + 2][2][0]          # IDX x xs i: a list's items must be integers
+            if site.source[0] == 'list' and f.regkind.get(item_reg) != F.I:
                 continue
             sid = len(chosen)
             chosen.append((site, r['spirv'], be))

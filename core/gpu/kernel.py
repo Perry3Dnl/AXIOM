@@ -40,7 +40,18 @@ import spirv  # noqa: E402
 LOCAL = 64                              # invocations per workgroup
 BODY_OPS = {'LINT', 'MOVE', 'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'NEG', 'BAND', 'BOR', 'BXOR', 'SHL',
             'SHR', 'CALLF'}
-FOLD_OPS = {'ADD': 0, 'BXOR': 0, 'BOR': 0, 'BAND': -1}          # operation -> identity
+BRANCH_OPS = {'LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'JMP', 'JF', 'JT', 'FAIL'}
+BOOL_OPS = {'LT', 'LE', 'EQ', 'NOT', 'EVEN', 'LAND', 'LOR'}
+# operation -> identity (MAX/MIN: the width's limit, see identity())
+FOLD_OPS = {'ADD': 0, 'BXOR': 0, 'BOR': 0, 'BAND': -1, 'MAX': None, 'MIN': None}
+
+
+def identity(op, w=64):
+    if op == 'MAX':
+        return -(1 << (w - 1))
+    if op == 'MIN':
+        return (1 << (w - 1)) - 1
+    return FOLD_OPS[op]
 MAX_CAPS = 8
 MAX_INLINE = 8
 
@@ -153,58 +164,273 @@ def definitions(f):
     return d
 
 
-def straight_body(funcs, fi, depth=0):
-    """A function made of BODY_OPS only, ending in RET: its instructions and result register."""
+def callee(funcs, fi, depth=0):
+    """A function the item may run: BODY_OPS plus choices (forward jumps, comparisons, FAIL)."""
     if depth > MAX_INLINE:
         raise Reject('calls nested too deep to inline')
     f = funcs[fi]
-    ins = f.ins
-    if not ins or ins[-1][1]['name'] != 'RET':
-        raise Reject('callee %d does not end in a return' % fi)
-    for at, e, a in ins[:-1]:
-        if e['name'] not in BODY_OPS:
+    for at, e, a in f.ins:
+        if e['name'] not in BODY_OPS | BRANCH_OPS | {'RET'}:
             raise Reject('callee %d uses %s' % (fi, e['name']))
     return f
 
 
+TRUE, FALSE = ('cb', 1), ('cb', 0)
+GUARDED = {'IDIV', 'MOD', 'ADD', 'SUB', 'MUL', 'NEG', 'SHL'}      # their checks hold only where they run
+
+
 class Lifter:
-    """Turns bytecode instructions into the site's body, renaming registers and inlining calls."""
+    """Turns bytecode into the site's body: registers renamed, calls inlined, and choices (forward
+    jumps) turned into selects. Every instruction is computed; each carries the condition under which
+    the engine would run it (its guard), so a check fails only where the engine would fail, and where
+    the arms of a choice meet, a register takes the value of the arm that ran (SEL).
+
+    The body: [(op, d, a, b, g)] over names 'x', 'i', 'acc' (a fold's state), ('cap', k),
+    ('c', v) integer and ('cb', v) Boolean constants, ('t', n) temporaries; g is a Boolean name or
+    None (always). SEL is (SEL, d, c, (x, y), None): c ? x : y. FAIL fails where a holds."""
     def __init__(self, funcs, site):
         self.funcs, self.site, self.n = funcs, site, 0
+        self.memo, self.types, self.undef, self.defn = {}, {}, {}, {}
 
     def temp(self):
         self.n += 1
         return ('t', self.n)
 
-    def lift(self, ins, env, fi_for_calls, depth=0):
-        """env: register -> name. Returns the env after the instructions."""
-        for at, e, a in ins:
-            n = e['name']
-            if n == 'LINT':
-                env[a[0]] = ('c', a[1])
-            elif n == 'MOVE':
-                env[a[0]] = self.name(env, a[1])
-            elif n == 'NEG':
-                t = self.temp()
-                self.site.body.append(('NEG', t, self.name(env, a[1]), None))
-                env[a[0]] = t
-            elif n == 'CALLF':
-                g = straight_body(self.funcs, a[1], depth + 1)
-                inner = {p: self.name(env, r) for p, r in enumerate(a[2])}
-                inner = self.lift(g.ins[:-1], inner, a[1], depth + 1)
-                env[a[0]] = self.name(inner, g.ins[-1][2][0])
-            elif n in BODY_OPS:
-                t = self.temp()
-                self.site.body.append((n, t, self.name(env, a[1]), self.name(env, a[2])))
-                env[a[0]] = t
+    def kind(self, nm):
+        if isinstance(nm, tuple) and nm[0] == 'cb':
+            return 'b'
+        return self.types.get(nm, 'i')
+
+    def mk(self, op, a, b=None, g=None, kind='i'):
+        """A body op, shared when the same op is asked again, with Boolean rules applied."""
+        if op == 'NOT':
+            if a in (TRUE, FALSE):
+                return FALSE if a == TRUE else TRUE
+            d = self.defn.get(a)
+            if d and d[0] == 'NOT':
+                return d[1]
+        if op in ('LAND', 'LOR'):
+            unit, zero = (TRUE, FALSE) if op == 'LAND' else (FALSE, TRUE)
+            if a is None or b is None:                   # None: always true
+                return (b if a is None else a) if op == 'LAND' else None
+            if a == unit:
+                return b
+            if b == unit:
+                return a
+            if zero in (a, b):
+                return zero
+            if a == b:
+                return a
+            if self.defn.get(a) == ('NOT', b, None) or self.defn.get(b) == ('NOT', a, None):
+                return zero
+        if op == 'EQ' and self.kind(a) == 'b':
+            if b == TRUE:
+                return a
+            if b == FALSE:
+                return self.mk('NOT', a, kind='b')
+        if op == 'SEL':
+            c, (x, y) = a, b
+            if x == y or c in (TRUE, None):
+                return x
+            if c == FALSE:
+                return y
+            dc = self.defn.get(c)
+            if dc and dc[0] == 'NOT':                    # SEL(not c, x, y) = SEL(c, y, x)
+                return self.mk('SEL', dc[1], (y, x), kind=kind)
+        if op == 'FAIL' and a == FALSE:
+            return None
+        g = g if op in GUARDED else None
+        key = (op, a, b, g)
+        if key in self.memo:
+            return self.memo[key]
+        d = self.temp()
+        self.memo[key] = d
+        self.defn[d] = (op, a, b)
+        self.types[d] = kind
+        self.site.body.append((op, d, a, b, g))
+        return d
+
+    def read(self, env, r, g):
+        if r not in env:
+            raise Reject('reads register %d, which is not an item value, constant or capture' % r)
+        nm = env[r]
+        u = self.undef.get(nm)
+        if u is not None:          # unset on some path: the engine fails there
+            self.mk('FAIL', self.mk('LAND', u, g, kind='b'))
+        return nm
+
+    def merge(self, edges):
+        """(guard, env) of the instruction where these (guard, env) edges meet."""
+        edges = [(p, e) for p, e in edges if p != FALSE]
+        if not edges:
+            return FALSE, {}
+        if len(edges) == 1:
+            return edges[0]
+        g = edges[0][0]
+        for p, _ in edges[1:]:
+            g = self.mk('LOR', g, p, kind='b')
+        env = type(edges[0][1])()
+        keys = set().union(*(set(e) for _, e in edges))
+        for r in sorted(keys, key=repr):
+            have = [(p, dict.__getitem__(e, r)) for p, e in edges if dict.__contains__(e, r)]
+            missing = [p for p, e in edges if not dict.__contains__(e, r)]
+            v = have[0][1]
+            for p, val in have[1:]:
+                if val != v:
+                    v = self.mk('SEL', p, (val, v), kind=self.kind(val))
+            if missing:
+                u = missing[0]
+                for p in missing[1:]:
+                    u = self.mk('LOR', u, p, kind='b')
+                if u is None:
+                    continue                             # unset on every path that matters
+                if v in self.undef:
+                    u = self.mk('LOR', u, self.undef[v], kind='b')
+                if not (isinstance(v, tuple) and v[0] == 't'):
+                    v = self.mk('MOVE', v, kind=self.kind(v))   # a name of its own for the condition
+                self.undef[v] = u
+            env[r] = v
+        return g, env
+
+    def region(self, ins, env, guard, depth=0, exit_at=None):
+        """Lift instructions with forward jumps only. Returns (guard, env, result) where control
+        leaves: past the end, by a jump past the end, or at RET (result: its register's name)."""
+        if not ins:
+            return guard, env, None
+        pos = {at: j for j, (at, e, a) in enumerate(ins)}
+        into = {0: [(guard, env.copy())]}
+        out = []
+
+        def edge(target_at, p, e, j):
+            if target_at in pos:
+                t = pos[target_at]
+                if t <= j:
+                    raise Reject('a loop inside an item')
+                into.setdefault(t, []).append((p, e.copy()))
+            elif target_at == exit_at:
+                out.append((p, e.copy(), None))
             else:
-                raise Reject('the item uses ' + n)
-        return env
+                raise Reject('a jump out of the item (a filter or an early exit)')
+        for j, (at, e, a) in enumerate(ins):
+            g, env = self.merge(into.pop(j, []))
+            if g == FALSE:
+                continue
+            n = e['name']
+            last = j + 1 == len(ins)
+            if n == 'JMP':
+                edge(a[0], g, env, j)
+                continue
+            if n in ('JF', 'JT'):
+                c = self.read(env, a[0], g)
+                if n == 'JF':
+                    c = self.mk('NOT', c, kind='b')
+                edge(a[1], self.mk('LAND', g, c, kind='b'), env, j)
+                fall = self.mk('LAND', g, self.mk('NOT', c, kind='b'), kind='b')
+                if last:
+                    out.append((fall, env.copy(), None))
+                else:
+                    into.setdefault(j + 1, []).append((fall, env.copy()))
+                continue
+            if n == 'RET':
+                out.append((g, env.copy(), self.read(env, a[0], g)))
+                continue
+            if n == 'FAIL':
+                self.mk('FAIL', g if g is not None else TRUE)
+                continue
+            self.one(n, a, env, g, depth)
+            if last:
+                out.append((g, env, None))
+            else:
+                into.setdefault(j + 1, []).append((g, env))
+        rets = [(p, {'ret': r}) for p, e, r in out if r is not None]
+        g, env = self.merge([(p, e) for p, e, _ in out])
+        result = self.merge(rets)[1].get('ret') if rets else None
+        return g, env, result
+
+    def one(self, n, a, env, g, depth):
+        R = lambda r: self.read(env, r, g)
+        if n == 'LINT':
+            env[a[0]] = ('c', a[1])
+        elif n == 'LBOOL':
+            env[a[0]] = TRUE if a[1] else FALSE
+        elif n == 'MOVE':
+            env[a[0]] = R(a[1])
+        elif n in ('LT', 'LE'):
+            env[a[0]] = self.mk(n, R(a[1]), R(a[2]), kind='b')
+        elif n == 'EQ':
+            x, y = R(a[1]), R(a[2])
+            if isinstance(x, tuple) and x[0] == 'cb':
+                x, y = y, x
+            env[a[0]] = self.mk('EQ', x, y, kind='b')
+        elif n == 'NOT':
+            env[a[0]] = self.mk('NOT', R(a[1]), kind='b')
+        elif n == 'EVEN':
+            env[a[0]] = self.mk('EVEN', R(a[1]), kind='b')
+        elif n == 'NEG':
+            env[a[0]] = self.mk('NEG', R(a[1]), g=g)
+        elif n == 'CALLF':
+            f = callee(self.funcs, a[1], depth + 1)
+            inner = {p: R(r) for p, r in enumerate(a[2])}
+            _, _, res = self.region(f.ins, inner, g, depth + 1)
+            if res is None:
+                raise Reject('callee %d returns nothing' % a[1])
+            env[a[0]] = res
+        elif n in BODY_OPS:
+            env[a[0]] = self.mk(n, R(a[1]), R(a[2]), g=g)
+        else:
+            raise Reject('the item uses ' + n)
 
     def name(self, env, r):
-        if r in env:
-            return env[r]
-        raise Reject('reads register %d, which is not an item value, constant or capture' % r)
+        return self.read(env, r, None)
+
+
+def depends(body, root):
+    """Every body name computed from root."""
+    out = {root}
+    for op, d, a, b, g in body:
+        if any(x in out for x in (a, g) + (tuple(b) if isinstance(b, tuple) and op == 'SEL' else (b,))):
+            out.add(d)
+    return out
+
+
+def prune(body, roots):
+    """The ops the roots need (FAIL ops are always needed), in order."""
+    need = set(roots)
+    keep = []
+    for t in reversed(body):
+        op, d, a, b, g = t
+        if op == 'FAIL' or d in need:
+            keep.append(t)
+            need.update(operands(op, a, b))
+            if g is not None:
+                need.add(g)
+    return keep[::-1]
+
+
+def fold_shape(L, site, res):
+    """The fold step's result res (over 'acc') as acc OP e: OP and e, with the ops that read acc taken
+    out of the body. MAX/MIN: acc < e ? e : acc and its mirror images."""
+    body = site.body = prune(site.body, [res])
+    d = L.defn.get(res)
+    tainted = depends(body, 'acc')
+    if d and d[0] in ('ADD', 'BXOR', 'BOR', 'BAND') and 'acc' in (d[1], d[2]) and d[1] != d[2]:
+        other = d[2] if d[1] == 'acc' else d[1]
+        drop = {res}
+        op = d[0]
+    elif d and d[0] == 'SEL':
+        c, (x, y) = d[1], d[2]
+        dc = L.defn.get(c)
+        if not dc or dc[0] not in ('LT', 'LE') or {x, y} != {dc[1], dc[2]} or 'acc' not in (x, y):
+            raise Reject('fold step is not s + e(x), xor, or, and, min or max')
+        other = y if x == 'acc' else x
+        op = 'MAX' if x == dc[2] else 'MIN'        # c: p < q; c ? q : p is the larger
+        drop = {res, c}
+    else:
+        raise Reject('fold step is not s + e(x), xor, or, and, min or max')
+    if other in tainted or tainted - drop - {'acc'}:
+        raise Reject('fold step reads the state more than once')
+    site.body = prune([t for t in body if t[1] not in drop], [other])
+    return op, other
 
 
 def find_sites(funcs):
@@ -287,44 +513,38 @@ def loop_site(funcs, f, pos, h, k):
             caps[r] = ('cap', len(caps))
         return caps[r]
 
-    class Env(dict):
+    class Env(dict):           # a register the loop never sets: a captured value
         def __missing__(self, r):
             return cap(r)
 
         def __contains__(self, r):
             return True
 
+        def copy(self):
+            return Env(self)
+
     env = Env({x: 'x', i: 'i'})
-    env = L.lift(body, env, f.index)
     if site.kind == 'map':
-        site.result = env[v] if v in env else cap(v)
+        _, env, _ = L.region(body, env, None, exit_at=ins[k - 2][0])
+        site.result = L.name(env, v)
+        site.body = prune(site.body, [site.result])
     else:
         cdef = defs.get(clo, [])
         if len(cdef) != 1 or name(cdef[0]) != 'CLOS' or cdef[0] > h:
             raise Reject('fold function is not a fixed closure')
+        _, env, _ = L.region(body, env, None, exit_at=ins[k - 2][0])
         fi, ccaps = ins[cdef[0]][2][1], ins[cdef[0]][2][2]
-        g = straight_body(funcs, fi)
+        g = callee(funcs, fi)
         sp = len(ccaps)                                 # parameters: captures, then s, then x
-        ret = g.ins[-1][2][0]
-        gdefs = definitions(g)
-        rdef = gdefs.get(ret, [])
-        if len(rdef) != 1 or g.ins[rdef[0]][1]['name'] not in FOLD_OPS:
-            raise Reject('fold step is not s + e(x) (or xor, or, and)')
-        op, (_, a1, a2) = g.ins[rdef[0]][1]['name'], g.ins[rdef[0]][2]
-        other = a2 if a1 == sp else a1 if a2 == sp else None
-        if other is None or other == sp:
-            raise Reject('fold step does not combine the state once')
-        for at, e, a in g.ins[:-1]:
-            if at != g.ins[rdef[0]][0] and any(r == sp for r, _ in axfacts.reads(e['name'], a)):
-                raise Reject('fold step reads the state more than once')
-            if e['name'] == 'MOVE' and a[1] == sp:
-                raise Reject('fold step copies the state')
         genv = {p: env[r] for p, r in enumerate(ccaps)}
-        genv[sp + 1] = env[x]
-        steps = [ins_ for ins_ in g.ins[:-1] if ins_[0] != g.ins[rdef[0]][0]]
-        genv = L.lift(steps, genv, fi)
-        site.result = L.name(genv, other)
-        site.fold_op = op
+        genv[sp], genv[sp + 1] = 'acc', env[x]
+        _, _, res = L.region(g.ins, genv, None)
+        if res is None:
+            raise Reject('fold function returns nothing')
+        site.fold_op, site.result = fold_shape(L, site, res)
+    if any(isinstance(t[1], tuple) and L.kind(t[1]) == 'b' for t in [(None, site.result)]):
+        raise Reject('the item is not an integer')
+    site.types = L.types
     site.caps = [r for r, _ in sorted(caps.items(), key=lambda kv: kv[1][1])]
     site.loop = (h, k)
     return site
@@ -360,21 +580,42 @@ def attach_facts(sites, funcs, consts):
         derive(s)
 
 
+def operands(op, a, b):
+    """The value names an op reads (SEL: the condition and both arms)."""
+    if op == 'SEL':
+        return [a, b[0], b[1]]
+    return [x for x in (a, b) if x is not None]
+
+
+def is_bool(s, nm):
+    return (isinstance(nm, tuple) and nm[0] == 'cb') or s.types.get(nm) == 'b'
+
+
 def derive(s):
-    """Intervals of every body value (None: unknown)."""
-    s.ivs = {'x': s.x_iv, 'i': (0, axfacts.MAX_SEQ)}
+    """Intervals of every integer body value (None: unknown)."""
+    s.ivs = {'x': s.x_iv, 'i': (0, axfacts.MAX_SEQ), 'acc': None}
     for k, v in enumerate(s.cap_iv):
         s.ivs[('cap', k)] = v
     look = lambda nm: (nm[1], nm[1]) if isinstance(nm, tuple) and nm[0] == 'c' else s.ivs.get(nm)
     s.look = look
-    for op, d, a, b in s.body:
-        s.ivs[d] = interval(op, look(a), look(b) if b is not None else None)
+    for op, d, a, b, g in s.body:
+        if op in BOOL_OPS or op == 'FAIL' or is_bool(s, d):
+            continue
+        if op == 'SEL':
+            x, y = look(b[0]), look(b[1])
+            s.ivs[d] = None if x is None or y is None else (min(x[0], y[0]), max(x[1], y[1]))
+        elif op == 'MOVE':
+            s.ivs[d] = look(a)
+        else:
+            s.ivs[d] = interval(op, look(a), look(b) if b is not None else None)
 
 
 def choose_width(s, int64=True):
     """32 bits when every value is proven to fit, else 64 (or checked 32 without Int64 support)."""
-    names = ['x'] + [('cap', k) for k in range(len(s.caps))] + [d for _, d, _, _ in s.body]
-    consts = [nm for _, _, a, b in s.body for nm in (a, b) if isinstance(nm, tuple) and nm[0] == 'c']
+    names = ['x'] + [('cap', k) for k in range(len(s.caps))] + \
+        [d for op, d, a, b, g in s.body if not (op in BOOL_OPS or op == 'FAIL' or is_bool(s, d))]
+    consts = [nm for op, d, a, b, g in s.body for nm in operands(op, a, b)
+              if isinstance(nm, tuple) and nm[0] == 'c']
     if all(fits(s.ivs.get(nm), 32) for nm in names) and all(fits(s.look(c), 32) for c in consts):
         return 32
     if any(not fits(s.look(c), 64 if int64 else 32) for c in consts):
@@ -454,7 +695,7 @@ class Lower:
         i = m.op('Phi', self.u32, gid, entry, i_next, cont)
         acc = None
         if s.kind == 'fold':
-            acc = m.op('Phi', self.tA, self.c(FOLD_OPS[s.fold_op], self.tA, self.A), entry, 0, cont)
+            acc = m.op('Phi', self.tA, self.c(identity(s.fold_op, self.A), self.tA, self.A), entry, 0, cont)
             acc_patch = len(m.code) - 2
         bad = m.op('Phi', b, m.false(), entry, 0, cont)
         bad_patch = len(m.code) - 2
@@ -473,8 +714,23 @@ class Lower:
         vals = {'x': x, 'i': iW}
         for k, cv in enumerate(self.caps):
             vals[('cap', k)] = cv
-        for op, d, a, bb in s.body:
-            vals[d] = self.arith(op, d, self.val(vals, a), self.val(vals, bb) if bb is not None else None, a, bb)
+        if s.kind == 'fold':
+            vals['acc'] = acc
+        for op, d, a, bb, g in s.body:
+            self.guard = None if g is None else self.val(vals, g)
+            if op == 'FAIL':
+                self.guard = None
+                self.flag(self.val(vals, a))
+            elif op in BOOL_OPS:
+                vals[d] = self.boolop(op, vals, a, bb)
+            elif op == 'SEL':
+                t = self.bool if is_bool(s, d) else tW
+                vals[d] = m.op('Select', t, self.val(vals, a), self.val(vals, bb[0]), self.val(vals, bb[1]))
+            elif op == 'MOVE':
+                vals[d] = self.val(vals, a)
+            else:
+                vals[d] = self.arith(op, d, self.val(vals, a), self.val(vals, bb) if bb is not None else None, a, bb)
+        self.guard = None
         r = self.val(vals, s.result)
         if s.kind == 'map':
             m.emit('Store', self.at(out, pout, i), r)
@@ -506,10 +762,28 @@ class Lower:
     def val(self, vals, nm):
         if isinstance(nm, tuple) and nm[0] == 'c':
             return self.c(nm[1])
+        if isinstance(nm, tuple) and nm[0] == 'cb':
+            return self.m.true() if nm[1] else self.m.false()
         return vals[nm]
 
+    def boolop(self, op, vals, a, b):
+        m, B = self.m, self.bool
+        x = self.val(vals, a)
+        if op == 'NOT':
+            return m.op('LogicalNot', B, x)
+        if op == 'EVEN':
+            return m.op('IEqual', B, m.op('BitwiseAnd', self.tW, x, self.c(1)), self.c(0))
+        y = self.val(vals, b)
+        if op == 'EQ':
+            return m.op('LogicalEqual' if is_bool(self.s, a) else 'IEqual', B, x, y)
+        return m.op({'LT': 'SLessThan', 'LE': 'SLessThanEqual', 'LAND': 'LogicalAnd', 'LOR': 'LogicalOr'}[op],
+                    B, x, y)
+
     def flag(self, cond):
+        """A failed check where the engine would run this op (self.guard), as the GPU's fail flag."""
         self.checks += 1
+        if getattr(self, 'guard', None) is not None:
+            cond = self.m.op('LogicalAnd', self.bool, cond, self.guard)
         self.bad = self.m.op('LogicalOr', self.bool, self.bad, cond)
 
     def neg(self, v):
@@ -594,6 +868,9 @@ class Lower:
                            m.op('BitwiseAnd', tA, m.op('BitwiseXor', tA, acc, r), m.op('BitwiseXor', tA, v, r)),
                            self.c(0, tA, self.A)))
             return r
+        if op in ('MAX', 'MIN'):
+            less = m.op('SLessThan', self.bool, acc, v)
+            return m.op('Select', tA, less, v, acc) if op == 'MAX' else m.op('Select', tA, less, acc, v)
         return m.op({'BAND': 'BitwiseAnd', 'BOR': 'BitwiseOr', 'BXOR': 'BitwiseXor'}[op], tA, acc, v)
 
 
@@ -621,28 +898,63 @@ def exact_op(op, p, q):
             'SHL': lambda: p << q, 'SHR': lambda: p >> q}[op]()
 
 
-def item(site, caps, x, i=0):
-    """One item, exactly, as the engine computes it (Python integers have no width)."""
+class Beyond(Exception):
+    """A value the engine computes that doesn't fit the given width."""
+
+
+def item(site, caps, x, i=0, width=None):
+    """One item, exactly, as the engine computes it (Python integers have no width). Ops whose guard
+    is false are the arms the engine doesn't run: they can't fail. With width: Beyond when a value
+    the engine computes doesn't fit."""
     vals = {'x': x, 'i': i}
     for k, v in enumerate(caps):
         vals[('cap', k)] = v
-    get = lambda nm: nm[1] if isinstance(nm, tuple) and nm[0] == 'c' else vals[nm]
-    for op, d, a, b in site.body:
+    get = lambda nm: nm[1] if isinstance(nm, tuple) and nm[0] in ('c', 'cb') else vals[nm]
+    ok = lambda v: width is None or fits((v, v), width)
+    if width is not None and not all(ok(v) for v in [x] + list(caps)):
+        raise Beyond()
+    for op, d, a, b, g in site.body:
+        runs = g is None or bool(get(g))
+        if op == 'FAIL':
+            if get(a):
+                raise Failure('Fail')
+            continue
+        if op == 'SEL':
+            vals[d] = get(b[0]) if get(a) else get(b[1])
+            continue
+        if op == 'MOVE':
+            vals[d] = get(a)
+            continue
         p = get(a)
         q = get(b) if b is not None else None
+        if op in BOOL_OPS:
+            vals[d] = int({'LT': lambda: p < q, 'LE': lambda: p <= q, 'EQ': lambda: p == q,
+                           'NOT': lambda: not p, 'EVEN': lambda: p % 2 == 0,
+                           'LAND': lambda: p and q, 'LOR': lambda: p or q}[op]())
+            continue
+        if not runs:
+            vals[d] = 0 if op in ('IDIV', 'MOD') and q == 0 else exact_op(op, p, q) if op not in ('SHL',) or 0 <= q < 4096 else 0
+            continue
         vals[d] = exact_op(op, p, q)
+        if not ok(vals[d]):
+            raise Beyond()
     return get(site.result)
 
 
-def reference(site, caps, xs):
-    """The whole site on the CPU, exactly: the list (map) or the fold of the items without s0."""
+def combine_exact(op, acc, v):
+    return {'ADD': lambda: acc + v, 'BXOR': lambda: acc ^ v, 'BOR': lambda: acc | v, 'BAND': lambda: acc & v,
+            'MAX': lambda: max(acc, v), 'MIN': lambda: min(acc, v)}[op]()
+
+
+def reference(site, caps, xs, width=None):
+    """The whole site on the CPU, exactly: the list (map) or the fold of the items without s0
+    (None for MAX/MIN over no items)."""
     if site.kind == 'map':
-        return [item(site, caps, x, i) for i, x in enumerate(xs)]
+        return [item(site, caps, x, i, width) for i, x in enumerate(xs)]
     acc = FOLD_OPS[site.fold_op]
     for i, x in enumerate(xs):
-        v = item(site, caps, x, i)
-        acc = acc + v if site.fold_op == 'ADD' else acc ^ v if site.fold_op == 'BXOR' else \
-            acc | v if site.fold_op == 'BOR' else acc & v
+        v = item(site, caps, x, i, width)
+        acc = v if acc is None else combine_exact(site.fold_op, acc, v)
     return acc
 
 
@@ -663,7 +975,7 @@ PROFILES = {
 
 def cost_model(site, profile):
     p = PROFILES[profile] if isinstance(profile, str) else profile
-    ops = 2 + sum(OP_COST.get(op, 1) for op, _, _, _ in site.body) + site.checks
+    ops = 2 + sum(OP_COST.get(t[0], 1) for t in site.body) + site.checks
     gpu_ops = ops * (p['i64'] if site.width == 64 else 1)
     bytes_item = 0
     if site.source[0] == 'list':
