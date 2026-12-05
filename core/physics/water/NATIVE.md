@@ -168,7 +168,22 @@ the order they are added, and a body's samples are contiguous.
   5 swaps.
 - Cost: about 237 k instructions per awake tick for the candidate scan (0.3 % of a 74 M tick), up to
   1.15 M on a tick that builds the grid for a candidate. Off, one header load.
-- Open: air that leaves the water ends about 1.8 sp above the surface, with or without the swap.
+- `swap_checks.axc` (AXIOM, the reference solver used as the module `water.solver`; expected output in
+  `swap_checks.expected`, about 14 minutes on the C engine) adds GPT's follow-up checks:
+  - mass-weighted momentum (sum m u, sum m v) and kinetic energy (sum m (u² + v²)) equal before and after
+    every swap, also on a made-up state where every packet has a different, nonzero velocity
+  - occupancy (positions with their kept pressure and neighbour counts) checked separately from the
+    material: the heavier material moves down, so the mass-weighted density changes; the potential
+    energy lost at each swap is summed and reported (it is dissipated, not turned into motion)
+  - threshold 6, 12 and 24 ticks: 6 and 12 free the jammed bubbles; 24 equals the sleep count, so the
+    pool sleeps first and the rule never acts
+  - resolution: 10 × 6 rises without help; 20 × 12 needs 5 swaps; 30 × 18 needs 11
+- Not physical, reported: the rise of a jammed bubble is paced by the quiet threshold (out at tick 429
+  at 12, 389 at 6 in the 20 × 12 pool), not by buoyancy against drag. Air that leaves the water ends
+  1.75 to 1.93 sp above the surface, with or without the rule: a lone air packet keeps only 2 neighbours
+  there, and its density constraint never pulls it down to the water.
+- Only fluids of the two built-in densities exist (air and water), so "arbitrary density pairs" means
+  wood never swapping; the rule compares masses, not phases.
 
 **Limits**
 - `wnCap()` is the packet capacity and, with it, the buffer (`wnWords()` words). It is a source constant:
