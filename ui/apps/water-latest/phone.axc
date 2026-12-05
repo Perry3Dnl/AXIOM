@@ -29,6 +29,7 @@ ui_init() =
   a=wnReset();
   b=scene();
   c=hs(49,keep);
+  d=wnSleepFluid();
   wnSwapRule(keep)
 screen_x(i:I) = 16+wnTrunc(ld(wnX(),i)*5,4096)
 screen_y(i:I) = 820-wnTrunc(ld(wnY(),i)*5,4096)

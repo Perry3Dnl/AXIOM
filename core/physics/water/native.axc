@@ -221,6 +221,13 @@ wnFinish(zz:I, ca:I, g:I, mw:I) =
   t = hs(wnHawake(), aw);
   zero = fold(0, 9..30, (s, k) -> k == 12 or k == 13 or k >= 20 or k <= 11 ? true -> (k == 29 ? true -> 0 | false -> hs(k, 0)) | false -> 0);
   0
+# Start the fluid asleep where it was placed (after wnFinish; needs zz > 0): only the bodies move at
+# first, and fluid wakes where something reaches it (the trial halo). The lattice is close to rest
+# density, so a woken packet settles by a small amount.
+wnSleepFluid() =
+  n = wnN(); tr = wnTr();
+  a = fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) <= 1 ? true -> st(wnREST(), i, tr) | false -> 0);
+  hs(wnHawake(), fold(0, 0..n - 1, (s, i) -> ld(wnPH(), i) != 3 and ld(wnREST(), i) < tr ? true -> s + 1 | false -> s))
 # Body bi: sample owner, mass, rest shape about the rounded centroid.
 wnBodyFinish(bi:I) =
   wa = ld(wnBA(), bi); wn = ld(wnBN(), bi); m = ld(wnBM(), bi);
