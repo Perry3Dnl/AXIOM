@@ -2,3 +2,5 @@
 # Programs are compiled from the .axc next to them by `make -C tools/check` (transitional: compiler/axc.py).
 fast step1 compiler/tests/step1.axiom - compiler/tests/step1.expected ok 1000000 10000000
 fast step2 compiler/tests/step2.axiom - compiler/tests/step2.expected ok 1000000 10000000
+fast ui_lab tools/check/ui_lab.axiom - ui/renderer/regression/lab_fixture.expected ok 1000000 10000000
+fast module_report compiler/tests/modules/report.axiom - compiler/tests/modules/report.expected ok 1000000 10000000
