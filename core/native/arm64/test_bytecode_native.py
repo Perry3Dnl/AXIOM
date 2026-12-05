@@ -159,6 +159,28 @@ h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(3)', None),
     s.total)
 h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
     ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
+    # [] is one list type: an empty list that a fold grows into a built list compiles natively
+    ('empty-meets-built', 'build(n:N) : Seq[N] = fold([], 0 .. n - 1, (xs, i) -> xs ++ [band(i * 7, 1023)])\n'
+                          'total(xs:Seq[N]) : N = fold(0, 0 .. len(xs) - 1, (s, i) -> s + xs[i])\n'
+                          'f(n:N) : N = (xs = build(n); fold(0, 0 .. 3, (s, r) -> s + total(xs)) + len(build(0)))', 'f(5000)', 0),
+    ('empty-returned', 'g(n:N) : Seq[I] = n == 0 ? true -> [] | false -> g(n - 1) ++ [n * 3]\n'
+                       'f(n:N) : I = (xs = g(n); len(xs) * 1000 + (len(xs) > 0 ? true -> xs[len(xs) - 1] | false -> 7))', 'f(40)', None),
+    ('empty-returned-0', 'g(n:N) : Seq[I] = n == 0 ? true -> [] | false -> g(n - 1) ++ [n * 3]\n'
+                         'f(n:N) : I = (xs = g(n); len(xs) * 1000 + (len(xs) > 0 ? true -> xs[len(xs) - 1] | false -> 7))', 'f(0)', None),
+    # items of 0 .. len(xs) - 1 index xs with no check; lo > 0 and an empty list too
+    ('range-index-lo', 'f(n:N) : I = (xs = [k * k - 50 | k <- 0..n]; a = fold(0, 0 .. len(xs) - 1, (s, i) -> s + xs[i]);\n'
+                    '  b = fold(0, 2 .. len(xs) - 1, (s, i) -> s * 3 + xs[i] % 1000); a * 7 + b)', 'f(30)', 0),
+    ('range-index-short', 'f(n:N) : I = (xs = [k | k <- 0..n]; fold(0, 3 .. len(xs) - 1, (s, i) -> s + xs[i]))', 'f(1)', 0),
+    # a base case tested before the frame: each comparison, each side, a literal or a parameter
+    ('early-exit-fib', 'fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)', 'fib(20)', 0),
+    ('early-exit-eq', 'g(n:N, a:I) : I = n == 0 ? true -> a | false -> g(n - 1, a * 3 % 1000003 - 5)', 'g(300, -7)', None),
+    ('early-exit-le', 'g(n:N) : I = n <= 3 ? true -> 41 | false -> g(n - 2) + 1', 'g(25)', None),
+    ('early-exit-le-at', 'g(n:N) : I = n <= 3 ? true -> 41 | false -> g(n - 2) + 1', 'g(3)', None),
+    ('early-exit-else', 'g(n:N, m:I) : I = n > 4 ? true -> g(n - 1, m + 3) * 2 % 1000 | false -> m', 'g(20, -9)', None),
+    ('early-exit-not', 'g(n:N, m:I) : I = not (n < 4) ? true -> g(n - 1, m + n) | false -> m', 'g(20, 3)', None),
+    ('early-exit-big', 'g(n:N) : I = n < 3 ? true -> -9223372036854775807 | false -> g(n - 1)', 'g(30)', None),
+    ('early-exit-bool', 'g(n:N) : B = n == 0 ? true -> true | false -> (n == 1 ? true -> false | false -> g(n - 2))\n'
+                        'f(n:N) : I = g(n) ? true -> 5 | false -> 9', 'f(31)', None),
     ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
                     'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),
 ]
@@ -196,6 +218,18 @@ class Checker:
         self.host, self.work, self.q = host, Path(work), runner()
         self.fails = 0
         self.count = {'pass': 0, 'beyond': 0, 'failure': 0, 'rejected': 0}
+
+    def memory_reuse(self):
+        import resource
+        src = ('mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\n'
+               'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(999, g) % 7)')
+        before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        if not self.run('memory-reuse', src, 'f(99999)', 0):
+            return False
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss     # KiB, the largest child so far
+        if peak > max(before, 300 * 1024):
+            return self.bad('memory-reuse', f'a child reached {peak // 1024} MiB: objects are not reused')
+        return True
 
     def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
         p = self.work / 'p.axc'
@@ -302,18 +336,22 @@ def main(argv):
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
                 print(f'PASS {name}')
-        # the shape passes rely on: the segment fold of the sieve gives its garbage back each turn
-        sieve = (ROOT / 'benchmarks' / 'segmented-sieve' / 'solver.axc').read_text(encoding='utf-8')
-        for expr in ('segbytes(1000, 16)', 'segbits(1000, 1)'):
-            (Path(d) / 'shape.axc').write_text(sieve + f'\nmain = >Out enc(Dec, {expr})\n', encoding='utf-8')
-            subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(Path(d) / 'shape.axc'), '-o',
-                            str(Path(d) / 'shape.axiom')], check=True, capture_output=True)
-            comp = bytecode_native.Compiler((Path(d) / 'shape.axiom').read_bytes())
-            comp.compile()
-            if any(i.name == 'COMPACT' for fn in comp.funcs.values() for i in fn.code):
-                print(f'PASS shape-compact {expr}')
-            else:
-                ch.bad('shape-compact', f'{expr}: no COMPACT in the lowered code')
+        # memory is given back: lists made and dropped in a loop reuse the same objects. 800 MB are made
+        # in all; with every object freed at its last use the process stays small.
+        if ch.memory_reuse():
+            print('PASS memory-reuse')
+        # no fixed amount of memory: with 64 KiB chunks, live lists and tables take many new chunks
+        keep = bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES
+        bytecode_native.ARENA_BYTES = bytecode_native.CHUNK_BYTES = 1 << 16
+        try:
+            for name, src, expr in (
+                    ('memory-chunks-table', 'f(n:N) : I = (t = [k * 3 | k <- 0..n]; t[n] + t[n // 2] + len(t))', 'f(4000000)'),
+                    ('memory-chunks-lists', 'g(n:N) : I = (xs = fold([0], 1..n, (o, k) -> o ++ [k]); ys = fold([1], 1..n, (o, k) -> o ++ [o[k - 1] + k]); xs[n] + ys[n] + len(xs))', 'g(30000)'),
+                    ('memory-chunks-reuse', 'mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\nf(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(9999, g) % 7)', 'f(3000)')):
+                if ch.run(name, src, expr, 0):
+                    print(f'PASS {name}')
+        finally:
+            bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES = keep
         for name, src, main_, stdin, want in INPUTS:
             if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')

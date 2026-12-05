@@ -145,12 +145,12 @@ class X64:
             self.rex(0, b)
             self.emit(0xF7, 0xF8 | (b & 7))       # idiv b
             return
-        if kind == "lsr":
+        if kind in ("lsr", "asr"):
             require(d != RCX and a != RCX, "shift registers")
             self.mov_rr(RCX, b)
             self.mov_rr(d, a)
             self.rex(0, d)
-            self.emit(0xD3, 0xE8 | (d & 7))       # shr d, cl
+            self.emit(0xD3, (0xE8 if kind == "lsr" else 0xF8) | (d & 7))   # shr / sar d, cl
             return
         require(d == a or d != b, "operand order")
         self.mov_rr(d, a)

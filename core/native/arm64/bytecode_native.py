@@ -40,7 +40,10 @@ FLOOR = 28
 STACK_BYTES = 256 << 20
 ARENA_BYTES = 1 << 30
 GUARD = 64 << 10
-TOP = -8                          # [x28 - 8]: the arena's top (globals live in the guard below the stack)
+TOP = -8                          # [x28 - 8]: where the current memory chunk's unused part starts
+LIMIT = -16                       # [x28 - 16]: the current chunk's end (globals live in the guard below the stack)
+FREE = 1024                       # [x28 - FREE + 8c]: the first free object of size class c (capacity 2^c)
+CHUNK_BYTES = 1 << 30             # memory is asked for chunk by chunk (reserved, pages made on first touch)
 MAX_RANGE = 1 << 28               # the interpreter's largest sequence
 assert 2 * (ARENA_BYTES // 8) <= MAX_RANGE   # two arena lists joined never pass it (CAT checks no length)
 MAX_FRAME = 4080
@@ -52,8 +55,11 @@ SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT',
 
 
 def nslots(k):
-    """Machine words of a value of kind k here: a sequence built here (STK) is a pointer and a length;
-    the facts' third word of it is not used by this backend, so it is neither kept nor moved."""
+    """Machine words of a value of kind k here. A table (TAB) is one object: a pointer to its cells with
+    its reference count, length and capacity in the three words before them. A sequence (STK) is a
+    pointer to such an object and its own length: the list is the object's first n cells. Cells are
+    never changed once written, so lists that share a prefix share one object (xs ++ [v] where xs
+    ends at the object's filled length writes v there and both lists keep their own length)."""
     if k == F.STK:
         return 2
     if k in (F.TAB, F.SEQK):
@@ -178,8 +184,15 @@ class Function:
         for r, k in kinds.items():
             need(scalar_kind(k), f'{self.name}: unsupported value kind {F.show(k)}')
         need(nslots(f.ret) <= 8, f'{self.name}: result too wide')
-        low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
-        self.low, self.code = low, low.code
+        self.low = L.Lowered(f, by_index, inline_ok, sccs, kinds_of, consts)
+
+    def setup(self, lent):
+        """After every function is lowered: references placed (lowering.ownership, knowing which
+        parameters each callee only borrows), then slots, homes and frame."""
+        f, low = self.f, self.low
+        self.lent = lent(f.index)
+        low.ownership(self.lent, lent)
+        self.code = low.code
         kinds = {r: k for r, k in low.K.items() if isinstance(r, int)}
         self.K = kinds
         # Slots: every register's machine values, in order.
@@ -211,14 +224,8 @@ class Function:
         targets = {i.a[-1] for i in code if i.name in L.JUMPS} | {resolve(code, i.a[-1]) for i in code if i.name in L.JUMPS}
         if low.resume:
             targets.add(low.resume[0])
-        self.fused = set()
-        for k in range(len(code) - 1):
-            i, j = code[k], code[k + 1]
-            if (i.name == 'SEQ' and j.name == 'CAT' and kinds.get(i.a[0]) == F.STK and j.a[2] == i.a[0]
-                    and j.a[1] != i.a[0] and k + 1 not in targets and i.a[0] not in self.flag):
-                if not any(q != k + 1 and (i.a[0] in L.reads(x) or (q != k and i.a[0] in L.defs(x)))
-                           for q, x in enumerate(code)):
-                    self.fused.add(k)
+        # lowering.ownership marked them (SEQ.mask): no object is made, the CAT writes the items
+        self.fused = {k for k, i in enumerate(code) if i.name == 'SEQ' and i.mask}
         # a comparison read only by the jump right after it: one compare-and-branch
         uses = {}
         defs = {}
@@ -390,16 +397,24 @@ class Compiler:
                   and not any(r >= g.nparams for r in g.need_def)
                   and all(scalar_kind(k) for k in kinds_of(g).values())
                   and all(e['name'] in SUPPORTED for at, e, a in g.ins))
-            if ok and g.index in alloc:
-                return 'mark' if not arena_value(g.ret) else False
+            # one that makes lists or tables too: its objects are counted and freed like any other
+            # (lowering.ownership), so its body can stand in the caller's code. With a result holding
+            # none, its lists die where it would have returned ('mark': lowering.arena_marks proves
+            # appends in place from that)
+            if ok and g.index in alloc and not arena_value(g.ret):
+                return 'mark'
             return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
-        goff = TOP
+        borrow = {i: fn.low.borrowable() for i, fn in self.funcs.items()}
+        lent = lambda i: borrow.get(i, frozenset())
+        for i in todo:
+            self.funcs[i].setup(lent)
+        goff = LIMIT
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
-            fn.release = i in alloc and not arena_value(fn.f.ret) and not fn.loopstack
+            fn.release = False                  # objects are freed by their counts (lowering.ownership)
             for s in fn.inv_slots:                  # recursion invariants: words below the arena's top
                 goff -= 8
                 need(goff >= -256, 'too many recursion invariants')
@@ -446,6 +461,9 @@ class Compiler:
         c.mov(10, ARENA_BYTES + GUARD)
         c.rrr(ADD, FLOOR, 0, 10)
         c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 0)   # stur x0, [x28, #TOP]
+        c.mov(10, ARENA_BYTES)
+        c.rrr(ADD, 9, 0, 10)
+        c.stur(9, LIMIT, FLOOR)                                          # the first chunk's end
         c.mov(10, STACK_BYTES)
         c.rrr(ADD, 9, FLOOR, 10)
         c.emit(0x9100013F)                # mov sp, x9
@@ -660,6 +678,7 @@ class Compiler:
 
     def exits(self):
         c = self.c
+        self.heap_grow()
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack); run it with the interpreter\n', BEYOND_EXIT),
@@ -761,6 +780,7 @@ class Compiler:
             c.mark(f'f{f.index}-self')
         else:
             c.mark(f'f{f.index}')
+            self.early_exit(fn)
         c.sp_sub(fn.frame)
         c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))   # cmp sp, x28 (extended register: 31 is sp)
         c.branch('beyond', 'cond', LO)
@@ -800,6 +820,102 @@ class Compiler:
                         c.mov(9, 1); self.commit(fn, fn.flag[w], 9)
         if fn.low.resume:
             self.resume_entry(fn)
+
+    def early_exit(self, fn):
+        """A function that starts by comparing a parameter with a literal and on one side returns a
+        parameter or a literal at once (a recursion's base case: n < 2 ? n) does that test first, on
+        the argument registers, before it makes its frame: that path then costs a compare, a branch,
+        a move and the return. The body repeats the test (it is the same code as before)."""
+        code, S, K = fn.code, fn.slots, fn.K
+        if fn.loopstack or fn.low.resume or fn.flag or len(fn.params) > 8:
+            return
+        argpos = {}
+        for r in fn.low.param_regs:
+            if len(S[r]) == 1 and K.get(r) in (F.I, F.B):
+                argpos[r] = fn.params.index(S[r][0])
+        consts = {}
+        k = 0
+        while k < len(code) and code[k].name in ('LINT', 'LBOOL') and code[k].a[0] not in argpos:
+            consts[code[k].a[0]] = int(code[k].a[1])
+            k += 1
+        if k + 1 >= len(code) or code[k].name not in ('LT', 'LE', 'EQ') or code[k + 1].name not in ('JF', 'JT'):
+            return
+        cmp, jmp = code[k], code[k + 1]
+        b, x, y = cmp.a
+        if jmp.a[0] != b or b in argpos or not ({x, y} <= set(argpos) | set(consts)) or not ({x, y} & set(argpos)):
+            return
+        cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[cmp.name]
+        if x not in argpos:                               # k < p is p > k
+            x, y, cond = y, x, {LT: GT, LE: GE, EQ: EQ}[cond]
+        if y in consts and not (F.INT64_MIN <= consts[y] <= F.INT64_MAX):
+            return
+
+        def value(at):
+            """What the path from `at` returns, if it only moves parameters and literals: ('p', i) |
+            ('k', v), else None."""
+            known = dict(consts)
+            env = {}
+            for _ in range(8):
+                if at >= len(code):
+                    return None
+                i = code[at]
+                if i.name in ('LINT', 'LBOOL') and i.a[0] not in argpos:
+                    known[i.a[0]] = int(i.a[1]); env.pop(i.a[0], None); at += 1
+                elif i.name == 'MOVE' and i.a[0] not in argpos and len(S[i.a[0]]) == 1:
+                    src = i.a[1]
+                    if src in env:
+                        env[i.a[0]] = env[src]
+                    elif src in argpos:
+                        env[i.a[0]] = ('p', argpos[src])
+                    elif src in known:
+                        env[i.a[0]] = ('k', known[src])
+                    else:
+                        return None
+                    at += 1
+                elif i.name == 'JMP':
+                    at = i.a[0]
+                elif i.name == 'RET':
+                    rs = i.a[0]
+                    if len(rs) != 1 or len(S[rs[0]]) != 1:
+                        return None
+                    r = rs[0]
+                    if r in env:
+                        return env[r]
+                    if r in argpos:
+                        return ('p', argpos[r])
+                    if r in known and F.INT64_MIN <= known[r] <= F.INT64_MAX:
+                        return ('k', known[r])
+                    return None
+                else:
+                    return None
+            return None
+        # the side of the jump that returns at once
+        taken, fall = jmp.a[1], k + 2
+        exit_on_true = None
+        for side, where in ((jmp.name == 'JT', taken), (jmp.name != 'JT', fall)):
+            v = value(where)
+            if v is not None:
+                exit_on_true, out = side, v
+                break
+        if exit_on_true is None:
+            return
+        c = self.c
+        inverse = {LT: GE, LE: GT, EQ: NE, GT: LE, GE: LT}
+        xr = argpos[x]
+        if y in argpos:
+            c.cmp(xr, argpos[y])
+        elif 0 <= consts[y] < 4096:
+            c.cmp_i(xr, consts[y])
+        else:
+            c.mov(9, consts[y]); c.cmp(xr, 9)
+        body = self.label('frame')
+        c.branch(body, 'cond', inverse[cond] if exit_on_true else cond)
+        if out[0] == 'p':
+            c.mov_r(0, out[1])
+        else:
+            c.mov(0, out[1])
+        c.emit(0xD65F03C0)                                # ret
+        c.mark(body)
 
     def resume_entry(self, fn):
         """The second entry: the same frame, the values live at the loop's start from the caller."""
@@ -986,6 +1102,12 @@ class Compiler:
             c.mark(L_ + 'below')
             c.stur(16, TOP, FLOOR)
             c.mark(L_ + 'done')
+        elif n == 'REF':                        # one more reference (lowering.ownership)
+            p = self.src(fn, S[a[0]][0], 12)
+            c.ldur(17, -24, p); c.immediate(17, 17, 1); c.stur(17, -24, p)
+        elif n == 'UNREF':                      # one reference fewer; the last frees the object
+            p = self.src(fn, S[a[0]][0], 12)
+            self.drop(p)
         elif n == 'SLOTS':                      # an inlined closure's captures as parameters
             self.copy(fn, S[a[0]], S[a[1]][a[2]:a[2] + len(S[a[0]])])
         elif n == 'IDXC':                       # an index read only for its check (lowering.prove_bounds)
@@ -1056,22 +1178,97 @@ class Compiler:
                     if fn.home[x][0] == 'm':
                         self.commit(fn, x, r)
 
-    def alloc(self, words_reg, words=None, loaded=False):
-        """x16 = the arena's top, claimed for x[words_reg] words, or `words` words when that literal is
-        given (exit 3 when the arena is full). loaded: x16 holds the top already."""
+    def alloc(self, words_reg, words=None, loaded=False, grow=False):
+        """x16 = a new object with room for x[words_reg] cells (or `words`, a literal), placed wherever
+        memory is free, as the engine places its objects: its capacity is the power of two 2^c >= the
+        cells wanted (at least 4), and it comes from the free list of size class c, or else from the
+        unused part of the current memory chunk, or else from a new chunk (heap-grow). Count 1,
+        capacity set; the caller writes the length. Leaves x[words_reg]; uses x9, x15, x17.
+        More than the interpreter's largest sequence: exit 3. `grow`: a list outgrowing its object gets
+        room for twice its cells, so the lists made from it next (the same prefix, longer) fit."""
         c = self.c
-        if not loaded:
-            c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)    # ldur x16, [x28, #TOP]
-        if words is not None and 8 * words < 4096:
-            c.immediate(17, 16, 8 * words)                                 # add x17, x16, #8 * words
-        else:
-            if words is not None:
-                c.mov(words_reg, words)
-            c.emit(ADD | (words_reg << 16) | (3 << 10) | (16 << 5) | 17)  # add x17, x16, xw, lsl #3
-        c.emit(0xD1400000 | ((GUARD >> 12) << 10) | (FLOOR << 5) | 15)   # sub x15, x28, #GUARD
-        c.cmp(17, 15)
-        c.branch('beyond', 'cond', HI)
-        c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 17)   # stur x17, [x28, #TOP]
+        L = self.label('new')
+        if words is not None:
+            c.mov(words_reg, words)
+        c.mov(9, MAX_RANGE); c.cmp(words_reg, 9); c.branch('beyond', 'cond', HI)
+        want = words_reg
+        if grow:
+            c.rrr(ADD, 9, words_reg, words_reg); want = 9
+        c.mov(15, 4)
+        c.cmp_i(want, 4); c.branch(L + 'cap', 'cond', LS)
+        c.immediate(17, want, 1, True)                               # sub x17, n, #1
+        c.emit(0xDAC01000 | (17 << 5) | 17)                          # clz x17, x17
+        c.mov(9, 64); c.rrr(SUB, 17, 9, 17)                          # bits of n - 1
+        c.mov(15, 1); c.rrr(LSLV, 15, 15, 17)                        # capacity 2^bits
+        c.mark(L + 'cap')
+        self.size_class(15, 17)                                       # x17 = &free[class]
+        c.ldr(16, 0, base=17)
+        c.branch(L + 'fresh', 'zero', 16)
+        c.ldur(9, -24, 16); c.str_(9, 0, base=17)                    # unlink: the next free object
+        c.branch(L + 'got')
+        c.mark(L + 'fresh')
+        c.ldur(16, TOP, FLOOR)
+        c.emit(ADD | (15 << 16) | (3 << 10) | (16 << 5) | 17)        # x17 = top + 8 * capacity
+        c.immediate(17, 17, 24)
+        c.ldur(9, LIMIT, FLOOR)
+        c.cmp(17, 9); c.branch(L + 'fits', 'cond', LS)
+        c.mov_r(9, 30); c.bl('heap-grow'); c.mov_r(30, 9)             # a new chunk (keeps x10..x17)
+        c.branch(L + 'fresh')
+        c.mark(L + 'fits')
+        c.stur(17, TOP, FLOOR)
+        c.immediate(16, 16, 24)
+        c.mark(L + 'got')
+        c.mov(9, 1); c.stur(9, -24, 16)                              # one reference: its maker's
+        c.stur(15, -8, 16)
+
+    def size_class(self, cap, d):
+        """x[d] = the address of the free list head of capacity x[cap] (a power of two)."""
+        c = self.c
+        c.emit(0xDAC01000 | (cap << 5) | d)                          # clz d, cap
+        c.mov(9, 63); c.rrr(SUB, d, 9, d)                            # log2(capacity)
+        c.immediate(9, FLOOR, FREE, True)                            # x9 = x28 - FREE
+        c.emit(ADD | (d << 16) | (3 << 10) | (9 << 5) | d)           # d = x9 + 8 * class
+
+    def drop(self, p, keep=None):
+        """One reference of the object at x[p] goes; the last one frees it: the object joins the free
+        list of its size class (its cells are not read again: every reader held a reference). Uses
+        x9, x15, x17."""
+        c = self.c
+        L = self.label('dec')
+        c.ldur(17, -24, p)
+        c.emit(0xF1000400 | (17 << 5) | 17)                          # subs x17, x17, #1
+        c.stur(17, -24, p)
+        c.branch(L + 'kept', 'cond', NE)
+        c.ldur(15, -8, p)
+        self.size_class(15, 17)
+        c.ldr(15, 0, base=17)
+        c.stur(15, -24, p)                                            # link: the previous first free one
+        c.str_(p, 0, base=17)
+        c.mark(L + 'kept')
+
+    def heap_grow(self):
+        """A new memory chunk: x15 = the capacity wanted. Asks the system for max(CHUNK_BYTES, the
+        object) more bytes anywhere (mmap), and makes it the current chunk. Keeps every register but
+        x16 and x17 (x0..x8 saved around the call). No memory: exit 3."""
+        c = self.c
+        c.mark('heap-grow')
+        c.sp_sub(80)
+        for q in range(0, 8, 2):
+            c.emit(0xA9000000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)   # stp xq, xq+1, [sp, #8q]
+        c.str_(8, 64)
+        c.mov(1, 24); c.emit(ADD | (15 << 16) | (3 << 10) | (1 << 5) | 1)   # x1 = 24 + 8 * capacity
+        c.mov(17, CHUNK_BYTES); c.cmp(1, 17); c.csel(1, 1, 17, HI)          # at least a chunk
+        c.mov_r(16, 1)
+        c.mov(0, 0); c.mov(2, 3); c.mov(3, 0x22 | 0x4000); c.mov(4, (1 << 64) - 1); c.mov(5, 0)
+        c.mov(8, 222); c.svc()                                              # mmap
+        c.mov(17, (1 << 64) - 4096); c.cmp(0, 17); c.branch('beyond', 'cond', HS)
+        c.stur(0, TOP, FLOOR)
+        c.rrr(ADD, 16, 0, 16); c.stur(16, LIMIT, FLOOR)
+        for q in range(0, 8, 2):
+            c.emit(0xA9400000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)   # ldp
+        c.ldr(8, 64)
+        c.sp_add(80)
+        c.emit(0xD65F03C0)
 
     def copy_loop(self, dst, src, cnt):
         """cnt words from [src] to [dst]; all three advance (cnt to 0); x9 carries each word. Only
@@ -1086,143 +1283,135 @@ class Compiler:
         c.branch(L + 'loop', 'cond', NE)
         c.mark(L + 'done')
 
+    def copy_cells(self, dst, src, cnt, carry=17):
+        """cnt words from [src] to [dst]; all three advance (cnt to 0); x[carry] carries each word."""
+        c = self.c
+        L = self.label('cp')
+        c.branch(L + 'done', 'zero', cnt)
+        c.mark(L + 'loop')
+        c.emit(0xF8408400 | (src << 5) | carry)                          # ldr carry, [src], #8
+        c.emit(0xF8008400 | (dst << 5) | carry)                          # str carry, [dst], #8
+        c.emit(0xF1000400 | (cnt << 5) | cnt)                            # subs cnt, cnt, #1
+        c.branch(L + 'loop', 'cond', NE)
+        c.mark(L + 'done')
+
     def table(self, fn, k, n, a):
-        """General int64 table: a pointer to its cells, with its length and capacity in the two words
-        before them ([p-16], [p-8]), so an index is one load. No borrowed writes. The shared alias
-        proof (lowering.from_bytecode) travels on PUSH / SETX as safe: such a write changes the table in
-        place; otherwise it copies. A full table doubles. Arena bounds checked."""
+        """A table or sequence as one object: a pointer to its cells, with its reference count, length
+        and capacity in the three words before them ([p-24], [p-16], [p-8]), so an index is one load.
+        A write (PUSH, SETX) takes over the table's reference (lowering.ownership) and changes it in
+        place when that is the only one (the engine's rule: count 1), or when the shared alias proof
+        (lowering.from_bytecode, `safe`) shows no other reference can exist; otherwise it writes into a
+        copy and drops the reference to the original. A full table moves to an object of the next size
+        class and the old one is freed."""
         c, S, K = self.c, fn.slots, fn.K
-        need(K[a[0]] == F.TAB, 'table result required')
+        need(K[a[0]] in (F.TAB, F.STK) and (n == 'SEQ' or K[a[0]] == F.TAB), 'table result required')
         if n == 'SEQ':
             count = len(a[1])
-            cap = max(4, count)
-            c.mov(12, cap + 2); self.alloc(12)
-            c.immediate(16, 16, 16)
-            c.mov(9, count); c.stur(9, -16, 16)
-            c.mov(9, cap); c.stur(9, -8, 16)
+            self.alloc(10, count)
+            c.stur(10, -16, 16)
             for i, r in enumerate(a[1]):
                 c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
             self.commit(fn, S[a[0]][0], 16)
+            if K[a[0]] == F.STK:
+                self.commit(fn, S[a[0]][1], 10)
             return
         need(K[a[1]] == F.TAB, 'cannot modify borrowed sequence')
-        if n == 'SETX' and fn.code[k].safe:
-            # in place (the alias proof): the store alone, after the bounds check unless proven
-            p = self.src(fn, S[a[1]][0], 12)
-            i = self.src(fn, S[a[2]][0], 11)
-            if not fn.code[k].mask:
-                c.ldur(13, -16, p)
-                c.cmp(i, 13); c.branch('fail', 'cond', HS)                     # !Oob
-            v = self.src(fn, S[a[3]][0], 9)
-            c.emit(0xF8207800 | (i << 16) | (p << 5) | v)                      # str v, [p, i, lsl #3]
-            self.commit(fn, S[a[0]][0], p)
-            return
-        c.mov_r(12, self.src(fn, S[a[1]][0], 12))
-        c.ldur(13, -16, 12); c.ldur(14, -8, 12)
+        safe = fn.code[k].safe
         label = self.label('table')
-        fast = n == 'PUSH' and fn.code[k].safe
-        if fast:
-            # in place with room (n < capacity <= what the arena holds): store, count, done
-            c.cmp(13, 14); c.branch(label + 'grow', 'cond', HS)
-            v = self.src(fn, S[a[2]][0], 9)
-            c.emit(0xF8207800 | (13 << 16) | (12 << 5) | v)                   # str v, [p, n, lsl #3]
-            c.immediate(13, 13, 1); c.stur(13, -16, 12)
-            self.commit(fn, S[a[0]][0], 12)
-            c.branch(label + 'done')
-            c.mark(label + 'grow')
+        c.mov_r(12, self.src(fn, S[a[1]][0], 12))
+        c.ldur(13, -16, 12)
         if n == 'SETX':
             c.mov_r(11, self.src(fn, S[a[2]][0], 11))
             if not fn.code[k].mask:                       # mask: lowering.prove_bounds proved it in bounds
-                c.cmp(11, 13); c.branch('fail', 'cond', HS)
+                c.cmp(11, 13); c.branch('fail', 'cond', HS)                    # !Oob
+            if not safe:
+                c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
+            c.mark(label + 'here')
         else:
-            c.mov(10, MAX_RANGE); c.cmp(13, 10); c.branch('beyond', 'cond', HS)
-        if fn.code[k].safe and n == 'SETX':
-            c.branch(label + 'reuse')
-        # Copy into a fresh allocation. A full table doubles; an aliased table
-        # keeps its capacity. All allocated tables fit in the bounded arena.
+            c.ldur(14, -8, 12)
+            if not safe:
+                c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
+            c.cmp(13, 14); c.branch(label + 'copy', 'cond', HS)               # full
+            c.mov_r(11, 13)
+            c.mark(label + 'here')
+            c.immediate(13, 11, 1); c.stur(13, -16, 12)
+        value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
+        c.emit(0xF8207800 | (11 << 16) | (12 << 5) | value)                  # str v, [p, i, lsl #3]
+        self.commit(fn, S[a[0]][0], 12)
+        c.branch(label + 'done')
+        # a copy: a new object (the next size class when full), the cells, then the old reference goes
+        c.mark(label + 'copy')
         if n == 'PUSH':
-            c.cmp(13, 14); c.branch(label + 'cap', 'cond', LO)
-            c.rrr(ADD, 14, 14, 14)
-            c.mark(label + 'cap')
-        c.immediate(10, 14, 2)
+            c.mov(10, MAX_RANGE); c.cmp(13, 10); c.branch('beyond', 'cond', HS)
+            c.immediate(10, 13, 1)
+        else:
+            c.mov_r(10, 13)
         self.alloc(10)
-        c.immediate(16, 16, 16)
-        c.stur(13, -16, 16); c.stur(14, -8, 16)
+        c.stur(13, -16, 16)
+        c.mov_r(14, 12)                                                    # the original
         c.mov_r(15, 16)
-        c.mov_r(10, 13)
-        self.copy_loop(15, 12, 10)
-        c.mov_r(12, 16)
-        c.mark(label + 'reuse')
+        c.mov_r(17, 12)
+        c.mov_r(12, 16)                                                    # the copy
+        c.mov_r(16, 13)
+        self.copy_cells(15, 17, 16, carry=9)
+        self.drop(14)
         if n == 'PUSH':
             c.mov_r(11, 13)
-            c.immediate(13, 13, 1); c.stur(13, -16, 12)
-        value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
-        c.emit(0xF8207800 | (11 << 16) | (12 << 5) | value)          # str v, [p, i, lsl #3]
-        self.commit(fn, S[a[0]][0], 12)
-        if fast:
-            c.mark(label + 'done')
+        c.branch(label + 'here')
+        c.mark(label + 'done')
 
     def sequence(self, fn, k, n, a):
         c, S, K = self.c, fn.slots, fn.K
-        if n in ('PUSH', 'SETX') or (n == 'SEQ' and K[a[0]] == F.TAB):
-            self.table(fn, k, n, a)
+        if n in ('PUSH', 'SETX') or (n == 'SEQ' and K[a[0]] in (F.TAB, F.STK)):
+            if not (n == 'SEQ' and k in fn.fused):     # [v...] made by the CAT that follows
+                self.table(fn, k, n, a)
             return
         if n == 'SEQ':
-            if K[a[0]] == F.RNG:                       # [] where ranges flow: the empty range
-                for s, v in zip(S[a[0]], (0, 1, 0)):
-                    c.mov(9, v); self.commit(fn, s, 9)
-                return
-            need(K[a[0]] == F.STK, f'{fn.name}: sequence of kind {F.show(K[a[0]])}')
-            if k in fn.fused:
-                return                                 # made by the CAT that follows
-            c.mov(12, len(a[1]))
-            self.alloc(12)
-            for i, r in enumerate(a[1]):
-                c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
-            self.commit(fn, S[a[0]][0], 16)
-            self.commit(fn, S[a[0]][1], 12)
+            need(K[a[0]] == F.RNG, f'{fn.name}: sequence of kind {F.show(K[a[0]])}')
+            for s_, v in zip(S[a[0]], (0, 1, 0)):      # [] where ranges flow: the empty range
+                c.mov(9, v); self.commit(fn, s_, 9)
         elif n == 'CAT':
+            # xs ++ ys takes over xs's reference (lowering.ownership) and only reads ys. Where xs ends at
+            # its object's filled length and there is room, ys goes right after it in the same object
+            # (lists sharing a prefix share the object; their cells never change); otherwise into a new
+            # object, and the reference to xs's object goes (freeing it if it was the last).
             need(K[a[0]] == K[a[1]] == F.STK, f'{fn.name}: ++ of {F.show(K[a[1]])}')
-            x = S[a[1]]
             items = fn.code[k - 1].a[1] if k - 1 in fn.fused else None
             L = self.label('cat')
-            c.mov_r(12, self.src(fn, x[0], 12))
-            c.mov_r(13, self.src(fn, x[1], 13))
+            c.mov_r(12, self.src(fn, S[a[1]][0], 12))
+            c.mov_r(13, self.src(fn, S[a[1]][1], 13))
             if items is None:
-                y = S[a[2]]
-                c.mov_r(14, self.src(fn, y[0], 14))
-                c.mov_r(11, self.src(fn, y[1], 11))
+                c.mov_r(14, self.src(fn, S[a[2]][0], 14))
+                c.mov_r(11, self.src(fn, S[a[2]][1], 11))
                 c.rrr(ADD, 10, 13, 11)                                     # the new length
             else:
                 c.immediate(10, 13, len(items))
-            # No check of the new length against the largest sequence: every list lives in the
-            # arena, so each part has at most ARENA_BYTES / 8 cells and both together fit.
-            prev = fn.code[k - 1] if k else None
-            unfused_seq = items is None and prev is not None and prev.name == 'SEQ' and prev.a[0] == a[2]
-            if fn.code[k].safe and not unfused_seq:
-                # lowering proved xs ends at the arena's top (arena_marks; [v...] made by this CAT)
-                self.alloc(11, None if items is None else len(items))
-            else:
-                # xs ends at the arena's top: ys goes right after it, xs's own cells stay as they are
-                c.emit(0xF8400000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 16)
-                c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 17)      # x17 = xs end
-                c.cmp(17, 16)
-                c.branch(L + 'copy', 'cond', NE)
-                self.alloc(11, None if items is None else len(items), loaded=True)
-                c.branch(L + 'tail')
-                c.mark(L + 'copy')                                         # otherwise a fresh copy of xs
-                self.alloc(10)
-                c.mov_r(15, 16)
-                self.copy_loop(15, 12, 13)
-                c.mov_r(12, 16)
-                c.mov_r(16, 15)                                            # just after the copy of xs
-                c.mark(L + 'tail')                                         # x16 = where ys goes
+            if not fn.code[k].safe:
+                # cells after xs may belong to a longer list still alive. `safe` (lowering.arena_marks)
+                # proves no list made after xs is alive here, so those cells are free to write over.
+                c.ldur(17, -16, 12); c.cmp(17, 13); c.branch(L + 'new', 'cond', NE)
+            c.ldur(17, -8, 12); c.cmp(10, 17); c.branch(L + 'new', 'cond', HI)    # no room
+            c.emit(ADD | (13 << 16) | (3 << 10) | (12 << 5) | 15)          # x15 = after xs's cells
+            c.mov_r(16, 12)
+            c.branch(L + 'tail')
+            c.mark(L + 'new')
+            self.alloc(10, grow=True)
+            c.mov_r(15, 16)
+            c.mov_r(9, 12)
+            self.copy_cells(15, 9, 13)                                     # xs (x13 counts down)
+            c.mark(L + 'tail')                                             # x15 = where ys goes, x16 = the object
+            c.stur(10, -16, 16)                                            # filled
             if items is None:
-                c.mov_r(15, 16)
-                self.copy_loop(15, 14, 11)
+                self.copy_cells(15, 14, 11)
             else:
                 for i, r in enumerate(items):
-                    c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
-            self.commit(fn, S[a[0]][0], 12)
+                    c.str_(self.src(fn, S[r][0], 9), 8 * i, base=15)
+            c.cmp(16, 12); c.branch(L + 'done', 'cond', EQ)               # the same object: xs's reference is the result's
+            c.mov_r(14, 16)
+            self.drop(12)
+            c.mov_r(16, 14)
+            c.mark(L + 'done')
+            self.commit(fn, S[a[0]][0], 16)
             self.commit(fn, S[a[0]][1], 10)
         elif n == 'LEN':
             if K[a[1]] in (F.TAB, F.SEQK):

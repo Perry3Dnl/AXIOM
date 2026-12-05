@@ -15,6 +15,7 @@ the backend's choice (compiler/axnative.py bails to the interpreter, which rerun
 direct backend raises the AXIOM failure or rejects the program). `python3 compiler/axfacts.py
 prog.axiom --json` prints the facts. No code is generated here.
 """
+import copy
 import json
 import math
 from pathlib import Path
@@ -309,9 +310,12 @@ def liveness(f):
     return live_out
 
 
-def seq_classes(f):
+def seq_classes(f, force=None):
     """Register classes joined by MOVE, PUSH, SETX and CAT (the registers a sequence value flows
-    through): {register: 'tab' | 'stk' | 'empty'} for registers that hold a SEQ, PUSH or SETX value."""
+    through): {register: 'tab' | 'stk' | 'empty'} for registers that hold a SEQ, PUSH or SETX value.
+    force: {(function, class root): 'stk' | 'tab'} for the empty classes whose value meets a built
+    sequence or table elsewhere (through a call, a result or a loop), found by Analysis.run: [] is
+    then that same kind of list, as it is one list type in the engine."""
     parent = {}
 
     def find(r):
@@ -342,6 +346,9 @@ def seq_classes(f):
                 tag[r] = 'stk'
         elif n == 'SEQ':
             tag.setdefault(r, 'empty')
+    for r, t in list(tag.items()):
+        if t == 'empty' and force and (f.index, r) in force:
+            tag[r] = force[(f.index, r)]
     f.seqroot = {r: find(r) for r in list(parent)}
     return {r: tag[find(r)] for r in parent if find(r) in tag} | \
         {a[0]: tag[find(a[0])] for at, e, a in f.ins if e['name'] == 'SEQ' and find(a[0]) in tag}
@@ -388,6 +395,16 @@ class Analysis:
     def __init__(self, funcs, consts):
         self.funcs, self.consts = funcs, consts
         self.by_index = {f.index: f for f in funcs}
+        self.force = {}                 # empty classes that are built lists (seq_classes)
+        self.want = {}                  # ('param', g, p) | ('ret', f) | ('reg', f, root): kind met by an empty list
+
+    def meets_empty(self, a, b):
+        """The built list kind an empty list (RNG) meets in a join of a and b, or None."""
+        if RNG in (a, b):
+            o = b if a == RNG else a
+            if o in (STK, TAB):
+                return 'stk' if o == STK else 'tab'
+        return None
 
     def reject(self, f, why):
         if f.ok:
@@ -441,6 +458,67 @@ class Analysis:
         return SEQK if p in f.seqhint else I
 
     def run(self):
+        """The kinds, once more for every empty list found to meet a built one (seq_classes force)."""
+        keep = [{k: copy.copy(v) for k, v in f.__dict__.items() if k != 'ins'} for f in self.funcs]
+        for _ in range(8):
+            self.want = {}
+            out = self.run_once()
+            new = self.forced()
+            if not new:
+                return out
+            self.force.update(new)
+            for f, d in zip(self.funcs, keep):
+                ins = f.ins
+                f.__dict__.clear()
+                f.__dict__.update({k: copy.copy(v) for k, v in d.items()})
+                f.ins = ins
+        return out
+
+    def forced(self):
+        """Empty classes to make built lists, from the joins recorded in want: an argument for a
+        parameter, a returned register, or a register of the join itself; through parameters and call
+        results to the functions where the empty list is made."""
+        new = {}
+        work = list(self.want.items())
+        seen = set()
+        while work:
+            w, kd = work.pop()
+            if w in seen:
+                continue
+            seen.add(w)
+            if w[0] == 'reg':
+                f, r = self.by_index[w[1]], w[2]
+                regs = [r]
+            elif w[0] == 'param':
+                regs = []
+                for f in self.funcs:
+                    for at, e, a in f.ins:
+                        if e['name'] == 'CALLF' and a[1] == w[1] and w[2] < len(a[2]):
+                            work.append((('reg', f.index, a[2][w[2]]), kd))
+                        elif e['name'] == 'CLOS' and a[1] == w[1] and w[2] < len(a[2]):
+                            work.append((('reg', f.index, a[2][w[2]]), kd))
+                continue
+            else:
+                f = self.by_index[w[1]]
+                regs = [a[0] for at, e, a in f.ins if e['name'] == 'RET']
+            if not hasattr(f, 'seqroot'):
+                continue
+            for r in regs:
+                cls = getattr(f, 'seqcls', {}).get(r)
+                if cls == 'empty':
+                    key = (f.index, f.seqroot.get(r, r))
+                    if key not in self.force:
+                        new[key] = kd
+                if r < f.nparams:
+                    work.append((('param', f.index, r), kd))
+                for at, e, a in f.ins:
+                    if e['name'] == 'CALLF' and a[0] == r:
+                        work.append((('ret', a[1]), kd))
+                    elif e['name'] == 'MOVE' and a[0] == r and a[1] != r:
+                        work.append((('reg', f.index, a[1]), kd))
+        return new
+
+    def run_once(self):
         self.screen()
         self.hints()
         for f in self.funcs:
@@ -513,7 +591,7 @@ class Analysis:
         init = [(f.params[p], False) for p in range(f.nparams)] + [(BOT, True)] * (f.nregs - f.nparams)
         if not hasattr(f, 'live_out'):
             f.live_out = liveness(f)
-            f.seqcls = seq_classes(f)
+            f.seqcls = seq_classes(f, self.force)
             # `LINT r, 0` into a register nothing reads afterwards: axc clears a reference so the
             # interpreter's count drops (the sole-owner rule). No value: it keeps r's kind, and no code.
             f.deadclear = {k for k, (at, e, a) in enumerate(ins)
@@ -530,6 +608,9 @@ class Analysis:
 
         def bind(g, p, k):
             nonlocal changed
+            m = self.meets_empty(g.params[p], k)
+            if m:
+                self.want[('param', g.index, p)] = m
             new = bounded(join(g.params[p], k))
             if new != g.params[p]:
                 g.params[p] = new
@@ -633,6 +714,9 @@ class Analysis:
                     if rk != f.ret:
                         return fail(f'returns {show(rk)} and {show(f.ret)}')
                 else:
+                    m = self.meets_empty(f.ret, rk)
+                    if m:
+                        self.want[('ret', f.index)] = m
                     new = bounded(join(f.ret, rk))
                     if new != f.ret:
                         f.ret = new
@@ -658,6 +742,10 @@ class Analysis:
                     work.append(s)
                 else:
                     merged = [(join(x[0], y[0]), x[1] or y[1]) for x, y in zip(states[s], st)]
+                    for r, (x, y) in enumerate(zip(states[s], st)):
+                        m = self.meets_empty(x[0], y[0])
+                        if m:
+                            self.want[('reg', f.index, r)] = m
                     if merged != states[s]:
                         states[s] = merged
                         work.append(s)
@@ -835,7 +923,9 @@ class Ranges:
     def __init__(self, native, consts):
         self.native, self.consts = native, consts
         self.by_index = {f.index: f for f in native}
-        called = {a[1] for f in native for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+        # calls of a function from itself do not reach it: one entered only by the engine and itself
+        # (a plain recursion such as fib) starts from the whole range too
+        called = {a[1] for f in native for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS') and a[1] != f.index}
         for f in native:
             # Parameter slot ranges: the union of what native callers pass. A function no native code
             # calls gets the whole range. One that is also entered by the engine checks on entry that
@@ -856,6 +946,14 @@ class Ranges:
             changed = False
             for f in self.native:
                 changed |= self.flow(f, final=False)
+            if not changed:
+                # a cycle of functions only reached from each other (entered by the engine): the
+                # first of them starts from the whole range
+                for f in self.native:
+                    if any(x is None for x in f.pr):
+                        f.pr = [x for k in f.params for x in slot_ranges(k)]
+                        changed = True
+                        break
             if not changed:
                 break
         else:                      # no fixpoint: claim nothing
