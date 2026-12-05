@@ -11,7 +11,7 @@
 # - momentum: sum m u and sum m v; kinetic energy: sum m (u^2 + v^2)
 # What it changes, reported: potential energy sum m g y (it only goes down; the loss is not turned into
 # motion, it is dissipated) and the mass-weighted density of the positions (the heavier material moves down).
-ws => water.solver#8074642049bdce9e
+ws => water.solver#6472cef15980348b
 
 S() = 4096
 show(v:I) = enc(Dec, v)
