@@ -97,6 +97,12 @@ order(a:I) = (a > 1 and a < 9) or not (a != 20) ? true -> tick(a) | false -> tic
          ("anyof", 1, 5), ("nots", 3), ("nots", 6), ("nots", -1), ("wild", 2), ("wild", 3)] +
         [("order", a) for a in (0, 1, 2, 8, 9, 20, 21)]),
 
+    "bits": ("""
+sh(a:I, k:I) = shr(a, k)
+bd(a:I, b:I) = band(a, b)
+""", [("sh", a, k) for a in (-9, -1, 0, 9, -9223372036854775808, 9223372036854775807)
+      for k in (0, 1, 3, 62, 63, 64, 1000, -1)] + [("bd", a, b) for a in (-1, -6, 7) for b in (3, -4)]),
+
     "faults": ("""
 lim() = 9223372036854775807
 over(a:I) = lim() + a
