@@ -1,0 +1,112 @@
+# AXIOM compiling itself
+
+Goal: the whole path from AXIOM source to a running program is AXIOM. No Python compiler, no C
+engine, no C compiler, assembler, linker or libc. Linux native code first (AArch64), then Android
+(same machine code, different entry), then other targets.
+
+This folder holds `axs`, the AXIOM compiler written in AXIOM, and the plan to get from here to a
+compiler that compiles itself.
+
+## What still depends on Python or C today
+
+| Part | Language | What it does | Replaced by |
+|---|---|---|---|
+| `compiler/axc_parse.py` | Python | lexer and parser | axs lexer/parser (covers the language axs is written in) |
+| `compiler/axc.py`, `axc_modules.py`, `axc_registry.py` | Python | checker (domains, failures, effects, linear facts, recursion measures, match coverage), modules, bytecode | axs checker (stage 4) |
+| `compiler/axfacts.py` | Python | proven value facts for native code | axs facts (stage 5) |
+| `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py` | Python | bytecode to ARM64 ELF, optimizer | axs code generator (stage 0 started) |
+| `core/native/android/direct.py` | Python | Android ARM64 app packaging | axs Android entry (stage 7) |
+| `compiler/axnative.py` | Python, emits C | engine acceleration through a C compiler | not needed once axs output is the native path |
+| `axiom_adapter/axiom_vm2.c`, `axiom_num.c` | C | the engine (interpreter) and exact numbers | native runtime written by axs (stages 2, 6) |
+| `axiom_adapter/console_host.c`, DHMP, web, trace | C | devices, files, input, network, crypto | AXIOM runtime over raw system calls (stage 7) |
+| `compiler/tests/*.py`, `tools/*.py` | Python | test and build drivers | AXIOM-written drivers once AXIOM can start processes |
+
+Programs that AXIOM already compiles to native code (bytecode_native and axs) run with nothing under
+them: no Python, no C, no libc. What is left is the toolchain that makes them.
+
+## The bootstrap, stage by stage
+
+A compiler written in AXIOM has to be run by something the first time. That is the engine, once. After
+that the compiler runs as its own native executable and compiles itself; the Python and C tools then
+only serve as an independent cross-check until they are retired.
+
+**Stage 0: AXIOM writes machine code.** Done. `axs.axc` reads AXIOM source and writes an AArch64 Linux
+executable, every byte decided in AXIOM: lexer, parser, code generator, runtime routines and the ELF
+header. One language addition made it possible: `>File[path] bytes` writes raw bytes (`>Out` too).
+
+**Stages 1 and 2: the language axs is written in.** Done. Records, sequences, Text and Bytes; list
+literals and comprehensions (generators over sequences and ranges, conditions); `++`, indexing, `len`,
+`slice`, `==` on any values; `fold`, `until`, `scan`, `grow`, `scatter` with function values written in
+place; text-literal match arms; `enc`/`dec` with Dec, Utf8 and BoolText; `@In.line`, `@File[path]`,
+`>Out`, `>File[path]` as Linux system calls. A program that uses something else is refused with a
+message and a line:column (for example a function value stored in a name).
+
+**Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
+a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
+are the same bytes, and the native axs writes the same executable as the engine-run axs for every test
+program (test_axs.py checks both). From here compiling AXIOM (the part axs covers) needs no Python and
+no C: the engine is only needed to build the first `axs1`, or to check that anyone rebuilding from the
+source gets the same bytes. Under qemu on x86-64, axs1 compiles its own 1,040 lines in about 2 seconds.
+
+**Stage 4: the checker in AXIOM.** Domains, failures and effects, linear facts (Fourier–Motzkin),
+recursion measures, match coverage, modules with pinned full names. Until then axc.py stays the gate
+in front of axs: a program goes to axs only after axc.py accepts it, and axs adds run-time checks
+where it does not prove something itself (N and U8 parameters, `as`, declared results). Parity test:
+axs accepts and refuses the same programs as axc.py on the conformance suite and the test corpus,
+with the same messages. Then axc.py is retired.
+
+**Stage 5: proofs and speed.** The facts of axfacts.py (intervals, loop summaries, liveness,
+ownership) in AXIOM, register allocation instead of the value stack, check removal only where a proof
+says the check can never fire. Then bytecode_native.py, lowering.py and axfacts.py are retired, once
+axs output is at least as fast on the same runner.
+
+**Stage 6: exact numbers natively.** Big integers and rationals in machine code, so a result beyond
+64 bits is computed instead of stopping with exit code 3. After this the engine is no longer the only
+complete implementation of AXIOM.
+
+**Stage 7: devices and platforms.** Console, files, input, entropy (getrandom), clock, then DHMP
+and its cryptography in AXIOM over raw system calls; the Android entry and UI binding (no Java/C/Rust
+layer, continuing the native Android UI work); an x86-64 Linux code generator. Then the C engine and
+hosts are retired, and the reference for tests becomes cross-stage parity, the manual's derived
+examples and independent oracles.
+
+## Running axs
+
+```
+make -C axiom_adapter axiom-host
+python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # the checker (stage 4 retires it)
+printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
+chmod +x axs1
+printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
+python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
+```
+
+Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Oob, !Range, !Parse,
+!Io, !Empty, !Bound); 3 the exact result is beyond 63 bits, or the call stack, value stack or memory
+is full (the interpreter computes it). A `>Out` writes only once its whole text is computed, so a
+failure in the middle never prints half a line.
+
+## How axs works
+
+- **Lexer**: `grow` over the source bytes, one token per step (kind, byte range, value).
+- **Parser**: recursive descent straight into a flat list of stack instructions per definition: no
+  tree, because the instruction list is already the order the machine runs things in. Errors are
+  instructions too (ERR with a token and a message), so parsing never needs exceptions. Every parse
+  function takes a depth allowance as its first argument; it goes down by one per nested call, which
+  is the measure that proves the parser terminates (manual §8).
+- **Values**: one 64-bit word each. An integer v is 2v (so integers are 63-bit), a Boolean 0 or 2,
+  everything else a pointer to an object with its low bit set, so telling them apart is one bit test.
+- **Memory**: objects are reference counted, with free lists per power-of-two size. Ownership follows
+  the instructions: a value on the value stack or in a frame slot owns one reference, reading a name
+  takes a new reference, a name's last use moves it. A sequence with one owner grows in place, so
+  `xs ++ [x]` in a loop does not copy. Literals live in the data segment and are never freed.
+- **Prelude in AXIOM**: Dec and UTF-8 conversion, output, files and input lines are AXIOM source inside
+  axs (`prelude()`), compiled with the user's program. Only a few primitive routines are machine code
+  (raw system calls, allocation, copying).
+- **Machine code**: a small assembler in AXIOM (words, labels, branches); every item has a known size,
+  so `scan` gives every address before any word is written and labels resolve in one `scatter`.
+- **Image**: ELF header, program headers (code, data, 1.25 GiB of memory without file bytes, stack),
+  then the words and the data.
+
+Stage 0 to 3 keep the code generator simple on purpose (stack machine, one instruction kind at a time).
+It is correct first; the register allocator and proofs of stage 5 make it fast.
