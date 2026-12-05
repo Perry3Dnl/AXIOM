@@ -1,4 +1,6 @@
-# AXIOM exact quantum engine: a state-vector quantum computer that never rounds.
+# AXIOM Quantum demo, simulator part: a state-vector quantum computer that never rounds.
+# A demo of AXIOM's exact integer style (not part of the engine); the reusable piece it is built
+# on is core/exact/root2.axc.
 #
 # Amplitudes live in Z[w], w = e^(i pi/4): every amplitude is a + b w + c w^2 + d w^3 with
 # integer a, b, c, d. H, X, Y, Z, S, S+, T, T+, any number of controls, SWAP and mid-circuit

@@ -4,8 +4,8 @@ Run: python3 -m unittest core/exact/test_root2.py  (needs unicorn==2.1.2)."""
 import math, random, sys, unittest
 from math import isqrt
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'quantum'))
-import harness
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
+import unicorn_run as harness
 
 M = harness.Machine(harness.ROOT2 + '\n' + harness.STUB, words=64)
 

@@ -1,9 +1,9 @@
-# AXIOM Quantum: a phone app on top of the exact quantum engine (core/quantum/engine.axc).
-# Build: direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix core/quantum/engine.axc
+# AXIOM Quantum: a demo app with its own exact quantum simulator (qsim.axc, next to this file).
+# Build: direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc
 #        --buffer-words 18432 --frame 180x320 --fps-cap 60
 #
-# The app owns only drawing and touch. Every number about the quantum state comes from the
-# engine, which computes with integers in Z[w] (w = e^(i pi/4)) and never rounds.
+# This file owns drawing and touch. Every number about the quantum state comes from the
+# simulator, which computes with integers in Z[w] (w = e^(i pi/4)) and never rounds.
 #   - Tap a gate in the palette, then tap the circuit to place it (tap again to remove).
 #     A dot (control) makes every other gate in its column controlled; two SWAP marks swap.
 #   - Bars: probability of each of the 16 basis states, colored by the amplitude's phase.

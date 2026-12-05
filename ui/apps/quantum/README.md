@@ -1,16 +1,26 @@
-# AXIOM quantum engine
+# AXIOM Quantum (demo)
 
-`engine.axc` is a state-vector quantum computer written in AXIOM, built on the exact √2 numbers in
-`core/exact/root2.axc` (prefix that first). It is an engine, not an app:
-any AXIOM program can prefix it (`direct.py APP.axc --source-prefix core/quantum/engine.axc`) and
-call `q_*` functions on registers it places anywhere in its own native buffer. The phone app in
-`ui/apps/quantum/` is one such program.
+A phone app that shows what AXIOM's exact integer style can do: a small quantum computer
+simulator that never rounds. It is a demo, not part of AXIOM's engine. The reusable piece it is
+built on, exact numbers with √2, lives in `core/exact/root2.axc`.
+
+- `qsim.axc`: the simulator (registers placed anywhere in the native buffer, up to 15 qubits).
+- `quantum.axc`: the app (drawing and touch only).
+- `test_qsim.py`, `check_app.py`, `check_emulator.py`: checks; `.github/workflows/quantum-app.yml`
+  builds the APK and publishes `axiom-quantum-preview/AXIOM-Quantum.apk`.
+
+Build: `direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc
+--source-prefix ui/apps/quantum/qsim.axc --buffer-words 18432 --frame 180x320 --fps-cap 60`
+
+It does not make anything faster than ordinary code (simulating n qubits costs 2^n steps); what
+it shows is exactness: probabilities like (2+√2)/4 and 121/128, and 1,000 backward-forward round
+trips that return the very same integers.
 
 ## Why it is exact
 
 The gate set H, X, Y, Z, S, S†, T, T† (with any number of controls), SWAP and measurement is
 Clifford+T, which is universal. Every matrix entry in it lies in Z[ω]/√2, ω = e^(iπ/4). So the
-engine stores each amplitude as four integers (a + bω + cω² + dω³) and never uses floats:
+simulator stores each amplitude as four integers (a + bω + cω² + dω³) and never uses floats:
 
 - **No 1/√2.** H is applied as (x+y, x−y). The vector is kept *up to a positive scale*: the
   probability of x is |v_x|² / Σ|v|². Both are exact numbers p + q√2 with integer p, q
@@ -46,7 +56,7 @@ engine stores each amplitude as four integers (a + bω + cω² + dω³) and neve
 
 ## Checks
 
-`test_engine.py` runs the engine's real ARM64 code (direct.py output) in Unicorn: 40 random
+`test_qsim.py` runs the simulator's real ARM64 code (direct.py output) in Unicorn: 40 random
 circuits against a numpy model, 500 H and T⁸ returning the same integers, programs followed by
 their inverse returning exactly to \|0…0⟩, Grover with exactly 1 and 121/128, exact QFT phases,
 (2+√2)/4 for H·T·H, the √2 sign test against Python big integers, sampling, GHZ collapse,
@@ -54,7 +64,7 @@ teleportation with mid-circuit measurement, refusals, and registers at any addre
 
 ```
 python3 -m pip install unicorn==2.1.2 numpy
-python3 -m unittest core/quantum/test_engine.py
+python3 -m unittest ui/apps/quantum/test_qsim.py
 ```
 
 ## Limits (honest ones)
@@ -62,6 +72,6 @@ python3 -m unittest core/quantum/test_engine.py
 - Size: 2^n amplitudes of 4 words, n ≤ 15 (the native buffer is at most 147,456 words).
 - Gates outside Clifford+T (arbitrary rotation angles) are not exact in Z[ω] and are not offered.
   They can be approximated to any accuracy by Clifford+T sequences.
-- Very deep circuits can reach the 2^50 norm limit; the engine then refuses rather than rounds.
+- Very deep circuits can reach the 2^50 norm limit; the simulator then refuses rather than rounds.
 - It runs on one core. The pair updates of one gate are independent, so they are a natural place
   for AXIOM's automatic parallel splitting once the native compilers have it.

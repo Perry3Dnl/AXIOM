@@ -2,8 +2,8 @@ name: AXIOM Quantum app
 on:
   pull_request:
     paths:
-      - 'core/quantum/**'
       - 'core/exact/**'
+      - 'tools/unicorn_run.py'
       - 'ui/apps/quantum/**'
       - 'core/native/android/**'
       - 'ui/platforms/android-native/package.sh'
@@ -23,9 +23,9 @@ jobs:
       - name: Engine checks and the app's ARM64 code in Unicorn
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0 numpy
-          python3 -m unittest core/quantum/test_engine.py core/exact/test_root2.py -v
+          python3 -m unittest ui/apps/quantum/test_qsim.py core/exact/test_root2.py -v
           python3 ui/apps/quantum/check_app.py quantum-unicorn
-          python3 core/native/android/direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix core/quantum/engine.axc \
+          python3 core/native/android/direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc \
             --buffer-words 18432 --frame 180x320 --fps-cap 60 -o build/libaxiom_native.so \
             --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.quantum --label "AXIOM Quantum" --debuggable
           cat build/AndroidManifest.xml
@@ -104,7 +104,7 @@ jobs:
           for f in tested/quantum-*.png; do cp "$f" release/; done
           (cd release && sha256sum AXIOM-Quantum.apk > SHA256SUMS.txt)
           cat > release/NOTES.md <<NOTES
-          AXIOM Quantum, developer preview: an exact quantum computer engine written in AXIOM (core/quantum/engine.axc) and a phone app on top of it (ui/apps/quantum/quantum.axc), both compiled straight to ARM64 machine code. Amplitudes are integers in Z[w] (w = e^(i pi/4)), so H, X, Y, Z, S, T, controls, SWAP and measurement never round.
+          AXIOM Quantum, developer preview: an exact quantum computer engine written in AXIOM (ui/apps/quantum/qsim.axc) and a phone app on top of it (ui/apps/quantum/quantum.axc), both compiled straight to ARM64 machine code. Amplitudes are integers in Z[w] (w = e^(i pi/4)), so H, X, Y, Z, S, T, controls, SWAP and measurement never round.
 
           Install AXIOM-Quantum.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Quantum" before installing a newer build.
 

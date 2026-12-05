@@ -4,10 +4,10 @@ python3 ui/apps/quantum/check_app.py OUT_DIR"""
 import sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'core/quantum'))
-import harness
+sys.path.insert(0, str(ROOT / 'tools'))
+import unicorn_run as harness
 
-SRC = harness.ENGINE + '\n' + (ROOT / 'ui/apps/quantum/quantum.axc').read_text()
+SRC = harness.QSIM + '\n' + (ROOT / 'ui/apps/quantum/quantum.axc').read_text()
 REG = 512
 
 def exact(m, x): return [m.call('q_exact', REG, x, k) for k in range(4)]

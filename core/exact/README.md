@@ -1,8 +1,8 @@
 # Exact √2 numbers for any AXIOM program (`core/exact/root2.axc`)
 
 Numbers of the form a + b√2 (a, b whole numbers) and points turned in 45° steps, with no rounding.
-Prefix it: `direct.py APP.axc --source-prefix core/exact/root2.axc`. The quantum engine
-(`core/quantum`) is built on it.
+Prefix it: `direct.py APP.axc --source-prefix core/exact/root2.axc`. The quantum demo
+(`ui/apps/quantum`) is built on it.
 
 | Call | Gives |
 |---|---|

@@ -1,8 +1,8 @@
-"""Run core/quantum/engine.axc as real ARM64 machine code (direct.py output) in Unicorn.
-Used by test_engine.py and by the app checks. Buffer words are read and written directly."""
+"""Run native-profile AXIOM (direct.py output) as real ARM64 machine code in Unicorn and call any
+function in it; buffer words are read and written directly. Used by core/exact and the quantum demo."""
 import struct, sys
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'core/native/android'))
 import direct
 from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_INTR
@@ -11,14 +11,14 @@ from unicorn.arm64_const import *
 REG = [UC_ARM64_REG_X0 + i for i in range(29)]
 BASE = 0x1000000
 ROOT2 = (ROOT / 'core/exact/root2.axc').read_text()
-ENGINE = ROOT2 + '\n' + (ROOT / 'core/quantum/engine.axc').read_text()
+QSIM = ROOT2 + '\n' + (ROOT / 'ui/apps/quantum/qsim.axc').read_text()
 STUB = "ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\n"
 
 class Machine:
     def __init__(self, src=None, fw=160, fh=128, words=40000, extra_syscalls=None):
         direct.set_frame(fw, fh); direct.BUFFER_WORDS = words
         self.fw, self.fh = fw, fh
-        self.c = direct.A64(); program = direct.ScalarCompiler(self.c, src if src is not None else ENGINE + '\n' + STUB)
+        self.c = direct.A64(); program = direct.ScalarCompiler(self.c, src if src is not None else QSIM + '\n' + STUB)
         program.compile(); direct.platform(self.c, program.uses)
         image = direct.elf(self.c)
         self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)

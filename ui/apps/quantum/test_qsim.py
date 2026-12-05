@@ -1,12 +1,12 @@
-"""Checks the AXIOM quantum engine's ARM64 machine code (Unicorn) against an independent
+"""Checks the quantum demo's simulator (qsim.axc) as ARM64 machine code (Unicorn) against an independent
 floating-point model (numpy) and against exact facts: H H = I, T^8 = I, a circuit followed by
 its inverse returns the very same integers, Grover's exact 1 and 121/128, exact QFT phases.
-Run: python3 -m unittest core/quantum/test_engine.py  (needs unicorn==2.1.2, numpy)."""
+Run: python3 -m unittest ui/apps/quantum/test_qsim.py  (needs unicorn==2.1.2, numpy)."""
 import math, random, unittest, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
 import numpy as np
-import harness
+import unicorn_run as harness
 
 R = 64                       # region start in the buffer
 W = np.exp(1j * math.pi / 4)
