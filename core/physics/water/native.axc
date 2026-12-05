@@ -351,7 +351,9 @@ wsLam(i:I) =
       a + sh));
     num = c * 68719476736;
     b1 = wnBound(0, c); b2 = wnBound(1, den); b3 = wnBound(2, num);
-    l1 = st(wnDL(), i, wnTrunc(num, den + 1));
+    # den = 0: every packet this constraint could move is fixed (a held body against a wall), so it
+    # moves nothing and takes no step.
+    l1 = st(wnDL(), i, den == 0 ? true -> 0 | false -> wnTrunc(num, den + 1));
     st(wnDOM(), i, 2 * hd(wnHs()) >= den ? true -> hd(wnHk()) | false -> n))
 # Shared mobility: divide each step by the number of constraints with the same dominant packet.
 wsShare() =
