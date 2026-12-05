@@ -13,11 +13,16 @@ items that don't depend on each other. AXIOM looks for two loop shapes in compil
 |---|---|---|
 | map | `[ (x * 7 - 3) % m \| x <- -n..n ]` | each item is written to its own place |
 | fold with `+`, `xor`, `bor`, `band` | `fold(0, a..b, (s, x) -> s + h(x))` | the grouping can't change the answer |
+| fold that keeps the larger or smaller | `fold(s0, xs, (s, x) -> s < h(x) ? h(x) : s)` | max and min don't depend on grouping either |
 
-The item must be straight-line integer arithmetic. Calls to straight-line functions are inlined
-(`h` above). The source is a range, which costs nothing to send because the GPU computes `x`
-itself, or a list of integers. Anything else stays on the CPU with a stated reason: filters,
-effects, order-dependent folds like `s * 3 + x`, branches (for now) and records.
+The item is integer arithmetic with choices. Calls to functions are inlined (`h` above). A
+choice (`c ? a : b`, `if`, `need`) becomes a select: the GPU works out both sides and keeps one.
+Every operation remembers the condition under which the engine would really run it, so a check on
+the side not taken (a zero divisor, an overflow, a failed `need`) never sends the site back. The
+source is a range, which costs nothing to send because the GPU computes `x` itself, or a list of
+integers. A list item past 32 bits sends a 32-bit site back to the CPU. Anything else stays on
+the CPU with a stated reason: filters and early exits, loops inside an item, effects,
+order-dependent folds like `s * 3 + x`, and records.
 
 ## How AXIOM decides
 
@@ -84,8 +89,9 @@ analysis checks.
   values at the 32-bit and 64-bit limits. Every GPU answer equals Python's exact integers. Every
   time the GPU handed a site back, the exact computation really did overflow the width or fail.
 - **Engine.** The C engine runs whole programs, and its printed answers equal the GPU's.
-- **Mutations.** Two planted bugs must be caught: removing the overflow checks, and a truncating
-  `%` (C's sign rule).
+- **Mutations.** Three planted bugs must be caught: removing the overflow checks, a truncating
+  `%` (C's sign rule), and checks that ignore their condition (so a zero divisor on the side not
+  taken would wrongly send the site back).
 - **32-bit-only device.** The same checks are repeated on a device without 64-bit integers.
 
 While this was being built, the tests caught a wrong opcode for the atomic OR (it was the atomic
@@ -110,11 +116,12 @@ no special code for this, because the engine picks the path. The steps:
 - **Run-time test.** The `n >= breakeven` test runs in `gpu:site<k>`. Programs without GPU sites
   are still fully static executables.
 
-`python3 core/gpu/test_native_gpu.py` runs 9 programs three ways: in the C engine, as an
+`python3 core/gpu/test_native_gpu.py` runs 17 programs three ways: in the C engine, as an
 executable with Vulkan (lavapipe; under qemu-aarch64 when not on ARM64), and with no Vulkan
 driver. All three must agree. In the Vulkan run, the GPU must answer exactly in the cases where it
 can. Those cases are folds with `+` and `xor`, 32-bit and 64-bit maps, Euclidean `%` with a
-negative divisor, inlined calls and captured values. In the other cases the site goes back to the
+negative divisor, inlined calls, captured values, choices, `need`, max and min folds, and maps and
+folds over lists. In the other cases the site goes back to the
 CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 
 ## Next
@@ -122,8 +129,8 @@ CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 1. **Android.** Use the same host in the direct Android app, through the `libdl.so` and
    `libvulkan.so` imports next to `libandroid.so`, and on Perry's phone.
 2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
-3. **More shapes.** Branches as selects (`? :`), `min`/`max` folds, maps over lists, particle steps
-   (read the old state, write your own new value), and 2-D grids.
+3. **More shapes.** Particle steps (read the old state, write your own new value), filters
+   (count, then place), and 2-D grids.
 4. **Self-hosting.** Port the SPIR-V writer and the host into `axs`.
 5. **Calibration.** Measure launch cost and throughput on first use, per device, instead of using
    `PROFILES`.

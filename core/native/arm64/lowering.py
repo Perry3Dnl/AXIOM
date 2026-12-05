@@ -272,9 +272,14 @@ class Lowered:
             self.K[r] = kind
             return r
         ok, v = new(F.B), new(F.I)
-        m = 8 if site.kind == 'map' else 4
+        m = 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
         block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps)]), Ins('JF', [ok, h + m])]
-        if site.kind == 'fold':
+        if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
+            s = last.a[0]
+            t = new(F.B)
+            less = [t, s, v] if site.fold_op == 'MAX' else [t, v, s]   # take v when it wins
+            block += [Ins('LT', less), Ins('JF', [t, end + m]), Ins('MOVE', [s, v]), Ins('JMP', [end + m])]
+        elif site.kind == 'fold':
             s = last.a[0]
             block += [Ins(site.fold_op, [s, s, v]), Ins('JMP', [end + m])]
         else:

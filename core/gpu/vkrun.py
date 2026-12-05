@@ -206,7 +206,7 @@ class GPU:
         elif count and not (ok(lo) and ok(lo + (count - 1) * step) and ok(step)):
             return 'cpu', 'the range does not fit %d bits' % W
         if count == 0:
-            return 'gpu', ([] if site.kind == 'map' else kernel.FOLD_OPS[site.fold_op])
+            return 'gpu', ([] if site.kind == 'map' else kernel.FOLD_OPS[site.fold_op])   # MAX/MIN: None
         L = kernel.LOCAL
         if site.kind == 'map':
             groups = min((count + L - 1) // L, 4096)
@@ -243,8 +243,9 @@ class GPU:
 
 
 def combine(op, vals):
-    """Partial results combined exactly (Python integers have no width)."""
+    """Partial results combined exactly (Python integers have no width). An invocation with no items
+    holds the identity, which MAX/MIN never pick over a real item."""
     acc = kernel.FOLD_OPS[op]
     for v in vals:
-        acc = acc + v if op == 'ADD' else acc ^ v if op == 'BXOR' else acc | v if op == 'BOR' else acc & v
+        acc = v if acc is None else kernel.combine_exact(op, acc, v)
     return acc
