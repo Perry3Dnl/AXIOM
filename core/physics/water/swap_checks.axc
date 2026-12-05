@@ -1,0 +1,112 @@
+# EXPERIMENTAL exchange rule (water.solver wsExchange): physical checks before it can become the baseline.
+# An AXIOM program: it runs the reference solver as a module and prints one line per check. The expected
+# output is swap_checks.expected; a FAIL line, or any changed number, is a regression.
+#
+#   python3 compiler/axc.py core/physics/water/swap_checks.axc -o /tmp/sc.axiom --path=core/physics
+#   axiom_adapter/axiom-host /tmp/sc.axiom
+#
+# Units: 4096 per packet spacing (sp), masses in mg, one tick per step, g = 128 per tick^2.
+# What a swap must keep (checked at every swap, on mass-weighted sums of the packets' own masses):
+# - occupancy: the set of occupied positions, with each position's kept pressure and neighbour count
+# - momentum: sum m u and sum m v; kinetic energy: sum m (u^2 + v^2)
+# What it changes, reported: potential energy sum m g y (it only goes down; the loss is not turned into
+# motion, it is dissipated) and the mass-weighted density of the positions (the heavier material moves down).
+ws => water.solver#6472cef15980348b
+
+S() = 4096
+show(v:I) = enc(Dec, v)
+# v in sp with two decimals, rounded toward zero.
+sp(v:I) = (v < 0 ? true -> "-" | false -> "") ++ enc(Dec, (v < 0 ? true -> 0 - v | false -> v) * 100 // 4096 // 100) ++ "." ++
+          (r = ((v < 0 ? true -> 0 - v | false -> v) * 100 // 4096) % 100; (r < 10 ? true -> "0" | false -> "") ++ enc(Dec, r))
+verdict(ok:B) = ok ? true -> "PASS " | false -> "FAIL "
+
+mass(sc:ws.WsScene, i:N) = ws.wsMassG(sc, sc.ph[i])
+momx(sc:ws.WsScene, s:ws.WsState) = sum([mass(sc, i) * s.u[i] | i <- 0..len(sc.ph) - 1])
+momy(sc:ws.WsScene, s:ws.WsState) = sum([mass(sc, i) * s.v[i] | i <- 0..len(sc.ph) - 1])
+kin(sc:ws.WsScene, s:ws.WsState) = sum([mass(sc, i) * (s.u[i] * s.u[i] + s.v[i] * s.v[i]) | i <- 0..len(sc.ph) - 1])
+pot(sc:ws.WsScene, s:ws.WsState) = sum([mass(sc, i) * sc.g * s.y[i] | i <- 0..len(sc.ph) - 1])
+# (position, kept pressure, neighbour count) of every packet, sorted by position: occupancy and the
+# per-position solver state, whatever packet sits there.
+site(s:ws.WsState, i:N) = (s.x[i] + 1048576) * 16777216 + s.y[i] + 1048576
+sites(s:ws.WsState) =
+  o = [i as N | i <- sort(i -> site(s, i as N), 0..len(s.x) - 1)];
+  [[site(s, i), s.l[i], s.nc[i]] | i <- o]
+# One swap tick: did it keep what it must? (1 = yes)
+kept(sc:ws.WsScene, p:ws.WsState, q:ws.WsState) =
+  momx(sc, p) == momx(sc, q) and momy(sc, p) == momy(sc, q) and kin(sc, p) == kin(sc, q) and sites(p) == sites(q)
+  and pot(sc, q) < pot(sc, p)
+
+pool(cols:I, depth:I, ac:I, ar:I) =
+  ws.wsWalls(cols, depth + 14) ++ ws.wsBlock(1, 0, 0, cols, ar) ++ ws.wsBlock(1, 0, ar, ac, 1) ++ ws.wsBlock(0, ac, ar, 1, 1) ++
+  ws.wsBlock(1, ac + 1, ar, cols - ac - 1, 1) ++ ws.wsBlock(1, 0, ar + 1, cols, depth - ar - 1)
+
+air(sc:ws.WsScene) = [i | i <- 0..len(sc.ph) - 1, sc.ph[i] == 0][0] as N
+# The water surface: the height of the (cols / 2)-th highest water packet.
+surface(sc:ws.WsScene, s:ws.WsState, cols:I) =
+  ys = sort(y -> 0 - y, [s.y[i] | i <- 0..len(sc.ph) - 1, sc.ph[i] == 1]);
+  ys[(cols // 2) as N]
+
+# Run `ticks` ticks with the exchange (threshold rr; 0 = the rule off). Returns the counts the report needs.
+run(sc:ws.WsScene, cols:I, k:N, ticks:N, rr:N) =
+  a = air(sc);
+  r = fold({st: ws.wsStart(sc), swaps: 0, bad: 0, lost: 0, out: 0, half: 0}, 1..ticks, (z, t) -> (
+    z.st.awake == 0 ? true -> {st: ws.wsTick(sc, k, z.st), swaps: z.swaps, bad: z.bad, lost: z.lost, out: z.out, half: z.half}
+    | false -> (
+      p = ws.wsTickAwake(sc, k, z.st);
+      q = rr == 0 ? true -> p | false -> ws.wsExchangeR(sc, p, rr);
+      sw = q.x != p.x or q.y != p.y;
+      w = surface(sc, q, cols);
+      {st: q, swaps: z.swaps + (sw ? true -> 1 | false -> 0), bad: z.bad + (sw and not kept(sc, p, q) ? true -> 1 | false -> 0),
+       lost: z.lost + (sw ? true -> pot(sc, p) - pot(sc, q) | false -> 0),
+       out: z.out == 0 and q.y[a] > w ? true -> t | false -> z.out,
+       half: z.half == 0 and q.y[a] > w // 2 ? true -> t | false -> z.half})));
+  f = r.st;
+  {swaps: r.swaps, bad: r.bad, lost: r.lost, out: r.out, half: r.half, y0: sc.y0[a], y: f.y[a], v: f.v[a], nc: f.nc[a],
+   rest: f.rest[a], top: surface(sc, f, cols), awake: f.awake,
+   gap: fold(1000000000, 0..len(sc.ph) - 1, (m, j) -> sc.ph[j] == 1 and ws.wsMassG(sc, 1) > 0 ? true -> (
+          dx = f.x[j] - f.x[a]; dy = f.y[j] - f.y[a]; d = dx * dx + dy * dy; d < m ? true -> d | false -> m) | false -> m)}
+
+line(name:Text, rr:N, r) =
+  >Out name ++ " rr " ++ show(rr) ++ ": " ++ show(r.swaps) ++ " swaps (" ++ show(r.bad) ++ " broke a rule), air "
+       ++ sp(r.y0) ++ " -> " ++ sp(r.y) ++ " sp, surface " ++ sp(r.top) ++ ", above it " ++ sp(r.y - r.top)
+       ++ " sp, past half depth at tick " ++ show(r.half) ++ ", out at tick " ++ show(r.out)
+       ++ ", nearest water " ++ sp(isqrt(r.gap as N)) ++ " sp, air nc " ++ show(r.nc) ++ " v " ++ show(r.v)
+       ++ " rest " ++ show(r.rest) ++ ", awake " ++ show(r.awake) ++ ", potential energy dissipated " ++ show(r.lost) ++ "\n"
+
+# A swap on a state with unequal, nonzero velocities everywhere (not a state the solver reached): the
+# mass-weighted sums must still be the same, because every packet keeps its own mass and velocity.
+synthetic() =
+  sc = ws.wsSceneP(pool(6, 4, 2, 0), 24, 2, 128, 400000);
+  s0 = ws.wsStart(sc);
+  n = len(sc.ph);
+  s = {x: s0.x, y: s0.y, u: [sc.ph[i] == 3 ? true -> 0 | false -> (i * 37) % 23 - 11 | i <- 0..n - 1],
+       v: [sc.ph[i] == 3 ? true -> 0 | false -> (i * 53) % 31 - 15 | i <- 0..n - 1],
+       l: [(i * 7) % 5 | i <- 0..n - 1], rest: [sc.ph[i] == 3 ? true -> 0 | false -> 20 | i <- 0..n - 1],
+       nc: [(i * 3) % 9 | i <- 0..n - 1], awake: s0.awake, moved: 0, pairs: 0, inval: 0, b: s0.b};
+  q = ws.wsExchange(sc, s);
+  moved = len([i | i <- 0..n - 1, q.y[i] != s.y[i]]);
+  >Out verdict(moved == 2 and kept(sc, s, q)) ++ "synthetic swap with unequal velocities: " ++ show(moved)
+       ++ " packets moved; sum m u " ++ show(momx(sc, s)) ++ " -> " ++ show(momx(sc, q)) ++ ", sum m v " ++ show(momy(sc, s))
+       ++ " -> " ++ show(momy(sc, q)) ++ ", kinetic " ++ show(kin(sc, s)) ++ " -> " ++ show(kin(sc, q))
+       ++ ", potential " ++ show(pot(sc, s)) ++ " -> " ++ show(pot(sc, q)) ++ "\n"
+
+case(name:Text, cols:I, depth:I, ac:I, ar:I, wood:B, k:N, ticks:N, rrs:Seq[N]) =
+  ps = pool(cols, depth, ac, ar) ++ (wood ? true -> ws.wsBlock(2, ac - 1, depth + 3, 4, 2) | false -> ws.wsBlock(2, 0, 0, 0, 0));
+  sc = ws.wsSceneP(ps, 24, 2, 128, 400000);
+  fold(0, rrs, (z, rr) -> (r = run(sc, cols, k, ticks, rr);
+    # rr 0: the rule off, for comparison. rr at or above the sleep count (24 here): the rule can never act,
+    # since a packet quiet that long is asleep. Otherwise the air must end at the surface or above it.
+    ok = r.bad == 0 and (rr == 0 or (rr >= 24 ? true -> r.swaps == 0 | false -> r.y > r.top - 2048));
+    >Out verdict(ok) ; line(name, rr, r); 0))
+
+main =
+  >Out "# exchange rule checks (experimental, off in the baseline)\n";
+  synthetic();
+  # threshold sensitivity, and the rule off (rr 0) for comparison
+  case("20 x 12, air on the floor", 20, 12, 9, 0, false, 4, 1000, [0, 6, 12, 24]);
+  case("phone: 20 x 12, air at row 2, 4 x 2 wood", 20, 12, 9, 2, true, 4, 1000, [0, 6, 12, 24]);
+  # free rise for comparison: air at mid depth needs no swap
+  case("20 x 12, air at mid depth", 20, 12, 9, 6, false, 4, 1000, [0, 12]);
+  # resolution: the same pool (2 : 1, air on the floor) at three sizes
+  case("10 x 6, air on the floor", 10, 6, 4, 0, false, 4, 800, [0, 12]);
+  case("30 x 18, air on the floor", 30, 18, 14, 0, false, 4, 1200, [0, 12])
