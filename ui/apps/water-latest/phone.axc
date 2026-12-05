@@ -1,29 +1,29 @@
 # AXIOM Water Boats: the native constraint solver (core/physics/water/native.axc) with a boat, a log,
 # an air bubble, drag and throw, and the experimental bubble swap rule as a toggle.
-# 12,000 movable packets of one size in a closed tank 96 packets wide and 140 high (15 rows of headroom): water in rows 0..67 with
+# 12,000 movable packets of one size in a closed tank 96 packets wide and 140 high (15 rows of headroom): water in rows 0..66 with
 # a 4 x 4 air bubble, air above it to the top, a boat hull of 114 packets and a log of 75 packets in
-# the air above the water. Each packet carries its material's mass: air 1.225 g, water 1,025 g,
+# the air, resting on the water surface so no air is trapped under them. Each packet carries its material's mass: air 1.225 g, water 1,025 g,
 # boat 300 g, log 600 g. Fixed wall packets are not drawn. Screen: 5 pixels per packet (4096
 # solver units), y up.
 # UI state in solver header words 40..49 (wnReset clears them): 40 held body + 1 (0: none),
 # 41/42 grab offset from the body centre, 43/44 finger target, 45/46 target at the last frame,
 # 47/48 finger velocity per tick, 49 swap setting, kept across resets.
 rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
-boat_cell(c:I,r:I) = (r>=70 and r<=72 and c>=14 and c<=37) or (r>=73 and r<=79 and ((c>=14 and c<=16) or (c>=35 and c<=37)))
-log_cell(c:I,r:I) = r>=70 and r<=74 and c>=60 and c<=74
+boat_cell(c:I,r:I) = (r>=67 and r<=69 and c>=14 and c<=37) or (r>=70 and r<=76 and ((c>=14 and c<=16) or (c>=35 and c<=37)))
+log_cell(c:I,r:I) = r>=67 and r<=71 and c>=60 and c<=74
 bubble_cell(c:I,r:I) = r>=8 and r<=11 and c>=46 and c<=49
 pos(v:I) = 4096*v+2048
 fluid(c:I,r:I) =
-  r<68 ? true -> wnAdd(bubble_cell(c,r) ? true -> 0 | false -> 1,pos(c),pos(r))
+  r<67 ? true -> wnAdd(bubble_cell(c,r) ? true -> 0 | false -> 1,pos(c),pos(r))
     | false -> (boat_cell(c,r) or log_cell(c,r) ? true -> 0 | false -> wnAdd(0,pos(c),pos(r)))
 scene() =
   a=wnWalls(96,140);
   lid=fold(0,0..99,(_,c3) -> fold(0,0..1,(_,r3) -> wnAdd(3,pos(c3-2),pos(140+r3))));
   b=fold(0,0..124,(_,r) -> fold(0,0..95,(_,c) -> fluid(c,r)));
   g=wnBodyOpen(300000);
-  h=fold(0,70..79,(_,r2) -> fold(0,14..37,(_,c2) -> boat_cell(c2,r2) ? true -> wnBodyAdd(pos(c2),pos(r2)) | false -> 0));
+  h=fold(0,67..76,(_,r2) -> fold(0,14..37,(_,c2) -> boat_cell(c2,r2) ? true -> wnBodyAdd(pos(c2),pos(r2)) | false -> 0));
   j=wnBodyClose();
-  l=wnBody(60,70,15,5,600000);
+  l=wnBody(60,67,15,5,600000);
   wnFinish(24,2,128,400000)
 ui_init() =
   keep=hd(49)==1 ? true -> 1 | false -> 0;

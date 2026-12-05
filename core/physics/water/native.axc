@@ -506,6 +506,9 @@ wnPhase2() =
     st(wnLW(), i, mob ? true -> lw | false -> 0)));
   q = wnPairs(wnSX(), wnPY());
   wsApply(wnLW(), 1)
+# 1 if an awake body sample is in i's list. A body pushes on the fluid it touches however slowly it
+# moves, so that fluid is never put back by the dead-band (a body would otherwise rest on still water).
+wnTouchBody(i:I) = fold(0, 0..wnCnt(i) - 1, (a, t) -> (j = wnNbJ(i, t); wnWood(j) and ld(wnAW(), j) == 1 ? true -> 1 | false -> a))
 # Sleep bookkeeping, new state, viscosity.
 wnPhase3() =
   n = wnN(); tr = wnTr();
@@ -516,7 +519,7 @@ wnPhase3() =
     fold(0, ba..ba + bn - 1, (z, j) -> st(wnDQ(), j, bq))));
   c = fold(0, 0..n - 1, (s, i) -> (
     mob = ld(wnMOB(), i) == 1; dq = ld(wnDQ(), i); rest = ld(wnREST(), i);
-    keep = mob and ld(wnAW(), i) == 0 and dq <= wsWake();
+    keep = mob and ld(wnAW(), i) == 0 and dq <= wsWake() and wnTouchBody(i) == 0;
     c1 = st(wnKEEP(), i, keep ? true -> 1 | false -> 0);
     st(wnR1(), i, wnHeld(i) ? true -> 0 | false -> (not mob ? true -> rest | false -> (keep ? true -> rest
          | false -> (dq <= wsEps() ? true -> (rest + 1 < tr ? true -> rest + 1 | false -> tr - 1) | false -> 0))))));
