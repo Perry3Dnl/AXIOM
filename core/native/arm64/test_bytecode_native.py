@@ -159,6 +159,28 @@ h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(3)', None),
     s.total)
 h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
     ('seq-oob', 'f(a:I) : I = (xs = [a, 2]; xs[2])', 'f(1)', 1),
+    # [] is one list type: an empty list that a fold grows into a built list compiles natively
+    ('empty-meets-built', 'build(n:N) : Seq[N] = fold([], 0 .. n - 1, (xs, i) -> xs ++ [band(i * 7, 1023)])\n'
+                          'total(xs:Seq[N]) : N = fold(0, 0 .. len(xs) - 1, (s, i) -> s + xs[i])\n'
+                          'f(n:N) : N = (xs = build(n); fold(0, 0 .. 3, (s, r) -> s + total(xs)) + len(build(0)))', 'f(5000)', 0),
+    ('empty-returned', 'g(n:N) : Seq[I] = n == 0 ? true -> [] | false -> g(n - 1) ++ [n * 3]\n'
+                       'f(n:N) : I = (xs = g(n); len(xs) * 1000 + (len(xs) > 0 ? true -> xs[len(xs) - 1] | false -> 7))', 'f(40)', None),
+    ('empty-returned-0', 'g(n:N) : Seq[I] = n == 0 ? true -> [] | false -> g(n - 1) ++ [n * 3]\n'
+                         'f(n:N) : I = (xs = g(n); len(xs) * 1000 + (len(xs) > 0 ? true -> xs[len(xs) - 1] | false -> 7))', 'f(0)', None),
+    # items of 0 .. len(xs) - 1 index xs with no check; lo > 0 and an empty list too
+    ('range-index-lo', 'f(n:N) : I = (xs = [k * k - 50 | k <- 0..n]; a = fold(0, 0 .. len(xs) - 1, (s, i) -> s + xs[i]);\n'
+                    '  b = fold(0, 2 .. len(xs) - 1, (s, i) -> s * 3 + xs[i] % 1000); a * 7 + b)', 'f(30)', 0),
+    ('range-index-short', 'f(n:N) : I = (xs = [k | k <- 0..n]; fold(0, 3 .. len(xs) - 1, (s, i) -> s + xs[i]))', 'f(1)', 0),
+    # a base case tested before the frame: each comparison, each side, a literal or a parameter
+    ('early-exit-fib', 'fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)', 'fib(20)', 0),
+    ('early-exit-eq', 'g(n:N, a:I) : I = n == 0 ? true -> a | false -> g(n - 1, a * 3 % 1000003 - 5)', 'g(300, -7)', None),
+    ('early-exit-le', 'g(n:N) : I = n <= 3 ? true -> 41 | false -> g(n - 2) + 1', 'g(25)', None),
+    ('early-exit-le-at', 'g(n:N) : I = n <= 3 ? true -> 41 | false -> g(n - 2) + 1', 'g(3)', None),
+    ('early-exit-else', 'g(n:N, m:I) : I = n > 4 ? true -> g(n - 1, m + 3) * 2 % 1000 | false -> m', 'g(20, -9)', None),
+    ('early-exit-not', 'g(n:N, m:I) : I = not (n < 4) ? true -> g(n - 1, m + n) | false -> m', 'g(20, 3)', None),
+    ('early-exit-big', 'g(n:N) : I = n < 3 ? true -> -9223372036854775807 | false -> g(n - 1)', 'g(30)', None),
+    ('early-exit-bool', 'g(n:N) : B = n == 0 ? true -> true | false -> (n == 1 ? true -> false | false -> g(n - 2))\n'
+                        'f(n:N) : I = g(n) ? true -> 5 | false -> 9', 'f(31)', None),
     ('many-params', 'g(a:I,b:I,c:I,d:I,e:I,u:I,v:I,h:I,i:I,j:I,k:I) : I = a+2*b+3*c+4*d+5*e+6*u+7*v+8*h+9*i+10*j+11*k\n'
                     'f(x:I) : I = g(x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10)', 'f(1)', None),
 ]

@@ -218,9 +218,11 @@ class Lowered:
                 if not (self.fold_branches() | self.drop_dead()):
                     break
             if self.prove_bounds():
-                self.drop_dead()
+                self.cleanup()
             return
-        if self.rotate():
+        for _ in range(16):                     # every loop, one at a time
+            if not self.rotate():
+                break
             self.cleanup()
         self.invariant = self.recursion_invariants()
         self.self_inline()
@@ -235,7 +237,7 @@ class Lowered:
             if not (self.fold_branches() | self.drop_dead()):
                 break
         if self.prove_bounds():
-            self.drop_dead()
+            self.cleanup()
 
     def borrowable(self):
         """Positions (in param_regs) of the sequence parameters this function only reads: the caller
@@ -1240,6 +1242,19 @@ class Lowered:
                 st |= {('len', a[0], a[1]), ('nn', a[0])}
             elif nm == 'LINT' and isinstance(a[1], int) and a[1] >= 0 and self.K.get(a[0]) == F.I:
                 st.add(('nn', a[0]))
+                if a[1] == 1:
+                    st.add(('one', a[0]))
+                if a[1] == 0:
+                    st.add(('zero', a[0]))
+            elif nm == 'SUB' and a[0] not in (a[1], a[2]) and ('one', a[2]) in old:
+                st.add(('pred', a[0], a[1]))             # a[0] = a[1] - 1
+            elif nm == 'RANGE' and a[0] not in a[1:] and ('one', a[3]) in old:
+                # lo .. hi by 1: every item lies in lo .. hi
+                if ('nn', a[1]) in old:
+                    st.add(('rnn', a[0]))
+                if ('zero', a[1]) in old:
+                    st.add(('rz', a[0]))                 # 0 .. hi by 1: item i is i
+                st.add(('rhi', a[0], a[2]))
             elif nm == 'MOVE' and a[0] != a[1]:
                 d, x = a
                 for f in old:
@@ -1249,6 +1264,17 @@ class Lowered:
                 st.add(('nn', a[0]))
             elif nm in ('IDX', 'IDXU') and a[0] not in (a[1], a[2]):
                 st |= {('in', a[2], a[1]), ('nn', a[2])}
+                if self.K.get(a[1]) == F.RNG:
+                    # an item of lo .. len(xs) - 1 by 1, lo >= 0: an index of xs
+                    if ('rnn', a[1]) in old:
+                        st.add(('nn', a[0]))
+                        for f in old:
+                            if f[0] == 'rhi' and f[1] == a[1]:
+                                for g in old:
+                                    if g[0] == 'pred' and g[1] == f[2]:
+                                        for h in old:
+                                            if h[0] == 'len' and h[1] == g[2]:
+                                                st.add(('in', a[0], h[2]))
             elif nm == 'IDXC':
                 st |= {('in', a[1], a[0]), ('nn', a[1])}
             elif nm in ('SETX', 'PUSH'):
@@ -1293,7 +1319,11 @@ class Lowered:
         for k, i in enumerate(code):
             if IN[k] is None:
                 continue
-            if i.name == 'IDX' and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
+            if (i.name in ('IDX', 'IDXU') and ('rz', i.a[1]) in IN[k] and ('in', i.a[2], i.a[1]) in IN[k]
+                    and not ({i.a[1], i.a[2]} & self.flagged)):
+                code[k] = Ins('MOVE', [i.a[0], i.a[2]])       # item i of 0 .. hi by 1, in bounds: i
+                changed = True
+            elif i.name == 'IDX' and ('in', i.a[2], i.a[1]) in IN[k] and not ({i.a[1], i.a[2]} & self.flagged):
                 code[k] = Ins('IDXU', list(i.a), i.safe, i.mask)
                 changed = True
             elif i.name == 'IDXC' and ('in', i.a[1], i.a[0]) in IN[k]:

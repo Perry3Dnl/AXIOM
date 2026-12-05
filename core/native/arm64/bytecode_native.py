@@ -397,8 +397,12 @@ class Compiler:
                   and not any(r >= g.nparams for r in g.need_def)
                   and all(scalar_kind(k) for k in kinds_of(g).values())
                   and all(e['name'] in SUPPORTED for at, e, a in g.ins))
-            if ok and g.index in alloc:
-                return 'mark' if not arena_value(g.ret) else False
+            # one that makes lists or tables too: its objects are counted and freed like any other
+            # (lowering.ownership), so its body can stand in the caller's code. With a result holding
+            # none, its lists die where it would have returned ('mark': lowering.arena_marks proves
+            # appends in place from that)
+            if ok and g.index in alloc and not arena_value(g.ret):
+                return 'mark'
             return ok
         for i in todo:
             self.funcs[i] = Function(self.by_index[i], self.consts, self.by_index, self.names, inline_ok, sccs)
@@ -776,6 +780,7 @@ class Compiler:
             c.mark(f'f{f.index}-self')
         else:
             c.mark(f'f{f.index}')
+            self.early_exit(fn)
         c.sp_sub(fn.frame)
         c.emit(0xEB20601F | (FLOOR << 16) | (31 << 5))   # cmp sp, x28 (extended register: 31 is sp)
         c.branch('beyond', 'cond', LO)
@@ -815,6 +820,102 @@ class Compiler:
                         c.mov(9, 1); self.commit(fn, fn.flag[w], 9)
         if fn.low.resume:
             self.resume_entry(fn)
+
+    def early_exit(self, fn):
+        """A function that starts by comparing a parameter with a literal and on one side returns a
+        parameter or a literal at once (a recursion's base case: n < 2 ? n) does that test first, on
+        the argument registers, before it makes its frame: that path then costs a compare, a branch,
+        a move and the return. The body repeats the test (it is the same code as before)."""
+        code, S, K = fn.code, fn.slots, fn.K
+        if fn.loopstack or fn.low.resume or fn.flag or len(fn.params) > 8:
+            return
+        argpos = {}
+        for r in fn.low.param_regs:
+            if len(S[r]) == 1 and K.get(r) in (F.I, F.B):
+                argpos[r] = fn.params.index(S[r][0])
+        consts = {}
+        k = 0
+        while k < len(code) and code[k].name in ('LINT', 'LBOOL') and code[k].a[0] not in argpos:
+            consts[code[k].a[0]] = int(code[k].a[1])
+            k += 1
+        if k + 1 >= len(code) or code[k].name not in ('LT', 'LE', 'EQ') or code[k + 1].name not in ('JF', 'JT'):
+            return
+        cmp, jmp = code[k], code[k + 1]
+        b, x, y = cmp.a
+        if jmp.a[0] != b or b in argpos or not ({x, y} <= set(argpos) | set(consts)) or not ({x, y} & set(argpos)):
+            return
+        cond = {'LT': LT, 'LE': LE, 'EQ': EQ}[cmp.name]
+        if x not in argpos:                               # k < p is p > k
+            x, y, cond = y, x, {LT: GT, LE: GE, EQ: EQ}[cond]
+        if y in consts and not (F.INT64_MIN <= consts[y] <= F.INT64_MAX):
+            return
+
+        def value(at):
+            """What the path from `at` returns, if it only moves parameters and literals: ('p', i) |
+            ('k', v), else None."""
+            known = dict(consts)
+            env = {}
+            for _ in range(8):
+                if at >= len(code):
+                    return None
+                i = code[at]
+                if i.name in ('LINT', 'LBOOL') and i.a[0] not in argpos:
+                    known[i.a[0]] = int(i.a[1]); env.pop(i.a[0], None); at += 1
+                elif i.name == 'MOVE' and i.a[0] not in argpos and len(S[i.a[0]]) == 1:
+                    src = i.a[1]
+                    if src in env:
+                        env[i.a[0]] = env[src]
+                    elif src in argpos:
+                        env[i.a[0]] = ('p', argpos[src])
+                    elif src in known:
+                        env[i.a[0]] = ('k', known[src])
+                    else:
+                        return None
+                    at += 1
+                elif i.name == 'JMP':
+                    at = i.a[0]
+                elif i.name == 'RET':
+                    rs = i.a[0]
+                    if len(rs) != 1 or len(S[rs[0]]) != 1:
+                        return None
+                    r = rs[0]
+                    if r in env:
+                        return env[r]
+                    if r in argpos:
+                        return ('p', argpos[r])
+                    if r in known and F.INT64_MIN <= known[r] <= F.INT64_MAX:
+                        return ('k', known[r])
+                    return None
+                else:
+                    return None
+            return None
+        # the side of the jump that returns at once
+        taken, fall = jmp.a[1], k + 2
+        exit_on_true = None
+        for side, where in ((jmp.name == 'JT', taken), (jmp.name != 'JT', fall)):
+            v = value(where)
+            if v is not None:
+                exit_on_true, out = side, v
+                break
+        if exit_on_true is None:
+            return
+        c = self.c
+        inverse = {LT: GE, LE: GT, EQ: NE, GT: LE, GE: LT}
+        xr = argpos[x]
+        if y in argpos:
+            c.cmp(xr, argpos[y])
+        elif 0 <= consts[y] < 4096:
+            c.cmp_i(xr, consts[y])
+        else:
+            c.mov(9, consts[y]); c.cmp(xr, 9)
+        body = self.label('frame')
+        c.branch(body, 'cond', inverse[cond] if exit_on_true else cond)
+        if out[0] == 'p':
+            c.mov_r(0, out[1])
+        else:
+            c.mov(0, out[1])
+        c.emit(0xD65F03C0)                                # ret
+        c.mark(body)
 
     def resume_entry(self, fn):
         """The second entry: the same frame, the values live at the loop's start from the caller."""
