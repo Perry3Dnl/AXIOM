@@ -83,10 +83,10 @@ class NativeTests(unittest.TestCase):
         m.call("axiom:ui_touch",76,97); self.assertEqual(m.get(2),8)
     def test_checked_arithmetic_failures_and_exact_results(self):
         template="ui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = %s\n"
-        for expr,expected in (("9*7+3",66),("fold(0,0..9,(a,i) -> a+i)",45),("23//5",4),("23%5",3),("shr(64,3)",8),("-7",-7)):
+        for expr,expected in (("9*7+3",66),("fold(0,0..9,(a,i) -> a+i)",45),("23//5",4),("23%5",3),("shr(64,3)",8),("shr(1,64)",0),("shr(0-8,70)",-1),("-7",-7)):
             m=Machine(template%expr); result=m.call("axiom:ui_frame"); self.assertFalse(m.fault,expr)
             self.assertEqual(result,expected&((1<<64)-1),expr)
-        for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-1)//2","shr(1,64)","native_set(32,0)","native_fill(159,0,2,1,0)"):
+        for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-1)//2","shr(1,0-1)","native_set(32,0)","native_fill(159,0,2,1,0)"):
             m=Machine(template%expr); m.call("axiom:ui_frame"); self.assertTrue(m.fault,expr)
             self.assertEqual(len(m.logs),1,expr); prio,tag,msg=m.logs[0]
             self.assertEqual((prio,tag),(6,"AXIOM")); self.assertRegex(msg,r"^AXIOM native fault \d+ \(direct.py line \d+",expr)
