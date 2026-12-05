@@ -33,7 +33,7 @@ wsW0() = 2097152
 wsD0() = 3356664
 # Masses in mg per 1-litre packet (wood from the scene). Walls are fixed (inverse mass 0).
 # Weight always uses the packet's own mass. Inertia is computed per tick (wsInertia, below).
-wsMassG(sc, ph:N) = ph ? 0 -> 1225 | 1 -> 1025000 | 2 -> sc.mw | _ -> 0
+export wsMassG(sc:WsScene, ph:N) : N = ph ? 0 -> 1225 | 1 -> 1025000 | 2 -> sc.mw | _ -> 0
 # Packets of phase 0 and 1 are fluids (free packets); wood is a rigid body; walls are fixed.
 wsFluid(ph:N) = ph <= 1
 
@@ -48,12 +48,18 @@ wsClamp(v:I, lo:I, hi:I) = v < lo ? true -> lo | false -> (v > hi ? true -> hi |
 # A packet at lattice cell (c, r): centre (4096c + 2048, 4096r + 2048).
 wsAt(c:I) = 4096 * c + 2048
 
+# Types of the exported entry points (water.solver as a module).
+export WsPacket = {ph:N, x:I, y:I}
+export WsBounds = {c:I, den:I, num:I, dl:I, lam:I, g:I, p:I, wp:I, visc:I}
+export WsScene = {ph:Seq[N], xw:I, zz:N, ca:N, g:N, mw:N, psi:Seq[I], wa:N, wn:N, qx:Seq[I], qy:Seq[I], x0:Seq[I], y0:Seq[I]}
+export WsState = {x:Seq[I], y:Seq[I], u:Seq[I], v:Seq[I], l:Seq[I], rest:Seq[I], nc:Seq[I], awake:N, moved:I, pairs:N, inval:N, b:WsBounds}
+
 # Box of `cols` columns, walls `rows` high, two layers thick on floor and sides.
-wsWalls(cols:I, rows:I) =
+export wsWalls(cols:I, rows:I) : Seq[WsPacket] =
   [{ph: 3, x: wsAt(c), y: wsAt(r)} | r <- [-1, -2], c <- -2..cols + 1] ++
   [{ph: 3, x: wsAt(c), y: wsAt(r)} | r <- 0..rows - 1, c <- [-1, -2, cols, cols + 1]]
 
-wsBlock(ph:N, c0:I, r0:I, w:I, h:I) =
+export wsBlock(ph:N, c0:I, r0:I, w:I, h:I) : Seq[WsPacket] =
   [{ph: ph, x: wsAt(c), y: wsAt(r)} | r <- r0..r0 + h - 1, c <- c0..c0 + w - 1]
 
 # Akinci boundary weight: a wall sample counts as 64 * d0 / (its density among wall samples),
@@ -75,7 +81,7 @@ wsJit(ph:N, i:N, k:N) = ph >= 2 ? true -> 0 | false -> (i * 2654435761 + k * 405
 # mw: wood mass in mg per packet.
 wsScene(ps) = wsSceneP(ps, wsRest(), 2, 128, 400000)
 wsSceneZ(ps, zz:N) = wsSceneP(ps, zz, 2, 128, 400000)
-wsSceneP(ps, zz:N, ca:N, g:N, mw:N) =
+export wsSceneP(ps:Seq[WsPacket], zz:N, ca:N, g:N, mw:N) : WsScene !Div0 !Oob !Range =
   n = len(ps);
   wood = [i | i <- 0..n - 1, ps[i].ph == 2];
   wa = len(wood) > 0 ? true -> wood[0] | false -> 0;
@@ -87,7 +93,7 @@ wsSceneP(ps, zz:N, ca:N, g:N, mw:N) =
    qx: [ps[i].x - cx | i <- wood], qy: [ps[i].y - cy | i <- wood],
    x0: [ps[i].x + wsJit(sc0ph(ps, i), i, 1) | i <- 0..n - 1], y0: [ps[i].y + wsJit(sc0ph(ps, i), i, 2) | i <- 0..n - 1]}
 
-wsStart(sc) = {x: sc.x0, y: sc.y0, u: [0 | p <- sc.ph], v: [0 | p <- sc.ph], l: [0 | p <- sc.ph],
+export wsStart(sc:WsScene) : WsState = {x: sc.x0, y: sc.y0, u: [0 | p <- sc.ph], v: [0 | p <- sc.ph], l: [0 | p <- sc.ph],
                rest: [0 | p <- sc.ph], nc: [0 | p <- sc.ph], awake: len([p | p <- sc.ph, p != 3]),
                moved: 0, pairs: 0, inval: 0, b: wsB0()}
 
@@ -269,16 +275,19 @@ wsRest() = 24
 wsAny(xs:Seq[I]) = fold(0, xs, (a, x) -> x > a ? true -> x | false -> a)
 
 # ---- one tick ----------------------------------------------------------------------------------
-wsTick(sc, k:N, st) =
+export wsTick(sc:WsScene, k:N, st:WsState) : WsState !Div0 !Oob !Range =
   st.awake == 0 ? true -> {x: st.x, y: st.y, u: st.u, v: st.v, l: st.l, rest: st.rest, nc: st.nc, awake: 0,
                            moved: 0, pairs: 0, inval: 0, b: st.b}
   | false -> wsTickAwake(sc, k, st)
+# Experimental (not the baseline until its physical invariants are checked): wsTick, then the exchange
+# rule below on every awake tick.
+export wsTickSwap(sc:WsScene, k:N, st:WsState) : WsState !Div0 !Oob !Range = st.awake == 0 ? true -> wsTick(sc, k, st) | false -> wsExchange(sc, wsTickAwake(sc, k, st))
 
 # Warm-start invalidation: a packet whose neighbour count changed by more than this since last tick
 # (or that has no neighbour) starts the tick with no kept pressure.
 wsTopo() = 2
 
-wsTickAwake(sc, k:N, st) =
+export wsTickAwake(sc:WsScene, k:N, st:WsState) : WsState !Div0 !Oob !Range =
   n = len(sc.ph); tr = sc.zz == 0 ? true -> 1000000000 | false -> sc.zz; wa = sc.wa; wn = sc.wn;
   aw = [sc.ph[i] != 3 and st.rest[i] < tr ? true -> 1 | false -> 0 | i <- 0..n - 1];
   sx = [st.x[i] + st.u[i] | i <- 0..n - 1];
@@ -351,3 +360,32 @@ wsDensity(sc, x:Seq[I], y:Seq[I]) =
   nb = wsNb(sc, mob, x, y);
   [mob[i] == 0 ? true -> 0 | false -> wsW0() + sum([wsTrunc(sc.psi[p.j] * p.w, 64) | p <- [wsPair(x, y, i, j) | j <- nb[i]]])
    | i <- 0..n - 1]
+
+# ---- exchange (experimental, wsTickSwap only) --------------------------------------------------------
+# A fluid packet that has been quiet for wsSwapRest() ticks under a heavier fluid packet trades places
+# with it. Packets have equal volumes, so the occupied positions, and so the density field, are
+# unchanged; each keeps its own velocity, the kept pressure and neighbour count stay with the position.
+export wsSwapRest() : N = 12
+wsUp(sc, x:Seq[I], y:Seq[I], i:N, nbi) =
+  mi = wsMassG(sc, sc.ph[i]);
+  fold({j: 0 - 1, d: 1000000000}, nbi, (a, j) -> (
+    dx = wsAbs(x[j] - x[i]); dy = y[j] - y[i];
+    sc.ph[j] <= 1 and wsMassG(sc, sc.ph[j]) > mi and dy > 0 and dx < dy and dx * dx + dy * dy < 6144 * 6144 and dx < a.d
+      ? true -> {j: j, d: dx} | false -> a)).j
+wsPerm(sw:Seq[I], a:Seq[I]) = [i < len(sw) and sw[i] >= 0 and sw[i] < len(a) ? true -> a[sw[i] as N] | false -> a[i] | i <- 0..len(a) - 1]
+export wsExchange(sc:WsScene, s:WsState) : WsState !Oob !Range = wsExchangeR(sc, s, wsSwapRest())
+# The same with the quiet threshold rr as a parameter (threshold sensitivity checks).
+export wsExchangeR(sc:WsScene, s:WsState, rr:N) : WsState !Oob !Range =
+  n = len(sc.ph); tr = sc.zz == 0 ? true -> 1000000000 | false -> sc.zz;
+  cand = [sc.ph[i] <= 1 and s.rest[i] >= rr and s.rest[i] < tr ? true -> 1 | false -> 0 | i <- 0..n - 1];
+  nb = wsNb(sc, cand, s.x, s.y);
+  up = [cand[i] == 1 ? true -> wsUp(sc, s.x, s.y, i, nb[i]) | false -> 0 - 1 | i <- 0..n - 1];
+  sel0 = [i | i <- 0..n - 1, up[i] >= 0];
+  claim = scatter([0 | i <- 0..n - 1], sel0, (t, i) -> [up[i as N] as N], (a, i) -> a + 1);
+  sel = [i | i <- sel0, claim[up[i as N] as N] == 1, claim[i as N] == 0, up[up[i as N] as N] < 0];
+  sw1 = scatter([0 - 1 | i <- 0..n - 1], sel, (t, i) -> [i as N], (a, i) -> up[i as N]);
+  sw = scatter(sw1, sel, (t, i) -> [up[i as N] as N], (a, i) -> i);
+  len(sel) == 0 ? true -> s | false -> (
+    rest = [i < len(sw) and sw[i] >= 0 ? true -> 0 | false -> s.rest[i] | i <- 0..n - 1];
+    {x: wsPerm(sw, s.x), y: wsPerm(sw, s.y), u: s.u, v: s.v, l: wsPerm(sw, s.l), rest: rest, nc: wsPerm(sw, s.nc),
+     awake: len([i | i <- 0..n - 1, sc.ph[i] != 3 and rest[i] < tr]), moved: s.moved, pairs: s.pairs, inval: s.inval, b: s.b})

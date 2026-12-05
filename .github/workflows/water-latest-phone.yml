@@ -1,0 +1,134 @@
+name: AXIOM Water Boats phone (newest solver, Claude)
+on:
+  push:
+    branches: ['claude/water-phone-latest']
+    paths:
+      - 'ui/apps/water-latest/**'
+      - 'core/physics/water/native.axc'
+      - '.github/workflows/water-latest-phone.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: water-latest-phone-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify emitted ARM64 instructions and build the native library
+        run: |
+          python3 core/native/android/direct.py ui/apps/water-latest/phone.axc --source-prefix core/physics/water/native.axc --buffer-words 400000 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package native app without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore native-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks ui/apps/water-latest/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-native.apk
+          sha256sum axiom-native.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-native-android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-native --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-native.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-native -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > native-emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82
+              adb shell getprop ro.product.cpu.abilist | tee native-abis.txt
+              grep -F arm64-v8a native-abis.txt
+              exit 0
+            fi
+            sleep 2
+          done
+          cat native-emulator.log
+          exit 1
+      - name: Exercise the emitted ARM64 app on Android
+        timeout-minutes: 8
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-native.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.waterlatest/android.app.NativeActivity || echo 'am start did not complete'
+          sleep 4
+          adb exec-out screencap -p > water-before.png
+          # Map the logical RESET button to the centered integer-scaled frame.
+          read X Y < <(adb shell wm size | tail -1 | tr -d '\r' | awk '{split($NF,a,"x"); print a[1],a[2]}')
+          SCALE=$(( X/512 < Y/896 ? X/512 : Y/896 ))
+          test "$SCALE" -ge 1
+          adb shell input tap $(( (X-512*SCALE)/2+410*SCALE )) $(( (Y-896*SCALE)/2+20*SCALE ))
+          sleep 2
+          adb exec-out screencap -p > water-reset.png
+          adb shell input tap $(( (X-512*SCALE)/2+380*SCALE )) $(( (Y-896*SCALE)/2+70*SCALE ))
+          adb shell input swipe $(( (X-512*SCALE)/2+124*SCALE )) $(( (Y-896*SCALE)/2+460*SCALE )) $(( (X-512*SCALE)/2+300*SCALE )) $(( (Y-896*SCALE)/2+380*SCALE )) 600
+          sleep 2
+          adb exec-out screencap -p > water-drag.png
+          adb shell input tap $(( (X-512*SCALE)/2+256*SCALE )) $(( (Y-896*SCALE)/2+650*SCALE ))
+          adb exec-out screencap -p > water-push.png
+          sleep 3
+          adb shell pidof nl.perry3d.axiom.waterlatest
+          adb exec-out screencap -p > water-after.png
+          ! adb logcat -d -s AXIOM:E | grep -q 'native fault'
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > native-logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' native-logcat.txt | tail -200 || true
+          timeout 10 adb exec-out screencap -p > native-final.png || true
+          timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-water-latest-android
+          retention-days: 2
+          path: |
+            axiom-native.apk
+            native-*.txt
+            native-*.png
+            native-emulator.log
+            water-*.png
+  publish:
+    # A direct public download of the exact APK that just passed the emulator checks.
+    needs: native
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.ref == 'refs/heads/claude/water-phone-latest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-water-boats-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-water-latest-android
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-native.apk release/AXIOM-Water-Boats.apk
+          (cd release && sha256sum AXIOM-Water-Boats.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Water Boats: the newest native constraint water solver (PR #111) compiled directly to ARM64, with no interpreter, generated C, Java or DEX. 20 x 12 water packets, one trapped air bubble, a light boat hull (7 samples, 300 g each) and a log (3 samples, 600 g each). Four pressure rounds per tick.
+          Drag the boat or the log with a finger: it is held where you put it and pushes the water aside. Let go and it keeps the finger's speed. Tap water to push it down. BUBBLE ON/OFF switches the experimental swap rule that lets trapped air out (off by default). RESET rebuilds the scene and keeps the switch.
+          F = frames per second, U = physics milliseconds per tick, A = awake packets, E = neighbour-list overflows this tick. Water that has fallen asleep is drawn dark blue.
+          Install on an Android 9+ ARM64 phone. It is a separate app from the other water and buoyancy previews. This preview uses a temporary signing key: uninstall it before installing a newer build.
+          Built and checked in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/AXIOM-Water-Boats.apk release/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release/NOTES.md
+          else
+            gh release create "$TAG" release/AXIOM-Water-Boats.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AXIOM Water Boats preview" --prerelease --notes-file release/NOTES.md
+          fi
