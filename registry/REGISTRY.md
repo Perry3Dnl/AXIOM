@@ -92,6 +92,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 80 | DHSERVE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 | 81 | DHANSWER | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 | 83 | ISQRT | `rr` | arithmetic | provisional (claude/project-thread-ipvbil) | tested |
+| 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -165,6 +166,7 @@ User-named failures are numbered from 16.
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
+| `run_program(path, input, steps, cells)` | !Deny !Io !Range !Parse @File (runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}) |
 | `http(method, url, headers, body[, timeoutMs])` | !Deny !Io !Range !Parse @Net (the same as dhmp_request) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
@@ -201,6 +203,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72`
+`f61c492a6da8faac8a3f85e73dbbefaeb02c8e1dfa5fc295f39ab0da9be15f4d`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

@@ -1,0 +1,3 @@
+# Child: an unhandled failure of its own.
+check(n:N) = need n > 10 !TooSmall; n
+main = >Out enc(Dec, check(3))

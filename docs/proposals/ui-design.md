@@ -22,7 +22,7 @@ its own APK. Small changes found while building, kept in the theme syntax:
 - One line per field, so two axes can never both set a field; combinations are written as a match.
 - A `switch` reserves the room of its largest case, and a number reserves room for its largest value, so a
   state change never moves the layout. Run-time axes may change only the look.
-- `canvas` elements, scrolling by drag, text input and TalkBack are not built yet (see the README).
+- Sliders drag and the screen scrolls by drag (added after Perry's phone test). `canvas` elements, text input and TalkBack are not built yet (see the README).
 
 ## 0. Why not CSS
 

@@ -83,6 +83,7 @@ OPS = {
     'DHSERVE': (80, 'rr'),
     'DHANSWER': (81, 'rrrrrr'),
     'ISQRT': (83, 'rr'),
+    'RUN': (84, 'rrrrr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -97,7 +98,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'f61c492a6da8faac8a3f85e73dbbefaeb02c8e1dfa5fc295f39ab0da9be15f4d'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -139,6 +140,7 @@ BUILTINS = frozenset({
     'even',
     'fold',
     'grow',
+    'run_program',
     'http',
     'len',
     'mbox_open',
@@ -180,6 +182,7 @@ BUILTIN_SIGS = {
     'even': ('even(n:I) : B', (), (), ''),
     'fold': ('fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S', (), (), ''),
     'grow': ('grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]', ('Bound',), (), 'until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list'),
+    'run_program': ('run_program(path, input, steps, cells)', ('Deny', 'Io', 'Range', 'Parse'), ('@File',), 'runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}'),
     'http': ('http(method, url, headers, body[, timeoutMs])', ('Deny', 'Io', 'Range', 'Parse'), ('@Net',), 'the same as dhmp_request'),
     'len': ('len(xs:Seq[T]) : N', (), (), ''),
     'mbox_open': ('mbox_open(role:N, size:N, schema:Bytes, corr:N) : N', ('Deny', 'Range', 'Io'), ('@Relay',), ''),

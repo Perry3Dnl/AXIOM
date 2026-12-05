@@ -7,7 +7,7 @@ target 360u x 640u
 check width 320u..1440u font 1.0, 1.5, 2.0
 
 state
-  page     0..4 = 0
+  page     0..5 = 0
   count    0..9999 = 0
   agree    0..1 = 0
   wifi     0..1 = 1
@@ -30,6 +30,7 @@ screen
         Button theme.button(tone: page ? 2 -> primary | _ -> ghost) "TOGGLES" on: page = 2
         Button theme.button(tone: page ? 3 -> primary | _ -> ghost) "LAYOUT" on: page = 3
         Button theme.button(tone: page ? 4 -> primary | _ -> ghost) "COLOR" on: page = 4
+        Button theme.button(tone: page ? 5 -> primary | _ -> ghost) "LIST" on: page = 5
       switch page
         0
           column theme.card gap: space.s
@@ -91,6 +92,39 @@ screen
             row gap: space.s overflow: wrap
               Button theme.button(tone: ghost) "COLDER" on: temp = max(temp - 10, 0)
               Button theme.button(tone: ghost) "WARMER" on: temp = min(temp + 10, 100)
+        5
+          column theme.card gap: space.s
+            Text "LIST ROW 1: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 2: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 3: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 4: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 5: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 6: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 7: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 8: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 9: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 10: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 11: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 12: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 13: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 14: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 15: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 16: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 17: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 18: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 19: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 20: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 21: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 22: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 23: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 24: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 25: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 26: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 27: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 28: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 29: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Text "LIST ROW 30: DRAG UP AND DOWN TO SCROLL" overflow: ellipsis
+            Button "BACK TO TOP" on: page = 0
       Overlay open: dialog == 1
         column theme.card gap: space.m inset: space.l
           Text theme.title "DIALOG"

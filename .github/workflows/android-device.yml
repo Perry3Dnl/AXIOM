@@ -1,0 +1,72 @@
+name: AXIOM device interface on Android
+# On demand only: a dispatch, or the 'device' label on a PR. Unit checks run locally
+# (python3 -m unittest discover -s core/native/android).
+on:
+  pull_request:
+    types: [labeled, synchronize]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-device-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  device:
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'device') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'device'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unicorn checks and the device demo library
+        run: |
+          python3 -m pip install unicorn==2.1.2
+          python3 -m unittest discover -s core/native/android -p 'test_*.py'
+          python3 core/native/android/direct.py ui/apps/device/device.axc -o build/libaxiom_native.so \
+            --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.device --label "AXIOM Device" --debuggable
+          cat build/AndroidManifest.xml
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-device.apk ci.jks build/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-device.apk
+      - name: Boot Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82; adb shell settings put system accelerometer_rotation 1; exit 0
+            fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Sensors, rotation and files on the emulator
+        timeout-minutes: 8
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-device.apk
+          ui/apps/device/check_emulator.sh
+      - name: Diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > logcat.txt || true
+          grep -iE 'axiom|linker|NativeActivity|FATAL|sensor' logcat.txt | tail -150 || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: axiom-device-diagnostics
+          retention-days: 2
+          path: |
+            logcat.txt
+            emulator.log

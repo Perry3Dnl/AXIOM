@@ -1,0 +1,2 @@
+# Child: far more memory than it is given.
+main = xs = [i * i | i <- 0..200000]; >Out enc(Dec, len(xs)) ++ "\n"

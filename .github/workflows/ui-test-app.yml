@@ -1,6 +1,7 @@
 name: AXIOM UI test app
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'ui/axui/**'
       - 'ui/apps/**'
@@ -9,13 +10,36 @@ on:
       - 'ui/platforms/android-native/package.sh'
       - '.github/workflows/ui-test-app.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: replace the public preview release with this run's APK
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: ui-test-app-${{ github.ref }}
+  group: ui-test-app-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: UI compiler checks, then the emitted ARM64 code in Unicorn
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          timeout 600 python3 -m unittest discover -s ui/axui/tests -v
+          python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
+          python3 core/native/android/direct.py build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
   app:
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -71,10 +95,10 @@ jobs:
           grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' ui-logcat.txt | tail -200 || true
           timeout 10 adb exec-out screencap -p > ui-final.png || true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-ui-test-app
-          retention-days: 14
+          retention-days: 2
           path: |
             axiom-ui-test.apk
             ui-test-*.png
@@ -86,7 +110,8 @@ jobs:
   publish:
     # A direct download of the exact APK that just passed the emulator checks (own tag; the UI Lab keeps its own).
     needs: app
-    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Public preview release: only from a dispatch with publish ticked.
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

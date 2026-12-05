@@ -56,6 +56,19 @@ before = shot(); tap('Checkbox "I AGREE"')
 accent = th.resolve('checkbox', {'value': 'on'}, 'rest', 'light')['fill']
 wait(lambda im: any(px(im, x + i, y + j) == accent for i in range(8) for j in range(h)), 'checkbox on')
 time.sleep(.5); shot().save('ui-test-toggles.png')
+# Drag the slider from its left end to its right end: the bar fills with the mark color.
+sx, sy, sw, sh = where('Slider'); ox, oy, s = geo
+mark = th.resolve('slider', {}, 'rest', 'light')['mark']
+adb('shell', 'input', 'swipe', str(ox + (sx + 2) * s), str(oy + (sy + sh // 2) * s), str(ox + (sx + sw + 20) * s), str(oy + (sy + sh // 2) * s), '600')
+wait(lambda im: any(px(im, sx + sw - 2, sy + j) == mark for j in range(sh)), 'slider dragged to the end')
+shot().save('ui-test-slider-drag.png')
+# Scroll the long list: the LIST tab moves up with the content.
+tap('Button "LIST"'); wait(fill_is('Button "LIST"', 'button', P), 'LIST tab active')
+lx, ly, lw, lh = where('Button "LIST"')
+adb('shell', 'input', 'swipe', str(ox + 90 * s), str(oy + 280 * s), str(ox + 90 * s), str(oy + 120 * s), '800')
+wait(lambda im: not fill_is('Button "LIST"', 'button', P)(im), 'list scrolled')
+shot().save('ui-test-scrolled.png')
+adb('shell', 'input', 'swipe', str(ox + 90 * s), str(oy + 40 * s), str(ox + 90 * s), str(oy + 300 * s), '400'); time.sleep(.8)
 tap('Button "LAYOUT"'); wait(fill_is('Button "LAYOUT"', 'button', P), 'LAYOUT tab active'); time.sleep(.5); shot().save('ui-test-layout.png')
 tap('Button "OPEN DIALOG"'); time.sleep(1); shot().save('ui-test-dialog.png'); tap('Button "CLOSE"'); time.sleep(.5)
 tap('Button "COLOR"'); wait(fill_is('Button "COLOR"', 'button', P), 'COLOR tab active')
@@ -67,4 +80,4 @@ subprocess.run(['timeout', '60', 'adb', 'shell', 'am', 'start', '-W', '-n', PKG 
 wait(fill_is('Button "TEXT"', 'button', P), 'restart shows the first page')
 logs = adb('logcat', '-d', '-b', 'crash').decode(errors='replace')
 assert PKG not in logs, logs
-print('PASS AXIOM UI test app on Android: tabs, buttons, checkbox, dialog, dark mode, restart; pixels match the theme')
+print('PASS AXIOM UI test app on Android: tabs, buttons, checkbox, slider drag, list scroll, dialog, dark mode, restart; pixels match the theme')
