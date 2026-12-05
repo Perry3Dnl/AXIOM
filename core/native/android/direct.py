@@ -36,6 +36,12 @@ POSTS,SECOND=944,952     # frames shown and start of the current second (main th
 # sequence number the render thread has handled. Only the newest position matters, so nothing queues.
 # (After the touch ring, which holds 16 x 24 bytes with --touch-events.)
 POINTER,GESTURES,MOVED,SEEN=960,968,976,984
+# Pointer queue rule shared with every backend (core/native/device/INTERFACE.md, "Pointer input"):
+# ACTIVE = a gesture is down (main thread only); LOST = the queue overflowed and the app has not
+# drained it yet (main sets, render swaps to 0); KINDS = one byte per queue entry (0 up, 1 cancel)
+# without --touch-events (with it, the entry's third word holds the action, 3 = cancel).
+ACTIVE,LOST,KINDS=992,1000,1008
+CAP=16                   # queue entries; normal events use CAP-1, one slot stays free for a cancel
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
@@ -274,14 +280,21 @@ def platform(c,uses=frozenset()):
     c.mov(12,4); c.op("and",12,11,12); c.branch(old,"zero",12)
     c.ld(12,9,SHOWN); swap(c,10,12,11); c.mov(12,3); c.op("and",11,11,12); c.st(11,9,SHOWN)
     c.mark(old); c.ld(0,9,SHOWN); c.emit(0xd65f03c0)
-    # Touch queue, main thread side: drop the touch when 16 are waiting.
+    # Pointer queue, main thread side: queue_touch(x, y, kind 0 up / 1 cancel). Normal events use
+    # CAP-1 entries. On overflow nothing queued is dropped: LOST is set and, if a gesture is down,
+    # a cancel goes into the reserved entry so that gesture is closed exactly once.
     c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
-    full=c.unique(); c.op("sub",13,11,12); c.cmpi(13,16); c.branch(full,"cond",10)
-    c.mov(12,15); c.op("and",13,11,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
+    over,push,done=c.unique(),c.unique(),c.unique(); c.op("sub",13,11,12); c.cmpi(13,CAP-1); c.branch(over,"cond",10)
+    c.mark(push); c.mov(12,CAP-1); c.op("and",13,11,12)
+    if not TOUCH_EVENTS: c.imm(14,9,KINDS); c.emit(0x38206800|(13<<16)|(14<<5)|2)  # strb w2,[x14,x13]
+    c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
     c.st(0,13,RING); c.st(1,13,RING+8)
     if TOUCH_EVENTS: c.st(2,13,RING+16)
-    c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10)
-    c.mark(full); c.emit(0xd65f03c0)
+    c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10); c.emit(0xd65f03c0)
+    c.mark(over); c.mov(14,1); c.imm(10,9,LOST); stlr(c,14,10)
+    c.ld(14,9,ACTIVE); c.branch(done,"zero",14); c.cmpi(13,CAP); c.branch(done,"cond",10)
+    c.st(31,9,ACTIVE); c.mov(2,3 if TOUCH_EVENTS else 1); c.branch(push)
+    c.mark(done); c.emit(0xd65f03c0)
     # One step of the render thread: apply queued touches, draw a frame, publish it.
     c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
     # The newest pointer position first (if it moved since the last step), then queued taps in order.
@@ -290,12 +303,19 @@ def platform(c,uses=frozenset()):
     c.emit(0x9340fc00|(32<<16)|(9<<5)|1)                                  # asr x1,x9,#32
     c.ld(2,19,GESTURES); c.call("axiom:ui_move"); c.mark(nomove)
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
-    c.mov(12,15); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.mov(12,CAP-1); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
     c.ld(0,13,RING); c.ld(1,13,RING+8)
-    if TOUCH_EVENTS: c.ld(2,13,RING+16)
-    c.call("axiom:ui_touch")
+    if TOUCH_EVENTS: c.ld(2,13,RING+16); c.call("axiom:ui_touch")
+    else:
+        c.mov(12,CAP-1); c.op("and",14,21,12); c.imm(15,19,KINDS); c.emit(0x38606800|(14<<16)|(15<<5)|22)  # ldrb w22,[x15,x14]
+        up,next_=c.unique(),c.unique(); c.branch(up,"zero",22)
+        c.call("axiom:ui_cancel"); c.branch(next_)
+        c.mark(up); c.call("axiom:ui_touch"); c.mark(next_)
     c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
-    c.mark(td); c.call("render"); c.call("publish"); c.leave()
+    # Drained: report a loss once, then the main thread accepts a new gesture again.
+    c.mark(td); c.imm(10,19,LOST); c.mov(9,0); swap(c,10,9,11); nolost=c.unique(); c.branch(nolost,"zero",11)
+    c.call("axiom:ui_lost"); c.mark(nolost)
+    c.call("render"); c.call("publish"); c.leave()
     # The render thread: a raw thread (no C library) that runs only AXIOM code and syscalls.
     # x28 = its generation; it exits when onCreate or destroy moves the generation on.
     # While paused it sleeps on the running word with futex.
@@ -361,18 +381,26 @@ def platform(c,uses=frozenset()):
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
     c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
-    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255)
-    if TOUCH_EVENTS:
-        c.op("and",0,0,9); c.reg(23,0); c.cmpi(0,3); c.branch(finish,"cond",8)
-    else:
-        # Action: 0 down, 1 up (a tap, queued for ui_touch), 2 move. Down and move update the pointer for ui_move.
-        c.op("and",23,0,9); c.cmpi(23,2); c.branch(finish,"cond",8)
+    # Action: 0 down, 1 up, 2 move, 3 cancel. A gesture is ACTIVE from down to up/cancel; while LOST
+    # (an overflow the app has not drained) no new gesture starts, and up/move/cancel of no gesture
+    # are ignored. With --touch-events every action is queued for ui_touch(x, y, action); without,
+    # up is queued for ui_touch, cancel for ui_cancel, and down/move update the pointer for ui_move.
+    c.ld(0,19,160); c.callint("AMotionEvent_getAction"); c.mov(9,255); c.op("and",23,0,9); c.cmpi(23,3); c.branch(finish,"cond",8)
+    c.mov(20,1); c.cmpi(23,0); notdown=c.unique(); c.branch(notdown,"cond",1)
+    c.imm(10,19,LOST); ldar(c,9,10); c.branch(finish,"nonzero",9); c.mov(9,1); c.st(9,19,ACTIVE); c.mark(notdown)
+    c.ld(9,19,ACTIVE); c.branch(finish,"zero",9)
+    if not TOUCH_EVENTS:
+        notcancel=c.unique(); c.cmpi(23,3); c.branch(notcancel,"cond",1)
+        c.mov(0,0); c.mov(1,0); c.mov(2,1); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.branch(finish)
+        c.mark(notcancel)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)
     c.ld(10,19,80); c.op("sub",22,22,10); c.op("sdiv",1,22,9)
     if TOUCH_EVENTS:
-        c.reg(2,23); c.call("queue_touch"); c.mov(20,1)
+        c.reg(2,23); c.call("queue_touch"); global_(c); keep=c.unique()
+        c.mov(9,1); c.op("and",9,23,9); c.branch(keep,"zero",9); c.st(31,19,ACTIVE); c.mark(keep)   # up (1) or cancel (3) ends it
+        c.mov(20,1)
     else:
         tap=c.unique(); c.cmpi(23,1); c.branch(tap,"cond",0)
         nodown=c.unique(); c.branch(nodown,"nonzero",23); c.ld(9,19,GESTURES); c.imm(9,9,1); c.st(9,19,GESTURES); c.mark(nodown)
@@ -380,7 +408,7 @@ def platform(c,uses=frozenset()):
         c.emit(0xd3607c2a)                                                    # lsl x10,x1,#32
         c.emit(0xaa0a0129); c.st(9,19,POINTER)                                # orr x9,x9,x10
         c.ld(10,19,MOVED); c.imm(10,10,1); c.imm(11,19,MOVED); stlr(c,10,11); c.mov(20,1); c.branch(finish)
-        c.mark(tap); c.call("queue_touch"); c.mov(20,1)
+        c.mark(tap); c.mov(2,0); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
     # Destroy: move the generation on and wake the render thread so that it exits.
@@ -439,6 +467,8 @@ class ScalarCompiler:
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         require("ui_move" not in self.defs or len(self.defs["ui_move"].params)==3,"ui_move(x,y,gesture) takes 3 values")
+        for name in ("ui_cancel","ui_lost"):
+            require(name not in self.defs or not self.defs[name].params,name+"() takes no values")
         self.graph={n:set() for n in self.defs}
         self.direct={n:set() for n in self.defs}    # device effects each function causes itself
         self.uses=frozenset()
@@ -628,8 +658,8 @@ class ScalarCompiler:
                 frame=align(self.slot,16); require(frame<4096,"native frame limit")
                 c.frame_close(start,frame)
             else: c.leave(4080)
-        if "ui_move" not in self.defs:                                     # optional entry: no drag handling
-            c.mark("axiom:ui_move"); c.mov(0,0); c.ret()
+        for name in ("ui_move","ui_cancel","ui_lost"):                        # optional entries
+            if name not in self.defs: c.mark("axiom:"+name); c.mov(0,0); c.ret()
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
             for child in self.graph[n]: walk(child,seen|{n})
