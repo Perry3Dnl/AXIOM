@@ -79,8 +79,10 @@ free for a cancel. On overflow the queued events are kept, `lost` is set, and a 
 only if a gesture is active; down, up and cancel are never dropped silently. A drain returns the
 events and `lost` and clears `lost`, after which a new down is accepted. With `scale` 0 (no
 drawable surface) presentation stops, no pointer events are delivered and state is kept.
-Android still has the older tap-only queue (it drops the newest tap when full); it moves to this
-rule together with drag events.
+Android follows it: entries `ui_touch(x, y)` (up), optional `ui_cancel()` (a gesture was cancelled
+by the system or by an overflow) and optional `ui_lost()` (called once after a drain that found
+the loss flag), next to `ui_move(x, y, gesture)` for the newest position (moves are coalesced:
+only the newest position is delivered). Up, move and cancel of no active gesture are ignored.
 
 ### Sensor kinds
 

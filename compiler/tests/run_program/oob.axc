@@ -1,0 +1,2 @@
+# Child: an unhandled built-in failure.
+main = >Out "before\n"; xs = [1, 2, 3]; >Out enc(Dec, xs[7])

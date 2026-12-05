@@ -138,11 +138,13 @@ class NativeTests(unittest.TestCase):
             if rnd.random()<.5: m.call("render_step"); self.assertTrue(indices())
             else: shown=m.call("take_frame"); self.assertEqual(shown,m.word(SHOWN)); self.assertFalse(indices())
         # Touches go through the queue and are applied by the render step, in order.
-        for _ in range(3): m.call("queue_touch",10,84)
+        for _ in range(3): m.call("queue_touch",10,84,0)
         self.assertEqual(m.get(1),0); m.call("render_step"); self.assertEqual(m.get(1),1)
-        for _ in range(17): m.call("queue_touch",10,84)          # one more than the queue holds
-        m.call("render_step"); self.assertEqual(m.get(1),1)    # 16 toggles applied, the 17th dropped
-        m.call("queue_touch",110,84); m.call("render_step"); self.assertEqual(m.get(2),2)
+        for _ in range(17): m.call("queue_touch",10,84,0)        # more than the queue holds
+        self.assertEqual(m.word(LOST),1)
+        m.call("render_step"); self.assertEqual(m.get(1),0)    # CAP-1 = 15 toggles applied, the rest lost
+        self.assertEqual(m.word(LOST),0)                       # drained: loss reported and cleared
+        m.call("queue_touch",110,84,0); m.call("render_step"); self.assertEqual(m.get(2),2)
         # Display: shortest frame interval -> Hz once a second; frames shown counted.
         m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("render_step")
         t=1000000000
@@ -430,9 +432,71 @@ class NativeTests(unittest.TestCase):
         pointer(37,-5,2,1); m.call("render_step")
         self.assertEqual([m.get(i) for i in (21,23,24)],[37,2,1]); self.assertEqual(m.get(22),(-5)&((1<<64)-1))
         m.call("render_step"); self.assertEqual(m.get(24),1)            # no new position: not called again
-        pointer(150,90,2,2); m.call("queue_touch",11,12); m.call("render_step")
+        pointer(150,90,2,2); m.call("queue_touch",11,12,0); m.call("render_step")
         self.assertEqual([m.get(i) for i in (21,22,24,20)],[150,90,2,11])
         m=Machine(APP); m.call("axiom:ui_init"); pointer(1,1,1,1); m.call("render_step"); self.assertFalse(m.fault)   # no ui_move: ignored
+    def test_pointer_queue_shared_overflow_rule(self):
+        """INTERFACE.md "Pointer input": CAP-1 normal entries, a reserved cancel, sticky loss."""
+        from unicorn.arm64_const import UC_ARM64_REG_S0
+        src=("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = native_set(1,native_get(1)+1)\n"
+             "ui_cancel() = native_set(2,native_get(2)+1)\nui_lost() = native_set(3,native_get(3)+1)\n"
+             "ui_move(x:I,y:I,g:I) = native_set(4,x)\n")
+        m=Machine(src); events=[]; finished=[]
+        def get_event(q,out,*_):
+            if not events: return 0xffffffff
+            m.uc.mem_write(out,struct.pack("<Q",0x77)); return 0
+        def coordinate(i):
+            def f(*_):
+                m.uc.reg_write(UC_ARM64_REG_S0,struct.unpack("<I",struct.pack("<f",float(events[0][i])))[0]); return 0
+            return f
+        def action(*_): return events[0][0]
+        def finish(q,e,handled,*_): finished.append((events.pop(0)[0],handled))
+        m.platform_stubs({"AInputQueue_getEvent":get_event,"AInputQueue_preDispatchEvent":lambda *a:0,
+            "AInputEvent_getType":lambda *a:2,"AMotionEvent_getAction":action,
+            "AMotionEvent_getX":coordinate(1),"AMotionEvent_getY":coordinate(2),"AInputQueue_finishEvent":finish})
+        m.uc.mem_write(m.state+8,struct.pack("<Q",0x55)); m.uc.mem_write(m.state+64,struct.pack("<QQQ",1,0,0))
+        def feed(*acts):
+            for a in acts: events.append((a,30,40))
+            m.call("input_callback"); self.assertFalse(m.fault)
+        counts=lambda: [m.get(i) for i in (1,2,3)]
+        feed(0,2,1); m.call("render_step"); self.assertEqual(counts(),[1,0,0]); self.assertEqual(m.get(4),30)
+        feed(1,2); m.call("render_step"); self.assertEqual(counts(),[1,0,0])          # up/move of no gesture
+        feed(0,3,1); m.call("render_step"); self.assertEqual(counts(),[1,1,0])        # system cancel, its up dropped
+        # 15 finished taps fill the normal entries; the next gesture overflows: kept, lost, one cancel.
+        feed(*[0,1]*15); feed(0,2,1); self.assertEqual(m.word(LOST),1)
+        feed(0,1)                                                                      # no new gesture while lost
+        m.call("render_step"); self.assertEqual(counts(),[16,2,1]); self.assertEqual(m.word(LOST),0)
+        feed(0,1); m.call("render_step"); self.assertEqual(counts(),[17,2,1])          # drained: accepted again
+        # Overflow with no gesture down: loss only, no cancel.
+        m.uc.mem_write(m.state+ACTIVE,bytes(8))
+        for _ in range(16): m.call("queue_touch",1,1,0)
+        m.call("render_step"); self.assertEqual(counts(),[32,2,2])
+        # No drawable surface (scale 0): no pointer events at all, but a cancel still closes a gesture.
+        feed(0); m.uc.mem_write(m.state+64,bytes(8)); feed(2,1); feed(3)
+        m.call("render_step"); self.assertEqual(counts(),[32,3,2])
+    def test_pointer_queue_overflow_rule_with_touch_events(self):
+        """The same rule with --touch-events: every action queued, the reserved cancel is action 3."""
+        from unicorn.arm64_const import UC_ARM64_REG_S0
+        src=("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I,a:I) = native_set(10+a,native_get(10+a)+1)\n"
+             "ui_lost() = native_set(3,native_get(3)+1)\n")
+        backend.TOUCH_EVENTS=True
+        try: m=Machine(src)
+        finally: backend.TOUCH_EVENTS=False
+        events=[]
+        def get_event(q,out,*_):
+            if not events: return 0xffffffff
+            m.uc.mem_write(out,struct.pack("<Q",0x77)); return 0
+        def coordinate(*_): m.uc.reg_write(UC_ARM64_REG_S0,struct.unpack("<I",struct.pack("<f",5.0))[0]); return 0
+        m.platform_stubs({"AInputQueue_getEvent":get_event,"AInputQueue_preDispatchEvent":lambda *a:0,
+            "AInputEvent_getType":lambda *a:2,"AMotionEvent_getAction":lambda *a:events[0],
+            "AMotionEvent_getX":coordinate,"AMotionEvent_getY":coordinate,
+            "AInputQueue_finishEvent":lambda *a:events.pop(0)})
+        m.uc.mem_write(m.state+8,struct.pack("<Q",0x55)); m.uc.mem_write(m.state+64,struct.pack("<QQQ",1,0,0))
+        def feed(*acts): events.extend(acts); m.call("input_callback"); self.assertFalse(m.fault)
+        counts=lambda: [m.get(i) for i in (10,11,12,13,3)]
+        feed(0,*[2]*20); self.assertEqual(m.word(LOST),1)      # down + 14 moves fit, then loss and one cancel
+        m.call("render_step"); self.assertEqual(counts(),[1,0,14,1,1]); self.assertEqual(m.word(LOST),0)
+        feed(1,0,1); m.call("render_step"); self.assertEqual(counts(),[2,1,14,1,1])   # stray up ignored
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',

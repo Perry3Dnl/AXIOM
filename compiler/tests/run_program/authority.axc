@@ -1,0 +1,8 @@
+# Child: which host services it has. Only In and Out.
+yn(b:B) = b ? true → "yes" | false → "no"
+main =
+  >Out "In " ++ yn(offers("In")) ++ " Out " ++ yn(offers("Out")) ++ " File " ++ yn(offers("File"))
+    ++ " Net " ++ yn(offers("Net")) ++ " Clock " ++ yn(offers("Clock")) ++ " Rnd " ++ yn(offers("Rnd"))
+    ++ " Relay " ++ yn(offers("Relay")) ++ " Scr " ++ yn(offers("Scr")) ++ "\n";
+  >Out (@File["echo.axc"] ? t → "file read!\n" | !Deny → "file !Deny\n" | !_ → "file other\n");
+  >Out (run_program("echo.axiom", "x\ny\n", 100, 1000) ? r → "nested ran!\n" | !Deny → "nested !Deny\n" | !_ → "nested other\n")

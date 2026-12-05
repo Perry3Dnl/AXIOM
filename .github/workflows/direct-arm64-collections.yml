@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: direct-arm64-collections-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   collections:
     runs-on: ubuntu-24.04-arm
