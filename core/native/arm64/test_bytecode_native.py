@@ -171,6 +171,11 @@ h(a:N) : N = g(a, a, 4) + g(3, 3, 3)''', 'h(7)', 1),
     ('range-index-lo', 'f(n:N) : I = (xs = [k * k - 50 | k <- 0..n]; a = fold(0, 0 .. len(xs) - 1, (s, i) -> s + xs[i]);\n'
                     '  b = fold(0, 2 .. len(xs) - 1, (s, i) -> s * 3 + xs[i] % 1000); a * 7 + b)', 'f(30)', 0),
     ('range-index-short', 'f(n:N) : I = (xs = [k | k <- 0..n]; fold(0, 3 .. len(xs) - 1, (s, i) -> s + xs[i]))', 'f(1)', 0),
+    # a function main calls takes main's values too, though native callers pass it only small ones
+    ('entry-range', 'g(a:I) : I = a * 2 + 1\nf(n:N) : I = fold(0, 0 .. n, (s, i) -> s + g(i % 3))', 'g(1099511627776)', 0),
+    # a sum kept below a mask stays in range across the loop and the calls: its multiply needs no check
+    ('mask-loop', 'sq(x:N) : N = x * x\nmix(a:N, b:N) : N = band(a * 31 + b, 1048575)\nrun(n:N) : N = fold(0, 0 .. n - 1, (s, i) -> mix(s, sq(i)))', 'run(5000)', 0),
+    ('logic-imm', 'f(n:I) : I = band(n, 255) + bor(n, 4096) + xor(n, -8) + band(n, 6148914691236517205) + bor(n, -1024) + band(n, 12345)', 'f(-987654321)', 0),
     # a base case tested before the frame: each comparison, each side, a literal or a parameter
     ('early-exit-fib', 'fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)', 'fib(20)', 0),
     ('early-exit-eq', 'g(n:N, a:I) : I = n == 0 ? true -> a | false -> g(n - 1, a * 3 % 1000003 - 5)', 'g(300, -7)', None),

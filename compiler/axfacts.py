@@ -785,14 +785,18 @@ def ijoin(a, b):
     return (min(a[0], b[0]), max(a[1], b[1]))
 
 
-def iwiden(old, new):
+def iwiden(old, new, steps=()):
     """Join, but a bound that moves jumps: a lower bound to 1, 0 or the int64 limit (the first of those
-    below it), an upper bound to the int64 limit. So every chain of widenings is short."""
+    below it), an upper bound to the int64 limit. So every chain of widenings is short. steps: the
+    function's literals (and their neighbours), sorted; a bound jumps to the nearest of those first
+    (an accumulator kept below a mask or modulus stays there), so a chain is at most that long."""
     if old is None or new is None:
         return new if old is None else old
     j = ijoin(old, new)
-    lo = old[0] if j[0] >= old[0] else max(t for t in (1, 0, INT64_MIN) if t <= j[0])
-    return (lo, old[1] if j[1] <= old[1] else INT64_MAX)
+    lo = old[0] if j[0] >= old[0] else max([t for t in (1, 0, INT64_MIN) if t <= j[0]] +
+                                           [t for t in steps if t <= j[0]])
+    hi = old[1] if j[1] <= old[1] else min([INT64_MAX] + [t for t in steps if t >= j[1]])
+    return (lo, hi)
 
 
 def coarse(r):
@@ -920,8 +924,12 @@ def jump_targets(ins):
 
 
 class Ranges:
-    def __init__(self, native, consts):
-        self.native, self.consts = native, consts
+    def __init__(self, native, consts, engine=True, entries=()):
+        """engine: the interpreter may enter any function with integer and Boolean parameters (the C
+        tier's library), so their parameter ranges keep only the sign. False for a whole program
+        compiled natively (bytecode_native), where only native code and the program's own entries
+        (`entries`: the functions code outside `native` calls) are entered."""
+        self.native, self.consts, self.engine = native, consts, engine
         self.by_index = {f.index: f for f in native}
         # calls of a function from itself do not reach it: one entered only by the engine and itself
         # (a plain recursion such as fib) starts from the whole range too
@@ -931,7 +939,7 @@ class Ranges:
             # calls gets the whole range. One that is also entered by the engine checks on entry that
             # its arguments lie in these ranges, and bails otherwise (see gen_wrapper).
             f.pr = [None] * sum(nslots(k) for k in f.params)
-            if f.index not in called:
+            if f.index not in called or f.index in entries:
                 f.pr = [x for k in f.params for x in slot_ranges(k)]
             f.rr = None                                         # result slot ranges
             f.folded, f.bigconst = fold_constants(f, jump_targets(f.ins))
@@ -940,6 +948,8 @@ class Ranges:
             # register pairs some comparison relates: the only order facts worth keeping (see close)
             f.cmp_pairs = {(a[1], a[2]) for at, e, a in f.ins if e['name'] in ('EQ', 'LT', 'LE')}
             f.cmp_pairs |= {(y, x) for x, y in f.cmp_pairs}
+            lits = {a[1] for at, e, a in f.ins if e['name'] == 'LINT' and isinstance(a[1], int)}
+            f.steps = sorted(t for v in lits for t in (v - 1, v, v + 1) if INT64_MIN <= t <= INT64_MAX)
 
     def run(self):
         for _ in range(200):
@@ -992,6 +1002,7 @@ class Ranges:
                 init[r] = [None] * nslots(k)     # unset: reading it bails, so no value to cover
         states = [None] * len(ins)
         facts = [None] * len(ins)  # Boolean register -> the comparison it holds, while its operands hold
+        heads = {}
         states[0] = init
         facts[0] = {}
         work = [0]
@@ -1003,8 +1014,14 @@ class Ranges:
 
         def grow_params(g, vals):
             nonlocal changed
-            new = [iwiden(o, v) for o, v in zip(g.pr, vals)]
-            if entered_by_engine(g):
+            # the first two growths join plainly (a value that settles in a turn or two keeps its
+            # bound); later ones widen, so the fixpoint is reached in few rounds
+            new = [ijoin(o, v) for o, v in zip(g.pr, vals)]
+            if new != g.pr:
+                g.grown = getattr(g, 'grown', 0) + 1
+                if g.grown > 2:
+                    new = [iwiden(o, v, g.steps) for o, v in zip(g.pr, vals)]
+            if self.engine and entered_by_engine(g):
                 new = [coarse(x) for x in new]
             if new != g.pr:
                 g.pr = new
@@ -1086,7 +1103,7 @@ class Ranges:
                 res = [FULL, (0, MAX_SEQ)]
             elif n == 'RET':
                 if not final:
-                    new = list(st[a[0]]) if f.rr is None else [iwiden(o, v) for o, v in zip(f.rr, st[a[0]])]
+                    new = list(st[a[0]]) if f.rr is None else [iwiden(o, v, f.steps) for o, v in zip(f.rr, st[a[0]])]
                     if new != f.rr:
                         f.rr = new
                         changed = True
@@ -1123,7 +1140,10 @@ class Ranges:
                     states[s], facts[s] = st2, self.close(f, st2, fa2)
                     work.append(s)
                 else:
-                    op = iwiden if s <= k else ijoin       # widen at loop heads only
+                    # widen at loop heads only, and only after two plain joins there (a value that
+                    # settles after a turn or two, such as one kept below a mask, keeps its bound)
+                    heads[s] = heads.get(s, 0) + (s <= k)
+                    op = (lambda o, v: iwiden(o, v, f.steps)) if s <= k and heads[s] > 2 else ijoin
                     merged = {r: [op(o, v) for o, v in zip(states[s][r], st2[r])] for r in states[s]}
                     mf = {b: c for b, c in facts[s].items() if b != 'rel' and fa2.get(b) == c}
                     # an order fact survives a merge when each side holds it or its ranges imply it

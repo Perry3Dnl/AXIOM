@@ -71,6 +71,29 @@ def nslots(k):
     return F.nslots(k)
 
 
+def logical_immediate(v):
+    """The (N, immr, imms) fields that make the 64-bit value v an AND/ORR/EOR immediate, or None: a
+    run of ones, rotated, repeated in every element of 2, 4, ..., 64 bits."""
+    v &= (1 << 64) - 1
+    if v in (0, (1 << 64) - 1):
+        return None
+    e = 64
+    while e > 2 and (v & ((1 << (e // 2)) - 1)) == (v >> (e // 2)) & ((1 << (e // 2)) - 1) \
+            and all(((v >> q) & ((1 << e) - 1)) == (v & ((1 << e) - 1)) for q in range(0, 64, e)):
+        e //= 2
+    while not all(((v >> q) & ((1 << e) - 1)) == (v & ((1 << e) - 1)) for q in range(0, 64, e)):
+        e *= 2
+    elem = v & ((1 << e) - 1)
+    ones = bin(elem).count('1')
+    run = (1 << ones) - 1
+    for r in range(e):
+        if ((run >> r) | (run << (e - r))) & ((1 << e) - 1) == elem:
+            n = 1 if e == 64 else 0
+            imms = ((0x3F & ~((e << 1) - 1)) | (ones - 1)) & 0x3F
+            return n, r, imms
+    return None
+
+
 def arena_value(k):
     return F.has_stk(k) or F.has_kind(k, F.TAB)
 
@@ -334,7 +357,9 @@ class Compiler:
         self.consts = consts
         self.names = annex.get('names') or []
         native = F.Analysis(funcs, consts).run()
-        F.Ranges(native, consts).run()
+        ok = {f.index for f in native}
+        entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+        F.Ranges(native, consts, engine=False, entries=entries).run()   # only native code and main call them
         self.by_index = {f.index: f for f in funcs}
         self.main = funcs[0]
         self.c = Asm()
@@ -1496,6 +1521,13 @@ class Compiler:
                 c.mov(d, 0)
             else:
                 c.emit(0xD3400000 | (((64 - yc) % 64) << 16) | ((63 - yc) << 10) | (x << 5) | d)   # lsl
+        elif n in ('BAND', 'BOR', 'BXOR') and (xc is not None) != (yc is not None) and \
+                logical_immediate(xc if xc is not None else yc):
+            nf, immr, imms = logical_immediate(xc if xc is not None else yc)
+            x = self.src(fn, S[a[2] if xc is not None else a[1]][0], 9)
+            d = self.dst(fn, d_slot, 11)
+            base = {'BAND': 0x92000000, 'BOR': 0xB2000000, 'BXOR': 0xD2000000}[n]
+            c.emit(base | (nf << 22) | (immr << 16) | (imms << 10) | (x << 5) | d)
         elif n == 'SHR' and safe and yc is not None and yc >= 0:
             x = self.src(fn, S[a[1]][0], 9)
             d = self.dst(fn, d_slot, 11)
@@ -1577,11 +1609,10 @@ class Compiler:
             if safe:
                 c.rrr(MUL, d, x, y)
             else:
-                c.rrr(SMULH, 12, x, y)
-                c.rrr(MUL, 13, x, y)
-                c.emit(0xEB00001F | (13 << 16) | (12 << 5) | (2 << 22) | (63 << 10))  # cmp x12, x13, asr #63
+                c.rrr(SMULH, 12, x, y)                               # x and y read before d is set
+                c.rrr(MUL, d, x, y)
+                c.emit(0xEB00001F | (d << 16) | (12 << 5) | (2 << 22) | (63 << 10))   # cmp x12, d, asr #63
                 c.branch('beyond', 'cond', NE)
-                c.mov_r(d, 13)
         elif n in ('BAND', 'BOR', 'BXOR'):
             c.rrr({'BAND': AND, 'BOR': ORR, 'BXOR': EOR}[n], d, x, y)
         elif n in ('IDIV', 'MOD'):
