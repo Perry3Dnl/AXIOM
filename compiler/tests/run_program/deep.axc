@@ -1,0 +1,3 @@
+# Child: recursion deeper than the engine allows.
+down(n:N) : N = n == 0 ? true → 0 | false → 1 + down(n - 1)
+main = >Out enc(Dec, down(10000000)) ++ "\n"

@@ -1,0 +1,2 @@
+# Child: far more steps than it is given.
+main = >Out enc(Dec, until(s -> s == 1000000, s -> s + 1, 0, 1000000)) ++ "\n"

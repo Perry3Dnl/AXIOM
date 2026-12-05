@@ -1,0 +1,2 @@
+# Child: copies two input lines.
+main = >Out "a=" ++ @In.line ++ " b=" ++ @In.line ++ "\n"
