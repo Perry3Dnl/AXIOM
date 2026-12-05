@@ -1,0 +1,106 @@
+# AXIOM on the GPU
+
+AXIOM decides by itself which parts of a program run on the GPU. The programmer writes no
+annotation. AXIOM writes the GPU code itself, as SPIR-V bytes, with no shader language and no
+glslang. Results stay exact: integers only, and every check that the facts can't rule out stays in.
+
+## What goes to the GPU
+
+A GPU is thousands of small, slow cores. It wins when the same short calculation runs on many
+items that don't depend on each other. AXIOM looks for two loop shapes in compiled bytecode:
+
+| shape | example | why it is safe to split |
+|---|---|---|
+| map | `[ (x * 7 - 3) % m \| x <- -n..n ]` | each item is written to its own place |
+| fold with `+`, `xor`, `bor`, `band` | `fold(0, a..b, (s, x) -> s + h(x))` | the grouping can't change the answer |
+
+The item must be straight-line integer arithmetic. Calls to straight-line functions are inlined
+(`h` above). The source is a range, which costs nothing to send because the GPU computes `x`
+itself, or a list of integers. Anything else stays on the CPU with a stated reason: filters,
+effects, order-dependent folds like `s * 3 + x`, branches (for now) and records.
+
+## How AXIOM decides
+
+1. **Facts.** `compiler/axfacts.py` proves the interval of every register. A range's bounds give the
+   interval of `x`, and the intervals of every value in the item follow exactly.
+2. **Width.** The kernel uses 32-bit integers when every value provably fits 32 bits, which phone
+   GPUs run fastest. Otherwise it uses 64 bits. A device without 64-bit integers gets a checked
+   32-bit kernel.
+3. **Checks.** An operation whose exact result isn't proven to fit gets an overflow check. These are
+   sign tests for `+` and `-`, and the full double-width product for `*`. A divisor that may be 0
+   gets a zero check. `MIN // -1` gets a check.
+4. **Cost.** `cost_model` compares the CPU's time per item (all cores) with the GPU's time per item
+   plus copying, against the cost of one GPU launch. The result is a break-even item count. When
+   the facts cap the item count below it, the site never goes to the GPU (`small` in the tests).
+   Otherwise the program carries both paths and compares `n >= breakeven` at run time. The
+   profile figures (`PROFILES`) are starting values. The host should measure the real device on
+   first use and replace them.
+
+`python3 core/gpu/kernel.py prog.axiom [--spv DIR] [--profile phone]` prints every loop and the
+decision about it.
+
+## Exactness: the GPU is never trusted
+
+A failed check doesn't stop the kernel. It sets a flag word (an atomic OR). When the flag is set,
+the host discards the GPU's answer and the CPU runs the whole site exactly as the engine would,
+producing the same big integers or the same failure at the same item. `//` and `%` are Euclidean,
+as in `axiom_vm2.c euclid`. A fold's partial results are combined on the CPU with exact
+arithmetic.
+
+## Host contract (what the machine-code host must do)
+
+The host is the code that calls Vulkan:
+
+1. Create one Vulkan instance, device and compute queue per process. Enable `shaderInt64` when the
+   device has it.
+2. Create the following per kernel: a shader module from AXIOM's SPIR-V, a set layout with three
+   storage buffers (0 control, 1 input, 2 output), a pipeline layout and a compute pipeline.
+3. Do the following per run:
+   - **Check widths.** If a captured value, a list item or a range end doesn't fit the kernel
+     width, the CPU runs the site.
+   - **Charge the budget first.** The step and cell cost of a site is exact and known before the
+     run (language manual: `[e | x <- xs]` costs len(xs) plus the steps of `e`). If the budget
+     can't cover it, the CPU runs the site and fails at exactly the right item.
+   - **Fill the control words.** These are u32 words: 0-1 `lo`, 2-3 `step`, 4 `count`, 5 `fail`
+     (set to 0), 6 the number of invocations (the loop stride), and 8+2k the captured values.
+   - **Dispatch.** Use 64 invocations per workgroup. Add a barrier from shader writes to host reads,
+     then wait.
+   - **Read `fail` first.** If it isn't 0, the CPU runs the site.
+
+`vkrun.py` follows this contract through Python ctypes. It is a **test checker only**: no AXIOM
+program uses it. The real host emits these calls as machine code (see "Next").
+
+## Evidence
+
+Run `python3 core/gpu/test_gpu.py`. It needs libvulkan and a driver. Mesa's software driver
+(lavapipe, the `mesa-vulkan-drivers` package) needs no GPU. Use `--no-gpu` to run only the
+analysis checks.
+
+- **Sites.** Six programs are found with the expected shape and width, and two are refused with a
+  reason.
+- **SPIR-V.** Every kernel passes `spirv-val --target-env vulkan1.1`, in both 64-bit and 32-bit-only
+  form.
+- **Exact results.** Random and edge-case inputs are checked: negative divisors, zero divisors, and
+  values at the 32-bit and 64-bit limits. Every GPU answer equals Python's exact integers. Every
+  time the GPU handed a site back, the exact computation really did overflow the width or fail.
+- **Engine.** The C engine runs whole programs, and its printed answers equal the GPU's.
+- **Mutations.** Two planted bugs must be caught: removing the overflow checks, and a truncating
+  `%` (C's sign rule).
+- **32-bit-only device.** The same checks are repeated on a device without 64-bit integers.
+
+While this was being built, the tests caught a wrong opcode for the atomic OR (it was the atomic
+XOR, so two failing items cancelled out).
+
+## Next
+
+1. **Machine-code host.** The direct backends call Vulkan themselves. Android imports
+   `libvulkan.so` the way `core/native/android/direct.py` already imports `libandroid.so`. Linux
+   imports only `vkGetInstanceProcAddr` from `libvulkan.so.1` and fetches every other entry from
+   it. Vulkan's setup records are mostly constant, so the compiler lays them out in the image ahead
+   of time. At run time, machine code only fills in the handles and makes the calls.
+2. **Engine hook.** The native backends emit both paths at each GPU site, with the `n >= breakeven`
+   test (to be coordinated with the native-engine work).
+3. **More shapes.** Branches as selects (`? :`), `min`/`max` folds, particle steps (read the old
+   state, write your own new value), and 2-D grids.
+4. **Self-hosting.** Port the SPIR-V writer into `axs`, so that AXIOM writes its GPU code in AXIOM.
+5. **Calibration.** Measure launch cost and throughput on first use, per device.

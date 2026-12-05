@@ -1,0 +1,26 @@
+name: AXIOM on the GPU (software Vulkan)
+on:
+  pull_request:
+    paths:
+      - 'core/gpu/**'
+      - 'compiler/axfacts.py'
+      - 'compiler/axc.py'
+      - '.github/workflows/gpu.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gpu-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lavapipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Software Vulkan (lavapipe) and the SPIR-V validator
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers spirv-tools
+      - name: Build the C engine (the end-to-end reference)
+        run: make -C axiom_adapter axiom-host
+      - name: AXIOM's own kernels on Vulkan, checked exactly and against the engine
+        run: timeout 480 python3 core/gpu/test_gpu.py
