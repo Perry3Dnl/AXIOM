@@ -38,6 +38,8 @@ def bar_filled(i, y): return lambda im: px(im, 2 + i * 11 + 5, y) not in (PANEL,
 def line_colours(im, y):
     return {px(im, x, yy) for x in range(4, 176) for yy in range(y, y + 7)}
 
+# A phone lying at an angle: negative readings on every axis (this crashed the first build).
+adb('emu', 'sensor', 'set', 'acceleration', '-0.7:-9.5:-1.3')
 wait(locate, 'app frame on screen', 60)
 print('frame at', geo, adb('shell', 'wm', 'size').decode().strip())
 im = wait(bar_filled(3, 205), 'Grover 2Q: all probability on |11>'); im.save('quantum-grover2.png')

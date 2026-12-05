@@ -17,6 +17,17 @@ def main(out):
     # openat fails (no app files in Unicorn), so the app starts from its first preset
     m = harness.Machine(SRC, 180, 320, 18432, extra_syscalls={56: -2, 34: 0, 57: 0})
     m.call('ui_init'); m.call('ui_frame')
+    # The accelerometer with negative readings on every axis (the first phone build crashed on
+    # this: it divided a negative number), then a shake, which takes 1000 shots.
+    import struct
+    acc = m.state + 1536 + 80 * 1
+    def accel(x, y, z, n):
+        m.uc.mem_write(acc, struct.pack('<q', 1)); m.uc.mem_write(acc + 24, struct.pack('<q', n))
+        m.uc.mem_write(acc + 32, struct.pack('<qqq', x, y, z))
+    accel(-700000, -9500000, -1300000, 5); m.call('ui_frame'); assert m.load(4) == 0
+    m.clock += 5 * 10**9; accel(-31000000, -9500000, -1300000, 6); m.call('ui_frame'); assert m.load(4) == 1000, m.load(4)
+    accel(0, 0, 0, 0); m.uc.mem_write(acc, struct.pack('<q', 0))
+    for x, y in ((-5, 237), (0, 237), (1, 237), (500, 900), (90, -40), (179, 319)): m.call('ui_touch', x, y)   # margins and edges
     tap = lambda x, y: (m.call('ui_touch', x, y), m.call('ui_frame'))
     seen = {}
     for p in range(1, 10):

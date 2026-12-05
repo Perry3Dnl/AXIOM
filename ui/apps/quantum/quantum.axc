@@ -425,7 +425,10 @@ ui_init() @File >File @Sensor =
   c=device_sensor_on(1,30);
   d=native_store(6,0);
   0
-ui_touch(x:I,y:I) >File =
+# Taps outside the 180x320 frame (the margins of a taller or wider screen) arrive with
+# coordinates outside it; they do nothing.
+ui_touch(x:I,y:I) >File = x>=0 and y>=0 and x<180 and y<320 ? true -> tap(x,y) | false -> 0
+tap(x:I,y:I) >File =
   y>=24 and y<88 and x>=11 and x<179 ? true -> (
     row=(y-24)//16; col=(x-11)//12;
     t=tool();
@@ -438,7 +441,7 @@ ui_touch(x:I,y:I) >File =
     native_store(0,tool_at(i))
   ) | false -> (
   y>=128 and y<224 and x>=2 and x<178 ? true -> native_store(3,(x-2)//11) | false -> (
-  y>=224 and y<252 ? true -> (
+  y>=224 and y<252 and x>=2 ? true -> (
     (x-2)//36 ?
       0 -> (a=load_preset(preset()%9+1); b=native_store(6,0); save()) |
       1 -> step_once() |
@@ -447,7 +450,8 @@ ui_touch(x:I,y:I) >File =
       _ -> bench()
   ) | false -> 0)))
 shake() @Sensor =
-  ax=device_sensor(1,0)//1000; ay=device_sensor(1,1)//1000; az=device_sensor(1,2)//1000;
+  # Readings are signed; the native profile divides non-negative numbers only, so take sizes first.
+  ax=q_abs(device_sensor(1,0))//1000; ay=q_abs(device_sensor(1,1))//1000; az=q_abs(device_sensor(1,2))//1000;
   ax*ax+ay*ay+az*az>625000000 and native_ms()-native_load(14)>1500 ? true -> (a=native_store(14,native_ms()); take_shots()) | false -> 0
 ui_frame() @Sensor =
   s=shake();
