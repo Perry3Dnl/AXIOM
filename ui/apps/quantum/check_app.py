@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'core/quantum'))
 import harness
 
-SRC = (ROOT / 'core/quantum/engine.axc').read_text() + '\n' + (ROOT / 'ui/apps/quantum/quantum.axc').read_text()
+SRC = harness.ENGINE + '\n' + (ROOT / 'ui/apps/quantum/quantum.axc').read_text()
 REG = 512
 
 def exact(m, x): return [m.call('q_exact', REG, x, k) for k in range(4)]

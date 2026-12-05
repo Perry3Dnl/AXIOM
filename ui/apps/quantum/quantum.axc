@@ -1,5 +1,5 @@
 # AXIOM Quantum: a phone app on top of the exact quantum engine (core/quantum/engine.axc).
-# Build: direct.py ui/apps/quantum/quantum.axc --source-prefix core/quantum/engine.axc
+# Build: direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix core/quantum/engine.axc
 #        --buffer-words 18432 --frame 180x320 --fps-cap 60
 #
 # The app owns only drawing and touch. Every number about the quantum state comes from the

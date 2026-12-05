@@ -1,6 +1,7 @@
 # AXIOM quantum engine
 
-`engine.axc` is a state-vector quantum computer written in AXIOM. It is an engine, not an app:
+`engine.axc` is a state-vector quantum computer written in AXIOM, built on the exact √2 numbers in
+`core/exact/root2.axc` (prefix that first). It is an engine, not an app:
 any AXIOM program can prefix it (`direct.py APP.axc --source-prefix core/quantum/engine.axc`) and
 call `q_*` functions on registers it places anywhere in its own native buffer. The phone app in
 `ui/apps/quantum/` is one such program.

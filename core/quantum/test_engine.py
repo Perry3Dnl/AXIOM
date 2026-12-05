@@ -126,12 +126,12 @@ class Engine(unittest.TestCase):
         for _ in range(400):
             a = rng.randrange(1 << rng.randint(1, 62)); b = rng.randrange(1 << rng.randint(1, 61))
             want = (a * a > 2 * b * b) - (a * a < 2 * b * b)
-            self.assertEqual(M.call('q_sqcmp', a, b), want)
+            self.assertEqual(M.call('r2_sqcmp', a, b), want)
             sa, sb = a * rng.choice([1, -1]), b * rng.choice([1, -1])
             s = sa * sa - 2 * sb * sb
             exact = 0 if sa == sb == 0 else (1 if (sa >= 0 and sb >= 0) else -1 if (sa <= 0 and sb <= 0) else
                                             (1 if (sa > 0) == (s > 0) else -1))
-            self.assertEqual(M.call('q_sign', sa, sb), exact, (sa, sb))
+            self.assertEqual(M.call('r2_sign', sa, sb), exact, (sa, sb))
 
     def test_sampling_follows_exact_probabilities(self):
         self.init(2); M.call('q_seed', R, 12345)

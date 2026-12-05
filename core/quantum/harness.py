@@ -10,7 +10,8 @@ from unicorn.arm64_const import *
 
 REG = [UC_ARM64_REG_X0 + i for i in range(29)]
 BASE = 0x1000000
-ENGINE = (ROOT / 'core/quantum/engine.axc').read_text()
+ROOT2 = (ROOT / 'core/exact/root2.axc').read_text()
+ENGINE = ROOT2 + '\n' + (ROOT / 'core/quantum/engine.axc').read_text()
 STUB = "ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\n"
 
 class Machine:
