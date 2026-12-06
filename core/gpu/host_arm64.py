@@ -100,7 +100,8 @@ class Host:
     def __init__(self, sites, breakeven, trace=False, library=False):
         """sites: [(Site, spirv bytes)] in site-number order; breakeven: the item count from which
         each one goes to the GPU (at least 1). library: the code goes into another image (an Android
-        app), which provides gpu_slot, gpu_dlopen and gpu_dlsym (called with BL ext:<name>).
+        app), which provides gpu_slot, gpu_dlopen, gpu_dlsym, gpu_status (x0: 1 ready, 2 no GPU; x1:
+        shaderInt64) and gpu_answered (after each GPU answer), all called with BL ext:<name>.
 
         The host's records (Vulkan setup records, kernels, the sites' blocks) travel inside the code as
         a template. The first GPU call copies it into fresh memory (mmap) and adds the memory's address
@@ -461,6 +462,10 @@ class Host:
         self.li(9, 1)
         self.st(9, s['init'])
         c.mark('gpu:init-out')
+        if self.library:                                   # the app learns how the start went:
+            self.ld(0, s['init'])                          # x0 = 1 ready, 2 no GPU; x1 = shaderInt64
+            self.ld(1, s['int64'])
+            self.ext('status')
         self.restore(regs)
         c.emit(0xD65F03C0)                                 # ret
 
@@ -747,6 +752,8 @@ class Host:
             self.sto(10, 19, B_VAL)
         self.li(9, 1)
         self.sto(9, 19, B_OK)
+        if self.library:                                   # an app counts the GPU's answers
+            self.ext('answered')
         if self.trace:                                     # tests: say that the GPU answered
             self.li(0, 2); self.li(1, self.mark); self.li(2, 1); self.li(8, 64); c.svc()
         c.mark(out)

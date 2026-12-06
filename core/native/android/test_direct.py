@@ -562,4 +562,5 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(m.get(3),2*(299*299-3*299+300))
         self.assertEqual(opened,["libvulkan.so"])                 # asked once: a failed start is remembered
         self.assertNotEqual(m.word(backend.GPU_SLOT),0)
+        self.assertEqual((m.get(30),m.get(31)),(0,2))              # no GPU answers; the GPU did not start
 if __name__=="__main__": unittest.main()

@@ -801,6 +801,13 @@ class EngineProgram:
         c.mark("gpu_slot"); global_(c,0); c.mov(9,GPU_SLOT); c.op("add",0,0,9); c.ret()
         for name in ("dlopen","dlsym"):
             c.mark("gpu_"+name); c.adr(16,"got:"+name); c.ld(16,16); c.emit(0xd61f0200)   # br x16
+        # What the app can see (native_get): slot 30 counts the GPU's answers, slot 31 says how the
+        # GPU started: 0 not tried yet, 1 ready, 2 no usable GPU (+4 when it has 64-bit integers).
+        c.mark("gpu_status"); global_(c,9)
+        c.emit(0xd37ef421)                                  # lsl x1, x1, #2
+        c.op("add",0,0,1); c.st(0,9,256+8*31); c.ret()
+        c.mark("gpu_answered"); global_(c,9); c.ld(10,9,256+8*30); c.emit(0x9100054a)   # add x10, x10, #1
+        c.st(10,9,256+8*30); c.ret()
         c.faults.append(("engine_fail","AXIOM failure (a need, FAIL, division by zero or a negative N)"))
         c.faults.append(("engine_beyond","exact result beyond this native realization (int64, native stack or memory)"))
         span=bn.ARENA_BYTES+bn.GUARD+bn.STACK_BYTES
