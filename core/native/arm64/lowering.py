@@ -505,8 +505,9 @@ class Lowered:
                 if args is None:
                     out.append(rename(i, lambda r: r, lambda t: ('O', t)))
                     continue
+                body, gk, used = self.callee_code(g, gk)
                 base = self.nreg
-                self.nreg += max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
+                self.nreg += used
                 mark = None
                 if inline_ok(g) == 'mark':
                     # the callee's sequences die when it returns: keep that, with the arena's top saved
@@ -520,7 +521,6 @@ class Lowered:
                 out.extend(args(base))
                 if mark is not None:
                     out.append(Ins('MARK', [mark]))
-                body = from_bytecode(g)
                 bid = len(bodies)
                 where = []
                 for b in body:
@@ -540,6 +540,18 @@ class Lowered:
             def resolve(t):
                 return start[t[1]] if t[0] == 'O' else bodies[t[1]][t[2]]
             self.code = [rename(x, lambda r: r, resolve) for x in out]
+
+    def callee_code(self, g, gk):
+        """A callee's code for inlining, with its GPU paths (gpu_site), its kinds and its register count."""
+        class Body:
+            pass
+        b = Body()
+        b.code, b.K = from_bytecode(g), dict(gk)
+        b.nreg = max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
+        b.gpu_repeat = lambda sid, site: Lowered.gpu_repeat(b, sid, site)
+        for sid, site in sorted(getattr(g, 'gpu_sites', ()), key=lambda x: -x[1].loop[0]):
+            Lowered.gpu_site(b, sid, site)
+        return b.code, b.K, b.nreg
 
     def call_args(self, i, g):
         """Moves of the call's values into the callee's parameter registers, or None if kinds differ."""

@@ -32,7 +32,9 @@ sys.path.insert(0, str(HERE))
 import kernel  # noqa: E402
 import vkrun as V  # noqa: E402
 
-RW_BASE = 0x20000000               # the data segment's fixed address
+RW_BASE = 0x20000000               # a program's data segment (dynamic loader slots), fixed address
+TBASE = 0x30000000                 # the host's records as laid out; at run time they live anywhere
+SHIFT = 0x01000000                 # a second layout, to find which words are addresses
 INTERP = b'/lib/ld-linux-aarch64.so.1'
 LIBRARY = b'libc.so.6'                # dlopen, dlsym: Vulkan itself is optional
 VULKAN = 'libvulkan.so.1'
@@ -72,14 +74,14 @@ def raw(s):
 
 
 class Data:
-    """The data segment, built at its final address."""
-    def __init__(self):
-        self.b = bytearray()
+    """Records laid out from a base address."""
+    def __init__(self, base=RW_BASE):
+        self.b, self.base = bytearray(), base
 
     def put(self, data, align=8):
         while len(self.b) % align:
             self.b.append(0)
-        at = RW_BASE + len(self.b)
+        at = self.base + len(self.b)
         self.b += data
         return at
 
@@ -90,26 +92,50 @@ class Data:
         return self.put(s.encode() + b'\0', 1)
 
     def patch(self, at, data):
-        o = at - RW_BASE
+        o = at - self.base
         self.b[o:o + len(data)] = data
 
 
 class Host:
-    def __init__(self, sites, breakeven, trace=False):
+    def __init__(self, sites, breakeven, trace=False, library=False):
         """sites: [(Site, spirv bytes)] in site-number order; breakeven: the item count from which
-        each one goes to the GPU (at least 1)."""
-        self.sites, self.trace = sites, trace
+        each one goes to the GPU (at least 1). library: the code goes into another image (an Android
+        app), which provides gpu_slot, gpu_dlopen and gpu_dlsym (called with BL ext:<name>).
+
+        The host's records (Vulkan setup records, kernels, the sites' blocks) travel inside the code as
+        a template. The first GPU call copies it into fresh memory (mmap) and adds the memory's address
+        to every word that holds an address (found by laying the records out twice), then keeps that
+        address in a slot: a word at a fixed place in a program, an app's state word in an app. Inside
+        the host x27 holds it, so the code runs wherever it is loaded."""
+        self.sites, self.trace, self.library = sites, trace, library
         self.breakeven = [max(1, b) for b in breakeven]
-        d = self.d = Data()
-        P = lambda addr, t: C.cast(C.c_void_p(addr), C.POINTER(t))
-        T = lambda addr: C.cast(C.c_void_p(addr), C.c_char_p)
+        self.vulkan = 'libvulkan.so' if library else VULKAN
+        d = self.d = Data(RW_BASE)          # a program's own data segment: the loader's slots, the slot
         self.got = d.zero(16)              # dlopen, dlsym (filled by the dynamic loader)
         self.dynamic = d.zero(16 * 16)
+        self.slot = d.zero(8)
+        alt = Data(TBASE + SHIFT)
+        self.layout(alt)
+        t = self.t = Data(TBASE)
+        self.layout(t)
+        assert len(alt.b) == len(t.b)
+        while len(t.b) % 8:
+            t.b.append(0)
+        a = struct.unpack('<%dQ' % (len(t.b) // 8), bytes(alt.b.ljust(len(t.b), b'\0')))
+        b = struct.unpack('<%dQ' % (len(t.b) // 8), bytes(t.b))
+        self.relocs = [8 * q for q in range(len(b)) if a[q] != b[q]]
+        assert all(a[q] - b[q] == SHIFT and TBASE <= b[q] < TBASE + len(t.b) for q in range(len(b)) if a[q] != b[q])
+
+    def layout(self, d):
+        """Every record, at d's base."""
+        P = lambda addr, t: C.cast(C.c_void_p(addr), C.POINTER(t))
+        T = lambda addr: C.cast(C.c_void_p(addr), C.c_char_p)
+        sites = self.sites
         s = self.state = {k: d.zero(8) for k in ('init', 'gipa', 'inst', 'pd', 'dev', 'queue', 'family', 'int64', 'pool',
                                               'cmdbuf', 'count', 'qcount')}
         self.fns = d.zero(8 * len(INSTANCE_FNS))
         self.create_name = d.text('vkCreateInstance')
-        self.vulkan_name = d.text(VULKAN)
+        self.vulkan_name = d.text(self.vulkan)
         self.gipa_name = d.text('vkGetInstanceProcAddr')
         self.fn_names = [d.text(n) for n in INSTANCE_FNS]
         app_name, engine = d.text('axiom'), d.text('AXIOM')
@@ -193,11 +219,116 @@ class Host:
         self.c = c
         self.init()
         self.buffer()
+        self.setup()
         for n in range(len(self.sites)):
+            self.block(n)
             self.site(n)
+        if not self.library:
+            self.stubs()
+        self.template()
+
+    def ext(self, name):
+        """A routine of the image around the host: an app's own (BL ext:gpu_<name>), or the program's
+        stubs below."""
+        self.c.bl(('ext:gpu_' if self.library else 'gpu:') + name)
 
     def li(self, r, v):
-        self.c.mov(r, v)
+        """r = v; an address in the records is the live copy's: its offset plus x27."""
+        if TBASE <= v < TBASE + len(self.t.b):
+            self.c.mov(r, v - TBASE)
+            self.c.rrr(0x8B000000, r, r, 27)                 # add r, r, x27
+        else:
+            self.c.mov(r, v)
+
+    def adr(self, r, label):
+        self.c.fixups.append((len(self.c.words), label, 'adr', r))
+        self.c.emit(0)
+
+    def stubs(self):
+        """A program's slot, dlopen and dlsym (its dynamic loader fills the two import slots)."""
+        c = self.c
+        c.mark('gpu:slot')
+        c.mov(0, self.slot)
+        c.emit(0xD65F03C0)                                 # ret
+        for name, at in (('dlopen', self.got), ('dlsym', self.got + 8)):
+            c.mark('gpu:' + name)
+            c.mov(16, at)
+            c.emit(0xF9400210)                             # ldr x16, [x16]
+            c.emit(0xD61F0200)                             # br x16
+
+    def template(self):
+        """The records as laid out at TBASE, then the offsets of the words that hold addresses."""
+        c = self.c
+        c.mark('gpu:template')
+        c.words.extend(struct.unpack('<%dI' % (len(self.t.b) // 4), bytes(self.t.b)))
+        c.mark('gpu:relocs')
+        c.words.extend(self.relocs)
+
+    def setup(self):
+        """In: x0 the slot. Out: x27 the records' live copy, made on first use (0: no memory). Keeps
+        x19-x26, x28."""
+        c = self.c
+        size = (len(self.t.b) + 4095) // 4096 * 4096
+        c.mark('gpu:setup')
+        regs = self.save([19, 20, 29, 30])
+        c.mov_r(19, 0)
+        c.mov(0, 0); c.mov(1, size); c.mov(2, 3); c.mov(3, 0x22); c.mov(4, (1 << 64) - 1); c.mov(5, 0)
+        c.mov(8, 222)
+        c.svc()                                            # mmap: fresh zero pages, anywhere
+        c.mov(9, (1 << 64) - 4096)
+        c.cmp(0, 9)
+        c.branch('gpu:setup-fail', 'cond', HS)
+        c.mov_r(27, 0)
+        self.adr(9, 'gpu:template')
+        c.mov(10, 0); c.mov(11, len(self.t.b))
+        c.mark('gpu:setup-copy')
+        c.cmp(10, 11)
+        c.branch('gpu:setup-copied', 'cond', HS)
+        c.emit(0xF8606800 | (10 << 16) | (9 << 5) | 12)    # ldr x12, [x9, x10]
+        c.emit(0xF8206800 | (10 << 16) | (27 << 5) | 12)   # str x12, [x27, x10]
+        c.immediate(10, 10, 8)
+        c.branch('gpu:setup-copy')
+        c.mark('gpu:setup-copied')
+        self.adr(9, 'gpu:relocs')
+        c.mov(14, TBASE)
+        c.rrr(0xCB000000, 14, 27, 14)                      # x14 = where the copy is - TBASE
+        c.mov(10, 0); c.mov(11, len(self.relocs))
+        c.mark('gpu:setup-reloc')
+        c.cmp(10, 11)
+        c.branch('gpu:setup-done', 'cond', HS)
+        c.emit(0xB8607800 | (10 << 16) | (9 << 5) | 12)    # ldr w12, [x9, x10, lsl #2]
+        c.emit(0xF8606800 | (12 << 16) | (27 << 5) | 13)   # ldr x13, [x27, x12]
+        c.rrr(0x8B000000, 13, 13, 14)
+        c.emit(0xF8206800 | (12 << 16) | (27 << 5) | 13)   # str x13, [x27, x12]
+        c.immediate(10, 10, 1)
+        c.branch('gpu:setup-reloc')
+        c.mark('gpu:setup-done')
+        c.emit(0xF9000000 | (19 << 5) | 27)                # str x27, [x19]
+        c.branch('gpu:setup-out')
+        c.mark('gpu:setup-fail')
+        c.mov(27, 0)
+        c.mark('gpu:setup-out')
+        self.restore(regs)
+        c.emit(0xD65F03C0)
+
+    def block(self, n):
+        """gpu:block<k>: x17 = site k's block (0 when the host has no memory). Keeps every register
+        but x16, x17 and x30."""
+        c = self.c
+        c.mark('gpu:block%d' % n)
+        regs = self.save([q for q in range(31) if q != 17])
+        self.ext('slot')
+        c.emit(0xF940001B)                                 # ldr x27, [x0]
+        have, none = 'gpu:block%d-have' % n, 'gpu:block%d-none' % n
+        c.branch(have, 'nonzero', 27)
+        c.bl('gpu:setup')
+        c.mov(17, 0)
+        c.branch(none, 'zero', 27)
+        c.mark(have)
+        self.li(17, self.k[n]['block'])
+        c.mark(none)
+        self.restore(regs)
+        c.emit(0xD65F03C0)
 
     def ld(self, r, addr, w=8):
         self.li(17, addr)
@@ -265,12 +396,10 @@ class Host:
         self.st(9, s['init'])                              # failed, until every step worked
         self.li(0, self.vulkan_name)                       # no Vulkan on this system: the CPU
         self.li(1, 2)                                      # RTLD_NOW
-        self.ld(16, self.got)
-        c.emit(0xD63F0200)                                 # dlopen
+        self.ext('dlopen')
         c.branch('gpu:init-out', 'zero', 0)
         self.li(1, self.gipa_name)
-        self.ld(16, self.got + 8)
-        c.emit(0xD63F0200)                                 # dlsym
+        self.ext('dlsym')
         c.branch('gpu:init-out', 'zero', 0)
         self.st(0, s['gipa'])
         self.li(0, 0)
@@ -414,7 +543,9 @@ class Host:
         out = 'gpu:%d-out' % n
         c.mark('gpu:site%d' % n)
         regs = self.save([r for r in range(31) if r not in (16, 17)])
-        self.li(19, b)                                     # x19: the block, all through
+        c.mov_r(19, 17)                                    # x19: the block (from gpu:block<k>), all through
+        c.mov(27, b - TBASE)
+        c.rrr(0xCB000000, 27, 19, 27)                      # x27: the records' live copy
         self.sto(31, 19, B_OK)                             # str xzr: CPU, unless everything below works
         c.bl('gpu:init')
         self.ld(9, s['init'])

@@ -83,11 +83,11 @@ CASES = [
     ('particles-out-of-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
                                'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)\n'
                                'po(n:N, d:N) : I = shifted(mk(n), d)\n',
-     'po(5000, 2)', False),
+     'po(5000, 2)', True),       # mk's map answers on the GPU; shifted reads past the end: !Oob on the CPU
     ('particles-in-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
                            'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1-d, (s, i) -> s + ps[i + d] * i)\n'
                            'po(n:N, d:N) : I = shifted(mk(n), d)\n',
-     'po(5000, 2)', True),                                  # reads past the end: !Oob on the CPU
+     'po(5000, 2)', True),
     ('grid-2d', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
                  'cell(g:Seq[I], w:N, i:N) : I =\n'
                  '  c = g[i];\n'
@@ -119,7 +119,7 @@ CASES = [
            '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]\n'
            'heat(n:N, s:N, k:I) : I =\n'
            '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
-           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(500, 0, 1)', False),         # no steps: nothing for the GPU (mk is inlined into heat)
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(500, 0, 1)', True),          # no steps; mk's map (inlined into heat) still runs on the GPU
     ('repeat-overflow', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
            'step(ps:Seq[I], k:I) : Seq[I] =\n'
            '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'

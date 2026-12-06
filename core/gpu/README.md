@@ -134,10 +134,23 @@ fold back to the CPU, which here overflows exactly as the engine does). An index
 CPU and fails there as in the engine. In the other cases the site goes back to the
 CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 
+## Position-independent host, and Android apps
+
+The host's records travel inside the code as a template. The first GPU call copies them into fresh
+memory (mmap) and adds that memory's address to each word that holds an address (found by laying
+the records out twice, at two bases). The address is kept in a slot, and inside the host x27 holds
+it, so the same code runs wherever it is loaded. A program's slot, `dlopen` and `dlsym` are its own
+stubs. In an Android app (`direct.py --engine`, bytecode_native library mode), `EngineProgram`
+provides `gpu_slot` (the app's state word `GPU_SLOT`) and `gpu_dlopen`/`gpu_dlsym` (imported from
+`libdl.so`), and the host opens `libvulkan.so`. Without Vulkan every site runs on the CPU
+(`test_direct.py test_gpu_site_without_vulkan`, run in Unicorn).
+
+A function that the native compiler copies into its callers keeps its GPU path (`callee_code` in
+`lowering.py`).
+
 ## Next
 
-1. **Android.** Use the same host in the direct Android app, through the `libdl.so` and
-   `libvulkan.so` imports next to `libandroid.so`, and on Perry's phone.
+1. **Android.** Check the app path on a real phone's GPU (an APK with a GPU-shaped app).
 2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
 3. **More shapes.** Repeated steps over several lists (positions and speeds together), and
    particle steps over records (several lists per particle today). A function the native
