@@ -884,9 +884,21 @@ class Compiler:
         if fn.low.resume:
             targets.add(self.resolve(fn, fn.low.resume[0]))
         fn.targets, fn.skip = targets, set()
+        known = getattr(fn, 'known_test', None)
+        if known and (known[0] in targets or known[0] + 1 in targets):
+            known = None
+        if known and known[1] and known[2] > known[0] + 1 and not any(j in targets for j in range(known[0] + 2, known[2])):
+            fn.skip |= set(range(known[0] + 2, known[2]))   # the exit's side, reached only through the test: gone
+            known = (known[0], False, known[2])
         for k, ins in enumerate(code):
             if k in targets:
                 c.mark(self.jump(fn, k))
+            if known and k == known[0]:
+                continue                                  # the entry's test (early_exit), outcome known
+            if known and k == known[0] + 1:
+                if known[1]:
+                    c.branch(self.jump(fn, known[2]))
+                continue
             n, a = ins.name, ins.a
             carry = n == 'MOVE' and a[0] in fn.flag and a[1] in fn.flag
             if not carry:
@@ -994,6 +1006,12 @@ class Compiler:
             c.mov(9, consts[y]); c.cmp(xr, 9)
         body = self.label('frame')
         c.branch(body, 'cond', inverse[cond] if exit_on_true else cond)
+        # the body starts with the same test, whose outcome is now known: it is left out there when
+        # nothing else reaches it and the jump is its only reader
+        reads = sum(1 for i in code for r in L.reads(i) if r == b)
+        fn.known_test = None
+        if reads == 1 and b not in fn.flag:
+            fn.known_test = (k, (jmp.name == 'JT') != exit_on_true, jmp.a[1])
         if out[0] == 'p':
             c.mov_r(0, out[1])
         else:
@@ -1242,8 +1260,11 @@ class Compiler:
                 c.ldr(9, fn.mark_at)
                 c.emit(0xF8000000 | ((TOP & 0x1FF) << 12) | (FLOOR << 5) | 9)   # stur x9, [x28, #TOP]
             self.save_pairs(fn, store=False)
-            c.ldr(30, fn.lr)
-            c.sp_add(fn.frame)
+            if fn.lr == 0 and fn.frame < 256:
+                c.emit(0xF8400400 | (fn.frame << 12) | (31 << 5) | 30)   # ldr x30, [sp], #frame: the return address and the frame at once
+            else:
+                c.ldr(30, fn.lr)
+                c.sp_add(fn.frame)
             c.emit(0xD65F03C0)
         elif n == 'FAIL':
             c.branch('fail')
