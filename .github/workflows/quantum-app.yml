@@ -25,7 +25,7 @@ jobs:
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0 numpy
           python3 -m unittest ui/apps/quantum/test_qsim.py core/exact/test_root2.py -v
           python3 ui/apps/quantum/check_app.py quantum-unicorn
-          python3 core/native/android/direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc \
+          python3 core/native/android/direct.py --engine ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc \
             --buffer-words 18432 --frame 180x320 --fps-cap 60 -o build/libaxiom_native.so \
             --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.quantum --label "AXIOM Quantum" --debuggable
           cat build/AndroidManifest.xml

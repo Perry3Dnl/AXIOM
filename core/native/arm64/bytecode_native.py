@@ -35,6 +35,7 @@ import axfacts as F  # noqa: E402
 import direct  # noqa: E402
 import lowering as L  # noqa: E402
 sys.path.insert(0, str(HERE.parents[1] / 'gpu'))
+from axc_registry import APP_CALLS  # noqa: E402  (app calls: code -> the platform's label)
 import kernel as gpu_kernel  # noqa: E402  (core/gpu: which loops go to the GPU, and their kernels)
 import host_arm64 as gpu_host  # noqa: E402  (the Vulkan host in machine code)
 
@@ -65,7 +66,7 @@ MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
-                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT'})
+                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
@@ -139,7 +140,10 @@ class Asm(direct.Code):
     """direct.Code plus calls (BL), conditional select and the register forms used here."""
 
     def bl(self, name):
-        self.fixups.append((len(self.words), name, 'bl', 0))
+        if name.startswith('ext:'):              # outside this code (library mode): the host links it
+            self.externs = getattr(self, 'externs', []) + [(len(self.words), name[4:])]
+        else:
+            self.fixups.append((len(self.words), name, 'bl', 0))
         self.emit(0)
 
     def finish(self):
@@ -197,6 +201,8 @@ class Asm(direct.Code):
     def svc(self):
         self.emit(0xD4000001)
 
+
+APP_LABEL = {code: name for name, (code, arity, effects, fails) in APP_CALLS.items()}
 
 ADD, ADDS, SUB, SUBS = 0x8B000000, 0xAB000000, 0xCB000000, 0xEB000000
 AND, ORR, EOR = 0x8A000000, 0xAA000000, 0xCA000000
@@ -367,18 +373,28 @@ def kinds_of(f):
 
 
 class Compiler:
-    def __init__(self, data):
-        funcs, consts, annex = F.decode(data)
+    def __init__(self, data, library=None):
+        """library: the names of the functions a host calls (an app's ui_* entries); None: a program
+        run from its main."""
+        funcs, consts, annex = F.decode(data, chars=True)
         self.consts = consts
         self.names = annex.get('names') or []
         native = F.Analysis(funcs, consts).run()
         ok = {f.index for f in native}
-        entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
-        F.Ranges(native, consts, engine=False, entries=entries).run()   # only native code and main call them
+        if library is None:
+            entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+        else:
+            where = {name: i for i, name in enumerate(self.names)}
+            self.library = {name: where[name] for name in library if name in where}
+            entries = set(self.library.values())
+        F.Ranges(native, consts, engine=False, entries=entries).run()   # only native code and main (or the host) call them
         self.by_index = {f.index: f for f in funcs}
         self.main = funcs[0]
         self.c = Asm()
-        self.gpu_sites(data)
+        if library is None:
+            self.gpu_sites(data)
+        else:
+            self.host = None                    # GPU paths in apps: the host needs the platform's imports first
         self.funcs = {}
         self.labels = 0
 
@@ -418,7 +434,36 @@ class Compiler:
 
     # ---- the program
     def compile(self):
-        todo = self.reachable()
+        self.prepare(self.reachable())
+        self.start()
+        for i in sorted(self.funcs):
+            self.function(self.funcs[i])
+        self.exits()
+        if self.host:
+            self.host.emit(self.c)
+        code, data = self.c.finish()
+        return elf(code, data, self.host)
+
+    def compile_library(self):
+        """Library mode: the machine code of the entries and everything they call, for a host to place
+        in its own image. Returns (code, {entry name: byte offset}, [(byte offset, label)]): each label
+        is the host's (an app call's platform code, engine_fail, engine_beyond), called with BL from
+        that offset. The host enters a function with x28 = the floor of memory set up as start() does
+        (a stack of the engine's own, the memory chunk's TOP and LIMIT and the free lists below it)."""
+        self.prepare(self.reachable(list(self.library.values())))
+        for i in sorted(self.funcs):
+            self.function(self.funcs[i])
+        c = self.c
+        self.heap_grow()
+        for label in ('fail', 'beyond', 'io-error'):
+            c.mark(label)
+            c.bl('ext:engine_' + ('beyond' if label == 'beyond' else 'fail'))
+        code, data = c.finish()
+        need(not data, 'library: constant data')
+        return (code, {name: 4 * c.labels[f'f{i}'] for name, i in self.library.items()},
+                [(4 * at, name) for at, name in getattr(c, 'externs', [])])
+
+    def prepare(self, todo):
         calls = {i: {a[1] for at, e, a in self.by_index[i].ins if e['name'] in ('CALLF', 'CLOS')} for i in todo}
         alloc = {i for i in todo if any(e['name'] in ('SEQ', 'CAT', 'PUSH', 'SETX') and self.by_index[i].regkind.get(a[0]) in (F.STK, F.TAB)
                                         for at, e, a in self.by_index[i].ins)}
@@ -460,18 +505,10 @@ class Compiler:
                 goff -= 8
                 need(goff >= -256, 'too many recursion invariants')
                 fn.home[s] = ('g', goff)
-        self.start()
-        for i in sorted(self.funcs):
-            self.function(self.funcs[i])
-        self.exits()
-        if self.host:
-            self.host.emit(self.c)
-        code, data = self.c.finish()
-        return elf(code, data, self.host)
 
-    def reachable(self):
-        seen, stack = [], []
-        for at, e, a in self.main.ins:
+    def reachable(self, roots=None):
+        seen, stack = [], list(roots or [])
+        for at, e, a in self.main.ins if roots is None else ():
             if e['name'] == 'CALLF':
                 stack.append(a[1])
         while stack:
@@ -1180,6 +1217,10 @@ class Compiler:
                                for i, s in enumerate(args)])
             c.bl(f'f{target}-self' if mine else f'f{target}')
             self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
+        elif n == 'APP':                        # an app call: the platform's code, called like a function
+            self.parallel(fn, [(('r', q), self.where(fn, s)) for q, s in enumerate(x for r in a[2] for x in S[r])])
+            c.bl('ext:' + APP_LABEL[a[1]])
+            self.parallel(fn, [(self.where(fn, s), ('r', 0)) for s in (x for r in a[0] for x in S[r])])
         elif n == 'JEMPTY':                     # no level pushed: the real return
             c.emit(0xEB20601F | (29 << 16) | (31 << 5))   # cmp sp, x29
             c.branch(self.jump(fn, a[0]), 'cond', EQ)

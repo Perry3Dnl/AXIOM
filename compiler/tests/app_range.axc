@@ -1,0 +1,2 @@
+# An app call outside its range fails with !Range (here: slot 40; the slots are 0..31).
+main = >Out enc(Dec, native_get(40))

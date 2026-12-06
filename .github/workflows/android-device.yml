@@ -21,7 +21,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2
           python3 -m unittest discover -s core/native/android -p 'test_*.py'
-          python3 core/native/android/direct.py ui/apps/device/device.axc -o build/libaxiom_native.so \
+          python3 core/native/android/direct.py --engine ui/apps/device/device.axc -o build/libaxiom_native.so \
             --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.device --label "AXIOM Device" --debuggable
           cat build/AndroidManifest.xml
       - uses: android-actions/setup-android@v4

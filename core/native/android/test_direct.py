@@ -10,8 +10,11 @@ from unicorn.arm64_const import *
 REG=[UC_ARM64_REG_X0+i for i in range(29)] # x29/x30 use separate constants below
 BASE=0x1000000
 class Machine:
-    def __init__(self,src):
-        self.c=A64(); program=ScalarCompiler(self.c,src); program.compile(); platform(self.c,program.uses)
+    def __init__(self,src,engine=False):
+        self.c=A64()
+        if engine: program=backend.EngineProgram(src); program.emit(self.c)
+        else: program=ScalarCompiler(self.c,src); program.compile()
+        platform(self.c,program.uses); self.mapped=0x100000000
         image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,align(max(len(image),self.c.labels['frame']+FRAMES*backend.FRAME_BYTES),4096)); self.uc.mem_write(BASE,image)
         self.uc.mem_write(BASE+self.c.labels['frame'],bytes(FRAMES*backend.FRAME_BYTES))
@@ -48,6 +51,10 @@ class Machine:
             uc.mem_write(ptr,struct.pack("<qq",self.clock//1000000000,self.clock%1000000000))
             uc.reg_write(UC_ARM64_REG_X0,0); self.clock+=1000000
         elif call==94 or call==93: self.fault=True; uc.emu_stop()
+        elif call==222:                    # mmap (the engine's memory): fresh zero pages, anywhere
+            size=(uc.reg_read(UC_ARM64_REG_X1)+0xffff)&~0xffff; at=self.mapped; self.mapped+=size+0x10000
+            uc.mem_map(at,size); uc.reg_write(UC_ARM64_REG_X0,at)
+        elif call==124: uc.reg_write(UC_ARM64_REG_X0,0)      # sched_yield
         else: raise AssertionError("unexpected syscall "+str(call))
     def call(self,name,*args,limit=10000000):
         self.uc.reg_write(UC_ARM64_REG_SP,0x301f000); self.uc.reg_write(UC_ARM64_REG_X30,0x4000000)
@@ -511,4 +518,34 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(ph[2]%16384,ph[3]%16384); self.assertEqual(ph[7],16384)
                 self.assertNotEqual(ph[1]&3,3)
         self.assertNotIn(b"axiom_runtime",image); self.assertNotIn(b"libc.so",image)
+class EngineTests(unittest.TestCase):
+    """--engine: the app compiled by axc and the native engine (bytecode_native, library mode). Same
+    slots, buffer and pixels as the scalar profile, call for call; AXIOM failures stop the app."""
+    def both(self,src,calls,frame=(160,128),words=0,touch=False):
+        out=[]
+        for engine in (False,True):
+            set_frame(*frame); backend.BUFFER_WORDS=words; backend.TOUCH_EVENTS=touch
+            try:
+                m=Machine(src,engine=engine)
+                if words: m.uc.mem_write(BASE+m.c.labels['buffer'],bytes(8*words))
+                for c in calls: m.call('axiom:'+c[0],*c[1:],limit=200000000); self.assertFalse(m.fault,(engine,c,m.logs))
+                out.append(([m.get(i) for i in range(32)],bytes(m.uc.mem_read(BASE+m.c.labels['buffer'],8*words)) if words else b'',m.frame()))
+            finally: set_frame(160,128); backend.BUFFER_WORDS=0; backend.TOUCH_EVENTS=False
+        self.assertEqual(out[0][0],out[1][0]); self.assertEqual(out[0][1],out[1][1]); self.assertTrue(out[0][2]==out[1][2],"frames differ")
+    def test_lab_same_as_scalar(self):
+        self.both(APP,[('ui_init',)]+[('ui_frame',)]*2+[('ui_touch',100,200),('ui_frame',)])
+    def test_boat_same_as_scalar(self):
+        self.both((ROOT/"ui/apps/buoyancy/boat.axc").read_text(),[('ui_init',),('ui_frame',),('ui_touch',100,200,0),('ui_frame',)],(512,896),touch=True)
+    def test_device_same_as_scalar(self):
+        self.both((ROOT/"ui/apps/device/device.axc").read_text(),[('ui_init',),('ui_frame',),('ui_touch',30,40),('ui_frame',)],(180,320))
+    def test_failure_stops_the_app(self):
+        src="ui_init() = 0\nui_frame() = (a=native_set(1,7); 10//(native_get(2)))\nui_touch(x:I,y:I) = 0\n"
+        m=Machine(src,engine=True); m.call('axiom:ui_init'); m.call('axiom:ui_frame')
+        self.assertTrue(m.fault); self.assertIn("AXIOM failure",m.logs[-1][2]); self.assertEqual(m.get(1),7)
+    def test_engine_memory_kept_between_calls(self):
+        # lists are made and freed inside each call; the second call reuses the engine's memory
+        src="sq(n:I) = [i*i | i <- 0..n-1]\nui_init() = 0\nui_frame() = (xs=sq(50); native_set(3,native_get(3)+xs[49]))\nui_touch(x:I,y:I) = 0\n"
+        m=Machine(src,engine=True)
+        for _ in range(3): m.call('axiom:ui_frame'); self.assertFalse(m.fault,m.logs)
+        self.assertEqual(m.get(3),3*49*49); self.assertNotEqual(m.word(backend.ENGINE),0); self.assertEqual(m.word(backend.LOCK),0)
 if __name__=="__main__": unittest.main()

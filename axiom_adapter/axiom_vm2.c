@@ -247,6 +247,7 @@ static void frames_drop(VM *vm) {
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
 static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
+static bool app_call(uint64_t code, const int64_t *a, size_t n, int64_t *out);   /* opcode APP, below */
 static Exit out_of_budget(VM *vm, int owner) { vm->budget_owner=owner; return X_BUDGET; }
 /* An allocation was refused: by a cells budget (the innermost one it would exceed), else host memory. */
 static Exit oom(VM *vm) {
@@ -1983,6 +1984,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             Val v=unit(); x=run_child(vm,R(pr),R(ir),R(sr),R(cr),&v);   /* charges the child's steps */
             if (x!=X_OK) goto out;
             SET(d,v); break; }
+        case 85: { uint64_t d=rd(&pc), code=rd(&pc), n=rd(&pc); int64_t av[8], r=0;   /* APP: an app's call (app_calls) */
+            if (n>8) { x=bad_type(vm); goto out; }
+            bool range=false;
+            for (uint64_t i=0;i<n;i++) { Val v=R(rd(&pc));
+                if (!is_intv(v)) { x=bad_type(vm); goto out; }
+                if (v.k==K_INT) av[i]=v.u.i; else range=true; }     /* beyond int64: outside every call's range */
+            if (range || !app_call(code,av,(size_t)n,&r)) { x=fail(vm,F_RANGE); goto out; }
+            SET(d,mk_int(r)); break; }
         case 83: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* ISQRT: floor(sqrt(n)) for n >= 0 */
                    if (!is_intv(va)) { x=bad_type(vm); goto out; }
                    bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
@@ -2326,6 +2335,76 @@ out:
 /* ---------------------------------------------------------------- validation */
 /* SPEC[]: operand spec per opcode, generated from registry/registry.json. */
 #include "axiom_registry.h"
+
+/* ---------------------------------------------------------------- headless app host (opcode APP)
+   What an app (ui_init / ui_frame / ui_touch, registry app_calls) sees when the engine runs it: 32 state
+   slots, a word buffer, one W x H RGBA frame, a clock and a device with no sensors, files or location.
+   The same calls on a phone go to the platform (core/native/android/direct.py); this host is the oracle
+   that native app code is compared with. Settings (environment): AXIOM_APP_FRAME=WxH (default 160x128),
+   AXIOM_APP_BUFFER=words (default 0: no buffer), AXIOM_APP_CLOCK_US=microseconds (the clock's first
+   reading, default 0), AXIOM_APP_CLOCK_STEP_US (added after every reading, default 0), AXIOM_APP_DUMP=path (at exit: the slots, the buffer and the frame, little-endian). */
+static struct { bool on; int64_t slot[32]; int64_t *buf; uint64_t words; uint32_t *frame; int64_t w, h, us, step; } app;
+
+static void app_dump(void) {
+    const char *path=getenv("AXIOM_APP_DUMP"); FILE *f;
+    if (!path || !(f=fopen(path,"wb"))) return;
+    fwrite(app.slot,8,32,f);
+    if (app.words) fwrite(app.buf,8,(size_t)app.words,f);
+    fwrite(app.frame,4,(size_t)(app.w*app.h),f);
+    fclose(f);
+}
+
+static bool app_start(void) {
+    if (app.on) return app.frame!=NULL;
+    app.on=true; app.w=160; app.h=128;
+    const char *fr=getenv("AXIOM_APP_FRAME"), *bw=getenv("AXIOM_APP_BUFFER"), *us=getenv("AXIOM_APP_CLOCK_US");
+    if (fr) { long w=0,h=0; if (sscanf(fr,"%ldx%ld",&w,&h)==2 && w>=4 && h>=4 && w<=4096 && h<=4096) { app.w=w; app.h=h; } }
+    if (bw) { unsigned long long n=strtoull(bw,NULL,10); if (n<=(1ull<<26)) app.words=n; }
+    if (us) app.us=strtoll(us,NULL,10);
+    const char *st=getenv("AXIOM_APP_CLOCK_STEP_US"); if (st) app.step=strtoll(st,NULL,10);
+    app.buf=app.words?calloc((size_t)app.words,8):NULL;
+    app.frame=calloc((size_t)(app.w*app.h),4);
+    if (!app.frame || (app.words && !app.buf)) { free(app.frame); app.frame=NULL; return false; }
+    atexit(app_dump);
+    return true;
+}
+
+static bool app_call(uint64_t code, const int64_t *a, size_t n, int64_t *out) {
+    (void)n;
+    if (!app_start()) return false;
+    *out=0;
+    switch (code) {
+    case AX_APP_NATIVE_GET: if ((uint64_t)a[0]>=32) { return false; } *out=app.slot[a[0]]; return true;
+    case AX_APP_NATIVE_SET: if ((uint64_t)a[0]>=32) { return false; } app.slot[a[0]]=a[1]; return true;
+    case AX_APP_NATIVE_LOAD: if ((uint64_t)a[0]>=app.words) { return false; } *out=app.buf[a[0]]; return true;
+    case AX_APP_NATIVE_STORE: if ((uint64_t)a[0]>=app.words) { return false; } app.buf[a[0]]=a[1]; return true;
+    case AX_APP_NATIVE_CLEAR: case AX_APP_NATIVE_FILL: {
+        int64_t x=0,y=0,w=app.w,h=app.h; uint32_t c=(uint32_t)a[0];
+        if (code==AX_APP_NATIVE_FILL) { x=a[0]; y=a[1]; w=a[2]; h=a[3]; c=(uint32_t)a[4];
+            if (x<0||y<0||w<0||h<0||x>app.w||w>app.w||y>app.h||h>app.h||x+w>app.w||y+h>app.h) return false; }
+        for (int64_t j=y;j<y+h;j++) for (int64_t i=x;i<x+w;i++) app.frame[j*app.w+i]=c;
+        return true; }
+    case AX_APP_NATIVE_FRAME: return true;                          /* one frame: always 0 */
+    case AX_APP_NATIVE_MS: *out=app.us/1000; app.us+=app.step; return true;
+    case AX_APP_NATIVE_US: *out=app.us; app.us+=app.step; return true;
+    /* the device: nothing there (core/native/device/INTERFACE.md); arguments are still checked */
+    case AX_APP_DEVICE_SENSOR_ON: if (a[0]<1||a[0]>12||a[1]<0||a[1]>200) { return false; } return true;
+    case AX_APP_DEVICE_SENSOR: if (a[0]<1||a[0]>12||a[1]<0||a[1]>5) { return false; } return true;
+    case AX_APP_DEVICE_SENSOR_STATE: if (a[0]<1||a[0]>12||a[1]<0||a[1]>2) { return false; } *out = a[1]==0 ? 2 : 0; return true;
+    case AX_APP_DEVICE_SCREEN_STATE: case AX_APP_DEVICE_FILE_STATE: case AX_APP_DEVICE_PLACE_STATE:
+        if (a[0]<0||a[0]>2) { return false; } *out = a[0]==0 ? 2 : 0; return true;
+    case AX_APP_DEVICE_SCREEN: if (a[0]<0||a[0]>4) { return false; } return true;
+    case AX_APP_DEVICE_FILE_SIZE: case AX_APP_DEVICE_FILE_NEXT:
+        if (code==AX_APP_DEVICE_FILE_SIZE ? (a[0]<0||a[0]>999999999) : (a[0]<-1||a[0]>999999999)) { return false; }
+        *out=-1; return true;
+    case AX_APP_DEVICE_FILE_READ: return false;                     /* no file: a missing word faults */
+    case AX_APP_DEVICE_FILE_WRITE: if (a[0]<0||a[0]>999999999||a[1]<0||a[1]>=(1<<20)) { return false; } return true;
+    case AX_APP_DEVICE_FILE_DELETE: if (a[0]<0||a[0]>999999999) { return false; } return true;
+    case AX_APP_DEVICE_PLACE_ON: if (a[0]<0||a[0]>1) { return false; } return true;
+    case AX_APP_DEVICE_PLACE: if (a[0]<0||a[0]>5) { return false; } return true;
+    }
+    return false;
+}
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
 static bool vu(Rd *r, uint64_t *v) {           /* canonical unsigned varint, fits 63 bits */
