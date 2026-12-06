@@ -102,12 +102,31 @@ smooth(ps:Seq[I]) : Seq[I] =
 shifted(ps:Seq[I], d:N) : I =
   fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)
 """,
-    # refused: a filter (items are not one per input), and an order-dependent fold
+    # a 2-D grid, row by row: each cell reads its four neighbours (edges keep the cell's own value)
+    'grid': """
+cell(g:Seq[I], w:N, i:N) : I =
+  c = g[i];
+  up = (w <= i ? true -> g[i - w] | false -> c);
+  dn = (i + w < len(g) ? true -> g[i + w] | false -> c);
+  lf = (i % w == 0 or i == 0 ? true -> c | false -> g[i - 1]);
+  rt = ((i + 1) % w == 0 ? true -> c | false -> g[i + 1]);
+  (up + dn + lf + rt + 4 * c) // 8
+
+grid(g:Seq[I], w:N) : Seq[I] =
+  need w >= 1 !Bad;
+  [ cell(g, w, i) | i <- 0..len(g)-1 ]
+""",
+    # filters: each item says whether it is kept; the CPU places the kept ones, in order
     'filtered': """
 filtered(n:N) : Seq[N] =
-  need n <= 1000 !Bound;
-  [ x | x <- 0..n, even(x) ]
+  need n <= 1000000 !Bound;
+  [ x * 3 | x <- 0..n, (x * 7) % 11 < 3 ]
 """,
+    'evens': """
+evens(xs:Seq[I], k:I) : Seq[I] =
+  [ x // k | x <- xs, x < 0 and even(x) ]
+""",
+    # refused: an order-dependent fold
     'ordered': """
 ordered(n:N) : I =
   need n <= 1000 !Bound;
@@ -118,7 +137,7 @@ ordered(n:N) : I =
 EXPECT = {   # program -> (kind, op, width) of its GPU site, or None when refused
     'emod': ('map', None, 64), 'mix': ('map', None, 64), 'hashx': ('fold', 'BXOR', 64),
     'poly': ('fold', 'ADD', 64), 'scale': ('map', None, 64), 'small': ('fold', 'ADD', 32),
-    'filtered': None, 'ordered': None,
+    'filtered': ('map', None, 32), 'ordered': None, 'evens': ('map', None, 64), 'grid': ('map', None, 64),
     'collatz': ('fold', 'ADD', 64), 'tent': ('map', None, 64), 'safediv': ('fold', 'ADD', 64),
     'guarded': ('fold', 'ADD', 64), 'biggest': ('fold', 'MAX', 64), 'smallest': ('fold', 'MIN', 64),
     'move': ('map', None, 64), 'smooth': ('map', None, 64), 'shifted': ('fold', 'ADD', 64),
@@ -252,6 +271,17 @@ def cases(name, rng):
             yield [d], ('range', 0, 1, max(0, len(ps) - d)) if d else whole(ps), [ps]
         ps = rand(1000, 1 << 30)
         yield [5], whole(ps), [ps]                                              # reads past the end: !Oob
+    elif name == 'grid':
+        for w, h, b in [(1, 1, 5), (7, 5, 1000), (160, 125, 1 << 20), (3, 4, I64 // 4), (64, 64, I64 // 16)]:
+            g = rand(w * h, b)
+            yield [w], whole(g), [g]
+    elif name == 'filtered':
+        for n in (0, 10, 100000):
+            yield [], ('range', 0, 1, n + 1)
+    elif name == 'evens':
+        for items, k in [([], 3), ([1, -2, 3, -4], -5), (rand(5000, I64), 7), (rand(100, 1000), 0),
+                         ([2, 4, 6], 0), (rand(3000, I32), -1), ([-I64, 2], -1)]:
+            yield [k], ('list', items)
     elif name == 'small':
         for n in (0, 10, 10000):
             yield [], ('range', 0, 1, n + 1)

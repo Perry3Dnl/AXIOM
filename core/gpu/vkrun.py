@@ -232,7 +232,7 @@ class GPU:
         if items is not None:
             C.memmove(inp[2], struct.pack('<%d%s' % (count, fmt[W]), *items), (W // 8) * count)
         AW = site.acc_width if site.kind == 'fold' else W
-        nout = count if site.kind == 'map' else inv
+        nout = (count * (2 if site.keep is not None else 1)) if site.kind == 'map' else inv
         out = self.buffer((AW // 8) * nout)
         tabs = []
         for tab in tables:                              # at least one item: index 0 is always readable
@@ -248,6 +248,8 @@ class GPU:
         finally:
             for b in [ctl, inp, out] + tabs:
                 self.free(b)
+        if site.kind == 'map' and site.keep is not None:      # the kept values, in order
+            return 'gpu', [vals[2 * q] for q in range(count) if vals[2 * q + 1]]
         if site.kind == 'map':
             return 'gpu', vals
         return 'gpu', combine(site.fold_op, vals)

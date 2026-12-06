@@ -470,6 +470,8 @@ class Host:
         c.csel(21, 9, 21, HI)                              # x21: groups
         c.emit(0xD37AE400 | (21 << 5) | 22)                # lsl x22, x21, #6: invocations
         AW = (site.acc_width if site.kind == 'fold' else site.width) // 8
+        if site.kind == 'map' and site.keep is not None:
+            AW *= 2                                        # a filter: (value, kept) per item
         self.li(0, CTL_BYTES); self.li(1, b + S_BUFS)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
         if listed:                                         # the items, at the kernel's width

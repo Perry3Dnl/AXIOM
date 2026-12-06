@@ -18,7 +18,7 @@ by zero, a negative N) stop with exit code 1. The stack is checked at every func
 Step budgets are not enforced (the console host's default budget is not part of this subset).
 Unsupported programs are rejected at compile time, before an executable exists.
 
-GPU. Loops core/gpu/kernel.py proves fit the GPU (a map, or a fold with + xor or and min max, over
+GPU. Loops core/gpu/kernel.py proves fit the GPU (a map or filter, or a fold with + xor or and min max, over
 a range or a list of integers, each item integer arithmetic with choices, reading lists by index) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
 the Vulkan host core/gpu/host_arm64.py emits into the executable. Such an executable is dynamic:
 it imports dlopen and dlsym from libc and opens libvulkan.so.1 itself; without it, the CPU path

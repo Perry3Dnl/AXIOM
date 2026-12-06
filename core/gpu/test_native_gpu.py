@@ -88,6 +88,24 @@ CASES = [
                            'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1-d, (s, i) -> s + ps[i + d] * i)\n'
                            'po(n:N, d:N) : I = shifted(mk(n), d)\n',
      'po(5000, 2)', True),                                  # reads past the end: !Oob on the CPU
+    ('grid-2d', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                 'cell(g:Seq[I], w:N, i:N) : I =\n'
+                 '  c = g[i];\n'
+                 '  up = (w <= i ? true -> g[i - w] | false -> c);\n'
+                 '  dn = (i + w < len(g) ? true -> g[i + w] | false -> c);\n'
+                 '  lf = (i % w == 0 or i == 0 ? true -> c | false -> g[i - 1]);\n'
+                 '  rt = ((i + 1) % w == 0 ? true -> c | false -> g[i + 1]);\n'
+                 '  (up + dn + lf + rt + 4 * c) // 8\n'
+                 'diffuse(g:Seq[I], w:N) : Seq[I] =\n  need w >= 1 !Bad;\n  [ cell(g, w, i) | i <- 0..len(g)-1 ]\n'
+                 'gd(n:N, w:N) : I = (u = diffuse(diffuse(mk(n), w), w); fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'gd(19999, 160)', True),
+    ('filter-range', 'fr(n:N, m:I) : I =\n  need n <= 1000000 !Bound;\n'
+                     '  u = [ x * 3 - 1 | x <- 0..n, (x * 7) % m < 3 ];\n'
+                     '  fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007)\n', 'fr(40000, 11)', True),
+    ('filter-list', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                    'fl(n:N) : I = (u = [ x * x | x <- mk(n), x < 0 and even(x) ]; fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'fl(30000)', True),
+    ('filter-keeps-none', 'fn(n:N) : I = (u = [ x | x <- 0..n, x < 0 ]; len(u))\n', 'fn(5000)', True),
     ('captured', 'cap(a:I, k:I, m:I) : I = fold(0, a..a+5000, (s, x) -> s + (x * k) % m)\n',
      'cap(-777, 12345, -97)', True),
 ]

@@ -272,7 +272,8 @@ class Lowered:
             self.K[r] = kind
             return r
         ok, v = new(F.B), new(F.I)
-        m = 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
+        filt = site.kind == 'map' and site.keep is not None
+        m = 13 if filt else 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
         block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), list(site.tables)]), Ins('JF', [ok, h + m])]
         if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
             s = last.a[0]
@@ -282,6 +283,14 @@ class Lowered:
         elif site.kind == 'fold':
             s = last.a[0]
             block += [Ins(site.fold_op, [s, s, v]), Ins('JMP', [end + m])]
+        elif filt:     # results are (value, kept) pairs: append the kept values, in order
+            t, x, j, j1, kk, sk = new(F.B), new(F.I), new(F.I), new(F.I), new(F.I), new(F.B)
+            out, one = last.a[0], inc.a[2]
+            block += [Ins('LT', [t, i, n]), Ins('JF', [t, end + m]),
+                      Ins('ADD', [j, i, i]), Ins('ADD', [j1, j, one]),
+                      Ins('GPUGET', [kk, v, j1, site.width]), Ins('EVEN', [sk, kk]), Ins('JT', [sk, h + 11]),
+                      Ins('GPUGET', [x, v, j, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
+                      Ins('ADD', [i, i, one], inc.safe), Ins('JMP', [h + 2])]
         else:
             t, x = new(F.B), new(F.I)
             out = last.a[0]

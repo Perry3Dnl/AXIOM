@@ -146,6 +146,7 @@ class Site:
         self.func, self.at, self.kind = func, at, kind
         self.body, self.result, self.caps, self.cap_iv = [], None, [], []
         self.tables = []                # captured lists the item reads by index (registers)
+        self.keep = None                # a filter: the Boolean name that says the item is kept
         self.source = None              # ('range', lo, hi, step) registers or ('list', reg)
         self.x_iv = None
         self.fold_op = None
@@ -155,7 +156,7 @@ class Site:
 
     def describe(self):
         src = 'range' if self.source[0] == 'range' else 'list'
-        what = 'map' if self.kind == 'map' else 'fold(%s)' % self.fold_op
+        what = ('filter' if self.keep is not None else 'map') if self.kind == 'map' else 'fold(%s)' % self.fold_op
         return '%s over a %s, %d ops/item' % (what, src, len(self.body))
 
 
@@ -296,9 +297,11 @@ class Lifter:
             env[r] = v
         return g, env
 
-    def region(self, ins, env, guard, depth=0, exit_at=None):
+    def region(self, ins, env, guard, depth=0, exit_at=None, skip_at=None):
         """Lift instructions with forward jumps only. Returns (guard, env, result) where control
-        leaves: past the end, by a jump past the end, or at RET (result: its register's name)."""
+        leaves: past the end, by a jump past the end, or at RET (result: its register's name). A jump
+        to skip_at (a filter's 'next item') leaves too, but is not part of the result: the guard
+        returned is then the condition under which the item is kept."""
         if not ins:
             return guard, env, None
         pos = {at: j for j, (at, e, a) in enumerate(ins)}
@@ -313,6 +316,8 @@ class Lifter:
                 into.setdefault(t, []).append((p, e.copy()))
             elif target_at == exit_at:
                 out.append((p, e.copy(), None))
+            elif skip_at is not None and target_at == skip_at:
+                pass                                     # the item is left out on this path
             else:
                 raise Reject('a jump out of the item (a filter or an early exit)')
         for j, (at, e, a) in enumerate(ins):
@@ -525,9 +530,12 @@ def loop_site(funcs, f, pos, h, k):
 
     env = Env({x: 'x', i: 'i'})
     if site.kind == 'map':
-        _, env, _ = L.region(body, env, None, exit_at=ins[k - 2][0])
+        keep, env, _ = L.region(body, env, None, exit_at=ins[k - 2][0], skip_at=ins[k - 1][0])
+        if keep == FALSE:
+            raise Reject('the filter keeps no item')
         site.result = L.name(env, v)
-        site.body = prune(site.body, [site.result])
+        site.keep = None if keep == TRUE else keep      # None: every item is kept
+        site.body = prune(site.body, [site.result] + ([keep] if keep is not None else []))
     else:
         cdef = defs.get(clo, [])
         if len(cdef) != 1 or name(cdef[0]) != 'CLOS' or cdef[0] > h:
@@ -561,7 +569,7 @@ def captures(site):
             tabs.setdefault(a[1], ('tab', len(tabs)))
     for op, d, a, b, g in site.body:
         names = operands(op, a, b)[1:] if op in ('IDX', 'LEN') else operands(op, a, b)
-        for nm in names + [g, site.result]:
+        for nm in names + [g, site.result, site.keep]:
             if isinstance(nm, tuple) and nm[0] == 'ext':
                 if nm[1] in tabs:
                     raise Reject('a list is used as a number')
@@ -575,7 +583,7 @@ def captures(site):
     for op, d, a, b, g in site.body:
         b = (ren(b[0]), ren(b[1])) if op == 'SEL' else ren(b)
         body.append((op, d, ren(a), b, ren(g)))
-    site.body, site.result = body, ren(site.result)
+    site.body, site.result, site.keep = body, ren(site.result), ren(site.keep)
     site.caps = [r for r, _ in sorted(caps.items(), key=lambda kv: kv[1][1])]
     site.tables = [r for r, _ in sorted(tabs.items(), key=lambda kv: kv[1][1])]
 
@@ -776,8 +784,13 @@ class Lower:
                 vals[d] = self.arith(op, d, self.val(vals, a), self.val(vals, bb) if bb is not None else None, a, bb)
         self.guard = None
         r = self.val(vals, s.result)
-        if s.kind == 'map':
+        if s.kind == 'map' and s.keep is None:
             m.emit('Store', self.at(out, pout, i), r)
+        elif s.kind == 'map':                  # a filter: (value, kept) pairs; the CPU places the kept ones
+            two = m.op('IMul', self.u32, i, self.u(2))
+            m.emit('Store', self.at(out, pout, two), r)
+            kept = m.op('Select', tW, self.val(vals, s.keep), self.c(1), self.c(0))
+            m.emit('Store', self.at(out, pout, m.op('IAdd', self.u32, two, self.u(1))), kept)
         else:
             rv = r if self.A == W else m.op('SConvert', self.tA, r)
             nxt = self.combine(s.fold_op, acc, rv)
@@ -1005,6 +1018,8 @@ def item(site, caps, x, i=0, width=None, tables=()):
         vals[d] = exact_op(op, p, q)
         if not ok(vals[d]):
             raise Beyond()
+    if site.keep is not None and not get(site.keep):
+        return None                     # a filter left this item out
     return get(site.result)
 
 
@@ -1017,7 +1032,8 @@ def reference(site, caps, xs, width=None, tables=()):
     """The whole site on the CPU, exactly: the list (map) or the fold of the items without s0
     (None for MAX/MIN over no items)."""
     if site.kind == 'map':
-        return [item(site, caps, x, i, width, tables) for i, x in enumerate(xs)]
+        got = (item(site, caps, x, i, width, tables) for i, x in enumerate(xs))
+        return [v for v in got if v is not None]
     acc = FOLD_OPS[site.fold_op]
     for i, x in enumerate(xs):
         v = item(site, caps, x, i, width, tables)
@@ -1048,7 +1064,7 @@ def cost_model(site, profile):
     if site.source[0] == 'list':
         bytes_item += site.width // 8
     if site.kind == 'map':
-        bytes_item += site.width // 8
+        bytes_item += site.width // 8 * (2 if site.keep is not None else 1)
     bytes_item += len(site.tables) * site.width // 8     # a captured list: about one item per item
     cpu_us = ops / (p['cpu_ops_us'] * p['cores'])          # the CPU path is itself parallel
     gpu_us = gpu_ops / p['gpu_ops_us'] + bytes_item / p['bytes_us']
