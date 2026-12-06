@@ -22,11 +22,12 @@ def expected(n):
 
 def main(out):
     out.mkdir(parents=True, exist_ok=True)
-    m = harness.Machine((ROOT / 'ui/apps/gpu/gpu.axc').read_text(), 180, 320, 64)
+    # openat fails (no app files in Unicorn): no record of an earlier start, and steps are not kept
+    m = harness.Machine((ROOT / 'ui/apps/gpu/gpu.axc').read_text(), 180, 320, 64, extra_syscalls={56: -2, 34: 0, 57: 0})
     opened = []
     dl = 0x5000000 + 4 * direct.IMPORTS.index('dlopen')
     m.fake[dl] = lambda name, *_: opened.append(m.text(name))
-    m.call('ui_init')
+    m.call('ui_init'); assert m.load(0) == 0 and m.load(1) == 1 and m.load(10) == 0
     sizes = [1000, 10000, 100000, 1000000]
     for i, n in enumerate(sizes):
         m.store(0, i); m.store(1, 1)
@@ -37,8 +38,10 @@ def main(out):
         want = expected(n)
         print(n, 'engine', m.load(5), 'cpu-only', m.load(6), 'python', want, 'gpu', m.load(7), 'status', m.get(31), m.get(30))
         assert m.load(5) == want and m.load(6) == want and m.load(7) == 0
+        if n < 2000: assert (m.get(31), opened) == (0, []), 'a run the CPU keeps never starts the GPU'
         m.png(out / ('result-%d.png' % n))
     assert (m.get(30), m.get(31)) == (0, 2)              # no Vulkan here: the GPU did not start
+    assert m.get(29) == 1                                 # ... at its first step (dlopen)
     assert opened == ['libvulkan.so'], opened             # asked once: a failed start is remembered
     m.call('ui_touch', 90, 160); assert m.load(0) == 4 and m.load(1) == 1
     print('ok')

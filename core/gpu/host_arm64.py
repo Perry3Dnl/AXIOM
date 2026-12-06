@@ -49,7 +49,8 @@ INSTANCE_FNS = [
     'vkCreateDescriptorSetLayout', 'vkCreatePipelineLayout', 'vkCreateComputePipelines',
     'vkCreateDescriptorPool', 'vkAllocateDescriptorSets', 'vkUpdateDescriptorSets', 'vkBeginCommandBuffer',
     'vkCmdBindPipeline', 'vkCmdBindDescriptorSets', 'vkCmdDispatch', 'vkCmdPipelineBarrier',
-    'vkEndCommandBuffer', 'vkQueueSubmit', 'vkQueueWaitIdle']
+    'vkEndCommandBuffer', 'vkQueueSubmit', 'vkQueueWaitIdle', 'vkGetPhysicalDeviceProperties']
+VK_1_1 = (1 << 22) | (1 << 12)          # the kernels are SPIR-V 1.3 (StorageBuffer): Vulkan 1.1 devices only
 FN = {name: k for k, name in enumerate(INSTANCE_FNS)}
 
 # A site's block: what the AXIOM code hands over and gets back (byte offsets).
@@ -142,6 +143,7 @@ class Host:
         app_name, engine = d.text('axiom'), d.text('AXIOM')
         app = d.put(raw(V.AppInfo(0, None, T(app_name), 1, T(engine), 1, (1 << 22) | (1 << 12))))
         self.ici = d.put(raw(V.InstanceCI(1, None, 0, P(app, V.AppInfo), 0, None, 0, None)))
+        self.props = d.zero(1024)                                      # VkPhysicalDeviceProperties (824)
         self.feats_query = d.zero(55 * 4)
         self.feats_on = d.zero(55 * 4)
         prio = d.put(struct.pack('<f', 1.0), 4)
@@ -347,10 +349,19 @@ class Host:
         op = (0xF9000000 | ((off // 8) << 10)) if w == 8 else (0xB9000000 | ((off // 4) << 10))
         self.c.emit(op | (base << 5) | r)
 
+    def step(self, n):
+        """An app (library mode) hears of each step before it is taken (ext:gpu_step, x0 = n), so
+        that a driver that crashes the app leaves word of where: 1 dlopen, 2 dlsym, 3 instance
+        functions, 4 vkCreateInstance, 10 + k the k-th entry of INSTANCE_FNS. Keeps x19..x28."""
+        if self.library:
+            self.li(0, n)
+            self.ext('step')
+
     def call(self, fn, *args):
         """Call a Vulkan entry with arguments: an int (constant or address), ('m', addr) a word in
         memory, ('m4', addr) a 32-bit word, ('r', reg) a callee-saved register, ('rm', reg, off)
         the word at reg+off."""
+        self.step(3 if fn == 'create' else 10 + FN[fn])
         need = len(args) > 8
         if need:
             self.c.sp_sub(16)
@@ -395,10 +406,14 @@ class Host:
         c.branch('gpu:init-out', 'nonzero', 9)
         self.li(9, 2)
         self.st(9, s['init'])                              # failed, until every step worked
+        self.step(1)
         self.li(0, self.vulkan_name)                       # no Vulkan on this system: the CPU
         self.li(1, 2)                                      # RTLD_NOW
         self.ext('dlopen')
         c.branch('gpu:init-out', 'zero', 0)
+        self.st(0, s['gipa'])                              # (the library, for a moment)
+        self.step(2)
+        self.ld(0, s['gipa'])
         self.li(1, self.gipa_name)
         self.ext('dlsym')
         c.branch('gpu:init-out', 'zero', 0)
@@ -407,7 +422,9 @@ class Host:
         self.li(1, self.create_name)
         self.call('create', 0, self.create_name)
         c.branch('gpu:init-out', 'zero', 0)
-        c.mov_r(16, 0)                                     # vkCreateInstance
+        c.mov_r(19, 0)
+        self.step(4)
+        c.mov_r(16, 19)                                    # vkCreateInstance
         self.li(0, self.ici); self.li(1, 0); self.li(2, s['inst'])
         c.emit(0xD63F0200)
         self.vk_ok('gpu:init-out')
@@ -425,6 +442,11 @@ class Host:
         c.mark('gpu:init-pd')
         self.ld(9, s['count'], 4)
         c.branch('gpu:init-out', 'zero', 9)
+        self.call('vkGetPhysicalDeviceProperties', ('m', s['pd']), self.props)
+        self.ld(9, self.props, 4)                          # apiVersion: 1.1 or later
+        self.li(10, VK_1_1)
+        c.cmp(9, 10)
+        c.branch('gpu:init-out', 'cond', LO)
         self.call('vkGetPhysicalDeviceFeatures', ('m', s['pd']), self.feats_query)
         self.ld(9, self.feats_query + 40 * 4, 4)          # shaderInt64
         self.st(9, self.feats_on + 40 * 4, 4)
@@ -552,13 +574,6 @@ class Host:
         c.mov(27, b - TBASE)
         c.rrr(0xCB000000, 27, 19, 27)                      # x27: the records' live copy
         self.sto(31, 19, B_OK)                             # str xzr: CPU, unless everything below works
-        c.bl('gpu:init')
-        self.ld(9, s['init'])
-        c.cmp_i(9, 1)
-        c.branch(out, 'cond', NE)
-        if site.width == 64 or site.acc_width == 64:
-            self.ld(9, s['int64'])
-            c.branch(out, 'zero', 9)
         rep = site.kind == 'repeat'
         if rep:                                            # x20: the list's items; x25: the steps
             self.ldo(20, 19, B_TLEN)
@@ -573,6 +588,13 @@ class Host:
         self.li(9, self.breakeven[n])                      # fewer items: the CPU is faster
         c.cmp(20, 9)
         c.branch(out, 'cond', LO)
+        c.bl('gpu:init')                                   # (a run the CPU keeps never starts the GPU)
+        self.ld(9, s['init'])
+        c.cmp_i(9, 1)
+        c.branch(out, 'cond', NE)
+        if site.width == 64 or site.acc_width == 64:
+            self.ld(9, s['int64'])
+            c.branch(out, 'zero', 9)
         fits = lambda r: (c.emit(0x93407C00 | (r << 5) | 10), c.cmp(10, r), c.branch(out, 'cond', NE))
         listed = site.source[0] == 'list'
         if site.width == 32:                               # every value handed over must fit 32 bits
