@@ -5,7 +5,7 @@ Host tooling: it analyses (domains, failures, effects, facts) and translates; it
 programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--path=DIR] | axc.py --interface module.axc|NAME | axc.py --modules
 Modules (use / export, manual §14) are linked statically by axc_modules.py before analysis.
 """
-import sys, os
+import sys, os, re
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from axc_parse import parse_module, Node, CompileError
@@ -248,7 +248,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS
 
 def uv(n):
     out = bytearray()
@@ -1106,6 +1106,7 @@ class Compiler:
             args = [self.expr(a, sc) for a in e.args]
             if isinstance(b.fn, ParamFn): return self.call_param(b, args, sc, e.pos)
             return self.call_fnval(b.fn, args, sc, e.pos)
+        if fn not in self.defs and fn in APP_CALLS: return self.app_call(e, sc)
         if fn not in self.defs: self.err(e.pos, f"unknown capability '{fn}' (not in the capability index)")
         args = [self.expr(a, sc) for a in e.args]
         types = []
@@ -1281,6 +1282,20 @@ class Compiler:
         if a.fn is None: self.err(e.pos, "expected a function value (x -> …)")
         return a.fn
     # ------------------------------------------------------------ built-in capabilities
+    def app_call(self, e, sc):
+        """An app's call to its screen, state or device (registry app_calls, opcode APP): integer
+        arguments, an integer answer, the call's effects and its !Range for arguments outside what
+        the call accepts. The engine runs it on a headless app host; native code calls the platform."""
+        code, arity, effects, fails = APP_CALLS[e.fn]
+        self.need_args(e, arity)
+        args = [self.expr(a, sc) for a in e.args]
+        for k, a in enumerate(args):
+            if a.t is not None and not isint(a.t):
+                self.err(e.pos, f"{e.fn}: argument {k + 1} must be an integer, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('APP', r, code, [a.reg for a in args])
+        F, E = set(fails), set(effects)
+        for a in args: F |= a.F; E |= a.E
+        return R(r, "I", F, E)
     def need_args(self, e, n):
         if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
     def b_net_send(self, e, sc):
@@ -2279,6 +2294,11 @@ def main(argv):
               "       axc.py --modules   (every module in the module roots)\n"
               "       axc.py source.axc --where=FUNCTION:OFFSET [--program=P]   (the check behind a runtime failure)", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
+    if '--app' in argv:
+        # an app: entries ui_init, ui_frame, ui_touch (and optional ui_move, ui_cancel, ui_lost), each
+        # a fully typed root; the program's own main does nothing (the platform calls the entries)
+        if not re.search(r'^main\s*=', src, re.M):
+            src += '\nmain = 0\n'
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []

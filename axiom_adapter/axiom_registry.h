@@ -89,9 +89,10 @@ static const char *const SPEC[] = {
     [81] = "rrrrrr",     /* DHANSWER (provisional, claude/project-thread-yt6ncd) */
     [83] = "rr",         /* ISQRT (provisional, claude/project-thread-ipvbil) */
     [84] = "rrrrr",      /* RUN (provisional, claude/project-thread-w6c094) */
+    [85] = "ruL",        /* APP (provisional, claude/project-thread-ipvbil) */
 };
 
-#define AX_REG_OPCODE_LIMIT 85u
+#define AX_REG_OPCODE_LIMIT 86u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {
@@ -119,5 +120,30 @@ _Static_assert(AX_SERVICE_FILE == 6, "registry: service File");
 _Static_assert(AX_SERVICE_NET == 7, "registry: service Net");
 _Static_assert(AX_SERVICE_CLOCK == 8, "registry: service Clock");
 _Static_assert(AX_SERVICE_RELAY == 9, "registry: service Relay");
+
+/* App calls (opcode APP): the code is the APP instruction's u operand. */
+#define AX_APP_NATIVE_GET 1u   /* arity 1 */
+#define AX_APP_NATIVE_SET 2u   /* arity 2 */
+#define AX_APP_NATIVE_LOAD 3u   /* arity 1 */
+#define AX_APP_NATIVE_STORE 4u   /* arity 2 */
+#define AX_APP_NATIVE_FILL 5u   /* arity 5 */
+#define AX_APP_NATIVE_CLEAR 6u   /* arity 1 */
+#define AX_APP_NATIVE_FRAME 7u   /* arity 0 */
+#define AX_APP_NATIVE_MS 8u   /* arity 0 */
+#define AX_APP_NATIVE_US 9u   /* arity 0 */
+#define AX_APP_DEVICE_SENSOR_ON 10u   /* arity 2 */
+#define AX_APP_DEVICE_SENSOR 11u   /* arity 2 */
+#define AX_APP_DEVICE_SENSOR_STATE 12u   /* arity 2 */
+#define AX_APP_DEVICE_SCREEN_STATE 13u   /* arity 1 */
+#define AX_APP_DEVICE_FILE_STATE 14u   /* arity 1 */
+#define AX_APP_DEVICE_PLACE_STATE 15u   /* arity 1 */
+#define AX_APP_DEVICE_SCREEN 16u   /* arity 1 */
+#define AX_APP_DEVICE_FILE_SIZE 17u   /* arity 1 */
+#define AX_APP_DEVICE_FILE_READ 18u   /* arity 2 */
+#define AX_APP_DEVICE_FILE_NEXT 19u   /* arity 1 */
+#define AX_APP_DEVICE_FILE_WRITE 20u   /* arity 3 */
+#define AX_APP_DEVICE_FILE_DELETE 21u   /* arity 1 */
+#define AX_APP_DEVICE_PLACE_ON 22u   /* arity 1 */
+#define AX_APP_DEVICE_PLACE 23u   /* arity 1 */
 
 #endif
