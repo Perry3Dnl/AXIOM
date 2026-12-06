@@ -59,7 +59,9 @@ B_OK, B_VAL, B_LR = B_TLEN + 8 * kernel.MAX_TABLES, B_TLEN + 8 * kernel.MAX_TABL
 S_PIPE, S_PLAYOUT, S_SETLAYOUT, S_MODULE, S_POOL, S_DSET = (B_LR + 8 + 8 * q for q in range(6))
 S_BUFS = S_DSET + 8                 # (buffer, memory, mapped pointer): control, input, output, lists
 NBUF = 3 + kernel.MAX_TABLES
-BLOCK = S_BUFS + 24 * NBUF
+S_DSET2 = S_BUFS + 24 * NBUF          # a repeated step's second descriptor set (list and output swapped)
+BLOCK = S_DSET2 + 8
+MAX_REPEAT = 1 << 16                   # more steps than this in one call: the CPU
 
 # condition codes
 EQ, NE, HS, LO, VS, GE, LT, GT, LE, HI, LS = 0, 1, 2, 3, 6, 10, 11, 12, 13, 8, 9
@@ -129,6 +131,7 @@ class Host:
                                                for i in range(NBUF)])))
         self.begin = d.put(raw(V.Begin(42, None, 1, None)))
         self.barrier = d.put(raw(V.Barrier(46, None, 0x40, 0x2000)))       # shader write -> host read
+        self.step_barrier = d.put(raw(V.Barrier(46, None, 0x40, 0x20)))    # shader write -> next run's read
         self.submit = d.put(raw(V.Submit(4, None, 0, None, None, 1, P(s['cmdbuf'], C.c_void_p), 0, None)))
         main = d.text('main')
         self.mark = d.text('G')
@@ -139,8 +142,8 @@ class Host:
             k = dict(block=b, nb=3 + len(site.tables))
             nb = k['nb']
             k['slci'] = d.put(raw(V.SetLayoutCI(32, None, 0, nb, P(binds, V.Binding))))
-            psize = d.put(raw(V.PoolSize(V.STORAGE_BUFFER, nb)))
-            k['poolci'] = d.put(raw(V.PoolCI(33, None, 0, 1, 1, P(psize, V.PoolSize))))
+            psize = d.put(raw(V.PoolSize(V.STORAGE_BUFFER, 2 * nb)))
+            k['poolci'] = d.put(raw(V.PoolCI(33, None, 0, 2, 1, P(psize, V.PoolSize))))
             k['shader'] = d.put(raw(V.ShaderCI(16, None, 0, len(spv), code)))
             k['plci'] = d.put(raw(V.PipeLayoutCI(30, None, 0, 1, P(b + S_SETLAYOUT, C.c_uint64), 0, None)))
             stage = V.StageCI(18, None, 0, V.COMPUTE_STAGE, 0, T(main), None)
@@ -150,6 +153,11 @@ class Host:
             k['writes'] = d.put(raw((V.Write * nb)(*[V.Write(35, None, 0, i, 0, 1, V.STORAGE_BUFFER, None,
                                                              P(k['info'] + 24 * i, V.BufInfo), None)
                                                      for i in range(nb)])))
+            # set 2 (a repeated step): bindings 2 and 3 swapped, so each run reads the last one's output
+            k['info2'] = d.put(raw((V.BufInfo * nb)(*[V.BufInfo(0, 0, WHOLE) for _ in range(nb)])))
+            k['writes2'] = d.put(raw((V.Write * nb)(*[V.Write(35, None, 0, i, 0, 1, V.STORAGE_BUFFER, None,
+                                                              P(k['info2'] + 24 * i, V.BufInfo), None)
+                                                      for i in range(nb)])))
             self.k.append(k)
             self.blocks.append(b)
         self.cci_module = V.ComputeCI.stage.offset + V.StageCI.module.offset
@@ -415,14 +423,24 @@ class Host:
         if site.width == 64 or site.acc_width == 64:
             self.ld(9, s['int64'])
             c.branch(out, 'zero', 9)
-        self.ldo(20, 19, B_N)                              # x20: n
+        rep = site.kind == 'repeat'
+        if rep:                                            # x20: the list's items; x25: the steps
+            self.ldo(20, 19, B_TLEN)
+            self.ldo(25, 19, B_N)
+            c.branch(out, 'zero', 25)
+            self.li(9, MAX_REPEAT)
+            c.cmp(25, 9)
+            c.branch(out, 'cond', HI)
+            c.branch(out, 'zero', 20)
+        else:
+            self.ldo(20, 19, B_N)                          # x20: n
         self.li(9, self.breakeven[n])                      # fewer items: the CPU is faster
         c.cmp(20, 9)
         c.branch(out, 'cond', LO)
         fits = lambda r: (c.emit(0x93407C00 | (r << 5) | 10), c.cmp(10, r), c.branch(out, 'cond', NE))
         listed = site.source[0] == 'list'
         if site.width == 32:                               # every value handed over must fit 32 bits
-            if not listed:                                 # (a list's items: checked while copied)
+            if not listed and not rep:                     # (a list's items: checked while copied)
                 self.ldo(9, 19, B_LO); fits(9)
                 self.ldo(11, 19, B_STEP); fits(11)
                 c.immediate(12, 20, 1, subtract=True)
@@ -449,6 +467,9 @@ class Host:
         self.ldo(9, 19, S_POOL); self.st(9, k['sai'] + V.SetAlloc.pool.offset)
         self.call('vkAllocateDescriptorSets', dev, k['sai'], b + S_DSET)
         self.vk_ok(out)
+        if rep:
+            self.call('vkAllocateDescriptorSets', dev, k['sai'], b + S_DSET2)
+            self.vk_ok(out)
         self.call('vkCreateComputePipelines', dev, 0, 1, k['cci'], 0, b + S_PIPE)
         self.vk_ok(out)
         c.mark(ready)
@@ -462,7 +483,7 @@ class Host:
             self.sto(31, 19, S_BUFS + 24 * q)
             c.mark(skip)
         # groups: one item per invocation for a map, about 32 per invocation for a fold
-        per, cap = (6, 4096) if site.kind == 'map' else (11, 1024)
+        per, cap = (6, 4096) if site.kind != 'fold' else (11, 1024)
         c.immediate(21, 20, (1 << per) - 1)
         c.emit(0xD340FC00 | (per << 16) | (21 << 5) | 21)  # lsr x21, x21, #per
         self.li(9, cap)
@@ -484,7 +505,7 @@ class Host:
         if listed:
             self.copy(n, 'in', B_LO, 20, S_BUFS + 24, site.width, out)
         self.li(9, AW)
-        c.emit(0x9B007C00 | (9 << 16) | ((20 if site.kind == 'map' else 22) << 5) | 0)   # x0 = items * AW
+        c.emit(0x9B007C00 | (9 << 16) | ((22 if site.kind == 'fold' else 20) << 5) | 0)   # x0 = items * AW
         self.li(1, b + S_BUFS + 48)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
         for t in range(len(site.tables)):                  # captured lists, at least one item long
@@ -499,8 +520,12 @@ class Host:
             self.copy(n, 't%d' % t, B_TAB + 8 * t, 23, S_BUFS + 24 * (3 + t), site.width, out)
         # control words
         self.ldo(9, 19, S_BUFS + 16)                       # mapped control buffer
-        self.ldo(10, 19, B_LO); self.sto(10, 9, 0)
-        self.ldo(10, 19, B_STEP); self.sto(10, 9, 8)
+        if rep:                                            # the step's items: 0..len-1
+            self.sto(31, 9, 0)
+            self.li(10, 1); self.sto(10, 9, 8)
+        else:
+            self.ldo(10, 19, B_LO); self.sto(10, 9, 0)
+            self.ldo(10, 19, B_STEP); self.sto(10, 9, 8)
         self.sto(20, 9, 16, 4)
         self.sto(31, 9, 20, 4)                             # fail = 0
         self.sto(22, 9, 24, 4)
@@ -512,12 +537,39 @@ class Host:
             self.ldo(10, 19, S_BUFS + 24 * q); self.st(10, k['info'] + 24 * q)
             self.ldo(10, 19, S_DSET); self.st(10, k['writes'] + 64 * q + V.Write.set.offset)
         self.call('vkUpdateDescriptorSets', dev, k['nb'], k['writes'], 0, 0)
+        if rep:
+            for q in range(k['nb']):
+                src = {2: 3, 3: 2}.get(q, q)
+                self.ldo(10, 19, S_BUFS + 24 * src); self.st(10, k['info2'] + 24 * q)
+                self.ldo(10, 19, S_DSET2); self.st(10, k['writes2'] + 64 * q + V.Write.set.offset)
+            self.call('vkUpdateDescriptorSets', dev, k['nb'], k['writes2'], 0, 0)
         cb = ('m', s['cmdbuf'])
         self.call('vkBeginCommandBuffer', cb, self.begin)
         self.vk_ok(out)
         self.call('vkCmdBindPipeline', cb, 1, ('rm', 19, S_PIPE))
-        self.call('vkCmdBindDescriptorSets', cb, 1, ('rm', 19, S_PLAYOUT), 0, 1, b + S_DSET, 0, 0)
-        self.call('vkCmdDispatch', cb, ('r', 21), 1, 1)
+        if rep:                                            # x24 runs, the sets alternating
+            loop, odd, go, done = ('gpu:%d-%s' % (n, w) for w in ('run', 'odd', 'go', 'ran'))
+            self.li(24, 0)
+            c.mark(loop)
+            c.cmp(24, 25)
+            c.branch(done, 'cond', HS)
+            skip = 'gpu:%d-first' % n
+            c.branch(skip, 'zero', 24)
+            self.call('vkCmdPipelineBarrier', cb, 0x800, 0x800, 0, 1, self.step_barrier, 0, 0, 0, 0)
+            c.mark(skip)
+            c.emit(0x92400000 | (24 << 5) | 9)             # and x9, x24, #1
+            self.li(26, b + S_DSET)
+            c.branch(go, 'zero', 9)
+            self.li(26, b + S_DSET2)
+            c.mark(go)
+            self.call('vkCmdBindDescriptorSets', cb, 1, ('rm', 19, S_PLAYOUT), 0, 1, ('r', 26), 0, 0)
+            self.call('vkCmdDispatch', cb, ('r', 21), 1, 1)
+            c.immediate(24, 24, 1)
+            c.branch(loop)
+            c.mark(done)
+        else:
+            self.call('vkCmdBindDescriptorSets', cb, 1, ('rm', 19, S_PLAYOUT), 0, 1, b + S_DSET, 0, 0)
+            self.call('vkCmdDispatch', cb, ('r', 21), 1, 1)
         self.call('vkCmdPipelineBarrier', cb, 0x800, 0x4000, 0, 1, self.barrier, 0, 0, 0, 0)
         self.call('vkEndCommandBuffer', cb)
         self.vk_ok(out)
@@ -529,7 +581,14 @@ class Host:
         self.ldo(10, 9, 20, 4)                             # the fail word, before any result
         c.branch(out, 'nonzero', 10)
         self.ldo(9, 19, S_BUFS + 64)                       # mapped results
-        if site.kind == 'map':
+        if rep:                                            # an even number of runs ends in the list's buffer
+            c.emit(0x92400000 | (25 << 5) | 10)            # and x10, x25, #1
+            last = 'gpu:%d-last' % n
+            c.branch(last, 'nonzero', 10)
+            self.ldo(9, 19, S_BUFS + 72 + 16)
+            c.mark(last)
+            self.sto(9, 19, B_VAL)
+        elif site.kind == 'map':
             self.sto(9, 19, B_VAL)
         else:
             op = site.fold_op

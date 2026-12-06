@@ -155,6 +155,8 @@ class Site:
         self.checks = 0
 
     def describe(self):
+        if self.kind == 'repeat':
+            return 'repeated step (%s), %d ops/item' % (self.step.describe(), len(self.body))
         src = 'range' if self.source[0] == 'range' else 'list'
         what = ('filter' if self.keep is not None else 'map') if self.kind == 'map' else 'fold(%s)' % self.fold_op
         return '%s over a %s, %d ops/item' % (what, src, len(self.body))
@@ -447,8 +449,9 @@ def fold_shape(L, site, res):
 
 
 def find_sites(funcs):
-    """Every map/fold loop in every function, as Site or (function, offset, reason) when rejected."""
-    out = []
+    """Every map/fold loop in every function, as Site or (function, offset, reason) when rejected.
+    A fold whose step is a whole function that maps its state (a repeated step) is a Site too."""
+    out, later = [], []
     for f in funcs:
         pos = {at: k for k, (at, e, a) in enumerate(f.ins)}
         for k, (at, e, a) in enumerate(f.ins):
@@ -459,7 +462,105 @@ def find_sites(funcs):
                 out.append(loop_site(funcs, f, pos, h, k))
             except Reject as why:
                 out.append((f.index, a[0], str(why)))
+                later.append((f, pos, h, k, len(out) - 1))
+    steps = {s.func: s for s in out if isinstance(s, Site) and s.kind == 'map'}
+    for f, pos, h, k, q in later:
+        try:
+            out[q] = repeat_site(funcs, f, pos, h, k, steps)
+        except Reject as why:
+            if str(why) != 'not a repeated step':
+                out[q] = (f.index, f.ins[h][0] if h is not None else 0, out[q][2] + '; as a repeated step: ' + str(why))
     return out
+
+
+def repeat_site(funcs, f, pos, h, k, steps):
+    """fold(ps, a..b, (s, t) -> step(s)) where step(p) is exactly [ e(p, i) | i <- 0..len(p)-1 ]: the
+    GPU runs the step b-a+1 times, each reading the last one's output, and the list comes back once.
+    The site: kind 'repeat', .step the map's Site, .state the fold's state register, .caps the
+    registers handed to the step's captured values."""
+    ins = f.ins
+    name = lambda j: ins[j][1]['name']
+    if h is None or k - 2 < h + 3 or name(h) != 'LT' or name(h + 2) != 'IDX' or name(k - 2) != 'CALL':
+        raise Reject('not a repeated step')
+    t, i, n = ins[h][2]
+    x, xs, _ = ins[h + 2][2]
+    st, clo, args = ins[k - 2][2]
+    if args != [st, x] or k - 2 != h + 3:
+        raise Reject('not a repeated step')
+    defs = definitions(f)
+    cdef = defs.get(clo, [])
+    if len(cdef) != 1 or name(cdef[0]) != 'CLOS' or cdef[0] > h:
+        raise Reject('not a repeated step')
+    gi, ccaps = ins[cdef[0]][2][1], ins[cdef[0]][2][2]
+    # the closure: params (captures..., s, t); it calls the step and returns what it gives
+    g = funcs[gi]
+    sp = len(ccaps)
+    fi, fargs = None, None
+    body = [(e['name'], a) for at, e, a in g.ins]
+    if len(body) == 2 and body[0][0] == 'CALLF' and body[1] == ('RET', [body[0][1][0]]):
+        fi, fargs = body[0][1][1], body[0][1][2]
+    else:
+        raise Reject('the fold step is not one call to a step function')
+    step = steps.get(fi)
+    if step is None or step.keep is not None or step.source[0] != 'range' or len(step.tables) != 1:
+        raise Reject('the step function is not one map that reads its list')
+    F = funcs[fi]
+    fpos = {at: j for j, (at, e, a) in enumerate(F.ins)}
+    fdefs = definitions(F)
+    fname = lambda j: F.ins[j][1]['name']
+    p = step.tables[0]
+    if p >= F.nparams or p in fdefs:
+        raise Reject('the step reads a list it did not get')
+    lo, hi, one = step.source[1:4]
+    lit = lambda r, v: [fname(j) for j in fdefs.get(r, [])] == ['LINT'] and F.ins[fdefs[r][0]][2][1] == v
+    if not lit(lo, 0) or not lit(one, 1) or [fname(j) for j in fdefs.get(hi, [])] != ['SUB']:
+        raise Reject('the step is not over 0..len(p)-1')
+    sub = F.ins[fdefs[hi][0]][2]
+    ln = sub[1]
+    if not lit(sub[2], 1) or [fname(j) for j in fdefs.get(ln, [])] != ['LEN'] or F.ins[fdefs[ln][0]][2][1] != p:
+        raise Reject('the step is not over 0..len(p)-1')
+    sh, sk = step.loop
+    out = F.ins[sk - 2][2][0]
+    rest = [j for j in range(len(F.ins)) if not sh <= j <= sk]
+    for j in rest:
+        nm = fname(j)
+        if nm == 'RET':
+            if F.ins[j][2] != [out]:
+                raise Reject('the step returns something other than its map')
+        elif nm not in ('SEQ', 'LINT', 'LEN', 'SUB', 'RANGE'):
+            raise Reject('the step does more than its map (%s)' % nm)
+    # the step's parameters, as the fold sees them
+    def outer(fp):
+        if fp >= len(fargs):
+            raise Reject('the step reads a list it did not get')
+        gp = fargs[fp]
+        if gp == sp:
+            return 'state'
+        if gp < sp:
+            return ccaps[gp]
+        raise Reject('the step depends on the fold counter')
+    if outer(p) != 'state':
+        raise Reject('the step reads a list other than the fold state')
+    written = {axfacts.writes(ins[j][1]['name'], ins[j][2]) for j in range(h, k + 1)} - {None}
+    caps = []
+    for c in step.caps:
+        if c >= F.nparams or c in fdefs:
+            raise Reject('the step computes a value it captures')
+        r = outer(c)
+        if r == 'state' or r in written:
+            raise Reject('a step value changes between steps')
+        caps.append(r)
+    xdef = defs.get(xs, [])
+    site = Site(f.index, ins[h][0], 'repeat')
+    if len(xdef) == 1 and name(xdef[0]) == 'RANGE' and xdef[0] < h:
+        site.source = ('range',) + tuple(ins[xdef[0]][2][1:4])
+        site.range_at = xdef[0]
+    else:
+        raise Reject('the steps are not counted by a range')
+    site.step, site.state, site.caps, site.tables = step, st, caps, [st]
+    site.body, site.result = step.body, step.result
+    site.loop = (h, k)
+    return site
 
 
 def loop_site(funcs, f, pos, h, k):
@@ -599,7 +700,7 @@ def attach_facts(sites, funcs, consts):
     except Exception:          # no facts: every value unknown, every operation checked
         by = {}
     for s in sites:
-        if not isinstance(s, Site):
+        if not isinstance(s, Site) or s.kind == 'repeat':      # a repeat uses its step's facts
             continue
         f = by.get(s.func)
         before = (getattr(f, 'intervals', {}) or {}) if f else {}
@@ -1061,11 +1162,16 @@ def cost_model(site, profile):
     ops = 2 + sum(OP_COST.get(t[0], 1) for t in site.body) + site.checks
     gpu_ops = ops * (p['i64'] if site.width == 64 else 1)
     bytes_item = 0
-    if site.source[0] == 'list':
+    if site.kind == 'repeat':                              # copied once, for all the steps
+        pass
+    elif site.source[0] == 'list':
         bytes_item += site.width // 8
-    if site.kind == 'map':
+    if site.kind == 'repeat':
+        pass
+    elif site.kind == 'map':
         bytes_item += site.width // 8 * (2 if site.keep is not None else 1)
-    bytes_item += len(site.tables) * site.width // 8     # a captured list: about one item per item
+    if site.kind != 'repeat':
+        bytes_item += len(site.tables) * site.width // 8     # a captured list: about one item per item
     cpu_us = ops / (p['cpu_ops_us'] * p['cores'])          # the CPU path is itself parallel
     gpu_us = gpu_ops / p['gpu_ops_us'] + bytes_item / p['bytes_us']
     gain = cpu_us - gpu_us
@@ -1084,13 +1190,17 @@ def plan(data, int64=True, profile='desktop'):
             out.append(dict(func=s[0], at=s[1], gpu=False, why=s[2]))
             continue
         try:
-            spv = lower(s, int64)
+            if s.kind == 'repeat':          # the step's own kernel, run again and again
+                spv = lower(s.step, int64)
+                s.width, s.acc_width, s.checks, s.spirv_cache = s.step.width, s.step.width, s.step.checks, spv
+            else:
+                spv = lower(s, int64)
         except Reject as why:
             out.append(dict(func=s.func, at=s.at, gpu=False, why=str(why)))
             continue
         cm = cost_model(s, profile)
         nmax = None
-        if s.source[0] == 'range' and s.x_iv is not None:
+        if s.source[0] == 'range' and s.x_iv is not None and s.kind != 'repeat':
             nmax = s.x_iv[1] - s.x_iv[0] + 1
         never = cm['breakeven'] is None or (nmax is not None and nmax < cm['breakeven'])
         out.append(dict(func=s.func, at=s.at, gpu=not never, what=s.describe(), width=s.width,

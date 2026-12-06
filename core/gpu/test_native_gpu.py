@@ -106,6 +106,27 @@ CASES = [
                     'fl(n:N) : I = (u = [ x * x | x <- mk(n), x < 0 and even(x) ]; fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
      'fl(30000)', True),
     ('filter-keeps-none', 'fn(n:N) : I = (u = [ x | x <- 0..n, x < 0 ]; len(u))\n', 'fn(5000)', True),
+    ('repeat-steps', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(19999, 30, -3)', True),
+    ('repeat-zero-steps', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(500, 0, 1)', False),         # no steps: nothing for the GPU (mk is inlined into heat)
+    ('repeat-overflow', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) * 3 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(2000, 60, 1)', True),     # mk's map answers; the steps overflow: exit 3 both ways
     ('captured', 'cap(a:I, k:I, m:I) : I = fold(0, a..a+5000, (s, x) -> s + (x * k) % m)\n',
      'cap(-777, 12345, -97)', True),
 ]
@@ -125,6 +146,8 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         for name, src, expr, gpu in CASES:
+            if len(sys.argv) > 1 and not any(w in name for w in sys.argv[1:]):
+                continue
             p = tmp / (name + '.axc')
             p.write_text(src + '\nmain =\n  >Out enc(Dec, %s)\n' % expr)
             prog = tmp / (name + '.axiom')

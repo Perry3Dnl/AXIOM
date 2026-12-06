@@ -16,6 +16,7 @@ items that don't depend on each other. AXIOM looks for two loop shapes in compil
 | fold that keeps the larger or smaller | `fold(s0, xs, (s, x) -> s < h(x) ? h(x) : s)` | max and min don't depend on grouping either |
 | filter | `[ e(x) \| x <- xs, p(x) ]` | each item says whether it is kept; the CPU places the kept ones in order |
 | 2-D grid, row by row | `[ cell(g, w, i) \| i <- 0..len(g)-1 ]` reading `g[i - w]`, `g[i + 1]` | as a particle step: the grid is one list |
+| repeated step | `fold(ps, 1..k, (qs, t) -> step(qs))`, step one map over `0..len(p)-1` | the GPU runs the step k times, each run reading the last one's output; the list comes back once |
 | particle step | `[ ps[i] + vs[i] \| i <- 0..len(ps)-1 ]`, neighbours `ps[i - 1]`, `ps[i + 1]` | items read the old lists and each writes only its own new value |
 
 The item is integer arithmetic with choices. Calls to functions are inlined (`h` above). A
@@ -122,12 +123,14 @@ no special code for this, because the engine picks the path. The steps:
 - **Run-time test.** The `n >= breakeven` test runs in `gpu:site<k>`. Programs without GPU sites
   are still fully static executables.
 
-`python3 core/gpu/test_native_gpu.py` runs 25 programs three ways: in the C engine, as an
+`python3 core/gpu/test_native_gpu.py` runs 28 programs three ways: in the C engine, as an
 executable with Vulkan (lavapipe; under qemu-aarch64 when not on ARM64), and with no Vulkan
 driver. All three must agree. In the Vulkan run, the GPU must answer exactly in the cases where it
 can. Those cases are folds with `+` and `xor`, 32-bit and 64-bit maps, Euclidean `%` with a
 negative divisor, inlined calls, captured values, choices, `need`, max and min folds, maps and
-folds over lists, particle steps that read neighbours, a 2-D grid, and filters (including one that keeps nothing). An index past the end goes back to the
+folds over lists, particle steps that read neighbours, a 2-D grid, filters (including one that keeps nothing), and a step repeated 30 times on the GPU (two
+descriptor sets swap the list and the output each run; a check failing in any run sends the whole
+fold back to the CPU, which here overflows exactly as the engine does). An index past the end goes back to the
 CPU and fails there as in the engine. In the other cases the site goes back to the
 CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 
@@ -136,9 +139,9 @@ CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 1. **Android.** Use the same host in the direct Android app, through the `libdl.so` and
    `libvulkan.so` imports next to `libandroid.so`, and on Perry's phone.
 2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
-3. **More shapes.** A step that runs many times (`fold(ps, 1..k, (ps, t) -> step(ps))`) should
-   stay on the GPU for all k steps and be read back once. Particle steps over records (several
-   lists per particle today).
+3. **More shapes.** Repeated steps over several lists (positions and speeds together), and
+   particle steps over records (several lists per particle today). A function the native
+   compiler inlines loses its GPU path today (`mk` in `repeat-zero-steps`).
 4. **Self-hosting.** Port the SPIR-V writer and the host into `axs`.
 5. **Calibration.** Measure launch cost and throughput on first use, per device, instead of using
    `PROFILES`.

@@ -1566,6 +1566,8 @@ class Compiler:
                 continue
             if any(f.regkind.get(r) not in (F.TAB, F.SEQK, F.STK) for r in site.tables):
                 continue                                      # lists read by index: integer cells
+            if site.kind == 'repeat' and f.regkind.get(site.state) not in (F.TAB, F.STK):
+                continue                                      # the result is built where the state lives
             sid = len(chosen)
             chosen.append((site, r['spirv'], be))
             f.gpu_sites = getattr(f, 'gpu_sites', []) + [(sid, site)]

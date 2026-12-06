@@ -377,6 +377,56 @@ def test_engine(gpu, tmp):
         check(text == out, 'engine %s: GPU %s vs engine %s' % (name, text[:60], out[:60]))
 
 
+REPEAT = """
+step(ps:Seq[I], k:I) : Seq[I] =
+  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])
+     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]
+
+heat(ps:Seq[I], n:N, k:I) : Seq[I] =
+  fold(ps, 1..n, (qs, t) -> step(qs, k))
+"""
+
+
+def test_repeat(gpu, tmp, rng):
+    """A step repeated n times stays on the GPU: each run reads the last one's output, and the
+    list comes back once. Exact against Python and against the C engine."""
+    main = ('main =\n  >Out join([enc(Dec, v) | v <- heat([ (j * 7919) % 10007 - 5000 | j <- 0..3999 ], 25, -3)], ",")'
+            ' ++ "\\n"\n')
+    prog = compile_program('heat', REPEAT, tmp, main)
+    sites = [r['site'] for r in gpu_sites(kernel.plan(prog))]
+    rep = [s for s in sites if s.kind == 'repeat']
+    check(len(rep) == 1, 'heat: expected a repeated step, got %s' % [s.describe() for s in sites])
+    if not rep:
+        return
+    s = rep[0]
+    print('  heat     %s, %d-bit' % (s.describe(), s.width))
+    I64 = 1 << 63
+    n_gpu = n_cpu = 0
+    for n, k, b, c in [(1, 1, 100, 0), (50, 3, 1000, 7), (4000, 25, 5000, -3), (1000, 200, 1 << 40, 1),
+                       (64, 5, I64 // 2, 0), (64, 70, I64 // 4, I64 // 4), (100, 0, 10, 0), (0, 4, 10, 0)]:
+        ps = [rng.randrange(-b, b) for _ in range(n)]
+        how, got = gpu.repeat(s, [c], ps, k)
+        want, why = ps, None
+        try:
+            for _ in range(k):
+                want = kernel.reference(s.step, [c], range(len(want)), width=s.width, tables=[want])
+        except (kernel.Failure, kernel.Beyond) as e:
+            why = e
+        if how == 'gpu':
+            n_gpu += 1
+            check(why is None and got == want, 'heat n=%d k=%d: GPU differs' % (n, k))
+        else:
+            n_cpu += 1
+            check(why is not None or k == 0 or n == 0, 'heat n=%d k=%d: handed back without cause (%s)' % (n, k, got))
+    print('  heat: %d runs on the GPU, %d handed back (all justified)' % (n_gpu, n_cpu))
+    out = subprocess.run([str(ENGINE), str(tmp / 'heat.axiom')], capture_output=True, text=True, timeout=300).stdout.strip()
+    how, got = gpu.repeat(s, [-3], [(j * 7919) % 10007 - 5000 for j in range(4000)], 25)
+    text = ','.join(map(str, got)) if how == 'gpu' else None
+    check(text == out, 'engine heat: GPU %s vs engine %s' % (str(text)[:60], out[:60]))
+    if text == out:
+        print('  engine heat   agrees (%d chars of output)' % len(out))
+
+
 def unguarded(self, cond):
     """A check that fails even in the arm the engine doesn't run."""
     self.checks += 1
@@ -443,6 +493,8 @@ def main(argv):
             test_differential(gpu, plans, rng, '64-bit device')
             print('engine:')
             test_engine(gpu, tmp)
+            print('repeated steps:')
+            test_repeat(gpu, tmp, rng)
             print('mutations:')
             test_mutations(gpu, plans, rng)
             gpu32 = vkrun.GPU(want_int64=False)

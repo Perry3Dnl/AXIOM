@@ -273,6 +273,8 @@ class Lowered:
             return r
         ok, v = new(F.B), new(F.I)
         filt = site.kind == 'map' and site.keep is not None
+        if site.kind == 'repeat':
+            return self.gpu_repeat(sid, site)
         m = 13 if filt else 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
         block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), list(site.tables)]), Ins('JF', [ok, h + m])]
         if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
@@ -298,6 +300,33 @@ class Lowered:
                       Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
                       Ins('ADD', [i, i, inc.a[2]], inc.safe), Ins('JMP', [h + 2])]
         shifted = [rename(x, lambda r: r, lambda tg: tg + m if tg >= h else tg) for x in code]
+        self.code = shifted[:h] + block + shifted[h:]
+
+    def gpu_repeat(self, sid, site):
+        """fold(s, a..b, (s, t) -> step(s)) with a GPU path: every step runs on the GPU, and the list
+        comes back once:
+            GPU ok, v <- site(steps, captured values, s); JF ok -> the fold as it was
+            out = []; for i in 0..len(s)-1: out ++= v[i]; s = out; jump past the fold"""
+        code = self.code
+        h, k = site.loop
+        lt, last = code[h], code[k - 2]
+        n, s, xs = lt.a[2], last.a[0], code[h + 2].a[1]
+        end = k + 1
+        m = 14
+
+        def new(kind):
+            r = self.nreg
+            self.nreg += 1
+            self.K[r] = kind
+            return r
+        ok, v, cnt, out, i, one, t, x = (new(kd) for kd in (F.B, F.I, F.I, self.K[s], F.I, F.I, F.B, F.I))
+        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), [s]]), Ins('JF', [ok, h + m]),
+                 Ins('LEN', [cnt, s]), Ins('SEQ', [out, []]), Ins('LINT', [i, 0]), Ins('LINT', [one, 1]),
+                 Ins('LT', [t, i, cnt]), Ins('JF', [t, h + 12]),
+                 Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x]),
+                 Ins('ADD', [i, i, one], True), Ins('JMP', [h + 6]),
+                 Ins('MOVE', [s, out]), Ins('JMP', [end + m])]
+        shifted = [rename(y, lambda r: r, lambda tg: tg + m if tg >= h else tg) for y in code]
         self.code = shifted[:h] + block + shifted[h:]
 
     def borrowable(self):
