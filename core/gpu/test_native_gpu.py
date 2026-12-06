@@ -83,11 +83,50 @@ CASES = [
     ('particles-out-of-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
                                'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)\n'
                                'po(n:N, d:N) : I = shifted(mk(n), d)\n',
-     'po(5000, 2)', False),
+     'po(5000, 2)', True),       # mk's map answers on the GPU; shifted reads past the end: !Oob on the CPU
     ('particles-in-range', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 | k <- 0..n ]\n'
                            'shifted(ps:Seq[I], d:N) : I = fold(0, 0..len(ps)-1-d, (s, i) -> s + ps[i + d] * i)\n'
                            'po(n:N, d:N) : I = shifted(mk(n), d)\n',
-     'po(5000, 2)', True),                                  # reads past the end: !Oob on the CPU
+     'po(5000, 2)', True),
+    ('grid-2d', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                 'cell(g:Seq[I], w:N, i:N) : I =\n'
+                 '  c = g[i];\n'
+                 '  up = (w <= i ? true -> g[i - w] | false -> c);\n'
+                 '  dn = (i + w < len(g) ? true -> g[i + w] | false -> c);\n'
+                 '  lf = (i % w == 0 or i == 0 ? true -> c | false -> g[i - 1]);\n'
+                 '  rt = ((i + 1) % w == 0 ? true -> c | false -> g[i + 1]);\n'
+                 '  (up + dn + lf + rt + 4 * c) // 8\n'
+                 'diffuse(g:Seq[I], w:N) : Seq[I] =\n  need w >= 1 !Bad;\n  [ cell(g, w, i) | i <- 0..len(g)-1 ]\n'
+                 'gd(n:N, w:N) : I = (u = diffuse(diffuse(mk(n), w), w); fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'gd(19999, 160)', True),
+    ('filter-range', 'fr(n:N, m:I) : I =\n  need n <= 1000000 !Bound;\n'
+                     '  u = [ x * 3 - 1 | x <- 0..n, (x * 7) % m < 3 ];\n'
+                     '  fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007)\n', 'fr(40000, 11)', True),
+    ('filter-list', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+                    'fl(n:N) : I = (u = [ x * x | x <- mk(n), x < 0 and even(x) ]; fold(0, 0..len(u)-1, (s, i) -> (s * 31 + u[i]) % 1000000007))\n',
+     'fl(30000)', True),
+    ('filter-keeps-none', 'fn(n:N) : I = (u = [ x | x <- 0..n, x < 0 ]; len(u))\n', 'fn(5000)', True),
+    ('repeat-steps', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(19999, 30, -3)', True),
+    ('repeat-zero-steps', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(500, 0, 1)', True),          # no steps; mk's map (inlined into heat) still runs on the GPU
+    ('repeat-overflow', 'mk(n:N) : Seq[I] = [ (k * 7919) % 10007 - 5000 | k <- 0..n ]\n'
+           'step(ps:Seq[I], k:I) : Seq[I] =\n'
+           '  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])\n'
+           '     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) * 3 + k | i <- 0..len(ps)-1 ]\n'
+           'heat(n:N, s:N, k:I) : I =\n'
+           '  u = fold(mk(n), 1..s, (qs, t) -> step(qs, k));\n'
+           '  fold(0, 0..len(u)-1, (a, i) -> (a * 31 + u[i]) % 1000000007)\n', 'heat(2000, 60, 1)', True),     # mk's map answers; the steps overflow: exit 3 both ways
     ('captured', 'cap(a:I, k:I, m:I) : I = fold(0, a..a+5000, (s, x) -> s + (x * k) % m)\n',
      'cap(-777, 12345, -97)', True),
 ]
@@ -107,6 +146,8 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         for name, src, expr, gpu in CASES:
+            if len(sys.argv) > 1 and not any(w in name for w in sys.argv[1:]):
+                continue
             p = tmp / (name + '.axc')
             p.write_text(src + '\nmain =\n  >Out enc(Dec, %s)\n' % expr)
             prog = tmp / (name + '.axiom')

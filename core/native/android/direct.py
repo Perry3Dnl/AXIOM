@@ -49,6 +49,8 @@ GEN=1024                 # render thread generation; kept across onCreate, never
 # The AXIOM engine's memory (--engine): its floor (0 until the first entry sets it up) and the lock
 # that lets one thread at a time run AXIOM code. Kept across onCreate, like GEN.
 ENGINE,LOCK=1032,1040
+# The GPU host's records (core/gpu/host_arm64.py, library mode): 0 until the first GPU call copies them.
+GPU_SLOT=1048
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
 def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
@@ -64,7 +66,7 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
- "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]+device.IMPORTS
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
@@ -699,7 +701,7 @@ def elf(c):
     DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192+align(BUFFER_WORDS*8,PAGE)
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
-    lib=string("libandroid.so"); log=string("liblog.so"); soname=string("libaxiom_native.so")
+    lib=string("libandroid.so"); log=string("liblog.so"); dl=string("libdl.so"); soname=string("libaxiom_native.so")
     names=[string("ANativeActivity_onCreate")]+[string(s) for s in IMPORTS]
     syms=bytearray(bytes(24))
     syms.extend(struct.pack("<IBBHQQ",names[0],0x12,0,1,c.labels["ANativeActivity_onCreate"],0))
@@ -715,7 +717,7 @@ def elf(c):
     for i,name in enumerate(IMPORTS):
         off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
     rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME; c.labels["buffer"]=DATA+8192
-    dynamic=[(1,lib),(1,log),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
+    dynamic=[(1,lib),(1,log),(1,dl),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
     dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
     dyn_off=DATA+1024
     code=c.finish(); require(TEXT+len(code)<DATA,"native text exceeds reserved segment")
@@ -794,6 +796,11 @@ class EngineProgram:
         c.words.extend(struct.unpack("<%dI"%(len(self.code)//4),self.code))
         for name,off in self.entries.items(): c.labels["engine:"+name]=TEXT+4*base+off
         for off,label in self.externs: c.fix.append((base+off//4,label,"bl",0))
+        # The GPU host (library mode) asks the app for its slot and for dlopen/dlsym (libdl.so), with
+        # which it opens libvulkan.so on first use; no Vulkan: every site runs on the CPU.
+        c.mark("gpu_slot"); global_(c,0); c.mov(9,GPU_SLOT); c.op("add",0,0,9); c.ret()
+        for name in ("dlopen","dlsym"):
+            c.mark("gpu_"+name); c.adr(16,"got:"+name); c.ld(16,16); c.emit(0xd61f0200)   # br x16
         c.faults.append(("engine_fail","AXIOM failure (a need, FAIL, division by zero or a negative N)"))
         c.faults.append(("engine_beyond","exact result beyond this native realization (int64, native stack or memory)"))
         span=bn.ARENA_BYTES+bn.GUARD+bn.STACK_BYTES

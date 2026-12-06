@@ -160,30 +160,43 @@ class GPU:
         pipe = H()
         self.check(vk.vkCreateComputePipelines(dev, H(0), 1, C.byref(ComputeCI(29, None, 0, stage, pl, 0, -1)), None,
                                                C.byref(pipe)), 'compute pipeline')
-        ps = PoolSize(STORAGE_BUFFER, nb)
+        ps = PoolSize(STORAGE_BUFFER, 2 * nb)
         pool = H()
-        self.check(vk.vkCreateDescriptorPool(dev, C.byref(PoolCI(33, None, 1, 1, 1, C.pointer(ps))), None, C.byref(pool)), 'descriptor pool')
-        ds = H()
-        self.check(vk.vkAllocateDescriptorSets(dev, C.byref(SetAlloc(34, None, pool, 1, C.pointer(sl))), C.byref(ds)), 'descriptor set')
-        self.pipes[spv] = (pipe, pl, ds)
+        self.check(vk.vkCreateDescriptorPool(dev, C.byref(PoolCI(33, None, 1, 2, 1, C.pointer(ps))), None, C.byref(pool)), 'descriptor pool')
+        sets = []
+        for _ in range(2):              # two: a repeated step swaps its list and its output each time
+            ds = H()
+            self.check(vk.vkAllocateDescriptorSets(dev, C.byref(SetAlloc(34, None, pool, 1, C.pointer(sl))), C.byref(ds)), 'descriptor set')
+            sets.append(ds)
+        self.pipes[spv] = (pipe, pl, sets)
         return self.pipes[spv]
 
-    def dispatch(self, spv, ctl, inp, out, groups, tabs=()):
+    def dispatch(self, spv, ctl, inp, out, groups, tabs=(), repeat=0):
+        """One run of the kernel; with repeat = k: k runs, each reading (table 0) what the last one
+        wrote, the two buffers swapping roles through two descriptor sets."""
         vk, dev = self.vk, self.dev
         bufs = (ctl, inp, out) + tuple(tabs)
         nb = len(bufs)
-        pipe, pl, ds = self.pipeline(spv, nb)
-        infos = [BufInfo(b[0], 0, b[3]) for b in bufs]
-        writes = (Write * nb)(*[Write(35, None, ds, i, 0, 1, STORAGE_BUFFER, None, C.pointer(infos[i]), None)
-                                for i in range(nb)])
-        vk.vkUpdateDescriptorSets(dev, nb, writes, 0, None)
+        pipe, pl, sets = self.pipeline(spv, nb)
+        keep = []
+        orders = [bufs] + ([(ctl, inp, tabs[0], out) + tuple(tabs[1:])] if repeat else [])   # set 1: swapped
+        for q, order in enumerate(orders):
+            infos = [BufInfo(b[0], 0, b[3]) for b in order]
+            writes = (Write * nb)(*[Write(35, None, sets[q], i, 0, 1, STORAGE_BUFFER, None, C.pointer(infos[i]), None)
+                                    for i in range(nb)])
+            vk.vkUpdateDescriptorSets(dev, nb, writes, 0, None)
+            keep.append((infos, writes))
         cb = P()
         self.check(vk.vkAllocateCommandBuffers(dev, C.byref(CmdAlloc(40, None, self.cmdpool, 0, 1)), C.byref(cb)), 'cmdbuf')
         vk.vkBeginCommandBuffer(cb, C.byref(Begin(42, None, 1, None)))
         vk.vkCmdBindPipeline(cb, 1, pipe)
-        dsv = H(ds.value)
-        vk.vkCmdBindDescriptorSets(cb, 1, pl, 0, 1, C.byref(dsv), 0, None)
-        vk.vkCmdDispatch(cb, groups, 1, 1)
+        step = Barrier(46, None, 0x40, 0x20)           # shader write -> the next run's shader read
+        for q in range(max(1, repeat)):
+            if q:
+                vk.vkCmdPipelineBarrier(cb, 0x800, 0x800, 0, 1, C.byref(step), 0, None, 0, None)
+            dsv = H(sets[q % 2].value)
+            vk.vkCmdBindDescriptorSets(cb, 1, pl, 0, 1, C.byref(dsv), 0, None)
+            vk.vkCmdDispatch(cb, groups, 1, 1)
         bar = Barrier(46, None, 0x40, 0x2000)          # shader write -> host read
         vk.vkCmdPipelineBarrier(cb, 0x800, 0x4000, 0, 1, C.byref(bar), 0, None, 0, None)
         vk.vkEndCommandBuffer(cb)
@@ -191,6 +204,39 @@ class GPU:
         self.check(vk.vkQueueSubmit(self.queue, 1, C.byref(Submit(4, None, 0, None, None, 1, cbs, 0, None)), H(0)), 'submit')
         self.check(vk.vkQueueWaitIdle(self.queue), 'wait')
         vk.vkFreeCommandBuffers(dev, self.cmdpool, 1, cbs)
+
+    # ---- a repeated step ----
+    def repeat(self, site, caps, ps, k):
+        """site.step run k times on ps on the GPU. ('gpu', list) or ('cpu', why)."""
+        W = site.width
+        lo_w, hi_w = kernel.lim(W)
+        ok = lambda v: lo_w <= v <= hi_w
+        n = len(ps)
+        if k < 1 or n == 0:
+            return 'cpu', 'nothing to repeat'
+        if not all(ok(c) for c in caps) or not all(ok(v) for v in ps):
+            return 'cpu', 'a value does not fit %d bits' % W
+        L = kernel.LOCAL
+        groups = min((n + L - 1) // L, 4096)
+        words = [0] * kernel.CTL_WORDS
+        words[2], words[4], words[6] = 1, n, groups * L
+        for q, v in enumerate(caps):
+            words[8 + 2 * q], words[9 + 2 * q] = v & 0xffffffff, (v >> 32) & 0xffffffff
+        words[8 + 2 * kernel.MAX_CAPS] = n
+        fmt = {32: 'i', 64: 'q'}[W]
+        ctl = self.buffer(4 * len(words))
+        C.memmove(ctl[2], struct.pack('<%dI' % len(words), *words), 4 * len(words))
+        inp, a, b = self.buffer(16), self.buffer(W // 8 * n), self.buffer(W // 8 * n)
+        C.memmove(a[2], struct.pack('<%d%s' % (n, fmt), *ps), W // 8 * n)
+        try:
+            self.dispatch(site.spirv_cache, ctl, inp, b, groups, [a], repeat=k)
+            if struct.unpack('<I', C.string_at(ctl[2].value + 20, 4))[0]:
+                return 'cpu', 'an item failed a check on the GPU'
+            last = b if k % 2 else a
+            return 'gpu', list(struct.unpack('<%d%s' % (n, fmt), C.string_at(last[2], W // 8 * n)))
+        finally:
+            for x in (ctl, inp, a, b):
+                self.free(x)
 
     # ---- one site ----
     def run(self, site, spv, caps, lo=None, step=None, count=None, items=None, tables=()):
@@ -232,7 +278,7 @@ class GPU:
         if items is not None:
             C.memmove(inp[2], struct.pack('<%d%s' % (count, fmt[W]), *items), (W // 8) * count)
         AW = site.acc_width if site.kind == 'fold' else W
-        nout = count if site.kind == 'map' else inv
+        nout = (count * (2 if site.keep is not None else 1)) if site.kind == 'map' else inv
         out = self.buffer((AW // 8) * nout)
         tabs = []
         for tab in tables:                              # at least one item: index 0 is always readable
@@ -248,6 +294,8 @@ class GPU:
         finally:
             for b in [ctl, inp, out] + tabs:
                 self.free(b)
+        if site.kind == 'map' and site.keep is not None:      # the kept values, in order
+            return 'gpu', [vals[2 * q] for q in range(count) if vals[2 * q + 1]]
         if site.kind == 'map':
             return 'gpu', vals
         return 'gpu', combine(site.fold_op, vals)

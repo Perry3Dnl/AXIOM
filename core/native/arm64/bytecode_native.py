@@ -18,7 +18,7 @@ by zero, a negative N) stop with exit code 1. The stack is checked at every func
 Step budgets are not enforced (the console host's default budget is not part of this subset).
 Unsupported programs are rejected at compile time, before an executable exists.
 
-GPU. Loops core/gpu/kernel.py proves fit the GPU (a map, or a fold with + xor or and min max, over
+GPU. Loops core/gpu/kernel.py proves fit the GPU (a map or filter, or a fold with + xor or and min max, over
 a range or a list of integers, each item integer arithmetic with choices, reading lists by index) get a GPU path in front of them (lowering.Lowered.gpu_site), run by
 the Vulkan host core/gpu/host_arm64.py emits into the executable. Such an executable is dynamic:
 it imports dlopen and dlsym from libc and opens libvulkan.so.1 itself; without it, the CPU path
@@ -147,10 +147,15 @@ class Asm(direct.Code):
         self.emit(0)
 
     def finish(self):
-        calls = [x for x in self.fixups if x[2] == 'bl']
-        self.fixups = [x for x in self.fixups if x[2] != 'bl']
-        for at, name, _, _ in calls:
+        calls = [x for x in self.fixups if x[2] in ('bl', 'adr')]
+        self.fixups = [x for x in self.fixups if x[2] not in ('bl', 'adr')]
+        for at, name, kind, arg in calls:
             need(name in self.labels, 'missing machine label')
+            if kind == 'adr':                          # adr arg, label (within 1 MiB)
+                delta = 4 * (self.labels[name] - at)
+                need(-(1 << 20) <= delta < (1 << 20), 'adr too far')
+                self.words[at] = 0x10000000 | ((delta & 3) << 29) | (((delta >> 2) & 0x7FFFF) << 5) | arg
+                continue
             self.words[at] = 0x94000000 | ((self.labels[name] - at) & ((1 << 26) - 1))
         return super().finish()
 
@@ -391,10 +396,7 @@ class Compiler:
         self.by_index = {f.index: f for f in funcs}
         self.main = funcs[0]
         self.c = Asm()
-        if library is None:
-            self.gpu_sites(data)
-        else:
-            self.host = None                    # GPU paths in apps: the host needs the platform's imports first
+        self.gpu_sites(data, library=library is not None)   # an app's host: gpu_slot, gpu_dlopen, gpu_dlsym
         self.funcs = {}
         self.labels = 0
 
@@ -458,6 +460,8 @@ class Compiler:
         for label in ('fail', 'beyond', 'io-error'):
             c.mark(label)
             c.bl('ext:engine_' + ('beyond' if label == 'beyond' else 'fail'))
+        if self.host:
+            self.host.emit(c)
         code, data = c.finish()
         need(not data, 'library: constant data')
         return (code, {name: 4 * c.labels[f'f{i}'] for name, i in self.library.items()},
@@ -1557,38 +1561,50 @@ class Compiler:
             self.commit(fn, d[0], 13); self.commit(fn, d[1], 14); self.commit(fn, d[2], 12)
 
     def gpu(self, fn, a):
-        """The GPU path of a site (core/gpu/host_arm64.py): hand the range, count and captured values
-        to gpu:site<k> through its block, then take ok and the value back. The routine keeps every
-        register but x16, x17 and x30; x30 is kept in the block around the call."""
+        """The GPU path of a site (core/gpu/host_arm64.py): gpu:block<k> gives the site's block in x17
+        (0: no GPU memory, the CPU path); hand the range, count, captured values and lists to
+        gpu:site<k> through it, then take ok and the value back. The host's routines keep every
+        register but x16, x17 and x30 (gpu:block keeps x16 too, which holds x30 meanwhile)."""
         c, S, H = self.c, fn.slots, gpu_host
         ok, v, sid, xs, n, caps, tabs = a
-        b = self.host.blocks[sid]
         kx = fn.K.get(xs)
         need(kx in (F.RNG, F.TAB, F.SEQK, F.STK), f'{fn.name}: GPU site over {F.show(kx)}')
-        c.mov(17, b); c.str_(30, H.B_LR, base=17)
+        L = self.label('gpu')
+        c.mov_r(16, 30)
+        c.bl(f'gpu:block{sid}')
+        c.branch(L + 'none', 'zero', 17)
+        c.str_(16, H.B_LR, base=17)
         # a range: its first value and step; a list: the address of its int64 cells (B_LO)
         src = [(S[xs][0], H.B_LO), (S[xs][1], H.B_STEP)] if kx == F.RNG else [(S[xs][0], H.B_LO)]
         for slot, off in src + [(S[n][0], H.B_N)] + \
                          [(S[r][0], H.B_CAPS + 8 * q) for q, r in enumerate(caps)]:
             r = self.src(fn, slot, 9)
-            c.mov(17, b); c.str_(r, off, base=17)
+            c.str_(r, off, base=17)
         for t, reg in enumerate(tabs):                    # captured lists: cells and length
             kt = fn.K.get(reg)
             need(kt in (F.TAB, F.SEQK, F.STK), f'{fn.name}: GPU reads a {F.show(kt)} by index')
             p = self.src(fn, S[reg][0], 9)
-            c.mov(17, b); c.str_(p, H.B_TAB + 8 * t, base=17)
+            c.str_(p, H.B_TAB + 8 * t, base=17)
             if kt == F.STK:
                 m = self.src(fn, S[reg][1], 10)
             else:
                 c.ldur(10, -16, p)
                 m = 10
-            c.mov(17, b); c.str_(m, H.B_TLEN + 8 * t, base=17)
+            c.str_(m, H.B_TLEN + 8 * t, base=17)
         c.bl(f'gpu:site{sid}')
-        c.mov(17, b); c.ldr(30, H.B_LR, base=17)
-        c.ldr(9, H.B_OK, base=17); self.commit(fn, S[ok][0], 9)
-        c.mov(17, b); c.ldr(9, H.B_VAL, base=17); self.commit(fn, S[v][0], 9)
+        c.bl(f'gpu:block{sid}')
+        c.ldr(30, H.B_LR, base=17)
+        c.ldr(9, H.B_OK, base=17)
+        c.ldr(10, H.B_VAL, base=17)
+        c.branch(L + 'done')
+        c.mark(L + 'none')
+        c.mov_r(30, 16)
+        c.mov(9, 0); c.mov(10, 0)
+        c.mark(L + 'done')
+        self.commit(fn, S[ok][0], 9)
+        self.commit(fn, S[v][0], 10)
 
-    def gpu_sites(self, data):
+    def gpu_sites(self, data, library=False):
         """The loops that get a GPU path, numbered, on their functions (f.gpu_sites, read by
         lowering.Lowered.gpu_site), and the host for them."""
         chosen = []
@@ -1607,11 +1623,13 @@ class Compiler:
                 continue
             if any(f.regkind.get(r) not in (F.TAB, F.SEQK, F.STK) for r in site.tables):
                 continue                                      # lists read by index: integer cells
+            if site.kind == 'repeat' and f.regkind.get(site.state) not in (F.TAB, F.STK):
+                continue                                      # the result is built where the state lives
             sid = len(chosen)
             chosen.append((site, r['spirv'], be))
             f.gpu_sites = getattr(f, 'gpu_sites', []) + [(sid, site)]
         self.host = gpu_host.Host([(s, spv) for s, spv, _ in chosen], [be for _, _, be in chosen],
-                                  trace=GPU_TRACE) if chosen else None
+                                  trace=GPU_TRACE, library=library) if chosen else None
 
     def immediate_form(self, fn, n, a, safe, mask):
         """An operation with a literal operand, as one instruction with that literal inside it."""

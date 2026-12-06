@@ -272,7 +272,10 @@ class Lowered:
             self.K[r] = kind
             return r
         ok, v = new(F.B), new(F.I)
-        m = 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
+        filt = site.kind == 'map' and site.keep is not None
+        if site.kind == 'repeat':
+            return self.gpu_repeat(sid, site)
+        m = 13 if filt else 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
         block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), list(site.tables)]), Ins('JF', [ok, h + m])]
         if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
             s = last.a[0]
@@ -282,6 +285,14 @@ class Lowered:
         elif site.kind == 'fold':
             s = last.a[0]
             block += [Ins(site.fold_op, [s, s, v]), Ins('JMP', [end + m])]
+        elif filt:     # results are (value, kept) pairs: append the kept values, in order
+            t, x, j, j1, kk, sk = new(F.B), new(F.I), new(F.I), new(F.I), new(F.I), new(F.B)
+            out, one = last.a[0], inc.a[2]
+            block += [Ins('LT', [t, i, n]), Ins('JF', [t, end + m]),
+                      Ins('ADD', [j, i, i]), Ins('ADD', [j1, j, one]),
+                      Ins('GPUGET', [kk, v, j1, site.width]), Ins('EVEN', [sk, kk]), Ins('JT', [sk, h + 11]),
+                      Ins('GPUGET', [x, v, j, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
+                      Ins('ADD', [i, i, one], inc.safe), Ins('JMP', [h + 2])]
         else:
             t, x = new(F.B), new(F.I)
             out = last.a[0]
@@ -289,6 +300,33 @@ class Lowered:
                       Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
                       Ins('ADD', [i, i, inc.a[2]], inc.safe), Ins('JMP', [h + 2])]
         shifted = [rename(x, lambda r: r, lambda tg: tg + m if tg >= h else tg) for x in code]
+        self.code = shifted[:h] + block + shifted[h:]
+
+    def gpu_repeat(self, sid, site):
+        """fold(s, a..b, (s, t) -> step(s)) with a GPU path: every step runs on the GPU, and the list
+        comes back once:
+            GPU ok, v <- site(steps, captured values, s); JF ok -> the fold as it was
+            out = []; for i in 0..len(s)-1: out ++= v[i]; s = out; jump past the fold"""
+        code = self.code
+        h, k = site.loop
+        lt, last = code[h], code[k - 2]
+        n, s, xs = lt.a[2], last.a[0], code[h + 2].a[1]
+        end = k + 1
+        m = 14
+
+        def new(kind):
+            r = self.nreg
+            self.nreg += 1
+            self.K[r] = kind
+            return r
+        ok, v, cnt, out, i, one, t, x = (new(kd) for kd in (F.B, F.I, F.I, self.K[s], F.I, F.I, F.B, F.I))
+        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), [s]]), Ins('JF', [ok, h + m]),
+                 Ins('LEN', [cnt, s]), Ins('SEQ', [out, []]), Ins('LINT', [i, 0]), Ins('LINT', [one, 1]),
+                 Ins('LT', [t, i, cnt]), Ins('JF', [t, h + 12]),
+                 Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x]),
+                 Ins('ADD', [i, i, one], True), Ins('JMP', [h + 6]),
+                 Ins('MOVE', [s, out]), Ins('JMP', [end + m])]
+        shifted = [rename(y, lambda r: r, lambda tg: tg + m if tg >= h else tg) for y in code]
         self.code = shifted[:h] + block + shifted[h:]
 
     def borrowable(self):
@@ -467,8 +505,9 @@ class Lowered:
                 if args is None:
                     out.append(rename(i, lambda r: r, lambda t: ('O', t)))
                     continue
+                body, gk, used = self.callee_code(g, gk)
                 base = self.nreg
-                self.nreg += max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
+                self.nreg += used
                 mark = None
                 if inline_ok(g) == 'mark':
                     # the callee's sequences die when it returns: keep that, with the arena's top saved
@@ -482,7 +521,6 @@ class Lowered:
                 out.extend(args(base))
                 if mark is not None:
                     out.append(Ins('MARK', [mark]))
-                body = from_bytecode(g)
                 bid = len(bodies)
                 where = []
                 for b in body:
@@ -502,6 +540,18 @@ class Lowered:
             def resolve(t):
                 return start[t[1]] if t[0] == 'O' else bodies[t[1]][t[2]]
             self.code = [rename(x, lambda r: r, resolve) for x in out]
+
+    def callee_code(self, g, gk):
+        """A callee's code for inlining, with its GPU paths (gpu_site), its kinds and its register count."""
+        class Body:
+            pass
+        b = Body()
+        b.code, b.K = from_bytecode(g), dict(gk)
+        b.nreg = max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
+        b.gpu_repeat = lambda sid, site: Lowered.gpu_repeat(b, sid, site)
+        for sid, site in sorted(getattr(g, 'gpu_sites', ()), key=lambda x: -x[1].loop[0]):
+            Lowered.gpu_site(b, sid, site)
+        return b.code, b.K, b.nreg
 
     def call_args(self, i, g):
         """Moves of the call's values into the callee's parameter registers, or None if kinds differ."""

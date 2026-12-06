@@ -102,12 +102,31 @@ smooth(ps:Seq[I]) : Seq[I] =
 shifted(ps:Seq[I], d:N) : I =
   fold(0, 0..len(ps)-1, (s, i) -> s + ps[i + d] * i)
 """,
-    # refused: a filter (items are not one per input), and an order-dependent fold
+    # a 2-D grid, row by row: each cell reads its four neighbours (edges keep the cell's own value)
+    'grid': """
+cell(g:Seq[I], w:N, i:N) : I =
+  c = g[i];
+  up = (w <= i ? true -> g[i - w] | false -> c);
+  dn = (i + w < len(g) ? true -> g[i + w] | false -> c);
+  lf = (i % w == 0 or i == 0 ? true -> c | false -> g[i - 1]);
+  rt = ((i + 1) % w == 0 ? true -> c | false -> g[i + 1]);
+  (up + dn + lf + rt + 4 * c) // 8
+
+grid(g:Seq[I], w:N) : Seq[I] =
+  need w >= 1 !Bad;
+  [ cell(g, w, i) | i <- 0..len(g)-1 ]
+""",
+    # filters: each item says whether it is kept; the CPU places the kept ones, in order
     'filtered': """
 filtered(n:N) : Seq[N] =
-  need n <= 1000 !Bound;
-  [ x | x <- 0..n, even(x) ]
+  need n <= 1000000 !Bound;
+  [ x * 3 | x <- 0..n, (x * 7) % 11 < 3 ]
 """,
+    'evens': """
+evens(xs:Seq[I], k:I) : Seq[I] =
+  [ x // k | x <- xs, x < 0 and even(x) ]
+""",
+    # refused: an order-dependent fold
     'ordered': """
 ordered(n:N) : I =
   need n <= 1000 !Bound;
@@ -118,7 +137,7 @@ ordered(n:N) : I =
 EXPECT = {   # program -> (kind, op, width) of its GPU site, or None when refused
     'emod': ('map', None, 64), 'mix': ('map', None, 64), 'hashx': ('fold', 'BXOR', 64),
     'poly': ('fold', 'ADD', 64), 'scale': ('map', None, 64), 'small': ('fold', 'ADD', 32),
-    'filtered': None, 'ordered': None,
+    'filtered': ('map', None, 32), 'ordered': None, 'evens': ('map', None, 64), 'grid': ('map', None, 64),
     'collatz': ('fold', 'ADD', 64), 'tent': ('map', None, 64), 'safediv': ('fold', 'ADD', 64),
     'guarded': ('fold', 'ADD', 64), 'biggest': ('fold', 'MAX', 64), 'smallest': ('fold', 'MIN', 64),
     'move': ('map', None, 64), 'smooth': ('map', None, 64), 'shifted': ('fold', 'ADD', 64),
@@ -252,6 +271,17 @@ def cases(name, rng):
             yield [d], ('range', 0, 1, max(0, len(ps) - d)) if d else whole(ps), [ps]
         ps = rand(1000, 1 << 30)
         yield [5], whole(ps), [ps]                                              # reads past the end: !Oob
+    elif name == 'grid':
+        for w, h, b in [(1, 1, 5), (7, 5, 1000), (160, 125, 1 << 20), (3, 4, I64 // 4), (64, 64, I64 // 16)]:
+            g = rand(w * h, b)
+            yield [w], whole(g), [g]
+    elif name == 'filtered':
+        for n in (0, 10, 100000):
+            yield [], ('range', 0, 1, n + 1)
+    elif name == 'evens':
+        for items, k in [([], 3), ([1, -2, 3, -4], -5), (rand(5000, I64), 7), (rand(100, 1000), 0),
+                         ([2, 4, 6], 0), (rand(3000, I32), -1), ([-I64, 2], -1)]:
+            yield [k], ('list', items)
     elif name == 'small':
         for n in (0, 10, 10000):
             yield [], ('range', 0, 1, n + 1)
@@ -347,6 +377,56 @@ def test_engine(gpu, tmp):
         check(text == out, 'engine %s: GPU %s vs engine %s' % (name, text[:60], out[:60]))
 
 
+REPEAT = """
+step(ps:Seq[I], k:I) : Seq[I] =
+  [ (ps[i] * 2 + (0 < i ? true -> ps[i - 1] | false -> ps[i])
+     + (i + 1 < len(ps) ? true -> ps[i + 1] | false -> ps[i])) // 4 + k | i <- 0..len(ps)-1 ]
+
+heat(ps:Seq[I], n:N, k:I) : Seq[I] =
+  fold(ps, 1..n, (qs, t) -> step(qs, k))
+"""
+
+
+def test_repeat(gpu, tmp, rng):
+    """A step repeated n times stays on the GPU: each run reads the last one's output, and the
+    list comes back once. Exact against Python and against the C engine."""
+    main = ('main =\n  >Out join([enc(Dec, v) | v <- heat([ (j * 7919) % 10007 - 5000 | j <- 0..3999 ], 25, -3)], ",")'
+            ' ++ "\\n"\n')
+    prog = compile_program('heat', REPEAT, tmp, main)
+    sites = [r['site'] for r in gpu_sites(kernel.plan(prog))]
+    rep = [s for s in sites if s.kind == 'repeat']
+    check(len(rep) == 1, 'heat: expected a repeated step, got %s' % [s.describe() for s in sites])
+    if not rep:
+        return
+    s = rep[0]
+    print('  heat     %s, %d-bit' % (s.describe(), s.width))
+    I64 = 1 << 63
+    n_gpu = n_cpu = 0
+    for n, k, b, c in [(1, 1, 100, 0), (50, 3, 1000, 7), (4000, 25, 5000, -3), (300, 60, 1 << 40, 1),
+                       (64, 5, I64 // 2, 0), (64, 70, I64 // 4, I64 // 4), (100, 0, 10, 0), (0, 4, 10, 0)]:
+        ps = [rng.randrange(-b, b) for _ in range(n)]
+        how, got = gpu.repeat(s, [c], ps, k)
+        want, why = ps, None
+        try:
+            for _ in range(k):
+                want = kernel.reference(s.step, [c], range(len(want)), width=s.width, tables=[want])
+        except (kernel.Failure, kernel.Beyond) as e:
+            why = e
+        if how == 'gpu':
+            n_gpu += 1
+            check(why is None and got == want, 'heat n=%d k=%d: GPU differs' % (n, k))
+        else:
+            n_cpu += 1
+            check(why is not None or k == 0 or n == 0, 'heat n=%d k=%d: handed back without cause (%s)' % (n, k, got))
+    print('  heat: %d runs on the GPU, %d handed back (all justified)' % (n_gpu, n_cpu))
+    out = subprocess.run([str(ENGINE), str(tmp / 'heat.axiom')], capture_output=True, text=True, timeout=300).stdout.strip()
+    how, got = gpu.repeat(s, [-3], [(j * 7919) % 10007 - 5000 for j in range(4000)], 25)
+    text = ','.join(map(str, got)) if how == 'gpu' else None
+    check(text == out, 'engine heat: GPU %s vs engine %s' % (str(text)[:60], out[:60]))
+    if text == out:
+        print('  engine heat   agrees (%d chars of output)' % len(out))
+
+
 def unguarded(self, cond):
     """A check that fails even in the arm the engine doesn't run."""
     self.checks += 1
@@ -413,6 +493,8 @@ def main(argv):
             test_differential(gpu, plans, rng, '64-bit device')
             print('engine:')
             test_engine(gpu, tmp)
+            print('repeated steps:')
+            test_repeat(gpu, tmp, rng)
             print('mutations:')
             test_mutations(gpu, plans, rng)
             gpu32 = vkrun.GPU(want_int64=False)

@@ -14,6 +14,9 @@ items that don't depend on each other. AXIOM looks for two loop shapes in compil
 | map | `[ (x * 7 - 3) % m \| x <- -n..n ]` | each item is written to its own place |
 | fold with `+`, `xor`, `bor`, `band` | `fold(0, a..b, (s, x) -> s + h(x))` | the grouping can't change the answer |
 | fold that keeps the larger or smaller | `fold(s0, xs, (s, x) -> s < h(x) ? h(x) : s)` | max and min don't depend on grouping either |
+| filter | `[ e(x) \| x <- xs, p(x) ]` | each item says whether it is kept; the CPU places the kept ones in order |
+| 2-D grid, row by row | `[ cell(g, w, i) \| i <- 0..len(g)-1 ]` reading `g[i - w]`, `g[i + 1]` | as a particle step: the grid is one list |
+| repeated step | `fold(ps, 1..k, (qs, t) -> step(qs))`, step one map over `0..len(p)-1` | the GPU runs the step k times, each run reading the last one's output; the list comes back once |
 | particle step | `[ ps[i] + vs[i] \| i <- 0..len(ps)-1 ]`, neighbours `ps[i - 1]`, `ps[i + 1]` | items read the old lists and each writes only its own new value |
 
 The item is integer arithmetic with choices. Calls to functions are inlined (`h` above). A
@@ -23,8 +26,9 @@ the side not taken (a zero divisor, an overflow, a failed `need`) never sends th
 source is a range, which costs nothing to send because the GPU computes `x` itself, or a list of
 integers. An item may also read lists made before the loop, by index (`ps[i - 1]`, `len(ps)`): up
 to four such lists go to the GPU as read-only buffers. An index outside the list fails where the
-engine would read it (`!Oob`): the GPU flags it and the CPU reruns the site. A list item past 32 bits sends a 32-bit site back to the CPU. Anything else stays on
-the CPU with a stated reason: filters and early exits, loops inside an item, effects,
+engine would read it (`!Oob`): the GPU flags it and the CPU reruns the site. A list item past 32 bits sends a 32-bit site back to the CPU. A filter's GPU results are (value, kept) pairs. The native code appends the kept values in
+input order, so the list is the engine's. Anything else stays on the CPU with a stated reason:
+early exits, loops inside an item, effects,
 order-dependent folds like `s * 3 + x`, and records.
 
 ## How AXIOM decides
@@ -119,23 +123,37 @@ no special code for this, because the engine picks the path. The steps:
 - **Run-time test.** The `n >= breakeven` test runs in `gpu:site<k>`. Programs without GPU sites
   are still fully static executables.
 
-`python3 core/gpu/test_native_gpu.py` runs 21 programs three ways: in the C engine, as an
+`python3 core/gpu/test_native_gpu.py` runs 28 programs three ways: in the C engine, as an
 executable with Vulkan (lavapipe; under qemu-aarch64 when not on ARM64), and with no Vulkan
 driver. All three must agree. In the Vulkan run, the GPU must answer exactly in the cases where it
 can. Those cases are folds with `+` and `xor`, 32-bit and 64-bit maps, Euclidean `%` with a
 negative divisor, inlined calls, captured values, choices, `need`, max and min folds, maps and
-folds over lists, and particle steps that read neighbours. An index past the end goes back to the
+folds over lists, particle steps that read neighbours, a 2-D grid, filters (including one that keeps nothing), and a step repeated 30 times on the GPU (two
+descriptor sets swap the list and the output each run; a check failing in any run sends the whole
+fold back to the CPU, which here overflows exactly as the engine does). An index past the end goes back to the
 CPU and fails there as in the engine. In the other cases the site goes back to the
 CPU: an overflow (exit 3), a zero divisor (`!Div0`, exit 1) and an empty range.
 
+## Position-independent host, and Android apps
+
+The host's records travel inside the code as a template. The first GPU call copies them into fresh
+memory (mmap) and adds that memory's address to each word that holds an address (found by laying
+the records out twice, at two bases). The address is kept in a slot, and inside the host x27 holds
+it, so the same code runs wherever it is loaded. A program's slot, `dlopen` and `dlsym` are its own
+stubs. In an Android app (`direct.py --engine`, bytecode_native library mode), `EngineProgram`
+provides `gpu_slot` (the app's state word `GPU_SLOT`) and `gpu_dlopen`/`gpu_dlsym` (imported from
+`libdl.so`), and the host opens `libvulkan.so`. Without Vulkan every site runs on the CPU
+(`test_direct.py test_gpu_site_without_vulkan`, run in Unicorn).
+
+A function that the native compiler copies into its callers keeps its GPU path (`callee_code` in
+`lowering.py`).
+
 ## Next
 
-1. **Android.** Use the same host in the direct Android app, through the `libdl.so` and
-   `libvulkan.so` imports next to `libandroid.so`, and on Perry's phone.
+1. **Android.** Check the app path on a real phone's GPU (an APK with a GPU-shaped app).
 2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
-3. **More shapes.** Filters (count, then place), 2-D grids, and particle steps over records
-   (several lists per particle today). A step that runs many times keeps its lists on the GPU
-   instead of copying them each time.
+3. **More shapes.** Repeated steps over several lists (positions and speeds together), and
+   particle steps over records (several lists per particle today).
 4. **Self-hosting.** Port the SPIR-V writer and the host into `axs`.
 5. **Calibration.** Measure launch cost and throughput on first use, per device, instead of using
    `PROFILES`.
