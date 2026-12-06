@@ -1,0 +1,112 @@
+name: AXIOM GPU test app
+on:
+  pull_request:
+    paths:
+      - 'core/gpu/**'
+      - 'tools/unicorn_run.py'
+      - 'ui/apps/gpu/**'
+      - 'ui/platforms/android-native/package.sh'
+      - '.github/workflows/gpu-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gpu-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine checks and the app's ARM64 code in Unicorn
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0 numpy
+          python3 ui/apps/gpu/check_app.py gpu-unicorn
+          python3 core/native/android/direct.py --engine ui/apps/gpu/gpu.axc \
+            --buffer-words 64 --frame 180x320 --fps-cap 30 -o build/libaxiom_native.so \
+            --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.gputest --label "AXIOM GPU Test" --debuggable
+          cat build/AndroidManifest.xml
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-gpu-test.apk ci.jks build/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-gpu-test.apk
+          sha256sum axiom-gpu-test.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-g --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-g.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-g -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82; exit 0
+            fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Tap through the app on Android
+        timeout-minutes: 10
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-gpu-test.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.gputest/android.app.NativeActivity || echo 'am start did not complete'
+          timeout 500 python3 ui/apps/gpu/check_emulator.py
+          if adb logcat -d | grep -i 'AXIOM native fault'; then echo 'native fault'; exit 1; fi
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' logcat.txt | tail -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-gpu-test-app
+          retention-days: 14
+          path: |
+            axiom-gpu-test.apk
+            gpu-*.png
+            gpu-unicorn/*.png
+            logcat.txt
+            emulator.log
+  publish:
+    # A direct download of the exact APK that just passed the emulator checks.
+    needs: app
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-gpu-test-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-gpu-test-app
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-gpu-test.apk release/AXIOM-GPU-Test.apk
+          for f in tested/gpu-*.png; do cp "$f" release/; done
+          (cd release && sha256sum AXIOM-GPU-Test.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM GPU Test, developer preview. The app (ui/apps/gpu/gpu.axc) has one ordinary loop and no GPU code: AXIOM's engine decides by itself whether the phone's GPU (Vulkan) or the CPU runs it, with the same exact result either way. The screen shows whether the GPU started, which one the engine chose, the time of that run and of the same loop forced onto the CPU, and whether both results agree. Tap to try the next size (1,000 to 4,000,000 items).
+
+          Install AXIOM-GPU-Test.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM GPU Test" before installing a newer build.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-GPU-Test.apk release/SHA256SUMS.txt release/gpu-*.png --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM GPU Test preview" --prerelease --notes-file release/NOTES.md
