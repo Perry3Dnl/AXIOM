@@ -36,7 +36,7 @@ RW_BASE = 0x20000000               # the data segment's fixed address
 INTERP = b'/lib/ld-linux-aarch64.so.1'
 LIBRARY = b'libc.so.6'                # dlopen, dlsym: Vulkan itself is optional
 VULKAN = 'libvulkan.so.1'
-CTL_BYTES = 4 * (8 + 2 * kernel.MAX_CAPS)
+CTL_BYTES = 4 * kernel.CTL_WORDS
 WHOLE = (1 << 64) - 1
 
 INSTANCE_FNS = [
@@ -52,11 +52,14 @@ FN = {name: k for k, name in enumerate(INSTANCE_FNS)}
 
 # A site's block: what the AXIOM code hands over and gets back (byte offsets).
 B_LO, B_STEP, B_N, B_CAPS = 0, 8, 16, 24
-B_OK, B_VAL, B_LR = B_CAPS + 8 * kernel.MAX_CAPS, B_CAPS + 8 * kernel.MAX_CAPS + 8, B_CAPS + 8 * kernel.MAX_CAPS + 16
+B_TAB = B_CAPS + 8 * kernel.MAX_CAPS          # captured lists: the address of their int64 cells
+B_TLEN = B_TAB + 8 * kernel.MAX_TABLES         # and their lengths
+B_OK, B_VAL, B_LR = B_TLEN + 8 * kernel.MAX_TABLES, B_TLEN + 8 * kernel.MAX_TABLES + 8, B_TLEN + 8 * kernel.MAX_TABLES + 16
 # then the site's own Vulkan objects
 S_PIPE, S_PLAYOUT, S_SETLAYOUT, S_MODULE, S_POOL, S_DSET = (B_LR + 8 + 8 * q for q in range(6))
-S_BUFS = S_DSET + 8                 # 3 x (buffer, memory, mapped pointer)
-BLOCK = S_BUFS + 72
+S_BUFS = S_DSET + 8                 # (buffer, memory, mapped pointer): control, input, output, lists
+NBUF = 3 + kernel.MAX_TABLES
+BLOCK = S_BUFS + 24 * NBUF
 
 # condition codes
 EQ, NE, HS, LO, VS, GE, LT, GT, LE, HI, LS = 0, 1, 2, 3, 6, 10, 11, 12, 13, 8, 9
@@ -122,11 +125,8 @@ class Host:
         self.bci = d.put(raw(V.BufferCI(12, None, 0, 0, 0x20, 0, 0, None)))
         self.memreq = d.zero(C.sizeof(V.MemReq))
         self.alloc = d.put(raw(V.AllocInfo(5, None, 0, 0)))
-        binds = d.put(raw((V.Binding * 3)(*[V.Binding(i, V.STORAGE_BUFFER, 1, V.COMPUTE_STAGE, None)
-                                            for i in range(3)])))
-        self.slci = d.put(raw(V.SetLayoutCI(32, None, 0, 3, P(binds, V.Binding))))
-        psize = d.put(raw(V.PoolSize(V.STORAGE_BUFFER, 3)))
-        self.poolci = d.put(raw(V.PoolCI(33, None, 0, 1, 1, P(psize, V.PoolSize))))
+        binds = d.put(raw((V.Binding * NBUF)(*[V.Binding(i, V.STORAGE_BUFFER, 1, V.COMPUTE_STAGE, None)
+                                               for i in range(NBUF)])))
         self.begin = d.put(raw(V.Begin(42, None, 1, None)))
         self.barrier = d.put(raw(V.Barrier(46, None, 0x40, 0x2000)))       # shader write -> host read
         self.submit = d.put(raw(V.Submit(4, None, 0, None, None, 1, P(s['cmdbuf'], C.c_void_p), 0, None)))
@@ -136,16 +136,20 @@ class Host:
         for n, (site, spv) in enumerate(sites):
             b = d.zero(BLOCK, 16)
             code = d.put(spv, 4)
-            k = dict(block=b)
+            k = dict(block=b, nb=3 + len(site.tables))
+            nb = k['nb']
+            k['slci'] = d.put(raw(V.SetLayoutCI(32, None, 0, nb, P(binds, V.Binding))))
+            psize = d.put(raw(V.PoolSize(V.STORAGE_BUFFER, nb)))
+            k['poolci'] = d.put(raw(V.PoolCI(33, None, 0, 1, 1, P(psize, V.PoolSize))))
             k['shader'] = d.put(raw(V.ShaderCI(16, None, 0, len(spv), code)))
             k['plci'] = d.put(raw(V.PipeLayoutCI(30, None, 0, 1, P(b + S_SETLAYOUT, C.c_uint64), 0, None)))
             stage = V.StageCI(18, None, 0, V.COMPUTE_STAGE, 0, T(main), None)
             k['cci'] = d.put(raw(V.ComputeCI(29, None, 0, stage, 0, 0, -1)))
             k['sai'] = d.put(raw(V.SetAlloc(34, None, 0, 1, P(b + S_SETLAYOUT, C.c_uint64))))
-            k['info'] = d.put(raw((V.BufInfo * 3)(*[V.BufInfo(0, 0, WHOLE) for _ in range(3)])))
-            k['writes'] = d.put(raw((V.Write * 3)(*[V.Write(35, None, 0, i, 0, 1, V.STORAGE_BUFFER, None,
-                                                            P(k['info'] + 24 * i, V.BufInfo), None)
-                                                    for i in range(3)])))
+            k['info'] = d.put(raw((V.BufInfo * nb)(*[V.BufInfo(0, 0, WHOLE) for _ in range(nb)])))
+            k['writes'] = d.put(raw((V.Write * nb)(*[V.Write(35, None, 0, i, 0, 1, V.STORAGE_BUFFER, None,
+                                                             P(k['info'] + 24 * i, V.BufInfo), None)
+                                                     for i in range(nb)])))
             self.k.append(k)
             self.blocks.append(b)
         self.cci_module = V.ComputeCI.stage.offset + V.StageCI.module.offset
@@ -372,6 +376,29 @@ class Host:
         self.restore(regs)
         c.emit(0xD65F03C0)
 
+    def copy(self, n, tag, src, count, slot, width, out):
+        """int64 cells (their address at block offset src, `count` of them in that register) into the
+        mapped buffer of slot, at the kernel's width; an item past 32 bits in a 32-bit kernel: the CPU."""
+        c = self.c
+        self.ldo(9, 19, src)
+        self.ldo(10, 19, slot + 16)
+        self.li(11, 0)
+        loop, done = 'gpu:%d-%s-copy' % (n, tag), 'gpu:%d-%s-copied' % (n, tag)
+        c.mark(loop)
+        c.cmp(11, count)
+        c.branch(done, 'cond', HS)
+        c.emit(0xF8607800 | (11 << 16) | (9 << 5) | 12)        # ldr x12, [x9, x11, lsl #3]
+        if width == 32:
+            c.emit(0x93407C00 | (12 << 5) | 13)                # sxtw x13, w12
+            c.cmp(13, 12)
+            c.branch(out, 'cond', NE)
+            c.emit(0xB8207800 | (11 << 16) | (10 << 5) | 12)   # str w12, [x10, x11, lsl #2]
+        else:
+            c.emit(0xF8207800 | (11 << 16) | (10 << 5) | 12)   # str x12, [x10, x11, lsl #3]
+        c.immediate(11, 11, 1)
+        c.branch(loop)
+        c.mark(done)
+
     def site(self, n):
         c, s = self.c, self.state
         site, k = self.sites[n][0], self.k[n]
@@ -411,13 +438,13 @@ class Host:
         dev = ('m', s['dev'])
         self.call('vkCreateShaderModule', dev, k['shader'], 0, b + S_MODULE)
         self.vk_ok(out)
-        self.call('vkCreateDescriptorSetLayout', dev, self.slci, 0, b + S_SETLAYOUT)
+        self.call('vkCreateDescriptorSetLayout', dev, k['slci'], 0, b + S_SETLAYOUT)
         self.vk_ok(out)
         self.call('vkCreatePipelineLayout', dev, k['plci'], 0, b + S_PLAYOUT)
         self.vk_ok(out)
         self.ldo(9, 19, S_MODULE); self.st(9, k['cci'] + self.cci_module)
         self.ldo(9, 19, S_PLAYOUT); self.st(9, k['cci'] + self.cci_layout)
-        self.call('vkCreateDescriptorPool', dev, self.poolci, 0, b + S_POOL)
+        self.call('vkCreateDescriptorPool', dev, k['poolci'], 0, b + S_POOL)
         self.vk_ok(out)
         self.ldo(9, 19, S_POOL); self.st(9, k['sai'] + V.SetAlloc.pool.offset)
         self.call('vkAllocateDescriptorSets', dev, k['sai'], b + S_DSET)
@@ -426,7 +453,7 @@ class Host:
         self.vk_ok(out)
         c.mark(ready)
         # the last run's buffers go now (a map's results were read by the loop after the last run)
-        for q in range(3):
+        for q in range(k['nb']):
             skip = 'gpu:%d-free%d' % (n, q)
             self.ldo(9, 19, S_BUFS + 24 * q)
             c.branch(skip, 'zero', 9)
@@ -453,28 +480,21 @@ class Host:
         self.li(1, b + S_BUFS + 24)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
         if listed:
-            self.ldo(9, 19, B_LO)                          # the list's int64 cells
-            self.ldo(10, 19, S_BUFS + 24 + 16)             # the mapped input buffer
-            self.li(11, 0)
-            loop, done = 'gpu:%d-copy' % n, 'gpu:%d-copied' % n
-            c.mark(loop)
-            c.cmp(11, 20)
-            c.branch(done, 'cond', HS)
-            c.emit(0xF8607800 | (11 << 16) | (9 << 5) | 12)        # ldr x12, [x9, x11, lsl #3]
-            if site.width == 32:
-                c.emit(0x93407C00 | (12 << 5) | 13)                # sxtw x13, w12
-                c.cmp(13, 12)
-                c.branch(out, 'cond', NE)                          # an item past 32 bits: the CPU
-                c.emit(0xB8207800 | (11 << 16) | (10 << 5) | 12)   # str w12, [x10, x11, lsl #2]
-            else:
-                c.emit(0xF8207800 | (11 << 16) | (10 << 5) | 12)   # str x12, [x10, x11, lsl #3]
-            c.immediate(11, 11, 1)
-            c.branch(loop)
-            c.mark(done)
+            self.copy(n, 'in', B_LO, 20, S_BUFS + 24, site.width, out)
         self.li(9, AW)
         c.emit(0x9B007C00 | (9 << 16) | ((20 if site.kind == 'map' else 22) << 5) | 0)   # x0 = items * AW
         self.li(1, b + S_BUFS + 48)
         c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
+        for t in range(len(site.tables)):                  # captured lists, at least one item long
+            self.ldo(23, 19, B_TLEN + 8 * t)
+            c.cmp_i(23, 1)
+            self.li(9, 1)
+            c.csel(9, 9, 23, LO)                           # max(1, length)
+            self.li(10, site.width // 8)
+            c.emit(0x9B007C00 | (10 << 16) | (9 << 5) | 0)  # x0 = items * width
+            self.li(1, b + S_BUFS + 24 * (3 + t))
+            c.bl('gpu:buffer'); c.branch(out, 'nonzero', 0)
+            self.copy(n, 't%d' % t, B_TAB + 8 * t, 23, S_BUFS + 24 * (3 + t), site.width, out)
         # control words
         self.ldo(9, 19, S_BUFS + 16)                       # mapped control buffer
         self.ldo(10, 19, B_LO); self.sto(10, 9, 0)
@@ -484,10 +504,12 @@ class Host:
         self.sto(22, 9, 24, 4)
         for q in range(len(site.caps)):
             self.ldo(10, 19, B_CAPS + 8 * q); self.sto(10, 9, 32 + 8 * q)
-        for q in range(3):
+        for t in range(len(site.tables)):
+            self.ldo(10, 19, B_TLEN + 8 * t); self.sto(10, 9, 32 + 8 * kernel.MAX_CAPS + 8 * t)
+        for q in range(k['nb']):
             self.ldo(10, 19, S_BUFS + 24 * q); self.st(10, k['info'] + 24 * q)
             self.ldo(10, 19, S_DSET); self.st(10, k['writes'] + 64 * q + V.Write.set.offset)
-        self.call('vkUpdateDescriptorSets', dev, 3, k['writes'], 0, 0)
+        self.call('vkUpdateDescriptorSets', dev, k['nb'], k['writes'], 0, 0)
         cb = ('m', s['cmdbuf'])
         self.call('vkBeginCommandBuffer', cb, self.begin)
         self.vk_ok(out)

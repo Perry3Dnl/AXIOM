@@ -7,10 +7,11 @@ file reads those proofs from the compiled bytecode and does three things:
 
 1. find sites: loops of a known shape whose items are independent
      map   [ e(x) | x <- xs ]               each item written to its own place
-     fold  fold(s0, xs, (s, x) -> s OP e(x))  OP is +, xor, or, and: the order of the items can't change
-                                             the answer, so the GPU may add them up in any grouping
-   where e is straight-line integer arithmetic (calls to straight-line functions are inlined) and xs
-   is a range a..b (the GPU computes x itself, nothing is copied) or a list of integers;
+     fold  fold(s0, xs, (s, x) -> s OP e(x))  OP is +, xor, or, and, max, min: the order of the items
+                                             can't change the answer, so the GPU may combine them in any grouping
+   where e is integer arithmetic with choices (calls are inlined, choices become selects) that may
+   read lists made before the loop by index (particle steps: ps[i - 1], ps[i + 1]), and xs is a
+   range a..b (the GPU computes x itself, nothing is copied) or a list of integers;
 2. choose the integer width from the proven intervals: 32 bits when every value provably fits, else
    64 bits; an operation whose result is not proven to fit gets an overflow check;
 3. write a SPIR-V compute kernel (core/gpu/spirv.py) for the site.
@@ -39,7 +40,7 @@ import spirv  # noqa: E402
 
 LOCAL = 64                              # invocations per workgroup
 BODY_OPS = {'LINT', 'MOVE', 'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'NEG', 'BAND', 'BOR', 'BXOR', 'SHL',
-            'SHR', 'CALLF'}
+            'SHR', 'CALLF', 'IDX', 'LEN'}
 BRANCH_OPS = {'LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'JMP', 'JF', 'JT', 'FAIL'}
 BOOL_OPS = {'LT', 'LE', 'EQ', 'NOT', 'EVEN', 'LAND', 'LOR'}
 # operation -> identity (MAX/MIN: the width's limit, see identity())
@@ -53,7 +54,9 @@ def identity(op, w=64):
         return (1 << (w - 1)) - 1
     return FOLD_OPS[op]
 MAX_CAPS = 8
+MAX_TABLES = 4                          # captured lists an item may read by index
 MAX_INLINE = 8
+CTL_WORDS = 8 + 2 * MAX_CAPS + 2 * MAX_TABLES   # range, count, fail, stride, captures, list lengths
 
 
 def lim(w):
@@ -142,6 +145,7 @@ class Site:
     def __init__(self, func, at, kind):
         self.func, self.at, self.kind = func, at, kind
         self.body, self.result, self.caps, self.cap_iv = [], None, [], []
+        self.tables = []                # captured lists the item reads by index (registers)
         self.source = None              # ('range', lo, hi, step) registers or ('list', reg)
         self.x_iv = None
         self.fold_op = None
@@ -176,7 +180,7 @@ def callee(funcs, fi, depth=0):
 
 
 TRUE, FALSE = ('cb', 1), ('cb', 0)
-GUARDED = {'IDIV', 'MOD', 'ADD', 'SUB', 'MUL', 'NEG', 'SHL'}      # their checks hold only where they run
+GUARDED = {'IDIV', 'MOD', 'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'IDX'}      # their checks hold only where they run
 
 
 class Lifter:
@@ -239,7 +243,7 @@ class Lifter:
                 return self.mk('SEL', dc[1], (y, x), kind=kind)
         if op == 'FAIL' and a == FALSE:
             return None
-        g = g if op in GUARDED else None
+        g = g if op in GUARDED and g != TRUE else None
         key = (op, a, b, g)
         if key in self.memo:
             return self.memo[key]
@@ -368,6 +372,10 @@ class Lifter:
             env[a[0]] = self.mk('EVEN', R(a[1]), kind='b')
         elif n == 'NEG':
             env[a[0]] = self.mk('NEG', R(a[1]), g=g)
+        elif n == 'IDX':                                 # xs[j]: a captured list, read in place
+            env[a[0]] = self.mk('IDX', R(a[1]), R(a[2]), g=g)
+        elif n == 'LEN':
+            env[a[0]] = self.mk('LEN', R(a[1]))
         elif n == 'CALLF':
             f = callee(self.funcs, a[1], depth + 1)
             inner = {p: R(r) for p, r in enumerate(a[2])}
@@ -502,20 +510,12 @@ def loop_site(funcs, f, pos, h, k):
     else:
         raise Reject('the sequence changes inside the loop')
     L = Lifter(funcs, site)
-    caps = {}
 
-    def cap(r):
-        if r in written or r in inner:
-            raise Reject('register %d changes inside the loop' % r)
-        if r not in caps:
-            if len(caps) >= MAX_CAPS:
-                raise Reject('more than %d captured values' % MAX_CAPS)
-            caps[r] = ('cap', len(caps))
-        return caps[r]
-
-    class Env(dict):           # a register the loop never sets: a captured value
+    class Env(dict):           # a register the loop never sets: a captured value or list
         def __missing__(self, r):
-            return cap(r)
+            if r in written or r in inner:
+                raise Reject('register %d changes inside the loop' % r)
+            return ('ext', r)
 
         def __contains__(self, r):
             return True
@@ -545,9 +545,39 @@ def loop_site(funcs, f, pos, h, k):
     if any(isinstance(t[1], tuple) and L.kind(t[1]) == 'b' for t in [(None, site.result)]):
         raise Reject('the item is not an integer')
     site.types = L.types
-    site.caps = [r for r, _ in sorted(caps.items(), key=lambda kv: kv[1][1])]
+    captures(site)
     site.loop = (h, k)
     return site
+
+
+def captures(site):
+    """Name the registers the item reads from outside the loop: a list it indexes (IDX, LEN) is a
+    table ('tab', t), with its length ('tlen', t); any other is a captured value ('cap', k)."""
+    tabs, caps = {}, {}
+    for op, d, a, b, g in site.body:
+        if op in ('IDX', 'LEN'):
+            if not (isinstance(a, tuple) and a[0] == 'ext'):
+                raise Reject('the item indexes a list made inside the loop')
+            tabs.setdefault(a[1], ('tab', len(tabs)))
+    for op, d, a, b, g in site.body:
+        names = operands(op, a, b)[1:] if op in ('IDX', 'LEN') else operands(op, a, b)
+        for nm in names + [g, site.result]:
+            if isinstance(nm, tuple) and nm[0] == 'ext':
+                if nm[1] in tabs:
+                    raise Reject('a list is used as a number')
+                caps.setdefault(nm[1], ('cap', len(caps)))
+    if len(caps) > MAX_CAPS:
+        raise Reject('more than %d captured values' % MAX_CAPS)
+    if len(tabs) > MAX_TABLES:
+        raise Reject('more than %d captured lists' % MAX_TABLES)
+    ren = lambda nm: (tabs.get(nm[1]) or caps[nm[1]]) if isinstance(nm, tuple) and nm[0] == 'ext' else nm
+    body = []
+    for op, d, a, b, g in site.body:
+        b = (ren(b[0]), ren(b[1])) if op == 'SEL' else ren(b)
+        body.append((op, d, ren(a), b, ren(g)))
+    site.body, site.result = body, ren(site.result)
+    site.caps = [r for r, _ in sorted(caps.items(), key=lambda kv: kv[1][1])]
+    site.tables = [r for r, _ in sorted(tabs.items(), key=lambda kv: kv[1][1])]
 
 
 # ------------------------------------------------------------------ facts -> intervals, width
@@ -596,6 +626,8 @@ def derive(s):
     s.ivs = {'x': s.x_iv, 'i': (0, axfacts.MAX_SEQ), 'acc': None}
     for k, v in enumerate(s.cap_iv):
         s.ivs[('cap', k)] = v
+    for t in range(len(s.tables)):
+        s.ivs[('tlen', t)] = (0, axfacts.MAX_SEQ)
     look = lambda nm: (nm[1], nm[1]) if isinstance(nm, tuple) and nm[0] == 'c' else s.ivs.get(nm)
     s.look = look
     for op, d, a, b, g in s.body:
@@ -606,6 +638,10 @@ def derive(s):
             s.ivs[d] = None if x is None or y is None else (min(x[0], y[0]), max(x[1], y[1]))
         elif op == 'MOVE':
             s.ivs[d] = look(a)
+        elif op == 'LEN':
+            s.ivs[d] = (0, axfacts.MAX_SEQ)
+        elif op == 'IDX':
+            s.ivs[d] = None                     # a list's items: no facts (the host checks the width)
         else:
             s.ivs[d] = interval(op, look(a), look(b) if b is not None else None)
 
@@ -673,6 +709,7 @@ class Lower:
         if s.source[0] == 'list':
             inp, pin = self.buffer(tW, W // 8, 1)
         out, pout = self.buffer(self.tA if s.kind == 'fold' else tW, (self.A if s.kind == 'fold' else W) // 8, 2)
+        self.tabs = [self.buffer(tW, W // 8, 3 + t, readonly=True) for t in range(len(s.tables))]
         v3 = m.vec(self.u32, 3)
         gidv = m.variable(m.ptr(spirv.SC_INPUT, v3), spirv.SC_INPUT)
         m.decorate(gidv, spirv.DEC_BUILTIN, spirv.BUILTIN_GLOBAL_INVOCATION_ID)
@@ -687,6 +724,7 @@ class Lower:
         if s.source[0] == 'range':
             lo, step = self.word_int(ctl, pctl, 0), self.word_int(ctl, pctl, 2)
         self.caps = [self.word_int(ctl, pctl, 8 + 2 * k) for k in range(len(s.caps))]
+        self.tlen = [self.word_int(ctl, pctl, 8 + 2 * MAX_CAPS + 2 * t) for t in range(len(s.tables))]
         header, body, cont, merge = m.id(), m.id(), m.id(), m.id()
         m.emit('Branch', header)
         m.label(header)
@@ -714,6 +752,8 @@ class Lower:
         vals = {'x': x, 'i': iW}
         for k, cv in enumerate(self.caps):
             vals[('cap', k)] = cv
+        for t, n in enumerate(self.tlen):
+            vals[('tlen', t)] = n
         if s.kind == 'fold':
             vals['acc'] = acc
         for op, d, a, bb, g in s.body:
@@ -728,6 +768,10 @@ class Lower:
                 vals[d] = m.op('Select', t, self.val(vals, a), self.val(vals, bb[0]), self.val(vals, bb[1]))
             elif op == 'MOVE':
                 vals[d] = self.val(vals, a)
+            elif op == 'LEN':
+                vals[d] = vals[('tlen', a[1])]
+            elif op == 'IDX':
+                vals[d] = self.index(a[1], self.val(vals, bb), vals[('tlen', a[1])])
             else:
                 vals[d] = self.arith(op, d, self.val(vals, a), self.val(vals, bb) if bb is not None else None, a, bb)
         self.guard = None
@@ -785,6 +829,17 @@ class Lower:
         if getattr(self, 'guard', None) is not None:
             cond = self.m.op('LogicalAnd', self.bool, cond, self.guard)
         self.bad = self.m.op('LogicalOr', self.bool, self.bad, cond)
+
+    def index(self, t, j, n):
+        """xs[j] of table t (n items): j outside 0..n-1 fails where the engine reads it (!Oob); the
+        load itself then reads item 0, which the host always provides."""
+        m, B = self.m, self.bool
+        inside = m.op('ULessThan', B, j, n)                 # unsigned: a negative j is huge
+        self.flag(m.op('LogicalNot', B, inside))
+        safe = m.op('Select', self.tW, inside, j, self.c(0))
+        k = m.op('UConvert', self.u32, safe) if self.W == 64 else m.op('Bitcast', self.u32, safe)
+        var, pelem = self.tabs[t]
+        return m.op('Load', self.tW, self.at(var, pelem, k))
 
     def neg(self, v):
         return self.m.op('SLessThan', self.bool, v, self.c(0))
@@ -902,7 +957,7 @@ class Beyond(Exception):
     """A value the engine computes that doesn't fit the given width."""
 
 
-def item(site, caps, x, i=0, width=None):
+def item(site, caps, x, i=0, width=None, tables=()):
     """One item, exactly, as the engine computes it (Python integers have no width). Ops whose guard
     is false are the arms the engine doesn't run: they can't fail. With width: Beyond when a value
     the engine computes doesn't fit."""
@@ -911,10 +966,22 @@ def item(site, caps, x, i=0, width=None):
         vals[('cap', k)] = v
     get = lambda nm: nm[1] if isinstance(nm, tuple) and nm[0] in ('c', 'cb') else vals[nm]
     ok = lambda v: width is None or fits((v, v), width)
-    if width is not None and not all(ok(v) for v in [x] + list(caps)):
-        raise Beyond()
+    if width is not None and not all(ok(v) for v in [x] + list(caps) + [v for t in tables for v in t]):
+        raise Beyond()                  # the host hands over every item of a captured list
     for op, d, a, b, g in site.body:
         runs = g is None or bool(get(g))
+        if op == 'LEN':
+            vals[d] = len(tables[a[1]])
+            continue
+        if op == 'IDX':
+            j, tab = get(b), tables[a[1]]
+            if 0 <= j < len(tab):
+                vals[d] = tab[j]
+            elif runs:
+                raise Failure('Oob')
+            else:
+                vals[d] = 0
+            continue
         if op == 'FAIL':
             if get(a):
                 raise Failure('Fail')
@@ -946,14 +1013,14 @@ def combine_exact(op, acc, v):
             'MAX': lambda: max(acc, v), 'MIN': lambda: min(acc, v)}[op]()
 
 
-def reference(site, caps, xs, width=None):
+def reference(site, caps, xs, width=None, tables=()):
     """The whole site on the CPU, exactly: the list (map) or the fold of the items without s0
     (None for MAX/MIN over no items)."""
     if site.kind == 'map':
-        return [item(site, caps, x, i, width) for i, x in enumerate(xs)]
+        return [item(site, caps, x, i, width, tables) for i, x in enumerate(xs)]
     acc = FOLD_OPS[site.fold_op]
     for i, x in enumerate(xs):
-        v = item(site, caps, x, i, width)
+        v = item(site, caps, x, i, width, tables)
         acc = v if acc is None else combine_exact(site.fold_op, acc, v)
     return acc
 
@@ -982,6 +1049,7 @@ def cost_model(site, profile):
         bytes_item += site.width // 8
     if site.kind == 'map':
         bytes_item += site.width // 8
+    bytes_item += len(site.tables) * site.width // 8     # a captured list: about one item per item
     cpu_us = ops / (p['cpu_ops_us'] * p['cores'])          # the CPU path is itself parallel
     gpu_us = gpu_ops / p['gpu_ops_us'] + bytes_item / p['bytes_us']
     gain = cpu_us - gpu_us
