@@ -153,8 +153,7 @@ A function that the native compiler copies into its callers keeps its GPU path (
 1. **Android.** Check the app path on a real phone's GPU (an APK with a GPU-shaped app).
 2. **x86-64.** The same host, once there is an x86-64 bytecode backend.
 3. **More shapes.** Repeated steps over several lists (positions and speeds together), and
-   particle steps over records (several lists per particle today). A function the native
-   compiler inlines loses its GPU path today (`mk` in `repeat-zero-steps`).
+   particle steps over records (several lists per particle today).
 4. **Self-hosting.** Port the SPIR-V writer and the host into `axs`.
 5. **Calibration.** Measure launch cost and throughput on first use, per device, instead of using
    `PROFILES`.
