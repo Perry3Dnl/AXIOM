@@ -51,7 +51,7 @@ TAB = ('tab',)
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
-                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX'}
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
 
@@ -194,8 +194,10 @@ class Func:
         self.allocates = False
 
 
-def decode(data):
-    """flow.decode, plus each function's register count and the constant texts."""
+def decode(data, chars=False):
+    """flow.decode, plus each function's register count and the constant texts. chars: a character
+    literal (LCH) is its Unicode scalar, an integer (for a backend whose values never return to the
+    interpreter as such: bytecode_native, where only integers and Booleans reach main or the host)."""
     ops = flow.load_ops()
     funcs, entry, consts, annex = flow.decode(data, ops)
     r = flow.Reader(data, 4)
@@ -208,7 +210,10 @@ def decode(data):
     for i in range(r.uv()):
         nparams, nregs, n = r.uv(), r.uv(), r.uv()
         r.take(n)
-        out.append(Func(i, nparams, nregs, funcs[i][1]))
+        ins = funcs[i][1]
+        if chars:
+            ins = [(at, dict(e, name='LINT') if e['name'] == 'LCH' else e, a) for at, e, a in ins]
+        out.append(Func(i, nparams, nregs, ins))
     return out, consts, annex
 
 
@@ -242,8 +247,8 @@ def reads(name, a):
         return [(a[1], I), (a[2], I), (a[3], I)]
     if name == 'IDX':
         return [(a[1], None), (a[2], I)]
-    if name == 'SEQ':
-        return [(r, I) for r in a[1]]
+    if name in ('SEQ', 'APP'):
+        return [(r, I) for r in (a[1] if name == 'SEQ' else a[2])]
     if name == 'CAT':
         return [(a[1], STK), (a[2], STK)]
     if name == 'PUSH':
@@ -636,7 +641,7 @@ class Analysis:
                 n = 'NOP'
             if n == 'NOP':
                 pass
-            elif n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
+            elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -1091,7 +1096,7 @@ class Ranges:
                 res = [None if x is None else (math.isqrt(max(x[0], 0)), math.isqrt(max(x[1], 0)))]
             elif n == 'LEN':
                 res = [(0, MAX_SEQ)]
-            elif n == 'IDX':
+            elif n in ('IDX', 'APP'):          # APP: what the platform answers (an app call) is any integer
                 res = [FULL]
             if n in ('PUSH', 'SETX') or (n == 'SEQ' and K.get(a[0]) == TAB):
                 # the values a native table holds: they choose its width (bytes or int64)

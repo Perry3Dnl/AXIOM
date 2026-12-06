@@ -35,7 +35,7 @@ jobs:
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           timeout 600 python3 -m unittest discover -s ui/axui/tests -v
           python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
-          python3 core/native/android/direct.py build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
           python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
   app:
     # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
@@ -49,7 +49,7 @@ jobs:
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           timeout 600 python3 -m unittest discover -s ui/axui/tests -v
           python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
-          python3 core/native/android/direct.py build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
           python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
       - uses: android-actions/setup-android@v4
         with:

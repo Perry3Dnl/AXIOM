@@ -46,7 +46,7 @@ q_coef(r:I,x:I,e:I) = native_load(r+32+4*x+e)
 q_abs(v:I) = v<0 ? true -> 0-v | false -> v
 q_half(v:I) = v<0 ? true -> 0-((0-v)//2) | false -> v//2
 q_sdiv(v:I,k:I) = v<0 ? true -> 0-((0-v)//k) | false -> v//k
-q_bit(x:I,t:I) = band(shr(x,t),1)
+q_bit(x:I,t:I) = t<0 ? true -> 0 | false -> band(shr(x,t as N),1)
 q_bitlen(v:I) = fold(0,0..62,(n,i) -> shr(v,i)>0 ? true -> i+1 | false -> n)
 q_put(r:I,x:I,a:I,b:I,c:I,d:I) =
   at=r+32+4*x;
@@ -148,7 +148,7 @@ q_gate(r:I,g:I,t:I,m:I,cm:I) =
         band(i,cm)==cm ? true -> q_pair(r,g,m,i,i+s) | false -> (
           g==1 ? true -> (u=q_root2(r,i); q_root2(r,i+s)) | false -> 0)
       ));
-      settle=g==1 ? true -> (a=q_reduce(r); q_renorm(r)) | false -> 0;
+      fixed=g==1 ? true -> (a=q_reduce(r); q_renorm(r)) | false -> 0;
       q_done(r)
     ) | false -> q_refuse(r)
   ) | false -> q_refuse(r)
@@ -234,7 +234,8 @@ q_reversible(prog:I,len:I) = fold(1,0..len-1,(ok,k) -> native_load(prog+4*k)>=6 
 
 # ---- Reading the state -----------------------------------------------------------------
 # Probability of x in millionths (rounded down), for display; the exact value is q_prob_p/q over q_norm_p/q.
-q_shift(v:I,s:I) = v<0 ? true -> 0-shr(0-v,s) | false -> shr(v,s)
+q_shr(v:I,s:I) = s<0 ? true -> v | false -> shr(v,s as N)
+q_shift(v:I,s:I) = v<0 ? true -> 0-q_shr(0-v,s) | false -> q_shr(v,s)
 q_scale(v:I,l:I) = l>30 ? true -> q_shift(v,l-30) | false -> v*q_pow2(30-l)
 q_ppm(r:I,x:I) =
   l=q_bitlen(q_norm_p(r));

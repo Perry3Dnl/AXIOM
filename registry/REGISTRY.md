@@ -93,6 +93,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 81 | DHANSWER | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
 | 83 | ISQRT | `rr` | arithmetic | provisional (claude/project-thread-ipvbil) | tested |
 | 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
+| 85 | APP | `ruL` | effect | provisional (claude/project-thread-ipvbil) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -188,6 +189,36 @@ User-named failures are numbered from 16.
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
 | `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
 
+## App calls (opcode APP)
+
+An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.
+
+| Code | Call | Arity | Failures, effects | Status |
+|---:|---|---:|---|---|
+| 1 | `native_get` | 1 | !Range (state slot i (0..31) of the app) | provisional (claude/project-thread-ipvbil) |
+| 2 | `native_set` | 2 | !Range (state slot i := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 3 | `native_load` | 1 | !Range (word i of the app buffer) | provisional (claude/project-thread-ipvbil) |
+| 4 | `native_store` | 2 | !Range (word i of the app buffer := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 5 | `native_fill` | 5 | !Range (fill the rectangle x, y, w, h of the frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 6 | `native_clear` | 1 | !Range (fill the whole frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 7 | `native_frame` | 0 | !Range (index of the frame being drawn) | provisional (claude/project-thread-ipvbil) |
+| 8 | `native_ms` | 0 | !Range (monotonic clock, milliseconds) | provisional (claude/project-thread-ipvbil) |
+| 9 | `native_us` | 0 | !Range (monotonic clock, microseconds) | provisional (claude/project-thread-ipvbil) |
+| 10 | `device_sensor_on` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 11 | `device_sensor` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 12 | `device_sensor_state` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 13 | `device_screen_state` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 14 | `device_file_state` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 15 | `device_place_state` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 16 | `device_screen` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 17 | `device_file_size` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 18 | `device_file_read` | 2 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 19 | `device_file_next` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 20 | `device_file_write` | 3 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 21 | `device_file_delete` | 1 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 22 | `device_place_on` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 23 | `device_place` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+
 ## Effect forms
 
 | Form | Signature | Failures, effects |
@@ -203,6 +234,6 @@ User-named failures are numbered from 16.
 
 ## Numbering digest
 
-`f61c492a6da8faac8a3f85e73dbbefaeb02c8e1dfa5fc295f39ab0da9be15f4d`
+`bbee364f81d6f033e732c485daab25c1a28b0b76e3e0c2de8af51b6766d61570`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.
