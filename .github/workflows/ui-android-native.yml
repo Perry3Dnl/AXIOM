@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py --engine ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
   native:
@@ -46,7 +46,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py --engine ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4

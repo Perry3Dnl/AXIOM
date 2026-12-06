@@ -1,5 +1,8 @@
 """Direct Android ARM64 backend. Python bootstrap emits ELF/instructions, never C or Java.
-Accepts a restricted scalar AXIOM AST with explicit native display/state capabilities.
+With --engine, the app is compiled by AXIOM's own compiler (axc --app) and native engine
+(core/native/arm64/bytecode_native.py, library mode): the same bytecode, facts, memory and failures as
+every AXIOM target; the app calls (native_*, device_*) are the registry's APP opcode, linked to the
+platform code here. Without it, the older scalar profile (ScalarCompiler: a restricted scalar AXIOM AST).
 Unsupported syntax/types fail; no fallback to the interpreter.
 """
 from pathlib import Path
@@ -43,6 +46,9 @@ POINTER,GESTURES,MOVED,SEEN=960,968,976,984
 ACTIVE,LOST,KINDS=992,1000,1008
 CAP=16                   # queue entries; normal events use CAP-1, one slot stays free for a cancel
 GEN=1024                 # render thread generation; kept across onCreate, never zeroed
+# The AXIOM engine's memory (--engine): its floor (0 until the first entry sets it up) and the lock
+# that lets one thread at a time run AXIOM code. Kept across onCreate, like GEN.
+ENGINE,LOCK=1032,1040
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
 def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
@@ -740,8 +746,92 @@ def elf(c):
     image[:64]=header
     for i,p in enumerate(ph): image[64+i*56:64+(i+1)*56]=struct.pack("<IIQQQQQQ",*p)
     return bytes(image)
-def compile_source(source):
-    c=A64(); program=ScalarCompiler(c,source); program.compile(); platform(c,program.uses); return elf(c)
+def engine_modules():
+    """axc and the bytecode backend (core/native/arm64). That backend has a module named direct as well;
+    it is imported under that name only while the backend loads, then this module is direct again."""
+    import importlib
+    mine=sys.modules.get("direct"); arm=str(ROOT/"core"/"native"/"arm64")
+    try:
+        sys.modules.pop("direct",None); sys.path.insert(0,arm)
+        bn=importlib.import_module("bytecode_native")
+    finally:
+        sys.path.remove(arm)
+        if mine is not None: sys.modules["direct"]=mine
+        else: sys.modules.pop("direct",None)
+    import axc
+    return axc,bn
+ENTRIES=("ui_init","ui_frame","ui_touch","ui_move","ui_cancel","ui_lost")
+class EngineProgram:
+    """An app compiled by AXIOM's own compiler (axc) and native engine (bytecode_native, library mode):
+    the same bytecode, facts, memory (reference-counted objects in chunks anywhere) and failures as
+    every other AXIOM target. The platform calls the ui_* entries through wrappers that run them on
+    the engine's own stack with x28 = the engine's floor, one thread at a time."""
+    def __init__(self,source,name="app.axc",expose=()):
+        """expose: more functions the platform side may call as axiom:<name> (tests; "all": every one)."""
+        axc,bn=engine_modules()
+        if not __import__("re").search(r"^main\s*=",source,__import__("re").M): source+="\nmain = 0\n"
+        try: data=axc.Compiler(source,name).compile(annex=True)
+        except axc.CompileError as e: raise ValueError("axc: %s"%e)
+        funcs,consts,annex=bn.F.decode(data); names=annex.get("names") or []
+        arity={names[f.index]:f.nparams for f in funcs if 0<f.index<len(names)}
+        if expose=="all": expose=sorted(arity)
+        self.arity=arity; self.names=list(ENTRIES)+[n for n in expose if n not in ENTRIES]
+        require(all(n in arity and arity[n]<=8 for n in self.names[len(ENTRIES):]),"exposed functions: defined, at most 8 values")
+        require(all(n in arity for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
+        require([arity[n] for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
+        require(arity.get("ui_move",3)==3,"ui_move(x,y,gesture) takes 3 values")
+        for n in ("ui_cancel","ui_lost"): require(arity.get(n,0)==0,n+"() takes no values")
+        calls={code:name for name,(code,_,_,_) in bn.APP_CALLS.items()}
+        used={calls[a[1]] for f in funcs for at,e,a in f.ins if e["name"]=="APP"}
+        require(BUFFER_WORDS>0 or not used&{"native_load","native_store"},"native buffer not enabled")
+        self.uses=frozenset(e for n in used for e in bn.APP_CALLS[n][2])
+        try:
+            self.code,self.entries,self.externs=bn.Compiler(data,library=self.names).compile_library()
+        except bn.CompileError as e: raise ValueError("native engine: %s"%e)
+        self.bn=bn
+    def emit(self,c):
+        bn=self.bn; base=len(c.words)
+        c.words.extend(struct.unpack("<%dI"%(len(self.code)//4),self.code))
+        for name,off in self.entries.items(): c.labels["engine:"+name]=TEXT+4*base+off
+        for off,label in self.externs: c.fix.append((base+off//4,label,"bl",0))
+        c.faults.append(("engine_fail","AXIOM failure (a need, FAIL, division by zero or a negative N)"))
+        c.faults.append(("engine_beyond","exact result beyond this native realization (int64, native stack or memory)"))
+        span=bn.ARENA_BYTES+bn.GUARD+bn.STACK_BYTES
+        for name in self.names:
+            c.mark("axiom:"+name)
+            if name not in self.entries: c.mov(0,0); c.ret(); continue
+            n=self.arity[name]
+            c.enter()
+            for i in range(n): c.reg(19+i,i)                      # the arguments, kept in x19..x26
+            c.call("engine_lock")
+            global_(c,9); c.ld(28,9,ENGINE); ready=c.unique(); c.branch(ready,"nonzero",28)
+            c.call("engine_start"); c.mark(ready)
+            c.emit(0x910003fb)                                    # mov x27,sp: the caller's stack
+            c.mov(9,bn.STACK_BYTES); c.op("add",9,28,9); c.emit(0x9100013f)   # mov sp,x9: the engine's own
+            for i in range(n): c.reg(i,19+i)
+            c.call("engine:"+name)
+            c.emit(0x9100037f)                                    # mov sp,x27
+            c.reg(19,0); c.call("engine_unlock"); c.reg(0,19); c.leave()
+        # The engine's memory, made by the first entry (as bytecode_native's start): reserved, pages made on
+        # first touch. [x0, +ARENA) the first chunk | [+ARENA, +GUARD) TOP, LIMIT, free lists, never stack
+        # | x28 = floor | the engine's stack.
+        c.mark("engine_start"); c.mov(0,0); c.mov(1,span); c.mov(2,3); c.mov(3,0x22|0x4000); c.mov(4,-1); c.mov(5,0); syscall(c,222)
+        c.mov(9,-4096); c.cmp(0,9); c.branch("engine_beyond","cond",2)
+        c.mov(9,bn.ARENA_BYTES+bn.GUARD); c.op("add",28,0,9)
+        c.emit(0xf8000000|((bn.TOP&0x1ff)<<12)|(28<<5)|0)       # stur x0,[x28,#TOP]
+        c.mov(9,bn.ARENA_BYTES); c.op("add",9,0,9); c.emit(0xf8000000|((bn.LIMIT&0x1ff)<<12)|(28<<5)|9)
+        global_(c,9); c.st(28,9,ENGINE); c.ret()
+        # One thread at a time in AXIOM code (onCreate's ui_init can meet an older render thread's frame).
+        c.mark("engine_lock"); again,free=c.unique(),c.unique(); global_(c,9); c.imm(10,9,LOCK)
+        c.mark(again); ldaxr(c,11,10); c.branch(free,"zero",11)
+        c.emit(0xd503305f); c.mov(8,124); c.emit(0xd4000001); c.branch(again)      # clrex; sched_yield
+        c.mark(free); c.mov(11,1); stlxr(c,12,11,10); c.branch(again,"nonzero",12); c.ret()
+        c.mark("engine_unlock"); global_(c,9); c.imm(10,9,LOCK); stlr(c,31,10); c.ret()
+def compile_source(source,engine=False):
+    c=A64()
+    if engine: program=EngineProgram(source); program.emit(c)
+    else: program=ScalarCompiler(c,source); program.compile()
+    platform(c,program.uses); return elf(c)
 def manifest(uses,package,label,debuggable=False):
     """AndroidManifest.xml for a native AXIOM app. An app that reads the screen (@Screen) turns with
     the device; otherwise it stays portrait, as it cannot adapt."""
@@ -762,6 +852,7 @@ def main():
     global TOUCH_EVENTS,FPS_CAP,BUFFER_WORDS
     p=argparse.ArgumentParser(); p.add_argument("source",type=Path); p.add_argument("-o",required=True,type=Path)
     p.add_argument("--frame",default="160x128",help="logical frame WxH (W a multiple of 4)"); p.add_argument("--touch-events",action="store_true"); p.add_argument("--fps-cap",type=int,default=0); p.add_argument("--source-prefix",type=Path,action="append",default=[]); p.add_argument("--buffer-words",type=int,default=0)
+    p.add_argument("--engine",action="store_true",help="compile with AXIOM's own compiler and native engine (axc, bytecode_native) instead of the scalar profile")
     p.add_argument("--manifest",type=Path,help="also write the app's AndroidManifest.xml here")
     p.add_argument("--package",default="nl.perry3d.axiom.ui.nativeapp"); p.add_argument("--label",default="AXIOM Native")
     p.add_argument("--debuggable",action="store_true",help="manifest: debuggable (emulator checks read app files with run-as)")
@@ -769,8 +860,9 @@ def main():
     require(0<=a.buffer_words<=147456,"native buffer words"); BUFFER_WORDS=a.buffer_words
     require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
-    source='\n'.join(p.read_text() for p in [*a.source_prefix,a.source]); image=compile_source(source); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
+    source='\n'.join(p.read_text() for p in [*a.source_prefix,a.source]); image=compile_source(source,a.engine); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)
     if a.manifest:
-        program=ScalarCompiler(A64(),source); program.compile()
+        if a.engine: program=EngineProgram(source)
+        else: program=ScalarCompiler(A64(),source); program.compile()
         a.manifest.parent.mkdir(parents=True,exist_ok=True); a.manifest.write_text(manifest(program.uses,a.package,a.label,a.debuggable))
 if __name__=="__main__": main()

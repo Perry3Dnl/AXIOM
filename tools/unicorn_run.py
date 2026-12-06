@@ -15,16 +15,23 @@ QSIM = ROOT2 + '\n' + (ROOT / 'ui/apps/quantum/qsim.axc').read_text()
 STUB = "ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\n"
 
 class Machine:
-    def __init__(self, src=None, fw=160, fh=128, words=40000, extra_syscalls=None):
+    def __init__(self, src=None, fw=160, fh=128, words=40000, extra_syscalls=None, engine=True):
+        """engine: compiled by axc and the native engine (direct.py --engine), every function callable;
+        False: the scalar profile."""
         direct.set_frame(fw, fh); direct.BUFFER_WORDS = words
         self.fw, self.fh = fw, fh
-        self.c = direct.A64(); program = direct.ScalarCompiler(self.c, src if src is not None else QSIM + '\n' + STUB)
-        program.compile(); direct.platform(self.c, program.uses)
+        self.c = direct.A64(); src = src if src is not None else QSIM + '\n' + STUB
+        if engine:
+            program = direct.EngineProgram(src, expose='all'); program.emit(self.c)
+        else:
+            program = direct.ScalarCompiler(self.c, src); program.compile()
+        direct.platform(self.c, program.uses); self.mapped = 0x100000000
         image = direct.elf(self.c)
         self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         size = (len(image) + 0x400000 + 0xfffff) & ~0xfffff
         self.uc.mem_map(BASE, size); self.uc.mem_write(BASE, image)
         self.state = BASE + direct.STATE; self.buffer = BASE + self.c.labels['buffer']
+        self.uc.mem_write(self.buffer, bytes(8 * words))   # zero, as the loader leaves it (the file's section table lies there)
         for off, val in ((direct.SHOWN, 1), (direct.READY, 2)): self.uc.mem_write(self.state + off, struct.pack('<Q', val))
         self.uc.mem_map(0x6000000, 0x100000); self.uc.mem_map(0x4000000, 4096); self.uc.mem_map(0x5000000, 0x1000)
         self.clock = 1_000_000_000; self.fault = False; self.logs = []; self.steps = 0; self.extra = extra_syscalls or {}
@@ -50,6 +57,10 @@ class Machine:
             uc.mem_write(ptr, struct.pack('<qq', self.clock // 1_000_000_000, self.clock % 1_000_000_000))
             uc.reg_write(UC_ARM64_REG_X0, 0)
         elif call in (93, 94): self.fault = True; uc.emu_stop()
+        elif call == 222:                  # mmap (the engine's memory): fresh zero pages, anywhere
+            size = (uc.reg_read(UC_ARM64_REG_X1) + 0xffff) & ~0xffff; at = self.mapped; self.mapped += size + 0x10000
+            uc.mem_map(at, size); uc.reg_write(UC_ARM64_REG_X0, at)
+        elif call == 124: uc.reg_write(UC_ARM64_REG_X0, 0)   # sched_yield
         elif call in self.extra: uc.reg_write(UC_ARM64_REG_X0, self.extra[call] & ((1 << 64) - 1))
         else: raise AssertionError('unexpected syscall %d' % call)
     def call(self, name, *args, limit=2_000_000_000):

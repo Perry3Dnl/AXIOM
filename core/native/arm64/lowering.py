@@ -106,7 +106,7 @@ def rename(i, reg, tgt):
         b = [[reg(r) for r in a[0]]]
     elif n in ('JF', 'JT'):
         b = [reg(a[0]), tgt(a[1])]
-    elif n in ('CALLF', 'CLOS', 'CALLR'):
+    elif n in ('CALLF', 'CLOS', 'CALLR', 'APP'):
         b = [regs(a[0]), a[1], [reg(r) for r in a[2]]]
     elif n == 'CALL':
         b = [reg(a[0]), reg(a[1]), [reg(r) for r in a[2]]]
@@ -584,6 +584,8 @@ class Lowered:
                 out += moves(L(a[0]), L(a[1])[off:off + len(L(a[0]))])
             elif n == 'CALLF':
                 out.append(Ins('CALLF', [L(a[0]), a[1], [x for r in a[2] for x in L(r)]], i.safe, i.mask))
+            elif n == 'APP':                       # an app call: integers in, one integer out, like a call
+                out.append(Ins('APP', [L(a[0]), a[1], [x for r in a[2] for x in L(r)]]))
             elif n == 'CALL':                      # a closure of a known function: its captures, then the arguments
                 out.append(Ins('CALLF', [L(a[0]), K[a[1]][1], L(a[1]) + [x for r in a[2] for x in L(r)]]))
             elif n == 'RET':
@@ -1980,7 +1982,7 @@ def loop_depth(code):
     return depth
 
 
-CALL_LIKE = ('CALL', 'CALLF', 'CALLR')
+CALL_LIKE = ('CALL', 'CALLF', 'CALLR', 'APP')   # APP: the platform's code, which keeps only x19..x28
 
 
 def allocate(low, slots, flags, params):
