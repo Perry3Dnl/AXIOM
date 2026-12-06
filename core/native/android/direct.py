@@ -808,6 +808,17 @@ class EngineProgram:
         c.op("add",0,0,1); c.st(0,9,256+8*31); c.ret()
         c.mark("gpu_answered"); global_(c,9); c.ld(10,9,256+8*30); c.emit(0x9100054a)   # add x10, x10, #1
         c.st(10,9,256+8*30); c.ret()
+        # Slot 29: the GPU host's latest step (core/gpu/host_arm64.py Host.step). Until the GPU's first
+        # answer an app with files also gets it in word 0 of file 9: a driver that crashes the app
+        # leaves word of where for the next start.
+        c.mark("gpu_step"); global_(c,9); c.st(0,9,256+8*29)
+        if device.files(self.uses):
+            done=c.unique(); c.ld(10,9,256+8*30); c.branch(done,"nonzero",10)
+            c.emit(0xa9bf7bfd)                                  # stp x29, x30, [sp, #-16]!
+            c.reg(2,0); c.mov(0,9); c.mov(1,0); c.call("device_file_write")
+            c.emit(0xa8c17bfd)                                  # ldp x29, x30, [sp], #16
+            c.mark(done)
+        c.ret()
         c.faults.append(("engine_fail","AXIOM failure (a need, FAIL, division by zero or a negative N)"))
         c.faults.append(("engine_beyond","exact result beyond this native realization (int64, native stack or memory)"))
         span=bn.ARENA_BYTES+bn.GUARD+bn.STACK_BYTES

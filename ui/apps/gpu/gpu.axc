@@ -13,7 +13,13 @@
 #
 # Buffer words: 0 size index, 1 state (1 run on the next frame, 2 running, 0 shown), 2 runs,
 # 3 engine us, 4 cpu-only us, 5 engine result, 6 cpu-only result, 7 this run on the GPU (0/1),
-# 8 first engine us (includes the GPU's start: shaders, pipeline), 24/25 the pen.
+# 8 first engine us (includes the GPU's start: shaders, pipeline), 10/11 how the last start ended
+# when it did not end well (the loop it was in: 1 engine, 2 CPU only; the GPU's step), 24/25 the pen.
+#
+# File 9: word 0 the GPU's latest step (written by the platform until the GPU first answers; see
+# Host.step in core/gpu/host_arm64.py: 1 dlopen, 2 dlsym, 3/4 instance, 10 + k the k-th Vulkan
+# entry), word 1 the loop running now (0 none). Both survive a crash, so the next start can say
+# where the phone stopped. The app starts with 1,000 items (the CPU's size); GPU sizes run on a tap.
 
 bg() = 4280227600
 panel() = 4281673500
@@ -137,12 +143,15 @@ cpu_only(n:N) : I =
 # Few items: the GPU's start-up costs more than it saves, and the engine keeps them on the CPU.
 size(i:I) = i ? 0 -> 1000 | 1 -> 10000 | 2 -> 100000 | 3 -> 1000000 | _ -> 4000000
 
-run() =
+run() >File =
   n = size(native_load(0));
   before = native_get(30);
+  s1 = device_file_write(9, 1, 1);
   t0 = native_us(); r = work(n); t1 = native_us();
-  c = cpu_only(n); t2 = native_us();
-  a = native_store(3, t1 - t0); b = native_store(4, t2 - t1);
+  s2 = device_file_write(9, 1, 2);
+  t3 = native_us(); c = cpu_only(n); t2 = native_us();
+  s3 = device_file_write(9, 1, 0);
+  a = native_store(3, t1 - t0); b = native_store(4, t2 - t3);
   d = native_store(5, r); e = native_store(6, c);
   f = native_store(7, native_get(30) > before ? true -> 1 | false -> 0);
   g = native_load(2) == 0 ? true -> native_store(8, t1 - t0) | false -> 0;
@@ -159,7 +168,7 @@ gpu_line(y:I) =
   p = pen(y, muted()); a = put4(4, 'G', 'P', 'U', ':') + 6;
   b = s % 4 ?
     1 -> (q = pen(y, good()); put5(a, 'R', 'E', 'A', 'D', 'Y')) |
-    2 -> (q = pen(y, danger()); put4(a, 'N', 'O', 'N', 'E')) |
+    2 -> (q = pen(y, danger()); w = put6(a, 'N', 'O', 'N', 'E', ' ', 'S'); w1 = put4(w, 'T', 'E', 'P', ' '); num(w1, native_get(29), 1)) |
     _ -> (q = pen(y, muted()); ch(put6(a, 'N', 'O', 'T', ' ', 'Y', 'E'), 'T'));
   s >= 4 ? true -> (q = pen(y, muted()); put6(b + 6, '6', '4', '-', 'B', 'I', 'T')) | false -> b
 
@@ -173,6 +182,7 @@ draw() =
   st = native_load(1);
   body = st != 0 ? true -> (r = pen(84, accent()); ch(put6(4, 'R', 'U', 'N', 'N', 'I', 'N'), 'G')) | false -> (
     native_load(2) == 0 ? true -> 0 | false -> results());
+  cr = native_load(10) != 0 ? true -> crashed() | false -> 0;
   bx = box(0, 280, 180, 40, panel());
   f = pen(292, ink()); f1 = put6(4, 'T', 'A', 'P', ':', ' ', 'N'); f2 = put6(f1, 'E', 'X', 'T', ' ', 'S', 'I');
   f3 = put6(f2, 'Z', 'E', ' ', 'A', 'N', 'D'); f4 = put4(f3, ' ', 'R', 'U', 'N');
@@ -196,11 +206,29 @@ results() =
   p7 = pen(204, accent()); s = put6(4, 'S', 'P', 'E', 'E', 'D', ' '); s1 = num(s, speed // 10, 1); s2 = ch(s1, '.');
   s3 = ch(s2, digit(speed % 10)); put2(s3, ' ', 'X')
 
+# The last start ended inside a loop: which one, and the GPU's latest step then.
+crashed() =
+  p = pen(228, danger()); a = put6(4, 'L', 'A', 'S', 'T', ' ', 'S'); a1 = put6(a, 'T', 'A', 'R', 'T', ' ', 'S');
+  a2 = put6(a1, 'T', 'O', 'P', 'P', 'E', 'D'); a3 = put3(a2, ' ', 'I', 'N');
+  q = pen(240, danger());
+  b = native_load(10) == 1 ? true -> put6(4, 'E', 'N', 'G', 'I', 'N', 'E') | false -> put6(4, 'C', 'P', 'U', ' ', 'O', 'N');
+  b1 = native_load(10) == 1 ? true -> put5(b, ' ', 'L', 'O', 'O', 'P') | false -> put5(b, 'L', 'Y', ' ', 'L', 'O');
+  b2 = native_load(10) == 1 ? true -> b1 | false -> put2(b1, 'O', 'P');
+  b3 = put6(b2, ',', ' ', 'G', 'P', 'U', ' '); b4 = put5(b3, 'S', 'T', 'E', 'P', ' ');
+  num(b4, native_load(11), 1)
+
 # ---- UI entries --------------------------------------------------------------------------------
-ui_init() = (a = native_store(0, 3); native_store(1, 1))
+ui_init() @File >File =
+  had = device_file_size(9) >= 2;
+  stage = had ? true -> device_file_read(9, 1) | false -> 0;
+  step = had ? true -> device_file_read(9, 0) | false -> 0;
+  a = native_store(10, stage); b = native_store(11, step);
+  c = device_file_write(9, 0, 0); d = device_file_write(9, 1, 0);
+  e = native_store(0, 0);
+  native_store(1, 1)
 ui_touch(x:I, y:I) =
   native_load(1) != 0 ? true -> 0 | false -> (a = native_store(0, (native_load(0) + 1) % 5); native_store(1, 1))
-ui_frame() =
+ui_frame() >File =
   st = native_load(1);
   w = st == 2 ? true -> run() | false -> 0;
   n = st == 1 ? true -> native_store(1, 2) | false -> 0;
