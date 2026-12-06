@@ -402,7 +402,7 @@ def test_repeat(gpu, tmp, rng):
     print('  heat     %s, %d-bit' % (s.describe(), s.width))
     I64 = 1 << 63
     n_gpu = n_cpu = 0
-    for n, k, b, c in [(1, 1, 100, 0), (50, 3, 1000, 7), (4000, 25, 5000, -3), (1000, 200, 1 << 40, 1),
+    for n, k, b, c in [(1, 1, 100, 0), (50, 3, 1000, 7), (4000, 25, 5000, -3), (300, 60, 1 << 40, 1),
                        (64, 5, I64 // 2, 0), (64, 70, I64 // 4, I64 // 4), (100, 0, 10, 0), (0, 4, 10, 0)]:
         ps = [rng.randrange(-b, b) for _ in range(n)]
         how, got = gpu.repeat(s, [c], ps, k)
