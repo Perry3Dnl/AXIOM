@@ -1982,7 +1982,8 @@ def loop_depth(code):
     return depth
 
 
-CALL_LIKE = ('CALL', 'CALLF', 'CALLR', 'APP')   # APP: the platform's code, which keeps only x19..x28
+CALL_LIKE = ('CALL', 'CALLF', 'CALLR', 'APP')
+ONE_WRITE = ('ADD', 'SUB', 'MUL', 'BAND', 'BOR', 'BXOR')   # (bytecode_native.arith): d may take a dying operand's register   # APP: the platform's code, which keeps only x19..x28
 
 
 def allocate(low, slots, flags, params):
@@ -1999,24 +2000,30 @@ def allocate(low, slots, flags, params):
     for k, i in enumerate(code):
         ws = defs(i)
         dying_move = i.a[1] if i.name == 'MOVE' and i.a[1] not in live_out[k] else None
+        # a call's arguments are all moved into place before it writes its results: one that dies
+        # there leaves its register to a result
+        dying = set(i.a[2]) - set(live_out[k]) - set(ws) if i.name in CALL_LIKE else set()
+        if i.name in ONE_WRITE:              # one instruction that reads its operands, then writes d
+            dying = {r for r in i.a[1:3] if isinstance(r, int)} - set(live_out[k]) - set(ws)
         for r in set(live_in[k]) | set(live_out[k]) | set(ws):
-            if r == dying_move and r not in live_out[k] and r not in ws:
+            if (r == dying_move or r in dying) and r not in live_out[k] and r not in ws:
                 continue
             occ.setdefault(r, set()).add(k)
         for r in reads(i) + ws:
             weight[r] = weight.get(r, 0) + 8 ** min(depth[k], 6)
+        d = min(depth[k], 6)                 # hints: the most frequent first; a position before a move
         if i.name in CALL_LIKE:
             cross |= {r for r in live_out[k] if r not in ws}
             for q, r in enumerate(i.a[2]):
-                hint.setdefault(r, []).append(('pos', q))
+                hint.setdefault(r, []).append((-d, 0, 'pos', q))
             for q, r in enumerate(i.a[0]):
-                hint.setdefault(r, []).append(('pos', q))
+                hint.setdefault(r, []).append((-d, 0, 'pos', q))
         elif i.name == 'RET':
             for q, r in enumerate(i.a[0]):
-                hint.setdefault(r, []).append(('pos', q))
+                hint.setdefault(r, []).append((-d, 0, 'pos', q))
         elif i.name == 'MOVE':
-            hint.setdefault(i.a[0], []).append(('reg', i.a[1]))
-            hint.setdefault(i.a[1], []).append(('reg', i.a[0]))
+            hint.setdefault(i.a[0], []).append((-d, 1, 'reg', i.a[1]))
+            hint.setdefault(i.a[1], []).append((-d, 1, 'reg', i.a[0]))
     for q, p in enumerate(low.param_regs):
         occ.setdefault(p, set()).add(-1)               # parameters arrive at the entry
     flags = set(flags)
@@ -2033,7 +2040,7 @@ def allocate(low, slots, flags, params):
             want = []
             if s_ in pslot and pslot[s_] < 8:
                 want.append(pslot[s_])
-            for kind, v in hint.get(r, []):
+            for _, _, kind, v in sorted(hint.get(r, []), key=lambda h: h[:2]):
                 if kind == 'pos' and len(rs) == 1 and v < 8:
                     want.append(v)
                 elif kind == 'reg' and len(rs) == 1 and slots.get(v) and home.get(slots[v][0]):
