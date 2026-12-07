@@ -361,19 +361,35 @@ bool axb_to_decimal(const AxBig *a, char **out, size_t *len) {
 }
 bool axb_from_decimal(AxBig *r, const char *s, size_t len) {
     bool neg = len && s[0] == '-';
-    size_t start = neg ? 1 : 0;
-    if (!reserve(r, (len * 4) / 32 + 2)) return false;
+    size_t i = neg ? 1 : 0;
+    /* Input is a validated decimal digit sequence. Leading zeros need no
+       magnitude storage. Four bits per remaining digit is a safe upper bound. */
+    while (i < len && s[i] == '0') ++i;
+    size_t digits = len - i;
+    if (!digits) return reserve(r, 0);
+    if (!reserve(r, digits / 8 + 1)) return false;
     r->n = 0;
-    for (size_t i = start; i < len; ++i) {
-        uint64_t carry = (uint64_t)(s[i] - '0');
+    /* Nine decimal digits fit one uint32_t. Each limb update fits uint64_t:
+       (2^32-1)*10^9 + (10^9-1). The total value is not word-width limited. */
+    size_t chunk = digits % 9;
+    if (!chunk) chunk = 9;
+    while (i < len) {
+        uint32_t scale = 1, part = 0;
+        for (size_t j = 0; j < chunk; ++j) {
+            part = part * 10 + (uint32_t)(s[i++] - '0');
+            scale *= 10;
+        }
+        uint64_t carry = part;
         for (size_t k = 0; k < r->n; ++k) {
-            uint64_t t = (uint64_t)r->d[k] * 10 + carry;
+            uint64_t t = (uint64_t)r->d[k] * scale + carry;
             r->d[k] = (uint32_t)t; carry = t >> 32;
         }
         if (carry) r->d[r->n++] = (uint32_t)carry;
+        chunk = 9;
     }
     r->neg = neg && r->n; return true;
 }
+
 
 /* ---- bitwise operations: infinite two's complement (a negative value has infinitely many leading 1 bits) */
 /* Generate one sign-extended two's-complement limb at a time.
