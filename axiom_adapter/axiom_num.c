@@ -135,6 +135,62 @@ uint64_t ax_isqrt64(uint64_t n) {
     }
 #endif
 }
+/* Shared normalized division kernel. All scratch and quotient storage is
+   supplied by the caller; return the normalization shift for a requested
+   remainder. Inputs remain immutable. b has at least two limbs, a >= b. */
+static unsigned div_normalized(uint32_t *quotient, uint32_t *u, uint32_t *v,
+                               const AxBig *a, const AxBig *b) {
+    size_t n=b->n, digits=a->n-n+1;
+    unsigned shift=0;
+    for (uint32_t top=b->d[n-1]; !(top&UINT32_C(0x80000000)); top<<=1) ++shift;
+    uint64_t carry=0;
+    for (size_t i=0;i<n;++i) {
+        uint64_t x=((uint64_t)b->d[i]<<shift)|carry;
+        v[i]=(uint32_t)x; carry=x>>32;
+    }
+    carry=0;
+    for (size_t i=0;i<a->n;++i) {
+        uint64_t x=((uint64_t)a->d[i]<<shift)|carry;
+        u[i]=(uint32_t)x; carry=x>>32;
+    }
+    u[a->n]=(uint32_t)carry;
+    const uint64_t base=UINT64_C(1)<<32;
+    for (size_t jj=digits;jj>0;--jj) {
+        size_t j=jj-1;
+        uint64_t estimate, remainder;
+        if (u[j+n]==v[n-1]) {
+            estimate=base-1;
+            remainder=(uint64_t)u[j+n-1]+v[n-1];
+        } else {
+            uint64_t top=((uint64_t)u[j+n]<<32)|u[j+n-1];
+            estimate=top/v[n-1]; remainder=top%v[n-1];
+        }
+        while (remainder<base &&
+               estimate*v[n-2] > (remainder<<32)+u[j+n-2]) {
+            --estimate; remainder+=v[n-1];
+        }
+        uint64_t borrow=0;
+        for (size_t i=0;i<n;++i) {
+            uint64_t product=estimate*v[i]+borrow;
+            uint32_t low=(uint32_t)product, old=u[j+i];
+            u[j+i]=old-low;
+            borrow=(product>>32)+(old<low);
+        }
+        bool negative=(uint64_t)u[j+n]<borrow;
+        u[j+n]-=(uint32_t)borrow;
+        if (negative) {
+            --estimate;
+            uint64_t add=0;
+            for (size_t i=0;i<n;++i) {
+                uint64_t sum=(uint64_t)u[j+i]+v[i]+add;
+                u[j+i]=(uint32_t)sum; add=sum>>32;
+            }
+            u[j+n]+=(uint32_t)add;
+        }
+        quotient[j]=(uint32_t)estimate;
+    }
+    return shift;
+}
 bool axb_isqrt(AxBig *r, const AxBig *a) {
     if (a->n <= 2) {                                 /* fits in 64 bits */
         uint64_t m = a->n ? a->d[0] : 0;
@@ -145,21 +201,42 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
         if (root) r->d[0] = root;
         return true;
     }
-    /* Newton from above. Construct the initial power directly, then reuse
-       the current estimate's allocation throughout the iteration.
-       For a >= 0 and x >= floor(sqrt(a)), q=floor(a/x). If q >= x,
-       floor((x+q)/2) >= x and the current estimate is the answer.
-       Otherwise q < x and the new estimate fits the existing x storage. */
-    size_t bits=bit_length(a), k=bits/2+bits%2;
+    /* Use the leading 63 or 64 bits to construct a tighter upper bound.
+       For k=(bits-63)/2 and t=floor(a/2^(2k)),
+       a < (t+1)*2^(2k) <= (isqrt(t)+1)^2*2^(2k).
+       Thus x=(isqrt(t)+1)*2^k starts strictly above sqrt(a).
+       The remaining Newton steps use the entire input exactly. */
+    size_t bits=bit_length(a), k=(bits-63)/2;
+    size_t cut=2*k, word=cut/32;
+    unsigned offset=(unsigned)(cut%32);
+    uint64_t top=(uint64_t)a->d[word]>>offset;
+    if (word+1<a->n) top|=(uint64_t)a->d[word+1]<<(32-offset);
+    if (offset && word+2<a->n) top|=(uint64_t)a->d[word+2]<<(64-offset);
+    uint64_t seed=(ax_isqrt64(top)+1)<<(k%32);
+    size_t low=k/32, n=low+((seed>>32) ? 2 : 1);
     AxBig x;
-    if (!reserve(&x,k/32+1)) return false;
-    x.d[k/32]=UINT32_C(1)<<(k%32);
+    if (!reserve(&x,n)) return false;
+    x.d[low]=(uint32_t)seed;
+    if (seed>>32) x.d[low+1]=(uint32_t)(seed>>32);
+    /* Every estimate stays >= floor(sqrt(a)), whose bit length is ceil(bits/2).
+       This bounds all three scratch spans once, even if x loses a limb.
+       Newton only consumes the quotient: no remainder is constructed. */
+    size_t root_words=((bits/2+bits%2)-1)/32+1;
+    size_t limit=SIZE_MAX/sizeof(uint32_t);
+    if (a->n>=limit) { axb_free(&x); *r=(AxBig){0}; return false; }
+    size_t ucap=a->n+1, vcap=x.n, qcap=a->n-root_words+1;
+    if (vcap>limit-ucap || qcap>limit-ucap-vcap) {
+        axb_free(&x); *r=(AxBig){0}; return false;
+    }
+    uint32_t *workspace=malloc((ucap+vcap+qcap)*sizeof *workspace);
+    if (!workspace) { axb_free(&x); *r=(AxBig){0}; return false; }
+    uint32_t *u=workspace, *v=u+ucap, *quotient=v+vcap;
     for (;;) {
-        AxBig q,m;
-        if (!axb_divmod_trunc(&q,&m,a,&x)) { axb_free(&x); return false; }
-        axb_free(&m);
+        AxBig q={a->n-x.n+1,quotient,false};
+        div_normalized(quotient,u,v,a,&x);
+        trim(&q);
         if (cmp_mag(&q,&x)>=0) {
-            axb_free(&q); *r=x; return true;
+            free(workspace); *r=x; return true;
         }
         /* x <- floor((x+q)/2). The sum may have one extra carry bit,
            but the average cannot grow. Add low-to-high, then shift
@@ -169,7 +246,6 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
             uint64_t v=(uint64_t)x.d[i]+(i<q.n ? q.d[i] : 0)+carry;
             x.d[i]=(uint32_t)v; carry=v>>32;
         }
-        axb_free(&q);
         for (size_t i=x.n;i>0;--i) {
             uint32_t v=x.d[i-1];
             x.d[i-1]=(v>>1)|((uint32_t)carry<<31);
@@ -226,54 +302,7 @@ bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
         uint32_t *u=malloc((a->n+1)*sizeof *u);
         if (!u) { axb_free(q); axb_free(r); return false; }
         uint32_t *v=r->d;
-        unsigned shift=0;
-        for (uint32_t top=b->d[n-1]; !(top&UINT32_C(0x80000000)); top<<=1) ++shift;
-        uint64_t carry=0;
-        for (size_t i=0;i<n;++i) {
-            uint64_t x=((uint64_t)b->d[i]<<shift)|carry;
-            v[i]=(uint32_t)x; carry=x>>32;
-        }
-        carry=0;
-        for (size_t i=0;i<a->n;++i) {
-            uint64_t x=((uint64_t)a->d[i]<<shift)|carry;
-            u[i]=(uint32_t)x; carry=x>>32;
-        }
-        u[a->n]=(uint32_t)carry;
-        const uint64_t base=UINT64_C(1)<<32;
-        for (size_t jj=digits;jj>0;--jj) {
-            size_t j=jj-1;
-            uint64_t estimate, remainder;
-            if (u[j+n]==v[n-1]) {
-                estimate=base-1;
-                remainder=(uint64_t)u[j+n-1]+v[n-1];
-            } else {
-                uint64_t top=((uint64_t)u[j+n]<<32)|u[j+n-1];
-                estimate=top/v[n-1]; remainder=top%v[n-1];
-            }
-            while (remainder<base &&
-                   estimate*v[n-2] > (remainder<<32)+u[j+n-2]) {
-                --estimate; remainder+=v[n-1];
-            }
-            uint64_t borrow=0;
-            for (size_t i=0;i<n;++i) {
-                uint64_t product=estimate*v[i]+borrow;
-                uint32_t low=(uint32_t)product, old=u[j+i];
-                u[j+i]=old-low;
-                borrow=(product>>32)+(old<low);
-            }
-            bool negative=(uint64_t)u[j+n]<borrow;
-            u[j+n]-=(uint32_t)borrow;
-            if (negative) {
-                --estimate;
-                uint64_t add=0;
-                for (size_t i=0;i<n;++i) {
-                    uint64_t sum=(uint64_t)u[j+i]+v[i]+add;
-                    u[j+i]=(uint32_t)sum; add=sum>>32;
-                }
-                u[j+n]+=(uint32_t)add;
-            }
-            q->d[j]=(uint32_t)estimate;
-        }
+        unsigned shift=div_normalized(q->d,u,v,a,b);
         for (size_t i=0;i<n;++i)
             r->d[i]=shift ? (u[i]>>shift)|(u[i+1]<<(32-shift)) : u[i];
         free(u);

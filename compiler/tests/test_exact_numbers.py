@@ -1,5 +1,6 @@
 """Independent signed division/GCD differential, including ASan/UBSan process."""
 import ctypes as C
+import sys
 import math
 from pathlib import Path
 import random
@@ -18,6 +19,8 @@ def expected(a,b):
     return q,a-b*q,math.gcd(a,b)
 
 def main():
+    if hasattr(sys, 'set_int_max_str_digits'):
+        sys.set_int_max_str_digits(0)  # Test-generated trusted exact integers.
     rng=random.Random(20261202)
     cases=[]
     boundaries=[0,1,2,2**31-1,2**31,2**32-1,2**32,2**63-1,2**63,2**64-1,2**64,2**128-1,2**256]
@@ -77,6 +80,14 @@ def main():
         squares={0,1,2,3}
         for root in roots:
             squares.update(root*root+d for d in (-1,0,1) if root*root+d>=0)
+        # Tight-seed extraction crosses word boundaries at every even offset.
+        seed_rng=random.Random(20261207)
+        for bits in list(range(1,260))+[511,512,513,1023,1024,1025,2047,2048,2049,4095,4096,4097,8192,16384]:
+            squares.update((1<<(bits-1),(1<<bits)-1,seed_rng.getrandbits(bits)))
+            k=seed_rng.getrandbits((bits+1)//2)
+            squares.update(k*k+d for d in (-1,0,1) if k*k+d>=0)
+        for _ in range(2500):
+            squares.add(seed_rng.getrandbits(seed_rng.randrange(1,4097)))
         for n in squares:
             aa,rr=Big(),Big()
             data=str(n).encode()
