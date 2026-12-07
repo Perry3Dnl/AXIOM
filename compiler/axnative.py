@@ -1383,7 +1383,25 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
             form = binop[n]
             if k in f.safe:
                 form = 'axn_shlm({}, {})' if n == 'SHL' and k in f.mask_cand else safe[n]
-            line = assign(a[0], [form.format(V(a[1])[0], V(a[2])[0])])
+            if n == 'MOD' and k in f.safe and os.environ.get('AXNATIVE_MOD_RANGE', '1') != '0':
+                # Reuse the established operand intervals; no machine-width assumption
+                # is added to the AXIOM source or to the exact fallback.
+                facts = getattr(f, 'intervals', {}).get(k, {})
+                x = (facts.get(a[1]) or [None])[0]
+                y = (facts.get(a[2]) or [None])[0]
+                if x is not None and y is not None and 0 <= x[0] <= x[1] and 0 < y[0] <= y[1]:
+                    if x[1] < y[0]:
+                        form = '({}) /* remainder identity */'
+                        line = assign(a[0], [form.format(V(a[1])[0])])
+                    elif x[1] < 2 * y[0]:
+                        u, v = V(a[1])[0], V(a[2])[0]
+                        line = assign(a[0], [f'({u} >= {v} ? {u} - {v} : {u}) /* bounded remainder */'])
+                    else:
+                        line = assign(a[0], ['({} % {})'.format(V(a[1])[0], V(a[2])[0])])
+                else:
+                    line = assign(a[0], [form.format(V(a[1])[0], V(a[2])[0])])
+            else:
+                line = assign(a[0], [form.format(V(a[1])[0], V(a[2])[0])])
         elif n in unop:
             form = safe[n] if k in f.safe else unop[n]
             line = assign(a[0], [form.format(V(a[1])[0])])

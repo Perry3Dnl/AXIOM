@@ -1,0 +1,23 @@
+name: AXIOM isolated native profile pass
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpt/native-modulo-profile-pass]
+    paths: ['.github/workflows/native-profile-pass.yml']
+permissions:
+  contents: read
+concurrency:
+  group: native-profile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host axiom-host-memory
+      - run: python3 challenges/euler-684/profile_kernel.py
