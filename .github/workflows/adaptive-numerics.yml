@@ -28,4 +28,6 @@ jobs:
       - name: Existing language regressions
         run: python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
       - name: Matched numerical kernel benchmark
-        run: python3 compiler/tests/bench_adaptive_numerics.py
+        run: |
+          python3 compiler/tests/bench_adaptive_numerics.py
+          python3 compiler/tests/bench_adaptive_numerics.py --base d01a49ba967aafd67fcee550a429a5811c7a21fa --ops xor isqrt
