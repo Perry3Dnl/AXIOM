@@ -317,7 +317,7 @@ static inline int64_t axn_stlen(AxNatCtx *c, int64_t x0, int64_t x1, int64_t x2)
    and only there writes in place (inplace = 1), as the interpreter does when its count is 1; elsewhere it
    copies first. A call passes a table as a borrowed sequence (AxNatSeq) that the callee only reads. */
 #define AXN_TDATA(h) ((unsigned char *)((AxnTab *)(intptr_t)(h) + 1))
-#define AXN_TW(h, w) ((w) < 0 ? (int)((const AxnTab *)(intptr_t)(h))->w : (w))
+#define AXN_TW(h, width_) ((width_) < 0 ? (int)((const AxnTab *)(intptr_t)(h))->w : (width_))
 /* Bytes holding n items of width w; w = 0 is one bit per item (a table of 0s and 1s, as the engine's
    bit tables: eight times fewer bytes, so a sieve's table stays in the processor's caches). */
 static inline size_t axn_tbytes(int64_t n, int w) { return w ? (size_t)n * (size_t)w : ((size_t)n + 7) >> 3; }
@@ -330,6 +330,7 @@ static AxnTab *axn_tnew(AxNatCtx *c, int64_t cap, int w) {
     if (!h) axn_bail(c);
     axn_arena_total += size;
     h->cap = cap; h->w = w; h->prev = NULL; h->next = axn_tabs;
+    if (w == 0) memset((unsigned char *)(h + 1), 0, axn_tbytes(cap, w));
     if (axn_tabs) axn_tabs->prev = h;
     axn_tabs = h;
     return h;
@@ -349,10 +350,14 @@ static inline void axn_tput(AxNatCtx *c, unsigned char *d, int64_t i, int64_t v,
         unsigned char m = (unsigned char)(1u << (i & 7));
         d[i >> 3] = (unsigned char)(v ? d[i >> 3] | m : d[i >> 3] & ~m);
     } else if (w == 1) { if (AXN_UNLIKELY((uint64_t)v > 255)) axn_bail(c); d[i] = (unsigned char)v; }
+    else if (w == 2) { if (AXN_UNLIKELY((uint64_t)v > UINT16_MAX)) axn_bail(c); ((uint16_t *)(void *)d)[i] = (uint16_t)v; }
+    else if (w == 4) { if (AXN_UNLIKELY((uint64_t)v > UINT32_MAX)) axn_bail(c); ((uint32_t *)(void *)d)[i] = (uint32_t)v; }
     else ((int64_t *)(void *)d)[i] = v;
 }
 static inline int64_t axn_tget(const unsigned char *d, int64_t i, int w) {
-    return w == 0 ? (d[i >> 3] >> (i & 7)) & 1 : w == 1 ? (int64_t)d[i] : ((const int64_t *)(const void *)d)[i];
+    return w == 0 ? (d[i >> 3] >> (i & 7)) & 1 : w == 1 ? (int64_t)d[i] :
+        w == 2 ? ((const uint16_t *)(const void *)d)[i] : w == 4 ? ((const uint32_t *)(const void *)d)[i] :
+        ((const int64_t *)(const void *)d)[i];
 }
 /* a new table [v0, ..., v(m-1)] of width w (w >= 0: a table is made where its width is known) */
 static inline void axn_tlit(AxNatCtx *c, int64_t m, const int64_t *v, int w, int64_t *o0, int64_t *o1) {
@@ -382,7 +387,7 @@ static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int6
     AxnTab *h = (AxnTab *)(intptr_t)x0;
     w = AXN_TW(x0, w);
     if (AXN_UNLIKELY(m > MAX_SEQ_ITEMS - n)) axn_bail(c);
-    if (AXN_UNLIKELY((uint64_t)v > (w == 0 ? 1u : w == 1 ? 255u : UINT64_MAX))) axn_bail(c);
+    if (AXN_UNLIKELY((uint64_t)v > (w == 0 ? 1u : w == 1 ? 255u : w == 2 ? UINT16_MAX : w == 4 ? UINT32_MAX : UINT64_MAX))) axn_bail(c);
     if (AXN_UNLIKELY(!inplace || n + m > h->cap)) {
         int64_t cap = h->cap;
         while (cap < n + m) cap *= 2;
@@ -399,6 +404,8 @@ static inline void axn_tfill(AxNatCtx *c, int64_t x0, int64_t n, int64_t v, int6
         memset(d + (i >> 3), v ? 0xff : 0, (size_t)whole);
         for (i += whole * 8; i < e; i++) axn_tput(c, d, i, v, 0);
     } else if (w == 1) memset(d + n, (int)v, (size_t)m);
+    else if (w == 2) for (; i < e; i++) ((uint16_t *)(void *)d)[i] = (uint16_t)v;
+    else if (w == 4) for (; i < e; i++) ((uint32_t *)(void *)d)[i] = (uint32_t)v;
     else for (; i < e; i++) ((int64_t *)(void *)d)[i] = v;
     *o0 = (int64_t)(intptr_t)h; *o1 = e;
 }
@@ -424,7 +431,8 @@ static inline int64_t axn_tidx(AxNatCtx *c, int64_t x0, int64_t n, int64_t i, in
 static inline int64_t axn_tlend(AxNatSeq *s, int64_t x0, int64_t n, int w) {
     w = AXN_TW(x0, w);
     s->data = AXN_TDATA(x0); s->n = (uint64_t)n; s->lo = 0; s->step = 0;
-    s->layout = w == 0 ? AXN_SEQ_BIT : w == 1 ? AXN_SEQ_U8 : AXN_SEQ_I64;
+    /* 4 and 5 are private generated-library layouts, never passed to the host. */
+    s->layout = w == 0 ? AXN_SEQ_BIT : w == 1 ? AXN_SEQ_U8 : w == 2 ? 4u : w == 4 ? 5u : AXN_SEQ_I64;
     return (int64_t)(intptr_t)s;
 }
 /* The two counters every thread writes get their own cache lines, away from the fields every thread
@@ -685,10 +693,16 @@ static inline void axn_trange(AxNatCtx *c, int64_t lo, int64_t hi, int64_t k,
                               int64_t *o0, int64_t *o1) {
     int64_t first, step, n;
     axn_range(c, lo, hi, k, &first, &step, &n);
-    AxnTab *h = axn_tnew(c, n, 8);
-    int64_t *d = (int64_t *)(void *)AXN_TDATA(h);
+    /* Choose the physical layout from the actual mathematical endpoints.
+       Narrow writes are checked; a result outside this realization is replayed
+       by the exact engine. Read-only ranges never reach this allocator. */
+    uint64_t last = (uint64_t)first + (uint64_t)(n ? n - 1 : 0) * (uint64_t)step;
+    int w = n == 0 ? 0 : first < 0 ? 8 : last <= 1 ? 0 : last <= UINT8_MAX ? 1 :
+            last <= UINT16_MAX ? 2 : last <= UINT32_MAX ? 4 : 8;
+    AxnTab *h = axn_tnew(c, n, w);
+    unsigned char *d = AXN_TDATA(h);
     uint64_t v = (uint64_t)first;
-    for (int64_t i = 0; i < n; ++i, v += (uint64_t)step) d[i] = (int64_t)v;
+    for (int64_t i = 0; i < n; ++i, v += (uint64_t)step) axn_tput(c, d, i, (int64_t)v, w);
     *o0 = (int64_t)(intptr_t)h; *o1 = n;
 }
 /* xs[i] of a range: !Oob unless 0 <= i < count. */
@@ -702,6 +716,8 @@ static inline int64_t axn_sidx(AxNatCtx *c, const AxNatSeq *s, int64_t i) {
     switch (s->layout) {
     case AXN_SEQ_U8: return ((const unsigned char *)s->data)[i];
     case AXN_SEQ_I64: return ((const int64_t *)s->data)[i];
+    case 4u: return ((const uint16_t *)s->data)[i];
+    case 5u: return ((const uint32_t *)s->data)[i];
     case AXN_SEQ_BIT: return (((const unsigned char *)s->data)[(uint64_t)i >> 3] >> ((uint64_t)i & 7)) & 1;
     default: return (int64_t)((uint64_t)s->lo + (uint64_t)i * (uint64_t)s->step);
     }
@@ -1348,17 +1364,17 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
                        f' && (uint64_t){lo} < (uint64_t){dv[1]} && (uint64_t){hi} < (uint64_t){dv[1]}) {{'
                        '   /* a scatter over a range: both ends checked, so every index is */')
             out.append(f'        unsigned char *d = AXN_TDATA({dv[0]}); int64_t x = {lo}, o = 0, v = 0;')
-            loop = ('for (int64_t q = {iv}; q < {nv}; q++, x += {st}) {{ o = axn_tget(d, x, {w}); '
+            loop = ('for (int64_t q = {iv}; q < {nv}; q++, x = (int64_t)((uint64_t)x + (uint64_t){st})) {{ o = axn_tget(d, x, {w}); '
                     'v = f{g}({gargs}); axn_tput(c, d, x, v, {w}); }}')
             w0 = tw(sc['tab'])
-            for w in ([w0] if w0 >= 0 else [0, 1, 8]):
+            for w in ([w0] if w0 >= 0 else [0, 1, 2, 4, 8]):
                 body = loop.format(iv=iv, nv=nv, st=rv[1], w=w, g=sc['g'].index, gargs=gargs)
                 if w0 >= 0:
                     out.append(f'        {body}')
                 else:       # the width from the table's header: one loop per width, chosen once
-                    out.append(f'        {"if" if w == 0 else "else if" if w == 1 else "else"}'
+                    out.append(f'        {"if" if w == 0 else "else if" if w != 8 else "else"}'
                                f'{f" (AXN_TW({dv[0]}, -1) == {w})" if w != 8 else ""} {{ {body} }}')
-            out.append(f'        @LEFT@ -= 2 * ({nv} - {iv}); {jv} = x - {rv[1]}; {oldv} = o; {vv} = v; {iv} = {nv};'
+            out.append(f'        @LEFT@ -= 2 * ({nv} - {iv}); {jv} = (int64_t)((uint64_t)x - (uint64_t){rv[1]}); {oldv} = o; {vv} = v; {iv} = {nv};'
                        + ''.join(setd(sc[r]) for r in ('j', 'old', 'v', 'i')))
             out.append('    }')
         if k in usites:

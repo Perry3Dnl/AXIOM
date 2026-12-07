@@ -19,6 +19,29 @@ def main():
         sources=[root/"axiom_adapter"/x for x in ("axiom_runtime.c","axiom_vm2.c","axiom_num.c")]
         call(["cc","-O2","-I"+str(root/"axiom_memory"),*sources,root/"axiom_memory/axiom_memory.c",here/"measure_host.c","-ldl","-o",host])
         call(["cc","-O3","-march=native",here/"baseline.c","-o",c])
+        # Generic range-storage tests. Keep results scalar, so the complete
+        # operation can enter the native kernel; compare against an independent oracle.
+        generic = '''r(a:I,b:I,v:I) =
+  t = scatter(a..b, 0..2, (t,i) -> [i], (old,i) -> v+i);
+  need len(t) >= 3 !Range;
+  fold(0,0..2,(s,i) -> s+t[i])
+main = >Out enc(Dec,r(START,END,VALUE))
+'''
+        # 3-element ranges: bit/byte/u16/u32/signed and out-of-layout writes.
+        for lo,hi,value in [(0,2,0),(253,255,253),(254,256,254),
+                            (65533,65535,65533),(65534,65536,65534),
+                            (4294967293,4294967295,4294967293),
+                            (4294967294,4294967296,4294967294),
+                            (-3,-1,-3),(0,2,65536),(0,2,2**80)]:
+            src=d/"range.axc"; bc=d/"range.axiom"; so=d/"range.so"
+            src.write_text(generic.replace("START",str(lo)).replace("END",str(hi)).replace("VALUE",str(value)))
+            call([sys.executable,root/"compiler/axc.py",src,"-o",bc])
+            call([sys.executable,root/"compiler/axnative.py",bc,"-o",so])
+            ordinary=root/"axiom_adapter/axiom-host"
+            expected=str(3*value+3)
+            for args in ([ordinary,bc],[ordinary,"--native",so,bc]):
+                assert call(args).stdout.strip()==expected, (lo,hi,value)
+        print("RANGE_STORAGE_PARITY PASS",flush=True)
         for n in (0,1,8,100000,1000000):
             expected=str(pairs(n))
             cmds={"C":[c,n]}; programs={}

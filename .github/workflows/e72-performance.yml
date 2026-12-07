@@ -18,5 +18,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: make -C axiom_adapter axiom-host axiom-host-memory
       - run: python3 challenges/euler-72/verify.py --full
-      - name: Compare original and native owned-range lowering
+      - name: Verify adaptive range storage and compare native kernels
         run: python3 challenges/euler-72/benchmark.py
