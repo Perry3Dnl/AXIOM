@@ -11,4 +11,5 @@ native_test() =
         sx=fold(0,0..n-1,(a,i) -> a+qe_fx(i));
         sy=fold(0,0..n-1,(a,i) -> a+qe_fy(i));
         sx!=0 or sy!=0 ? true -> 4 | false -> (
-          qe_fx(moved)>=0 or qe_fy(moved)>=0 ? true -> 5 | false -> 0))))
+          qe_fx(moved)>=0 or qe_fy(moved)>=0 ? true -> 5 | false -> (
+            qe_dv(4000000000000,1000000000,5)!=5000 or qe_dv(-4000000000000,1000000000,5)!=-5000 or qe_dv(4000000000000000000,1000000000000,100)!=100000000 ? true -> 6 | false -> 0)))))

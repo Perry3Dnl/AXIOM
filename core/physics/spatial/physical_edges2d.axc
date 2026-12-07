@@ -1,15 +1,16 @@
 # Shared edge traction on a frozen logical mesh. Pressure evaluated once
-# per particle. Scratch: pressure in links; x force in heads, y force
-# in additional native storage. No collision tick may be open.
+# per particle. Scratch: two force arrays and a rolling two-row pressure
+# window borrow the existing collision storage. No collision tick may be open.
 # Force numerator = doubled pressure * half-nm edge vector * depth mm;
 # denominator 4e12 converts to N. Internal edge reactions exactly cancel.
 # Reference hydrostatic perturbations only; not full gravity integration.
-qe_p(i:I) = native_load(114704+i)
-qe_fx(i:I) = native_load(131088+i)
-qe_fy(i:I) = native_load(147472+i)
+qe_slot(i:I) = 114704+2*ps_n()+i%(2*pq_nx())
+qe_p(i:I) = native_load(qe_slot(i))
+qe_fx(i:I) = native_load(114704+i)
+qe_fy(i:I) = native_load(114704+ps_n()+i)
 qe_add(i:I,x:I,y:I) =
-  a=native_store(131088+i,qe_fx(i)+x);
-  native_store(147472+i,qe_fy(i)+y)
+  a=native_store(114704+i,qe_fx(i)+x);
+  native_store(114704+ps_n()+i,qe_fy(i)+y)
 # Oriented edge from vertex (c,r) to (c+u,r+v).
 # CCW cell outward normal = (dy,-dx); pressure acts inward.
 qe_edge_x(c:I,r:I,u:I,v:I) = u*pq_side()+pq_shift(c+u,r+v,0)-pq_shift(c,r,0)
@@ -34,14 +35,35 @@ qe_cell(i:I) =
   b=row+1<pq_ny() ? true -> qe_pair(i,i+nx,col+1,row+1,-1,0) | false -> qe_wall(i,col+1,row+1,-1,0);
   c=col==0 ? true -> qe_wall(i,col,row+1,0,-1) | false -> 0;
   row==0 ? true -> qe_wall(i,col,row,1,0) | false -> 0
+# Explicit perturbation domain for bounded native force products.
+# <=1 MPa per cell; worst four-edge sum fits signed arithmetic.
+# Refuse unsupported states, never clamp pressures.
+qe_loadrow(row:I) =
+  nx=pq_nx();
+  fold(0,0..nx-1,(bad,col) -> (
+    i=row*nx+col;
+    p=pq_pressure(i); delta=p-ps_p(i);
+    a=native_store(qe_slot(i),delta);
+    bad+(p<1 or pc_abs(delta)>1000000 ? true -> 1 | false -> 0)))
 qe_pass() =
-  native_load(114695)==0 and pq_validate()==1 ? true -> (
-    bad=fold(0,0..ps_n()-1,(count,i) -> (
-      p=pq_pressure(i);
-      a=native_store(114704+i,p-ps_p(i));
-      b=native_store(131088+i,0);
-      c=native_store(147472+i,0);
-      count+(p<1 ? true -> 1 | false -> 0)));
-    bad!=0 ? true -> -1 | false -> (
-      a=fold(0,0..ps_n()-1,(_,i) -> qe_cell(i)); ps_n())
+  native_load(114695)==0 and pq_validate()==1 and 2*ps_n()+2*pq_nx()<=32752 ? true -> (
+    clear=fold(0,0..2*ps_n()-1,(_,i) -> native_store(114704+i,0));
+    first=qe_loadrow(0);
+    bad=fold(first,0..pq_ny()-1,(errors,row) -> (
+      errors!=0 ? true -> errors | false -> (
+        nextbad=row+1<pq_ny() ? true -> qe_loadrow(row+1) | false -> 0;
+        nextbad!=0 ? true -> nextbad | false -> (
+          done=fold(0,0..pq_nx()-1,(_,col) -> qe_cell(row*pq_nx()+col));
+          0))));
+    bad==0 ? true -> ps_n() | false -> -1
   ) | false -> -1
+# Exact SI velocity increment, rounded toward zero in micrometres/s.
+# F[N]=force_num/4e12, mass[kg]=mass_ng/1e12, dt[s]=dt_us/1e6.
+# dv[um/s]=force_num*dt_us/(4*mass_ng).
+# Explicit result domain; sentinel on invalid input or result overflow.
+qe_dv(force_num:I,mass:I,dt:I) =
+  force_num>=-4611686018427387903 and force_num<=4611686018427387903 and mass>0 and mass<=1152921504606846975 and dt>=1 and dt<=1000 ? true -> (
+    q=pc_muldiv_floor(pc_abs(force_num),dt,4*mass,100202650);
+    q<0 ? true -> 0-9223372036854775807 | false -> (
+      force_num<0 ? true -> 0-q | false -> q)
+  ) | false -> 0-9223372036854775807
