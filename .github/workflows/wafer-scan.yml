@@ -6,6 +6,7 @@ on:
       - gpt/wafer-v4-verification-run
     paths:
       - '.github/workflows/wafer-scan.yml'
+      - 'benchmarks/wafer-scan/**'
 permissions:
   contents: read
 concurrency:

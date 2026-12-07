@@ -12,6 +12,7 @@ export floor_nonnegative(value:Q, max_growth:N) : N !Range !Bound =
 export sqrt_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
   need value >= 0 !Range;
   scale = shl(1,precision);
+  need scale > 0 !Range;
   scaled = value*scale*scale;
   k = isqrt(floor_nonnegative(scaled,max_growth));
   lo = k/scale;
@@ -19,6 +20,7 @@ export sqrt_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
 export root4_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
   need value >= 0 !Range;
   scale = shl(1,precision);
+  need scale > 0 !Range;
   scale2 = scale*scale;
   scaled = value*scale2*scale2;
   k = isqrt(isqrt(floor_nonnegative(scaled,max_growth)));
