@@ -7,3 +7,4 @@ fast module_report compiler/tests/modules/report.axiom - compiler/tests/modules/
 fast app_calls compiler/tests/app_calls.axiom - compiler/tests/app_calls.expected ok 1000000 10000000
 fast app_range compiler/tests/app_range.axiom - compiler/tests/app_range.expected !Range 1000000 10000000
 fast packed_concat compiler/tests/packed_concat.axiom - compiler/tests/packed_concat.expected ok 1000000 10000000
+fast packed_snapshot compiler/tests/packed_snapshot.axiom - compiler/tests/packed_snapshot.expected ok 1000000 10000000

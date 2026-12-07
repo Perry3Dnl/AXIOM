@@ -2326,7 +2326,19 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    SeqObj *s=seq_new_kind(p->n,seq_copy_kind(p));
                    if (!s) { release(nv); x=oom(vm); goto out; }
                    bool ok=true;
-                   for (size_t j=0;ok && j<p->n;j++) ok=seq_push_copy(s,j==k?nv:seq_get(p,j));
+                   /* Copy packed scalars directly when the replacement fits. Keep the
+                      original promotion path otherwise: its allocation/cell behavior
+                      and boxed-value ownership remain observable. Never borrow p. */
+                   if ((p->storage==SEQ_U8 && byte_value(nv)) ||
+                       (p->storage==SEQ_I64 && nv.k==K_INT) ||
+                       (p->storage==SEQ_BIT && nv.k==K_INT && (nv.u.i==0 || nv.u.i==1))) {
+                       size_t bytes=p->storage==SEQ_BIT ? (p->n+7)/8 : p->n*seq_width(p->storage);
+                       memcpy(s->packed,p->packed,bytes);
+                       s->n=p->n;
+                       ok=seq_replace(s,k,nv); /* fitting scalar: no allocation or retain */
+                   } else {
+                       for (size_t j=0;ok && j<p->n;j++) ok=seq_push_copy(s,j==k?nv:seq_get(p,j));
+                   }
                    release(nv);
                    if (!ok) { release(seq_val(s)); x=oom(vm); goto out; }
                    SET(d,seq_val(s)); break; }

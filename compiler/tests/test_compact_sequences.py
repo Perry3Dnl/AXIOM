@@ -48,6 +48,24 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
         verify(tmp,"packed-concat",(ROOT/"compiler/tests/packed_concat.axc").read_text(),"packed concat ok")
+        verify(tmp,"packed-snapshot",(ROOT/"compiler/tests/packed_snapshot.axc").read_text(),"packed snapshot ok")
+        # Independent update oracle: endpoints, bit seams, fitting writes and promotion.
+        srng=random.Random(20261208)
+        updates,expected=[],[]
+        for case in range(60):
+            n=srng.randrange(1,140); kind=case%3
+            if kind==0:
+                value=srng.randrange(2); source=f"[{value} | i<-1..{n}]"; values=[value]*n
+            elif kind==1:
+                source=f"[i%251 | i<-1..{n}]"; values=[i%251 for i in range(1,n+1)]
+            else:
+                source=f"[300+i | i<-1..{n}]"; values=list(range(301,301+n))
+            k=srng.randrange(n)
+            v=srng.choice([0,1,7,255,300,-1,9223372036854775807,-9223372036854775808])
+            literal=str(v) if v>=0 else f"(0-{-v})"
+            updates.append(f"scatter({source},[{k}],(t,x)->[x],(v,x)->{literal})")
+            values[k]=v; expected.append(values)
+        verify(tmp,"packed-snapshot-randomized-60","main = >Out enc(Json,["+",".join(updates)+"])",expected)
         # Independent list oracle: mixed physical kinds, empty inputs and bit seams.
         crng=random.Random(20261207)
         cats,expected=[],[]

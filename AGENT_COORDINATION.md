@@ -153,3 +153,14 @@ show 16x less concatenation backing allocation for byte joins and 2x less for in
 Follow-up: the snapshot workload still copies an 8,192-element table for each of 128 updates; investigate
 last-use ownership while preserving snapshots and observable budgets. Native chunk reclamation remains
 separate future work. See the benchmark README and PR validation for execution evidence and limits.
+
+### 2026-12-07 — GPT: packed snapshot copy follow-up
+
+Separate from Linux platform storage. Hosted SETX now bulk-copies fitting packed
+byte/int64/bit sequences into fresh backing stores. Promotion, ranges, boxed values
+and the in-place ownership guard are unchanged. Snapshot workload n=8192: local
+ordinary-host median 5.38 to 1.65 ms over 11 alternating runs; allocation/copy counts
+and every diagnostic counter unchanged. Raw samples: benchmarks/memory/SNAPSHOT_RESULTS.json.
+Fast suite: run_program and 8 manifest tests pass. Differential suite includes
+60 seeded update oracles and passes with ordinary and ASan/UBSan hosts (leak detection
+disabled). No last-use reuse or Android/native allocation improvement claimed.
