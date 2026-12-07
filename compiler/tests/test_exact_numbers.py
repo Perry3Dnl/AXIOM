@@ -52,6 +52,21 @@ def main():
         api.axb_gcd.argtypes=[C.POINTER(Big)]*3
         api.axb_gcd.restype=C.c_bool
         api.axb_free.argtypes=[C.POINTER(Big)]
+        # Decimal chunk boundaries, leading zeros and canonical negative zero.
+        decimal_cases = ["0", "-0", "000000000000000000", "-000000000000000001"]
+        for digits in (1, 8, 9, 10, 17, 18, 19, 27, 28, 63, 64, 65, 256, 1024, 4096):
+            for raw in ("9"*digits, "1"+"0"*(digits-1),
+                        "1"+"0"*(digits-2)+"1" if digits>1 else "1"):
+                decimal_cases.extend((raw, "-"+raw, "0"*37+raw, "-"+"0"*37+raw))
+        for raw in decimal_cases:
+            out=Big()
+            data=raw.encode()
+            assert api.axb_from_decimal(C.byref(out),data,len(data))
+            assert value(out)==int(raw),raw
+            assert out.n==0 or out.d[out.n-1]!=0
+            assert out.n!=0 or not out.neg
+            api.axb_free(C.byref(out))
+        print(f"PASS: {len(decimal_cases)} decimal conversion cases",flush=True)
         for a,b in cases:
             aa,bb,q,r,g=Big(),Big(),Big(),Big(),Big()
             for out,n in ((aa,a),(bb,b)):
