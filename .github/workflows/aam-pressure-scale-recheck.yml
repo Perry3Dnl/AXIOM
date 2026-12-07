@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/aam-pressure-scale-recheck.yml'
       - 'core/physics/spatial/scale2d.axc'
+      - 'core/physics/spatial/pressure_motion2d.axc'
+      - 'core/physics/spatial/pressure2d.axc'
       - 'core/physics/spatial/test_scale2d.py'
   workflow_dispatch:
 permissions:

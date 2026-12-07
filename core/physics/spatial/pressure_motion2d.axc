@@ -1,0 +1,65 @@
+# Experimental pressure-to-motion coupling, shared AAM core.
+# Equal computational masses, normalized momentum units, not SI time integration.
+# Pair squared distance is an isotropic area proxy, not a local Voronoi volume.
+# Compression only: no attraction, no overlap penalty. Reference spacing 76.
+# Explicit gain: impulse component = trunc(P * relative_axis / 1000000000).
+# P is mean of fluid-side pressures, or fluid pressure against a fixed solid.
+# Rigid samples have no EOS. Equal opposite impulse is rounded only once.
+# Layout extends scale2d: momentum x/y at 65536/73728; fixed reactions included.
+# Residual displacement in momentum units is retained between ticks.
+pd_px(i:I) = native_load(65536+i)
+pd_py(i:I) = native_load(73728+i)
+pd_rx(i:I) = native_load(81920+i)
+pd_ry(i:I) = native_load(90112+i)
+pd_init() =
+  fold(0,0..sc_n()-1,(_,i) -> (
+    a=native_store(65536+i,0); b=native_store(73728+i,0);
+    c=native_store(81920+i,0); native_store(90112+i,0)))
+pd_pressure(m:I,a:I) =
+  m==1 ? true -> pc_water_pressure(a,5776) | false -> (
+    m==0 ? true -> pc_air_pressure(a,5776) | false -> 0)
+pd_pair_pressure(m:I,n:I,a:I) =
+  a<4096 or a>=5776 or (m==2 and n==2) ? true -> 0 | false -> (
+    p=pd_pressure(m,a); q=pd_pressure(n,a);
+    m==2 or n==2 ? true -> p+q | false -> (p+q)//2)
+pd_impulse(p:I,d:I) = pc_trunc(p*d,1000000000)
+pd_pair(i:I,j:I) =
+  i>=j ? true -> 0 | false -> (
+    dx=sc_x(i)-sc_x(j); dy=sc_y(i)-sc_y(j);
+    pc_abs(dx)>=76 or pc_abs(dy)>=76 ? true -> 0 | false -> (
+      p=pd_pair_pressure(sc_mat(i),sc_mat(j),pc_sq(dx,dy));
+      p==0 ? true -> 0 | false -> (
+        ix=pd_impulse(p,dx); iy=pd_impulse(p,dy);
+        a=native_store(65536+i,pd_px(i)+ix);
+        b=native_store(65536+j,pd_px(j)-ix);
+        c=native_store(73728+i,pd_py(i)+iy);
+        e=native_store(73728+j,pd_py(j)-iy);
+        1)))
+pd_cell(i:I,k:I) =
+  h=native_load(57344+k); count=h//16384;
+  fold(h%16384,0..count-1,(link,t) -> (
+    j=link-1; a=pd_pair(i,j); native_load(40960+j)))
+pd_scan(i:I) =
+  x=sc_x(i)//128; y=sc_y(i)//128;
+  fold(0,0..8,(_,t) -> (
+    cx=x+t%3-1; cy=y+t//3-1;
+    cx>=0 and cx<64 and cy>=0 and cy<64 ? true -> pd_cell(i,cx+64*cy) | false -> 0))
+pd_accumulate() =
+  a=sc_build();
+  fold(0,0..sc_n()-1,(_,i) -> pd_scan(i))
+pd_clamp(v:I) = v>16 ? true -> 16 | false -> (v< -16 ? true -> -16 | false -> v)
+# Accumulate fractional displacement demand; cap only per-step motion.
+# Residual carries fractional units only, not blocked whole displacement.
+# Momentum is not modified by the geometric constraint; physical contact
+# impulses still need implementation. Fixed solid momentum is reaction ledger.
+pd_propose(i:I) =
+  sc_mat(i)==2 ? true -> sc_propose(i,0,0) | false -> (
+    x=pd_px(i)+pd_rx(i); y=pd_py(i)+pd_ry(i);
+    u=pc_trunc(x,4); v=pc_trunc(y,4);
+    a=native_store(81920+i,x-u*4);
+    b=native_store(90112+i,y-v*4);
+    sc_propose(i,pd_clamp(u),pd_clamp(v)))
+pd_tick() =
+  a=pd_accumulate();
+  b=fold(0,0..sc_n()-1,(_,i) -> pd_propose(i));
+  sc_step()

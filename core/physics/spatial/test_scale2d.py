@@ -4,11 +4,11 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/"core/native/android"))
 from test_direct import Machine,backend,BASE,UC_HOOK_CODE
-backend.BUFFER_WORDS=65536
+backend.BUFFER_WORDS=98304
 here=Path(__file__).parent
-m=Machine((here/"pressure2d.axc").read_text()+"\n"+(here/"scale2d.axc").read_text()+"\nui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n")
+m=Machine((here/"pressure2d.axc").read_text()+"\n"+(here/"scale2d.axc").read_text()+"\n"+(here/"pressure_motion2d.axc").read_text()+"\nui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n")
 addr=BASE+m.c.labels["buffer"]
-m.uc.mem_write(addr,bytes(65536*8))
+m.uc.mem_write(addr,bytes(98304*8))
 m.uc.hook_del(m.code_hook)
 m.uc.hook_add(UC_HOOK_CODE,m.step,begin=0x4000000,end=0x4000000)
 m.uc.hook_add(UC_HOOK_CODE,m.step,begin=0x5000000,end=0x5000fff)
@@ -68,3 +68,50 @@ for t in range(8):
     old=new
 assert total>=32000,"less than half of mobile particles moved on average"
 print("PASS 8192-particle non-overlap, fixed solids, actual movement",total,flush=True)
+
+# Independent all-particle pair impulse reference, sorted x rather than grid.
+def trunc(a,b):
+    return (abs(a)//b)*(-1 if a<0 else 1)
+def pressure(m,a):
+    if m==1: return 2200000000*(5776-a)//5776
+    if m==0: return 101325*(5776-a)//a
+    return 0
+def impulse_oracle(ps,px,py):
+    order=sorted(range(len(ps)),key=lambda i:ps[i][0])
+    px=list(px); py=list(py)
+    for k,i in enumerate(order):
+        x,y=ps[i]; mi=0 if i<2048 else (2 if i>=8000 else 1)
+        for t in range(k+1,len(order)):
+            j=order[t]; xx,yy=ps[j]
+            if xx-x>=76: break
+            dx,dy=x-xx,y-yy
+            a=dx*dx+dy*dy
+            if not 4096<=a<5776: continue
+            mj=0 if j<2048 else (2 if j>=8000 else 1)
+            if mi==mj==2: continue
+            p=pressure(mi,a)+pressure(mj,a)
+            if mi!=2 and mj!=2: p//=2
+            ix=trunc(p*dx,1000000000); iy=trunc(p*dy,1000000000)
+            px[i]+=ix; px[j]-=ix; py[i]+=iy; py[j]-=iy
+    return px,py
+def momenta():
+    a=struct.unpack("<16384q",m.uc.mem_read(addr+65536*8,16384*8))
+    return list(a[:8192]),list(a[8192:])
+c("sc_scene"); c("pd_init")
+old=positions(); rigid=old[8000:]; total=0
+px=[0]*8192; py=[0]*8192
+for t in range(8):
+    px,py=impulse_oracle(old,px,py)
+    moved=c("pd_tick")
+    new=positions()
+    assert momenta()==(px,py)
+    assert sum(px)==sum(py)==0
+    assert moved==sum(x!=y for x,y in zip(old,new))
+    safe(old,new,t%2)
+    assert new[8000:]==rigid
+    total+=moved
+    print("PRESSURE_SCALE",t,"particles",len(new),"moved",moved,"net_impulse",sum(px),sum(py),flush=True)
+    old=new
+assert total>0,"pressure caused no actual movement"
+assert any(px) or any(py)
+print("PASS 8192-particle pressure coupling, reciprocal impulse ledger, non-overlap",total,flush=True)
