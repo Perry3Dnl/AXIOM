@@ -1,6 +1,11 @@
 name: AXIOM wafer scan V4 verification
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - gpt/wafer-v4-verification-run
+    paths:
+      - '.github/workflows/wafer-scan.yml'
 permissions:
   contents: read
 concurrency:
