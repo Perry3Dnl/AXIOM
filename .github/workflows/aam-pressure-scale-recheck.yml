@@ -5,6 +5,8 @@ on:
       - gpt/aam-pressure-scale
     paths:
       - '.github/workflows/aam-pressure-scale-recheck.yml'
+      - 'core/physics/spatial/scale2d.axc'
+      - 'core/physics/spatial/test_scale2d.py'
   workflow_dispatch:
 permissions:
   contents: read

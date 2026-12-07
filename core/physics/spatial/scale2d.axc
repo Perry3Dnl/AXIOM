@@ -1,9 +1,11 @@
-# AAM hard-disk scale kernel, 8192 particles in [0,8192]^2.
-# Equal diameter 64; maximum displacement 16/axis per tick. Cell edge 128.
-# 9-cell stencil is complete: initial axis gap >=128 implies final gap >=96>64.
-# Positions frozen until certified. Cancellation of unsafe proposals is monotonic.
-# Layout: x,y,u,v,material,link,blocked (7*8192), heads 4096.
-# Rigid samples fixed; dynamic rigid transforms require a group constraint.
+# AAM hard-disk scale kernel, 8192 particles, diameter 64, max axis move 16.
+# Sequential local constrained movement, stable index of tick-start positions.
+# A particle moves at most once per tick, along a certified straight segment.
+# Other particles are stationary during that segment. Their current positions
+# may differ from the index by <=16, so the 9-cell stencil remains complete:
+# initial axis gap >=128 implies gap during any move >=96 > diameter 64.
+# This is a geometric integrator, not yet a momentum-conserving fluid solver.
+# Rigid samples stay fixed. No hidden overlap or global movement cancellation.
 sc_n() = native_load(61440)
 sc_x(i:I) = native_load(i)
 sc_y(i:I) = native_load(8192+i)
@@ -34,55 +36,59 @@ sc_insert(i:I) =
 sc_build() =
   a=fold(0,57344..61439,(_,k) -> native_store(k,0));
   fold(0,0..sc_n()-1,(_,i) -> sc_insert(i))
-sc_stop(i:I) =
-  a=native_store(49152+i,1);
-  b=native_store(16384+i,0);
-  native_store(24576+i,0)
-# Returns 1 for collision; no changes to proposals during certification pass.
-# Existing overlap causes failure even if both particles are stationary.
-sc_pair(i:I,j:I,mode:I) =
-  x=sc_x(i)-sc_x(j); y=sc_y(i)-sc_y(j);
-  pc_abs(x)>=96 or pc_abs(y)>=96 ? true -> 0 | false -> (
-    a=pc_sweep(x,y,x+sc_u(i)-sc_u(j),y+sc_v(i)-sc_v(j),64);
-    a==1 ? true -> 0 | false -> (
-      flags=mode==1 ? true -> (
-        f=native_store(49152+i,1); native_store(49152+j,1)
-      ) | false -> 0;
-      1))
-sc_cell(i:I,k:I,mode:I) =
-  h=native_load(57344+k); n=h//16384;
-  fold(0,0..n-1,(total,t) -> (
-    link=t==0 ? true -> h%16384 | false -> native_load(61442);
-    j=link-1;
-    a=native_store(61442,native_load(40960+j));
-    total+(i<j ? true -> sc_pair(i,j,mode) | false -> 0)))
-sc_scan(i:I,mode:I) =
-  x=sc_x(i)//128; y=sc_y(i)//128;
-  fold(0,0..8,(total,t) -> (
-    cx=x+t%3-1; cy=y+t//3-1;
-    total+(cx>=0 and cx<64 and cy>=0 and cy<64 ? true -> sc_cell(i,cx+64*cy,mode) | false -> 0)))
-sc_pass() =
-  clear=fold(0,0..sc_n()-1,(_,i) -> native_store(49152+i,0));
-  walls=fold(0,0..sc_n()-1,(total,i) -> (
-    sc_inside(sc_x(i)+sc_u(i),sc_y(i)+sc_v(i)) ? true -> total | false -> (
-      a=native_store(49152+i,1); total+1)));
-  hits=fold(walls,0..sc_n()-1,(total,i) -> total+sc_scan(i,1));
-  stopped=hits>0 ? true -> fold(0,0..sc_n()-1,(_,i) -> (
-    native_load(49152+i)==1 ? true -> sc_stop(i) | false -> 0)) | false -> 0;
-  hits
+# Candidate rejection against current positions, including already moved neighbors.
+sc_candidate_pair(i:I,j:I,u:I,v:I) =
+  i==j ? true -> 1 | false -> (
+    dx=sc_x(i)-sc_x(j); dy=sc_y(i)-sc_y(j);
+    pc_abs(dx)>=80 or pc_abs(dy)>=80 ? true -> 1 | false -> (
+      pc_sweep(dx,dy,dx+u,dy+v,64)==1 ? true -> 1 | false -> 0))
+sc_candidate_cell(i:I,k:I,u:I,v:I) =
+  h=native_load(57344+k); count=h//16384;
+  # Fold carries link; zero means exhausted; -1 means rejected.
+  result=fold(h%16384,0..count-1,(link,t) -> (
+    link<=0 ? true -> link | false -> (
+      j=link-1;
+      sc_candidate_pair(i,j,u,v)==1 ? true -> native_load(40960+j) | false -> -1)));
+  result>=0 ? true -> 1 | false -> 0
+sc_candidate(i:I,u:I,v:I) =
+  sc_inside(sc_x(i)+u,sc_y(i)+v) ? true -> (
+    cx=sc_x(i)//128; cy=sc_y(i)//128;
+    fold(1,0..8,(ok,t) -> (
+      ok==0 ? true -> 0 | false -> (
+        xx=cx+t%3-1; yy=cy+t//3-1;
+        xx>=0 and xx<64 and yy>=0 and yy<64 ? true -> sc_candidate_cell(i,xx+64*yy,u,v) | false -> 1)))
+  ) | false -> 0
+sc_commit(i:I,u:I,v:I) =
+  a=native_store(i,sc_x(i)+u); b=native_store(8192+i,sc_y(i)+v);
+  u!=0 or v!=0 ? true -> 1 | false -> 0
+# Try preferred displacement, then independent axes, then shorter moves.
+# A rejected move never modifies position. Each alternative is certified anew.
+sc_try(i:I,u:I,v:I) =
+  u==0 and v==0 ? true -> 0 | false -> (
+    sc_candidate(i,u,v)==1 ? true -> sc_commit(i,u,v) | false -> -1)
+sc_slide(i:I,u:I,v:I) =
+  a=sc_try(i,u,v);
+  a>=0 ? true -> a | false -> (
+    b=pc_abs(u)>=pc_abs(v) ? true -> sc_try(i,u,0) | false -> sc_try(i,0,v);
+    b==1 ? true -> 1 | false -> (
+      c=pc_abs(u)>=pc_abs(v) ? true -> sc_try(i,0,v) | false -> sc_try(i,u,0);
+      c==1 ? true -> 1 | false -> (
+        du=pc_trunc(u,2); dv=pc_trunc(v,2);
+        d=sc_try(i,du,dv);
+        d==1 ? true -> 1 | false -> (
+          e=sc_try(i,du,0);
+          e==1 ? true -> 1 | false -> (
+            f=sc_try(i,0,dv);
+            f==1 ? true -> 1 | false -> 0)))))
 sc_step() =
   grid=sc_build();
-  # Four cancellation passes maximum; final pass certifies all trajectories.
-  conflicts=fold(1,0..3,(prior,t) -> prior==0 ? true -> 0 | false -> sc_pass());
-  result=conflicts==0 ? true -> 0 | false -> sc_pass();
-  a=native_store(61441,result);
-  result==0 ? true -> (
-    moved=fold(0,0..sc_n()-1,(total,i) -> (
-      u=sc_u(i); v=sc_v(i);
-      x=native_store(i,sc_x(i)+u); y=native_store(8192+i,sc_y(i)+v);
-      total+(u!=0 or v!=0 ? true -> 1 | false -> 0)));
-    moved
-  ) | false -> -1
+  # Alternate iteration direction to reduce deterministic directional bias.
+  reverse=native_load(61441)%2;
+  moved=fold(0,0..sc_n()-1,(total,t) -> (
+    i=reverse==0 ? true -> t | false -> sc_n()-1-t;
+    total+(sc_mat(i)==2 ? true -> 0 | false -> sc_slide(i,sc_u(i),sc_v(i)))));
+  a=native_store(61441,native_load(61441)+1);
+  moved
 # Initial scene is dense enough to exercise all cells: 112 columns, 74 rows.
 sc_scene() =
   a=sc_reset(8192);

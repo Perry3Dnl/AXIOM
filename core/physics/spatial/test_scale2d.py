@@ -19,25 +19,34 @@ def c(n,*a):
 def positions():
     a=struct.unpack("<16384q",m.uc.mem_read(addr,16384*8))
     return list(zip(a[:8192],a[8192:]))
-def safe(a,b):
-    # Independent sweep-and-prune on sorted x, exact rational comparison
+def safe(a,b,reverse):
+    # Independent sweep-and-prune on start x, then reconstruct exact sequential
+    # order. Current positions update only after each segment is certified.
+    import bisect
     order=sorted(range(len(a)),key=lambda i:a[i][0])
-    for pos,i in enumerate(order):
-        x,y=a[i]; X,Y=b[i]
+    xs=[a[i][0] for i in order]
+    cur=list(a)
+    for i in (range(len(a)-1,-1,-1) if reverse else range(len(a))):
+        x,y=cur[i]; X,Y=b[i]
         assert 32<=X<=8160 and 32<=Y<=8160
         assert abs(X-x)<=16 and abs(Y-y)<=16
-        for k in range(pos+1,len(order)):
-            j=order[k]; xx,yy=a[j]
-            if xx-x>=96: break
-            if abs(yy-y)>=96: continue
+        lo=bisect.bisect_left(xs,x-96)
+        hi=bisect.bisect_right(xs,x+96)
+        for k in range(lo,hi):
+            j=order[k]
+            if j==i: continue
+            xx,yy=cur[j]
+            if abs(yy-y)>=80 or abs(xx-x)>=80: continue
             rx,ry=x-xx,y-yy
-            sx,sy=X-b[j][0],Y-b[j][1]
+            sx,sy=X-xx,Y-yy
             vx,vy=sx-rx,sy-ry
             v2=vx*vx+vy*vy
             dot=rx*vx+ry*vy
             assert rx*rx+ry*ry>=4096 and sx*sx+sy*sy>=4096
             if v2 and -v2<dot<0:
                 assert (rx*rx+ry*ry)*v2-dot*dot>=4096*v2
+        cur[i]=(X,Y)
+    assert cur==b
 c("sc_scene")
 old=positions()
 assert len(set(old))==8192
@@ -52,10 +61,10 @@ for t in range(8):
     if moved<0: assert new==old
     else:
         assert moved==sum(x!=y for x,y in zip(old,new))
-        safe(old,new)
+        safe(old,new,t%2)
         total+=moved
     assert new[8000:]==rigid
     print("SCALE",t,"particles",len(new),"moved",moved,"emulated_ms",round(ms,3),flush=True)
     old=new
-assert total>=8192,"insufficient actual motion in scale workload"
+assert total>=32000,"less than half of mobile particles moved on average"
 print("PASS 8192-particle non-overlap, fixed solids, actual movement",total,flush=True)
