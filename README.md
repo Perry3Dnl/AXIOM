@@ -66,34 +66,9 @@ The program prints `out of budget`. Increasing the step budget to 10000000 allow
 
 ## From AXIOM to execution
 
-AXIOM separates computational meaning from its realization on hardware.
+**Native execution is the sole target architecture.** AXIOM source passes through shared semantic validation, AAM mathematical analysis and target lowering to native machine instructions. Intermediate representations are compile-time tools only. Unsupported native features must be rejected explicitly rather than use a fallback.
 
-```text
-AXIOM program
-     |
-Semantic validation and capability contracts
-     |
-     +-- Portable AXIOM instructions --> AXIOM engine
-     |
-     +-- Direct native compilation --> CPU machine instructions
-         (experimental subset)
-```
-
-The portable engine supports the broader language today. Native acceleration is available for
-eligible computations. The direct compiler has demonstrated standalone ARM64/Linux executables
-that execute without the AXIOM interpreter, a separate language runtime or an external assembler
-and linker.
-
-The next architectural milestone is a common optimization infrastructure: shared mathematical
-facts, typed control flow, exact arithmetic, memory ownership, register allocation and hardware
-instruction selection. Optimizations should benefit any compatible AXIOM program, not just the
-benchmark that motivated them.
-
-**Development status:** experimental. Direct compilation currently supports a restricted subset,
-and self-hosting is not complete. The [developer build guide](docs/DEVELOPMENT_SETUP.md) documents
-the current implementation tooling; it is separate from the language definition and authoring model.
-See [native execution](docs/NATIVE.md), [direct ARM64](core/native/arm64/README.md) and
-the [roadmap](core/native/ROADMAP.md) for precise support boundaries.
+The direct compiler has demonstrated standalone ARM64/Linux executables. Full native coverage, including arbitrary-precision arithmetic and platform capabilities, remains incomplete. Existing non-native execution machinery is scheduled for complete removal, not further expansion. See the [binding architecture decision](core/native/NATIVE_ONLY.md) and [migration issue #168](https://github.com/Perry3Dnl/AXIOM/issues/168).
 
 ## Development progress
 
