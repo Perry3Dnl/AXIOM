@@ -20,4 +20,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -C axiom_adapter axiom-host axiom-host-memory
-      - run: python3 challenges/euler-684/profile_kernel.py
+      - name: Verify lowering and profile kernels
+        run: python3 challenges/euler-684/profile_kernel.py

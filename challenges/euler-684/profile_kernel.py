@@ -29,16 +29,21 @@ def main():
         call(["cc","-O3","-march=native",here/"baseline_timed.c","-o",c])
         # Generic differential checks exercise identity, single subtraction, signed
         # Euclidean remainder, varying divisors, and values on each boundary.
-        src='''f(x:N,m:N) = need m > 0 and x < m !Range; x%m
-g(x:N,m:N) = need m > 0 and x < 2*m !Range; x%m
+        src='''f(x:I) = need x >= 0 !Range; need x < 17 !Range; x%17
+g(x:I) = need x >= 0 !Range; need x < 34 !Range; x%17
 h(x:I,m:I) = x%m
-main = >Out enc(Json, [f(x,17) | x <- 0..16])++"\\n"++enc(Json,[g(x,17) | x <- 0..33])++"\\n"++enc(Json,[h(x,m) | x <- -100..100,m <- [-17,-1,1,17]])'''
+main = >Out join([enc(Dec,f(x)) | x <- 0..16]++[enc(Dec,g(x)) | x <- 0..33]++[enc(Dec,h(x,m)) | x <- (0-100)..100,m <- [0-17,0-1,1,17]]," ")'''
+        # Escape source newlines inside AXIOM text literals, not Python strings.
+        src=src.replace('"\n"','"\\n"')
         bc=compile_ax(d,"generic",src)
         libs=[lib(d,"generic"+str(v),bc,v) for v in (0,1)]
+        lowered=(d/"generic1.c").read_text()
+        assert "/* remainder identity */" in lowered, "identity lowering not exercised"
+        assert "/* bounded remainder */" in lowered, "conditional lowering not exercised"
         ordinary=root/"axiom_adapter/axiom-host"
         want=call([ordinary,bc]).stdout
-        expected=[list(range(17)),[x%17 for x in range(34)],[x%abs(m) for x in range(-100,101) for m in (-17,-1,1,17)]]
-        assert [json.loads(x) for x in want.splitlines()]==expected
+        expected=list(range(17))+[x%17 for x in range(34)]+[x%abs(m) for x in range(-100,101) for m in (-17,-1,1,17)]
+        assert [int(x) for x in want.split()]==expected,repr(want)
         for so in libs: assert call([ordinary,"--native",so,bc]).stdout==want
         print("GENERIC_PARITY PASS",flush=True)
         solver=(here/"solver.axc").read_text()
