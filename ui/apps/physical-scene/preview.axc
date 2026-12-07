@@ -31,18 +31,22 @@ letter(c:I,x:I,y:I,s:I,col:I) =
   mask=glyph(c);
   fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
     true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
-num(n:I,x:I,y:I) =
+pv_number(n:I,x:I,y:I) =
   v=pv_clamp(n,0,99999);
   fold(0,0..4,(_,i) -> (
     d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
     letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
 
 ui_frame() =
+  started=native_us();
   a=native_clear(pv_rgb(18,30,48));
   b=fold(0,0..ps_n()-1,(_,i) -> pv_draw(i));
+  elapsed=native_us()-started;
   header=native_fill(0,0,512,88,pv_rgb(13,23,37));
-  titlep=letter(80,18,14,3,4294967295); countdraw=num(ps_n(),40,14);
-  titler=letter(82,160,14,3,4294967295); resdraw=num(native_get(20),184,14);
+  titlep=letter(80,18,14,3,4294967295); countdraw=pv_number(ps_n(),40,14);
+  titler=letter(82,160,14,3,4294967295); resdraw=pv_number(native_get(20),184,14);
   static1=letter(83,18,52,3,4294967295); static2=letter(84,36,52,3,4294967295);
   static3=letter(65,54,52,3,4294967295); static4=letter(84,72,52,3,4294967295);
-  static5=letter(73,90,52,3,4294967295); letter(67,108,52,3,4294967295)
+  static5=letter(73,90,52,3,4294967295); static6=letter(67,108,52,3,4294967295);
+  fpslabel=letter(70,336,14,3,4294967295); fpsdraw=pv_number(native_get(13),358,14);
+  timelabel=letter(85,160,52,3,4294967295); pv_number(elapsed,184,52)

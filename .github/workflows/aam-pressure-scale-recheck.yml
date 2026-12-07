@@ -27,7 +27,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install test dependencies
@@ -50,3 +50,45 @@ jobs:
         run: |
           python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: physical-native-library
+          path: /tmp/libaxiom_physical.so
+          retention-days: 2
+
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-native-library
+          path: native
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Package separate physical scene preview
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          keytool -genkeypair -keystore physical-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname CN=AXIOM-Physical-Preview
+          ui/platforms/android-native/package.sh native/libaxiom_physical.so AXIOM-Physical-Scene.apk physical-ci.jks ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py AXIOM-Physical-Scene.apk
+          sha256sum AXIOM-Physical-Scene.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AXIOM-Physical-Scene
+          path: |
+            AXIOM-Physical-Scene.apk
+            SHA256SUMS.txt
+          retention-days: 7
+      - name: Publish uniquely versioned preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="axiom-physical-scene-${GITHUB_SHA:0:12}"
+          gh release create "$TAG" AXIOM-Physical-Scene.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "AXIOM Physical Scene static preview" --notes "Native ARM64, Android 9+. Separate application identity from existing buoyancy demo. Tap header to cycle 20/24/27 mm (15000/10584/8475 particles). P=population, R=resolution mm, F=FPS, U=render microseconds. Static geometry preview only; not a dynamic fluid simulation. Native test suite and package audit required; device execution not verified. Ephemeral signing key; uninstall only this preview before upgrading if signatures differ."
