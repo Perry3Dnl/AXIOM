@@ -199,8 +199,14 @@ bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
         size_t n=b->n, digits=a->n-n+1;
         if (!reserve(q,digits)) return false;
         if (!reserve(r,n)) { axb_free(q); return false; }
-        uint32_t *u=calloc(a->n+1,sizeof *u), *v=calloc(n,sizeof *v);
-        if (!u || !v) { free(u); free(v); axb_free(q); axb_free(r); return false; }
+        /* The normalization workspace has a single deterministic lifetime.
+           Every limb is written below before it is read. */
+        if (a->n>=SIZE_MAX/sizeof(uint32_t) || n>SIZE_MAX/sizeof(uint32_t)-a->n-1) {
+            axb_free(q); axb_free(r); return false;
+        }
+        uint32_t *u=malloc((a->n+1+n)*sizeof *u);
+        if (!u) { axb_free(q); axb_free(r); return false; }
+        uint32_t *v=u+a->n+1;
         unsigned shift=0;
         for (uint32_t top=b->d[n-1]; !(top&UINT32_C(0x80000000)); top<<=1) ++shift;
         uint64_t carry=0;
@@ -251,7 +257,7 @@ bool axb_divmod_trunc(AxBig *q, AxBig *r, const AxBig *a, const AxBig *b) {
         }
         for (size_t i=0;i<n;++i)
             r->d[i]=shift ? (u[i]>>shift)|(u[i+1]<<(32-shift)) : u[i];
-        free(u); free(v);
+        free(u);
     }
     q->neg=a->neg!=b->neg; trim(q);
     r->neg=a->neg; trim(r);
