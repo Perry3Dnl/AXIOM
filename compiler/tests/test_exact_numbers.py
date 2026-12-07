@@ -87,6 +87,28 @@ def main():
             assert not rr.n or rr.d[rr.n-1]!=0
             api.axb_free(C.byref(rr));api.axb_free(C.byref(aa))
         print(f"PASS: {len(squares)} exact square-root cases",flush=True)
+        # Infinite two's complement across unequal lengths and signs, including
+        # values whose XOR needs an extra magnitude limb (e.g. -1 ^ (2^32-1)).
+        api.axb_bitop.argtypes=[C.POINTER(Big)]*3+[C.c_int]
+        api.axb_bitop.restype=C.c_bool
+        import operator
+        bit_cases=list(cases)
+        bit_cases.extend((a,b) for a in boundaries for b in (0,-1,1,-a))
+        for a,b in bit_cases:
+            aa,bb=Big(),Big()
+            for out,n in ((aa,a),(bb,b)):
+                raw=str(n).encode()
+                assert api.axb_from_decimal(C.byref(out),raw,len(raw))
+            for op,oracle in enumerate((operator.and_,operator.or_,operator.xor)):
+                out=Big()
+                assert api.axb_bitop(C.byref(out),C.byref(aa),C.byref(bb),op)
+                assert value(out)==oracle(a,b),(a,b,op,value(out))
+                assert not out.n or out.d[out.n-1]!=0
+                assert out.n or not out.neg
+                api.axb_free(C.byref(out))
+            assert (value(aa),value(bb))==(a,b)
+            api.axb_free(C.byref(aa));api.axb_free(C.byref(bb))
+        print(f"PASS: {3*len(bit_cases)} exact bitwise cases",flush=True)
         for a,b in cases:
             aa,bb,q,r,g=Big(),Big(),Big(),Big(),Big()
             for out,n in ((aa,a),(bb,b)):
@@ -132,6 +154,11 @@ int main(void) {
         AxBig a,b,q,r,g;
         if (!axb_from_decimal(&a,sa,strlen(sa)) || !axb_from_decimal(&b,sb,strlen(sb))) return 2;
         if (!axb_divmod_trunc(&q,&r,&a,&b) || !axb_gcd(&g,&a,&b)) return 2;
+        for(int op=AXB_AND;op<=AXB_XOR;++op) {
+            AxBig bits;
+            if(!axb_bitop(&bits,&a,&b,op)) return 2;
+            axb_free(&bits);
+        }
         AxBig root;
         a.neg=false;
         if (!axb_isqrt(&root,&a)) return 2;
