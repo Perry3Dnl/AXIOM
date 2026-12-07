@@ -370,32 +370,34 @@ bool axb_from_decimal(AxBig *r, const char *s, size_t len) {
 }
 
 /* ---- bitwise operations: infinite two's complement (a negative value has infinitely many leading 1 bits) */
-/* Limbs 0..len-1 of a in two's complement, sign-extended. */
-static void to_twos(uint32_t *t, size_t len, const AxBig *a) {
-    uint64_t carry = 1;
-    for (size_t i = 0; i < len; ++i) {
-        uint32_t m = i < a->n ? a->d[i] : 0;
-        if (!a->neg) { t[i] = m; continue; }
-        uint64_t s = (uint64_t)(uint32_t)~m + carry;      /* -m = ~m + 1 */
-        t[i] = (uint32_t)s; carry = s >> 32;
-    }
+/* Generate one sign-extended two's-complement limb at a time.
+   The carry state is local to each operand; no converted operand arrays. */
+static uint32_t twos_digit(const AxBig *a, size_t i, uint64_t *carry) {
+    uint32_t m=i<a->n ? a->d[i] : 0;
+    if (!a->neg) return m;
+    uint64_t v=(uint64_t)(uint32_t)~m+*carry;
+    *carry=v>>32;
+    return (uint32_t)v;
 }
 bool axb_bitop(AxBig *r, const AxBig *a, const AxBig *b, int op) {
-    size_t len = (a->n > b->n ? a->n : b->n) + 1;          /* one spare limb holds the sign */
-    uint32_t *x = calloc(len, sizeof(uint32_t)), *y = calloc(len, sizeof(uint32_t));
-    if (!x || !y || !reserve(r, len)) { free(x); free(y); return false; }
-    to_twos(x, len, a); to_twos(y, len, b);
-    for (size_t i = 0; i < len; ++i)
-        x[i] = op == AXB_AND ? (x[i] & y[i]) : op == AXB_OR ? (x[i] | y[i]) : (x[i] ^ y[i]);
-    bool neg = (x[len - 1] >> 31) != 0;
-    uint64_t carry = 1;
-    for (size_t i = 0; i < len; ++i) {
-        if (!neg) { r->d[i] = x[i]; continue; }
-        uint64_t s = (uint64_t)(uint32_t)~x[i] + carry;      /* magnitude = ~t + 1 */
-        r->d[i] = (uint32_t)s; carry = s >> 32;
+    size_t max=a->n>b->n ? a->n : b->n;
+    if (max>=SIZE_MAX/sizeof(uint32_t)) { *r=(AxBig){0}; return false; }
+    size_t len=max+1;
+    if (!reserve(r,len)) return false;
+    uint64_t ac=1,bc=1;
+    for (size_t i=0;i<len;++i) {
+        uint32_t x=twos_digit(a,i,&ac), y=twos_digit(b,i,&bc);
+        r->d[i]=op==AXB_AND ? (x&y) : op==AXB_OR ? (x|y) : (x^y);
     }
-    free(x); free(y);
-    r->neg = neg; trim(r); return true;
+    bool neg=(r->d[len-1]>>31)!=0;
+    if (neg) {
+        uint64_t carry=1;
+        for (size_t i=0;i<len;++i) {
+            uint64_t v=(uint64_t)(uint32_t)~r->d[i]+carry;
+            r->d[i]=(uint32_t)v; carry=v>>32;
+        }
+    }
+    r->neg=neg; trim(r); return true;
 }
 bool axb_shl(AxBig *r, const AxBig *a, uint64_t k) {
     if (!a->n) return reserve(r, 0);
