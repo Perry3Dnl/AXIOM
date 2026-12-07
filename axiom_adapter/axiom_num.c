@@ -187,7 +187,7 @@ static unsigned div_normalized(uint32_t *quotient, uint32_t *u, uint32_t *v,
             }
             u[j+n]+=(uint32_t)add;
         }
-        quotient[j]=(uint32_t)estimate;
+        if (quotient) quotient[j]=(uint32_t)estimate;
     }
     return shift;
 }
@@ -521,25 +521,58 @@ bool axb_shr(AxBig *r, const AxBig *a, uint64_t k) {      /* floor(a / 2^k) */
 }
 
 /* ---- modular exponentiation */
-/* r = x mod |m| with 0 <= r < |m| (m != 0); x is consumed. */
+/* r = x mod |m| with 0 <= r < |m| (m != 0); x is consumed.
+   Only the remainder escapes; no quotient buffer is needed. */
 static bool mod_abs(AxBig *r, AxBig *x, const AxBig *mabs) {
-    AxBig q, t; bool ok = axb_divmod_trunc(&q, &t, x, mabs);
-    axb_free(x);
-    if (!ok) return false;
-    axb_free(&q);
-    if (t.neg) { ok = axb_add(r, &t, mabs); axb_free(&t); return ok; }
-    *r = t; return true;
+    int order=cmp_mag(x,mabs);
+    if (order<0 && !x->neg) { *r=*x; return true; }
+    AxBig t;
+    if (order==0) {
+        axb_free(x);
+        return reserve(r,0);
+    }
+    if (order<0) {
+        bool ok=sub_mag(r,mabs,x);
+        axb_free(x);
+        return ok;
+    }
+    if (mabs->n==1) {
+        uint64_t rem=0;
+        for (size_t i=x->n;i>0;--i)
+            rem=((rem<<32)|x->d[i-1])%mabs->d[0];
+        if (x->neg && rem) rem=mabs->d[0]-rem;
+        x->d[0]=(uint32_t)rem; x->n=rem?1:0; x->neg=false;
+        *r=*x; return true;
+    }
+    size_t n=mabs->n;
+    if (x->n>=SIZE_MAX/sizeof(uint32_t)) { axb_free(x); return false; }
+    uint32_t *u=malloc((x->n+1)*sizeof *u);
+    if (!u) { axb_free(x); return false; }
+    if (!reserve(&t,n)) { free(u); axb_free(x); return false; }
+    unsigned shift=div_normalized(NULL,u,t.d,x,mabs);
+    for (size_t i=0;i<n;++i)
+        t.d[i]=shift ? (u[i]>>shift)|(u[i+1]<<(32-shift)) : u[i];
+    free(u);
+    t.neg=x->neg; axb_free(x); trim(&t);
+    if (t.neg) { bool ok=sub_mag(r,mabs,&t); axb_free(&t); return ok; }
+    *r=t; return true;
 }
 bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m) {
     /* b^e mod |m| by square-and-multiply, most significant bit of e first; every intermediate is below m^2. */
-    AxBig mabs, base, acc, t, one;
+    AxBig mabs, base, acc, t;
+    if (m->n==1 && m->d[0]==1) return reserve(r,0);
+    if (!e->n) return axb_from_i64(r,1);
     if (!axb_copy(&mabs, m)) return false;
     mabs.neg = false;
     if (!axb_copy(&t, b)) { axb_free(&mabs); return false; }
     if (!mod_abs(&base, &t, &mabs)) { axb_free(&mabs); return false; }
-    if (!axb_from_i64(&one, 1)) { axb_free(&mabs); axb_free(&base); return false; }
-    if (!mod_abs(&acc, &one, &mabs)) { axb_free(&mabs); axb_free(&base); return false; }   /* 1 mod |m|: 0 when |m| = 1 */
-    for (size_t bit = bit_length(e); bit > 0; --bit) {
+    /* The leading exponent bit is known to be one. Start with base
+       rather than computing 1^2 mod m and 1*base mod m. */
+    if (!base.n || (base.n==1 && base.d[0]==1)) {
+        axb_free(&mabs); *r=base; return true;
+    }
+    if (!axb_copy(&acc,&base)) { axb_free(&mabs); axb_free(&base); return false; }
+    for (size_t bit = bit_length(e)-1; bit > 0; --bit) {
         size_t i = bit - 1;
         if (!axb_mul(&t, &acc, &acc)) goto fail;
         axb_free(&acc);
