@@ -74,3 +74,38 @@ for spacing in (27,24,20):
 # reduced diameters. At uneven cell dimensions the available gap can permit motion.
 assert total>0,"all physical scenes jammed"
 print("PASS variable-diameter swept geometry and unchanged material mass",total,flush=True)
+
+# Explicit pressure-domain packing; retain earlier square reference as regression.
+# The same material mass, volume, hydrostatic state and resolution are preserved.
+# Test contracts: water 100 MPa gauge, air 2 atmospheres absolute.
+# They are modelling choices, not claimed universal material limits.
+from math import isqrt
+wmax,amax=100101325,202650
+for spacing in (27,24,20):
+    n=c("ps_init",2000,3000,1000,1000,spacing)
+    baseline=[arr(k,n) for k in range(7)]
+    assert c("ps_init_packed",2000,3000,1000,1000,spacing,wmax,amax)==n
+    current=[arr(k,n) for k in range(7)]
+    assert all(current[k]==baseline[k] for k in (0,1,3,4,5,6))
+    d=current[2]
+    for i,(ref,m,p) in enumerate(zip(baseline[2],baseline[3],baseline[6])):
+        num=2200000000+p-101325 if m==1 else p
+        den=2200000000+wmax-101325 if m==1 else amax
+        assert d[i]==2*isqrt((ref//2)**2*num//den)
+        assert 0<d[i]<=ref
+    old=pos(n); total=0
+    for t in range(2):
+        moved=c("pm_fixture",4,t%2,t)
+        new=pos(n)
+        assert moved==sum(x!=y for x,y in zip(old,new))
+        certify(old,new,d,4,t%2)
+        assert [arr(k,n) for k in range(2,7)]==current[2:]
+        total+=moved; old=new
+        print("PACKED_MOTION",spacing,n,t,"moved",moved,flush=True)
+    assert total>=n//2,("insufficient mobility",spacing,total)
+    print("PASS pressure-domain packing",spacing,n,total,flush=True)
+# Failed pressure contract must not replace the active scene.
+before=pos(n)
+assert c("ps_init_packed",2000,3000,1000,1000,20,101325,amax)==-3
+assert c("ps_n")==n and pos(n)==before
+print("PASS explicit compression geometry and material invariance")
