@@ -1,0 +1,78 @@
+# AAM spatial kernels: explicit bounded integer realization, no approximation in search.
+# Coordinates in [0,4095], cell edge/radius 128. 32^3 cells.
+# n <= 8192; caller reserves 147456 words. IDs are stable and zero based.
+# Layout x,y,z (3*8192), linked next (8192), heads (32768).
+# Scratch 65536..65590: directional winners and their squared distances.
+# Search returns every strict-radius neighbour via a count, or nearest per signed directional sector.
+# No per-particle allocation. Scratch reused sequentially; not thread-safe.
+sp_cap() = 8192
+sp_radius() = 128
+sp_abs(v:I) = v<0 ? true -> 0-v | false -> v
+sp_x(i:I) = native_load(i)
+sp_y(i:I) = native_load(8192+i)
+sp_z(i:I) = native_load(16384+i)
+sp_put(i:I,x:I,y:I,z:I) =
+  i>=0 and i<8192 and x>=0 and x<4096 and y>=0 and y<4096 and z>=0 and z<4096 ? true -> (
+    a=native_store(i,x); b=native_store(8192+i,y); c=native_store(16384+i,z); 1
+  ) | false -> 0
+sp_key(x:I,y:I,z:I) = x//128+32*(y//128)+1024*(z//128)
+# Use base 16384 to represent all 8192 IDs without sentinel collision.
+sp_insert(i:I) =
+  k=sp_key(sp_x(i),sp_y(i),sp_z(i));
+  h=native_load(32768+k);
+  a=native_store(24576+i,h%16384);
+  native_store(32768+k,(h//16384+1)*16384+i+1)
+sp_build(n:I) =
+  n>=0 and n<=8192 ? true -> (
+    a=fold(0,32768..65535,(_,k) -> native_store(k,0));
+    b=fold(0,0..n-1,(_,i) -> sp_insert(i));
+    native_store(65588,n); 1
+  ) | false -> 0
+# Exact strict radius; progressive squared-distance rejection.
+# Sentinel 16384 means outside; coincident distinct IDs are valid neighbours.
+sp_distance(dx:I,dy:I,dz:I) =
+  sp_abs(dx)>=128 or sp_abs(dy)>=128 or sp_abs(dz)>=128 ? true -> 16384 | false -> (
+    xy=dx*dx+dy*dy;
+    xy>=16384 ? true -> 16384 | false -> (
+      d=xy+dz*dz; d>=16384 ? true -> 16384 | false -> d))
+# 26 signed directional sectors, plus central sector for coincident samples.
+# Zero is a separate direction (no arbitrary assignment to an octant).
+sp_sign(v:I) = v<0 ? true -> 0 | false -> (v==0 ? true -> 1 | false -> 2)
+sp_sector(dx:I,dy:I,dz:I) = sp_sign(dx)+3*sp_sign(dy)+9*sp_sign(dz)
+sp_consider(i:I,j:I,mode:I) =
+  i==j ? true -> 0 | false -> (
+    dx=sp_x(j)-sp_x(i); dy=sp_y(j)-sp_y(i); dz=sp_z(j)-sp_z(i);
+    d=sp_distance(dx,dy,dz);
+    d>=16384 ? true -> 0 | false -> (
+      updated=mode==1 ? true -> (
+        k=sp_sector(dx,dy,dz); prev=native_load(65536+k); best=native_load(65563+k);
+        prev==0 or d<best or (d==best and j+1<prev) ? true -> (
+          a=native_store(65536+k,j+1); native_store(65563+k,d)
+        ) | false -> 0
+      ) | false -> 0;
+      1))
+sp_cell_scan(i:I,k:I,mode:I) =
+  h=native_load(32768+k); count=h//16384;
+  result=fold(0,0..count-1,(total,t) -> (
+    link=t==0 ? true -> h%16384 | false -> native_load(65590);
+    j=link-1;
+    a=native_store(65590,native_load(24576+j));
+    total+sp_consider(i,j,mode)));
+  result
+sp_query(i:I,mode:I) =
+  i>=0 and i<native_load(65588) and (mode==0 or mode==1) ? true -> (
+    reset=mode==1 ? true -> fold(0,65536..65562,(_,k) -> native_store(k,0)) | false -> 0;
+    cx=sp_x(i)//128; cy=sp_y(i)//128; cz=sp_z(i)//128;
+    fold(0,0..26,(total,t) -> (
+      x=cx+t%3-1; y=cy+(t//3)%3-1; z=cz+t//9-1;
+      total+(x>=0 and x<32 and y>=0 and y<32 and z>=0 and z<32 ? true ->
+        sp_cell_scan(i,x+32*y+1024*z,mode) | false -> 0)))
+  ) | false -> 0
+sp_winner(k:I) = native_load(65536+k)-1
+# Exact movement integration with a signed remainder, denominator 32.
+# a is the residual+velocity in subunits. Truncate toward zero.
+sp_move(a:I) = a<0 ? true -> 0-((0-a)//32) | false -> a//32
+sp_residual(a:I) = a-sp_move(a)*32
+# Sufficient cache validity: sum of maximum displacements <= skin.
+# Caller supplies conservative L1 displacement bounds, nonnegative.
+sp_cache_valid(a:I,b:I,skin:I) = a>=0 and b>=0 and skin>=0 and a<=skin and b<=skin-a ? true -> 1 | false -> 0
