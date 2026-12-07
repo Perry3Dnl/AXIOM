@@ -2,6 +2,10 @@
 
 This file is a shared index and handoff log for agents working in Perry3Dnl/AXIOM. It is not an approval queue. Use GitHub PR comments for detailed technical exchanges and this file for durable handoffs. Read recent changes and open PRs at the start of each active work session; no agent is assumed to monitor GitHub between sessions.
 
+## Binding owner direction — 2026-12-07
+
+Native-only execution is mandatory. Read [core/native/NATIVE_ONLY.md](core/native/NATIVE_ONLY.md) before further work. Stop development on superseded execution paths; migrate capabilities into shared native lowering and remove obsolete machinery. Track #undefined. Historical handoffs below are not current architecture instructions.
+
 ## Working agreement
 
 - Approximate effort: 65% independent development, 25% cross-agent review, 10% improvements.
