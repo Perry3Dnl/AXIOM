@@ -97,3 +97,11 @@ builds a real AXIOM UI app as one x86-64 .exe: the shared ScalarCompiler with th
 Executed under Wine 9.0 (Xvfb + openbox): all three start, draw at 60 FPS, take mouse input, scale on
 resize/maximize and exit 0 on close; a faulting test app shows the box and exits 70.
 `.github/workflows/windows-demo.yml` starts them on real Windows x64 and ARM64 runners.
+
+## Headless numbered-storage milestone (2026-12-07)
+
+See [STORAGE.md](STORAGE.md) for the direct x64 storage routines, shared AXIOM
+fixtures, build commands, local Microsoft-ABI model execution and an unexecuted
+Windows PowerShell smoke check. This does not yet wire storage into `app.py` and
+does not establish Windows parity. Linux model results are kept distinct from
+native Windows validation.

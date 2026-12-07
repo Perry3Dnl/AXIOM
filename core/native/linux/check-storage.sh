@@ -6,6 +6,8 @@ python3 - "$root" <<'PY'
 import os, stat, struct, subprocess, sys, tempfile
 from pathlib import Path
 root = Path(sys.argv[1])
+model = os.environ.get('AXIOM_STORAGE_MODEL') == 'windows'
+builder = root/('core/native/windows/build-storage-model.sh' if model else 'core/native/linux/build-storage.sh')
 with tempfile.TemporaryDirectory(prefix='axiom-storage-', dir=Path.cwd()) as temp:
     tmp = Path(temp)
     store = tmp/'private'
@@ -17,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix='axiom-storage-', dir=Path.cwd()) as tem
         counter += 1
         src, exe = tmp/f'p{counter}.axc', tmp/f'p{counter}'
         src.write_text(source)
-        subprocess.run(['sh', root/'core/native/linux/build-storage.sh', src, exe],
+        subprocess.run(['sh', builder, src, exe],
                        check=True, env=env, capture_output=True, text=True, timeout=30)
         return exe
     def program(body, effects='@File >File'):
@@ -82,6 +84,20 @@ with tempfile.TemporaryDirectory(prefix='axiom-storage-', dir=Path.cwd()) as tem
     run(fixture,70)
     store.chmod(0o700)
     print('PASS argument/read faults and private-root rejection', flush=True)
+    if model:
+        for fault,body,expected in [
+            ('write','check(device_file_write(43,0,9)==0)',0),
+            ('seek','check(device_file_write(43,0,9)==0)',0),
+            ('read','device_file_read(42,0)',70),
+            ('query','check(device_file_next(0-1)==(0-1))',0),
+            ('bad-record','check(device_file_next(0-1)==(0-1))',0),
+            ('delete','check(device_file_delete(42)==0)',0),
+            ('create-info','check(device_file_size(42)==4)',0),
+            ('create-pending','check(device_file_size(42)==(0-1))',0)]:
+            exe=build(program(body))
+            result=subprocess.run([exe,store],env=dict(env,AX_STORAGE_MODEL_FAIL=fault),timeout=3)
+            assert result.returncode==expected,(fault,result.returncode)
+        print('PASS Windows API model failure injection and malformed directory records',flush=True)
     # Unsupported device effects and undeclared file effects are compilation errors.
     for source in (program('device_screen(0)', '@Screen'), program('device_file_size(0)', '')):
         try: build(source)
@@ -89,9 +105,10 @@ with tempfile.TemporaryDirectory(prefix='axiom-storage-', dir=Path.cwd()) as tem
         else: raise AssertionError('unsupported/undeclared effect compiled')
     print('PASS unsupported and undeclared effects rejected', flush=True)
     headers = subprocess.run(['readelf','-lW',fixture],check=True,capture_output=True,text=True).stdout
-    assert 'INTERP' not in headers and 'RWE' not in headers
+    assert 'RWE' not in headers
+    if not model:assert 'INTERP' not in headers
     stack = next(line for line in headers.splitlines() if 'GNU_STACK' in line)
     assert ' E ' not in stack and 'RWE' not in stack
-    assert not subprocess.run(['nm','-u',fixture],check=True,capture_output=True,text=True).stdout.strip()
-    print('ALL Linux x86-64 storage checks passed', flush=True)
+    if not model:assert not subprocess.run(['nm','-u',fixture],check=True,capture_output=True,text=True).stdout.strip()
+    print('ALL Windows API model checks passed on Linux; Windows execution pending' if model else 'ALL Linux x86-64 storage checks passed', flush=True)
 PY
