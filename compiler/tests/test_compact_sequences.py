@@ -47,6 +47,25 @@ def verify(tmp,name,source,expected=None,success=True):
 def main():
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
+        verify(tmp,"packed-concat",(ROOT/"compiler/tests/packed_concat.axc").read_text(),"packed concat ok")
+        # Independent list oracle: mixed physical kinds, empty inputs and bit seams.
+        crng=random.Random(20261207)
+        cats,expected=[],[]
+        for _ in range(60):
+            parts,values=[],[]
+            for side in range(2):
+                n=crng.randrange(36); kind=crng.randrange(4)
+                if kind==0:
+                    v=crng.randrange(2); parts.append(f"[{v} | i<-1..{n}]"); values.append([v]*n)
+                elif kind==1:
+                    parts.append(f"[i%251 | i<-1..{n}]"); values.append([i%251 for i in range(1,n+1)])
+                elif kind==2:
+                    parts.append(f"300..{299+n}"); values.append(list(range(300,300+n)))
+                else:
+                    parts.append(f"[0-i | i<-1..{n}]"); values.append([-i for i in range(1,n+1)])
+            cats.append(f"(({parts[0]}) ++ ({parts[1]}))")
+            expected.append(values[0]+values[1])
+        verify(tmp,"packed-concat-randomized-60","main = >Out enc(Json,["+",".join(cats)+"])",expected)
         verify(tmp,"ranges",'''
 main =
   a = 0-5..9 by 3;

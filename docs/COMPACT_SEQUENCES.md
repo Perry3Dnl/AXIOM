@@ -23,7 +23,23 @@ The compact representation itself changed no syntax, opcodes, public runtime ABI
 
 The same executable and bytecode run with these switches. Compare native-generic (previous fusion enabled), native-compact-nofill, and native (all enabled). The optimized C byte-array reference is unchanged. Native entries are actual native calls, not virtual step charges. Costs and cell budgets retain the existing logical model; wall-time budgets can naturally respond to faster execution.
 
-The change touches all sequence reads, so the differential tests cover byte/int64/boxed promotion, signed range boundaries, aliasing and repeated writes, nested sequences, booleans, Unicode/UTF8, slicing, sorting, scan, bounds, cells and steps. The CI also runs conformance, budget, scatter, native, loop fusion and sanitized representation tests. Not all physical builders are compact yet (text, concatenation, slice, sort and host observations may still allocate generic slots); this is an incremental representation change.
+The change touches all sequence reads, so the differential tests cover byte/int64/boxed promotion, signed range boundaries, aliasing and repeated writes, nested sequences, booleans, Unicode/UTF8, slicing, sorting, scan, bounds, cells and steps. The CI also runs conformance, budget, scatter, native, loop fusion and sanitized representation tests. Not all physical builders are compact yet (text, slice, sort and host observations may still allocate generic slots); this is an incremental representation change.
+
+## Packed concatenation (2026-12-07)
+
+The hosted VM's CAT now keeps scalar inputs packed: bit + bit stays bit-packed, any byte input widens
+bits to bytes, and any int64 or virtual range input uses int64 output. Byte/byte and int64/int64 joins
+copy their backing arrays in bulk. Ranges materialize into int64 slots. If either input uses generic
+tagged values, the output stays generic and retains each boxed element as before. Empty generic inputs
+also use that conservative fallback. Text remains generic.
+
+The result always owns a fresh backing store. Neither input is modified or borrowed, including when
+the two inputs are the same object. Capacity, object counts, logical cells and step charges are
+unchanged. Later writes retain the existing promotion and copy-on-write rules. There is no syntax,
+bytecode, native ABI or language-contract change. AXIOM_VM_NO_COMPACT=1 retains the generic path.
+
+See `benchmarks/memory/README.md` for measurements, diagnostic counters and remaining work. These are
+hosted-VM results; the standalone ARM64 allocator and Android engine are separate implementations.
 
 ## Bit slots (0/1 tables)
 
