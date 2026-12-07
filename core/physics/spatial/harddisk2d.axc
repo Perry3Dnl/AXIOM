@@ -1,0 +1,51 @@
+# Conservative hard-disk stepping experiment, using shared pressure2d predicates.
+# Up to 128 disks, equal diameter, bounded box [0,8192]^2.
+# Positions, velocities, proposed displacement and material stored in separate arrays.
+# Each attempted motion is certified against every other disk's simultaneous
+# linear trajectory before committing any position. An unsafe global step is
+# rejected atomically. This is a correctness reference, NOT the final solver.
+hd_n() = native_load(1024)
+hd_d() = native_load(1025)
+hd_x(i:I) = native_load(i)
+hd_y(i:I) = native_load(128+i)
+hd_u(i:I) = native_load(256+i)
+hd_v(i:I) = native_load(384+i)
+hd_m(i:I) = native_load(512+i)
+hd_mass(i:I) = native_load(640+i)
+hd_inside(x:I,y:I,d:I) = 2*x>=d and 2*y>=d and 2*x<=16384-d and 2*y<=16384-d
+hd_reset(n:I,d:I) =
+  n>=1 and n<=128 and d>=1 and d<=8192 ? true -> (
+    a=native_store(1024,n); native_store(1025,d); 1
+  ) | false -> 0
+hd_put(i:I,x:I,y:I,m:I,mass:I) =
+  i>=0 and i<hd_n() and m>=0 and m<=2 and mass>=1 and mass<=1000000 and hd_inside(x,y,hd_d()) ? true -> (
+    a=native_store(i,x); b=native_store(128+i,y);
+    c=native_store(256+i,0); e=native_store(384+i,0);
+    f=native_store(512+i,m); g=native_store(640+i,mass); 1
+  ) | false -> 0
+# Store proposed displacement (not velocity in SI units).
+hd_propose(i:I,u:I,v:I) =
+  i>=0 and i<hd_n() and u>=-8192 and u<=8192 and v>=-8192 and v<=8192 ? true -> (
+    a=native_store(256+i,u); native_store(384+i,v); 1
+  ) | false -> 0
+hd_pair_safe(i:I,j:I) =
+  x=hd_x(i)-hd_x(j); y=hd_y(i)-hd_y(j);
+  pc_sweep(x,y,x+hd_u(i)-hd_u(j),y+hd_v(i)-hd_v(j),hd_d())==1 ? true -> 1 | false -> 0
+hd_safe() =
+  fold(1,0..hd_n()-1,(ok,i) -> (
+    ok==0 ? true -> 0 | false -> (
+      hd_inside(hd_x(i)+hd_u(i),hd_y(i)+hd_v(i),hd_d()) ? true ->
+        fold(1,i+1..hd_n()-1,(good,j) -> good==0 ? true -> 0 | false -> hd_pair_safe(i,j))
+      | false -> 0)))
+hd_step() =
+  hd_safe()==1 ? true -> (
+    a=fold(0,0..hd_n()-1,(_,i) -> (
+      x=native_store(i,hd_x(i)+hd_u(i)); native_store(128+i,hd_y(i)+hd_v(i))));
+    1
+  ) | false -> 0
+# 1D elastic impact along a known contact normal, exact rational impulse.
+# J = 2*(u-v)*m*n/(m+n); returns signed numerator.
+# Inputs mass<=1e6, |velocity|<=8192. Shared numerator and denominator
+# avoid rounding two independent impulses. Opposite numerator is -J.
+hd_impulse_num(u:I,v:I,m:I,n:I) = 2*(u-v)*m*n
+hd_impulse_den(m:I,n:I) = m+n

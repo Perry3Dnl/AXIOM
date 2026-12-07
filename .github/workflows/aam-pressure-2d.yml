@@ -15,3 +15,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
       - run: python3 core/physics/spatial/test_pressure2d.py
+      - run: python3 core/physics/spatial/test_harddisk2d.py

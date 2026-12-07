@@ -26,7 +26,7 @@ pc_sweep(x0:I,y0:I,x1:I,y1:I,d:I) =
       dot=x0*vx+y0*vy;
       vv==0 or dot>=0 or dot<=0-vv ? true -> 1 | false -> (
         cross=x0*y1-y0*x1;
-        cross*cross>=dd*vv ? true -> 1 | false -> 0)))
+        cross*cross>=dd*vv ? true -> 1 | false -> 0))
   ) | false -> -1
 # Exact integer truncation toward zero; d must be positive.
 pc_trunc(a:I,d:I) = a<0 ? true -> 0-((0-a)//d) | false -> a//d
