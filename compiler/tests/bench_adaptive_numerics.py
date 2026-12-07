@@ -8,7 +8,7 @@ import tempfile
 import statistics
 import json
 import platform
-import sys
+import argparse
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 BASE="011c2b86a078eabf007d3afeea5e96bcfe735383"
 DRIVER=r'''
@@ -105,14 +105,18 @@ int main(int argc,char **argv) {
 }
 '''
 def main():
-    print("AAM BENCHMARK",platform.platform(),platform.processor(),flush=True)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base',default=BASE)
+    parser.add_argument('--ops',nargs='+',choices=['decimal','multiply','xor','division','isqrt'])
+    args=parser.parse_args()
+    print("AAM BENCHMARK",platform.platform(),platform.processor(),"baseline",args.base,flush=True)
     print(sp.check_output(["cc","--version"],text=True).splitlines()[0],flush=True)
     with tempfile.TemporaryDirectory() as td:
         tmp=pathlib.Path(td)
         for tag in ("base","head"):
             d=tmp/tag; d.mkdir()
             for name in ("axiom_num.c","axiom_num.h"):
-                data=(sp.check_output(["git","show",f"{BASE}:axiom_adapter/{name}"],cwd=ROOT)
+                data=(sp.check_output(["git","show",f"{args.base}:axiom_adapter/{name}"],cwd=ROOT)
                       if tag=="base" else (ROOT/"axiom_adapter"/name).read_bytes())
                 (d/name).write_bytes(data)
             (d/"bench.c").write_text(DRIVER)
@@ -122,6 +126,7 @@ def main():
         def run(tag,mode,op,n,reps):
             return list(map(int,sp.check_output([str(tmp/tag/mode),str(op),str(n),str(reps)],text=True).split()))
         for op,name in enumerate(("decimal","multiply","xor","division","isqrt")):
+            if args.ops and name not in args.ops: continue
             for n in (1,2,8,32,128,512):
                 # Calibrate matched repetition count to at least ~30ms on baseline.
                 reps=32
@@ -135,7 +140,7 @@ def main():
                 a,b=(run(t,"alloc",op,n,16) for t in ("base","head"))
                 assert a[3]==b[3],(name,n,a,b)
                 x,y=(statistics.median(times[t]) for t in ("base","head"))
-                print("AAM_RESULT "+json.dumps(dict(op=name,bits=n*32,reps=reps,base_ns=round(x,2),head_ns=round(y,2),
+                print("AAM_RESULT "+json.dumps(dict(op=name,bits=n*32,decimal_digits=n*10 if name=='decimal' else None,baseline=args.base,reps=reps,base_ns=round(x,2),head_ns=round(y,2),
                       speedup=round(x/y,3),base_alloc=a[1]/16,head_alloc=b[1]/16,base_peak=a[2],head_peak=b[2],
                       base_samples=times["base"],head_samples=times["head"])),flush=True)
 if __name__=="__main__": main()
