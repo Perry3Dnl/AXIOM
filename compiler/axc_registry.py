@@ -85,6 +85,7 @@ OPS = {
     'ISQRT': (83, 'rr'),
     'RUN': (84, 'rrrrr'),
     'APP': (85, 'ruL'),
+    'FREADB': (86, 'rr'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -99,7 +100,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'bbee364f81d6f033e732c485daab25c1a28b0b76e3e0c2de8af51b6766d61570'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = '4a9c930130a2d53bcc3e4459d1045e7940272ddc09daf26304df2850549938d8'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -238,6 +239,7 @@ FORMS = [
     ('@scr0[...]', '@scr0[x0..x1, y0..y1] : Seq[Rgb]; @scr0[x, y] : Rgb; @scr0.w, @scr0.h : N', ('Deny',), ('@Scr',), ''),
     ('>Out', '>Out text:Text : Unit', ('Io',), ('>Out',), ''),
     ('@File[path]', '@File[path:Text] : Text', ('Deny', 'Io', 'Parse'), ('@File',), 'one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)'),
+    ('@File[path, Bytes]', '@File[path:Text, Bytes] : Bytes', ('Deny', 'Io'), ('@File',), 'whole file as raw bytes; no UTF-8 decoding'),
     ('>File[path]', '>File[path:Text] text:Text : Unit', ('Io', 'Deny'), ('>File',), ''),
     ('enc/dec', 'enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T', ('Parse',), (), '!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)'),
 ]

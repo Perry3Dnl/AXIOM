@@ -1907,11 +1907,12 @@ class Compiler:
         return kind
     def x_observe(self, e, sc):
         if e.dev == 'File':                     # @File[path]: one atomic read of the whole file (opcode 73)
-            if len(e.sel) != 1: self.err(e.pos, "@File[path] takes one path")
+            raw = len(e.sel) == 2 and e.sel[1].kind == 'name' and e.sel[1].name == 'Bytes'
+            if len(e.sel) != 1 and not raw: self.err(e.pos, "@File[path] or @File[path, Bytes] expected")
             p = self.expr(e.sel[0], sc)
             if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
-            r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
-            return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
+            r = sc.code.reg(); sc.code.emit('FREADB' if raw else 'FREAD', r, p.reg)
+            return R(r, BYTES if raw else TEXT, p.F | ({'Deny', 'Io'} if raw else {'Deny', 'Io', 'Parse'}), p.E | {'@File'})
         kind = self.device(e.dev, sc, e.pos)
         code = sc.code
         if kind == 'Rnd':

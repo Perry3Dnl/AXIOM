@@ -2158,7 +2158,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    SeqObj *s=seq_new(i1-i0); if (!s) { x=oom(vm); goto out; }
                    for (size_t i=i0;i<i1;i++) s->items[s->n++]=retain(seq_get(p,i));
                    SET(d,seq_val(s)); break; }
-        case 73: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @File[path] */
+        case 86: case 73: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @File[path] */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
             char *cpath=malloc(pn+1); int r=-1;
             if (!cpath) { free(path); x=oom(vm); goto out; }
@@ -2167,6 +2167,14 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             else r=0;                                  /* empty path or NUL inside: cannot be a file name */
             free(cpath); free(path);
             if (r!=1) { free(bytes); x=fail(vm,r<0?F_DENY:F_IO); goto out; }
+            if (op==86) {
+                if (bn>MAX_SEQ) { free(bytes); x=too_big(vm,bn); goto out; }
+                SeqObj *s=seq_new_kind(bn,compact_sequences?SEQ_U8:SEQ_VAL);
+                if (!s) { free(bytes); x=oom(vm); goto out; }
+                if (s->storage==SEQ_U8) { if (bn) memcpy(s->packed,bytes,bn); s->n=bn; }
+                else for (size_t i=0;i<bn;i++) s->items[s->n++]=mk_int(bytes[i]);
+                free(bytes); SET(d,seq_val(s)); break;
+            }
             if (!utf8_ok(bytes,bn)) { free(bytes); x=fail(vm,F_PARSE); goto out; }
             SeqObj *t=text_from_utf8(bytes,bn); free(bytes);
             if (!t) { x=oom(vm); goto out; }

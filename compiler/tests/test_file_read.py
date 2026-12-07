@@ -91,6 +91,19 @@ def main():
         d = json.loads(run("--describe").stdout)
         check("--describe reports File read", d["services"]["File"].get("read") is True, d["services"]["File"])
 
+        # Binary import/export preserves every octet, including invalid UTF-8.
+        payload = bytes(range(256)) * 3
+        (work / "raw.bin").write_bytes(payload)
+        out, r = build("raw", 'main = >File["raw-copy.bin"] @File["raw.bin", Bytes]\n')
+        check("binary import compiles", r.returncode == 0, r.stderr)
+        if r.returncode == 0:
+            res = run(out)
+            check("binary round trip", res.returncode == 0 and (work / "raw-copy.bin").read_bytes() == payload, res.stderr)
+        out, r = build("raw_empty", 'main = >Out enc(Dec, len(@File["empty.txt", Bytes]))\n')
+        check("empty binary import", r.returncode == 0 and run(out).stdout == b"0", r.stderr)
+        out, r = build("raw_missing", 'main = >Out (@File["nope", Bytes] ? t → "unexpected" | !Io → "io")\n')
+        check("missing binary import", r.returncode == 0 and run(out).stdout == b"io", r.stderr)
+
         # --- record / replay
         rp, _ = build("rp", 'main = t = @File["a.txt"]; u = (@File["nope"] ? x → x | !Io → "io"); >Out t ++ u\n')
         rec = run("--record", "rp.tr", rp)
