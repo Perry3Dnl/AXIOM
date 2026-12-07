@@ -503,22 +503,35 @@ static bool rat_of(Val v, AxBig *num, AxBig *den) {
     if (!axb_from_i64(den,1)) { axb_free(num); return false; }
     return true;
 }
+/* Inputs are owned, normalized and have a positive denominator. */
+static bool rat_normalized(AxBig *num, AxBig *den, Val *out) {
+    if (den->n==1 && den->d[0]==1) {
+        axb_free(den); return int_result(num,out);
+    }
+    RatObj *o=new_obj(sizeof(RatObj),K_RAT);
+    if (o && !charge(&o->h,num->n+den->n)) { drop_new(o); o=NULL; }
+    if (!o) { axb_free(num); axb_free(den); return false; }
+    o->num=*num; o->den=*den; out->k=K_RAT; out->u.o=&o->h; return true;
+}
 /* Normalized rational result (num, den consumed; den != 0). */
 static bool rat_result(AxBig *num, AxBig *den, Val *out) {
     AxBig g, q1, r1, q2, r2;
     if (den->neg) { den->neg=false; num->neg = num->n ? !num->neg : false; }
+    if (!num->n) {
+        axb_free(num); axb_free(den); *out=mk_int(0); return true;
+    }
+    if (den->n==1 && den->d[0]==1) return rat_normalized(num,den,out);
     if (!axb_gcd(&g,num,den)) { axb_free(num); axb_free(den); return false; }
+    /* Already coprime: transfer the original buffers without dividing by one. */
+    if (g.n==1 && g.d[0]==1) {
+        axb_free(&g); return rat_normalized(num,den,out);
+    }
     bool ok = axb_divmod_trunc(&q1,&r1,num,&g);
     if (ok && !axb_divmod_trunc(&q2,&r2,den,&g)) { axb_free(&q1); axb_free(&r1); ok=false; }
     axb_free(&g); axb_free(num); axb_free(den);
     if (!ok) return false;
     axb_free(&r1); axb_free(&r2);
-    int64_t one;
-    if (axb_to_i64(&q2,&one) && one==1) { axb_free(&q2); return int_result(&q1,out); }
-    RatObj *o=new_obj(sizeof(RatObj),K_RAT);
-    if (o && !charge(&o->h,q1.n+q2.n)) { drop_new(o); o=NULL; }
-    if (!o) { axb_free(&q1); axb_free(&q2); return false; }
-    o->num=q1; o->den=q2; out->k=K_RAT; out->u.o=&o->h; return true;
+    return rat_normalized(&q1,&q2,out);
 }
 typedef enum { OP_ADD, OP_SUB, OP_MUL } ArOp;
 static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
