@@ -1,0 +1,36 @@
+change(a, k, v) = scatter(a, [k], (t, x) -> [x], (old, x) -> v)
+work() =
+  a = [7 | i <- 1..129];
+  b = fold(a, 0..127, (t, i) -> change(t, i, 8));
+  need sum(a) == 903 and sum(b) == 1031 !Mismatch;
+  sum(b)
+main =
+  a = [7 | i <- 1..129];
+  b = change(a, 0, 255);
+  c = change(b, 128, 0);
+  need a[0] == 7 and a[128] == 7 and b[0] == 255 and b[128] == 7 !Mismatch;
+  need c[0] == 255 and c[128] == 0 and sum(c) == 1144 !Mismatch;
+  ints = [300+i | i <- 0..32];
+  lo = change(ints, 0, 0-9223372036854775807-1);
+  hi = change(lo, 32, 9223372036854775807);
+  need ints[0] == 300 and lo[32] == 332 !Mismatch;
+  need hi[0] == (0-9223372036854775807-1) and hi[32] == 9223372036854775807 !Mismatch;
+  bits = [1 | i <- 1..129];
+  flip = change(change(change(bits, 0, 0), 7, 0), 128, 0);
+  need sum(bits) == 129 and sum(flip) == 126 and flip[8] == 1 and flip[127] == 1 !Mismatch;
+  byte = change(bits, 8, 255);
+  wide = change(byte, 9, 300);
+  boxed = change(wide, 10, 123456789012345678901234567890);
+  need bits[8] == 1 and byte[9] == 1 and wide[10] == 1 !Mismatch;
+  need boxed[8] == 255 and boxed[9] == 300 and boxed[10] == 123456789012345678901234567890 !Mismatch;
+  range = 300..332;
+  r = change(range, 16, 0-1);
+  need range[16] == 316 and r[16] == (0-1) and r[15] == 315 !Mismatch;
+  nested = [[1], [2], [3]];
+  saved = change(nested, 1, [99]);
+  need nested == [[1], [2], [3]] and saved == [[1], [99], [3]] !Mismatch;
+  costed = cost(() -> work());
+  exact = budget({cells: costed.cells}, () -> work());
+  short = budget({cells: (costed.cells-1) as N}, () -> work()) ? !Budget -> 0-1 | v -> v;
+  need costed.value == 1031 and exact == 1031 and short == (0-1) !Mismatch;
+  >Out enc(Json, "packed snapshot ok") ++ "\n"

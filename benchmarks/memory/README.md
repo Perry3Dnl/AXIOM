@@ -94,3 +94,34 @@ Next targets, in order:
    size-class free lists, power-of-two capacities and 1 GiB growth chunks need separate instrumentation.
 3. Measure mixed-size churn before changing size classes, releasing empty chunks or reducing reference
    counting. Do not infer native speed from the hosted-VM results above.
+
+## Follow-up: packed snapshot copies (2026-12-07)
+
+SETX previously rebuilt every copied sequence element through tagged-value access,
+retaining and insertion, even when both source and replacement were packed integers.
+It now bulk-copies packed byte/int64/bit storage when the replacement fits its current
+representation, then updates one slot. Widening, virtual ranges and boxed values keep
+the existing path. The destination still owns fresh storage. No new in-place reuse,
+last-use transfer, allocation reduction or Android/native improvement is claimed.
+
+`SNAPSHOT_RESULTS.json` compares published parent `70dc3f1` (the same tree as local
+`98de3f7`) against this change with one warm-up
+and eleven alternating ordinary-host runs, n=8192, no concurrent test/build activity.
+The median snapshot workload falls from **5.38 ms to 1.65 ms** locally (about 3.3x).
+It still copies the table 128 times; all diagnostic counters, including backing
+allocation bytes, logical cells and retained/released values, are identical. These
+are process-level hosted-VM measurements including startup and I/O.
+
+The in-place guard still requires `d == a` and reference count 1. General last-use
+reuse would need proof about caller registers, closures and live saved versions,
+and must preserve observable `cost()`/cell-budget behavior. This change does not
+weaken that guard.
+
+`compiler/tests/packed_snapshot.axc` checks saved versions, first/last positions,
+unaligned bit lengths, signed int64 extremes, promotions to byte/int64/boxed storage,
+virtual ranges, nested values, and exact/one-cell-short budgets. It passes on both
+the parent engine and this engine. The fast suite includes it; the differential
+suite adds 60 seeded updates with an independent list oracle, comparing generic,
+compact, bit/fill/fusion switches and hosted native-library execution. Both suites
+pass locally. The differential suite also passes under ASan/UBSan with leak detection
+disabled, as in the first pass; no LeakSanitizer pass is claimed.
