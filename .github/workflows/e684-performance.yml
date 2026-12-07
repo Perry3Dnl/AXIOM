@@ -19,4 +19,4 @@ jobs:
       - name: Independent correctness checks
         run: python3 challenges/euler-684/verify.py
       - name: Matched execution comparison
-        run: python3 challenges/euler-684/benchmark.py challenges/euler-684/solver_before.axc
+        run: python3 challenges/euler-684/benchmark.py

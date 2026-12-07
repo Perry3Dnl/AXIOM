@@ -26,7 +26,7 @@ Modulo uses AXIOM's Euclidean remainder so the answer is nonnegative.
 
 ## Native implementation
 
-solver.axc uses the existing core powmod operation. Since the fixed modulus is prime and coprime to 10, Fermat's theorem allows reducing the exponent modulo 1000000006 before exponentiation. S accepts arbitrary natural numbers; prefix remains limited to the requested range 2..90. Fibonacci generation and accumulation remain exact. No application-level exponent-width restriction remains.
+The single-value function S uses core powmod with Fermat exponent reduction. For a Fibonacci prefix, keep only F mod M, F mod 9, and 10^floor(F/9) mod M. When adding two Fibonacci terms, the new power is the product of the previous powers, multiplied by 10 if their residues modulo 9 sum to at least 9. This follows from quotient/remainder addition; it requires no exponentiation or exact Fibonacci integer construction in the prefix loop. The fold accepts any natural upper index, with 0 and 1 returning zero. The requested answer is index 90. The algorithm takes O(last) bounded-size modular operations, without an application storage-width restriction.
 
 Append this entry point to execute the answer:
 ```

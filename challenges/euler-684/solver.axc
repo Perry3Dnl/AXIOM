@@ -1,7 +1,8 @@
-# Euler 684: exact natural-number domain; use AXIOM core modular power.
-E684Fib = {a:N, b:N, total:N}
+# Euler 684: compute only the modular information needed by the sum.
+# No exact Fibonacci integers or repeated powers in the prefix calculation.
+E684State = {a:N,b:N,ra:N,rb:N,pa:N,pb:N,total:N}
 
-# Fermat: 10^(M-1) = 1 mod M for prime M = 1000000007.
+# General single-value function; accepts any natural input.
 e684pow10(e:N) =
   powmod(10,e%1000000006,1000000007)
 
@@ -10,14 +11,21 @@ e684S(n:N) =
   r = n%9;
   ((6+r*(r+3)//2)*e684pow10(q)-n%1000000007-6)%1000000007
 
-e684fibstep(s:E684Fib) : E684Fib =
-  f = s.a+s.b;
-  {a:s.b,b:f,total:(s.total+e684S(f))%1000000007}
+# a,b are Fibonacci residues mod M; ra,rb are residues mod 9;
+# pa,pb are 10^floor(F/9) mod M.
+e684step(s:E684State) : E684State =
+  f = (s.a+s.b)%1000000007;
+  rsum = s.ra+s.rb;
+  r = rsum%9;
+  p = (s.pa*s.pb)%1000000007;
+  power = rsum >= 9 ? true -> (10*p)%1000000007 | false -> p;
+  term = ((6+r*(r+3)//2)*power-f-6)%1000000007;
+  {a:s.b,b:f,ra:s.rb,rb:r,pa:s.pb,pb:power,
+   total:(s.total+term)%1000000007}
 
 e684prefix(last:N) =
-  need last >= 2 and last <= 90 !Bound;
-  s0 = {a:0,b:1,total:0} : E684Fib;
-  s = fold(s0,2..last,(state,i) -> e684fibstep(state));
+  s0 = {a:0,b:1,ra:0,rb:1,pa:1,pb:1,total:0} : E684State;
+  s = fold(s0,2..last,(state,i) -> e684step(state));
   s.total
 
 e684answer() = e684prefix(90)
