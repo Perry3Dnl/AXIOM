@@ -1,0 +1,17 @@
+name: AAM pressure 2D native verification
+on:
+  push:
+    branches: [gpt/aam-pressure-2d]
+permissions:
+  contents: read
+concurrency:
+  group: aam-pressure-2d-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - run: python3 core/physics/spatial/test_pressure2d.py
