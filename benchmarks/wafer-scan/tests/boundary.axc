@@ -1,0 +1,6 @@
+main =
+  cfg = {max_vel_mm_s:7,max_accel_mm_s2:3};
+  d = 49/3;
+  b = leg_bounds(make_leg(d*d,cfg),cfg,1,1);
+  need b.lo == 14000/3 and b.hi == 14000/3 !Check;
+  >Out "PASS boundary\n"

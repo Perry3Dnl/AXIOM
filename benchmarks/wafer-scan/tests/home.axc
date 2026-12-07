@@ -1,0 +1,8 @@
+main =
+  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
+  fields = [] : Seq[Field];
+  a = plan_wafer_scan(fields,cfg,{x:40,y:0},true);
+  b = plan_wafer_scan(fields,cfg,{x:40,y:0},false);
+  need a.ms == "100.000" and b.ms == "0.000" !Check;
+  need len(a.order) == 0 and len(b.order) == 0 !Check;
+  >Out "PASS home\n"

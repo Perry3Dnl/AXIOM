@@ -1,0 +1,4 @@
+main =
+  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
+  b = certified_time([make_leg(2,cfg)],0,cfg,1,1024);
+  >Out b.ms

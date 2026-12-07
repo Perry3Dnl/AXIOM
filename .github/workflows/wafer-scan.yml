@@ -15,4 +15,4 @@ jobs:
       - name: Build hosted engine only
         run: make -C axiom_adapter axiom-host
       - name: Compile and execute wafer fixtures
-        run: env -u DISPLAY python3 benchmarks/wafer-scan/verify.py
+        run: env -u DISPLAY sh benchmarks/wafer-scan/verify.sh

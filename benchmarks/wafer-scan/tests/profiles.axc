@@ -1,0 +1,7 @@
+main =
+  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
+  distances = [0,10,39999/1000,40,40001/1000,80,1/1000000000000000000];
+  expected = ["0.000","50.000","99.999","100.000","100.001","150.000","0.000"];
+  actual = [certified_time([make_leg(d*d,cfg)],0,cfg,128,1024).ms | d <- distances];
+  need actual == expected !Check;
+  >Out "PASS profiles\n"
