@@ -1,0 +1,18 @@
+name: AXIOM physical dynamics native checks
+on:
+  push:
+    branches: [gpt/aam-physical-dynamics]
+    paths:
+      - 'core/physics/spatial/**'
+      - 'tools/check/**'
+      - '.github/workflows/aam-physical-dynamics.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - run: make -C tools/check native
