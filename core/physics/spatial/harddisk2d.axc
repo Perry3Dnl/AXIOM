@@ -40,7 +40,7 @@ hd_safe() =
 hd_step() =
   hd_safe()==1 ? true -> (
     a=fold(0,0..hd_n()-1,(_,i) -> (
-      x=native_store(i,hd_x(i)+hd_u(i)); native_store(128+i,hd_y(i)+hd_v(i))));
+      x=native_store(i,hd_x(i)+hd_u(i)); native_store(128+i,hd_y(i)+hd_v(i)));
     1
   ) | false -> 0
 # 1D elastic impact along a known contact normal, exact rational impulse.

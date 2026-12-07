@@ -1,0 +1,15 @@
+name: AAM hard disk 8192 verification
+on:
+  push:
+    branches: [gpt/aam-pressure-scale]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - run: python3 core/physics/spatial/test_pressure2d.py
+      - run: python3 core/physics/spatial/test_scale2d.py

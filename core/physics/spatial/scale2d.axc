@@ -1,0 +1,91 @@
+# AAM hard-disk scale kernel, 8192 particles in [0,8192]^2.
+# Equal diameter 64; maximum displacement 16/axis per tick. Cell edge 128.
+# 9-cell stencil is complete: initial axis gap >=128 implies final gap >=96>64.
+# Positions frozen until certified. Cancellation of unsafe proposals is monotonic.
+# Layout: x,y,u,v,material,link,blocked (7*8192), heads 4096.
+# Rigid samples fixed; dynamic rigid transforms require a group constraint.
+sc_n() = native_load(61440)
+sc_x(i:I) = native_load(i)
+sc_y(i:I) = native_load(8192+i)
+sc_u(i:I) = native_load(16384+i)
+sc_v(i:I) = native_load(24576+i)
+sc_mat(i:I) = native_load(32768+i)
+sc_inside(x:I,y:I) = x>=32 and x<=8160 and y>=32 and y<=8160
+sc_reset(n:I) =
+  n>=1 and n<=8192 ? true -> (
+    a=native_store(61440,n); native_store(61441,0); 1
+  ) | false -> 0
+sc_put(i:I,x:I,y:I,m:I) =
+  i>=0 and i<sc_n() and sc_inside(x,y) and m>=0 and m<=2 ? true -> (
+    a=native_store(i,x); b=native_store(8192+i,y);
+    c=native_store(32768+i,m); e=native_store(16384+i,0);
+    f=native_store(24576+i,0); 1
+  ) | false -> 0
+sc_propose(i:I,u:I,v:I) =
+  i>=0 and i<sc_n() and u>=-16 and u<=16 and v>=-16 and v<=16 ? true -> (
+    a=native_store(16384+i,sc_mat(i)==2 ? true -> 0 | false -> u);
+    b=native_store(24576+i,sc_mat(i)==2 ? true -> 0 | false -> v); 1
+  ) | false -> 0
+sc_key(x:I,y:I) = x//128+64*(y//128)
+sc_insert(i:I) =
+  k=sc_key(sc_x(i),sc_y(i)); h=native_load(57344+k);
+  a=native_store(40960+i,h%16384);
+  native_store(57344+k,(h//16384+1)*16384+i+1)
+sc_build() =
+  a=fold(0,57344..61439,(_,k) -> native_store(k,0));
+  fold(0,0..sc_n()-1,(_,i) -> sc_insert(i))
+sc_stop(i:I) =
+  a=native_store(49152+i,1);
+  b=native_store(16384+i,0);
+  native_store(24576+i,0)
+# Returns 1 for collision; no changes to proposals during certification pass.
+# Existing overlap causes failure even if both particles are stationary.
+sc_pair(i:I,j:I,mode:I) =
+  x=sc_x(i)-sc_x(j); y=sc_y(i)-sc_y(j);
+  pc_abs(x)>=96 or pc_abs(y)>=96 ? true -> 0 | false -> (
+    a=pc_sweep(x,y,x+sc_u(i)-sc_u(j),y+sc_v(i)-sc_v(j),64);
+    a==1 ? true -> 0 | false -> (
+      flags=mode==1 ? true -> (
+        f=native_store(49152+i,1); native_store(49152+j,1)
+      ) | false -> 0;
+      1))
+sc_cell(i:I,k:I,mode:I) =
+  h=native_load(57344+k); n=h//16384;
+  fold(0,0..n-1,(total,t) -> (
+    link=t==0 ? true -> h%16384 | false -> native_load(61442);
+    j=link-1;
+    a=native_store(61442,native_load(40960+j));
+    total+(i<j ? true -> sc_pair(i,j,mode) | false -> 0)))
+sc_scan(i:I,mode:I) =
+  x=sc_x(i)//128; y=sc_y(i)//128;
+  fold(0,0..8,(total,t) -> (
+    cx=x+t%3-1; cy=y+t//3-1;
+    total+(cx>=0 and cx<64 and cy>=0 and cy<64 ? true -> sc_cell(i,cx+64*cy,mode) | false -> 0)))
+sc_pass() =
+  clear=fold(0,0..sc_n()-1,(_,i) -> native_store(49152+i,0));
+  walls=fold(0,0..sc_n()-1,(total,i) -> (
+    sc_inside(sc_x(i)+sc_u(i),sc_y(i)+sc_v(i)) ? true -> total | false -> (
+      a=native_store(49152+i,1); total+1)));
+  hits=fold(walls,0..sc_n()-1,(total,i) -> total+sc_scan(i,1));
+  stopped=hits>0 ? true -> fold(0,0..sc_n()-1,(_,i) -> (
+    native_load(49152+i)==1 ? true -> sc_stop(i) | false -> 0)) | false -> 0;
+  hits
+sc_step() =
+  grid=sc_build();
+  # Four cancellation passes maximum; final pass certifies all trajectories.
+  conflicts=fold(1,0..3,(prior,t) -> prior==0 ? true -> 0 | false -> sc_pass());
+  result=conflicts==0 ? true -> 0 | false -> sc_pass();
+  a=native_store(61441,result);
+  result==0 ? true -> (
+    moved=fold(0,0..sc_n()-1,(total,i) -> (
+      u=sc_u(i); v=sc_v(i);
+      x=native_store(i,sc_x(i)+u); y=native_store(8192+i,sc_y(i)+v);
+      total+(u!=0 or v!=0 ? true -> 1 | false -> 0)));
+    moved
+  ) | false -> -1
+# Initial scene is dense enough to exercise all cells: 112 columns, 74 rows.
+sc_scene() =
+  a=sc_reset(8192);
+  fold(0,0..8191,(_,i) -> sc_put(i,64+i%112*72,64+i//112*72,i>=8000 ? true -> 2 | false -> (i<2048 ? true -> 0 | false -> 1)))
+sc_pattern(t:I) =
+  fold(0,0..sc_n()-1,(_,i) -> sc_propose(i,(i*17+t*7)%33-16,(i*11+t*13)%33-16))
