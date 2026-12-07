@@ -21,16 +21,16 @@ pq_shift(c:I,r:I,axis:I) =
     count=(c==0 or c==pq_nx() ? true -> 1 | false -> 2)*(r==0 or r==pq_ny() ? true -> 1 | false -> 2);
     pc_trunc(pq_sample(c-1,r-1,axis)+pq_sample(c,r-1,axis)+pq_sample(c-1,r,axis)+pq_sample(c,r,axis),count))
 # Cell-local vertices avoid products of global coordinates.
-pq_cross(ax:I,ay:I,bx:I,by:I) = ax*by-ay*bx
+pq_cross(ax:I,ay:I,bx:I,b_y:I) = ax*b_y-ay*bx
 pq_area2(i:I) =
   c=i%pq_nx(); r=i//pq_nx(); s=pq_side();
   ax=pq_shift(c,r,0); ay=pq_shift(c,r,1);
-  bx=s+pq_shift(c+1,r,0); by=pq_shift(c+1,r,1);
+  bx=s+pq_shift(c+1,r,0); b_y=pq_shift(c+1,r,1);
   cx=s+pq_shift(c+1,r+1,0); cy=s+pq_shift(c+1,r+1,1);
   dx=pq_shift(c,r+1,0); dy=s+pq_shift(c,r+1,1);
   # Require convex, consistently oriented cells.
-  pq_cross(bx-ax,by-ay,cx-bx,cy-by)>0 and pq_cross(cx-bx,cy-by,dx-cx,dy-cy)>0 and pq_cross(dx-cx,dy-cy,ax-dx,ay-dy)>0 and pq_cross(ax-dx,ay-dy,bx-ax,by-ay)>0 ? true -> (
-    pq_cross(ax,ay,bx,by)+pq_cross(bx,by,cx,cy)+pq_cross(cx,cy,dx,dy)+pq_cross(dx,dy,ax,ay)
+  pq_cross(bx-ax,b_y-ay,cx-bx,cy-b_y)>0 and pq_cross(cx-bx,cy-b_y,dx-cx,dy-cy)>0 and pq_cross(dx-cx,dy-cy,ax-dx,ay-dy)>0 and pq_cross(ax-dx,ay-dy,bx-ax,b_y-ay)>0 ? true -> (
+    pq_cross(ax,ay,bx,b_y)+pq_cross(bx,b_y,cx,cy)+pq_cross(cx,cy,dx,dy)+pq_cross(dx,dy,ax,ay)
   ) | false -> -1
 # nL = area2 * depth_mm / 8e9; quotient/remainder exact until final floor.
 pq_volume(i:I) =

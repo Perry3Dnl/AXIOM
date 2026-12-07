@@ -1,0 +1,47 @@
+# Shared edge traction on a frozen logical mesh. Pressure evaluated once
+# per particle. Scratch: pressure in links; x force in heads, y force
+# in additional native storage. No collision tick may be open.
+# Force numerator = doubled pressure * half-nm edge vector * depth mm;
+# denominator 4e12 converts to N. Internal edge reactions exactly cancel.
+# Reference hydrostatic perturbations only; not full gravity integration.
+qe_p(i:I) = native_load(114704+i)
+qe_fx(i:I) = native_load(131088+i)
+qe_fy(i:I) = native_load(147472+i)
+qe_add(i:I,x:I,y:I) =
+  a=native_store(131088+i,qe_fx(i)+x);
+  native_store(147472+i,qe_fy(i)+y)
+# Oriented edge from vertex (c,r) to (c+u,r+v).
+# CCW cell outward normal = (dy,-dx); pressure acts inward.
+qe_edge_x(c:I,r:I,u:I,v:I) = u*pq_side()+pq_shift(c+u,r+v,0)-pq_shift(c,r,0)
+qe_edge_y(c:I,r:I,u:I,v:I) = v*pq_side()+pq_shift(c+u,r+v,1)-pq_shift(c,r,1)
+qe_pair(i:I,j:I,c:I,r:I,u:I,v:I) =
+  p=pf_face(qe_p(i),qe_p(j));
+  p==0 ? true -> 0 | false -> (
+    depth=native_load(114690);
+    fx=0-p*qe_edge_y(c,r,u,v)*depth;
+    fy=p*qe_edge_x(c,r,u,v)*depth;
+    a=qe_add(i,fx,fy); qe_add(j,0-fx,0-fy))
+qe_wall(i:I,c:I,r:I,u:I,v:I) =
+  p=pf_wall(qe_p(i));
+  p==0 ? true -> 0 | false -> (
+    depth=native_load(114690);
+    fx=0-p*qe_edge_y(c,r,u,v)*depth;
+    fy=p*qe_edge_x(c,r,u,v)*depth;
+    qe_add(i,fx,fy))
+qe_cell(i:I) =
+  nx=pq_nx(); col=i%nx; row=i//nx;
+  a=col+1<nx ? true -> qe_pair(i,i+1,col+1,row,0,1) | false -> qe_wall(i,col+1,row,0,1);
+  b=row+1<pq_ny() ? true -> qe_pair(i,i+nx,col+1,row+1,-1,0) | false -> qe_wall(i,col+1,row+1,-1,0);
+  c=col==0 ? true -> qe_wall(i,col,row+1,0,-1) | false -> 0;
+  row==0 ? true -> qe_wall(i,col,row,1,0) | false -> 0
+qe_pass() =
+  native_load(114695)==0 and pq_validate()==1 ? true -> (
+    bad=fold(0,0..ps_n()-1,(count,i) -> (
+      p=pq_pressure(i);
+      a=native_store(114704+i,p-ps_p(i));
+      b=native_store(131088+i,0);
+      c=native_store(147472+i,0);
+      count+(p<1 ? true -> 1 | false -> 0)));
+    bad!=0 ? true -> -1 | false -> (
+      a=fold(0,0..ps_n()-1,(_,i) -> qe_cell(i)); ps_n())
+  ) | false -> -1
