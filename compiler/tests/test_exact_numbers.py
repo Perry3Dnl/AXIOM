@@ -67,6 +67,26 @@ def main():
             assert out.n!=0 or not out.neg
             api.axb_free(C.byref(out))
         print(f"PASS: {len(decimal_cases)} decimal conversion cases",flush=True)
+        # Exact square roots at machine and limb boundaries and near squares.
+        api.axb_isqrt.argtypes=[C.POINTER(Big)]*2
+        api.axb_isqrt.restype=C.c_bool
+        roots=[0,1,2,3]
+        for bits in (15,16,31,32,33,63,64,65,95,96,127,128,255,256,511,512,1024,2048):
+            roots.extend(((1<<bits)-1,1<<bits,(1<<bits)+1))
+        roots.extend(rng.getrandbits(rng.choice((32,64,128,256,512,1024,2048))) for _ in range(160))
+        squares={0,1,2,3}
+        for root in roots:
+            squares.update(root*root+d for d in (-1,0,1) if root*root+d>=0)
+        for n in squares:
+            aa,rr=Big(),Big()
+            data=str(n).encode()
+            assert api.axb_from_decimal(C.byref(aa),data,len(data))
+            assert api.axb_isqrt(C.byref(rr),C.byref(aa))
+            assert value(rr)==math.isqrt(n),(n,value(rr))
+            assert value(aa)==n and not rr.neg
+            assert not rr.n or rr.d[rr.n-1]!=0
+            api.axb_free(C.byref(rr));api.axb_free(C.byref(aa))
+        print(f"PASS: {len(squares)} exact square-root cases",flush=True)
         for a,b in cases:
             aa,bb,q,r,g=Big(),Big(),Big(),Big(),Big()
             for out,n in ((aa,a),(bb,b)):
@@ -112,6 +132,10 @@ int main(void) {
         AxBig a,b,q,r,g;
         if (!axb_from_decimal(&a,sa,strlen(sa)) || !axb_from_decimal(&b,sb,strlen(sb))) return 2;
         if (!axb_divmod_trunc(&q,&r,&a,&b) || !axb_gcd(&g,&a,&b)) return 2;
+        AxBig root;
+        a.neg=false;
+        if (!axb_isqrt(&root,&a)) return 2;
+        axb_free(&root);
         AxBig *values[]={&q,&r,&g};
         for (size_t i=0;i<3;++i) {
             char *text;size_t length;
