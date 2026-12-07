@@ -1,3 +1,4 @@
 # name buffer_words instruction_budget source_paths (last source defines native_test)
 pressure_math 0 10000000 core/physics/spatial/pressure2d.axc core/physics/spatial/tests/native_math.axc
 physical_scene 147456 2000000000 core/physics/spatial/pressure2d.axc core/physics/spatial/physical_scene2d.axc core/physics/spatial/physical_motion2d.axc core/physics/spatial/tests/native_scene.axc
+physical_traction 0 10000000 core/physics/spatial/physical_traction2d.axc core/physics/spatial/tests/native_traction.axc

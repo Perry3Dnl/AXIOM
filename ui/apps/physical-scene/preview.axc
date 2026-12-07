@@ -1,0 +1,48 @@
+# AXIOM physical scene preview. Deliberately static until physical time
+# integration is verified. Touch cycles nominal resolution, not particle count.
+# Reuses native Android framebuffer. No fake motion or old solver fallback.
+pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+pv_clamp(v:I,a:I,b:I) = v<a ? true -> a | false -> (v>b ? true -> b | false -> v)
+pv_reset(s:I) =
+  n=ps_init_packed(2000,3000,1000,1000,s,100101325,202650);
+  a=native_set(20,s); native_set(21,n)
+ui_init() = pv_reset(20)
+ui_touch(x:I,y:I,phase:I) =
+  phase==1 and y<88 ? true -> (
+    s=native_get(20); pv_reset(s==20 ? true -> 24 | false -> (s==24 ? true -> 27 | false -> 20))
+  ) | false -> 0
+pv_draw(i:I) =
+  x=ps_x2(i)*480//4000000000+16;
+  y=880-ps_y2(i)*720//6000000000;
+  d=pv_clamp(ps_d2(i)*480//4000000000,1,7);
+  native_fill(x,y,d,d,ps_material(i)==1 ? true -> pv_rgb(60,196,240) | false -> pv_rgb(160,184,202))
+glyph(c:I) = c ?
+  48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
+  51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
+  54 -> 15621129262 | 55 -> 2216829471 | 56 -> 15621113390 |
+  57 -> 15587034670 | 65 -> 18842895918 | 66 -> 16694887983 |
+  67 -> 15603893806 | 68 -> 16694953519 | 71 -> 15621588526 | 69 -> 33321092159 | 70 -> 1108837439 |
+  72 -> 18842895921 | 73 -> 15170932878 | 76 -> 33320633377 |
+  77 -> 18842572657 | 78 -> 19119394417 | 79 -> 15621211694 |
+  80 -> 1108854319 | 82 -> 18561353263 | 83 -> 16660235326 |
+  84 -> 4433514655 | 85 -> 15621211697 | 86 -> 4648912433 |
+  88 -> 18834663985 | _ -> 0
+letter(c:I,x:I,y:I,s:I,col:I) =
+  mask=glyph(c);
+  fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
+    true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
+num(n:I,x:I,y:I) =
+  v=pv_clamp(n,0,99999);
+  fold(0,0..4,(_,i) -> (
+    d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
+    letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
+
+ui_frame() =
+  a=native_clear(pv_rgb(18,30,48));
+  b=fold(0,0..ps_n()-1,(_,i) -> pv_draw(i));
+  c=native_fill(0,0,512,88,pv_rgb(13,23,37));
+  d=letter(80,18,14,3,4294967295); e=num(ps_n(),40,14);
+  f=letter(82,160,14,3,4294967295); g=num(native_get(20),184,14);
+  h=letter(83,18,52,3,4294967295); j=letter(84,36,52,3,4294967295);
+  k=letter(65,54,52,3,4294967295); l=letter(84,72,52,3,4294967295);
+  q=letter(73,90,52,3,4294967295); letter(67,108,52,3,4294967295)
