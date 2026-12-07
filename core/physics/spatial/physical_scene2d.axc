@@ -141,3 +141,21 @@ ps_init_packed(w:I,h:I,water:I,depth:I,s:I,wmax:I,amax:I) =
       ) | false -> n
     ) | false -> -3
   ) | false -> -2
+
+# Hydrostatic baseline at declared reference surface; half-mm coordinates.
+# Constant reference density approximation, shared with initialization.
+# A different surface pressure is an explicit boundary condition.
+ps_hydro(m:I,z2:I,surface:I) =
+  (m==0 or m==1) and z2>=-16384 and z2<=16384 and surface>=1 and surface<=100101325 ? true -> (
+    p=surface+ps_pressure(m,z2)-101325;
+    p>=1 and p<=100101325 ? true -> p | false -> -1
+  ) | false -> -1
+# Baseline + EOS difference relative to conserved reference mass and volume.
+# Exact unchanged-volume shortcut: no EOS division or wide multiply needed.
+# Preconditions: baseline is the EOS pressure at refvol to within declared
+# integer-Pa initialization rounding. Caller must supply a certified volume,
+# not infer equilibrium solely from zero velocity.
+ps_local_pressure(m:I,mass:I,refvol:I,vol:I,baseline:I,pmax:I) =
+  (m==0 or m==1) and mass>0 and mass<=4611686018427387 and refvol>0 and refvol<=4611686018427 and vol>0 and vol<=4611686018427 and baseline>=1 and baseline<=pmax and pmax>=101325 and pmax<=100101325 ? true -> (
+    vol==refvol ? true -> baseline | false -> ps_pressure_from_mass(m,mass,vol,pmax)
+  ) | false -> -1

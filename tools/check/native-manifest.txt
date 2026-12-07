@@ -3,3 +3,4 @@ pressure_math 0 10000000 core/physics/spatial/pressure2d.axc core/physics/spatia
 physical_scene 147456 2000000000 core/physics/spatial/pressure2d.axc core/physics/spatial/physical_scene2d.axc core/physics/spatial/physical_motion2d.axc core/physics/spatial/tests/native_scene.axc
 physical_traction 0 10000000 core/physics/spatial/physical_traction2d.axc core/physics/spatial/tests/native_traction.axc
 physical_columns 147456 2000000000 core/physics/spatial/pressure2d.axc core/physics/spatial/physical_scene2d.axc core/physics/spatial/physical_traction2d.axc core/physics/spatial/physical_columns2d.axc core/physics/spatial/tests/native_columns.axc
+physical_hydrostatic 147456 2000000000 core/physics/spatial/pressure2d.axc core/physics/spatial/physical_scene2d.axc core/physics/spatial/physical_traction2d.axc core/physics/spatial/tests/native_hydrostatic.axc

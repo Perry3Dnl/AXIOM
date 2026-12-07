@@ -40,9 +40,9 @@ num(n:I,x:I,y:I) =
 ui_frame() =
   a=native_clear(pv_rgb(18,30,48));
   b=fold(0,0..ps_n()-1,(_,i) -> pv_draw(i));
-  c=native_fill(0,0,512,88,pv_rgb(13,23,37));
-  d=letter(80,18,14,3,4294967295); e=num(ps_n(),40,14);
-  f=letter(82,160,14,3,4294967295); g=num(native_get(20),184,14);
-  h=letter(83,18,52,3,4294967295); j=letter(84,36,52,3,4294967295);
-  k=letter(65,54,52,3,4294967295); l=letter(84,72,52,3,4294967295);
-  q=letter(73,90,52,3,4294967295); letter(67,108,52,3,4294967295)
+  header=native_fill(0,0,512,88,pv_rgb(13,23,37));
+  titlep=letter(80,18,14,3,4294967295); countdraw=num(ps_n(),40,14);
+  titler=letter(82,160,14,3,4294967295); resdraw=num(native_get(20),184,14);
+  static1=letter(83,18,52,3,4294967295); static2=letter(84,36,52,3,4294967295);
+  static3=letter(65,54,52,3,4294967295); static4=letter(84,72,52,3,4294967295);
+  static5=letter(73,90,52,3,4294967295); letter(67,108,52,3,4294967295)

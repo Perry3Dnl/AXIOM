@@ -31,7 +31,7 @@ pv_current(i:I) =
 pv_pressure(i:I) =
   i>=0 and i<ps_n() ? true -> (
     m=ps_material(i); v=pv_current(i);
-    ps_pressure_from_mass(m,ps_mass(i),v,native_load(m==1 ? true -> 114702 | false -> 114703))
+    ps_local_pressure(m,ps_mass(i),ps_volume(i)*1000,v,ps_p(i),native_load(m==1 ? true -> 114702 | false -> 114703))
   ) | false -> -1
 # Reference pressure at original cell center; subtract the equilibrium
 # profile, rather than adding an artificial gravity or buoyancy multiplier.
