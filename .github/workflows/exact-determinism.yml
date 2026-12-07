@@ -1,0 +1,45 @@
+name: AXIOM exactness and determinism
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpt/exact-determinism-suite]
+    paths: ['.github/workflows/exact-determinism.yml']
+permissions:
+  contents: read
+concurrency:
+  group: exact-determinism-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host
+      - run: sh benchmarks/exact-determinism/verify.sh "$RUNNER_TEMP/exact"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/exact/hosted.txt
+            ${{ runner.temp }}/exact/hosted.trace
+            ${{ runner.temp }}/exact/native-report.txt
+            ${{ runner.temp }}/exact/native-stats.txt
+          retention-days: 1
+  compare:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: exact
+      - run: |
+          cmp exact/exact-ubuntu-24.04/hosted.txt exact/exact-ubuntu-24.04-arm/hosted.txt
+          cmp exact/exact-ubuntu-24.04/hosted.trace exact/exact-ubuntu-24.04-arm/hosted.trace
+          cat exact/exact-ubuntu-24.04/hosted.txt
+          echo 'CROSS ARCHITECTURE DIAGNOSTIC PARITY PASS'

@@ -1,0 +1,157 @@
+# Exact workloads; no approximate numerical domains.
+choose(n:N,k:N) =
+  need k <= n !Range;
+  fold(1,1..k,(v,i) -> v*(n-i+1)//i)
+
+combinatorial() = choose(200,100)
+catalan() = combinatorial()//101
+
+# Twenty independent draws with outcomes 0,1,2 weighted 1,2,3.
+weight_next(t:Seq[N],i:N) =
+  sum([t[(i-k) as N]*(k+1) | k <- 0..2, k <= i, i-k < len(t)])
+
+weighted() =
+  counts = fold([1],1..20,(t,j) ->
+    [weight_next(t,i) | i <- 0..(2*j)]);
+  sum(slice(counts,25,len(counts))) / fold(1,1..20,(v,i) -> 6*v)
+
+# Paths below diagonal y=x, avoiding (20,10).
+path_cell(row:Seq[N],prior:Seq[N],x:N) =
+  y = len(row);
+  y > x or (x == 20 and y == 10) ? true -> 0 | false -> (
+    x == 0 and y == 0 ? true -> 1 | false -> (
+      a = x == 0 ? true -> 0 | false -> prior[y];
+      b = y == 0 ? true -> 0 | false -> row[(y-1) as N];
+      a+b
+    )
+  )
+
+paths() =
+  last = fold([0 | i <- 0..40],0..40,(prior,x) ->
+    grow(row -> len(row) == 41,row -> path_cell(row,prior,x),[] : Seq[N],41));
+  last[40]
+
+# Gaussian elimination over Q on a positive-definite Hilbert matrix.
+eliminate(a:Seq[Q],k:N) =
+  pivot = a[9*k];
+  need pivot != 0 !Singular;
+  [i//8 <= k or i%8 <= k ? true -> a[i] | false ->
+    a[i] - a[(i//8)*8+k]*a[k*8+i%8]/pivot | i <- 0..63]
+
+determinant() =
+  h = [1/(i+j+1) | i <- 0..7,j <- 0..7];
+  reduced = fold(h,0..6,(a,k) -> eliminate(a,k));
+  fold(1/1,0..7,(v,k) -> v*reduced[9*k])
+
+small() = choose(30,15)
+
+test_binomial() =
+  f = () -> combinatorial();
+  want = 90548514656103281165404177077484163874504589675413336841320;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "binomial " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+test_catalan() =
+  f = () -> catalan();
+  want = 896519947090131496687170070074100632420837521538745909320;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "catalan " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+test_weighted() =
+  f = () -> weighted();
+  want = 934948530583/1253826625536;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "weighted " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+test_paths() =
+  f = () -> paths();
+  want = 2358938494587147431420;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "paths " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+test_determinant() =
+  f = () -> determinant();
+  want = 1/365356847125734485878112256000000;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "determinant " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+test_small() =
+  f = () -> small();
+  want = 155117520;
+  actual = f();
+  r = cost(f);
+  need actual == want and r.value == want !Check;
+  need r.steps > 0 !Check;
+  at_steps = budget({steps:r.steps},f) ? !Budget -> false | v -> v == want;
+  below_steps = budget({steps:(r.steps-1) as N},f) ? !Budget -> true | _ -> false;
+  at_cells = budget({cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  below_cells = r.cells == 0 ? true -> true | false ->
+    (budget({cells:(r.cells-1) as N},f) ? !Budget -> true | _ -> false);
+  both = budget({steps:r.steps,cells:r.cells},f) ? !Budget -> false | v -> v == want;
+  need at_steps and below_steps and at_cells and below_cells and both !Check;
+  >Out "small " ++ enc(Dec,actual) ++ " steps=" ++ enc(Dec,r.steps)
+    ++ " cells=" ++ enc(Dec,r.cells) ++ " budgets=PASS\n"
+
+main =
+  test_binomial();
+  test_catalan();
+  test_weighted();
+  test_paths();
+  test_determinant();
+  test_small();
+  >Out "ALL PASS\n"
