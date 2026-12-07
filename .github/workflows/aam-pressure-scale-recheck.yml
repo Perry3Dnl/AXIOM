@@ -11,6 +11,8 @@ on:
       - 'core/physics/spatial/test_scale2d.py'
       - 'core/physics/spatial/physical_scene2d.axc'
       - 'core/physics/spatial/test_physical_scene2d.py'
+      - 'core/physics/spatial/physical_motion2d.axc'
+      - 'core/physics/spatial/test_physical_motion2d.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,3 +34,6 @@ jobs:
 
       - name: Verify volume-derived physical scenes
         run: python3 core/physics/spatial/test_physical_scene2d.py
+
+      - name: Verify physical variable diameter motion
+        run: python3 core/physics/spatial/test_physical_motion2d.py

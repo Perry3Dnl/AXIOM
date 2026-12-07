@@ -49,6 +49,8 @@ ps_init(w:I,h:I,water:I,depth:I,s:I) =
     n>16384 ? true -> -1 | false -> (
       a=native_store(114688,n); b=native_store(114689,nx*nw);
       c=native_store(114690,depth); e=native_store(114691,water);
+      width=native_store(114692,w); height=native_store(114693,h);
+      spacing=native_store(114694,s); inactive=native_store(114695,0);
       f=fold(0,0..nx*nw-1,(_,i) -> ps_cell(i,w,water,0,nx,nw,1));
       g=fold(0,0..nx*na-1,(_,i) -> ps_cell(i,w,h-water,water,nx,na,0));
       n)
