@@ -1,0 +1,22 @@
+# Exact matrix-free operations. No dense matrix construction.
+# Shapes are explicit even for empty dimensions. Q uses existing adaptive arithmetic.
+export AamFactor = {rows:N,cols:N,rank:N,u:Seq[Q],v:Seq[Q]}
+# Row-major U(rows,rank), V(rank,cols). Rank is factor width, not a proven minimal rank.
+export aam_factor_apply(f:AamFactor,x:Seq[Q]) : Seq[Q] !Range !Oob =
+  need len(f.u)==f.rows*f.rank and len(f.v)==f.rank*f.cols and len(x)==f.cols !Range;
+  t=[fold(0/1,0..f.cols-1,(s,j)->s+f.v[k*f.cols+j]*x[j]) | k<-0..f.rank-1];
+  [fold(0/1,0..f.rank-1,(s,k)->s+f.u[i*f.rank+k]*t[k]) | i<-0..f.rows-1]
+# A diagonal operator stores only the diagonal.
+export aam_diag_apply(d:Seq[Q],x:Seq[Q]) : Seq[Q] !Range !Oob =
+  need len(d)==len(x) !Range;
+  [d[i]*x[i] | i<-0..len(x)-1]
+# Identity is represented by its dimension, not an allocated matrix.
+export aam_identity_apply(n:N,x:Seq[Q]) : Seq[Q] !Range =
+  need len(x)==n !Range;
+  x
+# Sparse coordinate representation. Duplicates contribute additively, in input order.
+export AamEntry = {row:N,col:N,value:Q}
+export aam_sparse_apply(rows:N,cols:N,entries:Seq[AamEntry],x:Seq[Q]) : Seq[Q] !Range !Oob =
+  need len(x)==cols !Range;
+  need fold(true,entries,(ok,e)->ok and e.row<rows and e.col<cols) !Range;
+  scatter([0/1 | i<-0..rows-1],entries,(t,e)->[e.row],(old,e)->old+e.value*x[e.col])
