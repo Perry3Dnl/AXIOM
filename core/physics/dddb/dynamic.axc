@@ -174,58 +174,65 @@ viscous_gain(i:I,j:I) =
   m*nu_scale//clamp(degree,1,13312)
 viscous_component(w:I,gain:I,dv:I) = sdiv(w*gain*dv,16384)
 ordered_contact(i:I,j:I) =
-  i<j and not same_body(i,j) ? true -> (
+  i<j ? true -> (
+    air=air_n(); fluids=fluid_n(); boats=fluids+boat_n();
+    solid_i=i>=fluids; solid_j=j>=fluids;
+    same=solid_i and solid_j and ((i<boats and j<boats) or i>=boats);
+    same ? true -> 0 | false -> (
     dx=px(i)-px(j); dy=py(i)-py(j);
     w=contact_units(dx,dy);
     w>0 ? true -> (
       # Increase resistance below nominal liquid spacing (80 fixed units).
       # This is a penalty approximation, not an exact incompressibility solve.
-      liquid=i>=air_n() and j<fluid_n();
+      liquid=i>=air and not solid_j;
       overlap=liquid ? true -> clamp(w-9984,0,6400) | false -> 0;
-      gain=contact_gain(i,j)+overlap*768//6400;
+      gain=(i<air ? true -> 1 | false -> 256)+overlap*768//6400;
       # Deterministic separation for coincident liquid samples only.
       ddx=liquid and dx==0 and dy==0 ? true -> 16 | false -> dx;
       # Pair viscosity uses frozen velocities, never sequentially modified.
-      du=j<fluid_n() ? true -> vx(j)-vx(i) | false -> 0;
-      dv=j<fluid_n() ? true -> vy(j)-vy(i) | false -> 0;
+      du=solid_j ? true -> 0 | false -> vx(j)-vx(i);
+      dv=solid_j ? true -> 0 | false -> vy(j)-vy(i);
       visc=du!=0 or dv!=0 ? true -> viscous_gain(i,j) | false -> 0;
       fx=w*ddx*gain+(du==0 ? true -> 0 | false -> viscous_component(w,visc,du));
       fy=w*dy*gain+(dv==0 ? true -> 0 | false -> viscous_component(w,visc,dv));
       a=add_force(i,fx,fy);
       b=add_force(j,0-fx,0-fy);
-      bubble=i<air_n() and j>=air_n() and j<fluid_n() ? true -> (
+      bubble=i<air and j>=air and not solid_j ? true -> (
         # Reciprocal density lift in common force units. One fully weighted
         # packet displaces nominal water mass; cap each pair, not total.
         lift=w*50271495//16384;
-        reaction=add_force(j,0,lift);
-        add_force(i,0,0-lift)
+        reaction=native_store(87040+j,native_load(87040+j)+lift);
+        native_store(87040+i,native_load(87040+i)-lift)
       ) | false -> 0;
-      wet_add=i>=air_n() and i<fluid_n() and j>=fluid_n() ? true -> (
-        slot=100352+j-fluid_n();
+      wet_add=i>=air and not solid_i and solid_j ? true -> (
+        slot=100352+j-fluids;
         stored=native_store(slot,native_load(slot)+w);
-        add_force(i,0,w*50331648//16384)
+        native_store(87040+i,native_load(87040+i)+w*3072)
       ) | false -> 0;
       0
     ) | false -> 0
+    )
   ) | false -> 0
 # Half stencil: same-cell pairs use index ordering; cross-cell pairs
 # visit only right and the three cells in the following row.
-scan_cell(i:I,k:I,own:I) =
+scan_cell(i:I,k:I,own:I) = scan_cell_at(i,k,own,px(i),py(i))
+scan_cell_at(i:I,k:I,own:I,x:I,y:I) =
   h=native_load(53248+k);
   count=h//16384;
   count>0 ? true -> fold(h%16384,0..count-1,(link,_) -> (
     j=link-1;
-    a=own==0 or i<j ? true -> pair_contact(i,j) | false -> 0;
+    a=(own==0 or i<j) and absval(x-px(j))<128 and absval(y-py(j))<128 ?
+      true -> pair_contact(i,j) | false -> 0;
     native_load(60416+j)
   )) | false -> 0
 scan_particle(i:I) =
-  k=cell(px(i),py(i));
+  x=px(i); y=py(i); k=cell(x,y);
   cx=k%64; cy=k//64;
-  a=scan_cell(i,k,1);
-  b=cx<63 ? true -> scan_cell(i,k+1,0) | false -> 0;
-  c=cy<111 and cx>0 ? true -> scan_cell(i,k+63,0) | false -> 0;
-  d=cy<111 ? true -> scan_cell(i,k+64,0) | false -> 0;
-  cy<111 and cx<63 ? true -> scan_cell(i,k+65,0) | false -> 0
+  a=scan_cell_at(i,k,1,x,y);
+  b=cx<63 ? true -> scan_cell_at(i,k+1,0,x,y) | false -> 0;
+  c=cy<111 and cx>0 ? true -> scan_cell_at(i,k+63,0,x,y) | false -> 0;
+  d=cy<111 ? true -> scan_cell_at(i,k+64,0,x,y) | false -> 0;
+  cy<111 and cx<63 ? true -> scan_cell_at(i,k+65,0,x,y) | false -> 0
 # Each contact is evaluated once; positions remain frozen until all pairs finish.
 # Coarse gas packets represent bulk air, not molecules. Background gas
 # pressure balances gas weight in this small chamber; no thermal energy input.

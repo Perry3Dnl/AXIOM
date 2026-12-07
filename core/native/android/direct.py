@@ -636,6 +636,18 @@ class ScalarCompiler:
                 require(len(n.args)==arity,"native call arity")
                 if OPTIMIZE and n.fn in self.constants:
                     self.expr(self.constants[n.fn],env)
+                elif OPTIMIZE and n.fn in ("native_get","native_set") and n.args[0].kind=="int":
+                    # Constant state slot: no dynamic bounds check or call. Validate at
+                    # runtime for invalid literals, preserving evaluation of store RHS.
+                    index=int(n.args[0].value)
+                    if n.fn=="native_set":
+                        self.expr(n.args[1],env); c.reg(1,0)
+                    if not 0<=index<32:
+                        c.branch("native_fault")
+                    else:
+                        c.adr(9,"state")
+                        if n.fn=="native_get": c.ld(0,9,256+index*8)
+                        else: c.st(1,9,256+index*8); c.mov(0,0)
                 elif OPTIMIZE and n.fn in ("native_load","native_store"):
                     # Evaluate arguments once and in source order. The unsigned
                     # comparison rejects negative indices as well as >= size.

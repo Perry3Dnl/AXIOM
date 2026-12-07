@@ -1,10 +1,8 @@
 name: AXIOM Buoyancy Lab Android
 on:
-  pull_request:
-    paths:
-      - 'ui/apps/buoyancy/**'
-      - 'core/physics/dddb/**'
-      - '.github/workflows/buoyancy-android.yml'
+  push:
+    branches: [gpt/buoyancy-active-performance]
+    paths: ['.github/workflows/buoyancy-android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,10 +15,15 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Verify emitted ARM64 instructions and build the native library
+        shell: bash
         run: |
+          set -o pipefail
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
+          python3 core/native/android/buoyancy_performance.py 05c0259d841b3f96dc0413a2be209e75c737b1e9 | tee buoyancy-performance.txt
           python3 core/native/android/direct.py ui/apps/buoyancy/particles.axc --source-prefix core/physics/dddb/dynamic.axc --buffer-words 147456 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
@@ -88,24 +91,25 @@ jobs:
         if: always()
         with:
           name: axiom-buoyancy-android
-          retention-days: 14
+          retention-days: 2
           path: |
             axiom-native.apk
             native-*.txt
             native-*.png
             native-emulator.log
             boat-*.png
+            buoyancy-performance.txt
   publish:
     # A direct public download of the exact APK that just passed the emulator checks.
     needs: native
-    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.ref == 'refs/heads/gpt/buoyancy-active-performance'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: axiom-buoyancy-preview
+      TAG: axiom-buoyancy-active-performance
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -121,7 +125,7 @@ jobs:
 
           Install AXIOM-Buoyancy.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Buoyancy Lab" before installing a newer build.
 
-          Drag the boat, submerge it, release it with retained touch velocity. Supported fluid residual settling and zero relative velocity viscosity fast path. F = displayed frames per second, U = physics microseconds, P = actual particle count, R = particle drawing microseconds, A = active fluid particles. 60 FPS render cap; 512x896 logical framebuffer.
+          Drag the boat, submerge it, release it with retained touch velocity. Supported fluid residual settling and zero relative velocity viscosity fast path. F = displayed frames per second, U = physics microseconds, P = actual particle count, R = particle drawing microseconds, A = active fluid particles. 60 FPS render cap; 512x896 logical framebuffer. Active-particle state parity and emulated performance comparison checked. Physical device FPS unmeasured.
 
           Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
           NOTES
