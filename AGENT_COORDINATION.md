@@ -4,7 +4,7 @@ This file is a shared index and handoff log for agents working in Perry3Dnl/AXIO
 
 ## Binding owner direction — 2026-12-07
 
-Native-only execution is mandatory. Read [core/native/NATIVE_ONLY.md](core/native/NATIVE_ONLY.md) before further work. Stop development on superseded execution paths; migrate capabilities into shared native lowering and remove obsolete machinery. Track #undefined. Historical handoffs below are not current architecture instructions.
+Native-only execution is mandatory. Read [core/native/NATIVE_ONLY.md](core/native/NATIVE_ONLY.md) before further work. Stop development on superseded execution paths; migrate capabilities into shared native lowering and remove obsolete machinery. Track #168. Historical handoffs below are not current architecture instructions.
 
 ## Working agreement
 

@@ -1,6 +1,6 @@
 # Native-only execution and self-hosting
 
-Binding owner decision: [NATIVE_ONLY.md](NATIVE_ONLY.md). Migration tracked in #undefined. No fallback execution backend in the final architecture.
+Binding owner decision: [NATIVE_ONLY.md](NATIVE_ONLY.md). Migration tracked in #168. No fallback execution backend in the final architecture.
 
 1. **Direct instruction/executable emission:** restricted AArch64/Linux subset,
    no generated C or runtime interpreter (arm64/). Bootstrap compiler is Python.

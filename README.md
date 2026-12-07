@@ -68,7 +68,7 @@ The program prints `out of budget`. Increasing the step budget to 10000000 allow
 
 **Native execution is the sole target architecture.** AXIOM source passes through shared semantic validation, AAM mathematical analysis and target lowering to native machine instructions. Intermediate representations are compile-time tools only. Unsupported native features must be rejected explicitly rather than use a fallback.
 
-The direct compiler has demonstrated standalone ARM64/Linux executables. Full native coverage, including arbitrary-precision arithmetic and platform capabilities, remains incomplete. Existing non-native execution machinery is scheduled for complete removal, not further expansion. See the [binding architecture decision](core/native/NATIVE_ONLY.md) and [migration issue #undefined](https://github.com/Perry3Dnl/AXIOM/issues/undefined).
+The direct compiler has demonstrated standalone ARM64/Linux executables. Full native coverage, including arbitrary-precision arithmetic and platform capabilities, remains incomplete. Existing non-native execution machinery is scheduled for complete removal, not further expansion. See the [binding architecture decision](core/native/NATIVE_ONLY.md) and [migration issue #168](https://github.com/Perry3Dnl/AXIOM/issues/168).
 
 ## Development progress
 
