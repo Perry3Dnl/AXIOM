@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="16" viewBox="0 0 132 16" role="img" aria-labelledby="title"><title id="title">0 of 4 tracked checkpoints complete</title>
+<style>.open{fill:#d0d7de}.done{fill:#0969da}@media(prefers-color-scheme:dark){.open{fill:#30363d}.done{fill:#58a6ff}}</style>
+<rect class="open" x="0" y="2" width="30" height="12" rx="2"/>
+<rect class="open" x="34" y="2" width="30" height="12" rx="2"/>
+<rect class="open" x="68" y="2" width="30" height="12" rx="2"/>
+<rect class="open" x="102" y="2" width="30" height="12" rx="2"/>
+</svg>
