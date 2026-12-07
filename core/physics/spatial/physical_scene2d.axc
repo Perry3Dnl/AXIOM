@@ -1,0 +1,65 @@
+# Physical 2D scene initialization, with explicit extrusion depth.
+# SI-derived integer units: mm, Pa, ng, density in g/m^3.
+# Reference sea-level surface pressure 101325 Pa, 20 C, g=9.80665 m/s^2.
+# Water rho=998 kg/m^3; air rho=1.204 kg/m^3. First-order hydrostatic
+# and compressibility approximation, midpoint integration per represented cell.
+# Each cell exactly partitions the declared volume. Disks are contained in
+# their cells, so no overlap. Mass includes the space represented by the cell.
+# No target particle count input. Native storage budget 16384 cells; explicit
+# refusal if selected resolution exceeds it. Separate from old scale layout.
+# Arrays x2,y2,diameter2,material,volume,mass,pressure (7*16384 words).
+# x2 and y2 use half-mm units. y=0 is bottom; sea level at water surface.
+ps_cols(w:I,s:I) = (w+s-1)//s
+ps_rows(h:I,s:I) = h==0 ? true -> 0 | false -> (h+s-1)//s
+ps_count(w:I,h:I,water:I,s:I) = ps_cols(w,s)*(ps_rows(water,s)+ps_rows(h-water,s))
+ps_min(a:I,b:I) = a<b ? true -> a | false -> b
+# Exact integer partitions distribute the boundary remainder, no lost volume.
+ps_edge(i:I,w:I,n:I) = i*w//n
+ps_pressure(m:I,z2:I) =
+  m==1 ? true -> 101325+pc_trunc(998*980665*(0-z2),200000000) | false -> 101325-pc_trunc(1204*980665*z2,200000000000)
+# density in g/m^3; linearized water compression and isothermal ideal gas.
+ps_density(m:I,p:I) =
+  m==1 ? true -> 998000+pc_trunc(998000*(p-101325),2200000000) | false -> 1204*p//101325
+ps_x2(i:I) = native_load(i)
+ps_y2(i:I) = native_load(16384+i)
+ps_d2(i:I) = native_load(32768+i)
+ps_material(i:I) = native_load(49152+i)
+ps_volume(i:I) = native_load(65536+i)
+ps_mass(i:I) = native_load(81920+i)
+ps_p(i:I) = native_load(98304+i)
+ps_n() = native_load(114688)
+ps_water_n() = native_load(114689)
+ps_cell(i:I,w:I,h:I,offset:I,nx:I,ny:I,m:I) =
+  col=i%nx; row=i//nx;
+  l=ps_edge(col,w,nx); r=ps_edge(col+1,w,nx);
+  bot=ps_edge(row,h,ny); top=ps_edge(row+1,h,ny);
+  x=l+r; y=bot+top+2*offset;
+  matid=m==1 ? true -> i | false -> ps_water_n()+i;
+  vol=(r-l)*(top-bot)*native_load(114690);
+  p=ps_pressure(m,y-2*native_load(114691));
+  a=native_store(matid,x); b=native_store(16384+matid,y);
+  c=native_store(32768+matid,2*ps_min(r-l,top-bot));
+  e=native_store(49152+matid,m); f=native_store(65536+matid,vol);
+  g=native_store(81920+matid,ps_density(m,p)*vol);
+  native_store(98304+matid,p)
+ps_init(w:I,h:I,water:I,depth:I,s:I) =
+  w>=1 and w<=8192 and h>=1 and h<=8192 and water>=0 and water<=h and depth>=1 and depth<=1000 and s>=1 and s<=8192 ? true -> (
+    nx=ps_cols(w,s); nw=ps_rows(water,s); na=ps_rows(h-water,s);
+    n=nx*(nw+na);
+    n>16384 ? true -> -1 | false -> (
+      a=native_store(114688,n); b=native_store(114689,nx*nw);
+      c=native_store(114690,depth); e=native_store(114691,water);
+      f=fold(0,0..nx*nw-1,(_,i) -> ps_cell(i,w,water,0,nx,nw,1));
+      g=fold(0,0..nx*na-1,(_,i) -> ps_cell(i,w,h-water,water,nx,na,0));
+      n)
+  ) | false -> -2
+# Physical impulse, not an empirical gain. 1 Pa*mm^2*microsecond = 1 pN*s.
+# Input bounds guarantee signed native intermediate safety. Signed pressure
+# difference and signed oriented projected interface area are explicit.
+ps_impulse(dp:I,area:I,dt:I) =
+  pc_abs(dp)<=100000000 and pc_abs(area)<=1000000 and dt>=0 and dt<=1000 ? true -> dp*area*dt | false -> 0
+# Rational velocity increment in micrometres/s: J[pN*s]*1e6 / mass[ng].
+# Return numerator/denominator separately; do not silently discard remainder.
+# Native numerator bound; larger values require an adaptive representation.
+ps_dv_num(j:I) = pc_abs(j)<=9000000000000 ? true -> j*1000000 | false -> 0
+ps_dv_den(mass:I) = mass>0 ? true -> mass | false -> 0
