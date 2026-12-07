@@ -230,10 +230,10 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
     }
     uint32_t *workspace=malloc((ucap+vcap+qcap)*sizeof *workspace);
     if (!workspace) { axb_free(&x); *r=(AxBig){0}; return false; }
-    uint32_t *u=workspace, *v=u+ucap, *quotient=v+vcap;
+    uint32_t *u=workspace, *divisor=u+ucap, *quotient=divisor+vcap;
     for (;;) {
         AxBig q={a->n-x.n+1,quotient,false};
-        div_normalized(quotient,u,v,a,&x);
+        div_normalized(quotient,u,divisor,a,&x);
         trim(&q);
         if (cmp_mag(&q,&x)>=0) {
             free(workspace); *r=x; return true;
