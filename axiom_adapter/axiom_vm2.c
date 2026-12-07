@@ -579,11 +579,10 @@ static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
         }
     }
     if (a.k!=K_RAT && b.k!=K_RAT) {
-        AxBig p,q,r; bool ok=false;
-        if (!big_of(a,&p)) return oom(vm);
-        if (!big_of(b,&q)) { axb_free(&p); return oom(vm); }
-        ok = op==OP_ADD ? axb_add(&r,&p,&q) : op==OP_SUB ? axb_sub(&r,&p,&q) : axb_mul(&r,&p,&q);
-        axb_free(&p); axb_free(&q);
+        NumView av,bv;
+        num_view(a,&av); num_view(b,&bv);
+        AxBig r;
+        bool ok = op==OP_ADD ? axb_add(&r,av.num,bv.num) : op==OP_SUB ? axb_sub(&r,av.num,bv.num) : axb_mul(&r,av.num,bv.num);
         if (!ok || !int_result(&r,out)) return oom(vm);
         return X_OK;
     }
