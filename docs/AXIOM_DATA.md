@@ -20,3 +20,19 @@ AXD is persistent AXIOM data, not a program file or an architecture-specific mem
 4. Integrate with file operations; optimize block access and AAM-compatible mapping only with measured evidence.
 
 Proposed syntax is not yet a language contract: `@File[path, Native]` and `>File[path, Native] value`. Typed loading must preserve static checking; decide whether an explicit target domain is required before implementation. This document deliberately does not freeze wire tags, extension semantics, or native syntax.
+
+## Experimental wire primitives (not yet a complete AXD format)
+
+Proposed envelope: octets 41 58 44 01 (hex), followed by one tagged value and no trailing data. The version is experimental; it must not be used for production persistence until the complete codec is validated.
+
+Lengths use minimal unsigned LEB128. An integer payload consists of a sign octet (0 nonnegative, 1 negative), a magnitude byte count, and little-endian magnitude octets. Zero is 00 00; negative zero and a redundant high zero octet are invalid. Examples (payloads only):
+
+| Value | Hex |
+|---|---|
+| 0 | 00 00 |
+| -1 | 01 01 01 |
+| 256 | 00 02 00 01 |
+
+These primitives are implemented in axiom_adapter/axiom_axd.c using the existing AxBig representation. The integer width is determined by the value; host size_t bounds the addressable serialized buffer, not the mathematical domain. Callers must bound the input and account for allocation before publishing a value. The standalone vector tests are in axiom_adapter/test_axd.c; they are not yet executed or wired into the engine.
+
+The preferred language interface is enc(Native, value) returning Bytes and dec(Native[T], bytes) returning T with explicit !Parse for incompatible or malformed data. It is not implemented yet. The explicit target type preserves AXIOM's static guarantees; native file shorthand can lower to these same operations. Full value tags, collection encodings, rational normalization checks and record validation remain to be implemented.
