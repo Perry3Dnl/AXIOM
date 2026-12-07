@@ -1,0 +1,27 @@
+name: Adaptive numerical verification
+on:
+  pull_request:
+    paths:
+      - 'axiom_adapter/**'
+      - 'axiom_memory/**'
+      - 'compiler/**'
+      - '.github/workflows/adaptive-numerics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify hosted runtime
+        run: make -C axiom_adapter test
+      - name: Independent numerical differential and sanitizer
+        run: python3 compiler/tests/test_exact_numbers.py
+      - name: Runtime adaptive multiplication and rationals
+        run: |
+          python3 compiler/tests/test_adaptive_multiply.py "$PWD/axiom_adapter/axiom-host"
+          python3 compiler/tests/test_adaptive_rational.py "$PWD/axiom_adapter/axiom-host"
+      - name: Existing language regressions
+        run: python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
