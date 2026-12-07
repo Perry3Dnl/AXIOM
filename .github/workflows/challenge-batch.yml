@@ -1,0 +1,43 @@
+name: AXIOM challenge verification batch
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpt/challenge-verification-batch-01]
+    paths: ['.github/workflows/challenge-batch.yml']
+permissions:
+  contents: read
+concurrency:
+  group: challenge-batch-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hosted engine once
+        run: make -C axiom_adapter axiom-host
+      - name: Verify five challenge workloads
+        run: |
+          set +e
+          export PYTHONUNBUFFERED=1
+          export LC_ALL=C
+          unset DISPLAY
+          failed=0
+          run_case() {
+            label="$1"; shift
+            echo "::group::CASE $label"
+            start=$(date +%s%N)
+            timeout 45s "$@"
+            rc=$?
+            end=$(date +%s%N)
+            echo "RESULT $label exit=$rc elapsed_ms=$(( (end-start)/1000000 ))"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then failed=1; fi
+          }
+          run_case 24-game bash -ec 'python3 compiler/axc.py challenges/24-game/solve.axc -o /tmp/game.axiom; ./axiom_adapter/axiom-host /tmp/game.axiom > /tmp/game.out; python3 challenges/24-game/verify.py /tmp/game.out'
+          run_case day9-part1 python3 challenges/day9-disk/verify.py 1
+          run_case day9-part2 python3 challenges/day9-disk/verify.py 2
+          run_case euler-684 bash -o pipefail -c 'python3 challenges/euler-684/verify.py | sed "/^Euler 684 result:/d"'
+          run_case euler-14 python3 challenges/euler-14/verify.py
+          exit "$failed"
