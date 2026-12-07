@@ -47,6 +47,8 @@ def main():
         api.axb_from_decimal.restype=C.c_bool
         api.axb_divmod_trunc.argtypes=[C.POINTER(Big)]*4
         api.axb_divmod_trunc.restype=C.c_bool
+        api.axb_mul.argtypes=[C.POINTER(Big)]*3
+        api.axb_mul.restype=C.c_bool
         api.axb_gcd.argtypes=[C.POINTER(Big)]*3
         api.axb_gcd.restype=C.c_bool
         api.axb_free.argtypes=[C.POINTER(Big)]
@@ -58,9 +60,25 @@ def main():
             assert api.axb_divmod_trunc(C.byref(q),C.byref(r),C.byref(aa),C.byref(bb))
             assert api.axb_gcd(C.byref(g),C.byref(aa),C.byref(bb))
             assert (value(q),value(r),value(g))==expected(a,b),(a,b,value(q),value(r),value(g))
+            product=Big()
+            assert api.axb_mul(C.byref(product),C.byref(aa),C.byref(bb))
+            assert value(product)==a*b,(a,b,value(product))
+            assert not (product.n==0 and product.neg)
+            api.axb_free(C.byref(product))
             assert (value(aa),value(bb))==(a,b)
             assert not (q.n==0 and q.neg) and not (r.n==0 and r.neg) and not g.neg
             for out in (aa,bb,q,r,g): api.axb_free(C.byref(out))
+        # Explicit zero products in both operand orders.
+        z,large,p=Big(),Big(),Big()
+        assert api.axb_from_decimal(C.byref(z),b"0",1)
+        s=str(2**4096).encode()
+        assert api.axb_from_decimal(C.byref(large),s,len(s))
+        for a,b in ((z,z),(z,large),(large,z)):
+            assert api.axb_mul(C.byref(p),C.byref(a),C.byref(b))
+            assert p.n==0 and not p.neg
+            api.axb_free(C.byref(p))
+        api.axb_free(C.byref(z));api.axb_free(C.byref(large))
+        print(f"PASS: {len(cases)+3} exact multiplication cases",flush=True)
         # Also validate gcd(0,0), beyond the nonzero-divisor cases.
         z,g=Big(),Big()
         assert api.axb_from_decimal(C.byref(z),b"0",1)
