@@ -1,0 +1,25 @@
+name: AAM pressure native scale check
+on:
+  push:
+    branches:
+      - gpt/aam-pressure-scale
+    paths:
+      - '.github/workflows/aam-pressure-scale-recheck.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aam-pressure-recheck-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - name: Verify pressure mathematics
+        run: python3 core/physics/spatial/test_pressure2d.py
+      - name: Verify all 8192 particles
+        run: python3 core/physics/spatial/test_scale2d.py
