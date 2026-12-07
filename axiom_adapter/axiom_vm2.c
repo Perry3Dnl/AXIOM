@@ -503,6 +503,24 @@ static bool rat_of(Val v, AxBig *num, AxBig *den) {
     if (!axb_from_i64(den,1)) { axb_free(num); return false; }
     return true;
 }
+/* A short-lived read-only view. Never free or transfer its borrowed limbs. */
+typedef struct {
+    AxBig small, one;
+    uint32_t limbs[2], unit;
+    const AxBig *num,*den;
+} NumView;
+static void num_view(Val v, NumView *w) {
+    if (v.k==K_RAT) {
+        RatObj *r=(RatObj*)v.u.o;
+        w->num=&r->num; w->den=&r->den; return;
+    }
+    w->unit=1; w->one=(AxBig){1,&w->unit,false}; w->den=&w->one;
+    if (v.k==K_BIG) { w->num=&((BigObj*)v.u.o)->v; return; }
+    uint64_t m=v.u.i<0 ? (uint64_t)0-(uint64_t)v.u.i : (uint64_t)v.u.i;
+    w->limbs[0]=(uint32_t)m; w->limbs[1]=(uint32_t)(m>>32);
+    w->small=(AxBig){w->limbs[1] ? 2u : (m ? 1u : 0u),w->limbs,v.u.i<0};
+    w->num=&w->small;
+}
 /* Inputs are owned, normalized and have a positive denominator. */
 static bool rat_normalized(AxBig *num, AxBig *den, Val *out) {
     if (den->n==1 && den->d[0]==1) {
@@ -569,29 +587,34 @@ static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
         if (!ok || !int_result(&r,out)) return oom(vm);
         return X_OK;
     }
-    AxBig an,ad,bn,bd,n,d,t1,t2;
-    if (!rat_of(a,&an,&ad)) return oom(vm);
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
+    /* Borrow immutable operands; inline values use stack-backed limb views.
+       Only the output and necessary intermediates own allocated storage. */
+    AxBig n={0},d={0},t1={0},t2={0};
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    const AxBig *an=av.num,*ad=av.den,*bn=bv.num,*bd=bv.den;
     bool ok;
-    if (op==OP_MUL) ok = axb_mul(&n,&an,&bn) && axb_mul(&d,&ad,&bd);
-    else {
-        ok = axb_mul(&t1,&an,&bd) && axb_mul(&t2,&bn,&ad) && axb_mul(&d,&ad,&bd);
-        if (ok) { ok = op==OP_ADD ? axb_add(&n,&t1,&t2) : axb_sub(&n,&t1,&t2); axb_free(&t1); axb_free(&t2); }
+    if (op==OP_MUL) ok=axb_mul(&n,an,bn) && axb_mul(&d,ad,bd);
+    else if (axb_cmp(ad,bd)==0) {
+        /* Same denominator: one numerator operation, no cross products. */
+        ok=(op==OP_ADD ? axb_add(&n,an,bn) : axb_sub(&n,an,bn)) && axb_copy(&d,ad);
+    } else {
+        ok=axb_mul(&t1,an,bd) && axb_mul(&t2,bn,ad) && axb_mul(&d,ad,bd);
+        if (ok) ok=op==OP_ADD ? axb_add(&n,&t1,&t2) : axb_sub(&n,&t1,&t2);
+        axb_free(&t1); axb_free(&t2);
     }
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
-    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
-    return X_OK;
+    if (!ok) { axb_free(&n); axb_free(&d); return oom(vm); }
+    return rat_result(&n,&d,out) ? X_OK : oom(vm);
 }
 static Exit divide(VM *vm, Val a, Val b, Val *out) {      /* exact: Q */
     if (!is_num(a)||!is_num(b)) return bad_type(vm);
     if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
-    AxBig an,ad,bn,bd,n,d;
-    if (!rat_of(a,&an,&ad)) return oom(vm);
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
-    bool ok = axb_mul(&n,&an,&bd) && axb_mul(&d,&ad,&bn);
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
-    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
-    return X_OK;
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    AxBig n={0},d={0};
+    bool ok=axb_mul(&n,av.num,bv.den) && axb_mul(&d,av.den,bv.num);
+    if (!ok) { axb_free(&n); axb_free(&d); return oom(vm); }
+    return rat_result(&n,&d,out) ? X_OK : oom(vm);
 }
 /* a*b mod m for a, b < m (m >= 1): 128-bit product where the compiler has it, else shift-and-add. */
 static uint64_t mulmod_u64(uint64_t a, uint64_t b, uint64_t m) {
