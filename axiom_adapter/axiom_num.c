@@ -557,21 +557,43 @@ static bool mod_abs(AxBig *r, AxBig *x, const AxBig *mabs) {
     if (t.neg) { bool ok=sub_mag(r,mabs,&t); axb_free(&t); return ok; }
     *r=t; return true;
 }
+/* A modulus fitting one limb bounds every reduced product below 2^64.
+   Neither the base nor the exponent needs to fit a machine word. */
+static bool powmod_limb(AxBig *r,const AxBig *b,const AxBig *e,uint32_t m) {
+    uint64_t base=0;
+    for (size_t i=b->n;i>0;--i)
+        base=((base<<32)|b->d[i-1])%m;
+    if (b->neg && base) base=m-base;
+    uint64_t acc=base;
+    if (base>1) {
+        for (size_t bit=bit_length(e)-1;bit>0;--bit) {
+            size_t i=bit-1;
+            acc=(acc*acc)%m;
+            if ((e->d[i/32]>>(i%32))&1u) acc=(acc*base)%m;
+            if (!acc) break;
+        }
+    }
+    if (!reserve(r,acc?1:0)) return false;
+    if (acc) r->d[0]=(uint32_t)acc;
+    return true;
+}
 bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m) {
     /* b^e mod |m| by square-and-multiply, most significant bit of e first; every intermediate is below m^2. */
     AxBig mabs, base, acc, t;
     if (m->n==1 && m->d[0]==1) return reserve(r,0);
     if (!e->n) return axb_from_i64(r,1);
-    if (!axb_copy(&mabs, m)) return false;
+    if (m->n==1) return powmod_limb(r,b,e,m->d[0]);
+    mabs=*m; /* Borrow the immutable magnitude for this call. */
     mabs.neg = false;
-    if (!axb_copy(&t, b)) { axb_free(&mabs); return false; }
-    if (!mod_abs(&base, &t, &mabs)) { axb_free(&mabs); return false; }
+    if (!axb_copy(&t, b)) { return false; }
+    if (!mod_abs(&base, &t, &mabs)) { return false; }
     /* The leading exponent bit is known to be one. Start with base
        rather than computing 1^2 mod m and 1*base mod m. */
     if (!base.n || (base.n==1 && base.d[0]==1)) {
-        axb_free(&mabs); *r=base; return true;
+        *r=base; return true;
     }
-    if (!axb_copy(&acc,&base)) { axb_free(&mabs); axb_free(&base); return false; }
+    if (bit_length(e)==1) { *r=base; return true; }
+    if (!axb_copy(&acc,&base)) { axb_free(&base); return false; }
     for (size_t bit = bit_length(e)-1; bit > 0; --bit) {
         size_t i = bit - 1;
         if (!axb_mul(&t, &acc, &acc)) goto fail;
@@ -583,10 +605,10 @@ bool axb_powmod(AxBig *r, const AxBig *b, const AxBig *e, const AxBig *m) {
             if (!mod_abs(&acc, &t, &mabs)) goto fail0;
         }
     }
-    axb_free(&mabs); axb_free(&base);
+    axb_free(&base);
     *r = acc; return true;
 fail:
     axb_free(&acc);
 fail0:
-    axb_free(&mabs); axb_free(&base); return false;
+    axb_free(&base); return false;
 }
