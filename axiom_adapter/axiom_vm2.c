@@ -681,13 +681,13 @@ static Exit euclid(VM *vm, bool want_mod, Val a, Val b, Val *out) {   /* 0 <= r 
 static int num_cmp(Val a, Val b, bool *ok) {
     *ok=true;
     if (a.k==K_INT && b.k==K_INT) return (a.u.i>b.u.i)-(a.u.i<b.u.i);
-    AxBig an,ad,bn,bd,l,r;
-    if (!rat_of(a,&an,&ad)) { *ok=false; return 0; }
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); *ok=false; return 0; }
-    *ok = axb_mul(&l,&an,&bd) && axb_mul(&r,&bn,&ad);
-    int c = *ok ? axb_cmp(&l,&r) : 0;
-    if (*ok) { axb_free(&l); axb_free(&r); }
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    if (axb_cmp(av.den,bv.den)==0) return axb_cmp(av.num,bv.num);
+    AxBig l={0},r={0};
+    *ok=axb_mul(&l,av.num,bv.den) && axb_mul(&r,bv.num,av.den);
+    int c=*ok ? axb_cmp(&l,&r) : 0;
+    axb_free(&l); axb_free(&r);
     return c;
 }
 /* Structural equality; *err set on memory failure. */
