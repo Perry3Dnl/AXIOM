@@ -1,0 +1,104 @@
+"""Independent signed division/GCD differential, including ASan/UBSan process."""
+import ctypes as C
+import math
+from pathlib import Path
+import random
+import subprocess as S
+import tempfile
+
+ROOT=Path(__file__).resolve().parents[2]
+class Big(C.Structure):
+    _fields_=[("n",C.c_size_t),("d",C.POINTER(C.c_uint32)),("neg",C.c_bool)]
+def value(a):
+    n=sum(int(a.d[i])<<(32*i) for i in range(a.n))
+    return -n if a.neg else n
+def expected(a,b):
+    q=abs(a)//abs(b)
+    if (a<0)!=(b<0): q=-q
+    return q,a-b*q,math.gcd(a,b)
+
+def main():
+    rng=random.Random(20261202)
+    cases=[]
+    boundaries=[0,1,2,2**31-1,2**31,2**32-1,2**32,2**63-1,2**63,2**64-1,2**64,2**128-1,2**256]
+    for a in boundaries:
+        for b in boundaries[1:]:
+            for sa,sb in [(1,1),(-1,1),(1,-1),(-1,-1)]: cases.append((sa*a,sb*b))
+    # Quotient estimates near a radix boundary, near-exact division, large common powers.
+    for limbs in (2,3,4,8,16,32):
+        for top in (1,2,0x7fffffff,0x80000000,0xffffffff):
+            for low in (0,1,0x7fffffff,0xffffffff):
+                b=(top<<(32*(limbs-1)))+low
+                for q in (1,2,2**32-1,2**32,2**64-1):
+                    for rem in (0,1,b-1): cases.append((b*q+rem,b))
+    for k in (0,1,31,32,63,64,127,255,1024,2048):
+        cases += [(3<<k,5<<k),(-(7<<k),21<<k),(0,1<<k)]
+    for _ in range(10000):
+        a=rng.getrandbits(rng.choice((1,31,32,33,63,64,65,127,128,256,512,1024,2048,4096)))
+        b=rng.getrandbits(rng.choice((1,31,32,33,63,64,65,127,128,256,512,1024,2048))) or 1
+        cases.append((a if rng.randrange(2) else -a,b if rng.randrange(2) else -b))
+    with tempfile.TemporaryDirectory() as td:
+        tmp=Path(td)
+        lib=tmp/"num.so"
+        S.run(["cc","-O2","-std=c11","-Wall","-Wextra","-Wpedantic","-Werror","-shared","-fPIC",
+               str(ROOT/"axiom_adapter/axiom_num.c"),"-o",str(lib)],check=True)
+        api=C.CDLL(str(lib))
+        api.axb_from_decimal.argtypes=[C.POINTER(Big),C.c_char_p,C.c_size_t]
+        api.axb_from_decimal.restype=C.c_bool
+        api.axb_divmod_trunc.argtypes=[C.POINTER(Big)]*4
+        api.axb_divmod_trunc.restype=C.c_bool
+        api.axb_gcd.argtypes=[C.POINTER(Big)]*3
+        api.axb_gcd.restype=C.c_bool
+        api.axb_free.argtypes=[C.POINTER(Big)]
+        for a,b in cases:
+            aa,bb,q,r,g=Big(),Big(),Big(),Big(),Big()
+            for out,n in ((aa,a),(bb,b)):
+                text=str(n).encode()
+                assert api.axb_from_decimal(C.byref(out),text,len(text))
+            assert api.axb_divmod_trunc(C.byref(q),C.byref(r),C.byref(aa),C.byref(bb))
+            assert api.axb_gcd(C.byref(g),C.byref(aa),C.byref(bb))
+            assert (value(q),value(r),value(g))==expected(a,b),(a,b,value(q),value(r),value(g))
+            assert (value(aa),value(bb))==(a,b)
+            assert not (q.n==0 and q.neg) and not (r.n==0 and r.neg) and not g.neg
+            for out in (aa,bb,q,r,g): api.axb_free(C.byref(out))
+        # Also validate gcd(0,0), beyond the nonzero-divisor cases.
+        z,g=Big(),Big()
+        assert api.axb_from_decimal(C.byref(z),b"0",1)
+        assert api.axb_gcd(C.byref(g),C.byref(z),C.byref(z)) and value(g)==0
+        api.axb_free(C.byref(z));api.axb_free(C.byref(g))
+        print(f"PASS: {len(cases)} signed division/GCD cases against Python, unchanged inputs; gcd(0,0)",flush=True)
+        driver=tmp/"driver.c"
+        driver.write_text(r'''
+#include "axiom_num.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+    char sa[2048],sb[2048];
+    while (scanf("%2047s %2047s",sa,sb)==2) {
+        AxBig a,b,q,r,g;
+        if (!axb_from_decimal(&a,sa,strlen(sa)) || !axb_from_decimal(&b,sb,strlen(sb))) return 2;
+        if (!axb_divmod_trunc(&q,&r,&a,&b) || !axb_gcd(&g,&a,&b)) return 2;
+        AxBig *values[]={&q,&r,&g};
+        for (size_t i=0;i<3;++i) {
+            char *text;size_t length;
+            if (!axb_to_decimal(values[i],&text,&length)) return 2;
+            printf("%.*s%c",(int)length,text,i==2?'\n':' ');
+            free(text);
+        }
+        axb_free(&a);axb_free(&b);axb_free(&q);axb_free(&r);axb_free(&g);
+    }
+    return 0;
+}
+''')
+        exe=tmp/"sanitized"
+        S.run(["cc","-O1","-g","-std=c11","-Wall","-Wextra","-Wpedantic","-Werror",
+               "-fsanitize=address,undefined","-fno-omit-frame-pointer","-fno-pie","-no-pie",
+               "-I"+str(ROOT/"axiom_adapter"),str(ROOT/"axiom_adapter/axiom_num.c"),str(driver),"-o",str(exe)],check=True)
+        checked=cases[:3000]+cases[-1000:]
+        p=S.run([str(exe)],input="".join(f"{a} {b}\n" for a,b in checked),capture_output=True,text=True,timeout=40)
+        assert p.returncode==0,(p.returncode,p.stderr)
+        assert not p.stderr,p.stderr
+        assert [tuple(map(int,line.split())) for line in p.stdout.splitlines()]==[expected(a,b) for a,b in checked]
+        print(f"PASS: {len(checked)} independent cases under ASan+UBSan",flush=True)
+if __name__=="__main__": main()

@@ -1,0 +1,49 @@
+# AXIOM test runner (docs/CI.md). Reads tools/check/manifest.txt, runs each listed program isolated
+# with run_program (no host service but its stdin and stdout), and compares its output with the
+# expected file. The first input line picks the tier: "fast", or "full" (fast + full).
+# Prints PASS / FAIL per test with the command that reproduces it, then a summary; any failure
+# ends the run with !Failed, so the host exits non-zero.
+#
+# Manifest line: tier name program stdin expected status steps cells
+#   program, stdin, expected: paths from the repository root ("-" for stdin: no input)
+#   status: what run_program must report: ok, a failure name (!Oob) or a host issue (F_RESOURCE_LIMIT)
+#   steps, cells: the test's limits (BUDGETS.md); a test that needs more fails, it never hangs.
+# Lines that are empty or start with # are ignored.
+T = {tier:Text, name:Text, program:Text, stdin:Text, expected:Text, status:Text, steps:N, cells:N}
+Tally = {pass:N, fail:N}
+
+words(l:Text) = [w | w <- split(l, ' '), len(w) > 0]
+num(w:Text) : N = dec(Dec, w) as N
+entry(l:Text) : T =
+  w = words(l);
+  need len(w) == 8 !Manifest;
+  {tier: w[0], name: w[1], program: w[2], stdin: w[3], expected: w[4], status: w[5], steps: num(w[6]), cells: num(w[7])}
+wanted(tier:Text, t:T) = t.tier == "fast" or tier == "full"
+input(p:Text) = p == "-" ? true → "" | false → @File[p]
+
+# the first line where a and b differ, numbered from 1, as text for the report
+first_diff(a:Text, b:Text) =
+  xs = split(a, '\n'); ys = split(b, '\n');
+  n = len(xs) < len(ys) ? true → len(xs) | false → len(ys);
+  ds = [i | i <- 0..n - 1, xs[i] != ys[i]];
+  len(ds) > 0 ? true → "line " ++ enc(Dec, ds[0] + 1) ++ ": got \"" ++ xs[ds[0]] ++ "\", expected \"" ++ ys[ds[0]] ++ "\""
+             | false → "got " ++ enc(Dec, len(xs)) ++ " lines, expected " ++ enc(Dec, len(ys))
+
+repro(t:T) = "axiom_adapter/axiom-host " ++ t.program ++ (t.stdin == "-" ? true → "" | false → " < " ++ t.stdin)
+
+one(s:Tally, t:T) : Tally =
+  want = @File[t.expected];
+  r = run_program(t.program, input(t.stdin), t.steps, t.cells);
+  ok = r.status == t.status and r.out == want;
+  >Out (ok ? true → "PASS " ++ t.name ++ "  (" ++ enc(Dec, r.steps) ++ " steps)\n"
+            | false → "FAIL " ++ t.name ++ "  status " ++ r.status ++ " (expected " ++ t.status ++ "), " ++ first_diff(r.out, want) ++ "\n     reproduce: " ++ repro(t) ++ "\n");
+  ok ? true → {pass: s.pass + 1, fail: s.fail} | false → {pass: s.pass, fail: s.fail + 1}
+
+main =
+  tier = @In.line;
+  need tier == "fast" or tier == "full" !Tier;
+  ts = [entry(l) | l <- split(@File["tools/check/manifest.txt"], '\n'), len(words(l)) > 0, words(l)[0][0] != '#'];
+  s = fold({pass: 0, fail: 0}, [t | t <- ts, wanted(tier, t)], one);
+  >Out tier ++ ": " ++ enc(Dec, s.pass) ++ " passed, " ++ enc(Dec, s.fail) ++ " failed\n";
+  need s.fail == 0 !Failed;
+  >Out ""

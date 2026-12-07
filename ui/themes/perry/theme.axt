@@ -1,0 +1,130 @@
+# Perry's default AXIOM theme. Raw values live only here; styles use tokens.
+# On the native Android target 1px of AXIOM's frame is 2u, and builtin.sans at 14t is 7px tall.
+theme perry.theme
+
+modes light, dark, contrast
+
+tokens
+  space   none: raw(0u)  xs: raw(2u)  s: raw(4u)  m: raw(8u)  l: raw(16u)  xl: raw(24u)
+  size    tap: raw(48u)  knob: raw(20u)  swatch: raw(40u)
+  radius  none: raw(0u)  s: raw(2u)  m: raw(4u)  pill: raw(round)
+  text    body: raw(14t)  title: raw(28t)
+  font    ui: raw(builtin.sans)
+  motion  quick: raw(160ms, ease_out)  calm: raw(400ms, ease_in_out)  blink: raw(60ms)
+  width   compact: raw(0u..599u)  regular: raw(600u..1023u)  wide: raw(1024u..)
+  color
+    surface   light: raw(oklch(0.97 0.005 250))  dark: raw(oklch(0.20 0.02 255))  contrast: raw(#000000)
+    panel     light: raw(oklch(0.92 0.01 250))   dark: raw(oklch(0.27 0.03 255))  contrast: raw(#000000)
+    ink       light: raw(oklch(0.22 0.02 255))   dark: raw(oklch(0.95 0.005 250)) contrast: raw(#ffffff)
+    muted     light: raw(oklch(0.45 0.02 255))   dark: raw(oklch(0.78 0.02 250))  contrast: raw(#ffff00)
+    accent    light: raw(oklch(0.50 0.16 255))   dark: raw(oklch(0.76 0.12 245))  contrast: raw(#ffff00)
+    on_accent light: raw(#ffffff)                dark: raw(oklch(0.18 0.03 255))  contrast: raw(#000000)
+    danger    light: raw(oklch(0.52 0.19 27))    dark: raw(oklch(0.74 0.14 27))   contrast: raw(#ff8000)
+    on_danger light: raw(#ffffff)                dark: raw(oklch(0.18 0.03 27))   contrast: raw(#000000)
+    track     light: raw(oklch(0.80 0.01 250))   dark: raw(oklch(0.40 0.02 255))  contrast: raw(#808080)
+    cold      raw(oklch(0.55 0.15 250))
+    hot       raw(oklch(0.62 0.20 30))
+
+scales
+  heat  0..100 -> color.cold .. color.hot
+
+styles
+  screen
+    fill   color.surface
+    ink    color.ink
+
+  card
+    fill   color.panel
+    ink    color.ink
+    inset  space.m
+    corner radius.m
+
+  title
+    fill   none
+    ink    color.ink
+    text   text.title
+
+  body
+    axes   tone: plain | muted
+    fill   none
+    ink    tone ? plain -> color.ink | muted -> color.muted
+    text   text.body
+
+  button
+    axes   tone: primary | ghost | danger     size: m | l
+    fill   tone ? primary -> color.accent | ghost -> none | danger -> color.danger
+    ink    tone ? primary -> color.on_accent | ghost -> color.accent | danger -> color.on_danger
+    text   size ? m -> text.body | l -> text.title
+    inset  space.l
+    corner radius.m
+    min_size size.tap
+    states
+      pressed   fill: shade(fill, -2)  ink: ink
+      focused   ring: color.ink
+      disabled  fill: fade(fill, color.surface)  ink: fade(ink, color.surface)
+      loading   from disabled  show: spinner
+
+  link extends button
+    override fill   none
+    override ink    color.accent
+    override inset  space.s
+
+  checkbox
+    axes   value: off | on
+    fill   value ? off -> color.track | on -> color.accent
+    ink    color.ink
+    mark   value ? off -> none | on -> color.on_accent
+    text   text.body
+    corner radius.s
+    min_size size.tap
+    states
+      pressed   fill: shade(fill, -2)
+      focused   ring: color.ink
+      disabled  fill: fade(fill, color.surface)  ink: fade(ink, color.surface)
+
+  switch
+    axes   value: off | on
+    fill   value ? off -> color.track | on -> color.accent
+    ink    color.ink
+    mark   value ? off -> color.ink | on -> color.on_accent
+    text   text.body
+    corner radius.pill
+    min_size size.tap
+    states
+      pressed   fill: shade(fill, -2)
+      focused   ring: color.ink
+      disabled  fill: fade(fill, color.surface)  ink: fade(ink, color.surface)
+
+  slider
+    fill   color.track
+    ink    color.ink
+    mark   color.accent
+    text   text.body
+    corner radius.s
+    min_size size.tap
+    states
+      pressed   ring: color.accent
+      focused   ring: color.ink
+      disabled  mark: fade(mark, color.surface)  ink: fade(ink, color.surface)
+
+  swatch
+    fill   color.track
+    ink    color.ink
+    text   text.body
+    min_size size.swatch
+    corner radius.s
+
+defaults
+  Panel    -> card
+  Text     -> body(tone: plain)
+  Button   -> button(tone: primary, size: m)
+  Checkbox -> checkbox
+  Switch   -> switch
+  Slider   -> slider
+  Box      -> swatch
+
+transitions
+  button.pressed    duration: motion.calm   reduced: instant
+  checkbox.pressed  duration: motion.quick  reduced: instant
+  switch.pressed    duration: motion.quick  reduced: motion.blink
+  slider.pressed    duration: motion.quick  reduced: instant

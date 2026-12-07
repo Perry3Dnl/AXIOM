@@ -1,0 +1,257 @@
+"""axs (the AXIOM-written compiler, core/native/self/axs.axc) against the interpreter.
+
+axs itself is AXIOM: compiler/axc.py turns it into engine bytecode once, and the engine (axiom-host)
+runs it. For every test program, axs writes an AArch64 Linux executable, which runs natively on
+ARM64 or under qemu-aarch64 elsewhere. The interpreter runs the same program as the reference. Rule:
+- native exit 0: the interpreter succeeded with exactly the same output;
+- native exit 1 (an AXIOM failure): the interpreter failed too, with the same output before it;
+- native exit 3 (exact result beyond 64 bits, or the native stack): allowed, never a wrong number;
+- axs refuses the program (a message with line:column): allowed only where the test says so.
+Then the fixed point: the engine runs axs on its own source (axs1), axs1 compiles axs.axc (axs2), axs2
+compiles it again (axs3); axs1, axs2 and axs3 must be the same bytes, and the native axs must write the
+same executable as the engine-run axs for every test program.
+Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S]
+This harness only drives processes and compares; no Python or C takes part in compiling.
+"""
+import os
+from pathlib import Path
+import platform
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+AXC = ROOT / 'compiler' / 'axc.py'
+failures = []
+
+
+def check(name, ok, detail=''):
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + ('' if ok else f': {detail}'))
+    if not ok:
+        failures.append(name)
+
+
+def runner():
+    if platform.machine() in ('aarch64', 'arm64'):
+        return []
+    q = shutil.which('qemu-aarch64')
+    if not q:
+        sys.exit('needs ARM64 or qemu-aarch64 (apt install qemu-user)')
+    return [q]
+
+
+def axc(src, out):
+    r = subprocess.run([sys.executable, str(AXC), str(src), '-o', str(out)], capture_output=True, text=True)
+    return r.returncode == 0, r.stderr
+
+
+def axs(cmd, src, out, cwd=None):
+    r = subprocess.run(cmd, input=f'{src}\n{out}\n', capture_output=True, text=True, timeout=600, cwd=cwd)
+    return r.returncode == 0 and out.exists(), r.stdout + r.stderr
+
+
+SUPPORT = '''
+gcd(a:N, b:N) = b ? 0 -> a | m -> gcd(m, a % m)
+fact(n:N) : N = n ? 0 -> 1 | k -> k * fact(k - 1)
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+sign(x:I) = x < 0 ? true -> 0 - 1 | false -> (x == 0 ? true -> 0 | false -> 1)
+ev(n:N) : B = n ? 0 -> true | k -> od(k - 1)
+od(n:N) : B = n ? 0 -> false | k -> ev(k - 1)
+collatz(n:N, steps:N) : N = n <= 1 or steps == 0 ? true -> 0 | false -> 1 + collatz((n % 2 == 0 ? true -> n // 2 | false -> 3 * n + 1), steps - 1)
+small(x:U8) = x + 1
+lim(x:I) = (need x >= 0 !Range; need x < 100 !Range; x * x)
+depth(n:N) : N = n ? 0 -> 0 | k -> 1 + depth(k - 1)
+blk(a:I) = (b = a * 2; c = (d = b + 1; d * d); c - b)
+'''
+
+# (name, main body, expected native outcome: 0 ok, 1 failure, 3 beyond, 'reject', or None = as the interpreter)
+FEATURES = '''
+P = {x:I, y:I}
+T = {k:N, s:N, name:Text}
+padd(a:P, b:P) = {x: a.x + b.x, y: a.y + b.y}
+oddsq(xs:Seq[I]) = [v * v | v <- xs, v % 2 == 1]
+tri(n:N) = fold(0, 1..n, (a, k) -> a + k)
+lastv(xs:Seq[I]) = need len(xs) >= 1 !Empty; xs[len(xs) - 1]
+mk(i:N) = {k: i, s: i * i, name: "n" ++ enc(Dec, i)}
+cls(t:Text) = t ? "a" -> 1 | "bb" -> 2 | _ -> 3
+'''
+
+# (name, main body, expected native outcome: 0 ok, 1 failure, 3 beyond, 'reject', or None = as the
+# interpreter, stdin). Integers are 63-bit natively: -2^62 .. 2^62-1.
+TARGETED = [
+    ('gcd', '>Out enc(Dec, gcd(48, 18)) ++ "\\n"', 0),
+    ('fact-20', '>Out enc(Dec, fact(20)) ++ "\\n"', 0),
+    ('fact-21-beyond', '>Out enc(Dec, fact(21)) ++ "\\n"', 3),
+    ('fib', '>Out enc(Dec, fib(20)) ++ "\\n"', 0),
+    ('euclid', '>Out enc(Dec, -7 // 2) ++ " " ++ enc(Dec, -7 % 2) ++ " " ++ enc(Dec, 7 // -2) ++ " " ++ enc(Dec, 7 % -2) ++ " " ++ enc(Dec, -7 // -2) ++ " " ++ enc(Dec, -7 % -2) ++ "\\n"', 0),
+    ('div0', '>Out "a\\n"; >Out enc(Dec, 7 // (3 - 3)) ++ "\\n"', 1),
+    ('min-div-minus-one', '>Out enc(Dec, (-4611686018427387903 - 1) // -1) ++ "\\n"', 3),
+    ('min-literal', '>Out enc(Dec, -4611686018427387903 - 1) ++ " " ++ enc(Dec, -4611686018427387904) ++ "\\n"', 0),
+    ('max-plus-one', '>Out enc(Dec, 4611686018427387903 + 1) ++ "\\n"', 3),
+    ('neg-min', '>Out enc(Dec, 0 - (-4611686018427387903 - 1)) ++ "\\n"', 3),
+    ('mul-overflow', '>Out enc(Dec, 2147483648 * 2147483648) ++ "\\n"', 3),
+    ('mul-edge', '>Out enc(Dec, 2147483647 * 2147483647) ++ " " ++ enc(Dec, -2305843009213693952 * 2) ++ "\\n"', 0),
+    ('bools', '>Out enc(BoolText, 3 < 4 and not (2 > 5)) ++ " " ++ enc(BoolText, false or 1 == 2) ++ " " ++ enc(BoolText, ev(10)) ++ enc(BoolText, od(7)) ++ "\\n"', 0),
+    ('short-circuit', '>Out enc(BoolText, false and 1 // 0 == 1) ++ " " ++ enc(BoolText, true or 1 // 0 == 1) ++ "\\n"', 0),
+    ('bitwise', '>Out enc(Dec, band(12, 10)) ++ " " ++ enc(Dec, bor(12, 10)) ++ " " ++ enc(Dec, xor(12, 10)) ++ " " ++ enc(Dec, band(-1, 77)) ++ " " ++ enc(Dec, xor(5, -1)) ++ "\\n"', 0),
+    ('match-literals', '>Out enc(Dec, sign(-9)) ++ enc(Dec, sign(0)) ++ enc(Dec, sign(12)) ++ "\\n"', 0),
+    ('need-fails', '>Out enc(Dec, lim(9)) ++ "\\n"; >Out enc(Dec, lim(100)) ++ "\\n"', 1),
+    ('as-n-fails', '>Out enc(Dec, (3 - 5) as N) ++ "\\n"', None),
+    ('u8-param', '>Out enc(Dec, small(255 as U8)) ++ "\\n"', 0),
+    ('collatz', '>Out enc(Dec, collatz(27, 1000)) ++ "\\n"', 0),
+    ('deep-recursion', '>Out enc(Dec, depth(2000)) ++ "\\n"', 0),
+    ('blocks', '>Out enc(Dec, blk(5)) ++ "\\n"', 0),
+    ('bindings', 'a = 6; b = a * 7; >Out enc(Dec, b) ++ "\\n"; c = b - 2; >Out enc(Dec, c) ++ "\\n"', 0),
+    ('text-only', '>Out "plain \\"quoted\\" \\\\ tab\\tend\\n"', 0),
+    ('records', 'p = padd({x: 1, y: 2}, {x: 10, y: 20}); >Out enc(Dec, p.x) ++ "," ++ enc(Dec, p.y) ++ enc(BoolText, p == {x: 11, y: 22}) ++ "\\n"', 0),
+    ('sequences', 'xs = [1, 2, 3, 4, 5]; ys = oddsq(xs) ++ [100]; >Out enc(Dec, len(ys)) ++ " " ++ enc(Dec, ys[2]) ++ " " ++ enc(Dec, ys[3]) ++ enc(BoolText, slice(xs, 1, 3) == [2, 3]) ++ "\\n"', 0),
+    ('loops', 'zs = scan(0, [1, 2, 3, 4, 5], (a, v) -> a + v); u = until(i -> i * i > 1000, i -> i + 1, 0, 100); g = grow(s -> len(s) >= 10, s -> lastv(s) * 2, [1], 20); >Out enc(Dec, tri(100)) ++ " " ++ enc(Dec, zs[5]) ++ " " ++ enc(Dec, u) ++ " " ++ enc(Dec, g[9]) ++ "\\n"', 0),
+    ('scatter', 'h = scatter([0 | i <- 0..9], [3, 5, 3, 7], (t, x) -> [x], (v, x) -> v + 1); >Out enc(Dec, h[3]) ++ enc(Dec, h[5]) ++ enc(Dec, h[0]) ++ "\\n"', 0),
+    ('records-in-lists', 'ts = [mk(i) | i <- 0..5]; nested = [[1, 2], [3], []]; >Out ts[3].name ++ " " ++ enc(Dec, ts[4].s) ++ " " ++ enc(Dec, len(nested[0] ++ nested[1] ++ nested[2])) ++ "\\n"', 0),
+    ('text', 't = "h\u00e9llo" ++ " world"; bs = enc(Utf8, "AZ"); >Out t ++ " " ++ enc(Dec, len(enc(Utf8, t))) ++ " " ++ enc(Dec, bs[0]) ++ dec(Utf8, enc(Utf8, "hi")) ++ enc(Dec, cls("a")) ++ enc(Dec, cls("bb")) ++ enc(Dec, cls("zz")) ++ enc(Dec, dec(Dec, "12345") + 1) ++ "\\n"', 0),
+    ('index-oob', 'xs = [1, 2]; >Out "a\\n"; >Out enc(Dec, xs[7]) ++ "\\n"', 1),
+    ('stdin-and-files', 'line = @In.line; >Out "got " ++ line ++ "\\n"; >File["out.txt"] "file body\\n" ++ line; back = @File["out.txt"]; >Out back ++ "|" ++ enc(Dec, len(enc(Utf8, back))) ++ "\\n"', 0, 'hello\\n'),
+    ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
+    ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
+]
+
+
+def gen_expr(rng, depth, names, callables):
+    if depth <= 0 or rng.random() < 0.2:
+        r = rng.random()
+        if r < 0.45:
+            return rng.choice(names)
+        if r < 0.8:
+            return str(rng.choice([0, 1, 2, 3, 7, 100, -1, -5, 255, 65536]))
+        v = rng.choice([1 << 31, 1 << 32, (1 << 61) - 1, 1 << 61, (1 << 62) - 1, 2147483647])
+        return str(v) if rng.random() < 0.6 else f'(0 - {v})'
+    sub = lambda: gen_expr(rng, depth - 1, names, callables)
+    r = rng.random()
+    if r < 0.40:
+        return f'({sub()} {rng.choice(["+", "-", "*", "//", "%"])} {sub()})'
+    if r < 0.52:
+        return f'{rng.choice(["band", "bor", "xor"])}({sub()}, {sub()})'
+    if r < 0.70:
+        c = f'{sub()} {rng.choice(["<", "<=", "==", "!=", ">", ">="])} {sub()}'
+        return f'({c} ? true -> {sub()} | false -> {sub()})'
+    if r < 0.80 and callables:
+        name, k = rng.choice(callables)
+        return f'{name}(' + ', '.join(sub() for _ in range(k)) + ')'
+    if r < 0.86:
+        return f'(need {sub()} >= 0 - 1000 !Range; {sub()})'
+    if r < 0.92:
+        return f'(t = {sub()}; t * 2 - {sub()})'
+    if r < 0.96:
+        return f'({sub()} ? 0 -> {sub()} | 1 -> {sub()} | v -> v + {sub()})'
+    return f'(0 - {sub()})'
+
+
+def gen_program(rng):
+    defs, callables = [], []
+    for k in range(rng.randrange(2, 6)):
+        n = rng.randrange(1, 4)
+        names = [f'p{i}' for i in range(n)]
+        defs.append(f'f{k}(' + ', '.join(f'{p}:I' for p in names) + ') = ' + gen_expr(rng, 4, names, callables))
+        callables.append((f'f{k}', n))
+    outs = []
+    for _ in range(3):
+        name, n = rng.choice(callables)
+        args = ', '.join(str(rng.choice([0, 1, 2, 5, -3, 100, 65536, -(1 << 40)])) for _ in range(n))
+        outs.append(f'>Out enc(Dec, {name}({args})) ++ "\\n"')
+    return '\n'.join(defs) + '\nmain =\n  ' + ';\n  '.join(outs) + '\n'
+
+
+def main():
+    args = sys.argv[1:]
+    host = str(ROOT / 'axiom_adapter' / 'axiom-host')
+    fuzz, seed = 60, 1
+    i = 0
+    while i < len(args):
+        if args[i] == '--fuzz':
+            fuzz = int(args[i + 1]); i += 2
+        elif args[i] == '--seed':
+            seed = int(args[i + 1]); i += 2
+        else:
+            host = str(Path(args[i]).resolve()); i += 1
+    run = runner()
+    work = Path(tempfile.mkdtemp(prefix='axs-'))
+    prog = work / 'axs.axiom'
+    ok, err = axc(HERE / 'axs.axc', prog)
+    if not ok:
+        sys.exit(f'axs.axc does not compile: {err}')
+    engine_axs = [host, str(prog)]
+
+    # The fixed point: axs1 (written by axs on the engine), axs2 (by axs1), axs3 (by axs2).
+    stages = [engine_axs]
+    for k in (1, 2, 3):
+        out = work / f'axs{k}.elf'
+        built, msg = axs(stages[-1], HERE / 'axs.axc', out)
+        check(f'fixed-point-axs{k}', built, msg.strip())
+        if not built:
+            break
+        out.chmod(0o755)
+        stages.append(run + [str(out)])
+    if len(stages) == 4:
+        b = [(work / f'axs{k}.elf').read_bytes() for k in (1, 2, 3)]
+        check('fixed-point-identical', b[0] == b[1] == b[2], f'sizes {[len(x) for x in b]}')
+    native_axs = stages[-1] if len(stages) == 4 else None
+
+    def one(name, src, expect, stdin=b''):
+        s = work / f'{name}.axc'
+        s.write_text(src, encoding='utf-8')
+        ref = work / f'{name}.axiom'
+        ok, err = axc(s, ref)
+        if not ok:
+            check(name, False, f'interpreter compiler refused it: {err.strip()}')
+            return 'error'
+        (work / 'out.txt').unlink(missing_ok=True)
+        r = subprocess.run([host, str(ref)], input=stdin, capture_output=True, timeout=600, cwd=work)
+        elf = work / f'{name}.elf'
+        built, msg = axs(engine_axs, s, elf)
+        if native_axs:
+            nelf = work / f'{name}.native.elf'
+            nbuilt, nmsg = axs(native_axs, s, nelf)
+            same = nbuilt == built and (not built or nelf.read_bytes() == elf.read_bytes())
+            check(f'{name} (native axs writes the same bytes)', same, f'engine: {msg.strip()} native: {nmsg.strip()}')
+        if not built:
+            check(name, expect == 'reject' or expect == 'fuzz', f'axs refused it: {msg.strip()}')
+            return 'reject'
+        if expect == 'reject':
+            check(name, False, 'axs compiled a program it should refuse')
+            return 'error'
+        elf.chmod(0o755)
+        (work / 'out.txt').unlink(missing_ok=True)
+        n = subprocess.run(run + [str(elf)], input=stdin, capture_output=True, timeout=600, cwd=work)
+        code = n.returncode
+        if code == 0:
+            good = r.returncode == 0 and n.stdout == r.stdout
+        elif code == 1:
+            good = r.returncode != 0 and r.stdout.startswith(n.stdout)
+        elif code == 3:
+            good = r.stdout.startswith(n.stdout)
+        else:
+            good = False
+        if expect not in (None, 'fuzz') and code != expect:
+            good = False
+        check(name, good, f'native exit {code} stdout {n.stdout[:200]!r}; interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
+        return code
+
+    for t in TARGETED:
+        name, body, expect = t[:3]
+        stdin = t[3].encode() if len(t) > 3 else b''
+        one(name, SUPPORT + FEATURES + 'main =\n  ' + body + '\n', expect, stdin)
+    rng = random.Random(seed)
+    counts = {}
+    for k in range(fuzz):
+        out = one(f'fuzz-{seed}-{k}', gen_program(rng), 'fuzz')
+        counts[out] = counts.get(out, 0) + 1
+    print(f'fuzz outcomes (native exit code or reject): {counts}')
+    print(f'{len(failures)} failure(s)' if failures else 'all passed')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

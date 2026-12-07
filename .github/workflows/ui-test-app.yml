@@ -1,0 +1,140 @@
+name: AXIOM UI test app
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'ui/axui/**'
+      - 'ui/apps/**'
+      - 'ui/themes/**'
+      - 'core/native/android/**'
+      - 'ui/platforms/android-native/package.sh'
+      - '.github/workflows/ui-test-app.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: replace the public preview release with this run's APK
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ui-test-app-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
+  cancel-in-progress: true
+jobs:
+  host:
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: UI compiler checks, then the emitted ARM64 code in Unicorn
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          timeout 600 python3 -m unittest discover -s ui/axui/tests -v
+          python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
+          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
+  app:
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: UI compiler checks, then the emitted ARM64 code in Unicorn
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          timeout 600 python3 -m unittest discover -s ui/axui/tests -v
+          python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
+          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ui-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-ui-test.apk ui-ci.jks ui/apps/android/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-ui-test.apk
+          sha256sum axiom-ui-test.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-ui-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-ui-android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-ui --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-ui.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > ui-emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82
+              exit 0
+            fi
+            sleep 2
+          done
+          cat ui-emulator.log
+          exit 1
+      - name: Tap through the app on Android
+        timeout-minutes: 8
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-ui-test.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.ui.testapp/android.app.NativeActivity || echo 'am start did not complete'
+          timeout 400 python3 ui/apps/android/check_ui_test.py
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > ui-logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' ui-logcat.txt | tail -200 || true
+          timeout 10 adb exec-out screencap -p > ui-final.png || true
+      - uses: actions/upload-artifact@v4
+        if: failure() || github.event_name == 'workflow_dispatch'
+        with:
+          name: axiom-ui-test-app
+          retention-days: 2
+          path: |
+            axiom-ui-test.apk
+            ui-test-*.png
+            ui-test-report.txt
+            ui-test-unicorn/*.png
+            ui-logcat.txt
+            ui-final.png
+            ui-emulator.log
+  publish:
+    # A direct download of the exact APK that just passed the emulator checks (own tag; the UI Lab keeps its own).
+    needs: app
+    # Public preview release: only from a dispatch with publish ticked.
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-ui-test-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-ui-test-app
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-ui-test.apk release/AXIOM-UI-Test.apk
+          (cd release && sha256sum AXIOM-UI-Test.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM UI test app, developer preview. Written in AXIOM's UI language (ui/apps/perry/ui_test.axu) with the theme perry.theme, checked by the UI compiler (contrast, tap size, labels, layout at every width 320u-1440u and font scale up to 2.0), then compiled to ARM64 machine code. No interpreter, no app Java or C, no CSS.
+
+          Install AXIOM-UI-Test.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM UI Test" before installing a newer build.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-UI-Test.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM UI test app preview" --prerelease --notes-file release/NOTES.md

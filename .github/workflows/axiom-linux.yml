@@ -22,7 +22,7 @@ jobs:
         run: |
           H="$PWD/axiom_adapter/axiom-host"
           for t in run_module_tests test_modules_v2 test_amend test_annex test_bitlen test_bitwise test_budget test_context \
-                   test_describe test_file_read test_flow test_ginor test_grow test_offers test_powmod test_prune \
+                   test_axfacts test_describe test_file_read test_flow test_ginor test_grow test_isqrt test_offers test_powmod test_prune \
                    test_rangefacts test_scan test_settle test_sudoku test_trace native_smoke test_diagnostics; do
             echo "::group::$t"; env -u DISPLAY python3 "compiler/tests/$t.py" "$H"; echo "::endgroup::"
           done

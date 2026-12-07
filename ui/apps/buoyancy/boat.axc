@@ -1,0 +1,161 @@
+# AXIOM Buoyancy Lab: interactive 2D fixed-point displacement preview.
+# 512 x 896 framebuffer. Coordinates are pixels; vertical dynamics use 1/256 px.
+# Independent of the DDDB particle benchmark: hydrostatic strip approximation.
+clamp(v:I,lo:I,hi:I) = v<lo ? true -> lo | false -> (v>hi ? true -> hi | false -> v)
+absval(v:I) = v<0 ? true -> 0-v | false -> v
+sdiv(v:I,d:I) = v<0 ? true -> 0-((0-v)//d) | false -> v//d
+rgba(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+# 320 half-pixel hull strips; area remains in pixel squared units.
+depth(i:I) = 30+(80-absval(i-80))*44//80
+depth_half(i:I) = 30+(160-absval(i-160))*44//160
+surface() = 448
+displacement(y:I) =
+  fold(0,0..319,(a,i) -> a+clamp(y+depth_half(i)-surface(),0,depth_half(i)))//2
+# Weight is the target displaced area. Net acceleration follows displaced area
+# and linear drag. Fixed-point, symplectic Euler, one step per 60 Hz frame.
+physics() =
+  y = native_get(1);
+  v = native_get(2);
+  submerged = displacement(y//256);
+  a = native_set(6,submerged);
+  held = native_get(3);
+  step = held==0 ? true -> (
+    acc = clamp(85-sdiv(submerged*85,4200)-sdiv(v,18),0-160,160);
+    nv = clamp(v+acc,0-3072,3072);
+    ny = clamp(y+nv,110*256,760*256);
+    b = native_set(1,ny);
+    c = native_set(2,ny==y+nv ? true -> nv | false -> 0);
+    0
+  ) | false -> 0;
+  0
+# One additional rigid log. Its angle is sampled from a clock-seeded PRNG;
+# eight integer unit-vector approximations, modulo 180 degrees.
+cosine(a:I) = a ? 0 -> 256 | 1 -> 237 | 2 -> 181 | 3 -> 98 | 4 -> 0 | 5 -> 0-98 | 6 -> 0-181 | _ -> 0-237
+sine(a:I) = a ? 0 -> 0 | 1 -> 98 | 2 -> 181 | 3 -> 237 | 4 -> 256 | 5 -> 237 | 6 -> 181 | _ -> 98
+log_x(i:I,a:I) = sdiv((i%32*4-62)*cosine(a)-(i//32*4-14)*sine(a),256)
+log_y(i:I,a:I) = sdiv((i%32*4-62)*sine(a)+(i//32*4-14)*cosine(a),256)
+log_wet(y:I,a:I) = fold(0,0..255,(n,i) -> n+(y+log_y(i,a)>=surface() ? true -> 1 | false -> 0))
+spawn_log() =
+  seed=(native_get(23)*1664525+native_us()%4294967296+1013904223)%4294967296;
+  a=native_set(23,seed);
+  b=native_set(16,1);
+  c=native_set(17,100+seed%312);
+  d=native_set(18,170*256);
+  e=native_set(19,0);
+  f=native_set(20,(seed//65536)%8);
+  0
+log_step() =
+  native_get(16)==1 ? true -> (
+    y=native_get(18); v=native_get(19);
+    wet=log_wet(y//256,native_get(20));
+    acc=clamp(85-wet*85//112-sdiv(v,18),0-160,160);
+    nv=clamp(v+acc,0-3072,3072);
+    ny=clamp(y+nv,170*256,730*256);
+    a=native_set(18,ny);
+    b=native_set(19,ny==y+nv ? true -> nv | false -> 0);
+    c=native_set(21,wet);
+    0
+  ) | false -> 0
+draw_log() =
+  native_get(16)==1 ? true -> (
+    x=native_get(17); y=native_get(18)//256; a=native_get(20);
+    fold(0,0..255,(_,i) -> native_fill(x+log_x(i,a),y+log_y(i,a),3,3,rgba(244,178,91)))
+  ) | false -> 0
+ui_init() =
+  a=native_set(0,176);
+  b=native_set(1,420*256);
+  c=native_set(2,0);
+  0
+ui_touch(x:I,y:I,phase:I) =
+  bx=native_get(0); boat_y=native_get(1)//256;
+  spawn=phase==0 and x>=336 and x<500 and y>=8 and y<44 ? true -> spawn_log() | false -> 0;
+  down=phase==0 ? true -> (
+    hit=y>=88 and x>=bx-10 and x<=bx+170 and y>=boat_y-100 and y<=boat_y+84;
+    a=native_set(3,hit ? true -> 1 | false -> 0);
+    b=native_set(11,x-bx);
+    c=native_set(12,y-boat_y);
+    d=native_set(2,0);
+    0
+  ) | false -> 0;
+  move=(phase==2 or phase==1) and native_get(3)==1 ? true -> (
+    a=native_set(0,clamp(x-native_get(11),8,344));
+    b=native_set(1,clamp(y-native_get(12),110,760)*256);
+    0
+  ) | false -> 0;
+  release=phase==1 or phase==3 ? true -> native_set(3,0) | false -> 0;
+  0
+# Tiny native glyphs, scaled to readable high-resolution labels.
+glyph(c:I) = c ?
+  48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
+  51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
+  54 -> 15621129262 | 55 -> 2216829471 | 56 -> 15621113390 |
+  57 -> 15587034670 | 65 -> 18842895918 | 66 -> 16694887983 |
+  67 -> 15603893806 | 68 -> 16694953519 | 71 -> 15621588526 | 69 -> 33321092159 | 70 -> 1108837439 |
+  72 -> 18842895921 | 73 -> 15170932878 | 76 -> 33320633377 |
+  77 -> 18842572657 | 78 -> 19119394417 | 79 -> 15621211694 |
+  80 -> 1108854319 | 82 -> 18561353263 | 83 -> 16660235326 |
+  84 -> 4433514655 | 85 -> 15621211697 | 86 -> 4648912433 |
+  88 -> 18834663985 | _ -> 0
+letter(c:I,x:I,y:I,s:I,col:I) =
+  mask=glyph(c);
+  fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
+    true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
+num(n:I,x:I,y:I) =
+  v=clamp(n,0,99999);
+  fold(0,0..4,(_,i) -> (
+    d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
+    letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
+draw_boat(x:I,y:I) =
+  hull=fold(0,0..159,(_,i) -> (
+    h=depth(i);
+    a=native_fill(x+i,y,1,h,rgba(211,95,52));
+    b=native_fill(x+i,y+h-8,1,8,rgba(117,46,37));
+    0));
+  solid=fold(0,0..319,(_,i) -> (
+    col=i%80*2; row=i//80;
+    native_fill(x+col,y+row*depth(col)//4,2,2,rgba(255,215,132))));
+  deck=native_fill(x,y-5,160,8,rgba(243,223,174));
+  cabin=native_fill(x+48,y-42,66,37,rgba(240,239,222));
+  glass=native_fill(x+57,y-35,46,18,rgba(43,83,111));
+  roof=native_fill(x+42,y-48,78,7,rgba(216,79,53));
+  mast=native_fill(x+80,y-91,4,43,rgba(232,224,190));
+  flag=native_fill(x+84,y-90,26,13,rgba(244,147,55));
+  0
+ui_frame() =
+  start=native_us();
+  p=physics();
+  lp=log_step();
+  end=native_us();
+  bg=native_clear(rgba(18,30,48));
+  sky=fold(0,0..27,(_,i) -> native_fill(0,88+i*12,512,12,rgba(32+i*3,62+i*4,96+i*4)));
+  sea=fold(0,0..29,(_,i) -> native_fill(0,448+i*12,512,12,rgba(18,92-i*2,139-i*2)));
+  line=native_fill(0,448,512,2,rgba(99,216,231));
+  air=fold(0,0..1199,(_,i) -> (
+    px=5+(i%40)*12+(i//40)%3; py=94+(i//40)*11;
+    native_fill(px,py,2,2,rgba(170,202,225))));
+  dots=fold(0,0..2399,(_,i) -> (
+    px=5+(i%60)*8; py=452+(i//60)*8;
+    native_fill(px,py,2,2,rgba(81,200,237))));
+  boat=draw_boat(native_get(0),native_get(1)//256);
+  log_draw=draw_log();
+  head=native_fill(0,0,512,88,rgba(13,23,37));
+  a=letter(65,18,14,4,4294967295); b=letter(88,42,14,4,4294967295);
+  c=letter(73,66,14,4,4294967295); d=letter(79,90,14,4,4294967295);
+  e=letter(77,114,14,4,4294967295);
+  f=letter(66,170,14,4,4294967295); g=letter(79,194,14,4,4294967295);
+  h=letter(65,218,14,4,4294967295); j=letter(84,242,14,4,4294967295);
+  button=native_fill(336,8,164,36,rgba(39,112,104));
+  l0=letter(65,345,15,3,4294967295); l1=letter(68,363,15,3,4294967295);
+  l2=letter(68,381,15,3,4294967295); l3=letter(76,417,15,3,4294967295);
+  l4=letter(79,435,15,3,4294967295); l5=letter(71,453,15,3,4294967295);
+  fp=letter(70,18,52,3,4294967295);
+  fps=num(native_get(13),40,52);
+  us=letter(85,160,52,3,4294967295);
+  time=num(end-start,184,52);
+  footer=native_fill(0,808,512,88,rgba(13,23,37));
+  label=letter(65,18,826,3,4294967295);
+  area=num(native_get(6),40,826);
+  bar=native_fill(158,826,330,21,rgba(43,61,79));
+  fill=native_fill(158,826,clamp(native_get(6)*330//12000,0,330),21,rgba(61,205,186));
+  marker=native_fill(158+4200*330//12000,823,3,27,4294967295);
+  0

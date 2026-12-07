@@ -2,6 +2,7 @@
 
 Optional UI project component, separate from [core](../core/README.md).
 
+- [axui/](axui/README.md): the UI compiler: themes, layout, checks and the native emitter; [apps/perry/ui_test.axu](apps/perry/ui_test.axu) is the UI test app.
 - [RENDERING.md](RENDERING.md): current direction—layout, pixels, text and hit testing implemented in AXIOM.
 - [renderer/](renderer/README.md): first AXIOM software-rasterisation proof (connected to Android through the pixel display profile).
 - [SPEC.md](SPEC.md): draft portable snapshot/event contract.

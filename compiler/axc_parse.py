@@ -428,9 +428,12 @@ class Parser:
                          f"(the compiler prints the exact line with its pin)")
             if self.at('('):
                 if v in ('enc', 'dec'):
-                    self.take('('); rep = self.take(kind='name')[1]; self.take(',')
+                    self.take('('); rep = self.take(kind='name')[1]; target = None
+                    if self.at('['):                      # dec(Json[T], t): the domain JSON is read into
+                        self.take('['); target = self.type_(); self.take(']')
+                    self.take(',')
                     a = self.expr(); self.take(')')
-                    return Node(v, pos, rep=rep, a=a)
+                    return Node(v, pos, rep=rep, a=a, target=target)
                 return Node('call', pos, fn=v, args=self.args())
             return Node('name', pos, name=v)
         self.err(f"expected an expression, found {v or 'end of file'!r}")

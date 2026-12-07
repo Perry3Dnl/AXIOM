@@ -5,7 +5,7 @@ Host tooling: it analyses (domains, failures, effects, facts) and translates; it
 programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--path=DIR] | axc.py --interface module.axc|NAME | axc.py --modules
 Modules (use / export, manual §14) are linked statically by axc_modules.py before analysis.
 """
-import sys, os
+import sys, os, re
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from axc_parse import parse_module, Node, CompileError
@@ -248,7 +248,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS
 
 def uv(n):
     out = bytearray()
@@ -438,6 +438,9 @@ class Compiler:
         if sp is None:
             sp = self.specs[key] = Spec(len(self.funcs)); self.funcs.append(None); self.order.append(key)
             sp.busy = False
+            # A declared result domain is the assumption a recursive call starts from (instead of
+            # Never); check_signature then proves the body stays within it, so the assumption holds.
+            if d.ann is not None: sp.result = self.tyann(d.ann, d.pos)
         if sp.done or sp.busy: return sp, pts
         sp.busy = True
         summary = lambda: (sp.result, sp.F, sp.E, tuple((n, tuple(g.key() for g in ge), tuple(x.key() for x in ne)) for n, ge, ne in sp.pre))
@@ -621,6 +624,9 @@ class Compiler:
         if k == 'call' and e.fn == 'bitlen' and len(e.args) == 1:   # its own atom; bounds in b_bitlen
             a = self.lin(e.args[0], sc)
             return atom(('bitlen', a.key())) if a is not None else None
+        if k == 'call' and e.fn == 'isqrt' and len(e.args) == 1:    # its own atom; bounds in b_isqrt
+            a = self.lin(e.args[0], sc)
+            return atom(('isqrt', a.key())) if a is not None else None
         if k == 'call' and e.fn in BITOPS and len(e.args) == 2:   # band/bor/xor/shl/shr as their own atom; bounds in bitop()
             a, b = self.lin(e.args[0], sc), self.lin(e.args[1], sc)
             return atom((e.fn, a.key(), b.key())) if a is not None and b is not None else None
@@ -883,9 +889,43 @@ class Compiler:
         if isinstance(t, tuple) and t[0] == 'Seq': return '[' + self.json_desc(t[1], pos) + ']'
         if isinstance(t, tuple) and t[0] == 'Rec': return '{' + ','.join(f"{n}:{self.json_desc(x, pos)}" for n, x in t[1]) + '}'
         self.err(pos, f"{show(t)} has no JSON form")
+    def json_read_desc(self, t, pos):
+        """Descriptor for dec(Json[T], …): like json_desc, but N, U8 and I are told apart (the engine checks them)."""
+        if t == TEXT: return 't'
+        if t in ('N', 'U8', 'I'): return {'N': 'N', 'U8': 'u', 'I': 'i'}[t]
+        if t == 'Q': return 'q'
+        if t == 'B': return 'b'
+        if t == 'Ch': return 'c'
+        if isinstance(t, tuple) and t[0] == 'Seq' and t[1] != 'Any': return '[' + self.json_read_desc(t[1], pos) + ']'
+        if isinstance(t, tuple) and t[0] == 'Rec': return '{' + ','.join(f"{n}:{self.json_read_desc(x, pos)}" for n, x in t[1]) + '}'
+        self.err(pos, f"dec(Json[…]) cannot read into {show(t)} (domains: N, I, U8, Q, B, Ch, Text, Seq[…], records)")
+    def json_target(self, ann, pos):
+        """The domain of dec(Json[T], …) and its descriptor. Inside T, the name Json stands for any JSON
+        value kept as its own text (domain Text, descriptor J): a part whose shape varies, read later."""
+        if ann[0] == 'RecT':
+            parts = sorted((n, self.json_target(x, pos)) for n, x in ann[1])
+            if len({n for n, _ in parts}) != len(parts): self.err(pos, "a record domain names a field twice")
+            return (('Rec', tuple((n, tx) for n, (tx, _) in parts)),
+                    '{' + ','.join(f"{n}:{d}" for n, (_, d) in parts) + '}')
+        if ann[0] == 'SeqT' and ann[1] == 'Seq':
+            tx, d = self.json_target(ann[2], pos)
+            return ('Seq', tx), '[' + d + ']'
+        if ann[0] != 'SeqT' and ann[1] == 'Json': return TEXT, 'J'
+        if ann[0] != 'SeqT' and ann[1] in self.aliases: return self.json_target(self.aliases[ann[1]], pos)
+        t = self.tyann(ann, pos)
+        return t, self.json_read_desc(t, pos)
     def x_enc(self, e, sc, is_dec=False):
+        if getattr(e, 'target', None) is not None and not (is_dec and e.rep == 'Json'):
+            self.err(e.pos, "only dec(Json[T], …) takes a domain in brackets")
         if e.rep == 'Json':
-            if is_dec: self.err(e.pos, "dec(Json, …) is not available yet (reading JSON back needs a target domain)")
+            if is_dec:
+                if e.target is None:
+                    self.err(e.pos, "dec(Json, …) needs the domain to read into: dec(Json[{name: Text, n: N}], text)")
+                t, desc = self.json_target(e.target, e.pos)
+                a = self.expr(e.a, sc)
+                if a.t != TEXT: self.err(e.pos, f"dec(Json[…], t) reads Text, got {show(a.t)}")
+                r = sc.code.reg(); sc.code.emit('JSONDEC', r, a.reg, self.const(desc))
+                return R(r, t, a.F | {'Parse'}, a.E)
             a = self.expr(e.a, sc)
             r = sc.code.reg(); sc.code.emit('JSON', r, a.reg, self.const(self.json_desc(a.t, e.pos)))
             return R(r, TEXT, a.F, a.E)
@@ -905,13 +945,14 @@ class Compiler:
             if e.target is None: self.err(e.pos, ">File needs a path: >File[\"name.json\"] text")
             p = self.expr(e.target, sc); a = self.expr(e.value, sc)
             if p.t != TEXT: self.err(e.pos, f">File[path] needs a Text path, got {show(p.t)}")
-            if a.t != TEXT: self.err(e.pos, f">File writes Text, got {show(a.t)} (use enc(Json, …) for structured data)")
+            if a.t != TEXT and not sub(a.t, BYTES):
+                self.err(e.pos, f">File writes Text or Bytes, got {show(a.t)} (use enc(Json, …) for structured data)")
             sc.code.emit('FWRITE', p.reg, a.reg)
             return R(sc.code.reg(), 'Unit', p.F | a.F | {'Io', 'Deny'}, p.E | a.E | {'>File'})
         if e.dev != 'Out': self.err(e.pos, f"'>' writes to Out or File, not {e.dev}")
         if e.target is not None: self.err(e.pos, ">Out takes no target")
         a = self.expr(e.value, sc)
-        if a.t != TEXT: self.err(e.pos, f">Out expects Text, got {show(a.t)}")
+        if a.t != TEXT and not sub(a.t, BYTES): self.err(e.pos, f">Out expects Text or Bytes, got {show(a.t)}")
         sc.code.emit('OUT', a.reg)
         return R(sc.code.reg(), 'Unit', a.F | {'Io'}, a.E | {'>Out'})
     def x_block(self, e, sc):
@@ -1065,6 +1106,7 @@ class Compiler:
             args = [self.expr(a, sc) for a in e.args]
             if isinstance(b.fn, ParamFn): return self.call_param(b, args, sc, e.pos)
             return self.call_fnval(b.fn, args, sc, e.pos)
+        if fn not in self.defs and fn in APP_CALLS: return self.app_call(e, sc)
         if fn not in self.defs: self.err(e.pos, f"unknown capability '{fn}' (not in the capability index)")
         args = [self.expr(a, sc) for a in e.args]
         types = []
@@ -1240,6 +1282,20 @@ class Compiler:
         if a.fn is None: self.err(e.pos, "expected a function value (x -> …)")
         return a.fn
     # ------------------------------------------------------------ built-in capabilities
+    def app_call(self, e, sc):
+        """An app's call to its screen, state or device (registry app_calls, opcode APP): integer
+        arguments, an integer answer, the call's effects and its !Range for arguments outside what
+        the call accepts. The engine runs it on a headless app host; native code calls the platform."""
+        code, arity, effects, fails = APP_CALLS[e.fn]
+        self.need_args(e, arity)
+        args = [self.expr(a, sc) for a in e.args]
+        for k, a in enumerate(args):
+            if a.t is not None and not isint(a.t):
+                self.err(e.pos, f"{e.fn}: argument {k + 1} must be an integer, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('APP', r, code, [a.reg for a in args])
+        F, E = set(fails), set(effects)
+        for a in args: F |= a.F; E |= a.E
+        return R(r, "I", F, E)
     def need_args(self, e, n):
         if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
     def b_net_send(self, e, sc):
@@ -1254,6 +1310,53 @@ class Compiler:
         if not sub(p.t, 'N'): self.err(e.pos, "net_recv needs N")
         r = sc.code.reg(); sc.code.emit('NETRECV', r, p.reg)
         return R(r, TEXT, p.F | {'Deny', 'Io', 'Range', 'Parse'}, p.E | {'@Net'})
+    # ordinary internet (@Net, docs/INTERNET.md); provisional opcodes 78-82
+    HEADERS = ('Seq', ('Rec', (('name', TEXT), ('value', TEXT))))
+    def net_call(self, e, sc, op, types, result, F, nodes=None):
+        if nodes is None: self.need_args(e, len(types)); nodes = e.args
+        args = [self.expr(a, sc) for a in nodes]
+        for a, t in zip(args, types):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit(op, r, *(a.reg for a in args))
+        F = set(F); E = {'@Net'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, result, F, E)
+    def b_run_program(self, e, sc):
+        """run_program(path, input, steps, cells) : {out: Text, status: Text, steps: N}.
+        Runs the compiled AXIOM program in the file at path, isolated: input is its whole stdin, its
+        stdout is returned, it has no other host service (no File, Net, Clock, Rnd, Scr, relay), and it
+        stops after `steps` steps or `cells` net live cells (BUDGETS.md). status is "ok", the child's
+        unhandled failure ("!Oob", ...) or the host issue that ended it ("F_RESOURCE_LIMIT", ...).
+        Reading the file is an @File observation of this program."""
+        self.need_args(e, 4)
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, [TEXT, TEXT, 'N', 'N']):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('RUN', r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Range', 'Parse'}; E = {'@File'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, ('Rec', (('out', TEXT), ('status', TEXT), ('steps', 'N'))), F, E)
+    def b_dhmp_request(self, e, sc):
+        """dhmp_request(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}.
+        One request and its answer; the host picks the carrier (DHMP when the peer advertises it, else HTTPS/HTTP)."""
+        if len(e.args) not in (4, 5): self.err(e.pos, f"{e.fn} takes (method, url, headers, body) or (method, url, headers, body, timeoutMs)")
+        nodes = list(e.args) + ([Node('int', e.pos, value=30000)] if len(e.args) == 4 else [])
+        result = ('Rec', (('body', TEXT), ('headers', self.HEADERS), ('status', 'N')))
+        return self.net_call(e, sc, 'DHREQ', [TEXT, TEXT, self.HEADERS, TEXT, 'N'], result, {'Deny', 'Io', 'Range', 'Parse'}, nodes)
+    def b_dhmp_serve(self, e, sc):
+        """dhmp_serve(timeoutMs) : {body, headers, id, method, url}: the next request sent to this host over DHMP."""
+        result = ('Rec', (('body', TEXT), ('headers', self.HEADERS), ('id', 'N'), ('method', TEXT), ('url', TEXT)))
+        return self.net_call(e, sc, 'DHSERVE', ['N'], result, {'Deny', 'Io', 'Range', 'Empty', 'Parse'})
+    def b_dhmp_answer(self, e, sc):
+        """dhmp_answer(id, status, headers, body[, timeoutMs]) : B."""
+        if len(e.args) not in (4, 5): self.err(e.pos, f"{e.fn} takes (id, status, headers, body) or (id, status, headers, body, timeoutMs)")
+        nodes = list(e.args) + ([Node('int', e.pos, value=30000)] if len(e.args) == 4 else [])
+        return self.net_call(e, sc, 'DHANSWER', ['N', 'N', self.HEADERS, TEXT, 'N'], 'B', {'Deny', 'Io', 'Range', 'Empty', 'Parse'}, nodes)
+    def b_http(self, e, sc):   # the same call under its everyday name
+        return self.b_dhmp_request(e, sc)
+    def b_dhmp_connect(self, e, sc):
+        """dhmp_connect("host:port", timeoutMs) : N, a stream for dhmp_send / dhmp_recv / dhmp_close."""
+        return self.dhmp_call(e, sc, 'DHCONN', [TEXT, 'N'], 'N')
     def dhmp_call(self, e, sc, op, types, result):
         self.need_args(e, len(types))
         args = [self.expr(a, sc) for a in e.args]
@@ -1348,6 +1451,22 @@ class Compiler:
             if la is not None:
                 sc.facts.add_ge(la - lr)                                       # bitlen(n) <= n
                 if sc.facts.ge0(la - const(1)): sc.facts.add_ge(lr - const(1))   # n >= 1: at least one digit
+        return R(r, 'N', a.F, a.E)
+    def b_isqrt(self, e, sc):
+        """isqrt(n): the exact integer square root, the largest r with r * r <= n (Python's math.isqrt).
+        Opcode 77 (provisional). n must be N. No failures. Facts: 0 <= r <= n, and r >= 1 for n >= 1."""
+        self.need_args(e, 1)
+        a = self.expr(e.args[0], sc)
+        if a.t is not None and not isint(a.t): self.err(e.pos, f"isqrt expects an integer, got {show(a.t)}")
+        elif a.t is not None and not sub(a.t, 'N'):
+            self.err(e.pos, f"isqrt's argument must be N (not proven >= 0), got {show(a.t)}" + self.why_not(sc, self.lin(e.args[0], sc)))
+        r = sc.code.reg(); sc.code.emit('ISQRT', r, a.reg)
+        la, lr = self.lin(e.args[0], sc), self.lin(e, sc)
+        if lr is not None:
+            sc.facts.add_ge(lr)
+            if la is not None:
+                sc.facts.add_ge(la - lr)                                       # isqrt(n) <= n
+                if sc.facts.ge0(la - const(1)): sc.facts.add_ge(lr - const(1))   # n >= 1: r >= 1
         return R(r, 'N', a.F, a.E)
     def b_band(self, e, sc): return self.bitop(e, sc, 'BAND')
     def b_bor(self, e, sc): return self.bitop(e, sc, 'BOR')
@@ -2175,6 +2294,11 @@ def main(argv):
               "       axc.py --modules   (every module in the module roots)\n"
               "       axc.py source.axc --where=FUNCTION:OFFSET [--program=P]   (the check behind a runtime failure)", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
+    if '--app' in argv:
+        # an app: entries ui_init, ui_frame, ui_touch (and optional ui_move, ui_cancel, ui_lost), each
+        # a fully typed root; the program's own main does nothing (the platform calls the entries)
+        if not re.search(r'^main\s*=', src, re.M):
+            src += '\nmain = 0\n'
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []

@@ -1,6 +1,7 @@
 name: Android app
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'android/**'
       - 'axiom_adapter/**'
@@ -13,10 +14,22 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable example bytecode
+        run: python3 tools/build_android_assets.py
   apk:
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -72,10 +85,10 @@ jobs:
           sleep 2
           adb exec-out screencap -p > android-preview.png
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-android-preview
-          retention-days: 3
+          retention-days: 2
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/androidTest-results/**

@@ -1,0 +1,52 @@
+# Portable pointer/viewport reference fixture. No OS dependencies.
+# Proposal: integer scale, centered viewport, suspend if logical frame cannot fit.
+# Queue capacity is deliberately small here to exercise pressure.
+V = {scale:N,ox:I,oy:I}
+E = {phase:N,x:I,y:I}
+Q = {events:Seq[E],active:Bool,lost:Bool}
+viewport(w:N,h:N,lw:N,lh:N) : V =
+  need lw > 0 and lh > 0 !Range;
+  sx = w//lw;
+  sy = h//lh;
+  k = sx < sy ? true -> sx | false -> sy;
+  {scale:k,ox:(w-lw*k)//2,oy:(h-lh*k)//2}
+logical(p:I,o:I,k:N) : I =
+  need k > 0 !Range;
+  # Floor division for negative positions, independent of signed divide rules.
+  d = p-o;
+  d >= 0 ? true -> d//k | false -> -(((-d)+k-1)//k)
+event(p:N,x:I,y:I) : E = {phase:p,x:x,y:y}
+empty() : Q = {events:[],active:false,lost:false}
+offer(q:Q,e:E,cap:N) : Q =
+  need cap >= 1 and e.phase <= 3 !Range;
+  # Sticky overflow: the consumer must first acknowledge loss.
+  q.lost ? true -> q | false -> (
+    valid = e.phase == 0 ? true -> not q.active | false -> q.active;
+    valid ? false -> q | true -> (
+      len(q.events) >= cap ? true -> (
+        {events:[event(3,e.x,e.y)],active:false,lost:true}
+      ) | false -> (
+        active = e.phase == 0 or e.phase == 1;
+        {events:q.events++[e],active:active,lost:false}
+      )
+    )
+  )
+main =
+  v = viewport(1000,800,160,128);
+  need v.scale == 6 and v.ox == 20 and v.oy == 16 !Viewport;
+  need logical(19,v.ox,v.scale) == -1 and logical(20,v.ox,v.scale) == 0 !Left;
+  need logical(979,v.ox,v.scale) == 159 and logical(980,v.ox,v.scale) == 160 !Right;
+  need logical(15,v.oy,v.scale) == -1 and logical(784,v.oy,v.scale) == 128 !Vertical;
+  need viewport(159,128,160,128).scale == 0 !Small;
+  a = offer(empty(),event(0,0,0),4);
+  b = offer(a,event(1,-2,130),4);
+  c = offer(b,event(2,-2,130),4);
+  need len(c.events) == 3 and c.events[0].phase == 0 and c.events[1].phase == 1 and c.events[2].phase == 2 and not c.active !Order;
+  d = offer(c,event(3,0,0),4);
+  need len(d.events) == 3 !DuplicateCancel;
+  f = offer(offer(empty(),event(0,1,1),2),event(1,2,2),2);
+  g = offer(f,event(2,3,3),2);
+  need g.lost and not g.active and len(g.events) == 1 and g.events[0].phase == 3 !Overflow;
+  h = offer(g,event(0,4,4),2);
+  need h.lost and not h.active and len(h.events) == 1 !StickyLoss;
+  >Out "PASS viewport edges and ordered pointer overflow reference\n"

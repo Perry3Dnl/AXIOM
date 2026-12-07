@@ -1,0 +1,12 @@
+# The app calls (registry app_calls) on the engine's headless app host: the same answers an app gets
+# on a device. Default host: 160x128 frame, no word buffer, clock 0. Slot 40 is outside 0..31.
+a() = native_set(3, 0-7)
+b() = native_get(3)
+c() = native_fill(150, 120, 10, 8, 4278190335)
+d() = native_clear(4294967295)
+e() = native_frame()
+f() = native_us()
+main = >Out (
+  r = [a(), b(), c(), d(), e(), f()];
+  enc(Json, r)
+)

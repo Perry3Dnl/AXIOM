@@ -1,0 +1,138 @@
+{
+  "run_url": "https://github.com/Perry3Dnl/AXIOM/actions/runs/46870174474",
+  "baseline": "a66c6a727bf6beb6ade022224a432e5df64d7cc5",
+  "candidate": "31a1addd24d8b873b8e56249b496ffa93ddb52e9",
+  "note": "Summary rows from paired same-runner raw P0 timing; full raw samples are in the one-day Actions artifact.",
+  "cases": [
+    {
+      "points": 1000,
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "variant": "A",
+      "median_frame_ms": {
+        "baseline": 157.3892355,
+        "optimized": 21.559179
+      },
+      "speedup": 7.300335300337736,
+      "optimized_updates_per_second": 46383.95553003201,
+      "state_sha256": "3c19ce56af988263d450ad98e9e8d06ca07fda456c62d648ac15492cc30e42f4"
+    },
+    {
+      "points": 1000,
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "variant": "B",
+      "median_frame_ms": {
+        "baseline": 149.8109565,
+        "optimized": 17.2678135
+      },
+      "speedup": 8.675733989135336,
+      "optimized_updates_per_second": 57911.211514995804,
+      "state_sha256": "3c19ce56af988263d450ad98e9e8d06ca07fda456c62d648ac15492cc30e42f4"
+    },
+    {
+      "points": 1000,
+      "n": 100,
+      "r": 10,
+      "frames": 2,
+      "variant": "C",
+      "median_frame_ms": {
+        "baseline": 146.7212965,
+        "optimized": 16.810639
+      },
+      "speedup": 8.727883366004113,
+      "optimized_updates_per_second": 59486.13851026128,
+      "state_sha256": "3c19ce56af988263d450ad98e9e8d06ca07fda456c62d648ac15492cc30e42f4"
+    },
+    {
+      "points": 10000,
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "variant": "A",
+      "median_frame_ms": {
+        "baseline": 1580.451205,
+        "optimized": 219.604734
+      },
+      "speedup": 7.196799341311103,
+      "optimized_updates_per_second": 45536.358974847964,
+      "state_sha256": "a50da2bd93eb6eab6f6b0e440c1d4e49c28bd323a35752880dab99dcca0729d0"
+    },
+    {
+      "points": 10000,
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "variant": "B",
+      "median_frame_ms": {
+        "baseline": 1498.1754305,
+        "optimized": 174.2578205
+      },
+      "speedup": 8.597464528141506,
+      "optimized_updates_per_second": 57386.23363535067,
+      "state_sha256": "a50da2bd93eb6eab6f6b0e440c1d4e49c28bd323a35752880dab99dcca0729d0"
+    },
+    {
+      "points": 10000,
+      "n": 1000,
+      "r": 10,
+      "frames": 2,
+      "variant": "C",
+      "median_frame_ms": {
+        "baseline": 1467.991076,
+        "optimized": 170.1140825
+      },
+      "speedup": 8.629450627639837,
+      "optimized_updates_per_second": 58784.080971074225,
+      "state_sha256": "a50da2bd93eb6eab6f6b0e440c1d4e49c28bd323a35752880dab99dcca0729d0"
+    },
+    {
+      "probe_frames": 3,
+      "points": 10,
+      "runs": {
+        "baseline": {
+          "status": "ok",
+          "process_s": 0.07189754000000903,
+          "sha256": "919fbe1cc279834402b1f341a017927a65ff8459cc60134e671f9affdad5b86c"
+        },
+        "optimized": {
+          "status": "ok",
+          "process_s": 0.003555622999996899,
+          "sha256": "919fbe1cc279834402b1f341a017927a65ff8459cc60134e671f9affdad5b86c"
+        }
+      }
+    },
+    {
+      "probe_frames": 4,
+      "points": 10,
+      "runs": {
+        "baseline": {
+          "status": "ok",
+          "process_s": 3.224928766000005,
+          "sha256": "f5e4b60970ca2b7cc534796f7802cc382edcfc28b6c816e96725f3cbccbf1ff0"
+        },
+        "optimized": {
+          "status": "ok",
+          "process_s": 0.02069848000000718,
+          "sha256": "f5e4b60970ca2b7cc534796f7802cc382edcfc28b6c816e96725f3cbccbf1ff0"
+        }
+      }
+    },
+    {
+      "probe_frames": 10,
+      "points": 10,
+      "runs": {
+        "baseline": {
+          "status": "external_timeout",
+          "limit_s": 6
+        },
+        "optimized": {
+          "status": "external_timeout",
+          "limit_s": 6
+        }
+      }
+    }
+  ]
+}

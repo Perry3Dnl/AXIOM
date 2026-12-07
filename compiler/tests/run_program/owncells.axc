@@ -1,0 +1,2 @@
+# Child: its own cells budget runs out first and it handles that itself.
+main = >Out (budget({cells: 100}, () -> len([i * i | i <- 0..200000])) ? v → "done" | !Budget → "own cells !Budget")

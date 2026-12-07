@@ -48,6 +48,9 @@ class Native:
         self.serial=0
         self.active=[]
         self.output=False
+        self.fused=True
+        self.bits=True
+        self.integer_specialization=True
 
     def alloc(self,size=16):
         slot=self.used
@@ -117,7 +120,7 @@ class Native:
         else:raise direct.CompileError("dynamic branch result kind unsupported")
         return Value(target.kind,actual.value,target.slot,bound)
 
-    def arithmetic(self,op,a,b=None):
+    def rational_arithmetic(self,op,a,b=None):
         direct.need(a.kind=="q" and (b is None or b.kind=="q"),"native numeric operands required")
         av=a.value;bv=b.value if b else Fraction(0)
         direct.need(op!="/" or bv!=0,"native division by zero")
@@ -162,7 +165,7 @@ class Native:
         slot=self.alloc();c.store(9,slot);c.store(10,slot+8)
         return Value("q",Fraction(n,d),slot,bounds)
 
-    def compare(self,op,a,b):
+    def scalar_compare(self,op,a,b):
         direct.need(a.kind==b.kind and a.kind in ("q","b"),"native comparison kinds")
         c=self.c
         c.load(9,a.slot);c.load(10,b.slot)
@@ -187,6 +190,106 @@ class Native:
            "<":lambda:a.value<b.value,"<=":lambda:a.value<=b.value,
            ">":lambda:a.value>b.value,">=":lambda:a.value>=b.value}[op]
         return Value("b",f(),slot,(1,1) if a.limit is not None or b.limit is not None else None)
+
+    def bit_integer(self,op,args):
+        direct.need(len(args)==2,"native bit operator arity")
+        a,b=args;aa=self.int_bound(a);bb=self.int_bound(b)
+        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+        if op in ("band","bor"):
+            # Infinite two's complement agrees with signed int64 for
+            # binary bitwise operations on representable signed operands.
+            width=max(aa.bit_length(),bb.bit_length())
+            bound=min(direct.MAX_I,(1<<width)-1) if width<63 else direct.MAX_I
+            # A negative result can be one larger in absolute magnitude.
+            bound=min(direct.MAX_I,bound+1)
+            c.emit({"band":0x8A000000,"bor":0xAA000000}[op]|(12<<16)|(11<<5)|13)
+            # Reject INT64_MIN, which our absolute-bound representation cannot carry.
+            c.mov(14,direct.MIN_I);c.emit(0xEB00001F|(14<<16)|(13<<5));c.branch("native-failure","cond",0)
+        else:
+            # Only provably bounded nonnegative shift counts; no modulo-64
+            # hardware masking of language-level shift counts.
+            direct.need(bb<=62,"native shift count bound")
+            c.emit(0xF100001F|(12<<5));c.branch("native-failure","cond",11)
+            bound=aa if op=="shr" else aa<<bb
+            direct.need(bound<=direct.MAX_I,"native left shift exceeds int64 bound")
+            c.emit((0x9AC02800 if op=="shr" else 0x9AC02000)|(12<<16)|(11<<5)|13)
+        result=self.runtime_int(13,bound)
+        if a.limit is None and b.limit is None:
+            x,y=int(a.value),int(b.value)
+            direct.need(op not in ("shl","shr") or y>=0,"native negative shift")
+            v={"band":lambda:x&y,"bor":lambda:x|y,
+               "shl":lambda:x<<y,"shr":lambda:x>>y}[op]()
+            direct.need(-direct.MAX_I<=v<=direct.MAX_I,"native bit result range")
+            return Value("q",Fraction(v),result.slot)
+        return result
+
+    def int_bound(self,v):
+        direct.need(v.kind=="q" and v.value.denominator==1 and
+                    (v.limit is None or v.limit[1]==1),"native bounded integer required")
+        return v.limit[0] if v.limit is not None else abs(v.value.numerator)
+
+    def runtime_int(self,reg,bound):
+        slot=self.alloc();self.c.store(reg,slot);self.c.mov(9,1);self.c.store(9,slot+8)
+        return Value("q",Fraction(0),slot,(bound,1))
+
+    def arithmetic(self,op,a,b=None):
+        if not self.integer_specialization:return self.rational_arithmetic(op,a,b)
+        if op not in ("//","%") and (a.kind!="q" or a.value.denominator!=1 or (a.limit is not None and a.limit[1]!=1) or (b is not None and (b.kind!="q" or b.value.denominator!=1 or (b.limit is not None and b.limit[1]!=1))) or op=="/"):
+            return self.rational_arithmetic(op,a,b)
+        if a.limit is None and (b is None or b.limit is None) and op in ("//","%"):
+            self.int_bound(a);self.int_bound(b)
+            direct.need(a.value>=0 and b.value>0,"native nonnegative division")
+            c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+            c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
+            if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
+            slot=self.alloc();c.store(13,slot);c.mov(9,1);c.store(9,slot+8)
+            return Value("q",Fraction(int(a.value)//int(b.value) if op=="//" else int(a.value)%int(b.value)),slot)
+        if a.limit is None and (b is None or b.limit is None) and op not in ("//","%"):
+            # Preserve the rational path for static metadata: legacy branch
+            # joins can carry a representative rather than a proven value.
+            return self.rational_arithmetic(op,a,b)
+        aa=self.int_bound(a);bb=self.int_bound(b) if b is not None else 0
+        direct.need(op in ("+","-","*","neg","//","%"),"unsupported bounded integer operator")
+        bound=aa+bb if op in ("+","-") else aa*bb if op=="*" else aa
+        if op=="%":bound=bb
+        direct.need(bound<=direct.MAX_I,"native integer bound exceeds int64")
+        c=self.c;c.load(11,a.slot)
+        if b is not None:c.load(12,b.slot)
+        if op in ("//","%"):
+            # Restrict division to nonnegative numerator and positive divisor;
+            # other signed floor semantics are not implemented yet.
+            for reg,cond in ((11,11),(12,13)):
+                c.emit(0xF100001F|(reg<<5))
+                c.branch("native-failure","cond",cond)
+            if self.fused and b.limit is None and int(b.value)>0 and int(b.value)&(int(b.value)-1)==0:
+                shift=int(b.value).bit_length()-1
+                if op=="//":c.emit(0xD340FC00|(shift<<16)|(11<<5)|13) # LSR
+                else:
+                    c.mov(12,int(b.value)-1);c.emit(0x8A000000|(12<<16)|(11<<5)|13)
+            else:
+                c.emit(0x9AC00800|(12<<16)|(11<<5)|13)
+                if op=="%":c.emit(0x9B008000|(12<<16)|(11<<10)|(13<<5)|13)
+        elif op=="neg":c.emit(0xCB0003E0|(11<<16)|13)
+        else:
+            c.emit({"+":0x8B000000,"-":0xCB000000,"*":0x9B007C00}[op]|(12<<16)|(11<<5)|13)
+        return self.runtime_int(13,bound)
+
+    def compare(self,op,a,b):
+        if a.limit is None and b.limit is None:return self.scalar_compare(op,a,b)
+        direct.need(self.integer_specialization,"dynamic integer comparison disabled")
+        if a.kind=="b" or any(v.value.denominator!=1 or (v.limit is not None and v.limit[1]!=1) for v in (a,b)):
+            return self.scalar_compare(op,a,b)
+        self.int_bound(a);self.int_bound(b)
+        c=self.c;c.load(11,a.slot);c.load(12,b.slot)
+        c.emit(0xEB00001F|(12<<16)|(11<<5))
+        cond={"==":0,"!=":1,"<":11,"<=":13,">":12,">=":10}[op]
+        if self.fused:
+            c.emit(0x9A9F07E0|((cond^1)<<12)|9) # CSET X9,cond
+        else:
+            p=self.label();c.branch(p+"true","cond",cond)
+            c.mov(9,0);c.branch(p+"done");c.mark(p+"true");c.mov(9,1);c.mark(p+"done")
+        slot=self.alloc();c.store(9,slot)
+        return Value("b",False,slot,(1,1))
 
     def call(self,name,args):
         direct.need(name in self.defs,"unsupported native call "+name)
@@ -242,6 +345,8 @@ class Native:
             if e.op in ("==","!=","<","<=",">",">="):return self.compare(e.op,a,b)
             return self.arithmetic(e.op,a,b)
         if k=="call":
+            if self.bits and e.fn in ("band","bor","shl","shr"):
+                return self.bit_integer(e.fn,[self.expr(x,env) for x in e.args])
             if e.fn=="len":
                 a=self.expr(e.args[0],env);direct.need(a.kind=="s","native len requires fixed sequence")
                 return self.num(len(a.value))

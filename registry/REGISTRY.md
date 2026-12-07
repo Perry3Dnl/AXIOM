@@ -86,6 +86,14 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 74 | SLICE | `rrrr` | sequence | provisional (claude/project-thread-px62vt) | tested |
 | 75 | POWMOD | `rrrr` | arithmetic | provisional (claude/project-thread-1q4a97) | tested |
 | 76 | BITLEN | `rr` | arithmetic | provisional (claude/project-thread-ksqmks) | tested |
+| 77 | JSONDEC | `rrc` | representation | provisional (claude/project-thread-yt6ncd) | tested |
+| 78 | DHREQ | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 79 | DHCONN | `rrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 80 | DHSERVE | `rr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 81 | DHANSWER | `rrrrrr` | network | provisional (claude/project-thread-yt6ncd) | tested |
+| 83 | ISQRT | `rr` | arithmetic | provisional (claude/project-thread-ipvbil) | tested |
+| 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
+| 85 | APP | `ruL` | effect | provisional (claude/project-thread-ipvbil) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -133,7 +141,7 @@ User-named failures are numbered from 16.
 | 4 | In | baseline |
 | 5 | In.secret | baseline |
 | 6 | File | baseline |
-| 7 | Net | reserved (#9) |
+| 7 | Net | provisional (#9, claude/project-thread-yt6ncd) |
 | 8 | Clock | baseline |
 | 9 | Relay | baseline |
 
@@ -144,16 +152,23 @@ User-named failures are numbered from 16.
 | `amend(t0:Seq[T], s0:S, xs:Seq[X], f:(Seq[T], S, X) -> {s:S, w:Seq[{i:N, v:T}]}) : {s:S, t:Seq[T]}` | !Oob (fold that owns a table: for each x, r = f(t, s, x); s = r.s; each write {i, v} of r.w sets t[i] = v in order; union-find, in-place DP; linear: the loop owns its table (compiler-only)) |
 | `band(a:I, b:I) : I` |  (bitwise and, infinite two's complement (-1 is all ones); N if a or b is N) |
 | `bitlen(n:N) : N` |  (number of binary digits of n, bitlen(0) = 0 (Python's int.bit_length); 2^(r-1) <= n < 2^r for n >= 1; r <= n) |
+| `isqrt(n:N) : N` |  (exact integer square root: the largest r with r * r <= n (Python's math.isqrt); r <= n) |
 | `bor(a:I, b:I) : I` |  (bitwise or, infinite two's complement; N if both are N) |
 | `budget(limits:{steps?, cells?, ms?: N}, f:() -> T) : T` | !Budget (with ms: also !Deny and @Clock) |
 | `cost(f:() -> T) : {value: T, steps: N, cells: N}` |  (F and E of f; steps and peak cells as budget counts them) |
+| `dhmp_answer(id:N, status:N, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : B` | !Deny !Io !Range !Empty !Parse @Net (answers request id from dhmp_serve; returns once every piece has been sent, resending continues in later calls; timeoutMs default 30000 (docs/DHMP_MESSAGES.md)) |
 | `dhmp_close(h:N) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_connect(address:Text, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net (a stream to host:port; the handle works with dhmp_send (up to 1240 bytes), dhmp_recv ([] when the peer has closed, !Empty on silence) and dhmp_close; the host picks the carrier (docs/INTERNET.md)) |
 | `dhmp_open(role:N, localData:N, remoteData:N, localControl:N, remoteControl:N, size:N, schema:Bytes, correlation:N, timeoutMs:N) : N` | !Deny !Io !Range !Empty !Parse @Net |
 | `dhmp_recv(h:N, timeoutMs:N) : Bytes` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_request(method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text[, timeoutMs:N]) : {status:N, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Parse @Net (one request and its answer; the host picks the carrier: DHMP (message profile DHMP-M1) when the peer is known to speak it, otherwise HTTPS/HTTP; any status is a result, redirects are not followed; header names lower-case; timeoutMs default 30000, at most 600000) |
 | `dhmp_send(h:N, record:Bytes) : B` | !Deny !Io !Range !Empty !Parse @Net |
+| `dhmp_serve(timeoutMs:N) : {id:N, method:Text, url:Text, headers:Seq[{name:Text, value:Text}], body:Text}` | !Deny !Io !Range !Empty !Parse @Net (the next complete request sent to this host over DHMP (where AXIOM_DHMP_SERVE says to listen); !Empty when none arrived in time (docs/DHMP_MESSAGES.md)) |
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
+| `run_program(path, input, steps, cells)` | !Deny !Io !Range !Parse @File (runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}) |
+| `http(method, url, headers, body[, timeoutMs])` | !Deny !Io !Range !Parse @Net (the same as dhmp_request) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
 | `mbox_recv(h:N) : Bytes` | !Deny !Range !Io !Parse !Pending @Relay |
@@ -174,6 +189,36 @@ User-named failures are numbered from 16.
 | `until(p:S -> B, step:S -> S, s0:S, m:N) : S` | !Bound |
 | `xor(a:I, b:I) : I` |  (bitwise exclusive or, infinite two's complement; N if both are N) |
 
+## App calls (opcode APP)
+
+An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.
+
+| Code | Call | Arity | Failures, effects | Status |
+|---:|---|---:|---|---|
+| 1 | `native_get` | 1 | !Range (state slot i (0..31) of the app) | provisional (claude/project-thread-ipvbil) |
+| 2 | `native_set` | 2 | !Range (state slot i := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 3 | `native_load` | 1 | !Range (word i of the app buffer) | provisional (claude/project-thread-ipvbil) |
+| 4 | `native_store` | 2 | !Range (word i of the app buffer := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 5 | `native_fill` | 5 | !Range (fill the rectangle x, y, w, h of the frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 6 | `native_clear` | 1 | !Range (fill the whole frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 7 | `native_frame` | 0 | !Range (index of the frame being drawn) | provisional (claude/project-thread-ipvbil) |
+| 8 | `native_ms` | 0 | !Range (monotonic clock, milliseconds) | provisional (claude/project-thread-ipvbil) |
+| 9 | `native_us` | 0 | !Range (monotonic clock, microseconds) | provisional (claude/project-thread-ipvbil) |
+| 10 | `device_sensor_on` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 11 | `device_sensor` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 12 | `device_sensor_state` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 13 | `device_screen_state` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 14 | `device_file_state` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 15 | `device_place_state` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 16 | `device_screen` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 17 | `device_file_size` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 18 | `device_file_read` | 2 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 19 | `device_file_next` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 20 | `device_file_write` | 3 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 21 | `device_file_delete` | 1 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 22 | `device_place_on` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 23 | `device_place` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+
 ## Effect forms
 
 | Form | Signature | Failures, effects |
@@ -185,10 +230,10 @@ User-named failures are numbered from 16.
 | `>Out` | `>Out text:Text : Unit` | !Io >Out |
 | `@File[path]` | `@File[path:Text] : Text` | !Deny !Io !Parse @File (one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)) |
 | `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
-| `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text` | !Parse (!Parse from dec only) |
+| `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T` | !Parse (!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)) |
 
 ## Numbering digest
 
-`c8b255361d624fffac49a5d0e245f0d7d908a9640fefd132835427a167b167df`
+`bbee364f81d6f033e732c485daab25c1a28b0b76e3e0c2de8af51b6766d61570`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

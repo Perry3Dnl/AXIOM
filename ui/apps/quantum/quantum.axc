@@ -1,0 +1,474 @@
+# AXIOM Quantum: a demo app with its own exact quantum simulator (qsim.axc, next to this file).
+# Build: direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc
+#        --buffer-words 18432 --frame 180x320 --fps-cap 60
+#
+# This file owns drawing and touch. Every number about the quantum state comes from the
+# simulator, which computes with integers in Z[w] (w = e^(i pi/4)) and never rounds.
+#   - Tap a gate in the palette, then tap the circuit to place it (tap again to remove).
+#     A dot (control) makes every other gate in its column controlled; two SWAP marks swap.
+#   - Bars: probability of each of the 16 basis states, colored by the amplitude's phase.
+#     The four dots under a bar are qubits 0..3 (top to bottom); tap a bar to read it exactly.
+#   - PRESET cycles Bell, GHZ, Grover (2 and 3 qubits), Deutsch-Jozsa, teleportation, QFT,
+#     H T H and your own circuit. STEP plays the circuit column by column.
+#   - SHOTS (or shake the phone) samples 1000 measurements from the exact distribution.
+#   - PROOF runs the circuit backwards and forwards 1000 times and compares every integer.
+#   - BENCH runs 58 gates on a 12-qubit register (4096 amplitudes) and times it.
+#
+# Buffer words: 0..31 settings, 32..47 shot counts, 64..119 circuit (row*14+col),
+# 128..351 the engine program (4 words an operation), 512 main register (4 qubits),
+# 640 proof register, 768 snapshot register, 1024 benchmark register (12 qubits, 16416 words).
+# File 1 keeps the circuit: [7701, preset, 56 cells].
+
+# ---- Colors: perry.theme's dark mode, and a phase wheel (oklch 0.76 0.14, hue 250 + 22.5 k) ----
+bg() = 4280227600
+panel() = 4281673500
+ink() = 4294111212
+muted() = 4291082670
+accent() = 4294490475
+on_accent() = 4280226312
+danger() = 4286219766
+track() = 4283648065
+hue(k:I) = k ?
+  0 -> 4294948454 |
+  1 -> 4294945427 |
+  2 -> 4294942392 |
+  3 -> 4293628885 |
+  4 -> 4291661035 |
+  5 -> 4289300985 |
+  6 -> 4286811134 |
+  7 -> 4284388344 |
+  8 -> 4282294505 |
+  9 -> 4281511632 |
+  10 -> 4282891183 |
+  11 -> 4285253252 |
+  12 -> 4287810639 |
+  13 -> 4290366720 |
+  14 -> 4292594176 |
+  15 -> 4294361639 |
+  _ -> 0
+
+glyph(c:Ch) = c ?
+  '!' -> 4299296900 |
+  '#' -> 11105828170 |
+  '%' -> 27718197619 |
+  '\'' -> 2180 |
+  '(' -> 8726317192 |
+  ')' -> 2290360450 |
+  '*' -> 720353952 |
+  '+' -> 139432064 |
+  ',' -> 2287992832 |
+  '-' -> 1015808 |
+  '.' -> 6643777536 |
+  '/' -> 1143087376 |
+  '0' -> 15623448110 |
+  '1' -> 15170932932 |
+  '2' -> 33357578798 |
+  '3' -> 16660251151 |
+  '4' -> 8891181448 |
+  '5' -> 16660268095 |
+  '6' -> 15621129262 |
+  '7' -> 2216829471 |
+  '8' -> 15621113390 |
+  '9' -> 15587034670 |
+  ':' -> 207624384 |
+  '<' -> 8726284424 |
+  '=' -> 32537600 |
+  '>' -> 2290622594 |
+  '?' -> 4299440686 |
+  'A' -> 18842895918 |
+  'B' -> 16694887983 |
+  'C' -> 15603893806 |
+  'D' -> 7836583207 |
+  'E' -> 33321092159 |
+  'F' -> 1108837439 |
+  'G' -> 32801457710 |
+  'H' -> 18842895921 |
+  'I' -> 15170932878 |
+  'J' -> 6753100060 |
+  'K' -> 18560947505 |
+  'L' -> 33320633377 |
+  'M' -> 18842572657 |
+  'N' -> 19119394417 |
+  'O' -> 15621211694 |
+  'P' -> 1108854319 |
+  'Q' -> 23946905134 |
+  'R' -> 18561353263 |
+  'S' -> 16660235326 |
+  'T' -> 4433514655 |
+  'U' -> 15621211697 |
+  'V' -> 4648912433 |
+  'W' -> 11464787505 |
+  'X' -> 18834663985 |
+  'Y' -> 4433521201 |
+  'Z' -> 33321787935 |
+  '[' -> 15101659214 |
+  ']' -> 15309480206 |
+  '^' -> 17732 |
+  '_' -> 33285996544 |
+  '|' -> 4433514628 |
+  'Σ' -> 33321781311 |
+  'ω' -> 11464655872 |
+  '†' -> 138548196 |
+  '√' -> 4501672092 |
+  '⟩' -> 2286162050 |
+  _ -> 0
+
+# ---- Text: a pen (row and color in words 24, 25) and up to six characters a call ----------
+draw_glyph(c:Ch,x:I,y:I,colour:I) =
+  mask=glyph(c);
+  fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ? true -> native_fill(x+i%5,y+i//5,1,1,colour) | false -> 0)
+pen(y:I,colour:I) =
+  a=native_store(24,y); b=native_store(25,colour);
+  0
+# Characters that would cross the frame's right edge are left out (a fill outside the frame is a fault).
+ch(x:I,c:Ch) = x>175 ? true -> x+6 | false -> (g=draw_glyph(c,x,native_load(24),native_load(25)); x+6)
+put2(x:I,a:Ch,b:Ch) = ch(ch(x,a),b)
+put3(x:I,a:Ch,b:Ch,c:Ch) = ch(put2(x,a,b),c)
+put4(x:I,a:Ch,b:Ch,c:Ch,d:Ch) = ch(put3(x,a,b,c),d)
+put5(x:I,a:Ch,b:Ch,c:Ch,d:Ch,e:Ch) = ch(put4(x,a,b,c,d),e)
+put6(x:I,a:Ch,b:Ch,c:Ch,d:Ch,e:Ch,f:Ch) = ch(put5(x,a,b,c,d,e),f)
+digit(d:I) = d ? 0 -> '0' | 1 -> '1' | 2 -> '2' | 3 -> '3' | 4 -> '4' | 5 -> '5' | 6 -> '6' | 7 -> '7' | 8 -> '8' | _ -> '9'
+pow10(n:I) = fold(1,1..n,(p,_) -> p*10)
+ndigits(n:I) = fold(1,1..18,(d,i) -> n>=pow10(i) ? true -> i+1 | false -> d)
+# A whole number (sign, then digits); width digits at least, padded with zeros. Returns the next x.
+num(x:I,n:I,width:I) =
+  m=n<0 ? true -> 0-n | false -> n;
+  s=n<0 ? true -> ch(x,'-') | false -> x;
+  nd=ndigits(m) > width ? true -> ndigits(m) | false -> width;
+  fold(s,0..nd-1,(at,k) -> ch(at,digit((m//pow10(nd-1-k))%10)))
+# millionths as a percentage with three decimals: 426776 -> 42.677%
+percent(x:I,ppm:I) =
+  a=num(x,ppm//10000,1); b=ch(a,'.'); c=num(b,(ppm%10000)//10,3);
+  ch(c,'%')
+box(x:I,y:I,w:I,h:I,colour:I) = native_fill(x,y,w,h,colour)
+
+# ---- App memory ----------------------------------------------------------------------------
+REG() = 512
+PROOF() = 640
+SNAP() = 768
+BENCH() = 1024
+PROG() = 128
+COLS() = 14
+tool() = native_load(0)
+preset() = native_load(1)
+step() = native_load(2)
+selected() = native_load(3)
+shots() = native_load(4)
+nops() = native_load(13)
+cell(row:I,col:I) = native_load(64+row*14+col)
+set_cell(row:I,col:I,g:I) = native_store(64+row*14+col,g)
+dirty() = native_store(12,1)
+
+# ---- Circuit -> engine program ---------------------------------------------------------------
+# Cell codes: 0 empty, 1 H, 2 X, 3 Y, 4 Z, 5 S, 6 S+, 7 T, 8 T+, 9 control, 10 swap, 11 measure.
+kind_of(g:I) = g ? 1 -> 1 | 2 -> 2 | 3 -> 3 | 11 -> 6 | _ -> 4
+phase_of(g:I) = g ? 4 -> 4 | 5 -> 2 | 6 -> 6 | 7 -> 1 | 8 -> 7 | _ -> 0
+emit(kind:I,t:I,a:I,cm:I) =
+  at=128+4*nops();
+  s0=native_store(at,kind); s1=native_store(at+1,t); s2=native_store(at+2,a); s3=native_store(at+3,cm);
+  native_store(13,nops()+1)
+controls(col:I) = fold(0,0..3,(m,row) -> cell(row,col)==9 ? true -> m+pow2(row) | false -> m)
+pow2(n:I) = fold(1,1..n,(p,_) -> p*2)
+first_swap(col:I) = fold(0-1,0..3,(f,row) -> f<0 and cell(row,col)==10 ? true -> row | false -> f)
+last_swap(col:I) = fold(0-1,0..3,(f,row) -> cell(row,col)==10 ? true -> row | false -> f)
+compile_col(col:I) =
+  cm=controls(col);
+  gates=fold(0,0..3,(_,row) -> (
+    g=cell(row,col);
+    g>=1 and g<=8 ? true -> emit(kind_of(g),row,phase_of(g),cm) | false -> (g==11 ? true -> emit(6,row,0,0) | false -> 0)));
+  a=first_swap(col); b=last_swap(col);
+  a>=0 and b>a ? true -> emit(5,a,b,cm) | false -> 0
+used_cols() = fold(0,0..13,(n,col) -> fold(0,0..3,(any,row) -> cell(row,col)!=0 ? true -> 1 | false -> any)==1 ? true -> col+1 | false -> n)
+limit() = step()<0 ? true -> 14 | false -> step()
+rebuild() =
+  a=native_store(13,0);
+  b=fold(0,0..limit()-1,(_,col) -> compile_col(col));
+  c=q_init(REG(),4,96);
+  d=q_seed(REG(),native_us());
+  ran=q_run(REG(),PROG(),nops());
+  e=native_store(16,ran<nops() ? true -> 1 | false -> 0);
+  f=native_store(12,0);
+  g=native_store(4,0);
+  h=fold(0,0..15,(_,x) -> native_store(32+x,0));
+  best=fold(0,0..15,(b2,x) -> q_ppm(REG(),x)>q_ppm(REG(),b2) ? true -> x | false -> b2);
+  native_store(3,best)
+
+# ---- Presets ---------------------------------------------------------------------------------
+clear_grid() = fold(0,0..55,(_,i) -> native_store(64+i,0))
+put(row:I,col:I,g:I) = set_cell(row,col,g)
+all4(col:I,g:I) =
+  a=put(0,col,g); b=put(1,col,g); c=put(2,col,g);
+  put(3,col,g)
+all3(col:I,g:I) =
+  a=put(0,col,g); b=put(1,col,g);
+  put(2,col,g)
+grover_round(c:I) =
+  a=put(0,c,9); b=put(1,c,9); d=put(2,c,4);
+  e=all3(c+1,1); f=all3(c+2,2);
+  g=put(0,c+3,9); h=put(1,c+3,9); i=put(2,c+3,4);
+  j=all3(c+4,2);
+  all3(c+5,1)
+load_preset(p:I) =
+  z=clear_grid();
+  w=p ?
+    1 -> (a=put(0,0,1); b=put(0,1,9); put(1,1,2)) |
+    2 -> (a=put(0,0,1); b=put(0,1,9); c=put(1,1,2); d=put(1,2,9); e=put(2,2,2); f=put(2,3,9); put(3,3,2)) |
+    3 -> (a=put(0,0,1); b=put(1,0,1); c=put(0,1,9); d=put(1,1,4); e=put(0,2,1); f=put(1,2,1);
+          g=put(0,3,2); h=put(1,3,2); i=put(0,4,9); j=put(1,4,4); k=put(0,5,2); l=put(1,5,2);
+          m=put(0,6,1); put(1,6,1)) |
+    4 -> (a=all3(0,1); b=grover_round(1); grover_round(7)) |
+    5 -> (a=put(3,0,2); b=all4(1,1); c=put(0,2,9); d=put(3,2,2); e=put(2,3,9); f=put(3,3,2); all4(4,1)) |
+    6 -> (a=put(0,0,1); b=put(1,0,1); c=put(0,1,7); d=put(1,2,9); e=put(2,2,2); f=put(0,3,9); g=put(1,3,2);
+          h=put(0,4,1); i=put(0,5,11); j=put(1,5,11); k=put(1,6,9); l=put(2,6,2); m=put(0,7,9); put(2,7,4)) |
+    7 -> (a=put(0,0,2); b=put(2,1,1); c=put(1,2,9); d=put(2,2,5); e=put(0,3,9); f=put(2,3,7);
+          g=put(1,4,1); h=put(0,5,9); i=put(1,5,5); j=put(0,6,1); k=put(0,7,10); put(2,7,10)) |
+    8 -> (a=put(0,0,1); b=put(0,1,7); put(0,2,1)) |
+    _ -> 0;
+  a=native_store(1,p); b=native_store(2,0-1);
+  dirty()
+preset_name(x:I) = preset() ?
+  1 -> put6(x,'B','E','L','L',' ','P') |
+  2 -> put6(x,'G','H','Z',' ','4','Q') |
+  3 -> put6(x,'G','R','O','V','E','R') |
+  4 -> (a=put6(x,'G','R','O','V','E','R'); put3(a,' ','3','Q')) |
+  5 -> (a=put6(x,'D','E','U','T','S','C'); put6(a,'H','-','J','O','Z','S')) |
+  6 -> (a=put6(x,'T','E','L','E','P','O'); put2(a,'R','T')) |
+  7 -> put6(x,'Q','F','T',' ','3','Q') |
+  8 -> put5(x,'H',' ','T',' ','H') |
+  _ -> put5(x,'Y','O','U','R','S')
+
+# ---- Saving the circuit (file 1) -----------------------------------------------------------
+save() >File =
+  a=device_file_write(1,0,7701); b=device_file_write(1,1,preset());
+  fold(0,0..55,(_,i) -> device_file_write(1,2+i,native_load(64+i)))
+load() @File =
+  device_file_size(1)>=58 and device_file_read(1,0)==7701 ? true -> (
+    a=native_store(1,device_file_read(1,1));
+    b=fold(0,0..55,(_,i) -> native_store(64+i,device_file_read(1,2+i)));
+    c=native_store(2,0-1);
+    1
+  ) | false -> 0
+
+# ---- Phase color of an amplitude -------------------------------------------------------------
+# re = a + (b-d)/sqrt2, im = c + (b+d)/sqrt2, here times 1000; 16 sectors of 22.5 degrees.
+sector(x:I,y:I) = fold(0,0..3,(s,k) -> y*10000>x*(k ? 0 -> 1989 | 1 -> 6682 | 2 -> 14966 | _ -> 50273) ? true -> s+1 | false -> s)
+phase_hue(r:I,x:I) =
+  a=q_coef(r,x,0); b=q_coef(r,x,1); c=q_coef(r,x,2); d=q_coef(r,x,3);
+  re=a*1000+(b-d)*707; im=c*1000+(b+d)*707;
+  ar=re<0 ? true -> 0-re | false -> re; ai=im<0 ? true -> 0-im | false -> im;
+  s=sector(ar,ai);
+  k=re>=0 and im>=0 ? true -> s | false -> (re<0 and im>=0 ? true -> 8-s | false -> (re<0 ? true -> 8+s | false -> (16-s)%16));
+  hue(k)
+
+# ---- Drawing ---------------------------------------------------------------------------------
+dagger(x:I,y:I,colour:I) =
+  a=box(x,y,1,5,colour);
+  box(x-1,y+1,3,1,colour)
+gate_box(x:I,y:I,g:I,on:I) =
+  fill=on==0 ? true -> track() | false -> (g==11 ? true -> danger() | false -> accent());
+  b=box(x+1,y+2,10,12,fill);
+  letter=g ? 1 -> 'H' | 2 -> 'X' | 3 -> 'Y' | 4 -> 'Z' | 5 -> 'S' | 6 -> 'S' | 7 -> 'T' | 8 -> 'T' | _ -> 'M';
+  left=g==6 or g==8 ? true -> x+2 | false -> x+4;
+  l=draw_glyph(letter,left,y+5,on_accent());
+  g==6 or g==8 ? true -> dagger(x+9,y+4,on_accent()) | false -> 0
+draw_cell(row:I,col:I) =
+  g=cell(row,col); x=11+col*12; y=24+row*16;
+  on=step()<0 or col<step() ? true -> 1 | false -> 0;
+  g ?
+    0 -> 0 |
+    9 -> box(x+4,y+6,4,4,on==1 ? true -> ink() | false -> track()) |
+    10 -> draw_glyph('X',x+3,y+5,on==1 ? true -> ink() | false -> track()) |
+    _ -> gate_box(x,y,g,on)
+column_line(col:I) =
+  top=fold(0-1,0..3,(f,row) -> f<0 and cell(row,col)!=0 ? true -> row | false -> f);
+  bottom=fold(0-1,0..3,(f,row) -> cell(row,col)!=0 ? true -> row | false -> f);
+  linked=controls(col)>0 or first_swap(col)!=last_swap(col);
+  linked and top>=0 and bottom>top ? true -> box(11+col*12+5,32+top*16,1,(bottom-top)*16,ink()) | false -> 0
+draw_circuit() =
+  wires=fold(0,0..3,(_,row) -> (
+    p=pen(29+row*16,muted()); l=ch(2,digit(row));
+    box(11,32+row*16,168,1,track())));
+  lines=fold(0,0..13,(_,col) -> column_line(col));
+  cells=fold(0,0..55,(_,i) -> draw_cell(i//14,i%14));
+  step()>=0 ? true -> box(10+step()*12,24,1,64,accent()) | false -> 0
+tool_at(i:I) = i ? 0 -> 1 | 1 -> 2 | 2 -> 3 | 3 -> 4 | 4 -> 5 | 5 -> 7 | 6 -> 6 | 7 -> 8 | 8 -> 9 | 9 -> 10 | 10 -> 11 | _ -> 12
+draw_tool(i:I) =
+  x=2+(i%6)*30; y=92+(i//6)*17; t=tool_at(i); on=tool()==t;
+  b=box(x,y,28,15,on ? true -> accent() | false -> panel());
+  colour=on ? true -> on_accent() | false -> ink();
+  p=pen(y+4,colour);
+  t ?
+    6 -> (a=ch(x+9,'S'); dagger(x+17,y+3,colour)) |
+    8 -> (a=ch(x+9,'T'); dagger(x+17,y+3,colour)) |
+    9 -> box(x+12,y+5,4,4,colour) |
+    10 -> put4(x+3,'S','W','A','P') |
+    11 -> ch(x+11,'M') |
+    12 -> put3(x+5,'D','E','L') |
+    _ -> ch(x+11,t ? 1 -> 'H' | 2 -> 'X' | 3 -> 'Y' | 4 -> 'Z' | 5 -> 'S' | _ -> 'T')
+draw_bar(x:I) =
+  left=2+x*11; ppm=q_ppm(REG(),x); h=ppm*78//1000000;
+  sel=selected()==x;
+  back=box(left,130,10,78,sel ? true -> track() | false -> panel());
+  bar=h>0 ? true -> box(left,208-h,10,h,phase_hue(REG(),x)) | false -> 0;
+  tick=shots()>0 ? true -> box(left,208-native_load(32+x)*78//shots(),10,2,ink()) | false -> 0;
+  dots=fold(0,0..3,(_,q) -> box(left+3,211+q*3,4,2,q_bit(x,q)==1 ? true -> (sel ? true -> accent() | false -> ink()) | false -> track()));
+  0
+# "(a+b√2)/c" with the signs and ones left out where they say nothing.
+fraction(x:I) =
+  a=q_exact(REG(),selected(),0); b=q_exact(REG(),selected(),1); c=q_exact(REG(),selected(),2);
+  q_exact(REG(),selected(),3)==0 ? true -> put6(x,'T','O','O',' ','B','I') | false -> (
+    b==0 ? true -> (n=num(x,a,1); c==1 ? true -> n | false -> num(ch(n,'/'),c,1)) | false -> (
+      o=a==0 ? true -> x | false -> ch(x,'(');
+      n=a==0 ? true -> o | false -> num(o,a,1);
+      s=b<0 ? true -> ch(n,'-') | false -> (a==0 ? true -> n | false -> ch(n,'+'));
+      m=b==1 or b==0-1 ? true -> s | false -> num(s,b<0 ? true -> 0-b | false -> b,1);
+      r=ch(m,'√'); two=ch(r,'2');
+      e=a==0 ? true -> two | false -> ch(two,')');
+      c==1 ? true -> e | false -> num(ch(e,'/'),c,1)))
+draw_info() =
+  b=box(0,252,180,68,panel());
+  x=selected();
+  p1=pen(256,ink());
+  k=ch(4,'|'); k0=ch(k,digit(q_bit(x,0))); k1=ch(k0,digit(q_bit(x,1))); k2=ch(k1,digit(q_bit(x,2))); k3=ch(k2,digit(q_bit(x,3))); k4=ch(k3,'⟩');
+  pc=percent(ch(k4+6,' '),q_ppm(REG(),x));
+  p2=pen(266,accent());
+  ex=fraction(put6(4,'E','X','A','C','T',' '));
+  p3=pen(296,muted());
+  z=put5(4,'Z','[','ω',']',' ');
+  z0=num(z,q_coef(REG(),x,0),1); z1=num(ch(z0,' '),q_coef(REG(),x,1),1);
+  z2=num(ch(z1,' '),q_coef(REG(),x,2),1); z3=num(ch(z2,' '),q_coef(REG(),x,3),1);
+  nm=put6(ch(z3,' '),' ','N','O','R','M',' ');
+  nq=num(nm,q_norm_p(REG()),1);
+  nr=q_norm_q(REG())==0 ? true -> nq | false -> (s=q_norm_q(REG())<0 ? true -> ch(nq,'-') | false -> ch(nq,'+'); qq=num(s,q_norm_q(REG())<0 ? true -> 0-q_norm_q(REG()) | false -> q_norm_q(REG()),1); ch(ch(qq,'√'),'2'));
+  p4=pen(306,muted());
+  o=put4(4,'O','P','S',' '); o1=num(o,q_ops(REG()),1);
+  sh=shots()>0 ? true -> (s1=put6(o1,' ',' ','S','H','O','T'); num(ch(ch(s1,'S'),' '),shots(),1)) | false -> o1;
+  rf=native_load(16)==1 ? true -> put6(ch(sh,' '),' ','R','E','F','U','S') | false -> 0;
+  p5=pen(276,ink());
+  pr=draw_proof();
+  p6=pen(286,ink());
+  draw_bench()
+draw_proof() =
+  st=native_load(6);
+  st ?
+    0 -> (a=put6(4,'P','R','O','O','F',':'); b=put6(a,' ','T','A','P',' ','P'); put4(b,'R','O','O','F')) |
+    2 -> (a=put6(4,'N','O',' ','I','N','V'); b=put6(a,'E','R','S','E',':',' '); put5(b,'H','A','S',' ','M')) |
+    3 -> (a=put6(4,'A','D','D',' ','G','A'); put3(a,'T','E','S')) |
+    _ -> (
+      done=st==4 and native_load(7)==1 ? true -> pen(276,accent()) | false -> 0;
+      a=num(4,native_load(5),1); b=ch(a,'/'); c=num(b,1000,1);
+      d=ch(c,' ');
+      e=native_load(7)==1 ? true -> put6(ch(d,' '),'E','X','A','C','T','!') | false -> (r=pen(276,danger()); put6(ch(d,' '),'D','R','I','F','T','!'));
+      st==4 ? true -> put3(num(ch(e,' '),native_load(8)//1000,1),' ','M','S') | false -> e)
+draw_bench() =
+  native_load(10)==0 ? true -> (a=put6(4,'B','E','N','C','H',':'); b=put6(a,' ','1','2',' ','Q','U'); put4(b,'B','I','T','S')) | false -> (
+    a=put4(4,'1','2','Q',' '); b=num(a,native_load(10),1); c=put6(b,' ','G','A','T','E','S');
+    d=num(ch(c,' '),native_load(9),1); e=put6(d,' ','U','S',' ','E','A'); put2(e,'C','H'))
+button(i:I,label:I) =
+  x=2+i*36; on=label==1;
+  b=box(x,226,34,23,on ? true -> accent() | false -> track());
+  pen(234,on ? true -> on_accent() | false -> ink())
+draw_buttons() =
+  a=button(0,0); a1=put4(8,'N','E','X','T');
+  b=button(1,0); b1=put4(44,'S','T','E','P');
+  c=button(2,0); c1=put5(77,'S','H','O','T','S');
+  d=button(3,native_load(6)==1 ? true -> 1 | false -> 0); d1=put5(113,'P','R','O','O','F');
+  e=button(4,0); e1=put5(149,'B','E','N','C','H');
+  0
+
+# ---- Actions ---------------------------------------------------------------------------------
+take_shots() =
+  z=fold(0,0..15,(_,x) -> native_store(32+x,0));
+  w=fold(0,0..999,(_,k) -> (x=q_sample(REG()); native_store(32+x,native_load(32+x)+1)));
+  native_store(4,1000)
+# Proof: 6 = state (0 idle, 1 running, 2 not reversible, 3 nothing to prove, 4 done),
+# 5 = round trips done, 7 = 1 while every round trip matched the snapshot exactly.
+start_proof() =
+  nops()==0 ? true -> native_store(6,3) | false -> (
+    q_reversible(PROG(),nops())==0 ? true -> native_store(6,2) | false -> (
+      a=q_init(PROOF(),4,96); b=q_init(SNAP(),4,96);
+      c=q_copy(REG(),PROOF()); d=q_copy(REG(),SNAP());
+      e=native_store(5,0); f=native_store(7,1); g=native_store(8,0);
+      native_store(6,1)))
+proof_work() =
+  native_load(6)==1 ? true -> (
+    t0=native_us();
+    w=fold(0,0..24,(_,k) -> (
+      back=q_run_inverse(PROOF(),PROG(),nops());
+      start=q_coef(PROOF(),0,0)==1 or q_ppm(PROOF(),0)==1000000;
+      again=q_run(PROOF(),PROG(),nops());
+      ok=q_same(PROOF(),SNAP())==1 and back==nops() and again==nops();
+      a=ok ? true -> 0 | false -> native_store(7,0);
+      native_store(5,native_load(5)+1)));
+    spent=native_store(8,native_load(8)+native_us()-t0);
+    native_load(5)>=1000 ? true -> native_store(6,4) | false -> 0
+  ) | false -> 0
+# 12 qubits, 4096 amplitudes: H on all, a CNOT chain, T on all, the chain back, H on all.
+bench() =
+  a=q_init(BENCH(),12,16416);
+  t0=native_us();
+  h1=fold(0,0..11,(n0,t) -> n0+q_gate(BENCH(),1,t,0,0));
+  c1=fold(0,0..10,(n0,t) -> n0+q_gate(BENCH(),2,t+1,0,pow2(t)));
+  p=fold(0,0..11,(n0,t) -> n0+q_gate(BENCH(),4,t,1,0));
+  c2=fold(0,0..10,(n0,k) -> n0+q_gate(BENCH(),2,11-k,0,pow2(10-k)));
+  h2=fold(0,0..11,(n0,t) -> n0+q_gate(BENCH(),1,t,0,0));
+  us=native_us()-t0;
+  n=h1+c1+p+c2+h2;
+  b=native_store(10,n);
+  native_store(9,n>0 ? true -> us//n | false -> 0)
+step_once() =
+  u=used_cols();
+  next=step()<0 ? true -> 0 | false -> step()+1;
+  a=native_store(2,next>u ? true -> 0-1 | false -> next);
+  b=native_store(6,0);
+  dirty()
+
+# ---- UI entries --------------------------------------------------------------------------------
+ui_init() @File >File @Sensor =
+  a=native_store(0,1);
+  b=load()==1 ? true -> dirty() | false -> load_preset(3);
+  c=device_sensor_on(1,30);
+  d=native_store(6,0);
+  0
+# Taps outside the 180x320 frame (the margins of a taller or wider screen) arrive with
+# coordinates outside it; they do nothing.
+ui_touch(x:I,y:I) >File = x>=0 and y>=0 and x<180 and y<320 ? true -> tap(x,y) | false -> 0
+tap(x:I,y:I) >File =
+  y>=24 and y<88 and x>=11 and x<179 ? true -> (
+    row=(y-24)//16; col=(x-11)//12;
+    t=tool();
+    g=t==12 or cell(row,col)==t ? true -> 0 | false -> t;
+    a=set_cell(row,col,g); b=native_store(1,9); c=native_store(6,0); d=dirty();
+    save()
+  ) | false -> (
+  y>=92 and y<124 and x>=2 ? true -> (
+    i=(y-92)//17*6+((x-2)//30 > 5 ? true -> 5 | false -> (x-2)//30);
+    native_store(0,tool_at(i))
+  ) | false -> (
+  y>=128 and y<224 and x>=2 and x<178 ? true -> native_store(3,(x-2)//11) | false -> (
+  y>=224 and y<252 and x>=2 ? true -> (
+    (x-2)//36 ?
+      0 -> (a=load_preset(preset()%9+1); b=native_store(6,0); save()) |
+      1 -> step_once() |
+      2 -> take_shots() |
+      3 -> start_proof() |
+      _ -> bench()
+  ) | false -> 0)))
+shake() @Sensor =
+  # Readings are signed; the native profile divides non-negative numbers only, so take sizes first.
+  ax=q_abs(device_sensor(1,0))//1000; ay=q_abs(device_sensor(1,1))//1000; az=q_abs(device_sensor(1,2))//1000;
+  ax*ax+ay*ay+az*az>625000000 and native_ms()-native_load(14)>1500 ? true -> (a=native_store(14,native_ms()); take_shots()) | false -> 0
+ui_frame() @Sensor =
+  s=shake();
+  r=native_load(12)==1 ? true -> rebuild() | false -> 0;
+  w=proof_work();
+  clear=native_clear(bg());
+  t=pen(3,ink()); t1=put6(4,'A','X','I','O','M',' '); t2=put6(t1,'Q','U','A','N','T','U'); t3=ch(t2,'M');
+  p=pen(3,accent()); n=preset_name(100);
+  u=pen(13,muted()); u1=put6(4,'E','X','A','C','T',' '); u2=put6(u1,'Z','[','ω',']',' ','E'); u3=put6(u2,'N','G','I','N','E',',');
+  u4=put6(u3,' ','N','O',' ','F','L'); u5=put4(u4,'O','A','T','S');
+  c=draw_circuit();
+  tools=fold(0,0..11,(_,i) -> draw_tool(i));
+  bars=fold(0,0..15,(_,x) -> draw_bar(x));
+  i=draw_info();
+  draw_buttons()
