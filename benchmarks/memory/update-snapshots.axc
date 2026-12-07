@@ -1,0 +1,9 @@
+work(n:N) =
+  need n >= 1 !Range;
+  a = [7 | i <- 1..n];
+  b = fold(a, 0..127, (t, i) ->
+    scatter(t, [i], (u, x) -> [x % n], (v, x) -> (v+1)%256));
+  {original: sum(a), updated: sum(b), size: len(b)}
+main =
+  n = dec(Dec, @In.line) as N;
+  >Out enc(Json, work(n)) ++ "\n"
