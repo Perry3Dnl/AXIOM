@@ -40,5 +40,10 @@ then connect exact overflow continuation and storage selection. Coordinate
 with #140 (arithmetic), #136/#138 (hosted memory), #137/#139 (device
 backends). No new opcode or runtime ABI in this increment.
 
-Status: implementation of standalone fact helper and tests; integration,
-execution evidence and performance claims pending.
+Status: standalone fact helper implemented and locally executed. Four unit tests
+pass, including 34,320 exhaustive interval/slot comparisons and boundaries
+through 1024 bits. Initial test caught zero-only signed one-bit fit; corrected.
+Tested source and test blob hashes matched GitHub. Existing axfacts FULL and
+clamp use signed int64 limits, so integration remains blocked on separating
+semantic bounds from native realization bounds. No emitter or performance
+claim; no Actions run.
