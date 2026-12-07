@@ -11,11 +11,14 @@ from typing import Optional
 class IntegerShape:
     signed: bool
     bits: Optional[int]
+    zero_only: bool = False
 
     def fits(self, width: int, signed: bool) -> bool:
         """Whether the complete represented interval fits a machine slot."""
         if width <= 0 or self.bits is None:
             return False
+        if self.zero_only:
+            return True
         if self.signed:
             return signed and self.bits <= width
         return self.bits + int(signed) <= width
@@ -33,6 +36,6 @@ def integer_shape(lo: Optional[int], hi: Optional[int]) -> IntegerShape:
     if lo is None or hi is None:
         return IntegerShape(signed, None)
     if not signed:
-        return IntegerShape(False, max(1, hi.bit_length()))
+        return IntegerShape(False, max(1, hi.bit_length()), hi == 0)
     return IntegerShape(True, max(1, (~lo).bit_length() + 1,
                                   hi.bit_length() + 1 if hi >= 0 else 1))
