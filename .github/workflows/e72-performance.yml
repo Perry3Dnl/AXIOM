@@ -1,0 +1,21 @@
+name: Euler 72 isolated benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpt/e72-native-benchmark]
+    paths: ['.github/workflows/e72-performance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C axiom_adapter axiom-host axiom-host-memory
+      - run: python3 challenges/euler-72/verify.py --full
+      - run: python3 challenges/euler-72/benchmark.py

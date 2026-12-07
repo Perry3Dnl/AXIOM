@@ -16,3 +16,8 @@ e72phi(n:N) =
 e72count(n:N) =
   t = e72phi(n);
   sum([t[d] | d <- 2..n])
+
+# Sum directly from the owned totient table, without building a second sequence.
+e72count_direct(n:N) =
+  t = e72phi(n);
+  fold(0, 2..n, (s,d) -> s+t[d])
