@@ -1410,6 +1410,58 @@ def components(edges):
 
 
 
+
+def semantic_integer_intervals(f):
+    """Conservative intraprocedural mathematical facts before each instruction.
+
+    Reuse the decoded CFG and register definitions. Unlike Ranges, these facts
+    assume neither a native entry guard nor successful fixed-width arithmetic.
+    Only integer registers are tracked; parameters, calls and unsupported
+    transfers start unknown. No branch narrowing or unchecked claims yet.
+    """
+    from axrepresentation import IntegerInterval
+    unknown = IntegerInterval()
+    ins = f.ins
+    if not ins:
+        return {}
+    pos = {at: k for k, (at, _, _) in enumerate(ins)}
+    regs = {r for r, kind in f.regkind.items() if kind == I}
+    states = {0: {r: unknown for r in regs}}
+    work = [0]
+    while work:
+        k = work.pop()
+        st = dict(states[k])
+        _, e, a = ins[k]
+        n = e['name']
+        d = writes(n, a)
+        if d in regs:
+            value = unknown
+            if n == 'LINT' and isinstance(a[1], int):
+                value = IntegerInterval(a[1], a[1])
+            elif n in ('MOVE', 'NEG', 'ADD', 'SUB', 'MUL'):
+                x = st.get(a[1], unknown)
+                if n == 'MOVE':
+                    value = x
+                elif n == 'NEG':
+                    value = x.neg()
+                else:
+                    y = st.get(a[2], unknown)
+                    value = {'ADD': x.add, 'SUB': x.sub, 'MUL': x.mul}[n](y)
+            st[d] = value
+        for s in successors(ins, k, pos):
+            if s >= len(ins):
+                continue
+            old = states.get(s)
+            new = st if old is None else {
+                r: (old[r].widen(st[r]) if s <= k else old[r].join(st[r]))
+                for r in regs
+            }
+            if old != new:
+                states[s] = dict(new)
+                work.append(s)
+    return states
+
+
 def facts(data):
     """The facts of every function a native backend may translate, as plain JSON-ready data."""
     funcs, consts, annex = decode(data)
@@ -1426,6 +1478,7 @@ def facts(data):
             if known:
                 before[str(f.ins[k][0])] = known
         tv = getattr(f, 'tabvals', None)
+        semantic = semantic_integer_intervals(f)
         out.append({
             'index': f.index,
             'name': names[f.index] if f.index < len(names) else None,
@@ -1433,6 +1486,11 @@ def facts(data):
             'result': show(f.ret),
             'param_intervals': [list(r) if r is not None else None for r in getattr(f, 'pr', [])],
             'kinds': regs,
+            'semantic_integer_intervals_before': {
+                str(f.ins[k][0]): {str(r): [v.lo, v.hi] for r, v in sorted(st.items())
+                                   if v.lo is not None or v.hi is not None}
+                for k, st in sorted(semantic.items())
+            },
             'intervals_before': before,      # bytecode offset -> register -> slot intervals (unbounded left out)
             'table_values': list(tv) if tv is not None else None,
             'table_width': None if tv is None else ('i64' if tv[0] < 0 or tv[1] > 255 else 'u8' if tv[1] > 1 else 'bit'),
