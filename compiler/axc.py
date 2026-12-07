@@ -5,7 +5,7 @@ Host tooling: it analyses (domains, failures, effects, facts) and translates; it
 programs. Usage: axc.py source.axc -o program.axiom [--review] [--certs=FILE] [--path=DIR] | axc.py --interface module.axc|NAME | axc.py --modules
 Modules (use / export, manual §14) are linked statically by axc_modules.py before analysis.
 """
-import sys, os
+import sys, os, re
 from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from axc_parse import parse_module, Node, CompileError
@@ -248,7 +248,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS
 
 def uv(n):
     out = bytearray()
@@ -438,6 +438,9 @@ class Compiler:
         if sp is None:
             sp = self.specs[key] = Spec(len(self.funcs)); self.funcs.append(None); self.order.append(key)
             sp.busy = False
+            # A declared result domain is the assumption a recursive call starts from (instead of
+            # Never); check_signature then proves the body stays within it, so the assumption holds.
+            if d.ann is not None: sp.result = self.tyann(d.ann, d.pos)
         if sp.done or sp.busy: return sp, pts
         sp.busy = True
         summary = lambda: (sp.result, sp.F, sp.E, tuple((n, tuple(g.key() for g in ge), tuple(x.key() for x in ne)) for n, ge, ne in sp.pre))
@@ -942,13 +945,14 @@ class Compiler:
             if e.target is None: self.err(e.pos, ">File needs a path: >File[\"name.json\"] text")
             p = self.expr(e.target, sc); a = self.expr(e.value, sc)
             if p.t != TEXT: self.err(e.pos, f">File[path] needs a Text path, got {show(p.t)}")
-            if a.t != TEXT: self.err(e.pos, f">File writes Text, got {show(a.t)} (use enc(Json, …) for structured data)")
+            if a.t != TEXT and not sub(a.t, BYTES):
+                self.err(e.pos, f">File writes Text or Bytes, got {show(a.t)} (use enc(Json, …) for structured data)")
             sc.code.emit('FWRITE', p.reg, a.reg)
             return R(sc.code.reg(), 'Unit', p.F | a.F | {'Io', 'Deny'}, p.E | a.E | {'>File'})
         if e.dev != 'Out': self.err(e.pos, f"'>' writes to Out or File, not {e.dev}")
         if e.target is not None: self.err(e.pos, ">Out takes no target")
         a = self.expr(e.value, sc)
-        if a.t != TEXT: self.err(e.pos, f">Out expects Text, got {show(a.t)}")
+        if a.t != TEXT and not sub(a.t, BYTES): self.err(e.pos, f">Out expects Text or Bytes, got {show(a.t)}")
         sc.code.emit('OUT', a.reg)
         return R(sc.code.reg(), 'Unit', a.F | {'Io'}, a.E | {'>Out'})
     def x_block(self, e, sc):
@@ -1102,6 +1106,7 @@ class Compiler:
             args = [self.expr(a, sc) for a in e.args]
             if isinstance(b.fn, ParamFn): return self.call_param(b, args, sc, e.pos)
             return self.call_fnval(b.fn, args, sc, e.pos)
+        if fn not in self.defs and fn in APP_CALLS: return self.app_call(e, sc)
         if fn not in self.defs: self.err(e.pos, f"unknown capability '{fn}' (not in the capability index)")
         args = [self.expr(a, sc) for a in e.args]
         types = []
@@ -1277,6 +1282,20 @@ class Compiler:
         if a.fn is None: self.err(e.pos, "expected a function value (x -> …)")
         return a.fn
     # ------------------------------------------------------------ built-in capabilities
+    def app_call(self, e, sc):
+        """An app's call to its screen, state or device (registry app_calls, opcode APP): integer
+        arguments, an integer answer, the call's effects and its !Range for arguments outside what
+        the call accepts. The engine runs it on a headless app host; native code calls the platform."""
+        code, arity, effects, fails = APP_CALLS[e.fn]
+        self.need_args(e, arity)
+        args = [self.expr(a, sc) for a in e.args]
+        for k, a in enumerate(args):
+            if a.t is not None and not isint(a.t):
+                self.err(e.pos, f"{e.fn}: argument {k + 1} must be an integer, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('APP', r, code, [a.reg for a in args])
+        F, E = set(fails), set(effects)
+        for a in args: F |= a.F; E |= a.E
+        return R(r, "I", F, E)
     def need_args(self, e, n):
         if len(e.args) != n: self.err(e.pos, f"{e.fn} takes {n} argument(s)")
     def b_net_send(self, e, sc):
@@ -1302,6 +1321,21 @@ class Compiler:
         F = set(F); E = {'@Net'}
         for a in args: F |= a.F; E |= a.E
         return R(r, result, F, E)
+    def b_run_program(self, e, sc):
+        """run_program(path, input, steps, cells) : {out: Text, status: Text, steps: N}.
+        Runs the compiled AXIOM program in the file at path, isolated: input is its whole stdin, its
+        stdout is returned, it has no other host service (no File, Net, Clock, Rnd, Scr, relay), and it
+        stops after `steps` steps or `cells` net live cells (BUDGETS.md). status is "ok", the child's
+        unhandled failure ("!Oob", ...) or the host issue that ended it ("F_RESOURCE_LIMIT", ...).
+        Reading the file is an @File observation of this program."""
+        self.need_args(e, 4)
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, [TEXT, TEXT, 'N', 'N']):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('RUN', r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Range', 'Parse'}; E = {'@File'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, ('Rec', (('out', TEXT), ('status', TEXT), ('steps', 'N'))), F, E)
     def b_dhmp_request(self, e, sc):
         """dhmp_request(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}.
         One request and its answer; the host picks the carrier (DHMP when the peer advertises it, else HTTPS/HTTP)."""
@@ -2260,6 +2294,11 @@ def main(argv):
               "       axc.py --modules   (every module in the module roots)\n"
               "       axc.py source.axc --where=FUNCTION:OFFSET [--program=P]   (the check behind a runtime failure)", file=sys.stderr); return 2
     src = open(args[0], encoding='utf-8').read()
+    if '--app' in argv:
+        # an app: entries ui_init, ui_frame, ui_touch (and optional ui_move, ui_cancel, ui_lost), each
+        # a fully typed root; the program's own main does nothing (the platform calls the entries)
+        if not re.search(r'^main\s*=', src, re.M):
+            src += '\nmain = 0\n'
     certs = next((a[len('--certs='):] for a in argv if a.startswith('--certs=')), None)
     global CERT_SINK
     if certs: CERT_SINK = []

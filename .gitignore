@@ -12,3 +12,5 @@ __pycache__/
 /challenges/euler-59/0059_cipher.txt
 /challenges/euler-107/0107_network.txt
 /challenges/euler-99/base_exp.txt
+/compiler/tests/*.axiom
+/compiler/tests/modules/*.axiom

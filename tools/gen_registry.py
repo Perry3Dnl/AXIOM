@@ -99,6 +99,17 @@ def validate(reg):
     for e in reg['services']:
         if e.get('status', 'baseline') != 'reserved' and 'c_name' not in e:
             raise RegistryError(f"service {e['name']}: needs 'c_name' (the AX_SERVICE_* enumerator)")
+    apps = reg.get('app_calls', [])
+    for e in apps:
+        check_status('app call', e)
+        if not isinstance(e.get('arity'), int) or not 0 <= e['arity'] <= 8:
+            raise RegistryError(f"app call {e['name']}: arity must be 0..8")
+        if any(not x or x[0] not in '@>' for x in e.get('effects', [])):
+            raise RegistryError(f"app call {e['name']}: effects are written @Name or >Name")
+        if any(f not in {x['name'] for x in reg['failures']} for f in e.get('fails', [])):
+            raise RegistryError(f"app call {e['name']}: unknown failure")
+    unique('app_calls', 'code', apps)
+    unique('app_calls', 'name', apps)
     unique('builtins', 'name', reg['builtins'])
     names = {e['name'] for e in fails}
     for section, key in (('builtins', 'name'), ('forms', 'form')):
@@ -124,6 +135,7 @@ def digest(reg):
         'representations': [[e['code'], e['name']] for e in active(reg['representations'])],
         'devices': [[e['code'], e['name']] for e in active(reg['devices'])],
         'services': [[e['code'], e['name']] for e in active(reg['services'])],
+        'app_calls': [[e['code'], e['name'], e['arity']] for e in active(reg.get('app_calls', []))],
     }
     return hashlib.sha256(json.dumps(numbering, separators=(',', ':')).encode('utf-8')).hexdigest()
 
@@ -157,6 +169,9 @@ def gen_c(reg):
               '/* offers() services: the enum lives in axiom_runtime.h; these fail the build on drift. */']
     for e in active(reg['services']):
         lines.append(f'_Static_assert({e["c_name"]} == {e["code"]}, "registry: service {e["name"]}");')
+    lines += ['', '/* App calls (opcode APP): the code is the APP instruction\'s u operand. */']
+    for e in active(reg.get('app_calls', [])):
+        lines.append(f'#define AX_APP_{e["name"].upper()} {e["code"]}u   /* arity {e["arity"]} */')
     lines += ['', '#endif', '']
     return '\n'.join(lines)
 
@@ -175,6 +190,8 @@ def gen_py(reg):
              'BUILTINS = frozenset({\n' + ''.join(f'    {e["name"]!r},\n' for e in reg['builtins']) + '})',
              '# Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.',
              'BUILTIN_SIGS = ' + mapping(reg['builtins'], lambda e: repr((e['sig'], tuple(e['fails']), tuple(e['effects']), e.get('note', '')))),
+             '# App calls (opcode APP): name -> (code, arity, effects, failures)',
+             'APP_CALLS = ' + mapping(active(reg.get('app_calls', [])), lambda e: repr((e['code'], e['arity'], tuple(e['effects']), tuple(e['fails'])))),
              'FORMS = [\n' + ''.join(f'    {(e["form"], e["sig"], tuple(e["fails"]), tuple(e["effects"]), e.get("note", ""))!r},\n' for e in reg['forms']) + ']', '']
     return '\n'.join(lines)
 
@@ -203,6 +220,10 @@ def gen_md(reg):
         return ' '.join(['!' + f for f in e['fails']] + list(e['effects'])) + (f' ({e["note"]})' if e.get('note') else '')
     out += ['## Builtins', '', '| Signature | Failures, effects |', '|---|---|']
     out += [f'| `{e["sig"]}` | {fe(e)} |' for e in reg['builtins']]
+    out += ['', '## App calls (opcode APP)', '', 'An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, '
+            'state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.', '',
+            '| Code | Call | Arity | Failures, effects | Status |', '|---:|---|---:|---|---|']
+    out += [f'| {e["code"]} | `{e["name"]}` | {e["arity"]} | {fe(e)} | {status(e)} |' for e in reg.get('app_calls', [])]
     out += ['', '## Effect forms', '', '| Form | Signature | Failures, effects |', '|---|---|---|']
     out += [f'| `{e["form"]}` | `{e["sig"]}` | {fe(e)} |' for e in reg['forms']]
     out += ['',

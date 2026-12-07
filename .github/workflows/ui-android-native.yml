@@ -1,19 +1,43 @@
 name: AXIOM direct native Android
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'core/native/android/**'
       - 'ui/platforms/android-native/**'
       - 'compiler/axc_parse.py'
       - '.github/workflows/ui-android-native.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: replace the public preview release with this run's APK
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: native-android-${{ github.ref }}
+  group: native-android-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'run' }}
   cancel-in-progress: true
 jobs:
+  host:
+    # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
+    # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
+    # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute emitted ARM64 instructions and build the native library
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+          python3 -m unittest discover -s core/native/android -v
+          python3 core/native/android/direct.py --engine ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
   native:
+    # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -22,7 +46,7 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          python3 core/native/android/direct.py --engine ui/platforms/android-native/lab.axc -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4
@@ -72,10 +96,10 @@ jobs:
           timeout 10 adb exec-out screencap -p > native-final.png || true
           timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         with:
           name: axiom-direct-native-android
-          retention-days: 14
+          retention-days: 2
           path: |
             axiom-native.apk
             native-*.txt
@@ -84,7 +108,8 @@ jobs:
   publish:
     # A direct public download of the exact APK that just passed the emulator checks.
     needs: native
-    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Public preview release: only from a dispatch with publish ticked.
+    if: github.repository == 'Perry3Dnl/AXIOM' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

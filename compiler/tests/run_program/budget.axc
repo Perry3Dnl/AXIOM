@@ -1,0 +1,2 @@
+# Child: its own budget inside the limit it was given.
+main = >Out (budget({steps: 10}, () -> until(s -> s == 100, s -> s + 1, 0, 100)) ? v → "done\n" | !Budget → "own !Budget\n")

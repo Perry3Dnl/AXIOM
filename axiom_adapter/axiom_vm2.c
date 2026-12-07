@@ -247,6 +247,7 @@ static void frames_drop(VM *vm) {
 
 static Exit env(VM *vm, AxRunStatus s) { vm->env=s; return X_ENV; }
 static Exit fail(VM *vm, uint32_t code) { vm->failure=code; return X_FAIL; }
+static bool app_call(uint64_t code, const int64_t *a, size_t n, int64_t *out);   /* opcode APP, below */
 static Exit out_of_budget(VM *vm, int owner) { vm->budget_owner=owner; return X_BUDGET; }
 /* An allocation was refused: by a cells budget (the innermost one it would exceed), else host memory. */
 static Exit oom(VM *vm) {
@@ -458,6 +459,20 @@ static bool text_to_utf8(Val v, unsigned char **out, size_t *len, bool *typeerr)
         else { b[k++]=(unsigned char)(0xf0|(c>>18)); b[k++]=(unsigned char)(0x80|((c>>12)&63)); b[k++]=(unsigned char)(0x80|((c>>6)&63)); b[k++]=(unsigned char)(0x80|(c&63)); }
     }
     *out=b; *len=k; return true;
+}
+/* What >Out and >File write: Text as UTF-8, or Bytes (Seq[U8]) as the raw bytes themselves. */
+static bool out_bytes(Val v, unsigned char **out, size_t *len, bool *typeerr) {
+    SeqObj *s=as_seq(v); *typeerr=false;
+    if (!s) { *typeerr=true; return false; }
+    if (s->n==0 || seq_get(s,0).k==K_CH) return text_to_utf8(v,out,len,typeerr);
+    unsigned char *b=malloc(s->n+1);
+    if (!b) return false;
+    for (size_t i=0;i<s->n;i++) {
+        Val x=seq_get(s,i);
+        if (x.k!=K_INT || x.u.i<0 || x.u.i>255) { free(b); *typeerr=true; return false; }
+        b[i]=(unsigned char)x.u.i;
+    }
+    *out=b; *len=s->n; return true;
 }
 static Val text_val(const char *ascii, size_t n, bool *ok) {
     SeqObj *s=text_from_utf8((const unsigned char*)ascii,n);
@@ -1326,6 +1341,109 @@ static uint64_t rd(const unsigned char **p) {
 static void skip_varint(const unsigned char **p) { while (*(*p)++&128) {} }
 
 static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret);
+/* A child run (opcode 84 RUN): limits that hold for the whole child, and the parent's C stack base so
+   that parent and child share one stack budget. NULL for an ordinary top-level run. */
+typedef struct { uint64_t steps; int64_t cells; uintptr_t stack_base; uint64_t steps_used; bool out_steps, out_cells; } ChildLimits;
+static uint64_t nat_entries, nat_bails, nat_budget_outs;   /* defined with the native gate below */
+static AxRunResult run2(const unsigned char *program, size_t length, AxHost host, ChildLimits *child);
+/* The child's whole world: its stdin is the given text, its stdout a bounded buffer. Every other host
+   service is absent, so the child has no File, Net, Clock, Rnd, Scr or relay authority, and offers()
+   says so. Nothing it does reaches the parent except the returned record. */
+enum { RUN_MAX_OUT = 16*1024*1024 };
+typedef struct { unsigned char *out; size_t n, cap; bool over; const unsigned char *in; size_t in_n, pos; } ChildIO;
+static int child_write(void *context, const unsigned char *utf8, size_t length) {
+    ChildIO *c=context;
+    if (length>RUN_MAX_OUT-c->n) { c->over=true; return 0; }
+    if (c->n+length>c->cap) {
+        size_t cap=c->cap?c->cap:4096; while (cap<c->n+length) cap*=2;
+        unsigned char *m=realloc(c->out,cap); if (!m) return 0;
+        c->out=m; c->cap=cap;
+    }
+    memcpy(c->out+c->n,utf8,length); c->n+=length; return 1;
+}
+static int child_read(void *context, unsigned char **line, size_t *length) {
+    ChildIO *c=context;
+    if (c->pos>=c->in_n) return 0;
+    const unsigned char *p=c->in+c->pos, *nl=memchr(p,'\n',c->in_n-c->pos);
+    size_t n = nl ? (size_t)(nl-p) : c->in_n-c->pos;
+    c->pos += n + (nl?1:0);
+    if (n && p[n-1]=='\r') n--;
+    unsigned char *b=malloc(n?n:1); if (!b) return -1;
+    memcpy(b,p,n); *line=b; *length=n; return 1;
+}
+/* run_program(path, input, steps, cells): run the AXIOM program in the file at path with input as its stdin,
+   at most `steps` steps and `cells` net live cells (BUDGETS.md), isolated from this program.
+   Result {out, status, steps}: status "ok", the child's unhandled failure name ("!Oob", "!Budget", ...)
+   or the host issue that ended it ("F_RESOURCE_LIMIT" when a limit or the shared stack ran out,
+   "F_HOST_OUTPUT" past 16 MB of output, "F_PROGRAM_FORMAT", ...). Reading the file is this program's
+   @File observation (traced and replayed like @File[path]); the child itself is deterministic given
+   its bytes and input, so a replay reruns it without touching the disk. The child's limits are capped
+   by what this program's active step and cell budgets have left, and its steps then count for every
+   budget active here, as if this program had taken them: a caller budget the child exhausts fails as
+   the caller's !Budget (the innermost exhausted one), whatever the child asked for. */
+static Exit run_child(VM *vm, Val pv, Val iv, Val sv, Val cv, Val *out) {
+    unsigned char *path=NULL, *input=NULL, *prog=NULL; size_t pn, in_n, bn=0; bool te; Exit x=X_OK;
+    size_t steps, cells;
+    if (!is_intv(sv) || !is_intv(cv)) return bad_type(vm);
+    if (!small_index(sv,(size_t)1<<50,&steps) || !small_index(cv,(size_t)1<<50,&cells)) return fail(vm,F_RANGE);
+    if (!text_to_utf8(pv,&path,&pn,&te)) return te ? bad_type(vm) : oom(vm);
+    if (!text_to_utf8(iv,&input,&in_n,&te)) { free(path); return te ? bad_type(vm) : oom(vm); }
+    char *cpath=malloc(pn+1); int r=-1;
+    if (!cpath) { x=oom(vm); goto done; }
+    if (pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
+        r = vm->host.read_file ? vm->host.read_file(vm->host.context,cpath,&prog,&bn) : -1; }
+    else r=0;
+    free(cpath);
+    if (r!=1) { x=fail(vm,r<0?F_DENY:F_IO); goto done; }
+    {
+        ChildIO io; memset(&io,0,sizeof io); io.in=input; io.in_n=in_n;
+        AxHost h; memset(&h,0,sizeof h); h.write_text=child_write; h.read_line=child_read; h.context=&io;
+        /* The child never gets more than the caller's tightest active budgets have left: at most one
+           step past the remaining steps (so the caller's own budget is the one that runs out), and at
+           most the remaining cells (child objects are live while it runs). Time budgets are not
+           sampled while the child runs; its step limit is what bounds it. */
+        uint64_t step_room = vm->step_cap==UINT64_MAX ? UINT64_MAX : vm->step_cap>vm->steps ? vm->step_cap-vm->steps : 0;
+        int64_t cell_room = cell_cap==INT64_MAX ? INT64_MAX : cell_cap>live_cells ? cell_cap-live_cells : 0;
+        /* Tie rule: when the request is at least the caller's room, the caller's budget is the one the
+           child runs into (caller !Budget), the same as for steps. */
+        bool cells_bind = (int64_t)cells >= cell_room;
+        ChildLimits lim={(uint64_t)steps<step_room?(uint64_t)steps:step_room, cells_bind?cell_room:(int64_t)cells, vm->stack_base,0,false,false};
+        if (!lim.stack_base) { char here; lim.stack_base=(uintptr_t)&here; }
+        /* The engine's per-run globals belong to this (parent) run: keep them across the child. */
+        int64_t s_live=live_cells, s_cap=cell_cap, s_want=cell_want, s_peak=live_peak; bool s_trip=cell_trip;
+        int s_track=track_depth; bool s_compact=compact_sequences, s_bits=bit_sequences, s_pool=pool_on;
+        uint64_t s_ne=nat_entries, s_nb=nat_bails, s_no=nat_budget_outs;
+        AxRunResult rr=run2(prog,bn,h,&lim);
+        char status[256];
+        if (rr.status==AX_RUN_OK) snprintf(status,sizeof status,"ok");
+        else if (rr.status==AX_RUN_FAILURE && rr.failure) snprintf(status,sizeof status,"%s",rr.failure);
+        else snprintf(status,sizeof status,"%s",(rr.status==AX_RUN_OUTPUT||(io.over&&rr.status!=AX_RUN_OK))?"F_HOST_OUTPUT":ax_run_issue(rr.status));
+        live_cells=s_live; cell_cap=s_cap; cell_want=s_want; live_peak=s_peak; cell_trip=s_trip;
+        track_depth=s_track; compact_sequences=s_compact; bit_sequences=s_bits; pool_on=s_pool;
+        nat_entries=s_ne; nat_bails=s_nb; nat_budget_outs=s_no;
+        /* Charge the child's work before anything else can fail: its steps count for every budget
+           active here, and a caller budget it ran out is the caller's !Budget, not a child status. */
+        uint64_t used = lim.steps_used>(uint64_t)INT64_MAX ? (uint64_t)INT64_MAX : lim.steps_used;
+        vm->steps = used > UINT64_MAX-1-vm->steps ? UINT64_MAX-1 : vm->steps+used;
+        if (lim.out_cells && cells_bind) {
+            cell_trip=true; cell_want = cell_room>=INT64_MAX-live_cells ? INT64_MAX : live_cells+cell_room+1;
+            free(io.out); x=oom(vm); goto done;
+        }
+        if (vm->steps>=vm->next_check && (x=tick(vm))!=X_OK) { free(io.out); goto done; }
+        if (!utf8_ok(io.out,io.n)) { free(io.out); x=fail(vm,F_PARSE); goto done; }
+        SeqObj *ot=text_from_utf8(io.out,io.n); free(io.out);
+        SeqObj *st=ot ? text_from_utf8((const unsigned char*)status,strlen(status)) : NULL;
+        RecObj *rec=st ? new_rec(3) : NULL;
+        if (!rec) { if (ot) release(seq_val(ot)); if (st) release(seq_val(st)); x=oom(vm); goto done; }
+        rec->names[0]=(Name){(const unsigned char*)"out",3}; rec->vals[0]=seq_val(ot);
+        rec->names[1]=(Name){(const unsigned char*)"status",6}; rec->vals[1]=seq_val(st);
+        rec->names[2]=(Name){(const unsigned char*)"steps",5}; rec->vals[2]=mk_int((int64_t)used); rec->n=3;
+        Val rv=unit(); rv.k=K_REC; rv.u.o=&rec->h; *out=rv;
+    }
+done:
+    free(path); free(input); free(prog);
+    return x;
+}
 
 static Exit call_fn(VM *vm, Val fn, Val *args, size_t nargs, Val *ret) {
     if (fn.k!=K_FN) return bad_type(vm);
@@ -1739,7 +1857,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (x!=X_OK) goto out;
             SET(d,v); break; }
         case 39: { uint64_t a=rd(&pc); unsigned char *b; size_t n; bool typeerr;
-            if (!text_to_utf8(R(a),&b,&n,&typeerr)) { x = typeerr ? bad_type(vm) : oom(vm); goto out; }
+            if (!out_bytes(R(a),&b,&n,&typeerr)) { x = typeerr ? bad_type(vm) : oom(vm); goto out; }
             int ok = n==0 || vm->host.write_text(vm->host.context,b,n); free(b);
             if (!ok) { x=fail(vm,F_IO); goto out; } break; }
         case 40: { uint64_t d=rd(&pc), a=rd(&pc); size_t n;
@@ -1840,9 +1958,9 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             int a=ax_host_offers(&vm->host,(unsigned)(id>UINT32_MAX?0:id));
             if (a<0) { x=bad_type(vm); goto out; }
             SET(d,mk_bool(a>0)); break; }
-        case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text */
+        case 53: { uint64_t pr=rd(&pc), cr=rd(&pc); unsigned char *path,*bytes; size_t pn,bn; bool te;   /* >File[path] text or bytes */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
-            if (!text_to_utf8(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (!out_bytes(R(cr),&bytes,&bn,&te)) { free(path); x = te ? bad_type(vm) : oom(vm); goto out; }
             char *cpath=malloc(pn+1); int w=-1;
             if (cpath && pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
                 w = vm->host.write_file ? vm->host.write_file(vm->host.context,cpath,bytes,bn) : -1; }
@@ -1862,6 +1980,18 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    if (va.k==K_INT) { uint64_t u=(uint64_t)va.u.i; while (u) { ++r; u>>=1; } }
                    else r=(int64_t)axb_bit_length(&((BigObj*)va.u.o)->v);   /* below 2^32 * 32: fits */
                    SET(d,mk_int(r)); break; }
+        case 84: { uint64_t d=rd(&pc), pr=rd(&pc), ir=rd(&pc), sr=rd(&pc), cr=rd(&pc);   /* run_program(path, input, steps, cells) */
+            Val v=unit(); x=run_child(vm,R(pr),R(ir),R(sr),R(cr),&v);   /* charges the child's steps */
+            if (x!=X_OK) goto out;
+            SET(d,v); break; }
+        case 85: { uint64_t d=rd(&pc), code=rd(&pc), n=rd(&pc); int64_t av[8], r=0;   /* APP: an app's call (app_calls) */
+            if (n>8) { x=bad_type(vm); goto out; }
+            bool range=false;
+            for (uint64_t i=0;i<n;i++) { Val v=R(rd(&pc));
+                if (!is_intv(v)) { x=bad_type(vm); goto out; }
+                if (v.k==K_INT) av[i]=v.u.i; else range=true; }     /* beyond int64: outside every call's range */
+            if (range || !app_call(code,av,(size_t)n,&r)) { x=fail(vm,F_RANGE); goto out; }
+            SET(d,mk_int(r)); break; }
         case 83: { uint64_t d=rd(&pc), a=rd(&pc); Val va=R(a);   /* ISQRT: floor(sqrt(n)) for n >= 0 */
                    if (!is_intv(va)) { x=bad_type(vm); goto out; }
                    bool aneg = va.k==K_INT ? va.u.i<0 : ((BigObj*)va.u.o)->v.neg;
@@ -2205,6 +2335,76 @@ out:
 /* ---------------------------------------------------------------- validation */
 /* SPEC[]: operand spec per opcode, generated from registry/registry.json. */
 #include "axiom_registry.h"
+
+/* ---------------------------------------------------------------- headless app host (opcode APP)
+   What an app (ui_init / ui_frame / ui_touch, registry app_calls) sees when the engine runs it: 32 state
+   slots, a word buffer, one W x H RGBA frame, a clock and a device with no sensors, files or location.
+   The same calls on a phone go to the platform (core/native/android/direct.py); this host is the oracle
+   that native app code is compared with. Settings (environment): AXIOM_APP_FRAME=WxH (default 160x128),
+   AXIOM_APP_BUFFER=words (default 0: no buffer), AXIOM_APP_CLOCK_US=microseconds (the clock's first
+   reading, default 0), AXIOM_APP_CLOCK_STEP_US (added after every reading, default 0), AXIOM_APP_DUMP=path (at exit: the slots, the buffer and the frame, little-endian). */
+static struct { bool on; int64_t slot[32]; int64_t *buf; uint64_t words; uint32_t *frame; int64_t w, h, us, step; } app;
+
+static void app_dump(void) {
+    const char *path=getenv("AXIOM_APP_DUMP"); FILE *f;
+    if (!path || !(f=fopen(path,"wb"))) return;
+    fwrite(app.slot,8,32,f);
+    if (app.words) fwrite(app.buf,8,(size_t)app.words,f);
+    fwrite(app.frame,4,(size_t)(app.w*app.h),f);
+    fclose(f);
+}
+
+static bool app_start(void) {
+    if (app.on) return app.frame!=NULL;
+    app.on=true; app.w=160; app.h=128;
+    const char *fr=getenv("AXIOM_APP_FRAME"), *bw=getenv("AXIOM_APP_BUFFER"), *us=getenv("AXIOM_APP_CLOCK_US");
+    if (fr) { long w=0,h=0; if (sscanf(fr,"%ldx%ld",&w,&h)==2 && w>=4 && h>=4 && w<=4096 && h<=4096) { app.w=w; app.h=h; } }
+    if (bw) { unsigned long long n=strtoull(bw,NULL,10); if (n<=(1ull<<26)) app.words=n; }
+    if (us) app.us=strtoll(us,NULL,10);
+    const char *st=getenv("AXIOM_APP_CLOCK_STEP_US"); if (st) app.step=strtoll(st,NULL,10);
+    app.buf=app.words?calloc((size_t)app.words,8):NULL;
+    app.frame=calloc((size_t)(app.w*app.h),4);
+    if (!app.frame || (app.words && !app.buf)) { free(app.frame); app.frame=NULL; return false; }
+    atexit(app_dump);
+    return true;
+}
+
+static bool app_call(uint64_t code, const int64_t *a, size_t n, int64_t *out) {
+    (void)n;
+    if (!app_start()) return false;
+    *out=0;
+    switch (code) {
+    case AX_APP_NATIVE_GET: if ((uint64_t)a[0]>=32) { return false; } *out=app.slot[a[0]]; return true;
+    case AX_APP_NATIVE_SET: if ((uint64_t)a[0]>=32) { return false; } app.slot[a[0]]=a[1]; return true;
+    case AX_APP_NATIVE_LOAD: if ((uint64_t)a[0]>=app.words) { return false; } *out=app.buf[a[0]]; return true;
+    case AX_APP_NATIVE_STORE: if ((uint64_t)a[0]>=app.words) { return false; } app.buf[a[0]]=a[1]; return true;
+    case AX_APP_NATIVE_CLEAR: case AX_APP_NATIVE_FILL: {
+        int64_t x=0,y=0,w=app.w,h=app.h; uint32_t c=(uint32_t)a[0];
+        if (code==AX_APP_NATIVE_FILL) { x=a[0]; y=a[1]; w=a[2]; h=a[3]; c=(uint32_t)a[4];
+            if (x<0||y<0||w<0||h<0||x>app.w||w>app.w||y>app.h||h>app.h||x+w>app.w||y+h>app.h) return false; }
+        for (int64_t j=y;j<y+h;j++) for (int64_t i=x;i<x+w;i++) app.frame[j*app.w+i]=c;
+        return true; }
+    case AX_APP_NATIVE_FRAME: return true;                          /* one frame: always 0 */
+    case AX_APP_NATIVE_MS: *out=app.us/1000; app.us+=app.step; return true;
+    case AX_APP_NATIVE_US: *out=app.us; app.us+=app.step; return true;
+    /* the device: nothing there (core/native/device/INTERFACE.md); arguments are still checked */
+    case AX_APP_DEVICE_SENSOR_ON: if (a[0]<1||a[0]>12||a[1]<0||a[1]>200) { return false; } return true;
+    case AX_APP_DEVICE_SENSOR: if (a[0]<1||a[0]>12||a[1]<0||a[1]>5) { return false; } return true;
+    case AX_APP_DEVICE_SENSOR_STATE: if (a[0]<1||a[0]>12||a[1]<0||a[1]>2) { return false; } *out = a[1]==0 ? 2 : 0; return true;
+    case AX_APP_DEVICE_SCREEN_STATE: case AX_APP_DEVICE_FILE_STATE: case AX_APP_DEVICE_PLACE_STATE:
+        if (a[0]<0||a[0]>2) { return false; } *out = a[0]==0 ? 2 : 0; return true;
+    case AX_APP_DEVICE_SCREEN: if (a[0]<0||a[0]>4) { return false; } return true;
+    case AX_APP_DEVICE_FILE_SIZE: case AX_APP_DEVICE_FILE_NEXT:
+        if (code==AX_APP_DEVICE_FILE_SIZE ? (a[0]<0||a[0]>999999999) : (a[0]<-1||a[0]>999999999)) { return false; }
+        *out=-1; return true;
+    case AX_APP_DEVICE_FILE_READ: return false;                     /* no file: a missing word faults */
+    case AX_APP_DEVICE_FILE_WRITE: if (a[0]<0||a[0]>999999999||a[1]<0||a[1]>=(1<<20)) { return false; } return true;
+    case AX_APP_DEVICE_FILE_DELETE: if (a[0]<0||a[0]>999999999) { return false; } return true;
+    case AX_APP_DEVICE_PLACE_ON: if (a[0]<0||a[0]>1) { return false; } return true;
+    case AX_APP_DEVICE_PLACE: if (a[0]<0||a[0]>5) { return false; } return true;
+    }
+    return false;
+}
 enum { NOPS = (int)(sizeof(SPEC)/sizeof(SPEC[0])) };
 typedef struct { const unsigned char *p, *end; } Rd;
 static bool vu(Rd *r, uint64_t *v) {           /* canonical unsigned varint, fits 63 bits */
@@ -2358,7 +2558,8 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     return present;
 }
 
-AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
+AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) { return run2(program,length,host,NULL); }
+static AxRunResult run2(const unsigned char *program, size_t length, AxHost host, ChildLimits *child) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL,0,0,0};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
     const char *no_compact=getenv("AXIOM_VM_NO_COMPACT");
@@ -2371,7 +2572,12 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     pool_on=AX_POOL_DEFAULT && !(no_pool && !strcmp(no_pool,"1"));
     const char *no_bits=getenv("AXIOM_VM_NO_BITS");
     bit_sequences=!(no_bits && !strcmp(no_bits,"1"));
-    live_cells=0; cell_trip=false; track_depth=0; live_peak=0; budget_caps(&vm);
+    live_cells=0; cell_trip=false; track_depth=0; live_peak=0;
+    if (child) {   /* the child's own limits: an outer budget no BUDGET instruction inside can catch */
+        vm.stack_base=child->stack_base;
+        vm.bud[0]=(Budget){B_STEPS|B_CELLS,child->steps,child->cells,0,0}; vm.nbud=1;
+    }
+    budget_caps(&vm);
     if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
     if (!vu(&r,&rev) || (rev!=2 && rev!=3)) return result;    /* 3 = 2 plus an annex after entry (FORMAT.md) */
@@ -2418,8 +2624,8 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
         if (!validate_func(&vm,&vm.funcs[i])) goto done;
     }
     /* Validated: attach the native realization made from exactly these bytes, if any. */
-    nat_entries=nat_bails=nat_budget_outs=0;
-    if (g_native && ax_native_matches(g_native,program,length) && g_native->nfn) {
+    if (!child) nat_entries=nat_bails=nat_budget_outs=0;
+    if (!child && g_native && ax_native_matches(g_native,program,length) && g_native->nfn) {
         vm.natfn=calloc(vm.nfunc,sizeof *vm.natfn); vm.natgate=calloc(vm.nfunc,sizeof *vm.natgate);
         if (!vm.natfn||!vm.natgate) { free(vm.natfn); free(vm.natgate); vm.natfn=NULL; vm.natgate=NULL; }
         else for (size_t i=0;i<g_native->nfn;i++) {
@@ -2432,6 +2638,12 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) {
     Val ret=unit();
     Exit x=exec(&vm,(uint32_t)entry,NULL,0,&ret);
     release(ret);
+    if (child) {
+        child->steps_used=vm.steps;
+        /* Only the inherited limit (bud[0]) can unwind out of exec: a child's own budget() is caught at
+           its BUDGET instruction and becomes the child's !Budget. Attribute by owner, then by kind. */
+        if (x==X_BUDGET && vm.budget_owner==0) { child->out_steps = vm.steps>child->steps; child->out_cells = !child->out_steps; }
+    }
     screen_close(&vm);
     result.instruction=0;
     if (x==X_OK) result.status=AX_RUN_OK;

@@ -58,7 +58,7 @@ screen
           Button "CLOSE" on: dialog = 0
 ```
 
-Elements: `Text Button Checkbox Switch Slider Box`. Layout: `column row grid stack`, plus `switch` (state),
+Elements: `Text Button Checkbox Switch Slider Box` (sliders drag; the top column scrolls by drag when its content is taller than the screen). Layout: `column row grid stack`, plus `switch` (state),
 `fit` (width class), `with mode`, `Overlay`. Keys at the use site are layout only (`gap inset align
 overflow grow width height cols`), plus `on value enabled loading a11y open`, and `fill:` with a theme
 scale on a `Box`. Setting a look (`ink: …`) on an element is an error that says to add a variant.
@@ -82,9 +82,17 @@ The width proof is compared against laying out every whole width in `tests/test_
 - A pressed button eases from its pressed color back to rest with the theme's motion token and curve. Under reduced motion it uses the `reduced:` choice.
 - An idle frame draws nothing. Each of the 3 frame buffers remembers which state version it holds (`native_frame`), and drawing happens only when the version changed or an animation runs.
 
+## Drag
+
+`direct.py` passes finger-down and move events to an optional `ui_move(x, y, gesture)`; a lifted finger is
+still a tap for `ui_touch`. Moves are not queued: the render thread reads the newest position, so a fast drag
+can never push taps out of the queue. The emitted `ui_move` grabs the slider under the finger on finger-down
+(else the scrolling screen), drags it, and a drag of more than 6px is not also a tap. A `switch` case scrolls
+only as far as its own content, and switching pages clamps the offset. Scrolling uses 6 native slots, so an
+app that drags has room for 10 state values.
+
 ## Not yet
 
-- Scrolling needs drag input; the native app shows the first screenful of a scrolling column.
 - No text input (no keyboard path in the direct Android app yet).
 - Font scale is proven for 1.0 to 2.0; the native app draws at 1.0 (the bitmap font has 14t, 28t, 42t).
 - No TalkBack: NativeActivity without app Java has no accessibility tree to fill (open question 2 in the design doc).

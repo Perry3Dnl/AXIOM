@@ -83,6 +83,8 @@ OPS = {
     'DHSERVE': (80, 'rr'),
     'DHANSWER': (81, 'rrrrrr'),
     'ISQRT': (83, 'rr'),
+    'RUN': (84, 'rrrrr'),
+    'APP': (85, 'ruL'),
 }
 BUILTIN_FAIL = {
     'Div0': 1,
@@ -97,7 +99,7 @@ BUILTIN_FAIL = {
     'Budget': 10,
 }
 USER_FAILURE_BASE = 16
-REGISTRY_DIGEST = 'c891864407280479ffa27a533ed6360ba30f9c1ba6539aabf2cef33e6f100d72'   # numbering only; recorded in a program annex
+REGISTRY_DIGEST = 'bbee364f81d6f033e732c485daab25c1a28b0b76e3e0c2de8af51b6766d61570'   # numbering only; recorded in a program annex
 REPS = {
     'Dec': 1,
     'Hex2': 2,
@@ -139,6 +141,7 @@ BUILTINS = frozenset({
     'even',
     'fold',
     'grow',
+    'run_program',
     'http',
     'len',
     'mbox_open',
@@ -180,6 +183,7 @@ BUILTIN_SIGS = {
     'even': ('even(n:I) : B', (), (), ''),
     'fold': ('fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S', (), (), ''),
     'grow': ('grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]', ('Bound',), (), 'until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list'),
+    'run_program': ('run_program(path, input, steps, cells)', ('Deny', 'Io', 'Range', 'Parse'), ('@File',), 'runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}'),
     'http': ('http(method, url, headers, body[, timeoutMs])', ('Deny', 'Io', 'Range', 'Parse'), ('@Net',), 'the same as dhmp_request'),
     'len': ('len(xs:Seq[T]) : N', (), (), ''),
     'mbox_open': ('mbox_open(role:N, size:N, schema:Bytes, corr:N) : N', ('Deny', 'Range', 'Io'), ('@Relay',), ''),
@@ -200,6 +204,32 @@ BUILTIN_SIGS = {
     'sort': ('sort(key:T -> K, xs:Seq[T]) : Seq[T]', (), (), ''),
     'until': ('until(p:S -> B, step:S -> S, s0:S, m:N) : S', ('Bound',), (), ''),
     'xor': ('xor(a:I, b:I) : I', (), (), "bitwise exclusive or, infinite two's complement; N if both are N"),
+}
+# App calls (opcode APP): name -> (code, arity, effects, failures)
+APP_CALLS = {
+    'native_get': (1, 1, (), ('Range',)),
+    'native_set': (2, 2, (), ('Range',)),
+    'native_load': (3, 1, (), ('Range',)),
+    'native_store': (4, 2, (), ('Range',)),
+    'native_fill': (5, 5, (), ('Range',)),
+    'native_clear': (6, 1, (), ('Range',)),
+    'native_frame': (7, 0, (), ('Range',)),
+    'native_ms': (8, 0, (), ('Range',)),
+    'native_us': (9, 0, (), ('Range',)),
+    'device_sensor_on': (10, 2, ('@Sensor',), ('Range',)),
+    'device_sensor': (11, 2, ('@Sensor',), ('Range',)),
+    'device_sensor_state': (12, 2, ('@Sensor',), ('Range',)),
+    'device_screen_state': (13, 1, ('@Screen',), ('Range',)),
+    'device_file_state': (14, 1, ('@File',), ('Range',)),
+    'device_place_state': (15, 1, ('@Place',), ('Range',)),
+    'device_screen': (16, 1, ('@Screen',), ('Range',)),
+    'device_file_size': (17, 1, ('@File',), ('Range',)),
+    'device_file_read': (18, 2, ('@File',), ('Range',)),
+    'device_file_next': (19, 1, ('@File',), ('Range',)),
+    'device_file_write': (20, 3, ('>File',), ('Range',)),
+    'device_file_delete': (21, 1, ('>File',), ('Range',)),
+    'device_place_on': (22, 1, ('@Place',), ('Range',)),
+    'device_place': (23, 1, ('@Place',), ('Range',)),
 }
 FORMS = [
     ('@In.line', '@In.line : Text', ('Deny', 'Empty', 'Parse'), ('@In',), ''),

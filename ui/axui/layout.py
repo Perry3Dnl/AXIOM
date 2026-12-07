@@ -71,6 +71,7 @@ class Layout:
         self.H = app.target[1]
         root = app.root
         h = self.place(root, F(0), F(0), self.W, None)
+        self.content_h = h
         top = root
         while top.kind == 'with': top = top.children[0]
         if h < self.H:                      # the top container fills the screen, so its fill covers it

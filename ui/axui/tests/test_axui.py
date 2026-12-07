@@ -180,5 +180,25 @@ class NativeTests(unittest.TestCase):
         # a touch is a new version: the next frame draws again
         m.call('ui_touch', x, y); m.clock += 2_000_000_000; m.set_write(0); m.call('ui_frame'); self.assertGreater(m.steps, 100000)
 
+    def test_drag_slider_and_scroll(self):
+        m = self.m; st = self.app.state
+        x, y, _ = self.center('Button "TOGGLES"'); m.call('ui_touch', x, y)
+        rx, ry, w, h = (emit.px(v) for v in self.em.lay.rect[self.center('Slider')[2].id])
+        cy = ry + h // 2
+        m.call('ui_move', rx + 2, cy, 101); m.call('ui_move', rx + w // 2, cy + 1, 101); m.call('ui_move', rx - 40, cy, 101)
+        self.assertEqual(m.get(st['temp'].slot), 0)              # dragged past the left end: clamped
+        m.call('ui_move', rx + w + 40, cy, 101); self.assertEqual(m.get(st['temp'].slot), 100)
+        x, y, _ = self.center('Button "LIST"'); m.call('ui_touch', x, y)
+        self.assertEqual(m.get(st['page'].slot), 5)
+        m.call('ui_move', 90, 250, 102); m.call('ui_move', 90, 100, 102)
+        self.assertEqual(m.get(emit.SCROLL), self.em.maxoff); self.assertEqual(m.get(emit.MOVED), 1)
+        m.call('ui_touch', 90, 100)                              # the finger lifts after a drag: not a tap
+        self.assertEqual(m.get(st['page'].slot), 5); self.assertEqual(m.get(emit.MOVED), 0)
+        m.clock += 2_000_000_000; self.frames()                  # scrolled frame draws without faults
+        x, y, n = self.center('Button "BACK TO TOP"')
+        m.call('ui_touch', x, y - self.em.maxoff)                # its scrolled position on screen
+        self.assertEqual(m.get(st['page'].slot), 0)
+        m.clock += 2_000_000_000; self.frames(); self.assertEqual(m.get(emit.SCROLL), 0)   # page 0 cannot scroll
+
 if __name__ == '__main__':
     unittest.main()

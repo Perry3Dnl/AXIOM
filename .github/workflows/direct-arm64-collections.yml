@@ -1,0 +1,15 @@
+name: Direct ARM64 collection primitives
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: direct-arm64-collections-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  collections:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: timeout 60 python3 core/native/arm64/test_native_collections.py

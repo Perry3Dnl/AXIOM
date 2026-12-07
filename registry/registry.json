@@ -84,7 +84,9 @@
     {"code": 79, "name": "DHCONN", "operands": "rrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
     {"code": 80, "name": "DHSERVE", "operands": "rr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
     {"code": 81, "name": "DHANSWER", "operands": "rrrrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
-    {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]}
+    {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]},
+    {"code": 84, "name": "RUN", "operands": "rrrrr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-w6c094", "defs": [0], "observes": "@File", "fails": true},
+    {"code": 85, "name": "APP", "operands": "ruL", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0], "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -140,6 +142,7 @@
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
     {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
+    {"name": "run_program", "sig": "run_program(path, input, steps, cells)", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@File"], "note": "runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}"},
     {"name": "http", "sig": "http(method, url, headers, body[, timeoutMs])", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@Net"], "note": "the same as dhmp_request"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
     {"name": "mbox_open", "sig": "mbox_open(role:N, size:N, schema:Bytes, corr:N) : N", "fails": ["Deny", "Range", "Io"], "effects": ["@Relay"]},
@@ -170,5 +173,30 @@
     {"form": "@File[path]", "sig": "@File[path:Text] : Text", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)"},
     {"form": ">File[path]", "sig": ">File[path:Text] text:Text : Unit", "fails": ["Io", "Deny"], "effects": [">File"]},
     {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)"}
+  ],
+  "app_calls": [
+    {"code": 1, "name": "native_get", "arity": 1, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "state slot i (0..31) of the app"},
+    {"code": 2, "name": "native_set", "arity": 2, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "state slot i := v; the answer is 0"},
+    {"code": 3, "name": "native_load", "arity": 1, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "word i of the app buffer"},
+    {"code": 4, "name": "native_store", "arity": 2, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "word i of the app buffer := v; the answer is 0"},
+    {"code": 5, "name": "native_fill", "arity": 5, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "fill the rectangle x, y, w, h of the frame with an RGBA colour"},
+    {"code": 6, "name": "native_clear", "arity": 1, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "fill the whole frame with an RGBA colour"},
+    {"code": 7, "name": "native_frame", "arity": 0, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "index of the frame being drawn"},
+    {"code": 8, "name": "native_ms", "arity": 0, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "monotonic clock, milliseconds"},
+    {"code": 9, "name": "native_us", "arity": 0, "effects": [], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "monotonic clock, microseconds"},
+    {"code": 10, "name": "device_sensor_on", "arity": 2, "effects": ["@Sensor"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 11, "name": "device_sensor", "arity": 2, "effects": ["@Sensor"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 12, "name": "device_sensor_state", "arity": 2, "effects": ["@Sensor"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 13, "name": "device_screen_state", "arity": 1, "effects": ["@Screen"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 14, "name": "device_file_state", "arity": 1, "effects": ["@File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 15, "name": "device_place_state", "arity": 1, "effects": ["@Place"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 16, "name": "device_screen", "arity": 1, "effects": ["@Screen"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 17, "name": "device_file_size", "arity": 1, "effects": ["@File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 18, "name": "device_file_read", "arity": 2, "effects": ["@File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 19, "name": "device_file_next", "arity": 1, "effects": ["@File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 20, "name": "device_file_write", "arity": 3, "effects": [">File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 21, "name": "device_file_delete", "arity": 1, "effects": [">File"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 22, "name": "device_place_on", "arity": 1, "effects": ["@Place"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"},
+    {"code": 23, "name": "device_place", "arity": 1, "effects": ["@Place"], "fails": ["Range"], "status": "provisional", "source": "claude/project-thread-ipvbil", "note": "core/native/device/INTERFACE.md"}
   ]
 }

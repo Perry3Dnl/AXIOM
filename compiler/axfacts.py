@@ -15,6 +15,7 @@ the backend's choice (compiler/axnative.py bails to the interpreter, which rerun
 direct backend raises the AXIOM failure or rejects the program). `python3 compiler/axfacts.py
 prog.axiom --json` prints the facts. No code is generated here.
 """
+import copy
 import json
 import math
 from pathlib import Path
@@ -50,7 +51,7 @@ TAB = ('tab',)
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
-                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX'}
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP'}
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
 
@@ -133,6 +134,24 @@ def lend(k):
     return k
 
 
+def lent_ranges(kinds, vals):
+    """Slot ranges vals of values of these kinds, as a callee sees them (lend): a table's two slots
+    become its borrowed sequence's one, which may be anything."""
+    out, off = [], 0
+    for k in kinds:
+        n = nslots(k)
+        if k == TAB:
+            out.append(FULL)
+        elif isinstance(k, tuple) and k[0] == 'rec':
+            out += lent_ranges([v for _, v in k[1]], vals[off:off + n])
+        elif isinstance(k, tuple) and k[0] == 'clo':
+            out += lent_ranges(list(k[2]), vals[off:off + n])
+        else:
+            out += vals[off:off + n]
+        off += n
+    return out
+
+
 def field(k, name):
     """(offset, kind) of a record field, or None."""
     off = 0
@@ -175,8 +194,10 @@ class Func:
         self.allocates = False
 
 
-def decode(data):
-    """flow.decode, plus each function's register count and the constant texts."""
+def decode(data, chars=False):
+    """flow.decode, plus each function's register count and the constant texts. chars: a character
+    literal (LCH) is its Unicode scalar, an integer (for a backend whose values never return to the
+    interpreter as such: bytecode_native, where only integers and Booleans reach main or the host)."""
     ops = flow.load_ops()
     funcs, entry, consts, annex = flow.decode(data, ops)
     r = flow.Reader(data, 4)
@@ -189,7 +210,10 @@ def decode(data):
     for i in range(r.uv()):
         nparams, nregs, n = r.uv(), r.uv(), r.uv()
         r.take(n)
-        out.append(Func(i, nparams, nregs, funcs[i][1]))
+        ins = funcs[i][1]
+        if chars:
+            ins = [(at, dict(e, name='LINT') if e['name'] == 'LCH' else e, a) for at, e, a in ins]
+        out.append(Func(i, nparams, nregs, ins))
     return out, consts, annex
 
 
@@ -223,8 +247,8 @@ def reads(name, a):
         return [(a[1], I), (a[2], I), (a[3], I)]
     if name == 'IDX':
         return [(a[1], None), (a[2], I)]
-    if name == 'SEQ':
-        return [(r, I) for r in a[1]]
+    if name in ('SEQ', 'APP'):
+        return [(r, I) for r in (a[1] if name == 'SEQ' else a[2])]
     if name == 'CAT':
         return [(a[1], STK), (a[2], STK)]
     if name == 'PUSH':
@@ -291,9 +315,12 @@ def liveness(f):
     return live_out
 
 
-def seq_classes(f):
+def seq_classes(f, force=None):
     """Register classes joined by MOVE, PUSH, SETX and CAT (the registers a sequence value flows
-    through): {register: 'tab' | 'stk' | 'empty'} for registers that hold a SEQ, PUSH or SETX value."""
+    through): {register: 'tab' | 'stk' | 'empty'} for registers that hold a SEQ, PUSH or SETX value.
+    force: {(function, class root): 'stk' | 'tab'} for the empty classes whose value meets a built
+    sequence or table elsewhere (through a call, a result or a loop), found by Analysis.run: [] is
+    then that same kind of list, as it is one list type in the engine."""
     parent = {}
 
     def find(r):
@@ -324,6 +351,9 @@ def seq_classes(f):
                 tag[r] = 'stk'
         elif n == 'SEQ':
             tag.setdefault(r, 'empty')
+    for r, t in list(tag.items()):
+        if t == 'empty' and force and (f.index, r) in force:
+            tag[r] = force[(f.index, r)]
     f.seqroot = {r: find(r) for r in list(parent)}
     return {r: tag[find(r)] for r in parent if find(r) in tag} | \
         {a[0]: tag[find(a[0])] for at, e, a in f.ins if e['name'] == 'SEQ' and find(a[0]) in tag}
@@ -370,6 +400,16 @@ class Analysis:
     def __init__(self, funcs, consts):
         self.funcs, self.consts = funcs, consts
         self.by_index = {f.index: f for f in funcs}
+        self.force = {}                 # empty classes that are built lists (seq_classes)
+        self.want = {}                  # ('param', g, p) | ('ret', f) | ('reg', f, root): kind met by an empty list
+
+    def meets_empty(self, a, b):
+        """The built list kind an empty list (RNG) meets in a join of a and b, or None."""
+        if RNG in (a, b):
+            o = b if a == RNG else a
+            if o in (STK, TAB):
+                return 'stk' if o == STK else 'tab'
+        return None
 
     def reject(self, f, why):
         if f.ok:
@@ -423,6 +463,67 @@ class Analysis:
         return SEQK if p in f.seqhint else I
 
     def run(self):
+        """The kinds, once more for every empty list found to meet a built one (seq_classes force)."""
+        keep = [{k: copy.copy(v) for k, v in f.__dict__.items() if k != 'ins'} for f in self.funcs]
+        for _ in range(8):
+            self.want = {}
+            out = self.run_once()
+            new = self.forced()
+            if not new:
+                return out
+            self.force.update(new)
+            for f, d in zip(self.funcs, keep):
+                ins = f.ins
+                f.__dict__.clear()
+                f.__dict__.update({k: copy.copy(v) for k, v in d.items()})
+                f.ins = ins
+        return out
+
+    def forced(self):
+        """Empty classes to make built lists, from the joins recorded in want: an argument for a
+        parameter, a returned register, or a register of the join itself; through parameters and call
+        results to the functions where the empty list is made."""
+        new = {}
+        work = list(self.want.items())
+        seen = set()
+        while work:
+            w, kd = work.pop()
+            if w in seen:
+                continue
+            seen.add(w)
+            if w[0] == 'reg':
+                f, r = self.by_index[w[1]], w[2]
+                regs = [r]
+            elif w[0] == 'param':
+                regs = []
+                for f in self.funcs:
+                    for at, e, a in f.ins:
+                        if e['name'] == 'CALLF' and a[1] == w[1] and w[2] < len(a[2]):
+                            work.append((('reg', f.index, a[2][w[2]]), kd))
+                        elif e['name'] == 'CLOS' and a[1] == w[1] and w[2] < len(a[2]):
+                            work.append((('reg', f.index, a[2][w[2]]), kd))
+                continue
+            else:
+                f = self.by_index[w[1]]
+                regs = [a[0] for at, e, a in f.ins if e['name'] == 'RET']
+            if not hasattr(f, 'seqroot'):
+                continue
+            for r in regs:
+                cls = getattr(f, 'seqcls', {}).get(r)
+                if cls == 'empty':
+                    key = (f.index, f.seqroot.get(r, r))
+                    if key not in self.force:
+                        new[key] = kd
+                if r < f.nparams:
+                    work.append((('param', f.index, r), kd))
+                for at, e, a in f.ins:
+                    if e['name'] == 'CALLF' and a[0] == r:
+                        work.append((('ret', a[1]), kd))
+                    elif e['name'] == 'MOVE' and a[0] == r and a[1] != r:
+                        work.append((('reg', f.index, a[1]), kd))
+        return new
+
+    def run_once(self):
         self.screen()
         self.hints()
         for f in self.funcs:
@@ -495,7 +596,7 @@ class Analysis:
         init = [(f.params[p], False) for p in range(f.nparams)] + [(BOT, True)] * (f.nregs - f.nparams)
         if not hasattr(f, 'live_out'):
             f.live_out = liveness(f)
-            f.seqcls = seq_classes(f)
+            f.seqcls = seq_classes(f, self.force)
             # `LINT r, 0` into a register nothing reads afterwards: axc clears a reference so the
             # interpreter's count drops (the sole-owner rule). No value: it keeps r's kind, and no code.
             f.deadclear = {k for k, (at, e, a) in enumerate(ins)
@@ -512,6 +613,9 @@ class Analysis:
 
         def bind(g, p, k):
             nonlocal changed
+            m = self.meets_empty(g.params[p], k)
+            if m:
+                self.want[('param', g.index, p)] = m
             new = bounded(join(g.params[p], k))
             if new != g.params[p]:
                 g.params[p] = new
@@ -537,7 +641,7 @@ class Analysis:
                 n = 'NOP'
             if n == 'NOP':
                 pass
-            elif n in ('LINT', 'LEN', 'IDX') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
+            elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
@@ -615,6 +719,9 @@ class Analysis:
                     if rk != f.ret:
                         return fail(f'returns {show(rk)} and {show(f.ret)}')
                 else:
+                    m = self.meets_empty(f.ret, rk)
+                    if m:
+                        self.want[('ret', f.index)] = m
                     new = bounded(join(f.ret, rk))
                     if new != f.ret:
                         f.ret = new
@@ -640,6 +747,10 @@ class Analysis:
                     work.append(s)
                 else:
                     merged = [(join(x[0], y[0]), x[1] or y[1]) for x, y in zip(states[s], st)]
+                    for r, (x, y) in enumerate(zip(states[s], st)):
+                        m = self.meets_empty(x[0], y[0])
+                        if m:
+                            self.want[('reg', f.index, r)] = m
                     if merged != states[s]:
                         states[s] = merged
                         work.append(s)
@@ -679,14 +790,18 @@ def ijoin(a, b):
     return (min(a[0], b[0]), max(a[1], b[1]))
 
 
-def iwiden(old, new):
+def iwiden(old, new, steps=()):
     """Join, but a bound that moves jumps: a lower bound to 1, 0 or the int64 limit (the first of those
-    below it), an upper bound to the int64 limit. So every chain of widenings is short."""
+    below it), an upper bound to the int64 limit. So every chain of widenings is short. steps: the
+    function's literals (and their neighbours), sorted; a bound jumps to the nearest of those first
+    (an accumulator kept below a mask or modulus stays there), so a chain is at most that long."""
     if old is None or new is None:
         return new if old is None else old
     j = ijoin(old, new)
-    lo = old[0] if j[0] >= old[0] else max(t for t in (1, 0, INT64_MIN) if t <= j[0])
-    return (lo, old[1] if j[1] <= old[1] else INT64_MAX)
+    lo = old[0] if j[0] >= old[0] else max([t for t in (1, 0, INT64_MIN) if t <= j[0]] +
+                                           [t for t in steps if t <= j[0]])
+    hi = old[1] if j[1] <= old[1] else min([INT64_MAX] + [t for t in steps if t >= j[1]])
+    return (lo, hi)
 
 
 def coarse(r):
@@ -814,27 +929,46 @@ def jump_targets(ins):
 
 
 class Ranges:
-    def __init__(self, native, consts):
-        self.native, self.consts = native, consts
+    def __init__(self, native, consts, engine=True, entries=()):
+        """engine: the interpreter may enter any function with integer and Boolean parameters (the C
+        tier's library), so their parameter ranges keep only the sign. False for a whole program
+        compiled natively (bytecode_native), where only native code and the program's own entries
+        (`entries`: the functions code outside `native` calls) are entered."""
+        self.native, self.consts, self.engine = native, consts, engine
         self.by_index = {f.index: f for f in native}
-        called = {a[1] for f in native for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+        # calls of a function from itself do not reach it: one entered only by the engine and itself
+        # (a plain recursion such as fib) starts from the whole range too
+        called = {a[1] for f in native for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS') and a[1] != f.index}
         for f in native:
             # Parameter slot ranges: the union of what native callers pass. A function no native code
             # calls gets the whole range. One that is also entered by the engine checks on entry that
             # its arguments lie in these ranges, and bails otherwise (see gen_wrapper).
             f.pr = [None] * sum(nslots(k) for k in f.params)
-            if f.index not in called:
+            if f.index not in called or f.index in entries:
                 f.pr = [x for k in f.params for x in slot_ranges(k)]
             f.rr = None                                         # result slot ranges
             f.folded, f.bigconst = fold_constants(f, jump_targets(f.ins))
             f.safe = set()                                      # instruction positions needing no check
             self.masked_shifts(f)
+            # register pairs some comparison relates: the only order facts worth keeping (see close)
+            f.cmp_pairs = {(a[1], a[2]) for at, e, a in f.ins if e['name'] in ('EQ', 'LT', 'LE')}
+            f.cmp_pairs |= {(y, x) for x, y in f.cmp_pairs}
+            lits = {a[1] for at, e, a in f.ins if e['name'] == 'LINT' and isinstance(a[1], int)}
+            f.steps = sorted(t for v in lits for t in (v - 1, v, v + 1) if INT64_MIN <= t <= INT64_MAX)
 
     def run(self):
         for _ in range(200):
             changed = False
             for f in self.native:
                 changed |= self.flow(f, final=False)
+            if not changed:
+                # a cycle of functions only reached from each other (entered by the engine): the
+                # first of them starts from the whole range
+                for f in self.native:
+                    if any(x is None for x in f.pr):
+                        f.pr = [x for k in f.params for x in slot_ranges(k)]
+                        changed = True
+                        break
             if not changed:
                 break
         else:                      # no fixpoint: claim nothing
@@ -873,6 +1007,7 @@ class Ranges:
                 init[r] = [None] * nslots(k)     # unset: reading it bails, so no value to cover
         states = [None] * len(ins)
         facts = [None] * len(ins)  # Boolean register -> the comparison it holds, while its operands hold
+        heads = {}
         states[0] = init
         facts[0] = {}
         work = [0]
@@ -884,8 +1019,14 @@ class Ranges:
 
         def grow_params(g, vals):
             nonlocal changed
-            new = [iwiden(o, v) for o, v in zip(g.pr, vals)]
-            if entered_by_engine(g):
+            # the first two growths join plainly (a value that settles in a turn or two keeps its
+            # bound); later ones widen, so the fixpoint is reached in few rounds
+            new = [ijoin(o, v) for o, v in zip(g.pr, vals)]
+            if new != g.pr:
+                g.grown = getattr(g, 'grown', 0) + 1
+                if g.grown > 2:
+                    new = [iwiden(o, v, g.steps) for o, v in zip(g.pr, vals)]
+            if self.engine and entered_by_engine(g):
                 new = [coarse(x) for x in new]
             if new != g.pr:
                 g.pr = new
@@ -936,7 +1077,9 @@ class Ranges:
                     g, pre = self.by_index[a[1]], []
                 else:
                     g, pre = self.by_index[K[a[1]][1]], list(st[a[1]])
-                args = pre + [x for r in a[2] for x in st[r]]
+                # what the callee sees: each table lent as a borrowed sequence (lend: one slot)
+                caps = list(K[a[1]][2]) if n == 'CALL' else []
+                args = lent_ranges(caps, pre) + [x for r in a[2] for x in lent_ranges([K[r]], st[r])]
                 if not final:
                     grow_params(g, args)
                 if g.rr is not None:
@@ -953,7 +1096,7 @@ class Ranges:
                 res = [None if x is None else (math.isqrt(max(x[0], 0)), math.isqrt(max(x[1], 0)))]
             elif n == 'LEN':
                 res = [(0, MAX_SEQ)]
-            elif n == 'IDX':
+            elif n in ('IDX', 'APP'):          # APP: what the platform answers (an app call) is any integer
                 res = [FULL]
             if n in ('PUSH', 'SETX') or (n == 'SEQ' and K.get(a[0]) == TAB):
                 # the values a native table holds: they choose its width (bytes or int64)
@@ -965,7 +1108,7 @@ class Ranges:
                 res = [FULL, (0, MAX_SEQ)]
             elif n == 'RET':
                 if not final:
-                    new = list(st[a[0]]) if f.rr is None else [iwiden(o, v) for o, v in zip(f.rr, st[a[0]])]
+                    new = list(st[a[0]]) if f.rr is None else [iwiden(o, v, f.steps) for o, v in zip(f.rr, st[a[0]])]
                     if new != f.rr:
                         f.rr = new
                         changed = True
@@ -976,8 +1119,11 @@ class Ranges:
                 want = nslots(K[d])
                 st[d] = res if res is not None and len(res) == want else slot_ranges(K[d])
                 fa = {b: c for b, c in fa.items() if b == 'rel' or (b != d and d not in c[1:])}
+                step = self.stepped(n, a, g1, fa.get('rel', frozenset()), d)
                 if 'rel' in fa:
                     fa['rel'] = frozenset(t for t in fa['rel'] if d not in t[1:])
+                if step:
+                    fa['rel'] = fa.get('rel', frozenset()) | step
                 if n in ('LT', 'LE', 'EQ') and a[1] != d and a[2] != d and K.get(a[1]) in (I, B):
                     fa[d] = (n, a[1], a[2])
                 elif n == 'NOT' and a[1] != d:
@@ -996,14 +1142,20 @@ class Ranges:
                 if s >= len(ins):
                     continue
                 if states[s] is None:
-                    states[s], facts[s] = st2, fa2
+                    states[s], facts[s] = st2, self.close(f, st2, fa2)
                     work.append(s)
                 else:
-                    op = iwiden if s <= k else ijoin       # widen at loop heads only
+                    # widen at loop heads only, and only after two plain joins there (a value that
+                    # settles after a turn or two, such as one kept below a mask, keeps its bound)
+                    heads[s] = heads.get(s, 0) + (s <= k)
+                    op = (lambda o, v: iwiden(o, v, f.steps)) if s <= k and heads[s] > 2 else ijoin
                     merged = {r: [op(o, v) for o, v in zip(states[s][r], st2[r])] for r in states[s]}
                     mf = {b: c for b, c in facts[s].items() if b != 'rel' and fa2.get(b) == c}
-                    if 'rel' in facts[s] and 'rel' in fa2:
-                        mf['rel'] = facts[s]['rel'] & fa2['rel']
+                    # an order fact survives a merge when each side holds it or its ranges imply it
+                    r1, r2 = facts[s].get('rel', frozenset()), self.close(f, st2, fa2).get('rel', frozenset())
+                    keep = r1 & r2
+                    if keep:
+                        mf['rel'] = keep
                     if merged != states[s] or mf != facts[s]:
                         states[s], facts[s] = merged, mf
                         work.append(s)
@@ -1057,6 +1209,14 @@ class Ranges:
                     if b_[0] == b_[1] and a_ in fa:
                         st, fa = self.assume(st, fa, a_, b_[0] == 1, depth + 1)
             else:
+                rel = fa.get('rel', frozenset())
+                for p_, q_, pr, qr in ((c[1], c[2], x, y), (c[2], c[1], y, x)):
+                    if ('LE', p_, q_) in rel:          # p <= q and p != q: p < q
+                        fa = dict(fa)
+                        fa['rel'] = rel = rel | {('LT', p_, q_)}
+                        put(p_, INT64_MIN, qr[1] - 1)
+                        put(q_, pr[0] + 1, INT64_MAX)
+                x, y = get(c[1]), get(c[2])
                 for a_, b_ in ((c[1], y), (c[2], x)):
                     if b_[0] == b_[1]:
                         v, cur = b_[0], get(a_)
@@ -1067,6 +1227,45 @@ class Ranges:
                         if a_ in fa and v in (0, 1):
                             st, fa = self.assume(st, fa, a_, v == 0, depth + 1)
         return st, fa
+
+    def close(self, f, st, fa):
+        """fa with the order facts that the ranges in st imply, over the pairs comparisons relate. Every
+        stored state is closed this way, so a merge (which keeps what both sides hold) only shrinks."""
+        rel = set(fa.get('rel', ()))
+        for x, y in f.cmp_pairs:
+            rx, ry = st.get(x), st.get(y)
+            if rx and ry and len(rx) == 1 and len(ry) == 1 and rx[0] and ry[0]:
+                if rx[0][1] <= ry[0][0]:
+                    rel.add(('LE', x, y))
+                if rx[0][1] < ry[0][0]:
+                    rel.add(('LT', x, y))
+        if not rel:
+            return fa
+        fa = dict(fa)
+        fa['rel'] = frozenset(rel)
+        return fa
+
+    @staticmethod
+    def stepped(n, a, g1, rel, d):
+        """Order facts about d = x + c (c a known range): a loop counter stepped by 1 below a bound
+        stays at most the bound. From x < y and c <= 1: d <= y; from x <= y (x < y) and c <= 0: the same."""
+        if n not in ('ADD', 'SUB'):
+            return None
+        for x, c in ((a[1], a[2]), (a[2], a[1])) if n == 'ADD' else ((a[1], a[2]),):
+            cr = g1(c)
+            if cr is None:
+                continue
+            hi = cr[1] if n == 'ADD' else -cr[0]
+            out = set()
+            for t in rel:
+                if t[1] == x and t[2] != d:
+                    if t[0] == 'LT' and hi <= 1:
+                        out.add(('LE', d, t[2]))
+                    if hi <= 0:
+                        out.add((t[0], d, t[2]))
+            if out:
+                return out
+        return None
 
     def arith(self, f, k, n, x, y):
         """Range of the C result of instruction k (exact whenever the instruction did not bail)."""
@@ -1239,6 +1438,7 @@ def facts(data):
             'table_width': None if tv is None else ('i64' if tv[0] < 0 or tv[1] > 255 else 'u8' if tv[1] > 1 else 'bit'),
             'live_out': {str(f.ins[k][0]): sorted(v) for k, v in enumerate(getattr(f, 'live_out', []) or [])},
             'calls': sorted(call_edges(native).get(f.index, ())),
+            'unchecked': sorted(f.ins[k][0] for k in f.safe),   # bytecode offsets proven never to bail
         })
     return out
 

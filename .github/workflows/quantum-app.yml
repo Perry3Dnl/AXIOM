@@ -1,0 +1,114 @@
+name: AXIOM Quantum app
+on:
+  pull_request:
+    paths:
+      - 'core/exact/**'
+      - 'tools/unicorn_run.py'
+      - 'ui/apps/quantum/**'
+      - 'core/native/android/**'
+      - 'ui/platforms/android-native/package.sh'
+      - '.github/workflows/quantum-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quantum-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine checks and the app's ARM64 code in Unicorn
+        run: |
+          python3 -m pip install unicorn==2.1.2 pillow==11.3.0 numpy
+          python3 -m unittest ui/apps/quantum/test_qsim.py core/exact/test_root2.py -v
+          python3 ui/apps/quantum/check_app.py quantum-unicorn
+          python3 core/native/android/direct.py --engine ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc --source-prefix ui/apps/quantum/qsim.axc \
+            --buffer-words 18432 --frame 180x320 --fps-cap 60 -o build/libaxiom_native.so \
+            --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.quantum --label "AXIOM Quantum" --debuggable
+          cat build/AndroidManifest.xml
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-quantum.apk ci.jks build/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py axiom-quantum.apk
+          sha256sum axiom-quantum.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-q --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-q.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-q -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82; exit 0
+            fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Tap through the app on Android
+        timeout-minutes: 10
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-quantum.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.quantum/android.app.NativeActivity || echo 'am start did not complete'
+          timeout 500 python3 ui/apps/quantum/check_emulator.py
+          if adb logcat -d | grep -i 'AXIOM native fault'; then echo 'native fault'; exit 1; fi
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' logcat.txt | tail -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-quantum-app
+          retention-days: 14
+          path: |
+            axiom-quantum.apk
+            quantum-*.png
+            quantum-unicorn/*.png
+            logcat.txt
+            emulator.log
+  publish:
+    # A direct download of the exact APK that just passed the emulator checks.
+    needs: app
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-quantum-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-quantum-app
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-quantum.apk release/AXIOM-Quantum.apk
+          for f in tested/quantum-*.png; do cp "$f" release/; done
+          (cd release && sha256sum AXIOM-Quantum.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Quantum, developer preview: an exact quantum computer engine written in AXIOM (ui/apps/quantum/qsim.axc) and a phone app on top of it (ui/apps/quantum/quantum.axc), both compiled straight to ARM64 machine code. Amplitudes are integers in Z[w] (w = e^(i pi/4)), so H, X, Y, Z, S, T, controls, SWAP and measurement never round.
+
+          Install AXIOM-Quantum.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Quantum" before installing a newer build.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-Quantum.apk release/SHA256SUMS.txt release/quantum-*.png --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM Quantum preview" --prerelease --notes-file release/NOTES.md
