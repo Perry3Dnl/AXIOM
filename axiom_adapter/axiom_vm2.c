@@ -551,6 +551,43 @@ static bool rat_result(AxBig *num, AxBig *den, Val *out) {
     axb_free(&r1); axb_free(&r2);
     return rat_normalized(&q1,&q2,out);
 }
+/* Cancel a common factor without copying the inputs when they are coprime.
+   The returned views remain valid until the caller releases the owned outputs. */
+static bool cancel_pair(const AxBig **a, const AxBig **b, AxBig *aa, AxBig *bb) {
+    if (((*a)->n==1 && (*a)->d[0]==1) || ((*b)->n==1 && (*b)->d[0]==1)) return true;
+    AxBig g={0}, ra={0}, rb={0};
+    if (!axb_gcd(&g,*a,*b)) return false;
+    if (g.n==1 && g.d[0]==1) { axb_free(&g); return true; }
+    bool first=axb_divmod_trunc(aa,&ra,*a,&g);
+    bool ok=first && axb_divmod_trunc(bb,&rb,*b,&g);
+    axb_free(&g);
+    if (!ok) {
+        if (first) { axb_free(aa); axb_free(&ra); }
+        return false;
+    }
+    axb_free(&ra); axb_free(&rb);
+    *a=aa; *b=bb; return true;
+}
+/* Inputs are canonical fractions; cross cancellation makes the final products
+   coprime. Select this path only for wider products to avoid extra small GCDs.
+   The cutoff is provisional and must be benchmarked. */
+static bool wide_ratio_product(const AxBig *an,const AxBig *ad,
+                               const AxBig *bn,const AxBig *bd,Val *out) {
+    if (!an->n || !bn->n) { *out=mk_int(0); return true; }
+    AxBig a={0},b={0},c={0},d={0},n={0},den={0};
+    if (!cancel_pair(&an,&bd,&a,&d)) return false;
+    if (!cancel_pair(&bn,&ad,&b,&c)) {
+        axb_free(&a); axb_free(&d); return false;
+    }
+    bool ok=axb_mul(&n,an,bn) && axb_mul(&den,ad,bd);
+    axb_free(&a); axb_free(&b); axb_free(&c); axb_free(&d);
+    if (!ok) { axb_free(&n); axb_free(&den); return false; }
+    if (den.neg) { den.neg=false; n.neg=!n.neg; }
+    return rat_normalized(&n,&den,out);
+}
+static bool wide_ratio(const AxBig *a,const AxBig *b,const AxBig *c,const AxBig *d) {
+    return a->n>2 || b->n>2 || c->n>2 || d->n>2;
+}
 typedef enum { OP_ADD, OP_SUB, OP_MUL } ArOp;
 static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
     if (!is_num(a)||!is_num(b)) return bad_type(vm);
@@ -593,6 +630,8 @@ static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
     num_view(a,&av); num_view(b,&bv);
     const AxBig *an=av.num,*ad=av.den,*bn=bv.num,*bd=bv.den;
     bool ok;
+    if (op==OP_MUL && wide_ratio(an,ad,bn,bd))
+        return wide_ratio_product(an,ad,bn,bd,out) ? X_OK : oom(vm);
     if (op==OP_MUL) ok=axb_mul(&n,an,bn) && axb_mul(&d,ad,bd);
     else if (axb_cmp(ad,bd)==0) {
         /* Same denominator: one numerator operation, no cross products. */
@@ -610,6 +649,8 @@ static Exit divide(VM *vm, Val a, Val b, Val *out) {      /* exact: Q */
     if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
     NumView av,bv;
     num_view(a,&av); num_view(b,&bv);
+    if (wide_ratio(av.num,av.den,bv.num,bv.den))
+        return wide_ratio_product(av.num,av.den,bv.den,bv.num,out) ? X_OK : oom(vm);
     AxBig n={0},d={0};
     bool ok=axb_mul(&n,av.num,bv.den) && axb_mul(&d,av.den,bv.num);
     if (!ok) { axb_free(&n); axb_free(&d); return oom(vm); }
