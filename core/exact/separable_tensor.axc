@@ -1,0 +1,16 @@
+# Exact separable tensor operations. A factor is a vector, not a dense tensor.
+# Empty factor list represents scalar 1; an empty vector factor represents a zero-size axis.
+export aam_tensor_size(fs:Seq[Seq[Q]]) : N =
+  fold(1,fs,(n,f)->n*len(f))
+export aam_tensor_sum(fs:Seq[Seq[Q]]) : Q =
+  fold(1/1,fs,(p,f)->p*fold(0/1,f,(s,v)->s+v))
+export aam_tensor_norm2(fs:Seq[Seq[Q]]) : Q =
+  fold(1/1,fs,(p,f)->p*fold(0/1,f,(s,v)->s+v*v))
+export aam_tensor_dot(a:Seq[Seq[Q]],b:Seq[Seq[Q]]) : Q !Range !Oob =
+  need len(a)==len(b) !Range;
+  need fold(true,0..len(a)-1,(ok,i)->ok and len(a[i])==len(b[i])) !Range;
+  fold(1/1,0..len(a)-1,(p,i)->p*fold(0/1,0..len(a[i])-1,(s,j)->s+a[i][j]*b[i][j]))
+export aam_tensor_at(fs:Seq[Seq[Q]],indices:Seq[N]) : Q !Range !Oob =
+  need len(fs)==len(indices) !Range;
+  need fold(true,0..len(fs)-1,(ok,i)->ok and indices[i]<len(fs[i])) !Range;
+  fold(1/1,0..len(fs)-1,(p,i)->p*fs[i][indices[i]])
