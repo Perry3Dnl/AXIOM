@@ -1,0 +1,23 @@
+# Euler 684: exact natural-number domain; use AXIOM core modular power.
+E684Fib = {a:N, b:N, total:N}
+
+# Fermat: 10^(M-1) = 1 mod M for prime M = 1000000007.
+e684pow10(e:N) =
+  powmod(10,e%1000000006,1000000007)
+
+e684S(n:N) =
+  q = n//9;
+  r = n%9;
+  ((6+r*(r+3)//2)*e684pow10(q)-n%1000000007-6)%1000000007
+
+e684fibstep(s:E684Fib) : E684Fib =
+  f = s.a+s.b;
+  {a:s.b,b:f,total:(s.total+e684S(f))%1000000007}
+
+e684prefix(last:N) =
+  need last >= 2 and last <= 90 !Bound;
+  s0 = {a:0,b:1,total:0} : E684Fib;
+  s = fold(s0,2..last,(state,i) -> e684fibstep(state));
+  s.total
+
+e684answer() = e684prefix(90)

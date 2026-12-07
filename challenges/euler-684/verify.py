@@ -67,7 +67,9 @@ def main():
     checks += [(f"e684S({n})", oracle(n)) for n in large]
     exponents = [0, 1, 2, 3, 63, 64, 1000000006, 1000000007,
                  320007466041201791, 2**64-1]
+    exponents += [2**64, 2**128+1, 10**200, 10**1000+17]
     checks += [(f"e684pow10({e})", pow(10, e, MOD)) for e in exponents]
+    checks += [(f"e684S({n})", oracle(n)) for n in [2**64, 2**128+9, 10**200, 10**1000+8]]
     total = 0
     for i in range(2, 91):
         f = fib(i)[0]
@@ -76,6 +78,11 @@ def main():
         checks.append((f"e684prefix({i})", total))
     assert fib(90)[0] == 2880067194370816120
     checks.append(("e684answer()", total))
+    checks += [("e684prefix(0)",0), ("e684prefix(1)",0)]
+    for i in range(91,1001):
+        total = (total + oracle(fib(i)[0])) % MOD
+        if i in (91,100,128,256,512,1000):
+            checks.append((f"e684prefix({i})",total))
     source = (HERE / "solver.axc").read_text(encoding="utf-8")
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as td:
@@ -96,10 +103,10 @@ def main():
             expected = [str(value) for _, value in batch]
             if actual != expected:
                 raise AssertionError(f"batch {start}: {batch!r}\nactual={actual!r}")
-            print(f"PASS native checks {start+1}-{start+len(batch)}", flush=True)
-    print(f"PASS {len(checks)} native comparisons; independent enumeration and geometric oracle")
-    print(f"Euler 684 result: {total}")
-    print(f"Compilation + native execution: {time.monotonic()-started:.3f}s")
+            print(f"PASS hosted checks {start+1}-{start+len(batch)}", flush=True)
+    print(f"PASS {len(checks)} hosted comparisons; independent enumeration and geometric oracle")
+
+    print(f"Compilation + hosted execution: {time.monotonic()-started:.3f}s")
 
 if __name__ == "__main__":
     main()
