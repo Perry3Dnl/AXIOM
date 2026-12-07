@@ -1,0 +1,27 @@
+check(got:I, want:I) = got == want ? true -> 0 | false -> native_get(32)
+ui_init() @File >File =
+  native_set(0, 1);
+  check(device_file_state(0), 1);
+  check(device_file_state(1), 1);
+  check(device_file_state(2), 1);
+  check(device_file_size(42), (0-1));
+  check(device_file_write(42, 3, 9223372036854775807), 1);
+  check(device_file_size(42), 4);
+  check(device_file_read(42, 0), 0);
+  check(device_file_read(42, 1), 0);
+  check(device_file_read(42, 2), 0);
+  check(device_file_read(42, 3), 9223372036854775807);
+  check(device_file_write(42, 0, (0-9223372036854775807-1)), 1);
+  check(device_file_read(42, 0), (0-9223372036854775807-1));
+  check(device_file_write(7, 0, 7), 1);
+  check(device_file_write(100, 0, 100), 1);
+  check(device_file_next(0-1), 7);
+  check(device_file_next(7), 42);
+  check(device_file_next(42), 100);
+  check(device_file_next(100), (0-1));
+  check(device_file_delete(7), 1);
+  check(device_file_delete(7), 0);
+  check(device_file_size(7), (0-1));
+  native_set(0, 0)
+ui_frame() = 0
+ui_touch(x:I, y:I) = 0
