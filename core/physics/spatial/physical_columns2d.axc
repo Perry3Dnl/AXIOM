@@ -47,3 +47,32 @@ pv_force2(i:I) =
     p==0-1000000000 or lo==0-1000000000 or hi==0-1000000000 ? true -> 0-9223372036854775807 | false -> (
       pf_axis(pf_face(lo,p),pf_face(p,hi),pv_column_area(i)))
   ) | false -> 0-9223372036854775807
+
+# Frozen column force pass: one pressure evaluation per center.
+# Output borrows the collision link array only while no collision tick is open.
+# Force buffer is invalidated by any subsequent scene mutation or grid build.
+# No permanent per-particle allocation; no repeated EOS for adjacent faces.
+pv_force_at(i:I) = native_load(114704+i)
+pv_stream_step(i:I,lower:I,center:I,upper:I) =
+  lower==0-1000000000 or center==0-1000000000 or upper==0-1000000000 ? true -> (
+    a=native_store(114704+i,0-9223372036854775807); 1
+  ) | false -> (
+    a=native_store(114704+i,pf_axis(pf_face(lower,center),pf_face(center,upper),pv_column_area(i))); 0)
+# Packed two signed pressure deviations in base 2^31, with offset 1e9.
+# Valid pressures and failure sentinel fit; combined state fits signed word.
+pv_stream_column(c:I) =
+  nx=pv_cols(); rows=ps_n()//nx;
+  first=pv_delta(c);
+  state=fold((first+1000000000)*2147483648+first+1000000000,0..rows-1,(pair,k) -> (
+    i=c+k*nx;
+    lower=pair//2147483648-1000000000;
+    center=pair%2147483648-1000000000;
+    upper=k+1==rows ? true -> center | false -> pv_delta(i+nx);
+    saved=pv_stream_step(i,lower,center,upper);
+    (center+1000000000)*2147483648+upper+1000000000));
+  rows
+pv_force_pass() =
+  native_load(114695)==0 and ps_n()>0 ? true -> (
+    nx=pv_cols();
+    fold(0,0..nx-1,(count,c) -> count+pv_stream_column(c))
+  ) | false -> -1
