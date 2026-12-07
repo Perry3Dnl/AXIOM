@@ -1,4 +1,4 @@
-# Physical scene hard-contact geometry. Positions and diameters in half-mm units.
+# Physical scene hard-contact geometry. Positions and diameters in half-nanometre units.
 # Reuses exact pc_sweep; unequal diameters have exclusion distance (di+dj)/2.
 # All initialized diameters are even. Each move is a certified straight segment,
 # sequential in a declared order. Tick-start grid stays valid under bounded moves.
@@ -19,10 +19,10 @@ pm_insert(i:I) =
 pm_begin(limit:I,reverse:I) =
   native_load(114695)==1 ? true -> -2 | false -> (
     s=native_load(114694);
-    limit>=1 and limit<=s and s>=1 and s<=1024 and (reverse==0 or reverse==1) and ps_n()>0 ? true -> (
-      edge=2*s+2*limit;
-      nx=(2*native_load(114692)+edge-1)//edge;
-      ny=(2*native_load(114693)+edge-1)//edge;
+    limit>=1 and limit<=s*1000000 and s>=1 and s<=249 and 2*s*1000000+2*limit<=500000000 and (reverse==0 or reverse==1) and ps_n()>0 ? true -> (
+      edge=2000000*s+2*limit;
+      nx=(2000000*native_load(114692)+edge-1)//edge;
+      ny=(2000000*native_load(114693)+edge-1)//edge;
       nx*ny>16368 ? true -> -1 | false -> (
         a=native_store(114696,limit); b=native_store(114697,edge);
         c=native_store(114698,nx); d=native_store(114699,ny);
@@ -33,7 +33,7 @@ pm_begin(limit:I,reverse:I) =
     ) | false -> -1)
 pm_inside(i:I,u:I,v:I) =
   x=ps_x2(i)+u; y=ps_y2(i)+v; d=ps_d2(i);
-  2*x>=d and 2*y>=d and 2*x<=4*native_load(114692)-d and 2*y<=4*native_load(114693)-d
+  2*x>=d and 2*y>=d and 2*x<=4000000*native_load(114692)-d and 2*y<=4000000*native_load(114693)-d
 pm_pair(i:I,j:I,u:I,v:I) =
   i==j ? true -> 1 | false -> (
     dx=ps_x2(i)-ps_x2(j); dy=ps_y2(i)-ps_y2(j);
@@ -92,7 +92,8 @@ pm_fixture(limit:I,reverse:I,tick:I) =
   pm_begin(limit,reverse)==1 ? true -> (
     moved=fold(0,0..ps_n()-1,(total,k) -> (
       i=reverse==0 ? true -> k | false -> ps_n()-1-k;
-      span=2*limit+1;
-      total+pm_move(i,(i*17+tick*7)%span-limit,(i*11+tick*13)%span-limit)));
+      quantum=1000000;
+      steps=limit//quantum; span=2*steps+1;
+      total+pm_move(i,((i*17+tick*7)%span-steps)*quantum,((i*11+tick*13)%span-steps)*quantum)));
     a=pm_end(); moved
   ) | false -> -1

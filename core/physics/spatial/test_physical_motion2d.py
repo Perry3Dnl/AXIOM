@@ -27,7 +27,7 @@ def certify(old,new,d,limit,reverse):
     maxr=max(d)
     for i in (range(len(old)-1,-1,-1) if reverse else range(len(old))):
         x,y=cur[i]; X,Y=new[i]
-        assert d[i]<=2*X<=8000-d[i] and d[i]<=2*Y<=12000-d[i]
+        assert d[i]<=2*X<=8000000000-d[i] and d[i]<=2*Y<=12000000000-d[i]
         assert abs(X-x)<=limit and abs(Y-y)<=limit
         lo=bisect.bisect_left(xs,x-maxr-2*limit)
         hi=bisect.bisect_right(xs,x+maxr+2*limit)
@@ -53,20 +53,20 @@ for spacing in (27,24,20):
     assert n>=8000
     d=arr(2,n); original=[arr(k,n) for k in range(2,7)]
     old=pos(n)
-    assert c("pm_begin",4,0)==1
+    assert c("pm_begin",4000000,0)==1
     assert c("pm_move",1,0,0)==-1
-    assert c("pm_move",0,5,0)==-1
+    assert c("pm_move",0,5000000,0)==-1
     assert c("pm_end")==-1
-    assert c("pm_begin",4,0)==-2
+    assert c("pm_begin",4000000,0)==-2
     for i in range(n):
         assert c("pm_move",i,0,0)==0
     assert c("pm_end")==1
     assert pos(n)==old
     for t in range(2):
-        moved=c("pm_fixture",4,t%2,t)
+        moved=c("pm_fixture",4000000,t%2,t)
         new=pos(n)
         assert moved==sum(x!=y for x,y in zip(old,new))
-        certify(old,new,d,4,t%2)
+        certify(old,new,d,4000000,t%2)
         assert [arr(k,n) for k in range(2,7)]==original
         print("PHYSICAL_MOTION",spacing,n,t,"moved",moved,flush=True)
         total+=moved; old=new
@@ -88,17 +88,17 @@ for spacing in (27,24,20):
     current=[arr(k,n) for k in range(7)]
     assert all(current[k]==baseline[k] for k in (0,1,3,4,5,6))
     d=current[2]
-    for i,(ref,m,p) in enumerate(zip(baseline[2],baseline[3],baseline[6])):
-        num=2200000000+p-101325 if m==1 else p
-        den=2200000000+wmax-101325 if m==1 else amax
+    for i,(ref,material,p) in enumerate(zip(baseline[2],baseline[3],baseline[6])):
+        num=2200000000+p-101325 if material==1 else p
+        den=2200000000+wmax-101325 if material==1 else amax
         assert d[i]==2*isqrt((ref//2)**2*num//den)
         assert 0<d[i]<=ref
     old=pos(n); total=0
     for t in range(2):
-        moved=c("pm_fixture",4,t%2,t)
+        moved=c("pm_fixture",4000000,t%2,t)
         new=pos(n)
         assert moved==sum(x!=y for x,y in zip(old,new))
-        certify(old,new,d,4,t%2)
+        certify(old,new,d,4000000,t%2)
         assert [arr(k,n) for k in range(2,7)]==current[2:]
         total+=moved; old=new
         print("PACKED_MOTION",spacing,n,t,"moved",moved,flush=True)
@@ -109,3 +109,11 @@ before=pos(n)
 assert c("ps_init_packed",2000,3000,1000,1000,20,101325,amax)==-3
 assert c("ps_n")==n and pos(n)==before
 print("PASS explicit compression geometry and material invariance")
+
+# Water's small compression must not become an artificial millimetre gap.
+side=20000000
+for pmax in (101325,101326,102325,201325,100101325):
+    expected=isqrt(side*side*2200000000//(2200000000+pmax-101325))
+    assert c("ps_pack_side",side,1,101325,pmax)==expected
+assert 0<side-c("ps_pack_side",side,1,101325,201325)<1000
+print("PASS nanometre exclusion precision under 1 bar gauge compression",flush=True)

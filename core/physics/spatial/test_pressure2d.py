@@ -29,12 +29,37 @@ for x,y,X,Y,d in cases:
     sq=x*x+y*y-d*d
     assert call("pc_contact",x,y,d)==(sq>0)-(sq<0)
 print("PASS",len(cases),"exact continuous contact and tunnelling comparisons")
+# High-precision local geometry. Exact Python rational oracle; near tangency
+# includes single-unit differences (half-nanometre in the physical scene).
+large=[(-400000000,50000000,400000000,50000000,50000000),
+       (-400000000,49999999,400000000,49999999,50000000),
+       (500000000,500000000,-500000000,-500000000,500000000)]
+large += [(*[rng.randint(-500000000,500000000) for _ in range(4)],rng.randint(1,500000000)) for _ in range(4000)]
+for x,y,X,Y,d in large:
+    assert call("pc_sweep",x,y,X,Y,d)==oracle(x,y,X,Y,d),(x,y,X,Y,d)
+    sq=x*x+y*y-d*d
+    assert call("pc_contact",x,y,d)==(sq>0)-(sq<0)
+limit=2**62-1
+products=[(limit,limit,limit,limit),(limit,limit-1,limit-1,limit-1),
+          (limit,limit-1,limit,limit),(2**31,2**31,2**31-1,2**31+1),
+          (0,limit,1,1),(0,0,0,0)]
+products += [tuple(rng.randrange(limit+1) for _ in range(4)) for _ in range(2000)]
+for a,b,c,d in products:
+    assert call("pc_product_ge",a,b,c,d)==int(a*b>=c*d)
+    assert call("pc_product_ge",c,d,a,b)==int(c*d>=a*b)
+for _ in range(1000):
+    a=rng.randrange(1,limit)
+    b=rng.randrange(1,100202651)
+    c=rng.randrange(1,limit)
+    q=a*b//c
+    assert call("pc_muldiv_floor",a,b,c,100202650)==(q if q<=100202650 else -1)
+print("PASS",len(large),"high-precision sweeps,",len(products)*2,"wide comparisons, 1000 multiply/divide cases")
 for a,a0 in [(1,134217728),(134217728,1),(1000000,1000000)]+[(rng.randint(1,134217728),rng.randint(1,134217728)) for _ in range(1000)]:
     assert call("pc_water_pressure",a,a0)==max(0,int(Fraction(2200000000*(a0-a),a0)))
     assert call("pc_air_pressure",a,a0)==int(Fraction(101325*(a0-a),a))
 print("PASS independent pressure equations")
-assert call("pc_contact",8193,0,1)==-2
-assert call("pc_sweep",0,0,8193,0,1)==-1
+assert call("pc_contact",500000001,0,1)==-2
+assert call("pc_sweep",0,0,500000001,0,1)==-1
 assert call("pc_water_pressure",0,1)==-1
 assert call("pc_air_pressure",0,1)==-200000
 assert [call("pc_fluid",i) for i in range(3)]==[1,1,0]

@@ -40,14 +40,27 @@ for s in (27,24,20):
         col,row=j%nx,j//nx
         l,r=col*w//nx,(col+1)*w//nx
         bot,top=row*height//rows,(row+1)*height//rows
-        assert (x[i],y[i],d[i],mat[i],vol[i])==(l+r,bot+top+2*off,2*min(r-l,top-bot),int(wet),(r-l)*(top-bot)*depth)
-        z=Fraction(y[i]-2*water,2000)
+        assert (x[i],y[i],d[i],mat[i],vol[i])==((l+r)*1000000,(bot+top+2*off)*1000000,2000000*min(r-l,top-bot),int(wet),(r-l)*(top-bot)*depth)
+        z=Fraction(y[i]-2000000*water,2000000000)
         expected=101325+int(-Fraction(998 if wet else 1204,1 if wet else 1000)*Fraction(980665,100000)*z)
         assert p[i]==expected
-        rho=998000+int(Fraction(998000*(expected-101325),2200000000)) if wet else 1204*expected//101325
-        assert mass[i]==rho*vol[i]
+        expected_mass=998000*vol[i]+int(Fraction(998000*vol[i]*(expected-101325),2200000000)) if wet else 1204*expected*vol[i]//101325
+        assert mass[i]==expected_mass
         # Containment proves disjoint disk interiors across all distinct cells.
-        assert d[i]<=2*(r-l) and d[i]<=2*(top-bot)
+        assert d[i]<=2000000*(r-l) and d[i]<=2000000*(top-bot)
+    # Full-scene independent EOS reconstruction and sub-mm^3 compression.
+    # Each call uses conserved mass; nL volume allows Pa-scale response.
+    for i in range(n):
+        pv=vol[i]*1000
+        for cv in (pv,pv-1,pv-100):
+            if cv<=0: continue
+            if mat[i]==1:
+                ref=998000*cv
+                oracle=101325+int(Fraction(2200000000*(mass[i]*1000-ref),ref))
+            else:
+                oracle=101325*mass[i]*1000//(1204*cv)
+            if not 1<=oracle<=100101325: oracle=-1
+            assert c("ps_pressure_from_mass",mat[i],mass[i],cv,100101325)==oracle
     totals=(sum(mass[:nx*nw]),sum(mass[nx*nw:]))
     masses.append(totals)
     print("PHYSICAL_SCENE",s,"mm",n,"particles","water",nx*nw,"air",nx*na,"mass_ng",totals,flush=True)
@@ -60,4 +73,4 @@ for dp,area,dt,mass in [(100,500,100,1000000),(-100,500,100,1000000),(101325,576
     j=c("ps_impulse",dp,area,dt)
     assert j==dp*area*dt
     assert Fraction(c("ps_dv_num",j),c("ps_dv_den",mass))==Fraction(dp*area*dt*1000000,mass)
-print("PASS physical volume, derived populations, hydrostatics, mass and SI impulse",flush=True)
+print("PASS physical volume, derived populations, hydrostatics, mass, dynamic EOS and SI impulse",flush=True)
