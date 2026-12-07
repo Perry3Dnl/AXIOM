@@ -143,21 +143,37 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
         if (!reserve(r, 2)) return false;
         r->d[0] = (uint32_t)s; r->d[1] = (uint32_t)(s >> 32); trim(r); return true;
     }
-    /* x0 = 2^ceil(bits/2) > sqrt(a) */
-    AxBig x, one;
-    if (!axb_from_i64(&one, 1)) return false;
-    if (!axb_shl(&x, &one, (bit_length(a) + 1) / 2)) { axb_free(&one); return false; }
-    axb_free(&one);
+    /* Newton from above. Construct the initial power directly, then reuse
+       the current estimate's allocation throughout the iteration.
+       For a >= 0 and x >= floor(sqrt(a)), q=floor(a/x). If q >= x,
+       floor((x+q)/2) >= x and the current estimate is the answer.
+       Otherwise q < x and the new estimate fits the existing x storage. */
+    size_t bits=bit_length(a), k=bits/2+bits%2;
+    AxBig x;
+    if (!reserve(&x,k/32+1)) return false;
+    x.d[k/32]=UINT32_C(1)<<(k%32);
     for (;;) {
-        AxBig q, m, s, y;
-        if (!axb_divmod_trunc(&q, &m, a, &x)) { axb_free(&x); return false; }
+        AxBig q,m;
+        if (!axb_divmod_trunc(&q,&m,a,&x)) { axb_free(&x); return false; }
         axb_free(&m);
-        bool ok = axb_add(&s, &x, &q); axb_free(&q);
-        if (!ok) { axb_free(&x); return false; }
-        ok = axb_shr(&y, &s, 1); axb_free(&s);
-        if (!ok) { axb_free(&x); return false; }
-        if (axb_cmp(&y, &x) >= 0) { axb_free(&y); *r = x; return true; }
-        axb_free(&x); x = y;
+        if (cmp_mag(&q,&x)>=0) {
+            axb_free(&q); *r=x; return true;
+        }
+        /* x <- floor((x+q)/2). The sum may have one extra carry bit,
+           but the average cannot grow. Add low-to-high, then shift
+           high-to-low using that carry without allocating a sum. */
+        uint64_t carry=0;
+        for (size_t i=0;i<x.n;++i) {
+            uint64_t v=(uint64_t)x.d[i]+(i<q.n ? q.d[i] : 0)+carry;
+            x.d[i]=(uint32_t)v; carry=v>>32;
+        }
+        axb_free(&q);
+        for (size_t i=x.n;i>0;--i) {
+            uint32_t v=x.d[i-1];
+            x.d[i-1]=(v>>1)|((uint32_t)carry<<31);
+            carry=v&1u;
+        }
+        trim(&x);
     }
 }
 /* Magnitude division in base 2^32. Inputs are normalized; b != 0.
