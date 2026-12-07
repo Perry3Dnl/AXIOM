@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Build and verify hosted runtime
         run: make -C axiom_adapter test
       - name: Independent numerical differential and sanitizer
@@ -25,3 +27,5 @@ jobs:
           python3 compiler/tests/test_adaptive_rational.py "$PWD/axiom_adapter/axiom-host"
       - name: Existing language regressions
         run: python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
+      - name: Matched numerical kernel benchmark
+        run: python3 compiler/tests/bench_adaptive_numerics.py
