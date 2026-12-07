@@ -1,24 +1,14 @@
-# Project Euler 684. All arithmetic and Fibonacci generation execute in AXIOM.
-# No enormous power of ten is constructed. See README.md for the derivation.
-E684Pow = {e:I, base:I, value:I}
-E684Fib = {a:I, b:I, total:I}
+# Euler 684: exact natural-number domain; use AXIOM core modular power.
+E684Fib = {a:N, b:N, total:N}
 
-e684powstep(s:E684Pow) : E684Pow =
-  {e:s.e//2, base:(s.base*s.base)%1000000007,
-   value:(not even(s.e) ? true -> (s.value*s.base)%1000000007 | false -> s.value)}
+# Fermat: 10^(M-1) = 1 mod M for prime M = 1000000007.
+e684pow10(e:N) =
+  powmod(10,e%1000000006,1000000007)
 
-# Domain 0 <= e < 2^64. Larger exponents fail explicitly instead of hanging.
-e684pow10(e:I) =
-  need e >= 0 and e < 18446744073709551616 !Bound;
-  s0 = {e:e,base:10,value:1} : E684Pow;
-  s = until(x -> x.e == 0, x -> e684powstep(x), s0, 64);
-  s.value
-
-e684S(n:I) =
-  need n >= 0 !Bound;
+e684S(n:N) =
   q = n//9;
   r = n%9;
-  ((6+r*(r+3)//2)*e684pow10(q)-n-6)%1000000007
+  ((6+r*(r+3)//2)*e684pow10(q)-n%1000000007-6)%1000000007
 
 e684fibstep(s:E684Fib) : E684Fib =
   f = s.a+s.b;

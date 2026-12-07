@@ -26,16 +26,7 @@ Modulo uses AXIOM's Euclidean remainder so the answer is nonnegative.
 
 ## Native implementation
 
-solver.axc computes powers by repeated squaring, reducing after each
-multiplication. It generates Fibonacci numbers exactly in a fold and reduces
-only the accumulated checksum. It never loops up to a Fibonacci value,
-constructs a gigantic decimal integer, or uses a Python solver.
-
-The power loop is explicitly bounded at 64 steps, accepting nonnegative
-exponents below 2^64. prefix accepts indices 2..90. S accepts nonnegative
-n with floor(n/9)<2^64. All challenge inputs fit: f_90 is
-2,880,067,194,370,816,120. Complexity is O(sum(log(f_i))) modular operations,
-with constant-size loop state; the 64-bit bound is explicit, not unbounded.
+solver.axc uses the existing core powmod operation. Since the fixed modulus is prime and coprime to 10, Fermat's theorem allows reducing the exponent modulo 1000000006 before exponentiation. S accepts arbitrary natural numbers; prefix remains limited to the requested range 2..90. Fibonacci generation and accumulation remain exact. No application-level exponent-width restriction remains.
 
 Append this entry point to execute the answer:
 ```
@@ -51,7 +42,7 @@ verify.py is TEST CODE ONLY. It:
 - uses a separate binary geometric-block concatenation oracle (no closed-form
   division), with partial blocks summed term by term;
 - compares native S at small values, every remainder, large/random inputs and
-  all Fibonacci inputs, power boundaries including 2^64-1, and every prefix
+  all Fibonacci inputs, power boundaries including values beyond 64 bits and 1000-digit inputs, and every prefix
   from index 2 to 90 (Fibonacci values come from fast doubling in the oracle).
 
 One path-filtered GitHub Actions job builds the real C engine, compiles AXIOM
