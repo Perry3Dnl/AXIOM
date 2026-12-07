@@ -74,6 +74,20 @@ static bool signed_add(AxBig *r, const AxBig *a, bool aneg, const AxBig *b, bool
 bool axb_add(AxBig *r, const AxBig *a, const AxBig *b) { return signed_add(r, a, a->neg, b, b->neg); }
 bool axb_sub(AxBig *r, const AxBig *a, const AxBig *b) { return signed_add(r, a, a->neg, b, !b->neg && b->n); }
 bool axb_mul(AxBig *r, const AxBig *a, const AxBig *b) {
+    /* Select storage and work from the actual operands, not a language width.
+       A zero product needs no limb loop; one-limb products fit a CPU word.
+       Keep the existing arbitrary-width path for all larger operands. */
+    if (!a->n || !b->n) return reserve(r, 0);
+    if (a->n == 1 && b->n == 1) {
+        uint64_t product = (uint64_t)a->d[0] * b->d[0];
+        size_t n = (product >> 32) ? 2 : 1;
+        if (!reserve(r, n)) return false;
+        r->d[0] = (uint32_t)product;
+        if (n == 2) r->d[1] = (uint32_t)(product >> 32);
+        r->neg = a->neg != b->neg;
+        return true;
+    }
+    if (a->n > SIZE_MAX / sizeof(uint32_t) - b->n) return false;
     if (!reserve(r, a->n + b->n)) return false;
     for (size_t i = 0; i < a->n; ++i) {
         uint64_t carry = 0;
