@@ -527,7 +527,25 @@ static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
         int64_t x=a.u.i, y=b.u.i;
         if (op==OP_ADD && !((y>0&&x>INT64_MAX-y)||(y<0&&x<INT64_MIN-y))) { *out=mk_int(x+y); return X_OK; }
         if (op==OP_SUB && !((y<0&&x>INT64_MAX+y)||(y>0&&x<INT64_MIN+y))) { *out=mk_int(x-y); return X_OK; }
-        if (op==OP_MUL && x>-2147483648LL && x<2147483648LL && y>-2147483648LL && y<2147483648LL) { *out=mk_int(x*y); return X_OK; }
+        if (op==OP_MUL) {
+            /* The inline range is an execution choice, not a numerical limit.
+               Only promote when the mathematical product cannot fit int64. */
+            int64_t product;
+#if defined(__GNUC__) || defined(__clang__)
+            if (!__builtin_mul_overflow(x,y,&product)) { *out=mk_int(product); return X_OK; }
+#else
+            /* Unsigned magnitudes avoid signed overflow, including INT64_MIN. */
+            uint64_t ax=x<0 ? (uint64_t)0-(uint64_t)x : (uint64_t)x;
+            uint64_t ay=y<0 ? (uint64_t)0-(uint64_t)y : (uint64_t)y;
+            bool neg=(x<0)!=(y<0);
+            uint64_t limit=(uint64_t)INT64_MAX+(neg ? 1u : 0u);
+            if (!ay || ax<=limit/ay) {
+                uint64_t mag=ax*ay;
+                product=neg ? (mag==(uint64_t)INT64_MAX+1u ? INT64_MIN : -(int64_t)mag) : (int64_t)mag;
+                *out=mk_int(product); return X_OK;
+            }
+#endif
+        }
     }
     if (a.k!=K_RAT && b.k!=K_RAT) {
         AxBig p,q,r; bool ok=false;
