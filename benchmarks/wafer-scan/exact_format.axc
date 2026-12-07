@@ -1,0 +1,6 @@
+text => std.text#947c1553f9400ebd
+export format_units(units:N, places:N) : Text =
+  scale = fold(1,1..places,(v,i) -> v*10);
+  places == 0 ? true -> enc(Dec,units) | false -> (
+    enc(Dec,units//scale) ++ "." ++
+    text.pad_left(enc(Dec,units%scale),places,'0'))
