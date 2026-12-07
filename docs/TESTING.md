@@ -78,3 +78,6 @@ Everything a test checks is AXIOM, but these pieces are not AXIOM yet:
 - **Tests that need more than stdin and stdout.** These are the native ARM64 executables under
   qemu, Android packaging, and tests that read files. They still use their Python scripts, which
   remain as legacy oracles until an AXIOM equivalent passes.
+
+## Native scalar checks (transitional)
+`make -C tools/check native` reads `tools/check/native-manifest.txt`. Each entry composes actual production AXIOM source with an AXIOM `native_test()` entry returning zero on success or a diagnostic code on failure. The temporary Python adapter only compiles and executes emitted ARM64 instructions via the existing Unicorn harness and reports status. No mathematical oracle resides in the adapter. This is not yet a native implementation of `run_program`; native result collection is still transitional. Existing independent Python reference tests remain active until equivalent AXIOM coverage is verified. Do not extend the interpreted execution backend.

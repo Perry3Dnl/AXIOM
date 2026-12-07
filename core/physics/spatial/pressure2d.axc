@@ -44,7 +44,7 @@ pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
           state=fold(upper+1,0..26,(bounds,k) -> (
             lo=bounds//134217728; hi=bounds%134217728; mid=(lo+hi)//2;
             pc_product_ge(a,b,c,mid)==1 ? true -> mid*134217728+hi | false -> lo*134217728+mid));
-          state//134217728))))
+          state//134217728)))
   ) | false -> -1
 # Contact states: -2 invalid, -1 forbidden overlap, 0 exact contact, 1 separated.
 pc_contact(x:I,y:I,d:I) =

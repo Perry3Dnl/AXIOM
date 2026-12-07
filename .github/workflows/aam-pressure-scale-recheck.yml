@@ -13,6 +13,8 @@ on:
       - 'core/physics/spatial/test_physical_scene2d.py'
       - 'core/physics/spatial/physical_motion2d.axc'
       - 'core/physics/spatial/test_physical_motion2d.py'
+      - 'tools/check/**'
+      - 'core/physics/spatial/tests/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,3 +39,6 @@ jobs:
 
       - name: Verify physical variable diameter motion
         run: python3 core/physics/spatial/test_physical_motion2d.py
+
+      - name: AXIOM-authored native checks
+        run: make -C tools/check native
