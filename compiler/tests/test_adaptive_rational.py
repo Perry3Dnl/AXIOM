@@ -1,5 +1,7 @@
 """Run with python3 compiler/tests/test_adaptive_rational.py path/to/axiom-host."""
 from pathlib import Path
+from fractions import Fraction
+import random
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,30 @@ def main():
         ("add", 2**130, 17, 1, 17, 2**130+1, 17),
         ("add", -2**63, 1, 1, 3, -3*2**63+1, 3),
     ]
+    # Large reciprocal and common-factor cases; both signs and zero.
+    for k in (65,128,256,512,1024):
+        x=2**k
+        for op,a,b,c,d in [
+            ("mul",x+1,x+3,x+3,x+1),
+            ("mul",-(x+1),x+3,x+3,x+1),
+            ("mul",x+1,3,7,x+1),
+            ("div",x+1,x+3,x+1,x+3),
+            ("div",x+1,x+3,-(x+1),x+3),
+            ("div",0,1,x+1,x+3),
+            ("mul",0,1,x+1,x+3),
+        ]:
+            p,q=Fraction(a,b),Fraction(c,d)
+            v=p*q if op=="mul" else p/q
+            cases.append((op,a,b,c,d,v.numerator,v.denominator))
+    rng=random.Random(140)
+    for _ in range(40):
+        a,b,c,d=[rng.getrandbits(128) or 1 for _ in range(4)]
+        if rng.randrange(2): a=-a
+        if rng.randrange(2): c=-c
+        op=rng.choice(("mul","div"))
+        p,q=Fraction(a,b),Fraction(c,d)
+        v=p*q if op=="mul" else p/q
+        cases.append((op,a,b,c,d,v.numerator,v.denominator))
     def lit(x): return str(x) if x >= 0 else f"(0 - {-x})"
     ops={"add":"+","sub":"-","mul":"*","div":"/"}
     with tempfile.TemporaryDirectory() as td:
