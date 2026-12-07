@@ -1,0 +1,3 @@
+# Exact cyclotomic domain Q(w)
+
+Issue #147. Reusable AXIOM source using existing Q arithmetic; no new VM type, opcode, allocator or runtime layer. Unique rational coordinates in the basis 1,w,w²,w³ (w⁴=-1). Equality is coordinate equality, complex ordering is not defined. Operations: add, subtract, multiply, conjugate, squared magnitude, projections, rotation and division with !Div0. Rotation is signed permutation. The existing bounded native root2 and quantum application remain unchanged pending native exact rational parity. Tests compare against independent Python polynomial reduction and rational matrix inversion; authored, not executed. This is a specialist calculator, not yet automatic compiler selection or a first-class scalar type. No performance claim.

@@ -1,0 +1,43 @@
+# Exact Q(w), w^4=-1, w=e^(i*pi/4). Q coefficients use the existing exact engine.
+# Unique coordinates in the basis 1,w,w^2,w^3; no floating point or fixed coefficient width.
+export Cyclo8 = {a:Q,b:Q,c:Q,d:Q}
+export Quadratic = {a:Q,b:Q}
+export cy8_add(x:Cyclo8,y:Cyclo8) : Cyclo8 =
+  {a:x.a+y.a,b:x.b+y.b,c:x.c+y.c,d:x.d+y.d}
+export cy8_sub(x:Cyclo8,y:Cyclo8) : Cyclo8 =
+  {a:x.a-y.a,b:x.b-y.b,c:x.c-y.c,d:x.d-y.d}
+export cy8_conj(x:Cyclo8) : Cyclo8 =
+  {a:x.a,b:-x.d,c:-x.c,d:-x.b}
+export cy8_mul(x:Cyclo8,y:Cyclo8) : Cyclo8 =
+  {a:x.a*y.a-x.b*y.d-x.c*y.c-x.d*y.b,
+   b:x.a*y.b+x.b*y.a-x.c*y.d-x.d*y.c,
+   c:x.a*y.c+x.b*y.b+x.c*y.a-x.d*y.d,
+   d:x.a*y.d+x.b*y.c+x.c*y.b+x.d*y.a}
+# Squared complex magnitude is p+q sqrt(2). Reuse the two shared sums.
+export cy8_abs2(x:Cyclo8) : Quadratic =
+  {a:x.a*x.a+x.b*x.b+x.c*x.c+x.d*x.d,
+   b:x.a*(x.b-x.d)+x.c*(x.b+x.d)}
+export cy8_real(x:Cyclo8) : Quadratic =
+  {a:x.a,b:(x.b-x.d)/2}
+export cy8_imag(x:Cyclo8) : Quadratic =
+  {a:x.c,b:(x.b+x.d)/2}
+# Multiplication by a power of w needs no general multiplication.
+export cy8_rotate(x:Cyclo8,k:I) : Cyclo8 =
+  k%8 ?
+    0 -> x |
+    1 -> {a:-x.d,b:x.a,c:x.b,d:x.c} |
+    2 -> {a:-x.c,b:-x.d,c:x.a,d:x.b} |
+    3 -> {a:-x.b,b:-x.c,c:-x.d,d:x.a} |
+    4 -> {a:-x.a,b:-x.b,c:-x.c,d:-x.d} |
+    5 -> {a:x.d,b:-x.a,c:-x.b,d:-x.c} |
+    6 -> {a:x.c,b:x.d,c:-x.a,d:-x.b} |
+    _ -> {a:x.b,b:x.c,c:x.d,d:-x.a}
+# Invert by conjugating twice: |y|^2=p+q sqrt2, reciprocal=(p-q sqrt2)/(p^2-2q^2).
+# sqrt2=w-w^3. No ordering of complex numbers is implied.
+export cy8_div(x:Cyclo8,y:Cyclo8) : Cyclo8 !Div0 =
+  n=cy8_abs2(y);
+  den=n.a*n.a-2*n.b*n.b;
+  need den != 0 !Div0;
+  t=cy8_mul(x,cy8_conj(y));
+  u=cy8_mul(t,{a:n.a,b:-n.b,c:0,d:n.b});
+  {a:u.a/den,b:u.b/den,c:u.c/den,d:u.d/den}
