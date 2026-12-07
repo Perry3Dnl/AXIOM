@@ -22,14 +22,14 @@ axiom-host-x11: $(SOURCES) axiom_vm_stats.h axiom_registry.h axiom_runtime.h axi
 	$(CC) $(CFLAGS) $(TLS_FLAGS) -DAX_X11 -I../axiom_memory $(SOURCES) -o $@ -lX11 $(TLS_LIBS) $(LDLIBS_HOST)
 test_runtime: axiom_vm_stats.h axiom_registry.h axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c
 	$(CC) $(CFLAGS) -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o $@
-test: axiom-host test_runtime
+test: axiom-host test_runtime test-axd
 	./test_runtime
 	python3 tools/make_fixtures.py --test ./axiom-host
 sanitize:
 	$(CC) -std=c11 -g -O1 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o test_runtime_sanitize
 	./test_runtime_sanitize
 clean:
-	rm -f axiom-host axiom-host-memory axiom-host-x11 test_runtime test_runtime_sanitize
+	rm -f axiom-host axiom-host-memory axiom-host-x11 test_runtime test_runtime_sanitize test_axd
 
 # Standalone DHMP wire conformance; no sockets, external libraries or .NET.
 .PHONY: test-dhmp
@@ -65,3 +65,10 @@ test-dhmp-psk:
 test-dhmp-trace:
 	$(CC) $(CFLAGS) -I../axiom_memory axiom_trace.c axiom_runtime.c axiom_vm2.c axiom_num.c ../axiom_memory/axiom_memory.c test_dhmp_trace.c -o test_dhmp_trace
 	./test_dhmp_trace
+
+# Standalone AXD wire vectors; no network or optional dependencies.
+.PHONY: test-axd
+test_axd: axiom_axd.c axiom_axd.h axiom_num.c axiom_num.h test_axd.c
+	$(CC) $(CFLAGS) axiom_axd.c axiom_num.c test_axd.c -o $@
+test-axd: test_axd
+	./test_axd
