@@ -673,9 +673,23 @@ static inline int64_t axn_asu8(AxNatCtx *c, int64_t a) { if (AXN_UNLIKELY(a < 0 
    interpreter's sequence limit; both bail. No list is built. */
 static inline void axn_range(AxNatCtx *c, int64_t lo, int64_t hi, int64_t k, int64_t *first, int64_t *step, int64_t *count) {
     if (AXN_UNLIKELY(k <= 0)) axn_bail(c);
-    uint64_t n = lo > hi ? 0 : ((uint64_t)hi - (uint64_t)lo) / (uint64_t)k + 1;
-    if (AXN_UNLIKELY(n > (UINT64_C(1) << 28))) axn_bail(c);
+    uint64_t q = lo > hi ? 0 : ((uint64_t)hi - (uint64_t)lo) / (uint64_t)k;
+    if (AXN_UNLIKELY(lo <= hi && q >= (UINT64_C(1) << 28))) axn_bail(c);
+    uint64_t n = lo > hi ? 0 : q + 1;
     *first = lo; *step = k; *count = (int64_t)n;
+}
+/* Materialize only ranges whose register class is written as an owned table.
+   The allocation is exact-sized and initialization uses unsigned arithmetic to
+   avoid signed overflow on the last increment. The values themselves are exact. */
+static inline void axn_trange(AxNatCtx *c, int64_t lo, int64_t hi, int64_t k,
+                              int64_t *o0, int64_t *o1) {
+    int64_t first, step, n;
+    axn_range(c, lo, hi, k, &first, &step, &n);
+    AxnTab *h = axn_tnew(c, n, 8);
+    int64_t *d = (int64_t *)(void *)AXN_TDATA(h);
+    uint64_t v = (uint64_t)first;
+    for (int64_t i = 0; i < n; ++i, v += (uint64_t)step) d[i] = (int64_t)v;
+    *o0 = (int64_t)(intptr_t)h; *o1 = n;
 }
 /* xs[i] of a range: !Oob unless 0 <= i < count. */
 static inline int64_t axn_idx(AxNatCtx *c, int64_t first, int64_t step, int64_t count, int64_t i) {
@@ -1425,6 +1439,9 @@ def gen_function(f, by_index, consts, extra=None, only=None, name=None, clone=Fa
         elif n == 'IDX' and K[a[1]] == TAB:
             x = V(a[1])
             line = assign(a[0], [f'axn_tidx(c, {x[0]}, {x[1]}, {V(a[2])[0]}, {tw(a[1])})'])
+        elif n == 'RANGE' and K[a[0]] == TAB:
+            d = V(a[0])
+            line = (f'axn_trange(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]});' + setd(a[0]))
         elif n == 'RANGE':
             d = V(a[0])
             line = (f'axn_range(c, {V(a[1])[0]}, {V(a[2])[0]}, {V(a[3])[0]}, &{d[0]}, &{d[1]}, &{d[2]});'
@@ -1608,7 +1625,7 @@ def local_budget(out):
 
 def generate(data):
     funcs, consts, annex = decode(data)
-    native = Analysis(funcs, consts).run()
+    native = Analysis(funcs, consts, range_tables=os.environ.get('AXNATIVE_RANGE_TABLES', '1') != '0').run()
     Ranges(native, consts).run()
     entry_checks(native)
     by_index = {f.index: f for f in funcs}

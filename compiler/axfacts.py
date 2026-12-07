@@ -397,8 +397,9 @@ def table_origins(f):
 
 
 class Analysis:
-    def __init__(self, funcs, consts):
+    def __init__(self, funcs, consts, range_tables=False):
         self.funcs, self.consts = funcs, consts
+        self.range_tables = range_tables
         self.by_index = {f.index: f for f in funcs}
         self.force = {}                 # empty classes that are built lists (seq_classes)
         self.want = {}                  # ('param', g, p) | ('ret', f) | ('reg', f, root): kind met by an empty list
@@ -654,7 +655,9 @@ class Analysis:
             elif n == 'MOVE':
                 out = kind(a[1])
             elif n == 'RANGE':
-                out = RNG
+                # A range that flows into indexed writes needs owned storage.
+                # Read-only ranges keep their allocation-free representation.
+                out = TAB if self.range_tables and f.seqcls.get(a[0]) == 'tab' else RNG
             elif n == 'SEQ':
                 cls = f.seqcls.get(a[0])
                 out = TAB if cls == 'tab' else RNG if cls == 'empty' else STK
@@ -1090,7 +1093,7 @@ class Ranges:
                     res = [None] * nslots(g.ret)   # not known yet (optimistic, as the kinds)
             elif n == 'RANGE':
                 lo, st_ = g1(a[1]), g1(a[3])
-                res = [lo, None if st_ is None else (max(st_[0], 1), max(st_[1], 1)), (0, MAX_SEQ)]
+                res = [FULL, (0, MAX_SEQ)] if K.get(a[0]) == TAB else [lo, None if st_ is None else (max(st_[0], 1), max(st_[1], 1)), (0, MAX_SEQ)]
             elif n == 'ISQRT':
                 x = g1(a[1])
                 res = [None if x is None else (math.isqrt(max(x[0], 0)), math.isqrt(max(x[1], 0)))]

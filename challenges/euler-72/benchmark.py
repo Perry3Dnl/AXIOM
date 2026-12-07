@@ -27,6 +27,9 @@ def main():
                 src.write_text(source+f'\nmain = (>Out "@artp:mark"; result = {fn}({n}); >Out "@artp:mark"; >Out enc(Dec,result))\n')
                 call([sys.executable,root/"compiler/axc.py",src,"-o",bc])
                 report=call([sys.executable,root/"compiler/axnative.py",bc,"-o",so,"--report"],{"AXNATIVE_CFLAGS":"-march=native"})
+                old=d/(label+"_before.so")
+                call([sys.executable,root/"compiler/axnative.py",bc,"-o",old],{"AXNATIVE_CFLAGS":"-march=native","AXNATIVE_RANGE_TABLES":"0"})
+                cmds[label+"_before"]=[host,bc,old]
                 print("NATIVE_REPORT",label,n,report.stdout.strip(),flush=True)
                 cmds[label+"_hosted"]=[host,bc]
                 cmds[label+"_native"]=[host,bc,so]
