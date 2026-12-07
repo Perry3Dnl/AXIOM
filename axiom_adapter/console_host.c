@@ -66,15 +66,59 @@ static int entropy(void *context,unsigned char *buffer,size_t length) {
 }
 static int read_line(void *context,unsigned char **line,size_t *length);
 static int clock_ms(void *context,uint64_t *ms) { (void)context; *ms=(uint64_t)GetTickCount64(); return 1; }
-/* Replace a file: write a temporary file next to it, then swap it in (unverified on Windows). */
+/* File paths are UTF-8 at the AXIOM boundary, UTF-16 at the Win32 boundary. */
+static wchar_t *file_path(const char *path) {
+    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,NULL,0);
+    if(n<=0) return NULL;
+    wchar_t *p=malloc((size_t)n*sizeof *p);
+    if(!p) return NULL;
+    if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,p,n)) {free(p);return NULL;}
+    return p;
+}
+static int file_error(DWORD e) {
+    return e==ERROR_ACCESS_DENIED||e==ERROR_WRITE_PROTECT||e==ERROR_PRIVILEGE_NOT_HELD ? -1 : 0;
+}
+/* Exclusive sibling staging: never truncate a pre-existing temporary file. */
 static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
     (void)context;
-    char tmp[4096]; if(strlen(path)+5>sizeof tmp) return 0;
-    snprintf(tmp,sizeof tmp,"%s.tmp",path);
-    FILE *f=fopen(tmp,"wb"); if(!f) return errno==EACCES ? -1 : 0;
-    int ok=fwrite(bytes,1,length,f)==length; ok=fclose(f)==0 && ok;
-    if(!ok || !MoveFileExA(tmp,path,MOVEFILE_REPLACE_EXISTING)) { remove(tmp); return 0; }
-    return 1;
+    wchar_t *p=file_path(path);
+    if(!p) return 0;
+    size_t n=wcslen(p);
+    wchar_t *tmp=malloc((n+34)*sizeof *tmp);
+    if(!tmp) {free(p);return 0;}
+    memcpy(tmp,p,n*sizeof *p);
+    HANDLE h=INVALID_HANDLE_VALUE;
+    int result=0;
+    for(int attempt=0;attempt<16;attempt++) {
+        unsigned char random[12];
+        static const wchar_t hex[]=L"0123456789abcdef";
+        if(!entropy(NULL,random,sizeof random)) break;
+        memcpy(tmp+n,L".ax-tmp-",8*sizeof *tmp);
+        for(size_t i=0;i<sizeof random;i++) {
+            tmp[n+8+2*i]=hex[random[i]>>4]; tmp[n+9+2*i]=hex[random[i]&15];
+        }
+        tmp[n+32]=0;
+        h=CreateFileW(tmp,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+        if(h!=INVALID_HANDLE_VALUE) break;
+        DWORD e=GetLastError();
+        if(e!=ERROR_FILE_EXISTS&&e!=ERROR_ALREADY_EXISTS) {result=file_error(e);break;}
+    }
+    if(h!=INVALID_HANDLE_VALUE) {
+        result=1;
+        size_t offset=0;
+        while(offset<length) {
+            DWORD chunk=(DWORD)(length-offset>1048576?1048576:length-offset),got=0;
+            if(!WriteFile(h,bytes+offset,chunk,&got,NULL)) {result=file_error(GetLastError());break;}
+            if(!got) {result=0;break;}
+            offset+=got;
+        }
+        if(result==1&&!FlushFileBuffers(h)) result=file_error(GetLastError());
+        if(!CloseHandle(h)&&result==1) result=0;
+        if(result==1&&!MoveFileExW(tmp,p,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+            result=file_error(GetLastError());
+        if(result!=1) DeleteFileW(tmp);
+    }
+    free(tmp); free(p); return result;
 }
 /* Hidden input: switch console echo off for one line (unverified: no Windows build available). */
 static int read_secret(void *context,unsigned char **line,size_t *length) {
@@ -112,6 +156,8 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
 #include <signal.h>
 #include <dlfcn.h>
 #include <sys/random.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
 static int clock_ms(void *context,uint64_t *ms) {
@@ -139,17 +185,29 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
     while(n>0 && (buf[n-1]=='\n'||buf[n-1]=='\r')) --n;
     *line=(unsigned char*)buf; *length=(size_t)n; return 1;
 }
-/* Replace a file atomically: write path.tmp, flush it to disk, then rename over path. */
+/* Exclusive sibling staging; publish only after the complete payload is flushed. */
+static int file_errno(int e) { return e==EACCES||e==EPERM||e==EROFS ? -1 : 0; }
 static int write_file(void *context,const char *path,const unsigned char *bytes,size_t length) {
     (void)context;
-    size_t n=strlen(path); char *tmp=malloc(n+5); if(!tmp) return 0;
-    memcpy(tmp,path,n); memcpy(tmp+n,".tmp",5);
-    FILE *f=fopen(tmp,"wb");
-    if(!f) { int denied = errno==EACCES||errno==EPERM||errno==EROFS; free(tmp); return denied ? -1 : 0; }
-    int ok=fwrite(bytes,1,length,f)==length && fflush(f)==0 && fsync(fileno(f))==0;
-    ok = fclose(f)==0 && ok;
-    if(!ok || rename(tmp,path)!=0) { remove(tmp); free(tmp); return 0; }
-    free(tmp); return 1;
+    size_t n=strlen(path); char *tmp=malloc(n+15); if(!tmp) return 0;
+    memcpy(tmp,path,n); memcpy(tmp+n,".ax-tmp-XXXXXX",15);
+    int fd=mkstemp(tmp);
+    if(fd<0) {int r=file_errno(errno);free(tmp);return r;}
+    int result=1;
+    size_t offset=0;
+    while(offset<length) {
+        size_t chunk=length-offset>1048576?1048576:length-offset;
+        ssize_t got=write(fd,bytes+offset,chunk);
+        if(got<0&&errno==EINTR) continue;
+        if(got<0) {result=file_errno(errno);break;}
+        if(!got) {result=0;break;}
+        offset+=(size_t)got;
+    }
+    if(result==1&&fsync(fd)!=0) result=file_errno(errno);
+    if(close(fd)!=0&&result==1) result=file_errno(errno);
+    if(result==1&&rename(tmp,path)!=0) result=file_errno(errno);
+    if(result!=1) unlink(tmp);
+    free(tmp); return result;
 }
 /* Hidden input: terminal echo off for one line, always restored; Enter is then echoed by us. */
 #include <termios.h>
@@ -425,27 +483,60 @@ static int run_file(FILE *file,TraceOptions trace) {
     }
     return result.status==AX_RUN_OK?0:report(ax_run_issue(result.status),result.instruction);
 }
-/* @File[path]: the whole file in one read. Denied (-1) for permission errors; missing, a directory,
-   unreadable or larger than 256 MiB is an I/O failure (0). Portable stdio; Windows paths are ANSI here
-   (UTF-8 paths on Windows are unverified, as for write_file). */
+/* Whole-file import. Only regular disk files; the limit is a host policy,
+   not an AXIOM value-width restriction. */
 #define READ_FILE_LIMIT (256ul*1024*1024)
 static int read_file(void *context,const char *path,unsigned char **bytes,size_t *length) {
     (void)context; *bytes=NULL; *length=0;
-    errno=0; FILE *f=fopen(path,"rb");
-    if(!f) return errno==EACCES||errno==EPERM ? -1 : 0;
-    size_t cap=4096,n=0; unsigned char *b=malloc(cap);
-    if(!b) { fclose(f); return 0; }
-    for(;;) {
-        if(n==cap) {
-            if(cap>=READ_FILE_LIMIT) { free(b); fclose(f); return 0; }
-            unsigned char *m=realloc(b,cap*2); if(!m) { free(b); fclose(f); return 0; } b=m; cap*=2;
+#ifdef _WIN32
+    wchar_t *p=file_path(path);
+    if(!p) return 0;
+    HANDLE h=CreateFileW(p,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                         NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    DWORD e=h==INVALID_HANDLE_VALUE?GetLastError():0;
+    free(p);
+    if(h==INVALID_HANDLE_VALUE) return file_error(e);
+    BY_HANDLE_FILE_INFORMATION info;
+    if(GetFileType(h)!=FILE_TYPE_DISK||!GetFileInformationByHandle(h,&info)||
+       (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) {CloseHandle(h);return 0;}
+#else
+    int h=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(h<0) return file_errno(errno);
+    struct stat st;
+    if(fstat(h,&st)!=0||!S_ISREG(st.st_mode)) {close(h);return 0;}
+#endif
+    size_t cap=4096,n=0;
+    unsigned char *buf=malloc(cap);
+    int result=buf?1:0;
+    while(result==1) {
+        unsigned char extra;
+        unsigned char *dest=n==READ_FILE_LIMIT?&extra:buf+n;
+        size_t room=n==READ_FILE_LIMIT?1:cap-n;
+#ifdef _WIN32
+        DWORD got=0;
+        if(!ReadFile(h,dest,(DWORD)room,&got,NULL)) {result=file_error(GetLastError());break;}
+#else
+        ssize_t got=read(h,dest,room);
+        if(got<0&&errno==EINTR) continue;
+        if(got<0) {result=file_errno(errno);break;}
+#endif
+        if(!got) break;
+        if(n==READ_FILE_LIMIT) {result=0;break;}
+        n+=(size_t)got;
+        if(n==cap&&cap<READ_FILE_LIMIT) {
+            size_t next=cap*2;
+            unsigned char *m=realloc(buf,next);
+            if(!m) {result=0;break;}
+            buf=m;cap=next;
         }
-        size_t got=fread(b+n,1,cap-n,f); n+=got;
-        if(got==0) break;
     }
-    int bad=ferror(f); fclose(f);
-    if(bad || n>READ_FILE_LIMIT) { free(b); return 0; }   /* a directory reads as an error on Linux */
-    *bytes=b; *length=n; return 1;
+#ifdef _WIN32
+    CloseHandle(h);
+#else
+    close(h);
+#endif
+    if(result!=1) {free(buf);return result;}
+    *bytes=buf; *length=n; return 1;
 }
 /* offers(): refine "callbacks present" with side-effect-free probes. */
 static int offers(void *context,unsigned service) {
