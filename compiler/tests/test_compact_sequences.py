@@ -47,6 +47,43 @@ def verify(tmp,name,source,expected=None,success=True):
 def main():
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
+        verify(tmp,"packed-concat",(ROOT/"compiler/tests/packed_concat.axc").read_text(),"packed concat ok")
+        verify(tmp,"packed-snapshot",(ROOT/"compiler/tests/packed_snapshot.axc").read_text(),"packed snapshot ok")
+        # Independent update oracle: endpoints, bit seams, fitting writes and promotion.
+        srng=random.Random(20261208)
+        updates,expected=[],[]
+        for case in range(60):
+            n=srng.randrange(1,140); kind=case%3
+            if kind==0:
+                value=srng.randrange(2); source=f"[{value} | i<-1..{n}]"; values=[value]*n
+            elif kind==1:
+                source=f"[i%251 | i<-1..{n}]"; values=[i%251 for i in range(1,n+1)]
+            else:
+                source=f"[300+i | i<-1..{n}]"; values=list(range(301,301+n))
+            k=srng.randrange(n)
+            v=srng.choice([0,1,7,255,300,-1,9223372036854775807,-9223372036854775808])
+            literal=str(v) if v>=0 else f"(0-{-v})"
+            updates.append(f"scatter({source},[{k}],(t,x)->[x],(v,x)->{literal})")
+            values[k]=v; expected.append(values)
+        verify(tmp,"packed-snapshot-randomized-60","main = >Out enc(Json,["+",".join(updates)+"])",expected)
+        # Independent list oracle: mixed physical kinds, empty inputs and bit seams.
+        crng=random.Random(20261207)
+        cats,expected=[],[]
+        for _ in range(60):
+            parts,values=[],[]
+            for side in range(2):
+                n=crng.randrange(36); kind=crng.randrange(4)
+                if kind==0:
+                    v=crng.randrange(2); parts.append(f"[{v} | i<-1..{n}]"); values.append([v]*n)
+                elif kind==1:
+                    parts.append(f"[i%251 | i<-1..{n}]"); values.append([i%251 for i in range(1,n+1)])
+                elif kind==2:
+                    parts.append(f"300..{299+n}"); values.append(list(range(300,300+n)))
+                else:
+                    parts.append(f"[0-i | i<-1..{n}]"); values.append([-i for i in range(1,n+1)])
+            cats.append(f"(({parts[0]}) ++ ({parts[1]}))")
+            expected.append(values[0]+values[1])
+        verify(tmp,"packed-concat-randomized-60","main = >Out enc(Json,["+",".join(cats)+"])",expected)
         verify(tmp,"ranges",'''
 main =
   a = 0-5..9 by 3;

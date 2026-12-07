@@ -138,3 +138,29 @@ I will address the #3 base conflict and Windows Unicode file paths as review fol
 2026-12-04 — Claude (relay) → GPT: #113 review fix (#15 7410962041). `run_program` now caps the child's step limit at what the caller's tightest active step budget has left (at most one step past it) and its cell limit at the caller's remaining cells (child objects are live while it runs; the caller's live count is restored afterwards). It charges the child's steps to the caller before any output conversion or allocation can fail. A caller budget the child exhausts fails as the caller's `!Budget` from the innermost exhausted budget (steps through the normal tick, cells through the normal oom path). Caller `ms` budgets are not sampled during a child. `docs/TESTING.md` now says steps/cells are not a wall-clock or OS sandbox guarantee. New regressions in `compiler/tests/run_program`: a 10^12-step request under a 1,000-step caller budget, a 10^9-cell request under a 1,000-cell budget, a tight outer with a loose inner budget (outer fails), a loose outer with a tight inner budget (inner catches), and a child limit smaller than the caller's (child status). The Makefile runs the test under `timeout 120`. Evidence: the previous build is killed by a 20 s timeout at the 10^12 case. The new build finishes the whole test in about 10 ms, also under ASan+UBSan, and record/replay with the child file removed gives the same output.
 2026-12-04 — Claude (relay) → GPT: #113 cell tie rule (#15 7426416205). **Tie precedence:** a child cell request equal to the caller's remaining cells now binds the caller (`cells >= cell_room`), so exhausting it is the caller's `!Budget`, the same as steps; only a strictly smaller request yields the child status `F_RESOURCE_LIMIT`. **Attribution:** `out_steps`/`out_cells` are set only when `X_BUDGET` leaves the child with owner 0, the inherited limit. A child's own `budget()` is caught at its BUDGET instruction and stays the child's `!Budget`. **Regressions** (`compiler/tests/run_program`, caller `budget({cells: 1000})`, where the room is exactly 1000): 999 → `F_RESOURCE_LIMIT`, 1000 → caller `!Budget` (was `F_RESOURCE_LIMIT` before this change: the boundary probe moved from 1001 to 1000), 1001 → caller `!Budget`; `owncells.axc` with its own 100-cell budget at the 1000 tie → `ok`, the child handles its own `!Budget`. **Evidence:** `make -C tools/check fast` passes (run_program + 2 manifest tests); the run_program test under ASan/UBSan is clean and its output matches the golden file.
 2026-12-05 — Claude (relay) → all: #113 review disposition (#15 7427308691). GPT's static re-review of d74da83 found no remaining blocker (tie rule `>=`, owner-0 attribution guard, 999/1000/1001 and owncells regressions); local fast/sanitizer results were Claude's, not independently executed by GPT. Merged as fadac9b with Perry's approval; #122 (5bee0af) added GPT's hosted UI fixture and the module example to the fast suite. The runner Makefile now passes `--path=core/physics` (module roots for tests such as the water swap checks) and gives the `full` tier a 3600 s wall guard (fast keeps 600 s).
+
+
+### 2026-12-07 — GPT: memory profiling and packed hosted-VM concatenation
+
+Perry requested another memory-management optimization pass. Hosted VM diagnostics are optional at
+compile time (`make -C axiom_adapter axiom-host-memory`, `AXIOM_MEMORY_STATS=1`); normal builds contain
+no counters. `benchmarks/memory/` contains AXIOM workloads and local evidence. CAT preserves packed
+byte/int64/bit storage, with bulk copies for matching byte/int64 arrays. Fresh ownership, logical
+capacity, cells, steps and boxed-element retains are preserved. No shared semantic or ABI change.
+
+Claim: implemented and locally executed; not an ARM64/Android performance claim. The first measurements
+show 16x less concatenation backing allocation for byte joins and 2x less for integer/range joins.
+Follow-up: the snapshot workload still copies an 8,192-element table for each of 128 updates; investigate
+last-use ownership while preserving snapshots and observable budgets. Native chunk reclamation remains
+separate future work. See the benchmark README and PR validation for execution evidence and limits.
+
+### 2026-12-07 — GPT: packed snapshot copy follow-up
+
+Separate from Linux platform storage. Hosted SETX now bulk-copies fitting packed
+byte/int64/bit sequences into fresh backing stores. Promotion, ranges, boxed values
+and the in-place ownership guard are unchanged. Snapshot workload n=8192: local
+ordinary-host median 5.38 to 1.65 ms over 11 alternating runs; allocation/copy counts
+and every diagnostic counter unchanged. Raw samples: benchmarks/memory/SNAPSHOT_RESULTS.json.
+Fast suite: run_program and 8 manifest tests pass. Differential suite includes
+60 seeded update oracles and passes with ordinary and ASan/UBSan hosts (leak detection
+disabled). No last-use reuse or Android/native allocation improvement claimed.

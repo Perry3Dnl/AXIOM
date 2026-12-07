@@ -49,6 +49,8 @@ typedef struct Obj { uint32_t rc; uint8_t kind, cls; uint32_t cells; } Obj;
 #else
 #define AX_TLS _Thread_local
 #endif
+#include "axiom_vm_stats.h"
+
 enum { POOL_GRAIN = 16, POOL_MAX = 256, POOL_CLASSES = POOL_MAX/POOL_GRAIN + 1, POOL_KEEP = 4096 };
 static AX_TLS bool pool_on;
 static AX_TLS void *pool_head[POOL_CLASSES];
@@ -84,7 +86,7 @@ static bool cells_fit(uint64_t k) {
 }
 /* cost(): while one is measuring (track_depth > 0), live_peak is the highest live_cells reached. */
 static int track_depth; static int64_t live_peak;
-#define NOTE_PEAK() do { if (track_depth && live_cells>live_peak) live_peak=live_cells; } while (0)
+#define NOTE_PEAK() do { if (track_depth && live_cells>live_peak) live_peak=live_cells; MEM_PEAK(live_cells); } while (0)
 static bool charge(Obj *o, uint64_t k) {      /* false: a cells budget would be exceeded */
     if (!cells_fit(k)) return false;
     live_cells+=(int64_t)k; o->cells+=(uint32_t)k; NOTE_PEAK(); return true;
@@ -103,6 +105,8 @@ typedef struct {
 } SeqObj;
 /* Representation only; logical slots/capacity and object charges stay identical. */
 static bool compact_sequences;
+static size_t seq_bytes(SeqStorage storage, size_t cap);
+static void seq_free_bytes(void *p, size_t bytes);
 /* 1-bit slots for 0/1 tables made by a constant fill (docs/COMPACT_SEQUENCES.md); off: AXIOM_VM_NO_BITS=1. */
 static bool bit_sequences;
 typedef struct { const unsigned char *p; size_t n; } Name;
@@ -116,7 +120,8 @@ static void free_obj(Obj *o) {
     case K_RAT: axb_free(&((RatObj*)o)->num); axb_free(&((RatObj*)o)->den); break;
     case K_SEQ: { SeqObj *s=(SeqObj*)o;
         if (s->storage==SEQ_VAL) for (size_t i=0;i<s->n;i++) release(s->items[i]);
-        free(s->items); free(s->packed); break; }
+        seq_free_bytes(s->items,seq_bytes(s->storage,s->cap));
+        seq_free_bytes(s->packed,seq_bytes(s->storage,s->cap)); break; }
     case K_REC: { RecObj *r=(RecObj*)o; for (size_t i=0;i<r->n;i++) release(r->vals[i]); break; }   /* fields: same block */
     case K_FN:  { FnObj *f=(FnObj*)o; for (size_t i=0;i<f->n;i++) release(f->caps[i]); break; }     /* captures: same block */
     }
@@ -126,8 +131,8 @@ static void free_obj(Obj *o) {
 /* One test instead of five: the kinds that point to a reference-counted object, as a bit mask. */
 enum { BOXED_KINDS = 1u<<K_BIG | 1u<<K_RAT | 1u<<K_SEQ | 1u<<K_REC | 1u<<K_FN };
 static bool boxed(Val v) { return v.k<32 && (BOXED_KINDS>>v.k&1u); }
-static void release(Val v) { if (boxed(v) && --v.u.o->rc == 0) free_obj(v.u.o); }
-static Val retain(Val v) { if (boxed(v)) ++v.u.o->rc; return v; }
+static void release(Val v) { if (boxed(v)) { MEM_ADD(releases,1); if (--v.u.o->rc == 0) free_obj(v.u.o); } }
+static Val retain(Val v) { if (boxed(v)) { MEM_ADD(retains,1); ++v.u.o->rc; } return v; }
 static Val unit(void) { Val v; memset(&v,0,sizeof v); return v; }
 static Val mk_int(int64_t i) { Val v=unit(); v.k=K_INT; v.u.i=i; return v; }
 static Val mk_bool(bool b) { Val v=unit(); v.k=K_BOOL; v.u.b=b; return v; }
@@ -136,9 +141,9 @@ static void *new_obj(size_t size, Kind k) {
     if (!cells_fit(1)) return NULL;
     unsigned c = size<=POOL_MAX ? (unsigned)((size+POOL_GRAIN-1)/POOL_GRAIN) : 0;
     Obj *o;
-    if (c && pool_head[c]) { o=pool_head[c]; pool_head[c]=*(void**)o; pool_count[c]--; memset(o,0,(size_t)c*POOL_GRAIN); }
-    else o=calloc(1, c ? (size_t)c*POOL_GRAIN : size);
-    if (o) { o->rc=1; o->kind=(uint8_t)k; o->cls=(uint8_t)c; o->cells=1; live_cells++; NOTE_PEAK(); }
+    if (c && pool_head[c]) { o=pool_head[c]; pool_head[c]=*(void**)o; pool_count[c]--; memset(o,0,(size_t)c*POOL_GRAIN); MEM_ADD(pool_hits,1); }
+    else { o=calloc(1, c ? (size_t)c*POOL_GRAIN : size); if (o) MEM_ADD(header_allocations,1); }
+    if (o) { MEM_ADD(objects,1); o->rc=1; o->kind=(uint8_t)k; o->cls=(uint8_t)c; o->cells=1; live_cells++; NOTE_PEAK(); }
     return o;
 }
 /* A record or closure is one block: the header, then its values, then (records) its field names. */
@@ -214,6 +219,7 @@ typedef struct {
     bool fail_set; uint32_t fail_fn; size_t fail_at;   /* where the pending semantic failure was raised */
 } VM;
 static Val *frame_alloc(VM *vm, size_t n) {
+    MEM_ADD(frame_calls,1);
     RegChunk *c=vm->frames;
     if (!c || c->cap-c->used<n) {
         RegChunk *next = c ? c->next : NULL;
@@ -222,6 +228,7 @@ static Val *frame_alloc(VM *vm, size_t n) {
             size_t cap = n>REG_CHUNK ? n : REG_CHUNK;
             RegChunk *k=malloc(sizeof *k+cap*sizeof(Val));
             if (!k) return NULL;
+            MEM_ADD(frame_chunks,1); MEM_ADD(frame_reserved_bytes,sizeof *k+cap*sizeof(Val));
             k->v=(Val*)(k+1); k->cap=cap; k->used=0; k->prev=c; k->next=next;
             if (next) next->prev=k;
             if (c) c->next=k;
@@ -230,7 +237,7 @@ static Val *frame_alloc(VM *vm, size_t n) {
         vm->frames=c;
     }
     Val *p=c->v+c->used; c->used+=n;
-    memset(p,0,n*sizeof(Val));
+    memset(p,0,n*sizeof(Val)); MEM_ADD(frame_zeroed_bytes,n*sizeof(Val));
     return p;
 }
 static void frame_free(VM *vm, size_t n) {
@@ -343,6 +350,21 @@ static uint64_t bit_count(const unsigned char *p, size_t a, size_t b) {
     for (;a<b;a++) c+=(p[a>>3]>>(a&7))&1;
     return c;
 }
+static void *seq_alloc_bytes(size_t bytes, bool zero) {
+    void *p=zero ? calloc(bytes,1) : malloc(bytes);
+    if (p) { MEM_ADD(backing_allocations,1); MEM_ADD(backing_requested_bytes,bytes); MEM_RESIZE(0,bytes); }
+    return p;
+}
+static void seq_free_bytes(void *p, size_t bytes) {
+    (void)bytes;
+    if (p) { MEM_RESIZE(bytes,0); free(p); }
+}
+static void *seq_realloc_bytes(void *old, size_t old_bytes, size_t bytes) {
+    (void)old_bytes;
+    void *p=realloc(old,bytes);
+    if (p) { MEM_ADD(backing_reallocations,1); MEM_ADD(backing_requested_bytes,bytes); MEM_RESIZE(old_bytes,bytes); }
+    return p;
+}
 static SeqObj *seq_new_kind(size_t cap, SeqStorage storage) {
     SeqObj *s=new_obj(sizeof(SeqObj),K_SEQ);
     if (!s) return NULL;
@@ -350,7 +372,7 @@ static SeqObj *seq_new_kind(size_t cap, SeqStorage storage) {
     s->cap=cap?cap:1; s->storage=storage;
     if (storage==SEQ_RANGE) return s;
     size_t bytes=seq_bytes(storage,s->cap);
-    void *mem=bytes?calloc(bytes,1):NULL;
+    void *mem=bytes?seq_alloc_bytes(bytes,true):NULL;
     if (!mem) { drop_new(s); return NULL; }
     if (storage==SEQ_VAL) s->items=mem; else s->packed=mem;
     return s;
@@ -360,6 +382,30 @@ static bool byte_value(Val v) { return v.k==K_INT && v.u.i>=0 && v.u.i<=255; }
 static SeqStorage seq_copy_kind(const SeqObj *s) {
     return s->storage==SEQ_RANGE ? SEQ_I64 : s->storage;
 }
+/* A concatenation owns a fresh backing store. Preserve packed scalar storage without
+   borrowing either input; logical capacity and cell charges are those of the old CAT. */
+static SeqStorage seq_concat_kind(const SeqObj *a, const SeqObj *b) {
+    if (!compact_sequences || a->storage==SEQ_VAL || b->storage==SEQ_VAL) return SEQ_VAL;
+    if (a->storage==SEQ_I64 || a->storage==SEQ_RANGE ||
+        b->storage==SEQ_I64 || b->storage==SEQ_RANGE) return SEQ_I64;
+    if (a->storage==SEQ_U8 || b->storage==SEQ_U8) return SEQ_U8;
+    return SEQ_BIT;
+}
+static void seq_concat_part(SeqObj *out, const SeqObj *in) {
+    if (out->storage==in->storage && (out->storage==SEQ_U8 || out->storage==SEQ_I64)) {
+        size_t width=seq_width(out->storage);
+        memcpy((unsigned char*)out->packed+out->n*width,in->packed,in->n*width);
+        out->n+=in->n;
+        return;
+    }
+    for (size_t i=0;i<in->n;i++) {
+        Val v=seq_get(in,i); size_t j=out->n++;
+        if (out->storage==SEQ_VAL) out->items[j]=retain(v);
+        else if (out->storage==SEQ_I64) ((int64_t*)out->packed)[j]=v.u.i;
+        else if (out->storage==SEQ_U8) ((unsigned char*)out->packed)[j]=(unsigned char)v.u.i;
+        else bit_put(out->packed,j,v.u.i!=0);
+    }
+}
 /* Promotion never changes logical capacity or cells. It is monotone: bit -> byte -> int64 -> Val;
    a virtual range materializes only when written. Allocation failure leaves the old value intact. */
 static bool seq_prepare(SeqObj *s, Val v) {
@@ -368,7 +414,7 @@ static bool seq_prepare(SeqObj *s, Val v) {
         (s->storage==SEQ_I64 && v.k==K_INT)) return true;
     SeqStorage kind=v.k!=K_INT ? SEQ_VAL : s->storage==SEQ_BIT && byte_value(v) ? SEQ_U8 : SEQ_I64;
     size_t bytes=seq_bytes(kind,s->cap);
-    void *mem=bytes?malloc(bytes):NULL;
+    void *mem=bytes?seq_alloc_bytes(bytes,false):NULL;
     if (!mem) return false;
     for (size_t i=0;i<s->n;i++) {
         Val x=seq_get(s,i);
@@ -376,7 +422,7 @@ static bool seq_prepare(SeqObj *s, Val v) {
         else if (kind==SEQ_U8) ((unsigned char*)mem)[i]=(unsigned char)x.u.i;
         else ((int64_t*)mem)[i]=x.u.i;
     }
-    free(s->packed); s->packed=NULL;
+    seq_free_bytes(s->packed,s->storage==SEQ_RANGE ? 0 : seq_bytes(s->storage,s->cap)); s->packed=NULL;
     if (kind==SEQ_VAL) s->items=mem; else s->packed=mem;
     s->storage=kind; return true;
 }
@@ -387,7 +433,7 @@ static bool seq_push(SeqObj *s, Val v) {
         if (s->cap>SIZE_MAX/2) return false;
         size_t cap=s->cap*2, bytes=seq_bytes(s->storage,cap);
         if (!bytes || !cells_fit(s->cap)) return false;
-        void *bigger=realloc(s->storage==SEQ_VAL?(void*)s->items:s->packed,bytes);
+        void *bigger=seq_realloc_bytes(s->storage==SEQ_VAL?(void*)s->items:s->packed,seq_bytes(s->storage,s->cap),bytes);
         if (!bigger) return false;
         charge(&s->h,s->cap);
         if (s->storage==SEQ_VAL) s->items=bigger; else s->packed=bigger;
@@ -503,22 +549,90 @@ static bool rat_of(Val v, AxBig *num, AxBig *den) {
     if (!axb_from_i64(den,1)) { axb_free(num); return false; }
     return true;
 }
+/* A short-lived read-only view. Never free or transfer its borrowed limbs. */
+typedef struct {
+    AxBig small, one;
+    uint32_t limbs[2], unit;
+    const AxBig *num,*den;
+} NumView;
+static void num_view(Val v, NumView *w) {
+    if (v.k==K_RAT) {
+        RatObj *r=(RatObj*)v.u.o;
+        w->num=&r->num; w->den=&r->den; return;
+    }
+    w->unit=1; w->one=(AxBig){1,&w->unit,false}; w->den=&w->one;
+    if (v.k==K_BIG) { w->num=&((BigObj*)v.u.o)->v; return; }
+    uint64_t m=v.u.i<0 ? (uint64_t)0-(uint64_t)v.u.i : (uint64_t)v.u.i;
+    w->limbs[0]=(uint32_t)m; w->limbs[1]=(uint32_t)(m>>32);
+    w->small=(AxBig){w->limbs[1] ? 2u : (m ? 1u : 0u),w->limbs,v.u.i<0};
+    w->num=&w->small;
+}
+/* Inputs are owned, normalized and have a positive denominator. */
+static bool rat_normalized(AxBig *num, AxBig *den, Val *out) {
+    if (den->n==1 && den->d[0]==1) {
+        axb_free(den); return int_result(num,out);
+    }
+    RatObj *o=new_obj(sizeof(RatObj),K_RAT);
+    if (o && !charge(&o->h,num->n+den->n)) { drop_new(o); o=NULL; }
+    if (!o) { axb_free(num); axb_free(den); return false; }
+    o->num=*num; o->den=*den; out->k=K_RAT; out->u.o=&o->h; return true;
+}
 /* Normalized rational result (num, den consumed; den != 0). */
 static bool rat_result(AxBig *num, AxBig *den, Val *out) {
     AxBig g, q1, r1, q2, r2;
     if (den->neg) { den->neg=false; num->neg = num->n ? !num->neg : false; }
+    if (!num->n) {
+        axb_free(num); axb_free(den); *out=mk_int(0); return true;
+    }
+    if (den->n==1 && den->d[0]==1) return rat_normalized(num,den,out);
     if (!axb_gcd(&g,num,den)) { axb_free(num); axb_free(den); return false; }
+    /* Already coprime: transfer the original buffers without dividing by one. */
+    if (g.n==1 && g.d[0]==1) {
+        axb_free(&g); return rat_normalized(num,den,out);
+    }
     bool ok = axb_divmod_trunc(&q1,&r1,num,&g);
     if (ok && !axb_divmod_trunc(&q2,&r2,den,&g)) { axb_free(&q1); axb_free(&r1); ok=false; }
     axb_free(&g); axb_free(num); axb_free(den);
     if (!ok) return false;
     axb_free(&r1); axb_free(&r2);
-    int64_t one;
-    if (axb_to_i64(&q2,&one) && one==1) { axb_free(&q2); return int_result(&q1,out); }
-    RatObj *o=new_obj(sizeof(RatObj),K_RAT);
-    if (o && !charge(&o->h,q1.n+q2.n)) { drop_new(o); o=NULL; }
-    if (!o) { axb_free(&q1); axb_free(&q2); return false; }
-    o->num=q1; o->den=q2; out->k=K_RAT; out->u.o=&o->h; return true;
+    return rat_normalized(&q1,&q2,out);
+}
+/* Cancel a common factor without copying the inputs when they are coprime.
+   The returned views remain valid until the caller releases the owned outputs. */
+static bool cancel_pair(const AxBig **a, const AxBig **b, AxBig *aa, AxBig *bb) {
+    if (((*a)->n==1 && (*a)->d[0]==1) || ((*b)->n==1 && (*b)->d[0]==1)) return true;
+    AxBig g={0}, ra={0}, rb={0};
+    if (!axb_gcd(&g,*a,*b)) return false;
+    if (g.n==1 && g.d[0]==1) { axb_free(&g); return true; }
+    bool first=axb_divmod_trunc(aa,&ra,*a,&g);
+    bool ok=first && axb_divmod_trunc(bb,&rb,*b,&g);
+    axb_free(&g);
+    if (!ok) {
+        if (first) { axb_free(aa); axb_free(&ra); }
+        return false;
+    }
+    axb_free(&ra); axb_free(&rb);
+    *a=aa; *b=bb; return true;
+}
+/* Inputs are canonical fractions; cross cancellation makes the final products
+   coprime. Select this path only for wider products to avoid extra small GCDs.
+   The cutoff is provisional and must be benchmarked. */
+static bool wide_ratio_product(const AxBig *an,const AxBig *ad,
+                               const AxBig *bn,const AxBig *bd,Val *out) {
+    if (!an->n || !bn->n) { *out=mk_int(0); return true; }
+    AxBig a={0},b={0},c={0},d={0},n={0},den={0};
+    if (!cancel_pair(&an,&bd,&a,&d)) return false;
+    if (!cancel_pair(&bn,&ad,&b,&c)) {
+        axb_free(&a); axb_free(&d); return false;
+    }
+    bool ok=axb_mul(&n,an,bn) && axb_mul(&den,ad,bd);
+    axb_free(&a); axb_free(&b); axb_free(&c); axb_free(&d);
+    if (!ok) { axb_free(&n); axb_free(&den); return false; }
+    if (den.neg) { den.neg=false; n.neg=!n.neg; }
+    return rat_normalized(&n,&den,out);
+}
+static bool wide_ratio(const AxBig *a,const AxBig *b,const AxBig *c,const AxBig *d) {
+    return a->n>2 || b->n>2 || c->n>2 || d->n>2;
 }
 typedef enum { OP_ADD, OP_SUB, OP_MUL } ArOp;
 static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
@@ -527,40 +641,66 @@ static Exit arith(VM *vm, ArOp op, Val a, Val b, Val *out) {
         int64_t x=a.u.i, y=b.u.i;
         if (op==OP_ADD && !((y>0&&x>INT64_MAX-y)||(y<0&&x<INT64_MIN-y))) { *out=mk_int(x+y); return X_OK; }
         if (op==OP_SUB && !((y<0&&x>INT64_MAX+y)||(y>0&&x<INT64_MIN+y))) { *out=mk_int(x-y); return X_OK; }
-        if (op==OP_MUL && x>-2147483648LL && x<2147483648LL && y>-2147483648LL && y<2147483648LL) { *out=mk_int(x*y); return X_OK; }
+        if (op==OP_MUL) {
+            /* The inline range is an execution choice, not a numerical limit.
+               Only promote when the mathematical product cannot fit int64. */
+            int64_t product;
+#if defined(__GNUC__) || defined(__clang__)
+            if (!__builtin_mul_overflow(x,y,&product)) { *out=mk_int(product); return X_OK; }
+#else
+            /* Unsigned magnitudes avoid signed overflow, including INT64_MIN. */
+            uint64_t ax=x<0 ? (uint64_t)0-(uint64_t)x : (uint64_t)x;
+            uint64_t ay=y<0 ? (uint64_t)0-(uint64_t)y : (uint64_t)y;
+            bool neg=(x<0)!=(y<0);
+            uint64_t limit=(uint64_t)INT64_MAX+(neg ? 1u : 0u);
+            if (!ay || ax<=limit/ay) {
+                uint64_t mag=ax*ay;
+                product=neg ? (mag==(uint64_t)INT64_MAX+1u ? INT64_MIN : -(int64_t)mag) : (int64_t)mag;
+                *out=mk_int(product); return X_OK;
+            }
+#endif
+        }
     }
     if (a.k!=K_RAT && b.k!=K_RAT) {
-        AxBig p,q,r; bool ok=false;
-        if (!big_of(a,&p)) return oom(vm);
-        if (!big_of(b,&q)) { axb_free(&p); return oom(vm); }
-        ok = op==OP_ADD ? axb_add(&r,&p,&q) : op==OP_SUB ? axb_sub(&r,&p,&q) : axb_mul(&r,&p,&q);
-        axb_free(&p); axb_free(&q);
+        NumView av,bv;
+        num_view(a,&av); num_view(b,&bv);
+        AxBig r;
+        bool ok = op==OP_ADD ? axb_add(&r,av.num,bv.num) : op==OP_SUB ? axb_sub(&r,av.num,bv.num) : axb_mul(&r,av.num,bv.num);
         if (!ok || !int_result(&r,out)) return oom(vm);
         return X_OK;
     }
-    AxBig an,ad,bn,bd,n,d,t1,t2;
-    if (!rat_of(a,&an,&ad)) return oom(vm);
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
+    /* Borrow immutable operands; inline values use stack-backed limb views.
+       Only the output and necessary intermediates own allocated storage. */
+    AxBig n={0},d={0},t1={0},t2={0};
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    const AxBig *an=av.num,*ad=av.den,*bn=bv.num,*bd=bv.den;
     bool ok;
-    if (op==OP_MUL) ok = axb_mul(&n,&an,&bn) && axb_mul(&d,&ad,&bd);
-    else {
-        ok = axb_mul(&t1,&an,&bd) && axb_mul(&t2,&bn,&ad) && axb_mul(&d,&ad,&bd);
-        if (ok) { ok = op==OP_ADD ? axb_add(&n,&t1,&t2) : axb_sub(&n,&t1,&t2); axb_free(&t1); axb_free(&t2); }
+    if (op==OP_MUL && wide_ratio(an,ad,bn,bd))
+        return wide_ratio_product(an,ad,bn,bd,out) ? X_OK : oom(vm);
+    if (op==OP_MUL) ok=axb_mul(&n,an,bn) && axb_mul(&d,ad,bd);
+    else if (axb_cmp(ad,bd)==0) {
+        /* Same denominator: one numerator operation, no cross products. */
+        ok=(op==OP_ADD ? axb_add(&n,an,bn) : axb_sub(&n,an,bn)) && axb_copy(&d,ad);
+    } else {
+        ok=axb_mul(&t1,an,bd) && axb_mul(&t2,bn,ad) && axb_mul(&d,ad,bd);
+        if (ok) ok=op==OP_ADD ? axb_add(&n,&t1,&t2) : axb_sub(&n,&t1,&t2);
+        axb_free(&t1); axb_free(&t2);
     }
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
-    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
-    return X_OK;
+    if (!ok) { axb_free(&n); axb_free(&d); return oom(vm); }
+    return rat_result(&n,&d,out) ? X_OK : oom(vm);
 }
 static Exit divide(VM *vm, Val a, Val b, Val *out) {      /* exact: Q */
     if (!is_num(a)||!is_num(b)) return bad_type(vm);
     if (b.k==K_INT && b.u.i==0) return fail(vm,F_DIV0);
-    AxBig an,ad,bn,bd,n,d;
-    if (!rat_of(a,&an,&ad)) return oom(vm);
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); return oom(vm); }
-    bool ok = axb_mul(&n,&an,&bd) && axb_mul(&d,&ad,&bn);
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
-    if (!ok || !rat_result(&n,&d,out)) return oom(vm);
-    return X_OK;
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    if (wide_ratio(av.num,av.den,bv.num,bv.den))
+        return wide_ratio_product(av.num,av.den,bv.den,bv.num,out) ? X_OK : oom(vm);
+    AxBig n={0},d={0};
+    bool ok=axb_mul(&n,av.num,bv.den) && axb_mul(&d,av.den,bv.num);
+    if (!ok) { axb_free(&n); axb_free(&d); return oom(vm); }
+    return rat_result(&n,&d,out) ? X_OK : oom(vm);
 }
 /* a*b mod m for a, b < m (m >= 1): 128-bit product where the compiler has it, else shift-and-add. */
 static uint64_t mulmod_u64(uint64_t a, uint64_t b, uint64_t m) {
@@ -628,13 +768,13 @@ static Exit euclid(VM *vm, bool want_mod, Val a, Val b, Val *out) {   /* 0 <= r 
 static int num_cmp(Val a, Val b, bool *ok) {
     *ok=true;
     if (a.k==K_INT && b.k==K_INT) return (a.u.i>b.u.i)-(a.u.i<b.u.i);
-    AxBig an,ad,bn,bd,l,r;
-    if (!rat_of(a,&an,&ad)) { *ok=false; return 0; }
-    if (!rat_of(b,&bn,&bd)) { axb_free(&an); axb_free(&ad); *ok=false; return 0; }
-    *ok = axb_mul(&l,&an,&bd) && axb_mul(&r,&bn,&ad);
-    int c = *ok ? axb_cmp(&l,&r) : 0;
-    if (*ok) { axb_free(&l); axb_free(&r); }
-    axb_free(&an); axb_free(&ad); axb_free(&bn); axb_free(&bd);
+    NumView av,bv;
+    num_view(a,&av); num_view(b,&bv);
+    if (axb_cmp(av.den,bv.den)==0) return axb_cmp(av.num,bv.num);
+    AxBig l={0},r={0};
+    *ok=axb_mul(&l,av.num,bv.den) && axb_mul(&r,bv.num,av.den);
+    int c=*ok ? axb_cmp(&l,&r) : 0;
+    axb_free(&l); axb_free(&r);
     return c;
 }
 /* Structural equality; *err set on memory failure. */
@@ -1048,7 +1188,7 @@ static int jval(JRead *j, const char *d, Val *out) {
             if (s->n==s->cap) {
                 size_t cap=s->cap?s->cap*2:8;
                 if (cap>MAX_SEQ || !cells_fit(cap-s->cap)) { release(v); r=-1; break; }
-                Val *m=realloc(s->items,cap*sizeof(Val)); if (!m) { release(v); r=-1; break; }
+                Val *m=seq_realloc_bytes(s->items,s->cap*sizeof(Val),cap*sizeof(Val)); if (!m) { release(v); r=-1; break; }
                 live_cells+=(int64_t)(cap-s->cap); s->h.cells+=(uint32_t)(cap-s->cap); NOTE_PEAK();
                 s->items=m; s->cap=cap;
             }
@@ -1179,7 +1319,7 @@ static Exit head_seq(VM *vm, const unsigned char *head, size_t head_length, Val 
             if (hs->n==hs->cap) {
                 size_t cap=hs->cap*2;
                 if (!cells_fit(cap-hs->cap)) { release(rv); release(hv); return oom(vm); }
-                Val *m=realloc(hs->items,cap*sizeof(Val)); if (!m) { release(rv); release(hv); return oom(vm); }
+                Val *m=seq_realloc_bytes(hs->items,hs->cap*sizeof(Val),cap*sizeof(Val)); if (!m) { release(rv); release(hv); return oom(vm); }
                 live_cells+=(int64_t)(cap-hs->cap); hs->h.cells+=(uint32_t)(cap-hs->cap); NOTE_PEAK();
                 hs->items=m; hs->cap=cap;
             }
@@ -1591,13 +1731,13 @@ static void fast_loop(VM *vm, const Func *f, Val *regs, const unsigned char **pc
         for (size_t j=0;to_bits && j<out->n;j++) to_bits=((unsigned char*)out->packed)[j]<=1;
         if (cap>out->cap && (cap-out->cap>UINT32_MAX-out->h.cells || !cells_fit(cap-out->cap))) return;
         if (to_bits) {
-            unsigned char *mem=calloc(seq_bytes(SEQ_BIT,cap),1);
+            unsigned char *mem=seq_alloc_bytes(seq_bytes(SEQ_BIT,cap),true);
             if (!mem) return;
             for (size_t j=0;j<out->n;j++) bit_put(mem,j,((unsigned char*)out->packed)[j]!=0);
-            free(out->packed); out->packed=mem; out->storage=SEQ_BIT;
+            seq_free_bytes(out->packed,seq_bytes(out->storage,out->cap)); out->packed=mem; out->storage=SEQ_BIT;
             if (cap>out->cap) { charge(&out->h,cap-out->cap); out->cap=cap; }
         } else if (cap>out->cap) {
-            void *mem=realloc(out->packed,seq_bytes(out->storage,cap));
+            void *mem=seq_realloc_bytes(out->packed,seq_bytes(out->storage,out->cap),seq_bytes(out->storage,cap));
             if (!mem) return;
             charge(&out->h,cap-out->cap); out->cap=cap; out->packed=mem;
         }
@@ -1783,15 +1923,19 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    SET(d,retain(seq_get(s,k))); break; }
         case 22: { uint64_t d=rd(&pc), a=rd(&pc), b=rd(&pc); SeqObj *p=as_seq(R(a)), *q=as_seq(R(b));
                    if (!p||!q) { x=bad_type(vm); goto out; }
-                   SeqObj *s=seq_new(p->n+q->n); if (!s) { x=oom(vm); goto out; }
-                   for (size_t i=0;i<p->n;i++) s->items[s->n++]=retain(seq_get(p,i));
-                   for (size_t i=0;i<q->n;i++) s->items[s->n++]=retain(seq_get(q,i));
+                   SeqObj *s=seq_new_kind(p->n+q->n,seq_concat_kind(p,q)); if (!s) { x=oom(vm); goto out; }
+                   MEM_ADD(concats,1); MEM_ADD(concat_elements,p->n+q->n);
+                   MEM_ADD(concat_backing_bytes,seq_bytes(s->storage,s->cap));
+                   MEM_ADD(copy_elements_requested,p->n+q->n);
+                   seq_concat_part(s,p); seq_concat_part(s,q);
                    SET(d,seq_val(s)); break; }
         case 23: { uint64_t d=rd(&pc), a=rd(&pc), v=rd(&pc); SeqObj *p=as_seq(R(a));
                    if (!p) { x=bad_type(vm); goto out; }
                    if (d==a && p->h.rc==1) {                 /* sole owner: append in place */
+                       MEM_ADD(push_in_place,1);
                        if (!seq_push_copy(p,R(v))) { x=oom(vm); goto out; }
                    } else {
+                       MEM_ADD(push_copies,1); MEM_ADD(copy_elements_requested,p->n);
                        SeqObj *s=seq_new_kind(p->n+1,seq_copy_kind(p)); if (!s) { x=oom(vm); goto out; }
                        bool ok=true;
                        for (size_t i=0;ok && i<p->n;i++) ok=seq_push_copy(s,seq_get(p,i));
@@ -2268,13 +2412,27 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
                    Val nv=retain(R(v));
                    /* sole owner: replace in place (never store a list inside itself) */
                    if (d==a && p->h.rc==1 && !(boxed(nv) && nv.u.o==&p->h)) {
+                       MEM_ADD(set_in_place,1);
                        if (!seq_replace(p,k,nv)) { release(nv); x=oom(vm); goto out; }
                        break;
                    }
+                   MEM_ADD(set_copies,1); MEM_ADD(copy_elements_requested,p->n);
                    SeqObj *s=seq_new_kind(p->n,seq_copy_kind(p));
                    if (!s) { release(nv); x=oom(vm); goto out; }
                    bool ok=true;
-                   for (size_t j=0;ok && j<p->n;j++) ok=seq_push_copy(s,j==k?nv:seq_get(p,j));
+                   /* Copy packed scalars directly when the replacement fits. Keep the
+                      original promotion path otherwise: its allocation/cell behavior
+                      and boxed-value ownership remain observable. Never borrow p. */
+                   if ((p->storage==SEQ_U8 && byte_value(nv)) ||
+                       (p->storage==SEQ_I64 && nv.k==K_INT) ||
+                       (p->storage==SEQ_BIT && nv.k==K_INT && (nv.u.i==0 || nv.u.i==1))) {
+                       size_t bytes=p->storage==SEQ_BIT ? (p->n+7)/8 : p->n*seq_width(p->storage);
+                       memcpy(s->packed,p->packed,bytes);
+                       s->n=p->n;
+                       ok=seq_replace(s,k,nv); /* fitting scalar: no allocation or retain */
+                   } else {
+                       for (size_t j=0;ok && j<p->n;j++) ok=seq_push_copy(s,j==k?nv:seq_get(p,j));
+                   }
                    release(nv);
                    if (!ok) { release(seq_val(s)); x=oom(vm); goto out; }
                    SET(d,seq_val(s)); break; }
@@ -2562,6 +2720,10 @@ AxRunResult ax_run2(const unsigned char *program, size_t length, AxHost host) { 
 static AxRunResult run2(const unsigned char *program, size_t length, AxHost host, ChildLimits *child) {
     AxRunResult result={AX_RUN_FORMAT,0,NULL,0,0,0};
     VM vm; memset(&vm,0,sizeof vm); vm.host=host;
+#ifdef AX_MEMORY_STATS
+    VmMemoryStats saved_stats=memory_stats;
+    memset(&memory_stats,0,sizeof memory_stats);
+#endif
     const char *no_compact=getenv("AXIOM_VM_NO_COMPACT");
     compact_sequences=!(no_compact && !strcmp(no_compact,"1"));
     const char *no_fusion=getenv("AXIOM_VM_NO_FUSION");
@@ -2578,11 +2740,11 @@ static AxRunResult run2(const unsigned char *program, size_t length, AxHost host
         vm.bud[0]=(Budget){B_STEPS|B_CELLS,child->steps,child->cells,0,0}; vm.nbud=1;
     }
     budget_caps(&vm);
-    if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; return result; }
+    if (length>MAX_PROGRAM2) { result.status=AX_RUN_LIMIT; goto done; }
     Rd r={program+4,program+length}; uint64_t rev, n, entry;
-    if (!vu(&r,&rev) || (rev!=2 && rev!=3)) return result;    /* 3 = 2 plus an annex after entry (FORMAT.md) */
+    if (!vu(&r,&rev) || (rev!=2 && rev!=3)) goto done;    /* 3 = 2 plus an annex after entry (FORMAT.md) */
     /* constants: UTF-8 text, also used as record field names and failure names */
-    if (!vu(&r,&n) || n>(uint64_t)(r.end-r.p)) return result;
+    if (!vu(&r,&n) || n>(uint64_t)(r.end-r.p)) goto done;
     vm.nconst=(size_t)n;
     vm.consts=calloc(n?n:1,sizeof(Name)); vm.texts=calloc(n?n:1,sizeof(Val));
     if (!vm.consts||!vm.texts) { result.status=AX_RUN_MEMORY; goto done; }
@@ -2673,5 +2835,9 @@ done:
     free(vm.natfn); free(vm.natgate);
     frames_drop(&vm);
     pool_drain();
+#ifdef AX_MEMORY_STATS
+    memory_report(child!=NULL);
+    memory_stats=saved_stats;
+#endif
     return result;
 }
