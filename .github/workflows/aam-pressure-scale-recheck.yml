@@ -17,6 +17,7 @@ on:
       - 'core/physics/spatial/tests/**'
       - 'core/physics/spatial/physical_traction2d.axc'
       - 'ui/apps/physical-scene/**'
+      - 'core/physics/spatial/physical_columns2d.axc'
   workflow_dispatch:
 permissions:
   contents: read
