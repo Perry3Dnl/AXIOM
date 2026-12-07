@@ -139,9 +139,11 @@ bool axb_isqrt(AxBig *r, const AxBig *a) {
     if (a->n <= 2) {                                 /* fits in 64 bits */
         uint64_t m = a->n ? a->d[0] : 0;
         if (a->n > 1) m |= (uint64_t)a->d[1] << 32;
-        uint64_t s = ax_isqrt64(m);
-        if (!reserve(r, 2)) return false;
-        r->d[0] = (uint32_t)s; r->d[1] = (uint32_t)(s >> 32); trim(r); return true;
+        /* sqrt(UINT64_MAX) fits a single 32-bit limb. */
+        uint32_t root = (uint32_t)ax_isqrt64(m);
+        if (!reserve(r, root ? 1 : 0)) return false;
+        if (root) r->d[0] = root;
+        return true;
     }
     /* Newton from above. Construct the initial power directly, then reuse
        the current estimate's allocation throughout the iteration.
@@ -409,23 +411,44 @@ bool axb_from_decimal(AxBig *r, const char *s, size_t len) {
 
 
 /* ---- bitwise operations: infinite two's complement (a negative value has infinitely many leading 1 bits) */
-/* Generate one sign-extended two's-complement limb at a time.
-   The carry state is local to each operand; no converted operand arrays. */
-static uint32_t twos_digit(const AxBig *a, size_t i, uint64_t *carry) {
+/* Nonnegative operands need neither sign extension nor conversion.
+   Separate the common span from the tail so the compiler can vectorize. */
+static bool bitop_positive(AxBig *r,const AxBig *a,const AxBig *b,int op) {
+    if (a->n<b->n) { const AxBig *t=a; a=b; b=t; }
+    size_t n=op==AXB_AND ? b->n : a->n;
+    if (!reserve(r,n)) return false;
+    switch (op) {
+    case AXB_AND:
+        for (size_t i=0;i<b->n;++i) r->d[i]=a->d[i]&b->d[i];
+        break;
+    case AXB_OR:
+        for (size_t i=0;i<b->n;++i) r->d[i]=a->d[i]|b->d[i];
+        break;
+    default:
+        for (size_t i=0;i<b->n;++i) r->d[i]=a->d[i]^b->d[i];
+        break;
+    }
+    if (n>b->n) memcpy(r->d+b->n,a->d+b->n,(n-b->n)*sizeof(uint32_t));
+    trim(r); return true;
+}
+/* Generate two's-complement digits from a preselected sign mask.
+   The carry is zero for a nonnegative operand. */
+static uint32_t twos_digit(const AxBig *a,size_t i,uint32_t mask,uint64_t *carry) {
     uint32_t m=i<a->n ? a->d[i] : 0;
-    if (!a->neg) return m;
-    uint64_t v=(uint64_t)(uint32_t)~m+*carry;
+    uint64_t v=(uint64_t)(m^mask)+*carry;
     *carry=v>>32;
     return (uint32_t)v;
 }
 bool axb_bitop(AxBig *r, const AxBig *a, const AxBig *b, int op) {
+    if (!a->neg && !b->neg) return bitop_positive(r,a,b,op);
     size_t max=a->n>b->n ? a->n : b->n;
     if (max>=SIZE_MAX/sizeof(uint32_t)) { *r=(AxBig){0}; return false; }
     size_t len=max+1;
     if (!reserve(r,len)) return false;
-    uint64_t ac=1,bc=1;
+    uint64_t ac=a->neg,bc=b->neg;
+    uint32_t am=a->neg ? UINT32_MAX : 0, bm=b->neg ? UINT32_MAX : 0;
     for (size_t i=0;i<len;++i) {
-        uint32_t x=twos_digit(a,i,&ac), y=twos_digit(b,i,&bc);
+        uint32_t x=twos_digit(a,i,am,&ac), y=twos_digit(b,i,bm,&bc);
         r->d[i]=op==AXB_AND ? (x&y) : op==AXB_OR ? (x|y) : (x^y);
     }
     bool neg=(r->d[len-1]>>31)!=0;
