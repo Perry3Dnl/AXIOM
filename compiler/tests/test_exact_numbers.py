@@ -136,6 +136,31 @@ def main():
             assert (value(aa),value(bb))==(a,b)
             assert not (q.n==0 and q.neg) and not (r.n==0 and r.neg) and not g.neg
             for out in (aa,bb,q,r,g): api.axb_free(C.byref(out))
+        # Modular exponentiation returns the canonical nonnegative residue.
+        api.axb_powmod.argtypes=[C.POINTER(Big)]*4
+        api.axb_powmod.restype=C.c_bool
+        mod_rng=random.Random(20261207)
+        mod_cases=[]
+        for m in (1,2,3,2**32-1,2**32,2**32+1,2**64-1,2**64,2**128+51):
+            for a in (0,1,-1,m-1,m,m+1,-m+1,-m,-m-1,2**256+7,-2**256-7):
+                for e in (0,1,2,3,17,64,127):
+                    mod_cases.extend(((a,e,m),(a,e,-m)))
+        for _ in range(500):
+            m=mod_rng.getrandbits(mod_rng.choice((1,31,32,33,63,64,65,128,256,512))) or 1
+            a=mod_rng.getrandbits(mod_rng.choice((1,32,64,128,256,512,1024)))
+            e=mod_rng.getrandbits(mod_rng.choice((1,8,16,32,64,128)))
+            mod_cases.append((a if mod_rng.randrange(2) else -a,e,m if mod_rng.randrange(2) else -m))
+        for a,e,m in mod_cases:
+            aa,ee,mm,out=Big(),Big(),Big(),Big()
+            for v,n in ((aa,a),(ee,e),(mm,m)):
+                raw=str(n).encode()
+                assert api.axb_from_decimal(C.byref(v),raw,len(raw))
+            assert api.axb_powmod(C.byref(out),C.byref(aa),C.byref(ee),C.byref(mm))
+            assert value(out)==pow(a,e,abs(m)),(a,e,m,value(out))
+            assert not out.neg and (not out.n or out.d[out.n-1]!=0)
+            assert (value(aa),value(ee),value(mm))==(a,e,m)
+            for v in (aa,ee,mm,out): api.axb_free(C.byref(v))
+        print(f"PASS: {len(mod_cases)} exact modular exponentiation cases",flush=True)
         # Explicit zero products in both operand orders.
         z,large,p=Big(),Big(),Big()
         assert api.axb_from_decimal(C.byref(z),b"0",1)
