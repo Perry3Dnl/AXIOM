@@ -152,10 +152,9 @@ def check_bounds():
     # numerators: supported since the shared integer specialization (executed in test_native_collections).
     r=n.compare("<",dynamic,n.num(1))
     assert r.kind=="b" and r.limit==(1,1),(r.kind,r.limit)
-    # A dynamic value that may be a fraction has no native comparison yet: rejected, never truncated.
-    try:n.compare("<",v,n.num(1))
-    except direct.CompileError:pass
-    else:raise AssertionError("unsupported dynamic rational comparison accepted")
+    # DDDB adds exact cross-product comparisons for bounded fractions.
+    r=n.compare("<",v,n.num(1))
+    assert r.kind=="b" and r.limit==(1,1),(r.kind,r.limit)
     n=sn.Native("main = 0");n.integer_specialization=False
     dynamic=sn.Value("q",Q(0),n.alloc(),(100000,1))
     try:n.compare("<",dynamic,n.num(1))
