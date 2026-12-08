@@ -17,7 +17,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'core' / 'native' / 'arm64'))
 import bytecode_native  # noqa: E402
 
-KNOWN = {1: 1, 4: 2, 8: 92, 10: 724, 11: 2680, 12: 14200, 13: 73712, 14: 365596, 15: 2279184, 16: 14772512}
+KNOWN = {1: 1, 4: 2, 8: 92, 10: 724, 11: 2680, 12: 14200, 13: 73712, 14: 365596, 15: 2279184, 16: 14772512, 17: 95815104}
 
 
 def main(argv):
@@ -28,6 +28,9 @@ def main(argv):
         i = args.index('--runs')
         runs = int(args[i + 1])
         del args[i:i + 2]
+    matrix = '--matrix' in args
+    if matrix:
+        args.remove('--matrix')
     sizes = [int(a) for a in args] or [8, 12, 13, 14]
     source = (HERE / 'nqueens.axc').read_text(encoding='utf-8')
     with tempfile.TemporaryDirectory() as d:
@@ -38,6 +41,29 @@ def main(argv):
         subprocess.run(['cc', '-O3', '-march=native', '-std=c11', '-pthread', str(HERE / 'reference.c'),
                         '-o', str(ref)], check=True)
         env = dict(os.environ, PATH=str(empty))
+        if matrix:
+            for n in sizes:
+                commands = {'C': [str(ref), str(n), 'sym']}
+                for name, fn in [('AXIOM','nqsym'),('AAM','nqsym_aam')]:
+                    (root / 'p.axc').write_text(source + f'\nmain = >Out enc(Dec, {fn}({n}))\n', encoding='utf-8')
+                    subprocess.run([sys.executable, str(ROOT / 'compiler/axc.py'), str(root / 'p.axc'), '-o', str(root / 'p.axiom')], check=True)
+                    exe = root / name
+                    exe.write_bytes(bytecode_native.compile_program((root / 'p.axiom').read_bytes()))
+                    exe.chmod(0o755)
+                    commands[name] = [str(exe)]
+                samples = {name: [] for name in commands}
+                names = ['AXIOM','C','AAM']
+                for i in range(runs):
+                    for name in names[i%3:] + names[:i%3]:
+                        t = time.perf_counter_ns()
+                        result = subprocess.run(commands[name], capture_output=True, text=True, env=env, timeout=600)
+                        elapsed = (time.perf_counter_ns()-t)/1e6
+                        words = result.stdout.split()
+                        got = (words[1] if name == 'C' else words[0]) if words else ''
+                        assert result.returncode == 0 and got == str(KNOWN[n]), (n,name,result.stdout,result.stderr)
+                        samples[name].append(elapsed)
+                print(json.dumps({'workload':'nqueens','n':n,'result':KNOWN[n],'method':'single thread eight-way symmetry; explicit exact corner-tail specialization','best_ms':{k:min(v) for k,v in samples.items()},'median_ms':{k:statistics.median(v) for k,v in samples.items()},'samples_ms':samples}),flush=True)
+            return
         for solver, n in [(s, n) for s in ('mirror', 'sym') for n in sizes]:
             (root / 'p.axc').write_text(source + f'\nmain = >Out enc(Dec, nq{solver}({n}))\n', encoding='utf-8')
             subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(root / 'p.axc'),
