@@ -1,0 +1,107 @@
+# AAM adaptive matter regions: conservative representation kernel.
+# Rectangular extruded regions; x/y in mm, mass in ng, volume in mm^3.
+# Reference hydrostatic pressure is analytic, using shared ps_hydro.
+# Each region stores volume, mass, signed momentum proxy (ng*mm/s),
+# and two endpoint residual acceleration samples in micrometres/s^2.
+# Prescribed affine residual is a refinement fixture, NOT solved fluid flow.
+# Native workspace: 2048 nodes, stride 12, 24576 words plus 16 metadata.
+# No molecule arrays; two roots at initialization. Children allocated in
+# reusable binary-tree slots. Return -1 invalid, -2 resource, 0 unchanged.
+ar_slot(i:I,k:I) = 16+i*12+k
+ar_read(i:I,k:I) = native_load(ar_slot(i,k))
+ar_write(i:I,k:I,v:I) = native_store(ar_slot(i,k),v)
+ar_meta(k:I) = native_load(k)
+ar_set(k:I,v:I) = native_store(k,v)
+ar_volume(i:I) = (ar_read(i,2)-ar_read(i,1))*(ar_read(i,4)-ar_read(i,3))*ar_meta(3)
+ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),2*(y-ar_meta(2)),101325)
+# Extensive values are conserved exactly under split/merge. Bounds:
+# scene dimensions <=3000mm, depth <=1000mm; mass <=9e15 ng.
+# Split only equal-width integer-mm regions; assign odd mass/momentum
+# remainder to right child. No new matter created.
+ar_node(i:I,l:I,r:I,b:I,t:I,mat:I,mass:I,mom:I,f0:I,f1:I) =
+  a=ar_write(i,1,l); c=ar_write(i,2,r);
+  d=ar_write(i,3,b); e=ar_write(i,4,t);
+  f=ar_write(i,5,mat); g=ar_write(i,6,mass);
+  h=ar_write(i,7,mom); j=ar_write(i,8,f0); k=ar_write(i,9,f1);
+  q=ar_write(i,10,0); ar_write(i,0,1)
+ar_init() =
+  clear=fold(0,0..24591,(_,k) -> native_store(k,0));
+  a=ar_set(0,2000); b=ar_set(1,3000); c=ar_set(2,1000); d=ar_set(3,1000);
+  e=ar_set(4,100); f=ar_set(5,2);
+  water=ps_mass_at(1,ps_pressure(1,-1000),2000000000);
+  air=ps_mass_at(0,ps_pressure(0,2000),4000000000);
+  g=ar_node(0,0,2000,0,1000,1,water,0,0,0);
+  h=ar_node(1,0,2000,1000,3000,0,air,0,0,0);
+  2
+ar_count() = ar_meta(5)
+ar_accuracy(v:I) = v>=0 and v<=100 ? true -> ar_set(4,v) | false -> -1
+# Slider maps monotonically to residual acceleration tolerance.
+# 100: 1 um/s^2; 0: 100001 um/s^2. Not percent physical accuracy.
+ar_tolerance() = 1+(100-ar_meta(4))*(100-ar_meta(4))*10
+ar_error(i:I) = pc_abs(ar_read(i,9)-ar_read(i,8))//2
+# Heap indexing with two roots: children 2*i+2 and 2*i+3.
+ar_left(i:I) = 2*i+2
+ar_right(i:I) = 2*i+3
+ar_split(i:I) =
+  ar_read(i,0)!=1 ? true -> 0 | false -> (
+    l=ar_read(i,1); r=ar_read(i,2); mid=(l+r)//2;
+    ci=ar_left(i); cj=ar_right(i);
+    ci>=2047 or r-l<2 or (r-l)%2!=0 ? true -> -2 | false -> (
+      mass=ar_read(i,6); mom=ar_read(i,7);
+      f0=ar_read(i,8); f1=ar_read(i,9); fm=pc_trunc(f0+f1,2);
+      a=ar_node(ci,l,mid,ar_read(i,3),ar_read(i,4),ar_read(i,5),mass//2,pc_trunc(mom,2),f0,fm);
+      b=ar_node(cj,mid,r,ar_read(i,3),ar_read(i,4),ar_read(i,5),mass-mass//2,mom-pc_trunc(mom,2),fm,f1);
+      c=ar_write(i,0,2); ar_set(5,ar_count()+1);
+      1))
+# Merge only two leaves whose prescribed residual endpoints remain compatible.
+# Explicitly conserve extensive quantities. Hysteresis prevents churn.
+ar_merge(i:I) =
+  ar_read(i,0)!=2 ? true -> 0 | false -> (
+    ci=ar_left(i); cj=ar_right(i);
+    ar_read(ci,0)==1 and ar_read(cj,0)==1 ? true -> (
+      f0=ar_read(ci,8); f1=ar_read(cj,9);
+      fm=pc_trunc(f0+f1,2);
+      pc_abs(f1-f0)<=ar_tolerance() and ar_read(ci,9)==fm and ar_read(cj,8)==fm ? true -> (
+        a=ar_write(i,6,ar_read(ci,6)+ar_read(cj,6));
+        b=ar_write(i,7,ar_read(ci,7)+ar_read(cj,7));
+        c=ar_write(i,8,f0); d=ar_write(i,9,f1);
+        e=ar_write(ci,0,0); f=ar_write(cj,0,0);
+        g=ar_write(i,0,1); ar_set(5,ar_count()-1);
+        1
+      ) | false -> 0
+    ) | false -> 0)
+# Boundary-load fixture: triangular residual acceleration profile localized
+# around source position. Prescribed post-drag residual, not computed drag.
+# Evaluate at endpoints AND midpoint to avoid missing interior disturbance.
+ar_sample(x:I,center:I,radius:I,amp:I) =
+  d=pc_abs(x-center);
+  d>=radius ? true -> 0 | false -> amp*(radius-d)//radius
+ar_load(i:I,center:I,radius:I,amp:I,mat:I) =
+  ar_read(i,0)==0 or ar_read(i,5)!=mat ? true -> 0 | false -> (
+    l=ar_read(i,1); r=ar_read(i,2);
+    a=ar_write(i,8,ar_sample(l,center,radius,amp));
+    b=ar_write(i,9,ar_sample(r,center,radius,amp));
+    # Exact maximum of triangular profile over interval, even if peak is interior.
+    peak=ar_sample(center<l ? true -> l | false -> (center>r ? true -> r | false -> center),center,radius,amp);
+    low=ar_read(i,8)<ar_read(i,9) ? true -> ar_read(i,8) | false -> ar_read(i,9);
+    ar_write(i,10,peak-low))
+ar_adapt_one(i:I) =
+  ar_read(i,0)==1 and ar_read(i,10)>ar_tolerance() ? true -> ar_split(i) | false -> 0
+ar_adapt(center:I,radius:I,amp:I,mat:I) =
+  center>=0 and center<=2000 and radius>=1 and radius<=2000 and amp>=0 and amp<=100000000 and (mat==0 or mat==1) ? true -> (
+    # Top-down heap traversal: children are visited after parents. Only
+    # allocated nodes loaded. Report unresolved resource/geometry limit.
+    blocked=fold(0,0..2047,(total,i) -> (
+      load=ar_load(i,center,radius,amp,mat);
+      result=ar_read(i,0)==1 and ar_read(i,5)==mat ? true -> ar_adapt_one(i) | false -> 0;
+      total+(result==-2 ? true -> 1 | false -> 0)));
+    # Bottom-up merge, only when entire parent residual range is small.
+    merged=fold(0,0..1023,(total,k) -> (
+      i=1023-k;
+      result=ar_read(i,0)==2 and ar_read(i,5)==mat and ar_read(i,10)<=ar_tolerance()//2 ? true -> ar_merge(i) | false -> 0;
+      total+result));
+    a=ar_set(6,blocked); ar_count()
+  ) | false -> -1
+ar_total_mass() = fold(0,0..2047,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,6) | false -> 0))
+ar_total_volume() = fold(0,0..2047,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_volume(i) | false -> 0))
+ar_total_momentum() = fold(0,0..2047,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,7) | false -> 0))
