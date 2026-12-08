@@ -20,12 +20,13 @@ qd_prior_test() =
     qe_rest_delta(4000000000000,1000000000,5)!=25 or qe_rest_delta(-4000000000000,1000000000,5)!=-25 ? true -> 7 | false -> (
       n=ps_init_packed(2000,3000,1000,1000,20,100101325,202650);
       moved=2550;
-      wx=native_store(moved,ps_x2(moved)+40000);
-      wy=native_store(16384+moved,ps_y2(moved)+40000);
+      wx=native_store(moved,ps_x2(moved)+4000);
+      wy=native_store(16384+moved,ps_y2(moved)+4000);
       beforex=ps_x2(moved); beforey=ps_y2(moved);
       qe_rest_step(7)!=-1 or ps_x2(moved)!=beforex or ps_y2(moved)!=beforey ? true -> 8 | false -> (
+        qe_pass()!=n ? true -> 15 | false -> (
         qe_rest_step(6)!=n ? true -> 9 | false -> (
-          ps_x2(moved)>=beforex or ps_y2(moved)>=beforey ? true -> 10 | false -> 0))))
+          ps_x2(moved)>=beforex or ps_y2(moved)>=beforey ? true -> 10 | false -> 0)))))
 
 native_test() =
   prior=qd_prior_test();
@@ -33,7 +34,7 @@ native_test() =
     n=ps_init_packed(2000,3000,1000,1000,40,100101325,202650);
     n!=3750 or qd_reset()!=n or qd_step(10)!=n ? true -> 11 | false -> (
       moved=550;
-      wx=native_store(moved,ps_x2(moved)+40000);
+      wx=native_store(moved,ps_x2(moved)+4000);
       qd_step(10)!=n ? true -> 12 | false -> (
         vx=qd_vx(moved); px=ps_x2(moved);
         vx>=0 or qd_step(10)!=n ? true -> 13 | false -> (
