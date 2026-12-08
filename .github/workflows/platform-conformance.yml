@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - conformance/platform.axc
+      - conformance/.gitattributes
       - conformance/run_conformance.py
       - .github/workflows/platform-conformance.yml
 
@@ -46,6 +47,20 @@ jobs:
           name: conformance-${{ matrix.target }}
           path: platform-results/**/results.json
           retention-days: 7
+
+  verify:
+    name: Identical source and complete results
+    needs: [desktop, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conformance-*
+          path: receipts
+      - run: python3 conformance/run_conformance.py --native-reports receipts
 
   android:
     name: android-x64 (Android OS emulator)

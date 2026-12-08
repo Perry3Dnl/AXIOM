@@ -55,6 +55,15 @@ The focused `platform-conformance.yml` workflow runs both native lowerings on
 Linux x86-64/ARM64, Windows x86-64, Intel/Apple Silicon Macs and Android x86-64.
 It runs only for relevant pull requests or a deliberate dispatch, with bounded
 job times and seven-day JSON receipts. It does not publish binaries or deploy.
+Git attributes pin the script's LF line endings, including on Windows. The final
+verification job requires all twelve execution receipts and checks that every
+source hash equals the checked-in script. Missing targets, duplicate receipts,
+translated hosts and build-only results fail that verification. After downloading
+the receipt artifacts into separate subdirectories, run the same check locally:
+
+```sh
+python3 conformance/run_conformance.py --native-reports receipts
+```
 
 Scope: exact operations within the current native scalar realization—signed
 arithmetic boundaries, Euclidean division/remainder, N/B domains, branches,

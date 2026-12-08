@@ -196,6 +196,40 @@ def native_main(argv):
     return 0 if all(i['status'] in success for i in report['results']) else 1
 
 
+def verify_native_reports(directory):
+    """Require both lowerings on every hosted target with identical source bytes."""
+    import hashlib
+    expected_hash = hashlib.sha256((HERE / 'platform.axc').read_bytes()).hexdigest()
+    required = {(target, lowering) for target in NATIVE_TARGETS if target != 'android-arm64'
+                for lowering in ('optimized', 'reference')}
+    seen = set()
+    try:
+        for path in Path(directory).rglob('results.json'):
+            report = json.loads(path.read_text(encoding='utf-8'))
+            if (report.get('format') != 'axiom-platform-conformance/1' or
+                    report.get('source_sha256') != expected_hash or report.get('translated') is not False):
+                raise ValueError(f'{path}: wrong source, schema or translated host')
+            for item in report['results']:
+                key = (item['target'], report['lowering'])
+                if key not in required or key in seen:
+                    raise ValueError(f'{path}: unexpected or duplicate target/lowering {key}')
+                if item['status'] != 'PASS' or item.get('exit') != 0:
+                    raise ValueError(f'{path}: target did not execute successfully')
+                if item['target'].startswith('android'):
+                    if item.get('execution') != 'android-os' or item.get('device_abi') != 'x86_64':
+                        raise ValueError(f'{path}: missing Android OS/ABI evidence')
+                elif item.get('execution') != 'native-os' or report.get('host') != item['target']:
+                    raise ValueError(f'{path}: missing matching native OS evidence')
+                seen.add(key)
+        if seen != required:
+            raise ValueError('missing target/lowering receipts: ' + repr(sorted(required - seen)))
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        print('FAIL native platform matrix:', e)
+        return 1
+    print(f'PASS native platform matrix: {len(seen)} executions, same source SHA-256 {expected_hash}')
+    return 0
+
+
 def run_case(case, host, work, flags=()):
     src, prog = work / f"{case['id']}.axc", work / f"{case['id']}.axiom"
     src.write_text(case["source"] + "\n", encoding="utf-8")
@@ -228,6 +262,8 @@ def run_case(case, host, work, flags=()):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == '--native-reports':
+        return verify_native_reports(argv[2])
     if any(a.split('=', 1)[0] == '--native-target' for a in argv[1:]):
         return native_main(argv[1:])
     if len(argv) < 2:
