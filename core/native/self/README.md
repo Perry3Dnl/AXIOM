@@ -1,5 +1,12 @@
 # AXIOM compiling itself
 
+Binding function framework (2026-12-08): supported source admission uses
+`sh core/native/self/compile-checked.sh /absolute/path/to/native-axs source.axc output`.
+This invokes the shared checker before the bootstrap generator and never launches
+the generator after rejection. Raw `axs` invocation below is for internal bootstrap
+and cross-stage verification of already checked inputs; it is not an alternative
+semantic authority. Full self-hosted checker parity remains stage 4.
+
 Goal: the whole path from AXIOM source to a running program is AXIOM. No Python compiler, no C
 engine, no C compiler, assembler, linker or libc. Linux native code first (AArch64), then Android
 (same machine code, different entry), then other targets.

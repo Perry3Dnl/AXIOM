@@ -1,5 +1,8 @@
 # AXIOM
 
+**Development standard:** read [AGENTS.md](AGENTS.md) and the binding
+[uniform function contracts](docs/FUNCTION_CONTRACTS.md) before changing code.
+
 **An independent, AI-native programming language and computational system.**
 
 AXIOM is built for artificial intelligence to express computation directly, with humans defining
@@ -16,6 +19,8 @@ used to develop AXIOM.
 [Language manual](docs/AXIOM_Language_Manual_v0_5.md) ·
 [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) ·
 [Run AXIOM](#run-axiom) ·
+[Benchmark results](#benchmark-results) ·
+[Development progress](#development-progress) ·
 [Development roadmap](core/native/ROADMAP.md)
 
 ## Why AXIOM?
@@ -64,34 +69,112 @@ The program prints `out of budget`. Increasing the step budget to 10000000 allow
 
 ## From AXIOM to execution
 
-AXIOM separates computational meaning from its realization on hardware.
+**Native execution is the sole target architecture.** AXIOM source passes through shared semantic validation, AAM mathematical analysis and target lowering to native machine instructions. Intermediate representations are compile-time tools only. Unsupported native features must be rejected explicitly rather than use a fallback.
 
-```text
-AXIOM program
-     |
-Semantic validation and capability contracts
-     |
-     +-- Portable AXIOM instructions --> AXIOM engine
-     |
-     +-- Direct native compilation --> CPU machine instructions
-         (experimental subset)
-```
+The direct compiler has demonstrated standalone ARM64/Linux executables. Full native coverage, including arbitrary-precision arithmetic and platform capabilities, remains incomplete. Existing non-native execution machinery is scheduled for complete removal, not further expansion. See the [binding architecture decision](core/native/NATIVE_ONLY.md) and [migration issue #168](https://github.com/Perry3Dnl/AXIOM/issues/168).
 
-The portable engine supports the broader language today. Native acceleration is available for
-eligible computations. The direct compiler has demonstrated standalone ARM64/Linux executables
-that execute without the AXIOM interpreter, a separate language runtime or an external assembler
-and linker.
+## Development progress
 
-The next architectural milestone is a common optimization infrastructure: shared mathematical
-facts, typed control flow, exact arithmetic, memory ownership, register allocation and hardware
-instruction selection. Optimizations should benefit any compatible AXIOM program, not just the
-benchmark that motivated them.
+Snapshot: **2026-12-07**. Each bar counts the **four checkpoints listed below** for that section.
+Checkpoints have equal weight; these are not estimates of engineering effort, time remaining or
+production readiness. A completed checkpoint needs merged implementation and recorded execution
+evidence for its stated scope. Unmerged PRs and research ideas remain open.
 
-**Development status:** experimental. Direct compilation currently supports a restricted subset,
-and self-hosting is not complete. The [developer build guide](docs/DEVELOPMENT_SETUP.md) documents
-the current implementation tooling; it is separate from the language definition and authoring model.
-See [native execution](docs/NATIVE.md), [direct ARM64](core/native/arm64/README.md) and
-the [roadmap](core/native/ROADMAP.md) for precise support boundaries.
+AXIOM has one computational contract. Differences between current execution paths are implementation
+gaps; target-specific storage and instruction selection must preserve that contract.
+
+| Development section | Tracked checkpoints | Current scope and next work |
+|---|---|---|
+| Shared engine and compiler | ![2 of 4 checkpoints complete](docs/progress/2-of-4.svg) **2/4** | Shared contract and standalone integer-shape facts; integrate mathematical intervals and exact continuation. [#145](https://github.com/Perry3Dnl/AXIOM/issues/145), [#150](https://github.com/Perry3Dnl/AXIOM/issues/150) |
+| Exact integers and rationals | ![1 of 4 checkpoints complete](docs/progress/1-of-4.svg) **1/4** | General exact arithmetic exists in the engine; adaptive kernels and full native precision are unfinished. [#143](https://github.com/Perry3Dnl/AXIOM/issues/143), [#146](https://github.com/Perry3Dnl/AXIOM/issues/146) |
+| Memory and ownership | ![1 of 4 checkpoints complete](docs/progress/1-of-4.svg) **1/4** | Reference counting, reusable frames and native free lists exist; packed-copy PRs, further copy elimination and chunk reclamation remain. [#144](https://github.com/Perry3Dnl/AXIOM/issues/144), [#151](https://github.com/Perry3Dnl/AXIOM/issues/151), [#152](https://github.com/Perry3Dnl/AXIOM/issues/152) |
+| Native platforms and device access | ![2 of 4 checkpoints complete](docs/progress/2-of-4.svg) **2/4** | Linux ARM64 executables and Android device milestones; desktop file/lifecycle parity still needs implementation and target validation. [#137](https://github.com/Perry3Dnl/AXIOM/pull/137), [#139](https://github.com/Perry3Dnl/AXIOM/pull/139) |
+| UI and input | ![3 of 4 checkpoints complete](docs/progress/3-of-4.svg) **3/4** | AXIOM rendering, layout/styles and native Android interaction exist; complete shared desktop lifecycle/input conformance. [UI](ui/README.md) |
+| GPU execution | ![2 of 4 checkpoints complete](docs/progress/2-of-4.svg) **2/4** | SPIR-V generation and ARM64 host/fallback tests exist; real-device calibration and x64 host coverage remain. [GPU evidence](core/gpu/README.md) |
+| Exact algebra and adaptive mathematics | ![1 of 4 checkpoints complete](docs/progress/1-of-4.svg) **1/4** | Bounded exact sqrt(2) and quantum-simulator foundations exist; shared unbounded coefficients and broader calculators are planned. [#147](https://github.com/Perry3Dnl/AXIOM/issues/147), [#148](https://github.com/Perry3Dnl/AXIOM/issues/148), [AAM backlog #154](https://github.com/Perry3Dnl/AXIOM/issues/154) |
+| Self-hosting | ![2 of 4 checkpoints complete](docs/progress/2-of-4.svg) **2/4** | AXIOM-authored native compiler and byte-identical bootstrap fixed point; checker parity and complete runtime/platform coverage remain. [Bootstrap stages](core/native/self/README.md) |
+| Networking and distributed computation | ![3 of 4 checkpoints complete](docs/progress/3-of-4.svg) **3/4** | Protocol, authority/replay and relay/verification foundations exist; complete the AXIOM-authored native networking path across targets. [Network capabilities](#networking-and-distributed-computation) |
+| AXIOM.Web | ![0 of 4 checkpoints complete](docs/progress/0-of-4.svg) **0/4** | Planning only; browser implementation is paused while shared Core work takes priority. [Browser plan](web/README.md) |
+
+<details>
+<summary>Checkpoint definitions and evidence</summary>
+
+### Shared engine and compiler — 2/4
+
+- [x] Document the common computational contract: [unified adaptive execution](core/exact/ADAPTIVE_EXECUTION.md).
+- [x] Merge and execute the standalone unbounded integer-shape fact helper: [#141](https://github.com/Perry3Dnl/AXIOM/pull/141), including 34,320 interval/slot comparisons.
+- [ ] Integrate unbounded interval transfer and widening into the existing compiler analyses: [#142](https://github.com/Perry3Dnl/AXIOM/pull/142), [#145](https://github.com/Perry3Dnl/AXIOM/issues/145).
+- [ ] Verify shared exact continuation, ownership and resource behavior across target lowerings: [#150](https://github.com/Perry3Dnl/AXIOM/issues/150), [#153](https://github.com/Perry3Dnl/AXIOM/issues/153).
+
+### Exact integers and rationals — 1/4
+
+- [x] General variable-length integers and exact rational arithmetic in the existing engine: [numeric contract](docs/AXIOM_Language_Manual_v0_5.md), [arithmetic implementation](axiom_adapter/axiom_num.c).
+- [ ] Integrate and validate adaptive arithmetic kernels and their allocation/failure behavior: [#140](https://github.com/Perry3Dnl/AXIOM/pull/140), [#143](https://github.com/Perry3Dnl/AXIOM/issues/143).
+- [ ] Complete direct x64 arbitrary-precision integer/rational support: [#146](https://github.com/Perry3Dnl/AXIOM/issues/146).
+- [ ] Complete direct ARM64 arbitrary-precision integer/rational support: [#146](https://github.com/Perry3Dnl/AXIOM/issues/146).
+
+### Memory and ownership — 1/4
+
+- [x] Ownership/reference-count reclamation, reusable engine frames and native size-class free lists: [engine implementation](axiom_adapter/axiom_vm2.c), [native object memory #126](https://github.com/Perry3Dnl/AXIOM/pull/126).
+- [ ] Integrate packed concatenation and allocation diagnostics: [#136](https://github.com/Perry3Dnl/AXIOM/pull/136).
+- [ ] Integrate fitting packed snapshot-copy optimization: [#138](https://github.com/Perry3Dnl/AXIOM/pull/138).
+- [ ] Verify further last-use copy elimination and a measured chunk-retention/reclamation policy: [#151](https://github.com/Perry3Dnl/AXIOM/issues/151), [#152](https://github.com/Perry3Dnl/AXIOM/issues/152).
+
+### Native platforms and device access — 2/4
+
+- [x] Execute the supported standalone Linux ARM64 subset: [direct ARM64](core/native/arm64/README.md), [recorded run](https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290).
+- [x] Native Android application/device-interface milestone with emulator evidence: [#101](https://github.com/Perry3Dnl/AXIOM/pull/101), [#114](https://github.com/Perry3Dnl/AXIOM/pull/114), [#115](https://github.com/Perry3Dnl/AXIOM/pull/115). This does not establish physical-device coverage.
+- [ ] Integrate desktop numbered storage and verify Windows behavior on its actual target: [#137](https://github.com/Perry3Dnl/AXIOM/pull/137), [#139](https://github.com/Perry3Dnl/AXIOM/pull/139).
+- [ ] Complete shared Linux/Windows/Android lifecycle, capability and permission conformance: [platform roadmap](core/native/device/PLATFORM_ROADMAP.md), [#153](https://github.com/Perry3Dnl/AXIOM/issues/153).
+
+### UI and input — 3/4
+
+- [x] AXIOM-authored pixel/text/shape renderer: [renderer](ui/renderer/README.md), [#75](https://github.com/Perry3Dnl/AXIOM/pull/75).
+- [x] Checked layout, styles and interactive test app: [#106](https://github.com/Perry3Dnl/AXIOM/pull/106), [#107](https://github.com/Perry3Dnl/AXIOM/pull/107).
+- [x] Native Android presentation and pointer interaction with emulator evidence: [#101](https://github.com/Perry3Dnl/AXIOM/pull/101), [device demo](ui/apps/device/README.md).
+- [ ] Verify shared desktop input/lifecycle behavior, including resize, focus/cancel and DPI: [platform roadmap](core/native/device/PLATFORM_ROADMAP.md).
+
+### GPU execution — 2/4
+
+- [x] Generate SPIR-V for supported loop shapes and check exact results/overflow handling against independent oracles: [GPU evidence](core/gpu/README.md).
+- [x] ARM64 machine-code GPU host, Android binding and CPU-fallback checks using the documented software-driver/emulator tests: [native GPU host](core/gpu/README.md#the-machine-code-host-arm64).
+- [ ] Verify real-device GPU execution and calibrate launch/throughput costs per device.
+- [ ] Complete the x64 GPU host and supported cross-target GPU/CPU parity matrix.
+
+### Exact algebra and adaptive mathematics — 1/4
+
+- [x] Reusable bounded exact sqrt(2) arithmetic and a classical quantum simulator with documented independent checks: [exact module](core/exact/README.md), [simulator](ui/apps/quantum/README.md).
+- [ ] Shared adaptive algebraic/complex values beyond bounded coefficients: [#147](https://github.com/Perry3Dnl/AXIOM/issues/147).
+- [ ] Migrate quantum coefficients and register ownership to shared exact primitives: [#148](https://github.com/Perry3Dnl/AXIOM/issues/148).
+- [ ] Implement and validate the broader adaptive calculators and representation cost model: [AAM #154](https://github.com/Perry3Dnl/AXIOM/issues/154) and its linked research issues. These are ideas, not delivered features.
+
+### Self-hosting — 2/4
+
+- [x] AXIOM-authored compiler emits native Linux ARM64 executables for its supported source subset: [axs stages 0-2](core/native/self/README.md).
+- [x] Byte-identical bootstrap fixed point and supported-program cross-stage parity: [axs stage 3](core/native/self/README.md).
+- [ ] Complete AXIOM-authored checker, modules and optimizer parity: axs stages 4-5.
+- [ ] Complete exact native arithmetic and platform/runtime replacement: axs stages 6-7.
+
+### Networking and distributed computation — 3/4
+
+- [x] DHMP codec, carrier and protected-message foundations: [protocol](docs/AXIOM_DHMP.md), [message profile](docs/DHMP_MESSAGES.md).
+- [x] Declared network authority and recorded/replayed operations: [Internet capabilities](docs/INTERNET.md), [trace contract](axiom_adapter/TRACE.md).
+- [x] Executed relay and independently checked remote-computation foundations: [relay evidence](docs/DHMP_RELAY.md), [remote compute](docs/REMOTE_COMPUTE.md).
+- [ ] Complete AXIOM-authored native networking/cryptography and target coverage: [self-hosting stage 7](core/native/self/README.md).
+
+### AXIOM.Web — 0/4
+
+- [ ] Implement browser navigation and document loading.
+- [ ] Implement document layout/rendering and the initial compatibility profile.
+- [ ] Implement and verify the browser sandbox and permission boundaries.
+- [ ] Execute the agreed browser conformance profile on supported targets.
+
+The [browser plan](web/README.md) is documented; these implementation checkpoints have not started.
+
+</details>
+
+Update the count, SVG and checklist together when evidence changes. Link the implementing PR and its
+validation; closing an issue or adding a research proposal alone does not complete a checkpoint.
 
 ## Run AXIOM
 
@@ -153,17 +236,44 @@ reductions can be parallelized by the existing native accelerator.
 Performance is measured against independent implementations of matched algorithms. Reference
 implementations are verification and comparison tools, not AXIOM program sources.
 
-| Benchmark | Demonstrated result / development status |
-|---|---|
-| [Segmented prime count](benchmarks/segmented-sieve/) | 455,052,511 primes up to 10 billion; existing accelerated engine recorded 11.4 s and 2.5 MB RSS for the documented large-window case. |
-| [N-Queens](benchmarks/nqueens/) | 95,815,104 solutions for N=17; existing accelerated engine recorded 6.114 s with four threads and eight-way symmetry. |
-| Prime Count, direct ARM64 | Original dense and odd solvers executed as standalone native binaries on the experimental [PR #98](https://github.com/Perry3Dnl/AXIOM/pull/98) branch; odd count to 10 million: 664,579 in 11.822 ms in the [successful ARM64 run](https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290), median of five executions including startup and output, specialized input. |
-| Rational material-point physics | Experimental direct execution and scaling work in [PR #95](https://github.com/Perry3Dnl/AXIOM/pull/95); independent point updates, not a complete simulation. |
-| DDDB | Separate experimental physics benchmark in [PR #96](https://github.com/Perry3Dnl/AXIOM/pull/96). |
+### Benchmark results
 
-The first two measurements come from their benchmark documentation, not the direct ARM64 backend.
-The experimental branches are not claims of merged, complete language support. Hardware, timing
-method and correctness checks are recorded alongside individual results.
+These are **recorded runs**, not fresh measurements of the latest commit. Compare each AXIOM/C pair
+within its own row and test conditions; do not compare times between different machines or methods.
+
+| Workload | AXIOM time | Matched C time | Peak RSS, AXIOM / C | Execution and evidence |
+|---|---:|---:|---:|---|
+| Segmented prime count to 100 million, 512 KiB bit window | 0.083 s | 0.087 s | 2.3 / 2.2 MB | Existing accelerated engine; [matched algorithm and recorded table](benchmarks/segmented-sieve/README.md). |
+| Segmented prime count to 10 billion, 512 KiB bit window | 11.4 s | 9.39 s | 2.5 / 2.3 MB | 455,052,511 primes; one recorded run per large case on the documented Xeon 2.1 GHz environment. [Method](benchmarks/segmented-sieve/README.md). |
+| N-Queens, N=17, eight-way symmetry, four threads | 6.114 s | 3.508 s | Not recorded here | 95,815,104 solutions; Linux cloud sandbox, four cores, GCC 13, C `-O3 -march=native`, best of three on 2026-12-02. [Matched implementations](benchmarks/nqueens/README.md). |
+| Odd prime count to 10 million, specialized input | 11.822 ms | Not recorded in this run | Not recorded here | Standalone ARM64 executable; 664,579 primes; median of five executions including startup/output. [Recorded ARM64 run](https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290). |
+
+The sieve and N-Queens rows use the existing engine's native accelerator, not the standalone ARM64
+backend. The sieve's C reference has a faster 32 KiB-window result of 8.3 s at 10 billion; the table
+above compares the same window size. The N-Queens numbers include AXIOM host startup/loading.
+The small sieve advantage is specific to this recorded workload and environment, not a general language speed claim.
+
+### Candidate memory improvements
+
+Local x86-64 Linux, `cc -O2`, same compiled AXIOM workload before/after. Integration is tracked in
+[#136](https://github.com/Perry3Dnl/AXIOM/pull/136) and [#138](https://github.com/Perry3Dnl/AXIOM/pull/138);
+these measurements do not establish native ARM64/Android performance or an improvement against C.
+
+| Workload | Before, median | After, median | Allocation/copy result | Raw evidence |
+|---|---:|---:|---|---|
+| Byte concatenation, n=262,144, 32 joins | 46.45 ms | 2.55 ms | CAT backing requests: 256 MiB to 16 MiB, 16x less. | [Seven samples per variant](https://github.com/Perry3Dnl/AXIOM/blob/70dc3f156e96ac851226854b5023e59dce83fdf0/benchmarks/memory/RESULTS.json). |
+| Integer/range concatenation, n=262,144, 32 joins | 52.18 ms | 32.63 ms | CAT backing requests: 256 MiB to 128 MiB, 2x less. | [Same dataset and method](https://github.com/Perry3Dnl/AXIOM/blob/70dc3f156e96ac851226854b5023e59dce83fdf0/benchmarks/memory/RESULTS.json). |
+| Snapshot updates, n=8,192, 128 updates | 5.38 ms | 1.65 ms | Faster packed copying; still 128 table copies and unchanged allocation counters. | [Eleven samples per variant](https://github.com/Perry3Dnl/AXIOM/blob/d5dff7ecbf9ec44c375b58017f74919a54428144/benchmarks/memory/SNAPSHOT_RESULTS.json). |
+
+Timing runs include process startup and I/O, exclude one warm-up, and alternate before/after variants
+without concurrent test/build jobs. Allocation counters come from separate diagnostic runs; backing
+requests are not RSS or peak memory. See the [memory methodology](https://github.com/Perry3Dnl/AXIOM/blob/d5dff7ecbf9ec44c375b58017f74919a54428144/benchmarks/memory/README.md)
+for correctness checks, baseline revisions and limits.
+
+Physics work is tracked separately: [ARTP](benchmarks/rational-triangle-physics/README.md) has recorded
+exact-state smoke checks and preliminary timings; [direct rational point updates #95](https://github.com/Perry3Dnl/AXIOM/pull/95)
+and [DDDB #96](https://github.com/Perry3Dnl/AXIOM/pull/96) are scoped experiments, not complete fluid-simulation results.
+
 See [performance analysis](docs/PERFORMANCE.md), [compact sequences](docs/COMPACT_SEQUENCES.md)
 and [loop fusion](docs/LOOP_FUSION.md).
 

@@ -19,7 +19,7 @@ c = X64()
 memory_capabilities(c, 0)
 p = direct.ScalarCompiler(c, source.read_text())
 p.compile()
-direct.require(p.uses <= {'@File', '>File'}, 'headless Linux storage supports only @File and >File')
+direct.require(p.uses <= {'@File', '>File', '@AppState', '>AppState'}, 'headless Linux storage supports only @File and >File')
 external = {name for _, name, _ in c.fix if name not in c.labels and not name.startswith("fault:")}
 # finish appends fault stubs/messages. Relocations below are resolved by the linker.
 c.finish(0, {name: 0 for name in external} | {'native_fault': 0})

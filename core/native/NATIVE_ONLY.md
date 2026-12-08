@@ -1,0 +1,7 @@
+# Native-only execution — binding architecture decision
+
+Owner decision, 2026-12-07. AXIOM source compiles to native machine instructions for the chosen target. AAM and shared mathematical analysis determine representation and algorithms before lowering; dynamic choices use native mathematical kernels. Intermediate instructions may exist at compile time but must not be interpreted by deployed programs. No mandatory or optional interpreted execution backend is part of the target architecture. Unsupported native functionality must fail explicitly at compilation rather than fall back.
+
+All agents must stop extending the superseded execution path. Migrate its necessary semantics and capabilities to shared native implementations, then delete the old execution machinery, ABI, build dependencies, tests specific to that machinery, and obsolete references. Do not conceal it behind a new name. Preserve exact arithmetic, effect ordering, authority, failure and ownership semantics, and specified resource contracts. Hardware/OS interfaces remain target-specific. Reference oracles may use independent mathematical implementations, not a retained production instruction interpreter.
+
+Track completion in #168. This mandate is effective immediately; existing files and entry points remain migration debt until removed. Do not claim completion until the active tree, build graph and executable dependency audit confirm removal. Preserve Git history and coordinate concurrent changes. No unnecessary CI dispatches.

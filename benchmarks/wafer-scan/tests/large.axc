@@ -1,0 +1,7 @@
+main =
+  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
+  d = shl(1,90);
+  b = certified_time([make_leg(d*d,cfg)],0,cfg,128,1024);
+  exact = 1000*(d/800+800/16000);
+  need b.bounds.lo == exact and b.bounds.hi == exact !Check;
+  >Out "PASS large\n"

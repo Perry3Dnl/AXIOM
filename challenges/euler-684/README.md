@@ -26,16 +26,7 @@ Modulo uses AXIOM's Euclidean remainder so the answer is nonnegative.
 
 ## Native implementation
 
-solver.axc computes powers by repeated squaring, reducing after each
-multiplication. It generates Fibonacci numbers exactly in a fold and reduces
-only the accumulated checksum. It never loops up to a Fibonacci value,
-constructs a gigantic decimal integer, or uses a Python solver.
-
-The power loop is explicitly bounded at 64 steps, accepting nonnegative
-exponents below 2^64. prefix accepts indices 2..90. S accepts nonnegative
-n with floor(n/9)<2^64. All challenge inputs fit: f_90 is
-2,880,067,194,370,816,120. Complexity is O(sum(log(f_i))) modular operations,
-with constant-size loop state; the 64-bit bound is explicit, not unbounded.
+The single-value function S uses core powmod with Fermat exponent reduction. For a Fibonacci prefix, keep only F mod M, F mod 9, and 10^floor(F/9) mod M. When adding two Fibonacci terms, the new power is the product of the previous powers, multiplied by 10 if their residues modulo 9 sum to at least 9. This follows from quotient/remainder addition; it requires no exponentiation or exact Fibonacci integer construction in the prefix loop. The fold accepts any natural upper index, with 0 and 1 returning zero. The requested answer is index 90. The algorithm takes O(last) bounded-size modular operations, without an application storage-width restriction.
 
 Append this entry point to execute the answer:
 ```
@@ -51,7 +42,7 @@ verify.py is TEST CODE ONLY. It:
 - uses a separate binary geometric-block concatenation oracle (no closed-form
   division), with partial blocks summed term by term;
 - compares native S at small values, every remainder, large/random inputs and
-  all Fibonacci inputs, power boundaries including 2^64-1, and every prefix
+  all Fibonacci inputs, power boundaries including values beyond 64 bits and 1000-digit inputs, and every prefix
   from index 2 to 90 (Fibonacci values come from fast doubling in the oracle).
 
 One path-filtered GitHub Actions job builds the real C engine, compiles AXIOM

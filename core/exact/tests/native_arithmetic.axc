@@ -1,0 +1,12 @@
+# Run after core/exact/root2.axc. Zero means all AXIOM assertions passed.
+# Integer boundary literals are target realization checks, not language limits.
+test_mod(n:I,d:I) = n%d
+native_test() =
+  lo=-9223372036854775808; hi=9223372036854775807;
+  r2_div(-1,hi)!=-1 or (-1)%hi!=hi-1 ? true -> 1 | false -> (
+  r2_div(lo,1)!=lo or r2_div(lo,hi)!=-2 or lo%hi!=hi-1 ? true -> 2 | false -> (
+  r2_div(7,-3)!=-2 or 7%(-3)!=1 or r2_div(-7,-3)!=3 or (-7)%(-3)!=2 ? true -> 3 | false -> (
+  r2_div(-1,lo)!=1 or (-1)%lo!=hi or lo%(-1)!=0 ? true -> 4 | false -> (
+  r2_ceil(-7,0,3)!=-2 or r2_ceil(7,0,3)!=3 or r2_ceil(lo,0,1)!=lo ? true -> 5 | false -> (
+  w_rot(1,2,3,4,-1,0)!=2 or w_rot(1,2,3,4,lo,2)!=3 ? true -> 6 | false -> (
+  r2_floor(-1,0,hi)!=-1 ? true -> 7 | false -> 0))))))

@@ -1,0 +1,18 @@
+name: AXIOM wafer scan V4 verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wafer-scan-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hosted engine only
+        run: make -C axiom_adapter axiom-host
+      - name: Compile and execute wafer fixtures
+        run: env -u DISPLAY sh benchmarks/wafer-scan/verify.sh
