@@ -1,0 +1,264 @@
+{
+  "date": "2026-12-07",
+  "architecture": "x86_64",
+  "baseline_commit": "011c2b86a078eabf007d3afeea5e96bcfe735383",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "method": "Seven timed subprocess runs after one warm-up per variant, alternating before/after order without concurrent test/build jobs. Ordinary -O2 hosts, identical bytecode and input, no native library. Diagnostics collected separately with AX_MEMORY_STATS. Local microbenchmarks, not application or phone results. Baseline diagnostic build retains instrumentation but restores the original CAT implementation.",
+  "workloads": [
+    {
+      "workload": "concat-bytes",
+      "input_n": 262144,
+      "output": "16777664\n",
+      "variants": {
+        "before": {
+          "wall_seconds": [
+            0.05414617600013116,
+            0.046441284999900745,
+            0.06389948699984416,
+            0.04512491500008764,
+            0.06637605499986421,
+            0.04645074899985957,
+            0.0441611199998988
+          ],
+          "median_seconds": 0.04645074899985957,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 40,
+            "pool_hits": 33,
+            "header_allocations": 7,
+            "retains": 34,
+            "releases": 74,
+            "backing_allocations": 37,
+            "backing_reallocations": 1,
+            "backing_requested_bytes": 268697985,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 8650864,
+            "frame_calls": 34,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 7696,
+            "concats": 33,
+            "concat_elements": 16777225,
+            "concat_backing_bytes": 268435600,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 0,
+            "copy_elements_requested": 16777225,
+            "peak_vm_cells": 1048623
+          }
+        },
+        "after": {
+          "wall_seconds": [
+            0.0023799840000719996,
+            0.002549936999912461,
+            0.002153316000203631,
+            0.002799388000084946,
+            0.006003558999964298,
+            0.002928430000110893,
+            0.002071943999908399
+          ],
+          "median_seconds": 0.002549936999912461,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 40,
+            "pool_hits": 33,
+            "header_allocations": 7,
+            "retains": 34,
+            "releases": 74,
+            "backing_allocations": 37,
+            "backing_reallocations": 1,
+            "backing_requested_bytes": 17039745,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 786544,
+            "frame_calls": 34,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 7696,
+            "concats": 33,
+            "concat_elements": 16777225,
+            "concat_backing_bytes": 16777360,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 0,
+            "copy_elements_requested": 16777225,
+            "peak_vm_cells": 1048623
+          }
+        }
+      }
+    },
+    {
+      "workload": "concat-integers",
+      "input_n": 262144,
+      "output": "25184992\n",
+      "variants": {
+        "before": {
+          "wall_seconds": [
+            0.05048038300014923,
+            0.04853394100018704,
+            0.051730211000176496,
+            0.05582916200000909,
+            0.05218484600004558,
+            0.05416842899990115,
+            0.0591950729999553
+          ],
+          "median_seconds": 0.05218484600004558,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 39,
+            "pool_hits": 33,
+            "header_allocations": 6,
+            "retains": 34,
+            "releases": 73,
+            "backing_allocations": 36,
+            "backing_reallocations": 0,
+            "backing_requested_bytes": 268435840,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 8388720,
+            "frame_calls": 34,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 7632,
+            "concats": 33,
+            "concat_elements": 16777225,
+            "concat_backing_bytes": 268435600,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 0,
+            "copy_elements_requested": 16777225,
+            "peak_vm_cells": 786478
+          }
+        },
+        "after": {
+          "wall_seconds": [
+            0.032632895999995526,
+            0.03648315800001001,
+            0.032645282999965275,
+            0.03582670099990537,
+            0.031517635000000155,
+            0.0319107109999095,
+            0.03113872199992329
+          ],
+          "median_seconds": 0.032632895999995526,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 39,
+            "pool_hits": 33,
+            "header_allocations": 6,
+            "retains": 34,
+            "releases": 73,
+            "backing_allocations": 36,
+            "backing_reallocations": 0,
+            "backing_requested_bytes": 134218112,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 4194416,
+            "frame_calls": 34,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 7632,
+            "concats": 33,
+            "concat_elements": 16777225,
+            "concat_backing_bytes": 134217872,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 0,
+            "copy_elements_requested": 16777225,
+            "peak_vm_cells": 786478
+          }
+        }
+      }
+    },
+    {
+      "workload": "update-snapshots",
+      "input_n": 8192,
+      "output": "{\n  \"original\": 57344,\n  \"size\": 8192,\n  \"updated\": 57472\n}\n",
+      "variants": {
+        "before": {
+          "wall_seconds": [
+            0.005509864000032394,
+            0.005454515000110405,
+            0.005138661000046341,
+            0.005098635999956969,
+            0.005476173000033668,
+            0.005279100000052495,
+            0.0050527629998669
+          ],
+          "median_seconds": 0.005279100000052495,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 658,
+            "pool_hits": 641,
+            "header_allocations": 17,
+            "retains": 645,
+            "releases": 1303,
+            "backing_allocations": 396,
+            "backing_reallocations": 1,
+            "backing_requested_bytes": 1060001,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 25426,
+            "frame_calls": 388,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 62304,
+            "concats": 1,
+            "concat_elements": 60,
+            "concat_backing_bytes": 960,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 128,
+            "copy_elements_requested": 1048636,
+            "peak_vm_cells": 32969
+          }
+        },
+        "after": {
+          "wall_seconds": [
+            0.005452668000089034,
+            0.005341904000033537,
+            0.0053568550001728,
+            0.005128516000013406,
+            0.005088456000066799,
+            0.005421392000016567,
+            0.005416012999830855
+          ],
+          "median_seconds": 0.0053568550001728,
+          "stats": {
+            "version": 1,
+            "child": false,
+            "objects": 658,
+            "pool_hits": 641,
+            "header_allocations": 17,
+            "retains": 645,
+            "releases": 1303,
+            "backing_allocations": 396,
+            "backing_reallocations": 1,
+            "backing_requested_bytes": 1060001,
+            "backing_live_bytes": 0,
+            "backing_peak_bytes": 25426,
+            "frame_calls": 388,
+            "frame_chunks": 1,
+            "frame_reserved_bytes": 262184,
+            "frame_zeroed_bytes": 62304,
+            "concats": 1,
+            "concat_elements": 60,
+            "concat_backing_bytes": 960,
+            "push_in_place": 0,
+            "push_copies": 0,
+            "set_in_place": 0,
+            "set_copies": 128,
+            "copy_elements_requested": 1048636,
+            "peak_vm_cells": 32969
+          }
+        }
+      }
+    }
+  ]
+}

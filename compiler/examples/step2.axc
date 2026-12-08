@@ -20,5 +20,5 @@ main =
   >Out "safe_div([0, 3, -7, 0, 50]) = " ++ nums(safe_div([0, 3, -7, 0, 50])) ++ "\n";
   >Out "split = [" ++ join(split("a,,b", ','), "|") ++ "]  len(\"👋\") = " ++ enc(Dec, len("👋")) ++ "  utf8 bytes = " ++ enc(Dec, len(enc(Utf8, "👋"))) ++ "\n";
   >Out "even indices of 0..9 by 2 = " ++ nums(0..9 by 2) ++ "   [i*i | i <- 1..5, even(i)] = " ++ nums([i*i | i <- 1..5, even(i)]) ++ "\n";
-  >Out "avg([]) → "; show_fail(avg([]))
-show_fail(x) = x ? v → >Out enc(Dec, v) | !Empty → >Out "!Empty\n"
+  >Out "avg([]) → "; show_fail(() -> avg([]))
+show_fail(f) = f() ? v → >Out enc(Dec, v) | !Empty → >Out "!Empty\n"

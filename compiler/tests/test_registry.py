@@ -92,6 +92,17 @@ def main():
     rejects("duplicate service code rejected",
             lambda g: g["services"].append({"code": 6, "name": "Other", "c_name": "AX_SERVICE_OTHER"}),
             "duplicate code 6")
+    rejects("app signature must match arity",
+            lambda g: g['app_calls'][0].update(sig='native_get() : I'), 'signature must match')
+    rejects("app ownership contract required",
+            lambda g: g['app_calls'][0].pop('ownership'), 'needs ownership contract')
+    rejects("app domain contract required",
+            lambda g: g['app_calls'][0].pop('domain'), 'needs domain contract')
+    rejects("app effects may not be omitted",
+            lambda g: g['app_calls'][0].pop('effects'), 'needs a unique effects list')
+    check('clock observation is explicit', axc.APP_CALLS['native_ms'][2] == ('@Clock',))
+    check('shared-state write is explicit', axc.APP_CALLS['native_store'][2] == ('>AppState',))
+    check('rendering write is explicit', axc.APP_CALLS['native_fill'][2] == ('>Frame',))
 
     # End to end: the compiler's failure numbers and the engine's failure names come from one table.
     with tempfile.TemporaryDirectory(prefix="axiom-registry-") as tmp:

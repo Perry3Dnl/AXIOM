@@ -1,0 +1,145 @@
+# V4: exact motion transition, owned route table, cached exact leg enclosures.
+use "exact_math.axc" (Bounds, abs_q, sqrt_bounds, root4_bounds, add_bounds, round_units)
+use "exact_format.axc" (format_units)
+
+Field = {id:N, x:Q, y:Q, width:Q, height:Q, settle_ms:Q}
+MotionConfig = {max_vel_mm_s:Q, max_accel_mm_s2:Q}
+Point = {x:Q, y:Q}
+Leg = {d2:Q, triangular:B}
+Pick = {found:B, index:N, d2:Q}
+RouteSlot = {index:N, d2:Q}
+TimedLeg = {leg:Leg, bounds:Bounds}
+
+point(field:Field) = {x:field.x, y:field.y}
+
+distance_squared(a:Point, b:Point) =
+  dx = b.x-a.x; dy = b.y-a.y;
+  dx*dx + dy*dy
+
+fields_overlap(a:Field, b:Field, margin_mm:Q) =
+  abs_q(a.x-b.x) < (a.width+b.width)/2 + 2*margin_mm
+  and abs_q(a.y-b.y) < (a.height+b.height)/2 + 2*margin_mm
+
+has_overlap(fields:Seq[Field], margin_mm:Q) =
+  need margin_mm >= 0 !Range;
+  fold(false, 0..(len(fields)-1), (found,i) ->
+    found or fold(false, (i+1)..(len(fields)-1), (hit,j) ->
+      hit or fields_overlap(fields[i as N], fields[j as N], margin_mm)))
+
+validate(fields:Seq[Field], cfg:MotionConfig) =
+  need cfg.max_vel_mm_s > 0 and cfg.max_accel_mm_s2 > 0 !InvalidMotion;
+  need fold(true, fields, (ok,f) ->
+    ok and f.width > 0 and f.height > 0 and f.settle_ms >= 0) !InvalidField;
+  need has_overlap(fields,0) == false !Overlap;
+  0
+
+choose(fields:Seq[Field], table:Seq[RouteSlot], position:Point) =
+  found = fold({found:false,index:0,d2:0}, 0..(len(fields)-1), (best,i) ->
+    table[i as N].index == 0 ? true -> (
+      d2 = distance_squared(position,point(fields[i as N]));
+      best.found == false or d2 < best.d2 ?
+        true -> {found:true,index:i as N,d2:d2}
+      | false -> best
+    ) | false -> best);
+  need found.found !Empty;
+  {index:found.index,d2:found.d2}
+
+route(fields:Seq[Field], start:Point) =
+  n = len(fields);
+  result = amend([{index:0,d2:0} | i <- 1..2*n], start, 0..(n-1),
+    (table,position,rank) -> (
+      best = choose(fields,table,position);
+      {s:point(fields[best.index]),
+       w:[{i:best.index,v:{index:1,d2:0}},
+          {i:(n+rank) as N,v:best}]}
+    ));
+  {picks:slice(result.t,n,2*n),position:result.s}
+
+make_leg(d2:Q, cfg:MotionConfig) =
+  v = cfg.max_vel_mm_s; a = cfg.max_accel_mm_s2;
+  v2 = v*v;
+  {d2:d2,triangular:d2*a*a <= v2*v2}
+
+leg_bounds(leg:Leg, cfg:MotionConfig, precision:N, max_growth:N) =
+  v = cfg.max_vel_mm_s; a = cfg.max_accel_mm_s2;
+  leg.d2 == 0 ? true -> {lo:0,hi:0} | false -> (
+    leg.d2*a*a == v*v*v*v ? true -> (
+      t = 2000*v/a; {lo:t,hi:t}
+    ) | false -> (
+    leg.triangular ? true -> (
+      b = root4_bounds(leg.d2/(a*a),precision,max_growth);
+      {lo:2000*b.lo,hi:2000*b.hi}
+    ) | false -> (
+      b = sqrt_bounds(leg.d2,precision,max_growth);
+      {lo:1000*(b.lo/v+v/a),hi:1000*(b.hi/v+v/a)}
+    )
+  ))
+
+refine_leg(old:TimedLeg, cfg:MotionConfig, precision:N, max_growth:N) =
+  old.bounds.lo == old.bounds.hi ? true -> old | false -> (
+    fresh = leg_bounds(old.leg,cfg,precision,max_growth);
+    lo = fresh.lo > old.bounds.lo ? true -> fresh.lo | false -> old.bounds.lo;
+    hi = fresh.hi < old.bounds.hi ? true -> fresh.hi | false -> old.bounds.hi;
+    {leg:old.leg,bounds:{lo:lo,hi:hi}}
+  )
+
+estimate(timed:Seq[TimedLeg], settle_ms:Q, precision:N, max_growth:N) =
+  b = fold({lo:settle_ms,hi:settle_ms}, timed, (total,item) ->
+    add_bounds(total,item.bounds));
+  {timed:timed,bounds:b,rounds:precision,
+   low_units:round_units(b.lo,1000,max_growth),
+   high_units:round_units(b.hi,1000,max_growth)}
+
+certified_time(legs:Seq[Leg], settle_ms:Q, cfg:MotionConfig,
+               max_rounds:N, max_growth:N) =
+  need max_rounds >= 1 and max_growth >= 1 !Range;
+  first = max_rounds < 8 ? true -> max_rounds | false -> 8;
+  initial = [ {leg:leg,bounds:leg_bounds(leg,cfg,first,max_growth)} | leg <- legs ];
+  answer = until(
+    s -> s.low_units == s.high_units or s.rounds == max_rounds,
+    s -> (
+      next = s.rounds*2;
+      precision = next > max_rounds ? true -> max_rounds | false -> next;
+      refined = [refine_leg(item,cfg,precision,max_growth) | item <- s.timed];
+      estimate(refined,settle_ms,precision,max_growth)
+    ),
+    estimate(initial,settle_ms,first,max_growth),
+    bitlen(max_rounds)+1
+  );
+  need answer.low_units == answer.high_units !Precision;
+  {ms:format_units(answer.low_units,3),bounds:answer.bounds,rounds:answer.rounds}
+
+plan_with_budget(fields:Seq[Field], cfg:MotionConfig, start:Point,
+                 return_home:B, max_rounds:N, max_growth:N) =
+  validate(fields,cfg);
+  selected = route(fields,start);
+  legs = [make_leg(p.d2,cfg) | p <- selected.picks]
+    ++ (return_home ? true -> [make_leg(distance_squared(selected.position,{x:0,y:0}),cfg)]
+      | false -> ([] : Seq[Leg]));
+  timing = certified_time(legs,sum([f.settle_ms | f <- fields]),cfg,max_rounds,max_growth);
+  {order:[p.index | p <- selected.picks], ms:timing.ms,
+   bounds:timing.bounds, rounds:timing.rounds}
+
+plan_with_precision(fields:Seq[Field], cfg:MotionConfig, start:Point,
+                    return_home:B, max_rounds:N) =
+  plan_with_budget(fields,cfg,start,return_home,max_rounds,1024)
+
+plan_wafer_scan(fields:Seq[Field], cfg:MotionConfig, start:Point, return_home:B) =
+  plan_with_precision(fields,cfg,start,return_home,128)
+
+sequence_ids(fields:Seq[Field], order:Seq[N]) =
+  join([enc(Dec,fields[i].id) | i <- order]," -> ")
+
+main =
+  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
+  fields = [
+    {id:101,x:-45,y:30,width:26,height:33,settle_ms:12},
+    {id:102,x:15,y:-25,width:26,height:33,settle_ms:10},
+    {id:103,x:55,y:35,width:26,height:33,settle_ms:14},
+    {id:104,x:-10,y:40,width:26,height:33,settle_ms:11},
+    {id:105,x:42,y:-30,width:26,height:33,settle_ms:12},
+    {id:106,x:-50,y:-35,width:26,height:33,settle_ms:15}
+  ];
+  report = plan_wafer_scan(fields,cfg,{x:0,y:0},false);
+  >Out "Total wafer scan time: " ++ report.ms ++ " ms\n";
+  >Out "Sequence: " ++ sequence_ids(fields,report.order) ++ "\n"

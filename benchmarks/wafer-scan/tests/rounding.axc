@@ -1,0 +1,4 @@
+main =
+  need round_units(12345/10000,1000,1024) == 1234 !Check;
+  need round_units(12355/10000,1000,1024) == 1236 !Check;
+  >Out "PASS rounding\n"

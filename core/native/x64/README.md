@@ -10,6 +10,11 @@ compared with only the fault-message line numbers masked.
 The x86-64 emitter only produces code. The PE32+ image, imports, the Win32 window, input, clock and
 presentation belong to the Windows platform layer.
 
+The shared scalar compiler supports signed Euclidean division and remainder, including a minimum
+signed divisor. Zero divisors and the unrepresentable `MIN // -1` quotient fault before `idiv`;
+`MIN % -1` returns zero. This uses one shared lowering for x64 and ARM64, with a short nonnegative
+path. It does not add arbitrary-precision native arithmetic.
+
 ## Evidence
 
 `python3 core/native/x64/test_parity.py [--quick | --ticks N]` runs the same source through both

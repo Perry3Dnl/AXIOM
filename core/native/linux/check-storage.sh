@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='axiom-storage-', dir=Path.cwd()) as tem
     def program(body, effects='@File >File'):
         body = body.replace('==', ',')
         return ('check(got:I,want:I) = got == want ? true -> 0 | false -> native_get(32)\n'
-                f'ui_init() {effects} = {body}; native_set(0,0)\n'
+                f'export ui_init(): I !Range {effects} @AppState >AppState = {body}; native_set(0,0)\n'
                 'ui_frame() = 0\nui_touch(x:I,y:I) = 0\n')
     def run(exe, expected=0, directory=store):
         p = subprocess.run([exe, directory], timeout=3)

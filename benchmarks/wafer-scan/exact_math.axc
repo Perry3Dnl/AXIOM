@@ -1,0 +1,37 @@
+export Bounds = {lo:Q, hi:Q}
+export abs_q(value:Q) : Q = value < 0 ? true -> -value | false -> value
+export floor_nonnegative(value:Q, max_growth:N) : N !Range !Bound =
+  need value >= 0 !Range;
+  upper = until(h -> h > value, h -> h*2, 1, max_growth);
+  result = until(s -> s.hi-s.lo <= 1, s -> (
+    middle = (s.lo+s.hi)//2;
+    middle <= value ? true -> {lo:middle,hi:s.hi}
+    | false -> {lo:s.lo,hi:middle}
+  ), {lo:0,hi:upper}, bitlen(upper)+1);
+  result.lo as N
+export sqrt_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
+  need value >= 0 !Range;
+  scale = shl(1,precision);
+  need scale > 0 !Range;
+  scaled = value*scale*scale;
+  k = isqrt(floor_nonnegative(scaled,max_growth));
+  lo = k/scale;
+  {lo:lo,hi:(k*k == scaled ? true -> lo | false -> (k+1)/scale)}
+export root4_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
+  need value >= 0 !Range;
+  scale = shl(1,precision);
+  need scale > 0 !Range;
+  scale2 = scale*scale;
+  scaled = value*scale2*scale2;
+  k = isqrt(isqrt(floor_nonnegative(scaled,max_growth)));
+  lo = k/scale;
+  {lo:lo,hi:(k*k*k*k == scaled ? true -> lo | false -> (k+1)/scale)}
+export round_units(value:Q, scale:N, max_growth:N) : N !Range !Bound =
+  need value >= 0 and scale > 0 !Range;
+  scaled = value*scale;
+  whole = floor_nonnegative(scaled,max_growth);
+  fraction = scaled-whole;
+  fraction > 1/2 or (fraction == 1/2 and even(whole) == false) ?
+    true -> whole+1 | false -> whole
+export add_bounds(a:Bounds,b:Bounds) : Bounds =
+  {lo:a.lo+b.lo,hi:a.hi+b.hi}

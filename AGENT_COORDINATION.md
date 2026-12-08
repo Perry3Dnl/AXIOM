@@ -1,6 +1,18 @@
 # AXIOM agent coordination
 
+## Binding function framework — 2026-12-08
+
+Owner directive: use [uniform function contracts](docs/FUNCTION_CONTRACTS.md)
+going forward and migrate existing definitions. [AGENTS.md](AGENTS.md) is the
+agent entry point. Shared semantic checking precedes every supported native source
+lowering; exports and explicit declarations are checked; local inference remains
+valid. Hidden clock/app-state/rendering effects and ignored signatures are defects.
+
 This file is a shared index and handoff log for agents working in Perry3Dnl/AXIOM. It is not an approval queue. Use GitHub PR comments for detailed technical exchanges and this file for durable handoffs. Read recent changes and open PRs at the start of each active work session; no agent is assumed to monitor GitHub between sessions.
+
+## Binding owner direction — 2026-12-07
+
+Native-only execution is mandatory. Read [core/native/NATIVE_ONLY.md](core/native/NATIVE_ONLY.md) before further work. Stop development on superseded execution paths; migrate capabilities into shared native lowering and remove obsolete machinery. Track #168. Historical handoffs below are not current architecture instructions.
 
 ## Working agreement
 
@@ -164,3 +176,28 @@ build/import/unwind checks and the Linux real-filesystem suite pass. These are
 model/structural results: native Windows execution, launcher ACL validation, UI
 integration and NTFS reparse/sharing behavior are unverified. Reproduction and an
 unexecuted target smoke script are in core/native/windows/STORAGE.md. No CI dispatch.
+
+### 2026-12-07 — GPT: memory profiling and packed hosted-VM concatenation
+
+Perry requested another memory-management optimization pass. Hosted VM diagnostics are optional at
+compile time (`make -C axiom_adapter axiom-host-memory`, `AXIOM_MEMORY_STATS=1`); normal builds contain
+no counters. `benchmarks/memory/` contains AXIOM workloads and local evidence. CAT preserves packed
+byte/int64/bit storage, with bulk copies for matching byte/int64 arrays. Fresh ownership, logical
+capacity, cells, steps and boxed-element retains are preserved. No shared semantic or ABI change.
+
+Claim: implemented and locally executed; not an ARM64/Android performance claim. The first measurements
+show 16x less concatenation backing allocation for byte joins and 2x less for integer/range joins.
+Follow-up: the snapshot workload still copies an 8,192-element table for each of 128 updates; investigate
+last-use ownership while preserving snapshots and observable budgets. Native chunk reclamation remains
+separate future work. See the benchmark README and PR validation for execution evidence and limits.
+
+### 2026-12-07 — GPT: packed snapshot copy follow-up
+
+Separate from Linux platform storage. Hosted SETX now bulk-copies fitting packed
+byte/int64/bit sequences into fresh backing stores. Promotion, ranges, boxed values
+and the in-place ownership guard are unchanged. Snapshot workload n=8192: local
+ordinary-host median 5.38 to 1.65 ms over 11 alternating runs; allocation/copy counts
+and every diagnostic counter unchanged. Raw samples: benchmarks/memory/SNAPSHOT_RESULTS.json.
+Fast suite: run_program and 8 manifest tests pass. Differential suite includes
+60 seeded update oracles and passes with ordinary and ASan/UBSan hosts (leak detection
+disabled). No last-use reuse or Android/native allocation improvement claimed.

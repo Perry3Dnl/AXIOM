@@ -1,5 +1,5 @@
 check(got:I, want:I) = got == want ? true -> 0 | false -> native_get(32)
-ui_init() @File =
+ui_init() @File @AppState >AppState =
   native_set(0, 1);
   check(device_file_size(42), 4);
   check(device_file_read(42, 0), (0-9223372036854775807-1));

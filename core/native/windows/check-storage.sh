@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='axiom-windows-storage-',dir=Path.cwd())
         private=tmp/name;private.mkdir(mode=0o700)
         if src is None:
             src=tmp/'reparse.axc'
-            src.write_text('ui_init() @File = device_file_size(1) == (0-1) ? true -> native_set(0,0) | false -> native_get(32)\nui_frame()=0\nui_touch(x:I,y:I)=0\n')
+            src.write_text('ui_init() @File @AppState >AppState = device_file_size(1) == (0-1) ? true -> native_set(0,0) | false -> native_get(32)\nui_frame()=0\nui_touch(x:I,y:I)=0\n')
             target=tmp/'outside';target.write_bytes(b'UNCHANGED')
             (private/'1.axw').symlink_to(target)
         exe=tmp/(name+'-model')

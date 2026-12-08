@@ -96,14 +96,14 @@ class DeviceMachine(Machine):
     def signed(self,v): return v-(1<<64) if v>>63 else v
 
 SENSORS='''
-ui_init() @Sensor =
+ui_init() @Sensor >AppState =
   a = native_set(0,device_sensor_on(1,50));
   b = native_set(1,device_sensor_on(3,50));
   c = native_set(2,device_sensor_on(2,200));
   0
 ui_touch(x:I,y:I) @Sensor = device_sensor_on(2,0)
 read(axis:I) @Sensor = device_sensor(1,axis)
-ui_frame() @Sensor =
+ui_frame() @Sensor >AppState =
   a = native_set(3,read(0));
   b = native_set(4,read(1));
   c = native_set(5,read(2));
@@ -115,19 +115,19 @@ ui_frame() @Sensor =
 SCREEN='''
 ui_init() = 0
 ui_touch(x:I,y:I) = 0
-ui_frame() @Screen = fold(0,0..4,(_,i) -> native_set(i,device_screen(i)))
+ui_frame() @Screen >AppState = fold(0,0..4,(_,i) -> native_set(i,device_screen(i)))
 '''
 FILES='''
 ui_init() @File >File =
   launches = device_file_size(1) > 0 ? true -> device_file_read(1,0) | false -> 0;
   saved = device_file_write(1,0,launches+1);
   0
-ui_touch(x:I,y:I) @File >File =
+ui_touch(x:I,y:I) @File >File >AppState =
   x == 0 ? true -> native_set(0,device_file_write(y,3,-7)) |
   false -> (x == 1 ? true -> native_set(0,device_file_delete(y)) |
   false -> (x == 2 ? true -> native_set(0,device_file_next(y)) |
   false -> native_set(0,device_file_size(y))))
-ui_frame() @File = native_set(1,device_file_read(1,0))
+ui_frame() @File >AppState = native_set(1,device_file_read(1,0))
 '''
 class DeviceTests(unittest.TestCase):
     def setUp(self):
@@ -138,17 +138,20 @@ class DeviceTests(unittest.TestCase):
 
     def test_effects_must_be_declared_through_every_caller(self):
         for text,needle in (
-            ('ui_init() = native_set(0,device_sensor_on(1,10))\nui_touch(x:I,y:I) = 0\nui_frame() = 0',"ui_init uses @Sensor"),
-            ('helper() @Screen = device_screen(2)\nui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() = helper()',"@Screen (through helper)"),
-            ('ui_init() @File = device_file_write(1,0,1)\nui_touch(x:I,y:I) = 0\nui_frame() = 0',"ui_init uses >File"),
-            ('ui_init() @Gps = 0\nui_touch(x:I,y:I) = 0\nui_frame() = 0',"unknown effect @Gps")):
+            ('export ui_init(): I !Range = native_set(0,device_sensor_on(1,10))\nui_touch(x:I,y:I)=0\nui_frame()=0',"effect(s) >AppState @Sensor"),
+            ('helper() @Screen=device_screen(2)\nui_init()=0\nui_touch(x:I,y:I)=0\nexport ui_frame(): I !Range=helper()',"effect(s) @Screen"),
+            ('ui_init() @File=device_file_write(1,0,1)\nui_touch(x:I,y:I)=0\nui_frame()=0',"effect(s) >File"),
+            ('ui_init() @Gps=0\nui_touch(x:I,y:I)=0\nui_frame()=0',"unknown effect @Gps")):
             with self.assertRaises(ValueError) as e: compile_source(text)
             self.assertIn(needle,str(e.exception))
-        compile_source('helper() @Screen = device_screen(2)\nui_init() = 0\nui_touch(x:I,y:I) = 0\nui_frame() @Screen = helper()')
+        # Private callers infer transitive effects, exactly as the main checker does.
+        text='helper() @Screen=device_screen(2)\nui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=helper()'
+        p=ScalarCompiler(A64(),text); p.compile()
+        self.assertIn('@Screen',p.uses)
 
     def test_only_used_effects_emit_code_and_manifest_follows(self):
         plain=ScalarCompiler(A64(),SCREEN.replace("@Screen","").replace("device_screen(i)","i")); plain.compile()
-        self.assertEqual(plain.uses,frozenset())
+        self.assertEqual(plain.uses,frozenset({">AppState"}))
         c=A64(); p=ScalarCompiler(c,SCREEN); p.compile(); platform(c,p.uses)
         self.assertIn("device_screen",c.labels); self.assertNotIn("sensor_callback",c.labels); self.assertNotIn("file_path",c.labels)
         self.assertIn('screenOrientation="fullSensor"',manifest(p.uses,"a.b","T"))
@@ -296,7 +299,7 @@ class DeviceTests(unittest.TestCase):
     def test_state_codes_and_sensor_time(self):
         src='''
 ui_init() = 0
-ui_touch(x:I,y:I) @Sensor @Screen @File =
+ui_touch(x:I,y:I) @Sensor @Screen @File >AppState =
   a = fold(0,0..2,(_,f) -> native_set(f,device_sensor_state(x,f)));
   b = fold(0,0..2,(_,f) -> native_set(3+f,device_screen_state(f)));
   c = fold(0,0..2,(_,f) -> native_set(6+f,device_file_state(f)));
