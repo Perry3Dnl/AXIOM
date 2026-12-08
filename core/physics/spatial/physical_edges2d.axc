@@ -15,9 +15,18 @@ qe_add(i:I,x:I,y:I) =
 # CCW cell outward normal = (dy,-dx); pressure acts inward.
 qe_edge_x(c:I,r:I,u:I,v:I) = u*pq_side()+pq_shift(c+u,r+v,0)-pq_shift(c,r,0)
 qe_edge_y(c:I,r:I,u:I,v:I) = v*pq_side()+pq_shift(c+u,r+v,1)-pq_shift(c,r,1)
+# Acoustic transmission across a material interface at zero relative normal
+# velocity: p*=(Zj*pi+Zi*pj)/(Zi+Zj). Use reference impedances rho*c
+# (g/m^3 * m/s); equal-material faces retain their arithmetic mean.
+# Doubled pressure is rounded toward zero once, and shared by both cells.
+qe_interface(mi:I,mj:I,pi:I,pj:I) =
+  mi==mj ? true -> pf_face(pi,pj) | false -> (
+    zi=mi==1 ? true -> 1497000000 | false -> 421400;
+    zj=mj==1 ? true -> 1497000000 | false -> 421400;
+    pc_trunc(2*(zj*pi+zi*pj),zi+zj))
 qe_pair(i:I,j:I,c:I,r:I,u:I,v:I) =
   si=ps_material(i)==2; sj=ps_material(j)==2;
-  p=si and sj ? true -> 0 | false -> (si ? true -> pf_wall(qe_p(j)) | false -> (sj ? true -> pf_wall(qe_p(i)) | false -> pf_face(qe_p(i),qe_p(j))));
+  p=si and sj ? true -> 0 | false -> (si ? true -> pf_wall(qe_p(j)) | false -> (sj ? true -> pf_wall(qe_p(i)) | false -> qe_interface(ps_material(i),ps_material(j),qe_p(i),qe_p(j))));
   (si and sj) or (not si and not sj and p==0) ? true -> 0 | false -> (
     depth=native_load(114690);
     ex=qe_edge_x(c,r,u,v); ey=qe_edge_y(c,r,u,v);
@@ -54,9 +63,14 @@ qe_loadrow(row:I) =
     i=row*nx+col;
     p=ps_material(i)==2 ? true -> 1 | false -> pq_pressure(i); delta=ps_material(i)==2 ? true -> 0 | false -> p-ps_p(i);
     a=native_store(qe_slot(i),delta);
-    bad+(p<1 or pc_abs(delta)>1000000 ? true -> 1 | false -> 0)))
+    invalid=p<1 or pc_abs(delta)>1000000;
+    diagnostic=invalid and bad==0 ? true -> (
+      a0=native_store(114704+2*ps_n()+2*pq_nx(),i);
+      native_store(114705+2*ps_n()+2*pq_nx(),p)
+    ) | false -> 0;
+    bad+(invalid ? true -> 1 | false -> 0)))
 qe_pass() =
-  native_load(114695)==0 and pq_validate()==1 and 2*ps_n()+2*pq_nx()<=32752 ? true -> (
+  native_load(114695)==0 and pq_validate()==1 and 2*ps_n()+2*pq_nx()+2<=32752 ? true -> (
     clear=fold(0,0..2*ps_n()-1,(_,i) -> native_store(114704+i,0));
     first=qe_loadrow(0);
     bad=fold(first,0..pq_ny()-1,(errors,row) -> (
