@@ -80,5 +80,56 @@ class SemanticIntervals(unittest.TestCase):
         self.assertIn([want, want], intervals)
 
 
+class ExactDependencyReuse(unittest.TestCase):
+    def test_commutative_and_ordered(self):
+        from axc import FnCode
+        f = FnCode(2)
+        f.emit_exact('MUL', 2, 0, 1)
+        f.emit_exact('MUL', 3, 1, 0)
+        f.emit_exact('SUB', 4, 0, 1)
+        f.emit_exact('SUB', 5, 1, 0)
+        f.emit_exact('NEG', 6, 4)
+        f.emit_exact('NEG', 7, 4)
+        self.assertEqual(f.ins, [
+            ('MUL', (2, 0, 1)), ('MOVE', (3, 2)),
+            ('SUB', (4, 0, 1)), ('SUB', (5, 1, 0)),
+            ('NEG', (6, 4)), ('MOVE', (7, 6))])
+
+    def test_barriers_and_overwrites(self):
+        from axc import FnCode
+        for barrier in ('label', 'write', 'effect', 'inplace', 'result'):
+            f = FnCode(2)
+            f.emit_exact('MUL', 2, 0, 1)
+            if barrier == 'label':
+                f.place(f.label())
+            elif barrier == 'write':
+                f.emit('LINT', 0, 9)
+            elif barrier == 'effect':
+                f.emit('OUT', 2)
+            elif barrier == 'inplace':
+                f.emit_exact('ADD', 0, 0, 1)
+            else:
+                f.emit_exact('NEG', 2, 1)
+            f.emit_exact('MUL', 3, 0, 1)
+            self.assertEqual(f.ins[-1], ('MUL', (3, 0, 1)), barrier)
+
+    def test_actual_compiler_reuses_product(self):
+        import subprocess
+        import tempfile
+        import axfacts
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temp:
+            src, dst = Path(temp)/'reuse.axc', Path(temp)/'reuse.axiom'
+            src.write_text('product(a:I,b:I) = a*b+b*a\nmain = >Out enc(Dec, product(123,456))\n')
+            subprocess.run([sys.executable, str(root/'compiler/axc.py'), str(src),
+                            '-o', str(dst)], check=True, capture_output=True)
+            funcs, _, _ = axfacts.decode(dst.read_bytes())
+            self.assertTrue(any(
+                [e['name'] for _, e, _ in f.ins].count('MUL') == 1
+                and any(e['name'] == 'MOVE' for _, e, _ in f.ins)
+                and any(e['name'] == 'ADD' for _, e, _ in f.ins)
+                for f in funcs))
+
+
 if __name__ == '__main__':
     unittest.main()
