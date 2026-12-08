@@ -23,7 +23,7 @@ class HtmlTargetTests(unittest.TestCase):
             render(app)
 
     def test_escaped_text(self):
-        app, rep = compile_text('column theme.screen\n  Text "A & B" overflow: wrap', state='')
-        # Shared parser may restrict glyphs; the existing font includes ampersand.
+        app, rep = compile_text('column theme.screen\n  Text "A < B" overflow: wrap', state='')
+        # Use a glyph supported by the shared native font.
         self.assertEqual(rep.errors, [])
-        self.assertIn("A &amp; B", render(app))
+        self.assertIn("A &lt; B", render(app))
