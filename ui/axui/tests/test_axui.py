@@ -9,15 +9,15 @@ from common import UIError
 from layout import Layout
 ROOT = HERE.parents[2]
 APP = ROOT / 'ui/apps/perry/ui_test.axu'
-THEME = ROOT / 'ui/themes/perry/theme.axt'
-PIN = T.Theme(str(THEME), 'perry.theme').ident[:16]
+THEME = ROOT / 'ui/themes/axiom/theme.axt'
+PIN = T.Theme(str(THEME), 'axiom.theme').ident[:16]
 
 def write(text, name='t.axu', d=None):
     d = d or tempfile.mkdtemp(); p = Path(d) / name; p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(textwrap.dedent(text).lstrip()); return p
 
 def app_src(body, state='  n 0..9 = 0\n', extra=''):
-    return f"app t.app\ntheme => perry.theme#{PIN}\n{extra}state\n{state}screen\n" + textwrap.indent(textwrap.dedent(body), '  ')
+    return f"app t.app\ntheme => axiom.theme#{PIN}\n{extra}state\n{state}screen\n" + textwrap.indent(textwrap.dedent(body), '  ')
 
 def compile_text(body, **kw):
     a = screen.App(str(write(app_src(body, **kw)))); return a, check.compile_app(a)
@@ -25,11 +25,11 @@ def compile_text(body, **kw):
 def theme_with(edit_from, edit_to):
     d = tempfile.mkdtemp(); src = THEME.read_text()
     assert edit_from in src, edit_from
-    return write(src.replace(edit_from, edit_to).replace('theme perry.theme', 'theme test.theme'), 'test/theme.axt', d), d
+    return write(src.replace(edit_from, edit_to).replace('theme axiom.theme', 'theme test.theme'), 'test/theme.axt', d), d
 
 class ThemeTests(unittest.TestCase):
     def test_index_and_tables(self):
-        t = T.Theme(str(THEME), 'perry.theme')
+        t = T.Theme(str(THEME), 'axiom.theme')
         idx = t.index()
         self.assertIn('button  (tone: primary | ghost | danger  size: m | l)', idx)
         self.assertIn('link extends button', idx)
@@ -57,7 +57,7 @@ class ThemeTests(unittest.TestCase):
     def test_pin(self):
         p = write(app_src('Text "A"').replace(PIN, PIN[:-1] + ('0' if PIN[-1] != '0' else '1')))
         with self.assertRaises(UIError) as e: screen.App(str(p))
-        self.assertIn('pin does not match', str(e.exception)); self.assertIn(f"theme => perry.theme#{PIN}", str(e.exception))
+        self.assertIn('pin does not match', str(e.exception)); self.assertIn(f"theme => axiom.theme#{PIN}", str(e.exception))
         # comments and spacing do not change the identity
         t1 = T.identity(THEME.read_text(), 'a'); t2 = T.identity(THEME.read_text().replace('\n\n', '\n\n# note\n'), 'a')
         self.assertEqual(t1, t2)
@@ -105,14 +105,14 @@ class CheckTests(unittest.TestCase):
         p, d = theme_with('min_size size.tap\n    states\n      pressed   fill: shade(fill, -2)  ink: ink',
                           'states\n      pressed   fill: shade(fill, -2)  ink: ink')
         pin = T.Theme(str(p), 'test.theme').ident[:16]
-        src = app_src('column\n  row\n    Button theme.button(size: m) "A"\n').replace(f'perry.theme#{PIN}', f'test.theme#{pin}')
+        src = app_src('column\n  row\n    Button theme.button(size: m) "A"\n').replace(f'axiom.theme#{PIN}', f'test.theme#{pin}')
         a = screen.App(str(write(src)), [d]); rep = check.compile_app(a)
         self.assertIn('tap', self.kinds(rep))
 
     def test_contrast_counterexample_names_combination(self):
         p, d = theme_with('muted     light: raw(oklch(0.45 0.02 255))', 'muted     light: raw(oklch(0.80 0.02 255))')
         pin = T.Theme(str(p), 'test.theme').ident[:16]
-        src = app_src('column theme.screen\n  Text theme.body(tone: muted) "LOW"\n').replace(f'perry.theme#{PIN}', f'test.theme#{pin}')
+        src = app_src('column theme.screen\n  Text theme.body(tone: muted) "LOW"\n').replace(f'axiom.theme#{PIN}', f'test.theme#{pin}')
         a = screen.App(str(write(src)), [d]); rep = check.compile_app(a)
         e = [x for x in rep.errors if x['kind'] == 'contrast'][0]
         self.assertEqual((e['mode'], e['state'], e['combo']), ('light', 'rest', {'tone': 'muted'}))

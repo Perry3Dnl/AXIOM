@@ -19,7 +19,7 @@
 # 640 proof register, 768 snapshot register, 1024 benchmark register (12 qubits, 16416 words).
 # File 1 keeps the circuit: [7701, preset, 56 cells].
 
-# ---- Colors: perry.theme's dark mode, and a phase wheel (oklch 0.76 0.14, hue 250 + 22.5 k) ----
+# ---- Colors: axiom.theme's dark mode, and a phase wheel (oklch 0.76 0.14, hue 250 + 22.5 k) ----
 bg() = 4280227600
 panel() = 4281673500
 ink() = 4294111212
