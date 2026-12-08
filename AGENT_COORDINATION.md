@@ -176,3 +176,23 @@ and every diagnostic counter unchanged. Raw samples: benchmarks/memory/SNAPSHOT_
 Fast suite: run_program and 8 manifest tests pass. Differential suite includes
 60 seeded update oracles and passes with ordinary and ASan/UBSan hosts (leak detection
 disabled). No last-use reuse or Android/native allocation improvement claimed.
+
+### 2026-12-08 — GPT: compiler-backed function contract discovery
+
+`axc FILE --at=LINE:COL` now includes all 23 active registry app/device contracts,
+including domains, precision and ownership notes. Explicit local failure/effect
+bounds appear alongside inferred instances. An omitted local category is `null`,
+not an empty contract; exported complete signatures retain their existing shape.
+Canonical registry metadata remains separate from a same-named local definition,
+which takes precedence during checking. The normative function standard links
+the query and its schema in docs/CONTEXT.md. This is additive context metadata;
+there is no new runtime, backend or change to function meaning.
+
+Executed: 102 context checks (all app signatures versus inferred contracts,
+wrong arity, Boolean-domain rejection, local upper bounds, name precedence,
+imported interfaces and error-path discovery); 49 module-v2 checks; 12 native
+ARM64 device tests; 3 targeted native semantic-gate/bootstrap/arithmetic tests;
+registry regeneration and diff checks. Two representative programs produce
+byte-identical compile output against pre-change main. A broader native suite
+was stopped before completion and is not claimed as passing. No CI dispatched.
+Full independent self-host checker parity remains stage 4, as before.

@@ -4,6 +4,9 @@ Status: **binding owner-adopted standard**, effective 2026-12-08. Applies to new
 work and existing code. This supersedes conflicting implementation conventions
 and older drafts about function validation; it does not change arithmetic meaning.
 The repository root `AGENTS.md` is the discovery entry for AI models.
+For contracts at a source location, use `python3 compiler/axc.py FILE --at=LINE:COL`.
+Its machine-readable answer includes local and imported declarations, inferred
+instances and canonical app/device capability contracts; see [CONTEXT.md](CONTEXT.md).
 
 ## One function meaning
 

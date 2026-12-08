@@ -19,20 +19,34 @@ python3 compiler/axc.py prog.axc --at=12:3
 | Field | Content |
 |---|---|
 | `at` | `{line, col}` asked for |
-| `function` | the definition containing the position: `params` (name, declared type or `null`), declared `result`, `requires` (its leading `need`s, which callers must establish) |
+| `function` | the definition containing the position: `params` (name, declared type or `null`), declared `result`, `requires` (its leading `need`s, which callers must establish), and `declared` failure/effect bounds when provided |
 | `instances` | one entry per compiled instance of that definition (a definition without declared domains is compiled once per argument domains it is called with): `args`, `result`, `fails`, `effects`, and: |
 | `instances[].scope_at` | the expression or statement boundary whose scope is reported: the nearest one at or before the position |
 | `instances[].names` | `{name, type, kind}`, kind `parameter` or `local`. Inside a function value, names of the defining scope are listed too, because using one captures it. A function-valued name has type `function value` or `function parameter`. |
 | `instances[].facts` | linear facts known there, in source names: `k >= 3`, `len(xs) == k`, `n != 0`. Facts about values without a name are left out. `need k > 2` shows as `k >= 3` (integer strengthening). |
 | `instances[].open` | open obligations in that instance: `{kind: "need", fail, text, line, col}` for a `need` the checker could not prove (it becomes a runtime check that can fail), `{kind: "precondition", callee, fail, text, line, col}` for a call whose callee's leading `need` was not proven at the call (the caller then has that failure). `{kind: "check", fail, text, line, col}` for a builtin check that was not proven: a divisor not shown `!= 0` (`!Div0`), an index not shown within bounds (`!Oob`), an `as` narrowing not shown to fit (`!Range`). A leading `need` of the function itself is not open: it is in `requires`. |
 | `note` | when the definition was not compiled (not reached from `main` and parameters not all annotated) |
-| `callables` | every definition of this file, every imported function under its local name (`from`: the use path, with `declared` failures and effects), and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, and the `instances` compiled in this program |
+| `callables` | every definition of this file, every imported function under its local name (`from`: the use path), and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, the `instances` compiled in this program, and `declared` failure/effect bounds when provided |
 | `builtins` | signature, failures and effects of each builtin, from `registry/registry.json` |
+| `app_calls` | every registered app/device capability: `name`, stable `code`, ABI `arity`, `sig`, `fails`, `effects`, `domain`, `ownership`, `precision`, `contract` reference and `note`, from the generated registry tables |
 | `forms` | the observation and write forms (`@In.line`, `@Rnd[n]`, `>Out`, `>File[path]`, …) and `enc`/`dec` |
 | `failures` | `builtin` failure names in code order, and the `user` failure names this program uses |
 | `error` | only with exit 1 |
 
 Types are written as the compiler prints them in messages (`N`, `Seq[Text]`, `{name:Text, pw:Text}`).
+
+For a local definition, `declared` appears when a failure or effect bound is
+explicit. Within it, `null` means that category was omitted and remains inferred;
+`[]` means no failures or effects are allowed. Exported definitions always have
+both lists, and their checked signature is what callers see. Local declarations
+are upper bounds; `instances` retain their more precise inferred contract.
+
+`app_calls` describes the shared language contract, including operations unused
+by this program. It does not grant device authority or promise a particular
+target can realize every operation. Domain notes describe argument checks that
+may produce the listed failures; an integer ABI signature alone does not prove
+those checks. A local definition with the same name takes precedence over an app
+capability, as it does during compilation.
 
 ## How it works
 
@@ -42,6 +56,9 @@ With `--at`, the compiler keeps a probe (`ContextProbe` in `compiler/axc.py`). I
 - An unproven `need` or call precondition is recorded where the compiler emits its runtime check.
 
 Builtin signatures in the registry are checked against the compiler: `compiler/tests/test_context.py` compiles a call to each builtin with concrete parameter types and compares the inferred failures and effects with the registry.
+The same suite checks every app capability with integer parameters, compares its
+inferred result/failures/effects with the registry, and verifies rejection of
+wrong arity and Boolean arguments where the ABI requires integers.
 
 ## Limits
 
