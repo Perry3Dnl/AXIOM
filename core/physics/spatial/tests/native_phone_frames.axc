@@ -1,0 +1,10 @@
+# Exercise the exact phone source, with real UI callbacks and persistent state.
+# Runner invokes native_test once per frame with a fresh instruction budget.
+native_test_init() =
+  init=ui_init();
+  native_get(22)==1 and native_get(23)==0 and ps_n()==3750 ? true -> 0 | false -> 1
+native_test() =
+  ticks=native_get(23);
+  touch=ticks==8 ? true -> ui_touch(256,640,1) | false -> 0;
+  frame=ui_frame();
+  native_get(22)==1 and native_get(23)==ticks+1 ? true -> 0 | false -> native_get(22)+100

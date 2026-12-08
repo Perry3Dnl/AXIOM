@@ -18,7 +18,7 @@ qe_edge_y(c:I,r:I,u:I,v:I) = v*pq_side()+pq_shift(c+u,r+v,1)-pq_shift(c,r,1)
 qe_pair(i:I,j:I,c:I,r:I,u:I,v:I) =
   si=ps_material(i)==2; sj=ps_material(j)==2;
   p=si and sj ? true -> 0 | false -> (si ? true -> pf_wall(qe_p(j)) | false -> (sj ? true -> pf_wall(qe_p(i)) | false -> pf_face(qe_p(i),qe_p(j))));
-  si and sj ? true -> 0 | false -> (
+  (si and sj) or (not si and not sj and p==0) ? true -> 0 | false -> (
     depth=native_load(114690);
     ex=qe_edge_x(c,r,u,v); ey=qe_edge_y(c,r,u,v);
     fx=0-p*ey*depth; fy=p*ex*depth;
@@ -65,7 +65,8 @@ qe_pass() =
         nextbad!=0 ? true -> nextbad | false -> (
           done=fold(0,0..pq_nx()-1,(_,col) -> qe_cell(row*pq_nx()+col));
           0))));
-    bad==0 ? true -> ps_n() | false -> -1
+    # Distinguish invalid pressure/EOS from invalid geometry or storage.
+    bad==0 ? true -> ps_n() | false -> -2
   ) | false -> -1
 # Exact SI velocity increment, rounded toward zero in micrometres/s.
 # F[N]=force_num/4e12, mass[kg]=mass_ng/1e12, dt[s]=dt_us/1e6.
@@ -143,6 +144,17 @@ qd_commit(i:I,dt:I,bu:I,bv:I) =
   wy=native_store(24576+i,vy);
   px=native_store(i,ps_x2(i)+pc_trunc(vx*dt,500));
   native_store(16384+i,ps_y2(i)+pc_trunc(vy*dt,500))
+# Combine gravity with pressure before rounding the rigid velocity increment.
+# Weight numerator in the same 4e12 N units as qe_fx/qe_fy.
+# Quotient/remainder decomposition avoids mass*39226600 overflow.
+qd_weight_num(mass:I) =
+  (mass//1000000)*39226600+(mass%1000000)*39226600//1000000
+qd_body_dy(force_num:I,mass:I,dt:I) =
+  mass>0 and mass<=100000000000000000 ? true -> (
+    weight=qd_weight_num(mass);
+    force_num>=weight-4611686018427387903 and force_num<=4611686018427387903 ? true -> qe_dv(force_num-weight,mass,dt) | false -> 0-9223372036854775807
+  ) | false -> 0-9223372036854775807
+# -10 configuration/timestep, -11 geometry/storage, -12 EOS, -13 integration bounds.
 qd_step(dt:I) =
   ps_n()>0 and ps_n()<=8192 and dt>=1 and dt<=pf_dt_max(native_load(114694),1) ? true -> (
     n=qe_pass();
@@ -151,28 +163,42 @@ qd_step(dt:I) =
       fx=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fx(i) | false -> 0));
       fy=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fy(i) | false -> 0));
       bu=mass==0 ? true -> 0 | false -> qe_dv(fx,mass,dt);
-      bv=mass==0 ? true -> 0 | false -> (qe_dv(fy,mass,dt)-pf_gravity()*dt//1000000);
+      bv=mass==0 ? true -> 0 | false -> qd_body_dy(fy,mass,dt);
       ok=fold(1,0..n-1,(valid,i) -> (
         valid==1 ? true -> qd_valid(i,dt,bu,bv) | false -> 0));
       ok==1 ? true -> (
         done=fold(0,0..n-1,(_,i) -> qd_commit(i,dt,bu,bv)); n
-      ) | false -> -1
-    ) | false -> -1
-  ) | false -> -1
+      ) | false -> -13
+    ) | false -> (n==0-2 ? true -> -12 | false -> -11)
+  ) | false -> -10
 
-# Insert one rigid wooden hull into the reference air volume, before integration.
+# Insert a single rigid wooden hull into the reference scene, before integration.
+# 40 cells: 16 below the waterline, 24 above. Near Archimedean equilibrium
+# for wood 400 kg/m^3, water 998 kg/m^3, air 1.204 kg/m^3.
+# Replaced fluid volume is excluded at initialization; ps_water_n remains the
+# reference row split, NOT the post-insertion water population.
 # Fixed topology, translation only. Each solid cell owns its volume and mass.
-# Air initially occupying hull cells is displaced out of this initial scene.
 qb_shape(i:I) =
   col=i%pq_nx(); rr=i//pq_nx()-ps_water_n()//pq_nx();
-  rr>=0 and rr<3 and pc_abs(2*col+1-pq_nx())<8+4*rr
+  width=rr ? -2 -> 6 | -1 -> 10 | 0 -> 12 | 1 -> 12 | _ -> 0;
+  width>0 and pc_abs(2*col+1-pq_nx())<width
 qb_init() =
-  pq_ready() and pq_nx()>=20 and pq_ny()-ps_water_n()//pq_nx()>=4 and ps_water_n()>0 ? true -> (
+  pq_ready() and pq_nx()>=20 and pq_ny()-ps_water_n()//pq_nx()>=4 and ps_water_n()//pq_nx()>=2 ? true -> (
     fold(0,0..ps_n()-1,(count,i) -> (
-      qb_shape(i) and ps_material(i)==0 ? true -> (
+      qb_shape(i) and pc_fluid(ps_material(i))==1 ? true -> (
         a=native_store(49152+i,2);
         b=native_store(81920+i,400000*ps_volume(i));
         c=native_store(32768+i,pq_side());
         count+1
+      ) | false -> count))
+  ) | false -> -1
+
+# Prescribed physical external vertical velocity, applied uniformly to hull.
+# This is an explicit test disturbance, not a pressure multiplier.
+qb_vertical_velocity(speed:I) =
+  ps_n()>0 and ps_n()<=8192 and speed>=-100202650 and speed<=100202650 ? true -> (
+    fold(0,0..ps_n()-1,(count,i) -> (
+      ps_material(i)==2 ? true -> (
+        a=native_store(24576+i,speed); count+1
       ) | false -> count))
   ) | false -> -1

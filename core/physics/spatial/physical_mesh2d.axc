@@ -43,11 +43,24 @@ pq_area2(i:I) =
   pq_cross(bx-ax,b_y-ay,cx-bx,cy-b_y)>0 and pq_cross(cx-bx,cy-b_y,dx-cx,dy-cy)>0 and pq_cross(dx-cx,dy-cy,ax-dx,ay-dy)>0 and pq_cross(ax-dx,ay-dy,bx-ax,b_y-ay)>0 ? true -> (
     pq_cross(ax,ay,bx,b_y)+pq_cross(bx,b_y,cx,cy)+pq_cross(cx,cy,dx,dy)+pq_cross(dx,dy,ax,ay)
   ) | false -> -1
+# Exact unchanged-cell certificate. All four vertices depend only on this
+# 3x3 center stencil, including rigid boundaries. Avoid shoelace work if
+# every contributing center is at its reference position.
+pq_local_unchanged(i:I) =
+  nx=pq_nx(); ny=pq_ny(); c=i%nx; r=i//nx;
+  fold(1,0..8,(ok,k) -> (
+    xx=c+k%3-1; yy=r+k//3-1;
+    ok==0 ? true -> 0 | false -> (
+      xx>=0 and xx<nx and yy>=0 and yy<ny ? true -> (
+        j=yy*nx+xx;
+        pq_dx(j)==0 and pq_dy(j)==0 ? true -> 1 | false -> 0
+      ) | false -> 1)))
 # nL = area2 * depth_mm / 8e9; quotient/remainder exact until final floor.
 pq_volume(i:I) =
   i>=0 and i<ps_n() and pq_ready() ? true -> (
-    ar=pq_area2(i); dep=native_load(114690);
-    ar>0 ? true -> (ar//8000000000)*dep+(ar%8000000000)*dep//8000000000 | false -> -1
+    pq_local_unchanged(i)==1 ? true -> ps_volume(i)*1000 | false -> (
+      ar=pq_area2(i); dep=native_load(114690);
+      ar>0 ? true -> (ar//8000000000)*dep+(ar%8000000000)*dep//8000000000 | false -> -1)
   ) | false -> -1
 pq_pressure(i:I) =
   i>=0 and i<ps_n() ? true -> (

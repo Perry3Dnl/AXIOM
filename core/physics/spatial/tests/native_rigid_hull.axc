@@ -1,11 +1,13 @@
-# Rigid hull cells have real mass, no fluid EOS, and common translation.
+# Physical initial hull, explicit velocity disturbance and common translation.
 native_test() =
   n=ps_init_packed(2000,3000,1000,1000,40,100101325,202650);
   hull=qb_init();
-  n!=3750 or hull!=36 or qd_reset()!=n ? true -> 1 | false -> (
-    a=ps_water_n()+21; b=ps_water_n()+2*pq_nx()+17;
-    ps_material(a)!=2 or ps_material(b)!=2 ? true -> 2 | false -> (
+  n!=3750 or hull!=40 or qd_reset()!=n ? true -> 1 | false -> (
+    a=ps_water_n()-2*pq_nx()+22; b=ps_water_n()+pq_nx()+19;
+    submerged=fold(0,0..ps_water_n()-1,(count,i) -> count+(ps_material(i)==2 ? true -> 1 | false -> 0));
+    ps_material(a)!=2 or ps_material(b)!=2 or submerged!=16 ? true -> 2 | false -> (
       sep=ps_x2(b)-ps_x2(a); height=ps_y2(b)-ps_y2(a);
+      kick=qb_vertical_velocity(0-1000);
       qd_step(10)!=n ? true -> 3 | false -> (
         qd_vy(a)>=0 or qd_vy(a)!=qd_vy(b) or ps_x2(b)-ps_x2(a)!=sep or ps_y2(b)-ps_y2(a)!=height ? true -> 4 | false -> (
           qd_step(10)!=n ? true -> 5 | false -> (
