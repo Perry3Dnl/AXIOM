@@ -42,3 +42,13 @@ file/index limits and unsafe entries on the real host filesystem. Root selection
 partial I/O and concurrency limits are specified in `core/native/linux/README.md`.
 Windows storage, Linux ARM64 and Linux windows remain pending. No new opcode or
 cross-platform parity claim; no CI workflow added.
+
+### Windows storage implementation, target verification pending
+
+Windows x64 now has direct headless file routines and PE packaging; see
+`core/native/windows/STORAGE.md`. The common AXIOM fixture passes through native
+x64 routines against API models on Linux, and the PE passes structural checks.
+Neither the Windows launcher nor native NTFS/ACL/reparse behavior has been executed
+here. Windows UI integration, private-root selection and real Windows validation
+remain pending. Shared compiler bootstrap now lives in `device/compile-storage.sh`;
+the Linux real-filesystem suite still passes. No new CI job or dispatch.

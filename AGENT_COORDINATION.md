@@ -163,6 +163,20 @@ multiple directory batches, boundaries and negative cases. No new permanent Pyth
 file or CI job. This is not a Linux window backend; Windows storage and Linux ARM64
 remain pending. Detailed I/O/concurrency contract is in the Linux README.
 
+### 2026-12-07 — GPT: Windows headless storage implementation
+
+Follow-up to Linux storage #137; memory #138 remains separate. Added Windows x64
+file routines behind the same device-file calls and a direct PE build. Trusted
+root handle, relative canonical names, no final reparse traversal, same-handle
+metadata checks, explicit zero gaps, bounded directory enumeration and Win64
+register/frame handling. The shared AXIOM fixture and adversarial filesystem tests
+pass against Microsoft-ABI models on Linux, including short transfers, injected
+failures/pending status, handle cleanup and two mutation checks. PE deterministic
+build/import/unwind checks and the Linux real-filesystem suite pass. These are
+model/structural results: native Windows execution, launcher ACL validation, UI
+integration and NTFS reparse/sharing behavior are unverified. Reproduction and an
+unexecuted target smoke script are in core/native/windows/STORAGE.md. No CI dispatch.
+
 ### 2026-12-07 — GPT: memory profiling and packed hosted-VM concatenation
 
 Perry requested another memory-management optimization pass. Hosted VM diagnostics are optional at
