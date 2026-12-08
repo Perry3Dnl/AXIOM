@@ -1,5 +1,5 @@
 """AXIOM UI compiler (bootstrap, Python). Reads a .axu app and its pinned theme, checks it, and writes
-native-profile AXIOM for core/native/android/direct.py. It generates AXIOM only: no C, Java or CSS.
+native-profile AXIOM for core/native/android/direct.py. It also supports static HTML output as a compatibility target.
 
   axui.py APP.axu -o out.axc        compile (fails on any Invalid check)
   axui.py APP.axu --report          checks with outcomes, invalidation and resource report
@@ -54,6 +54,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description='AXIOM UI compiler')
     p.add_argument('app', nargs='?')
     p.add_argument('-o')
+    p.add_argument('--target', choices=('native', 'html'), default='native')
     p.add_argument('--report', action='store_true')
     p.add_argument('--json', action='store_true')
     p.add_argument('--theme')
@@ -96,10 +97,19 @@ def main(argv=None):
         return 0
     em = None
     if not rep.errors:
-        em = emit.Emitter(app); src = em.emit()
+        try:
+            if a.target == 'html':
+                from html_target import render
+                src = render(app)
+            else:
+                em = emit.Emitter(app); src = em.emit()
+        except UIError as e:
+            if a.json: print(json.dumps({'ok': False, 'errors': [e.json()]}, indent=1))
+            else: print(e.text(), file=sys.stderr)
+            return 1
         if a.o:
             os.makedirs(os.path.dirname(os.path.abspath(a.o)), exist_ok=True)
-            open(a.o, 'w').write(src)
+            open(a.o, 'w', encoding='utf-8').write(src)
     if a.json:
         print(json.dumps({'ok': not rep.errors, 'checks': [{'check': c, 'outcome': o, 'detail': d} for c, o, d in rep.items],
                           'errors': rep.errors}, indent=1, default=str))
