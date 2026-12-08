@@ -3,18 +3,20 @@
 **Development standard:** read [AGENTS.md](AGENTS.md) and the binding
 [uniform function contracts](docs/FUNCTION_CONTRACTS.md) before changing code.
 
-**An independent, AI-native programming language and computational system.**
+**An independent, AI-first, platform-independent programming language and computational framework.**
 
-AXIOM is built for artificial intelligence to express computation directly, with humans defining
-requirements, setting architectural direction and reviewing evidence. It has its own language,
-instruction contracts, exact value model, memory system and execution semantics.
+AXIOM is designed primarily for artificial intelligence and language models to author software.
+Humans can also write AXIOM source, define requirements, set architectural direction and review
+evidence, but human authoring convenience is not a primary design objective. The language and
+framework prioritize efficient, reliable AI generation, uniform contracts, explicit computational
+intent, machine-discoverable capabilities and verifiable semantics.
 
-Write the computation once. Let AXIOM determine how to execute it efficiently on the available
-hardware, without changing its meaning.
+**Write one AXIOM source program. Preserve its computational meaning across every supported system.
+Let AXIOM determine how to execute it.**
 
-AXIOM is not a wrapper around another programming language. Its long-term direction is an
-independent, self-hosted compiler and native execution system, with AXIOM itself as the language
-used to develop AXIOM.
+AXIOM owns its language, mathematical semantics, adaptive representations, memory management,
+compiler and native execution strategy. It is not a wrapper around another programming language.
+Its long-term direction includes an independent, self-hosted compiler written in AXIOM.
 
 [Language manual](docs/AXIOM_Language_Manual_v0_5.md) ·
 [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) ·
@@ -22,6 +24,66 @@ used to develop AXIOM.
 [Benchmark results](#benchmark-results) ·
 [Development progress](#development-progress) ·
 [Development roadmap](core/native/ROADMAP.md)
+
+## Project direction: one framework across operating systems
+
+AXIOM is a computational framework above existing operating systems, not a competing operating
+system. Windows, Linux, macOS, Android and iOS are target platforms; additional systems may be
+supported through the same architecture. Platform support is an objective, not a claim that every
+target is currently implemented or verified.
+
+```text
+AI / LLM (primary author)   Human (supported author)
+                       |
+                 AXIOM source
+                       |
+     AXIOM shared computational framework
+     - Semantic validation and uniform contracts
+     - Adaptive Mathematics (AAM)
+     - Adaptive memory and computational optimization
+     - Native compilation and hardware selection
+     - Unified system capability interfaces
+                       |
+       Windows | Linux | macOS | Android | iOS
+                       |
+          CPU | GPU | Accelerators | Devices
+```
+
+- **AI expresses what to compute.** Applications specify behavior, mathematical relationships,
+  effects, constraints and required precision. They reuse shared capabilities rather than
+  duplicate algorithms or manage platform-specific implementation details.
+- **AXIOM determines how to compute it.** AAM, the compiler and shared core select valid algorithms,
+  representations, memory strategies and native instructions according to correctness and total
+  execution cost. Exact semantics are preserved; approximation requires an explicit compatible
+  precision contract.
+- **Existing operating systems provide the environment.** Reuse their kernels, drivers,
+  security, permissions, networking, filesystems and device interfaces. Building an AXIOM OS,
+  kernel or general hardware-driver ecosystem is outside the project direction.
+- **One computational contract across platforms.** Target-specific realization belongs behind
+  shared interfaces, not in duplicated application logic. Equivalent inputs, capabilities and
+  resource contracts must preserve observable semantics. Real hardware limits, unavailable
+  capabilities and host permissions must be handled explicitly, not concealed by fallback execution.
+- **Native execution remains mandatory.** Platform integration does not imply interpretation,
+  a virtual machine or a mandatory intermediary execution layer. See
+  [the native-only architecture decision](core/native/NATIVE_ONLY.md).
+
+### AI-first design and evaluation
+
+Language and framework decisions must prioritize predictable model-generated code, consistent
+function structure, unambiguous semantics, machine-discoverable contracts and reuse of the shared
+core. Human readability is welcome where compatible with these objectives, but must not override
+them.
+
+Evaluate AI authoring efficiency using token/context requirements, first-attempt compilation,
+semantic correctness, capability reuse and regression rates across models. Evaluate execution
+using independent correctness references, comparable workloads, time, computational work,
+memory and scalability. Verify portability by running the same source and semantic assertions
+on actual supported targets, distinguishing native execution from build-only or modeled evidence.
+These are evaluation objectives, not measured claims.
+
+**Development priority:** innovate where AXIOM can improve computation or AI software generation;
+reuse established infrastructure where it already serves those goals. Do not expand scope merely
+to reproduce existing operating-system functionality.
 
 ## Why AXIOM?
 
