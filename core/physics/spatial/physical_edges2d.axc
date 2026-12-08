@@ -103,3 +103,42 @@ qe_rest_step(dt:I) =
       ) | false -> -1
     ) | false -> -1
   ) | false -> -1
+
+# Persistent velocity reference for <=8192 cells. Borrow unused tails of
+# x/y arrays; no allocation increase, no overlap with active coordinates.
+# Velocity in um/s; explicit symplectic Euler, lattice truncation each step.
+# Fixed topology, pressure perturbation only. Not a general contact solver.
+qd_vx(i:I) = native_load(8192+i)
+qd_vy(i:I) = native_load(24576+i)
+qd_reset() =
+  ps_n()>0 and ps_n()<=8192 and pq_validate()==1 ? true -> (
+    a=fold(0,0..ps_n()-1,(_,i) -> (
+      wx=native_store(8192+i,0); native_store(24576+i,0)));
+    ps_n()
+  ) | false -> -1
+qd_axis_valid(v:I,dv:I,shift:I,dt:I) =
+  dv>=-100202650 and dv<=100202650 and v>=-100202650 and v<=100202650 ? true -> (
+    speed=v+dv;
+    pc_abs(speed)<=100202650 and pc_abs(shift+pc_trunc(speed*dt,500))<=2000000 ? true -> 1 | false -> 0
+  ) | false -> 0
+qd_valid(i:I,dt:I) =
+  qd_axis_valid(qd_vx(i),qe_dv(qe_fx(i),ps_mass(i),dt),pq_dx(i),dt)==1 and
+  qd_axis_valid(qd_vy(i),qe_dv(qe_fy(i),ps_mass(i),dt),pq_dy(i),dt)==1 ? true -> 1 | false -> 0
+qd_commit(i:I,dt:I) =
+  vx=qd_vx(i)+qe_dv(qe_fx(i),ps_mass(i),dt);
+  vy=qd_vy(i)+qe_dv(qe_fy(i),ps_mass(i),dt);
+  wx=native_store(8192+i,vx);
+  wy=native_store(24576+i,vy);
+  px=native_store(i,ps_x2(i)+pc_trunc(vx*dt,500));
+  native_store(16384+i,ps_y2(i)+pc_trunc(vy*dt,500))
+qd_step(dt:I) =
+  ps_n()>0 and ps_n()<=8192 and dt>=1 and dt<=pf_dt_max(native_load(114694),1) ? true -> (
+    n=qe_pass();
+    n>0 ? true -> (
+      ok=fold(1,0..n-1,(valid,i) -> (
+        valid==1 ? true -> qd_valid(i,dt) | false -> 0));
+      ok==1 ? true -> (
+        done=fold(0,0..n-1,(_,i) -> qd_commit(i,dt)); n
+      ) | false -> -1
+    ) | false -> -1
+  ) | false -> -1
