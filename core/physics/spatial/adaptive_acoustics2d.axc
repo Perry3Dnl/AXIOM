@@ -14,9 +14,36 @@ aq_signed_muldiv(a:I,b:I,c:I) =
   mag=pc_muldiv_floor(pc_abs(a),b,c,100202650);
   mag<0 ? true -> -200000000 | false -> (a<0 ? true -> 0-mag | false -> mag)
 aq_pressure(i:I,dv:I) = aq_signed_muldiv(0-dv,aq_bulk(i)*1000,ar_volume(i))
-aq_speed(i:I) =
+aq_speed_uncached(i:I) =
   square=pc_muldiv_floor(aq_bulk(i),ar_volume(i),ar_read(i,6),100202650);
   square<0 ? true -> -1 | false -> pc_sqrt_ceil(square+1)
+# Mass/reference geometry stay unchanged between topology changes. Reuse the
+# acoustic bound; leaf slot10 is free-list linkage only after leaf release.
+aq_speed(i:I) =
+  ar_read(i,0)==1 and ar_read(i,10)>0 ? true -> ar_read(i,10) | false -> aq_speed_uncached(i)
+# Z=sqrt(rho*K), in milli-Rayl. Compare wide products before each exact
+# square-root decision, rather than using the rounded CFL speed in force laws.
+# Reference mass/volume stay fixed, so compute this once per new leaf.
+aq_impedance_uncached(i:I) =
+  mass=ar_read(i,6); vol=ar_volume(i); factor=aq_bulk(i)*1000000;
+  pc_product_ge(mass,factor,4611686014132420609,vol)==1 ? true -> -1 | false -> (
+  fold(0,0..30,(z,k) -> (
+    candidate=z+shr(1073741824,k);
+    pc_product_ge(mass,factor,candidate*candidate,vol)==1 ? true -> candidate | false -> z)))
+aq_impedance(i:I) =
+  ar_read(i,0)==1 and ar_read(i,17)>0 ? true -> ar_read(i,17) | false -> aq_impedance_uncached(i)
+aq_old_velocity(i:I,axis:I) = aq_signed_muldiv(ar_read(i,axis==0 ? true -> 7 | false -> 11),1000,ar_read(i,6))
+aq_interface_pressure(i:I,j:I,axis:I) =
+  zi=ar_read(i,17); zj=ar_read(j,17); total=zi+zj;
+  pi=ar_read(i,13); pj=ar_read(j,13);
+  vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
+  weighted=pc_trunc(zj*pi+zi*pj,total);
+  effective=zi*zj//total;
+  weighted+pc_trunc(effective*(vi-vj),1000000)
+aq_interface_velocity(i:I,j:I,axis:I) =
+  zi=ar_read(i,17); zj=ar_read(j,17);
+  vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
+  pc_trunc(zi*vi+zj*vj+(ar_read(i,13)-ar_read(j,13))*1000000,zi+zj)
 # Rounded-up acoustic speed is a stability bound, not a modified material law.
 aq_local_dt(i:I) =
   speed=aq_speed(i);
@@ -38,7 +65,8 @@ aq_prepare(i:I) =
     pc_abs(ar_read(i,7))>1000000000000000000 or pc_abs(ar_read(i,11))>1000000000000000000 ? true -> 1 | false -> (
       not aq_valid(i,ar_read(i,12)) ? true -> 1 | false -> (
         p=ar_write(i,13,aq_pressure(i,ar_read(i,12)));
-        pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0)))
+        speed=ar_write(i,10,aq_speed(i)); impedance=ar_write(i,17,aq_impedance(i));
+        ar_read(i,17)<=0 or pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0)))
 aq_add(i:I,k:I,v:I) = ar_write(i,k,ar_read(i,k)+v)
 aq_mark(i:I,v:I) = ar_write(i,8,ar_max(ar_read(i,8),v))
 # i -> j face normal is +axis. k is x/y component (0/1).
@@ -46,14 +74,14 @@ aq_mark(i:I,v:I) = ar_write(i,8,ar_max(ar_read(i,8),v))
 aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
   mode==0 ? true -> (
     pi=ar_read(i,13); pj=ar_read(j,13);
-    impulse=pc_trunc((pi+pj)*area*dt,2);
+    impulse=ar_read(i,5)==ar_read(j,5) ? true -> pc_trunc((pi+pj)*area*dt,2) | false -> aq_interface_pressure(i,j,axis)*area*dt;
     a=aq_add(i,14+axis,0-impulse); b=aq_add(j,14+axis,impulse);
     variation=pc_abs(pi-pj);
     c=aq_mark(i,variation); d=aq_mark(j,variation);
     ar_set(10,ar_meta(10)+1)
   ) | false -> (
     vi=aq_velocity(i,axis); vj=aq_velocity(j,axis);
-    flux=pc_trunc((vi+vj)*area*dt,2000000);
+    flux=ar_read(i,5)==ar_read(j,5) ? true -> pc_trunc((vi+vj)*area*dt,2000000) | false -> pc_trunc(aq_interface_velocity(i,j,axis)*area*dt,1000000);
     a=aq_add(i,16,flux); b=aq_add(j,16,0-flux);
     # Velocity jump is represented by its pressure-equivalent magnitude.
     vjump=pc_trunc(pc_abs(vi-vj)*aq_bulk(i),1000*aq_speed(i));
@@ -131,18 +159,55 @@ aq_step(dt:I) =
             wx=ar_set(1,ar_meta(1)+ar_meta(12)); wy=ar_set(2,ar_meta(2)+ar_meta(13));
             time=ar_set(0,ar_meta(0)+dt); saved=ar_set(9,dt); 0)))))
 aq_total(k:I) = fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 ? true -> ar_read(i,k) | false -> 0))
-# Adapt from measured pressure/velocity variation after the completed step.
-# Never merge distinct density, velocity or compression states. A split that
-# would exhaust the 1us native temporal lattice stays explicitly unresolved.
+# Precision is the existing physical-state lattice, not a user accuracy knob.
+# The pressure quantum comes from one nL compression or one um/s velocity.
+aq_quantum(i:I) =
+  bulk=aq_bulk(i); vol=ar_volume(i); speed=aq_speed(i);
+  ar_max(1,ar_max((bulk*1000+vol-1)//vol,(bulk+1000*speed-1)//(1000*speed)))
+aq_crossing(i:I) =
+  side=ar_max(ar_read(i,2)-ar_read(i,1),ar_read(i,4)-ar_read(i,3));
+  speed=aq_speed(i); (side+speed-1)//speed
+# Parent re-split must reconstruct each child within one represented quantum.
+# Extensive mass, both momenta and compression volume are still summed exactly.
+aq_child_fit(ci:I,cj:I) =
+  mx=ar_read(ci,7)+ar_read(cj,7); my=ar_read(ci,11)+ar_read(cj,11); dv=ar_read(ci,12)+ar_read(cj,12);
+  limit=ar_max(1,ar_min(ar_read(ci,6),ar_read(cj,6))//1000);
+  pc_abs(ar_read(ci,7)-pc_trunc(mx,2))<=limit and
+  pc_abs(ar_read(cj,7)-(mx-pc_trunc(mx,2)))<=limit and
+  pc_abs(ar_read(ci,11)-pc_trunc(my,2))<=limit and
+  pc_abs(ar_read(cj,11)-(my-pc_trunc(my,2)))<=limit and
+  pc_abs(ar_read(ci,12)-pc_trunc(dv,2))<=1 and
+  pc_abs(ar_read(cj,12)-(dv-pc_trunc(dv,2)))<=1
+aq_quiet_fit(i:I) =
+  ci=ar_read(i,9); cj=ci+1;
+  ar_children_match(i) ? true -> (
+    dv=ar_read(ci,12)+ar_read(cj,12); parentp=aq_pressure(i,dv);
+    aq_child_fit(ci,cj) and aq_valid(i,dv) and
+    ar_read(ci,8)<=aq_quantum(ci) and ar_read(cj,8)<=aq_quantum(cj) and
+    pc_abs(aq_pressure(ci,ar_read(ci,12))-parentp)<=aq_quantum(ci) and
+    pc_abs(aq_pressure(cj,ar_read(cj,12))-parentp)<=aq_quantum(cj)
+  ) | false -> false
+aq_coarsen(i:I) =
+  ar_read(i,0)!=2 ? true -> 0 | false -> (
+    exact=ar_merge(i);
+    exact==1 ? true -> 1 | false -> (
+      not aq_quiet_fit(i) ? true -> (reset=ar_write(i,17,0); 0) | false -> (
+        since=ar_read(i,17); now=ar_meta(0)+1;
+        since==0 ? true -> (start=ar_write(i,17,now); 0) | false -> (
+          now-since<aq_crossing(i) ? true -> 0 | false -> (
+            crossing=aq_crossing(i); joined=ar_join(i);
+            delay=ar_write(i,9,ar_meta(0)+crossing); joined)))))
 aq_best() = fold(0,0..ar_meta(4)-1,(best,i) -> (
-  valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i) and aq_local_dt(i)>=2;
-  valid ? true -> (
+  valid=ar_read(i,0)==1 and ar_can_split(i) and aq_local_dt(i)>=2;
+  candidate=valid ? true -> (
+    quantum=aq_quantum(i);
+    ar_read(i,8)>2*quantum and (ar_meta(0)>=ar_read(i,9) or ar_read(i,8)>4*quantum)
+  ) | false -> false;
+  candidate ? true -> (
     best==0 ? true -> i+1 | false -> (ar_read(i,8)>ar_read(best-1,8) ? true -> i+1 | false -> best)
   ) | false -> best))
 aq_adapt(batch:I) =
   batch<0 or batch>5000 ? true -> -1 | false -> (
-    clear=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==2 ? true -> ar_write(i,8,0) | false -> 0);
-    merged=fold(1,0..31,(more,k) -> more>0 ? true -> ar_merge_pass() | false -> 0);
     refined=fold(1,0..batch-1,(more,k) -> (
       more==0 or ar_count()>=ar_cap() ? true -> 0 | false -> (
         best=aq_best(); best==0 ? true -> 0 | false -> (
@@ -150,8 +215,13 @@ aq_adapt(batch:I) =
           changed==1 ? true -> (
             ci=ar_read(i,9); a=ar_write(ci,8,variation); b=ar_write(ci+1,8,variation); 1
           ) | false -> 0))));
+    clear=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==2 ? true -> ar_write(i,8,0) | false -> 0);
+    # Descending traversal usually exposes quiet parents in the same pass.
+    limit=ar_meta(4);
+    merged=fold(0,0..limit-1,(sum,k) -> sum+aq_coarsen(limit-1-k));
+    saved=ar_set(14,merged); accumulated=ar_set(15,ar_meta(15)+merged);
     unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 ? true -> 1 | false -> 0));
-    saved=ar_set(6,unresolved); ar_count())
+    counted=ar_set(6,unresolved); ar_count())
 # Touch supplies one external velocity impulse to a localized material region.
 # Refining the source support occurs before applying the impulse. It is an
 # explicit imposed initial condition; it is not boat drag or a derived force.
