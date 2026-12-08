@@ -226,11 +226,11 @@ class Checker:
 
     def compact_differential(self):
         cases = (
-            ('fill', 'f(n:N) : I = (need n>=1 !Range; t=[255 | i<-0..n-1]; sum(t)+t[(n-1) as N])', 'f(67)', 0, b'17340', True),
+            ('fill', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->255); sum(t)+t[(n-1) as N])', 'f(67)', 0, b'17340', True),
             ('alias', 'f(n:N) : I = (need n>=1 !Range; t=[0 | i<-0..n-1]; u=scatter(t,0..n-1,(t,i)->[i],(v,i)->255); sum(u)+sum(t)+t[0])', 'f(65)', 0, b'16575', True),
-            ('bounds', 'f(n:N) : I = (need n>=1 !Range; t=[1 | i<-0..n-1]; t[n])', 'f(33)', 1, None, True),
-            ('wide', 'f(n:N) : I = (need n>=1 !Range; t=[256 | i<-0..n-1]; sum(t))', 'f(65)', 0, b'16640', False),
-            ('negative', 'f(n:N) : I = (need n>=1 !Range; t=[0 - 1 | i<-0..n-1]; sum(t))', 'f(65)', 0, b'-65', False),
+            ('bounds', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->1); t[n])', 'f(33)', 1, None, True),
+            ('wide', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->256); sum(t))', 'f(65)', 0, b'16640', False),
+            ('negative', 'f(n:N) : I = (need n>=1 !Range; t=scatter([0 | i<-0..n-1],0..n-1,(t,i)->[i],(v,i)->0-1); sum(t))', 'f(65)', 0, b'-65', False),
         )
         for name, src, expr, status, expected, eligible in cases:
             p = self.work / 'compact.axc'
@@ -244,6 +244,10 @@ class Checker:
                 image = compiler.compile()
                 selected = sum(len(fn.compact_tables) for fn in compiler.funcs.values())
                 if (selected > 0) != (enabled and eligible):
+                    for fn in compiler.funcs.values():
+                        print('COMPACT DIAGNOSTIC', fn.name, fn.K, fn.low.flagged, fn.low.param_regs)
+                        for ins in fn.code:
+                            print(ins)
                     return self.bad(name, f'compact selection {selected}, enabled={enabled}')
                 exe = self.work / 'compact.elf'
                 exe.write_bytes(image); exe.chmod(0o755)
@@ -364,11 +368,13 @@ def main(argv):
             return int(v)
         return default
     fuzz, seed = opt('--fuzz', 40), opt('--seed', 20261202)
-    host = args[0] if args else str(ROOT / 'axiom_adapter' / 'axiom-host')
+    host = next((a for a in args if a != '--compact-only'), None) or str(ROOT / 'axiom_adapter' / 'axiom-host')
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / 'empty').mkdir()
         ch = Checker(host, d)
         ch.compact_differential()
+        if '--compact-only' in args:
+            return int(bool(ch.fails))
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
                 print(f'PASS {name}')

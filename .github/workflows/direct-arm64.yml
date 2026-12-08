@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native:
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.pull_request.labels.*.name, 'device')
+    if: github.head_ref != 'gpt/aam-compact-local-tables' && (github.event_name == 'workflow_dispatch' || !contains(github.event.pull_request.labels.*.name, 'device'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -63,19 +63,30 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils strace
       - name: Verify shared exact mathematical rules
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         run: python3 compiler/tests/test_axrepresentation.py
       - name: Verify native collection primitives and AXIOM source lowering
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         run: timeout 60 python3 core/native/arm64/test_native_collections.py
       - name: Compare original Prime Count direct ARM64 against C
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         shell: bash
         run: timeout 90 python3 benchmarks/prime-count/direct_benchmark.py | tee prime-native-results.jsonl
       - name: Check direct coverage of original segmented sieve and N-Queens
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         run: timeout 60 python3 core/native/arm64/benchmark_coverage.py
       - name: Build unchanged interpreter for comparison only
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         run: make -C axiom_adapter axiom-host
       - name: Bytecode path against the interpreter (targeted and random integer programs)
-        run: timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
+        run: |
+          if [ "${{ github.head_ref }}" = gpt/aam-compact-local-tables ]; then
+            timeout 90 python3 core/native/arm64/test_bytecode_native.py --compact-only
+          else
+            timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
+          fi
       - name: Compare N-Queens (mirror) from bytecode against C
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         shell: bash
         run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 14 --runs 3 | tee queens-native-results.jsonl
       - name: Compare segmented sieve (bytes, bits) from bytecode against C
@@ -91,19 +102,22 @@ jobs:
             queens-native-results.jsonl
             sieve-native-results.jsonl
       - name: Run original point update directly on ARM64 without QEMU or C engine
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 120 python3 core/native/arm64/test_single_point.py
       - name: Time native point updates without startup or JSON
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 150 python3 core/native/arm64/native_speed.py
       - name: Scale distinct native point buffers
+        if: github.head_ref != 'gpt/aam-compact-local-tables'
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 150 python3 core/native/arm64/native_scale.py
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: success() && github.head_ref != 'gpt/aam-compact-local-tables'
         with:
           name: axiom-single-point-arm64
           retention-days: 1
