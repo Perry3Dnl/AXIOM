@@ -8,7 +8,7 @@ qindex(n:N, root:N, count:N, v:N) : N =
 # S_p(v) counts integers 2..v surviving removal of composites whose least
 # prime factor is <= p. Descending v preserves the previous-stage S(v/p).
 # A prime is recognized by S(p)>S(p-1); subtract S(v/p)-S(p-1).
-export prime_count(n:N) : N !Range !Div0 !Oob =
+export prime_count(n:N) : N !Range !Oob =
   n < 2 ? true -> 0 | false -> (
     root = isqrt(n);
     need root>=1 !Range;
@@ -16,13 +16,13 @@ export prime_count(n:N) : N !Range !Div0 !Oob =
     count = high+root;
     vs = [i<high ? true -> (need i+1>=1 !Range; n//(i+1)) | false -> count-i | i <- 0..count-1];
     initial = [v-1 | v <- vs];
-    totals = fold(initial, 2..root, (s,p) -> (
+    flags = scatter([1 | i<-0..root],2..isqrt(root),
+      (t,p) -> (need p>=2 !Range; t[p as N] == 1 ? true -> p*p..root by p | false -> []),
+      (v,p) -> 0);
+    primes = [p | p<-2..root, flags[p as N]==1];
+    totals = fold(initial, primes, (s,p) -> (
       need p>=2 !Range;
       prev = s[qindex(n,root,count,(p-1) as N)];
-      s[qindex(n,root,count,p as N)] > prev ?
-        true -> (limit = p*p > root ? true -> n//(p*p) | false -> count-p*p+1;
-          scatter(s, 0..limit-1,
-          (t,j) -> [j],
-          (old,j) -> old - (s[qindex(n,root,count,(vs[j as N]//p) as N)]-prev)))
-        | false -> s));
+      limit = p*p > root ? true -> n//(p*p) | false -> count-p*p+1;
+      [j < limit ? true -> s[j as N] - (s[qindex(n,root,count,(vs[j as N]//p) as N)]-prev) | false -> s[j as N] | j <- 0..count-1]));
     totals[0] as N)
