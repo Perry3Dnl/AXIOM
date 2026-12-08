@@ -147,3 +147,14 @@ def constant_reduction(operation: str, count: int, value: int) -> int:
     if operation == "sum":
         return count * value
     raise ValueError("unsupported constant reduction")
+
+
+def local_table_payload_bytes(bounds):
+    """Choose a byte payload for a proven unsigned byte interval, else words.
+
+    This is a conservative realization choice, not a language width limit.
+    Callers must separately prove that representation does not escape.
+    """
+    if bounds is not None and integer_shape(*bounds).fits(8, False):
+        return 1
+    return 8

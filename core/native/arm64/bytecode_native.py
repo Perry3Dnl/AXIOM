@@ -219,6 +219,58 @@ def msub(c, d, n, m, a):       # d = a - n*m
     c.emit(0x9B008000 | (m << 16) | (a << 10) | (n << 5) | d)
 
 
+from axrepresentation import local_table_payload_bytes
+
+
+def compact_local_tables(code, kinds, params, flagged, resume):
+    """Closed local table classes, with every stored value a proven byte literal.
+
+    Analyze lowered code, including ownership instructions. No table crosses a
+    call, return, record, closure, or pushed frame. Mixed/unknown definitions
+    reject the whole connected class. This permits ordinary reference counting
+    and copy-on-write using the same physical-word allocator.
+    """
+    if resume or any(i.name in ('FPUSH', 'FPOP', 'CALLR') for i in code):
+        return set()
+    tables = {r for r, k in kinds.items() if isinstance(r, int) and k == F.TAB}
+    parent = {r:r for r in tables}
+    def root(r):
+        while parent[r] != r:
+            r = parent[r]
+        return r
+    for i in code:
+        if i.name in ('MOVE', 'PUSH', 'SETX') and i.a[0] in tables and i.a[1] in tables:
+            parent[root(i.a[0])] = root(i.a[1])
+    bad = set(params) | set(flagged)
+    literals = {}
+    counts = {}
+    for i in code:
+        for d in L.defs(i):
+            counts[d] = counts.get(d, 0) + 1
+        if i.name == 'LINT':
+            literals[i.a[0]] = i.a[1]
+    def byte(r):
+        v = literals.get(r)
+        return (r not in params and r not in flagged and counts.get(r) == 1
+                and v is not None and local_table_payload_bytes((v,v)) == 1)
+    for i in code:
+        n,a=i.name,i.a
+        touched = (set(L.reads(i)) | set(L.defs(i))) & tables
+        allowed = set()
+        if n == 'SEQ' and a[0] in tables and len(a[1]) <= 4096 and all(byte(v) for v in a[1]):
+            allowed = {a[0]}
+        elif n in ('MOVE','PUSH','SETX') and a[0] in tables and a[1] in tables:
+            if n == 'MOVE' or byte(a[2] if n == 'PUSH' else a[3]):
+                allowed = {a[0],a[1]}
+        elif n in ('LEN','IDX','IDXU'):
+            allowed = {a[1]}
+        elif n in ('IDXC','REF','UNREF'):
+            allowed = {a[0]}
+        bad |= touched - allowed
+    excluded = {root(r) for r in bad & tables}
+    return {r for r in tables if root(r) not in excluded}
+
+
 class Function:
     """One native function: its code after inlining and cleanup (lowering.py), its slots, their homes
     (a machine register or a stack word) and its frame."""
@@ -244,6 +296,7 @@ class Function:
         self.code = low.code
         kinds = {r: k for r, k in low.K.items() if isinstance(r, int)}
         self.K = kinds
+        self.compact_tables = compact_local_tables(self.code, kinds, low.param_regs, low.flagged, low.resume)
         # Slots: every register's machine values, in order.
         self.slots, n = {}, 0
         for r in sorted(kinds):
@@ -378,9 +431,10 @@ def kinds_of(f):
 
 
 class Compiler:
-    def __init__(self, data, library=None):
+    def __init__(self, data, library=None, compact_tables=True):
         """library: the names of the functions a host calls (an app's ui_* entries); None: a program
         run from its main."""
+        self.compact_tables = compact_tables
         funcs, consts, annex = F.decode(data, chars=True)
         self.consts = consts
         self.names = annex.get('names') or []
@@ -500,6 +554,8 @@ class Compiler:
         lent = lambda i: borrow.get(i, frozenset())
         for i in todo:
             self.funcs[i].setup(lent)
+            if not self.compact_tables:
+                self.funcs[i].compact_tables.clear()
         goff = LIMIT
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
@@ -1422,12 +1478,18 @@ class Compiler:
         class and the old one is freed."""
         c, S, K = self.c, fn.slots, fn.K
         need(K[a[0]] in (F.TAB, F.STK) and (n == 'SEQ' or K[a[0]] == F.TAB), 'table result required')
+        compact = a[0] in fn.compact_tables
         if n == 'SEQ':
             count = len(a[1])
-            self.alloc(10, count)
+            self.alloc(10, (count + 7) // 8 if compact else count)
+            if compact:
+                c.mov(10, count)
             c.stur(10, -16, 16)
             for i, r in enumerate(a[1]):
-                c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
+                if compact:
+                    c.emit(0x39000000 | (i << 10) | (16 << 5) | self.src(fn, S[r][0], 9))
+                else:
+                    c.str_(self.src(fn, S[r][0], 9), 8 * i, base=16)
             self.commit(fn, S[a[0]][0], 16)
             if K[a[0]] == F.STK:
                 self.commit(fn, S[a[0]][1], 10)
@@ -1445,7 +1507,11 @@ class Compiler:
                 c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
             c.mark(label + 'here')
         else:
+            if compact:
+                c.mov(14, MAX_RANGE); c.cmp(13, 14); c.branch('beyond', 'cond', HS)
             c.ldur(14, -8, 12)
+            if compact:
+                c.emit(0xD3400000 | (61 << 16) | (60 << 10) | (14 << 5) | 14) # lsl x14, x14, #3
             if not safe:
                 c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
             c.cmp(13, 14); c.branch(label + 'copy', 'cond', HS)               # full
@@ -1453,7 +1519,7 @@ class Compiler:
             c.mark(label + 'here')
             c.immediate(13, 11, 1); c.stur(13, -16, 12)
         value = self.src(fn, S[a[2 if n == 'PUSH' else 3]][0], 9)
-        c.emit(0xF8207800 | (11 << 16) | (12 << 5) | value)                  # str v, [p, i, lsl #3]
+        c.emit((0x38206800 if compact else 0xF8207800) | (11 << 16) | (12 << 5) | value)                  # str v, [p, i, lsl #3]
         self.commit(fn, S[a[0]][0], 12)
         c.branch(label + 'done')
         # a copy: a new object (the next size class when full), the cells, then the old reference goes
@@ -1463,6 +1529,9 @@ class Compiler:
             c.immediate(10, 13, 1)
         else:
             c.mov_r(10, 13)
+        if compact:
+            c.immediate(10, 10, 7)
+            c.emit(0xD340FC00 | (3 << 16) | (10 << 5) | 10) # lsr x10, x10, #3
         self.alloc(10)
         c.stur(13, -16, 16)
         c.mov_r(14, 12)                                                    # the original
@@ -1470,7 +1539,18 @@ class Compiler:
         c.mov_r(17, 12)
         c.mov_r(12, 16)                                                    # the copy
         c.mov_r(16, 13)
-        self.copy_cells(15, 17, 16, carry=9)
+        if compact:
+            # Copy only initialized logical bytes, not capacity or padding.
+            L_ = self.label('byte-copy')
+            c.branch(L_ + 'done', 'zero', 16)
+            c.mark(L_ + 'loop')
+            c.emit(0x38401400 | (17 << 5) | 9) # ldrb w9, [x17], #1
+            c.emit(0x38001400 | (15 << 5) | 9) # strb w9, [x15], #1
+            c.emit(0xF1000400 | (16 << 5) | 16)
+            c.branch(L_ + 'loop', 'cond', NE)
+            c.mark(L_ + 'done')
+        else:
+            self.copy_cells(15, 17, 16, carry=9)
         self.drop(14)
         if n == 'PUSH':
             c.mov_r(11, 13)
@@ -1547,7 +1627,7 @@ class Compiler:
                 if check:
                     c.ldur(13, -16, p)
                     c.cmp(i, 13); c.branch('fail', 'cond', HS)
-                c.emit(0xF8607800 | (i << 16) | (p << 5) | d)          # ldr d, [p, i, lsl #3]
+                c.emit((0x38606800 if a[1] in fn.compact_tables else 0xF8607800) | (i << 16) | (p << 5) | d)
                 self.commit(fn, S[a[0]][0], d)
                 return
             need(K[a[1]] in (F.STK, F.RNG), f'{fn.name}: index into {F.show(K[a[1]])}')
@@ -1893,8 +1973,8 @@ def dynamic_elf(code, data, host):
     return image.ljust(rw_off, b'\0') + rw
 
 
-def compile_program(data):
-    return Compiler(data).compile()
+def compile_program(data, compact_tables=True):
+    return Compiler(data, compact_tables=compact_tables).compile()
 
 
 def main():
