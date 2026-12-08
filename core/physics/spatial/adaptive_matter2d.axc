@@ -17,7 +17,7 @@ ar_volume(i:I) = (ar_read(i,2)-ar_read(i,1))*(ar_read(i,4)-ar_read(i,3))
 ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),pc_trunc(y-1000000,500),101325)
 ar_box(i:I,l:I,r:I,b:I,t:I,mat:I) =
   a=ar_write(i,1,l); c=ar_write(i,2,r); d=ar_write(i,3,b); e=ar_write(i,4,t);
-  f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0);
+  f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0); cache=ar_write(i,10,0);
   zero=fold(0,11..17,(_,k) -> ar_write(i,k,0));
   ar_write(i,0,1)
 ar_state(i:I,mass:I,mom:I) =
@@ -58,7 +58,7 @@ ar_split(i:I) =
         py=ar_read(i,11); dv=ar_read(i,12);
         y1=ar_write(ci,11,pc_trunc(py,2)); y2=ar_write(ci+1,11,py-pc_trunc(py,2));
         v1=ar_write(ci,12,pc_trunc(dv,2)); v2=ar_write(ci+1,12,dv-pc_trunc(dv,2));
-        j=ar_write(i,9,ci); k=ar_write(i,0,2); ar_set(5,ar_count()+1);
+        quiet=ar_write(i,17,0); j=ar_write(i,9,ci); k=ar_write(i,0,2); ar_set(5,ar_count()+1);
         1)))
 # Exact signed cross-product equality; no lossy velocity comparison.
 ar_ratio_equal(a:I,b:I,c:I,d:I) =
@@ -76,18 +76,34 @@ ar_pristine(i:I,ci:I) =
   ar_read(ci,7)==pc_trunc(ar_read(i,7),2) and ar_read(ci+1,7)==ar_read(i,7)-pc_trunc(ar_read(i,7),2) and
   ar_read(ci,11)==pc_trunc(ar_read(i,11),2) and ar_read(ci+1,11)==ar_read(i,11)-pc_trunc(ar_read(i,11),2) and
   ar_read(ci,12)==pc_trunc(ar_read(i,12),2) and ar_read(ci+1,12)==ar_read(i,12)-pc_trunc(ar_read(i,12),2)
+# Join only actual siblings with the original material, mass partition and
+# geometry. The acoustic coarsener separately certifies represented variation.
+ar_children_match(i:I) =
+  ci=ar_read(i,9); cj=ci+1;
+  ar_read(ci,0)!=1 or ar_read(cj,0)!=1 or ar_read(ci,5)!=ar_read(i,5) or ar_read(cj,5)!=ar_read(i,5) ? true -> false | false -> (
+  pl=ar_read(i,1); pr=ar_read(i,2); pb=ar_read(i,3); pt=ar_read(i,4);
+  mx=(pl+pr)//2; my=(pb+pt)//2;
+  xsplit=ar_read(ci,1)==pl and ar_read(ci,2)==mx and ar_read(cj,1)==mx and ar_read(cj,2)==pr and
+    ar_read(ci,3)==pb and ar_read(ci,4)==pt and ar_read(cj,3)==pb and ar_read(cj,4)==pt;
+  ysplit=ar_read(ci,1)==pl and ar_read(ci,2)==pr and ar_read(cj,1)==pl and ar_read(cj,2)==pr and
+    ar_read(ci,3)==pb and ar_read(ci,4)==my and ar_read(cj,3)==my and ar_read(cj,4)==pt;
+  ar_read(ci,6)==ar_read(i,6)//2 and ar_read(cj,6)==ar_read(i,6)-ar_read(i,6)//2 and (xsplit or ysplit))
+ar_join(i:I) =
+  ar_read(i,0)!=2 or not ar_children_match(i) ? true -> 0 | false -> (
+    ci=ar_read(i,9); cj=ci+1;
+    a=ar_state(i,ar_read(ci,6)+ar_read(cj,6),ar_read(ci,7)+ar_read(cj,7));
+    py=ar_write(i,11,ar_read(ci,11)+ar_read(cj,11));
+    dv=ar_write(i,12,ar_read(ci,12)+ar_read(cj,12));
+    variation=ar_write(i,8,ar_max(ar_read(ci,8),ar_read(cj,8)));
+    b=ar_write(ci,0,0); c=ar_write(cj,0,0);
+    d=ar_write(ci,10,ar_meta(7)); e=ar_set(7,ci+1);
+    g=ar_write(i,0,1); reset=ar_write(i,9,0); quiet=ar_write(i,17,0); ar_set(5,ar_count()-1);
+    1)
 ar_merge(i:I) =
   ar_read(i,0)!=2 or ar_read(i,8)!=0 ? true -> 0 | false -> (
     ci=ar_read(i,9); cj=ci+1;
-    ar_read(ci,0)==1 and ar_read(cj,0)==1 and ar_read(ci,8)==0 and ar_read(cj,8)==0 and (ar_compatible(ci,cj) or ar_pristine(i,ci)) ? true -> (
-      a=ar_state(i,ar_read(ci,6)+ar_read(cj,6),ar_read(ci,7)+ar_read(cj,7));
-      py=ar_write(i,11,ar_read(ci,11)+ar_read(cj,11));
-      dv=ar_write(i,12,ar_read(ci,12)+ar_read(cj,12));
-      b=ar_write(ci,0,0); c=ar_write(cj,0,0);
-      d=ar_write(ci,10,ar_meta(7)); e=ar_set(7,ci+1);
-      g=ar_write(i,0,1); ar_set(5,ar_count()-1);
-      1
-    ) | false -> 0)
+    ar_read(ci,0)==1 and ar_read(cj,0)==1 and ar_read(ci,8)==0 and ar_read(cj,8)==0 and
+    (ar_compatible(ci,cj) or ar_pristine(i,ci)) ? true -> ar_join(i) | false -> 0)
 # Local prescribed residual acceleration fixture, L1 distance.
 # Exact range on a rectangle, including interior peak. No physical drag claim.
 ar_min(a:I,b:I) = a<b ? true -> a | false -> b

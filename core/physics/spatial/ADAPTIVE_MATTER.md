@@ -21,16 +21,18 @@ The equations represented are `rho du/dt = -grad(p)` and
 1. Validate the represented state and cache each region's pressure once.
 2. Discover shared faces by pruning the existing subdivision trees, including
    partially overlapping faces between coarse and fine neighbors.
-3. Evaluate one pressure traction per face. Apply equal/opposite impulses to
-   the two neighbors. Book the opposite of every wall impulse to the container.
+3. Evaluate one pressure traction per face. At water/air boundaries, solve the
+   frozen linear acoustic interface with both materials' impedances and normal
+   velocities. Apply equal/opposite impulses to the two neighbors. Book the
+   opposite of every wall impulse to the container.
 4. Calculate trial velocities, then one shared volume flux per face. Add that
    volume to one region and subtract it from the other.
 5. Validate every trial state before committing momenta, compression volumes,
    container impulses or simulation time. A rejected step can alter scratch and
    variation diagnostics but leaves that physical state unchanged.
-6. Refine the largest represented pressure/velocity variation within the count
-   and scheduling budgets. Coarsen only compatible states or an unchanged split
-   with a certificate that reconstructs its original parent.
+6. Refine resolvable pressure/velocity variation within the count and scheduling
+   budgets. Recombine exact compatible states immediately; recombine quiet
+   near-uniform states only under the precision and timing contract below.
 
 Symplectic Euler advances momentum before compression. The timestep bound is
 `min(region side)/(4 × upper acoustic speed)`, also limited to 1,000us. The
@@ -95,7 +97,9 @@ emitted ARM64 instructions via `make -C tools/check native`. Coverage includes:
 - Exact reciprocal face impulse, six coarse/fine faces in a predetermined scene,
   hydrostatic equilibrium, wave evolution, container momentum balance, rejected
   timestep/state transactions and refusal of lossy recombination.
-- Sixty actual phone callbacks including touch, motion and release.
+- Sixty actual phone callbacks including touch, motion and release, with five
+  calls to the shared production physical update per test callback (300 physical
+  updates). The previously failing interaction occurred at update 225.
 - A 256-region homogeneous standing-wave fixture: 100Pa initial cosine pressure,
   rho=998kg/m³, K=2.2GPa, reflecting 2m box, 600us evolution, comparison against
   `p(x,t)=100 cos(pi x/2) cos(sqrt(K/rho) pi t/2)` with 5Pa tolerance.
@@ -116,3 +120,53 @@ The Android AArch64 shared library compiles directly; its dynamic dependencies
 are libandroid, liblog and libdl. Physical device execution and a newly signed APK
 are not established by these local checks. Persistent signing remains governed
 by `ui/apps/physical-scene/SIGNING.md`.
+
+## Water/air transmission and quiet recombination
+
+Build21's E1 was reproduced on the actual callback composition at frame225.
+The mixed boundary previously used a central arithmetic pressure average and
+then a trial velocity average. It now uses the linear acoustic interface state:
+
+- `u* = (ZL uL + ZR uR + pL - pR)/(ZL + ZR)`
+- `p* = (ZR pL + ZL pR + ZL ZR (uL-uR))/(ZL + ZR)`
+
+Here the formula uses coherent SI units; the native implementation converts
+mPa, micrometres/s and milli-Rayl explicitly. Both transmitted values use the
+same frozen input state. Each material's `Z=sqrt(rho K)` is selected by exact
+wide-product comparisons and rounded down to 0.001Rayl, then cached until a
+split or merge changes the leaf. The rounded CFL speed is **not** substituted
+into the force law. Impedances outside the native realization are rejected.
+Same-material faces retain the existing symplectic central scheme. No physical
+material constant, strain limit or positive-pressure check was relaxed.
+
+The native interface fixture checks a 1000Pa stationary water disturbance
+transmits below 1Pa into air, reciprocal impulses/volume flux, common-state
+preservation and the contribution from relative normal velocity.
+
+Recombination formerly required exact ratios, so rounding remnants could keep
+quiet cells split indefinitely. It now certifies a parent representation whose
+re-split differs from either child by at most **one nL** in compression and
+**one micrometre/s** in each momentum-derived velocity. Pressure differences
+must fit the corresponding represented pressure quantum, and recorded neighbor
+variation must also be quiet. Only sibling regions with unchanged tiling,
+material and original mass partition qualify. The sums of mass, volume,
+compression volume and both momenta are preserved exactly. This is a declared
+coarsening error at the existing state lattice; it is not exact preservation of
+sub-lattice spatial variation or its kinetic/compression energy.
+
+A qualifying pair stays quiet for one parent acoustic crossing time, measured
+in **simulated time**. Any resolvable disturbance restarts this interval. A
+crossing-time refinement cooldown plus one/two-quantum merge/refine hysteresis
+prevents numerical chatter; a disturbance larger than four quanta bypasses the
+cooldown. No age-only merge, velocity zeroing, force gain, artificial damping or
+user accuracy control is introduced. Uniformly translating regions can combine
+when their internal variation is sufficiently small.
+
+The independent AXIOM quiet-region fixture evolves the real physical kernel
+until recombination and verifies exact extensive balances. It also checks that
+age cannot erase fast relative motion, strong disturbances refine again, and a
+material/geometry mismatch cannot be merged. The dashboard's MERGES row counts
+completed recombinations. Leaf acoustic speed and impedance reuse the existing
+node slots10/17; a branch uses slot17 as its quiet-since timestamp. Allocation
+and the 5000-droplet cap are unchanged. Physical viscosity/thermalization and
+nonlinear free-surface motion remain outside this acoustic model.

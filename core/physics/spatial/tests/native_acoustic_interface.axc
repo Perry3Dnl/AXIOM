@@ -1,0 +1,18 @@
+# Independent physical bounds for water/air acoustic transmission.
+# A 1000Pa stationary water perturbation transmits below 1Pa into air;
+# arithmetic pressure averaging would incorrectly apply 500Pa.
+native_test() =
+  init=ar_init(); a=aq_prepare(0); b=aq_prepare(1);
+  water=ar_write(0,13,1000000); air=ar_write(1,13,0);
+  p=aq_interface_pressure(0,1,1); v=aq_interface_velocity(0,1,1);
+  force=aq_face(0,1,1,2000000,0,10); flow=aq_face(0,1,1,2000000,1,10);
+  reciprocal=ar_read(0,15)+ar_read(1,15)==0 and ar_read(0,16)+ar_read(1,16)==0;
+  transmitted=p>0 and p<1000 and v>0 and v<1000;
+  # Common pressure and normal velocity must be transmitted unchanged.
+  p0=ar_write(0,13,10000); p1=ar_write(1,13,10000);
+  y0=ar_write(0,11,ar_read(0,6)); y1=ar_write(1,11,ar_read(1,6));
+  equal=aq_interface_pressure(0,1,1)==10000 and aq_interface_velocity(0,1,1)==1000;
+  # Counter-propagating velocity contributes to traction, unlike a static average.
+  zero0=ar_write(0,13,0); zero1=ar_write(1,13,0); stopped=ar_write(1,11,0);
+  dynamic=aq_interface_pressure(0,1,1)>0;
+  reciprocal and transmitted and equal and dynamic ? true -> 0 | false -> 1

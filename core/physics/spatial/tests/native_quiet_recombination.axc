@@ -1,0 +1,34 @@
+# Quiet timing is simulated physical time. No force or velocity is damped here.
+qc_pair(i:I,velocity:I,dv:I) =
+  ci=ar_read(i,9); cj=ci+1;
+  px=pc_trunc(ar_read(ci,6)*velocity,1000);
+  a=ar_write(ci,7,px); b=ar_write(cj,7,0-px);
+  c=ar_write(ci,12,dv); ar_write(cj,12,0-dv)
+native_test() =
+  init=ar_init(); mass=ar_total_mass(); divided=ar_split(0); ci=ar_read(0,9);
+  # Age alone cannot erase resolvable internal motion.
+  fast=qc_pair(0,1000,0); aged=ar_set(0,10000000); held=aq_adapt(0);
+  retained=held==3 and ar_read(0,17)==0;
+  # Quiet sub-lattice differences are conservatively combined after one crossing.
+  slow=ar_write(ci,7,ar_read(ci,6)//2000); opposite=ar_write(ci+1,7,0-ar_read(ci,7));
+  volumea=ar_write(ci,12,1); volumeb=ar_write(ci+1,12,-1);
+  clock=ar_set(0,0); started=aq_adapt(0); crossing=aq_crossing(0);
+  # Advance the actual physical kernel; no clock jump or zeroing of motion.
+  evolved=fold(0,0..crossing//100-1,(bad,k) -> (
+    result=aq_step(100); adapted=aq_adapt(0); bad+(result==0 ? true -> 0 | false -> 1)));
+  tooearly=aq_step(crossing-1-ar_meta(0)); waiting=aq_adapt(0);
+  ready=aq_step(1); mx=aq_total(7); my=aq_total(11); dv=aq_total(12);
+  combined=aq_adapt(0);
+  conserved=ar_total_mass()==mass and ar_total_volume()==6000000000000 and aq_total(7)==mx and aq_total(11)==my and aq_total(12)==dv and
+    mx+ar_meta(1)==0 and my+ar_meta(2)==0;
+  # Cooldown prevents immediate merge/split oscillation; strong disturbance can refine.
+  small=ar_write(0,8,2*aq_quantum(0)); stable=aq_adapt(1);
+  large=ar_write(0,8,4*aq_quantum(0)+1); active=aq_adapt(1);
+  # Changing a child's material or geometry can never be hidden by coarsening.
+  next=ar_read(0,9); material=ar_write(next+1,5,0); cannot=ar_join(0);
+  retained and evolved==0 and tooearly==0 and ready==0 and started==3 and waiting==3 and combined==2 and conserved and stable==2 and active==3 and cannot==0 and ar_count()<=5000 ? true -> 0 | false -> (
+    not retained ? true -> 1 | false -> (
+    started!=3 or waiting!=3 ? true -> 2 | false -> (
+    combined!=2 ? true -> 3 | false -> (
+    not conserved ? true -> 4 | false -> (
+    stable!=2 or active!=3 ? true -> 5 | false -> 6)))))

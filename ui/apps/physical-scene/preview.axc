@@ -138,6 +138,7 @@ pv_char(label:I,i:I) =
     159 -> 84 |
     160 -> 85 |
     161 -> 83 |
+    168 -> 77 | 169 -> 69 | 170 -> 82 | 171 -> 71 | 172 -> 69 | 173 -> 83 |
     _ -> 32
 pv_label(label:I,x:I,y:I) =
   fold(0,0..11,(_,i) -> letter(pv_char(label,i),x+i*12,y,2,4294967295))
@@ -147,12 +148,17 @@ pv_num(v:I,x:I,y:I) =
     left//10))
 pv_row(label:I,v:I,y:I) =
   a=pv_label(label,12,y); pv_num(v,220,y)
-ui_frame() =
-  started=native_us();
+# Shared production update, also called directly by the long-running native
+# interaction check between rendered callbacks. No parallel test-only solver.
+pv_step() =
   dt=aq_dt();
   advanced=native_get(25)==0 ? true -> aq_step(dt) | false -> native_get(25);
   status=native_set(25,advanced);
   changed=advanced==0 ? true -> aq_adapt(8) | false -> ar_count();
+  advanced
+ui_frame() =
+  started=native_us();
+  advanced=pv_step();
   solved=native_us();
   bg=native_clear(pv_rgb(18,30,48));
   points=fold(0,0..ar_meta(4)-1,(_,i) -> pv_draw(i));
@@ -163,6 +169,7 @@ ui_frame() =
   g=pv_row(6,native_get(13),192); h=pv_row(7,ar_pressure(0,0),222);
   j=pv_row(8,ar_pressure(1,3000000),252); k=pv_row(9,ar_meta(0),282);
   l=pv_row(12,ar_meta(9),322); q=pv_row(13,pc_abs(native_get(25)),352);
+  merges=pv_row(14,ar_meta(15),382);
   button=native_fill(6,476,550,30,pv_rgb(43,83,111));
   reset=pv_label(10,16,484); title=pv_label(11,586,8);
   native_set(24,native_get(24)+1)
