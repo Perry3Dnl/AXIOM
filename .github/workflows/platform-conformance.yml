@@ -1,0 +1,104 @@
+name: Shared native platform conformance
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - conformance/platform.axc
+      - conformance/.gitattributes
+      - conformance/run_conformance.py
+      - .github/workflows/platform-conformance.yml
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: windows-x64
+            runner: windows-2025
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: macos-arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Same AXIOM source, optimized native lowering
+        run: python conformance/run_conformance.py --native-target ${{ matrix.target }} --output platform-results/optimized
+      - name: Same AXIOM source, reference native lowering
+        if: always()
+        run: python conformance/run_conformance.py --native-target ${{ matrix.target }} --reference --output platform-results/reference
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-${{ matrix.target }}
+          path: platform-results/**/results.json
+          retention-days: 7
+
+  verify:
+    name: Identical source and complete results
+    needs: [desktop, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conformance-*
+          path: receipts
+      - run: python3 conformance/run_conformance.py --native-reports receipts
+
+  android:
+    name: android-x64 (Android OS emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android image
+        run: sdkmanager 'system-images;android-30;google_apis;x86_64'
+      - name: Boot Android
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom --package 'system-images;android-30;google_apis;x86_64' --device pixel --path "$ANDROID_AVD_HOME/axiom.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = '1' ]; then exit 0; fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Same AXIOM source, optimized native lowering
+        run: python conformance/run_conformance.py --native-target android-x64 --android-serial emulator-5554 --output platform-results/optimized
+      - name: Same AXIOM source, reference native lowering
+        if: always()
+        run: python conformance/run_conformance.py --native-target android-x64 --android-serial emulator-5554 --reference --output platform-results/reference
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-android-x64
+          path: platform-results/**/results.json
+          retention-days: 7

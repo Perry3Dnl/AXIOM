@@ -1,0 +1,56 @@
+# One unchanged source for every native platform check.
+# 0 means success; otherwise the result identifies the first failing group.
+# Expected values follow exact AXIOM semantics, not another backend's output.
+
+add(a:I,b:I) : I = a+b
+multiply(a:I,b:I) : I = a*b
+quotient(a:I,b:I) : I = a//b
+remainder(a:I,b:I) : I = a%b
+natural_value(x:N) : N = x
+boolean_value(x:B) : B = not x
+choose(x:I,y:I) : I = x<y ? true -> x | false -> y
+seven_values(a:I,b:I,c:I,d:I,e:I,f:I,g:I) : I = a-b+c-d+e-f+g
+total(n:N) : I = fold(0,0..n,(s,i)->s+i)
+guarded_division(n:I,d:I) : B = d==0 or n//d>0
+
+arithmetic() : B =
+  add(19,23)==42 and add(-19,23)==4 and
+  multiply(-7,6)==-42 and multiply(-7,-6)==42 and
+  add(9223372036854775806,1)==9223372036854775807 and
+  add(-9223372036854775807,-1)==-9223372036854775808
+
+division() : B =
+  quotient(-7,2)==-4 and remainder(-7,2)==1 and
+  quotient(7,-2)==-3 and remainder(7,-2)==1 and
+  quotient(-7,-2)==4 and remainder(-7,-2)==1 and
+  quotient(8,2)==4 and remainder(8,2)==0 and
+  quotient(-9223372036854775808,1)==-9223372036854775808 and
+  remainder(-9223372036854775808,-1)==0
+
+domains() : B = natural_value(42)==42 and
+  boolean_value(false) and not boolean_value(true)
+
+branches() : B = choose(-7,3)==-7 and choose(3,-7)==-7 and
+  choose(4,4)==4 and guarded_division(1,0) and guarded_division(7,2)
+
+calls_and_loops() : B = seven_values(1,2,3,4,5,6,7)==4 and
+  total(0)==0 and total(10)==55 and total(100)==5050
+
+bit_operations() : B = band(13,10)==8 and shr(32,3)==4 and
+  shr(-9,2)==-3 and shr(-1,1000)==-1
+
+division_identity(a:I,b:I) : B =
+  q=quotient(a,b); r=remainder(a,b);
+  a==b*q+r and r>=0 and r<(b<0 ? true -> -b | false -> b)
+
+identities() : B = fold(true,0..64,(ok,i)->
+  a=i-32; ok and division_identity(a,7) and division_identity(a,-7))
+
+native_test() : I =
+  not arithmetic() ? true -> 1 | false -> (
+  not division() ? true -> 2 | false -> (
+  not domains() ? true -> 3 | false -> (
+  not branches() ? true -> 4 | false -> (
+  not calls_and_loops() ? true -> 5 | false -> (
+  not bit_operations() ? true -> 6 | false -> (
+  not identities() ? true -> 7 | false -> 0))))))
