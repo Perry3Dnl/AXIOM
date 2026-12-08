@@ -5,6 +5,7 @@ on:
     paths:
       - 'core/physics/spatial/**'
       - 'tools/check/**'
+      - 'ui/apps/physical-scene/**'
       - '.github/workflows/aam-physical-dynamics.yml'
 permissions:
   contents: read
@@ -16,3 +17,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
       - run: make -C tools/check native
+      - name: Compile experimental dynamic Android library
+        run: |
+          python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/physical_traction2d.axc --source-prefix core/physics/spatial/physical_columns2d.axc --source-prefix core/physics/spatial/physical_mesh2d.axc --source-prefix core/physics/spatial/physical_edges2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          readelf -h /tmp/libaxiom_physical.so
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Package experimental dynamic APK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          keytool -genkeypair -keystore physical-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname CN=AXIOM-Physical-Preview
+          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Physical-Dynamics.apk physical-ci.jks ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py AXIOM-Physical-Dynamics.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AXIOM-Physical-Dynamics
+          path: AXIOM-Physical-Dynamics.apk
+          retention-days: 7
