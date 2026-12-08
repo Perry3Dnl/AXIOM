@@ -1,15 +1,21 @@
-# AXIOM physical scene preview. Deliberately static until physical time
-# integration is verified. Touch cycles nominal resolution, not particle count.
-# Reuses native Android framebuffer. No fake motion or old solver fallback.
+# Experimental fixed-mesh physical dynamics; one acoustic step per frame.
+# Touch header resets; touch scene seeds a bounded physical displacement.
 pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 pv_clamp(v:I,a:I,b:I) = v<a ? true -> a | false -> (v>b ? true -> b | false -> v)
 pv_reset(s:I) =
   n=ps_init_packed(2000,3000,1000,1000,s,100101325,202650);
-  a=native_set(20,s); native_set(21,n)
-ui_init() = pv_reset(20)
+  a=native_set(20,s); b=native_set(21,n);
+  c=native_set(22,0); qd_reset()
+ui_init() = pv_reset(40)
 ui_touch(x:I,y:I,phase:I) =
-  phase==1 and y<88 ? true -> (
-    s=native_get(20); pv_reset(s==20 ? true -> 24 | false -> (s==24 ? true -> 27 | false -> 20))
+  phase==1 ? true -> (
+    y<88 ? true -> pv_reset(40) | false -> (
+      native_get(22)==0 and x>=16 and x<496 and y>=160 and y<880 ? true -> (
+        col=(x-16)*pq_nx()//480; rr=(879-y)*pq_ny()//720;
+        idx=rr*pq_nx()+col;
+        a=native_store(idx,ps_x2(idx)+40000);
+        native_set(22,1)
+      ) | false -> 0)
   ) | false -> 0
 pv_draw(i:I) =
   x=ps_x2(i)*480//4000000000+16;
@@ -39,14 +45,14 @@ pv_number(n:I,x:I,y:I) =
 
 ui_frame() =
   started=native_us();
+  step=native_get(22)==1 ? true -> qd_step(10) | false -> 0;
+  flag=step<0 ? true -> native_set(22,2) | false -> 0;
   a=native_clear(pv_rgb(18,30,48));
   b=fold(0,0..ps_n()-1,(_,i) -> pv_draw(i));
   elapsed=native_us()-started;
   header=native_fill(0,0,512,88,pv_rgb(13,23,37));
   titlep=letter(80,18,14,3,4294967295); countdraw=pv_number(ps_n(),40,14);
   titler=letter(82,160,14,3,4294967295); resdraw=pv_number(native_get(20),184,14);
-  static1=letter(83,18,52,3,4294967295); static2=letter(84,36,52,3,4294967295);
-  static3=letter(65,54,52,3,4294967295); static4=letter(84,72,52,3,4294967295);
-  static5=letter(73,90,52,3,4294967295); static6=letter(67,108,52,3,4294967295);
+  mode=letter(native_get(22)==2 ? true -> 69 | false -> 68,18,52,3,4294967295); status=pv_number(native_get(22),40,52);
   fpslabel=letter(70,336,14,3,4294967295); fpsdraw=pv_number(native_get(13),358,14);
   timelabel=letter(85,160,52,3,4294967295); pv_number(elapsed,184,52)
