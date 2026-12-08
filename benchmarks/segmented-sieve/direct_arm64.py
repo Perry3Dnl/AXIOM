@@ -18,8 +18,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'core' / 'native' / 'arm64'))
 import bytecode_native  # noqa: E402
 
-KNOWN = {10 ** 4: 1229, 10 ** 5: 9592, 10 ** 6: 78498, 10 ** 7: 664579, 10 ** 8: 5761455}
-WINDOW = {'bytes': ('segbytes', 32768), 'bits': ('segbits', 512)}    # span flags / 64-bit words
+KNOWN = {10 ** 4: 1229, 10 ** 5: 9592, 10 ** 6: 78498, 10 ** 7: 664579, 10 ** 8: 5761455, 10 ** 10: 455052511}
+WINDOW = {'bytes': ('segbytes', 32768), 'bits': ('segbits', 65536)}    # span flags / 64-bit words
 
 
 def main(argv):

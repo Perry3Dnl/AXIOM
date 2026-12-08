@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'core/native/**'
+      - 'compiler/axrepresentation.py'
+      - 'compiler/tests/test_axrepresentation.py'
+      - 'benchmarks/prime-count/direct_benchmark.py'
+      - 'benchmarks/segmented-sieve/direct_arm64.py'
+      - 'benchmarks/nqueens/direct_arm64.py'
       - '.github/workflows/direct-arm64.yml'
   workflow_dispatch:
 permissions:
@@ -57,10 +62,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends binutils strace
+      - name: Verify shared exact mathematical rules
+        run: python3 compiler/tests/test_axrepresentation.py
       - name: Verify native collection primitives and AXIOM source lowering
         run: timeout 60 python3 core/native/arm64/test_native_collections.py
       - name: Compare original Prime Count direct ARM64 against C
-        run: timeout 90 python3 benchmarks/prime-count/direct_benchmark.py
+        run: timeout 90 python3 benchmarks/prime-count/direct_benchmark.py | tee prime-native-results.jsonl
       - name: Check direct coverage of original segmented sieve and N-Queens
         run: timeout 60 python3 core/native/arm64/benchmark_coverage.py
       - name: Build unchanged interpreter for comparison only
@@ -68,9 +75,18 @@ jobs:
       - name: Bytecode path against the interpreter (targeted and random integer programs)
         run: timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
       - name: Compare N-Queens (mirror) from bytecode against C
-        run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 13 14 --runs 5
+        run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 14 17 --runs 3 | tee queens-native-results.jsonl
       - name: Compare segmented sieve (bytes, bits) from bytecode against C
-        run: timeout 240 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 10000000 100000000 --runs 5
+        run: timeout 240 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 100000000 10000000000 --runs 3 | tee sieve-native-results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-benchmark-evidence
+          retention-days: 7
+          path: |
+            prime-native-results.jsonl
+            queens-native-results.jsonl
+            sieve-native-results.jsonl
       - name: Run original point update directly on ARM64 without QEMU or C engine
         env:
           AXIOM_NATIVE_HOST: '1'
