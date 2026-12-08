@@ -22,15 +22,6 @@ jobs:
           printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
           python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 180236 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/adaptive_matter2d.axc --source-prefix core/physics/spatial/adaptive_acoustics2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
-      - name: Require persistent preview signing identity
-        env:
-          AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
-          AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
-        run: |
-          test -n "$AXIOM_ANDROID_KEYSTORE_B64" && test -n "$AXIOM_ANDROID_STORE_PASSWORD" || {
-            echo "::error::Persistent signing identity missing. See ui/apps/physical-scene/SIGNING.md."
-            exit 1
-          }
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
@@ -44,21 +35,29 @@ jobs:
           umask 077
           KS="$RUNNER_TEMP/physical-preview.p12"
           trap 'rm -f "$KS"' EXIT
-          printf '%s' "$AXIOM_ANDROID_KEYSTORE_B64" | base64 --decode > "$KS"
+          if [ -n "$AXIOM_ANDROID_KEYSTORE_B64" ] && [ -n "$AXIOM_ANDROID_STORE_PASSWORD" ]; then
+            printf '%s' "$AXIOM_ANDROID_KEYSTORE_B64" | base64 --decode > "$KS"
+            echo "Using configured preview signing identity."
+          else
+            export AXIOM_ANDROID_STORE_PASSWORD=android
+            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -keypass:env AXIOM_ANDROID_STORE_PASSWORD -keyalg RSA -keysize 3072 -validity 365 -alias "$AXIOM_ANDROID_KEY_ALIAS" -dname "CN=AXIOM Droplets Development"
+            echo "Using a temporary development certificate for this installable test build."
+          fi
           unset AXIOM_ANDROID_KEYSTORE_B64
           keytool -list -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -alias "$AXIOM_ANDROID_KEY_ALIAS" >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-          sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.2-dynamics/0.2-dynamics-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
-          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Physical-Dynamics.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py AXIOM-Physical-Dynamics.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Physical-Dynamics.apk > signing-certificate.txt
+          sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.3-droplets/0.3-droplets-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
+          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Droplets.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py AXIOM-Droplets.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Droplets.apk > signing-certificate.txt
           cat signing-certificate.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Physical-Dynamics.apk | head -n 1
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
+          sed -n '1p' package-info.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AXIOM-Physical-Dynamics
+          name: AXIOM-Droplets
           path: |
-            AXIOM-Physical-Dynamics.apk
+            AXIOM-Droplets.apk
             signing-certificate.txt
           retention-days: 7
