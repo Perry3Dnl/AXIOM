@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "updated": "2026-12-08",
-  "scope": "Initial objective inventory; status denotes roadmap tracking, not absence of implementation. Existing capabilities require individual evidence reconciliation. Research candidates are not commitments to adopt an algorithm. Counts are inventory counts, not percentage completion.",
+  "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
       "id": "language",
@@ -11,66 +11,90 @@
         {
           "id": "language.001",
           "title": "Uniform function contracts",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Binding uniform contract adopted; full migration remains open.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/FUNCTION_CONTRACTS.md"
+          ]
         },
         {
           "id": "language.002",
           "title": "Type and domain inference",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Local result domains, failures and effects inferred by shared checker; full native checker parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/FUNCTION_CONTRACTS.md"
+          ]
         },
         {
           "id": "language.003",
           "title": "Exported signature validation",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Public signature checks exist; self-hosted checker parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DIAGNOSTICS.md"
+          ]
         },
         {
           "id": "language.004",
           "title": "Named failures",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Named failure handling tested in existing engine; native parity separately tracked.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         },
         {
           "id": "language.005",
           "title": "Effect and authority declarations",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Declared network authority and recorded/replayed operations verified in existing architecture.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "language.006",
           "title": "Resource budgets",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Budget operations tested in existing engine; full direct-native resource parity remains separate.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         },
         {
           "id": "language.007",
           "title": "Module identity and versioning",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Hash-pinned modules exist; self-hosted module parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "language.008",
           "title": "Language specification conformance",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Language-neutral conformance runner and cases exist; gaps remain.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/conformance/README.md"
+          ]
         }
       ]
     },
@@ -82,18 +106,25 @@
         {
           "id": "core.001",
           "title": "Shared semantic engine",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Common computational contract documented; shared execution migration incomplete.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/ADAPTIVE_EXECUTION.md"
+          ]
         },
         {
           "id": "core.002",
           "title": "Typed value facts",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Standalone integer-shape facts verified (34,320 comparisons); integration into compiler analysis remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/141"
+          ]
         },
         {
           "id": "core.003",
@@ -114,10 +145,13 @@
         {
           "id": "core.005",
           "title": "Shared capability registry",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Central generated capability registry with drift/duplicate tests.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         },
         {
           "id": "core.006",
@@ -169,42 +203,58 @@
         {
           "id": "compiler.004",
           "title": "Call lowering",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native compiler supports calls within documented subsets.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "compiler.005",
           "title": "Recursion",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Shared checker supports recursion measures; native coverage remains scoped.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "compiler.006",
           "title": "Record-valued loops",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Self-hosted supported subset includes records and collection folds.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "compiler.007",
           "title": "Native executable emission",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Standalone Linux ARM64 executable emission verified; target expansion separately tracked.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290"
+          ]
         },
         {
           "id": "compiler.008",
           "title": "Linking and ABI",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Direct ELF and Linux syscall ABI exist; other ABI coverage remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/arm64/README.md"
+          ]
         },
         {
           "id": "compiler.009",
@@ -217,10 +267,13 @@
         {
           "id": "compiler.010",
           "title": "Unsupported target diagnostics",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Unsupported direct ARM64 subset rejected explicitly; rejection tests documented.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/arm64/README.md"
+          ]
         }
       ]
     },
@@ -248,26 +301,35 @@
         {
           "id": "numbers.003",
           "title": "Canonical normalization",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native bounded rational GCD normalization and canonical formatting independently compared; unbounded native support remains separate.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/arm64/README.md"
+          ]
         },
         {
           "id": "numbers.004",
           "title": "Native small-value paths",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bounded scalar native paths and single-limb hosted multiplication exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/ADAPTIVE_NUMERICS.md"
+          ]
         },
         {
           "id": "numbers.005",
           "title": "Variable-width promotion",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Hosted variable-length integers exist; direct-native overflow promotion incomplete.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/ADAPTIVE_NUMERICS.md"
+          ]
         },
         {
           "id": "numbers.006",
@@ -287,26 +349,37 @@
         {
           "id": "memory.001",
           "title": "Last-use ownership",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Further last-use copy elimination tracked in issue 151; existing ownership infrastructure not equivalent to completion.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "memory.002",
           "title": "Deterministic reclamation",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Reference-count reclamation and reusable frames; native size-class free lists recorded as completed checkpoint.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/126"
+          ]
         },
         {
           "id": "memory.003",
           "title": "Free-list reuse",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native size-class free lists exist with recorded execution evidence.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/126"
+          ]
         },
         {
           "id": "memory.004",
@@ -327,26 +400,36 @@
         {
           "id": "memory.006",
           "title": "Snapshot isolation",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Copy-on-write and packed sequence aliasing checks exist in transitional engine; native snapshot parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md"
+          ]
         },
         {
           "id": "memory.007",
           "title": "Copy elimination",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Packed snapshot copy work remains open.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/138"
+          ]
         },
         {
           "id": "memory.008",
           "title": "Workspace reuse",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Reusable engine frames exist; dedicated numerical workspace integration remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "memory.009",
@@ -382,26 +465,35 @@
         {
           "id": "aam.types.003",
           "title": "Algebraic numbers",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact bounded a+b√2 arithmetic tested; general adaptive algebraic values pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "aam.types.004",
           "title": "Cyclotomic numbers",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bounded Z[ω] coefficients in quantum demo; not a first-class general cyclotomic type.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.types.005",
           "title": "Complex numbers",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact complex phase representation in quantum demo; general type pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.types.006",
@@ -470,26 +562,36 @@
         {
           "id": "aam.types.014",
           "title": "Canonical forms",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Canonical bounded rational representation and exact quantum probability reduction exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.types.015",
           "title": "Domain errors",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Explicit checked arithmetic failures and quantum refusal exist; broader type contracts remain.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "aam.types.016",
           "title": "Representation-independent equality",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact bounded sqrt(2) comparison and equivalent quantum probability representation; general equality remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "aam.types.017",
@@ -613,10 +715,13 @@
         {
           "id": "aam.kernels.013",
           "title": "Hardware-assisted arithmetic",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native scalar arithmetic and hosted machine-word fast paths exist; broader kernel coverage remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/ADAPTIVE_NUMERICS.md"
+          ]
         },
         {
           "id": "aam.kernels.014",
@@ -708,10 +813,13 @@
         {
           "id": "aam.quantum.007",
           "title": "Structured sampling",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact cumulative-probability sampling implemented in bounded simulator.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.quantum.008",
@@ -724,18 +832,24 @@
         {
           "id": "aam.quantum.009",
           "title": "Reversible transformations",
-          "status": "research",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bounded quantum gate/inverse round trips independently checked on emitted ARM64 code; scope is simulator.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.quantum.010",
           "title": "Phase mathematics",
-          "status": "research",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact Clifford+T phase mathematics with independent QFT and gate tests; bounded coefficients.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.quantum.011",
@@ -756,18 +870,24 @@
         {
           "id": "aam.quantum.013",
           "title": "Shared exact coefficients",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Shared root2 helpers reused; unbounded shared coefficients and register migration pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "aam.quantum.014",
           "title": "Worst-case expansion guards",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Simulator guards coefficient growth and buffer size; broader structured representations pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         }
       ]
     },
@@ -1335,18 +1455,25 @@
         {
           "id": "aam.storage.001",
           "title": "Variable-bit logical payloads",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bit-packed logical payloads exist in transitional engine; native migration pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md"
+          ]
         },
         {
           "id": "aam.storage.002",
           "title": "Packed collections",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bit/byte packed sequences exist; new native local table work remains open.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/177"
+          ]
         },
         {
           "id": "aam.storage.003",
@@ -1407,18 +1534,24 @@
         {
           "id": "aam.storage.010",
           "title": "Proven in-place operations",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Sole-ownership guarded updates exist in transitional engine; native parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/LOOP_FUSION.md"
+          ]
         },
         {
           "id": "aam.storage.011",
           "title": "Automatic promotion",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Packed sequences promote on demand in transitional engine; full native adaptive storage pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md"
+          ]
         },
         {
           "id": "aam.storage.012",
@@ -1613,18 +1746,24 @@
         {
           "id": "aam.synthesis.006",
           "title": "Range-based instruction selection",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Range/interval facts guide GPU width and native lowering; general synthesis remains research.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md"
+          ]
         },
         {
           "id": "aam.synthesis.007",
           "title": "Proof-gated transformation",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Guarded exact transforms and value facts exist; general proof-gated synthesis remains research.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/LOOP_FUSION.md"
+          ]
         },
         {
           "id": "aam.synthesis.008",
@@ -1645,10 +1784,13 @@
         {
           "id": "aam.synthesis.010",
           "title": "Throughput measurement",
-          "status": "research",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Recorded matched benchmark throughput/time measurements; not a claim of general synthesis gains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         }
       ]
     },
@@ -1716,18 +1858,24 @@
         {
           "id": "aam.cost.008",
           "title": "Build-time selection",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Existing compiler selects supported GPU/native strategies; general build-time cost model pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md"
+          ]
         },
         {
           "id": "aam.cost.009",
           "title": "Guarded runtime selection",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Guarded runtime GPU choices exist in earlier architecture; native-only migration pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md"
+          ]
         },
         {
           "id": "aam.cost.010",
@@ -1740,10 +1888,13 @@
         {
           "id": "aam.cost.011",
           "title": "Latency measurement",
-          "status": "research",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Recorded comparative execution-time benchmarks; comprehensive latency model pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "aam.cost.012",
@@ -1819,18 +1970,26 @@
         {
           "id": "aam.verify.005",
           "title": "Range proofs",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Standalone integer-shape fact helper verified; integration into compiler passes incomplete.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/141"
+          ]
         },
         {
           "id": "aam.verify.006",
           "title": "Independent reference oracles",
-          "status": "research",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Independent integer, exact algebra and quantum model checks recorded.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "aam.verify.007",
@@ -1883,18 +2042,24 @@
         {
           "id": "aam.verify.013",
           "title": "Compressed representation verification",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Packed representation differential tests exist in transitional engine; native storage parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md"
+          ]
         },
         {
           "id": "aam.verify.014",
           "title": "Ownership preservation",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Ownership and aliasing checks exist; complete shared target verification remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/COMPACT_SEQUENCES.md"
+          ]
         },
         {
           "id": "aam.verify.015",
@@ -1907,10 +2072,13 @@
         {
           "id": "aam.verify.016",
           "title": "Effect and failure preservation",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Scoped overflow/failure checks and guarded fusion exist; complete effect/failure parity remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/LOOP_FUSION.md"
+          ]
         }
       ]
     },
@@ -1922,18 +2090,24 @@
         {
           "id": "hardware.001",
           "title": "ARM64 instruction coverage",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "ARM64 native instruction subset emitted and tested; full coverage remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/arm64/README.md"
+          ]
         },
         {
           "id": "hardware.002",
           "title": "X64 instruction coverage",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Bounded scalar x64 and signed arithmetic tested; full native coverage remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "hardware.003",
@@ -1954,10 +2128,14 @@
         {
           "id": "hardware.005",
           "title": "SPIR-V generation",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "SPIR-V generation for supported loop shapes independently checked; real-device calibration separate.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md"
+          ]
         },
         {
           "id": "hardware.006",
@@ -1986,10 +2164,13 @@
         {
           "id": "hardware.009",
           "title": "CPU GPU semantic parity",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "ARM64 host and software-driver/emulator checks exist; complete x64 and physical-device matrix pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         }
       ]
     },
@@ -2001,26 +2182,38 @@
         {
           "id": "platform.001",
           "title": "Linux ARM64 conformance",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Standalone Linux ARM64 subset executed; full language conformance pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290"
+          ]
         },
         {
           "id": "platform.002",
           "title": "Linux x64 conformance",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Direct Linux x64 storage and common checks open.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/137"
+          ]
         },
         {
           "id": "platform.003",
           "title": "Windows x64 conformance",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Windows x64 headless storage API-model validation open; actual target execution not established by this PR.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/139"
+          ]
         },
         {
           "id": "platform.004",
@@ -2041,10 +2234,14 @@
         {
           "id": "platform.006",
           "title": "Android ARM64 conformance",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Android native emulator milestone; physical-device and complete conformance pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/101"
+          ]
         },
         {
           "id": "platform.007",
@@ -2057,10 +2254,15 @@
         {
           "id": "platform.008",
           "title": "Unified device storage",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Desktop storage PRs remain open.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/137",
+            "https://github.com/Perry3Dnl/AXIOM/pull/139"
+          ]
         },
         {
           "id": "platform.009",
@@ -2088,10 +2290,13 @@
         {
           "id": "files.001",
           "title": "Read and write",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native Linux file read/write in supported self-hosted subset; unified file framework remains incomplete.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "files.002",
@@ -2167,42 +2372,62 @@
         {
           "id": "ui.001",
           "title": "Shared UI contracts",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Shared UI compiler checks and draft portable snapshot/event contract exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/README.md"
+          ]
         },
         {
           "id": "ui.002",
           "title": "Layout",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Checked layouts/styles and interactive test app; static responsive grid/fit also verified.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/106",
+            "https://github.com/Perry3Dnl/AXIOM/pull/107"
+          ]
         },
         {
           "id": "ui.003",
           "title": "Theme namespace",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Official axiom.theme namespace migrated; UI, quantum and boundary workflows passed.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/axui/HTML_TARGET.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/174"
+          ]
         },
         {
           "id": "ui.004",
           "title": "Text rendering",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "AXIOM-authored text renderer recorded as verified checkpoint.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/75"
+          ]
         },
         {
           "id": "ui.005",
           "title": "Graphics",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "AXIOM-authored pixel and shape renderer recorded as verified checkpoint.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/75"
+          ]
         },
         {
           "id": "ui.006",
@@ -2215,18 +2440,25 @@
         {
           "id": "ui.007",
           "title": "Pointer input",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native Android pointer interaction verified in emulator; desktop parity pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/101"
+          ]
         },
         {
           "id": "ui.008",
           "title": "Touch input",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Android raw touch adapter exists; full cross-platform input coverage pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/README.md"
+          ]
         },
         {
           "id": "ui.009",
@@ -2262,66 +2494,95 @@
         {
           "id": "network.001",
           "title": "Native networking",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "DHMP carrier and protected message foundations; AXIOM-authored native path incomplete.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DHMP_MESSAGES.md"
+          ]
         },
         {
           "id": "network.002",
           "title": "Protocol contracts",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "DHMP protocol and message profile tested (provisional UDP carrier).",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DHMP_MESSAGES.md"
+          ]
         },
         {
           "id": "network.003",
           "title": "Authority enforcement",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Declared network authority and recorded/replayed operations documented as completed checkpoint.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "network.004",
           "title": "Replay protection",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Replay/trace foundations exist; full native networking and cryptography pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/axiom_adapter/TRACE.md"
+          ]
         },
         {
           "id": "network.005",
           "title": "Relay verification",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Relay and independently checked remote compute executed on Linux and Windows.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/REMOTE_COMPUTE.md",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/46752810050",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/46752993779"
+          ]
         },
         {
           "id": "network.006",
           "title": "Distributed computation",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Scoped remote computation with independent result evidence tested across Linux/Windows via relay.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/REMOTE_COMPUTE.md"
+          ]
         },
         {
           "id": "network.007",
           "title": "Failure recovery",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Whole-message receive maps, retransmission and pacing tested on UDP carrier; wider recovery pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DHMP_MESSAGES.md"
+          ]
         },
         {
           "id": "network.008",
           "title": "Cross-target network conformance",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Linux/Windows UDP and relay cross-OS milestones; full target/native matrix remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DHMP_MESSAGES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/REMOTE_COMPUTE.md"
+          ]
         }
       ]
     },
@@ -2333,10 +2594,13 @@
         {
           "id": "security.001",
           "title": "Capability enforcement",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Explicit host-granted authority exists; full native capability enforcement remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "security.002",
@@ -2349,18 +2613,25 @@
         {
           "id": "security.003",
           "title": "Resource exhaustion handling",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Named budget failures and bounded quantum guards exist; full native exhaustion behavior pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "security.004",
           "title": "Module integrity",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Hash-pinned modules exist; complete self-hosted checker/module parity remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "security.005",
@@ -2373,10 +2644,13 @@
         {
           "id": "security.006",
           "title": "Effect isolation",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Shared checker tracks declared effects; full native parity remains.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/FUNCTION_CONTRACTS.md"
+          ]
         },
         {
           "id": "security.007",
@@ -2396,18 +2670,24 @@
         {
           "id": "bootstrap.001",
           "title": "AXIOM-authored compiler",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "AXIOM-authored compiler generates supported standalone Linux ARM64 executable subset.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "bootstrap.002",
           "title": "Bootstrap fixed point",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Byte-identical axs1/axs2/axs3 bootstrap fixed point documented.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "bootstrap.003",
@@ -2428,10 +2708,13 @@
         {
           "id": "bootstrap.005",
           "title": "Cross-stage conformance",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Supported-program cross-stage parity checked by test_axs.py; broader checker/runtime parity separate.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+          ]
         },
         {
           "id": "bootstrap.006",
@@ -2459,10 +2742,14 @@
         {
           "id": "web.001",
           "title": "Static HTML compatibility",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Static checked HTML output, responsive grid/fit; not native browser execution.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/axui/HTML_TARGET.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/173"
+          ]
         },
         {
           "id": "web.002",
@@ -2522,66 +2809,93 @@
         {
           "id": "testing.001",
           "title": "AXIOM-authored assertions",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "AXIOM-authored native arithmetic assertions executed in ARM64 and x64 emulation.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "testing.002",
           "title": "Independent references",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Independent exact arithmetic and quantum references executed; challenge references also recorded.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/ui/apps/quantum/README.md"
+          ]
         },
         {
           "id": "testing.003",
           "title": "Native target execution",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Standalone Linux ARM64 supported subset executed; other platforms tracked separately.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290"
+          ]
         },
         {
           "id": "testing.004",
           "title": "Differential tests",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native arithmetic enabled/disabled independent-oracle tests documented.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "testing.005",
           "title": "Regression tests",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact algebra and quantum independent regression suites documented.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/exact/README.md"
+          ]
         },
         {
           "id": "testing.006",
           "title": "Performance benchmarks",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Matched benchmark results and methodology recorded.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "testing.007",
           "title": "Memory benchmarks",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Recorded memory benchmark methodology and results; not all workloads have RSS evidence.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/benchmarks/memory/README.md"
+          ]
         },
         {
           "id": "testing.008",
           "title": "Reproducible evidence",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Reproducible conformance cases and benchmark procedures exist; broader evidence coverage pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/conformance/README.md"
+          ]
         }
       ]
     },
@@ -2593,26 +2907,36 @@
         {
           "id": "tools.001",
           "title": "Machine-discoverable capabilities",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Machine-readable source-context and generated registry exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/FUNCTION_CONTRACTS.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         },
         {
           "id": "tools.002",
           "title": "AI authoring guide",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "AI authoring guide published; documentation objective only.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/How_to_Use_AXIOM_v0_1.txt"
+          ]
         },
         {
           "id": "tools.003",
           "title": "Diagnostics",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Diagnostics documented as implemented and executed with test_diagnostics.py.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/DIAGNOSTICS.md"
+          ]
         },
         {
           "id": "tools.004",
@@ -2633,18 +2957,25 @@
         {
           "id": "tools.006",
           "title": "Agent coordination",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Active coordination channel and binding agent instructions exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/AGENTS.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/15"
+          ]
         },
         {
           "id": "tools.007",
           "title": "Registry maintenance",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Generated capability registry drift checks documented; development registry maintenance ongoing.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         }
       ]
     },
@@ -2656,42 +2987,58 @@
         {
           "id": "docs.001",
           "title": "Language manual",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Published language manual; ongoing updates remain expected.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/AXIOM_Language_Manual_v0_5.md"
+          ]
         },
         {
           "id": "docs.002",
           "title": "Built-in namespace consistency",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "axiom.theme migrated; broader namespace audit pending.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/AGENTS.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/174"
+          ]
         },
         {
           "id": "docs.003",
           "title": "Capability catalog",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Generated machine-readable capability catalog and documentation exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+          ]
         },
         {
           "id": "docs.004",
           "title": "Examples",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Documented examples and independently checked challenge solutions exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "docs.005",
           "title": "Platform support matrix",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Platform scope and limitations documented; full support matrix evolving.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         },
         {
           "id": "docs.006",
@@ -2704,10 +3051,13 @@
         {
           "id": "docs.007",
           "title": "Evidence-linked documentation",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Evidence-linked repository documentation and benchmark records exist.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
         }
       ]
     }
