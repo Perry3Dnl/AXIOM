@@ -1,10 +1,19 @@
-# Exercise the exact phone source, with real UI callbacks and persistent state.
-# Runner invokes native_test once per frame with a fresh instruction budget.
 native_test_init() =
   init=ui_init();
-  native_get(22)==1 and native_get(23)==0 and ps_n()==3750 ? true -> 0 | false -> 1
+  native_get(22)==1 and ps_n()==3750 and mf_get(7)==40 ? true -> 0 | false -> 1
 native_test() =
-  ticks=native_get(23);
-  touch=ticks==8 ? true -> ui_touch(736,330,1) | false -> 0;
+  tick=native_get(23);
+  down=tick==4 ? true -> ui_touch(736,330,0) | false -> 0;
+  move=tick==8 ? true -> ui_touch(780,380,2) | false -> 0;
+  release=tick==48 ? true -> ui_touch(780,380,1) | false -> 0;
   frame=ui_frame();
-  native_get(22)==1 and native_get(23)==ticks+1 and (ticks<8 or (native_get(25)==1 and pv_metric(2)==40)) ? true -> 0 | false -> native_get(22)+100
+  # two original solid positions, same relative geometry after every frame.
+  a=1172; b=1319;
+  # actual shape: bottom row 23, columns 22..27; upper row 26, cols 19..30.
+  p=1172; q=1319;
+  ok=ps_material(p)==2 and ps_material(q)==2 and ps_x2(q)-ps_x2(p)==0-240000000 and ps_y2(q)-ps_y2(p)==240000000;
+  native_get(22)!=1 or native_get(23)!=tick+4 ? true -> 2 | false -> (
+    not ok ? true -> 3 | false -> (
+      tick>=8 and tick<48 and mf_get(6)!=1 ? true -> 4 | false -> (
+        tick==12 and mf_get(0)<=10000 ? true -> 5 | false -> (
+          tick>=48 and mf_get(6)!=0 ? true -> 6 | false -> 0))))

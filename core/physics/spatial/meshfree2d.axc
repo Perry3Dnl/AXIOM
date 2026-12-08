@@ -1,0 +1,141 @@
+# Moving-particle contact preview. Shared scene mass/material/positions.
+# Grid is a transient neighbor index, not a physical mesh.
+# Integration quantum 0.1 mm, velocity in quantum per 4 ms substep.
+# Explicit compliant contact model (not a calibrated pressure EOS).
+# Force-like pair impulses in units of 1/1000 nominal water mass * quantum/tick.
+# Native domain: 40 mm nominal cells; 3750 particles, <=8192 storage.
+# Position arrays keep half-nm units. Velocity tails, scratch force/links/heads
+# reuse scene buffer. No fixed-connectivity pressure calculation is active.
+mf_dt() = 4000
+mf_unit() = 200000
+mf_side() = native_load(114694)*10
+mf_nx() = native_load(114692)*10//mf_side()+1
+mf_ny() = native_load(114693)*10//mf_side()+1
+mf_x(i:I) = ps_x2(i)//mf_unit()
+mf_y(i:I) = ps_y2(i)//mf_unit()
+mf_vx(i:I) = native_load(8192+i)
+mf_vy(i:I) = native_load(24576+i)
+mf_meta(k:I) = 145408+k
+mf_get(k:I) = native_load(mf_meta(k))
+mf_set(k:I,v:I) = native_store(mf_meta(k),v)
+mf_min(a:I,b:I) = a<b ? true -> a | false -> b
+mf_max(a:I,b:I) = a>b ? true -> a | false -> b
+mf_bound(x:I,l:I,h:I) = mf_max(l,mf_min(x,h))
+mf_mass(i:I) = ps_material(i)==0 ? true -> 12 | false -> (ps_material(i)==1 ? true -> 9980 | false -> 4000)
+mf_fx(i:I) = native_load(114704+i)
+mf_fy(i:I) = native_load(122896+i)
+mf_add(i:I,x:I,y:I) =
+  a=native_store(114704+i,mf_fx(i)+x);
+  native_store(122896+i,mf_fy(i)+y)
+mf_key(i:I) = mf_x(i)//mf_side()+mf_nx()*(mf_y(i)//mf_side())
+mf_insert(i:I) =
+  k=mf_key(i); h=native_load(139280+k);
+  a=native_store(131088+i,h%16384);
+  native_store(139280+k,(h//16384+1)*16384+i+1)
+mf_grid() =
+  a=fold(0,0..mf_nx()*mf_ny()-1,(_,k) -> native_store(139280+k,0));
+  b=fold(0,0..ps_n()-1,(_,i) -> (
+    p=native_store(114704+i,0); q=native_store(122896+i,0);
+    mf_insert(i)));
+  mf_set(8,0)
+# Equal and opposite pair impulse. Radial contact uses squared distance
+# cutoff and a compliant penalty; light gas has softer contacts.
+# No internal solid pairs. Coincident centers separate deterministically.
+mf_pair(i:I,j:I) =
+  si=ps_material(i)==2; sj=ps_material(j)==2;
+  si and sj ? true -> 0 | false -> (
+    dx=mf_x(i)-mf_x(j); dy=mf_y(i)-mf_y(j);
+    s=mf_side(); d=dx*dx+dy*dy;
+    d<s*s ? true -> (
+      m=mf_min(mf_mass(i),mf_mass(j));
+      # normalized squared overlap; dimensionless stiffness 1.
+      gain=(s*s-d)*m//(s*s);
+      fx=pc_trunc(gain*(d==0 ? true -> s | false -> dx),s);
+      fy=pc_trunc(gain*dy,s);
+      a=mf_add(i,fx,fy); b=mf_add(j,0-fx,0-fy);
+      mf_set(8,mf_get(8)+1)
+    ) | false -> 0)
+mf_scan(i:I,k:I,own:I) =
+  h=native_load(139280+k); n=h//16384;
+  n>0 ? true -> fold(h%16384,0..n-1,(link,_) -> (
+    j=link-1;
+    a=own==0 or i<j ? true -> mf_pair(i,j) | false -> 0;
+    native_load(131088+j))) | false -> 0
+mf_neighbors(i:I) =
+  k=mf_key(i); nx=mf_nx(); cx=k%nx; cy=k//nx;
+  a=mf_scan(i,k,1);
+  b=cx+1<nx ? true -> mf_scan(i,k+1,0) | false -> 0;
+  c=cy+1<mf_ny() and cx>0 ? true -> mf_scan(i,k+nx-1,0) | false -> 0;
+  d=cy+1<mf_ny() ? true -> mf_scan(i,k+nx,0) | false -> 0;
+  cy+1<mf_ny() and cx+1<nx ? true -> mf_scan(i,k+nx+1,0) | false -> 0
+# Rigid-body local offsets derived from initialization; only translation
+# changes. Solid position commit is one common displacement per body.
+mf_hull_init() =
+  n=fold(0,0..ps_n()-1,(count,i) -> (
+    c=i%50; rr=i//50-25;
+    width=rr ? -2 -> 6 | -1 -> 10 | 0 -> 12 | 1 -> 12 | _ -> 0;
+    width>0 and pc_abs(2*c+1-50)<width ? true -> (
+      a=native_store(49152+i,2); b=native_store(81920+i,400000*ps_volume(i));
+      count+1
+    ) | false -> count));
+  a=mf_set(0,10000); b=mf_set(1,10000);
+  c=mf_set(2,0); d=mf_set(3,0);
+  e=mf_set(4,10000); f=mf_set(5,10000);
+  g=mf_set(6,0); h=mf_set(7,n);
+  n
+mf_init() =
+  n=ps_init(2000,3000,1000,1000,40);
+  clear=fold(0,0..15,(_,k) -> mf_set(k,0));
+  velocities=fold(0,0..n-1,(_,i) -> (
+    a=native_store(8192+i,0); b=native_store(24576+i,0);
+    c=native_store(73728+i,0); native_store(90112+i,0)));
+  hull=mf_hull_init();
+  n==3750 and hull==40 ? true -> n | false -> -1
+# Target in world units. Move at most 5mm per substep, keeping contact
+# evaluation between successive translations; no teleportation through fluid.
+mf_target(x:I,y:I,held:I) =
+  a=mf_set(4,mf_bound(x,2600,17400));
+  b=mf_set(5,mf_bound(y,1000,29000));
+  mf_set(6,held)
+mf_body() =
+  mass=4000*mf_get(7);
+  fx=fold(0,0..ps_n()-1,(a,i) -> a+(ps_material(i)==2 ? true -> mf_fx(i) | false -> 0));
+  fy=fold(0,0..ps_n()-1,(a,i) -> a+(ps_material(i)==2 ? true -> mf_fy(i) | false -> 0));
+  sx=mf_set(9,fx); sy=mf_set(10,fy);
+  x=mf_get(0); y=mf_get(1); held=mf_get(6)==1;
+  rx=fx+mf_get(11); ry=fy+mf_get(12);
+  ax=pc_trunc(rx,mass); ay=pc_trunc(ry,mass);
+  qx=mf_set(11,held ? true -> 0 | false -> rx-ax*mass);
+  qy=mf_set(12,held ? true -> 0 | false -> ry-ay*mass);
+  u=held ? true -> mf_bound(mf_get(4)-x,-50,50) | false -> mf_bound(mf_get(2)+ax,-50,50);
+  v=held ? true -> mf_bound(mf_get(5)-y,-50,50) | false -> mf_bound(mf_get(3)+ay-1,-50,50);
+  nx=mf_bound(x+u,2600,17400); ny=mf_bound(y+v,1000,29000);
+  du=nx-x; dv=ny-y;
+  a=mf_set(0,nx); b=mf_set(1,ny); c=mf_set(2,du); d=mf_set(3,dv);
+  fold(0,0..ps_n()-1,(_,i) -> (
+    ps_material(i)==2 ? true -> (
+      px=native_store(i,ps_x2(i)+du*mf_unit()); py=native_store(16384+i,ps_y2(i)+dv*mf_unit());
+      vx=native_store(8192+i,du); native_store(24576+i,dv)
+    ) | false -> 0))
+mf_fluid(i:I) =
+  ps_material(i)==2 ? true -> 0 | false -> (
+    x=mf_x(i); y=mf_y(i); m=mf_mass(i);
+    # Explicit preview contact model; residual impulse retained.
+    # Damping and velocity limit are declared numerical preview controls.
+    rx=mf_fx(i)+native_load(73728+i); ry=mf_fy(i)+native_load(90112+i);
+    ax=pc_trunc(rx,m); ay=pc_trunc(ry,m);
+    rxw=native_store(73728+i,rx-ax*m); ryw=native_store(90112+i,ry-ay*m);
+    u=mf_bound(mf_vx(i)-pc_trunc(mf_vx(i),32)+ax,-50,50);
+    v=mf_bound(mf_vy(i)-pc_trunc(mf_vy(i),32)+ay-(ps_material(i)==1 ? true -> 1 | false -> 0),-50,50);
+    nx=mf_bound(x+u,200,19800); ny=mf_bound(y+v,200,29800);
+    a=native_store(i,nx*mf_unit()); b=native_store(16384+i,ny*mf_unit());
+    c=native_store(8192+i,nx==x+u ? true -> u | false -> 0);
+    native_store(24576+i,ny==y+v ? true -> v | false -> 0))
+mf_step() =
+  ps_n()==3750 and mf_get(7)==40 ? true -> (
+    g=mf_grid();
+    pairs=fold(0,0..ps_n()-1,(_,i) -> mf_neighbors(i));
+    body=mf_body();
+    fluid=fold(0,0..ps_n()-1,(_,i) -> mf_fluid(i));
+    ps_n()
+  ) | false -> -1

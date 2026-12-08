@@ -15,6 +15,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - run: make -C tools/check native
+      - name: Compile experimental dynamic Android library
+        run: |
+          printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
+          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/meshfree2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          readelf -h /tmp/libaxiom_physical.so
       - name: Require persistent preview signing identity
         env:
           AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
@@ -24,13 +31,6 @@ jobs:
             echo "::error::Persistent signing identity missing. See ui/apps/physical-scene/SIGNING.md."
             exit 1
           }
-      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
-      - run: make -C tools/check native
-      - name: Compile experimental dynamic Android library
-        run: |
-          printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
-          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/physical_traction2d.axc --source-prefix core/physics/spatial/physical_columns2d.axc --source-prefix core/physics/spatial/physical_mesh2d.axc --source-prefix core/physics/spatial/physical_edges2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
-          readelf -h /tmp/libaxiom_physical.so
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'

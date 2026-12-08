@@ -34,13 +34,6 @@ def main():
             ok=not machine.fault and result==0
         print(("PASS " if ok else "FAIL ")+name+" result="+str(result)+(" frame="+str(frame) if ui else ""),flush=True)
         if not ok:
-            if ui and result==112:
-                n=machine.call("axiom:ps_n")
-                nx=machine.call("axiom:pq_nx")
-                cell=machine.call("native_load",114704+2*n+2*nx)
-                pressure=machine.call("native_load",114705+2*n+2*nx)
-                signed=lambda x: x-(1<<64) if x>=(1<<63) else x
-                print("EOS diagnostic cell="+str(cell)+" pressure="+str(signed(pressure))+" material="+str(machine.call("axiom:ps_material",cell))+" volume_nL="+str(signed(machine.call("axiom:pq_volume",cell)))+" baseline="+str(machine.call("axiom:ps_p",cell)),flush=True)
             failed+=1
     return int(failed!=0)
 if __name__=="__main__": sys.exit(main())
