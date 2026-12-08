@@ -1,13 +1,14 @@
 native_test() =
-  start=ar_init(); mass=ar_total_mass(); volume=ar_total_volume();
-  pressure=ar_pressure(0,0);
+  init=ar_init(); mass=ar_total_mass(); volume=ar_total_volume(); pressure=ar_pressure(0,0);
   a=ar_write(0,7,-12345);
-  fine=ar_adapt(1000,300,100000,1);
-  unchanged=ar_total_mass()==mass and ar_total_volume()==volume and ar_total_momentum()==-12345;
-  coarse_setting=ar_accuracy(0);
-  coarse=ar_adapt(1000,300,100000,1);
-  restored=ar_adapt(1000,300,0,1);
-  start!=2 or volume!=6000000000 or pressure!=111111 ? true -> 1 | false -> (
-    fine<=2 or not unchanged ? true -> 2 | false -> (
-      coarse>=fine ? true -> 3 | false -> (
-        restored!=2 or ar_total_mass()!=mass or ar_total_volume()!=volume or ar_total_momentum()!=-12345 ? true -> 4 | false -> 0)))
+  fine=ar_adapt(1000000,1000000,300000,100000,32);
+  valid=ar_total_mass()==mass and ar_total_volume()==volume and ar_total_momentum()==-12345;
+  restored=ar_adapt(1000000,1000000,300000,0,32);
+  fill=ar_capacity_fixture();
+  limit=ar_count(); extra=ar_split(9997);
+  conserved=ar_total_mass()==mass and ar_total_volume()==volume and ar_total_momentum()==-12345;
+  reset=ar_adapt(1000000,1000000,300000,0,32);
+  init!=2 or volume!=6000000000000 or pressure!=111111 ? true -> 1 | false -> (
+    fine!=34 or not valid or restored!=2 ? true -> 2 | false -> (
+      limit!=5000 or extra!=-2 or not conserved ? true -> 3 | false -> (
+        reset!=2 or ar_total_mass()!=mass or ar_total_momentum()!=-12345 ? true -> 4 | false -> 0)))

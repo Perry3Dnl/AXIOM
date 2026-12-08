@@ -20,7 +20,7 @@ jobs:
       - name: Compile experimental dynamic Android library
         run: |
           printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
-          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/meshfree2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 119992 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/adaptive_matter2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - name: Require persistent preview signing identity
         env:
