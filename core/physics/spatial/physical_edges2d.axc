@@ -16,12 +16,22 @@ qe_add(i:I,x:I,y:I) =
 qe_edge_x(c:I,r:I,u:I,v:I) = u*pq_side()+pq_shift(c+u,r+v,0)-pq_shift(c,r,0)
 qe_edge_y(c:I,r:I,u:I,v:I) = v*pq_side()+pq_shift(c+u,r+v,1)-pq_shift(c,r,1)
 qe_pair(i:I,j:I,c:I,r:I,u:I,v:I) =
-  p=pf_face(qe_p(i),qe_p(j));
-  p==0 ? true -> 0 | false -> (
+  si=ps_material(i)==2; sj=ps_material(j)==2;
+  p=si and sj ? true -> 0 | false -> (si ? true -> pf_wall(qe_p(j)) | false -> (sj ? true -> pf_wall(qe_p(i)) | false -> pf_face(qe_p(i),qe_p(j))));
+  si and sj ? true -> 0 | false -> (
     depth=native_load(114690);
-    fx=0-p*qe_edge_y(c,r,u,v)*depth;
-    fy=p*qe_edge_x(c,r,u,v)*depth;
-    a=qe_add(i,fx,fy); qe_add(j,0-fx,0-fy))
+    ex=qe_edge_x(c,r,u,v); ey=qe_edge_y(c,r,u,v);
+    fx=0-p*ey*depth; fy=p*ex*depth;
+    a=qe_add(i,fx,fy); b=qe_add(j,0-fx,0-fy);
+    # Hydrostatic background already balanced in fluid equations.
+    # Apply its physical face traction to the rigid body only.
+    si or sj ? true -> (
+      fluid=si ? true -> j | false -> i;
+      z=(2*r+v)*native_load(114694)-2*native_load(114691);
+      bp=2*ps_pressure(ps_material(fluid),z);
+      bx=0-bp*ey*depth; b_y=bp*ex*depth;
+      si ? true -> qe_add(i,bx,b_y) | false -> qe_add(j,0-bx,0-b_y)
+    ) | false -> 0)
 qe_wall(i:I,c:I,r:I,u:I,v:I) =
   p=pf_wall(qe_p(i));
   p==0 ? true -> 0 | false -> (
@@ -42,7 +52,7 @@ qe_loadrow(row:I) =
   nx=pq_nx();
   fold(0,0..nx-1,(bad,col) -> (
     i=row*nx+col;
-    p=pq_pressure(i); delta=p-ps_p(i);
+    p=ps_material(i)==2 ? true -> 1 | false -> pq_pressure(i); delta=ps_material(i)==2 ? true -> 0 | false -> p-ps_p(i);
     a=native_store(qe_slot(i),delta);
     bad+(p<1 or pc_abs(delta)>1000000 ? true -> 1 | false -> 0)))
 qe_pass() =
@@ -121,12 +131,14 @@ qd_axis_valid(v:I,dv:I,shift:I,dt:I) =
     speed=v+dv;
     pc_abs(speed)<=100202650 and pc_abs(shift+pc_trunc(speed*dt,500))<=2000000 ? true -> 1 | false -> 0
   ) | false -> 0
-qd_valid(i:I,dt:I) =
-  qd_axis_valid(qd_vx(i),qe_dv(qe_fx(i),ps_mass(i),dt),pq_dx(i),dt)==1 and
-  qd_axis_valid(qd_vy(i),qe_dv(qe_fy(i),ps_mass(i),dt),pq_dy(i),dt)==1 ? true -> 1 | false -> 0
-qd_commit(i:I,dt:I) =
-  vx=qd_vx(i)+qe_dv(qe_fx(i),ps_mass(i),dt);
-  vy=qd_vy(i)+qe_dv(qe_fy(i),ps_mass(i),dt);
+qd_valid(i:I,dt:I,bu:I,bv:I) =
+  du=ps_material(i)==2 ? true -> bu | false -> qe_dv(qe_fx(i),ps_mass(i),dt);
+  dv=ps_material(i)==2 ? true -> bv | false -> qe_dv(qe_fy(i),ps_mass(i),dt);
+  qd_axis_valid(qd_vx(i),du,pq_dx(i),dt)==1 and
+  qd_axis_valid(qd_vy(i),dv,pq_dy(i),dt)==1 ? true -> 1 | false -> 0
+qd_commit(i:I,dt:I,bu:I,bv:I) =
+  vx=qd_vx(i)+(ps_material(i)==2 ? true -> bu | false -> qe_dv(qe_fx(i),ps_mass(i),dt));
+  vy=qd_vy(i)+(ps_material(i)==2 ? true -> bv | false -> qe_dv(qe_fy(i),ps_mass(i),dt));
   wx=native_store(8192+i,vx);
   wy=native_store(24576+i,vy);
   px=native_store(i,ps_x2(i)+pc_trunc(vx*dt,500));
@@ -135,10 +147,32 @@ qd_step(dt:I) =
   ps_n()>0 and ps_n()<=8192 and dt>=1 and dt<=pf_dt_max(native_load(114694),1) ? true -> (
     n=qe_pass();
     n>0 ? true -> (
+      mass=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> ps_mass(i) | false -> 0));
+      fx=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fx(i) | false -> 0));
+      fy=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fy(i) | false -> 0));
+      bu=mass==0 ? true -> 0 | false -> qe_dv(fx,mass,dt);
+      bv=mass==0 ? true -> 0 | false -> (qe_dv(fy,mass,dt)-pf_gravity()*dt//1000000);
       ok=fold(1,0..n-1,(valid,i) -> (
-        valid==1 ? true -> qd_valid(i,dt) | false -> 0));
+        valid==1 ? true -> qd_valid(i,dt,bu,bv) | false -> 0));
       ok==1 ? true -> (
-        done=fold(0,0..n-1,(_,i) -> qd_commit(i,dt)); n
+        done=fold(0,0..n-1,(_,i) -> qd_commit(i,dt,bu,bv)); n
       ) | false -> -1
     ) | false -> -1
+  ) | false -> -1
+
+# Insert one rigid wooden hull into the reference air volume, before integration.
+# Fixed topology, translation only. Each solid cell owns its volume and mass.
+# Air initially occupying hull cells is displaced out of this initial scene.
+qb_shape(i:I) =
+  col=i%pq_nx(); rr=i//pq_nx()-ps_water_n()//pq_nx();
+  rr>=0 and rr<3 and pc_abs(2*col+1-pq_nx())<8+4*rr
+qb_init() =
+  pq_ready() and pq_nx()>=20 and pq_ny()-ps_water_n()//pq_nx()>=4 and ps_water_n()>0 ? true -> (
+    fold(0,0..ps_n()-1,(count,i) -> (
+      qb_shape(i) and ps_material(i)==0 ? true -> (
+        a=native_store(49152+i,2);
+        b=native_store(81920+i,400000*ps_volume(i));
+        c=native_store(32768+i,pq_side());
+        count+1
+      ) | false -> count))
   ) | false -> -1

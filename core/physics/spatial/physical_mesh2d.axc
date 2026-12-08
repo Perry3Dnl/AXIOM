@@ -16,10 +16,21 @@ pq_sample(c:I,r:I,axis:I) =
   c>=0 and c<pq_nx() and r>=0 and r<pq_ny() ? true -> (
     i=r*pq_nx()+c; axis==0 ? true -> pq_dx(i) | false -> pq_dy(i)
   ) | false -> 0
+# At a rigid boundary, vertices move with the rigid cells, not the fluid average.
+pq_solid_at(c:I,r:I) =
+  c>=0 and c<pq_nx() and r>=0 and r<pq_ny() ? true -> (
+    i=r*pq_nx()+c; ps_material(i)==2 ? true -> i+1 | false -> 0
+  ) | false -> 0
+pq_rigid_vertex(c:I,r:I) =
+  a=pq_solid_at(c-1,r-1); b=pq_solid_at(c,r-1);
+  d=pq_solid_at(c-1,r); e=pq_solid_at(c,r);
+  a>0 ? true -> a | false -> (b>0 ? true -> b | false -> (d>0 ? true -> d | false -> e))
 pq_shift(c:I,r:I,axis:I) =
   (axis==0 and (c==0 or c==pq_nx())) or (axis==1 and (r==0 or r==pq_ny())) ? true -> 0 | false -> (
+    solid=pq_rigid_vertex(c,r);
+    solid>0 ? true -> (axis==0 ? true -> pq_dx(solid-1) | false -> pq_dy(solid-1)) | false -> (
     count=(c==0 or c==pq_nx() ? true -> 1 | false -> 2)*(r==0 or r==pq_ny() ? true -> 1 | false -> 2);
-    pc_trunc(pq_sample(c-1,r-1,axis)+pq_sample(c,r-1,axis)+pq_sample(c-1,r,axis)+pq_sample(c,r,axis),count))
+    pc_trunc(pq_sample(c-1,r-1,axis)+pq_sample(c,r-1,axis)+pq_sample(c-1,r,axis)+pq_sample(c,r,axis),count)))
 # Cell-local vertices avoid products of global coordinates.
 pq_cross(ax:I,ay:I,bx:I,b_y:I) = ax*b_y-ay*bx
 pq_area2(i:I) =

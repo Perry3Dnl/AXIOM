@@ -5,7 +5,7 @@ pv_clamp(v:I,a:I,b:I) = v<a ? true -> a | false -> (v>b ? true -> b | false -> v
 pv_reset(s:I) =
   n=ps_init_packed(2000,3000,1000,1000,s,100101325,202650);
   a=native_set(20,s); b=native_set(21,n);
-  c=native_set(22,0); qd_reset()
+  c=native_set(22,0); boat=qb_init(); qd_reset()
 ui_init() = pv_reset(40)
 ui_touch(x:I,y:I,phase:I) =
   phase==1 ? true -> (
@@ -13,7 +13,7 @@ ui_touch(x:I,y:I,phase:I) =
       native_get(22)==0 and x>=16 and x<496 and y>=160 and y<880 ? true -> (
         col=(x-16)*pq_nx()//480; rr=(879-y)*pq_ny()//720;
         idx=rr*pq_nx()+col;
-        a=native_store(idx,ps_x2(idx)+4000);
+        a=native_store(idx,ps_x2(idx)+(ps_material(idx)==2 ? true -> 0 | false -> 4000));
         native_set(22,1)
       ) | false -> 0)
   ) | false -> 0
@@ -21,7 +21,7 @@ pv_draw(i:I) =
   x=ps_x2(i)*480//4000000000+16;
   y=880-ps_y2(i)*720//6000000000;
   d=pv_clamp(ps_d2(i)*480//4000000000,1,7);
-  native_fill(x,y,d,d,ps_material(i)==1 ? true -> pv_rgb(60,196,240) | false -> pv_rgb(160,184,202))
+  native_fill(x,y,d,d,ps_material(i)==2 ? true -> pv_rgb(244,178,91) | false -> (ps_material(i)==1 ? true -> pv_rgb(60,196,240) | false -> pv_rgb(160,184,202)))
 glyph(c:I) = c ?
   48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
   51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
@@ -43,32 +43,12 @@ pv_number(n:I,x:I,y:I) =
     d=i ? 0 -> 10000 | 1 -> 1000 | 2 -> 100 | 3 -> 10 | _ -> 1;
     letter(48+(v//d)%10,x+i*18,y,3,4294967295)))
 
-pv_boat_depth(i:I) = 30+(80-pc_abs(i-80))*44//80
-# Existing buoyancy hull artwork; visual reference only, not a coupled rigid body.
-pv_draw_boat(x:I,y:I) =
-  hull=fold(0,0..159,(_,i) -> (
-    h=pv_boat_depth(i);
-    a=native_fill(x+i,y,1,h,pv_rgb(211,95,52));
-    b=native_fill(x+i,y+h-8,1,8,pv_rgb(117,46,37));
-    0));
-  solid=fold(0,0..319,(_,i) -> (
-    col=i%80*2; row=i//80;
-    native_fill(x+col,y+row*pv_boat_depth(col)//4,2,2,pv_rgb(255,215,132))));
-  deck=native_fill(x,y-5,160,8,pv_rgb(243,223,174));
-  cabin=native_fill(x+48,y-42,66,37,pv_rgb(240,239,222));
-  glass=native_fill(x+57,y-35,46,18,pv_rgb(43,83,111));
-  roof=native_fill(x+42,y-48,78,7,pv_rgb(216,79,53));
-  mast=native_fill(x+80,y-91,4,43,pv_rgb(232,224,190));
-  flag=native_fill(x+84,y-90,26,13,pv_rgb(244,147,55));
-  0
-
 ui_frame() =
   started=native_us();
   step=native_get(22)==1 ? true -> qd_step(10) | false -> 0;
   flag=step<0 ? true -> native_set(22,2) | false -> 0;
   a=native_clear(pv_rgb(18,30,48));
   b=fold(0,0..ps_n()-1,(_,i) -> pv_draw(i));
-  hull=pv_draw_boat(176,610);
   elapsed=native_us()-started;
   header=native_fill(0,0,512,88,pv_rgb(13,23,37));
   titlep=letter(80,18,14,3,4294967295); countdraw=pv_number(ps_n(),40,14);
