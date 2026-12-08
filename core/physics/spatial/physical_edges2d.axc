@@ -67,3 +67,39 @@ qe_dv(force_num:I,mass:I,dt:I) =
     q<0 ? true -> 0-9223372036854775807 | false -> (
       force_num<0 ? true -> 0-q | false -> q)
   ) | false -> 0-9223372036854775807
+
+# From-rest physical displacement reference (half-nm).
+# Constant force over dt: x = F*dt^2/(2*m).
+# In stored units: x2 = force_num*dt_us^2/(4000*mass_ng).
+# Explicit lattice rounding toward zero; no velocity persistence implied.
+qe_rest_delta(force_num:I,mass:I,dt:I) =
+  force_num>=-4611686018427387903 and force_num<=4611686018427387903 and mass>0 and mass<=1152921504606846 and dt>=1 and dt<=1000 ? true -> (
+    q=pc_muldiv_floor(pc_abs(force_num),dt*dt,4000*mass,100202650);
+    q<0 ? true -> 0-9223372036854775807 | false -> (
+      force_num<0 ? true -> 0-q | false -> q)
+  ) | false -> 0-9223372036854775807
+# Consume a successful frozen edge pass before its scratch is reused.
+# Preflight every proposed center against the reference displacement domain.
+# This is a fixed-connectivity from-rest experiment, not a contact solver.
+qe_rest_valid(i:I,dt:I) =
+  ux=qe_rest_delta(qe_fx(i),ps_mass(i),dt);
+  uy=qe_rest_delta(qe_fy(i),ps_mass(i),dt);
+  ux>=-2000000 and ux<=2000000 and uy>=-2000000 and uy<=2000000 ? true -> (
+    pc_abs(pq_dx(i)+ux)<=2000000 and pc_abs(pq_dy(i)+uy)<=2000000 ? true -> 1 | false -> 0
+  ) | false -> 0
+qe_rest_step(dt:I) =
+  dt>=1 and dt<=pf_dt_max(native_load(114694),1) ? true -> (
+    n=qe_pass();
+    n>0 ? true -> (
+      ok=fold(1,0..n-1,(valid,i) -> (
+        valid==1 ? true -> qe_rest_valid(i,dt) | false -> 0));
+      ok==1 ? true -> (
+        done=fold(0,0..n-1,(_,i) -> (
+          ux=qe_rest_delta(qe_fx(i),ps_mass(i),dt);
+          uy=qe_rest_delta(qe_fy(i),ps_mass(i),dt);
+          wx=native_store(i,ps_x2(i)+ux);
+          native_store(16384+i,ps_y2(i)+uy)));
+        n
+      ) | false -> -1
+    ) | false -> -1
+  ) | false -> -1
