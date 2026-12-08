@@ -1,0 +1,22 @@
+name: N-Queens adaptive mathematics
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/nqueens/**'
+      - '.github/workflows/nqueens-aam.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact counts and same-worker performance
+        shell: bash
+        run: python3 benchmarks/nqueens/direct_arm64.py --matrix --runs 3 4 8 10 11 12 13 14 15 16 17 | tee queens-packed.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: queens-packed
+          path: queens-packed.jsonl

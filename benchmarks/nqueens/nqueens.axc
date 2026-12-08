@@ -66,27 +66,6 @@ nqc(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
       {free: free, total: 0}, rest + 1);
     s.total)
 
-# Exact two-row completion: each candidate leaves at most one unused column.
-# Call only when exactly two rows and two columns remain.
-nqtailchoice(mask:N,left:N,down:N,right:N,b:N) : N =
-  b == 0 ? true -> 0 | false -> (
-    band(mask, 0 - 1 - bor(bor(band(mask, shl(bor(left,b),1)),bor(down,b)),shr(bor(right,b),1))) == 0 ? true -> 0 | false -> 1)
-
-nqc_aam(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
-  free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
-  rest == 0 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
-  | false -> (
-    free = rest > k1 ? true -> band(free0, 0 - 3) | false -> free0;
-    rest == 1 ? true -> (
-      b = band(free, 0-free);
-      nqtailchoice(mask,left,down,right,b) + nqtailchoice(mask,left,down,right,band(free,free-1))) | false -> (
-    s = until(x -> x.free == 0,
-      x -> (b = band(x.free, 0 - x.free);
-        {free: band(x.free, x.free - 1),
-         total: x.total + nqc_aam(mask, k1, rest - 1, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))}),
-      {free: free, total: 0}, rest + 1);
-    s.total))
-
 # The board: the queen's bit of each row so far, a sequence that grows by one row per level
 # (board ++ [b]). Native code keeps it in place, like a C array, see docs/NATIVE.md.
 # The column of the queen in row y.
@@ -150,6 +129,76 @@ nqs(mask:N, side:N, last:N, k1:N, k2:N, top:N, rest:N, left:N, down:N, right:N, 
       {free: free, total: 0}, rest + 1);
     s.total)
 
+# Compact exact board: two base-32 values, selected for existing n<=24 domain.
+# Each row occupies five bits; zero column is represented by a zero digit.
+# The partial board never escapes and is immutable. No sequence append or copy.
+nqpat(lo:N, hi:N, y:N) : I =
+  y < 12 ? true -> band(shr(lo,5*y),31) | false -> (need y>=12 !Range; band(shr(hi,5*(y-12)),31))
+
+# The row whose queen is in column c (rows 0 .. last searched).
+nqprowof(lo:N, hi:N, c:N, last:N) : N =
+  until(y -> y >= last or nqpat(lo,hi, y) == c, y -> y + 1, 0, last + 1)
+
+# Row i of the image of the board: 1 a quarter turn, 2 a half turn, 3 three quarters.
+nqpimage(lo:N, hi:N, top:N, turn:N, i:N) : I =
+  turn == 1 ? true -> top - nqprowof(lo,hi, i, top)
+  | false -> (turn == 2 ? true -> (need top >= i !Range; top - nqpat(lo,hi, top - i))
+              | false -> (need top >= i !Range; nqprowof(lo,hi, top - i, top)))
+
+# Compare the board with its image row by row from row 1: 0 the board is larger (not canonical),
+# 1 smaller, 2 equal (the board is symmetric under this turn).
+nqpcmp(lo:N, hi:N, top:N, turn:N) : N =
+  s = until(x -> x.r < 2 or x.i > top,
+    x -> (own = nqpat(lo,hi, x.i);
+          img = nqpimage(lo,hi, top, turn, x.i);
+          own > img ? true -> {i: x.i, r: 0}
+          | false -> (own < img ? true -> {i: x.i, r: 1} | false -> {i: x.i + 1, r: 2})),
+    {i: 1, r: 2}, top + 1);
+  s.r
+
+# The weight of a complete board of the second kind: 0 if an image is smaller, else its class size.
+nqpcheck(lo:N, hi:N, top:N, b1:N) : N =
+  need b1 <= top !Range;
+  b2 = top - b1;
+  c90 = nqpat(lo,hi, b2) == 0 ? true -> nqpcmp(lo,hi, top, 1) | false -> 1;
+  c90 == 0 ? true -> 0
+  | false -> (c90 == 2 ? true -> 2
+  | false -> (
+    c180 = nqpat(lo,hi, top) == top - b1 ? true -> nqpcmp(lo,hi, top, 2) | false -> 1;
+    c180 == 0 ? true -> 0
+    | false -> (c180 == 2 ? true -> 4
+    | false -> (
+      c270 = nqpat(lo,hi, b1) == top ? true -> nqpcmp(lo,hi, top, 3) | false -> 1;
+      c270 == 0 ? true -> 0 | false -> 8))))
+
+
+nqpacked(mask:N, side:N, last:N, k1:N, k2:N, top:N, rest:N, left:N, down:N, right:N, lo:N, hi:N) : N =
+  free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+  rest == 0 ? true -> (
+    free0 == 0 or not (band(free0, last) == 0) ? true -> 0
+    | false -> (col = (bitlen(free0)-1) as N;
+      top < 12 ? true -> nqpcheck(bor(lo,shl(col,5*top)),hi,top,k2)
+      | false -> (need top>=12 !Range; nqpcheck(lo,bor(hi,shl(col,5*(top-12))),top,k2))))
+  | false -> (
+    free = rest > k1 ? true -> band(free0, 0 - 1 - side)
+           | false -> (rest == k2 ? true -> (band(down, side) == 0 ? true -> 0
+                                            | false -> (band(down, side) == side ? true -> free0 | false -> band(free0, side)))
+                       | false -> free0);
+    need top >= rest !Range;
+    row = top-rest;
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        col = (bitlen(b)-1) as N;
+        nextlo = row<12 ? true -> bor(lo,shl(col,5*row)) | false -> lo;
+        nexthi = row<12 ? true -> hi | false -> (need row>=12 !Range; bor(hi,shl(col,5*(row-12))));
+        {free: band(x.free, x.free - 1),
+         total: x.total + nqpacked(mask, side, last, k1, k2, top, rest - 1,
+                              band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1),
+                              nextlo, nexthi)}),
+      {free: free, total: 0}, rest + 1);
+    s.total)
+
+
 # The k-th lowest set bit of m (0 if m has fewer than k + 1 bits).
 nqkth(m:N, k:N) : N =
   s = until(x -> x.k == 0 or x.m == 0, x -> {m: band(x.m, x.m - 1), k: x.k - 1}, {m: m, k: k}, k + 1);
@@ -179,7 +228,7 @@ nqtask_mode(n:N, t:N, adaptive:B) : N =
     | false -> (
       need top >= 3 !Range;
       need b1 <= top !Range;
-      8 * (adaptive ? true -> nqc_aam(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1)) | false -> nqc(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1)))))
+      8 * nqc(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))))
   | false -> (
     need first + 4 >= n !Range;
     need first + 4 <= n + top !Range;
@@ -199,7 +248,9 @@ nqtask_mode(n:N, t:N, adaptive:B) : N =
       b == 0 ? true -> 0
       | false -> (
         need top >= 2 !Range;
-        nqs(mask, side, last, b2, b1, top, top - 2,
+        adaptive ? true -> nqpacked(mask, side, last, b2, b1, top, top - 2,
+            band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1), bor(b1,shl((bitlen(b)-1) as N,5)), 0)
+        | false -> nqs(mask, side, last, b2, b1, top, top - 2,
             band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1), [bit, b]))))
 
 nqtask(n:N,t:N) : N = nqtask_mode(n,t,false)
