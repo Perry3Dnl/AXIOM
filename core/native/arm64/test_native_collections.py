@@ -72,6 +72,16 @@ def main():
             source=f"main = t = [{value} | i <- 0..{count-1}]; >Out enc(Dec, sum(t))"
             p=run(CollectionNative(source).build().image)
             assert p.returncode==0 and p.stdout==str(count*value).encode(),(source,p.returncode,p.stdout,p.stderr)
+        # AAM can eliminate an unobservable constant table entirely.
+        for count,value in ((1,0),(7,3),(65537,255)):
+            for operation,expected in (("len",count),("sum",count*value)):
+                source=f"main = >Out enc(Dec, {operation}([{value} | i <- 0..{count-1}]))"
+                for enabled in (False,True):
+                    n=CollectionNative(source);n.aam=enabled
+                    p=run(n.build().image)
+                    assert p.returncode==0 and p.stdout==str(expected).encode(),(source,enabled,p.stdout,p.stderr)
+                    assert bool(n.aam_decisions)==enabled
+                    assert len(n.buffers)==(0 if enabled else 1)
         for expr,expected in (("sum(t)+3",24),("sum(t)*2",42),
                               ("sum(t)-30",-9),("sum(t)//4",5),
                               ("sum(t)%4",1),("t[sum(t)%7]",3)):

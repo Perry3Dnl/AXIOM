@@ -132,3 +132,18 @@ class IntegerInterval:
         if self.lo is None or self.lo < 0:
             raise ValueError("nonnegative interval required")
         return IntegerInterval(isqrt(self.lo), None if self.hi is None else isqrt(self.hi))
+
+
+def constant_reduction(operation: str, count: int, value: int) -> int:
+    """Exact reduction of a proven finite repeated integer, without a table.
+
+    The caller proves purity, range validity and absence of observable
+    intermediate storage. No target-width assumption is made here.
+    """
+    if count < 0:
+        raise ValueError("negative sequence cardinality")
+    if operation == "len":
+        return count
+    if operation == "sum":
+        return count * value
+    raise ValueError("unsupported constant reduction")
