@@ -1,5 +1,5 @@
 app axiom.web_demo
-theme => perry.theme#d5ff070f790355f4
+theme => axiom.theme#bdb702cbe140a3c8
 target 360u x 640u
 check width 320u..1440u font 1.0, 1.5, 2.0
 screen

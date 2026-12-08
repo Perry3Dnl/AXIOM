@@ -8,7 +8,7 @@ native-profile AXIOM, which `direct.py` turns into ARM64 machine code. It genera
 ```
 python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc
 python3 core/native/android/direct.py build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
-python3 ui/axui/axui.py --theme perry.theme              # the whole theme as plain text
+python3 ui/axui/axui.py --theme axiom.theme              # the whole theme as plain text
 python3 ui/axui/axui.py APP.axu --explain 47             # final style of the element on line 47
 python3 ui/axui/axui.py APP.axu --uses button            # every use of a style
 python3 ui/axui/axui.py APP.axu --json                   # every result as one JSON object
@@ -18,7 +18,7 @@ python3 ui/axui/axui.py APP.axu --json                   # every result as one J
 
 | File | What it is |
 |---|---|
-| `ui/themes/perry/theme.axt` | The theme `perry.theme`: modes, tokens, scales, styles, defaults, transitions. |
+| `ui/themes/axiom/theme.axt` | The theme `axiom.theme`: modes, tokens, scales, styles, defaults, transitions. |
 | `ui/apps/perry/ui_test.axu` | The UI test app: five pages, a dialog, a live mode switch. |
 | `theme.py` | Theme parser, `extend`/`override`, axes, states, resolution, pins. |
 | `screen.py` | App files: header, state, element tree, expressions with value ranges. |
@@ -31,7 +31,7 @@ python3 ui/axui/axui.py APP.axu --json                   # every result as one J
 
 ```
 app perry.ui_test
-theme => perry.theme#d5ff070f790355f4        # pinned; a wrong pin prints the right line
+theme => axiom.theme#bdb702cbe140a3c8        # pinned; a wrong pin prints the right line
 target 360u x 640u                           # native frame is 1px = 2u
 check width 320u..1440u font 1.0, 1.5, 2.0   # the proof covers every whole width and these font scales
 

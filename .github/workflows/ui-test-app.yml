@@ -130,7 +130,7 @@ jobs:
           cp tested/axiom-ui-test.apk release/AXIOM-UI-Test.apk
           (cd release && sha256sum AXIOM-UI-Test.apk > SHA256SUMS.txt)
           cat > release/NOTES.md <<NOTES
-          AXIOM UI test app, developer preview. Written in AXIOM's UI language (ui/apps/perry/ui_test.axu) with the theme perry.theme, checked by the UI compiler (contrast, tap size, labels, layout at every width 320u-1440u and font scale up to 2.0), then compiled to ARM64 machine code. No interpreter, no app Java or C, no CSS.
+          AXIOM UI test app, developer preview. Written in AXIOM's UI language (ui/apps/perry/ui_test.axu) with the theme axiom.theme, checked by the UI compiler (contrast, tap size, labels, layout at every width 320u-1440u and font scale up to 2.0), then compiled to ARM64 machine code. No interpreter, no app Java or C, no CSS.
 
           Install AXIOM-UI-Test.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM UI Test" before installing a newer build.
 

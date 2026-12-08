@@ -4,7 +4,7 @@ native-profile AXIOM for core/native/android/direct.py. It also supports static 
   axui.py APP.axu -o out.axc        compile (fails on any Invalid check)
   axui.py APP.axu --report          checks with outcomes, invalidation and resource report
   axui.py APP.axu --json            the same as machine-readable JSON (one object)
-  axui.py --theme perry.theme       print the full theme index
+  axui.py --theme axiom.theme       print the full theme index
   axui.py APP.axu --explain 42      final flattened style of the element on line 42, per mode and state
   axui.py APP.axu --uses button     every use of a style, with line and axis values
 """
