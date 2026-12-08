@@ -19,7 +19,8 @@ jobs:
       - run: make -C tools/check native
       - name: Compile experimental dynamic Android library
         run: |
-          python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/physical_traction2d.axc --source-prefix core/physics/spatial/physical_columns2d.axc --source-prefix core/physics/spatial/physical_mesh2d.axc --source-prefix core/physics/spatial/physical_edges2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
+          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/physical_traction2d.axc --source-prefix core/physics/spatial/physical_columns2d.axc --source-prefix core/physics/spatial/physical_mesh2d.axc --source-prefix core/physics/spatial/physical_edges2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - uses: android-actions/setup-android@v4
         with:
@@ -29,6 +30,7 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           keytool -genkeypair -keystore physical-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname CN=AXIOM-Physical-Preview
+          sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.2-dynamics/0.2-dynamics-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
           ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Physical-Dynamics.apk physical-ci.jks ui/apps/physical-scene/AndroidManifest.xml
           python3 ui/platforms/android-native/audit.py AXIOM-Physical-Dynamics.apk
       - uses: actions/upload-artifact@v4
