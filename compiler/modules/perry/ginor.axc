@@ -29,7 +29,7 @@ export ginor_name(n:N) : Text !Oob !Bound =
          {out: s.out ++ syllables()[digit], ord: s.ord % p, place: p // 39, prev: digit});
   r.out
 
-index_of(t:Text) : N !Parse =
+index_of(t:Text) : N !Parse !Oob =
   hits = [i | i <- 0..39, syllables()[i] == t];
   need len(hits) == 1 !Parse;
   hits[0]

@@ -49,6 +49,16 @@ for m in ('text.axc', 'stats.axc'):
 
 # ---------------------------------------------------------------- signatures
 M = 'main = >Out "ok"\n'
+expect_error('duplicate function parameters rejected',
+    {'p.axc':'f(x:I,x:I)=x\nmain=f(1,2)\n'},'p.axc','duplicate parameter name')
+expect_error('duplicate lambda parameters rejected',
+    {'p.axc':'main=fold(0,0..1,(x,x)->x)\n'},'p.axc','duplicate parameter name')
+expect_error('local explicit effects checked',
+    {'p.axc':'f() @File=native_ms()\nmain=f()\n'},'p.axc','effect(s) @Clock')
+expect_error('local explicit failures checked',
+    {'p.axc':'f(x:I) !Range=1//x\nmain=f(1)\n'},'p.axc','can fail with !Div0')
+expect_error('clock effects cannot disappear at export',
+    {'p.axc':'export f():I !Range=native_ms()\nmain=f()\n'},'p.axc','effect(s) @Clock')
 expect_error('private definition cannot be imported',
     {'m.axc': 'export f(x:N) : N = g(x)\ng(x:N) = x + 1\n', 'p.axc': 'use "m.axc" (g)\n' + M},
     'p.axc', "does not export 'g'", 'private')

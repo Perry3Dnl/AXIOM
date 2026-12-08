@@ -38,12 +38,18 @@ r2_floor_root2(b:I) = fold(0,0..62,(k,i) -> (
   c=k+shr(4611686018427387904,i);
   r2_sign(0-c,b)>=0 ? true -> c | false -> k))
 # floor(n / d) for d > 0 and any sign of n.
-r2_div(n:I,d:I) = n>=0 ? true -> n//d | false -> 0-((0-n+d-1)//d)
+r2_div(n:I,d:I) = n//d
 # floor((a + b sqrt2) / d), d > 0: exact. Since b sqrt2 is irrational for b != 0, its fractional part
 # never reaches a whole number, so floor((a + floor(b sqrt2)) / d) is the answer.
 r2_floor(a:I,b:I,d:I) =
-  t=b>=0 ? true -> r2_floor_root2(b) | false -> 0-r2_floor_root2(0-b)-1;
-  r2_div(a+t,d)
+  b==0 ? true -> a//d | false -> (
+    t=b>0 ? true -> r2_floor_root2(b) | false -> 0-r2_floor_root2(0-b)-1;
+    r2_div(a+t,d))
+# Exact ceiling, d > 0. A nonzero sqrt2 coefficient is irrational,
+# so only the rational case can already be an integer.
+r2_ceil(a:I,b:I,d:I) =
+  q=r2_floor(a,b,d);
+  q+(b==0 and a%d==0 ? true -> 0 | false -> 1)
 
 # ---- Points in Z[w]: x + i y = a + b w + c w^2 + d w^3 (w^2 = i, w^4 = -1) --------------------
 # Coefficient e (0..3) of w^m z: turning by m * 45 degrees moves the coefficients, nothing else.

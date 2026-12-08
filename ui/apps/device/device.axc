@@ -66,18 +66,18 @@ row(letter:I,a:I,b:I,c:I,y:I) =
   v = digits(b,62,y,white());
   w = digits(c,110,y,white());
   0
-sensor_row(letter:I,kind:I,y:I) @Sensor =
+sensor_row(letter:I,kind:I,y:I) @Sensor >Frame =
   row(letter,milli(device_sensor(kind,0)),milli(device_sensor(kind,1)),milli(device_sensor(kind,2)),y)
 # The native profile divides non-negative numbers only, so negatives are scaled by size and sign.
 scale(v:I,num:I,den:I) = v < 0 ? true -> 0-(abs_(v)*num//den) | false -> v*num//den
 clamp(v:I,lo:I,hi:I) = v < lo ? true -> lo | false -> (v > hi ? true -> hi | false -> v)
-ball() @Sensor =
+ball() @Sensor >Frame =
   ax = milli(device_sensor(1,0));
   ay = milli(device_sensor(1,1));
   x = clamp(76-scale(ax,70,9807),2,150);
   y = clamp(94+scale(ay,26,9807),68,120);
   native_fill(x,y,8,8,4290830160)
-snapshot() @Sensor @Screen @Place >File =
+snapshot() @Sensor @Screen @Place >File @AppState =
   a = device_file_write(2,0,device_sensor(1,0));
   b = device_file_write(2,1,device_sensor(1,1));
   c = device_file_write(2,2,device_sensor(1,2));
@@ -88,7 +88,7 @@ snapshot() @Sensor @Screen @Place >File =
   h = device_file_write(2,7,device_sensor(1,4));
   i = fold(0,0..4,(_,k) -> device_file_write(2,8+k,device_place(k == 3 ? true -> 4 | false -> (k == 4 ? true -> 5 | false -> k))));
   0
-ui_init() @Sensor @Place @File >File =
+ui_init() @Sensor @Place @File >File >AppState =
   launches = device_file_size(1) > 0 ? true -> device_file_read(1,0)+1 | false -> 1;
   saved = device_file_write(1,0,launches);
   a = native_set(0,launches);
@@ -99,7 +99,7 @@ ui_init() @Sensor @Place @File >File =
   f = device_place_on(1);
   0
 ui_touch(x:I,y:I) = 0
-ui_frame() @Sensor @Screen @Place >File =
+ui_frame() @Sensor @Screen @Place >File >AppState >Frame @AppState @Clock =
   bg = native_clear(4280291851);
   t0 = draw_glyph(68,4,2,1,white());
   t1 = draw_glyph(69,10,2,1,white());

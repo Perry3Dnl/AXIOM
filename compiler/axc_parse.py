@@ -159,6 +159,9 @@ class Parser:
                     while self.at(','):
                         self.take(','); params.append(self.param())
                 self.take(')')
+            names = [pn for pn, _, _ in params]
+            if len(names) != len(set(names)):
+                self.err("duplicate parameter name in definition", name)
             ann = None
             if self.at(':'):
                 self.take(':'); ann = self.type_()
@@ -257,6 +260,8 @@ class Parser:
                 else: break
             if self.t[j][1] == ')' and self.t[j+1][1] == '→':
                 pos = self.peek()[2]; self.i = j + 2
+                if len(names) != len(set(names)):
+                    self.err("duplicate parameter name in lambda", self.t[j])
                 return Node('lam', pos, params=names, body=self.lambda_body())
         e = self.or_()
         if self.at('?'):

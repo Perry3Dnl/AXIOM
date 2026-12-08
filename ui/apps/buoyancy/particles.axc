@@ -31,7 +31,7 @@ ui_touch(x:I,y:I,phase:I) =
       u=native_set(28,drag_velocity(dx,elapsed));
       v=native_set(2,drag_velocity(dy,elapsed));
       t=native_store(140033,now);
-      sample=native_store(140032,now);
+      sample_time=native_store(140032,now);
       sync_solids()
     ) | false -> (
       stale=now-native_load(140033)>100000;

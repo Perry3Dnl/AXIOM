@@ -55,12 +55,12 @@ put(i:I, v:I) = native_store(i, v)
 get(i:I) = native_load(i)
 order(i:I, v:I) = native_store(side(i, 1), side(v, 2))
 swap(i:I, j:I) = (a=native_load(i); b=native_load(j); x=native_store(i, b); native_store(j, a))
-sum() = fold(0, 0..15, (s, i) -> s + native_load(i))
+buffer_sum() = fold(0, 0..15, (s, i) -> s + native_load(i))
 fill(v:I) = fold(0, 0..15, (s, i) -> native_store(i, v + i))
-""", [("fill", 100), ("sum",), ("put", 0, 5), ("put", 15, -7), ("get", 15), ("get", 0),
-      ("swap", 0, 15), ("sum",), ("order", 3, 44), ("get", 3), ("order", 16, 1), ("order", -1, 1),
+""", [("fill", 100), ("buffer_sum",), ("put", 0, 5), ("put", 15, -7), ("get", 15), ("get", 0),
+      ("swap", 0, 15), ("buffer_sum",), ("order", 3, 44), ("get", 3), ("order", 16, 1), ("order", -1, 1),
       ("put", 16, 1), ("put", -1, 1), ("get", 16), ("get", -1), ("get", 9223372036854775807),
-      ("put", -9223372036854775808, 0), ("sum",)]),
+      ("put", -9223372036854775808, 0), ("buffer_sum",)]),
 
     "frames": ("""
 seven(a:I, b:I, c:I, d:I, e:I, f:I, g:I) = a - b*2 + c*3 - d*4 + e*5 - f*6 + g*7
@@ -76,11 +76,12 @@ loop(n:I) = fold(0, 0..n, (s, i) -> s + chain3(i))
 lim() = 9223372036854775807
 three() = 3
 inc(a:I) = a + 1
-dec(a:I) = a - 1
+decrement(a:I) = a - 1
 add4095(a:I) = a + 4095
 sub4096(a:I) = a - 4096
 left(a:I) = 5 - a
-cmpk(a:I) = (a < three()) + (3 >= a)*2 + (a == 0)*4 + (a != 4095)*8 + (lim() > a)*16 + (a <= -1)*32
+as_int(v:B) = v ? true -> 1 | false -> 0
+cmpk(a:I) = as_int(a < three()) + as_int(3 >= a)*2 + as_int(a == 0)*4 + as_int(a != 4095)*8 + as_int(lim() > a)*16 + as_int(a <= -1)*32
 tick(v:I) = (s=native_set(2, native_get(2) + 1); v)
 pick(a:I, b:I) = a < b and tick(b) > 0 ? true -> 1 | false -> 2
 anyof(a:I, b:I) = a == 0 or 10 // b > 2 ? true -> a | false -> b
@@ -88,7 +89,7 @@ nots(a:I) = not (a > 5 or a < 0) ? false -> 7 | true -> 8
 wild(a:I) = a > 2 ? true -> 1 | _ -> 0
 order(a:I) = (a > 1 and a < 9) or not (a != 20) ? true -> tick(a) | false -> tick(0 - a)
 """, [("inc", a) for a in (0, -1, 9223372036854775806, 9223372036854775807)] +
-        [("dec", a) for a in (0, -9223372036854775807, -9223372036854775808)] +
+        [("decrement", a) for a in (0, -9223372036854775807, -9223372036854775808)] +
         [("add4095", a) for a in (0, 9223372036854771712, 9223372036854771713)] +
         [("sub4096", a) for a in (4096, -9223372036854771712, -9223372036854771713)] +
         [("left", a) for a in (0, -9223372036854775803, -9223372036854775804)] +
@@ -98,7 +99,7 @@ order(a:I) = (a > 1 and a < 9) or not (a != 20) ? true -> tick(a) | false -> tic
         [("order", a) for a in (0, 1, 2, 8, 9, 20, 21)]),
 
     "bits": ("""
-sh(a:I, k:I) = shr(a, k)
+sh(a:I, k:N) = shr(a, k)
 bd(a:I, b:I) = band(a, b)
 """, [("sh", a, k) for a in (-9, -1, 0, 9, -9223372036854775808, 9223372036854775807)
       for k in (0, 1, 3, 62, 63, 64, 1000, -1)] + [("bd", a, b) for a in (-1, -6, 7) for b in (3, -4)]),

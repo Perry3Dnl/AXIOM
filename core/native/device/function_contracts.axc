@@ -1,0 +1,15 @@
+# Positive uniform-function fixture. Checked before native lowering.
+export natural(x:N) : N = x
+export byte(x:U8) : U8 = x
+export flag(x:B) : B = x
+export clock() : I !Range @Clock = native_ms()
+export write() : I !Range >AppState = native_set(0,7)
+export read() : I !Range @AppState = native_get(0)
+# Local contracts infer the transitive read/write effects.
+state_roundtrip() = a=write(); read()
+native_test() =
+  natural(4)!=4 or not flag(true) ? true -> 1 | false -> (
+  state_roundtrip()!=7 ? true -> 2 | false -> 0)
+ui_init() = 0
+ui_touch(x:I,y:I) = 0
+ui_frame() = native_test()

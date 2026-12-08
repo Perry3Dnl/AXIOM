@@ -22,8 +22,10 @@ Rules for every backend:
   acceleration in g multiplies by 9.80665, and flips signs if its axes differ).
 - A device that lacks something says so through the answer (`device_sensor_on` returns 0,
   `device_file_size` returns -1). A call never silently means something else.
-- Every call is an effect. A function that makes a call declares the effect, and so does every
-  function that calls it, up to the UI entries; the compiler rejects a program that does not.
+- Every call is an effect. Under [uniform function contracts](../../../docs/FUNCTION_CONTRACTS.md),
+  local functions infer transitive effects; exports and explicit local declarations must include them.
+  The former requirement that every private caller repeat a declaration is superseded.
+  Inferred effects reach the UI entries; incomplete explicit contracts are rejected.
   Effects are what a person (or a store listing) reads to know what an app touches.
 - Only the code for effects a program uses is emitted.
 - No app-level Java, C, interpreter or generated source on any platform. Calling the platform's

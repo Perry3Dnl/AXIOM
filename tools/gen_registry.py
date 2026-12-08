@@ -102,12 +102,25 @@ def validate(reg):
     apps = reg.get('app_calls', [])
     for e in apps:
         check_status('app call', e)
+        if type(e.get('code')) is not int or e['code'] < 1:
+            raise RegistryError(f"app call {e['name']}: code must be a positive integer")
+        for field in ('effects', 'fails'):
+            if (not isinstance(e.get(field), list) or
+                    any(not isinstance(value, str) for value in e[field]) or
+                    len(e[field]) != len(set(e[field]))):
+                raise RegistryError(f"app call {e['name']}: needs a unique {field} list")
         if not isinstance(e.get('arity'), int) or not 0 <= e['arity'] <= 8:
             raise RegistryError(f"app call {e['name']}: arity must be 0..8")
         if any(not x or x[0] not in '@>' for x in e.get('effects', [])):
             raise RegistryError(f"app call {e['name']}: effects are written @Name or >Name")
         if any(f not in {x['name'] for x in reg['failures']} for f in e.get('fails', [])):
             raise RegistryError(f"app call {e['name']}: unknown failure")
+        expected = e['name'] + '(' + ', '.join(f'a{i}:I' for i in range(e['arity'])) + ') : I'
+        if e.get('sig') != expected:
+            raise RegistryError(f"app call {e['name']}: signature must match arity and integer domains")
+        for field in ('ownership', 'precision', 'contract', 'domain', 'note'):
+            if not isinstance(e.get(field), str) or not e[field].strip():
+                raise RegistryError(f"app call {e['name']}: needs {field} contract")
     unique('app_calls', 'code', apps)
     unique('app_calls', 'name', apps)
     unique('builtins', 'name', reg['builtins'])
@@ -179,7 +192,10 @@ def gen_c(reg):
 def gen_py(reg):
     def mapping(items, value):
         return '{\n' + ''.join(f'    {e["name"]!r}: {value(e)},\n' for e in items) + '}'
+    effects = sorted({effect for section in ('app_calls', 'builtins', 'forms')
+                      for entry in reg.get(section, []) for effect in entry['effects']})
     lines = [f'# {HEADER}', '',
+             f'KNOWN_EFFECTS = frozenset({effects!r})',
              'OPS = ' + mapping(reg['opcodes'], lambda e: f'({e["code"]}, {e["operands"]!r})'),
              'BUILTIN_FAIL = ' + mapping(reg['failures'], lambda e: e['code']),
              f'USER_FAILURE_BASE = {reg["user_failure_base"]}',
@@ -192,6 +208,7 @@ def gen_py(reg):
              'BUILTIN_SIGS = ' + mapping(reg['builtins'], lambda e: repr((e['sig'], tuple(e['fails']), tuple(e['effects']), e.get('note', '')))),
              '# App calls (opcode APP): name -> (code, arity, effects, failures)',
              'APP_CALLS = ' + mapping(active(reg.get('app_calls', [])), lambda e: repr((e['code'], e['arity'], tuple(e['effects']), tuple(e['fails'])))),
+             'APP_CONTRACTS = ' + mapping(active(reg.get('app_calls', [])), lambda e: repr({k:e[k] for k in ('sig','effects','fails','ownership','precision','contract','domain','note')})),
              'FORMS = [\n' + ''.join(f'    {(e["form"], e["sig"], tuple(e["fails"]), tuple(e["effects"]), e.get("note", ""))!r},\n' for e in reg['forms']) + ']', '']
     return '\n'.join(lines)
 
@@ -222,8 +239,10 @@ def gen_md(reg):
     out += [f'| `{e["sig"]}` | {fe(e)} |' for e in reg['builtins']]
     out += ['', '## App calls (opcode APP)', '', 'An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, '
             'state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.', '',
-            '| Code | Call | Arity | Failures, effects | Status |', '|---:|---|---:|---|---|']
-    out += [f'| {e["code"]} | `{e["name"]}` | {e["arity"]} | {fe(e)} | {status(e)} |' for e in reg.get('app_calls', [])]
+            'See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, precision '
+            'and domain references are in registry.json and generated APP_CONTRACTS.', '',
+            '| Code | Signature | Arity | Failures, effects | Status |', '|---:|---|---:|---|---|']
+    out += [f'| {e["code"]} | `{e["sig"]}` | {e["arity"]} | {fe(e)} | {status(e)} |' for e in reg.get('app_calls', [])]
     out += ['', '## Effect forms', '', '| Form | Signature | Failures, effects |', '|---|---|---|']
     out += [f'| `{e["form"]}` | `{e["sig"]}` | {fe(e)} |' for e in reg['forms']]
     out += ['',

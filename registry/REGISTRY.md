@@ -193,31 +193,33 @@ User-named failures are numbered from 16.
 
 An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.
 
-| Code | Call | Arity | Failures, effects | Status |
+See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, precision and domain references are in registry.json and generated APP_CONTRACTS.
+
+| Code | Signature | Arity | Failures, effects | Status |
 |---:|---|---:|---|---|
-| 1 | `native_get` | 1 | !Range (state slot i (0..31) of the app) | provisional (claude/project-thread-ipvbil) |
-| 2 | `native_set` | 2 | !Range (state slot i := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
-| 3 | `native_load` | 1 | !Range (word i of the app buffer) | provisional (claude/project-thread-ipvbil) |
-| 4 | `native_store` | 2 | !Range (word i of the app buffer := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
-| 5 | `native_fill` | 5 | !Range (fill the rectangle x, y, w, h of the frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
-| 6 | `native_clear` | 1 | !Range (fill the whole frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
-| 7 | `native_frame` | 0 | !Range (index of the frame being drawn) | provisional (claude/project-thread-ipvbil) |
-| 8 | `native_ms` | 0 | !Range (monotonic clock, milliseconds) | provisional (claude/project-thread-ipvbil) |
-| 9 | `native_us` | 0 | !Range (monotonic clock, microseconds) | provisional (claude/project-thread-ipvbil) |
-| 10 | `device_sensor_on` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 11 | `device_sensor` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 12 | `device_sensor_state` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 13 | `device_screen_state` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 14 | `device_file_state` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 15 | `device_place_state` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 16 | `device_screen` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 17 | `device_file_size` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 18 | `device_file_read` | 2 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 19 | `device_file_next` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 20 | `device_file_write` | 3 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 21 | `device_file_delete` | 1 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 22 | `device_place_on` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
-| 23 | `device_place` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 1 | `native_get(a0:I) : I` | 1 | !Range @AppState (state slot i (0..31) of the app) | provisional (claude/project-thread-ipvbil) |
+| 2 | `native_set(a0:I, a1:I) : I` | 2 | !Range >AppState (state slot i := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 3 | `native_load(a0:I) : I` | 1 | !Range @AppState (word i of the app buffer) | provisional (claude/project-thread-ipvbil) |
+| 4 | `native_store(a0:I, a1:I) : I` | 2 | !Range >AppState (word i of the app buffer := v; the answer is 0) | provisional (claude/project-thread-ipvbil) |
+| 5 | `native_fill(a0:I, a1:I, a2:I, a3:I, a4:I) : I` | 5 | !Range >Frame (fill the rectangle x, y, w, h of the frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 6 | `native_clear(a0:I) : I` | 1 | !Range >Frame (fill the whole frame with an RGBA colour) | provisional (claude/project-thread-ipvbil) |
+| 7 | `native_frame() : I` | 0 | !Range @Frame (index of the frame being drawn) | provisional (claude/project-thread-ipvbil) |
+| 8 | `native_ms() : I` | 0 | !Range @Clock (monotonic clock, milliseconds) | provisional (claude/project-thread-ipvbil) |
+| 9 | `native_us() : I` | 0 | !Range @Clock (monotonic clock, microseconds) | provisional (claude/project-thread-ipvbil) |
+| 10 | `device_sensor_on(a0:I, a1:I) : I` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 11 | `device_sensor(a0:I, a1:I) : I` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 12 | `device_sensor_state(a0:I, a1:I) : I` | 2 | !Range @Sensor (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 13 | `device_screen_state(a0:I) : I` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 14 | `device_file_state(a0:I) : I` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 15 | `device_place_state(a0:I) : I` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 16 | `device_screen(a0:I) : I` | 1 | !Range @Screen (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 17 | `device_file_size(a0:I) : I` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 18 | `device_file_read(a0:I, a1:I) : I` | 2 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 19 | `device_file_next(a0:I) : I` | 1 | !Range @File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 20 | `device_file_write(a0:I, a1:I, a2:I) : I` | 3 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 21 | `device_file_delete(a0:I) : I` | 1 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 22 | `device_place_on(a0:I) : I` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 23 | `device_place(a0:I) : I` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
 
 ## Effect forms
 
