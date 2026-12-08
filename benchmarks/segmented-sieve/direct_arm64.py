@@ -30,6 +30,9 @@ def main(argv):
         i = args.index('--runs')
         runs = int(args[i + 1])
         del args[i:i + 2]
+    matrix = '--matrix' in args
+    if matrix:
+        args.remove('--matrix')
     quotient = '--quotient' in args
     if quotient:
         args.remove('--quotient')
@@ -42,6 +45,30 @@ def main(argv):
         ref = root / 'reference'
         subprocess.run(['cc', '-O3', '-march=native', '-std=c11', str(HERE / 'reference.c'), '-o', str(ref)], check=True)
         env = dict(os.environ, PATH=str(empty))
+        if matrix:
+            for n in sizes:
+                module = ROOT / 'compiler/modules/axiom/number_theory.axc'
+                programs = {'AXIOM': source + f'\nmain = >Out enc(Dec, segbytes({n}, 32768))\n',
+                            'AAM': f'use "{module}" (prime_count)\nmain = >Out enc(Dec, prime_count({n}))\n'}
+                commands = {'C': [str(ref), 'bytes', str(n), '32768']}
+                for name, program in programs.items():
+                    (root / 'p.axc').write_text(program, encoding='utf-8')
+                    subprocess.run([sys.executable, str(ROOT / 'compiler/axc.py'), str(root / 'p.axc'), '-o', str(root / 'p.axiom')], check=True)
+                    exe = root / name
+                    exe.write_bytes(bytecode_native.compile_program((root / 'p.axiom').read_bytes()))
+                    exe.chmod(0o755)
+                    commands[name] = [str(exe)]
+                samples = {name: [] for name in commands}
+                names = ['AXIOM', 'C', 'AAM']
+                for i in range(runs):
+                    for name in names[i%3:] + names[:i%3]:
+                        t = time.perf_counter_ns()
+                        result = subprocess.run(commands[name], capture_output=True, text=True, env=env, timeout=600)
+                        elapsed = (time.perf_counter_ns()-t)/1e6
+                        assert result.returncode == 0 and result.stdout.strip() == str(KNOWN[n]), (n,name,result.stdout,result.stderr)
+                        samples[name].append(elapsed)
+                print(json.dumps({'workload':'prime_count','n':n,'result':KNOWN[n],'method':'best of three; native byte sieve vs C byte sieve vs explicit quotient calculator','best_ms':{k:min(v) for k,v in samples.items()},'median_ms':{k:statistics.median(v) for k,v in samples.items()},'samples_ms':samples}),flush=True)
+            return
         for kind, n in [(k, n) for k in (['bytes'] if quotient else WINDOW) for n in sizes]:
             fn, w = WINDOW[kind]
             if quotient:
