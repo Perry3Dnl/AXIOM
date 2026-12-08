@@ -4,6 +4,18 @@
 # Force numerator = doubled pressure * half-nm edge vector * depth mm;
 # denominator 4e12 converts to N. Internal edge reactions exactly cancel.
 # Reference hydrostatic perturbations only; not full gravity integration.
+# Diagnostics reuse reserved scratch after rolling rows. Values refer to
+# the last attempted force pass; extrema are partial on failed pressure passes.
+qe_diag(k:I) = 114704+2*ps_n()+2*pq_nx()+k
+qe_min(a:I,b:I) = a<b ? true -> a | false -> b
+qe_max(a:I,b:I) = a>b ? true -> a | false -> b
+qe_stats(i:I,p:I) =
+  mat=ps_material(i);
+  mat==2 or p<1 ? true -> 0 | false -> (
+    k=mat==1 ? true -> 2 | false -> 4;
+    lo=native_load(qe_diag(k)); hi=native_load(qe_diag(k+1));
+    a=p<lo ? true -> native_store(qe_diag(k),p) | false -> 0;
+    p>hi ? true -> native_store(qe_diag(k+1),p) | false -> 0)
 qe_slot(i:I) = 114704+2*ps_n()+i%(2*pq_nx())
 qe_p(i:I) = native_load(qe_slot(i))
 qe_fx(i:I) = native_load(114704+i)
@@ -63,6 +75,7 @@ qe_loadrow(row:I) =
     i=row*nx+col;
     p=ps_material(i)==2 ? true -> 1 | false -> pq_pressure(i); delta=ps_material(i)==2 ? true -> 0 | false -> p-ps_p(i);
     a=native_store(qe_slot(i),delta);
+    stats=qe_stats(i,p);
     invalid=p<1 or pc_abs(delta)>1000000;
     diagnostic=invalid and bad==0 ? true -> (
       a0=native_store(114704+2*ps_n()+2*pq_nx(),i);
@@ -70,8 +83,9 @@ qe_loadrow(row:I) =
     ) | false -> 0;
     bad+(invalid ? true -> 1 | false -> 0)))
 qe_pass() =
-  native_load(114695)==0 and pq_validate()==1 and 2*ps_n()+2*pq_nx()+2<=32752 ? true -> (
+  native_load(114695)==0 and pq_validate()==1 and 2*ps_n()+2*pq_nx()+12<=32752 ? true -> (
     clear=fold(0,0..2*ps_n()-1,(_,i) -> native_store(114704+i,0));
+    diag=fold(0,0..11,(_,k) -> native_store(qe_diag(k),k==0 ? true -> -1 | false -> (k==2 or k==4 ? true -> 100101326 | false -> 0)));
     first=qe_loadrow(0);
     bad=fold(first,0..pq_ny()-1,(errors,row) -> (
       errors!=0 ? true -> errors | false -> (
@@ -176,11 +190,13 @@ qd_step(dt:I) =
       mass=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> ps_mass(i) | false -> 0));
       fx=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fx(i) | false -> 0));
       fy=fold(0,0..n-1,(a,i) -> a+(ps_material(i)==2 ? true -> qe_fy(i) | false -> 0));
+      sm=native_store(qe_diag(6),mass); sx=native_store(qe_diag(7),fx); sy=native_store(qe_diag(8),fy);
       bu=mass==0 ? true -> 0 | false -> qe_dv(fx,mass,dt);
       bv=mass==0 ? true -> 0 | false -> qd_body_dy(fy,mass,dt);
-      ok=fold(1,0..n-1,(valid,i) -> (
-        valid==1 ? true -> qd_valid(i,dt,bu,bv) | false -> 0));
-      ok==1 ? true -> (
+      ok=fold(0,0..n-1,(bad,i) -> (
+        bad!=0 ? true -> bad | false -> (qd_valid(i,dt,bu,bv)==1 ? true -> 0 | false -> i+1)));
+      fail=ok>0 ? true -> native_store(qe_diag(0),ok-1) | false -> 0;
+      ok==0 ? true -> (
         done=fold(0,0..n-1,(_,i) -> qd_commit(i,dt,bu,bv)); n
       ) | false -> -13
     ) | false -> (n==0-2 ? true -> -12 | false -> -11)

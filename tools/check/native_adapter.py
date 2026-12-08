@@ -15,7 +15,7 @@ def main():
         name,words,budget,*sources=line.split()
         ui=sources[0].startswith("@ui:")
         repeat=int(sources.pop(0).split(":")[1]) if ui else 1
-        backend.set_frame(512,896) if ui else backend.set_frame(160,128)
+        backend.set_frame(896,512) if ui else backend.set_frame(160,128)
         backend.TOUCH_EVENTS=ui
         backend.BUFFER_WORDS=int(words)
         src="\n".join((ROOT/path).read_text() for path in sources)
