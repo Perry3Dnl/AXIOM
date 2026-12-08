@@ -29,10 +29,10 @@ screen
           grid cols: 2 gap: space.l
             column theme.card gap: space.m inset: space.l
               Text theme.title "AI" overflow: wrap
-              Text "AI FIRST DEVELOPMENT" overflow: wrap
+              Text "AI FIRST DESIGN" overflow: wrap
             column theme.card gap: space.m inset: space.l
               Text theme.title "AAM" overflow: wrap
-              Text "ADAPTIVE MATHEMATICS" overflow: wrap
+              Text "ADAPTIVE MATH" overflow: wrap
             column theme.card gap: space.m inset: space.l
               Text theme.title "CORE" overflow: wrap
               Text "NATIVE EXECUTION" overflow: wrap
@@ -43,10 +43,10 @@ screen
           column gap: space.m
             column theme.card gap: space.s inset: space.l
               Text theme.title "AI" overflow: wrap
-              Text "AI FIRST DEVELOPMENT" overflow: wrap
+              Text "AI FIRST DESIGN" overflow: wrap
             column theme.card gap: space.s inset: space.l
               Text theme.title "AAM" overflow: wrap
-              Text "ADAPTIVE MATHEMATICS" overflow: wrap
+              Text "ADAPTIVE MATH" overflow: wrap
             column theme.card gap: space.s inset: space.l
               Text theme.title "CORE" overflow: wrap
               Text "NATIVE EXECUTION" overflow: wrap
