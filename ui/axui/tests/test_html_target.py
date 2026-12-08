@@ -14,6 +14,9 @@ class HtmlTargetTests(unittest.TestCase):
         self.assertIn("<!doctype html>", out)
         self.assertIn("ONE LANGUAGE. EVERY SYSTEM.", out)
         self.assertIn("display:flex", out)
+        self.assertIn("display:grid", out)
+        self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))", out)
+        self.assertIn("@media (width >= 1024px)", out)
         self.assertNotIn("<script", out)
         self.assertEqual(out, render(app))
 
