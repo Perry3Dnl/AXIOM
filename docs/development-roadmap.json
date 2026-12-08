@@ -1,0 +1,2715 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-08",
+  "scope": "Initial objective inventory; status denotes roadmap tracking, not absence of implementation. Existing capabilities require individual evidence reconciliation. Research candidates are not commitments to adopt an algorithm. Counts are inventory counts, not percentage completion.",
+  "groups": [
+    {
+      "id": "language",
+      "title": "Language and contracts",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "language.001",
+          "title": "Uniform function contracts",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.002",
+          "title": "Type and domain inference",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.003",
+          "title": "Exported signature validation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.004",
+          "title": "Named failures",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.005",
+          "title": "Effect and authority declarations",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.006",
+          "title": "Resource budgets",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.007",
+          "title": "Module identity and versioning",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "language.008",
+          "title": "Language specification conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "title": "Shared computational core",
+      "issue": 150,
+      "objectives": [
+        {
+          "id": "core.001",
+          "title": "Shared semantic engine",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.002",
+          "title": "Typed value facts",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.003",
+          "title": "Control flow joins",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.004",
+          "title": "Exact overflow continuation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.005",
+          "title": "Shared capability registry",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.006",
+          "title": "Cross-backend semantic parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "core.007",
+          "title": "Removal of interpreted execution",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "compiler",
+      "title": "Native compiler",
+      "issue": 168,
+      "objectives": [
+        {
+          "id": "compiler.001",
+          "title": "Typed virtual registers",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.002",
+          "title": "Liveness analysis",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.003",
+          "title": "Register allocation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.004",
+          "title": "Call lowering",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.005",
+          "title": "Recursion",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.006",
+          "title": "Record-valued loops",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.007",
+          "title": "Native executable emission",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.008",
+          "title": "Linking and ABI",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.009",
+          "title": "Portable optimization passes",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "compiler.010",
+          "title": "Unsupported target diagnostics",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "numbers",
+      "title": "Exact numerical foundations",
+      "issue": 146,
+      "objectives": [
+        {
+          "id": "numbers.001",
+          "title": "Unbounded integers across native targets",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "numbers.002",
+          "title": "Exact rationals across native targets",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "numbers.003",
+          "title": "Canonical normalization",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "numbers.004",
+          "title": "Native small-value paths",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "numbers.005",
+          "title": "Variable-width promotion",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "numbers.006",
+          "title": "Exact failure parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "Memory and ownership",
+      "issue": 152,
+      "objectives": [
+        {
+          "id": "memory.001",
+          "title": "Last-use ownership",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.002",
+          "title": "Deterministic reclamation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.003",
+          "title": "Free-list reuse",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.004",
+          "title": "Fragmentation measurement",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.005",
+          "title": "Chunk reclamation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.006",
+          "title": "Snapshot isolation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.007",
+          "title": "Copy elimination",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.008",
+          "title": "Workspace reuse",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "memory.009",
+          "title": "Allocation budget parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.types",
+      "title": "AAM / Numerical types and precision",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.types.001",
+          "title": "Exact decimals",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.002",
+          "title": "Symbolic constants",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.003",
+          "title": "Algebraic numbers",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.004",
+          "title": "Cyclotomic numbers",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.005",
+          "title": "Complex numbers",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.006",
+          "title": "Quaternions",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.007",
+          "title": "Dual numbers",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.008",
+          "title": "Finite fields",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.009",
+          "title": "Adaptive floating point",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.010",
+          "title": "Interval arithmetic",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.011",
+          "title": "Ball arithmetic",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.012",
+          "title": "Mixed precision",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.013",
+          "title": "Correctly rounded functions",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.014",
+          "title": "Canonical forms",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.015",
+          "title": "Domain errors",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.016",
+          "title": "Representation-independent equality",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.017",
+          "title": "Exact conversions",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.types.018",
+          "title": "Certified approximation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.kernels",
+      "title": "AAM / Arithmetic kernels",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.kernels.001",
+          "title": "Schoolbook multiplication",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.002",
+          "title": "Karatsuba multiplication",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.003",
+          "title": "Toom–Cook multiplication",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.004",
+          "title": "FFT multiplication",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.005",
+          "title": "NTT multiplication",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.006",
+          "title": "Exact convolution",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.007",
+          "title": "Newton division",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.008",
+          "title": "Half-GCD",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.009",
+          "title": "Binary splitting",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.010",
+          "title": "Montgomery reduction",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.011",
+          "title": "Barrett reduction",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.012",
+          "title": "Chinese remainder reconstruction",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.013",
+          "title": "Hardware-assisted arithmetic",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.014",
+          "title": "Deferred normalization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.015",
+          "title": "Radix selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.016",
+          "title": "Scratch reuse",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.kernels.017",
+          "title": "Operand-size crossover selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.quantum",
+      "title": "AAM / Quantum-inspired classical mathematics",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.quantum.001",
+          "title": "Tensor networks",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.002",
+          "title": "Tensor trains",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.003",
+          "title": "Quantics tensor trains",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.004",
+          "title": "Contraction ordering",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.005",
+          "title": "ZX-calculus",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.006",
+          "title": "Stabilizer representations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.007",
+          "title": "Structured sampling",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.008",
+          "title": "Quantum-inspired optimization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.009",
+          "title": "Reversible transformations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.010",
+          "title": "Phase mathematics",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.011",
+          "title": "Hamiltonian mathematics",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.012",
+          "title": "Low-rank structure",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.013",
+          "title": "Shared exact coefficients",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.quantum.014",
+          "title": "Worst-case expansion guards",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.matrix",
+      "title": "AAM / Matrix and tensor mathematics",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.matrix.001",
+          "title": "Matrix multiplication selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.002",
+          "title": "Sparse matrices",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.003",
+          "title": "Low-rank matrices",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.004",
+          "title": "Block matrices",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.005",
+          "title": "Lazy matrices",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.006",
+          "title": "Matrix-free operations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.007",
+          "title": "SVD",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.008",
+          "title": "QR factorization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.009",
+          "title": "LU factorization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.010",
+          "title": "Randomized linear algebra",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.011",
+          "title": "Tensor contraction planning",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.012",
+          "title": "Tensor operation fusion",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.013",
+          "title": "CPU kernels",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.014",
+          "title": "GPU kernels",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.015",
+          "title": "Packed indices",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.016",
+          "title": "Factorized layouts",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.matrix.017",
+          "title": "Ill-conditioned input validation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.symbolic",
+      "title": "AAM / Symbolic optimization",
+      "issue": 149,
+      "objectives": [
+        {
+          "id": "aam.symbolic.001",
+          "title": "Equality saturation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.002",
+          "title": "E-graphs",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.003",
+          "title": "Factoring",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.004",
+          "title": "Common subexpression elimination",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.005",
+          "title": "Algebraic cancellation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.006",
+          "title": "Polynomial simplification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.007",
+          "title": "Symbolic equation solving",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.008",
+          "title": "Lazy evaluation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.009",
+          "title": "Constraint propagation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.010",
+          "title": "Proof-driven rewrites",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.011",
+          "title": "Forward differentiation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.012",
+          "title": "Reverse differentiation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.013",
+          "title": "Higher-order differentiation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.014",
+          "title": "Jacobian generation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.015",
+          "title": "Hessian generation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.016",
+          "title": "Nondifferentiability contracts",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.symbolic.017",
+          "title": "Bounded rewrite search",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.science",
+      "title": "AAM / Scientific and physical mathematics",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.science.001",
+          "title": "Adaptive integration",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.002",
+          "title": "Adaptive time stepping",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.003",
+          "title": "Symplectic integrators",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.004",
+          "title": "Implicit integrators",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.005",
+          "title": "Multigrid",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.006",
+          "title": "Fast multipole methods",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.007",
+          "title": "FFT",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.008",
+          "title": "Wavelets",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.009",
+          "title": "Spectral methods",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.010",
+          "title": "Robust geometric predicates",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.011",
+          "title": "Geometric algebra",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.012",
+          "title": "Constraint solving",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.013",
+          "title": "Verified root finding",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.014",
+          "title": "Analytic reference comparisons",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.015",
+          "title": "Conservation verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.016",
+          "title": "Stability verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.science.017",
+          "title": "Explicit error tolerances",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.ai",
+      "title": "AAM / AI and probability",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.ai.001",
+          "title": "Automatic gradients",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.002",
+          "title": "Graph differentiation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.003",
+          "title": "Adaptive tensor precision",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.004",
+          "title": "Contracted quantization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.005",
+          "title": "Sparse computation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.006",
+          "title": "Low-rank adaptation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.007",
+          "title": "Probability distributions",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.008",
+          "title": "Bayesian inference",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.009",
+          "title": "Monte Carlo",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.010",
+          "title": "Quasi-Monte Carlo",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.011",
+          "title": "Stochastic optimization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.012",
+          "title": "Convex optimization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.013",
+          "title": "Evolutionary algorithm discovery",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.014",
+          "title": "Automatic kernel generation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.ai.015",
+          "title": "Seeded reproducibility",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.storage",
+      "title": "AAM / Adaptive mathematical storage",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.storage.001",
+          "title": "Variable-bit logical payloads",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.002",
+          "title": "Packed collections",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.003",
+          "title": "Mixed-width collections",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.004",
+          "title": "Shared denominators",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.005",
+          "title": "Shared exponents",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.006",
+          "title": "Shared algebraic coefficients",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.007",
+          "title": "Sparse representations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.008",
+          "title": "Factorized representations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.009",
+          "title": "Lazy representations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.010",
+          "title": "Proven in-place operations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.011",
+          "title": "Automatic promotion",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.012",
+          "title": "Automatic contraction",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.013",
+          "title": "Cache-aware layouts",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.014",
+          "title": "Alignment selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.015",
+          "title": "Reserved versus resident memory measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.storage.016",
+          "title": "Decode cost measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.incremental",
+      "title": "AAM / Dependency-aware computation",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.incremental.001",
+          "title": "Change propagation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.002",
+          "title": "Demand-driven evaluation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.003",
+          "title": "Dependency graphs",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.004",
+          "title": "Versioned cached results",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.005",
+          "title": "Selective recomputation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.006",
+          "title": "Sparse dirty sets",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.007",
+          "title": "Adaptive dependency IDs",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.008",
+          "title": "Bounded cache retention",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.009",
+          "title": "Contract-aware invalidation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.010",
+          "title": "Snapshot ownership",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.011",
+          "title": "No-change workload verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.incremental.012",
+          "title": "High-churn workload verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.synthesis",
+      "title": "AAM / Algorithm synthesis",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.synthesis.001",
+          "title": "Bounded superoptimization",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.002",
+          "title": "Instruction synthesis",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.003",
+          "title": "Polyhedral transformations",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.004",
+          "title": "Kernel generation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.005",
+          "title": "Algorithm discovery",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.006",
+          "title": "Range-based instruction selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.007",
+          "title": "Proof-gated transformation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.008",
+          "title": "Compile-time cost measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.009",
+          "title": "Code-size measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.synthesis.010",
+          "title": "Throughput measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.cost",
+      "title": "AAM / Execution cost and autotuning",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.cost.001",
+          "title": "Target instruction calibration",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.002",
+          "title": "Vectorization cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.003",
+          "title": "Parallelism cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.004",
+          "title": "Memory layout cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.005",
+          "title": "Data movement cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.006",
+          "title": "Precision cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.007",
+          "title": "Workspace cost",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.008",
+          "title": "Build-time selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.009",
+          "title": "Guarded runtime selection",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.010",
+          "title": "Crossover measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.011",
+          "title": "Latency measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.012",
+          "title": "Energy measurement where available",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.013",
+          "title": "Deterministic tuning profiles",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.014",
+          "title": "Bounded tuning effort",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.cost.015",
+          "title": "Safe unknown-hardware defaults",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.verify",
+      "title": "AAM / Formal equivalence and verification",
+      "issue": 153,
+      "objectives": [
+        {
+          "id": "aam.verify.001",
+          "title": "Exact versus approximate contracts",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.002",
+          "title": "Translation validation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.003",
+          "title": "Proof-carrying rewrites",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.004",
+          "title": "SMT proofs",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.005",
+          "title": "Range proofs",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.006",
+          "title": "Independent reference oracles",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.007",
+          "title": "Mutation testing",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.008",
+          "title": "Cross-target exact reproducibility",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.009",
+          "title": "Rounding-bound verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.010",
+          "title": "Seeded sampling verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.011",
+          "title": "Reduction reproducibility",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.012",
+          "title": "Promotion verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.013",
+          "title": "Compressed representation verification",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.014",
+          "title": "Ownership preservation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.015",
+          "title": "Proof cost measurement",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.verify.016",
+          "title": "Effect and failure preservation",
+          "status": "research",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "hardware",
+      "title": "CPU, GPU and accelerators",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "hardware.001",
+          "title": "ARM64 instruction coverage",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.002",
+          "title": "X64 instruction coverage",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.003",
+          "title": "SIMD selection",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.004",
+          "title": "Parallel scheduling",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.005",
+          "title": "SPIR-V generation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.006",
+          "title": "Real-device GPU validation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.007",
+          "title": "Transfer cost calibration",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.008",
+          "title": "Accelerator capability discovery",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "hardware.009",
+          "title": "CPU GPU semantic parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "title": "Native platforms and devices",
+      "issue": 137,
+      "objectives": [
+        {
+          "id": "platform.001",
+          "title": "Linux ARM64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.002",
+          "title": "Linux x64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.003",
+          "title": "Windows x64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.004",
+          "title": "macOS ARM64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.005",
+          "title": "macOS x64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.006",
+          "title": "Android ARM64 conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.007",
+          "title": "iOS native conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.008",
+          "title": "Unified device storage",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.009",
+          "title": "Lifecycle parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "platform.010",
+          "title": "Identical-source execution evidence",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "title": "Files and serialization",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "files.001",
+          "title": "Read and write",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.002",
+          "title": "Directory operations",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.003",
+          "title": "Native AXIOM format",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.004",
+          "title": "Import and export",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.005",
+          "title": "Streaming",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.006",
+          "title": "Atomic replacement",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.007",
+          "title": "Permissions",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.008",
+          "title": "Malformed input validation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "files.009",
+          "title": "Cross-platform format compatibility",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "ui",
+      "title": "UI, rendering and input",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "ui.001",
+          "title": "Shared UI contracts",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.002",
+          "title": "Layout",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.003",
+          "title": "Theme namespace",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.004",
+          "title": "Text rendering",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.005",
+          "title": "Graphics",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.006",
+          "title": "Keyboard input",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.007",
+          "title": "Pointer input",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.008",
+          "title": "Touch input",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.009",
+          "title": "Desktop lifecycle",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.010",
+          "title": "Accessibility",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "ui.011",
+          "title": "Cross-target rendering verification",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "network",
+      "title": "Networking and distributed computation",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "network.001",
+          "title": "Native networking",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.002",
+          "title": "Protocol contracts",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.003",
+          "title": "Authority enforcement",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.004",
+          "title": "Replay protection",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.005",
+          "title": "Relay verification",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.006",
+          "title": "Distributed computation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.007",
+          "title": "Failure recovery",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "network.008",
+          "title": "Cross-target network conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "title": "Security and isolation",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "security.001",
+          "title": "Capability enforcement",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.002",
+          "title": "Untrusted input validation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.003",
+          "title": "Resource exhaustion handling",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.004",
+          "title": "Module integrity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.005",
+          "title": "Memory safety verification",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.006",
+          "title": "Effect isolation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "security.007",
+          "title": "Adversarial testing",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "bootstrap",
+      "title": "Self-hosting",
+      "issue": 168,
+      "objectives": [
+        {
+          "id": "bootstrap.001",
+          "title": "AXIOM-authored compiler",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.002",
+          "title": "Bootstrap fixed point",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.003",
+          "title": "Checker parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.004",
+          "title": "Native runtime parity",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.005",
+          "title": "Cross-stage conformance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.006",
+          "title": "Target coverage",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "bootstrap.007",
+          "title": "Removal of obsolete bootstrap dependencies",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "title": "AXIOM.Web",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "web.001",
+          "title": "Static HTML compatibility",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.002",
+          "title": "Native browser architecture",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.003",
+          "title": "Web document model",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.004",
+          "title": "Layout and rendering",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.005",
+          "title": "Input and events",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.006",
+          "title": "Networking and security",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "web.007",
+          "title": "Compatibility testing",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "title": "Testing and verification",
+      "issue": 153,
+      "objectives": [
+        {
+          "id": "testing.001",
+          "title": "AXIOM-authored assertions",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.002",
+          "title": "Independent references",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.003",
+          "title": "Native target execution",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.004",
+          "title": "Differential tests",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.005",
+          "title": "Regression tests",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.006",
+          "title": "Performance benchmarks",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.007",
+          "title": "Memory benchmarks",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "testing.008",
+          "title": "Reproducible evidence",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "Development tools and AI integration",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "tools.001",
+          "title": "Machine-discoverable capabilities",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.002",
+          "title": "AI authoring guide",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.003",
+          "title": "Diagnostics",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.004",
+          "title": "Editor tooling",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.005",
+          "title": "Model authoring evaluation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.006",
+          "title": "Agent coordination",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "tools.007",
+          "title": "Registry maintenance",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "docs",
+      "title": "Documentation and standard library",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "docs.001",
+          "title": "Language manual",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.002",
+          "title": "Built-in namespace consistency",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.003",
+          "title": "Capability catalog",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.004",
+          "title": "Examples",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.005",
+          "title": "Platform support matrix",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.006",
+          "title": "Release notes",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "docs.007",
+          "title": "Evidence-linked documentation",
+          "status": "planned",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    }
+  ]
+}
