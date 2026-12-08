@@ -580,10 +580,34 @@ class ScalarCompiler:
                 c.mul_checked()
             elif op in ("//","%"):
                 c.branch("native_fault","zero",10)
-                # truncation equals AXIOM floor/mod here only for nonnegative operands.
-                c.cmpi(9,0); c.branch("native_fault","cond",11); c.cmpi(10,0); c.branch("native_fault","cond",13)
+                # Euclidean division: a=b*q+r, 0<=r<abs(b). Hardware
+                # division truncates toward zero. Correct a negative remainder
+                # without abs(a), abs(b), or a possibly overflowing checked
+                # product. Handle MIN/-1 before x64 idiv can trap.
+                signed,normal,negative,output,end=c.unique(),c.unique(),c.unique(),c.unique(),c.unique()
+                # Preserve the short common path for nonnegative operands.
+                c.cmpi(9,0); c.branch(signed,"cond",11)
+                c.cmpi(10,0); c.branch(signed,"cond",11)
                 c.op("sdiv",0,9,10)
                 if op=="%": c.op("mul",11,0,10); c.op("sub",0,9,11)
+                c.branch(end); c.mark(signed)
+                c.mov(12,-1); c.cmp(10,12); c.branch(normal,"cond",1)
+                c.mov(12,-(1<<63)); c.cmp(9,12); c.branch(normal,"cond",1)
+                if op=="//": c.branch("native_fault")
+                else: c.mov(0,0); c.branch(end)
+                c.mark(normal)
+                c.op("sdiv",0,9,10)
+                c.op("mul",11,0,10); c.op("sub",12,9,11)
+                c.cmpi(12,0); c.branch(output,"cond",10)
+                c.cmpi(10,0); c.branch(negative,"cond",11)
+                if op=="//": c.imm(0,0,1,True)
+                else: c.op("add",12,12,10)
+                c.branch(output); c.mark(negative)
+                if op=="//": c.imm(0,0,1)
+                else: c.op("sub",12,12,10)
+                c.mark(output)
+                if op=="%": c.reg(0,12)
+                c.mark(end)
             elif k=="cmp":
                 c.cmp(9,10); cond={"==":0,"!=":1,"<":11,">=":10,">":12,"<=":13}[op]
                 yes,end=c.unique(),c.unique(); c.branch(yes,"cond",cond); c.mov(0,0); c.branch(end); c.mark(yes); c.mov(0,1); c.mark(end)

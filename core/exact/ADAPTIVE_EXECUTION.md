@@ -25,25 +25,40 @@ language limits or mandatory additional runtime abstraction layers.
 - Evaluate improvements with matched algorithms, independent reference
   checks, memory traffic, peak allocation and elapsed execution time.
 
-## First increment
+## Implemented foundation
 
 compiler/axrepresentation.py introduces a pure compile-time integer shape
 calculation with unbounded mathematical interval endpoints. Its tests
 exercise signed and unsigned boundaries through 1024 bits and compare
-small intervals against direct mathematical inequalities. It is not yet
-wired into axfacts or an emitter. Never pass clipped int64 analysis bounds
-as if they were proven exact intervals.
+small intervals against direct mathematical inequalities. `IntegerInterval`
+supports addition, subtraction, negation, multiplication (including sign-sensitive
+infinite bounds), join, widening, floor division and remainder by a positive
+constant, and integer square root of proven nonnegative inputs.
 
-Next: audit the existing interval lattice and separate unknown bounds from
-machine-width limits; integrate proven shape facts into existing lowering,
-then connect exact overflow continuation and storage selection. Coordinate
-with #140 (arithmetic), #136/#138 (hosted memory), #137/#139 (device
-backends). No new opcode or runtime ABI in this increment.
+`axfacts.semantic_integer_intervals` reuses the decoded control-flow graph and
+register kinds. It propagates literals, moves and these arithmetic transfers,
+joins branches and widens loops without hardware-width bounds. Negative constant
+divisors use AXIOM's Euclidean quotient. Unknown parameters, calls and unsupported
+transfers remain unknown. Zero divisors do not yield a known result. There is no
+branch narrowing or interprocedural propagation yet.
 
-Status: standalone fact helper implemented and locally executed. Four unit tests
-pass, including 34,320 exhaustive interval/slot comparisons and boundaries
-through 1024 bits. Initial test caught zero-only signed one-bit fit; corrected.
-Tested source and test blob hashes matched GitHub. Existing axfacts FULL and
-clamp use signed int64 limits, so integration remains blocked on separating
-semantic bounds from native realization bounds. No emitter or performance
-claim; no Actions run.
+The JSON facts export includes `semantic_integer_intervals_before` beside the
+existing native `intervals_before`. Only kind-analyzed native candidates currently
+appear in that export; this is not semantic analysis of every AXIOM construct.
+Semantic facts are not substituted for `Ranges`, whose `FULL` and clipping are
+conditional on successful native word-sized realization. Never pass those clipped
+bounds as unbounded proofs or use mathematical result facts to remove failure checks.
+
+Local verification includes exhaustive finite arithmetic, sampled semi-infinite
+interval containment, widening, wide values, branches, loops, unknown writes,
+division-by-zero conservatism and a real compiled 100-digit expression exported
+without clipping. Run the existing tests:
+
+```
+python3 -m unittest compiler/tests/test_axrepresentation.py compiler/tests/test_unbounded_intervals.py compiler/tests/test_semantic_intervals.py
+python3 compiler/tests/test_axfacts.py
+```
+
+Next: integrate proven shape facts into lowering and connect native exact overflow
+continuation and storage selection. Those remain incomplete. No new opcode,
+runtime ABI, interpreter or automatic native promotion is introduced here.

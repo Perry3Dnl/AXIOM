@@ -66,9 +66,10 @@ class Machine:
     def call(self, name, *args, limit=2_000_000_000):
         self.uc.reg_write(UC_ARM64_REG_SP, 0x60ff000); self.uc.reg_write(UC_ARM64_REG_X30, 0x4000000)
         for i, v in enumerate(args): self.uc.reg_write(REG[i], v & ((1 << 64) - 1))
-        self.steps = 0
+        self.steps = 0; self.fault = False
         self.uc.emu_start(BASE + self.c.labels['axiom:' + name], 0x4000000, count=limit)
         assert not self.fault, ('native fault', name, args, self.logs)
+        assert self.uc.reg_read(UC_ARM64_REG_PC) == 0x4000000, ('instruction budget exhausted', name, args, limit)
         v = self.uc.reg_read(UC_ARM64_REG_X0)
         return v - (1 << 64) if v >> 63 else v
     def load(self, i): return struct.unpack('<q', self.uc.mem_read(self.buffer + 8 * i, 8))[0]
