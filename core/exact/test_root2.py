@@ -24,6 +24,59 @@ def pell(limit):
         x, y = x + 2 * y, x + y
 
 class Root2(unittest.TestCase):
+    def test_native_scalar_arithmetic_and_fixture(self):
+        # AXIOM assertions plus an independent Euclidean oracle. Both native
+        # targets, optimized and reference lowering; no hosted engine.
+        sys.path.insert(0, str(harness.ROOT / 'core/native/x64'))
+        from test_parity import X64Machine, MASK
+        keep = (harness.direct.OPTIMIZE, harness.direct.BUFFER_WORDS)
+        fixture = (harness.ROOT / 'core/exact/tests/native_arithmetic.axc').read_text()
+        source = harness.ROOT2 + '\n' + fixture
+        low, high = -(1 << 63), (1 << 63)-1
+        edges = (low, low+1, -high, -7, -1, 0, 1, 7, high-1, high)
+        cases = [(a, b) for a in edges for b in edges if b]
+        rng = random.Random(127)
+        cases += [(rng.randrange(low, high+1), rng.choice((-1, 1))*rng.randrange(1, high+1)) for _ in range(300)]
+        try:
+            for optimize in (False, True):
+                harness.direct.OPTIMIZE = optimize
+                arm = harness.Machine(source+'\n'+harness.STUB, words=64, engine=False)
+                x64 = X64Machine(source, optimize, 64)
+                self.assertEqual(arm.call('native_test'), 0)
+                self.assertEqual(x64.call('axiom:native_test'), 0)
+                self.assertFalse(x64.fault)
+                for a, b in cases:
+                    remainder = a % abs(b)
+                    quotient = (a-remainder)//b
+                    for name, want in (('test_mod', remainder), ('r2_div', quotient)):
+                        if want > high:  # MIN/-1 quotient: explicit native overflow
+                            with self.assertRaisesRegex(AssertionError, 'native fault'):
+                                arm.call(name, a, b)
+                            x64.call('axiom:'+name, a, b)
+                            self.assertTrue(x64.fault)
+                        else:
+                            self.assertEqual(arm.call(name, a, b), want, (name,a,b,optimize))
+                            self.assertEqual(x64.call('axiom:'+name, a, b), want & MASK, (name,a,b,optimize))
+                            self.assertFalse(x64.fault)
+                    if b > 0:
+                        want = -((-a)//b)
+                        self.assertEqual(arm.call('r2_ceil',a,0,b),want)
+                        self.assertEqual(x64.call('axiom:r2_ceil',a,0,b),want & MASK)
+                        self.assertFalse(x64.fault)
+                for name in ('r2_div', 'test_mod'):
+                    with self.assertRaisesRegex(AssertionError, 'native fault'):
+                        arm.call(name, 1, 0)
+                    x64.call('axiom:'+name,1,0)
+                    self.assertTrue(x64.fault)
+                # The harness must refuse incomplete calls, then permit a new
+                # independent call after either a fault or budget exhaustion.
+                with self.assertRaisesRegex(AssertionError, 'instruction budget exhausted'):
+                    arm.call('r2_floor_root2',100,limit=1)
+                self.assertEqual(arm.call('r2_div',7,3),2)
+                self.assertEqual(arm.call('r2_floor',12345,0,7,limit=100),1763)
+        finally:
+            harness.direct.OPTIMIZE, harness.direct.BUFFER_WORDS = keep
+
     def test_sign_matches_big_integers(self):
         rng = random.Random(2)
         for _ in range(500):
@@ -49,6 +102,7 @@ class Root2(unittest.TestCase):
             a = rng.randrange(-(1 << 40), 1 << 40); b = rng.randrange(-(1 << 40), 1 << 40); d = rng.randrange(1, 1 << 20)
             want = (a + floor_root2(b)) // d
             self.assertEqual(M.call('r2_floor', a, b, d), want, (a, b, d))
+            self.assertEqual(M.call('r2_ceil', a, b, d), want+(b!=0 or a%d!=0), (a,b,d))
         for b in list(range(0, 2000)) + [(1 << 60) - 1, 3037000499, 1 << 59]:
             self.assertEqual(M.call('r2_floor_root2', b), isqrt(2 * b * b))
 

@@ -54,8 +54,9 @@ packets.
 ## Precision and overflow
 
 - Every value and every rounding is the reference's, so the results are the same bits.
-- The profile's `//` and `%` refuse negative operands. Truncating, rounding and floor division are written
-  as sign-split helpers (`wnTrunc`, `wnDiv`, `wnFloor`).
+- The shared scalar profile now supports signed Euclidean `//` and `%`. The solver's older
+  sign-split helpers (`wnTrunc`, `wnDiv`, `wnFloor`) retain their original rounding contracts;
+  they have not been migrated in this arithmetic foundation change.
 - The profile has no `isqrt`. `wnSqrt` is exact integer Newton from above (40 steps from 2^31 below 2^62,
   checked on 200,000 random values and every n below 2^16). For pair distances only r < 8192 matters:
   `wnSqrtPair` returns 8192 for n >= 2^26, else starts one Newton step above a = 2^(j-1) (n < 4^j),
