@@ -1,5 +1,8 @@
 # AXIOM
 
+**Development standard:** read [AGENTS.md](AGENTS.md) and the binding
+[uniform function contracts](docs/FUNCTION_CONTRACTS.md) before changing code.
+
 **An independent, AI-native programming language and computational system.**
 
 AXIOM is built for artificial intelligence to express computation directly, with humans defining

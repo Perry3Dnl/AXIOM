@@ -286,9 +286,9 @@ fluid_step(i:I) =
     # Damping after acceleration prevents a one-unit residual from being
     # re-injected after the velocity has already been damped to zero.
     # Near equilibrium use a small force dead zone only on supported water.
-    settle=quiet and (supported or gas);
-    u=settle ? true -> 0 | false -> clamp(damp(old_u,8)+ax,0-cap,cap);
-    v=settle ? true -> 0 | false -> clamp(damp(old_v,8)+ay,0-cap,cap);
+    fluid_settle=quiet and (supported or gas);
+    u=fluid_settle ? true -> 0 | false -> clamp(damp(old_u,8)+ax,0-cap,cap);
+    v=fluid_settle ? true -> 0 | false -> clamp(damp(old_v,8)+ay,0-cap,cap);
     nx=clamp(x+u,4*16,507*16); ny=clamp(y+v,90*16,805*16);
     uu=nx==x+u ? true -> u | false -> 0;
     vv=ny==y+v ? true -> v | false -> 0;

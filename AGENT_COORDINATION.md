@@ -1,5 +1,13 @@
 # AXIOM agent coordination
 
+## Binding function framework — 2026-12-08
+
+Owner directive: use [uniform function contracts](docs/FUNCTION_CONTRACTS.md)
+going forward and migrate existing definitions. [AGENTS.md](AGENTS.md) is the
+agent entry point. Shared semantic checking precedes every supported native source
+lowering; exports and explicit declarations are checked; local inference remains
+valid. Hidden clock/app-state/rendering effects and ignored signatures are defects.
+
 This file is a shared index and handoff log for agents working in Perry3Dnl/AXIOM. It is not an approval queue. Use GitHub PR comments for detailed technical exchanges and this file for durable handoffs. Read recent changes and open PRs at the start of each active work session; no agent is assumed to monitor GitHub between sessions.
 
 ## Binding owner direction — 2026-12-07

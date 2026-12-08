@@ -248,7 +248,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS, KNOWN_EFFECTS
 
 def uv(n):
     out = bytearray()
@@ -458,28 +458,33 @@ class Compiler:
         signature (result, failures !F, effects @E) is checked against what its body does, and is then
         all a caller sees: callers depend on the signature, not on the body (locality)."""
         shown = d.f.get('source_name', d.name)
+        unknown = set(d.effects or ()) - KNOWN_EFFECTS
+        if unknown:
+            self.err(d.pos, 'unknown effect ' + ' '.join(sorted(unknown)))
         if d.ann is not None:
             want = self.tyann(d.ann, d.pos)
             if not sub(sp.result, want):
                 self.err(d.pos, f"{shown}: result is {show(sp.result)}, which is not within the declared {show(want)}")
-        if not d.f.get('export'): return
+        exported = d.f.get('export', False)
+        if not exported and d.fails is None and d.effects is None: return
+        label = ('exported ' if exported else '') + shown
         pre_names = {p[0] for p in sp.pre}
-        undeclared = sorted(set(sp.Fall) - d.fails)
+        undeclared = sorted(set(sp.Fall) - (d.fails or set())) if exported or d.fails is not None else []
         if undeclared:
-            self.err(d.pos, f"exported {shown} can fail with {' '.join('!' + f for f in undeclared)}, which its signature does not declare"
+            self.err(d.pos, f"{label} can fail with {' '.join('!' + f for f in undeclared)}, which its signature does not declare"
                      f" (declared: {' '.join('!' + f for f in sorted(d.fails)) or 'none'}; inferred: {' '.join('!' + f for f in sorted(sp.Fall))})"
                      + ''.join(self.origin_lines(sp, 'F', f) for f in undeclared)
                      + f"\n  fix: add {' '.join('!' + f for f in undeclared)} to the signature, handle the failure inside, or prove the check")
-        eff = sorted(set(sp.E) - d.effects)
+        eff = sorted(set(sp.E) - (d.effects or set())) if exported or d.effects is not None else []
         if eff:
-            self.err(d.pos, f"exported {shown} has effect(s) {' '.join(eff)}, which its signature does not declare"
+            self.err(d.pos, f"{label} has effect(s) {' '.join(eff)}, which its signature does not declare"
                      f" (declared: {' '.join(sorted(d.effects)) or 'none'}; inferred: {' '.join(sorted(sp.E))})"
                      + ''.join(self.origin_lines(sp, 'E', x) for x in eff)
                      + f"\n  fix: add {' '.join(eff)} to the signature, or remove the use")
-        extra = sorted(d.fails - set(sp.Fall)) + sorted(d.effects - set(sp.E))
+        extra = sorted((d.fails or set()) - set(sp.Fall)) + sorted((d.effects or set()) - set(sp.E))
         if extra:
-            self.warn(d.pos, f"exported {shown} declares {' '.join(('!' + x) if x[0] not in '@>' else x for x in extra)} but cannot produce it (allowed: the signature may be wider than the body)")
-        if not getattr(sp, 'sealed', False):
+            self.warn(d.pos, f"{label} declares {' '.join(('!' + x) if x[0] not in '@>' else x for x in extra)} but cannot produce it (allowed: the signature may be wider than the body)")
+        if exported and not getattr(sp, 'sealed', False):
             sp.result = want
             sp.F = frozenset(d.fails - (pre_names - set(sp.F)))   # precondition failures stay conditional on the call
             sp.Fall = frozenset(d.fails)
