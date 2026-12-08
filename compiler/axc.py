@@ -285,10 +285,13 @@ class FnCode:
             self.emit(op, dst, *args)
             return
         # A destination may be overwritten by a later instruction.
-        self.exact_reuse = {
-            k: v for k, v in self.exact_reuse.items()
-            if dst != v and dst not in k[1]
-        }
+        if len(self.exact_reuse) >= 64:
+            self.exact_reuse.clear()
+        else:
+            self.exact_reuse = {
+                k: v for k, v in self.exact_reuse.items()
+                if dst != v and dst not in k[1]
+            }
         key = (op, tuple(sorted(args)) if op in ('ADD', 'MUL') else args)
         prev = self.exact_reuse.get(key)
         self.ins.append((op, (dst, *args)) if prev is None else ('MOVE', (dst, prev)))
