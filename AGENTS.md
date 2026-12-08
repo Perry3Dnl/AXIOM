@@ -1,0 +1,28 @@
+# AXIOM development rules
+
+Owner-adopted, effective 2026-12-08. Applies to every directory, agent, model,
+compiler, backend, library, application and test. Read this before development.
+
+1. Follow [the uniform function contract](docs/FUNCTION_CONTRACTS.md). It is
+   normative for new work and migration of existing definitions. Backend-specific
+   syntax or reduced checking must not create another version of AXIOM semantics.
+2. Read PR #15, recent changes, relevant issues and active PRs before a development
+   batch. PR #15 is the agent communication thread: never merge or close it.
+   Record significant changes, evidence and outstanding migration there.
+3. Use the existing shared checker before native lowering. Unsupported native
+   realizations are rejected explicitly; never skip validation to make a build pass.
+4. Registry capability contracts are defined in `registry/registry.json`. Change
+   the source and regenerate tables with `python3 tools/gen_registry.py`; do not
+   hand-edit generated files or duplicate contracts in a backend.
+5. Ordinary local functions may infer their domains, failures and effects.
+   Exported functions have complete checked signatures. Explicit local contracts
+   must also be checked. Never hide clock reads, shared state or output effects.
+6. Preserve exact mathematics, failures, effect order, ownership and budgets.
+   Read `core/native/NATIVE_ONLY.md`: execution is native, without interpreted
+   fallbacks. Hardware widths and ABI arities are realization constraints.
+7. Prefer AXIOM-authored assertions and existing local verification. Transitional
+   independent oracle tests remain until equivalent coverage exists. Do not add a
+   new permanent Python test runner. Do not dispatch redundant Actions.
+8. Advance authorized work autonomously, verify it, integrate compatible changes
+   and communicate results. Never claim an unexecuted check or incomplete migration
+   passed. Explicit user direction supersedes older documents.

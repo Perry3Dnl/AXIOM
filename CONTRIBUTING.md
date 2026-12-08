@@ -1,5 +1,9 @@
 # Development and CI notes
 
+The owner-adopted [uniform function contracts](docs/FUNCTION_CONTRACTS.md) are
+binding from 2026-12-08. All contributors and backends follow the same validation
+rules. Start with [AGENTS.md](AGENTS.md); do not introduce backend exemptions.
+
 The primary program author is AI. The project owner sets requirements, approves architectural and shared-semantics changes, and resolves disagreements. Principles are in `docs/AXIOM_Constitution_v0_3.md`. Read the language manual and capability index before proposing changes. Reuse existing capabilities; do not silently translate AXIOM programs into another language. Record whether each change is proposed, implemented, executed, or independently verified.
 
 ## How agents work here

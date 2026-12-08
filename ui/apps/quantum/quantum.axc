@@ -238,10 +238,10 @@ preset_name(x:I) = preset() ?
   _ -> put5(x,'Y','O','U','R','S')
 
 # ---- Saving the circuit (file 1) -----------------------------------------------------------
-save() >File =
+save() >File @AppState =
   a=device_file_write(1,0,7701); b=device_file_write(1,1,preset());
   fold(0,0..55,(_,i) -> device_file_write(1,2+i,native_load(64+i)))
-load() @File =
+load() @File >AppState =
   device_file_size(1)>=58 and device_file_read(1,0)==7701 ? true -> (
     a=native_store(1,device_file_read(1,1));
     b=fold(0,0..55,(_,i) -> native_store(64+i,device_file_read(1,2+i)));
@@ -424,7 +424,7 @@ step_once() =
   dirty()
 
 # ---- UI entries --------------------------------------------------------------------------------
-ui_init() @File >File @Sensor =
+ui_init() @File >File @Sensor >AppState =
   a=native_store(0,1);
   b=load()==1 ? true -> dirty() | false -> load_preset(3);
   c=device_sensor_on(1,30);
@@ -432,8 +432,8 @@ ui_init() @File >File @Sensor =
   0
 # Taps outside the 180x320 frame (the margins of a taller or wider screen) arrive with
 # coordinates outside it; they do nothing.
-ui_touch(x:I,y:I) >File = x>=0 and y>=0 and x<180 and y<320 ? true -> tap(x,y) | false -> 0
-tap(x:I,y:I) >File =
+ui_touch(x:I,y:I) >File >AppState @AppState @Clock = x>=0 and y>=0 and x<180 and y<320 ? true -> tap(x,y) | false -> 0
+tap(x:I,y:I) >File >AppState @AppState @Clock =
   y>=24 and y<88 and x>=11 and x<179 ? true -> (
     row=(y-24)//16; col=(x-11)//12;
     t=tool();
@@ -454,11 +454,11 @@ tap(x:I,y:I) >File =
       3 -> start_proof() |
       _ -> bench()
   ) | false -> 0)))
-shake() @Sensor =
+shake() @Sensor >AppState @AppState @Clock =
   # Readings are signed; the native profile divides non-negative numbers only, so take sizes first.
   ax=q_abs(device_sensor(1,0))//1000; ay=q_abs(device_sensor(1,1))//1000; az=q_abs(device_sensor(1,2))//1000;
   ax*ax+ay*ay+az*az>625000000 and native_ms()-native_load(14)>1500 ? true -> (a=native_store(14,native_ms()); take_shots()) | false -> 0
-ui_frame() @Sensor =
+ui_frame() @Sensor >AppState >Frame @AppState @Clock =
   s=shake();
   r=native_load(12)==1 ? true -> rebuild() | false -> 0;
   w=proof_work();

@@ -5,32 +5,24 @@ AXIOM programs talk only to this interface. Each platform has a backend that imp
 platform that has a backend; a backend that cannot offer something says so through the call's
 answer (for example device_sensor_on returns 0), never by changing the meaning of a call.
 
-Every call is an explicit effect. A function that makes a call must declare its effect, and so
-must every function that calls it, up to the UI entries. The full description is INTERFACE.md.
+Every call has an explicit effect in the registry. Private callers infer transitive effects;
+exports and explicit declarations must include them (docs/FUNCTION_CONTRACTS.md).
+The full device description is INTERFACE.md.
 """
-# name: (arity, effect)
-CALLS={
- "device_sensor_on":(2,"@Sensor"),   # (kind, hz 0..200) -> 1 the device has it, 0 not
- "device_sensor":(2,"@Sensor"),      # (kind, axis 0..3) -> value in millionths; 4 -> readings so far; 5 -> time of the newest (us)
- "device_sensor_state":(2,"@Sensor"),# (kind, field) -> STATE code
- "device_screen_state":(1,"@Screen"),# (field) -> STATE code
- "device_file_state":(1,"@File"),    # (field) -> STATE code
- "device_place_state":(1,"@Place"),  # (field) -> STATE code
- "device_screen":(1,"@Screen"),      # (what 0..4) -> width px, height px, orientation, dpi, scale
- "device_file_size":(1,"@File"),     # (f) -> words in file f, -1 when missing
- "device_file_read":(2,"@File"),     # (f, i) -> word i (fault when missing)
- "device_file_next":(1,"@File"),     # (f) -> smallest existing file number above f, -1 when none
- "device_file_write":(3,">File"),    # (f, i, value) -> 1 written, 0 refused
- "device_file_delete":(1,">File"),   # (f) -> 1 deleted, 0 was not there
- "device_place_on":(1,"@Place"),     # (on 0/1) -> 1 the device has location; asks permission once
- "device_place":(1,"@Place"),        # (what 0..5) -> latitude, longitude, accuracy, time, fixes, permission
-}
+# Capability identities, arities and effects have one source: the registry.
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'compiler'))
+from axc_registry import APP_CALLS
+CALLS = {name: (arity, effects[0])
+         for name, (_, arity, effects, _) in APP_CALLS.items()
+         if name.startswith('device_')}
 # *_state(..., field): field 0 support, 1 availability, 2 permission. Codes per field; 0 is always
 # "unknown". A state call never prompts and never starts anything.
 STATE={0:{0:"unknown",1:"supported",2:"unsupported"},
        1:{0:"unknown",1:"ready",2:"temporarily unavailable"},
        2:{0:"unknown",1:"not required",2:"granted",3:"promptable",4:"denied",5:"restricted"}}
-EFFECTS={"@Sensor","@Screen","@File",">File","@Place"}
+EFFECTS={effect for _, effect in CALLS.values()}
 # Sensor kinds. Axes follow the screen in its natural orientation: x to the right, y up, z out of
 # the screen towards the viewer. Values are in millionths of the unit (9.81 m/s^2 -> 9810000).
 SENSORS={

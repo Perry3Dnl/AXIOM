@@ -3,7 +3,7 @@
 # Queue capacity is deliberately small here to exercise pressure.
 V = {scale:N,ox:I,oy:I}
 E = {phase:N,x:I,y:I}
-Q = {events:Seq[E],active:Bool,lost:Bool}
+Q = {events:Seq[E],active:B,lost:B}
 viewport(w:N,h:N,lw:N,lh:N) : V =
   need lw > 0 and lh > 0 !Range;
   sx = w//lw;

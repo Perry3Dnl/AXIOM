@@ -72,6 +72,81 @@ class Machine:
     def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),backend.FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
+    def test_selfhost_entry_uses_shared_semantic_gate(self):
+        import tempfile,subprocess,os
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)
+            source=path/'program.axc'; output=path/'program'; calls=path/'calls'
+            generator=path/'generator'
+            generator.write_text('#!/bin/sh\ncat > "$AXIOM_TEST_CALLS"\n')
+            generator.chmod(0o700)
+            output.write_text('existing executable')
+            args=['sh',str(ROOT/'core/native/self/compile-checked.sh'),str(generator),str(source),str(output)]
+            env={**os.environ,'AXIOM_TEST_CALLS':str(calls)}
+            for body in ('main=1+true','f(x:I,x:I)=x\nmain=f(1,2)'):
+                source.write_text(body)
+                r=subprocess.run(args,env=env,capture_output=True,text=True)
+                self.assertNotEqual(r.returncode,0)
+                self.assertFalse(calls.exists())
+                self.assertEqual(output.read_text(),'existing executable')
+            source.write_text('main=1+2')
+            r=subprocess.run(args,env=env,capture_output=True,text=True)
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(calls.read_text(),str(source)+'\n'+str(output)+'\n')
+
+    def test_uniform_function_contracts_before_native_generation(self):
+        cases=(
+            'probe()=1+true',
+            'f(x:I)=x+1\nprobe()=f(true)',
+            'probe()=1 and 2',
+            'export f(x:I)=x\nprobe()=f(1)',
+            'f(x:I,x:I)=x\nprobe()=f(1,2)',
+            'probe()=fold(0,0..1,(x,x)->x)',
+            'f(x:I):B=x\nprobe()=f(1)',
+            'export probe(): I !Range=native_ms()',
+            'export probe(): I !Range=native_store(0,1)',
+            'probe() @AppState=native_store(0,1)',
+            'probe() !Range=1//0',
+            'probe()=shr(1,-1)',
+            # Unused typed definitions are still checked.
+            'bad(x:I)=x+true\nprobe()=0',
+        )
+        keep=backend.BUFFER_WORDS
+        backend.BUFFER_WORDS=64
+        try:
+            for body in cases:
+                emitter=A64()
+                with self.assertRaises((ValueError,CompileError),msg=body):
+                    ScalarCompiler(emitter,body+'\nui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=probe()\n').compile()
+                self.assertEqual(emitter.words,[],body)
+            body=(ROOT/'core/native/device/function_contracts.axc').read_text()
+            m=Machine(body)
+            self.assertEqual(m.call('axiom:native_test'),0)
+            self.assertEqual(m.call('axiom:byte',255),255)
+            self.assertFalse(m.fault)
+            for name,args in (('natural',(-1,)),('byte',(256,)),('flag',(2,)),('flag',(-1,))):
+                m.call('axiom:'+name,*args)
+                self.assertTrue(m.fault,(name,args))
+            sys.path.insert(0,str(ROOT/'core/native/x64'))
+            from test_parity import X64Machine
+            # The minimal x64 test platform has no clock/device backend. Its
+            # typed entry assertions use the same three pure fixture definitions.
+            pure=body.split('export clock()')[0]
+            keep_opt=backend.OPTIMIZE
+            try:
+                for optimize in (False,True):
+                    x64=X64Machine(pure,optimize,0)
+                    for name,value in (('natural',4),('byte',255),('flag',1),('flag',0)):
+                        self.assertEqual(x64.call('axiom:'+name,value),value)
+                        self.assertFalse(x64.fault)
+                    for name,value in (('natural',-1),('byte',256),('flag',2),('flag',-1)):
+                        x64.call('axiom:'+name,value)
+                        self.assertTrue(x64.fault)
+            finally:
+                backend.OPTIMIZE=keep_opt
+        finally:
+            backend.BUFFER_WORDS=keep
+
     def test_real_axiom_ui_and_touches(self):
         m=Machine(APP); m.call("axiom:ui_init"); self.assertEqual(m.get(2),1)
         m.call("axiom:ui_frame"); self.assertFalse(m.fault)
@@ -94,7 +169,7 @@ class NativeTests(unittest.TestCase):
         for expr,expected in (("9*7+3",66),("fold(0,0..9,(a,i) -> a+i)",45),("23//5",4),("23%5",3),("(-1)//2",-1),("(-1)%2",1),("7//(-3)",-2),("7%(-3)",1),("shr(64,3)",8),("shr(1,64)",0),("shr(0-8,70)",-1),("-7",-7)):
             m=Machine(template%expr); result=m.call("axiom:ui_frame"); self.assertFalse(m.fault,expr)
             self.assertEqual(result,expected&((1<<64)-1),expr)
-        for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-9223372036854775808)//(-1)","shr(1,0-1)","native_set(32,0)","native_fill(159,0,2,1,0)"):
+        for expr in ("9223372036854775807+1","-9223372036854775808-1","9223372036854775807*2","-(-9223372036854775808)","1//0","(-9223372036854775808)//(-1)","native_set(32,0)","native_fill(159,0,2,1,0)"):
             m=Machine(template%expr); m.call("axiom:ui_frame"); self.assertTrue(m.fault,expr)
             self.assertEqual(len(m.logs),1,expr); prio,tag,msg=m.logs[0]
             self.assertEqual((prio,tag),(6,"AXIOM")); self.assertRegex(msg,r"^AXIOM native fault \d+ \(direct.py line \d+",expr)
