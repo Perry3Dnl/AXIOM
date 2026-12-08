@@ -7,7 +7,7 @@ screen
     column theme.screen gap: space.l inset: space.l overflow: scroll
       with mode dark
         column theme.card gap: space.m inset: space.xl
-          Text theme.title "AXIOM" overflow: wrap
+          Text theme.title "EXONOMS" overflow: wrap
           Text "ONE LANGUAGE. EVERY SYSTEM." overflow: wrap
           Text theme.body(tone: muted) "AI FIRST. EXACT BY DESIGN." overflow: wrap
       fit
@@ -17,7 +17,7 @@ screen
               Text theme.title "AI" overflow: wrap
               Text "AI FIRST" overflow: wrap
             column theme.card gap: space.m inset: space.l
-              Text theme.title "AAM" overflow: wrap
+              Text theme.title "EAM" overflow: wrap
               Text "EXACT MATH" overflow: wrap
             column theme.card gap: space.m inset: space.l
               Text theme.title "CORE" overflow: wrap
@@ -31,7 +31,7 @@ screen
               Text theme.title "AI" overflow: wrap
               Text "AI FIRST DESIGN" overflow: wrap
             column theme.card gap: space.m inset: space.l
-              Text theme.title "AAM" overflow: wrap
+              Text theme.title "EAM" overflow: wrap
               Text "ADAPTIVE MATH" overflow: wrap
             column theme.card gap: space.m inset: space.l
               Text theme.title "CORE" overflow: wrap
@@ -45,7 +45,7 @@ screen
               Text theme.title "AI" overflow: wrap
               Text "AI FIRST DESIGN" overflow: wrap
             column theme.card gap: space.s inset: space.l
-              Text theme.title "AAM" overflow: wrap
+              Text theme.title "EAM" overflow: wrap
               Text "ADAPTIVE MATH" overflow: wrap
             column theme.card gap: space.s inset: space.l
               Text theme.title "CORE" overflow: wrap
@@ -53,4 +53,4 @@ screen
             column theme.card gap: space.s inset: space.l
               Text theme.title "WEB" overflow: wrap
               Text "SHARED UI COMPILER" overflow: wrap
-      Text theme.body(tone: muted) "THIS PAGE IS GENERATED FROM AXIOM UI SOURCE." overflow: wrap
+      Text theme.body(tone: muted) "THIS PAGE IS GENERATED FROM EXONOMS UI SOURCE." overflow: wrap
