@@ -1,0 +1,5 @@
+# Exact quotient-grouped prime counting
+
+The shared AXIOM number-theory module implements the combinatorial sieve recurrence. For n >= 2, let r=floor(sqrt(n)), h=floor(n/(r+1)), and V consist of floor(n/i) for i=1..h, followed by r..1. There are h+r distinct entries. Initialize S(v)=v-1. For each p=2..r with S(p)>S(p-1), update entries v>=p² by S(v)-S(floor(v/p))+S(p-1). The old stage is used for all lookups. Each removed integer has least prime factor p; the multiplier is at least p and survived smaller prime factors. Thus S(n)=pi(n). All lookups are closed over V. No fixed-width mathematical assumption.
+
+The source uses immutable old-stage snapshots. This may incur copy costs; do not claim O(sqrt(n)) total work or speedup from table cardinality. Native compatibility, contract checking, allocation behavior and performance are pending evidence. This calculator is explicitly selected; compiler recognition of equivalent prime-count computations is not implemented. Existing sieve remains an independent comparator. C reference uses its existing byte-window method. No claim that this algorithm beats best available C prime-counting algorithms.

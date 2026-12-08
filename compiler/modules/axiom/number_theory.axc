@@ -1,0 +1,28 @@
+# Exact quotient-grouped prime count. No approximation or machine-width contract.
+# Values v = floor(n/k), in decreasing order, followed by small integers.
+# Table index for v > sqrt(n): n//v - 1; otherwise count-v.
+# Every accessed quotient is itself in the quotient set.
+qindex(n:N, root:N, count:N, v:N) : N =
+  v > root ? true -> (need v>=1 !Range; (n//v-1) as N) | false -> (count-v) as N
+
+# S_p(v) counts integers 2..v surviving removal of composites whose least
+# prime factor is <= p. Descending v preserves the previous-stage S(v/p).
+# A prime is recognized by S(p)>S(p-1); subtract S(v/p)-S(p-1).
+export prime_count(n:N) : N !Range !Div0 !Oob =
+  n < 2 ? true -> 0 | false -> (
+    root = isqrt(n);
+    need root>=1 !Range;
+    high = n//(root+1);
+    count = high+root;
+    vs = [i<high ? true -> (need i+1>=1 !Range; n//(i+1)) | false -> count-i | i <- 0..count-1];
+    initial = [v-1 | v <- vs];
+    totals = fold(initial, 2..root, (s,p) -> (
+      need p>=2 !Range;
+      prev = s[qindex(n,root,count,(p-1) as N)];
+      s[qindex(n,root,count,p as N)] > prev ?
+        true -> (limit = p*p > root ? true -> n//(p*p) | false -> count-p*p+1;
+          scatter(s, 0..limit-1,
+          (t,j) -> [j],
+          (old,j) -> old - (s[qindex(n,root,count,(vs[j as N]//p) as N)]-prev)))
+        | false -> s));
+    totals[0] as N)

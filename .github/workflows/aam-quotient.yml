@@ -1,0 +1,25 @@
+name: AAM quotient prime count
+on:
+  pull_request:
+    paths:
+      - 'compiler/modules/axiom/number_theory.axc'
+      - 'benchmarks/segmented-sieve/direct_arm64.py'
+      - '.github/workflows/aam-quotient.yml'
+permissions:
+  contents: read
+jobs:
+  quotient:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contract
+        run: python3 compiler/axc.py --interface compiler/modules/axiom/number_theory.axc
+      - name: Native boundary and scale comparisons
+        shell: bash
+        run: python3 benchmarks/segmented-sieve/direct_arm64.py --quotient --runs 3 0 1 2 3 4 9 25 49 10000 1000000 100000000 10000000000 | tee quotient-results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quotient-results
+          path: quotient-results.jsonl
