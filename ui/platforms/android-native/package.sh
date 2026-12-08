@@ -17,6 +17,14 @@ cp "$LIB" "$WORK/stage/lib/arm64-v8a/libaxiom_native.so"
 (cd "$WORK/stage" && zip -q -0 -X "$WORK/base.apk" lib/arm64-v8a/libaxiom_native.so)
 "$BT/zipalign" -f -P 16 4 "$WORK/base.apk" "$WORK/aligned.apk"
 "$BT/zipalign" -c -P 16 4 "$WORK/aligned.apk"
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$OUT" "$WORK/aligned.apk"
+# Release/preview workflows may supply a persistent private signing identity.
+# Preserve the existing ephemeral CI contract for other callers.
+if [ -n "${AXIOM_ANDROID_STORE_PASSWORD:-}" ]; then
+  : "${AXIOM_ANDROID_KEY_ALIAS:?persistent signing requires a key alias}"
+  export AXIOM_ANDROID_STORE_PASSWORD
+  "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$AXIOM_ANDROID_KEY_ALIAS" --ks-pass env:AXIOM_ANDROID_STORE_PASSWORD --key-pass env:AXIOM_ANDROID_STORE_PASSWORD --out "$OUT" "$WORK/aligned.apk"
+else
+  "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$OUT" "$WORK/aligned.apk"
+fi
 "$BT/apksigner" verify "$OUT"
 rm -rf "$WORK"

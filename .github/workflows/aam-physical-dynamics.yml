@@ -15,6 +15,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Require persistent preview signing identity
+        env:
+          AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
+          AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
+        run: |
+          test -n "$AXIOM_ANDROID_KEYSTORE_B64" && test -n "$AXIOM_ANDROID_STORE_PASSWORD" || {
+            echo "::error::Persistent signing identity missing. See ui/apps/physical-scene/SIGNING.md."
+            exit 1
+          }
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
       - run: make -C tools/check native
       - name: Compile experimental dynamic Android library
@@ -27,14 +36,29 @@ jobs:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: 'false'
       - name: Package experimental dynamic APK
+        env:
+          AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
+          AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
+          AXIOM_ANDROID_KEY_ALIAS: physical-preview
         run: |
+          umask 077
+          KS="$RUNNER_TEMP/physical-preview.p12"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$AXIOM_ANDROID_KEYSTORE_B64" | base64 --decode > "$KS"
+          unset AXIOM_ANDROID_KEYSTORE_B64
+          keytool -list -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -alias "$AXIOM_ANDROID_KEY_ALIAS" >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          keytool -genkeypair -keystore physical-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname CN=AXIOM-Physical-Preview
+
           sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.2-dynamics/0.2-dynamics-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
-          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Physical-Dynamics.apk physical-ci.jks ui/apps/physical-scene/AndroidManifest.xml
+          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Physical-Dynamics.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
           python3 ui/platforms/android-native/audit.py AXIOM-Physical-Dynamics.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Physical-Dynamics.apk > signing-certificate.txt
+          cat signing-certificate.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Physical-Dynamics.apk | head -n 1
       - uses: actions/upload-artifact@v4
         with:
           name: AXIOM-Physical-Dynamics
-          path: AXIOM-Physical-Dynamics.apk
+          path: |
+            AXIOM-Physical-Dynamics.apk
+            signing-certificate.txt
           retention-days: 7
