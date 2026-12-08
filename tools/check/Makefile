@@ -32,3 +32,8 @@ FORCE:
 UI := $(ROOT)/ui/renderer
 $(ROOT)/tools/check/ui_lab.axc: $(UI)/counter.axc $(UI)/lab.axc $(UI)/regression/lab_fixture.axc
 	{ sed '/^main =/,$$d' $(UI)/counter.axc; sed '/^main =/,$$d' $(UI)/lab.axc; cat $(UI)/regression/lab_fixture.axc; } > $@
+
+# Transitional native execution adapter; checks themselves are AXIOM.
+.PHONY: native
+native:
+	cd $(ROOT) && python3 tools/check/native_adapter.py

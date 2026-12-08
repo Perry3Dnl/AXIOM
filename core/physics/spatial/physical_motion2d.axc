@@ -1,0 +1,99 @@
+# Physical scene hard-contact geometry. Positions and diameters in half-nanometre units.
+# Reuses exact pc_sweep; unequal diameters have exclusion distance (di+dj)/2.
+# All initialized diameters are even. Each move is a certified straight segment,
+# sequential in a declared order. Tick-start grid stays valid under bounded moves.
+# No pressure gain or velocity clamp; caller explicitly supplies a bounded segment.
+# Layout: links 114704..131087, heads 131088..147455. Native resource limit only.
+pm_limit() = native_load(114696)
+pm_edge() = native_load(114697)
+pm_nx() = native_load(114698)
+pm_ny() = native_load(114699)
+pm_key(x:I,y:I) = x//pm_edge()+pm_nx()*(y//pm_edge())
+pm_insert(i:I) =
+  k=pm_key(ps_x2(i),ps_y2(i)); h=native_load(131088+k);
+  a=native_store(114704+i,h%32768);
+  native_store(131088+k,(h//32768+1)*32768+i+1)
+# The grid edge exceeds maximum exclusion distance + 2*max axis displacement.
+# All particles initially indexed; no movement may occur twice in this tick.
+# Returns -1 unsupported native grid/domain, -2 unfinished prior tick.
+pm_begin(limit:I,reverse:I) =
+  native_load(114695)==1 ? true -> -2 | false -> (
+    s=native_load(114694);
+    limit>=1 and limit<=s*1000000 and s>=1 and s<=249 and 2*s*1000000+2*limit<=500000000 and (reverse==0 or reverse==1) and ps_n()>0 ? true -> (
+      edge=2000000*s+2*limit;
+      nx=(2000000*native_load(114692)+edge-1)//edge;
+      ny=(2000000*native_load(114693)+edge-1)//edge;
+      nx*ny>16368 ? true -> -1 | false -> (
+        a=native_store(114696,limit); b=native_store(114697,edge);
+        c=native_store(114698,nx); d=native_store(114699,ny);
+        e=fold(0,0..nx*ny-1,(_,k) -> native_store(131088+k,0));
+        f=fold(0,0..ps_n()-1,(_,i) -> pm_insert(i));
+        g=native_store(114700,0); h=native_store(114701,reverse);
+        j=native_store(114695,1); 1)
+    ) | false -> -1)
+pm_inside(i:I,u:I,v:I) =
+  x=ps_x2(i)+u; y=ps_y2(i)+v; d=ps_d2(i);
+  2*x>=d and 2*y>=d and 2*x<=4000000*native_load(114692)-d and 2*y<=4000000*native_load(114693)-d
+pm_pair(i:I,j:I,u:I,v:I) =
+  i==j ? true -> 1 | false -> (
+    dx=ps_x2(i)-ps_x2(j); dy=ps_y2(i)-ps_y2(j);
+    r=(ps_d2(i)+ps_d2(j))//2;
+    pc_abs(dx)>=r+pm_limit() or pc_abs(dy)>=r+pm_limit() ? true -> 1 | false -> (
+      pc_sweep(dx,dy,dx+u,dy+v,r)==1 ? true -> 1 | false -> 0))
+pm_cell(i:I,k:I,u:I,v:I) =
+  h=native_load(131088+k); count=h//32768;
+  result=fold(h%32768,0..count-1,(link,t) -> (
+    link<=0 ? true -> link | false -> (
+      j=link-1;
+      pm_pair(i,j,u,v)==1 ? true -> native_load(114704+j) | false -> -1)));
+  result>=0 ? true -> 1 | false -> 0
+pm_candidate(i:I,u:I,v:I) =
+  pm_inside(i,u,v) ? true -> (
+    cx=ps_x2(i)//pm_edge(); cy=ps_y2(i)//pm_edge();
+    fold(1,0..8,(ok,t) -> (
+      ok==0 ? true -> 0 | false -> (
+        xx=cx+t%3-1; yy=cy+t//3-1;
+        xx>=0 and xx<pm_nx() and yy>=0 and yy<pm_ny() ? true -> pm_cell(i,xx+pm_nx()*yy,u,v) | false -> 1)))
+  ) | false -> 0
+pm_try(i:I,u:I,v:I) =
+  u==0 and v==0 ? true -> 0 | false -> (
+    pm_candidate(i,u,v)==1 ? true -> (
+      a=native_store(i,ps_x2(i)+u); b=native_store(16384+i,ps_y2(i)+v); 1
+    ) | false -> -1)
+pm_slide(i:I,u:I,v:I) =
+  a=pm_try(i,u,v);
+  a>=0 ? true -> a | false -> (
+    b=pc_abs(u)>=pc_abs(v) ? true -> pm_try(i,u,0) | false -> pm_try(i,0,v);
+    b==1 ? true -> 1 | false -> (
+      c=pc_abs(u)>=pc_abs(v) ? true -> pm_try(i,0,v) | false -> pm_try(i,u,0);
+      c==1 ? true -> 1 | false -> (
+        du=pc_trunc(u,2); dv=pc_trunc(v,2);
+        d=pm_try(i,du,dv);
+        d==1 ? true -> 1 | false -> (
+          e=pm_try(i,du,0);
+          e==1 ? true -> 1 | false -> (
+            f=pm_try(i,0,dv);
+            f==1 ? true -> 1 | false -> 0)))))
+# Only this ordered entry point commits a particle's move. Caller may not mutate
+# scene arrays during an open tick. A zero proposal consumes the particle's turn.
+pm_move(i:I,u:I,v:I) =
+  t=native_load(114700);
+  expected=native_load(114701)==0 ? true -> t | false -> ps_n()-1-t;
+  native_load(114695)==1 and t<ps_n() and i==expected and pc_abs(u)<=pm_limit() and pc_abs(v)<=pm_limit() ? true -> (
+    moved=ps_material(i)==2 ? true -> 0 | false -> pm_slide(i,u,v);
+    a=native_store(114700,t+1); moved
+  ) | false -> -1
+pm_end() =
+  native_load(114695)==1 and native_load(114700)==ps_n() ? true -> (
+    a=native_store(114695,0); 1
+  ) | false -> -1
+# Bulk fixture only: deterministic requested displacements, no physical dynamics.
+pm_fixture(limit:I,reverse:I,tick:I) =
+  pm_begin(limit,reverse)==1 ? true -> (
+    moved=fold(0,0..ps_n()-1,(total,k) -> (
+      i=reverse==0 ? true -> k | false -> ps_n()-1-k;
+      quantum=1000000;
+      steps=limit//quantum; span=2*steps+1;
+      total+pm_move(i,((i*17+tick*7)%span-steps)*quantum,((i*11+tick*13)%span-steps)*quantum)));
+    a=pm_end(); moved
+  ) | false -> -1

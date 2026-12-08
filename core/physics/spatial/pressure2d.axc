@@ -1,0 +1,100 @@
+# Shared AAM 2D pressure/contact primitives. Native bounded realization.
+# Local relative coordinates in [-500000000,500000000]; diameter up to 500000000.
+# Small native products fast; larger swept products compared exactly with limbs.
+# Geometry is exact on the represented lattice. No hidden penetration penalty.
+# Signed pressure uses pascals; reference squared spacing is an area proxy
+# for a locally isotropic 2D material element of constant depth.
+# Callers must provide positive reference area, within [1,134217728].
+pc_abs(v:I) = v<0 ? true -> 0-v | false -> v
+pc_valid_coord(v:I) = v>=-500000000 and v<=500000000
+pc_sq(x:I,y:I) = x*x+y*y
+pc_valid_geometry(x:I,y:I,d:I) = pc_valid_coord(x) and pc_valid_coord(y) and d>=1 and d<=500000000
+# Exact bounded-native wide product comparison. Factors are nonnegative
+# and below 2^62; products may need up to 124 bits. Base 2^31 limbs,
+# fast path for products that fit signed native arithmetic. Not a language limit.
+pc_wide_valid(a:I) = a>=0 and a<=4611686018427387903
+pc_mul_mid(a:I,b:I) =
+  ah=a//2147483648; al=a%2147483648;
+  bh=b//2147483648; bl=b%2147483648;
+  ah*bl+al*bh+(al*bl)//2147483648
+pc_mul_hi(a:I,b:I) = (a//2147483648)*(b//2147483648)+pc_mul_mid(a,b)//2147483648
+pc_mul_lo(a:I,b:I) = (pc_mul_mid(a,b)%2147483648)*2147483648+((a%2147483648)*(b%2147483648))%2147483648
+pc_product_ge(a:I,b:I,c:I,d:I) =
+  pc_wide_valid(a) and pc_wide_valid(b) and pc_wide_valid(c) and pc_wide_valid(d) ? true -> (
+    c==0 or d==0 ? true -> 1 | false -> (
+      a==0 or b==0 ? true -> 0 | false -> (
+        left=a<=9223372036854775807//b;
+        right=c<=9223372036854775807//d;
+        left and right ? true -> (a*b>=c*d ? true -> 1 | false -> 0) | false -> (
+          left ? true -> 0 | false -> (
+            right ? true -> 1 | false -> (
+              h1=pc_mul_hi(a,b); h2=pc_mul_hi(c,d);
+              h1==h2 ? true -> (pc_mul_lo(a,b)>=pc_mul_lo(c,d) ? true -> 1 | false -> 0) | false -> (h1>h2 ? true -> 1 | false -> 0)))))))
+  | false -> -1
+# Exact floor(a*b/c), with explicit bound on quotient. Used for physical EOS
+# where products can exceed a native word. Direct path avoids wide work.
+# The pressure-domain upper bound fits a 27-bit packed binary-search state.
+pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
+  pc_wide_valid(a) and pc_wide_valid(b) and pc_wide_valid(c) and c>0 and upper>=0 and upper<=100202650 ? true -> (
+    a==0 or b==0 ? true -> 0 | false -> (
+      a<=9223372036854775807//b ? true -> (
+        q=a*b//c; q<=upper ? true -> q | false -> -1
+      ) | false -> (
+        pc_product_ge(a,b,c,upper+1)==1 ? true -> -1 | false -> (
+          state=fold(upper+1,0..26,(bounds,k) -> (
+            lo=bounds//134217728; hi=bounds%134217728; mid=(lo+hi)//2;
+            pc_product_ge(a,b,c,mid)==1 ? true -> mid*134217728+hi | false -> lo*134217728+mid));
+          state//134217728)))
+  ) | false -> -1
+# Contact states: -2 invalid, -1 forbidden overlap, 0 exact contact, 1 separated.
+pc_contact(x:I,y:I,d:I) =
+  pc_valid_geometry(x,y,d) ? true -> (
+    a=pc_sq(x,y); b=d*d;
+    a<b ? true -> -1 | false -> (a==b ? true -> 0 | false -> 1)
+  ) | false -> -2
+# Exact swept non-overlap for relative linear motion, endpoints included.
+# At interior minimum, |r(t)|^2 = cross(r0,r1)^2 / |r1-r0|^2.
+# Compare integer products, no division, square root or tolerance.
+# Returns -1 invalid geometry, 0 unsafe, 1 safe (tangency is allowed).
+pc_sweep(x0:I,y0:I,x1:I,y1:I,d:I) =
+  pc_valid_geometry(x0,y0,d) and pc_valid_geometry(x1,y1,d) ? true -> (
+    a=pc_sq(x0,y0); b=pc_sq(x1,y1); dd=d*d;
+    a<dd or b<dd ? true -> 0 | false -> (
+      vx=x1-x0; vy=y1-y0; vv=pc_sq(vx,vy);
+      dot=x0*vx+y0*vy;
+      vv==0 or dot>=0 or dot<=0-vv ? true -> 1 | false -> (
+        cross=x0*y1-y0*x1;
+        pc_product_ge(pc_abs(cross),pc_abs(cross),dd,vv)))
+  ) | false -> -1
+# Exact integer truncation toward zero; d must be positive.
+pc_trunc(a:I,d:I) = a<0 ? true -> 0-((0-a)//d) | false -> a//d
+pc_area_valid(a:I) = a>0 and a<=134217728
+# Water: first-order bulk modulus, 2.2 GPa; pressure is relative to reference.
+# No tensile pressure in this first free-surface model. Negative return invalid.
+pc_water_pressure(a:I,a0:I) =
+  pc_area_valid(a) and pc_area_valid(a0) ? true -> (
+    a>=a0 ? true -> 0 | false -> 2200000000*(a0-a)//a0
+  ) | false -> -1
+# Air: isothermal ideal gas with reference absolute pressure 101325 Pa.
+# Return signed gauge pressure relative to the reference. -200000 invalid.
+pc_air_pressure(a:I,a0:I) =
+  pc_area_valid(a) and pc_area_valid(a0) ? true -> (
+    pc_trunc(101325*(a0-a),a)
+  ) | false -> -200000
+# Material enum: 0 gas, 1 water, 2 rigid. Solid has NO fluid EOS.
+# Expose this predicate so callers branch to rigid contact reactions.
+pc_fluid(m:I) = m==0 or m==1 ? true -> 1 | false -> 0
+# Minimal one-axis hard-contact fixture: approach a fixed body from positive x.
+# A positive result is a safe separated/contact position, not a penetration.
+# Reject malformed input. Used only for controlled compression experiments.
+pc_axis_approach(x:I,target:I,d:I) =
+  d>=1 and d<=8192 and x>=d and x<=8192 and target>=0 and target<=x ?
+    true -> (target<d ? true -> d | false -> target) | false -> -1
+# Exact upward-rounded square root for a bounded native squared-speed domain.
+# Distinct ceil contract; fourteen decisions, no floating-point approximation.
+pc_sqrt_ceil(n:I) =
+  n>=0 and n<=134217727 ? true -> (
+    root=fold(0,0..13,(r,k) -> (
+      candidate=r+shr(8192,k); candidate*candidate<=n ? true -> candidate | false -> r));
+    root*root==n ? true -> root | false -> root+1
+  ) | false -> -1

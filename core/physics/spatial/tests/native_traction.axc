@@ -1,0 +1,10 @@
+# AXIOM reference traction checks: shared face cancellation, constant pressure,
+# signed perturbation, dimensional conversion and acoustic time bound.
+native_test() =
+  a=pf_face(100,300);
+  left=pf_axis(pf_wall(100),a,20000);
+  right=pf_axis(a,pf_wall(300),20000);
+  left!=-4000000 or right!=-4000000 ? true -> 1 | false -> (
+    pf_axis(a,a,20000)!=0 ? true -> 2 | false -> (
+      pf_dv_num(2000000,5)!=10000000000000 or pf_dv_den(1000000000)!=2000000000 ? true -> 3 | false -> (
+        pf_dt_max(20,1)!=6 or pf_dt_max(20,0)!=28 or pf_gravity()!=9806650 ? true -> 4 | false -> 0)))

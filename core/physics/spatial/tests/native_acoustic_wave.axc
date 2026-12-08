@@ -1,0 +1,28 @@
+# Independent analytical standing-wave reference: homogeneous rho=998 kg/m3,
+# K=2.2GPa, reflecting 2m x 3m box; p(x,0)=100 cos(pi*x/2) Pa, u=0.
+# Reference values rounded to mPa. After 600us compare p(x,t)=p(x,0)cos(c*pi*t/2).
+# Tolerance 5Pa (5% of initial amplitude) covers this finite-volume/time lattice.
+# This is a fixed physical validation case, not a second solver.
+aw_initial(col:I) = col ?
+0 -> 99518 | 1 -> 95694 | 2 -> 88192 | 3 -> 77301 | 4 -> 63439 | 5 -> 47140 | 6 -> 29028 | 7 -> 9802 | 8 -> -9802 | 9 -> -29028 | 10 -> -47140 | 11 -> -63439 | 12 -> -77301 | 13 -> -88192 | 14 -> -95694 | 15 -> -99518 | _ -> 0
+aw_expected(col:I) = col ?
+0 -> 16981 | 1 -> 16329 | 2 -> 15049 | 3 -> 13190 | 4 -> 10825 | 5 -> 8044 | 6 -> 4953 | 7 -> 1673 | 8 -> -1673 | 9 -> -4953 | 10 -> -8044 | 11 -> -10825 | 12 -> -13190 | 13 -> -15049 | 14 -> -16329 | 15 -> -16981 | _ -> 0
+aw_setup(i:I) =
+  a=ar_box(i,i*1000000,(i+1)*1000000,0,3000000,1);
+  ar_state(i,2994000000000000,0)
+aw_seed(i:I) =
+  ar_read(i,0)!=1 ? true -> 0 | false -> (
+    col=((ar_read(i,1)+ar_read(i,2))//2)//125000;
+    ar_write(i,12,0-pc_trunc(aw_initial(col)*ar_volume(i),2200000000000)))
+native_test() =
+  init=ar_init(); a=aw_setup(0); b=aw_setup(1);
+  grid=fold(0,0..6,(_,level) -> fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 ? true -> ar_split(i) | false -> 0));
+  seed=fold(0,0..ar_meta(4)-1,(_,i) -> aw_seed(i));
+  advanced=fold(0,0..59,(bad,tick) -> bad+(aq_step(10)==0 ? true -> 0 | false -> 1));
+  failures=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+(
+    ar_read(i,0)==1 ? true -> (
+      col=((ar_read(i,1)+ar_read(i,2))//2)//125000;
+      pc_abs(aq_pressure(i,ar_read(i,12))-aw_expected(col))<=5000 ? true -> 0 | false -> 1
+    ) | false -> 0));
+  advanced==0 and failures==0 and ar_count()==256 and ar_meta(0)==600 and aq_total(12)==0 and
+  aq_total(7)+ar_meta(1)==0 and aq_total(11)+ar_meta(2)==0 ? true -> 0 | false -> 1

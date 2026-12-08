@@ -2,6 +2,13 @@
 
 Status: proposed; Android device backend exists, desktop backends not verified by this document.
 
+Calculation-profile evidence, 2026-12-08: the same [AXIOM script](../../../conformance/platform.axc)
+executes successfully on Linux x86-64/ARM64, Windows x86-64, Intel/Apple Silicon
+macOS and an Android x86-64 OS emulator, under both native lowerings. The
+[conformance runner and recorded evidence](../../../conformance/README.md)
+distinguish that minimum calculation profile from the device milestones below.
+Android ARM64 execution of this fixture and iOS/iPadOS remain unverified.
+
 ## Priority and ownership
 Keep AXIOM.Web paused and physics as a benchmark. Finish shared Core platform capabilities. Android location and permission prompts are being developed in #115; self-hosting in #112. Do not duplicate those changes. Start desktop work on Windows 11 x86-64 and Linux x86-64, then Linux ARM64 parity. All application code must remain AXIOM, with native OS calls behind shared effects; bootstrap tooling is transitional.
 

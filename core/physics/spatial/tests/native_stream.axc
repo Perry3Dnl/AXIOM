@@ -1,0 +1,13 @@
+# Compare streamed forces to the uncached reference on the full scene.
+# Both equilibrium and a local perturbation, including adjacent cells.
+native_test() =
+  n=ps_init_packed(2000,3000,1000,1000,20,100101325,202650);
+  n!=15000 ? true -> 1 | false -> (
+    count=pv_force_pass();
+    bad=fold(0,0..n-1,(a,i) -> a+(pv_force_at(i)==0 ? true -> 0 | false -> 1));
+    count!=n or bad!=0 ? true -> 2 | false -> (
+      moved=2500;
+      writepos=native_store(16384+moved,ps_y2(moved)+200);
+      recount=pv_force_pass();
+      mismatch=fold(0,0..n-1,(a,i) -> a+(pv_force_at(i)==pv_force2(i) ? true -> 0 | false -> 1));
+      recount!=n or mismatch!=0 or pv_force_at(moved)>=0 ? true -> 3 | false -> 0))

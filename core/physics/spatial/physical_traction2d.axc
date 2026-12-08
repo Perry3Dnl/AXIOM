@@ -1,0 +1,25 @@
+# Reference finite-volume pressure traction. Static rectangular cells only.
+# Pressure perturbation is relative to hydrostatic equilibrium. Shared face
+# pressure = mean of adjacent perturbations; closed wall uses cell value.
+# Force numerator in twice Pa*mm^2, denominator 2e6 for newtons.
+# No tuned gain. Hydrostatic baseline analytically balances gravity;
+# this is a well-balanced perturbation operator, NOT a moving mesh solver.
+# Caller supplies perturbations at cell and adjacent face neighbors.
+pf_axis(lo:I,hi:I,area:I) = (lo-hi)*area
+# Face pressures are doubled, preserving halves exactly.
+pf_face(a:I,b:I) = a+b
+pf_wall(a:I) = 2*a
+# Delta velocity in micrometres/s, as rational numerator/denominator.
+# 1 Pa*mm^2 = 1e-6 N, 1 us = 1e-6 s, 1 ng = 1e-12 kg.
+# For twice force numerator, dv = F2*dt*1e6/(2*mass).
+# Split unit conversion into a rational factor; no silent overflow.
+pf_dv_num(f2:I,dt:I) =
+  f2>=-9000000000 and f2<=9000000000 and dt>=1 and dt<=1000 ? true -> f2*dt*1000000 | false -> 0
+pf_dv_den(mass:I) = mass>0 and mass<=4611686018427387903 ? true -> 2*mass | false -> 0
+# Gravity acceleration in micrometres/s^2 (exact at declared g).
+pf_gravity() = 9806650
+# Acoustic explicit-step conservative upper bound: c <= 1500 m/s water,
+# <= 350 m/s air in reference regime. 2D bound dt <= dx/(2*c).
+# This is a timestep contract for reference conditions, not universal EOS bound.
+pf_dt_max(spacing:I,m:I) =
+  spacing>=1 and spacing<=8192 and (m==0 or m==1) ? true -> spacing*1000//(m==1 ? true -> 3000 | false -> 700) | false -> -1

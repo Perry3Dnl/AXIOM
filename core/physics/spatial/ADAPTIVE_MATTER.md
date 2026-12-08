@@ -1,0 +1,118 @@
+# Adaptive matter — physical pressure transfer
+
+Owner-directed replacement. The phone scene starts with one water and one air
+region in a 2m × 3m box with a fixed 1m extrusion. It uses no individual molecule
+records, accuracy slider, artificial force multiplier or old particle solver.
+Both fluids share the hard maximum of **5,000 active droplets**.
+
+## Implemented physical step
+
+`adaptive_acoustics2d.axc` implements **linear, small-disturbance acoustics** about
+the existing analytical hydrostatic reference. Each region carries reference
+geometry, conserved mass, two momentum components and a volume perturbation.
+Water uses the existing 2.2GPa bulk modulus. Air uses the local hydrostatic
+pressure as its isothermal bulk modulus. These are physical material laws;
+reference-density and hydrostatic initialization retain their existing midpoint
+and first-order approximations.
+
+The equations represented are `rho du/dt = -grad(p)` and
+`dp/dt = -K div(u)`. For a region, `p = -K dV/V0`. Each timestep:
+
+1. Validate the represented state and cache each region's pressure once.
+2. Discover shared faces by pruning the existing subdivision trees, including
+   partially overlapping faces between coarse and fine neighbors.
+3. Evaluate one pressure traction per face. Apply equal/opposite impulses to
+   the two neighbors. Book the opposite of every wall impulse to the container.
+4. Calculate trial velocities, then one shared volume flux per face. Add that
+   volume to one region and subtract it from the other.
+5. Validate every trial state before committing momenta, compression volumes,
+   container impulses or simulation time. A rejected step can alter scratch and
+   variation diagnostics but leaves that physical state unchanged.
+6. Refine the largest represented pressure/velocity variation within the count
+   and scheduling budgets. Coarsen only compatible states or an unchanged split
+   with a certificate that reconstructs its original parent.
+
+Symplectic Euler advances momentum before compression. The timestep bound is
+`min(region side)/(4 × upper acoustic speed)`, also limited to 1,000us. The
+acoustic speed bound is derived from `K V0/m` with exact integer ceiling of its
+square root. The bound changes numerical scheduling, not material properties.
+
+Mass and represented total volume survive split/merge exactly. Face exchanges
+preserve momentum and total compression volume exactly on the represented
+integer lattice. Momentum of the closed matter-plus-container system remains
+constant; an imposed touch impulse is tracked in a separate external account.
+
+## Representation and resource contract
+
+Coordinates: micrometres. Reference/perturbation volumes: nL. Mass: ng. Momentum:
+fN·s. Pressure perturbations: mPa. Velocity used for face flux: micrometres/s.
+Conversions truncate toward zero; each rounded face exchange is shared by its
+two neighbors. Exact extensive conservation does **not** imply zero numerical
+phase error, energy error or sub-lattice residual recovery.
+
+This native realization rejects pressure perturbations beyond ±100,000Pa,
+nonpositive absolute pressure, volume strain beyond 0.1%, trial velocities above
+1m/s, unsupported arithmetic domains and timesteps below the 1us lattice.
+These are explicit realization/model limits, not material clamps or language
+number limits. Refinement that would exhaust the temporal lattice stays
+unresolved. Scheduling allows eight splits per rendered frame.
+
+There are at most 9,998 tree nodes with 18 words each and 16 metadata words.
+A reusable 128-pair traversal stack adds 256 words: **180,236 allocated words,
+1,441,888 bytes**. Released sibling slots are reused. The shared native app
+allocation ceiling is 196,608 words; the allocation ceiling is not a droplet
+count or a language numeric limit.
+
+The older `ar_adapt` prescribed variation shape remains only a representation
+test fixture. The phone now uses physical pressure/velocity variation. Touch
+imposes a localized initial velocity increment of 1mm/s and books its impulse;
+release does not clear the resulting wave. It is an initial-condition probe,
+not boat drag. Colors show material and pressure perturbation. Geometry shown
+on screen is the reference partition, not a moving free surface. The dashboard
+shows simulated time, timestep and failure status; one physical step is taken
+per frame, so real-time playback is not claimed.
+
+## Remaining physical scope
+
+This completes a conservative pressure-transfer kernel. It is not a complete
+nonlinear fluid simulator. Advective transport, moving/deforming boundaries,
+free surfaces, acoustic interface reconstruction, physical viscosity, surface
+tension, thermal evolution, energy-preserving remapping and rigid-boat coupling
+remain to implement. The linear acoustic step has bounded measured energy error
+in the checked example; no general energy-conservation or stability proof is
+claimed. Hydrostatic balance is represented analytically; dynamic buoyancy due
+to density perturbations is outside this acoustic model.
+
+## Executed verification
+
+AXIOM assertions are registered in `tools/check/native-manifest.txt` and run as
+emitted ARM64 instructions via `make -C tools/check native`. Coverage includes:
+
+- Correct 111,112Pa bottom reference pressure, derived from the shared constants.
+- 5,000 active-region limit after free-list reuse, split/merge conservation and
+  restoration to two initial regions. Capacity filling revisits reused slots
+  below the traversal cursor; a single increasing pass was insufficient.
+- Exact reciprocal face impulse, six coarse/fine faces in a predetermined scene,
+  hydrostatic equilibrium, wave evolution, container momentum balance, rejected
+  timestep/state transactions and refusal of lossy recombination.
+- Sixty actual phone callbacks including touch, motion and release.
+- A 256-region homogeneous standing-wave fixture: 100Pa initial cosine pressure,
+  rho=998kg/m³, K=2.2GPa, reflecting 2m box, 600us evolution, comparison against
+  `p(x,t)=100 cos(pi x/2) cos(sqrt(K/rho) pi t/2)` with 5Pa tolerance.
+
+Independent local experiments additionally compared all state components for
+100 steps against an all-pairs face oracle on 50 regions/112 faces, checked 209
+integer ceiling-square-root cases, and ran the acoustic AXIOM fixture with full
+buffer parity on ARM64/x86-64 in both optimized and reference lowering modes.
+The existing cross-architecture parity suite passed 588 calls, including native
+`until` zero/exact/exhausted bounds, nested loops and ordered effects.
+
+The standing-wave experiment measured pressure L2 error normalized by initial
+amplitude of 1.2855% at 600us and maximum physical-energy deviation of 2.5469%
+over those 60 steps. This is one homogeneous small-disturbance example, not a
+performance result or validation of nonlinear water/air flow.
+
+The Android AArch64 shared library compiles directly; its dynamic dependencies
+are libandroid, liblog and libdl. Physical device execution and a newly signed APK
+are not established by these local checks. Persistent signing remains governed
+by `ui/apps/physical-scene/SIGNING.md`.

@@ -1,0 +1,22 @@
+# Native AXIOM assertions. Return zero on success, first failing group otherwise.
+# All scene tests call production functions, not a second implementation.
+nt_scene(s:I,expected:I) =
+  n=ps_init_packed(2000,3000,1000,1000,s,100101325,202650);
+  n!=expected ? true -> 1 | false -> (
+    wet=ps_water_n();
+    vw=fold(0,0..wet-1,(a,i) -> a+ps_volume(i));
+    va=fold(0,wet..n-1,(a,i) -> a+ps_volume(i));
+    bad=fold(0,0..n-1,(a,i) -> (
+      p=ps_pressure_from_mass(ps_material(i),ps_mass(i),ps_volume(i)*1000,100101325);
+      a+(pc_abs(p-ps_p(i))<=1 and ps_d2(i)>0 and ps_mass(i)>0 ? true -> 0 | false -> 1)));
+    vw!=2000000000 or va!=4000000000 or bad!=0 ? true -> 2 | false -> (
+      m1=pm_fixture(4000000,0,0);
+      m2=pm_fixture(4000000,1,1);
+      m1<0 or m2<0 or m1+m2<n//2 ? true -> 3 | false -> 0))
+native_test() =
+  a=nt_scene(27,8475);
+  a!=0 ? true -> 10+a | false -> (
+    b=nt_scene(24,10584);
+    b!=0 ? true -> 20+b | false -> (
+      c=nt_scene(20,15000);
+      c!=0 ? true -> 30+c | false -> 0))

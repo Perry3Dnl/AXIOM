@@ -2,6 +2,13 @@
 
 ## One source across native platforms
 
+Verified 2026-12-08: [the complete hosted run](https://github.com/Perry3Dnl/AXIOM/actions/runs/48054566354)
+passed all twelve executions and the identical-source receipt check: Linux
+x86-64/ARM64, Windows x86-64, Intel/Apple Silicon macOS and the Android x86-64 OS
+emulator, each with optimized and reference native lowering. Windows ran on the
+Windows Server 2025 runner. The source SHA-256 was
+`7b5ed218ef57b1da40b186c5ce8a3e4fef4241d047e65cb2f4361bd61ac3f3ba`.
+
 [platform.axc](platform.axc) is the same calculation test for Linux, Windows,
 Android and macOS. Mathematical assertions live in AXIOM. The existing runner's
 native mode uses the shared semantic checker and existing ARM64/x86-64 emitters;

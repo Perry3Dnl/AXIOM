@@ -30,6 +30,16 @@ def native_code(source, target, optimize=True):
     direct.OPTIMIZE, direct.BUFFER_WORDS, direct.TOUCH_EVENTS = optimize, 0, False
     arm = target.endswith('arm64')
     c = direct.A64() if arm else X64()
+    # Validate before emitting even the platform entry wrapper.
+    program = direct.ScalarCompiler(c, source + NATIVE_UI)
+    program.check_effects()
+    if program.uses:
+        raise ValueError('portable calculation fixture must have no platform effects')
+    if program.defs['native_test'].params:
+        raise ValueError('native_test must take no arguments')
+    result = next(s.result for (n, _), s in program.checked.specs.items() if n == 'native_test')
+    if result not in ('U8', 'N', 'I'):
+        raise ValueError('native_test must return an integer result code')
     c.mark('entry')
     def call_test():
         c.call('axiom:native_test')
@@ -55,15 +65,7 @@ def native_code(source, target, optimize=True):
     # Unexpected return from exit is a failure, never a successful fallthrough.
     if arm: c.emit(0xd4200000)
     else: c.emit(0x0f, 0x0b)
-    program = direct.ScalarCompiler(c, source + NATIVE_UI)
     program.compile()
-    if program.uses:
-        raise ValueError('portable calculation fixture must have no platform effects')
-    if program.defs['native_test'].params:
-        raise ValueError('native_test must take no arguments')
-    result = next(s.result for (n, _), s in program.checked.specs.items() if n == 'native_test')
-    if result not in ('U8', 'N', 'I'):
-        raise ValueError('native_test must return an integer result code')
     c.context = 'fault'
     c.mark('native_fault')
     if arm: c.emit(0xd4200000)

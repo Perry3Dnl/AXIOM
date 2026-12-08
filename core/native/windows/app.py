@@ -504,7 +504,7 @@ def main():
     p.add_argument("--title", default="AXIOM")
     a = p.parse_args()
     w, h = (int(v) for v in a.frame.split("x"))
-    direct.require(1 <= a.fps_cap <= 240 and 0 <= a.buffer_words <= 147456, "fps cap 1..240, buffer words")
+    direct.require(1 <= a.fps_cap <= 240 and 0 <= a.buffer_words <= direct.MAX_BUFFER_WORDS, "fps cap 1..240, buffer words")
     source = "\n".join(f.read_text() for f in [*a.source_prefix, a.source])
     image = build(source, w, h, a.touch_events, a.fps_cap, a.buffer_words, a.title)
     a.o.parent.mkdir(parents=True, exist_ok=True)

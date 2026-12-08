@@ -1,0 +1,17 @@
+# Full 15000-particle column reference. Uniform 20mm cells have exact
+# midpoint faces at initialization. A 100nm displacement of one center
+# moves both faces by 50nm, compressing/expanding the adjacent cells.
+native_test() =
+  n=ps_init_packed(2000,3000,1000,1000,20,100101325,202650);
+  n!=15000 ? true -> 1 | false -> (
+    initial=fold(0,0..n-1,(a,i) -> a+(pv_current(i)==ps_volume(i)*1000 and pc_abs(pv_pressure(i)-ps_p(i))<=1 ? true -> 0 | false -> 1));
+    initial!=0 ? true -> 2 | false -> (
+      i=2500; y=ps_y2(i);
+      a=native_store(16384+i,y+200);
+      below=pv_current(i-100); above=pv_current(i+100);
+      # area=20000 mm^2, 50nm face shift = 1000 nL.
+      below!=400001000 or above!=399999000 or pv_current(i)!=400000000 ? true -> 3 | false -> (
+        total=fold(0,0..n-1,(v,j) -> v+pv_current(j));
+        total!=6000000000000 ? true -> 4 | false -> (
+          pv_pressure(i-100)>=ps_p(i-100) or pv_pressure(i+100)<=ps_p(i+100) ? true -> 5 | false -> (
+            pv_force2(i)>=0 ? true -> 6 | false -> 0)))))

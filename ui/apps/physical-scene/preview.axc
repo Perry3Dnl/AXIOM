@@ -1,0 +1,168 @@
+# Adaptive matter preview. No particle solver dependency.
+pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+pv_clamp(v:I,l:I,h:I) = ar_max(l,ar_min(h,v))
+ui_init() =
+  init=ar_init(); a=native_set(20,1000000); b=native_set(21,1000000);
+  c=native_set(22,0); d=native_set(23,0); e=native_set(24,0); native_set(25,0)
+ui_touch(x:I,y:I,phase:I) =
+  phase==1 and x<560 and y>=476 ? true -> ui_init() | false -> (
+    phase==0 or phase==2 ? true -> (
+      x>=586 and x<886 and y>30 and y<=480 ? true -> (
+        a=native_set(20,(x-586)*2000000//300);
+        b=native_set(21,(480-y)*3000000//450);
+        c=native_set(22,1); d=native_set(23,1);
+        phase==0 ? true -> aq_pulse(native_get(20),native_get(21)) | false -> 0
+      ) | false -> 0
+    ) | false -> (
+      phase==1 or phase==3 ? true -> (
+        a=native_set(22,0); native_set(23,0)
+      ) | false -> 0))
+pv_draw(i:I) =
+  ar_read(i,0)==1 ? true -> (
+    l=586+ar_read(i,1)*300//2000000; r=586+ar_read(i,2)*300//2000000;
+    b=480-ar_read(i,3)*450//3000000; t=480-ar_read(i,4)*450//3000000;
+    dp=aq_pressure(i,ar_read(i,12)); shade=ar_min(100,pc_abs(dp)//1000);
+    red=ar_read(i,5)==1 ? true -> 24 | false -> 115;
+    green=ar_read(i,5)==1 ? true -> 145 | false -> 192;
+    col=dp>0 ? true -> pv_rgb(red+shade,green,204-shade) | false -> pv_rgb(red,green-shade,204);
+    a=native_fill(l,t,ar_max(1,r-l),ar_max(1,b-t),col);
+    edge=ar_read(i,5)==1 ? true -> pv_rgb(85,205,245) | false -> pv_rgb(170,192,209);
+    q=native_fill(l,t,ar_max(1,r-l),1,edge);
+    native_fill(l,t,1,ar_max(1,b-t),edge)
+  ) | false -> 0
+glyph(c:I) = c ?
+  48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
+  51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
+  54 -> 15621129262 | 55 -> 2216829471 | 56 -> 15621113390 |
+  57 -> 15587034670 | 65 -> 18842895918 | 66 -> 16694887983 |
+  67 -> 15603893806 | 68 -> 16694953519 | 71 -> 15621588526 | 69 -> 33321092159 | 70 -> 1108837439 |
+  72 -> 18842895921 | 73 -> 15170932878 | 76 -> 33320633377 |
+  77 -> 18842572657 | 78 -> 19119394417 | 79 -> 15621211694 |
+  80 -> 1108854319 | 82 -> 18561353263 | 83 -> 16660235326 |
+  84 -> 4433514655 | 85 -> 15621211697 | 86 -> 4648912433 |
+  88 -> 18834663985 | 45 -> 1015808 | 74 -> 6754148636 | 75 -> 18560947505 | 81 -> 23946905134 | 87 -> 19182306865 | 89 -> 4433521201 | 32 -> 0 | _ -> 0
+letter(c:I,x:I,y:I,s:I,col:I) =
+  mask=glyph(c);
+  fold(0,0..34,(_,i) -> band(shr(mask,i),1)==1 ?
+    true -> native_fill(x+i%5*s,y+i//5*s,s,s,col) | false -> 0)
+pv_char(label:I,i:I) =
+  key=label*12+i;
+  key ?
+    0 -> 66 |
+    1 -> 85 |
+    2 -> 73 |
+    3 -> 76 |
+    4 -> 68 |
+    12 -> 82 |
+    13 -> 69 |
+    14 -> 71 |
+    15 -> 73 |
+    16 -> 79 |
+    17 -> 78 |
+    18 -> 83 |
+    24 -> 67 |
+    25 -> 65 |
+    26 -> 80 |
+    36 -> 85 |
+    37 -> 78 |
+    38 -> 82 |
+    39 -> 69 |
+    40 -> 83 |
+    41 -> 79 |
+    42 -> 76 |
+    43 -> 86 |
+    44 -> 69 |
+    45 -> 68 |
+    48 -> 83 |
+    49 -> 79 |
+    50 -> 76 |
+    51 -> 86 |
+    52 -> 69 |
+    53 -> 32 |
+    54 -> 85 |
+    55 -> 83 |
+    60 -> 68 |
+    61 -> 82 |
+    62 -> 65 |
+    63 -> 87 |
+    64 -> 32 |
+    65 -> 85 |
+    66 -> 83 |
+    72 -> 70 |
+    73 -> 80 |
+    74 -> 83 |
+    84 -> 87 |
+    85 -> 65 |
+    86 -> 84 |
+    87 -> 69 |
+    88 -> 82 |
+    89 -> 32 |
+    90 -> 80 |
+    91 -> 65 |
+    96 -> 65 |
+    97 -> 73 |
+    98 -> 82 |
+    99 -> 32 |
+    100 -> 80 |
+    101 -> 65 |
+    108 -> 83 |
+    109 -> 73 |
+    110 -> 77 |
+    111 -> 32 |
+    112 -> 85 |
+    113 -> 83 |
+    120 -> 82 |
+    121 -> 69 |
+    122 -> 83 |
+    123 -> 69 |
+    124 -> 84 |
+    132 -> 65 |
+    133 -> 67 |
+    134 -> 79 |
+    135 -> 85 |
+    136 -> 83 |
+    137 -> 84 |
+    138 -> 73 |
+    139 -> 67 |
+    140 -> 83 |
+    144 -> 83 |
+    145 -> 84 |
+    146 -> 69 |
+    147 -> 80 |
+    148 -> 32 |
+    149 -> 85 |
+    150 -> 83 |
+    156 -> 83 |
+    157 -> 84 |
+    158 -> 65 |
+    159 -> 84 |
+    160 -> 85 |
+    161 -> 83 |
+    _ -> 32
+pv_label(label:I,x:I,y:I) =
+  fold(0,0..11,(_,i) -> letter(pv_char(label,i),x+i*12,y,2,4294967295))
+pv_num(v:I,x:I,y:I) =
+  fold(v,0..11,(left,i) -> (
+    shown=left>0 or i==0 ? true -> letter(48+left%10,x+(11-i)*12,y,2,4294967295) | false -> 0;
+    left//10))
+pv_row(label:I,v:I,y:I) =
+  a=pv_label(label,12,y); pv_num(v,220,y)
+ui_frame() =
+  started=native_us();
+  dt=aq_dt();
+  advanced=native_get(25)==0 ? true -> aq_step(dt) | false -> native_get(25);
+  status=native_set(25,advanced);
+  changed=advanced==0 ? true -> aq_adapt(8) | false -> ar_count();
+  solved=native_us();
+  bg=native_clear(pv_rgb(18,30,48));
+  points=fold(0,0..ar_meta(4)-1,(_,i) -> pv_draw(i));
+  drawn=native_us();
+  a=pv_row(0,pv_build(),12); b=pv_row(1,ar_count(),42);
+  c=pv_row(2,ar_cap(),72); d=pv_row(3,ar_meta(6),102);
+  e=pv_row(4,solved-started,132); f=pv_row(5,drawn-solved,162);
+  g=pv_row(6,native_get(13),192); h=pv_row(7,ar_pressure(0,0),222);
+  j=pv_row(8,ar_pressure(1,3000000),252); k=pv_row(9,ar_meta(0),282);
+  l=pv_row(12,ar_meta(9),322); q=pv_row(13,pc_abs(native_get(25)),352);
+  button=native_fill(6,476,550,30,pv_rgb(43,83,111));
+  reset=pv_label(10,16,484); title=pv_label(11,586,8);
+  native_set(24,native_get(24)+1)

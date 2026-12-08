@@ -184,6 +184,7 @@ gaps; target-specific storage and instruction selection must preserve that contr
 
 ### Native platforms and device access — 2/4
 
+- [x] Run one unchanged scalar calculation test on Linux x86-64/ARM64, Windows x86-64, Intel/Apple Silicon macOS and an Android x86-64 OS emulator, with both native lowerings: [shared script and scope](conformance/README.md). This verifies the calculation profile; full device and language parity remains separate.
 - [x] Execute the supported standalone Linux ARM64 subset: [direct ARM64](core/native/arm64/README.md), [recorded run](https://github.com/Perry3Dnl/AXIOM/actions/runs/46906653290).
 - [x] Native Android application/device-interface milestone with emulator evidence: [#101](https://github.com/Perry3Dnl/AXIOM/pull/101), [#114](https://github.com/Perry3Dnl/AXIOM/pull/114), [#115](https://github.com/Perry3Dnl/AXIOM/pull/115). This does not establish physical-device coverage.
 - [ ] Integrate desktop numbered storage and verify Windows behavior on its actual target: [#137](https://github.com/Perry3Dnl/AXIOM/pull/137), [#139](https://github.com/Perry3Dnl/AXIOM/pull/139).

@@ -196,3 +196,31 @@ registry regeneration and diff checks. Two representative programs produce
 byte-identical compile output against pre-change main. A broader native suite
 was stopped before completion and is not claimed as passing. No CI dispatched.
 Full independent self-host checker parity remains stage 4, as before.
+
+### 2026-12-08 — GPT: one-source native platform conformance (#180)
+
+Added conformance/platform.axc and native mode in the existing conformance runner.
+All mathematical assertions remain AXIOM, using shared semantic checking and
+ARM64/x64 emitters. Launchers produce Linux/Android ELF, Windows PE with unwind
+metadata, and macOS Mach-O via assembly-only Apple clang/libSystem linking.
+No interpreter, generated C, new permanent Python runner, or physics edits.
+
+Run 48054566354 passed 12/12 executions (optimized/reference on Linux x64 and
+ARM64, Windows Server 2025 x64, Intel/Apple Silicon macOS, Android x64 OS emulator),
+plus the final receipt verification. Every source hash is
+7b5ed218ef57b1da40b186c5ce8a3e4fef4241d047e65cb2f4361bd61ac3f3ba.
+Git attributes prevent Windows CRLF conversion; verifier rejects hash drift,
+missing/duplicate receipts, translated hosts and build-only results. Local
+assertion mutation and oversized/negative exit-code checks pass. Both emitters
+agree on every AXIOM test group under both lowerings in Unicorn. Final review
+moved semantic validation before the entry wrapper: all 14 image/assembly outputs
+are byte-identical to the CI-tested version; rejected source emits no instructions.
+
+Scope is the shared scalar calculation profile and its native launchers, not full
+Apple/Windows app/device compatibility. Android ARM64 on-device execution, iOS,
+full precision/memory/effect conformance remain pending. Existing negative fold
+indices still fault in scalar lowering; signed identity operands are generated
+from a nonnegative loop index. The test records that gap rather than claiming
+complete range support. No automatic broad CI or deployments; one focused matrix
+and its necessary source-identity correction executed. Reproduction and evidence
+are in conformance/README.md; extend this shared fixture rather than fork it.

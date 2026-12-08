@@ -1,0 +1,74 @@
+# Conservative 2D reference on an ordered logical quadrilateral mesh.
+# Shared vertices average adjacent centers' displacements from original
+# positions. Boundary normal displacement is zero; tangential motion allowed.
+# Exact signed shoelace areas telescope across shared edges.
+# Native domain: uniform square cells <= 100 mm, vertex displacement <= 1 mm.
+# Coordinates in half-nm; area numerator in half-nm squared (twice area).
+# This is a fixed-connectivity reference, not a free-flow remesher.
+pq_nx() = pv_cols()
+pq_ny() = ps_n()//pq_nx()
+pq_side() = native_load(114694)*2000000
+pq_ready() =
+  native_load(114692)%native_load(114694)==0 and native_load(114693)%native_load(114694)==0 and native_load(114691)%native_load(114694)==0 and native_load(114694)<=100
+pq_dx(i:I) = ps_x2(i)-(2*(i%pq_nx())+1)*pq_side()//2
+pq_dy(i:I) = ps_y2(i)-(2*(i//pq_nx())+1)*pq_side()//2
+pq_sample(c:I,r:I,axis:I) =
+  c>=0 and c<pq_nx() and r>=0 and r<pq_ny() ? true -> (
+    i=r*pq_nx()+c; axis==0 ? true -> pq_dx(i) | false -> pq_dy(i)
+  ) | false -> 0
+# At a rigid boundary, vertices move with the rigid cells, not the fluid average.
+pq_solid_at(c:I,r:I) =
+  c>=0 and c<pq_nx() and r>=0 and r<pq_ny() ? true -> (
+    i=r*pq_nx()+c; ps_material(i)==2 ? true -> i+1 | false -> 0
+  ) | false -> 0
+pq_rigid_vertex(c:I,r:I) =
+  a=pq_solid_at(c-1,r-1); b=pq_solid_at(c,r-1);
+  d=pq_solid_at(c-1,r); e=pq_solid_at(c,r);
+  a>0 ? true -> a | false -> (b>0 ? true -> b | false -> (d>0 ? true -> d | false -> e))
+pq_shift(c:I,r:I,axis:I) =
+  (axis==0 and (c==0 or c==pq_nx())) or (axis==1 and (r==0 or r==pq_ny())) ? true -> 0 | false -> (
+    solid=pq_rigid_vertex(c,r);
+    solid>0 ? true -> (axis==0 ? true -> pq_dx(solid-1) | false -> pq_dy(solid-1)) | false -> (
+    count=(c==0 or c==pq_nx() ? true -> 1 | false -> 2)*(r==0 or r==pq_ny() ? true -> 1 | false -> 2);
+    pc_trunc(pq_sample(c-1,r-1,axis)+pq_sample(c,r-1,axis)+pq_sample(c-1,r,axis)+pq_sample(c,r,axis),count)))
+# Cell-local vertices avoid products of global coordinates.
+pq_cross(ax:I,ay:I,bx:I,b_y:I) = ax*b_y-ay*bx
+pq_area2(i:I) =
+  c=i%pq_nx(); r=i//pq_nx(); s=pq_side();
+  ax=pq_shift(c,r,0); ay=pq_shift(c,r,1);
+  bx=s+pq_shift(c+1,r,0); b_y=pq_shift(c+1,r,1);
+  cx=s+pq_shift(c+1,r+1,0); cy=s+pq_shift(c+1,r+1,1);
+  dx=pq_shift(c,r+1,0); dy=s+pq_shift(c,r+1,1);
+  # Require convex, consistently oriented cells.
+  pq_cross(bx-ax,b_y-ay,cx-bx,cy-b_y)>0 and pq_cross(cx-bx,cy-b_y,dx-cx,dy-cy)>0 and pq_cross(dx-cx,dy-cy,ax-dx,ay-dy)>0 and pq_cross(ax-dx,ay-dy,bx-ax,b_y-ay)>0 ? true -> (
+    pq_cross(ax,ay,bx,b_y)+pq_cross(bx,b_y,cx,cy)+pq_cross(cx,cy,dx,dy)+pq_cross(dx,dy,ax,ay)
+  ) | false -> -1
+# Exact unchanged-cell certificate. All four vertices depend only on this
+# 3x3 center stencil, including rigid boundaries. Avoid shoelace work if
+# every contributing center is at its reference position.
+pq_local_unchanged(i:I) =
+  nx=pq_nx(); ny=pq_ny(); c=i%nx; r=i//nx;
+  fold(1,0..8,(ok,k) -> (
+    xx=c+k%3-1; yy=r+k//3-1;
+    ok==0 ? true -> 0 | false -> (
+      xx>=0 and xx<nx and yy>=0 and yy<ny ? true -> (
+        j=yy*nx+xx;
+        pq_dx(j)==0 and pq_dy(j)==0 ? true -> 1 | false -> 0
+      ) | false -> 1)))
+# nL = area2 * depth_mm / 8e9; quotient/remainder exact until final floor.
+pq_volume(i:I) =
+  i>=0 and i<ps_n() and pq_ready() ? true -> (
+    pq_local_unchanged(i)==1 ? true -> ps_volume(i)*1000 | false -> (
+      ar=pq_area2(i); dep=native_load(114690);
+      ar>0 ? true -> (ar//8000000000)*dep+(ar%8000000000)*dep//8000000000 | false -> -1)
+  ) | false -> -1
+pq_pressure(i:I) =
+  i>=0 and i<ps_n() ? true -> (
+    mat=ps_material(i);
+    ps_local_pressure(mat,ps_mass(i),ps_volume(i)*1000,pq_volume(i),ps_p(i),native_load(mat==1 ? true -> 114702 | false -> 114703))
+  ) | false -> -1
+# Validate entire displacement domain before area work.
+pq_validate() =
+  ps_n()>0 and pq_ready() ? true -> fold(1,0..ps_n()-1,(ok,i) -> (
+    ok==1 and pc_abs(pq_dx(i))<=2000000 and pc_abs(pq_dy(i))<=2000000 ? true -> 1 | false -> 0))
+  | false -> 0

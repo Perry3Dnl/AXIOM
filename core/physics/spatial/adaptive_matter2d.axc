@@ -1,0 +1,139 @@
+# Adaptive matter regions. No individual particles, no accuracy slider.
+# x/y in micrometres, depth 1 m. Area um^2 equals volume nL.
+# Real-world reference densities and hydrostatic field from shared physics.
+# 5000 active regions, 9998 nodes, stride 18, 16 metadata words.
+# State 0 unused, 1 leaf, 2 branch. Return -2 resource/geometry limit.
+# Residual acceleration in um/s^2; refine all nonzero represented variation.
+# Pressure propagation is implemented by adaptive_acoustics2d.axc.
+# ar_adapt remains a prescribed variation fixture for representation checks.
+ar_slot(i:I,k:I) = 16+i*18+k
+ar_read(i:I,k:I) = native_load(ar_slot(i,k))
+ar_write(i:I,k:I,v:I) = native_store(ar_slot(i,k),v)
+ar_meta(k:I) = native_load(k)
+ar_set(k:I,v:I) = native_store(k,v)
+ar_cap() = 5000
+ar_count() = ar_meta(5)
+ar_volume(i:I) = (ar_read(i,2)-ar_read(i,1))*(ar_read(i,4)-ar_read(i,3))
+ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),pc_trunc(y-1000000,500),101325)
+ar_box(i:I,l:I,r:I,b:I,t:I,mat:I) =
+  a=ar_write(i,1,l); c=ar_write(i,2,r); d=ar_write(i,3,b); e=ar_write(i,4,t);
+  f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0);
+  zero=fold(0,11..17,(_,k) -> ar_write(i,k,0));
+  ar_write(i,0,1)
+ar_state(i:I,mass:I,mom:I) =
+  a=ar_write(i,6,mass); ar_write(i,7,mom)
+ar_init() =
+  a=fold(0,0..15,(_,k) -> ar_set(k,0));
+  b=ar_set(4,2); c=ar_set(5,2);
+  water=ps_mass_at(1,ps_pressure(1,-1000),2000000000);
+  air=ps_mass_at(0,ps_pressure(0,2000),4000000000);
+  d=ar_box(0,0,2000000,0,1000000,1); e=ar_state(0,water,0);
+  f=ar_box(1,0,2000000,1000000,3000000,0); g=ar_state(1,air,0);
+  2
+ar_alloc() =
+  head=ar_meta(7);
+  head>0 ? true -> (
+    idx=head-1; a=ar_set(7,ar_read(idx,10)); idx
+  ) | false -> (
+    idx=ar_meta(4);
+    idx+1>=9998 ? true -> -2 | false -> (
+      a=ar_set(4,idx+2); idx))
+ar_can_split(i:I) =
+  ww=ar_read(i,2)-ar_read(i,1); hh=ar_read(i,4)-ar_read(i,3);
+  (ww>=2 and ww%2==0) or (hh>=2 and hh%2==0)
+ar_split(i:I) =
+  ar_read(i,0)!=1 ? true -> 0 | false -> (
+    ar_count()>=ar_cap() or not ar_can_split(i) ? true -> -2 | false -> (
+      ci=ar_alloc();
+      ci<0 ? true -> -2 | false -> (
+        l=ar_read(i,1); r=ar_read(i,2); b=ar_read(i,3); t=ar_read(i,4); mat=ar_read(i,5);
+        ww=r-l; hh=t-b;
+        sx=ww>=2 and ww%2==0 and (ww>=hh or hh%2!=0);
+        mx=(l+r)//2; my=(b+t)//2;
+        a=ar_box(ci,l,sx ? true -> mx | false -> r,b,sx ? true -> t | false -> my,mat);
+        z=ar_box(ci+1,sx ? true -> mx | false -> l,r,sx ? true -> b | false -> my,t,mat);
+        mass=ar_read(i,6); mom=ar_read(i,7);
+        g=ar_state(ci,mass//2,pc_trunc(mom,2));
+        h=ar_state(ci+1,mass-mass//2,mom-pc_trunc(mom,2));
+        py=ar_read(i,11); dv=ar_read(i,12);
+        y1=ar_write(ci,11,pc_trunc(py,2)); y2=ar_write(ci+1,11,py-pc_trunc(py,2));
+        v1=ar_write(ci,12,pc_trunc(dv,2)); v2=ar_write(ci+1,12,dv-pc_trunc(dv,2));
+        j=ar_write(i,9,ci); k=ar_write(i,0,2); ar_set(5,ar_count()+1);
+        1)))
+# Exact signed cross-product equality; no lossy velocity comparison.
+ar_ratio_equal(a:I,b:I,c:I,d:I) =
+  (a<0)==(c<0) and pc_product_ge(pc_abs(a),d,pc_abs(c),b)==1 and pc_product_ge(pc_abs(c),b,pc_abs(a),d)==1
+ar_compatible(i:I,j:I) =
+  ar_read(i,5)==ar_read(j,5) and
+  ar_ratio_equal(ar_read(i,6),ar_volume(i),ar_read(j,6),ar_volume(j)) and
+  ar_ratio_equal(ar_read(i,7),ar_read(i,6),ar_read(j,7),ar_read(j,6)) and
+  ar_ratio_equal(ar_read(i,11),ar_read(i,6),ar_read(j,11),ar_read(j,6)) and
+  ar_ratio_equal(ar_read(i,12),ar_volume(i),ar_read(j,12),ar_volume(j))
+# An unchanged deterministic split can reconstruct its exact parent even when
+# integer extensive fields needed a one-unit remainder in one child.
+ar_pristine(i:I,ci:I) =
+  ar_read(ci,6)==ar_read(i,6)//2 and ar_read(ci+1,6)==ar_read(i,6)-ar_read(i,6)//2 and
+  ar_read(ci,7)==pc_trunc(ar_read(i,7),2) and ar_read(ci+1,7)==ar_read(i,7)-pc_trunc(ar_read(i,7),2) and
+  ar_read(ci,11)==pc_trunc(ar_read(i,11),2) and ar_read(ci+1,11)==ar_read(i,11)-pc_trunc(ar_read(i,11),2) and
+  ar_read(ci,12)==pc_trunc(ar_read(i,12),2) and ar_read(ci+1,12)==ar_read(i,12)-pc_trunc(ar_read(i,12),2)
+ar_merge(i:I) =
+  ar_read(i,0)!=2 or ar_read(i,8)!=0 ? true -> 0 | false -> (
+    ci=ar_read(i,9); cj=ci+1;
+    ar_read(ci,0)==1 and ar_read(cj,0)==1 and ar_read(ci,8)==0 and ar_read(cj,8)==0 and (ar_compatible(ci,cj) or ar_pristine(i,ci)) ? true -> (
+      a=ar_state(i,ar_read(ci,6)+ar_read(cj,6),ar_read(ci,7)+ar_read(cj,7));
+      py=ar_write(i,11,ar_read(ci,11)+ar_read(cj,11));
+      dv=ar_write(i,12,ar_read(ci,12)+ar_read(cj,12));
+      b=ar_write(ci,0,0); c=ar_write(cj,0,0);
+      d=ar_write(ci,10,ar_meta(7)); e=ar_set(7,ci+1);
+      g=ar_write(i,0,1); ar_set(5,ar_count()-1);
+      1
+    ) | false -> 0)
+# Local prescribed residual acceleration fixture, L1 distance.
+# Exact range on a rectangle, including interior peak. No physical drag claim.
+ar_min(a:I,b:I) = a<b ? true -> a | false -> b
+ar_max(a:I,b:I) = a>b ? true -> a | false -> b
+ar_near(v:I,l:I,r:I) = v<l ? true -> l-v | false -> (v>r ? true -> v-r | false -> 0)
+ar_sample(dist:I,rad:I,amp:I) = dist>=rad ? true -> 0 | false -> amp*(rad-dist)//rad
+ar_load(i:I,x:I,y:I,rad:I,amp:I) =
+  ar_read(i,0)==0 ? true -> 0 | false -> (
+    l=ar_read(i,1); r=ar_read(i,2); b=ar_read(i,3); t=ar_read(i,4);
+    near=ar_near(x,l,r)+ar_near(y,b,t);
+    far=ar_max(pc_abs(x-l),pc_abs(x-r))+ar_max(pc_abs(y-b),pc_abs(y-t));
+    ar_write(i,8,ar_sample(near,rad,amp)-ar_sample(far,rad,amp)))
+ar_merge_pass() =
+  fold(0,0..ar_meta(4)-1,(total,i) -> total+ar_merge(i))
+# Select greatest residual variation. Bounded batch per frame avoids
+# unbounded work in one callback; active cap enforced inside every split.
+ar_best() =
+  fold(0,0..ar_meta(4)-1,(best,i) -> (
+    valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i);
+    valid ? true -> (
+      best==0 ? true -> i+1 | false -> (ar_read(i,8)>ar_read(best-1,8) ? true -> i+1 | false -> best)
+    ) | false -> best))
+ar_adapt(x:I,y:I,rad:I,amp:I,batch:I) =
+  x>=0 and x<=2000000 and y>=0 and y<=3000000 and rad>=1 and rad<=3000000 and amp>=0 and amp<=100000000 and batch>=1 and batch<=5000 ? true -> (
+    load=fold(0,0..ar_meta(4)-1,(_,i) -> ar_load(i,x,y,rad,amp));
+    merged=fold(1,0..31,(more,k) -> more>0 ? true -> ar_merge_pass() | false -> 0);
+    refine=fold(1,0..batch-1,(more,k) -> (
+      more==0 or ar_count()>=ar_cap() ? true -> 0 | false -> (
+        best=ar_best();
+        best==0 ? true -> 0 | false -> (
+          i=best-1; result=ar_split(i);
+          result==1 ? true -> (
+            ci=ar_read(i,9); a=ar_load(ci,x,y,rad,amp); b=ar_load(ci+1,x,y,rad,amp); 1
+          ) | false -> 0))));
+    unresolved=fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 and ar_read(i,8)>0 ? true -> 1 | false -> 0));
+    a=ar_set(6,unresolved); ar_count()
+  ) | false -> -1
+ar_total_mass() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,6) | false -> 0))
+ar_total_volume() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_volume(i) | false -> 0))
+ar_total_momentum() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,7) | false -> 0))
+# Capacity fixture includes repeated sweeps: released pairs may be reused below
+# the current traversal cursor. One increasing pass cannot visit those children.
+ar_capacity_fixture() =
+  fold(0,0..41,(total,k) -> total+(
+    ar_count()>=ar_cap() ? true -> 0 | false -> (
+      fold(0,0..9997,(added,i) -> (
+        i<ar_meta(4) and ar_count()<ar_cap() ? true -> (
+          result=ar_split(i); added+(result==1 ? true -> 1 | false -> 0)
+        ) | false -> added)))))
