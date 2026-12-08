@@ -1,0 +1,94 @@
+name: AAM pressure native scale check
+on:
+  push:
+    branches:
+      - gpt/aam-pressure-scale
+    paths:
+      - '.github/workflows/aam-pressure-scale-recheck.yml'
+      - 'core/physics/spatial/scale2d.axc'
+      - 'core/physics/spatial/pressure_motion2d.axc'
+      - 'core/physics/spatial/pressure2d.axc'
+      - 'core/physics/spatial/test_scale2d.py'
+      - 'core/physics/spatial/physical_scene2d.axc'
+      - 'core/physics/spatial/test_physical_scene2d.py'
+      - 'core/physics/spatial/physical_motion2d.axc'
+      - 'core/physics/spatial/test_physical_motion2d.py'
+      - 'tools/check/**'
+      - 'core/physics/spatial/tests/**'
+      - 'core/physics/spatial/physical_traction2d.axc'
+      - 'ui/apps/physical-scene/**'
+      - 'core/physics/spatial/physical_columns2d.axc'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aam-pressure-recheck-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - name: Verify pressure mathematics
+        run: python3 core/physics/spatial/test_pressure2d.py
+      - name: Verify all 8192 particles
+        run: python3 core/physics/spatial/test_scale2d.py
+
+      - name: Verify volume-derived physical scenes
+        run: python3 core/physics/spatial/test_physical_scene2d.py
+
+      - name: Verify physical variable diameter motion
+        run: python3 core/physics/spatial/test_physical_motion2d.py
+
+      - name: AXIOM-authored native checks
+        run: make -C tools/check native
+
+      - name: Compile physical scene Android preview (static)
+        run: |
+          python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          readelf -h /tmp/libaxiom_physical.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: physical-native-library
+          path: /tmp/libaxiom_physical.so
+          retention-days: 2
+
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: physical-native-library
+          path: native
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Package separate physical scene preview
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          keytool -genkeypair -keystore physical-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname CN=AXIOM-Physical-Preview
+          ui/platforms/android-native/package.sh native/libaxiom_physical.so AXIOM-Physical-Scene.apk physical-ci.jks ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py AXIOM-Physical-Scene.apk
+          sha256sum AXIOM-Physical-Scene.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AXIOM-Physical-Scene
+          path: |
+            AXIOM-Physical-Scene.apk
+            SHA256SUMS.txt
+          retention-days: 7
+      - name: Publish uniquely versioned preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="axiom-physical-scene-${GITHUB_SHA:0:12}"
+          gh release create "$TAG" AXIOM-Physical-Scene.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "AXIOM Physical Scene static preview" --notes "Native ARM64, Android 9+. Separate application identity from existing buoyancy demo. Tap header to cycle 20/24/27 mm (15000/10584/8475 particles). P=population, R=resolution mm, F=FPS, U=render microseconds. Static geometry preview only; not a dynamic fluid simulation. Native test suite and package audit required; device execution not verified. Ephemeral signing key; uninstall only this preview before upgrading if signatures differ."

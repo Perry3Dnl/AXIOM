@@ -1,0 +1,78 @@
+# Conservative moving-volume reference for vertically ordered columns.
+# This is a restricted physical mode: no horizontal flow or neighbor exchange.
+# Faces are midpoints of adjacent centers, outer walls fixed. A single shared
+# face volume coordinate is rounded to nL, so telescoping preserves box volume.
+# Interface faces between air and water are shared, not independently estimated.
+# Current volume is derived on demand, leaving initial volume and mass intact.
+pv_cols() = ps_cols(native_load(114692),native_load(114694))
+pv_column_area(i:I) =
+  nx=pv_cols(); col=i%nx; w=native_load(114692);
+  (ps_edge(col+1,w,nx)-ps_edge(col,w,nx))*native_load(114690)
+# Position coordinates are half-nm, area mm^2; volume nL = area*y/2000.
+# Quotient/remainder avoids large intermediate products for tall boxes.
+pv_face_volume(y:I,area:I) = (y//2000)*area+(y%2000)*area//2000
+pv_lower(i:I) =
+  nx=pv_cols();
+  i<nx ? true -> 0 | false -> (ps_y2(i-nx)+ps_y2(i))//2
+pv_upper(i:I) =
+  nx=pv_cols();
+  i+nx>=ps_n() ? true -> 2000000*native_load(114693) | false -> (ps_y2(i)+ps_y2(i+nx))//2
+pv_valid(i:I) =
+  nx=pv_cols(); y=ps_y2(i);
+  y>0 and y<2000000*native_load(114693) and
+  (i<nx or ps_y2(i-nx)<y) and (i+nx>=ps_n() or ps_y2(i+nx)>y)
+pv_current(i:I) =
+  i>=0 and i<ps_n() ? true -> (
+    pv_valid(i) ? true -> (
+      area=pv_column_area(i);
+      pv_face_volume(pv_upper(i),area)-pv_face_volume(pv_lower(i),area)
+    ) | false -> -1
+  ) | false -> -1
+pv_pressure(i:I) =
+  i>=0 and i<ps_n() ? true -> (
+    m=ps_material(i); v=pv_current(i);
+    ps_local_pressure(m,ps_mass(i),ps_volume(i)*1000,v,ps_p(i),native_load(m==1 ? true -> 114702 | false -> 114703))
+  ) | false -> -1
+# Reference pressure at original cell center; subtract the equilibrium
+# profile, rather than adding an artificial gravity or buoyancy multiplier.
+# The pressure perturbation force is useful only within this column model.
+pv_delta(i:I) =
+  p=pv_pressure(i);
+  p<1 ? true -> 0-1000000000 | false -> p-ps_p(i)
+pv_force2(i:I) =
+  i>=0 and i<ps_n() ? true -> (
+    nx=pv_cols(); p=pv_delta(i);
+    lo=i<nx ? true -> p | false -> pv_delta(i-nx);
+    hi=i+nx>=ps_n() ? true -> p | false -> pv_delta(i+nx);
+    p==0-1000000000 or lo==0-1000000000 or hi==0-1000000000 ? true -> 0-9223372036854775807 | false -> (
+      pf_axis(pf_face(lo,p),pf_face(p,hi),pv_column_area(i)))
+  ) | false -> 0-9223372036854775807
+
+# Frozen column force pass: one pressure evaluation per center.
+# Output borrows the collision link array only while no collision tick is open.
+# Force buffer is invalidated by any subsequent scene mutation or grid build.
+# No permanent per-particle allocation; no repeated EOS for adjacent faces.
+pv_force_at(i:I) = native_load(114704+i)
+pv_stream_step(i:I,lower:I,center:I,upper:I) =
+  lower==0-1000000000 or center==0-1000000000 or upper==0-1000000000 ? true -> (
+    a=native_store(114704+i,0-9223372036854775807); 1
+  ) | false -> (
+    a=native_store(114704+i,pf_axis(pf_face(lower,center),pf_face(center,upper),pv_column_area(i))); 0)
+# Packed two signed pressure deviations in base 2^31, with offset 1e9.
+# Valid pressures and failure sentinel fit; combined state fits signed word.
+pv_stream_column(c:I) =
+  nx=pv_cols(); rows=ps_n()//nx;
+  first=pv_delta(c);
+  state=fold((first+1000000000)*2147483648+first+1000000000,0..rows-1,(pair,k) -> (
+    i=c+k*nx;
+    lower=pair//2147483648-1000000000;
+    center=pair%2147483648-1000000000;
+    upper=k+1==rows ? true -> center | false -> pv_delta(i+nx);
+    saved=pv_stream_step(i,lower,center,upper);
+    (center+1000000000)*2147483648+upper+1000000000));
+  rows
+pv_force_pass() =
+  native_load(114695)==0 and ps_n()>0 ? true -> (
+    nx=pv_cols();
+    fold(0,0..nx-1,(count,c) -> count+pv_stream_column(c))
+  ) | false -> -1

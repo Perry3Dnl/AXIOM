@@ -37,6 +37,14 @@ FAULT_CONTEXT = re.compile(r"^AXIOM native fault \d+ \(direct\.py line \d+(.*)\)
 # native_load/native_store (argument order, unsigned bound), compact frames (LR across calls,
 # seven parameters, many temporaries) and checked arithmetic faults inside optimized frames.
 PROGRAMS = {
+    "until": ("""
+probe(n:I,m:N) = until(x -> x>=n, x -> x+1, 0, m)
+effectful() =
+  a=native_set(0,0);
+  until(x -> (checked=native_set(0,native_get(0)*10+1); x==2),
+        x -> (updated=native_set(0,native_get(0)*10+2); x+1),0,2)
+nested() = until(x -> x==6, x -> until(y -> y==x+2, y -> y+1, x,2),0,3)
+""", [("probe",0,0),("probe",5,5),("probe",6,5),("effectful",),("nested",)]),
     "constants": ("""
 k() = 7
 yes() = true

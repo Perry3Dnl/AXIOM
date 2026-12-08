@@ -1,0 +1,22 @@
+# 15000 cells: equilibrium, local diagonal disturbance, reciprocity.
+qe_original_test() =
+  n=ps_init_packed(2000,3000,1000,1000,20,100101325,202650);
+  n!=15000 or qe_pass()!=n ? true -> 1 | false -> (
+    initial=fold(0,0..n-1,(a,i) -> a+(qe_fx(i)==0 and qe_fy(i)==0 ? true -> 0 | false -> 1));
+    initial!=0 ? true -> 2 | false -> (
+      moved=2550;
+      wx=native_store(moved,ps_x2(moved)+4000);
+      wy=native_store(16384+moved,ps_y2(moved)+4000);
+      qe_pass()!=n ? true -> 3 | false -> (
+        sx=fold(0,0..n-1,(a,i) -> a+qe_fx(i));
+        sy=fold(0,0..n-1,(a,i) -> a+qe_fy(i));
+        sx!=0 or sy!=0 ? true -> 4 | false -> (
+          qe_fx(moved)>=0 or qe_fy(moved)>=0 ? true -> 5 | false -> (
+            qe_dv(4000000000000,1000000000,5)!=5000 or qe_dv(-4000000000000,1000000000,5)!=-5000 or qe_dv(4000000000000000000,1000000000000,100)!=100000000 ? true -> 6 | false -> 0)))))
+
+# Water-air transmission is reciprocal and bounded by the two pressures.
+native_test() =
+  a=qe_interface(1,0,100000,0);
+  b=qe_interface(0,1,0,100000);
+  c=qe_interface(1,0,0-100000,0);
+  a!=56 or b!=a or c!=0-a or qe_interface(1,0,1234,1234)!=2468 or qe_interface(1,1,200,600)!=800 ? true -> 16 | false -> qe_original_test()

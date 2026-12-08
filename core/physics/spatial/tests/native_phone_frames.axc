@@ -1,0 +1,12 @@
+native_test_init() =
+  a=ui_init(); ar_count()==2 ? true -> 0 | false -> 1
+native_test() =
+  tick=native_get(24);
+  down=tick==1 ? true -> ui_touch(736,390,0) | false -> 0;
+  move=tick==3 ? true -> ui_touch(780,400,2) | false -> 0;
+  release=tick==6 ? true -> ui_touch(780,400,1) | false -> 0;
+  frame=ui_frame();
+  balance=aq_total(7)+ar_meta(1)==ar_meta(3) and aq_total(11)+ar_meta(2)==ar_meta(11) and aq_total(12)==0;
+  ar_count()>5000 or ar_total_volume()!=6000000000000 or not balance ? true -> 2 | false -> (
+    native_get(25)!=0 ? true -> 3 | false -> (
+      tick>=1 and (ar_count()<=2 or ar_meta(3)==0) ? true -> 4 | false -> 0))

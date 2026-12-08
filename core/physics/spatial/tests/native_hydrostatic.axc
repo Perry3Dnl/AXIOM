@@ -1,0 +1,22 @@
+# Shared hydrostatic baseline and exact unchanged-volume fast path.
+# Full scenes: verify all baseline pressures and zero perturbation when
+# volume is unchanged. Disturbed volume must use the full EOS.
+nh_cell(i:I) =
+  mat=ps_material(i); v=ps_volume(i)*1000; p=ps_p(i); mass=ps_mass(i);
+  z=pc_trunc(ps_y2(i),1000000)-2*native_load(114691);
+  cap=100101325;
+  actual=ps_local_pressure(mat,mass,v,v,p,cap);
+  changed=ps_local_pressure(mat,mass,v,v-100,p,cap);
+  expected=ps_pressure_from_mass(mat,mass,v-100,cap);
+  actual==p and ps_hydro(mat,z,101325)==p and changed==expected ? true -> 0 | false -> 1
+nh_scene(s:I,expected:I) =
+  n=ps_init_packed(2000,3000,1000,1000,s,100101325,202650);
+  n==expected ? true -> fold(0,0..n-1,(a,i) -> a+nh_cell(i)) | false -> 1
+native_test() =
+  a=nh_scene(27,8475);
+  b=nh_scene(24,10584);
+  c=nh_scene(20,15000);
+  a+b+c!=0 ? true -> 1 | false -> (
+    ps_hydro(1,-2000,101325)!=111112 ? true -> 2 | false -> (
+      pf_axis(pf_face(0,0),pf_face(0,0),20000)!=0 ? true -> 3 | false -> (
+        pf_axis(pf_face(100,300),pf_face(300,500),20000)!=-8000000 ? true -> 4 | false -> 0)))

@@ -1,0 +1,161 @@
+# Physical 2D scene initialization, with explicit extrusion depth.
+# SI-derived integer units: mm, Pa, ng, density in g/m^3.
+# Reference sea-level surface pressure 101325 Pa, 20 C, g=9.80665 m/s^2.
+# Water rho=998 kg/m^3; air rho=1.204 kg/m^3. First-order hydrostatic
+# and compressibility approximation, midpoint integration per represented cell.
+# Each cell exactly partitions the declared volume. Disks are contained in
+# their cells, so no overlap. Mass includes the space represented by the cell.
+# No target particle count input. Native storage budget 16384 cells; explicit
+# refusal if selected resolution exceeds it. Separate from old scale layout.
+# Arrays x2,y2,diameter2,material,volume,mass,pressure (7*16384 words).
+# x2, y2, diameter2 use half-nanometre units (2e6 units/mm).
+# Hydrostatic initializer evaluates midpoint pressure in half-mm units.
+# y=0 is bottom; sea level at water surface. Particle count stays resolution-based.
+ps_cols(w:I,s:I) = (w+s-1)//s
+ps_rows(h:I,s:I) = h==0 ? true -> 0 | false -> (h+s-1)//s
+ps_count(w:I,h:I,water:I,s:I) = ps_cols(w,s)*(ps_rows(water,s)+ps_rows(h-water,s))
+ps_min(a:I,b:I) = a<b ? true -> a | false -> b
+# Exact integer partitions distribute the boundary remainder, no lost volume.
+ps_edge(i:I,w:I,n:I) = i*w//n
+ps_pressure(m:I,z2:I) =
+  m==1 ? true -> 101325+pc_trunc(998*980665*(0-z2),200000000) | false -> 101325-pc_trunc(1204*980665*z2,200000000000)
+# density in g/m^3; linearized water compression and isothermal ideal gas.
+ps_density(m:I,p:I) =
+  m==1 ? true -> 998000+pc_trunc(998000*(p-101325),2200000000) | false -> 1204*p//101325
+# Mass in ng, rounded once at the final mass rather than density in g/m^3.
+# Quotient/remainder decomposition avoids overflow in the EOS numerator.
+ps_mass_at(m:I,p:I,vol:I) =
+  m==1 ? true -> (
+    base=998000*vol; dp=p-101325;
+    base+pc_trunc((base//2200000000)*dp,1)+pc_trunc((base%2200000000)*dp,2200000000)
+  ) | false -> (
+    base=1204*vol;
+    (base//101325)*p+(base%101325)*p//101325)
+# Dynamic EOS: conserved mass (ng) and current represented volume (nL).
+# 1 mm^3 = 1000 nL. The finer volume unit resolves small water compression.
+# Returns absolute Pa, or -1 outside the positive pressure contract.
+# Bounded native realization; no pressure clamp or artificial gain.
+ps_pressure_from_mass(m:I,mass:I,vol:I,pmax:I) =
+  (m==0 or m==1) and mass>0 and mass<=4611686018427387 and vol>0 and vol<=4611686018427 and pmax>=101325 and pmax<=100101325 ? true -> (
+    amount=mass*1000;
+    m==0 ? true -> (
+      p=pc_muldiv_floor(101325,amount,1204*vol,pmax);
+      p>=1 ? true -> p | false -> -1
+    ) | false -> (
+      base=998000*vol; delta=amount-base;
+      q=pc_muldiv_floor(2200000000,pc_abs(delta),base,100202650);
+      q<0 ? true -> -1 | false -> (
+        p=delta<0 ? true -> 101325-q | false -> 101325+q;
+        p>=1 and p<=pmax ? true -> p | false -> -1))
+  ) | false -> -1
+ps_x2(i:I) = native_load(i)
+ps_y2(i:I) = native_load(16384+i)
+ps_d2(i:I) = native_load(32768+i)
+ps_material(i:I) = native_load(49152+i)
+ps_volume(i:I) = native_load(65536+i)
+ps_mass(i:I) = native_load(81920+i)
+ps_p(i:I) = native_load(98304+i)
+ps_n() = native_load(114688)
+ps_water_n() = native_load(114689)
+ps_cell(i:I,w:I,h:I,offset:I,nx:I,ny:I,m:I) =
+  col=i%nx; row=i//nx;
+  l=ps_edge(col,w,nx); r=ps_edge(col+1,w,nx);
+  bot=ps_edge(row,h,ny); top=ps_edge(row+1,h,ny);
+  x=l+r; y=bot+top+2*offset;
+  matid=m==1 ? true -> i | false -> ps_water_n()+i;
+  vol=(r-l)*(top-bot)*native_load(114690);
+  p=ps_pressure(m,y-2*native_load(114691));
+  a=native_store(matid,x*1000000); b=native_store(16384+matid,y*1000000);
+  c=native_store(32768+matid,2000000*ps_min(r-l,top-bot));
+  e=native_store(49152+matid,m); f=native_store(65536+matid,vol);
+  g=native_store(81920+matid,ps_mass_at(m,p,vol));
+  native_store(98304+matid,p)
+ps_init(w:I,h:I,water:I,depth:I,s:I) =
+  w>=1 and w<=8192 and h>=1 and h<=8192 and water>=0 and water<=h and depth>=1 and depth<=1000 and s>=1 and s<=8192 ? true -> (
+    nx=ps_cols(w,s); nw=ps_rows(water,s); na=ps_rows(h-water,s);
+    n=nx*(nw+na);
+    n>16384 ? true -> -1 | false -> (
+      a=native_store(114688,n); b=native_store(114689,nx*nw);
+      c=native_store(114690,depth); e=native_store(114691,water);
+      width=native_store(114692,w); height=native_store(114693,h);
+      spacing=native_store(114694,s); inactive=native_store(114695,0);
+      pw=native_store(114702,0); pa=native_store(114703,0);
+      f=fold(0,0..nx*nw-1,(_,i) -> ps_cell(i,w,water,0,nx,nw,1));
+      g=fold(0,0..nx*na-1,(_,i) -> ps_cell(i,w,h-water,water,nx,na,0));
+      n)
+  ) | false -> -2
+# Physical impulse, not an empirical gain. 1 Pa*mm^2*microsecond = 1 pN*s.
+# Input bounds guarantee signed native intermediate safety. Signed pressure
+# difference and signed oriented projected interface area are explicit.
+ps_impulse(dp:I,area:I,dt:I) =
+  pc_abs(dp)<=100000000 and pc_abs(area)<=1000000 and dt>=0 and dt<=1000 ? true -> dp*area*dt | false -> 0
+# Rational velocity increment in micrometres/s: J[pN*s]*1e6 / mass[ng].
+# Return numerator/denominator separately; do not silently discard remainder.
+# Native numerator bound; larger values require an adaptive representation.
+ps_dv_num(j:I) = pc_abs(j)<=9000000000000 ? true -> j*1000000 | false -> 0
+ps_dv_den(mass:I) = mass>0 ? true -> mass | false -> 0
+
+# Explicit compression-domain geometry, not an arbitrary radius multiplier.
+# Square-cell proxy: represented area at maximum pressure / initial area
+# equals rho(initial)/rho(maximum). The largest admissible integer-nm
+# diameter obeys d^2 <= initial_side^2 * ratio. Water uses the same
+# linearized density EOS as initialization; isothermal air uses P/Pmax.
+# This is a conservative square-cell exclusion model, not a molecular EOS
+# or a claim that the specified pressure is the physical maximum.
+ps_pack_num(m:I,p:I) =
+  m==1 ? true -> 2200000000+p-101325 | false -> p
+ps_pack_den(m:I,pmax:I) =
+  m==1 ? true -> 2200000000+pmax-101325 | false -> pmax
+ps_pack_side(side:I,m:I,p:I,pmax:I) =
+  side>=1 and side<=500000000 and (m==0 or m==1) and p>=1 and pmax>=p and pmax<=100101325 ? true -> (
+    num=ps_pack_num(m,p); den=ps_pack_den(m,pmax);
+    square=side*side;
+    # Exact wide-product comparison avoids overflow and floating point sqrt.
+    # 29 binary-search steps suffice for the native domain.
+    state=fold(side+1,0..28,(bounds,k) -> (
+      lo=bounds//536870912; hi=bounds%536870912; mid=(lo+hi)//2;
+      pc_product_ge(square,num,mid*mid,den)==1 ? true -> mid*536870912+hi | false -> lo*536870912+mid));
+    state//536870912
+  ) | false -> -1
+ps_pack_min_side(w:I,h:I,s:I) =
+  1000000*ps_min(w//ps_cols(w,s),h//ps_rows(h,s))
+ps_pack_one(i:I,wmax:I,amax:I) =
+  m=ps_material(i); p=ps_p(i);
+  d=ps_pack_side(ps_d2(i)//2,m,p,m==1 ? true -> wmax | false -> amax);
+  native_store(32768+i,2*d)
+# wmax and amax are explicit absolute pressure contracts in Pa.
+# Validate the smallest cell and lowest material pressure before writing.
+# Reject unrepresentable exclusion diameters instead of deleting particles.
+ps_init_packed(w:I,h:I,water:I,depth:I,s:I,wmax:I,amax:I) =
+  w>=1 and w<=8192 and h>=1 and h<=8192 and water>=0 and water<=h and depth>=1 and depth<=1000 and s>=1 and s<=500 and wmax>=101325 and wmax<=100101325 and amax>=101325 and amax<=100101325 ? true -> (
+    validw=water==0 ? true -> 1 | false -> (
+      wmax>=ps_pressure(1,0-2*water) and ps_pack_side(ps_pack_min_side(w,water,s),1,101325,wmax)>=1 ? true -> 1 | false -> 0);
+    valida=water==h ? true -> 1 | false -> (
+      ps_pack_side(ps_pack_min_side(w,h-water,s),0,ps_pressure(0,2*(h-water)),amax)>=1 ? true -> 1 | false -> 0);
+    validw==1 and valida==1 ? true -> (
+      n=ps_init(w,h,water,depth,s);
+      n>0 ? true -> (
+        a=fold(0,0..n-1,(_,i) -> ps_pack_one(i,wmax,amax));
+        b=native_store(114702,wmax); c=native_store(114703,amax);
+        n
+      ) | false -> n
+    ) | false -> -3
+  ) | false -> -2
+
+# Hydrostatic baseline at declared reference surface; half-mm coordinates.
+# Constant reference density approximation, shared with initialization.
+# A different surface pressure is an explicit boundary condition.
+ps_hydro(m:I,z2:I,surface:I) =
+  (m==0 or m==1) and z2>=-16384 and z2<=16384 and surface>=1 and surface<=100101325 ? true -> (
+    p=surface+ps_pressure(m,z2)-101325;
+    p>=1 and p<=100101325 ? true -> p | false -> -1
+  ) | false -> -1
+# Baseline + EOS difference relative to conserved reference mass and volume.
+# Exact unchanged-volume shortcut: no EOS division or wide multiply needed.
+# Preconditions: baseline is the EOS pressure at refvol to within declared
+# integer-Pa initialization rounding. Caller must supply a certified volume,
+# not infer equilibrium solely from zero velocity.
+ps_local_pressure(m:I,mass:I,refvol:I,vol:I,baseline:I,pmax:I) =
+  (m==0 or m==1) and mass>0 and mass<=4611686018427387 and refvol>0 and refvol<=4611686018427 and vol>0 and vol<=4611686018427 and baseline>=1 and baseline<=pmax and pmax>=101325 and pmax<=100101325 ? true -> (
+    vol==refvol ? true -> baseline | false -> ps_pressure_from_mass(m,mass,vol,pmax)
+  ) | false -> -1

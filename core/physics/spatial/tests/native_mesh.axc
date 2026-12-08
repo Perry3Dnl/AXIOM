@@ -1,0 +1,17 @@
+# 15000 centers; horizontal and vertical displacement share mesh vertices.
+native_test() =
+  n=ps_init_packed(2000,3000,1000,1000,20,100101325,202650);
+  n!=15000 or pq_validate()!=1 ? true -> 1 | false -> (
+    initial=fold(0,0..n-1,(a,i) -> a+(pq_volume(i)==ps_volume(i)*1000 and pq_pressure(i)==ps_p(i) ? true -> 0 | false -> 1));
+    initial!=0 ? true -> 2 | false -> (
+      moved=2550;
+      wx=native_store(moved,ps_x2(moved)+4000);
+      wy=native_store(16384+moved,ps_y2(moved)+4000);
+      # Four shared vertices move 500 nm per axis. The diagonally
+      # opposite cells see opposite area deviations.
+      sw=pq_volume(moved-101); ne=pq_volume(moved+101);
+      sw<=400000000 or ne>=400000000 ? true -> 3 | false -> (
+        # Sum area differences, not absolute areas (native sum would overflow).
+        residual=fold(0,0..n-1,(a,i) -> a+pq_area2(i)-3200000000000000);
+        residual!=0 ? true -> 4 | false -> (
+          pq_pressure(moved-101)>=ps_p(moved-101) or pq_pressure(moved+101)<=ps_p(moved+101) ? true -> 5 | false -> 0))))
