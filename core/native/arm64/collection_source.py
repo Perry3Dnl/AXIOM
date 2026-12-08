@@ -6,11 +6,14 @@ from fractions import Fraction
 import direct
 import source_native as sn
 from native_collections import ByteBuffer,counted
+from axrepresentation import constant_reduction
 
 class CollectionNative(sn.Native):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.buffers=[]
+        self.aam=True
+        self.aam_decisions=[]
         self.bulk=True
         self.vector=True
         self.tight=False
@@ -98,6 +101,24 @@ class CollectionNative(sn.Native):
             else:counted(self,count,19,fill)
             return sn.Value("buffer",(buf,count))
         if e.kind=="call" and e.fn in ("len","sum") and len(e.args)==1:
+            # A fresh constant comprehension consumed directly by a reduction
+            # has no observable intermediate storage. Evaluate both endpoints
+            # and retain the same admitted domain before replacing allocation.
+            arg=e.args[0]
+            if self.aam and arg.kind=="comp" and len(arg.clauses)==1:
+                clause=arg.clauses[0]
+                if (clause[0]=="gen" and clause[2].kind=="range" and clause[2].step is None
+                        and arg.head.kind=="int" and 0<=arg.head.value<=255):
+                    r=clause[2]
+                    # Only literal bounds here: evaluating speculative
+                    # expressions could duplicate effects or failures.
+                    if r.lo.kind=="int" and r.hi.kind=="int":
+                        lo,hi=r.lo.value,r.hi.value
+                        if 0<=lo<=hi<=direct.MAX_I and hi-lo+1<=1<<30:
+                            result=constant_reduction(e.fn,hi-lo+1,arg.head.value)
+                            if result<=direct.MAX_I:
+                                self.aam_decisions.append("constant-"+e.fn)
+                                return self.num(result)
             a=self.expr(e.args[0],env)
             if a.kind=="buffer":
                 buf,count=a.value
