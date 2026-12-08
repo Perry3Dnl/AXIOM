@@ -1,6 +1,6 @@
-# Perry's default AXIOM theme. Raw values live only here; styles use tokens.
+# Official AXIOM default theme. Raw values live only here; styles use tokens.
 # On the native Android target 1px of AXIOM's frame is 2u, and builtin.sans at 14t is 7px tall.
-theme perry.theme
+theme axiom.theme
 
 modes light, dark, contrast
 

@@ -1,0 +1,38 @@
+# Assertions execute in AXIOM machine code, not in the host adapter.
+nt_balance() =
+  aq_total(7)+ar_meta(1)==ar_meta(3) and aq_total(11)+ar_meta(2)==ar_meta(11) and aq_total(12)==0
+native_test() =
+  init=ar_init(); mass=ar_total_mass();
+  equilibrium=fold(0,0..9,(bad,k) -> bad+aq_step(100));
+  eq=equilibrium==0 and ar_count()==2 and ar_total_mass()==mass and nt_balance() and ar_meta(0)==1000;
+  # Three water leaves meeting two air leaves: coarse/fine shared interfaces.
+  a=ar_split(0); b=ar_split(1); c=ar_split(2);
+  # An interior x-face gets exactly one equal/opposite pressure impulse.
+  left=ar_read(2,9); right=left+1;
+  pa=ar_write(left,13,2000); pb=ar_write(right,13,-1000);
+  edge=aq_face(left,right,1,1000000,0,10);
+  reciprocal=ar_read(left,15)==-5000000000 and ar_read(right,15)==5000000000;
+  clear=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 ? true -> aq_prepare(i) | false -> 0);
+  # Opposite volume perturbations seed a pressure wave, no mass is injected.
+  v1=ar_write(left,12,-1000000); v2=ar_write(right,12,1000000);
+  step=aq_step(10);
+  propagated=aq_total(7)!=0 or aq_total(11)!=0 or ar_read(3,7)!=0 or ar_read(3,11)!=0;
+  first=step==0 and nt_balance() and ar_total_mass()==mass and ar_meta(10)==6;
+  evolved=fold(0,0..99,(bad,k) -> (
+    result=aq_step(10); bad+(result==0 and nt_balance() and ar_total_mass()==mass ? true -> 0 | false -> 1)));
+  # An overlarge timestep and an invalid pressure must not commit physical state.
+  time=ar_meta(0); mx=aq_total(7); my=aq_total(11); dv=aq_total(12); wallx=ar_meta(1); wally=ar_meta(2);
+  refused=aq_step(1000);
+  unchanged=ar_meta(0)==time and aq_total(7)==mx and aq_total(11)==my and aq_total(12)==dv and ar_meta(1)==wallx and ar_meta(2)==wally;
+  saved=ar_read(left,12); invalid=ar_write(left,12,0-ar_volume(left)); fail=aq_step(1);
+  restored=ar_write(left,12,saved);
+  # A changed child velocity prevents lossy coarsening.
+  reset=ar_init(); divided=ar_split(0); ci=ar_read(0,9); impulse=ar_write(ci,7,1000);
+  merge=ar_merge(0);
+  eq and reciprocal and first and propagated and evolved==0 and refused==-2 and unchanged and fail==-1 and ar_meta(0)==0 and merge==0 and ar_count()==3 ? true -> 0 | false -> (
+    not eq ? true -> 1 | false -> (
+    not reciprocal ? true -> 2 | false -> (
+    not first ? true -> 3 | false -> (
+    not propagated ? true -> 4 | false -> (
+    evolved!=0 ? true -> 5 | false -> (
+    refused!=-2 or not unchanged ? true -> 6 | false -> 7))))))

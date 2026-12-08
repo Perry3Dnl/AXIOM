@@ -1,7 +1,7 @@
 """AXIOM UI app files (.axu): header, state, and the element tree.
 
     app perry.ui_test
-    theme => perry.theme#c30b4031b0bc7786
+    theme => axiom.theme#bdb702cbe140a3c8
     target 360u x 640u
     check width 320u..1440u font 1.0, 1.5, 2.0
     state
@@ -84,7 +84,7 @@ class App:
             kids, nxt = blocks(L, i, 0)
             if word == 'state': self.p_state([L[k] for k in kids])
             elif word == 'screen':
-                if self.theme is None: raise ln.err('the theme header comes before screen', fix='theme => perry.theme#…')
+                if self.theme is None: raise ln.err('the theme header comes before screen', fix='theme => axiom.theme#…')
                 if len(kids) != 1: raise ln.err('screen holds exactly one element (usually a column)')
                 self.root = self.p_node(kids[0])
             elif word == 'target':

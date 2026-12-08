@@ -1,0 +1,56 @@
+app axiom.web_demo
+theme => axiom.theme#bdb702cbe140a3c8
+target 360u x 640u
+check width 320u..1440u font 1.0, 1.5, 2.0
+screen
+  with mode light
+    column theme.screen gap: space.l inset: space.l overflow: scroll
+      with mode dark
+        column theme.card gap: space.m inset: space.xl
+          Text theme.title "AXIOM" overflow: wrap
+          Text "ONE LANGUAGE. EVERY SYSTEM." overflow: wrap
+          Text theme.body(tone: muted) "AI FIRST. EXACT BY DESIGN." overflow: wrap
+      fit
+        regular
+          grid cols: 2 gap: space.l
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "AI" overflow: wrap
+              Text "AI FIRST" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "AAM" overflow: wrap
+              Text "EXACT MATH" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "CORE" overflow: wrap
+              Text "NATIVE CODE" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "WEB" overflow: wrap
+              Text "SHARED UI" overflow: wrap
+        wide
+          grid cols: 2 gap: space.l
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "AI" overflow: wrap
+              Text "AI FIRST DESIGN" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "AAM" overflow: wrap
+              Text "ADAPTIVE MATH" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "CORE" overflow: wrap
+              Text "NATIVE EXECUTION" overflow: wrap
+            column theme.card gap: space.m inset: space.l
+              Text theme.title "WEB" overflow: wrap
+              Text "SHARED UI COMPILER" overflow: wrap
+        _
+          column gap: space.m
+            column theme.card gap: space.s inset: space.l
+              Text theme.title "AI" overflow: wrap
+              Text "AI FIRST DESIGN" overflow: wrap
+            column theme.card gap: space.s inset: space.l
+              Text theme.title "AAM" overflow: wrap
+              Text "ADAPTIVE MATH" overflow: wrap
+            column theme.card gap: space.s inset: space.l
+              Text theme.title "CORE" overflow: wrap
+              Text "NATIVE EXECUTION" overflow: wrap
+            column theme.card gap: space.s inset: space.l
+              Text theme.title "WEB" overflow: wrap
+              Text "SHARED UI COMPILER" overflow: wrap
+      Text theme.body(tone: muted) "THIS PAGE IS GENERATED FROM AXIOM UI SOURCE." overflow: wrap

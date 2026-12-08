@@ -26,3 +26,7 @@ compiler, backend, library, application and test. Read this before development.
 8. Advance authorized work autonomously, verify it, integrate compatible changes
    and communicate results. Never claim an unexecuted check or incomplete migration
    passed. Explicit user direction supersedes older documents.
+
+## Built-in namespace
+
+New official AXIOM framework libraries and themes use `axiom.*` names. Existing bundled namespaces must be migrated with their consumers, identity pins and tests; do not silently alias them or rename external application identifiers. The standard UI theme is `axiom.theme`.

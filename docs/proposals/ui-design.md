@@ -11,7 +11,7 @@ Where Claude changed Perry's write-up, the change is marked **Adjusted** with th
 ## Implementation status (2026-12-03)
 
 Perry approved this design and the first build is in [ui/axui](../../ui/axui/README.md): theme modules
-(`ui/themes/perry/theme.axt`), the app language (`.axu`), every check in §6 with Proven/Invalid/Conditional,
+(`ui/themes/axiom/theme.axt`), the app language (`.axu`), every check in §6 with Proven/Invalid/Conditional,
 the width proof, compiled style tables, transitions, scales, the invalidation and resource reports, and a
 native emitter for the direct ARM64 Android path. The UI test app (`ui/apps/perry/ui_test.axu`) is built as
 its own APK. Small changes found while building, kept in the theme syntax:
@@ -47,7 +47,7 @@ and themes like dark mode.
 
 ## 1. Theme architecture and token discipline
 
-- **Pinned theme modules.** A theme is imported as a pinned module (`theme => perry.theme#…`), so
+- **Pinned theme modules.** A theme is imported as a pinned module (`theme => axiom.theme#…`), so
   changes are explicit, version-locked and auditable. It is an ordinary modules-v2 module.
 - **Two layers.** *Tokens* hold raw values (colors, spacing, text sizes, radii, motion, width classes).
   *Styles* are built only from tokens, never raw literals.
@@ -66,8 +66,8 @@ and themes like dark mode.
   can still print exactly what was used.
 
 ```
-# perry/theme.axc
-theme perry.theme
+# axiom/theme.axc
+theme axiom.theme
 
 modes light, dark, contrast        # first one is the default
 
@@ -136,7 +136,7 @@ contrast can be computed exactly at compile time. They compile to sRGB pixels.
   inset are never overridden; a different look needs a named variant in the theme.
 
 ```
-theme => perry.theme#9c1e…
+theme => axiom.theme#9c1e…
 
 screen(s:State) =
   column(gap: space.m, inset: space.l, overflow: scroll)
@@ -345,11 +345,11 @@ app.axc:30: contrast 2.9:1 < 4.5:1: button(tone: ghost, size: m) state disabled 
 Perry's concern: AI loses track of global classes. The answer is that nothing is hidden and
 everything can be printed as plain text, with no editor or IDE.
 
-- `axc --theme perry.theme` prints the full index: every token with its value per mode, every style
+- `axc --theme axiom.theme` prints the full index: every token with its value per mode, every style
   with its axes, states and defaults. Like `--interface` for modules, it fits on paper.
 - `axc --explain-style app.axc:14` prints the final, flattened style of the element on line 14,
   for every mode and state, with where each field came from.
-- `axc --uses perry.theme.button` lists every use of a style, with file, line and axis values.
+- `axc --uses axiom.theme.button` lists every use of a style, with file, line and axis values.
 - `axc --theme-report` lists unused tokens and styles.
 
 ## 7. How it fits what exists

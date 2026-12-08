@@ -28,6 +28,7 @@ FRAMES=3
 TOUCH_EVENTS=False
 FPS_CAP=0
 BUFFER_WORDS=0
+MAX_BUFFER_WORDS=196608
 OPTIMIZE=True  # generic scalar codegen; False retains the reference lowering
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
@@ -643,6 +644,23 @@ class ScalarCompiler:
                 self.expr(body,env); c.branch(end); c.mark(nxt)
             if not exhaustive: c.branch("native_fault")
             c.mark(end)
+        elif k=="call" and n.fn=="until":
+            require(len(n.args)==4,"native until arity")
+            pred,step,initial,bound=n.args
+            require(pred.kind=="lam" and step.kind=="lam" and len(pred.params)==1 and len(step.params)==1,"native until form")
+            # Preserve source argument order; lambda captures are immutable slots.
+            self.expr(initial,env); state=self.save()
+            self.expr(bound,env); maximum=self.save()
+            c.cmpi(0,0); c.branch("native_fault","cond",11)
+            c.mov(0,0); count=self.save()
+            loop,end=c.unique(),c.unique(); c.mark(loop)
+            scope=env.copy(); scope[pred.params[0]]=state
+            self.body(pred.body,scope); c.branch(end,"nonzero",0)
+            c.ld(9,31,count); c.ld(10,31,maximum); c.cmp(9,10); c.branch("native_fault","cond",10)
+            scope=env.copy(); scope[step.params[0]]=state
+            self.body(step.body,scope); c.st(0,31,state)
+            c.ld(9,31,count); c.imm(9,9,1); c.st(9,31,count); c.branch(loop)
+            c.mark(end); c.ld(0,31,state)
         elif k=="call" and n.fn=="fold":
             require(len(n.args)==3 and n.args[1].kind=="range" and n.args[2].kind=="lam","native fold shape")
             initial,rng,lam=n.args; require(rng.step is None and len(lam.params)==2,"native fold form")
@@ -911,7 +929,7 @@ def main():
     p.add_argument("--package",default="nl.perry3d.axiom.ui.nativeapp"); p.add_argument("--label",default="AXIOM Native")
     p.add_argument("--debuggable",action="store_true",help="manifest: debuggable (emulator checks read app files with run-as)")
     a=p.parse_args()
-    require(0<=a.buffer_words<=147456,"native buffer words"); BUFFER_WORDS=a.buffer_words
+    require(0<=a.buffer_words<=MAX_BUFFER_WORDS,"native buffer words"); BUFFER_WORDS=a.buffer_words
     require(0<=a.fps_cap<=240,"fps cap"); TOUCH_EVENTS=a.touch_events; FPS_CAP=a.fps_cap
     fw,fh=(int(v) for v in a.frame.split("x")); set_frame(fw,fh)
     source='\n'.join(p.read_text() for p in [*a.source_prefix,a.source]); image=compile_source(source,a.engine); a.o.parent.mkdir(parents=True,exist_ok=True); a.o.write_bytes(image)

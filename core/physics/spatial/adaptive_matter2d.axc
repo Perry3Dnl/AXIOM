@@ -1,11 +1,12 @@
 # Adaptive matter regions. No individual particles, no accuracy slider.
 # x/y in micrometres, depth 1 m. Area um^2 equals volume nL.
 # Real-world reference densities and hydrostatic field from shared physics.
-# 5000 active regions, 9998 nodes, stride 12, 16 metadata words.
+# 5000 active regions, 9998 nodes, stride 18, 16 metadata words.
 # State 0 unused, 1 leaf, 2 branch. Return -2 resource/geometry limit.
 # Residual acceleration in um/s^2; refine all nonzero represented variation.
-# Current interaction is prescribed residual load, not a solved flow field.
-ar_slot(i:I,k:I) = 16+i*12+k
+# Pressure propagation is implemented by adaptive_acoustics2d.axc.
+# ar_adapt remains a prescribed variation fixture for representation checks.
+ar_slot(i:I,k:I) = 16+i*18+k
 ar_read(i:I,k:I) = native_load(ar_slot(i,k))
 ar_write(i:I,k:I,v:I) = native_store(ar_slot(i,k),v)
 ar_meta(k:I) = native_load(k)
@@ -17,6 +18,7 @@ ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),pc_trunc(y-1000000,500),101325)
 ar_box(i:I,l:I,r:I,b:I,t:I,mat:I) =
   a=ar_write(i,1,l); c=ar_write(i,2,r); d=ar_write(i,3,b); e=ar_write(i,4,t);
   f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0);
+  zero=fold(0,11..17,(_,k) -> ar_write(i,k,0));
   ar_write(i,0,1)
 ar_state(i:I,mass:I,mom:I) =
   a=ar_write(i,6,mass); ar_write(i,7,mom)
@@ -53,13 +55,34 @@ ar_split(i:I) =
         mass=ar_read(i,6); mom=ar_read(i,7);
         g=ar_state(ci,mass//2,pc_trunc(mom,2));
         h=ar_state(ci+1,mass-mass//2,mom-pc_trunc(mom,2));
+        py=ar_read(i,11); dv=ar_read(i,12);
+        y1=ar_write(ci,11,pc_trunc(py,2)); y2=ar_write(ci+1,11,py-pc_trunc(py,2));
+        v1=ar_write(ci,12,pc_trunc(dv,2)); v2=ar_write(ci+1,12,dv-pc_trunc(dv,2));
         j=ar_write(i,9,ci); k=ar_write(i,0,2); ar_set(5,ar_count()+1);
         1)))
+# Exact signed cross-product equality; no lossy velocity comparison.
+ar_ratio_equal(a:I,b:I,c:I,d:I) =
+  (a<0)==(c<0) and pc_product_ge(pc_abs(a),d,pc_abs(c),b)==1 and pc_product_ge(pc_abs(c),b,pc_abs(a),d)==1
+ar_compatible(i:I,j:I) =
+  ar_read(i,5)==ar_read(j,5) and
+  ar_ratio_equal(ar_read(i,6),ar_volume(i),ar_read(j,6),ar_volume(j)) and
+  ar_ratio_equal(ar_read(i,7),ar_read(i,6),ar_read(j,7),ar_read(j,6)) and
+  ar_ratio_equal(ar_read(i,11),ar_read(i,6),ar_read(j,11),ar_read(j,6)) and
+  ar_ratio_equal(ar_read(i,12),ar_volume(i),ar_read(j,12),ar_volume(j))
+# An unchanged deterministic split can reconstruct its exact parent even when
+# integer extensive fields needed a one-unit remainder in one child.
+ar_pristine(i:I,ci:I) =
+  ar_read(ci,6)==ar_read(i,6)//2 and ar_read(ci+1,6)==ar_read(i,6)-ar_read(i,6)//2 and
+  ar_read(ci,7)==pc_trunc(ar_read(i,7),2) and ar_read(ci+1,7)==ar_read(i,7)-pc_trunc(ar_read(i,7),2) and
+  ar_read(ci,11)==pc_trunc(ar_read(i,11),2) and ar_read(ci+1,11)==ar_read(i,11)-pc_trunc(ar_read(i,11),2) and
+  ar_read(ci,12)==pc_trunc(ar_read(i,12),2) and ar_read(ci+1,12)==ar_read(i,12)-pc_trunc(ar_read(i,12),2)
 ar_merge(i:I) =
   ar_read(i,0)!=2 or ar_read(i,8)!=0 ? true -> 0 | false -> (
     ci=ar_read(i,9); cj=ci+1;
-    ar_read(ci,0)==1 and ar_read(cj,0)==1 and ar_read(ci,8)==0 and ar_read(cj,8)==0 ? true -> (
+    ar_read(ci,0)==1 and ar_read(cj,0)==1 and ar_read(ci,8)==0 and ar_read(cj,8)==0 and (ar_compatible(ci,cj) or ar_pristine(i,ci)) ? true -> (
       a=ar_state(i,ar_read(ci,6)+ar_read(cj,6),ar_read(ci,7)+ar_read(cj,7));
+      py=ar_write(i,11,ar_read(ci,11)+ar_read(cj,11));
+      dv=ar_write(i,12,ar_read(ci,12)+ar_read(cj,12));
       b=ar_write(ci,0,0); c=ar_write(cj,0,0);
       d=ar_write(ci,10,ar_meta(7)); e=ar_set(7,ci+1);
       g=ar_write(i,0,1); ar_set(5,ar_count()-1);
@@ -105,10 +128,12 @@ ar_adapt(x:I,y:I,rad:I,amp:I,batch:I) =
 ar_total_mass() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,6) | false -> 0))
 ar_total_volume() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_volume(i) | false -> 0))
 ar_total_momentum() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1 ? true -> ar_read(i,7) | false -> 0))
-# Fill capacity without quadratic priority scans for native cap fixture.
-# Increasing slot traversal visits newly allocated descendants.
+# Capacity fixture includes repeated sweeps: released pairs may be reused below
+# the current traversal cursor. One increasing pass cannot visit those children.
 ar_capacity_fixture() =
-  fold(0,0..9997,(total,i) -> (
-    i<ar_meta(4) and ar_count()<ar_cap() ? true -> (
-      result=ar_split(i); total+(result==1 ? true -> 1 | false -> 0)
-    ) | false -> total))
+  fold(0,0..41,(total,k) -> total+(
+    ar_count()>=ar_cap() ? true -> 0 | false -> (
+      fold(0,0..9997,(added,i) -> (
+        i<ar_meta(4) and ar_count()<ar_cap() ? true -> (
+          result=ar_split(i); added+(result==1 ? true -> 1 | false -> 0)
+        ) | false -> added)))))

@@ -72,6 +72,33 @@ class Machine:
     def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),backend.FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
+    def test_scalar_until_bound_and_effect_order(self):
+        src="""
+probe(n:I,m:N) = until(x -> x>=n, x -> x+1, 0, m)
+effectful() =
+  a=native_store(0,0);
+  until(x -> (checked=native_store(0,native_load(0)*10+1); x==2),
+        x -> (updated=native_store(0,native_load(0)*10+2); x+1),0,2)
+observed() = native_load(0)
+ui_init()=0
+ui_frame()=0
+ui_touch(x:I,y:I)=0
+"""
+        old=backend.BUFFER_WORDS
+        backend.BUFFER_WORDS=1
+        try:
+            machine=Machine(src)
+            self.assertEqual(machine.call("axiom:probe",0,0),0)
+            self.assertFalse(machine.fault)
+            self.assertEqual(machine.call("axiom:probe",5,5),5)
+            self.assertFalse(machine.fault)
+            machine.call("axiom:probe",6,5)
+            self.assertTrue(machine.fault)
+            self.assertEqual(machine.call("axiom:effectful"),2)
+            self.assertFalse(machine.fault)
+            self.assertEqual(machine.call("axiom:observed"),12121)
+        finally: backend.BUFFER_WORDS=old
+
     def test_selfhost_entry_uses_shared_semantic_gate(self):
         import tempfile,subprocess,os
         with tempfile.TemporaryDirectory() as folder:

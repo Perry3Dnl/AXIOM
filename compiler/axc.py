@@ -248,7 +248,7 @@ class Facts:
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
 # registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
-from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS, KNOWN_EFFECTS
+from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS, APP_CONTRACTS, KNOWN_EFFECTS
 
 def uv(n):
     out = bytearray()
@@ -2101,8 +2101,9 @@ class Compiler:
                 'params': [{'name': pn, 'type': show(self.tyann(ann, pp)) if ann is not None else None} for pn, ann, pp in d.params],
                 'result': show(self.tyann(d.ann, d.pos)) if d.ann is not None else None,
                 'requires': self.requires(d)}
-        if d.f.get('export'):
-            info['declared'] = {'fails': sorted(d.fails), 'effects': sorted(d.effects)}
+        if d.f.get('export') or d.fails is not None or d.effects is not None:
+            info['declared'] = {'fails': sorted(d.fails) if d.fails is not None else None,
+                                'effects': sorted(d.effects) if d.effects is not None else None}
         inst = []
         for key in self.order:
             if key[0] != d.name or not self.specs[key].done: continue
@@ -2166,6 +2167,8 @@ class Compiler:
         out['callables'] = cs
         out['builtins'] = [{'sig': s, 'fails': list(f), 'effects': list(e), **({'note': n} if n else {})}
                            for _, (s, f, e, n) in sorted(BUILTIN_SIGS.items())]
+        out['app_calls'] = [{'name': name, 'code': APP_CALLS[name][0], 'arity': APP_CALLS[name][1], **contract}
+                            for name, contract in sorted(APP_CONTRACTS.items())]
         out['forms'] = [{'form': fm, 'sig': s, 'fails': list(f), 'effects': list(e), **({'note': n} if n else {})}
                         for fm, s, f, e, n in FORMS]
         out['failures'] = {'builtin': sorted(BUILTIN_FAIL, key=BUILTIN_FAIL.get), 'user': sorted(self.fails)}

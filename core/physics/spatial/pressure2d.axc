@@ -90,3 +90,11 @@ pc_fluid(m:I) = m==0 or m==1 ? true -> 1 | false -> 0
 pc_axis_approach(x:I,target:I,d:I) =
   d>=1 and d<=8192 and x>=d and x<=8192 and target>=0 and target<=x ?
     true -> (target<d ? true -> d | false -> target) | false -> -1
+# Exact upward-rounded square root for a bounded native squared-speed domain.
+# Distinct ceil contract; fourteen decisions, no floating-point approximation.
+pc_sqrt_ceil(n:I) =
+  n>=0 and n<=134217727 ? true -> (
+    root=fold(0,0..13,(r,k) -> (
+      candidate=r+shr(8192,k); candidate*candidate<=n ? true -> candidate | false -> r));
+    root*root==n ? true -> root | false -> root+1
+  ) | false -> -1

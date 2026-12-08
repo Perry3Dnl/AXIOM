@@ -12,7 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 AXC = HERE.parent / "axc.py"
 sys.path.insert(0, str(HERE.parent))
-from axc_registry import BUILTINS, BUILTIN_SIGS  # noqa: E402
+from axc_registry import BUILTINS, BUILTIN_SIGS, APP_CALLS, APP_CONTRACTS  # noqa: E402
 
 PROGRAM = """half(n:N) = need n > 0 !Zero; n / 2
 avg(xs) =
@@ -87,6 +87,36 @@ def main():
         check("every builtin is described", sorted(re.match(r"\w+", b["sig"]).group(0) for b in d["builtins"]) == sorted(BUILTINS))
         check("user failures are listed", d["failures"]["user"] == ["Few", "Zero"], d["failures"])
 
+        apps = {c['name']: c for c in d['app_calls']}
+        check("every app capability exposes its canonical contract",
+              set(apps) == set(APP_CALLS) == set(APP_CONTRACTS) and
+              all(apps[n] == dict(name=n, code=APP_CALLS[n][0], arity=APP_CALLS[n][1], **c)
+                  for n, c in APP_CONTRACTS.items()))
+
+        local = ('reader(n:I) : I !Range @AppState = native_get(n)\n'
+                 'wider(n:I) : I !Range = n\n'
+                 'clock() @Clock = native_ms()\n'
+                 'inferred(n:I) = n\nmain = >Out ""\n')
+        rc, d, err = at(local, '1:1')
+        cs = {c['name']: c for c in d['callables']}
+        check("explicit local failure and effect bounds are discoverable", rc == 0 and
+              d['function']['declared'] == cs['reader']['declared'] ==
+              {'fails': ['Range'], 'effects': ['@AppState']}, err or d)
+        check("omitted local declarations remain distinct from empty contracts",
+              cs['wider']['declared'] == {'fails': ['Range'], 'effects': None} and
+              cs['clock']['declared'] == {'fails': None, 'effects': ['@Clock']} and
+              'declared' not in cs['inferred'], cs)
+        check("a local upper bound does not replace the inferred instance contract",
+              cs['wider']['instances'] == [{'args': ['I'], 'result': 'I', 'fails': [], 'effects': []}], cs['wider'])
+
+        rc, d, err = at('native_get(flag:B) : I = flag ? true → 1 | false → 0\n'
+                        'main = x = native_get(true); >Out ""\n', '2:1')
+        shadow = d and next((c for c in d['callables'] if c['name'] == 'native_get'), None)
+        check("a local definition takes precedence without rewriting the registry contract", rc == 0 and
+              shadow['params'] == [{'name': 'flag', 'type': 'B'}] and
+              shadow['instances'][0]['effects'] == [] and
+              next(c for c in d['app_calls'] if c['name'] == 'native_get')['effects'] == ['@AppState'], err or d)
+
         broken = PROGRAM.replace(">Out enc(Dec, half(len(s))) ++", ">Out half(len(s)) ++")
         rc, d, err = at(broken, "13:3")
         check("a program that does not compile: exit 1, the error, and the scope found before it",
@@ -124,6 +154,27 @@ def main():
             want = {"fails": sorted(fails), "effects": sorted(effects)}
             ok = rc == 0 and got and {"fails": got[0]["fails"], "effects": got[0]["effects"]} == want
             check(f"registry signature of {name} matches the compiler", ok, f"{err or ''} {got} vs {want}")
+
+        # Typed parameters prevent literal-specific proof shortcuts. Every app call
+        # must report the same ABI and effects as the shared checker actually uses.
+        for name, (code, arity, effects, fails) in sorted(APP_CALLS.items()):
+            params = ', '.join(f'a{i}:I' for i in range(arity))
+            args = ', '.join(f'a{i}' for i in range(arity))
+            src = f'probe({params}) = {name}({args})\nmain = >Out ""\n'
+            rc, d, err = at(src, '1:1')
+            got = d and next((c['instances'] for c in d['callables'] if c['name'] == 'probe'), None)
+            want = [{'args': ['I'] * arity, 'result': 'I', 'fails': sorted(fails), 'effects': sorted(effects)}]
+            check(f'app contract of {name} matches the checker', rc == 0 and got == want, err or got)
+            bad = f'main = x = {name}(' + ', '.join(['0'] * (arity + 1)) + '); >Out ""\n'
+            rc, d, err = at(bad, '1:1')
+            check(f'{name} rejects arguments outside its ABI arity', rc == 1 and
+                  f'{name} takes {arity} argument(s)' in d.get('error', '') and
+                  any(c['name'] == name for c in d.get('app_calls', [])), err or d)
+            if arity:
+                bad = f'main = x = {name}(' + ', '.join(['true'] + ['0'] * (arity - 1)) + '); >Out ""\n'
+                rc, d, err = at(bad, '1:1')
+                check(f'{name} rejects Boolean arguments in integer domains', rc == 1 and
+                      'argument 1 must be an integer, got B' in d.get('error', ''), err or d)
 
     print(f"{len(failures)} failure(s)" if failures else "all context tests passed")
     return 1 if failures else 0

@@ -3,14 +3,15 @@ pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 pv_clamp(v:I,l:I,h:I) = ar_max(l,ar_min(h,v))
 ui_init() =
   init=ar_init(); a=native_set(20,1000000); b=native_set(21,1000000);
-  c=native_set(22,0); d=native_set(23,0); native_set(24,0)
+  c=native_set(22,0); d=native_set(23,0); e=native_set(24,0); native_set(25,0)
 ui_touch(x:I,y:I,phase:I) =
   phase==1 and x<560 and y>=476 ? true -> ui_init() | false -> (
     phase==0 or phase==2 ? true -> (
-      x>=586 and x<=886 and y>=30 and y<=480 ? true -> (
+      x>=586 and x<886 and y>30 and y<=480 ? true -> (
         a=native_set(20,(x-586)*2000000//300);
         b=native_set(21,(480-y)*3000000//450);
-        c=native_set(22,100000); native_set(23,1)
+        c=native_set(22,1); d=native_set(23,1);
+        phase==0 ? true -> aq_pulse(native_get(20),native_get(21)) | false -> 0
       ) | false -> 0
     ) | false -> (
       phase==1 or phase==3 ? true -> (
@@ -20,7 +21,10 @@ pv_draw(i:I) =
   ar_read(i,0)==1 ? true -> (
     l=586+ar_read(i,1)*300//2000000; r=586+ar_read(i,2)*300//2000000;
     b=480-ar_read(i,3)*450//3000000; t=480-ar_read(i,4)*450//3000000;
-    col=ar_read(i,5)==1 ? true -> pv_rgb(24,145,204) | false -> pv_rgb(115,145,166);
+    dp=aq_pressure(i,ar_read(i,12)); shade=ar_min(100,pc_abs(dp)//1000);
+    red=ar_read(i,5)==1 ? true -> 24 | false -> 115;
+    green=ar_read(i,5)==1 ? true -> 145 | false -> 192;
+    col=dp>0 ? true -> pv_rgb(red+shade,green,204-shade) | false -> pv_rgb(red,green-shade,204);
     a=native_fill(l,t,ar_max(1,r-l),ar_max(1,b-t),col);
     edge=ar_read(i,5)==1 ? true -> pv_rgb(85,205,245) | false -> pv_rgb(170,192,209);
     q=native_fill(l,t,ar_max(1,r-l),1,edge);
@@ -101,37 +105,39 @@ pv_char(label:I,i:I) =
     99 -> 32 |
     100 -> 80 |
     101 -> 65 |
-    108 -> 76 |
-    109 -> 79 |
-    110 -> 65 |
-    111 -> 68 |
+    108 -> 83 |
+    109 -> 73 |
+    110 -> 77 |
+    111 -> 32 |
+    112 -> 85 |
+    113 -> 83 |
     120 -> 82 |
     121 -> 69 |
     122 -> 83 |
     123 -> 69 |
     124 -> 84 |
-    132 -> 68 |
-    133 -> 82 |
+    132 -> 65 |
+    133 -> 67 |
     134 -> 79 |
-    135 -> 80 |
-    136 -> 76 |
-    137 -> 69 |
-    138 -> 84 |
-    139 -> 83 |
-    144 -> 80 |
-    145 -> 82 |
+    135 -> 85 |
+    136 -> 83 |
+    137 -> 84 |
+    138 -> 73 |
+    139 -> 67 |
+    140 -> 83 |
+    144 -> 83 |
+    145 -> 84 |
     146 -> 69 |
-    147 -> 86 |
-    148 -> 73 |
-    149 -> 69 |
-    150 -> 87 |
-    156 -> 78 |
-    157 -> 79 |
-    158 -> 32 |
-    159 -> 70 |
-    160 -> 76 |
-    161 -> 79 |
-    162 -> 87 |
+    147 -> 80 |
+    148 -> 32 |
+    149 -> 85 |
+    150 -> 83 |
+    156 -> 83 |
+    157 -> 84 |
+    158 -> 65 |
+    159 -> 84 |
+    160 -> 85 |
+    161 -> 83 |
     _ -> 32
 pv_label(label:I,x:I,y:I) =
   fold(0,0..11,(_,i) -> letter(pv_char(label,i),x+i*12,y,2,4294967295))
@@ -143,7 +149,10 @@ pv_row(label:I,v:I,y:I) =
   a=pv_label(label,12,y); pv_num(v,220,y)
 ui_frame() =
   started=native_us();
-  changed=native_get(23)==1 or ar_count()>2 ? true -> ar_adapt(native_get(20),native_get(21),300000,native_get(22),32) | false -> 0;
+  dt=aq_dt();
+  advanced=native_get(25)==0 ? true -> aq_step(dt) | false -> native_get(25);
+  status=native_set(25,advanced);
+  changed=advanced==0 ? true -> aq_adapt(8) | false -> ar_count();
   solved=native_us();
   bg=native_clear(pv_rgb(18,30,48));
   points=fold(0,0..ar_meta(4)-1,(_,i) -> pv_draw(i));
@@ -152,8 +161,8 @@ ui_frame() =
   c=pv_row(2,ar_cap(),72); d=pv_row(3,ar_meta(6),102);
   e=pv_row(4,solved-started,132); f=pv_row(5,drawn-solved,162);
   g=pv_row(6,native_get(13),192); h=pv_row(7,ar_pressure(0,0),222);
-  j=pv_row(8,ar_pressure(1,3000000),252); k=pv_row(9,native_get(22),282);
-  l=pv_label(12,12,322); q=pv_label(13,12,352);
+  j=pv_row(8,ar_pressure(1,3000000),252); k=pv_row(9,ar_meta(0),282);
+  l=pv_row(12,ar_meta(9),322); q=pv_row(13,pc_abs(native_get(25)),352);
   button=native_fill(6,476,550,30,pv_rgb(43,83,111));
   reset=pv_label(10,16,484); title=pv_label(11,586,8);
   native_set(24,native_get(24)+1)
