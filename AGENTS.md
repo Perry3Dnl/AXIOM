@@ -1,4 +1,6 @@
-# AXIOM development rules
+# EXONOMS development rules
+
+Owner-approved identity (2026-12-08): EXONOMS is the project name; EAM is EXONOMS Adaptive Mathematics (formerly AAM). Existing AXIOM/AAM identifiers, namespaces, file paths and commands remain valid. Use EXONOMS/EAM in new project-facing prose and migrate technical identifiers only with their consumers and verification during substantive development. No bulk rename or repository recreation is required.
 
 Owner-adopted, effective 2026-12-08. Applies to every directory, agent, model,
 compiler, backend, library, application and test. Read this before development.
