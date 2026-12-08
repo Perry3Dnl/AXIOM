@@ -13,7 +13,7 @@ ui_touch(x:I,y:I,phase:I) =
       native_get(22)==0 and x>=16 and x<496 and y>=160 and y<880 ? true -> (
         col=(x-16)*pq_nx()//480; rr=(879-y)*pq_ny()//720;
         idx=rr*pq_nx()+col;
-        a=native_store(idx,ps_x2(idx)+40000);
+        a=native_store(idx,ps_x2(idx)+4000);
         native_set(22,1)
       ) | false -> 0)
   ) | false -> 0
