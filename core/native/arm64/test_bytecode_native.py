@@ -224,6 +224,36 @@ class Checker:
         self.fails = 0
         self.count = {'pass': 0, 'beyond': 0, 'failure': 0, 'rejected': 0}
 
+    def compact_differential(self):
+        cases = (
+            ('fill', 'f(n:N) : I = (t=[255 | i<-0..n-1]; sum(t)+t[n-1])', 'f(67)', 0, b'17340', True),
+            ('alias', 'f(n:N) : I = (t=[0 | i<-0..n-1]; u=scatter(t,0..n-1,(t,i)->[i],(v,i)->255); sum(u)+sum(t)+t[0])', 'f(65)', 0, b'16575', True),
+            ('bounds', 'f(n:N) : I = (t=[1 | i<-0..n-1]; t[n])', 'f(33)', 1, None, True),
+            ('wide', 'f(n:N) : I = (t=[256 | i<-0..n-1]; sum(t))', 'f(65)', 0, b'16640', False),
+            ('negative', 'f(n:N) : I = (t=[0 - 1 | i<-0..n-1]; sum(t))', 'f(65)', 0, b'-65', False),
+        )
+        for name, src, expr, status, expected, eligible in cases:
+            p = self.work / 'compact.axc'
+            prog = self.work / 'compact.axiom'
+            p.write_text(src + '\nmain = >Out enc(Dec, ' + expr + ')\n', encoding='utf-8')
+            subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(p),
+                            '-o', str(prog)], check=True, capture_output=True)
+            data = prog.read_bytes()
+            for enabled in (False, True):
+                compiler = bytecode_native.Compiler(data, compact_tables=enabled)
+                image = compiler.compile()
+                selected = sum(len(fn.compact_tables) for fn in compiler.funcs.values())
+                if (selected > 0) != (enabled and eligible):
+                    return self.bad(name, f'compact selection {selected}, enabled={enabled}')
+                exe = self.work / 'compact.elf'
+                exe.write_bytes(image); exe.chmod(0o755)
+                result = subprocess.run(self.q + [str(exe)], capture_output=True, timeout=30,
+                                        env=dict(os.environ, PATH=str(self.work / 'empty')))
+                if result.returncode != status or (expected is not None and result.stdout.strip() != expected):
+                    return self.bad(name, f'compact={enabled}: {result.returncode} {result.stdout!r} {result.stderr!r}')
+            print(f'PASS compact differential {name}')
+        return True
+
     def memory_reuse(self):
         import resource
         src = ('mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\n'
@@ -338,6 +368,7 @@ def main(argv):
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / 'empty').mkdir()
         ch = Checker(host, d)
+        ch.compact_differential()
         for name, src, expr, want in TARGETED:
             if ch.run(name, src, expr, want):
                 print(f'PASS {name}')

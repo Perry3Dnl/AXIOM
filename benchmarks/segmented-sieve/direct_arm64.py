@@ -45,15 +45,21 @@ def main(argv):
             subprocess.run([sys.executable, str(ROOT / 'compiler' / 'axc.py'), str(root / 'p.axc'),
                             '-o', str(root / 'p.axiom')], check=True, capture_output=True)
             t = time.perf_counter_ns()
-            image = bytecode_native.compile_program((root / 'p.axiom').read_bytes())
+            data = (root / 'p.axiom').read_bytes()
+            compiler = bytecode_native.Compiler(data)
+            image = compiler.compile()
+            selected = sum(len(f.compact_tables) for f in compiler.funcs.values())
             compile_ms = (time.perf_counter_ns() - t) / 1e6
             exe = root / 'direct'
             exe.write_bytes(image)
             exe.chmod(0o755)
-            samples = {'direct': [], 'C': []}
+            baseline = root / 'baseline'
+            baseline.write_bytes(bytecode_native.compile_program(data, compact_tables=False))
+            baseline.chmod(0o755)
+            samples = {'direct': [], 'baseline': [], 'C': []}
             for i in range(runs):
-                for mode in (('direct', 'C') if i % 2 == 0 else ('C', 'direct')):
-                    cmd = [str(exe)] if mode == 'direct' else [str(ref), kind, str(n), str(w)]
+                for mode in (('direct', 'baseline', 'C') if i % 2 == 0 else ('C', 'baseline', 'direct')):
+                    cmd = [str(exe)] if mode == 'direct' else [str(baseline)] if mode == 'baseline' else [str(ref), kind, str(n), str(w)]
                     t = time.perf_counter_ns()
                     p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
                     samples[mode].append((time.perf_counter_ns() - t) / 1e6)
@@ -61,7 +67,9 @@ def main(argv):
             a, b = min(samples['direct']), min(samples['C'])
             print(json.dumps({'solver': fn, 'n': n, 'window': w, 'primes': KNOWN[n], 'direct_ms': round(a, 2),
                               'c_ms': round(b, 2), 'direct_over_c': round(a / b, 3), 'compile_ms': round(compile_ms, 1),
-                              'median_direct_ms': round(statistics.median(samples['direct']), 2),
+                              'compact_registers': selected, 'baseline_ms': round(min(samples['baseline']), 2),
+                              'median_baseline_ms': round(statistics.median(samples['baseline']), 2),
+                              'samples_ms': samples, 'median_direct_ms': round(statistics.median(samples['direct']), 2),
                               'median_c_ms': round(statistics.median(samples['C']), 2)}), flush=True)
 
 

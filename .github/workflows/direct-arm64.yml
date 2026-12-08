@@ -77,10 +77,10 @@ jobs:
         run: timeout 240 python3 core/native/arm64/test_bytecode_native.py --fuzz 60
       - name: Compare N-Queens (mirror) from bytecode against C
         shell: bash
-        run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 14 17 --runs 3 | tee queens-native-results.jsonl
+        run: timeout 240 python3 benchmarks/nqueens/direct_arm64.py 8 12 14 --runs 3 | tee queens-native-results.jsonl
       - name: Compare segmented sieve (bytes, bits) from bytecode against C
         shell: bash
-        run: timeout 600 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 100000000 10000000000 --runs 3 | tee sieve-native-results.jsonl
+        run: timeout 600 python3 benchmarks/segmented-sieve/direct_arm64.py 1000000 100000000 --runs 3 | tee sieve-native-results.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:

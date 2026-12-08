@@ -257,7 +257,7 @@ def compact_local_tables(code, kinds, params, flagged, resume):
         n,a=i.name,i.a
         touched = (set(L.reads(i)) | set(L.defs(i))) & tables
         allowed = set()
-        if n == 'SEQ' and a[0] in tables and all(byte(v) for v in a[1]):
+        if n == 'SEQ' and a[0] in tables and len(a[1]) <= 4096 and all(byte(v) for v in a[1]):
             allowed = {a[0]}
         elif n in ('MOVE','PUSH','SETX') and a[0] in tables and a[1] in tables:
             if n == 'MOVE' or byte(a[2] if n == 'PUSH' else a[3]):
@@ -1507,6 +1507,8 @@ class Compiler:
                 c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
             c.mark(label + 'here')
         else:
+            if compact:
+                c.mov(14, MAX_RANGE); c.cmp(13, 14); c.branch('beyond', 'cond', HS)
             c.ldur(14, -8, 12)
             if compact:
                 c.emit(0xD3400000 | (61 << 16) | (60 << 10) | (14 << 5) | 14) # lsl x14, x14, #3
