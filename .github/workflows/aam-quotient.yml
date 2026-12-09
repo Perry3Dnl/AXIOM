@@ -8,6 +8,8 @@ on:
       - 'compiler/modules/axiom/structured.axc'
       - 'compiler/modules/axiom/transforms.axc'
       - 'compiler/modules/axiom/constraints.axc'
+      - 'compiler/modules/axiom/sparse.axc'
+      - 'core/exact/tests/sparse.axc'
       - 'core/exact/tests/constraints.axc'
       - 'core/exact/tests/transforms.axc'
       - 'core/exact/tests/structured.axc'
@@ -44,6 +46,7 @@ jobs:
           python3 compiler/axc.py --interface axiom.structured
           python3 compiler/axc.py --interface axiom.transforms
           python3 compiler/axc.py --interface axiom.constraints
+          python3 compiler/axc.py --interface axiom.sparse
       - name: Verify native capabilities independently
         run: |
           python3 - <<'PY'
@@ -55,7 +58,8 @@ jobs:
           fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
                       'structured.axc': ('check_separable','check_kronecker','check_linear'),
                       'transforms.axc': ('check_walsh','check_subset','check_xor','check_or'),
-                      'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle')}
+                      'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle'),
+                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract')}
           failures = []
           with tempfile.TemporaryDirectory() as d:
               root = Path(d)

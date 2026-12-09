@@ -1,0 +1,32 @@
+use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_apply,sparse_graph_solve)
+# Weighted three-node path with one grounded boundary:
+# [ 3 -2  0; -2  5 -3; 0 -3  3 ].
+check_sparse_apply() =
+  off=[v | v<-[0,1,3,4]]; js=[v | v<-[1,0,2,1]]; ws=[v | v<-[2,2,3,3]];
+  rev=[v | v<-[1,0,3,2]]; anchor=[v | v<-[1,0,0]];
+  fold(0 as I,0..20,(bad,k)->(
+    xs=[k-10,2*k-15,7-k];
+    got=sparse_graph_apply(off,js,ws,rev,anchor,xs);
+    a=xs[0]; b=xs[1]; c=xs[2];
+    bad+(got[0]==3*a-2*b and got[1]==5*b-2*a-3*c and got[2]==3*c-3*b ? true -> 0 | false -> 1)))
+check_sparse_solve() =
+  off=[v | v<-[0,1,3,4]]; js=[v | v<-[1,0,2,1]]; ws=[v | v<-[2,2,3,3]];
+  rev=[v | v<-[1,0,3,2]]; anchor=[v | v<-[1,0,0]];
+  fold(0 as I,0..8,(bad,k)->(
+    xs=[(k-4)*1000,(2*k-7)*1000,(7-k)*1000];
+    rhs=[3*xs[0]-2*xs[1],5*xs[1]-2*xs[0]-3*xs[2],3*xs[2]-3*xs[1]];
+    got=sparse_graph_solve(off,js,ws,rev,anchor,rhs,[0 as I | i<-0..2],1000,10,40);
+    out=[got[(i+3) as N] | i<-0..2];
+    ax=sparse_graph_apply(off,js,ws,rev,anchor,out);
+    valid=fold(true,0..2,(ok,i)->ok and rhs[i as N]-ax[i as N]<=10 and rhs[i as N]-ax[i as N]>=-10);
+    bad+(got[0]==0 and got[2]<=10 and valid ? true -> 0 | false -> 1)))
+check_sparse_contract() =
+  off=[v | v<-[0,1,2]]; js=[v | v<-[1,0]]; ws=[v | v<-[1,1]]; rev=[v | v<-[1,0]]; anchor=[v | v<-[0,0]];
+  rest=sparse_graph_solve(off,js,ws,rev,anchor,[0 as I | i<-0..1],[7 as I | i<-0..1],100,0,0);
+  noiter=sparse_graph_solve(off,js,ws,rev,anchor,[v | v<-[1,-1]],[0 as I | i<-0..1],100,0,0);
+  # Incompatible Neumann RHS: zero curvature and nonzero true residual.
+  impossible=sparse_graph_solve(off,js,ws,rev,anchor,[1 as I | i<-0..1],[0 as I | i<-0..1],100,0,10);
+  rest[0]==0 and rest[1]==0 and rest[2]==0 and rest[3]==7 and rest[4]==7 and
+    noiter[0]==1 and noiter[2]==1 and impossible[0]==2 and impossible[2]==1 ? true -> 0 | false -> 1
+
+main = >Out enc(Dec,check_sparse_apply()+check_sparse_solve()+check_sparse_contract())
