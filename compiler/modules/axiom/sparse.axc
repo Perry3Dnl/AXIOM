@@ -6,7 +6,38 @@
 sp_abs(x:I) : I = x<0 ? true -> 0-x | false -> x
 sp_round(x:I,d:I) : I !Range !Div0 =
   need d>0 !Range;
-  x<0 ? true -> 0-((0-x+d//2)//d) | false -> (x+d//2)//d
+  mag=sp_abs(x);
+  q=mag//d; rr=mag%d;
+  ans=q+(rr>=d-rr ? true -> 1 | false -> 0);
+  x<0 ? true -> 0-ans | false -> ans
+# Exact nearest integer to a*b/d, ties away from zero. The result is
+# rounded by contract; the quotient/remainder calculation itself is exact.
+# Process the shorter factor in binary without constructing a*b.
+# All remainder updates use subtraction comparisons to avoid 2*d.
+export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
+  need d>0 !Range;
+  aa=sp_abs(a); bb=sp_abs(b);
+  aa==0 or bb==0 ? true -> 0 | false -> (
+    lo=aa<bb ? true -> aa | false -> bb;
+    hi=aa<bb ? true -> bb | false -> aa;
+    # Cheap direct path if the full product is bounded by the divisor.
+    # Otherwise quotient/remainder digit accumulation.
+    mag=lo<=d//hi ? true -> sp_round(lo*hi,d) | false -> (
+      whole=hi//d; rem=hi%d;
+      width=bitlen(lo as N);
+      st=fold({q:0 as I,r:0 as I},0..width-1,(s,k)->(
+        carry=s.r>=d-s.r;
+        twice=s.q+s.q+(carry ? true -> 1 | false -> 0);
+        tail=carry ? true -> s.r-(d-s.r) | false -> s.r+s.r;
+        place=(width-1-k) as N;
+        digit=band((lo as N)>>place,1)==1;
+        extra=tail>=d-rem;
+        digit ? true -> {q:twice+whole+(extra ? true -> 1 | false -> 0),r:extra ? true -> tail-(d-rem) | false -> tail+rem}
+          | false -> {q:twice,r:tail}));
+      st.q+(st.r>=d-st.r ? true -> 1 | false -> 0));
+    (a<0 and b>=0) or (a>=0 and b<0) ? true -> 0-mag | false -> mag)
+
+
 sp_dot(a:Seq[I],b:Seq[I]) : I !Range !Oob =
   need len(a)==len(b) !Range;
   fold(0 as I,0..len(a)-1,(s,i)->s+a[i as N]*b[i as N])
@@ -35,7 +66,7 @@ sp_residual(off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],rhs:Seq[I],xs:Seq[I]) :
   ax=sp_apply(off,js,ws,anchor,xs);
   [rhs[i as N]-ax[i as N] | i<-0..len(xs)-1]
 sp_precondition(rs:Seq[I],diag:Seq[I],scale:I) : Seq[I] !Range !Oob !Div0 =
-  [sp_round(rs[i as N]*scale,diag[i as N]) | i<-0..len(rs)-1]
+  [rounded_product_quotient(rs[i as N],scale,diag[i as N]) | i<-0..len(rs)-1]
 
 # Result [status, iterations, exact maximum absolute residual, x...].
 # 0 = residual contract met; 1 = iteration budget exhausted;
@@ -60,7 +91,7 @@ export sparse_graph_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I
     den<=0 or s.rz<=0 ? true -> (
       {x:[v | v<-s.x],res:[v | v<-s.res],pre:[v | v<-s.pre],dir:[v | v<-pp],rz:s.rz,err:s.err,count:s.count,stop:1 as I}
     ) | false -> (
-      step=[sp_round(pp[i as N]*s.rz,den) | i<-0..n-1];
+      step=[rounded_product_quotient(pp[i as N],s.rz,den) | i<-0..n-1];
       sp_max(step)==0 ? true -> (
         {x:[v | v<-s.x],res:[v | v<-s.res],pre:[v | v<-s.pre],dir:[v | v<-pp],rz:s.rz,err:s.err,count:s.count,stop:1 as I}
       ) | false -> (
@@ -68,7 +99,7 @@ export sparse_graph_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I
         nextres=sp_residual(off,js,ws,anchor,rhs,xx);
         nextpre=sp_precondition(nextres,diag,scale);
         nextdot=sp_dot(nextres,nextpre);
-        nextdir=[nextpre[i as N]+sp_round(pp[i as N]*nextdot,s.rz) | i<-0..n-1];
+        nextdir=[nextpre[i as N]+rounded_product_quotient(pp[i as N],nextdot,s.rz) | i<-0..n-1];
         {x:xx,res:nextres,pre:nextpre,dir:nextdir,rz:nextdot,err:sp_max(nextres),count:s.count+1,stop:0 as I}))),
     {x:[v | v<-initial],res:rr,pre:zz,dir:[v | v<-zz],rz:sp_dot(rr,zz),err:sp_max(rr),count:0 as N,stop:0 as I},budget+1);
   status=st.err<=tol ? true -> 0 | false -> (st.stop==1 ? true -> 2 | false -> 1);

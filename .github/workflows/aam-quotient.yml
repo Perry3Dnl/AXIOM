@@ -59,7 +59,7 @@ jobs:
                       'structured.axc': ('check_separable','check_kronecker','check_linear'),
                       'transforms.axc': ('check_walsh','check_subset','check_xor','check_or'),
                       'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle'),
-                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract','check_mixed_native_sequences')}
+                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract','check_mixed_native_sequences','check_product_quotient')}
           failures = []
           with tempfile.TemporaryDirectory() as d:
               root = Path(d)

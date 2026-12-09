@@ -1,4 +1,4 @@
-use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_apply,sparse_graph_solve)
+use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_apply,sparse_graph_solve,rounded_product_quotient)
 # Weighted three-node path with one grounded boundary:
 # [ 3 -2  0; -2  5 -3; 0 -3  3 ].
 check_sparse_apply() =
@@ -40,4 +40,20 @@ check_mixed_native_sequences() =
   c=sequence_checksum([]);
   a==31 and b==90 and c==0 ? true -> 0 | false -> 1
 
-main = >Out enc(Dec,check_sparse_apply()+check_sparse_solve()+check_sparse_contract()+check_mixed_native_sequences())
+# Independent small direct products and wide intermediate identities.
+check_product_quotient() =
+  small=fold(0 as I,-5..5,(bad,a)->fold(bad,-5..5,(err,b)->fold(err,1..7,(fail,d)->(
+    p=a*b;
+    m=p<0 ? true -> 0-p | false -> p;
+    want=(m+d//2)//d;
+    signed=p<0 ? true -> 0-want | false -> want;
+    fail+(rounded_product_quotient(a,b,d)==signed ? true -> 0 | false -> 1)))));
+  wide=rounded_product_quotient(4000000000,4000000000,4000000000)==4000000000 and
+    rounded_product_quotient(-4000000000,4000000000,4000000000)==-4000000000 and
+    rounded_product_quotient(9223372036854775807,2,9223372036854775807)==2 and
+    rounded_product_quotient(9223372036854775806,9223372036854775806,9223372036854775807)==9223372036854775805 and
+    rounded_product_quotient(1,9223372036854775807,9223372036854775807)==1 and
+    rounded_product_quotient(3,1,2)==2 and rounded_product_quotient(-3,1,2)==-2;
+  small+(wide ? true -> 0 | false -> 1)
+
+main = >Out enc(Dec,check_product_quotient()+check_sparse_apply()+check_sparse_solve()+check_sparse_contract()+check_mixed_native_sequences())
