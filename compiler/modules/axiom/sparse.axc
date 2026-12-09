@@ -30,7 +30,7 @@ export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
         twice=s.q+s.q+(carry ? true -> 1 | false -> 0);
         tail=carry ? true -> s.r-(d-s.r) | false -> s.r+s.r;
         place=(width-1-k) as N;
-        digit=band((lo as N)>>place,1)==1;
+        digit=band(shr(lo,place),1)==1;
         extra=tail>=d-rem;
         digit ? true -> {q:twice+whole+(extra ? true -> 1 | false -> 0),r:extra ? true -> tail-(d-rem) | false -> tail+rem}
           | false -> {q:twice,r:tail}));
