@@ -172,8 +172,8 @@ aq_commit(i:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
     a=aq_add(i,7,ar_read(i,14)); b=aq_add(i,11,ar_read(i,15)); c=aq_add(i,12,ar_read(i,16));
     d=ar_write(i,14,0); e=ar_write(i,15,0); ar_write(i,16,0))
-aq_step(dt:I) =
-  dt<1 or dt>1000 ? true -> -1 | false -> (
+aq_step_body(dt:I,bodyon:I) =
+  dt<1 or dt>1000 or (bodyon==1 and dt>3) ? true -> -1 | false -> (
     status=ar_set(8,0);
     invalid=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+aq_prepare(i));
     invalid>0 ? true -> -1 | false -> (
@@ -181,16 +181,20 @@ aq_step(dt:I) =
       dt>allowed ? true -> -2 | false -> (
         a=ar_set(10,0); b=ar_set(12,0); c=ar_set(13,0);
         forces=aq_faces(0,dt); walls=fold(0,0..ar_meta(4)-1,(_,i) -> aq_wall(i,dt));
+        coupling=bodyon==1 ? true -> ab_pass(dt) | false -> 0;
+        bodybad=bodyon==1 ? true -> ab_trial(dt) | false -> 0;
         # Reject unrepresentable trial velocity before calculating volume flux.
         badvel=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+(ar_read(i,0)==1 ? true -> (
           pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0) | false -> 0));
-        badvel>0 ? true -> -1 | false -> (
+        badvel>0 or bodybad!=0 ? true -> -1 | false -> (
           flow=aq_faces(1,dt);
           bad=fold(0,0..ar_meta(4)-1,(count,i) -> count+aq_trial_valid(i));
           bad>0 or ar_meta(8)!=0 ? true -> -1 | false -> (
             commit=fold(0,0..ar_meta(4)-1,(_,i) -> aq_commit(i));
+            rigid=bodyon==1 ? true -> ab_commit() | false -> 0;
             wx=ar_set(1,ar_meta(1)+ar_meta(12)); wy=ar_set(2,ar_meta(2)+ar_meta(13));
             time=ar_set(0,ar_meta(0)+dt); saved=ar_set(9,dt); 0)))))
+aq_step(dt:I) = aq_step_body(dt,0)
 aq_total(k:I) = fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 ? true -> ar_read(i,k) | false -> 0))
 # Precision is the existing physical-state lattice, not a user accuracy knob.
 # The pressure quantum comes from one nL compression or one um/s velocity.

@@ -9,7 +9,7 @@ native_test() =
   # Five physical updates per rendered test callback:300 updates cross the
   # formerly failing water-air interaction at physical step225.
   extended=fold(0,0..3,(_,k) -> pv_step());
-  balance=aq_total(7)+ar_meta(1)==ar_meta(3) and aq_total(11)+ar_meta(2)==ar_meta(11) and aq_total(12)==0;
+  balance=ab_balance() and aq_total(12)==0;
   ar_count()>ar_cap() or ar_total_volume()!=6000000000000 or not balance ? true -> 2 | false -> (
     native_get(25)!=0 ? true -> 3 | false -> (
-      tick==1 and (ar_count()<=2 or aq_total(7)+ar_meta(1)!=0 or aq_total(11)+ar_meta(2)!=0) ? true -> 4 | false -> 0))
+      tick==1 and (ar_count()<=2 or ar_meta(3)!=0 or ar_meta(11)!=0) ? true -> 4 | false -> 0))

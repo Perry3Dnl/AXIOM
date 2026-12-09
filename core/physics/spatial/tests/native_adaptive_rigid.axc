@@ -1,0 +1,15 @@
+# Analytic geometry, asymmetric pressure torque, explicit input and actual
+# production coupled steps. No injected animation or balance reset per step.
+native_test_init() =
+  init=ar_init(); wood=ab_init(); divided=ar_split(0); ci=ar_read(0,9);
+  a=ar_write(ci,12,-10000); b=ar_write(ci+1,12,10000);
+  step=aq_step_body(2,1);
+  asymmetric=step==0 and ab_get(4)!=0 and ab_balance() and aq_total(12)==0;
+  reset=ar_init(); restored=ab_init(); mass=native_set(20,ar_total_mass());
+  pressed=ab_push();
+  asymmetric and ab_contains(1000000,1011991) and not ab_contains(1000000,500000) and ab_balance() ? true -> 0 | false -> 1
+native_test() =
+  old=ab_get(1); step=aq_step_body(ab_dt(),1);
+  changed=step==0 ? true -> aq_adapt(8) | false -> ar_count();
+  step==0 and ab_balance() and ar_total_mass()==native_get(20) and aq_total(12)==0 and
+  changed>=2 and changed<=ar_cap() and ab_get(1)<1011991000000 and ab_get(1)<=old ? true -> 0 | false -> 2

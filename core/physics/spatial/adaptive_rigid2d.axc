@@ -1,0 +1,146 @@
+# Shared immersed rigid rectangle, 0.4 x 0.12 x 1 m, wood 400 kg/m³.
+# Fixed reference fluid remains in the body footprint in this approximation.
+# Dynamic traction is reciprocal; hydrostatic background and gravity are
+# external reference forces, recorded separately. No scripted movement.
+# Persistent state after the 256-word acoustic traversal workspace.
+# x,y in pm, Px/Py fN*s, L fN*m*s, angle in picoradians.
+# Inertia 0.27904 kg*m² = mass*(width²+height²)/12.
+# Slots 0..8 committed; 9..31 trial/geometry scratch.
+ab_get(k:I) = native_load(ar_workspace_start()+256+k)
+ab_set(k:I,v:I) = native_store(ar_workspace_start()+256+k,v)
+ab_add(k:I,v:I) = ab_set(k,ab_get(k)+v)
+ab_mass() = 19200000000000
+ab_inertia() = 279040000000
+ab_init() =
+  a=fold(0,0..31,(_,k) -> ab_set(k,0));
+  b=ab_set(0,1000000000000); c=ab_set(1,1011991000000); 0
+# Signed fixed-point multiplication by b/1e6, no overflowing full product.
+ab_scale(a:I,b:I) =
+  q=pc_trunc(a,1000000); q*b+pc_trunc((a-q*1000000)*b,1000000)
+# Trig at the explicit 1e-6 orientation lattice. Range reduction and
+# degree-nine Taylor on [-pi/2,pi/2], remainder <4e-6.
+ab_sine(a:I) =
+  v=(a+6283185)%6283185;
+  x=v<=1570796 ? true -> v | false -> (
+    v<=4712389 ? true -> 3141593-v | false -> v-6283185);
+  x2=ab_scale(x,x); x3=ab_scale(x,x2); x5=ab_scale(x3,x2);
+  x7=ab_scale(x5,x2); x9=ab_scale(x7,x2);
+  x-pc_trunc(x3,6)+pc_trunc(x5,120)-pc_trunc(x7,5040)+pc_trunc(x9,362880)
+ab_x() = ab_get(0)//1000000
+ab_y() = ab_get(1)//1000000
+ab_cos() = ab_sine(ab_get(5)//1000000+1570796)
+ab_sin() = ab_sine(ab_get(5)//1000000)
+ab_vx() = aq_signed_muldiv(ab_get(2),1000,ab_mass())
+ab_vy() = aq_signed_muldiv(ab_get(3),1000,ab_mass())
+ab_omega() = aq_signed_muldiv(ab_get(4),1000,ab_inertia())
+# Explicit stability guard: Z<=1.5e6 Rayl, perimeter 1.04m, max r²=.0436.
+# Sum of translational and rotational inverse-mass rates < 3.3e5 /s.
+# dt<=3us, additionally limited by the fluid acoustic CFL.
+ab_dt() = ar_min(3,aq_dt())
+ab_contains(x:I,y:I) =
+  dx=x-ab_x(); dy=y-ab_y(); cc=ab_cos(); ss=ab_sin();
+  pc_abs(dx*cc+dy*ss)<=200000000000 and pc_abs(0-dx*ss+dy*cc)<=60000000000
+# Explicit touch impulse, equivalent to a downward 0.02m/s velocity change.
+# Ledger records user input; not an animation or a force multiplier.
+ab_push() =
+  impulse=ab_mass()*20; a=ab_add(3,0-impulse); ab_add(7,0-impulse)
+# Parametric line clipping on a 1e-6 segment lattice.
+# Half-open constant-coordinate rule prevents double counting shared faces.
+ab_clip_lo(p:I,v:I,l:I,r:I) =
+  v==0 ? true -> (p>=l and p<r ? true -> 0 | false -> 1000001) | false -> (
+    v>0 ? true -> pc_trunc((l-p)*1000000,v) | false -> pc_trunc((p-r)*1000000,0-v))
+ab_clip_hi(p:I,v:I,l:I,r:I) =
+  v==0 ? true -> (p>=l and p<r ? true -> 1000000 | false -> -1) | false -> (
+    v>0 ? true -> pc_trunc((r-p)*1000000,v) | false -> pc_trunc((p-l)*1000000,0-v))
+# Each full side is clipped against the actual leaf geometry, not assigned
+# to a nearest cell or a fixed set of contact samples. Outward offset 2um
+# resolves exact coincidence with a leaf boundary.
+ab_edge(side:I) =
+  cc=ab_get(9); ss=ab_get(10);
+  longside=side<2;
+  lx=side==3 ? true -> 200000 | false -> -200000;
+  ly=side==1 ? true -> 60000 | false -> -60000;
+  length=longside ? true -> 400000 | false -> 120000;
+  nx=side ? 0 -> ss | 1 -> 0-ss | 2 -> 0-cc | _ -> cc;
+  ny=side ? 0 -> 0-cc | 1 -> cc | 2 -> 0-ss | _ -> ss;
+  xx=ab_x()+ab_scale(lx,cc)-ab_scale(ly,ss)+ab_scale(2,nx);
+  yy=ab_y()+ab_scale(lx,ss)+ab_scale(ly,cc)+ab_scale(2,ny);
+  a=ab_set(24,xx); b=ab_set(25,yy);
+  c=ab_set(26,longside ? true -> ab_scale(length,cc) | false -> ab_scale(0-length,ss));
+  e=ab_set(27,longside ? true -> ab_scale(length,ss) | false -> ab_scale(length,cc));
+  f=ab_set(28,nx); g=ab_set(29,ny); ab_set(30,length)
+# Hydrostatic gauge reference (mPa) from the same material densities and g.
+# Constant atmosphere cancels on the closed surface. Linear midpoint
+# integration is exact in each material apart from stated integer rounding.
+ab_hydro(y:I) =
+  depth=1000000-y;
+  depth>=0 ? true -> pc_trunc(978703670*depth,100000000) | false -> pc_trunc(1180720660*depth,100000000000)
+ab_torque(rx:I,ry:I,jx:I,jy:I) = ab_scale(jy,rx)-ab_scale(jx,ry)
+ab_record(i:I,rx:I,ry:I,jx:I,jy:I,bx:I,by:I) =
+  a=aq_add(i,14,0-jx); b=aq_add(i,15,0-jy);
+  c=ab_add(11,jx); e=ab_add(12,jy); f=ab_add(13,ab_torque(rx,ry,jx,jy));
+  g=ab_add(14,bx); h=ab_add(15,by); ab_add(16,ab_torque(rx,ry,bx,by))
+ab_contact(i:I,lo:I,hi:I,dt:I) =
+  area=ab_scale(ab_get(30),hi)-ab_scale(ab_get(30),lo);
+  area<=0 ? true -> 0 | false -> (
+    mid=(lo+hi)//2; nx=ab_get(28); ny=ab_get(29);
+    rx=ab_get(24)+ab_scale(ab_get(26),mid)-ab_x();
+    ry=ab_get(25)+ab_scale(ab_get(27),mid)-ab_y();
+    omega=ab_omega();
+    ux=ab_vx()-ab_scale(omega,ry)-aq_old_velocity(i,0);
+    uy=ab_vy()+ab_scale(omega,rx)-aq_old_velocity(i,1);
+    vn=ab_scale(ux,nx)+ab_scale(uy,ny);
+    vt=ab_scale(ux,0-ny)+ab_scale(uy,nx);
+    # Characteristic moving-wall traction; Newtonian tangential shear
+    # at half the smaller reference width, with actual material viscosity.
+    pressure=ar_read(i,13)+pc_trunc(ar_read(i,17)*vn,1000000);
+    normal=0-pressure*area*dt;
+    shear=pc_trunc(0-200*aq_mu(i)*vt,ar_min(aq_width(i,0),aq_width(i,1)));
+    sp= shear*area;
+    sq=pc_trunc(sp,1000000);
+    tangential=sq*dt+pc_trunc((sp-sq*1000000)*dt,1000000);
+    jx=ab_scale(normal,nx)+ab_scale(tangential,0-ny);
+    jy=ab_scale(normal,ny)+ab_scale(tangential,nx);
+    baseline=0-ab_hydro(ab_y()+ry)*area*dt;
+    mark=aq_mark(i,pc_abs(pressure));
+    ab_record(i,rx,ry,jx,jy,ab_scale(baseline,nx),ab_scale(baseline,ny)))
+ab_leaf(i:I,dt:I) =
+  ar_read(i,0)!=1 ? true -> 0 | false -> (
+    xx=ab_get(24); yy=ab_get(25); dx=ab_get(26); dy=ab_get(27);
+    # Cheap bounding rejection before divisions.
+    ar_max(xx,xx+dx)<ar_read(i,1) or ar_min(xx,xx+dx)>=ar_read(i,2) or
+    ar_max(yy,yy+dy)<ar_read(i,3) or ar_min(yy,yy+dy)>=ar_read(i,4) ? true -> 0 | false -> (
+      lo=ar_max(0,ar_max(ab_clip_lo(xx,dx,ar_read(i,1),ar_read(i,2)),ab_clip_lo(yy,dy,ar_read(i,3),ar_read(i,4))));
+      hi=ar_min(1000000,ar_min(ab_clip_hi(xx,dx,ar_read(i,1),ar_read(i,2)),ab_clip_hi(yy,dy,ar_read(i,3),ar_read(i,4))));
+      hi>lo ? true -> ab_contact(i,lo,hi,dt) | false -> 0))
+ab_pass(dt:I) =
+  a=ab_set(9,ab_cos()); b=ab_set(10,ab_sin());
+  clear=fold(0,11..16,(_,k) -> ab_set(k,0));
+  done=fold(0,0..3,(_,side) -> (
+    edge=ab_edge(side);
+    fold(0,0..ar_meta(4)-1,(_,i) -> ab_leaf(i,dt))));
+  # weight = mass * 9.80665m/s² * dt, in fN*s.
+  ab_add(15,0-188287680000*dt)
+# Trial pose and momentum are private scratch until fluid preflight succeeds.
+# Wall collision is an explicit unsupported domain, rather than penetration.
+ab_trial(dt:I) =
+  px=ab_get(2)+ab_get(11)+ab_get(14);
+  py=ab_get(3)+ab_get(12)+ab_get(15);
+  ll=ab_get(4)+ab_get(13)+ab_get(16);
+  vx=aq_signed_muldiv(px,1000,ab_mass()); vy=aq_signed_muldiv(py,1000,ab_mass());
+  om=aq_signed_muldiv(ll,1000,ab_inertia());
+  xx=ab_get(0)+vx*dt; yy=ab_get(1)+vy*dt;
+  ang=(ab_get(5)+om*dt+6283185000000)%6283185000000;
+  cc=pc_abs(ab_sine(ang//1000000+1570796)); ss=pc_abs(ab_sine(ang//1000000));
+  ex=200000*cc+60000*ss+3000000; ey=200000*ss+60000*cc+3000000;
+  pc_abs(vx)>1000000 or pc_abs(vy)>1000000 or pc_abs(om)>1000000 or
+  xx<=ex or xx>=2000000000000-ex or yy<=ey or yy>=3000000000000-ey ? true -> 1 | false -> (
+    a=ab_set(17,px); b=ab_set(18,py); c=ab_set(19,ll);
+    e=ab_set(20,xx); f=ab_set(21,yy); g=ab_set(22,ang); 0)
+ab_commit() =
+  a=ab_set(2,ab_get(17)); b=ab_set(3,ab_get(18)); c=ab_set(4,ab_get(19));
+  e=ab_set(0,ab_get(20)); f=ab_set(1,ab_get(21)); g=ab_set(5,ab_get(22));
+  h=ab_add(6,ab_get(14)); j=ab_add(7,ab_get(15)); ab_add(8,ab_get(16))
+ab_balance() =
+  aq_total(7)+ar_meta(1)+ab_get(2)==ar_meta(3)+ab_get(6) and
+  aq_total(11)+ar_meta(2)+ab_get(3)==ar_meta(11)+ab_get(7)

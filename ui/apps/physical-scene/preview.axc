@@ -2,7 +2,7 @@
 pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 pv_clamp(v:I,l:I,h:I) = ar_max(l,ar_min(h,v))
 ui_init() =
-  init=ar_init(); a=native_set(20,1000000); b=native_set(21,1000000);
+  init=ar_init(); logbody=ab_init(); a=native_set(20,1000000); b=native_set(21,1000000);
   c=native_set(22,0); d=native_set(23,0); e=native_set(24,0); native_set(25,0)
 ui_touch(x:I,y:I,phase:I) =
   phase==1 and x<560 and y>=476 ? true -> ui_init() | false -> (
@@ -11,7 +11,7 @@ ui_touch(x:I,y:I,phase:I) =
         a=native_set(20,(x-586)*2000000//300);
         b=native_set(21,(480-y)*3000000//450);
         c=native_set(22,1); d=native_set(23,1);
-        phase==0 ? true -> aq_pressure_pulse(native_get(20),native_get(21)) | false -> 0
+        phase==0 ? true -> (ab_contains(native_get(20),native_get(21)) ? true -> ab_push() | false -> aq_pressure_pulse(native_get(20),native_get(21))) | false -> 0
       ) | false -> 0
     ) | false -> (
       phase==1 or phase==3 ? true -> (
@@ -30,6 +30,19 @@ pv_draw(i:I) =
     q=native_fill(l,t,ar_max(1,r-l),1,edge);
     native_fill(l,t,1,ar_max(1,b-t),edge)
   ) | false -> 0
+# Draw the actual integrated pose, scanline clipped against the rectangle.
+pv_log_row(y:I,cc:I,ss:I) =
+  yy=(480-y)*3000000//450-ab_y(); xx=0-ab_x();
+  lx=ab_scale(xx,cc)+ab_scale(yy,ss); ly=ab_scale(0-xx,ss)+ab_scale(yy,cc);
+  dx=ab_scale(2000000,cc); dy=ab_scale(-2000000,ss);
+  lo=ar_max(0,ar_max(ab_clip_lo(lx,dx,-200000,200000),ab_clip_lo(ly,dy,-60000,60000)));
+  hi=ar_min(1000000,ar_min(ab_clip_hi(lx,dx,-200000,200000),ab_clip_hi(ly,dy,-60000,60000)));
+  y>=30 and y<480 and hi>lo ? true -> (
+    left=586+lo*300//1000000; right=586+hi*300//1000000;
+    native_fill(left,y,ar_max(1,right-left),1,pv_rgb(139,91,48))) | false -> 0
+pv_log_draw() =
+  cc=ab_cos(); ss=ab_sin(); cy=480-ab_y()*450//3000000;
+  fold(0,0..65,(_,k) -> pv_log_row(cy-32+k,cc,ss))
 glyph(c:I) = c ?
   48 -> 15623448110 | 49 -> 15170932932 | 50 -> 33357578798 |
   51 -> 16660251151 | 52 -> 8891181448 | 53 -> 16660268095 |
@@ -151,8 +164,8 @@ pv_row(label:I,v:I,y:I) =
 # Shared production update, also called directly by the long-running native
 # interaction check between rendered callbacks. No parallel test-only solver.
 pv_step() =
-  dt=aq_dt();
-  advanced=native_get(25)==0 ? true -> aq_step(dt) | false -> native_get(25);
+  dt=ab_dt();
+  advanced=native_get(25)==0 ? true -> aq_step_body(dt,1) | false -> native_get(25);
   status=native_set(25,advanced);
   changed=advanced==0 ? true -> aq_adapt(8) | false -> ar_count();
   advanced
@@ -162,7 +175,7 @@ ui_frame() =
   solved=native_us();
   bg=native_clear(pv_rgb(18,30,48));
   points=fold(0,0..ar_meta(4)-1,(_,i) -> pv_draw(i));
-  drawn=native_us();
+  wood=pv_log_draw(); drawn=native_us();
   a=pv_row(0,pv_build(),12); b=pv_row(1,ar_count(),42);
   c=pv_row(2,ar_cap(),72); d=pv_row(3,ar_meta(6),102);
   e=pv_row(4,solved-started,132); f=pv_row(5,drawn-solved,162);
