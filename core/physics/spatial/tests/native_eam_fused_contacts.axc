@@ -1,0 +1,24 @@
+# Compare fused contact pass with independent two-pass composition.
+# Snapshot scratch only; no physical state or test tolerances changed.
+ef_snapshot(i:I,k:I) = aq_visit_slot()+1+i*6+k
+ef_value(i:I,k:I) = k==5 ? true -> native_load(ar_flux_slot(i)) | false -> ar_read(i,k==0 ? true -> 8 | false -> 13+k)
+ef_prepare() =
+  a=ar_refit(); b=ar_set(10,0); c=ar_set(8,0); e=native_store(aq_visit_slot(),0);
+  fold(0,0..ar_meta(4)-1,(bad,i) -> bad+aq_prepare(i))
+ef_save() = fold(0,0..ar_meta(4)-1,(_,i) -> fold(0,0..5,(_,k) -> native_store(ef_snapshot(i,k),ef_value(i,k))))
+ef_errors() = fold(0,0..ar_meta(4)-1,(bad,i) -> bad+fold(0,0..5,(err,k) -> err+(ef_value(i,k)==native_load(ef_snapshot(i,k)) ? true -> 0 | false -> 1)))
+native_test() =
+  init=ar_init(); a=ar_split(0); b=ar_split(1); c=ar_split(2);
+  seed=ar_write(4,12,-1000000); other=ar_write(5,12,1000000);
+  kick=ar_write(4,7,ar_read(4,6)); side=ar_write(3,11,0-ar_read(3,6));
+  prep=ef_prepare(); f=aq_faces(0,10); g=aq_faces(1,10);
+  visits=native_load(aq_visit_slot()); faces=ar_meta(10);
+  saved=ef_save(); again=ef_prepare(); fused=aq_faces(2,10);
+  equal=ef_errors()==0 and ar_meta(10)==faces and native_load(aq_visit_slot())*2==visits and visits>0;
+  # Quotient decomposition: huge product, nonzero remainder, direct oracle.
+  q1=pc_muldiv_floor(4000000000000001,1000000,4000000000000000,100202650);
+  q2=pc_muldiv_floor(4000000000000123,1000000,4000000000000000,999999);
+  q3=pc_muldiv_floor(4000000000000123,1000000,4000000000000000,100202650);
+  # Force wide multiplication path and compare independent existing reference.
+  q4=pc_muldiv_floor(4000000000000000,1000000000,4000000000000000,100202650);
+  prep==0 and again==0 and equal and q1==1000000 and q2==-1 and q3==1000000 and q4==-1 ? true -> 0 | false -> 1

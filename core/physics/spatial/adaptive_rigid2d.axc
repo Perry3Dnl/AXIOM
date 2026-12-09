@@ -113,12 +113,28 @@ ab_leaf(i:I,dt:I) =
       lo=ar_max(0,ar_max(ab_clip_lo(xx,dx,ar_coord(i,1),ar_coord(i,2)),ab_clip_lo(yy,dy,ar_coord(i,3),ar_coord(i,4))));
       hi=ar_min(1000000,ar_min(ab_clip_hi(xx,dx,ar_coord(i,1),ar_coord(i,2)),ab_clip_hi(yy,dy,ar_coord(i,3),ar_coord(i,4))));
       hi>lo ? true -> ab_contact(i,lo,hi,dt) | false -> 0))
+# Reuse refitted current-position BVH for the body edge contact query.
+# Same bounding predicate as leaf clipping; branch rejection cannot hide
+# a descendant that intersects the segment. Explicit stack, no allocation.
+ab_query_step(top:I,dt:I) =
+  pos=top-1; i=native_load(ar_workspace_start()+pos);
+  xx=ab_get(24); yy=ab_get(25); dx=ab_get(26); dy=ab_get(27);
+  ar_max(xx,xx+dx)<ar_coord(i,1) or ar_min(xx,xx+dx)>=ar_coord(i,2) or
+  ar_max(yy,yy+dy)<ar_coord(i,3) or ar_min(yy,yy+dy)>=ar_coord(i,4) ? true -> pos | false -> (
+    ar_read(i,0)==2 ? true -> (
+      top>=255 ? true -> (bad=ar_set(8,-3); 0) | false -> (
+        ci=ar_read(i,9); a=native_store(ar_workspace_start()+pos,ci);
+        b=native_store(ar_workspace_start()+pos+1,ci+1); top+1)
+    ) | false -> (done=ab_leaf(i,dt); pos))
+ab_query(rootid:I,dt:I) =
+  a=native_store(ar_workspace_start(),rootid);
+  until(top -> top==0,top -> ab_query_step(top,dt),1,100000)
 ab_pass(dt:I) =
   a=ab_set(9,ab_cos()); b=ab_set(10,ab_sin());
   clear=fold(0,11..16,(_,k) -> ab_set(k,0));
   done=fold(0,0..3,(_,side) -> (
     edge=ab_edge(side);
-    fold(0,0..ar_meta(4)-1,(_,i) -> ab_leaf(i,dt))));
+    (first=ab_query(0,dt); ab_query(1,dt))));
   # weight = mass * 9.80665m/s² * dt, in fN*s.
   ab_add(15,0-188287680000*dt)
 # Trial pose and momentum are private scratch until fluid preflight succeeds.

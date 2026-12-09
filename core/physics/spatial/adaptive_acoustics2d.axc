@@ -44,6 +44,7 @@ aq_interface_velocity(i:I,j:I,axis:I) =
 aq_local_dt(i:I) =
   speed=aq_speed(i);
   speed<1 ? true -> 0 | false -> ar_min(ar_span(i,0),ar_span(i,1))//(4000000*speed)
+aq_child_dt(i:I) = ar_min(ar_min(ar_span(i,0),ar_span(i,1)),ar_max(ar_span(i,0),ar_span(i,1))//2)//(4000000*aq_speed(i))
 aq_dt() = fold(1000,0..ar_meta(4)-1,(dt,i) -> ar_read(i,0)==1 ? true -> ar_min(dt,aq_local_dt(i)) | false -> dt)
 aq_velocity(i:I,axis:I) =
   mom=ar_read(i,axis==0 ? true -> 7 | false -> 11)+ar_read(i,14+axis);
@@ -96,26 +97,36 @@ aq_shear(i:I,j:I,axis:I,area:I,dt:I) =
   a=aq_add(i,15-axis,impulse); aq_add(j,15-axis,0-impulse)
 # i -> j face normal is +axis. k is x/y component (0/1).
 # area is face length in um times the fixed extrusion depth of 1 m.
+# Exact shared frozen-face evaluation. mode0/1 are mathematical test
+# projections; mode2 is the production fused momentum + volume operation.
+# Independent sums and maximum indicators commute. No intermediate state
+# commit or velocity update is permitted between these evaluations.
+aq_face_force(i:I,j:I,axis:I,area:I,dt:I,vi:I,vj:I) =
+  zi=ar_read(i,17); zj=ar_read(j,17); total=zi+zj;
+  pi=ar_read(i,13); pj=ar_read(j,13);
+  weighted=pc_trunc(zj*pi+zi*pj,total);
+  effective=zi*zj//total;
+  pressure=weighted+pc_trunc(effective*(vi-vj),1000000);
+  impulse=pressure*area*dt;
+  a=aq_add(i,14+axis,0-impulse); b=aq_add(j,14+axis,impulse);
+  shear=aq_shear(i,j,axis,area,dt);
+  c=aq_mark_face(i,j,axis,pc_abs(pi-pj));
+  ar_set(10,ar_meta(10)+1)
+aq_face_flow(i:I,j:I,axis:I,area:I,dt:I,vi:I,vj:I) =
+  zi=ar_read(i,17); zj=ar_read(j,17);
+  vel=pc_trunc(zi*vi+zj*vj+(ar_read(i,13)-ar_read(j,13))*1000000,zi+zj);
+  flux=pc_trunc(vel*area*dt,1000000);
+  a=aq_add(i,16,flux); b=aq_add(j,16,0-flux);
+  axflux=axis==0 ? true -> (
+    c0=native_store(ar_flux_slot(i),native_load(ar_flux_slot(i))+flux);
+    native_store(ar_flux_slot(j),native_load(ar_flux_slot(j))-flux)) | false -> 0;
+  vjump=pc_abs(vi-vj);
+  c=aq_mark(i,aq_internal_jump(i,j,axis,pc_trunc(vjump*zi,1000000)));
+  aq_mark(j,aq_internal_jump(j,i,axis,pc_trunc(vjump*zj,1000000)))
 aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
-  mode==0 ? true -> (
-    pi=ar_read(i,13); pj=ar_read(j,13);
-    impulse=aq_interface_pressure(i,j,axis)*area*dt;
-    a=aq_add(i,14+axis,0-impulse); b=aq_add(j,14+axis,impulse);
-    shear=aq_shear(i,j,axis,area,dt);
-    variation=pc_abs(pi-pj);
-    c=aq_mark_face(i,j,axis,variation);
-    ar_set(10,ar_meta(10)+1)
-  ) | false -> (
-    vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
-    flux=pc_trunc(aq_interface_velocity(i,j,axis)*area*dt,1000000);
-    a=aq_add(i,16,flux); b=aq_add(j,16,0-flux);
-    axflux=axis==0 ? true -> (
-      c0=native_store(ar_flux_slot(i),native_load(ar_flux_slot(i))+flux);
-      native_store(ar_flux_slot(j),native_load(ar_flux_slot(j))-flux)) | false -> 0;
-    # Velocity jump is represented by its pressure-equivalent magnitude.
-    vjump=pc_abs(vi-vj);
-    c=aq_mark(i,aq_internal_jump(i,j,axis,pc_trunc(vjump*ar_read(i,17),1000000)));
-    aq_mark(j,aq_internal_jump(j,i,axis,pc_trunc(vjump*ar_read(j,17),1000000))))
+  vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
+  force=mode!=1 ? true -> aq_face_force(i,j,axis,area,dt,vi,vj) | false -> 0;
+  mode!=0 ? true -> aq_face_flow(i,j,axis,area,dt,vi,vj) | false -> force
 # Bounding-box pruning works on the existing subdivision trees; no dense
 # all-pairs neighbor list, per-frame allocation or second spatial structure.
 aq_stack(k:I,i:I,j:I) =
@@ -123,7 +134,9 @@ aq_stack(k:I,i:I,j:I) =
 # Contact band: 0.1% of the smaller normal extent. This is the
 # explicit small-deformation rectangular support reconstruction error.
 # Reject excessive two-axis penetration; no original-grid adjacency.
+aq_visit_slot() = ar_flux_slot(ar_node_capacity())
 aq_walk(top:I,mode:I,dt:I) =
+  counted=native_store(aq_visit_slot(),native_load(aq_visit_slot())+1);
   pos=top-1; i=native_load(ar_workspace_start()+2*pos); j=native_load(ar_workspace_start()+1+2*pos);
   il=ar_read(i,1); ir=ar_read(i,2); ib=ar_read(i,3); it=ar_read(i,4);
   jl=ar_read(j,1); jr=ar_read(j,2); jb=ar_read(j,3); jt=ar_read(j,4);
@@ -186,7 +199,7 @@ aq_move(i:I,dt:I) =
   vx=aq_old_velocity(i,0); vy=aq_old_velocity(i,1);
   cx=(ar_read(i,1)+ar_read(i,2))//2+vx*dt;
   cy=(ar_read(i,3)+ar_read(i,4))//2+vy*dt;
-  ar_pose(i,cx,cy,wide,high)
+  wide==ar_span(i,0) and high==ar_span(i,1) and vx==0 and vy==0 ? true -> 0 | false -> ar_pose(i,cx,cy,wide,high)
 aq_commit(i:I,dt:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
     a=aq_add(i,7,ar_read(i,14)); b=aq_add(i,11,ar_read(i,15)); c=aq_add(i,12,ar_read(i,16));
@@ -200,21 +213,18 @@ aq_step_body(dt:I,bodyon:I) =
       allowed=aq_dt();
       dt>allowed ? true -> -2 | false -> (
         a=ar_set(10,0); b=ar_set(12,0); c=ar_set(13,0);
-        forces=aq_faces(0,dt); walls=fold(0,0..ar_meta(4)-1,(_,i) -> aq_wall(i,dt));
+        visited=native_store(aq_visit_slot(),0);
+        faces=aq_faces(2,dt);
+        walls=fold(0,0..ar_meta(4)-1,(_,i) -> aq_wall(i,dt));
         coupling=bodyon==1 ? true -> ab_pass(dt) | false -> 0;
         bodybad=bodyon==1 ? true -> ab_trial(dt) | false -> 0;
-        # Reject unrepresentable trial velocity before calculating volume flux.
-        badvel=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+(ar_read(i,0)==1 ? true -> (
-          pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0) | false -> 0));
-        badvel>0 or bodybad!=0 ? true -> -1 | false -> (
-          flow=aq_faces(1,dt);
-          bad=fold(0,0..ar_meta(4)-1,(count,i) -> count+aq_trial_valid(i));
-          bad>0 or ar_meta(8)!=0 ? true -> -1 | false -> (
-            commit=fold(0,0..ar_meta(4)-1,(_,i) -> aq_commit(i,dt));
-            moved=ar_refit();
-            rigid=bodyon==1 ? true -> ab_commit() | false -> 0;
-            wx=ar_set(1,ar_meta(1)+ar_meta(12)); wy=ar_set(2,ar_meta(2)+ar_meta(13));
-            time=ar_set(0,ar_meta(0)+dt); saved=ar_set(9,dt); 0)))))
+        bad=fold(0,0..ar_meta(4)-1,(count,i) -> count+aq_trial_valid(i));
+        bad>0 or bodybad!=0 or ar_meta(8)!=0 ? true -> -1 | false -> (
+          commit=fold(0,0..ar_meta(4)-1,(_,i) -> aq_commit(i,dt));
+          moved=ar_refit();
+          rigid=bodyon==1 ? true -> ab_commit() | false -> 0;
+          wx=ar_set(1,ar_meta(1)+ar_meta(12)); wy=ar_set(2,ar_meta(2)+ar_meta(13));
+          time=ar_set(0,ar_meta(0)+dt); saved=ar_set(9,dt); 0))))
 aq_step(dt:I) = aq_step_body(dt,0)
 aq_total(k:I) = fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 ? true -> ar_read(i,k) | false -> 0))
 # Precision is the existing physical-state lattice, not a user accuracy knob.
@@ -255,7 +265,7 @@ aq_coarsen(i:I) =
             crossing=aq_crossing(i); joined=ar_join(i);
             delay=ar_write(i,9,ar_meta(0)+crossing); joined)))))
 aq_best() = fold(0,0..ar_meta(4)-1,(best,i) -> (
-  valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i) and aq_local_dt(i)>=2;
+  valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i) and aq_child_dt(i)>=1;
   candidate=valid ? true -> (
     quantum=aq_quantum(i);
     ar_read(i,8)>4*quantum and (ar_meta(0)>=ar_read(i,9) or ar_read(i,8)>8*quantum)
@@ -294,7 +304,7 @@ aq_pulse(x:I,y:I) =
   x<0 or x>=2000000 or y<0 or y>=3000000 ? true -> -1 | false -> (
     refine=fold(1,0..11,(more,k) -> (
       i=aq_find(x,y);
-      i>=0 and ar_count()<ar_cap() and aq_local_dt(i)>=2 ? true -> ar_split(i) | false -> 0));
+      i>=0 and ar_count()<ar_cap() and aq_child_dt(i)>=1 ? true -> ar_split(i) | false -> 0));
     i=aq_find(x,y); impulse=ar_read(i,6);
     a=aq_add(i,7,impulse); b=ar_set(3,ar_meta(3)+impulse); 0)
 
@@ -305,7 +315,7 @@ aq_pulse(x:I,y:I) =
 aq_source_refine(x:I,y:I) =
   fold(1,0..11,(more,k) -> (
     i=aq_find(x,y);
-    more==1 and i>=0 and ar_count()<ar_cap() and
+    more==1 and i>=0 and ar_count()<ar_cap() and aq_child_dt(i)>=1 and
       ar_max(aq_width(i,0),aq_width(i,1))>125000 ? true -> ar_split(i) | false -> 0))
 aq_other_volume(source:I) =
   mat=ar_read(source,5);

@@ -34,7 +34,7 @@ pc_product_ge(a:I,b:I,c:I,d:I) =
 # Exact floor(a*b/c), with explicit bound on quotient. Used for physical EOS
 # where products can exceed a native word. Direct path avoids wide work.
 # The pressure-domain upper bound fits a 27-bit packed binary-search state.
-pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
+pc_muldiv_wide(a:I,b:I,c:I,upper:I) =
   pc_wide_valid(a) and pc_wide_valid(b) and pc_wide_valid(c) and c>0 and upper>=0 and upper<=100202650 ? true -> (
     a==0 or b==0 ? true -> 0 | false -> (
       a<=9223372036854775807//b ? true -> (
@@ -45,6 +45,23 @@ pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
             lo=bounds//134217728; hi=bounds%134217728; mid=(lo+hi)//2;
             pc_product_ge(a,b,c,mid)==1 ? true -> mid*134217728+hi | false -> lo*134217728+mid));
           state//134217728)))
+  ) | false -> -1
+# Exact quotient decomposition, chosen only when all partial products
+# provably fit and result is inside the caller's existing bound.
+# floor(a*b/c) = floor(a/c)*b + floor((a%c)*b/c).
+# No mathematical width restriction or approximation is added.
+pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
+  pc_wide_valid(a) and pc_wide_valid(b) and pc_wide_valid(c) and c>0 and upper>=0 and upper<=100202650 ? true -> (
+    a==0 or b==0 ? true -> 0 | false -> (
+      a<=9223372036854775807//b ? true -> (
+        value=a*b//c; value<=upper ? true -> value | false -> -1
+      ) | false -> (
+        whole=a//c; rest=a%c;
+        whole>upper//b ? true -> -1 | false -> (
+          rest<=9223372036854775807//b ? true -> (
+            value=whole*b+rest*b//c;
+            value<=upper ? true -> value | false -> -1
+          ) | false -> pc_muldiv_wide(a,b,c,upper)))))
   ) | false -> -1
 # Contact states: -2 invalid, -1 forbidden overlap, 0 exact contact, 1 separated.
 pc_contact(x:I,y:I,d:I) =
