@@ -823,10 +823,12 @@
         {
           "id": "aam.kernels.006",
           "title": "Exact convolution",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 163 differential convolution cases passed at 91ff8f0, including adaptive NTT selection at 512x512: https://github.com/Perry3Dnl/AXIOM/actions/runs/48274680327; merged PR #194. Single proven modulus; multi-modulus reconstruction and resource/crossover measurements pending."
+          ]
         },
         {
           "id": "aam.kernels.007",

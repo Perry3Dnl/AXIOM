@@ -130,6 +130,8 @@ The structured-mathematics extension adds three native-tested exports: separable
 
 Exact butterfly mathematics adds six native-tested exports in `axiom.transforms`, including Walsh/inverse, subset Zeta/Möbius and XOR/OR convolution. [Contracts and evidence](docs/EAM_TRANSFORMS.md).
 
+Exact polynomial convolution adds two native-tested exports in `axiom.convolution`, with certified single-modulus reconstruction and adaptive direct/NTT selection. [Contracts and evidence](docs/EAM_CONVOLUTION.md).
+
 ## Development roadmap
 
 The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
@@ -137,10 +139,10 @@ The checked-in [objective registry](docs/development-roadmap.json) records 348 o
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 67 |
+| Implemented (not recorded as verified) | 68 |
 | In development | 7 |
 | Planned | 61 |
-| Research | 171 |
+| Research | 170 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
