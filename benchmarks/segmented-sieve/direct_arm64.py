@@ -22,6 +22,82 @@ KNOWN = {10 ** 4: 1229, 10 ** 5: 9592, 10 ** 6: 78498, 10 ** 7: 664579, 10 ** 8:
 WINDOW = {'bytes': ('segbytes', 32768), 'bits': ('segbits', 512)}    # span flags / 64-bit words
 
 
+BASELINE = 'af673492dbbb0580022471ea41bb877f9e7a55c1'
+
+
+def improvement(root, source, ref, env, sizes, runs):
+    """Same-worker ablation of the shared calculator, plus both sieve references."""
+    import random
+    def compile_source(name, program):
+        src = root / (name + '.axc')
+        code = root / (name + '.axiom')
+        exe = root / name
+        src.write_text(program, encoding='utf-8')
+        subprocess.run([sys.executable, str(ROOT / 'compiler/axc.py'), str(src), '-o', str(code)], check=True)
+        exe.write_bytes(bytecode_native.compile_program(code.read_bytes()))
+        exe.chmod(0o755)
+        return [str(exe)]
+
+    module = ROOT / 'compiler/modules/axiom/number_theory.axc'
+    previous = subprocess.run(['git', 'show', BASELINE + ':compiler/modules/axiom/number_theory.axc'],
+                              cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    old = root / 'previous.axc'
+    old.write_text(previous, encoding='utf-8')
+    # Independent Eratosthenes oracle; exhaustive small inputs, random inputs,
+    # and both sides of prime-square/cube transition boundaries.
+    maximum = 100000
+    flags = bytearray(b'\x01') * (maximum + 1)
+    flags[0:2] = b'\x00\x00'
+    for p in range(2, 317):
+        if flags[p]:
+            flags[p*p::p] = b'\x00' * ((maximum-p*p)//p+1)
+    counts = []
+    total = 0
+    for flag in flags:
+        total += flag
+        counts.append(total)
+    cases = set(range(513))
+    rng = random.Random(20261209)
+    cases.update(rng.randrange(maximum+1) for _ in range(256))
+    for p in range(2, 317):
+        if flags[p]:
+            for power in (2, 3):
+                cases.update(x for x in (p**power-1, p**power, p**power+1) if x<=maximum)
+    cases = sorted(cases)
+    for offset in range(0, len(cases), 64):
+        batch = cases[offset:offset+64]
+        program = (f'use "{module}" (prime_count)\n'
+                   f'check() = (ns = {batch}; expected = {[counts[n] for n in batch]}; '
+                   'sum([prime_count(ns[i as N] as N)==expected[i as N] ? true -> 0 | false -> 1 | i<-0..len(ns)-1]))\n'
+                   'main = >Out enc(Dec,check())\n')
+        command = compile_source('verify', program)
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=120)
+        assert result.returncode == 0 and result.stdout.strip() == '0', (offset,result.returncode,result.stdout,result.stderr)
+    print(json.dumps({'verification':'independent sieve oracle','cases':len(cases),'maximum':maximum,'failures':0}),flush=True)
+    for n in sizes:
+        commands = {'C': [str(ref), 'bytes', str(n), '32768']}
+        commands['EXONOMS'] = compile_source('sieve', source + f'\nmain = >Out enc(Dec,segbytes({n},32768))\n')
+        for name, path in (('EAM_before', old), ('EAM', module)):
+            commands[name] = compile_source(name, f'use "{path}" (prime_count)\nmain = >Out enc(Dec,prime_count({n}))\n')
+        samples = {name: [] for name in commands}
+        names = list(commands)
+        # One untimed warmup per executable. All observed outputs are checked.
+        for i in range(-1, runs):
+            for name in names[i%len(names):] + names[:i%len(names)]:
+                started = time.perf_counter_ns()
+                result = subprocess.run(commands[name], capture_output=True, text=True, env=env, timeout=600)
+                elapsed = (time.perf_counter_ns()-started)/1e6
+                assert result.returncode == 0 and result.stdout.strip() == str(KNOWN[n]), (n,name,result.returncode,result.stdout,result.stderr)
+                if i>=0:
+                    samples[name].append(elapsed)
+        print(json.dumps({'workload':'prime_count','n':n,'result':KNOWN[n],
+                          'method':'native ARM64; one warmup, rotating order; process startup/output included',
+                          'baseline_revision':BASELINE,'runs':runs,
+                          'best_ms':{k:min(v) for k,v in samples.items()},
+                          'median_ms':{k:statistics.median(v) for k,v in samples.items()},
+                          'samples_ms':samples}),flush=True)
+
+
 def main(argv):
     assert platform.machine().lower() in ('aarch64', 'arm64'), 'run on an ARM64 machine'
     args = list(argv[1:])
@@ -30,6 +106,9 @@ def main(argv):
         i = args.index('--runs')
         runs = int(args[i + 1])
         del args[i:i + 2]
+    improved = '--improvement' in args
+    if improved:
+        args.remove('--improvement')
     matrix = '--matrix' in args
     if matrix:
         args.remove('--matrix')
@@ -45,11 +124,14 @@ def main(argv):
         ref = root / 'reference'
         subprocess.run(['cc', '-O3', '-march=native', '-std=c11', str(HERE / 'reference.c'), '-o', str(ref)], check=True)
         env = dict(os.environ, PATH=str(empty))
+        if improved:
+            improvement(root, source, ref, env, sizes, runs)
+            return
         if matrix:
             for n in sizes:
                 module = ROOT / 'compiler/modules/axiom/number_theory.axc'
                 programs = {'AXIOM': source + f'\nmain = >Out enc(Dec, segbytes({n}, 32768))\n',
-                            'AAM': f'use "{module}" (prime_count)\nmain = >Out enc(Dec, prime_count({n}))\n'}
+                            'EAM': f'use "{module}" (prime_count)\nmain = >Out enc(Dec, prime_count({n}))\n'}
                 commands = {'C': [str(ref), 'bytes', str(n), '32768']}
                 for name, program in programs.items():
                     (root / 'p.axc').write_text(program, encoding='utf-8')
@@ -59,7 +141,7 @@ def main(argv):
                     exe.chmod(0o755)
                     commands[name] = [str(exe)]
                 samples = {name: [] for name in commands}
-                names = ['AXIOM', 'C', 'AAM']
+                names = ['AXIOM', 'C', 'EAM']
                 for i in range(runs):
                     for name in names[i%3:] + names[:i%3]:
                         t = time.perf_counter_ns()

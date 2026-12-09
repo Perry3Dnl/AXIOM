@@ -20,9 +20,14 @@ export prime_count(n:N) : N !Range !Oob =
       (t,p) -> (need p>=2 !Range; t[p as N] == 1 ? true -> p*p..root by p | false -> []),
       (v,p) -> 0);
     primes = [p | p<-2..root, flags[p as N]==1];
-    totals = fold(initial, primes, (s,p) -> (
+    # Once p^3 > n, every queried v=n//p is below p^2. No later
+    # prime can change that entry or S(p-1). Only S(n) is needed, so
+    # combine the remaining independent contributions without rebuilding tables.
+    small = [p | p<-primes, (need p>=2 !Range; p*p<=n//p)];
+    large = [p | p<-primes, (need p>=2 !Range; p*p>n//p)];
+    totals = fold(initial, small, (s,p) -> (
       need p>=2 !Range;
       prev = s[qindex(n,root,count,(p-1) as N)];
       limit = p*p > root ? true -> n//(p*p) | false -> count-p*p+1;
       [j < limit ? true -> s[j as N] - (s[qindex(n,root,count,(vs[j as N]//p) as N)]-prev) | false -> s[j as N] | j <- 0..count-1]));
-    totals[0] as N)
+    (totals[0] - sum([(need p>=2 !Range; totals[qindex(n,root,count,(n//p) as N)] - totals[qindex(n,root,count,(p-1) as N)]) | p<-large])) as N)
