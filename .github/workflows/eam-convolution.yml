@@ -27,7 +27,7 @@ jobs:
           body=source.replace('../../../compiler/modules/',str(Path('compiler/modules').resolve())+'/').rsplit('main =',1)[0]
           with tempfile.TemporaryDirectory() as d:
               root=Path(d)
-              for entry in ('check_modular','check_signed'):
+              for entry in ('check_modular','check_signed','check_crt'):
                   src=root/'p.axc'
                   bc=root/'p.axiom'
                   exe=root/'p'
