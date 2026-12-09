@@ -39,9 +39,9 @@ def main():
             want=oracle(n,r,seed)
             expected=str(sum(v*(1+i%97) for i,v in enumerate(want)))
             assert list(map(int,run([str(ref),str(n),str(r),str(seed),"full"]).split()))==want
-            commands={"EXONOMS":compile_entry("ordinary",f"digest(ordinary({n},{r},{seed}))"),
+            commands={"EXONOMS":compile_entry("ordinary",f"ordinary_digest({n},{r},{seed})"),
                       "C":[str(ref),str(n),str(r),str(seed),"digest"],
-                      "EAM":compile_entry("adaptive",f"digest(adaptive({n},{r},{seed}))")}
+                      "EAM":compile_entry("adaptive",f"adaptive_digest({n},{r},{seed})")}
             samples={k:[] for k in commands};names=list(commands)
             for i in range(-1,5):
                 for name in names[i%3:]+names[:i%3]:
