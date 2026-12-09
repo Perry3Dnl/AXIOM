@@ -211,7 +211,7 @@ aq_coarsen(i:I) =
             crossing=aq_crossing(i); joined=ar_join(i);
             delay=ar_write(i,9,ar_meta(0)+crossing); joined)))))
 aq_best() = fold(0,0..ar_meta(4)-1,(best,i) -> (
-  valid=ar_read(i,0)==1 and ar_can_split(i) and aq_local_dt(i)>=2;
+  valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i) and aq_local_dt(i)>=2;
   candidate=valid ? true -> (
     quantum=aq_quantum(i);
     ar_read(i,8)>2*quantum and (ar_meta(0)>=ar_read(i,9) or ar_read(i,8)>4*quantum)
@@ -234,7 +234,7 @@ aq_adapt(batch:I) =
     merged=fold(0,0..limit-1,(sum,k) -> sum+aq_coarsen(limit-1-k));
     normalize=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,8)<0 ? true -> ar_write(i,8,0-ar_read(i,8)) | false -> 0);
     saved=ar_set(14,merged); accumulated=ar_set(15,ar_meta(15)+merged);
-    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>aq_quantum(i) ? true -> 1 | false -> 0));
+    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 and ar_read(i,8)>aq_quantum(i) ? true -> 1 | false -> 0));
     counted=ar_set(6,unresolved); ar_count())
 # Touch supplies one external velocity impulse to a localized material region.
 # Refining the source support occurs before applying the impulse. It is an

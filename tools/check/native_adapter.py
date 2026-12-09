@@ -14,7 +14,8 @@ def main():
         if not line.strip() or line.startswith("#"): continue
         name,words,budget,*sources=line.split()
         ui=sources[0].startswith("@ui:")
-        repeat=int(sources.pop(0).split(":")[1]) if ui else 1
+        repeated=ui or sources[0].startswith("@repeat:")
+        repeat=int(sources.pop(0).split(":")[1]) if repeated else 1
         backend.set_frame(896,512) if ui else backend.set_frame(160,128)
         backend.TOUCH_EVENTS=ui
         backend.BUFFER_WORDS=int(words)
@@ -26,13 +27,13 @@ def main():
         machine.uc.hook_del(machine.code_hook)
         machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x4000000,end=0x4000000)
         machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x5000000,end=0x5000fff)
-        result=machine.call("axiom:native_test_init",limit=int(budget)) if ui else 0
+        result=machine.call("axiom:native_test_init",limit=int(budget)) if repeated else 0
         ok=not machine.fault and result==0
         for frame in range(repeat):
             if not ok: break
             result=machine.call("axiom:native_test",limit=int(budget))
             ok=not machine.fault and result==0
-        print(("PASS " if ok else "FAIL ")+name+" result="+str(result)+(" frame="+str(frame) if ui else ""),flush=True)
+        print(("PASS " if ok else "FAIL ")+name+" result="+str(result)+(" frame="+str(frame) if repeated else ""),flush=True)
         if not ok:
             failed+=1
     return int(failed!=0)
