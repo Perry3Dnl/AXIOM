@@ -1,5 +1,5 @@
-# Exact radix-2 convolution over the proven NTT prime 998244353 = 119*2^23+1.
-# Its primitive root is 3. This modulus is an algorithm choice, not a value domain.
+# Exact radix-2 convolution over proven NTT primes 998244353 and 469762049.
+# Both have primitive root 3. Moduli are algorithm choices, not value domains.
 # All modular products below fit a signed 64-bit realization; no wrap is used.
 mod_power(a:N,n:N,p:N) : N !Range !Bound =
   need p>=2 !Range;
@@ -40,12 +40,13 @@ ntt(xs:Seq[I],root:N,p:N,inverse:B) : Seq[I] !Range !Oob !Bound =
 
 # Linear modular convolution, residues in 0..998244352.
 # Unsupported transform lengths are rejected before allocation.
-export ntt_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
+modular_product(xs:Seq[I],ys:Seq[I],p:N) : Seq[I] !Range !Oob !Bound =
   len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false -> (
-    p=998244353;
+    need p==998244353 or p==469762049 !Range;
     count=(len(xs)+len(ys)-1) as N;
+    need count<=8388608 !Range;
     n=shl(1,bitlen((count-1) as N));
-    need n<=8388608 and n>=1 !Range;
+    need n<=8388608 and n>=1 and p>=2 !Range;
     root=mod_power(3,((p-1)//n) as N,p);
     a=ntt([i<len(xs) ? true -> xs[i as N] | false -> 0 | i<-0..n-1],root,p,false);
     b=ntt([i<len(ys) ? true -> ys[i as N] | false -> 0 | i<-0..n-1],root,p,false);
@@ -53,6 +54,23 @@ export ntt_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
     raw=ntt([(a[i as N]*b[i as N])%p | i<-0..n-1],rev,p,true);
     inv=mod_power(n,p-2,p);
     [(raw[i as N]*inv)%p | i<-0..count-1])
+
+# Preserve the original public modular contract.
+export ntt_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  modular_product(xs,ys,998244353)
+
+# Canonical signed CRT representative for the fixed, proven coprime primes.
+# p^-1 mod q = 208783132, M = p*q = 468937312667959297.
+# Normalize both inputs: this is a total residue interpretation for any I.
+export crt_signed_pair(a:I,b:I) : I =
+  p=998244353;
+  q=469762049;
+  product=468937312667959297;
+  lo=a%p;
+  hi=b%q;
+  t=((hi-lo)*208783132)%q;
+  value=lo+p*t;
+  value>product//2 ? true -> value-product | false -> value
 
 # A sufficient coefficient bound from the maximum absolute input coefficients.
 magnitude(x:I) : N !Range =
@@ -69,8 +87,8 @@ direct_product(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
     k-i>=0 and k-i<len(ys) ? true -> s+xs[i as N]*ys[(k-i) as N] | false -> s)
     | k<-0..len(xs)+len(ys)-2]
 
-# Exact signed convolution. A conservative arithmetic crossover avoids tiny NTTs.
-# If the reconstruction certificate does not hold, calculate directly.
+# Exact signed convolution. Select a mathematically sufficient representation
+# and a conservative arithmetic crossover; no approximation or interpreter.
 export integer_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
   len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false -> (
     p=998244353;
@@ -80,14 +98,18 @@ export integer_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
     small=m<q ? true -> m | false -> q;
     a=maxabs(xs);
     b=maxabs(ys);
-    # Check via quotients to avoid forming a potentially huge bound.
     a==0 or b==0 ? true -> [0 as I | i<-0..count-1] | false -> (
       need a>=1 and b>=1 and small>=1 !Range;
-      safe=a<=(p//2)//b//small;
-      count>8388608 or not safe ? true -> direct_product(xs,ys) | false -> (
+      single=a<=(p//2)//b//small;
+      pair=a<=234468656333979648//b//small;
+      count>8388608 or not pair ? true -> direct_product(xs,ys) | false -> (
         n=shl(1,bitlen((count-1) as N));
         need n>=1 !Range;
-        # Conservative operation-count estimate, not hardware-calibrated.
-        m*q<=12*n*bitlen(n) ? true -> direct_product(xs,ys) | false -> (
-          zs=ntt_convolution(xs,ys);
-          [zs[i as N]>p//2 ? true -> zs[i as N]-p | false -> zs[i as N] | i<-0..count-1]))))
+        factor=single ? true -> 12 | false -> 24;
+        m*q<=factor*n*bitlen(n) ? true -> direct_product(xs,ys) | false -> (
+          zs=modular_product(xs,ys,p);
+          single ? true ->
+            [zs[i as N]>p//2 ? true -> zs[i as N]-p | false -> zs[i as N] | i<-0..count-1]
+          | false -> (
+            other=modular_product(xs,ys,469762049);
+            [crt_signed_pair(zs[i as N],other[i as N]) | i<-0..count-1])))))
