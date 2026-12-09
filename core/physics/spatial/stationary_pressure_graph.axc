@@ -1,0 +1,44 @@
+use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_solve)
+
+# Closed stationary-region pressure projection on the same oriented face
+# graph used for material transport. Positive q leaves the face's source.
+# The pressure lattice is chosen so that weight*(p_u-p_v) is in swept
+# volume units. No dense matrix; no independently calculated reverse flux.
+# Caller supplies geometry-derived positive weights and CSR topology.
+# No open boundaries, isolated active rows, moving solid or momentum here.
+# Each face owns exactly two CSR arcs; arc encodes +/- (face index+1).
+pg_map_valid(forward:Seq[I],arc:Seq[I],rev:Seq[I]) : B !Range !Oob =
+  m=len(forward);
+  need len(arc)==2*m and len(rev)==2*m !Range;
+  fold(true,0..m-1,(ok,f)->(
+    k=forward[f as N];
+    k>=0 and k<2*m ? true -> (
+      t=rev[k as N];
+      t>=0 and t<2*m ? true -> ok and arc[k as N]==f+1 and arc[t as N]==0-(f+1) | false -> false
+    ) | false -> false))
+
+pg_outgoing(arc:I,qs:Seq[I]) : I !Range !Oob =
+  arc>0 ? true -> qs[(arc-1) as N] | false -> 0-qs[(0-arc-1) as N]
+
+# Result [status,iterations,max absolute divergence,face sweeps...].
+# Status and precision contract as sparse_graph_solve. On nonzero status,
+# original predicted sweeps are returned; they are NOT admitted for transport.
+# control = [positive direction scale, nonnegative residual tolerance, budget].
+# Even status zero requires exact integer circulation repair (if tolerance>0)
+# and subsequent donor/phase checks. No change to physical state in this call.
+export stationary_pressure_project(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],control:Seq[I]) : Seq[I] !Range !Oob !Div0 !Bound =
+  n=len(initial); m=len(qs);
+  need n>=1 and len(off)==n+1 and len(forward)==m and len(js)==2*m and len(ws)==2*m and len(control)==3 !Range;
+  need off[0]==0 and off[n]==2*m and pg_map_valid(forward,arc,rev) !Range;
+  need fold(true,0..n-1,(ok,i)->ok and off[i as N]>=0 and off[(i+1) as N]>off[i as N] and off[(i+1) as N]<=2*m) !Range;
+  need control[0]>0 and control[1]>=0 and control[2]>=0 !Range;
+  rhs=[fold(0 as I,off[i as N]..off[(i+1) as N]-1,(s,k)->s+pg_outgoing(arc[k as N],qs)) | i<-0..n-1];
+  sol=sparse_graph_solve(off,js,ws,rev,[0 as I | i<-0..n-1],rhs,initial,control[0],control[1],control[2] as N);
+  [j<3 ? true -> sol[j as N] | false -> (
+    f=j-3;
+    sol[0]!=0 ? true -> qs[f as N] | false -> (
+      k=forward[f as N];
+      u=js[rev[k as N] as N]; v=js[k as N];
+      qs[f as N]-ws[k as N]*(sol[(u+3) as N]-sol[(v+3) as N])
+    )
+  ) | j<-0..m+2]

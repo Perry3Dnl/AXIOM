@@ -1,0 +1,22 @@
+use "../stationary_pressure_graph.axc" (stationary_pressure_project)
+
+# A four-cell ring. A single predicted face sweep projects to the unique
+# uniform circulation. The two orientations of each edge share one flux.
+check_stationary_pressure() =
+  off=[v | v<-[0,2,4,6,8]]; js=[v | v<-[1,3,0,2,1,3,2,0]];
+  ws=[1 as I | i<-0..7]; rev=[v | v<-[2,7,0,4,3,6,5,1]];
+  forward=[v | v<-[0,3,5,7]]; arc=[v | v<-[1,-4,-1,2,-2,3,-3,4]];
+  qs=[v | v<-[800,0,0,0]]; initial=[0 as I | i<-0..3];
+  got=stationary_pressure_project(off,js,ws,rev,forward,arc,qs,initial,[v | v<-[100,2,40]]);
+  # Independent divergence measurement, not the solver's reported residual.
+  err=fold(0 as I,0..3,(mx,i)->(
+    d=got[(i+3) as N]-got[((i+3)%4+3) as N];
+    mag=d<0 ? true -> 0-d | false -> d;
+    mag>mx ? true -> mag | false -> mx));
+  near=fold(true,3..6,(ok,j)->ok and got[j as N]>=198 and got[j as N]<=202);
+  quiet=stationary_pressure_project(off,js,ws,rev,forward,arc,[9 as I | i<-0..3],initial,[v | v<-[100,0,0]]);
+  rejected=stationary_pressure_project(off,js,ws,rev,forward,arc,qs,initial,[v | v<-[100,0,0]]);
+  got[0]==0 and err==got[2] and err<=2 and near and quiet[0]==0 and quiet[1]==0 and
+    fold(true,3..6,(ok,j)->ok and quiet[j as N]==9) and rejected[0]==1 and rejected[3]==800 and rejected[4]==0 ? true -> 0 | false -> 1
+
+main = >Out enc(Dec,check_stationary_pressure())

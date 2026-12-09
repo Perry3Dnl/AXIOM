@@ -65,3 +65,24 @@ jobs:
             AXIOM-Droplets.apk
             signing-certificate.txt
           retention-days: 7
+
+  stationary-pressure:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native EAM pressure-to-face integration
+        run: |
+          python3 compiler/axc.py core/physics/spatial/tests/stationary_pressure_graph.axc -o /tmp/stationary-pressure.axiom
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'core/native/arm64')
+          import bytecode_native
+          exe = Path('/tmp/stationary-pressure')
+          exe.write_bytes(bytecode_native.compile_program(Path('/tmp/stationary-pressure.axiom').read_bytes()))
+          exe.chmod(0o755)
+          PY
+          result=$(/tmp/stationary-pressure)
+          echo "stationary pressure check: $result"
+          test "$result" = 0
