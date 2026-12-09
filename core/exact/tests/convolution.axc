@@ -1,0 +1,27 @@
+use "../../../compiler/modules/axiom/convolution.axc" (ntt_convolution,integer_convolution)
+same(xs:Seq[I],ys:Seq[I]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
+reference(xs:Seq[I],ys:Seq[I]) =
+  len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false ->
+    [fold(0 as I,0..len(xs)-1,(s,i)->
+      k-i>=0 and k-i<len(ys) ? true -> s+xs[i as N]*ys[(k-i) as N] | false -> s)
+      | k<-0..len(xs)+len(ys)-2]
+check_modular() =
+  fold(0 as I,0..8,(f,m)->
+    fold(f,0..8,(g,q)->(
+      xs=[(i*7+m)%23-11 | i<-0..m-1];
+      ys=[(i*3+q)%17-8 | i<-0..q-1];
+      ref=reference(xs,ys);
+      want=[v%998244353 | v<-ref];
+      g+(same(ntt_convolution(xs,ys),want) ? true -> 0 | false -> 1))))
+check_signed() =
+  checks=fold(0 as I,0..8,(f,m)->
+    fold(f,0..8,(g,q)->(
+      xs=[((i*7+m)%23-11)*100000 | i<-0..m-1];
+      ys=[(i*3+q)%17-8 | i<-0..q-1];
+      g+(same(integer_convolution(xs,ys),reference(xs,ys)) ? true -> 0 | false -> 1))));
+  a=[(i*7)%23-11 | i<-0..511];
+  b=[(i*3)%17-8 | i<-0..511];
+  # 512*512 exceeds 12*1024*11, so the certified NTT branch is selected.
+  checks+(same(integer_convolution(a,b),reference(a,b)) ? true -> 0 | false -> 1)
+main = >Out enc(Dec,check_modular()+check_signed())
