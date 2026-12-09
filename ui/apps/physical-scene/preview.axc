@@ -11,7 +11,7 @@ ui_touch(x:I,y:I,phase:I) =
         a=native_set(20,(x-586)*2000000//300);
         b=native_set(21,(480-y)*3000000//450);
         c=native_set(22,1); d=native_set(23,1);
-        phase==0 ? true -> aq_pulse(native_get(20),native_get(21)) | false -> 0
+        phase==0 ? true -> aq_pressure_pulse(native_get(20),native_get(21)) | false -> 0
       ) | false -> 0
     ) | false -> (
       phase==1 or phase==3 ? true -> (

@@ -69,6 +69,17 @@ aq_prepare(i:I) =
         ar_read(i,17)<=0 or pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0)))
 aq_add(i:I,k:I,v:I) = ar_write(i,k,ar_read(i,k)+v)
 aq_mark(i:I,v:I) = ar_write(i,8,ar_max(ar_read(i,8),v))
+# The center-to-center jump is not the internal variation of either cell.
+# Estimate each cell's half-width contribution using the actual normal sizes.
+# At a coarse/fine face this avoids assigning the coarse gradient to a tiny leaf.
+aq_width(i:I,axis:I) =
+  axis==0 ? true -> ar_read(i,2)-ar_read(i,1) | false -> ar_read(i,4)-ar_read(i,3)
+aq_internal_jump(i:I,j:I,axis:I,jump:I) =
+  wi=aq_width(i,axis); wj=aq_width(j,axis);
+  jump*wi//(wi+wj)
+aq_mark_face(i:I,j:I,axis:I,jump:I) =
+  a=aq_mark(i,aq_internal_jump(i,j,axis,jump));
+  aq_mark(j,aq_internal_jump(j,i,axis,jump))
 # i -> j face normal is +axis. k is x/y component (0/1).
 # area is face length in um times the fixed extrusion depth of 1 m.
 aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
@@ -77,7 +88,7 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
     impulse=aq_interface_pressure(i,j,axis)*area*dt;
     a=aq_add(i,14+axis,0-impulse); b=aq_add(j,14+axis,impulse);
     variation=pc_abs(pi-pj);
-    c=aq_mark(i,variation); d=aq_mark(j,variation);
+    c=aq_mark_face(i,j,axis,variation);
     ar_set(10,ar_meta(10)+1)
   ) | false -> (
     vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
@@ -85,8 +96,8 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
     a=aq_add(i,16,flux); b=aq_add(j,16,0-flux);
     # Velocity jump is represented by its pressure-equivalent magnitude.
     vjump=pc_abs(vi-vj);
-    c=aq_mark(i,pc_trunc(vjump*ar_read(i,17),1000000));
-    aq_mark(j,pc_trunc(vjump*ar_read(j,17),1000000)))
+    c=aq_mark(i,aq_internal_jump(i,j,axis,pc_trunc(vjump*ar_read(i,17),1000000)));
+    aq_mark(j,aq_internal_jump(j,i,axis,pc_trunc(vjump*ar_read(j,17),1000000))))
 # Bounding-box pruning works on the existing subdivision trees; no dense
 # all-pairs neighbor list, per-frame allocation or second spatial structure.
 aq_stack(k:I,i:I,j:I) =
@@ -223,7 +234,7 @@ aq_adapt(batch:I) =
     merged=fold(0,0..limit-1,(sum,k) -> sum+aq_coarsen(limit-1-k));
     normalize=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,8)<0 ? true -> ar_write(i,8,0-ar_read(i,8)) | false -> 0);
     saved=ar_set(14,merged); accumulated=ar_set(15,ar_meta(15)+merged);
-    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 ? true -> 1 | false -> 0));
+    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>aq_quantum(i) ? true -> 1 | false -> 0));
     counted=ar_set(6,unresolved); ar_count())
 # Touch supplies one external velocity impulse to a localized material region.
 # Refining the source support occurs before applying the impulse. It is an
@@ -237,3 +248,44 @@ aq_pulse(x:I,y:I) =
       i>=0 and ar_count()<ar_cap() and aq_local_dt(i)>=2 ? true -> ar_split(i) | false -> 0));
     i=aq_find(x,y); impulse=ar_read(i,6);
     a=aq_add(i,7,impulse); b=ar_set(3,ar_meta(3)+impulse); 0)
+
+# Symmetric diagnostic pressure source, separate from a directional impulse.
+# A local 100 Pa compression is balanced by a uniform expansion of the
+# remaining same-material reference volume. No net momentum is injected.
+# Source extent is a diagnostic initial condition, not a resolution limit.
+aq_source_refine(x:I,y:I) =
+  fold(1,0..11,(more,k) -> (
+    i=aq_find(x,y);
+    more==1 and i>=0 and ar_count()<ar_cap() and
+      ar_max(aq_width(i,0),aq_width(i,1))>125000 ? true -> ar_split(i) | false -> 0))
+aq_other_volume(source:I) =
+  mat=ar_read(source,5);
+  fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(
+    i!=source and ar_read(i,0)==1 and ar_read(i,5)==mat ? true -> ar_volume(i) | false -> 0))
+aq_source_share(i:I,source:I,total:I,amount:I,prefix:I) =
+  i!=source and ar_read(i,0)==1 and ar_read(i,5)==ar_read(source,5) ? true -> (
+    next=prefix+ar_volume(i);
+    lo=pc_muldiv_floor(prefix,amount,total,100202650);
+    hi=pc_muldiv_floor(next,amount,total,100202650);
+    saved=aq_add(i,12,hi-lo); next
+  ) | false -> prefix
+aq_pressure_pulse(x:I,y:I) =
+  x<0 or x>=2000000 or y<0 or y>=3000000 ? true -> -1 | false -> (
+    refined=aq_source_refine(x,y); source=aq_find(x,y);
+    total=aq_other_volume(source);
+    amount=pc_muldiv_floor(ar_volume(source),100,aq_bulk(source),100202650);
+    total<=0 or amount<=0 ? true -> -1 | false -> (
+      # Validate all proposed compression states before changing physical fields.
+      trial=aq_valid(source,ar_read(source,12)-amount);
+      trial ? true -> (
+        # Conservative upper bound: any recipient receives at most amount.
+        safe=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+(
+          i!=source and ar_read(i,0)==1 and ar_read(i,5)==ar_read(source,5) ? true -> (
+            upper=pc_muldiv_floor(ar_volume(i),amount,total,100202650)+1;
+            aq_valid(i,ar_read(i,12)+upper) ? true -> 0 | false -> 1
+          ) | false -> 0));
+        safe!=0 ? true -> -1 | false -> (
+          a=aq_add(source,12,0-amount);
+          distributed=fold(0,0..ar_meta(4)-1,(prefix,i) -> aq_source_share(i,source,total,amount,prefix));
+          0)
+      ) | false -> -1))

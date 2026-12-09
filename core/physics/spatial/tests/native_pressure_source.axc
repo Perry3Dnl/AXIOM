@@ -1,0 +1,15 @@
+# Verify symmetric source conservation and scale-aware internal face estimate.
+native_test() =
+  init=ar_init(); mass=ar_total_mass();
+  pulse=aq_pressure_pulse(1000000,500000);
+  source=aq_find(1000000,500000);
+  injected=ar_read(source,12)<0 and aq_total(12)==0 and aq_total(7)==0 and aq_total(11)==0;
+  initial=ar_count();
+  progressed=fold(0,0..99,(bad,k) -> (
+    step=aq_step(aq_dt()); changed=aq_adapt(8);
+    bad+(step==0 and aq_total(12)==0 and aq_total(7)+ar_meta(1)==0 and aq_total(11)+ar_meta(2)==0 and ar_total_mass()==mass ? true -> 0 | false -> 1)));
+  reset=ar_init(); a=ar_split(0); b=ar_split(2);
+  # The x-normal width of the unsplit water sibling is 1m; split sibling
+  # is split along x on ties, so its x width is 0.5m.
+  small=aq_internal_jump(4,3,0,3000); large=aq_internal_jump(3,4,0,3000);
+  pulse==0 and injected and initial>2 and progressed==0 and small==1000 and large==2000 ? true -> 0 | false -> 1
