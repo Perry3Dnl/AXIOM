@@ -79,3 +79,62 @@ sv_transport() =
       )
     )
   ) | false -> -1
+
+# Integer circulation repair after pressure projection, before phase geometry.
+# Caller supplies a forest in child-before-parent order. Edge -1 denotes root.
+# Scratch cell slots: 3 order->cell, 4 cell->parent edge, 5 net inflow,
+# 6 staged corrected face flow, 7 processed. No additional buffer allocation.
+# Configure every order entry immediately before each repair; transport clears it.
+sv_repair_order(order:I,cell:I,edge:I) =
+  order>=0 and order<sv_n() and cell>=0 and cell<sv_n() and edge>=-1 and edge<sv_m() ? true -> (
+    a=sv_write(order,3,cell); sv_write(cell,4,edge); 1
+  ) | false -> -1
+sv_abs(v:I) = v<0 ? true -> 0-v | false -> v
+sv_repair_scan(e:I,left:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2);
+  left>=0 and sv_face_valid(i,j,q,0) ? true -> (
+    mag=sv_abs(q);
+    mag<=left ? true -> (
+      a=sv_write(i,5,sv_read(i,5)-q); sv_write(j,5,sv_read(j,5)+q); left-mag
+    ) | false -> -1
+  ) | false -> -1
+sv_repair_child(i:I,j:I,e:I,sign:I,limit:I) =
+  delta=sv_read(i,5); corr=sign*delta; q=sv_face(e,2)+corr;
+  sv_read(j,7)==0 and sv_abs(corr)<=limit and sv_abs(q)<=1000000000000000 ? true -> (
+    a=sv_write(j,5,sv_read(j,5)+delta);
+    b=sv_write(i,6,q); sv_write(i,7,1); 1
+  ) | false -> -4
+sv_repair_visit(k:I,limit:I) =
+  i=sv_read(k,3);
+  i>=0 and i<sv_n() ? true -> (
+    sv_read(i,7)==0 ? true -> (
+      e=sv_read(i,4);
+      e==-1 ? true -> (
+        sv_read(i,5)==0 ? true -> (a=sv_write(i,7,1); 1) | false -> -4
+      ) | false -> (
+        e>=0 and e<sv_m() ? true -> (
+          u=sv_face(e,0); v=sv_face(e,1);
+          u==i ? true -> sv_repair_child(i,v,e,1,limit) | false -> (
+            v==i ? true -> sv_repair_child(i,u,e,-1,limit) | false -> -1)
+        ) | false -> -1)
+    ) | false -> -1
+  ) | false -> -1
+# Success 1: exact zero divergence, phase sweeps cleared for reconstruction.
+# -1 invalid configuration or input budget; -4 correction/forest rejected.
+# No face or material mutation until the entire forest passes. The correction
+# is bounded per edge, not claimed to minimize kinetic energy. Caller must
+# separately certify pressure accuracy and phase/donor feasibility.
+sv_repair_flux(limit:I) =
+  n=sv_n(); m=sv_m();
+  n>=1 and n<=sv_cap() and m>=0 and m<=sv_face_cap() and limit>=0 and limit<=1000000000000000 ? true -> (
+    clear=fold(0,0..n-1,(_,i)->fold(0,5..7,(_,k)->sv_write(i,k,0)));
+    left=fold(1000000000000000,0..m-1,(s,e)->sv_repair_scan(e,s));
+    left<0 ? true -> -1 | false -> (
+      valid=fold(1,0..n-1,(s,k)->s==1 ? true -> sv_repair_visit(k,limit) | false -> s);
+      valid==1 ? true -> (
+        done=fold(0,0..n-1,(_,i)->(
+          e=sv_read(i,4);
+          e>=0 ? true -> native_store(sv_fslot(e,2),sv_read(i,6)) | false -> 0));
+        phases=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,3),0)); 1
+      ) | false -> valid)
+  ) | false -> -1
