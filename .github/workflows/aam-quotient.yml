@@ -6,6 +6,8 @@ on:
       - 'compiler/modules/axiom/polynomial.axc'
       - 'compiler/modules/axiom/recurrence.axc'
       - 'compiler/modules/axiom/structured.axc'
+      - 'compiler/modules/axiom/transforms.axc'
+      - 'core/exact/tests/transforms.axc'
       - 'core/exact/tests/structured.axc'
       - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
@@ -38,6 +40,7 @@ jobs:
           python3 compiler/axc.py --interface axiom.polynomial
           python3 compiler/axc.py --interface axiom.recurrence
           python3 compiler/axc.py --interface axiom.structured
+          python3 compiler/axc.py --interface axiom.transforms
       - name: Verify native capabilities independently
         run: |
           python3 - <<'PY'
@@ -47,7 +50,8 @@ jobs:
           import bytecode_native
           import axfacts
           fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
-                      'structured.axc': ('check_separable','check_kronecker','check_linear')}
+                      'structured.axc': ('check_separable','check_kronecker','check_linear'),
+                      'transforms.axc': ('check_walsh','check_subset','check_xor','check_or')}
           failures = []
           with tempfile.TemporaryDirectory() as d:
               root = Path(d)

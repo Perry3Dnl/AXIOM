@@ -1,0 +1,46 @@
+# Exact integer transforms on a positive power-of-two domain.
+# mode 0: Walsh-Hadamard, 1: subset zeta, 2: subset Mobius.
+# Every stage reads the previous immutable snapshot.
+butterfly(xs:Seq[I],mode:N) : Seq[I] !Range !Oob =
+  n=len(xs);
+  need n>=1 !Range;
+  need band(n,(n-1) as N)==0 !Range;
+  st=fold({h:1 as N,values:[v | v<-xs]},1..bitlen(n)-1,(s,k)->(
+    h=s.h;
+    need h>=1 !Range;
+    next=[band(i as N,h)==0 ? true ->
+      (mode==0 ? true -> s.values[i as N]+s.values[(i+h) as N] | false -> s.values[i as N])
+      | false ->
+      (mode==0 ? true -> s.values[(i-h) as N]-s.values[i as N]
+       | false -> (mode==1 ? true -> s.values[i as N]+s.values[(i-h) as N] | false -> s.values[i as N]-s.values[(i-h) as N]))
+      | i<-0..n-1];
+    {h:h*2,values:next}));
+  st.values
+
+export walsh_hadamard(xs:Seq[I]) : Seq[I] !Range !Oob =
+  butterfly(xs,0)
+
+# Inverse defined only when the exact result has integral components.
+export inverse_walsh_hadamard(xs:Seq[I]) : Seq[I] !Range !Oob =
+  n=len(xs);
+  need n>=1 !Range;
+  ys=butterfly(xs,0);
+  [ (need ys[i as N]%n==0 !Range; ys[i as N]//n) | i<-0..n-1]
+
+export subset_zeta(xs:Seq[I]) : Seq[I] !Range !Oob =
+  butterfly(xs,1)
+
+export subset_mobius(xs:Seq[I]) : Seq[I] !Range !Oob =
+  butterfly(xs,2)
+
+export xor_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
+  need len(xs)==len(ys) !Range;
+  a=butterfly(xs,0);
+  b=butterfly(ys,0);
+  inverse_walsh_hadamard([a[i as N]*b[i as N] | i<-0..len(xs)-1])
+
+export or_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
+  need len(xs)==len(ys) !Range;
+  a=butterfly(xs,1);
+  b=butterfly(ys,1);
+  butterfly([a[i as N]*b[i as N] | i<-0..len(xs)-1],2)
