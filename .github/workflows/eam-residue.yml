@@ -1,0 +1,44 @@
+name: EAM certified residue arithmetic
+on:
+  pull_request:
+    paths:
+      - 'compiler/modules/axiom/residue.axc'
+      - 'core/exact/tests/residue.axc'
+      - '.github/workflows/eam-residue.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public contracts
+        run: python3 compiler/axc.py --interface axiom.residue
+      - name: Native residue arithmetic and capacity checks
+        run: |
+          python3 - <<'PY'
+          import sys, subprocess, tempfile
+          from pathlib import Path
+          sys.path.insert(0,'core/native/arm64')
+          import bytecode_native
+          body=Path('core/exact/tests/residue.axc').read_text().replace('../../../compiler/modules/',str(Path('compiler/modules').resolve())+'/').rsplit('main =',1)[0]
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d)
+              cases=[(name+'()',0) for name in ('check_chain','check_wide','check_boundaries')]
+              cases += [('residue_decode(residue_mul(residue_encode(20000,20000),residue_encode(30000,30000)))',1),
+                        ('residue_decode(residue_add(residue_encode(1,1),residue_encode(2,500000000)))',1),
+                        ('residue_decode(residue_encode(2,1))',1)]
+              for expr,expected in cases:
+                  src=root/'p.axc'
+                  bc=root/'p.axiom'
+                  exe=root/'p'
+                  src.write_text(body+f'main = >Out enc(Dec,{expr})\n')
+                  subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(bc)],check=True)
+                  exe.write_bytes(bytecode_native.compile_program(bc.read_bytes()))
+                  exe.chmod(0o755)
+                  result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=60)
+                  assert result.returncode==expected,(expr,result.returncode,result.stdout,result.stderr)
+                  if expected==0: assert result.stdout.strip()=='0',(expr,result.stdout)
+                  print('PASS',expr,flush=True)
+          PY
