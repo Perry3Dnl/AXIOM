@@ -29,4 +29,15 @@ check_sparse_contract() =
   rest[0]==0 and rest[1]==0 and rest[2]==0 and rest[3]==7 and rest[4]==7 and
     noiter[0]==1 and noiter[2]==1 and impossible[0]==2 and impossible[2]==1 ? true -> 0 | false -> 1
 
-main = >Out enc(Dec,check_sparse_apply()+check_sparse_solve()+check_sparse_contract())
+# Native regression: the same public function receives literal, generated,
+# and empty sequences. A constructed table must not be reinterpreted as a
+# prefix list, and a literal table must preserve both values and length.
+sequence_checksum(xs:Seq[I]) =
+  fold(len(xs) as I,0..len(xs)-1,(s,i)->s+(i+1)*xs[i as N])
+check_mixed_native_sequences() =
+  a=sequence_checksum([7,-3,9]);
+  b=sequence_checksum([i*i-3 | i<-0..4]);
+  c=sequence_checksum([]);
+  a==31 and b==90 and c==0 ? true -> 0 | false -> 1
+
+main = >Out enc(Dec,check_sparse_apply()+check_sparse_solve()+check_sparse_contract()+check_mixed_native_sequences())
