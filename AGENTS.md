@@ -32,3 +32,7 @@ compiler, backend, library, application and test. Read this before development.
 ## Built-in namespace
 
 New official AXIOM framework libraries and themes use `axiom.*` names. Existing bundled namespaces must be migrated with their consumers, identity pins and tests; do not silently alias them or rename external application identifiers. The standard UI theme is `axiom.theme`.
+
+## Public core capability boundary
+
+Follow [external module integration](docs/EXTERNAL_MODULE_INTEGRATION.md). Publish reusable core behavior through ordinary pinned modules with checked public contracts. First-party and third-party integrations use the same interfaces; keep framework-specific adaptation outside core. Extend generic capabilities only where existing methods are insufficient. Preserve native execution, exact semantics, ownership and declared authority. Flutter is an optional ecosystem module, not a platform layer or compiler target. Module privacy alone is not a sandbox for foreign native code.
