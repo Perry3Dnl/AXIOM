@@ -69,6 +69,7 @@ class Parser:
         except CompileError as e: raise CompileError(label + str(e))
         self.i = 0
         self.no_colon = 0          # inside record literals ':' separates fields
+        self.artifacts = []        # (relative path, full SHA-256, source position)
         self.uses = []             # (path, pinned identity or None, [(name, local name, pos)], pos, token index of path)
         self.exports = set()       # exported definition and type names
         self.headers = []          # Header, in source order (modules v2: alias => full.name#pin @E)
@@ -137,6 +138,16 @@ class Parser:
         while self.peek()[0] != 'eof':
             if self.at_header():
                 self.header(bool(defs or types)); continue
+            # Artifact declarations are module metadata, never executable code.
+            if self.peek()[:2] == ('name', 'artifact') and self.peek(1)[0] == 'text':
+                token = self.take(kind='name')
+                if defs or types: self.err("artifact declarations go before definitions", token)
+                path = self.take(kind='text')
+                digest = self.take(kind='text')
+                if not re.fullmatch(r'[0-9a-f]{64}', digest[1]):
+                    self.err("artifact requires a full lowercase SHA-256 digest", digest)
+                self.artifacts.append((path[1], digest[1], token[2]))
+                continue
             # module forms; 'use' and 'export' are words only in these positions, never reserved
             if self.peek()[:2] == ('name', 'use') and self.peek(1)[0] == 'text':
                 self.use(); continue

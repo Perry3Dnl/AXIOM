@@ -2065,6 +2065,7 @@ class Compiler:
             lines.append(f"  header {header_line(self.fullname.split('.')[-1], self.fullname, self.root.ident[:PIN_SHOWN], ())}"
                          + (f"   (add the effects of the exports you use: {' '.join(sorted(effects))})" if effects else ''))
         for p, ident in self.root.uses: lines.append(f"  uses {p}  {ident}")
+        for path, digest in sorted(self.root.artifacts.items()): lines.append(f"  artifact {path}  sha256 {digest}")
         for d in self.root.defs:
             if not d.export: continue
             sp, pts = self.spec(d.name, [self.tyann(t, pp) for _, t, pp in d.params], d.pos)

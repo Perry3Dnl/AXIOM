@@ -94,7 +94,7 @@ class Framework:
 APP='''
 ui_init() @Place = device_place_on(1)
 ui_touch(x:I,y:I) @Place = device_place_on(0)
-ui_frame() @Place =
+ui_frame() @Place >AppState =
   a = fold(0,0..5,(_,i) -> native_set(i,device_place(i)));
   fold(0,0..2,(_,i) -> native_set(6+i,device_place_state(i)))
 '''
@@ -108,7 +108,7 @@ class PlaceTests(unittest.TestCase):
         m.clock+=int(seconds*1e9); m.call("frame_callback",m.clock); self.assertFalse(m.fault); self.assertEqual(f.frames,0)
 
     def test_effect_and_manifest(self):
-        p=ScalarCompiler(A64(),APP); p.compile(); self.assertEqual(p.uses,frozenset({"@Place"}))
+        p=ScalarCompiler(A64(),APP); p.compile(); self.assertEqual(p.uses,frozenset({"@Place",">AppState"}))
         text=manifest(p.uses,"a.b","T")
         for perm in pl.PERMISSIONS: self.assertIn('<uses-permission android:name="%s"/>'%perm,text)
         self.assertNotIn("uses-permission",manifest(frozenset({"@Sensor"}),"a.b","T"))

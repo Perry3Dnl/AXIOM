@@ -227,5 +227,38 @@ for public_name, member, args, effect in (
     result, _ = build(fixture)
     check(fullname + ' third-party effect cannot be hidden', result.returncode == 1, result.stderr)
 
+# Artifact declarations bind bytes to existing module pins; no foreign code is loaded.
+import hashlib
+payload = b'fixture native artifact bytes'
+digest = hashlib.sha256(payload).hexdigest()
+d = tree({'lib/acme/artifact.axc': f'artifact "native.bin" "{digest}"\nexport answer():I=42\n'})
+artifact = os.path.join(d, 'lib', 'acme', 'native.bin')
+with open(artifact, 'wb') as f: f.write(payload)
+roots = f'--path={os.path.join(d, "lib")}'
+info = axc_run('--interface', 'acme.artifact', roots)
+check('artifact digest verified and discoverable', info.returncode == 0 and digest in info.stdout, info.stderr)
+if info.returncode == 0:
+    pin = info.stdout.splitlines()[0].split()[-1]
+    tree({'p.axc': f'a => acme.artifact#{pin}\nmain = a.answer()\n'}, d)
+    result, _ = build(d)
+    check('artifact module compiles with ordinary pin', result.returncode == 0, result.stderr)
+    with open(artifact, 'wb') as f: f.write(payload+b'changed')
+    result, _ = build(d)
+    check('artifact substitution rejected before compilation', result.returncode == 1 and 'artifact digest mismatch' in result.stderr, result.stderr)
+    new_digest = hashlib.sha256(payload+b'changed').hexdigest()
+    tree({'lib/acme/artifact.axc': f'artifact "native.bin" "{new_digest}"\nexport answer():I=42\n'}, d)
+    result, _ = build(d)
+    check('new artifact digest invalidates old module pin', result.returncode == 1 and 'not the module that was pinned' in result.stderr, result.stderr)
+    os.remove(artifact)
+    result, _ = build(d)
+    check('missing artifact rejected', result.returncode == 1 and 'cannot read artifact' in result.stderr, result.stderr)
+for path in ('../outside.bin', '/absolute.bin', 'a//b.bin', 'C:/native.bin'):
+    tree({'lib/acme/artifact.axc': f'artifact "{path}" "{digest}"\nexport answer():I=42\n'}, d)
+    result = axc_run('--interface', 'acme.artifact', roots)
+    check('unsafe artifact path rejected: '+path, result.returncode == 1 and 'portable module-relative' in result.stderr, result.stderr)
+tree({'lib/acme/artifact.axc': 'artifact "native.bin" "abcd"\nexport answer():I=42\n'}, d)
+result = axc_run('--interface', 'acme.artifact', roots)
+check('short artifact digest rejected', result.returncode == 1 and 'full lowercase SHA-256' in result.stderr, result.stderr)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
