@@ -1,4 +1,6 @@
-# AXIOM development rules
+# EXONOMS development rules
+
+Owner-approved identity (2026-12-08): EXONOMS is the project name; EAM is EXONOMS Adaptive Mathematics (formerly AAM). Existing AXIOM/AAM identifiers, namespaces, file paths and commands remain valid. Use EXONOMS/EAM in new project-facing prose and migrate technical identifiers only with their consumers and verification during substantive development. No bulk rename or repository recreation is required.
 
 Owner-adopted, effective 2026-12-08. Applies to every directory, agent, model,
 compiler, backend, library, application and test. Read this before development.
@@ -30,3 +32,7 @@ compiler, backend, library, application and test. Read this before development.
 ## Built-in namespace
 
 New official AXIOM framework libraries and themes use `axiom.*` names. Existing bundled namespaces must be migrated with their consumers, identity pins and tests; do not silently alias them or rename external application identifiers. The standard UI theme is `axiom.theme`.
+
+## Public core capability boundary
+
+Follow [external module integration](docs/EXTERNAL_MODULE_INTEGRATION.md). Publish reusable core behavior through ordinary pinned modules with checked public contracts. First-party and third-party integrations use the same interfaces; keep framework-specific adaptation outside core. Extend generic capabilities only where existing methods are insufficient. Preserve native execution, exact semantics, ownership and declared authority. Flutter is an optional ecosystem module, not a platform layer or compiler target. Module privacy alone is not a sandbox for foreign native code.

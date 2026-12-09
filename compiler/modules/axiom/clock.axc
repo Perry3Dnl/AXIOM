@@ -1,0 +1,6 @@
+# Public core capability boundary. Existing registered native calls; no new runtime.
+# See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
+# No inputs; returns monotonic clock milliseconds, not a pure constant.
+export milliseconds() : I !Range @Clock = native_ms()
+# No inputs; returns monotonic clock microseconds, not a pure constant.
+export microseconds() : I !Range @Clock = native_us()

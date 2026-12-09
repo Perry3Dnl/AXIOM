@@ -1,0 +1,28 @@
+name: AXIOM benchmark matrix
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/benchmark-matrix.yml'
+      - 'benchmarks/segmented-sieve/direct_arm64.py'
+      - 'benchmarks/nqueens/**'
+permissions:
+  contents: read
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prime count three-way comparison
+        shell: bash
+        run: python3 benchmarks/segmented-sieve/direct_arm64.py --matrix --runs 3 1000000 10000000 100000000 10000000000 | tee prime-matrix.jsonl
+      - name: N-Queens three-way comparison
+        shell: bash
+        run: python3 benchmarks/nqueens/direct_arm64.py --matrix --runs 3 4 8 12 17 | tee queens-matrix.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-matrix
+          path: |
+            prime-matrix.jsonl
+            queens-matrix.jsonl

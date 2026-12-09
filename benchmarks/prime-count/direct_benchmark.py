@@ -50,4 +50,71 @@ def main():
                     a,b=(statistics.median(samples[k])/1e6 for k in ("direct","C"))
                     print(json.dumps({"variant":variant,"n":n,"count":int(want),"direct_ms":a,"c_ms":b,"direct_over_c":a/b,"wide_ms":statistics.median(samples["wide"])/1e6,"tight_ms":statistics.median(samples["tight"])/1e6,"vector_ms":statistics.median(samples["vector"])/1e6,"scalar_ms":statistics.median(samples["scalar"])/1e6,"baseline_ms":statistics.median(samples["baseline"])/1e6,"speedup":statistics.median(samples["baseline"])/1e6/a,"compile_ms":compile_ns/1e6,"samples_ns":samples}),flush=True)
                 else:print(f"PASS {variant} {n} -> {want}",flush=True)
-if __name__=="__main__":main()
+def eam_matrix():
+    """Compare the same prime count via dense odd, segmented bit, or shared EAM.
+    Each group has its own matched C executable/arguments; no cross-worker reuse.
+    """
+    import bytecode_native
+    repo = HERE.parents[1]
+    module = repo / "compiler/modules/axiom/number_theory.axc"
+    segmented = repo / "benchmarks/segmented-sieve"
+    cases = (("odd", 10**7, 664579), ("bits", 10**8, 5761455),
+             ("bits", 10**10, 455052511))
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        empty = root / "empty"; empty.mkdir()
+        env = dict(os.environ, PATH=str(empty))
+        refs = {}
+        for kind, path in (("odd", HERE), ("bits", segmented)):
+            ref = root / ("c-" + kind)
+            subprocess.run(["cc", "-O3", "-march=native", "-std=c11",
+                            str(path / "reference.c"), "-o", str(ref)], check=True)
+            refs[kind] = ref
+
+        def checked_code(program, name):
+            src = root / (name + ".axc")
+            bc = root / (name + ".axiom")
+            src.write_text(program)
+            subprocess.run([sys.executable, str(repo / "compiler/axc.py"),
+                            str(src), "-o", str(bc)], check=True)
+            return bc.read_bytes()
+
+        for kind, n, expected in cases:
+            if kind == "odd":
+                program = (HERE / "solver.axc").read_text() + f"\nmain = >Out enc(Dec, odd({n}))\n"
+                checked_code(program, "ordinary")
+                image = CollectionNative(program).build().image
+                reference = [str(refs[kind]), "odd", str(n)]
+            else:
+                program = (segmented / "solver.axc").read_text() + f"\nmain = >Out enc(Dec, segbits({n},512))\n"
+                image = bytecode_native.compile_program(checked_code(program, "ordinary"))
+                reference = [str(refs[kind]), "bits", str(n), "512"]
+            ordinary = root / "ordinary"
+            ordinary.write_bytes(image); ordinary.chmod(0o755)
+            eam = root / "eam"
+            program = f'use "{module}" (prime_count)\nmain = >Out enc(Dec, prime_count({n}))\n'
+            eam.write_bytes(bytecode_native.compile_program(checked_code(program, "adaptive")))
+            eam.chmod(0o755)
+            commands = {"EXONOMS": [str(ordinary)], "C": reference, "EAM": [str(eam)]}
+            names = list(commands)
+            samples = {name: [] for name in names}
+            for i in range(-1, 3):
+                for name in names[i%3:] + names[:i%3]:
+                    t = time.perf_counter_ns()
+                    p = subprocess.run(commands[name], capture_output=True, text=True,
+                                       env=env, timeout=600)
+                    ms = (time.perf_counter_ns()-t)/1e6
+                    assert p.returncode == 0 and p.stdout.strip() == str(expected), (kind,n,name,p.returncode,p.stdout,p.stderr)
+                    if i >= 0:
+                        samples[name].append(ms)
+            print(json.dumps({"workload": "prime_count", "reference": kind,
+                              "reference_window_bytes": 4096 if kind == "bits" else None,
+                              "n": n, "result": expected, "runs": 3,
+                              "method": "same native ARM64 worker; one warmup, rotating order; EAM quotient algorithm; startup and output included",
+                              "best_ms": {k:min(v) for k,v in samples.items()},
+                              "median_ms": {k:statistics.median(v) for k,v in samples.items()},
+                              "samples_ms": samples}), flush=True)
+
+if __name__=="__main__":
+    if sys.argv[1:] == ["--eam-matrix"]: eam_matrix()
+    else: main()

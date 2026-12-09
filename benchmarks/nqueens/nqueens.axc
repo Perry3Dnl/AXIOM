@@ -66,6 +66,27 @@ nqc(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
       {free: free, total: 0}, rest + 1);
     s.total)
 
+# Exact two-row completion: each candidate leaves at most one unused column.
+# Call only when exactly two rows and two columns remain.
+nqtailchoice(mask:N,left:N,down:N,right:N,b:N) : N =
+  b == 0 ? true -> 0 | false -> (
+    band(mask, 0 - 1 - bor(bor(band(mask, shl(bor(left,b),1)),bor(down,b)),shr(bor(right,b),1))) == 0 ? true -> 0 | false -> 1)
+
+nqc_aam(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
+  free0 = band(mask, 0 - 1 - bor(bor(left, down), right));
+  rest == 0 ? true -> (free0 == 0 ? true -> 0 | false -> 1)
+  | false -> (
+    free = rest > k1 ? true -> band(free0, 0 - 3) | false -> free0;
+    rest == 1 ? true -> (
+      b = band(free, 0-free);
+      nqtailchoice(mask,left,down,right,b) + nqtailchoice(mask,left,down,right,band(free,free-1))) | false -> (
+    s = until(x -> x.free == 0,
+      x -> (b = band(x.free, 0 - x.free);
+        {free: band(x.free, x.free - 1),
+         total: x.total + nqc_aam(mask, k1, rest - 1, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))}),
+      {free: free, total: 0}, rest + 1);
+    s.total))
+
 # The board: the queen's bit of each row so far, a sequence that grows by one row per level
 # (board ++ [b]). Native code keeps it in place, like a C array, see docs/NATIVE.md.
 # The column of the queen in row y.
@@ -138,7 +159,7 @@ nqkth(m:N, k:N) : N =
 nqtasks(n:N) : N = n < 4 ? true -> 0 | false -> (n - 3 + (n - 1) // 2) * n
 
 # The solutions counted by task t (each weighted by its class size).
-nqtask(n:N, t:N) : N =
+nqtask_mode(n:N, t:N, adaptive:B) : N =
   need n >= 4 !Range;
   need n <= 24 !Range;
   first = t // n;
@@ -158,7 +179,7 @@ nqtask(n:N, t:N) : N =
     | false -> (
       need top >= 3 !Range;
       need b1 <= top !Range;
-      8 * nqc(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1))))
+      8 * (adaptive ? true -> nqc_aam(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1)) | false -> nqc(mask, top - b1, top - 3, band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1)))))
   | false -> (
     need first + 4 >= n !Range;
     need first + 4 <= n + top !Range;
@@ -180,6 +201,11 @@ nqtask(n:N, t:N) : N =
         need top >= 2 !Range;
         nqs(mask, side, last, b2, b1, top, top - 2,
             band(mask, shl(bor(left, b), 1)), bor(down, b), shr(bor(right, b), 1), [bit, b]))))
+
+nqtask(n:N,t:N) : N = nqtask_mode(n,t,false)
+
+nqsym_aam(n:N) : N =
+  n < 4 ? true -> nqsym(n) | false -> fold(0,0..nqtasks(n)-1,(s,t)->s+nqtask_mode(n,t,true))
 
 nqsym(n:N) : N =
   n < 4 ? true -> (n == 1 ? true -> 1 | false -> 0)

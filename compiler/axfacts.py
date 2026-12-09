@@ -351,9 +351,16 @@ def seq_classes(f, force=None):
                 tag[r] = 'stk'
         elif n == 'SEQ':
             tag.setdefault(r, 'empty')
+    # A literal-only list class can use a table instead of a prefix
+    # sequence, when a whole-program native caller needs the same borrowed
+    # representation as a dynamically constructed table. CAT classes must
+    # retain their prefix length; never reinterpret an actual range.
+    cats = {find(a[0]) for at, e, a in f.ins if e['name'] == 'CAT'}
+    f.seq_literal_classes = {r for r, t in tag.items() if t == 'stk' and r not in cats}
     for r, t in list(tag.items()):
-        if t == 'empty' and force and (f.index, r) in force:
-            tag[r] = force[(f.index, r)]
+        selected = (force or {}).get((f.index, r))
+        if selected and (t == 'empty' or (selected == 'tab' and r in f.seq_literal_classes)):
+            tag[r] = selected
     f.seqroot = {r: find(r) for r in list(parent)}
     return {r: tag[find(r)] for r in parent if find(r) in tag} | \
         {a[0]: tag[find(a[0])] for at, e, a in f.ins if e['name'] == 'SEQ' and find(a[0]) in tag}
@@ -397,14 +404,22 @@ def table_origins(f):
 
 
 class Analysis:
-    def __init__(self, funcs, consts):
+    def __init__(self, funcs, consts, borrowable_literals=False):
         self.funcs, self.consts = funcs, consts
+        self.borrowable_literals = borrowable_literals
         self.by_index = {f.index: f for f in funcs}
         self.force = {}                 # empty classes that are built lists (seq_classes)
         self.want = {}                  # ('param', g, p) | ('ret', f) | ('reg', f, root): kind met by an empty list
 
     def meets_empty(self, a, b):
-        """The built list kind an empty list (RNG) meets in a join of a and b, or None."""
+        """Request a concrete allocation representation for conflicting sequence origins.
+        Only whole-program native lowering may promote literal lists to tables.
+        The final analysis still requires identical concrete kinds at every join."""
+        if self.borrowable_literals and (
+                (a == STK and b in (TAB, SEQK)) or
+                (b == STK and a in (TAB, SEQK)) or
+                (a == RNG and b == SEQK) or (b == RNG and a == SEQK)):
+            return 'tab'
         if RNG in (a, b):
             o = b if a == RNG else a
             if o in (STK, TAB):
@@ -510,8 +525,11 @@ class Analysis:
                 continue
             for r in regs:
                 cls = getattr(f, 'seqcls', {}).get(r)
-                if cls == 'empty':
-                    key = (f.index, f.seqroot.get(r, r))
+                root = f.seqroot.get(r, r)
+                literal = (self.borrowable_literals and kd == 'tab'
+                           and cls == 'stk' and root in f.seq_literal_classes)
+                if cls == 'empty' or literal:
+                    key = (f.index, root)
                     if key not in self.force:
                         new[key] = kd
                 if r < f.nparams:
@@ -561,7 +579,7 @@ class Analysis:
                 f.ret = I               # never returns normally: any kind will do
             bad = [p for p, k in enumerate(f.params) if not concrete(k)]
             if bad:
-                self.reject(f, f'parameter {bad[0]} has no single kind')
+                self.reject(f, f'parameter {bad[0]} has no single kind ({show(f.params[bad[0]])})')
             elif not concrete(f.ret):
                 self.reject(f, 'the result has no single kind')
         changed = True

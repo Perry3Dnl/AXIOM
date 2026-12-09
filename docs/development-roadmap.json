@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
@@ -167,6 +167,170 @@
           "status": "planned",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "integration",
+      "title": "Public core capabilities and external modules",
+      "issue": null,
+      "objectives": [
+        {
+          "id": "integration.001",
+          "title": "Public core capability modules",
+          "status": "in development",
+          "acceptance": "Publish reusable checked core methods through ordinary pinned modules; first-party and third-party consumers use the same public contracts.",
+          "dependencies": [
+            "language.007",
+            "core.005"
+          ],
+          "evidence": [
+            "First four public modules and 23 methods committed for review; dedicated verification pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/187"
+          ]
+        },
+        {
+          "id": "integration.002",
+          "title": "Public interface discovery and contracts",
+          "status": "planned",
+          "acceptance": "Expose domains, failures, effects, precision, ownership and resource rules through existing compiler discovery; keep the registry authoritative.",
+          "dependencies": [
+            "integration.001",
+            "tools.001",
+            "language.003"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.003",
+          "title": "Native lowering of module-qualified methods",
+          "status": "in development",
+          "acceptance": "Compile imported public methods to native instructions or direct native calls on supported targets, retaining unused-code elimination and explicit unsupported-target diagnostics.",
+          "dependencies": [
+            "integration.001",
+            "compiler.004",
+            "core.006"
+          ],
+          "evidence": [
+            "Shared compiler resolves modules; direct scalar native lowering still rejects them. Native coverage is a development objective.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/eabbfc8d6ce762742f7beb634a93d21be2d3992d/core/native/android/direct.py"
+          ]
+        },
+        {
+          "id": "integration.004",
+          "title": "External artifact identity and dependency resolution",
+          "status": "research",
+          "acceptance": "Bind reviewed external artifacts and transitive dependencies to module identity; reject substitutions and resolve target realizations at build time.",
+          "dependencies": [
+            "language.007",
+            "security.004"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.005",
+          "title": "Generic external function connections",
+          "status": "planned",
+          "acceptance": "Connect typed module exports to external native implementations with explicit ABI, value conversion, precision and failure contracts; no framework-specific compiler path.",
+          "dependencies": [
+            "integration.003",
+            "integration.004",
+            "compiler.008"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.006",
+          "title": "Bidirectional events and callbacks",
+          "status": "planned",
+          "acceptance": "Provide reusable event and callback connections with ordering, thread affinity, reentrancy, lifetime and cancellation contracts.",
+          "dependencies": [
+            "integration.005",
+            "language.005"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.007",
+          "title": "External resource lifecycle and ownership",
+          "status": "planned",
+          "acceptance": "Expose controlled resource acquisition, borrowing, transfer and deterministic release without exposing allocator internals.",
+          "dependencies": [
+            "integration.005",
+            "memory.001",
+            "memory.002"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.008",
+          "title": "Shared buffers and graphics resources",
+          "status": "research",
+          "acceptance": "Enable safe zero-copy sharing where feasible, with explicit layout, ownership, synchronization and fallback copy contracts; preserve EXONOMS mathematical representations.",
+          "dependencies": [
+            "integration.007",
+            "memory.007"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.009",
+          "title": "External authority and failure boundaries",
+          "status": "planned",
+          "acceptance": "Enforce declared authority and failure mapping; define native dependency trust and isolation requirements rather than treating module visibility as a sandbox.",
+          "dependencies": [
+            "integration.005",
+            "security.001",
+            "security.006"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.010",
+          "title": "External package build integration",
+          "status": "planned",
+          "acceptance": "Resolve and package only required external components using the existing platform and build architecture; keep dependencies optional and reproducible.",
+          "dependencies": [
+            "integration.004",
+            "integration.005"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.011",
+          "title": "Third-party module authoring and verification",
+          "status": "planned",
+          "acceptance": "Demonstrate independent module authors consuming public capabilities with pin, contract, rejection, native correctness and resource tests.",
+          "dependencies": [
+            "integration.002",
+            "integration.003",
+            "integration.009",
+            "integration.010"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.012",
+          "title": "Flutter ecosystem module",
+          "status": "planned",
+          "acceptance": "Integrate Flutter as an optional graphical ecosystem module through generic public connections; validate an EXONOMS-authored application without replacing EXONOMS UI or platform architecture.",
+          "dependencies": [
+            "integration.006",
+            "integration.008",
+            "integration.011"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "integration.013",
+          "title": "Cross-ecosystem reuse validation",
+          "status": "planned",
+          "acceptance": "Demonstrate the same generic connections with a second independent external library; compare integration effort, execution cost and memory behavior without framework-specific core changes.",
+          "dependencies": [
+            "integration.011",
+            "integration.012"
+          ],
           "evidence": []
         }
       ]
@@ -443,7 +607,7 @@
     },
     {
       "id": "aam.types",
-      "title": "AAM / Numerical types and precision",
+      "title": "EAM / Numerical types and precision",
       "issue": 154,
       "objectives": [
         {
@@ -613,7 +777,7 @@
     },
     {
       "id": "aam.kernels",
-      "title": "AAM / Arithmetic kernels",
+      "title": "EAM / Arithmetic kernels",
       "issue": 154,
       "objectives": [
         {
@@ -659,10 +823,12 @@
         {
           "id": "aam.kernels.006",
           "title": "Exact convolution",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 163 differential convolution cases passed at 91ff8f0, including adaptive NTT selection at 512x512: https://github.com/Perry3Dnl/AXIOM/actions/runs/48274680327; merged PR #194. Single proven modulus; multi-modulus reconstruction and resource/crossover measurements pending."
+          ]
         },
         {
           "id": "aam.kernels.007",
@@ -759,7 +925,7 @@
     },
     {
       "id": "aam.quantum",
-      "title": "AAM / Quantum-inspired classical mathematics",
+      "title": "EAM / Quantum-inspired classical mathematics",
       "issue": 154,
       "objectives": [
         {
@@ -893,7 +1059,7 @@
     },
     {
       "id": "aam.matrix",
-      "title": "AAM / Matrix and tensor mathematics",
+      "title": "EAM / Matrix and tensor mathematics",
       "issue": 154,
       "objectives": [
         {
@@ -1036,7 +1202,7 @@
     },
     {
       "id": "aam.symbolic",
-      "title": "AAM / Symbolic optimization",
+      "title": "EAM / Symbolic optimization",
       "issue": 149,
       "objectives": [
         {
@@ -1179,7 +1345,7 @@
     },
     {
       "id": "aam.science",
-      "title": "AAM / Scientific and physical mathematics",
+      "title": "EAM / Scientific and physical mathematics",
       "issue": 154,
       "objectives": [
         {
@@ -1322,7 +1488,7 @@
     },
     {
       "id": "aam.ai",
-      "title": "AAM / AI and probability",
+      "title": "EAM / AI and probability",
       "issue": 154,
       "objectives": [
         {
@@ -1449,7 +1615,7 @@
     },
     {
       "id": "aam.storage",
-      "title": "AAM / Adaptive mathematical storage",
+      "title": "EAM / Adaptive mathematical storage",
       "issue": 154,
       "objectives": [
         {
@@ -1597,7 +1763,7 @@
     },
     {
       "id": "aam.incremental",
-      "title": "AAM / Dependency-aware computation",
+      "title": "EAM / Dependency-aware computation",
       "issue": 154,
       "objectives": [
         {
@@ -1700,7 +1866,7 @@
     },
     {
       "id": "aam.synthesis",
-      "title": "AAM / Algorithm synthesis",
+      "title": "EAM / Algorithm synthesis",
       "issue": 154,
       "objectives": [
         {
@@ -1796,7 +1962,7 @@
     },
     {
       "id": "aam.cost",
-      "title": "AAM / Execution cost and autotuning",
+      "title": "EAM / Execution cost and autotuning",
       "issue": 154,
       "objectives": [
         {
@@ -1932,7 +2098,7 @@
     },
     {
       "id": "aam.verify",
-      "title": "AAM / Formal equivalence and verification",
+      "title": "EAM / Formal equivalence and verification",
       "issue": 153,
       "objectives": [
         {
@@ -3057,6 +3223,1060 @@
           "evidence": [
             "Evidence-linked repository documentation and benchmark records exist.",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aam.reduction",
+      "title": "EAM / Advanced calculation reduction",
+      "issue": 154,
+      "objectives": [
+        {
+          "id": "aam.reduction.001",
+          "title": "Generalized polynomial summation",
+          "status": "implemented",
+          "acceptance": "Compute finite polynomial sums exactly without iterating over the summation domain; compare signed coefficients and boundaries with independent direct sums.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 289 signed cubic comparisons plus empty and large-count identities. Wider degree/native arithmetic resource coverage pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.002",
+          "title": "Automatic telescoping",
+          "status": "research",
+          "acceptance": "Derive and verify telescoping certificates; reject unsupported domains and preserve singularities and failures.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.003",
+          "title": "Symbolic summation",
+          "status": "research",
+          "acceptance": "Select proven finite symbolic summation identities; verify exact results and domain conditions.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.004",
+          "title": "Rational function reduction",
+          "status": "research",
+          "acceptance": "Reduce rational expressions while preserving poles, domain restrictions and exact equivalence.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.005",
+          "title": "Generating function evaluation",
+          "status": "research",
+          "acceptance": "Evaluate or extract coefficients using certified formal-series identities with bounded resource use.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.006",
+          "title": "Exact combinatorial identities",
+          "status": "research",
+          "acceptance": "Select proven counting identities and compare exact results against independent enumeration on small domains.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.007",
+          "title": "Recurrence acceleration",
+          "status": "implemented",
+          "acceptance": "Accelerate eligible recurrence evaluation without visiting all intermediate states; verify against direct iteration.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 105 affine recurrence comparisons and one billion-step translation. General linear recurrences remain separate."
+          ]
+        },
+        {
+          "id": "aam.reduction.008",
+          "title": "Linear recurrence decomposition",
+          "status": "implemented",
+          "acceptance": "Use exact characteristic or composition methods, checking initial conditions and degenerate cases.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 260 direct recurrence comparisons plus Fibonacci and billion-index constant identity; resource and wider native coverage pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.009",
+          "title": "Quotient-grouped calculations",
+          "status": "research",
+          "acceptance": "Extend the existing exact quotient-grouped prime-count method to reusable eligible reductions; demonstrate independent exact results and native cost.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.010",
+          "title": "Automatic analytical method selection",
+          "status": "research",
+          "acceptance": "Select analytical methods only with proven equivalence and favorable total cost; preserve effects, failures and budgets.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.011",
+          "title": "Separable mathematical expressions",
+          "status": "implemented",
+          "acceptance": "Detect or accept exact separable factors; verify contraction without unnecessary dense materialization.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 125 separable factor shapes compared with dense evaluation; automatic factor discovery pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.012",
+          "title": "Polynomial matrix operators",
+          "status": "implemented",
+          "acceptance": "Apply polynomial matrix operators through shared moments; verify arbitrary finite degrees, rectangular domains and signed exact values.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 81 rectangular signed cubic matrix comparisons; arbitrary-degree native verification and benchmarks pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.013",
+          "title": "Kronecker product decomposition",
+          "status": "implemented",
+          "acceptance": "Apply Kronecker products without dense expansion; verify shape, ordering and exact results.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 256 rectangular and empty shape comparisons including adaptive contraction orders; cost and memory benchmarks pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.014",
+          "title": "Toeplitz and Hankel operators",
+          "status": "research",
+          "acceptance": "Exploit constant diagonal or anti-diagonal structure; verify rectangular shapes and exact convolution bounds.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.015",
+          "title": "Displacement-rank mathematics",
+          "status": "research",
+          "acceptance": "Use verified displacement structure to reduce storage and operations; include setup and expansion costs.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.016",
+          "title": "Walsh–Hadamard transforms",
+          "status": "implemented",
+          "acceptance": "Implement exact Walsh–Hadamard transforms with checked inverse normalization and independent convolution comparisons.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 differential fixtures passed at 717b5f9, all six applicable workflows green: https://github.com/Perry3Dnl/AXIOM/actions/runs/48269060050; merged PR #192. 48 Walsh/direct and inverse comparisons, 48 XOR convolutions. Invalid-input native failures and measured cost pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.017",
+          "title": "Zeta and Möbius transforms",
+          "status": "implemented",
+          "acceptance": "Implement exact zeta and Möbius transforms over supported finite domains; verify inverse identities.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 differential fixtures passed at 717b5f9, all six applicable workflows green: https://github.com/Perry3Dnl/AXIOM/actions/runs/48269060050; merged PR #192. 48 subset and inverse comparisons, 40 OR convolutions. Invalid-input native failures and measured cost pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.018",
+          "title": "Incremental aggregates",
+          "status": "implemented",
+          "acceptance": "Maintain eligible aggregates under updates; compare against full recomputation including deletion and high churn.",
+          "dependencies": [],
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). Single-coordinate polynomial moment delta compared with full recomputation; deletion/high-churn coverage pending."
+          ]
+        },
+        {
+          "id": "aam.reduction.019",
+          "title": "Incremental matrix operations",
+          "status": "research",
+          "acceptance": "Update structured matrix results from localized changes; preserve snapshots and compare against full calculation.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.020",
+          "title": "Incremental tensor contraction",
+          "status": "research",
+          "acceptance": "Reuse unaffected contractions under changes with bounded retention and exact reference checks.",
+          "dependencies": [],
+          "evidence": []
+        },
+        {
+          "id": "aam.reduction.021",
+          "title": "Mathematical algorithm recognition",
+          "status": "research",
+          "acceptance": "Recognize supported mathematical patterns through checked facts; validate transformations and total cost against reference execution.",
+          "dependencies": [],
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "aam.residue",
+      "title": "EAM / Adaptive residue number systems",
+      "objectives": [
+        {
+          "id": "aam.residue.001",
+          "title": "Adaptive residue bases and certified capacity",
+          "status": "in development",
+          "acceptance": "Choose pairwise coprime moduli by proven signed result bounds; reject insufficient bases before information loss.",
+          "dependencies": [
+            "aam.kernels.012"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.002",
+          "title": "Persistent residue arithmetic",
+          "status": "in development",
+          "acceptance": "Retain compatible residue vectors across add/subtract/multiply chains with explicit basis and exactness contracts.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.003",
+          "title": "Bound propagation and deferred reconstruction",
+          "status": "research",
+          "acceptance": "Prove intermediate/result magnitude and reconstruct only at required integer boundaries; test adversarial cancellation and overflow.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.004",
+          "title": "Adaptive residue expansion and base conversion",
+          "status": "research",
+          "acceptance": "Extend bases only from sufficient certified information or original exact values; verify mixed radix conversion and reject ambiguous expansion.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.005",
+          "title": "Residue comparison and division boundaries",
+          "status": "research",
+          "acceptance": "Provide mathematically valid comparisons, sign and exact division or explicit conversion, not modular substitutes for integer division.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.006",
+          "title": "Parallel residue realization",
+          "status": "research",
+          "acceptance": "Measure independent native CPU/GPU residue lanes, layout and conversion overhead; retain exact target-independent semantics.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.007",
+          "title": "Automatic residue representation selection",
+          "status": "research",
+          "acceptance": "Integrate compiler facts and cost model, compare matched limb/native/residue workloads including reconstruction and memory.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.008",
+          "title": "Unbounded adaptive residue reconstruction",
+          "status": "research",
+          "acceptance": "Use variable-capacity exact reconstruction and proven modulus generation with physical resource limits only; verify large values independently.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "programmes": [
+    {
+      "id": "eam-development",
+      "title": "EAM development programme",
+      "description": "Advanced reusable mathematical capabilities with simple checked contracts, exact semantics by default, native execution, independent verification and automatic selection. Milestones reference canonical objectives; they are not additional objective counts.",
+      "tracks": [
+        {
+          "id": "eam-track-1",
+          "title": "Shared mathematical foundation",
+          "description": "Establish shared contracts, property analysis, adaptive representation, native execution and independent measurement.",
+          "milestones": [
+            {
+              "title": "Audit and integrate existing mathematical implementations",
+              "objectives": [
+                "core.001"
+              ]
+            },
+            {
+              "title": "Consistent mathematical function contracts",
+              "objectives": [
+                "language.001"
+              ]
+            },
+            {
+              "title": "Mathematical property and structure analysis",
+              "objectives": [
+                "core.002"
+              ]
+            },
+            {
+              "title": "Adaptive numerical representation selection",
+              "objectives": [
+                "core.004",
+                "aam.storage.001"
+              ]
+            },
+            {
+              "title": "Exact and certified approximation contracts",
+              "objectives": [
+                "aam.verify.001"
+              ]
+            },
+            {
+              "title": "Shared mathematical workspace management",
+              "objectives": [
+                "memory.008"
+              ]
+            },
+            {
+              "title": "Algorithm selection infrastructure",
+              "objectives": [
+                "aam.cost.008",
+                "aam.cost.009"
+              ]
+            },
+            {
+              "title": "Native execution integration",
+              "objectives": [
+                "core.006",
+                "core.007"
+              ]
+            },
+            {
+              "title": "Independent correctness verification infrastructure",
+              "objectives": [
+                "aam.verify.006",
+                "testing.004"
+              ]
+            },
+            {
+              "title": "Performance and memory measurement infrastructure",
+              "objectives": [
+                "testing.006",
+                "testing.007"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-2",
+          "title": "Analytical calculation elimination",
+          "description": "Replace iteration with mathematically equivalent reductions.",
+          "milestones": [
+            {
+              "title": "Generalized polynomial summation",
+              "objectives": [
+                "aam.reduction.001"
+              ]
+            },
+            {
+              "title": "Automatic telescoping",
+              "objectives": [
+                "aam.reduction.002"
+              ]
+            },
+            {
+              "title": "Symbolic summation",
+              "objectives": [
+                "aam.reduction.003"
+              ]
+            },
+            {
+              "title": "Rational function reduction",
+              "objectives": [
+                "aam.reduction.004"
+              ]
+            },
+            {
+              "title": "Generating function evaluation",
+              "objectives": [
+                "aam.reduction.005"
+              ]
+            },
+            {
+              "title": "Exact combinatorial identities",
+              "objectives": [
+                "aam.reduction.006"
+              ]
+            },
+            {
+              "title": "Recurrence acceleration",
+              "objectives": [
+                "aam.reduction.007"
+              ]
+            },
+            {
+              "title": "Linear recurrence decomposition",
+              "objectives": [
+                "aam.reduction.008"
+              ]
+            },
+            {
+              "title": "Quotient-grouped calculations",
+              "objectives": [
+                "aam.reduction.009"
+              ]
+            },
+            {
+              "title": "Automatic analytical method selection",
+              "objectives": [
+                "aam.reduction.010"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-3",
+          "title": "Structured mathematical representations",
+          "description": "Avoid materializing mathematical objects when their structure suffices.",
+          "milestones": [
+            {
+              "title": "Separable mathematical expressions",
+              "objectives": [
+                "aam.reduction.011"
+              ]
+            },
+            {
+              "title": "Polynomial matrix operators",
+              "objectives": [
+                "aam.reduction.012"
+              ]
+            },
+            {
+              "title": "Matrix-free computation",
+              "objectives": [
+                "aam.matrix.006"
+              ]
+            },
+            {
+              "title": "Exact low-rank representations",
+              "objectives": [
+                "aam.matrix.003",
+                "aam.verify.013"
+              ]
+            },
+            {
+              "title": "Kronecker product decomposition",
+              "objectives": [
+                "aam.reduction.013"
+              ]
+            },
+            {
+              "title": "Toeplitz and Hankel operators",
+              "objectives": [
+                "aam.reduction.014"
+              ]
+            },
+            {
+              "title": "Displacement-rank mathematics",
+              "objectives": [
+                "aam.reduction.015"
+              ]
+            },
+            {
+              "title": "Sparse and factorized hybrid representations",
+              "objectives": [
+                "aam.storage.007",
+                "aam.storage.008"
+              ]
+            },
+            {
+              "title": "Automatic representation contraction and expansion",
+              "objectives": [
+                "aam.storage.011",
+                "aam.storage.012"
+              ]
+            },
+            {
+              "title": "Structure-aware operation selection",
+              "objectives": [
+                "aam.matrix.001",
+                "aam.matrix.011"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-4",
+          "title": "Advanced arithmetic and transforms",
+          "description": "Select efficient exact arithmetic and transform algorithms.",
+          "milestones": [
+            {
+              "title": "Operand-size adaptive multiplication",
+              "objectives": [
+                "aam.kernels.017",
+                "aam.kernels.001"
+              ]
+            },
+            {
+              "title": "Karatsuba and Toom–Cook algorithms",
+              "objectives": [
+                "aam.kernels.002",
+                "aam.kernels.003"
+              ]
+            },
+            {
+              "title": "Exact number-theoretic transforms",
+              "objectives": [
+                "aam.kernels.005"
+              ]
+            },
+            {
+              "title": "Chinese remainder reconstruction",
+              "objectives": [
+                "aam.kernels.012"
+              ]
+            },
+            {
+              "title": "Adaptive convolution",
+              "objectives": [
+                "aam.kernels.006"
+              ]
+            },
+            {
+              "title": "Walsh–Hadamard transforms",
+              "objectives": [
+                "aam.reduction.016"
+              ]
+            },
+            {
+              "title": "Zeta and Möbius transforms",
+              "objectives": [
+                "aam.reduction.017"
+              ]
+            },
+            {
+              "title": "Fast modular arithmetic",
+              "objectives": [
+                "aam.kernels.010",
+                "aam.kernels.011"
+              ]
+            },
+            {
+              "title": "Advanced GCD and division algorithms",
+              "objectives": [
+                "aam.kernels.007",
+                "aam.kernels.008"
+              ]
+            },
+            {
+              "title": "Automatic arithmetic crossover selection",
+              "objectives": [
+                "aam.kernels.017",
+                "aam.cost.010"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-5",
+          "title": "Quantum-inspired classical mathematics",
+          "description": "Exploit mathematical structure on classical hardware.",
+          "milestones": [
+            {
+              "title": "Exact tensor decomposition",
+              "objectives": [
+                "aam.quantum.001",
+                "aam.quantum.013"
+              ]
+            },
+            {
+              "title": "Tensor trains",
+              "objectives": [
+                "aam.quantum.002"
+              ]
+            },
+            {
+              "title": "Quantics tensor trains",
+              "objectives": [
+                "aam.quantum.003"
+              ]
+            },
+            {
+              "title": "Matrix product states",
+              "objectives": [
+                "aam.quantum.002"
+              ]
+            },
+            {
+              "title": "Tensor contraction optimization",
+              "objectives": [
+                "aam.quantum.004",
+                "aam.matrix.011"
+              ]
+            },
+            {
+              "title": "Stabilizer mathematics",
+              "objectives": [
+                "aam.quantum.006"
+              ]
+            },
+            {
+              "title": "ZX-calculus research",
+              "objectives": [
+                "aam.quantum.005"
+              ]
+            },
+            {
+              "title": "Structured probability representations",
+              "objectives": [
+                "aam.quantum.007",
+                "aam.ai.007"
+              ]
+            },
+            {
+              "title": "Hybrid sparse tensor networks",
+              "objectives": [
+                "aam.quantum.001",
+                "aam.storage.007"
+              ]
+            },
+            {
+              "title": "Adaptive tensor rank and expansion control",
+              "objectives": [
+                "aam.quantum.012",
+                "aam.quantum.014"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-6",
+          "title": "Symbolic computational intelligence",
+          "description": "Discover and verify equivalent cheaper expressions.",
+          "milestones": [
+            {
+              "title": "Canonical mathematical expressions",
+              "objectives": [
+                "aam.types.014"
+              ]
+            },
+            {
+              "title": "Algebraic cancellation",
+              "objectives": [
+                "aam.symbolic.005"
+              ]
+            },
+            {
+              "title": "Common subexpression elimination",
+              "objectives": [
+                "aam.symbolic.004"
+              ]
+            },
+            {
+              "title": "Polynomial factorization",
+              "objectives": [
+                "aam.symbolic.003",
+                "aam.symbolic.006"
+              ]
+            },
+            {
+              "title": "Equality saturation",
+              "objectives": [
+                "aam.symbolic.001",
+                "aam.symbolic.002"
+              ]
+            },
+            {
+              "title": "Constraint propagation",
+              "objectives": [
+                "aam.symbolic.009"
+              ]
+            },
+            {
+              "title": "Proof-driven mathematical rewriting",
+              "objectives": [
+                "aam.symbolic.010"
+              ]
+            },
+            {
+              "title": "Automatic differentiation",
+              "objectives": [
+                "aam.symbolic.011",
+                "aam.symbolic.012"
+              ]
+            },
+            {
+              "title": "Bounded mathematical algorithm synthesis",
+              "objectives": [
+                "aam.synthesis.001",
+                "aam.synthesis.005"
+              ]
+            },
+            {
+              "title": "Cost-based expression extraction",
+              "objectives": [
+                "aam.symbolic.017",
+                "aam.cost.008"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-7",
+          "title": "Dependency-aware computation",
+          "description": "Avoid recomputation of unchanged mathematical information.",
+          "milestones": [
+            {
+              "title": "Mathematical dependency analysis",
+              "objectives": [
+                "aam.incremental.003"
+              ]
+            },
+            {
+              "title": "Incremental aggregates",
+              "objectives": [
+                "aam.reduction.018"
+              ]
+            },
+            {
+              "title": "Incremental matrix operations",
+              "objectives": [
+                "aam.reduction.019"
+              ]
+            },
+            {
+              "title": "Incremental tensor contraction",
+              "objectives": [
+                "aam.reduction.020"
+              ]
+            },
+            {
+              "title": "Demand-driven computation",
+              "objectives": [
+                "aam.incremental.002"
+              ]
+            },
+            {
+              "title": "Selective state recomputation",
+              "objectives": [
+                "aam.incremental.005"
+              ]
+            },
+            {
+              "title": "Adaptive dependency storage",
+              "objectives": [
+                "aam.incremental.007"
+              ]
+            },
+            {
+              "title": "Contract-aware result invalidation",
+              "objectives": [
+                "aam.incremental.009"
+              ]
+            },
+            {
+              "title": "Automatic cache cost selection",
+              "objectives": [
+                "aam.incremental.008",
+                "aam.cost.007"
+              ]
+            },
+            {
+              "title": "High-churn and no-change workload verification",
+              "objectives": [
+                "aam.incremental.011",
+                "aam.incremental.012"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-8",
+          "title": "Advanced scientific mathematics",
+          "description": "Reduce work while preserving scientific contracts.",
+          "milestones": [
+            {
+              "title": "Adaptive analytical integration",
+              "objectives": [
+                "aam.science.001"
+              ]
+            },
+            {
+              "title": "Certified numerical integration",
+              "objectives": [
+                "aam.science.001",
+                "aam.science.017"
+              ]
+            },
+            {
+              "title": "Adaptive time stepping",
+              "objectives": [
+                "aam.science.002"
+              ]
+            },
+            {
+              "title": "Symplectic integration",
+              "objectives": [
+                "aam.science.003"
+              ]
+            },
+            {
+              "title": "Implicit integration",
+              "objectives": [
+                "aam.science.004"
+              ]
+            },
+            {
+              "title": "Multigrid methods",
+              "objectives": [
+                "aam.science.005"
+              ]
+            },
+            {
+              "title": "Fast multipole methods",
+              "objectives": [
+                "aam.science.006"
+              ]
+            },
+            {
+              "title": "Wavelet and spectral methods",
+              "objectives": [
+                "aam.science.008",
+                "aam.science.009"
+              ]
+            },
+            {
+              "title": "Geometric algebra",
+              "objectives": [
+                "aam.science.011"
+              ]
+            },
+            {
+              "title": "Conservation-aware physical computation",
+              "objectives": [
+                "aam.science.015",
+                "aam.science.016"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-9",
+          "title": "Adaptive precision mathematics",
+          "description": "Select precision under explicit mathematical contracts.",
+          "milestones": [
+            {
+              "title": "Exact algebraic numbers",
+              "objectives": [
+                "aam.types.003"
+              ]
+            },
+            {
+              "title": "Symbolic mathematical constants",
+              "objectives": [
+                "aam.types.002"
+              ]
+            },
+            {
+              "title": "Interval arithmetic",
+              "objectives": [
+                "aam.types.010"
+              ]
+            },
+            {
+              "title": "Ball arithmetic",
+              "objectives": [
+                "aam.types.011"
+              ]
+            },
+            {
+              "title": "Adaptive floating-point precision",
+              "objectives": [
+                "aam.types.009"
+              ]
+            },
+            {
+              "title": "Mixed-precision calculations",
+              "objectives": [
+                "aam.types.012"
+              ]
+            },
+            {
+              "title": "Certified numerical approximation",
+              "objectives": [
+                "aam.types.018"
+              ]
+            },
+            {
+              "title": "Correctly rounded functions",
+              "objectives": [
+                "aam.types.013"
+              ]
+            },
+            {
+              "title": "Automatic error propagation",
+              "objectives": [
+                "aam.verify.009",
+                "aam.science.017"
+              ]
+            },
+            {
+              "title": "Precision and representation cost selection",
+              "objectives": [
+                "aam.cost.006",
+                "aam.cost.004"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-10",
+          "title": "Automatic computational optimization",
+          "description": "Unify EAM capabilities through proof-gated selection.",
+          "milestones": [
+            {
+              "title": "Mathematical algorithm recognition",
+              "objectives": [
+                "aam.reduction.021"
+              ]
+            },
+            {
+              "title": "Whole-problem transformation",
+              "objectives": [
+                "aam.synthesis.005",
+                "aam.synthesis.007"
+              ]
+            },
+            {
+              "title": "Hardware-aware cost models",
+              "objectives": [
+                "aam.cost.001",
+                "aam.cost.002",
+                "aam.cost.003"
+              ]
+            },
+            {
+              "title": "Automatic algorithm crossover selection",
+              "objectives": [
+                "aam.cost.010"
+              ]
+            },
+            {
+              "title": "Operation fusion",
+              "objectives": [
+                "aam.matrix.012",
+                "compiler.009"
+              ]
+            },
+            {
+              "title": "CPU and GPU selection",
+              "objectives": [
+                "hardware.009",
+                "aam.matrix.013",
+                "aam.matrix.014"
+              ]
+            },
+            {
+              "title": "Data movement elimination",
+              "objectives": [
+                "aam.cost.005",
+                "memory.007"
+              ]
+            },
+            {
+              "title": "Parallel computation selection",
+              "objectives": [
+                "hardware.004",
+                "aam.cost.003"
+              ]
+            },
+            {
+              "title": "Proof-gated automatic optimization",
+              "objectives": [
+                "aam.synthesis.007",
+                "aam.verify.003"
+              ]
+            },
+            {
+              "title": "Cross-platform native performance verification",
+              "objectives": [
+                "testing.003",
+                "testing.006",
+                "aam.verify.008"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-11",
+          "title": "Adaptive residue number systems",
+          "milestones": [
+            {
+              "title": "Adaptive residue bases and certified capacity",
+              "objectives": [
+                "aam.residue.001"
+              ]
+            },
+            {
+              "title": "Persistent residue arithmetic",
+              "objectives": [
+                "aam.residue.002"
+              ]
+            },
+            {
+              "title": "Bound propagation and deferred reconstruction",
+              "objectives": [
+                "aam.residue.003"
+              ]
+            },
+            {
+              "title": "Adaptive residue expansion and base conversion",
+              "objectives": [
+                "aam.residue.004"
+              ]
+            },
+            {
+              "title": "Residue comparison and division boundaries",
+              "objectives": [
+                "aam.residue.005"
+              ]
+            },
+            {
+              "title": "Parallel residue realization",
+              "objectives": [
+                "aam.residue.006"
+              ]
+            },
+            {
+              "title": "Automatic residue representation selection",
+              "objectives": [
+                "aam.residue.007"
+              ]
+            },
+            {
+              "title": "Unbounded adaptive residue reconstruction",
+              "objectives": [
+                "aam.residue.008"
+              ]
+            }
           ]
         }
       ]

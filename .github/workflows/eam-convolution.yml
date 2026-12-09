@@ -1,0 +1,45 @@
+name: EAM exact polynomial convolution
+on:
+  pull_request:
+    paths:
+      - 'compiler/modules/axiom/convolution.axc'
+      - 'core/exact/tests/convolution.axc'
+      - '.github/workflows/eam-convolution.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contracts
+        run: python3 compiler/axc.py --interface axiom.convolution
+      - name: Native modular and signed convolution checks
+        run: |
+          python3 - <<'PY'
+          import sys, subprocess, tempfile
+          from pathlib import Path
+          sys.path.insert(0,'core/native/arm64')
+          import bytecode_native
+          import axfacts
+          source=Path('core/exact/tests/convolution.axc').read_text()
+          body=source.replace('../../../compiler/modules/',str(Path('compiler/modules').resolve())+'/').rsplit('main =',1)[0]
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d)
+              for entry in ('check_modular','check_signed'):
+                  src=root/'p.axc'
+                  bc=root/'p.axiom'
+                  exe=root/'p'
+                  src.write_text(body+f'main = >Out enc(Dec,{entry}())\n')
+                  subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(bc)],check=True)
+                  data=bc.read_bytes()
+                  fs,cs,annex=axfacts.decode(data,chars=True)
+                  axfacts.Analysis(fs,cs).run()
+                  print(entry,'native analysis',[(f.index,f.why) for f in fs if not f.ok],flush=True)
+                  exe.write_bytes(bytecode_native.compile_program(data))
+                  exe.chmod(0o755)
+                  result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=90)
+                  assert result.returncode==0 and result.stdout.strip()=='0',(entry,result.returncode,result.stdout,result.stderr)
+                  print('PASS',entry,flush=True)
+          PY

@@ -19,7 +19,7 @@ body reaches it only as `alias.member`. The pin is required and must be a prefix
 the effects must be exactly those declared by the exports the file uses. In identity, the full name and
 pin are replaced by the named module's identity.
 """
-import os, hashlib, difflib, re
+import os, hashlib, difflib, re, stat
 from axc_parse import parse_module, Node, CompileError, where, NAME_PART
 
 PIN_SHOWN = 16                 # hex digits the compiler prints in a suggested pin (12..64 accepted)
@@ -145,6 +145,15 @@ class Loader:
         parser, (defs, types) = parse_module(src, base, label)
         here = os.path.dirname(real) if real else os.getcwd()
 
+        # The declared digest participates in token identity. Verify bytes
+        # before admitting the module. This is build-time checking, not loading.
+        artifacts = {}
+        for relative, digest, pos in parser.artifacts:
+            if relative in artifacts:
+                self.err(pos, f"duplicate artifact declaration: {relative}")
+            self.verify_artifact(real, relative, digest, pos)
+            artifacts[relative] = digest
+
         visible, aliases = {}, {}            # source name -> internal definition name / type node
         origin = {}                          # source name -> where it came from (for messages)
         dep_ids = {}                         # token index of a use path -> identity of that module
@@ -244,6 +253,7 @@ class Loader:
             return m
         m = Module(path, display, ident)
         m.source = source
+        m.artifacts = artifacts
         m.defs = defs
         m.exports = {d.source_name: d.name for d in defs if d.export}
         m.type_exports = {n: expanded[n] for n in types if n in parser.exports}
@@ -266,6 +276,60 @@ class Loader:
         name, k = stem, 1
         while name in self.displays: k += 1; name = f"{stem}~{k}"
         return name
+
+    def verify_artifact(self, module_path, relative, digest, pos, snapshot=False):
+        """Check a declared file. For a linker, return exactly the bytes hashed,
+        not a path that would need to be reopened after verification."""
+        parts = relative.split('/')
+        if not module_path or not all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', part) for part in parts):
+            self.err(pos, "artifact path must be a portable module-relative file path")
+        here = os.path.dirname(os.path.realpath(module_path))
+        target = os.path.join(here, *parts)
+        cursor = here
+        for part in parts:
+            cursor = os.path.join(cursor, part)
+            if os.path.islink(cursor):
+                self.err(pos, f"artifact symlinks are not allowed: {relative}")
+        try:
+            if not stat.S_ISREG(os.stat(target).st_mode):
+                self.err(pos, f"artifact is not a regular file: {relative}")
+            with open(target, 'rb') as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    self.err(pos, f"artifact is not a regular file: {relative}")
+                data = f.read() if snapshot else None
+                actual = hashlib.sha256(data).hexdigest() if snapshot else self.artifact_digest(f)
+        except OSError as e:
+            self.err(pos, f"cannot read artifact {relative}: {e.strerror}")
+        if actual != digest:
+            self.err(pos, f"artifact digest mismatch: {relative} (expected {digest}, got {actual})")
+        return data
+
+    def artifact_bytes(self, module, relative):
+        """Build-time handoff to a native linker; only admitted module objects
+        and their declared artifacts may be requested. No runtime loading."""
+        if not any(module is m for m in self.modules):
+            raise CompileError("artifact request for an unresolved module")
+        if relative not in module.artifacts:
+            self.err(module.source.base, f"undeclared artifact: {relative}")
+        return self.verify_artifact(module.path, relative, module.artifacts[relative],
+                                    module.source.base, snapshot=True)
+
+    def native_symbol(self, module, relative, target, name):
+        """Resolve a function from the verified artifact snapshot, at build time."""
+        from axc_native_objects import resolve_function
+        return resolve_function(self.artifact_bytes(module, relative), target, name)
+
+    def native_text(self, module, relative, target, name):
+        """Realize the restricted same-section native link profile."""
+        from axc_native_objects import link_text
+        return link_text(self.native_symbol(module, relative, target, name))
+
+    @staticmethod
+    def artifact_digest(stream):
+        h = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+        return h.hexdigest()
 
     # ------------------------------------------------------------ identity
     @staticmethod

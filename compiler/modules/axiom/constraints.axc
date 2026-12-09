@@ -1,0 +1,72 @@
+# EAM exact constrained projection. Integer coefficients, rational result
+# represented by [positive common denominator, numerators...].
+# No rounding, convergence tolerance or material-specific behavior.
+# W is a positive diagonal inverse metric. C has independent rows.
+# The pressure/constraint Schur system C W C^T is SPD.
+cp_valid_weight(ws:Seq[I]) : B !Range !Oob =
+  fold(true,0..len(ws)-1,(ok,j)->ok and ws[j as N]>0)
+
+# Fraction-free symmetric elimination of an augmented SPD matrix.
+# All intermediate quotients are exact (Bareiss determinant identity).
+# A positive pivot is required; dependent constraints are rejected.
+cp_eliminate(tab:Seq[I],n:N) : Seq[I] !Range !Oob !Div0 =
+  need n>=1 and len(tab)==n*(n+1) !Range;
+  st=fold({data:[v | v<-tab],prev:1 as I},0..n-2,(s,k)->(
+    pivot=s.data[(k*(n+1)+k) as N];
+    need pivot>0 and s.prev>0 !Range;
+    next=[i>k and j>k ? true -> (
+      num=pivot*s.data[(i*(n+1)+j) as N]-s.data[(i*(n+1)+k) as N]*s.data[(k*(n+1)+j) as N];
+      need s.prev>0 !Range;
+      need num%s.prev==0 !Range;
+      num//s.prev
+    ) | false -> (i>k and j==k ? true -> 0 | false -> s.data[(i*(n+1)+j) as N]) | i<-0..n-1,j<-0..n];
+    {data:next,prev:pivot}));
+  [v | v<-st.data]
+
+# Solve with a common determinant denominator, no individual fractions.
+cp_back(tab:Seq[I],n:N) : Seq[I] !Range !Oob !Div0 =
+  need n>=1 and len(tab)==n*(n+1) !Range;
+  denom=tab[((n-1)*(n+1)+n-1) as N];
+  need denom>0 !Range;
+  vals=fold([0 as I | i<-0..n-1],0..n-1,(s,k)->(
+    i=n-1-k;
+    pivot=tab[(i*(n+1)+i) as N];
+    need pivot>0 !Range;
+    num=denom*tab[(i*(n+1)+n) as N]-fold(0 as I,i+1..n-1,(acc,j)->acc+tab[(i*(n+1)+j) as N]*s[j as N]);
+    need num%pivot==0 !Range;
+    value=num//pivot;
+    [j==i ? true -> value | false -> s[j as N] | j<-0..n-1]));
+  [j==0 ? true -> denom | false -> vals[(j-1) as N] | j<-0..n]
+
+# Matrix-free application of C W C^T without materializing the Gram matrix.
+# Row-major C; ws diagonal positive inverse metric.
+export constraint_gram_apply(cs:Seq[I],ws:Seq[I],ls:Seq[I]) : Seq[I] !Range !Oob =
+  n=len(ls); m=len(ws);
+  need len(cs)==n*m and cp_valid_weight(ws) !Range;
+  mid=[ws[j as N]*fold(0 as I,0..n-1,(s,i)->s+cs[(i*m+j) as N]*ls[i as N]) | j<-0..m-1];
+  [fold(0 as I,0..m-1,(s,j)->s+cs[(i*m+j) as N]*mid[j as N]) | i<-0..n-1]
+
+# Solve C W C^T lambda = rhs, exact rational solution.
+# This dense reference kernel is for small independent constraint sets.
+export constraint_multipliers(cs:Seq[I],ws:Seq[I],rhs:Seq[I]) : Seq[I] !Range !Oob !Div0 =
+  n=len(rhs); m=len(ws);
+  need len(cs)==n*m and n<=m and cp_valid_weight(ws) !Range;
+  n==0 ? true -> [1 as I | i<-0..0] | false -> (
+    tab=[j==n ? true -> rhs[i as N] | false -> fold(0 as I,0..m-1,(s,k)->s+cs[(i*m+k) as N]*ws[k as N]*cs[(j*m+k) as N]) | i<-0..n-1,j<-0..n];
+    cp_back(cp_eliminate(tab,n),n))
+
+# Minimum inverse-W-metric correction of v to satisfy C v = target.
+# Result [denom, projected velocity numerators...], not rounded integers.
+# Identity path eliminates the solve for already satisfied constraints.
+# Independent rows are required only on the nontrivial solve path.
+export constraint_project(cs:Seq[I],ws:Seq[I],vs:Seq[I],target:Seq[I]) : Seq[I] !Range !Oob !Div0 =
+  n=len(target); m=len(vs);
+  need len(ws)==m and len(cs)==n*m and n<=m and cp_valid_weight(ws) !Range;
+  rhs=[fold(0 as I,0..m-1,(s,j)->s+cs[(i*m+j) as N]*vs[j as N])-target[i as N] | i<-0..n-1];
+  quiet=fold(true,0..n-1,(ok,i)->ok and rhs[i as N]==0);
+  quiet ? true -> [j==0 ? true -> 1 | false -> vs[(j-1) as N] | j<-0..m] | false -> (
+    ls=constraint_multipliers(cs,ws,rhs);
+    denom=ls[0];
+    [j==0 ? true -> denom | false -> (
+      k=j-1;
+      denom*vs[k as N]-ws[k as N]*fold(0 as I,0..n-1,(s,i)->s+cs[(i*m+k) as N]*ls[(i+1) as N])) | j<-0..m])
