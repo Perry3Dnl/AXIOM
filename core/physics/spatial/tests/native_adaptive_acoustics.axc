@@ -9,6 +9,7 @@ native_test() =
   a=ar_split(0); b=ar_split(1); c=ar_split(2);
   # An interior x-face gets exactly one equal/opposite pressure impulse.
   left=ar_read(2,9); right=left+1;
+  prep1=aq_prepare(left); prep2=aq_prepare(right);
   pa=ar_write(left,13,2000); pb=ar_write(right,13,-1000);
   edge=aq_face(left,right,1,1000000,0,10);
   reciprocal=ar_read(left,15)==-5000000000 and ar_read(right,15)==5000000000;

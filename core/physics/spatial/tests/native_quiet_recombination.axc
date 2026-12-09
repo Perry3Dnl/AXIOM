@@ -26,7 +26,7 @@ native_test() =
   large=ar_write(0,8,4*aq_quantum(0)+1); active=aq_adapt(1);
   # Changing a child's material or geometry can never be hidden by coarsening.
   next=ar_read(0,9); material=ar_write(next+1,5,0); cannot=ar_join(0);
-  retained and evolved==0 and tooearly==0 and ready==0 and started==3 and waiting==3 and combined==2 and conserved and stable==2 and active==3 and cannot==0 and ar_count()<=5000 ? true -> 0 | false -> (
+  retained and evolved==0 and tooearly==0 and ready==0 and started==3 and waiting==3 and combined==2 and conserved and stable==2 and active==3 and cannot==0 and ar_count()<=ar_cap() ? true -> 0 | false -> (
     not retained ? true -> 1 | false -> (
     started!=3 or waiting!=3 ? true -> 2 | false -> (
     combined!=2 ? true -> 3 | false -> (

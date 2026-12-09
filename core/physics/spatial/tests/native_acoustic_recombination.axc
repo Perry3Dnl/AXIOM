@@ -1,0 +1,34 @@
+# Native regression: characteristic face flux must resolve a grid-scale
+# alternating pressure mode, and actual adaptation must reduce region count
+# for a multi-region quiet disturbance. No clock jumps or state clearing.
+rr_seed(i:I) =
+  ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> (
+    l=ar_read(i,1); b=ar_read(i,3);
+    ar_write(i,12,(l//500000+b//500000)%2==0 ? true -> 1000 | false -> -1000)
+  ) | false -> 0
+rr_amplitude() =
+  fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> pc_abs(ar_read(i,12)) | false -> 0))
+rr_balance(mass:I) =
+  ar_total_mass()==mass and ar_total_volume()==6000000000000 and aq_total(12)==0 and
+  aq_total(7)+ar_meta(1)==ar_meta(3) and aq_total(11)+ar_meta(2)==ar_meta(11)
+native_test() =
+  init=ar_init(); mass=ar_total_mass();
+  grid=fold(0,0..2,(_,k) -> fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> ar_split(i) | false -> 0));
+  seeded=fold(0,0..ar_meta(4)-1,(_,i) -> rr_seed(i));
+  initial=rr_amplitude();
+  evolved=fold(0,0..99,(bad,k) -> bad+(aq_step(20)==0 and rr_balance(mass) ? true -> 0 | false -> 1));
+  final=rr_amplitude();
+  # The second case is a small represented disturbance distributed across
+  # eight water regions. Sub-lattice differences must not permanently block
+  # sibling recombination. Advance the physical solver with normal adaptation.
+  reset=ar_init();
+  grid2=fold(0,0..2,(_,k) -> fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> ar_split(i) | false -> 0));
+  quiet=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> (
+    ar_write(i,7,pc_trunc(ar_read(i,6)*(i%2==0 ? true -> 1 | false -> -1),2000))
+  ) | false -> 0);
+  before=ar_count(); injected=ar_set(3,aq_total(7));
+  settled=fold(0,0..199,(bad,k) -> (
+    result=aq_step(ar_min(20,aq_dt())); adapted=aq_adapt(8);
+    bad+(result==0 and rr_balance(mass) ? true -> 0 | false -> 1)));
+  evolved!=0 or initial==0 or final>=initial ? true -> 1 | false -> (
+    settled!=0 or ar_count()>=before ? true -> 2 | false -> 0)
