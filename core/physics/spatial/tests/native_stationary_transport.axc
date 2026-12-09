@@ -1,0 +1,23 @@
+native_test() =
+  a=sv_init(4,4);
+  b=sv_cell(0,100,100,0); c=sv_cell(1,100,0,0);
+  d=sv_cell(2,100,30,20); e=sv_cell(3,100,50,0);
+  f=sv_set_face(0,0,1,20,20); g=sv_set_face(1,2,1,-20,0);
+  h=sv_set_face(2,2,3,20,10); j=sv_set_face(3,3,0,20,5);
+  water=sv_total_water(); air=sv_total_air();
+  first=sv_transport();
+  expected=first==1 and sv_read(0,1)==85 and sv_read(1,1)==20 and sv_read(2,1)==20 and sv_read(3,1)==55;
+  balances=sv_total_water()==water and sv_total_air()==air and sv_read(2,2)==20 and sv_read(2,0)==100;
+  face=sv_set_face(0,0,1,19,19); bad=sv_transport();
+  unchanged=bad==-3 and sv_read(0,1)==85 and sv_read(1,1)==20 and sv_read(2,1)==20 and sv_read(3,1)==55;
+  f0=sv_set_face(0,0,1,20,20); f1=sv_set_face(1,2,1,-20,-20);
+  f2=sv_set_face(2,2,3,21,21); f3=sv_set_face(3,3,0,20,20);
+  fail=sv_transport();
+  atomic=fail==-2 and sv_total_water()==water and sv_total_air()==air and sv_read(1,1)==20;
+  init2=sv_init(3,2); q0=sv_cell(0,100,30,0); q1=sv_cell(1,100,0,0); q2=sv_cell(2,100,0,0);
+  t0=sv_set_face(0,0,1,20,20); t1=sv_set_face(1,0,2,20,20);
+  over=sv_transport();
+  init3=sv_init(2,2); z0=sv_cell(0,100,50,20); z1=sv_cell(1,100,50,20);
+  z2=sv_set_face(0,0,1,10,5); z3=sv_set_face(1,1,0,10,5);
+  quiet=sv_transport();
+  a==1 and expected and balances and unchanged and atomic and over==-2 and quiet==1 and sv_read(0,1)==50 and sv_read(1,1)==50 ? true -> 0 | false -> 1

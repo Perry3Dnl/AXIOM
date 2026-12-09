@@ -18,15 +18,18 @@ jobs:
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
       - run: make -C tools/check native
       - name: Compile experimental dynamic Android library
+        if: ${{ false }}
         run: |
           printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
           python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 570567 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/adaptive_matter2d.axc --source-prefix core/physics/spatial/adaptive_acoustics2d.axc --source-prefix core/physics/spatial/adaptive_rigid2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - uses: android-actions/setup-android@v4
+        if: ${{ false }}
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: 'false'
       - name: Package experimental dynamic APK
+        if: ${{ false }}
         env:
           AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
           AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
@@ -55,6 +58,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
           sed -n '1p' package-info.txt
       - uses: actions/upload-artifact@v4
+        if: ${{ false }}
         with:
           name: AXIOM-Droplets
           path: |

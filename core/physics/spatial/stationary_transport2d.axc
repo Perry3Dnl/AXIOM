@@ -1,0 +1,81 @@
+# EAM conservative stationary two-material volume ledger.
+# Fixed capacities, separate water/air volumes, fixed solid occupancy per step.
+# Caller supplies common volume lattice and oriented swept volumes.
+# One shared face transfer, frozen donor inventory, atomic physical commit.
+# Native buffer realization: 15000 cells, 60000 faces, 360008 words.
+# Cell: capacity, water, solid, out-water, out-air, delta-water, delta-air, divergence.
+# Face: source, destination, signed total sweep, signed water sweep.
+# Caller owns buffer and serializes access. No geometry or momentum solver.
+sv_cap() = 15000
+sv_face_cap() = 60000
+sv_slot(i:I,k:I) = 8+8*i+k
+sv_fslot(e:I,k:I) = 8+8*sv_cap()+4*e+k
+sv_read(i:I,k:I) = native_load(sv_slot(i,k))
+sv_write(i:I,k:I,v:I) = native_store(sv_slot(i,k),v)
+sv_face(e:I,k:I) = native_load(sv_fslot(e,k))
+sv_n() = native_load(0)
+sv_m() = native_load(1)
+sv_air(i:I) = sv_read(i,0)-sv_read(i,2)-sv_read(i,1)
+sv_init(n:I,m:I) =
+  n>=1 and n<=sv_cap() and m>=0 and m<=sv_face_cap() ? true -> (
+    a=native_store(0,n); b=native_store(1,m);
+    c=fold(0,0..n-1,(_,i)->fold(0,0..7,(_,k)->sv_write(i,k,0)));
+    d=fold(0,0..m-1,(_,j)->fold(0,0..3,(_,k)->native_store(sv_fslot(j,k),0)));
+    1
+  ) | false -> -1
+sv_cell(i:I,vol:I,water:I,solid:I) =
+  i>=0 and i<sv_n() and vol>0 and vol<=1000000000000000 and solid>=0 and solid<=vol and water>=0 and water<=vol-solid ? true -> (
+    a=sv_write(i,0,vol); b=sv_write(i,1,water); sv_write(i,2,solid); 1
+  ) | false -> -1
+sv_face_valid(i:I,j:I,q:I,w:I) =
+  i>=0 and i<sv_n() and j>=0 and j<sv_n() and i!=j and
+  q>=-1000000000000000 and q<=1000000000000000 and
+  (q>=0 ? true -> w>=0 and w<=q | false -> w<=0 and w>=q)
+sv_set_face(e:I,i:I,j:I,q:I,w:I) =
+  e>=0 and e<sv_m() and sv_face_valid(i,j,q,w) ? true -> (
+    a=native_store(sv_fslot(e,0),i); b=native_store(sv_fslot(e,1),j);
+    c=native_store(sv_fslot(e,2),q); native_store(sv_fslot(e,3),w); 1
+  ) | false -> -1
+sv_clear(i:I) = fold(0,3..7,(_,k)->sv_write(i,k,0))
+sv_total_water() = fold(0,0..sv_n()-1,(s,i)->s+sv_read(i,1))
+sv_total_air() = fold(0,0..sv_n()-1,(s,i)->s+sv_air(i))
+sv_accumulate(donor:I,receiver:I,water:I,air:I) =
+  water<=sv_read(donor,1)-sv_read(donor,3) and air<=sv_air(donor)-sv_read(donor,4) ? true -> (
+    a=sv_write(donor,3,sv_read(donor,3)+water);
+    b=sv_write(donor,4,sv_read(donor,4)+air);
+    c=sv_write(donor,5,sv_read(donor,5)-water);
+    d=sv_write(receiver,5,sv_read(receiver,5)+water);
+    e=sv_write(donor,6,sv_read(donor,6)-air);
+    sv_write(receiver,6,sv_read(receiver,6)+air); 1
+  ) | false -> -2
+sv_accumulate_face(e:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); w=sv_face(e,3);
+  sv_face_valid(i,j,q,w) ? true -> (
+    q>=0 ? true -> sv_accumulate(i,j,w,q-w) | false -> sv_accumulate(j,i,0-w,w-q)
+  ) | false -> -1
+# Bounded native realization capacity <=10^15 units protects every ledger sum.
+# No restriction on mathematical values in the language.
+sv_budget() =
+  fold(1000000000000000,0..sv_n()-1,(left,i)->(
+    vol=sv_read(i,0); w=sv_read(i,1); solid=sv_read(i,2);
+    left>=0 and vol>0 and vol<=left and solid>=0 and solid<=vol and w>=0 and w<=vol-solid ? true -> left-vol | false -> -1))
+sv_trial_valid(i:I) =
+  dw=sv_read(i,5); da=sv_read(i,6);
+  divg=dw+da; a=sv_write(i,7,divg);
+  divg==0 and sv_read(i,1)+dw>=0 and sv_read(i,1)+dw<=sv_read(i,0)-sv_read(i,2) and sv_air(i)+da>=0
+# Status 1 committed; -1 invalid configuration/face; -2 donor exhaustion;
+# -3 nonzero net cell volume or invalid final occupancy. Scratch may change.
+sv_transport() =
+  n=sv_n(); m=sv_m();
+  n>=1 and n<=sv_cap() and m>=0 and m<=sv_face_cap() ? true -> (
+    sv_budget()<0 ? true -> -1 | false -> (
+      clear=fold(0,0..n-1,(_,i)->sv_clear(i));
+      ledger=fold(1,0..m-1,(status,e)->status==1 ? true -> sv_accumulate_face(e) | false -> status);
+      ledger!=1 ? true -> ledger | false -> (
+        valid=fold(true,0..n-1,(ok,i)->sv_trial_valid(i) and ok);
+        valid ? true -> (
+          done=fold(0,0..n-1,(_,i)->sv_write(i,1,sv_read(i,1)+sv_read(i,5))); 1
+        ) | false -> -3
+      )
+    )
+  ) | false -> -1
