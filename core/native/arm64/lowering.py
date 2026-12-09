@@ -2033,7 +2033,10 @@ def loop_depth(code):
 
 
 CALL_LIKE = ('CALL', 'CALLF', 'CALLR', 'APP')
-ONE_WRITE = ('ADD', 'SUB', 'MUL', 'BAND', 'BOR', 'BXOR')   # (bytecode_native.arith): d may take a dying operand's register   # APP: the platform's code, which keeps only x19..x28
+# arith reads both operands before its first write to the destination, including
+# checked division, remainder and shifts (their intermediates use reserved scratch).
+# The final destination can therefore reuse either dead operand's machine register.
+ONE_WRITE = ('ADD', 'SUB', 'MUL', 'BAND', 'BOR', 'BXOR', 'IDIV', 'MOD', 'SHL', 'SHR')
 
 
 def allocate(low, slots, flags, params):
@@ -2062,6 +2065,10 @@ def allocate(low, slots, flags, params):
         for r in reads(i) + ws:
             weight[r] = weight.get(r, 0) + 8 ** min(depth[k], 6)
         d = min(depth[k], 6)                 # hints: the most frequent first; a position before a move
+        if i.name in ONE_WRITE:
+            for r in sorted(dying):
+                hint.setdefault(i.a[0], []).append((-d, 1, 'reg', r))
+                hint.setdefault(r, []).append((-d, 1, 'reg', i.a[0]))
         if i.name in CALL_LIKE:
             cross |= {r for r in live_out[k] if r not in ws}
             for q, r in enumerate(i.a[2]):
