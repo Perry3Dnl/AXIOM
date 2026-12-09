@@ -1,8 +1,10 @@
-name: AAM quotient prime count
+name: EAM exact mathematical reductions
 on:
   pull_request:
     paths:
       - 'compiler/modules/axiom/number_theory.axc'
+      - 'compiler/modules/axiom/polynomial.axc'
+      - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
 permissions:
@@ -23,3 +25,22 @@ jobs:
         with:
           name: quotient-results
           path: quotient-results.jsonl
+  polynomial:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contract and execute native assertions
+        run: |
+          python3 compiler/axc.py --interface axiom.polynomial
+          python3 compiler/axc.py core/exact/tests/polynomial_sum.axc -o /tmp/polynomial.axiom
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'core/native/arm64')
+          import bytecode_native
+          output = Path('/tmp/polynomial-native')
+          output.write_bytes(bytecode_native.compile_program(Path('/tmp/polynomial.axiom').read_bytes()))
+          output.chmod(0o755)
+          PY
+          test "$(/tmp/polynomial-native)" = "0"

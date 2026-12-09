@@ -1,0 +1,16 @@
+use "../../../compiler/modules/axiom/polynomial.axc" (polynomial_sum)
+
+# Independent direct sum (Horner-free explicit monomial) for a signed cubic.
+direct_cubic(a:I, n:N) =
+  fold(0 as I, 0..n-1, (acc,j) -> (
+    x=a+j; acc+3-2*x+5*x*x-x*x*x))
+
+main =
+  failures = fold(0 as I, -8..8, (acc,a) ->
+    fold(acc, 0..16, (v,n) ->
+      v+(polynomial_sum([3,-2,5,-1],a,n as N)==direct_cubic(a,n as N) ? true -> 0 | false -> 1)));
+  b = polynomial_sum([],0,100)==0 and polynomial_sum([2,4],-9,0)==0 and
+      polynomial_sum([7],-123,1000000000)==7000000000 and
+      polynomial_sum([0,1],1,100000000)==5000000050000000 and
+      polynomial_sum([0,0,1],1,1000000)==333333833333500000;
+  >Out enc(Dec,failures+(b ? true -> 0 | false -> 1))

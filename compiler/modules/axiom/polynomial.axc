@@ -1,0 +1,22 @@
+# Exact finite sums of polynomials in the monomial basis.
+# Coefficients are in ascending order: c[0] + c[1]*x + ...
+# Newton forward differences: sum_{j=0}^{n-1} P(a+j)
+# = sum_{k=0}^{d} C(n,k+1) * Delta^k P(a).
+# No iteration over the summation domain, no fixed-width mathematical bound.
+poly_value(cs:Seq[I], x:I) : I !Range !Oob =
+  fold(0 as I, 0..len(cs)-1, (acc,i) ->
+    acc*x + cs[(len(cs)-1-i) as N])
+
+poly_reduce(row:Seq[I], n:N, k:N, weight:I) : I !Range !Oob =
+  len(row)==0 ? true -> 0 | false -> (
+    term = weight*row[0];
+    len(row)==1 or k>=n ? true -> term | false -> (
+      need k+1>=1 !Range;
+      nextrow = [row[(i+1) as N]-row[i as N] | i<-0..len(row)-2];
+      term + poly_reduce(nextrow,n,k+1,(weight*(n-k))//(k+1))))
+
+# Sum exactly over start <= x < start + count; empty polynomial or range is zero.
+export polynomial_sum(cs:Seq[I], start:I, count:N) : I !Range !Oob =
+  len(cs)==0 or count==0 ? true -> 0 | false -> (
+    samples = [poly_value(cs,start+i) | i<-0..len(cs)-1];
+    poly_reduce(samples,count,1,count))
