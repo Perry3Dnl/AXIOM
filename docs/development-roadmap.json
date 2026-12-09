@@ -877,7 +877,8 @@
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "Native ARM64 modular, signed and CRT entry groups passed at d56d4ab: https://github.com/Perry3Dnl/AXIOM/actions/runs/48295752749; merged PR #198. Two fixed coprime NTT primes, centered CRT boundaries and adaptive 1024x1024 convolution; arbitrary bases and cost measurements pending."
+            "Native ARM64 modular, signed and CRT entry groups passed at d56d4ab: https://github.com/Perry3Dnl/AXIOM/actions/runs/48295752749; merged PR #198. Two fixed coprime NTT primes, centered CRT boundaries and adaptive 1024x1024 convolution; arbitrary bases and cost measurements pending.",
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. General pairwise coprime odd supported lane moduli now accepted."
           ]
         },
         {
@@ -3471,18 +3472,21 @@
             "aam.residue.001"
           ],
           "evidence": [
-            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Explicit certified one/two-lane reserve and 41 wide products; arbitrary bases pending."
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Explicit certified one/two-lane reserve and 41 wide products; arbitrary bases pending.",
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Modular digit evaluation provides a primitive for basis conversion; automatic certified expansion pending."
           ]
         },
         {
           "id": "aam.residue.005",
           "title": "Residue comparison and division boundaries",
-          "status": "research",
+          "status": "in development",
           "acceptance": "Provide mathematically valid comparisons, sign and exact division or explicit conversion, not modular substitutes for integer division.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Centered sign implemented; general comparison and division remain outstanding."
+          ]
         },
         {
           "id": "aam.residue.006",
@@ -3507,12 +3511,14 @@
         {
           "id": "aam.residue.008",
           "title": "Unbounded adaptive residue reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Use variable-capacity exact reconstruction and proven modulus generation with physical resource limits only; verify large values independently.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Variable-length structured reconstruction implemented; unrestricted modulus generation, native integer integration and resource measurements pending."
+          ]
         }
       ]
     }
