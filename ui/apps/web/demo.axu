@@ -7,7 +7,7 @@ screen
     column theme.screen gap: space.l inset: space.l overflow: scroll
       with mode dark
         column theme.card gap: space.m inset: space.xl
-          Text theme.title "EXONOMS" overflow: wrap
+          Text theme.body "EXONOMS" overflow: wrap
           Text "ONE LANGUAGE. EVERY SYSTEM." overflow: wrap
           Text theme.body(tone: muted) "AI FIRST. EXACT BY DESIGN." overflow: wrap
       fit
