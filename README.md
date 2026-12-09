@@ -134,17 +134,17 @@ Exact polynomial convolution adds two native-tested exports in `axiom.convolutio
 
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 356 objectives in 31 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
 | Implemented (not recorded as verified) | 68 |
-| In development | 7 |
+| In development | 9 |
 | Planned | 61 |
-| Research | 170 |
+| Research | 176 |
 
-These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
+These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 108 milestones across eleven research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
 ## Documentation and development
 

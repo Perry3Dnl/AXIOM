@@ -3419,6 +3419,92 @@
           "evidence": []
         }
       ]
+    },
+    {
+      "id": "aam.residue",
+      "title": "EAM / Adaptive residue number systems",
+      "objectives": [
+        {
+          "id": "aam.residue.001",
+          "title": "Adaptive residue bases and certified capacity",
+          "status": "in development",
+          "acceptance": "Choose pairwise coprime moduli by proven signed result bounds; reject insufficient bases before information loss.",
+          "dependencies": [
+            "aam.kernels.012"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.002",
+          "title": "Persistent residue arithmetic",
+          "status": "in development",
+          "acceptance": "Retain compatible residue vectors across add/subtract/multiply chains with explicit basis and exactness contracts.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.003",
+          "title": "Bound propagation and deferred reconstruction",
+          "status": "research",
+          "acceptance": "Prove intermediate/result magnitude and reconstruct only at required integer boundaries; test adversarial cancellation and overflow.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.004",
+          "title": "Adaptive residue expansion and base conversion",
+          "status": "research",
+          "acceptance": "Extend bases only from sufficient certified information or original exact values; verify mixed radix conversion and reject ambiguous expansion.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.005",
+          "title": "Residue comparison and division boundaries",
+          "status": "research",
+          "acceptance": "Provide mathematically valid comparisons, sign and exact division or explicit conversion, not modular substitutes for integer division.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.006",
+          "title": "Parallel residue realization",
+          "status": "research",
+          "acceptance": "Measure independent native CPU/GPU residue lanes, layout and conversion overhead; retain exact target-independent semantics.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.007",
+          "title": "Automatic residue representation selection",
+          "status": "research",
+          "acceptance": "Integrate compiler facts and cost model, compare matched limb/native/residue workloads including reconstruction and memory.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        },
+        {
+          "id": "aam.residue.008",
+          "title": "Unbounded adaptive residue reconstruction",
+          "status": "research",
+          "acceptance": "Use variable-capacity exact reconstruction and proven modulus generation with physical resource limits only; verify large values independently.",
+          "dependencies": [
+            "aam.residue.001"
+          ],
+          "evidence": []
+        }
+      ]
     }
   ],
   "programmes": [
@@ -4135,6 +4221,60 @@
                 "testing.003",
                 "testing.006",
                 "aam.verify.008"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "eam-track-11",
+          "title": "Adaptive residue number systems",
+          "milestones": [
+            {
+              "title": "Adaptive residue bases and certified capacity",
+              "objectives": [
+                "aam.residue.001"
+              ]
+            },
+            {
+              "title": "Persistent residue arithmetic",
+              "objectives": [
+                "aam.residue.002"
+              ]
+            },
+            {
+              "title": "Bound propagation and deferred reconstruction",
+              "objectives": [
+                "aam.residue.003"
+              ]
+            },
+            {
+              "title": "Adaptive residue expansion and base conversion",
+              "objectives": [
+                "aam.residue.004"
+              ]
+            },
+            {
+              "title": "Residue comparison and division boundaries",
+              "objectives": [
+                "aam.residue.005"
+              ]
+            },
+            {
+              "title": "Parallel residue realization",
+              "objectives": [
+                "aam.residue.006"
+              ]
+            },
+            {
+              "title": "Automatic residue representation selection",
+              "objectives": [
+                "aam.residue.007"
+              ]
+            },
+            {
+              "title": "Unbounded adaptive residue reconstruction",
+              "objectives": [
+                "aam.residue.008"
               ]
             }
           ]

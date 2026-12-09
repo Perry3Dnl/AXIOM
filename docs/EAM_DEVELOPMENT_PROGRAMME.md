@@ -2,7 +2,7 @@
 
 EXONOMS Adaptive Mathematics is the shared advanced mathematical library and compiler intelligence of EXONOMS. Public functions have simple checked contracts; internal algorithms may be as sophisticated as needed. Exact mathematics is the default. Approximation requires an explicit compatible precision contract. All execution is native, and mathematical values have no arbitrary machine-width language limit.
 
-The 100 milestones below organize the canonical [objective registry](development-roadmap.json), not a second set of objectives. A milestone is verified only when all referenced objectives are verified or optimized within their recorded scope. Existing implementation evidence is preserved. Tracks can proceed concurrently; integrate automatic selection as capabilities mature.
+The 108 milestones below organize the canonical [objective registry](development-roadmap.json), not a second set of objectives. A milestone is verified only when all referenced objectives are verified or optimized within their recorded scope. Existing implementation evidence is preserved. Tracks can proceed concurrently; integrate automatic selection as capabilities mature.
 
 ## 1. Shared mathematical foundation
 
@@ -173,6 +173,21 @@ Unify EAM capabilities through proof-gated selection.
 | Parallel computation selection | `hardware.004`, `aam.cost.003` |
 | Proof-gated automatic optimization | `aam.synthesis.007`, `aam.verify.003` |
 | Cross-platform native performance verification | `testing.003`, `testing.006`, `aam.verify.008` |
+
+## 11. Adaptive residue number systems
+
+Retain exact modular representations over arithmetic chains, only where proven bounds and total cost justify them. Residues alone do not identify an unbounded integer: extending an ambiguous base cannot recover lost information. Preserve checked conversion and general integer semantics.
+
+| Milestone | Canonical objectives |
+|---|---|
+| Adaptive residue bases and certified capacity | `aam.residue.001` |
+| Persistent residue arithmetic | `aam.residue.002` |
+| Bound propagation and deferred reconstruction | `aam.residue.003` |
+| Adaptive residue expansion and base conversion | `aam.residue.004` |
+| Residue comparison and division boundaries | `aam.residue.005` |
+| Parallel residue realization | `aam.residue.006` |
+| Automatic residue representation selection | `aam.residue.007` |
+| Unbounded adaptive residue reconstruction | `aam.residue.008` |
 
 ## First implementation batch
 
