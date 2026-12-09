@@ -5,6 +5,7 @@ HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
 sys.path.insert(0,str(ROOT/"core/native/arm64"))
 import bytecode_native
+BASELINE="e3ab45feb3cb8a1a58b4528771b81061f246403d"
 
 def oracle(n,r,seed):
     u=[(i*7+seed*3)%17-8 for i in range(n*r)]
@@ -22,9 +23,12 @@ def main():
         env=dict(os.environ,PATH=str(empty))
         ref=root/"reference"
         subprocess.run(["cc","-O3","-march=native","-std=c11",str(HERE/"reference.c"),"-o",str(ref)],check=True)
-        def compile_entry(name,expr):
+        old_module=root/"old_structured.axc"
+        old_module.write_text(subprocess.check_output(["git","show",BASELINE+":compiler/modules/axiom/structured.axc"],cwd=ROOT,text=True))
+        old_body=subprocess.check_output(["git","show",BASELINE+":benchmarks/matrix-product/solver.axc"],cwd=ROOT,text=True).replace("../../compiler/modules/axiom/structured.axc",str(old_module))
+        def compile_entry(name,expr,source=body):
             src=root/(name+".axc");bc=root/(name+".axiom");exe=root/name
-            src.write_text(body+"\nmain = >Out enc(Dec,"+expr+")\n")
+            src.write_text(source+"\nmain = >Out enc(Dec,"+expr+")\n")
             subprocess.run([sys.executable,str(ROOT/"compiler/axc.py"),str(src),"-o",str(bc)],check=True)
             exe.write_bytes(bytecode_native.compile_program(bc.read_bytes()));exe.chmod(0o755)
             return [str(exe)]
@@ -34,17 +38,23 @@ def main():
             return p.stdout.strip()
         assert run(compile_entry("verify","check()"))=="0"
         print(json.dumps({"verification":"elementwise native equivalence","cases":90}),flush=True)
-        for n,r in ((16,2),(64,4),(128,4),(256,4)):
+        assert run(compile_entry("verify_rect","check_rectangular()"))=="0"
+        print(json.dumps({"verification":"rectangular and empty native cases","cases":384}),flush=True)
+        for n,r in ((16,2),(64,4),(128,4),(256,4),(512,4),(1024,4)):
             seed=3
             want=oracle(n,r,seed)
             expected=str(sum(v*(1+i%97) for i,v in enumerate(want)))
             assert list(map(int,run([str(ref),str(n),str(r),str(seed),"full"]).split()))==want
-            commands={"EXONOMS":compile_entry("ordinary",f"ordinary_digest({n},{r},{seed})"),
+            assert list(map(int,run([str(ref),str(n),str(r),str(seed),"full","factored"]).split()))==want
+            commands={"EXONOMS_before":compile_entry("ordinary_before",f"ordinary_digest({n},{r},{seed})",old_body),
+                      "EAM_before":compile_entry("adaptive_before",f"adaptive_digest({n},{r},{seed})",old_body),
+                      "C_factored":[str(ref),str(n),str(r),str(seed),"digest","factored"],
+                      "EXONOMS":compile_entry("ordinary",f"ordinary_digest({n},{r},{seed})"),
                       "C":[str(ref),str(n),str(r),str(seed),"digest"],
                       "EAM":compile_entry("adaptive",f"adaptive_digest({n},{r},{seed})")}
             samples={k:[] for k in commands};names=list(commands)
             for i in range(-1,5):
-                for name in names[i%3:]+names[:i%3]:
+                for name in names[i%len(names):]+names[:i%len(names)]:
                     t=time.perf_counter_ns()
                     got=run(commands[name])
                     ms=(time.perf_counter_ns()-t)/1e6
