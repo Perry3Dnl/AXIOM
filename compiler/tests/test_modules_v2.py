@@ -287,5 +287,88 @@ for name, diagnostic in (('native.bin', 'artifact digest mismatch'), ('other.bin
     else:
         check('linker rejects '+name, False)
 
+# Independent system assembler produces an actual ELF object; inspect without execution.
+import shutil, struct
+from axc_native_objects import resolve_function
+if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machine == 'x86_64':
+    d = tree({'lib/acme/object.axc': 'export answer():I=42\n',
+              'function.s': '.text\n.globl answer\n.type answer,@function\nanswer:\n mov $42,%eax\n ret\n.size answer,.-answer\n.globl data\n.data\ndata: .quad 42\n'})
+    obj = os.path.join(d, 'lib', 'acme', 'native.o')
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'function.s')], check=True)
+    with open(obj, 'rb') as f: data = f.read()
+    digest_obj = hashlib.sha256(data).hexdigest()
+    tree({'lib/acme/object.axc': f'artifact "native.o" "{digest_obj}"\nexport answer():I=42\n'}, d)
+    path = os.path.join(d, 'lib', 'acme', 'object.axc')
+    with open(path, encoding='utf-8') as f:
+        cc = shared_compiler.Compiler(f.read(), path)
+    sym = cc.loader.native_symbol(cc.root, 'native.o', 'x86_64', 'answer')
+    check('resolve real verified native function', sym.code == bytes.fromhex('b82a000000c3') and not sym.has_relocations)
+    for blob, target, name, diagnostic in (
+        (data, 'arm64', 'answer', 'architecture mismatch'),
+        (data, 'x86_64', 'absent', 'missing or ambiguous'),
+        (data, 'x86_64', 'data', 'not a default-visible global function'),
+        (data[:32], 'x86_64', 'answer', 'truncated'),
+        (b'not an ELF object', 'x86_64', 'answer', 'expected little-endian'),
+    ):
+        try:
+            resolve_function(blob, target, name)
+        except CompileError as e:
+            check('native rejection: '+diagnostic, diagnostic in str(e), str(e))
+        else:
+            check('native rejection: '+diagnostic, False)
+
+# Relocation fixtures: independent assembler emits a real same-section PLT32
+# relocation; the complete section is kept to retain pre-resolved references.
+from axc_native_objects import link_text
+from dataclasses import replace
+if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machine == 'x86_64':
+    d = tree({'call.s': '.text\n.globl caller\n.type caller,@function\ncaller:\n call callee\n ret\n.size caller,.-caller\n.globl callee\n.type callee,@function\ncallee:\n mov $42,%eax\n ret\n.size callee,.-callee\n'})
+    obj = os.path.join(d, 'call.o')
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'call.s')], check=True)
+    with open(obj, 'rb') as f: blob = f.read()
+    caller = resolve_function(blob, 'x86_64', 'caller')
+    linked = link_text(caller)
+    check('real intra-object relocation present', caller.has_relocations)
+    check('real x86-64 call resolves to callee', linked.image == bytes.fromhex('e801000000c3b82a000000c3') and linked.entry_offset == 0)
+    # Execute only our own trusted assembler fixture, with the system C ABI.
+    # A separate native process maps writable bytes, then changes them to RX.
+    # No production linker/runtime uses this harness.
+    runner = tree({'run.c': '#include <sys/mman.h>\n#include <stdio.h>\n#include <string.h>\n#include <stdlib.h>\nint main(int argc,char **argv){\n if(argc!=2)return 1;\n FILE *f=fopen(argv[1],"rb"); if(!f)return 2;\n unsigned char bytes[4096]; size_t n=fread(bytes,1,sizeof bytes,f); fclose(f);\n if(!n||n==sizeof bytes)return 3;\n void *p=mmap(0,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);\n if(p==MAP_FAILED)return 4;\n memcpy(p,bytes,n); if(mprotect(p,4096,PROT_READ|PROT_EXEC))return 5;\n int result=((int(*)(void))p)(); munmap(p,4096);\n printf("%d\\n",result); return 0;\n}\n'}, d)
+    image_path = os.path.join(d, 'linked.bin')
+    with open(image_path, 'wb') as f: f.write(linked.image)
+    executable = os.path.join(d, 'run')
+    if not shutil.which('cc'):
+        check('native relocated function executes', False, 'system C compiler required')
+    else:
+        subprocess.run(['cc', '-O2', os.path.join(runner, 'run.c'), '-o', executable], check=True)
+        result = subprocess.run([executable, image_path], capture_output=True, text=True, timeout=10)
+        check('native relocated function executes', result.returncode == 0 and result.stdout == '42\n', result.stdout+result.stderr)
+    # A missing destination is not silently delegated to a runtime resolver.
+    tree({'external.s': '.text\n.globl caller\n.type caller,@function\ncaller:\n call external\n ret\n.size caller,.-caller\n'}, d)
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'external.s')], check=True)
+    with open(obj, 'rb') as f: unresolved = resolve_function(f.read(), 'x86_64', 'caller')
+    try:
+        link_text(unresolved)
+    except CompileError as e:
+        check('undefined external relocation rejected', 'external or cross-section' in str(e), str(e))
+    else:
+        check('undefined external relocation rejected', False)
+    # Validate the AArch64 immediate field independently of host architecture.
+    arm = replace(caller, target='arm64', image=bytes.fromhex('00000094c0035fd6c0035fd6'),
+                  relocations=((0,283,0,caller.section,8),))
+    check('AArch64 BL26 displacement', link_text(arm).image == bytes.fromhex('02000094c0035fd6c0035fd6'))
+    for record, diagnostic in (
+        ((0,283,2,caller.section,8), 'unaligned'),
+        ((0,282,0,caller.section,8), 'opcode mismatch'),
+        ((0,999,0,caller.section,8), 'unsupported'),
+        ((0,283,1<<27,caller.section,8), 'overflow'),
+    ):
+        try:
+            link_text(replace(arm, relocations=(record,)))
+        except CompileError as e:
+            check('AArch64 relocation rejection: '+diagnostic, diagnostic in str(e), str(e))
+        else:
+            check('AArch64 relocation rejection: '+diagnostic, False)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

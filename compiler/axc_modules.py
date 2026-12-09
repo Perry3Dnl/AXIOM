@@ -314,6 +314,16 @@ class Loader:
         return self.verify_artifact(module.path, relative, module.artifacts[relative],
                                     module.source.base, snapshot=True)
 
+    def native_symbol(self, module, relative, target, name):
+        """Resolve a function from the verified artifact snapshot, at build time."""
+        from axc_native_objects import resolve_function
+        return resolve_function(self.artifact_bytes(module, relative), target, name)
+
+    def native_text(self, module, relative, target, name):
+        """Realize the restricted same-section native link profile."""
+        from axc_native_objects import link_text
+        return link_text(self.native_symbol(module, relative, target, name))
+
     @staticmethod
     def artifact_digest(stream):
         h = hashlib.sha256()
