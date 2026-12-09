@@ -31,19 +31,21 @@ export residue_add(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a
   need valid(x) and valid(y) and x.lanes==y.lanes !Range;
   cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
   need x.bound+y.bound<=cap !Range;
-  {a:(x.a+y.a)%998244353,b:(x.b+y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
+  {a:(x.a+y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b+y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
 
 export residue_sub(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a:N,b:N,bound:N,lanes:N} !Range =
   need valid(x) and valid(y) and x.lanes==y.lanes !Range;
   cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
   need x.bound+y.bound<=cap !Range;
-  {a:(x.a-y.a)%998244353,b:(x.b-y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
+  {a:(x.a-y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b-y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
 
 export residue_mul(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a:N,b:N,bound:N,lanes:N} !Range =
   need valid(x) and valid(y) and x.lanes==y.lanes !Range;
   cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
-  need y.bound==0 or x.bound<=cap//y.bound !Range;
-  {a:(x.a*y.a)%998244353,b:(x.b*y.b)%469762049,bound:x.bound*y.bound,lanes:x.lanes}
+  divisor=y.bound;
+  safe=divisor==0 ? true -> true | false -> (need divisor>=1 !Range; x.bound<=cap//divisor);
+  need safe !Range;
+  {a:(x.a*y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b*y.b)%469762049,bound:x.bound*y.bound,lanes:x.lanes}
 
 # Widen BEFORE loss. The old certificate uniquely identifies the integer.
 # A larger reserved bound selects a basis sufficient for subsequent work;
