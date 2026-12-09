@@ -118,7 +118,7 @@ See the [conformance guide](conformance/README.md) for target requirements and A
 
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 314 objectives in 28 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 335 objectives in 29 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
@@ -126,9 +126,9 @@ The checked-in [objective registry](docs/development-roadmap.json) records 314 o
 | Implemented (not recorded as verified) | 58 |
 | In development | 5 |
 | Planned | 52 |
-| Research | 157 |
+| Research | 178 |
 
-These are objective counts, not percentages of engineering effort or production readiness. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
+These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
 ## Documentation and development
 
