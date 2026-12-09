@@ -128,6 +128,8 @@ Five reusable exports in `axiom.polynomial` and `axiom.recurrence` now pass stan
 
 The structured-mathematics extension adds three native-tested exports: separable matrix contraction, adaptive Kronecker contraction, and general linear recurrence acceleration. [Contracts and evidence](docs/EAM_STRUCTURED_CONTRACTIONS.md).
 
+Exact butterfly mathematics adds six native-tested exports in `axiom.transforms`, including Walsh/inverse, subset Zeta/Möbius and XOR/OR convolution. [Contracts and evidence](docs/EAM_TRANSFORMS.md).
+
 ## Development roadmap
 
 The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
@@ -135,10 +137,10 @@ The checked-in [objective registry](docs/development-roadmap.json) records 348 o
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 65 |
+| Implemented (not recorded as verified) | 67 |
 | In development | 7 |
 | Planned | 61 |
-| Research | 173 |
+| Research | 171 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 

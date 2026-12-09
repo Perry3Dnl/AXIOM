@@ -3365,18 +3365,22 @@
         {
           "id": "aam.reduction.016",
           "title": "Walsh–Hadamard transforms",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Implement exact Walsh–Hadamard transforms with checked inverse normalization and independent convolution comparisons.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 differential fixtures passed at 717b5f9, all six applicable workflows green: https://github.com/Perry3Dnl/AXIOM/actions/runs/48269060050; merged PR #192. 48 Walsh/direct and inverse comparisons, 48 XOR convolutions. Invalid-input native failures and measured cost pending."
+          ]
         },
         {
           "id": "aam.reduction.017",
           "title": "Zeta and Möbius transforms",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Implement exact zeta and Möbius transforms over supported finite domains; verify inverse identities.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 differential fixtures passed at 717b5f9, all six applicable workflows green: https://github.com/Perry3Dnl/AXIOM/actions/runs/48269060050; merged PR #192. 48 subset and inverse comparisons, 40 OR convolutions. Invalid-input native failures and measured cost pending."
+          ]
         },
         {
           "id": "aam.reduction.018",
