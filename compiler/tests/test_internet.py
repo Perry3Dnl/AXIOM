@@ -210,7 +210,7 @@ def main():
         allow = f"127.0.0.1:{port}"
 
         # --- compile-time: types, effects, failures
-        ok_src = ('ask(url:Text, key:Text, q:Text) : Text !Deny !Io !Parse !Range @Net = (\n'
+        ok_src = ('ask(url:Text, key:Text, q:Text) : Text !Deny !Io !Oob !Parse !Range @Net = (\n'
                   '  r = http("POST", url, [{name: "x-api-key", value: key}, {name: "anthropic-version", value: "2023-06-01"},\n'
                   '                         {name: "content-type", value: "application/json"}],\n'
                   '           enc(Json, {model: "claude-test", max_tokens: 64, messages: [{role: "user", content: q}]}));\n'

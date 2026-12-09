@@ -225,7 +225,11 @@ for public_name, member, args, effect in (
     check(fullname + ' third-party consumer compiles', result.returncode == 0, result.stderr)
     tree({'lib/acme/consumer.axc': header + '\nexport invoke() : I !Range = ' + invocation + '\n'}, fixture)
     result, _ = build(fixture)
-    check(fullname + ' third-party effect cannot be hidden', result.returncode == 1, result.stderr)
+    # Re-pin the changed consumer before testing its invalid contract.
+    if suggested_header(result.stderr):
+        fix_header(fixture, 'p.axc', result.stderr)
+        result, _ = build(fixture)
+    check(fullname + ' third-party effect cannot be hidden', result.returncode == 1 and 'which its signature does not declare' in result.stderr, result.stderr)
 
 # Artifact declarations bind bytes to existing module pins; no foreign code is loaded.
 import hashlib
