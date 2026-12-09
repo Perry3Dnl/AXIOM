@@ -126,6 +126,8 @@ Flutter is a planned optional graphical ecosystem module, selected for its estab
 
 Five reusable exports in `axiom.polynomial` and `axiom.recurrence` now pass standalone native ARM64 correctness fixtures: polynomial summation, shared moments, incremental moment updates, structured polynomial matrix-vector multiplication and affine recurrence acceleration. Explicit selection; native intermediate bounds, wider-degree coverage, memory measurements and automatic selection remain development objectives. [Mathematical contracts and evidence](docs/EAM_POLYNOMIAL_SUM.md).
 
+The structured-mathematics extension adds three native-tested exports: separable matrix contraction, adaptive Kronecker contraction, and general linear recurrence acceleration. [Contracts and evidence](docs/EAM_STRUCTURED_CONTRACTIONS.md).
+
 ## Development roadmap
 
 The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
@@ -133,10 +135,10 @@ The checked-in [objective registry](docs/development-roadmap.json) records 348 o
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 62 |
+| Implemented (not recorded as verified) | 65 |
 | In development | 7 |
 | Planned | 61 |
-| Research | 176 |
+| Research | 173 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 

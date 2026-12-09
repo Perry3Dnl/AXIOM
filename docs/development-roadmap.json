@@ -3293,10 +3293,12 @@
         {
           "id": "aam.reduction.008",
           "title": "Linear recurrence decomposition",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Use exact characteristic or composition methods, checking initial conditions and degenerate cases.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 260 direct recurrence comparisons plus Fibonacci and billion-index constant identity; resource and wider native coverage pending."
+          ]
         },
         {
           "id": "aam.reduction.009",
@@ -3317,10 +3319,12 @@
         {
           "id": "aam.reduction.011",
           "title": "Separable mathematical expressions",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Detect or accept exact separable factors; verify contraction without unnecessary dense materialization.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 125 separable factor shapes compared with dense evaluation; automatic factor discovery pending."
+          ]
         },
         {
           "id": "aam.reduction.012",
@@ -3335,10 +3339,12 @@
         {
           "id": "aam.reduction.013",
           "title": "Kronecker product decomposition",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Apply Kronecker products without dense expansion; verify shape, ordering and exact results.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at d0de761: https://github.com/Perry3Dnl/AXIOM/actions/runs/48265689950; merged PR #189. 256 rectangular and empty shape comparisons including adaptive contraction orders; cost and memory benchmarks pending."
+          ]
         },
         {
           "id": "aam.reduction.014",
