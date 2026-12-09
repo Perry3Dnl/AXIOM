@@ -61,7 +61,7 @@ pc_muldiv_floor(a:I,b:I,c:I,upper:I) =
           rest<=9223372036854775807//b ? true -> (
             value=whole*b+rest*b//c;
             value<=upper ? true -> value | false -> -1
-          ) | false -> pc_muldiv_wide(a,b,c,upper)))))
+          ) | false -> pc_muldiv_wide(a,b,c,upper))))
   ) | false -> -1
 # Contact states: -2 invalid, -1 forbidden overlap, 0 exact contact, 1 separated.
 pc_contact(x:I,y:I,d:I) =

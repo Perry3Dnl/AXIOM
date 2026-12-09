@@ -5,11 +5,15 @@ native_test() =
   down=tick==1 ? true -> ui_touch(736,390,0) | false -> 0;
   move=tick==3 ? true -> ui_touch(780,400,2) | false -> 0;
   release=tick==6 ? true -> ui_touch(780,400,1) | false -> 0;
+  view=tick==10 ? true -> ui_touch(200,434,1) | false -> (
+    tick==20 ? true -> ui_touch(400,434,1) | false -> (
+      tick==30 ? true -> ui_touch(30,434,1) | false -> 0));
+  expected=tick>=10 and tick<20 ? true -> 1 | false -> (tick>=20 and tick<30 ? true -> 2 | false -> 0);
   frame=ui_frame();
   # Five physical updates per rendered test callback:300 updates cross the
   # formerly failing water-air interaction at physical step225.
   extended=fold(0,0..3,(_,k) -> pv_step());
   balance=ab_balance() and aq_total(12)==0;
-  ar_count()>ar_cap() or ar_total_volume()!=6000000000000 or not balance ? true -> 2 | false -> (
+  ar_count()>ar_cap() or ar_total_volume()!=6000000000000 or not balance or native_get(26)!=expected ? true -> 2 | false -> (
     native_get(25)!=0 ? true -> 3 | false -> (
       tick==1 and (ar_count()<=2 or ar_meta(3)!=0 or ar_meta(11)!=0) ? true -> 4 | false -> 0))

@@ -3,9 +3,10 @@ pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 pv_clamp(v:I,l:I,h:I) = ar_max(l,ar_min(h,v))
 ui_init() =
   init=ar_init(); logbody=ab_init(); a=native_set(20,1000000); b=native_set(21,1000000);
-  c=native_set(22,0); d=native_set(23,0); e=native_set(24,0); native_set(25,0)
+  c=native_set(22,0); d=native_set(23,0); e=native_set(24,0); f=native_set(25,0); native_set(26,0)
 ui_touch(x:I,y:I,phase:I) =
   phase==1 and x<560 and y>=476 ? true -> ui_init() | false -> (
+    phase==1 and x>=6 and x<556 and y>=422 and y<456 ? true -> native_set(26,ar_min(2,(x-6)//184)) | false -> (
     phase==0 or phase==2 ? true -> (
       x>=586 and x<886 and y>30 and y<=480 ? true -> (
         a=native_set(20,(x-586)*2000000//300);
@@ -16,20 +17,73 @@ ui_touch(x:I,y:I,phase:I) =
     ) | false -> (
       phase==1 or phase==3 ? true -> (
         a=native_set(22,0); native_set(23,0)
-      ) | false -> 0))
+      ) | false -> 0)))
+# Pixel-center rasterization of actual occupied support, half-open intervals.
+# Same edge conversion for adjacent volumes; no invented one-pixel cracks
+# or extra water from minimum rectangle sizes. Bounds in pm.
+pv_xedge(p:I) = 586+pv_clamp((p*300+999999999999)//2000000000000,0,300)
+pv_yedge(p:I) = 480-pv_clamp((p*450+1499999999999)//3000000000000,0,450)
+# 300 screen-space surface values, after solver visit-counter storage.
+# This is render-only working memory, never used by the physical solver.
+pv_surface_slot(x:I) = aq_visit_slot()+1+x
+pv_surface_clear() =
+  fold(0,0..299,(_,x) -> native_store(pv_surface_slot(x),480))
+pv_surface_mark(l:I,r:I,t:I) =
+  fold(0,l..r-1,(_,x) -> (
+    idx=pv_surface_slot(x-586);
+    native_store(idx,ar_min(t,native_load(idx)))))
+# Common tank-space depth gradient. Equal positions have equal color
+# regardless of droplet ownership. Bands are optical style, not dynamics.
+pv_water_color(y:I) =
+  depth=pv_clamp(y-30,0,450);
+  pv_rgb(8+((450-depth)*23)//450,75+((450-depth)*100)//450,121+((450-depth)*92)//450)
+pv_water_fill(l:I,r:I,t:I,b:I) =
+  first=(t-30)//12; last=(b-1-30)//12;
+  painted=fold(0,first..last,(_,bandno) -> (
+    low=ar_max(t,30+bandno*12); high=ar_min(b,42+bandno*12);
+    native_fill(l,low,r-l,high-low,pv_water_color(36+bandno*12))));
+  pv_surface_mark(l,r,t)
+# Signed pressure perturbation view. Neutral is the material reference;
+# blue = expansion, red = compression; saturation at +/-100 Pa.
+pv_pressure_color(dp:I,mat:I) =
+  shade=ar_min(100,pc_abs(dp)//1000);
+  neutral=mat==1 ? true -> 104 | false -> 150;
+  dp>=0 ? true -> pv_rgb(neutral+shade,neutral-shade,neutral-shade)
+        | false -> pv_rgb(neutral-shade,neutral,neutral+shade)
 pv_draw(i:I) =
   ar_read(i,0)==1 ? true -> (
-    l=586+ar_coord(i,1)*300//2000000; r=586+ar_coord(i,2)*300//2000000;
-    b=480-ar_coord(i,3)*450//3000000; t=480-ar_coord(i,4)*450//3000000;
-    dp=aq_pressure(i,ar_read(i,12)); shade=ar_min(100,pc_abs(dp)//1000);
-    red=ar_read(i,5)==1 ? true -> 24 | false -> 115;
-    green=ar_read(i,5)==1 ? true -> 145 | false -> 192;
-    col=dp>0 ? true -> pv_rgb(red+shade,green,204-shade) | false -> pv_rgb(red,green-shade,204);
-    a=native_fill(l,t,ar_max(1,r-l),ar_max(1,b-t),col);
-    edge=ar_read(i,5)==1 ? true -> pv_rgb(85,205,245) | false -> pv_rgb(170,192,209);
-    q=native_fill(l,t,ar_max(1,r-l),1,edge);
-    native_fill(l,t,1,ar_max(1,b-t),edge)
+    l=pv_xedge(ar_read(i,1)); r=pv_xedge(ar_read(i,2));
+    b=pv_yedge(ar_read(i,3)); t=pv_yedge(ar_read(i,4));
+    r<=l or b<=t ? true -> 0 | false -> (
+      mat=ar_read(i,5); mode=native_get(26);
+      mode==0 ? true -> (
+        mat==1 ? true -> pv_water_fill(l,r,t,b) | false -> native_fill(l,t,r-l,b-t,pv_rgb(143,190,207))
+      ) | false -> (
+        dp=aq_pressure(i,ar_read(i,12));
+        col=mode==2 ? true -> pv_pressure_color(dp,mat) | false -> (
+          shade=ar_min(100,pc_abs(dp)//1000);
+          red=mat==1 ? true -> 24 | false -> 115;
+          green=mat==1 ? true -> 145 | false -> 192;
+          dp>0 ? true -> pv_rgb(red+shade,green,204-shade) | false -> pv_rgb(red,green-shade,204));
+        a=native_fill(l,t,r-l,b-t,col);
+        mode==1 ? true -> (
+          edge=mat==1 ? true -> pv_rgb(85,205,245) | false -> pv_rgb(170,192,209);
+          q=native_fill(l,t,r-l,1,edge); native_fill(l,t,1,b-t,edge)
+        ) | false -> a))
   ) | false -> 0
+# Topmost actual water support in each column. Only color existing water
+# pixels; do not extend the surface through empty columns or fill voids.
+pv_surface_draw() =
+  fold(0,0..299,(_,x) -> (
+    y=native_load(pv_surface_slot(x));
+    y<480 ? true -> native_fill(586+x,y,1,1,pv_rgb(166,230,242)) | false -> 0))
+pv_scene() =
+  cleared=native_get(26)==0 ? true -> pv_surface_clear() | false -> 0;
+  # Air is drawn first; water is visible in the overlapping support band.
+  # Gaps remain unpainted instead of being filled with fictitious fluid.
+  gas=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,5)==0 ? true -> pv_draw(i) | false -> 0);
+  liquid=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> pv_draw(i) | false -> 0);
+  native_get(26)==0 ? true -> pv_surface_draw() | false -> liquid
 # Draw the actual integrated pose, scanline clipped against the rectangle.
 pv_log_row(y:I,cc:I,ss:I) =
   yy=(480-y)*3000000//450-ab_y(); xx=0-ab_x();
@@ -152,6 +206,69 @@ pv_char(label:I,i:I) =
     160 -> 85 |
     161 -> 83 |
     168 -> 77 | 169 -> 69 | 170 -> 82 | 171 -> 71 | 172 -> 69 | 173 -> 83 |
+    180 -> 87 |
+    181 -> 65 |
+    182 -> 84 |
+    183 -> 69 |
+    184 -> 82 |
+    192 -> 68 |
+    193 -> 82 |
+    194 -> 79 |
+    195 -> 80 |
+    196 -> 76 |
+    197 -> 69 |
+    198 -> 84 |
+    199 -> 83 |
+    204 -> 80 |
+    205 -> 82 |
+    206 -> 69 |
+    207 -> 83 |
+    208 -> 83 |
+    209 -> 85 |
+    210 -> 82 |
+    211 -> 69 |
+    216 -> 87 |
+    217 -> 65 |
+    218 -> 84 |
+    219 -> 69 |
+    220 -> 82 |
+    221 -> 32 |
+    222 -> 86 |
+    223 -> 73 |
+    224 -> 69 |
+    225 -> 87 |
+    228 -> 68 |
+    229 -> 82 |
+    230 -> 79 |
+    231 -> 80 |
+    232 -> 76 |
+    233 -> 69 |
+    234 -> 84 |
+    235 -> 83 |
+    240 -> 80 |
+    241 -> 82 |
+    242 -> 69 |
+    243 -> 83 |
+    244 -> 83 |
+    245 -> 85 |
+    246 -> 82 |
+    247 -> 69 |
+    252 -> 66 |
+    253 -> 76 |
+    254 -> 85 |
+    255 -> 69 |
+    256 -> 32 |
+    257 -> 69 |
+    258 -> 88 |
+    259 -> 80 |
+    264 -> 82 |
+    265 -> 69 |
+    266 -> 68 |
+    267 -> 32 |
+    268 -> 67 |
+    269 -> 79 |
+    270 -> 77 |
+    271 -> 80 |
     _ -> 32
 pv_label(label:I,x:I,y:I) =
   fold(0,0..11,(_,i) -> letter(pv_char(label,i),x+i*12,y,2,4294967295))
@@ -161,6 +278,11 @@ pv_num(v:I,x:I,y:I) =
     left//10))
 pv_row(label:I,v:I,y:I) =
   a=pv_label(label,12,y); pv_num(v,220,y)
+pv_mode_button(k:I) =
+  x=6+k*184;
+  col=native_get(26)==k ? true -> pv_rgb(30,130,165) | false -> pv_rgb(43,83,111);
+  a=native_fill(x,422,178,34,col); pv_label(15+k,x+12,432)
+pv_modes() = fold(0,0..2,(_,k) -> pv_mode_button(k))
 # Shared production update, also called directly by the long-running native
 # interaction check between rendered callbacks. No parallel test-only solver.
 pv_step() =
@@ -174,7 +296,7 @@ ui_frame() =
   advanced=pv_step();
   solved=native_us();
   bg=native_clear(pv_rgb(18,30,48));
-  points=fold(0,0..ar_meta(4)-1,(_,i) -> pv_draw(i));
+  points=pv_scene();
   wood=pv_log_draw(); drawn=native_us();
   a=pv_row(0,pv_build(),12); b=pv_row(1,ar_count(),42);
   c=pv_row(2,ar_cap(),72); d=pv_row(3,ar_meta(6),102);
@@ -184,5 +306,6 @@ ui_frame() =
   l=pv_row(12,ar_meta(9),322); q=pv_row(13,pc_abs(native_get(25)),352);
   merges=pv_row(14,ar_meta(15),382);
   button=native_fill(6,476,550,30,pv_rgb(43,83,111));
-  reset=pv_label(10,16,484); title=pv_label(11,586,8);
+  reset=pv_label(10,16,484); modes=pv_modes(); title=pv_label(18+native_get(26),586,8);
+  legend=native_get(26)==2 ? true -> (blue=pv_label(21,586,486); pv_label(22,744,486)) | false -> 0;
   native_set(24,native_get(24)+1)

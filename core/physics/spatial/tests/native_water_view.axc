@@ -1,0 +1,20 @@
+# Native render-state fixture: exact pixel mapping, real water support,
+# no filling voids and no simulation mutation from a rendering operation.
+native_test_init() =
+  init=ui_init(); 0
+native_test() =
+  mass=ar_total_mass(); vol=ar_total_volume(); time=ar_meta(0);
+  scene=pv_scene();
+  flat=fold(0,0..299,(bad,x) -> bad+(native_load(pv_surface_slot(x))==330 ? true -> 0 | false -> 1));
+  # Move the water support to an interior half-width rectangle. No fake water
+  # must appear in screen columns outside its occupied support.
+  pose=ar_bounds(0,500000000000,1500000000000,0,1200000000000);
+  redraw=pv_scene();
+  clipped=fold(0,0..299,(bad,x) -> (
+    expected=x>=75 and x<225 ? true -> 300 | false -> 480;
+    bad+(native_load(pv_surface_slot(x))==expected ? true -> 0 | false -> 1)));
+  # Shared edge is rasterized exactly once for adjacent supports.
+  edges=pv_xedge(0)==586 and pv_xedge(1000000000000)==736 and pv_xedge(2000000000000)==886 and
+    pv_yedge(0)==480 and pv_yedge(3000000000000)==30;
+  mass==ar_total_mass() and vol==ar_total_volume() and time==ar_meta(0) and
+    flat==0 and clipped==0 and edges and native_get(26)==0 ? true -> 0 | false -> 1
