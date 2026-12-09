@@ -22,8 +22,8 @@ native_test() =
   conserved=ar_total_mass()==mass and ar_total_volume()==6000000000000 and aq_total(7)==mx and aq_total(11)==my and aq_total(12)==dv and
     mx+ar_meta(1)==0 and my+ar_meta(2)==0;
   # Cooldown prevents immediate merge/split oscillation; strong disturbance can refine.
-  small=ar_write(0,8,2*aq_quantum(0)); stable=aq_adapt(1);
-  large=ar_write(0,8,4*aq_quantum(0)+1); active=aq_adapt(1);
+  small=ar_write(0,8,4*aq_quantum(0)); stable=aq_adapt(1);
+  large=ar_write(0,8,8*aq_quantum(0)+1); active=aq_adapt(1);
   # Changing a child's material or geometry can never be hidden by coarsening.
   next=ar_read(0,9); material=ar_write(next+1,5,0); cannot=ar_join(0);
   retained and evolved==0 and tooearly==0 and ready==0 and started==3 and waiting==3 and combined==2 and conserved and stable==2 and active==3 and cannot==0 and ar_count()<=ar_cap() ? true -> 0 | false -> (

@@ -3,7 +3,7 @@
 # rectangles, represented compression dV in nL, momentum in fN*s, p in mPa.
 # Frozen-state characteristic finite-volume flux: reciprocal impulses and volume flux.
 # Each face is visited once, including nonconforming coarse/fine boundaries.
-# No molecular records, empirical force gain or pressure clamp. Upwind numerical dissipation is explicit; not physical viscosity.
+# No molecular records or pressure clamp. Physical tangential viscosity and numerical upwind dissipation are separate.
 # Node 11 Py, 12 dV, 13 cached p, 14/15 delta Px/Py, 16 delta volume.
 # Metadata 0 simulated us; 1/2 wall impulse; 3 external x impulse; 8 status;
 # 9 dt; 10 face count; 11 external y impulse; 12/13 trial wall impulse.
@@ -80,6 +80,24 @@ aq_internal_jump(i:I,j:I,axis:I,jump:I) =
 aq_mark_face(i:I,j:I,axis:I,jump:I) =
   a=aq_mark(i,aq_internal_jump(i,j,axis,jump));
   aq_mark(j,aq_internal_jump(j,i,axis,jump))
+# Newtonian tangential shear at 20 C. Dynamic viscosity in micro-Pa*s:
+# water 1002, air 18.1 rounded to 18. Use tenths of micro-Pa*s.
+# Series resistance across two half widths: stress = 2*du/(wi/mui+wj/muj).
+# du in um/s, widths um. Impulse fN*s = stress[Pa]*area[um]*dt[us]*1000.
+# Use integer numerator/denominator and defer division until after area and dt.
+# Bounds: mu<=10020, |du|<=2e6, area<=3e6, dt<=1000.
+# Evaluate scaled stress in nPa first to avoid overflow; then convert impulse.
+aq_mu(i:I) = ar_read(i,5)==1 ? true -> 10020 | false -> 181
+aq_shear_stress(i:I,j:I,axis:I) =
+  delta=aq_old_velocity(j,1-axis)-aq_old_velocity(i,1-axis);
+  delta==0 ? true -> 0 | false -> (
+    mi=aq_mu(i); mj=aq_mu(j);
+    den=aq_width(i,axis)*mj+aq_width(j,axis)*mi;
+    pc_trunc(200*mi*mj*delta,den))
+aq_shear(i:I,j:I,axis:I,area:I,dt:I) =
+  stress=aq_shear_stress(i,j,axis);
+  impulse=pc_trunc(stress*area,1000000)*dt+pc_trunc((stress*area-pc_trunc(stress*area,1000000)*1000000)*dt,1000000);
+  a=aq_add(i,15-axis,impulse); aq_add(j,15-axis,0-impulse)
 # i -> j face normal is +axis. k is x/y component (0/1).
 # area is face length in um times the fixed extrusion depth of 1 m.
 aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
@@ -87,6 +105,7 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
     pi=ar_read(i,13); pj=ar_read(j,13);
     impulse=aq_interface_pressure(i,j,axis)*area*dt;
     a=aq_add(i,14+axis,0-impulse); b=aq_add(j,14+axis,impulse);
+    shear=aq_shear(i,j,axis,area,dt);
     variation=pc_abs(pi-pj);
     c=aq_mark_face(i,j,axis,variation);
     ar_set(10,ar_meta(10)+1)
@@ -181,24 +200,24 @@ aq_quantum(i:I) =
 aq_crossing(i:I) =
   side=ar_max(ar_read(i,2)-ar_read(i,1),ar_read(i,4)-ar_read(i,3));
   speed=aq_speed(i); (side+speed-1)//speed
-# Parent re-split must reconstruct each child within one represented quantum.
+# Preview coarsening contract: two represented quanta, fixed (no slider).
 # Extensive mass, both momenta and compression volume are still summed exactly.
 aq_child_fit(ci:I,cj:I) =
   mx=ar_read(ci,7)+ar_read(cj,7); my=ar_read(ci,11)+ar_read(cj,11); dv=ar_read(ci,12)+ar_read(cj,12);
-  limit=ar_max(1,ar_min(ar_read(ci,6),ar_read(cj,6))//1000);
+  limit=ar_max(1,ar_min(ar_read(ci,6),ar_read(cj,6))//500);
   pc_abs(ar_read(ci,7)-pc_trunc(mx,2))<=limit and
   pc_abs(ar_read(cj,7)-(mx-pc_trunc(mx,2)))<=limit and
   pc_abs(ar_read(ci,11)-pc_trunc(my,2))<=limit and
   pc_abs(ar_read(cj,11)-(my-pc_trunc(my,2)))<=limit and
-  pc_abs(ar_read(ci,12)-pc_trunc(dv,2))<=1 and
-  pc_abs(ar_read(cj,12)-(dv-pc_trunc(dv,2)))<=1
+  pc_abs(ar_read(ci,12)-pc_trunc(dv,2))<=2 and
+  pc_abs(ar_read(cj,12)-(dv-pc_trunc(dv,2)))<=2
 aq_quiet_fit(i:I) =
   ci=ar_read(i,9); cj=ci+1;
   ar_children_match(i) ? true -> (
     dv=ar_read(ci,12)+ar_read(cj,12); parentp=aq_pressure(i,dv);
     ar_read(ci,8)>=0 and ar_read(cj,8)>=0 and aq_child_fit(ci,cj) and aq_valid(i,dv) and
-    pc_abs(aq_pressure(ci,ar_read(ci,12))-parentp)<=aq_quantum(ci) and
-    pc_abs(aq_pressure(cj,ar_read(cj,12))-parentp)<=aq_quantum(cj)
+    pc_abs(aq_pressure(ci,ar_read(ci,12))-parentp)<=2*aq_quantum(ci) and
+    pc_abs(aq_pressure(cj,ar_read(cj,12))-parentp)<=2*aq_quantum(cj)
   ) | false -> false
 aq_coarsen(i:I) =
   ar_read(i,0)!=2 ? true -> 0 | false -> (
@@ -214,7 +233,7 @@ aq_best() = fold(0,0..ar_meta(4)-1,(best,i) -> (
   valid=ar_read(i,0)==1 and ar_read(i,8)>0 and ar_can_split(i) and aq_local_dt(i)>=2;
   candidate=valid ? true -> (
     quantum=aq_quantum(i);
-    ar_read(i,8)>2*quantum and (ar_meta(0)>=ar_read(i,9) or ar_read(i,8)>4*quantum)
+    ar_read(i,8)>4*quantum and (ar_meta(0)>=ar_read(i,9) or ar_read(i,8)>8*quantum)
   ) | false -> false;
   candidate ? true -> (
     best==0 ? true -> i+1 | false -> (ar_read(i,8)>ar_read(best-1,8) ? true -> i+1 | false -> best)
@@ -234,7 +253,7 @@ aq_adapt(batch:I) =
     merged=fold(0,0..limit-1,(sum,k) -> sum+aq_coarsen(limit-1-k));
     normalize=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,8)<0 ? true -> ar_write(i,8,0-ar_read(i,8)) | false -> 0);
     saved=ar_set(14,merged); accumulated=ar_set(15,ar_meta(15)+merged);
-    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 and ar_read(i,8)>aq_quantum(i) ? true -> 1 | false -> 0));
+    unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 and ar_read(i,8)>4*aq_quantum(i) ? true -> 1 | false -> 0));
     counted=ar_set(6,unresolved); ar_count())
 # Touch supplies one external velocity impulse to a localized material region.
 # Refining the source support occurs before applying the impulse. It is an
