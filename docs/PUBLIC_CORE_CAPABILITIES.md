@@ -31,3 +31,7 @@ No new runtime dispatch layer is required by module imports. Native lowering may
 Native verification of module-qualified app calls across supported targets; generic foreign ABI and artifact identity; bidirectional callbacks and event delivery; lifetime/ownership and shared buffers; external failure mapping and authority; build integration. Flutter is a later consumer, not implemented here.
 
 Tests extend the existing Modules V2 suite for discovery, pins, effects and a third-party consumer. Native execution and performance require separate evidence.
+
+## Direct scalar native module lowering
+
+The direct scalar profile now consumes the shared checker's resolved definitions, emitting root definitions and transitively referenced imports only. Unused imported definitions do not require a supported target realization or a buffer. Native scalar type/arity and operation restrictions remain; no interpreted fallback is added. Native execution fixtures exercise public state methods, missing effects, wrong pins, nested dependencies, private helpers and unused exports. Verification pending. External ABI and artifact identity are separate work.
