@@ -1,22 +1,48 @@
-# Exact finite sums of polynomials in the monomial basis.
-# Coefficients are in ascending order: c[0] + c[1]*x + ...
-# Newton forward differences: sum_{j=0}^{n-1} P(a+j)
-# = sum_{k=0}^{d} C(n,k+1) * Delta^k P(a).
-# No iteration over the summation domain, no fixed-width mathematical bound.
+# Exact polynomial operators. Coefficients in ascending monomial order.
+# Shared mathematical moments and Newton forward differences.
 poly_value(cs:Seq[I], x:I) : I !Range !Oob =
   fold(0 as I, 0..len(cs)-1, (acc,i) ->
     acc*x + cs[(len(cs)-1-i) as N])
 
-poly_reduce(row:Seq[I], n:N, k:N, weight:I) : I !Range !Oob =
-  len(row)==0 ? true -> 0 | false -> (
-    term = weight*row[0];
-    len(row)==1 or k>=n ? true -> term | false -> (
-      need k+1>=1 !Range;
-      nextrow = [row[(i+1) as N]-row[i as N] | i<-0..len(row)-2];
-      term + poly_reduce(nextrow,n,k+1,(weight*(n-k))//(k+1))))
-
-# Sum exactly over start <= x < start + count; empty polynomial or range is zero.
+# Sum P(start+j) for 0 <= j < count. No domain enumeration.
 export polynomial_sum(cs:Seq[I], start:I, count:N) : I !Range !Oob =
   len(cs)==0 or count==0 ? true -> 0 | false -> (
     samples = [poly_value(cs,start+i) | i<-0..len(cs)-1];
-    poly_reduce(samples,count,1,count))
+    st = fold({row:samples,total:0 as I,weight:count as I}, 1..len(cs), (s,k) ->
+      k>count ? true -> s | false -> (
+        need k+1>=1 !Range;
+        term = s.weight*s.row[0];
+        {row:[s.row[(i+1) as N]-s.row[i as N] | i<-0..len(s.row)-2],
+         total:s.total+term,
+         weight:k>=count or k>=len(cs) ? true -> 0 | false -> s.weight*(count-k)//(k+1)}));
+    st.total)
+
+# Moments sum_j xs[j]*(origin+j)^k, k=0..degree.
+# Iterate input once, using successive powers for each value.
+export polynomial_moments(xs:Seq[I], origin:I, degree:N) : Seq[I] !Range !Oob =
+  fold([0 as I | k<-0..degree], 0..len(xs)-1, (m,j) -> (
+    x = origin+j;
+    v = xs[j as N];
+    powers = scan(1 as I, 1..degree, (p,k) -> p*x);
+    [m[k as N]+v*powers[k as N] | k<-0..degree]))
+
+# Update cached moments for one known delta at coordinate x.
+# Caller supplies consistent old moments; no source vector required.
+export update_moments(ms:Seq[I], x:I, delta:I) : Seq[I] !Range !Oob =
+  len(ms)==0 ? true -> [] | false -> (
+    powers = scan(1 as I, 1..len(ms)-1, (p,k) -> p*x);
+    [ms[k as N]+delta*powers[k as N] | k<-0..len(ms)-1])
+
+# Matrix M_ij=P(row_origin+i+column_origin+j).
+# Compose shared moments with coefficients, then Horner-evaluate each row.
+export polynomial_matrix_vector(cs:Seq[I], xs:Seq[I], row_origin:I, column_origin:I, rows:N) : Seq[I] !Range !Oob =
+  len(cs)==0 or len(xs)==0 ? true -> [0 as I | i<-0..rows-1] | false -> (
+    degree = (len(cs)-1) as N;
+    ms = polynomial_moments(xs,column_origin,degree);
+    # Each row of Pascal weights is generated once; accumulate all coefficients.
+    st = fold({weights:[1 as I], coeffs:[0 as I | t<-0..degree]}, 0..degree, (s,k) -> (
+      ck = cs[k as N];
+      nextcs = [t<=k ? true -> s.coeffs[t as N]+ck*s.weights[t as N]*ms[(k-t) as N] | false -> s.coeffs[t as N] | t<-0..degree];
+      nextweights = [t==0 or t==k+1 ? true -> 1 | false -> s.weights[(t-1) as N]+s.weights[t as N] | t<-0..k+1];
+      {weights:nextweights,coeffs:nextcs}));
+    [poly_value(st.coeffs,row_origin+i) | i<-0..rows-1])

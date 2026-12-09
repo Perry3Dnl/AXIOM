@@ -4,6 +4,7 @@ on:
     paths:
       - 'compiler/modules/axiom/number_theory.axc'
       - 'compiler/modules/axiom/polynomial.axc'
+      - 'compiler/modules/axiom/recurrence.axc'
       - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
@@ -33,6 +34,7 @@ jobs:
       - name: Check public mathematical contract and execute native assertions
         run: |
           python3 compiler/axc.py --interface axiom.polynomial
+          python3 compiler/axc.py --interface axiom.recurrence
           python3 compiler/axc.py core/exact/tests/polynomial_sum.axc -o /tmp/polynomial.axiom
           python3 - <<'PY'
           import sys

@@ -1,16 +1,36 @@
-use "../../../compiler/modules/axiom/polynomial.axc" (polynomial_sum)
+use "../../../compiler/modules/axiom/polynomial.axc" (polynomial_sum, polynomial_moments, update_moments, polynomial_matrix_vector)
+use "../../../compiler/modules/axiom/recurrence.axc" (affine_advance)
 
-# Independent direct sum (Horner-free explicit monomial) for a signed cubic.
 direct_cubic(a:I, n:N) =
   fold(0 as I, 0..n-1, (acc,j) -> (
     x=a+j; acc+3-2*x+5*x*x-x*x*x))
+direct_matrix(xs:Seq[I], a:I,b:I,rows:N) =
+  [fold(0 as I,0..len(xs)-1,(acc,j) -> (
+    x=a+i+b+j;
+    acc+xs[j as N]*(3-2*x+5*x*x-x*x*x))) | i<-0..rows-1]
+same(xs:Seq[I],ys:Seq[I]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i) -> ok and xs[i as N]==ys[i as N])
 
 main =
-  failures = fold(0 as I, -8..8, (acc,a) ->
+  sums = fold(0 as I, -8..8, (acc,a) ->
     fold(acc, 0..16, (v,n) ->
       v+(polynomial_sum([3,-2,5,-1],a,n as N)==direct_cubic(a,n as N) ? true -> 0 | false -> 1)));
+  matrices = fold(0 as I,-4..4,(acc,a) ->
+    fold(acc,0..8,(v,n) -> (
+      xs=[j-3 | j<-0..n-1];
+      got=polynomial_matrix_vector([3,-2,5,-1],xs,a,-2,7);
+      v+(same(got,direct_matrix(xs,a,-2,7)) ? true -> 0 | false -> 1))));
+  recs = fold(0 as I,-2..2,(acc,a) ->
+    fold(acc,0..20,(v,n) ->
+      v+(affine_advance(a,-3,4,n as N)==fold(4 as I,1..n,(x,j)->a*x-3) ? true -> 0 | false -> 1)));
+  m=polynomial_moments([2,-3,5],-1,5);
+  updated=update_moments(m,0,10);
   b = polynomial_sum([],0,100)==0 and polynomial_sum([2,4],-9,0)==0 and
       polynomial_sum([7],-123,1000000000)==7000000000 and
       polynomial_sum([0,1],1,100000000)==5000000050000000 and
-      polynomial_sum([0,0,1],1,1000000)==333333833333500000;
-  >Out enc(Dec,failures+(b ? true -> 0 | false -> 1))
+      polynomial_sum([0,0,1],1,1000000)==333333833333500000 and
+      same(updated,polynomial_moments([2,7,5],-1,5)) and
+      same(polynomial_matrix_vector([], [1,2],0,0,3),[0,0,0]) and
+      same(polynomial_matrix_vector([1], [],0,0,3),[0,0,0]) and
+      affine_advance(1,2,3,1000000000)==2000000003;
+  >Out enc(Dec,sums+matrices+recs+(b ? true -> 0 | false -> 1))
