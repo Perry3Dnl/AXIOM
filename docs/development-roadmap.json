@@ -3429,42 +3429,50 @@
         {
           "id": "aam.residue.001",
           "title": "Adaptive residue bases and certified capacity",
-          "status": "in development",
+          "status": "implemented",
           "acceptance": "Choose pairwise coprime moduli by proven signed result bounds; reject insufficient bases before information loss.",
           "dependencies": [
             "aam.kernels.012"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Checked one/two-prime basis selection and insufficient capacity rejection."
+          ]
         },
         {
           "id": "aam.residue.002",
           "title": "Persistent residue arithmetic",
-          "status": "in development",
+          "status": "implemented",
           "acceptance": "Retain compatible residue vectors across add/subtract/multiply chains with explicit basis and exactness contracts.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. 625 signed arithmetic chains and compatible basis checks; explicit records, no compiler selection."
+          ]
         },
         {
           "id": "aam.residue.003",
           "title": "Bound propagation and deferred reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Prove intermediate/result magnitude and reconstruct only at required integer boundaries; test adversarial cancellation and overflow.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Checked conservative bounds, deferred decode and three failure gates; automatic compiler propagation pending."
+          ]
         },
         {
           "id": "aam.residue.004",
           "title": "Adaptive residue expansion and base conversion",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Extend bases only from sufficient certified information or original exact values; verify mixed radix conversion and reject ambiguous expansion.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Explicit certified one/two-lane reserve and 41 wide products; arbitrary bases pending."
+          ]
         },
         {
           "id": "aam.residue.005",

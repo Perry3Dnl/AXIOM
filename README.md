@@ -139,10 +139,10 @@ The checked-in [objective registry](docs/development-roadmap.json) records 356 o
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 68 |
-| In development | 9 |
+| Implemented (not recorded as verified) | 73 |
+| In development | 7 |
 | Planned | 61 |
-| Research | 176 |
+| Research | 173 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 108 milestones across eleven research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
