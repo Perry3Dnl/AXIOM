@@ -1,0 +1,18 @@
+# Exact factor contractions, flat row-major factors.
+# U is rows x rank, V is len(xs) x rank. Apply U V^T.
+export separable_apply(u:Seq[I],v:Seq[I],xs:Seq[I],rows:N,rank:N) : Seq[I] !Range !Oob =
+  need len(u)==rows*rank and len(v)==len(xs)*rank !Range;
+  mid=[fold(0 as I,0..len(xs)-1,(s,j)->s+v[(j*rank+k) as N]*xs[j as N]) | k<-0..rank-1];
+  [fold(0 as I,0..rank-1,(s,k)->s+u[(i*rank+k) as N]*mid[k as N]) | i<-0..rows-1]
+
+# A is ar x ac, B is br x bc. Apply A tensor B without expanding it.
+# Select contraction order by scalar multiply/add count, including zero extents.
+export kronecker_apply(a:Seq[I],b:Seq[I],xs:Seq[I],ar:N,ac:N,br:N,bc:N) : Seq[I] !Range !Oob =
+  need len(a)==ar*ac and len(b)==br*bc and len(xs)==ac*bc !Range;
+  ar==0 or br==0 ? true -> [0 as I | i<-0..-1] | false -> (
+    bc*ac*br+ar*ac*br<=ar*ac*bc+ar*br*bc ? true -> (
+      mid=[fold(0 as I,0..bc-1,(s,k)->s+b[(j*bc+k) as N]*xs[(i*bc+k) as N]) | i<-0..ac-1,j<-0..br-1];
+      [fold(0 as I,0..ac-1,(s,k)->s+a[(i*ac+k) as N]*mid[(k*br+j) as N]) | i<-0..ar-1,j<-0..br-1])
+    | false -> (
+      mid=[fold(0 as I,0..ac-1,(s,k)->s+a[(i*ac+k) as N]*xs[(k*bc+j) as N]) | i<-0..ar-1,j<-0..bc-1];
+      [fold(0 as I,0..bc-1,(s,k)->s+b[(j*bc+k) as N]*mid[(i*bc+k) as N]) | i<-0..ar-1,j<-0..br-1]))

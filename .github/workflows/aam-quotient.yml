@@ -5,6 +5,8 @@ on:
       - 'compiler/modules/axiom/number_theory.axc'
       - 'compiler/modules/axiom/polynomial.axc'
       - 'compiler/modules/axiom/recurrence.axc'
+      - 'compiler/modules/axiom/structured.axc'
+      - 'core/exact/tests/structured.axc'
       - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
@@ -35,6 +37,7 @@ jobs:
         run: |
           python3 compiler/axc.py --interface axiom.polynomial
           python3 compiler/axc.py --interface axiom.recurrence
+          python3 compiler/axc.py --interface axiom.structured
       - name: Verify native capabilities independently
         run: |
           python3 - <<'PY'
@@ -43,15 +46,15 @@ jobs:
           sys.path.insert(0, 'core/native/arm64')
           import bytecode_native
           import axfacts
-          source = Path('core/exact/tests/polynomial_sum.axc').resolve()
-          text = source.read_text()
-          # Resolve module paths before writing the independent fixture entry points.
-          text = text.replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/')
-          body = text.rsplit('main =', 1)[0]
+          fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
+                      'structured.axc': ('check_separable','check_kronecker','check_linear')}
           failures = []
           with tempfile.TemporaryDirectory() as d:
               root = Path(d)
-              for entry in ('check_sum', 'check_matrix', 'check_recurrence', 'check_moments'):
+              for filename, entries in fixtures.items():
+                source = Path('core/exact/tests') / filename
+                body = source.read_text().replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/').rsplit('main =',1)[0]
+                for entry in entries:
                   try:
                       src = root / 'p.axc'
                       code = root / 'p.axiom'
