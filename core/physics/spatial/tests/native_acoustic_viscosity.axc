@@ -2,7 +2,7 @@
 # tangential speed, water mu=0.001002 Pa*s, area 1m², dt100us.
 # Expected reciprocal impulse 10,020,000 fN*s. Uniform translation has no shear.
 native_test() =
-  init=ar_init(); split=ar_split(0); ci=ar_read(0,9); cj=ci+1;
+  init=ar_init(); divided=ar_split(0); ci=ar_read(0,9); cj=ci+1;
   p=ar_write(cj,11,ar_read(cj,6)*100);
   shear=aq_shear(ci,cj,0,1000000,100);
   positive=ar_read(ci,15)==10020000 and ar_read(cj,15)==-10020000 and ar_read(ci,14)==0 and ar_read(cj,14)==0;
