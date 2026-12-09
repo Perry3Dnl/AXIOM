@@ -1,0 +1,2 @@
+# Native calculation used by the real Flutter integration probe.
+main = >Out enc(Dec, fold(0, 1..6, (s,x) -> s + 2*x))
