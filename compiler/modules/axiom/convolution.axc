@@ -1,0 +1,93 @@
+# Exact radix-2 convolution over the proven NTT prime 998244353 = 119*2^23+1.
+# Its primitive root is 3. This modulus is an algorithm choice, not a value domain.
+# All modular products below fit a signed 64-bit realization; no wrap is used.
+mod_power(a:N,n:N,p:N) : N !Range !Bound =
+  need p>=2 !Range;
+  st=until(s->s.left==0,s->(
+    half=s.left//2;
+    value=s.left%2==1 ? true -> (s.value*s.base)%p | false -> s.value;
+    {left:half,value:value,base:half==0 ? true -> s.base | false -> (s.base*s.base)%p}),
+    {left:n,value:1 as N,base:a%p},bitlen(n));
+  st.value
+
+# Forward DIF and inverse DIT: shared bit-reversed spectral order, no permutation.
+ntt(xs:Seq[I],root:N,p:N,inverse:B) : Seq[I] !Range !Oob !Bound =
+  n=len(xs);
+  need n>=1 and p>=2 !Range;
+  need band(n,(n-1) as N)==0 !Range;
+  need mod_power(root,n,p)==1 !Range;
+  need n==1 or mod_power(root,n//2,p)==p-1 !Range;
+  st=fold({h:(inverse ? true -> 1 | false -> n//2),values:[v%p | v<-xs]},1..bitlen(n)-1,(s,k)->(
+    h=s.h;
+    need h>=1 !Range;
+    step=mod_power(root,(n//(2*h)) as N,p);
+    # Twiddle powers are generated once per stage and shared by every block.
+    tw=scan(1 as N,1..h-1,(v,j)->(v*step)%p);
+    next=[(
+      upper=band(i as N,h)==0;
+      j=(i%h) as N;
+      low=(upper ? true -> i | false -> i-h) as N;
+      u=s.values[low];
+      v=s.values[(low+h) as N];
+      inverse ? true -> (
+        w=(v*tw[j])%p;
+        (upper ? true -> u+w | false -> u-w)%p)
+      | false ->
+        (upper ? true -> (u+v)%p | false -> ((u-v)*tw[j])%p))
+      | i<-0..n-1];
+    {h:inverse ? true -> h*2 | false -> h//2,values:next}));
+  st.values
+
+# Linear modular convolution, residues in 0..998244352.
+# Unsupported transform lengths are rejected before allocation.
+export ntt_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false -> (
+    p=998244353;
+    count=(len(xs)+len(ys)-1) as N;
+    n=shl(1,bitlen((count-1) as N));
+    need n<=8388608 and n>=1 !Range;
+    root=mod_power(3,((p-1)//n) as N,p);
+    a=ntt([i<len(xs) ? true -> xs[i as N] | false -> 0 | i<-0..n-1],root,p,false);
+    b=ntt([i<len(ys) ? true -> ys[i as N] | false -> 0 | i<-0..n-1],root,p,false);
+    rev=mod_power(root,(n-1) as N,p);
+    raw=ntt([(a[i as N]*b[i as N])%p | i<-0..n-1],rev,p,true);
+    inv=mod_power(n,p-2,p);
+    [(raw[i as N]*inv)%p | i<-0..count-1])
+
+# A sufficient coefficient bound from the maximum absolute input coefficients.
+magnitude(x:I) : N !Range =
+  (x<0 ? true -> 0-x | false -> x) as N
+
+maxabs(xs:Seq[I]) : N !Range !Oob =
+  fold(0 as N,0..len(xs)-1,(s,i)->(
+    v=magnitude(xs[i as N]);
+    v>s ? true -> v | false -> s))
+
+# Direct multiplication is a native mathematical strategy, not an interpreter.
+direct_product(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
+  [fold(0 as I,0..len(xs)-1,(s,i)->
+    k-i>=0 and k-i<len(ys) ? true -> s+xs[i as N]*ys[(k-i) as N] | false -> s)
+    | k<-0..len(xs)+len(ys)-2]
+
+# Exact signed convolution. A conservative arithmetic crossover avoids tiny NTTs.
+# If the reconstruction certificate does not hold, calculate directly.
+export integer_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false -> (
+    p=998244353;
+    m=len(xs);
+    q=len(ys);
+    count=(m+q-1) as N;
+    small=m<q ? true -> m | false -> q;
+    a=maxabs(xs);
+    b=maxabs(ys);
+    # Check via quotients to avoid forming a potentially huge bound.
+    a==0 or b==0 ? true -> [0 as I | i<-0..count-1] | false -> (
+      need a>=1 and b>=1 and small>=1 !Range;
+      safe=a<=(p//2)//b//small;
+      count>8388608 or not safe ? true -> direct_product(xs,ys) | false -> (
+        n=shl(1,bitlen((count-1) as N));
+        need n>=1 !Range;
+        # Conservative operation-count estimate, not hardware-calibrated.
+        m*q<=12*n*bitlen(n) ? true -> direct_product(xs,ys) | false -> (
+          zs=ntt_convolution(xs,ys);
+          [zs[i as N]>p//2 ? true -> zs[i as N]-p | false -> zs[i as N] | i<-0..count-1]))))
