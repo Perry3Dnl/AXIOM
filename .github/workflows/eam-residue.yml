@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'compiler/modules/axiom/residue.axc'
+      - 'compiler/modules/axiom/residue_radix.axc'
+      - 'core/exact/tests/residue_radix.axc'
       - 'core/exact/tests/residue.axc'
       - '.github/workflows/eam-residue.yml'
 permissions:
@@ -14,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check public contracts
-        run: python3 compiler/axc.py --interface axiom.residue
+        run: |
+          python3 compiler/axc.py --interface axiom.residue
+          python3 compiler/axc.py --interface axiom.residue_radix
       - name: Native residue arithmetic and capacity checks
         run: |
           python3 - <<'PY'
@@ -22,12 +26,15 @@ jobs:
           from pathlib import Path
           sys.path.insert(0,'core/native/arm64')
           import bytecode_native
-          body=Path('core/exact/tests/residue.axc').read_text().replace('../../../compiler/modules/',str(Path('compiler/modules').resolve())+'/').rsplit('main =',1)[0]
+          bodies={name:Path('core/exact/tests/'+name+'.axc').read_text().replace('../../../compiler/modules/',str(Path('compiler/modules').resolve())+'/').rsplit('main =',1)[0] for name in ('residue','residue_radix')}
           with tempfile.TemporaryDirectory() as d:
               root=Path(d)
               cases=[(name+'()',0) for name in ('check_chain','check_wide','check_boundaries')]
               cases += [(name+'()',1) for name in ('check_over_capacity','check_mixed_basis','check_invalid_bound')]
-              for expr,expected in cases:
+              cases=[('residue',expr,expected) for expr,expected in cases]
+              cases += [('residue_radix',name+'()',expected) for name,expected in [('check_small',0),('check_large',0),('check_noncoprime',1),('check_even',1)]]
+              for name,expr,expected in cases:
+                  body=bodies[name]
                   src=root/'p.axc'
                   bc=root/'p.axiom'
                   exe=root/'p'
