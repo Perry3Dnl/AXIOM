@@ -116,19 +116,29 @@ python3 conformance/run_conformance.py --native-target auto --reference --output
 
 See the [conformance guide](conformance/README.md) for target requirements and Android device selection. Python is build tooling here, not the execution backend. For compiler development and bootstrap instructions see [development setup](docs/DEVELOPMENT_SETUP.md) and [self-hosting](core/native/self/README.md).
 
+## Public core capabilities and external modules
+
+EXONOMS is building reusable public core interfaces through its existing hash-pinned module system. First-party and independent module authors will use the same checked methods while internal implementations remain under core control. External integrations extend generic capabilities, not the compiler with framework-specific paths.
+
+Flutter is a planned optional graphical ecosystem module, selected for its established components and developer familiarity. EXONOMS retains its own platform architecture, native execution and independent UI. See the [integration roadmap](docs/EXTERNAL_MODULE_INTEGRATION.md).
+
+## EAM analytical reduction — 9 December 2026
+
+Five reusable exports in `axiom.polynomial` and `axiom.recurrence` now pass standalone native ARM64 correctness fixtures: polynomial summation, shared moments, incremental moment updates, structured polynomial matrix-vector multiplication and affine recurrence acceleration. Explicit selection; native intermediate bounds, wider-degree coverage, memory measurements and automatic selection remain development objectives. [Mathematical contracts and evidence](docs/EAM_POLYNOMIAL_SUM.md).
+
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 314 objectives in 28 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 58 |
-| In development | 5 |
-| Planned | 52 |
-| Research | 157 |
+| Implemented (not recorded as verified) | 62 |
+| In development | 7 |
+| Planned | 61 |
+| Research | 176 |
 
-These are objective counts, not percentages of engineering effort or production readiness. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
+These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
 ## Documentation and development
 
@@ -140,6 +150,7 @@ These are objective counts, not percentages of engineering effort or production 
 | [Constitution](docs/AXIOM_Constitution_v0_3.md) | Foundational principles |
 | [Native-only architecture](core/native/NATIVE_ONLY.md) | Mandatory execution direction |
 | [Capability registry](registry/registry.json) | Machine-discoverable contracts |
+| [External module integration](docs/EXTERNAL_MODULE_INTEGRATION.md) | Public core methods and optional ecosystem integration |
 | [Development setup](docs/DEVELOPMENT_SETUP.md) | Build and test tooling |
 | [Challenges](challenges/) | Independent computational verification |
 | [Agent instructions](AGENTS.md) | Development rules |

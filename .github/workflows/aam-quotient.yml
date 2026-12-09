@@ -1,8 +1,11 @@
-name: AAM quotient prime count
+name: EAM exact mathematical reductions
 on:
   pull_request:
     paths:
       - 'compiler/modules/axiom/number_theory.axc'
+      - 'compiler/modules/axiom/polynomial.axc'
+      - 'compiler/modules/axiom/recurrence.axc'
+      - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
 permissions:
@@ -23,3 +26,49 @@ jobs:
         with:
           name: quotient-results
           path: quotient-results.jsonl
+  polynomial:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contracts
+        run: |
+          python3 compiler/axc.py --interface axiom.polynomial
+          python3 compiler/axc.py --interface axiom.recurrence
+      - name: Verify native capabilities independently
+        run: |
+          python3 - <<'PY'
+          import sys, subprocess, tempfile
+          from pathlib import Path
+          sys.path.insert(0, 'core/native/arm64')
+          import bytecode_native
+          import axfacts
+          source = Path('core/exact/tests/polynomial_sum.axc').resolve()
+          text = source.read_text()
+          # Resolve module paths before writing the independent fixture entry points.
+          text = text.replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/')
+          body = text.rsplit('main =', 1)[0]
+          failures = []
+          with tempfile.TemporaryDirectory() as d:
+              root = Path(d)
+              for entry in ('check_sum', 'check_matrix', 'check_recurrence', 'check_moments'):
+                  try:
+                      src = root / 'p.axc'
+                      code = root / 'p.axiom'
+                      exe = root / 'p'
+                      src.write_text(body + f'main = >Out enc(Dec,{entry}())\n')
+                      subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(code)],check=True)
+                      data = code.read_bytes()
+                      fs, consts, annex = axfacts.decode(data, chars=True)
+                      axfacts.Analysis(fs,consts).run()
+                      print(entry, 'native analysis:', [(f.index,f.why) for f in fs if not f.ok], flush=True)
+                      exe.write_bytes(bytecode_native.compile_program(data))
+                      exe.chmod(0o755)
+                      result = subprocess.run([str(exe)],capture_output=True,text=True,timeout=60)
+                      assert result.returncode == 0 and result.stdout.strip() == '0', (result.returncode,result.stdout,result.stderr)
+                      print('PASS', entry, flush=True)
+                  except Exception as e:
+                      failures.append((entry,str(e)))
+                      print('FAIL',entry,repr(e),flush=True)
+          assert not failures, failures
+          PY

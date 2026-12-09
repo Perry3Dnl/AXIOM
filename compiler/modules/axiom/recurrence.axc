@@ -1,0 +1,11 @@
+# Exact affine recurrence: x_(t+1) = a*x_t+b.
+# Binary composition, no iteration over all states.
+export affine_advance(a:I,b:I,x:I,n:N) : I !Bound =
+  st = until(s -> s.left==0, s -> (
+    half = s.left//2;
+    value = s.left%2==1 ? true -> s.mul*s.value+s.add | false -> s.value;
+    {left:half,value:value,
+     mul:half==0 ? true -> s.mul | false -> s.mul*s.mul,
+     add:half==0 ? true -> s.add | false -> s.mul*s.add+s.add}),
+    {left:n,value:x,mul:a,add:b},bitlen(n));
+  st.value
