@@ -330,6 +330,19 @@ if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machin
     linked = link_text(caller)
     check('real intra-object relocation present', caller.has_relocations)
     check('real x86-64 call resolves to callee', linked.image == bytes.fromhex('e801000000c3b82a000000c3') and linked.entry_offset == 0)
+    # Execute only our own trusted assembler fixture, with the system C ABI.
+    # A separate native process maps writable bytes, then changes them to RX.
+    # No production linker/runtime uses this harness.
+    runner = tree({'run.c': '#include <sys/mman.h>\n#include <stdio.h>\n#include <string.h>\n#include <stdlib.h>\nint main(int argc,char **argv){\n if(argc!=2)return 1;\n FILE *f=fopen(argv[1],"rb"); if(!f)return 2;\n unsigned char bytes[4096]; size_t n=fread(bytes,1,sizeof bytes,f); fclose(f);\n if(!n||n==sizeof bytes)return 3;\n void *p=mmap(0,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);\n if(p==MAP_FAILED)return 4;\n memcpy(p,bytes,n); if(mprotect(p,4096,PROT_READ|PROT_EXEC))return 5;\n int result=((int(*)(void))p)(); munmap(p,4096);\n printf("%d\\n",result); return 0;\n}\n'}, d)
+    image_path = os.path.join(d, 'linked.bin')
+    with open(image_path, 'wb') as f: f.write(linked.image)
+    executable = os.path.join(d, 'run')
+    if not shutil.which('cc'):
+        check('native relocated function executes', False, 'system C compiler required')
+    else:
+        subprocess.run(['cc', '-O2', os.path.join(runner, 'run.c'), '-o', executable], check=True)
+        result = subprocess.run([executable, image_path], capture_output=True, text=True, timeout=10)
+        check('native relocated function executes', result.returncode == 0 and result.stdout == '42\n', result.stdout+result.stderr)
     # A missing destination is not silently delegated to a runtime resolver.
     tree({'external.s': '.text\n.globl caller\n.type caller,@function\ncaller:\n call external\n ret\n.size caller,.-caller\n'}, d)
     subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'external.s')], check=True)
