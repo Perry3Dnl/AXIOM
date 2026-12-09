@@ -3,7 +3,7 @@
 Owner-directed replacement. The phone scene starts with one water and one air
 region in a 2m × 3m box with a fixed 1m extrusion. It uses no individual molecule
 records, accuracy slider, artificial force multiplier or old particle solver.
-Both fluids share the hard maximum of **5,000 active droplets**.
+Both fluids share the hard maximum of **15,000 active droplets**.
 
 ## Implemented physical step
 
@@ -59,10 +59,10 @@ These are explicit realization/model limits, not material clamps or language
 number limits. Refinement that would exhaust the temporal lattice stays
 unresolved. Scheduling allows eight splits per rendered frame.
 
-There are at most 9,998 tree nodes with 18 words each and 16 metadata words.
-A reusable 128-pair traversal stack adds 256 words: **180,236 allocated words,
-1,441,888 bytes**. Released sibling slots are reused. The shared native app
-allocation ceiling is 196,608 words; the allocation ceiling is not a droplet
+There are at most 29,998 tree nodes with 18 words each and 16 metadata words.
+A reusable 128-pair traversal stack adds 256 words: **540,236 allocated words,
+4,321,888 bytes**. Released sibling slots are reused. The shared native app
+allocation ceiling is 589,824 words; the allocation ceiling is not a droplet
 count or a language numeric limit.
 
 The older `ar_adapt` prescribed variation shape remains only a representation
@@ -85,7 +85,7 @@ in the checked example; no general energy-conservation or stability proof is
 claimed. Hydrostatic balance is represented analytically; dynamic buoyancy due
 to density perturbations is outside this acoustic model.
 
-## Executed verification
+## Earlier executed verification (5,000-region configuration)
 
 AXIOM assertions are registered in `tools/check/native-manifest.txt` and run as
 emitted ARM64 instructions via `make -C tools/check native`. Coverage includes:
@@ -167,6 +167,9 @@ until recombination and verifies exact extensive balances. It also checks that
 age cannot erase fast relative motion, strong disturbances refine again, and a
 material/geometry mismatch cannot be merged. The dashboard's MERGES row counts
 completed recombinations. Leaf acoustic speed and impedance reuse the existing
-node slots10/17; a branch uses slot17 as its quiet-since timestamp. Allocation
-and the 5000-droplet cap are unchanged. Physical viscosity/thermalization and
+node slots10/17; a branch uses slot17 as its quiet-since timestamp. The cap was subsequently increased to 15,000; the same node layout and traversal stack are retained. Physical viscosity/thermalization and
 nonlinear free-surface motion remain outside this acoustic model.
+
+## 15,000-region build
+
+Owner requested 15,000 combined active fluid droplets. Shared capacity, derived tree and traversal workspace offsets, native allocation ceiling, manifest and APK compilation are updated together. The capacity fixture now fills 15,000 leaves, refuses a further split and recombines to two roots with exact extensive balances. The dashboard reads ar_cap() directly. The new configuration requires native verification; earlier 5,000-region evidence does not establish its performance. Physical laws, timestep bounds and coarsening criteria are unchanged.

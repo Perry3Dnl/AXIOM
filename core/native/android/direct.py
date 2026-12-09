@@ -28,7 +28,7 @@ FRAMES=3
 TOUCH_EVENTS=False
 FPS_CAP=0
 BUFFER_WORDS=0
-MAX_BUFFER_WORDS=196608
+MAX_BUFFER_WORDS=589824 # finite native app allocation budget (4.5 MiB)
 OPTIMIZE=True  # generic scalar codegen; False retains the reference lowering
 # Shared between the render thread and the main thread (offsets from "state"):
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads

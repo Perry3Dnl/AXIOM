@@ -89,9 +89,9 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
 # Bounding-box pruning works on the existing subdivision trees; no dense
 # all-pairs neighbor list, per-frame allocation or second spatial structure.
 aq_stack(k:I,i:I,j:I) =
-  a=native_store(179980+2*k,i); native_store(179981+2*k,j)
+  a=native_store(ar_workspace_start()+2*k,i); native_store(ar_workspace_start()+1+2*k,j)
 aq_walk(top:I,mode:I,dt:I) =
-  pos=top-1; i=native_load(179980+2*pos); j=native_load(179981+2*pos);
+  pos=top-1; i=native_load(ar_workspace_start()+2*pos); j=native_load(ar_workspace_start()+1+2*pos);
   il=ar_read(i,1); ir=ar_read(i,2); ib=ar_read(i,3); it=ar_read(i,4);
   jl=ar_read(j,1); jr=ar_read(j,2); jb=ar_read(j,3); jt=ar_read(j,4);
   ox=ar_min(ir,jr)-ar_max(il,jl); oy=ar_min(it,jt)-ar_max(ib,jb);
@@ -207,7 +207,7 @@ aq_best() = fold(0,0..ar_meta(4)-1,(best,i) -> (
     best==0 ? true -> i+1 | false -> (ar_read(i,8)>ar_read(best-1,8) ? true -> i+1 | false -> best)
   ) | false -> best))
 aq_adapt(batch:I) =
-  batch<0 or batch>5000 ? true -> -1 | false -> (
+  batch<0 or batch>ar_cap() ? true -> -1 | false -> (
     refined=fold(1,0..batch-1,(more,k) -> (
       more==0 or ar_count()>=ar_cap() ? true -> 0 | false -> (
         best=aq_best(); best==0 ? true -> 0 | false -> (
@@ -231,6 +231,6 @@ aq_pulse(x:I,y:I) =
   x<0 or x>=2000000 or y<0 or y>=3000000 ? true -> -1 | false -> (
     refine=fold(1,0..11,(more,k) -> (
       i=aq_find(x,y);
-      i>=0 and ar_count()<5000 and aq_local_dt(i)>=2 ? true -> ar_split(i) | false -> 0));
+      i>=0 and ar_count()<ar_cap() and aq_local_dt(i)>=2 ? true -> ar_split(i) | false -> 0));
     i=aq_find(x,y); impulse=ar_read(i,6);
     a=aq_add(i,7,impulse); b=ar_set(3,ar_meta(3)+impulse); 0)

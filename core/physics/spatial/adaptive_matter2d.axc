@@ -1,7 +1,7 @@
 # Adaptive matter regions. No individual particles, no accuracy slider.
 # x/y in micrometres, depth 1 m. Area um^2 equals volume nL.
 # Real-world reference densities and hydrostatic field from shared physics.
-# 5000 active regions, 9998 nodes, stride 18, 16 metadata words.
+# 15000 active regions, 29998 nodes, stride 18, 16 metadata words.
 # State 0 unused, 1 leaf, 2 branch. Return -2 resource/geometry limit.
 # Residual acceleration in um/s^2; refine all nonzero represented variation.
 # Pressure propagation is implemented by adaptive_acoustics2d.axc.
@@ -11,7 +11,9 @@ ar_read(i:I,k:I) = native_load(ar_slot(i,k))
 ar_write(i:I,k:I,v:I) = native_store(ar_slot(i,k),v)
 ar_meta(k:I) = native_load(k)
 ar_set(k:I,v:I) = native_store(k,v)
-ar_cap() = 5000
+ar_cap() = 15000
+ar_node_capacity() = 2*ar_cap()-2
+ar_workspace_start() = 16+18*ar_node_capacity()
 ar_count() = ar_meta(5)
 ar_volume(i:I) = (ar_read(i,2)-ar_read(i,1))*(ar_read(i,4)-ar_read(i,3))
 ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),pc_trunc(y-1000000,500),101325)
@@ -36,7 +38,7 @@ ar_alloc() =
     idx=head-1; a=ar_set(7,ar_read(idx,10)); idx
   ) | false -> (
     idx=ar_meta(4);
-    idx+1>=9998 ? true -> -2 | false -> (
+    idx+1>=ar_node_capacity() ? true -> -2 | false -> (
       a=ar_set(4,idx+2); idx))
 ar_can_split(i:I) =
   ww=ar_read(i,2)-ar_read(i,1); hh=ar_read(i,4)-ar_read(i,3);
@@ -127,7 +129,7 @@ ar_best() =
       best==0 ? true -> i+1 | false -> (ar_read(i,8)>ar_read(best-1,8) ? true -> i+1 | false -> best)
     ) | false -> best))
 ar_adapt(x:I,y:I,rad:I,amp:I,batch:I) =
-  x>=0 and x<=2000000 and y>=0 and y<=3000000 and rad>=1 and rad<=3000000 and amp>=0 and amp<=100000000 and batch>=1 and batch<=5000 ? true -> (
+  x>=0 and x<=2000000 and y>=0 and y<=3000000 and rad>=1 and rad<=3000000 and amp>=0 and amp<=100000000 and batch>=1 and batch<=ar_cap() ? true -> (
     load=fold(0,0..ar_meta(4)-1,(_,i) -> ar_load(i,x,y,rad,amp));
     merged=fold(1,0..31,(more,k) -> more>0 ? true -> ar_merge_pass() | false -> 0);
     refine=fold(1,0..batch-1,(more,k) -> (
@@ -149,7 +151,7 @@ ar_total_momentum() = fold(0,0..ar_meta(4)-1,(total,i) -> total+(ar_read(i,0)==1
 ar_capacity_fixture() =
   fold(0,0..41,(total,k) -> total+(
     ar_count()>=ar_cap() ? true -> 0 | false -> (
-      fold(0,0..9997,(added,i) -> (
+      fold(0,0..ar_node_capacity()-1,(added,i) -> (
         i<ar_meta(4) and ar_count()<ar_cap() ? true -> (
           result=ar_split(i); added+(result==1 ? true -> 1 | false -> 0)
         ) | false -> added)))))
