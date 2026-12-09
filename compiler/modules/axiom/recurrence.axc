@@ -9,3 +9,32 @@ export affine_advance(a:I,b:I,x:I,n:N) : I !Bound =
      add:half==0 ? true -> s.add | false -> s.mul*s.add+s.add}),
     {left:n,value:x,mul:a,add:b},bitlen(n));
   st.value
+
+# Product in Z[t]/(t^k - sum_j cs[j] t^j). The high coefficients
+# are eliminated in descending degree using immutable snapshots.
+combine_poly(a:Seq[I],b:Seq[I],cs:Seq[I]) : Seq[I] !Range !Oob =
+  k=len(cs);
+  need k>=1 !Range;
+  raw=[fold(0 as I,0..k-1,(s,i)->
+    p-i>=0 and p-i<k ? true -> s+a[i as N]*b[(p-i) as N] | false -> s) | p<-0..2*k-2];
+  reduced=fold(raw,0..k-2,(t,q)->(
+    p=2*k-2-q;
+    top=t[p as N];
+    [j>=p-k and j<p ? true -> t[j as N]+top*cs[(j-p+k) as N] | false -> t[j as N] | j<-0..2*k-2]));
+  [reduced[i as N] | i<-0..k-1]
+
+# x_(t+k)=sum_j cs[j]*x_(t+j); initial values in chronological order.
+export linear_nth(cs:Seq[I],initial:Seq[I],n:N) : I !Range !Oob !Bound =
+  k=len(cs);
+  need k>=1 and len(initial)==k !Range;
+  n<k ? true -> initial[n] | false -> (
+    unit=[i==0 ? true -> 1 | false -> 0 | i<-0..k-1];
+    base=[k==1 ? true -> cs[0] | false -> (i==1 ? true -> 1 | false -> 0) | i<-0..k-1];
+    st=until(s->s.left==0,s->(
+      half=s.left//2;
+      # All returned sequences are owned, never borrowed.
+      accum=s.left%2==1 ? true -> combine_poly(s.acc,s.base,cs) | false -> [v | v<-s.acc];
+      power=half==0 ? true -> [v | v<-s.base] | false -> combine_poly(s.base,s.base,cs);
+      {left:half,acc:accum,base:power}),
+      {left:n,acc:unit,base:base},bitlen(n));
+    fold(0 as I,0..k-1,(s,i)->s+st.acc[i as N]*initial[i as N]))

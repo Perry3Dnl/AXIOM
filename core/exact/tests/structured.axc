@@ -1,0 +1,52 @@
+use "../../../compiler/modules/axiom/structured.axc" (separable_apply, kronecker_apply)
+use "../../../compiler/modules/axiom/recurrence.axc" (linear_nth)
+same(xs:Seq[I],ys:Seq[I]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
+
+check_separable() =
+  fold(0 as I,0..4,(fail,m)->
+    fold(fail,0..4,(f,n)->
+      fold(f,0..4,(g,rank)->(
+        u=[(i*7)%11-5 | i<-0..m*rank-1];
+        v=[(i*3)%7-3 | i<-0..n*rank-1];
+        xs=[j-2 | j<-0..n-1];
+        want=[fold(0 as I,0..n-1,(s,j)->
+          s+xs[j as N]*fold(0 as I,0..rank-1,(t,k)->t+u[(i*rank+k) as N]*v[(j*rank+k) as N])) | i<-0..m-1];
+        got=separable_apply(u,v,xs,m as N,rank as N);
+        g+(same(got,want) ? true -> 0 | false -> 1)))))
+
+check_kronecker() =
+  fold(0 as I,0..3,(f,ar)->
+    fold(f,0..3,(g,ac)->
+      fold(g,0..3,(h,br)->
+        fold(h,0..3,(fail,bc)->(
+          a=[(i*5)%9-4 | i<-0..ar*ac-1];
+          b=[(i*3)%7-3 | i<-0..br*bc-1];
+          xs=[i-2 | i<-0..ac*bc-1];
+          want=[fold(0 as I,0..ac-1,(s,k)->s+fold(0 as I,0..bc-1,(t,l)->
+            t+a[(i*ac+k) as N]*b[(j*bc+l) as N]*xs[(k*bc+l) as N])) | i<-0..ar-1,j<-0..br-1];
+          got=kronecker_apply(a,b,xs,ar as N,ac as N,br as N,bc as N);
+          fail+(same(got,want) ? true -> 0 | false -> 1))))))
+
+direct_recurrence(cs:Seq[I],initial:Seq[I],n:N) =
+  k=len(cs);
+  need k>=1 !Range;
+  n<k ? true -> initial[n] | false -> (
+    st=fold([v | v<-initial],k..n,(s,i)->
+      [j<k-1 ? true -> s[(j+1) as N] | false ->
+        fold(0 as I,0..k-1,(t,p)->t+s[p as N]*cs[p as N]) | j<-0..k-1]);
+    st[(k-1) as N])
+
+check_linear() =
+  checks=fold(0 as I,1..4,(f,k)->
+    fold(f,0..12,(g,n)->
+      fold(g,0..4,(h,seed)->(
+        cs=[(i+seed)%3-1 | i<-0..k-1];
+        init=[i-2 | i<-0..k-1];
+        got=linear_nth(cs,init,n as N);
+        want=direct_recurrence(cs,init,n as N);
+        h+(got==want ? true -> 0 | false -> 1)))));
+  checks+(linear_nth([v | v<- [1,1]],[v | v<-[0,1]],50)==12586269025 and
+          linear_nth([v | v<- [1]],[v | v<-[7]],1000000000)==7 ? true -> 0 | false -> 1)
+
+main = >Out enc(Dec,check_separable()+check_kronecker()+check_linear())
