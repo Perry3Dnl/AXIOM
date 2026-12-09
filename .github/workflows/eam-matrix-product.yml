@@ -9,9 +9,11 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: python3 compiler/axc.py --interface axiom.structured
       - name: Native exact verification and matched timings
         shell: bash
