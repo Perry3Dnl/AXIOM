@@ -29,3 +29,8 @@ check() =
         a=ordinary(n as N,r as N,seed as N);
         b=adaptive(n as N,r as N,seed as N);
         h+(len(a)==len(b) and fold(true,0..len(a)-1,(ok,i)->ok and a[i as N]==b[i as N]) ? true -> 0 | false -> 1)))))
+
+# Native executable entry currently accepts scalar parameters/results.
+# Keep all sequence ownership and computation within ordinary native calls.
+ordinary_digest(n:N,r:N,seed:N) : I = digest(ordinary(n,r,seed))
+adaptive_digest(n:N,r:N,seed:N) : I = digest(adaptive(n,r,seed))
