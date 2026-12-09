@@ -3233,10 +3233,12 @@
         {
           "id": "aam.reduction.001",
           "title": "Generalized polynomial summation",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Compute finite polynomial sums exactly without iterating over the summation domain; compare signed coefficients and boundaries with independent direct sums.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 289 signed cubic comparisons plus empty and large-count identities. Wider degree/native arithmetic resource coverage pending."
+          ]
         },
         {
           "id": "aam.reduction.002",
@@ -3281,10 +3283,12 @@
         {
           "id": "aam.reduction.007",
           "title": "Recurrence acceleration",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Accelerate eligible recurrence evaluation without visiting all intermediate states; verify against direct iteration.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 105 affine recurrence comparisons and one billion-step translation. General linear recurrences remain separate."
+          ]
         },
         {
           "id": "aam.reduction.008",
@@ -3321,10 +3325,12 @@
         {
           "id": "aam.reduction.012",
           "title": "Polynomial matrix operators",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Apply polynomial matrix operators through shared moments; verify arbitrary finite degrees, rectangular domains and signed exact values.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). 81 rectangular signed cubic matrix comparisons; arbitrary-degree native verification and benchmarks pending."
+          ]
         },
         {
           "id": "aam.reduction.013",
@@ -3369,10 +3375,12 @@
         {
           "id": "aam.reduction.018",
           "title": "Incremental aggregates",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Maintain eligible aggregates under updates; compare against full recomputation including deletion and high churn.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 standalone fixtures passed at f468f19: https://github.com/Perry3Dnl/AXIOM/actions/runs/48258902087; merged PR #188 (2fc15db). Single-coordinate polynomial moment delta compared with full recomputation; deletion/high-churn coverage pending."
+          ]
         },
         {
           "id": "aam.reduction.019",

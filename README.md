@@ -122,6 +122,10 @@ EXONOMS is building reusable public core interfaces through its existing hash-pi
 
 Flutter is a planned optional graphical ecosystem module, selected for its established components and developer familiarity. EXONOMS retains its own platform architecture, native execution and independent UI. See the [integration roadmap](docs/EXTERNAL_MODULE_INTEGRATION.md).
 
+## EAM analytical reduction — 9 December 2026
+
+Five reusable exports in `axiom.polynomial` and `axiom.recurrence` now pass standalone native ARM64 correctness fixtures: polynomial summation, shared moments, incremental moment updates, structured polynomial matrix-vector multiplication and affine recurrence acceleration. Explicit selection; native intermediate bounds, wider-degree coverage, memory measurements and automatic selection remain development objectives. [Mathematical contracts and evidence](docs/EAM_POLYNOMIAL_SUM.md).
+
 ## Development roadmap
 
 The checked-in [objective registry](docs/development-roadmap.json) records 348 objectives in 30 groups at the current snapshot:
@@ -129,10 +133,10 @@ The checked-in [objective registry](docs/development-roadmap.json) records 348 o
 | Recorded status | Objectives |
 |---|---:|
 | Verified | 42 |
-| Implemented (not recorded as verified) | 58 |
+| Implemented (not recorded as verified) | 62 |
 | In development | 7 |
 | Planned | 61 |
-| Research | 180 |
+| Research | 176 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 100 milestones across ten research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
