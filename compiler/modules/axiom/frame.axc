@@ -1,0 +1,8 @@
+# Public core capability boundary. Existing registered native calls; no new runtime.
+# See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
+# Nonnegative x,y,width,height; rectangle must fit the configured frame; RGBA value is 0..4294967295.
+export fill_rectangle(a0:I, a1:I, a2:I, a3:I, a4:I) : I !Range >Frame = native_fill(a0, a1, a2, a3, a4)
+# RGBA value is 0..4294967295; clears the configured frame.
+export clear_frame(a0:I) : I !Range >Frame = native_clear(a0)
+# No inputs; returns the current frame index.
+export frame_index() : I !Range @Frame = native_frame()

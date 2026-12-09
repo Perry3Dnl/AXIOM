@@ -72,6 +72,61 @@ class Machine:
     def frame(self): return bytes(self.uc.mem_read(self.frame_at(self.word(WRITE)),backend.FRAME_BYTES))
 APP=(ROOT/"ui/platforms/android-native/lab.axc").read_text()
 class NativeTests(unittest.TestCase):
+    def test_pinned_public_module_native(self):
+        import axc
+        from axc_modules import module_roots
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[3]/"compiler"/"modules"
+        path=root/"axiom"/"app_state.axc"
+        checked=axc.Compiler(path.read_text(encoding="utf-8"),str(path))
+        pin=checked.root.ident[:16]
+        src=f"""state => axiom.app_state#{pin} @AppState >AppState
+ui_init()=state.write_slot(3,41)
+ui_frame()=state.write_slot(3,state.read_slot(3)+1)
+ui_touch(x:I,y:I)=0
+"""
+        old=backend.BUFFER_WORDS
+        backend.BUFFER_WORDS=0
+        try:
+            machine=Machine(src)
+            machine.call("axiom:ui_init")
+            self.assertFalse(machine.fault)
+            machine.call("axiom:ui_frame")
+            self.assertFalse(machine.fault)
+            self.assertEqual(machine.get(3),42)
+            # Unused word access must not be emitted or require a buffer.
+            self.assertNotIn("axiom:axiom.app_state.read_word",machine.c.labels)
+            self.assertNotIn("axiom:axiom.app_state.write_word",machine.c.labels)
+            self.assertIn("axiom:axiom.app_state.read_slot",machine.c.labels)
+            for broken in (src.replace(pin,"0"*16),src.replace(" @AppState","")):
+                with self.assertRaises(ValueError):
+                    ScalarCompiler(A64(),broken)
+        finally:
+            backend.BUFFER_WORDS=old
+
+    def test_native_transitive_module_and_private_helper(self):
+        import axc,tempfile
+        from axc_modules import module_roots
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            ns=root/"acme"; ns.mkdir()
+            base=ns/"base.axc"
+            base.write_text("hidden(x:I):I=x+1\nexport bump(x:I):I=hidden(x)\nexport unused(x:Text):Text=x\n",encoding="utf-8")
+            roots=module_roots([folder])
+            pin=axc.Compiler(base.read_text(),str(base),roots=roots).root.ident[:16]
+            top=ns/"top.axc"
+            top.write_text(f"b => acme.base#{pin}\nexport twice(x:I):I=b.bump(b.bump(x))\n",encoding="utf-8")
+            top_pin=axc.Compiler(top.read_text(),str(top),roots=roots).root.ident[:16]
+            src=f"t => acme.top#{top_pin}\nui_init()=t.twice(40)\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+            c=A64(); compiler=ScalarCompiler(c,src,roots=roots); compiler.compile()
+            self.assertIn("axiom:acme.base.hidden",c.labels)
+            self.assertIn("axiom:acme.top.twice",c.labels)
+            self.assertNotIn("axiom:acme.base.unused",c.labels)
+            # Private helper cannot be reached by an independent consumer.
+            invalid=f"b => acme.base#{pin}\nui_init()=b.hidden(1)\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+            with self.assertRaisesRegex(ValueError,"private"):
+                ScalarCompiler(A64(),invalid,roots=roots)
+
     def test_scalar_until_bound_and_effect_order(self):
         src="""
 probe(n:I,m:N) = until(x -> x>=n, x -> x+1, 0, m)

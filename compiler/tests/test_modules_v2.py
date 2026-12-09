@@ -192,5 +192,100 @@ for n in ('std.text', 'std.stats', 'perry.ginor'):
     r = axc_run('--interface', n)
     check(f'bundled {n} checks', r.returncode == 0, r.stderr)
 
+
+# Public core modules use ordinary pins and exact effects, including through third-party modules.
+for public_name, member, args, effect in (
+    ('app_state', 'read_slot', '0', '@AppState'),
+    ('app_state', 'write_slot', '0, 7', '>AppState'),
+    ('frame', 'frame_index', '', '@Frame'),
+    ('frame', 'clear_frame', '0', '>Frame'),
+    ('clock', 'microseconds', '', '@Clock'),
+    ('device', 'screen_status', '0', '@Screen'),
+):
+    fullname = 'axiom.' + public_name
+    info = axc_run('--interface', fullname)
+    check(fullname + ' public interface checks', info.returncode == 0, info.stderr)
+    if info.returncode != 0:
+        continue
+    public_pin = info.stdout.splitlines()[0].split()[-1][:16]
+    header = f'cap => {fullname}#{public_pin} {effect}'
+    invocation = f'cap.{member}({args})'
+    fixture = tree({'p.axc': header + '\nmain = ' + invocation + '\n'})
+    check(fullname + ' pinned capability compiles', build(fixture)[0].returncode == 0, build(fixture)[0].stderr)
+    tree({'p.axc': header.rsplit(' ', 1)[0] + '\nmain = ' + invocation + '\n'}, fixture)
+    result, _ = build(fixture)
+    check(fullname + ' missing effect rejected', result.returncode == 1 and 'the exports used have ' + effect in result.stderr, result.stderr)
+    # A third-party module can consume exactly the same published method.
+    tree({'lib/acme/consumer.axc': header + '\nexport invoke() : I !Range ' + effect + ' = ' + invocation + '\n',
+          'p.axc': 'ext => acme.consumer\nmain = ext.invoke()\n'}, fixture)
+    result, _ = build(fixture)
+    if suggested_header(result.stderr):
+        fix_header(fixture, 'p.axc', result.stderr)
+    result, _ = build(fixture)
+    check(fullname + ' third-party consumer compiles', result.returncode == 0, result.stderr)
+    tree({'lib/acme/consumer.axc': header + '\nexport invoke() : I !Range = ' + invocation + '\n'}, fixture)
+    result, _ = build(fixture)
+    # Re-pin the changed consumer before testing its invalid contract.
+    if suggested_header(result.stderr):
+        fix_header(fixture, 'p.axc', result.stderr)
+        result, _ = build(fixture)
+    check(fullname + ' third-party effect cannot be hidden', result.returncode == 1 and 'which its signature does not declare' in result.stderr, result.stderr)
+
+# Artifact declarations bind bytes to existing module pins; no foreign code is loaded.
+import hashlib
+payload = b'fixture native artifact bytes'
+digest = hashlib.sha256(payload).hexdigest()
+d = tree({'lib/acme/artifact.axc': f'artifact "native.bin" "{digest}"\nexport answer():I=42\n'})
+artifact = os.path.join(d, 'lib', 'acme', 'native.bin')
+with open(artifact, 'wb') as f: f.write(payload)
+roots = f'--path={os.path.join(d, "lib")}'
+info = axc_run('--interface', 'acme.artifact', roots)
+check('artifact digest verified and discoverable', info.returncode == 0 and digest in info.stdout, info.stderr)
+if info.returncode == 0:
+    pin = info.stdout.splitlines()[0].split()[-1]
+    tree({'p.axc': f'a => acme.artifact#{pin}\nmain = a.answer()\n'}, d)
+    result, _ = build(d)
+    check('artifact module compiles with ordinary pin', result.returncode == 0, result.stderr)
+    with open(artifact, 'wb') as f: f.write(payload+b'changed')
+    result, _ = build(d)
+    check('artifact substitution rejected before compilation', result.returncode == 1 and 'artifact digest mismatch' in result.stderr, result.stderr)
+    new_digest = hashlib.sha256(payload+b'changed').hexdigest()
+    tree({'lib/acme/artifact.axc': f'artifact "native.bin" "{new_digest}"\nexport answer():I=42\n'}, d)
+    result, _ = build(d)
+    check('new artifact digest invalidates old module pin', result.returncode == 1 and 'not the module that was pinned' in result.stderr, result.stderr)
+    os.remove(artifact)
+    result, _ = build(d)
+    check('missing artifact rejected', result.returncode == 1 and 'cannot read artifact' in result.stderr, result.stderr)
+for path in ('../outside.bin', '/absolute.bin', 'a//b.bin', 'C:/native.bin'):
+    tree({'lib/acme/artifact.axc': f'artifact "{path}" "{digest}"\nexport answer():I=42\n'}, d)
+    result = axc_run('--interface', 'acme.artifact', roots)
+    check('unsafe artifact path rejected: '+path, result.returncode == 1 and 'portable module-relative' in result.stderr, result.stderr)
+tree({'lib/acme/artifact.axc': 'artifact "native.bin" "abcd"\nexport answer():I=42\n'}, d)
+result = axc_run('--interface', 'acme.artifact', roots)
+check('short artifact digest rejected', result.returncode == 1 and 'full lowercase SHA-256' in result.stderr, result.stderr)
+
+# A linker consumes the exact verified bytes, even after the initial load.
+sys.path.insert(0, os.path.dirname(axc))
+import axc as shared_compiler
+from axc_parse import CompileError
+d = tree({'lib/acme/asset.axc': f'artifact "native.bin" "{digest}"\nexport answer():I=42\n'})
+path = os.path.join(d, 'lib', 'acme', 'asset.axc')
+asset = os.path.join(os.path.dirname(path), 'native.bin')
+with open(asset, 'wb') as f: f.write(payload)
+with open(path, encoding='utf-8') as f:
+    compiler = shared_compiler.Compiler(f.read(), path)
+module = compiler.root
+snapshot = compiler.loader.artifact_bytes(module, 'native.bin')
+check('linker receives verified artifact bytes', snapshot == payload)
+with open(asset, 'wb') as f: f.write(b'replacement')
+check('verified snapshot is independent of later file mutation', snapshot == payload)
+for name, diagnostic in (('native.bin', 'artifact digest mismatch'), ('other.bin', 'undeclared artifact')):
+    try:
+        compiler.loader.artifact_bytes(module, name)
+    except CompileError as e:
+        check('linker rejects '+name, diagnostic in str(e), str(e))
+    else:
+        check('linker rejects '+name, False)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

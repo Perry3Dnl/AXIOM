@@ -223,3 +223,11 @@ Done in this change: `compiler/lib/{text,stats,ginor}.axc` moved to `compiler/mo
 ## 11. Evidence
 
 `compiler/tests/test_modules_v2.py`: 53 checks (pins required and supplied, a changed module or a changed module below it breaks the pin, layout keeps identity, exact effects in both directions, every error above with its closest-name text, alias rules, two-roots and cycle errors, types in parameter and assertion positions, unused exports compile to the same bytes, `AXIOM_PATH`, `--interface` on a namespace, `--modules`, legacy `use` of a v2 module, and the bundled modules). `run_module_tests.py` 28/28 with the migrated example running on the engine. All other suites pass; every other program in the repository compiles to byte-identical engine programs.
+
+## External artifact identity (initial build-time foundation)
+
+Before definitions, a module may declare `artifact "native.bin" "<64 lowercase SHA-256 digits>"`. The path is relative to that module's directory, with portable slash-separated components. Absolute paths, traversal, symlinks, duplicate declarations and nonregular files are rejected. The loader verifies the file bytes before admitting the module. The declaration's tokens participate in the ordinary module identity, including transitive pins. Existing modules without artifacts retain their identities. `--interface` lists declared artifacts and full digests.
+
+This is identity checking only, not a foreign call interface, publisher authentication, target selection or a sandbox. The build directory must be trusted and stable; a future linker must consume verified bytes or reverify its input and explicitly resolve native transitive dependencies. No runtime loading or execution is implied.
+
+The shared loader provides a build-time `artifact_bytes(module, relative)` handoff. It rejects unresolved modules and undeclared names, rechecks the digest at consumption time, and returns the exact immutable bytes verified. Future native linkers must consume that snapshot rather than reopen the source path. This does not yet implement symbol resolution or foreign calling conventions. The source directory remains a trusted build input; this is not protection against a hostile concurrent filesystem.
