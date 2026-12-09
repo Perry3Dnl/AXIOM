@@ -1,0 +1,26 @@
+# Independently moving material volumes. At 0.01 m/s for 10us:
+# exact translation 100000 pm (0.1um). Compression changes support area.
+native_test_init() =
+  init=ar_init(); divided=ar_split(0); ci=ar_read(0,9);
+  a=ar_bounds(ci,200000000000,700000000000,200000000000,700000000000);
+  b=ar_bounds(ci+1,700000000000,1200000000000,200000000000,700000000000);
+  c=ar_write(ci,10,250000000000); e=ar_write(ci+1,10,250000000000);
+  f=ar_state(ci,249500000000000,2495000000000000);
+  g=ar_state(ci+1,249500000000000,0);
+  prep=aq_prepare(ci); prep2=aq_prepare(ci+1);
+  old=ar_read(ci,1); other=ar_read(ci+1,1);
+  moved=aq_move(ci,10);
+  translated=ar_read(ci,1)==old+100000 and ar_read(ci+1,1)==other and ar_span(ci,0)==500000000000 and ar_span(ci,1)==500000000000;
+  fitted=ar_refit();
+  actual=fitted==0 and ar_read(0,1)==old+100000 and ar_read(0,2)==1200000000000;
+  v=ar_write(ci,12,-1000000); stop=ar_write(ci,7,0);
+  pose=aq_move(ci,1);
+  shrunk=ar_span(ci,1)==499998000000 and ar_volume(ci)==250000000000 and ar_read(ci,6)==249500000000000;
+  reset=ar_init(); mass=native_set(20,ar_total_mass());
+  source=aq_pressure_pulse(900000,400000);
+  translated and actual and shrunk and source==0 and ar_count()>2 ? true -> 0 | false -> 1
+native_test() =
+  step=aq_step(aq_dt());
+  step==0 and ar_total_mass()==native_get(20) and ar_total_volume()==6000000000000 and
+    aq_total(12)==0 and aq_total(7)+ar_meta(1)==0 and aq_total(11)+ar_meta(2)==0 and
+    ar_count()<=ar_cap() ? true -> 0 | false -> 2

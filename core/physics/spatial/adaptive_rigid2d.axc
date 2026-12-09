@@ -1,5 +1,5 @@
 # Shared immersed rigid rectangle, 0.4 x 0.12 x 1 m, wood 400 kg/m³.
-# Fixed reference fluid remains in the body footprint in this approximation.
+# Moving support still contains fluid inside the body footprint in this approximation.
 # Dynamic traction is reciprocal; hydrostatic background and gravity are
 # external reference forces, recorded separately. No scripted movement.
 # Persistent state after the 256-word acoustic traversal workspace.
@@ -76,10 +76,10 @@ ab_hydro(y:I) =
   depth=1000000-y;
   depth>=0 ? true -> pc_trunc(978703670*depth,100000000) | false -> pc_trunc(1180720660*depth,100000000000)
 ab_torque(rx:I,ry:I,jx:I,jy:I) = ab_scale(jy,rx)-ab_scale(jx,ry)
-ab_record(i:I,rx:I,ry:I,jx:I,jy:I,bx:I,by:I) =
+ab_record(i:I,rx:I,ry:I,jx:I,jy:I,basex:I,basey:I) =
   a=aq_add(i,14,0-jx); b=aq_add(i,15,0-jy);
   c=ab_add(11,jx); e=ab_add(12,jy); f=ab_add(13,ab_torque(rx,ry,jx,jy));
-  g=ab_add(14,bx); h=ab_add(15,by); ab_add(16,ab_torque(rx,ry,bx,by))
+  g=ab_add(14,basex); h=ab_add(15,basey); ab_add(16,ab_torque(rx,ry,basex,basey))
 ab_contact(i:I,lo:I,hi:I,dt:I) =
   area=ab_scale(ab_get(30),hi)-ab_scale(ab_get(30),lo);
   area<=0 ? true -> 0 | false -> (
@@ -108,10 +108,10 @@ ab_leaf(i:I,dt:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
     xx=ab_get(24); yy=ab_get(25); dx=ab_get(26); dy=ab_get(27);
     # Cheap bounding rejection before divisions.
-    ar_max(xx,xx+dx)<ar_read(i,1) or ar_min(xx,xx+dx)>=ar_read(i,2) or
-    ar_max(yy,yy+dy)<ar_read(i,3) or ar_min(yy,yy+dy)>=ar_read(i,4) ? true -> 0 | false -> (
-      lo=ar_max(0,ar_max(ab_clip_lo(xx,dx,ar_read(i,1),ar_read(i,2)),ab_clip_lo(yy,dy,ar_read(i,3),ar_read(i,4))));
-      hi=ar_min(1000000,ar_min(ab_clip_hi(xx,dx,ar_read(i,1),ar_read(i,2)),ab_clip_hi(yy,dy,ar_read(i,3),ar_read(i,4))));
+    ar_max(xx,xx+dx)<ar_coord(i,1) or ar_min(xx,xx+dx)>=ar_coord(i,2) or
+    ar_max(yy,yy+dy)<ar_coord(i,3) or ar_min(yy,yy+dy)>=ar_coord(i,4) ? true -> 0 | false -> (
+      lo=ar_max(0,ar_max(ab_clip_lo(xx,dx,ar_coord(i,1),ar_coord(i,2)),ab_clip_lo(yy,dy,ar_coord(i,3),ar_coord(i,4))));
+      hi=ar_min(1000000,ar_min(ab_clip_hi(xx,dx,ar_coord(i,1),ar_coord(i,2)),ab_clip_hi(yy,dy,ar_coord(i,3),ar_coord(i,4))));
       hi>lo ? true -> ab_contact(i,lo,hi,dt) | false -> 0))
 ab_pass(dt:I) =
   a=ab_set(9,ab_cos()); b=ab_set(10,ab_sin());

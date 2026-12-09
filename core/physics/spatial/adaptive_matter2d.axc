@@ -1,5 +1,7 @@
 # Adaptive matter regions. No individual particles, no accuracy slider.
-# x/y in micrometres, depth 1 m. Area um^2 equals volume nL.
+# Independent material-volume bounds in picometres, depth 1 m.
+# Reference volume in nL (slot10), physical volume = reference + slot12.
+# Tree is allocation ancestry and refitted spatial bounds, not a fixed grid.
 # Real-world reference densities and hydrostatic field from shared physics.
 # 15000 active regions, 29998 nodes, stride 18, 16 metadata words.
 # State 0 unused, 1 leaf, 2 branch. Return -2 resource/geometry limit.
@@ -15,13 +17,28 @@ ar_cap() = 15000
 ar_node_capacity() = 2*ar_cap()-2
 ar_workspace_start() = 16+18*ar_node_capacity()
 ar_count() = ar_meta(5)
-ar_volume(i:I) = (ar_read(i,2)-ar_read(i,1))*(ar_read(i,4)-ar_read(i,3))
+ar_volume(i:I) = ar_read(i,10)
+ar_coord(i:I,k:I) = ar_read(i,k)//1000000
+ar_span(i:I,axis:I) = axis==0 ? true -> ar_read(i,2)-ar_read(i,1) | false -> ar_read(i,4)-ar_read(i,3)
+ar_flux_slot(i:I) = ar_workspace_start()+288+i
+ar_contact_tol(span:I) = ar_max(2,span//1000)
+# Exact floor(V[nL]*10^12 / width[pm]) via two base-million divisions.
+# Remainder <3e12, so remainder*1e6 fits signed native word.
+ar_height_for_volume(vol:I,wide:I) =
+  q=vol//wide; rem=vol%wide;
+  high=q*1000000+rem*1000000//wide;
+  high*1000000+(rem*1000000%wide)*1000000//wide
+ar_actual_volume(i:I) = ar_volume(i)+ar_read(i,12)
+ar_bounds(i:I,l:I,r:I,b:I,t:I) =
+  a=ar_write(i,1,l); c=ar_write(i,2,r); e=ar_write(i,3,b); ar_write(i,4,t)
 ar_pressure(i:I,y:I) = ps_hydro(ar_read(i,5),pc_trunc(y-1000000,500),101325)
-ar_box(i:I,l:I,r:I,b:I,t:I,mat:I) =
-  a=ar_write(i,1,l); c=ar_write(i,2,r); d=ar_write(i,3,b); e=ar_write(i,4,t);
-  f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0); cache=ar_write(i,10,0);
+ar_box_raw(i:I,l:I,r:I,b:I,t:I,mat:I,vol:I) =
+  bounds=ar_bounds(i,l,r,b,t);
+  f=ar_write(i,5,mat); g=ar_write(i,8,0); h=ar_write(i,9,0); cache=ar_write(i,10,vol);
   zero=fold(0,11..17,(_,k) -> ar_write(i,k,0));
   ar_write(i,0,1)
+ar_box(i:I,l:I,r:I,b:I,t:I,mat:I) =
+  ar_box_raw(i,l*1000000,r*1000000,b*1000000,t*1000000,mat,(r-l)*(t-b))
 ar_state(i:I,mass:I,mom:I) =
   a=ar_write(i,6,mass); ar_write(i,7,mom)
 ar_init() =
@@ -42,7 +59,7 @@ ar_alloc() =
       a=ar_set(4,idx+2); idx))
 ar_can_split(i:I) =
   ww=ar_read(i,2)-ar_read(i,1); hh=ar_read(i,4)-ar_read(i,3);
-  (ww>=2 and ww%2==0) or (hh>=2 and hh%2==0)
+  ww>=2 and hh>=2 and ar_volume(i)>=2
 ar_split(i:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
     ar_count()>=ar_cap() or not ar_can_split(i) ? true -> -2 | false -> (
@@ -50,10 +67,11 @@ ar_split(i:I) =
       ci<0 ? true -> -2 | false -> (
         l=ar_read(i,1); r=ar_read(i,2); b=ar_read(i,3); t=ar_read(i,4); mat=ar_read(i,5);
         ww=r-l; hh=t-b;
-        sx=ww>=2 and ww%2==0 and (ww>=hh or hh%2!=0);
+        sx=ww>=hh;
         mx=(l+r)//2; my=(b+t)//2;
-        a=ar_box(ci,l,sx ? true -> mx | false -> r,b,sx ? true -> t | false -> my,mat);
-        z=ar_box(ci+1,sx ? true -> mx | false -> l,r,sx ? true -> b | false -> my,t,mat);
+        vol=ar_volume(i);
+        a=ar_box_raw(ci,l,sx ? true -> mx | false -> r,b,sx ? true -> t | false -> my,mat,vol//2);
+        z=ar_box_raw(ci+1,sx ? true -> mx | false -> l,r,sx ? true -> b | false -> my,t,mat,vol-vol//2);
         mass=ar_read(i,6); mom=ar_read(i,7);
         g=ar_state(ci,mass//2,pc_trunc(mom,2));
         h=ar_state(ci+1,mass-mass//2,mom-pc_trunc(mom,2));
@@ -80,16 +98,45 @@ ar_pristine(i:I,ci:I) =
   ar_read(ci,12)==pc_trunc(ar_read(i,12),2) and ar_read(ci+1,12)==ar_read(i,12)-pc_trunc(ar_read(i,12),2)
 # Join only actual siblings with the original material, mass partition and
 # geometry. The acoustic coarsener separately certifies represented variation.
+# Coarsen only currently contiguous, nearly rectangular siblings.
+# The reconstructed support follows the current children, not the old box.
 ar_children_match(i:I) =
   ci=ar_read(i,9); cj=ci+1;
   ar_read(ci,0)!=1 or ar_read(cj,0)!=1 or ar_read(ci,5)!=ar_read(i,5) or ar_read(cj,5)!=ar_read(i,5) ? true -> false | false -> (
-  pl=ar_read(i,1); pr=ar_read(i,2); pb=ar_read(i,3); pt=ar_read(i,4);
-  mx=(pl+pr)//2; my=(pb+pt)//2;
-  xsplit=ar_read(ci,1)==pl and ar_read(ci,2)==mx and ar_read(cj,1)==mx and ar_read(cj,2)==pr and
-    ar_read(ci,3)==pb and ar_read(ci,4)==pt and ar_read(cj,3)==pb and ar_read(cj,4)==pt;
-  ysplit=ar_read(ci,1)==pl and ar_read(ci,2)==pr and ar_read(cj,1)==pl and ar_read(cj,2)==pr and
-    ar_read(ci,3)==pb and ar_read(ci,4)==my and ar_read(cj,3)==my and ar_read(cj,4)==pt;
-  ar_read(ci,6)==ar_read(i,6)//2 and ar_read(cj,6)==ar_read(i,6)-ar_read(i,6)//2 and (xsplit or ysplit))
+    tolx=ar_contact_tol(ar_min(ar_span(ci,0),ar_span(cj,0)));
+    toly=ar_contact_tol(ar_min(ar_span(ci,1),ar_span(cj,1)));
+    xfit=pc_abs(ar_read(ci,2)-ar_read(cj,1))<=tolx and
+      pc_abs(ar_read(ci,3)-ar_read(cj,3))<=toly and pc_abs(ar_read(ci,4)-ar_read(cj,4))<=toly;
+    yfit=pc_abs(ar_read(ci,4)-ar_read(cj,3))<=toly and
+      pc_abs(ar_read(ci,1)-ar_read(cj,1))<=tolx and pc_abs(ar_read(ci,2)-ar_read(cj,2))<=tolx;
+    ar_read(ci,6)==ar_read(i,6)//2 and ar_read(cj,6)==ar_read(i,6)-ar_read(ci,6) and
+      ar_volume(ci)+ar_volume(cj)==ar_volume(i) and (xfit or yfit))
+# Geometry area rounded down by less than width[pm]*1e-12 nL.
+# Physical volume remains exact. Tank bounds constrain support placement.
+ar_fit_width(vol:I,want:I) =
+  wide=ar_max(1,ar_min(2000000000000,want));
+  ar_height_for_volume(vol,wide)<=3000000000000 ? true -> wide | false -> ar_height_for_volume(vol,3000000000000)+1
+ar_pose(i:I,cx:I,cy:I,wide:I,high:I) =
+  l=ar_max(0,ar_min(2000000000000-wide,cx-wide//2));
+  b=ar_max(0,ar_min(3000000000000-high,cy-high//2));
+  ar_bounds(i,l,l+wide,b,b+high)
+ar_union(i:I,ci:I,cj:I) =
+  ar_bounds(i,ar_min(ar_read(ci,1),ar_read(cj,1)),ar_max(ar_read(ci,2),ar_read(cj,2)),
+    ar_min(ar_read(ci,3),ar_read(cj,3)),ar_max(ar_read(ci,4),ar_read(cj,4)))
+# Sibling masses differ by at most 1 ng. Weighted center using this
+# invariant avoids a wide product of absolute mass and position.
+ar_center_pair(ci:I,cj:I,axis:I) =
+  edge=1+2*axis;
+  aa=(ar_read(ci,edge)+ar_read(ci,edge+1))//2;
+  bb=(ar_read(cj,edge)+ar_read(cj,edge+1))//2;
+  mass=ar_read(ci,6)+ar_read(cj,6);
+  skew=(ar_read(cj,6)-ar_read(ci,6))*(bb-aa);
+  pc_trunc((aa+bb)%2*mass+skew,2*mass)+(aa+bb)//2
+ar_join_pose(i:I,ci:I,cj:I) =
+  cx=ar_center_pair(ci,cj,0); cy=ar_center_pair(ci,cj,1);
+  vol=ar_actual_volume(i);
+  wide=ar_fit_width(vol,ar_max(ar_read(ci,2),ar_read(cj,2))-ar_min(ar_read(ci,1),ar_read(cj,1)));
+  ar_pose(i,cx,cy,wide,ar_height_for_volume(vol,wide))
 ar_join(i:I) =
   ar_read(i,0)!=2 or not ar_children_match(i) ? true -> 0 | false -> (
     ci=ar_read(i,9); cj=ci+1;
@@ -97,6 +144,7 @@ ar_join(i:I) =
     py=ar_write(i,11,ar_read(ci,11)+ar_read(cj,11));
     dv=ar_write(i,12,ar_read(ci,12)+ar_read(cj,12));
     variation=ar_write(i,8,ar_max(ar_read(ci,8),ar_read(cj,8)));
+    pose=ar_join_pose(i,ci,cj);
     b=ar_write(ci,0,0); c=ar_write(cj,0,0);
     d=ar_write(ci,10,ar_meta(7)); e=ar_set(7,ci+1);
     g=ar_write(i,0,1); reset=ar_write(i,9,0); quiet=ar_write(i,17,0); ar_set(5,ar_count()-1);
@@ -114,7 +162,7 @@ ar_near(v:I,l:I,r:I) = v<l ? true -> l-v | false -> (v>r ? true -> v-r | false -
 ar_sample(dist:I,rad:I,amp:I) = dist>=rad ? true -> 0 | false -> amp*(rad-dist)//rad
 ar_load(i:I,x:I,y:I,rad:I,amp:I) =
   ar_read(i,0)==0 ? true -> 0 | false -> (
-    l=ar_read(i,1); r=ar_read(i,2); b=ar_read(i,3); t=ar_read(i,4);
+    l=ar_coord(i,1); r=ar_coord(i,2); b=ar_coord(i,3); t=ar_coord(i,4);
     near=ar_near(x,l,r)+ar_near(y,b,t);
     far=ar_max(pc_abs(x-l),pc_abs(x-r))+ar_max(pc_abs(y-b),pc_abs(y-t));
     ar_write(i,8,ar_sample(near,rad,amp)-ar_sample(far,rad,amp)))
@@ -155,3 +203,23 @@ ar_capacity_fixture() =
         i<ar_meta(4) and ar_count()<ar_cap() ? true -> (
           result=ar_split(i); added+(result==1 ? true -> 1 | false -> 0)
         ) | false -> added)))))
+
+# Postorder refit of allocation ancestry into a current-position BVH.
+# Child indices may be below parents following memory reuse.
+ar_refit_step(top:I) =
+  pos=top-1; entry=native_load(ar_workspace_start()+pos);
+  entry<0 ? true -> (
+    i=0-entry-1; ci=ar_read(i,9); saved=ar_union(i,ci,ci+1); pos
+  ) | false -> (
+    ar_read(entry,0)!=2 ? true -> pos | false -> (
+      ci=ar_read(entry,9);
+      top>=254 ? true -> -1 | false -> (
+        a=native_store(ar_workspace_start()+pos,0-entry-1);
+        b=native_store(ar_workspace_start()+pos+1,ci);
+        c=native_store(ar_workspace_start()+pos+2,ci+1); top+2)))
+ar_refit_root(i:I) =
+  a=native_store(ar_workspace_start(),i);
+  until(top -> top<=0,top -> ar_refit_step(top),1,100000)
+ar_refit() =
+  a=ar_refit_root(0); b=ar_refit_root(1);
+  a==0 and b==0 ? true -> 0 | false -> -1

@@ -1,6 +1,6 @@
 # Shared AAM linear acoustic dynamics on adaptive material regions, depth 1m.
-# Small perturbations about the analytic hydrostatic reference. Fixed reference
-# rectangles, represented compression dV in nL, momentum in fN*s, p in mPa.
+# Small perturbations about analytic hydrostatic reference. Independently
+# moving deformable material rectangles, dV nL, momentum fN*s, pressure mPa.
 # Frozen-state characteristic finite-volume flux: reciprocal impulses and volume flux.
 # Each face is visited once, including nonconforming coarse/fine boundaries.
 # No molecular records or pressure clamp. Physical tangential viscosity and numerical upwind dissipation are separate.
@@ -9,18 +9,14 @@
 # 9 dt; 10 face count; 11 external y impulse; 12/13 trial wall impulse.
 # Status -1 invalid state/domain; -2 temporal resolution exhausted. On failure
 # scratch may change, physical state, clock and wall balances remain unchanged.
-aq_bulk(i:I) = ar_read(i,5)==1 ? true -> 2200000000 | false -> ar_pressure(i,(ar_read(i,3)+ar_read(i,4))//2)
+aq_bulk(i:I) = ar_read(i,5)==1 ? true -> 2200000000 | false -> pc_muldiv_floor(ar_read(i,6),101325000,1204*ar_volume(i),100202650)
 aq_signed_muldiv(a:I,b:I,c:I) =
   mag=pc_muldiv_floor(pc_abs(a),b,c,100202650);
   mag<0 ? true -> -200000000 | false -> (a<0 ? true -> 0-mag | false -> mag)
 aq_pressure(i:I,dv:I) = aq_signed_muldiv(0-dv,aq_bulk(i)*1000,ar_volume(i))
-aq_speed_uncached(i:I) =
-  square=pc_muldiv_floor(aq_bulk(i),ar_volume(i),ar_read(i,6),100202650);
-  square<0 ? true -> -1 | false -> pc_sqrt_ceil(square+1)
-# Mass/reference geometry stay unchanged between topology changes. Reuse the
-# acoustic bound; leaf slot10 is free-list linkage only after leaf release.
-aq_speed(i:I) =
-  ar_read(i,0)==1 and ar_read(i,10)>0 ? true -> ar_read(i,10) | false -> aq_speed_uncached(i)
+# Conservative acoustic upper bounds for the stated perturbation domain.
+# Slot10 now owns reference volume, not a speed cache.
+aq_speed(i:I) = ar_read(i,5)==1 ? true -> 1500 | false -> 310
 # Z=sqrt(rho*K), in milli-Rayl. Compare wide products before each exact
 # square-root decision, rather than using the rounded CFL speed in force laws.
 # Reference mass/volume stay fixed, so compute this once per new leaf.
@@ -47,25 +43,25 @@ aq_interface_velocity(i:I,j:I,axis:I) =
 # Rounded-up acoustic speed is a stability bound, not a modified material law.
 aq_local_dt(i:I) =
   speed=aq_speed(i);
-  speed<1 ? true -> 0 | false -> ar_min(ar_read(i,2)-ar_read(i,1),ar_read(i,4)-ar_read(i,3))//(4*speed)
+  speed<1 ? true -> 0 | false -> ar_min(ar_span(i,0),ar_span(i,1))//(4000000*speed)
 aq_dt() = fold(1000,0..ar_meta(4)-1,(dt,i) -> ar_read(i,0)==1 ? true -> ar_min(dt,aq_local_dt(i)) | false -> dt)
 aq_velocity(i:I,axis:I) =
   mom=ar_read(i,axis==0 ? true -> 7 | false -> 11)+ar_read(i,14+axis);
   aq_signed_muldiv(mom,1000,ar_read(i,6))
 aq_valid(i:I,dv:I) =
-  p=aq_pressure(i,dv); base=ar_pressure(i,(ar_read(i,3)+ar_read(i,4))//2);
+  p=aq_pressure(i,dv); base=ar_pressure(i,(ar_read(i,3)+ar_read(i,4))//2000000);
   dv>0-ar_volume(i) and pc_abs(dv)<=ar_volume(i)//1000 and pc_abs(p)<=100000000 and base*1000+p>0
 # Momentum components are bounded to protect this native realization; the
 # acoustic small-perturbation model is additionally bounded to 1 m/s here.
 aq_prepare(i:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
-    a=ar_write(i,14,0); b=ar_write(i,15,0); c=ar_write(i,16,0); d=ar_write(i,8,0);
+    a=ar_write(i,14,0); b=ar_write(i,15,0); c=ar_write(i,16,0); d=ar_write(i,8,0); fluxx=native_store(ar_flux_slot(i),0);
     mass=ar_read(i,6); vol=ar_volume(i);
     mass<=0 or mass>4611686018427387 or vol<=0 or vol>6000000000000 or
     pc_abs(ar_read(i,7))>1000000000000000000 or pc_abs(ar_read(i,11))>1000000000000000000 ? true -> 1 | false -> (
       not aq_valid(i,ar_read(i,12)) ? true -> 1 | false -> (
         p=ar_write(i,13,aq_pressure(i,ar_read(i,12)));
-        speed=ar_write(i,10,aq_speed(i)); impedance=ar_write(i,17,aq_impedance(i));
+        impedance=ar_write(i,17,aq_impedance(i));
         ar_read(i,17)<=0 or pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 ? true -> 1 | false -> 0)))
 aq_add(i:I,k:I,v:I) = ar_write(i,k,ar_read(i,k)+v)
 aq_mark(i:I,v:I) = ar_write(i,8,ar_max(ar_read(i,8),v))
@@ -73,7 +69,7 @@ aq_mark(i:I,v:I) = ar_write(i,8,ar_max(ar_read(i,8),v))
 # Estimate each cell's half-width contribution using the actual normal sizes.
 # At a coarse/fine face this avoids assigning the coarse gradient to a tiny leaf.
 aq_width(i:I,axis:I) =
-  axis==0 ? true -> ar_read(i,2)-ar_read(i,1) | false -> ar_read(i,4)-ar_read(i,3)
+  ar_max(1,ar_span(i,axis)//1000000)
 aq_internal_jump(i:I,j:I,axis:I,jump:I) =
   wi=aq_width(i,axis); wj=aq_width(j,axis);
   jump*wi//(wi+wj)
@@ -113,6 +109,9 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
     vi=aq_old_velocity(i,axis); vj=aq_old_velocity(j,axis);
     flux=pc_trunc(aq_interface_velocity(i,j,axis)*area*dt,1000000);
     a=aq_add(i,16,flux); b=aq_add(j,16,0-flux);
+    axflux=axis==0 ? true -> (
+      c0=native_store(ar_flux_slot(i),native_load(ar_flux_slot(i))+flux);
+      native_store(ar_flux_slot(j),native_load(ar_flux_slot(j))-flux)) | false -> 0;
     # Velocity jump is represented by its pressure-equivalent magnitude.
     vjump=pc_abs(vi-vj);
     c=aq_mark(i,aq_internal_jump(i,j,axis,pc_trunc(vjump*ar_read(i,17),1000000)));
@@ -121,12 +120,16 @@ aq_face(i:I,j:I,axis:I,area:I,mode:I,dt:I) =
 # all-pairs neighbor list, per-frame allocation or second spatial structure.
 aq_stack(k:I,i:I,j:I) =
   a=native_store(ar_workspace_start()+2*k,i); native_store(ar_workspace_start()+1+2*k,j)
+# Contact band: 0.1% of the smaller normal extent. This is the
+# explicit small-deformation rectangular support reconstruction error.
+# Reject excessive two-axis penetration; no original-grid adjacency.
 aq_walk(top:I,mode:I,dt:I) =
   pos=top-1; i=native_load(ar_workspace_start()+2*pos); j=native_load(ar_workspace_start()+1+2*pos);
   il=ar_read(i,1); ir=ar_read(i,2); ib=ar_read(i,3); it=ar_read(i,4);
   jl=ar_read(j,1); jr=ar_read(j,2); jb=ar_read(j,3); jt=ar_read(j,4);
   ox=ar_min(ir,jr)-ar_max(il,jl); oy=ar_min(it,jt)-ar_max(ib,jb);
-  (ox>0 and (it==jb or jt==ib)) or (oy>0 and (ir==jl or jr==il)) ? true -> (
+  tx=ar_contact_tol(ar_min(ir-il,jr-jl)); ty=ar_contact_tol(ar_min(it-ib,jt-jb));
+  ox<0-tx or oy<0-ty ? true -> pos | false -> (
     ar_read(i,0)==2 or ar_read(j,0)==2 ? true -> (
       top>=128 ? true -> (bad=ar_set(8,-3); 0) | false -> (
         ar_read(i,0)==2 ? true -> (
@@ -134,19 +137,22 @@ aq_walk(top:I,mode:I,dt:I) =
         ) | false -> (
           cj=ar_read(j,9); a=aq_stack(pos,i,cj); b=aq_stack(pos+1,i,cj+1); top+1)))
     | false -> (
-      visited=oy>0 ? true -> (
-        ir==jl ? true -> aq_face(i,j,0,oy,mode,dt) | false -> aq_face(j,i,0,oy,mode,dt)
+      xface=oy>=1000000 and pc_abs(ox)<=tx;
+      yface=ox>=1000000 and pc_abs(oy)<=ty;
+      visited=xface and (not yface or oy>=ox) ? true -> (
+        il+ir<=jl+jr ? true -> aq_face(i,j,0,oy//1000000,mode,dt) | false -> aq_face(j,i,0,oy//1000000,mode,dt)
       ) | false -> (
-        it==jb ? true -> aq_face(i,j,1,ox,mode,dt) | false -> aq_face(j,i,1,ox,mode,dt));
-      pos)
-  ) | false -> pos
+        yface ? true -> (
+          ib+it<=jb+jt ? true -> aq_face(i,j,1,ox//1000000,mode,dt) | false -> aq_face(j,i,1,ox//1000000,mode,dt)
+        ) | false -> (
+          ox>tx and oy>ty ? true -> ar_set(8,-4) | false -> 0));
+      pos))
 aq_pair(i:I,j:I,mode:I,dt:I) =
   a=aq_stack(0,i,j);
   until(top -> top==0, top -> aq_walk(top,mode,dt),1,1000000)
 aq_faces(mode:I,dt:I) =
-  # Internal sibling boundaries partition all within-material faces exactly once.
-  # Root pair supplies water/air faces. 128 stack pairs exceed combined depths
-  # of the two integer-coordinate trees. Workspace is private to this pass.
+  # Each unordered leaf pair has one lowest common ancestor (or two roots).
+  # Refitted bounds prune current contacts even after independent motion.
   a=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==2 ? true -> (
     ci=ar_read(i,9); aq_pair(ci,ci+1,mode,dt)
   ) | false -> 0);
@@ -155,11 +161,12 @@ aq_faces(mode:I,dt:I) =
 # external reservoir so momentum of matter + container remains conserved.
 aq_wall(i:I,dt:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
-    p=ar_read(i,13); w=ar_read(i,2)-ar_read(i,1); h=ar_read(i,4)-ar_read(i,3);
+    p=ar_read(i,13); w=aq_width(i,0); h=aq_width(i,1);
+    tolx=ar_contact_tol(ar_span(i,0)); toly=ar_contact_tol(ar_span(i,1));
     zx=pc_trunc(ar_read(i,17)*aq_old_velocity(i,0),1000000);
     zy=pc_trunc(ar_read(i,17)*aq_old_velocity(i,1),1000000);
-    x=h*dt*((ar_read(i,1)==0 ? true -> p-zx | false -> 0)-(ar_read(i,2)==2000000 ? true -> p+zx | false -> 0));
-    y=w*dt*((ar_read(i,3)==0 ? true -> p-zy | false -> 0)-(ar_read(i,4)==3000000 ? true -> p+zy | false -> 0));
+    x=h*dt*((ar_read(i,1)<=tolx ? true -> p-zx | false -> 0)-(ar_read(i,2)>=2000000000000-tolx ? true -> p+zx | false -> 0));
+    y=w*dt*((ar_read(i,3)<=toly ? true -> p-zy | false -> 0)-(ar_read(i,4)>=3000000000000-toly ? true -> p+zy | false -> 0));
     a=aq_add(i,14,x); b=aq_add(i,15,y);
     c=ar_set(12,ar_meta(12)-x); ar_set(13,ar_meta(13)-y))
 aq_trial_valid(i:I) =
@@ -167,16 +174,29 @@ aq_trial_valid(i:I) =
     pc_abs(ar_read(i,7)+ar_read(i,14))>1000000000000000000 or
     pc_abs(ar_read(i,11)+ar_read(i,15))>1000000000000000000 ? true -> 1 | false -> (
       pc_abs(aq_velocity(i,0))>1000000 or pc_abs(aq_velocity(i,1))>1000000 or
-      not aq_valid(i,ar_read(i,12)+ar_read(i,16)) ? true -> 1 | false -> 0))
-aq_commit(i:I) =
+      not aq_valid(i,ar_read(i,12)+ar_read(i,16)) or ar_actual_volume(i)+ar_read(i,16)>6000000000000 ? true -> 1 | false -> 0))
+# Independent material center integration at pm resolution. The x-face
+# flux deforms the width; solve the height from exact represented volume.
+# Wall projection constrains the support only, not momentum: the existing
+# characteristic wall traction already supplies the physical wall reaction.
+aq_move(i:I,dt:I) =
+  vol=ar_actual_volume(i);
+  wx=ar_span(i,0)+pc_trunc(native_load(ar_flux_slot(i))*1000000,aq_width(i,1));
+  wide=ar_fit_width(vol,wx); high=ar_height_for_volume(vol,wide);
+  vx=aq_old_velocity(i,0); vy=aq_old_velocity(i,1);
+  cx=(ar_read(i,1)+ar_read(i,2))//2+vx*dt;
+  cy=(ar_read(i,3)+ar_read(i,4))//2+vy*dt;
+  ar_pose(i,cx,cy,wide,high)
+aq_commit(i:I,dt:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
     a=aq_add(i,7,ar_read(i,14)); b=aq_add(i,11,ar_read(i,15)); c=aq_add(i,12,ar_read(i,16));
-    d=ar_write(i,14,0); e=ar_write(i,15,0); ar_write(i,16,0))
+    pose=aq_move(i,dt);
+    e=ar_write(i,14,0); f=ar_write(i,15,0); ar_write(i,16,0))
 aq_step_body(dt:I,bodyon:I) =
   dt<1 or dt>1000 or (bodyon==1 and dt>3) ? true -> -1 | false -> (
-    status=ar_set(8,0);
+    status=ar_set(8,0); refitted=ar_refit();
     invalid=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+aq_prepare(i));
-    invalid>0 ? true -> -1 | false -> (
+    invalid>0 or refitted!=0 ? true -> -1 | false -> (
       allowed=aq_dt();
       dt>allowed ? true -> -2 | false -> (
         a=ar_set(10,0); b=ar_set(12,0); c=ar_set(13,0);
@@ -190,7 +210,8 @@ aq_step_body(dt:I,bodyon:I) =
           flow=aq_faces(1,dt);
           bad=fold(0,0..ar_meta(4)-1,(count,i) -> count+aq_trial_valid(i));
           bad>0 or ar_meta(8)!=0 ? true -> -1 | false -> (
-            commit=fold(0,0..ar_meta(4)-1,(_,i) -> aq_commit(i));
+            commit=fold(0,0..ar_meta(4)-1,(_,i) -> aq_commit(i,dt));
+            moved=ar_refit();
             rigid=bodyon==1 ? true -> ab_commit() | false -> 0;
             wx=ar_set(1,ar_meta(1)+ar_meta(12)); wy=ar_set(2,ar_meta(2)+ar_meta(13));
             time=ar_set(0,ar_meta(0)+dt); saved=ar_set(9,dt); 0)))))
@@ -202,7 +223,7 @@ aq_quantum(i:I) =
   bulk=aq_bulk(i); vol=ar_volume(i); speed=aq_speed(i);
   ar_max(1,ar_max((bulk*1000+vol-1)//vol,(bulk+1000*speed-1)//(1000*speed)))
 aq_crossing(i:I) =
-  side=ar_max(ar_read(i,2)-ar_read(i,1),ar_read(i,4)-ar_read(i,3));
+  side=ar_max(aq_width(i,0),aq_width(i,1));
   speed=aq_speed(i); (side+speed-1)//speed
 # Preview coarsening contract: two represented quanta, fixed (no slider).
 # Extensive mass, both momenta and compression volume are still summed exactly.
@@ -258,12 +279,17 @@ aq_adapt(batch:I) =
     normalize=fold(0,0..ar_meta(4)-1,(_,i) -> ar_read(i,0)==1 and ar_read(i,8)<0 ? true -> ar_write(i,8,0-ar_read(i,8)) | false -> 0);
     saved=ar_set(14,merged); accumulated=ar_set(15,ar_meta(15)+merged);
     unresolved=fold(0,0..ar_meta(4)-1,(sum,i) -> sum+(ar_read(i,0)==1 and ar_read(i,8)>0 and ar_read(i,8)>4*aq_quantum(i) ? true -> 1 | false -> 0));
-    counted=ar_set(6,unresolved); ar_count())
+    counted=ar_set(6,unresolved); refitted=ar_refit(); ar_count())
 # Touch supplies one external velocity impulse to a localized material region.
 # Refining the source support occurs before applying the impulse. It is an
 # explicit imposed initial condition; it is not boat drag or a derived force.
-aq_contains(i:I,x:I,y:I) = ar_read(i,1)<=x and x<ar_read(i,2) and ar_read(i,3)<=y and y<ar_read(i,4)
-aq_find(x:I,y:I) = fold(-1,0..ar_meta(4)-1,(found,i) -> ar_read(i,0)==1 and aq_contains(i,x,y) ? true -> i | false -> found)
+aq_contains(i:I,x:I,y:I) = ar_read(i,1)<=x*1000000 and x*1000000<ar_read(i,2) and ar_read(i,3)<=y*1000000 and y*1000000<ar_read(i,4)
+aq_find_exact(x:I,y:I) = fold(-1,0..ar_meta(4)-1,(found,i) -> ar_read(i,0)==1 and aq_contains(i,x,y) ? true -> i | false -> found)
+aq_distance(i:I,x:I,y:I) = ar_near(x,ar_coord(i,1),ar_coord(i,2))+ar_near(y,ar_coord(i,3),ar_coord(i,4))
+aq_find(x:I,y:I) =
+  exact=aq_find_exact(x,y);
+  exact>=0 ? true -> exact | false -> fold(-1,0..ar_meta(4)-1,(found,i) -> ar_read(i,0)==1 ? true -> (
+    found<0 ? true -> i | false -> (aq_distance(i,x,y)<aq_distance(found,x,y) ? true -> i | false -> found)) | false -> found)
 aq_pulse(x:I,y:I) =
   x<0 or x>=2000000 or y<0 or y>=3000000 ? true -> -1 | false -> (
     refine=fold(1,0..11,(more,k) -> (

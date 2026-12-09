@@ -12,7 +12,7 @@ aw_setup(i:I) =
   ar_state(i,2994000000000000,0)
 aw_seed(i:I) =
   ar_read(i,0)!=1 ? true -> 0 | false -> (
-    col=((ar_read(i,1)+ar_read(i,2))//2)//125000;
+    col=((ar_coord(i,1)+ar_coord(i,2))//2)//125000;
     ar_write(i,12,0-pc_trunc(aw_initial(col)*ar_volume(i),2200000000000)))
 native_test() =
   init=ar_init(); a=aw_setup(0); b=aw_setup(1);
@@ -21,7 +21,7 @@ native_test() =
   advanced=fold(0,0..59,(bad,tick) -> bad+(aq_step(10)==0 ? true -> 0 | false -> 1));
   failures=fold(0,0..ar_meta(4)-1,(bad,i) -> bad+(
     ar_read(i,0)==1 ? true -> (
-      col=((ar_read(i,1)+ar_read(i,2))//2)//125000;
+      col=((ar_coord(i,1)+ar_coord(i,2))//2)//125000;
       pc_abs(aq_pressure(i,ar_read(i,12))-aw_expected(col))<=5000 ? true -> 0 | false -> 1
     ) | false -> 0));
   advanced==0 and failures==0 and ar_count()==256 and ar_meta(0)==600 and aq_total(12)==0 and

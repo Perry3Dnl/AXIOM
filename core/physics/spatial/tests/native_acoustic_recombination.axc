@@ -3,7 +3,7 @@
 # for a multi-region quiet disturbance. No clock jumps or state clearing.
 rr_seed(i:I) =
   ar_read(i,0)==1 and ar_read(i,5)==1 ? true -> (
-    l=ar_read(i,1); b=ar_read(i,3);
+    l=ar_coord(i,1); b=ar_coord(i,3);
     ar_write(i,12,(l//500000+b//500000)%2==0 ? true -> 1000 | false -> -1000)
   ) | false -> 0
 rr_amplitude() =

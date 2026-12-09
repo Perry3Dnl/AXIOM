@@ -1,4 +1,4 @@
-# Adaptive matter preview. No particle solver dependency.
+# Moving adaptive matter preview. No fixed-grid or particle solver dependency.
 pv_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 pv_clamp(v:I,l:I,h:I) = ar_max(l,ar_min(h,v))
 ui_init() =
@@ -19,8 +19,8 @@ ui_touch(x:I,y:I,phase:I) =
       ) | false -> 0))
 pv_draw(i:I) =
   ar_read(i,0)==1 ? true -> (
-    l=586+ar_read(i,1)*300//2000000; r=586+ar_read(i,2)*300//2000000;
-    b=480-ar_read(i,3)*450//3000000; t=480-ar_read(i,4)*450//3000000;
+    l=586+ar_coord(i,1)*300//2000000; r=586+ar_coord(i,2)*300//2000000;
+    b=480-ar_coord(i,3)*450//3000000; t=480-ar_coord(i,4)*450//3000000;
     dp=aq_pressure(i,ar_read(i,12)); shade=ar_min(100,pc_abs(dp)//1000);
     red=ar_read(i,5)==1 ? true -> 24 | false -> 115;
     green=ar_read(i,5)==1 ? true -> 145 | false -> 192;
