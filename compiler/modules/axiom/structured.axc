@@ -16,3 +16,10 @@ export kronecker_apply(a:Seq[I],b:Seq[I],xs:Seq[I],ar:N,ac:N,br:N,bc:N) : Seq[I]
     | false -> (
       mid=[fold(0 as I,0..ac-1,(s,k)->s+a[(i*ac+k) as N]*xs[(k*bc+j) as N]) | i<-0..ar-1,j<-0..bc-1];
       [fold(0 as I,0..bc-1,(s,k)->s+b[(j*bc+k) as N]*mid[(i*bc+k) as N]) | i<-0..ar-1,j<-0..br-1]))
+
+# Full row-major product of U V^T (rows x inner) with B (inner x cols).
+# Exact factorization supplied by caller, not inferred or approximated.
+export separable_product(u:Seq[I],v:Seq[I],b:Seq[I],rows:N,inner:N,cols:N,rank:N) : Seq[I] !Range !Oob =
+  need len(u)==rows*rank and len(v)==inner*rank and len(b)==inner*cols !Range;
+  mid=[fold(0 as I,0..inner-1,(s,k)->s+v[(k*rank+t) as N]*b[(k*cols+j) as N]) | t<-0..rank-1,j<-0..cols-1];
+  [fold(0 as I,0..rank-1,(s,t)->s+u[(i*rank+t) as N]*mid[(t*cols+j) as N]) | i<-0..rows-1,j<-0..cols-1]

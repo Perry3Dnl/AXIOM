@@ -1,0 +1,25 @@
+name: EAM exact matrix product benchmark
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/matrix-product/**'
+      - '.github/workflows/eam-matrix-product.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 compiler/axc.py --interface axiom.structured
+      - name: Native exact verification and matched timings
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 benchmarks/matrix-product/direct_arm64.py | tee matrix-results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrix-results
+          path: matrix-results.jsonl
