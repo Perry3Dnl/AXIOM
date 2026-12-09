@@ -1,0 +1,25 @@
+name: Missing EAM prime-count comparisons
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/prime-count/direct_benchmark.py'
+      - '.github/workflows/eam-prime-comparisons.yml'
+permissions:
+  contents: read
+concurrency:
+  group: eam-prime-comparisons-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native odd and bit-window three-way comparisons
+        shell: bash
+        run: python3 benchmarks/prime-count/direct_benchmark.py --eam-matrix | tee prime-comparisons.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prime-comparisons
+          path: prime-comparisons.jsonl
