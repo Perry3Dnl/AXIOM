@@ -65,8 +65,8 @@ def improvement(root, source, ref, env, sizes, runs):
                 cases.update(x for x in (p**power-1, p**power, p**power+1) if x<=maximum)
     cases = sorted(cases)
     program = (f'use "{module}" (prime_count)\n'
-               f'ns = {cases}\nexpected = {[counts[n] for n in cases]}\n'
-               'check() = sum([prime_count(ns[i as N] as N)==expected[i as N] ? true -> 0 | false -> 1 | i<-0..len(ns)-1])\n'
+               f'check() = (ns = {cases}; expected = {[counts[n] for n in cases]}; '
+               'sum([prime_count(ns[i as N] as N)==expected[i as N] ? true -> 0 | false -> 1 | i<-0..len(ns)-1]))\n'
                'main = >Out enc(Dec,check())\n')
     command = compile_source('verify', program)
     result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=120)
