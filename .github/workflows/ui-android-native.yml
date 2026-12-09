@@ -7,6 +7,7 @@ on:
       - 'ui/platforms/android-native/**'
       - 'compiler/axc_parse.py'
       - 'compiler/axc_modules.py'
+      - 'compiler/axc_native_objects.py'
       - 'compiler/tests/test_modules_v2.py'
       - '.github/workflows/ui-android-native.yml'
   workflow_dispatch:

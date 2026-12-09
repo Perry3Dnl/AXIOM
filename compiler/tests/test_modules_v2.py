@@ -287,5 +287,35 @@ for name, diagnostic in (('native.bin', 'artifact digest mismatch'), ('other.bin
     else:
         check('linker rejects '+name, False)
 
+# Independent system assembler produces an actual ELF object; inspect without execution.
+import shutil, struct
+from axc_native_objects import resolve_function
+if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machine == 'x86_64':
+    d = tree({'lib/acme/object.axc': 'export answer():I=42\n',
+              'function.s': '.text\n.globl answer\n.type answer,@function\nanswer:\n mov $42,%eax\n ret\n.size answer,.-answer\n.globl data\n.data\ndata: .quad 42\n'})
+    obj = os.path.join(d, 'lib', 'acme', 'native.o')
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'function.s')], check=True)
+    with open(obj, 'rb') as f: data = f.read()
+    digest_obj = hashlib.sha256(data).hexdigest()
+    tree({'lib/acme/object.axc': f'artifact "native.o" "{digest_obj}"\nexport answer():I=42\n'}, d)
+    path = os.path.join(d, 'lib', 'acme', 'object.axc')
+    with open(path, encoding='utf-8') as f:
+        cc = shared_compiler.Compiler(f.read(), path)
+    sym = cc.loader.native_symbol(cc.root, 'native.o', 'x86_64', 'answer')
+    check('resolve real verified native function', sym.code == bytes.fromhex('b82a000000c3') and not sym.has_relocations)
+    for blob, target, name, diagnostic in (
+        (data, 'arm64', 'answer', 'architecture mismatch'),
+        (data, 'x86_64', 'absent', 'missing or ambiguous'),
+        (data, 'x86_64', 'data', 'not a default-visible global function'),
+        (data[:32], 'x86_64', 'answer', 'truncated'),
+        (b'not an ELF object', 'x86_64', 'answer', 'expected little-endian'),
+    ):
+        try:
+            resolve_function(blob, target, name)
+        except CompileError as e:
+            check('native rejection: '+diagnostic, diagnostic in str(e), str(e))
+        else:
+            check('native rejection: '+diagnostic, False)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
