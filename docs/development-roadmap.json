@@ -873,10 +873,12 @@
         {
           "id": "aam.kernels.012",
           "title": "Chinese remainder reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 modular, signed and CRT entry groups passed at d56d4ab: https://github.com/Perry3Dnl/AXIOM/actions/runs/48295752749; merged PR #198. Two fixed coprime NTT primes, centered CRT boundaries and adaptive 1024x1024 convolution; arbitrary bases and cost measurements pending."
+          ]
         },
         {
           "id": "aam.kernels.013",
