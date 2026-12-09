@@ -317,5 +317,45 @@ if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machin
         else:
             check('native rejection: '+diagnostic, False)
 
+# Relocation fixtures: independent assembler emits a real same-section PLT32
+# relocation; the complete section is kept to retain pre-resolved references.
+from axc_native_objects import link_text
+from dataclasses import replace
+if sys.platform.startswith('linux') and shutil.which('as') and os.uname().machine == 'x86_64':
+    d = tree({'call.s': '.text\n.globl caller\n.type caller,@function\ncaller:\n call callee\n ret\n.size caller,.-caller\n.globl callee\n.type callee,@function\ncallee:\n mov $42,%eax\n ret\n.size callee,.-callee\n'})
+    obj = os.path.join(d, 'call.o')
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'call.s')], check=True)
+    with open(obj, 'rb') as f: blob = f.read()
+    caller = resolve_function(blob, 'x86_64', 'caller')
+    linked = link_text(caller)
+    check('real intra-object relocation present', caller.has_relocations)
+    check('real x86-64 call resolves to callee', linked.image == bytes.fromhex('e801000000c3b82a000000c3') and linked.entry_offset == 0)
+    # A missing destination is not silently delegated to a runtime resolver.
+    tree({'external.s': '.text\n.globl caller\n.type caller,@function\ncaller:\n call external\n ret\n.size caller,.-caller\n'}, d)
+    subprocess.run(['as', '--64', '-o', obj, os.path.join(d, 'external.s')], check=True)
+    with open(obj, 'rb') as f: unresolved = resolve_function(f.read(), 'x86_64', 'caller')
+    try:
+        link_text(unresolved)
+    except CompileError as e:
+        check('undefined external relocation rejected', 'external or cross-section' in str(e), str(e))
+    else:
+        check('undefined external relocation rejected', False)
+    # Validate the AArch64 immediate field independently of host architecture.
+    arm = replace(caller, target='arm64', image=bytes.fromhex('00000094c0035fd6c0035fd6'),
+                  relocations=((0,283,0,caller.section,8),))
+    check('AArch64 BL26 displacement', link_text(arm).image == bytes.fromhex('02000094c0035fd6c0035fd6'))
+    for record, diagnostic in (
+        ((0,283,2,caller.section,8), 'unaligned'),
+        ((0,282,0,caller.section,8), 'opcode mismatch'),
+        ((0,999,0,caller.section,8), 'unsupported'),
+        ((0,283,1<<27,caller.section,8), 'overflow'),
+    ):
+        try:
+            link_text(replace(arm, relocations=(record,)))
+        except CompileError as e:
+            check('AArch64 relocation rejection: '+diagnostic, diagnostic in str(e), str(e))
+        else:
+            check('AArch64 relocation rejection: '+diagnostic, False)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

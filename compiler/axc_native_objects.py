@@ -20,6 +20,8 @@ class NativeSymbol:
     code: bytes
     alignment: int
     has_relocations: bool
+    image: bytes
+    relocations: tuple
 
 def resolve_function(data, target, name):
     def fail(message):
@@ -83,9 +85,85 @@ def resolve_function(data, target, name):
             if target == "arm64" and (value % 4 or length % 4 or align < 4):
                 fail("unaligned AArch64 function")
             region(soff, ssize)
-            reloc = any(s[1] in (4, 9) and s[7] == index and s[5] for s in sections)
+            relocs = []
+            for relsec in sections:
+                _, rtype, _, _, roff, rsize, rlink, rtarget, _, rentsize = relsec
+                if rtype not in (4, 9) or rtarget != index or not rsize:
+                    continue
+                # Preserve raw relocation identity for the restricted linker.
+                # REL (implicit addends) is not part of this initial profile.
+                if rtype != 4 or rentsize != 24 or rsize % 24 or not 0 < rlink < shnum:
+                    relocs.append((None, None, None, None, None))
+                    continue
+                symtab = sections[rlink]
+                if symtab[1] != 2 or symtab[9] != 24 or symtab[5] % 24:
+                    fail("invalid relocation symbol table")
+                region(symtab[4], symtab[5])
+                region(roff, rsize)
+                for rp in range(roff, roff+rsize, 24):
+                    patch, rinfo, addend = unpack("<QQq", rp)
+                    ordinal, opcode = rinfo >> 32, rinfo & 0xffffffff
+                    if ordinal >= symtab[5]//24:
+                        fail("invalid relocation symbol index")
+                    _, sinfo, _, sindex, sval, _ = unpack("<IBBHQQ", symtab[4]+ordinal*24)
+                    relocs.append((patch, opcode, addend, sindex, sval))
             matches.append(NativeSymbol(name, target, index, value, length,
-                                        region(soff+value, length), max(1, align), reloc))
+                                        region(soff+value, length), max(1, align), bool(relocs),
+                                        region(soff, ssize), tuple(relocs)))
     if len(matches) != 1:
         fail("missing or ambiguous function symbol: " + name)
     return matches[0]
+
+@dataclass(frozen=True)
+class LinkedText:
+    target: str
+    image: bytes
+    entry_offset: int
+    alignment: int
+
+def link_text(symbol):
+    """Realize same-section PC-relative references in one complete text section.
+
+    No base address is needed for these relocations: S and P move together.
+    Reject cross-section references, external symbols, overlaps, unsupported
+    instructions and overflows. This is not a general object-file linker.
+    """
+    def fail(message):
+        raise CompileError("native link: " + message)
+    code = bytearray(symbol.image)
+    used = set()
+    for patch, opcode, addend, section, value in symbol.relocations:
+        if patch is None:
+            fail("unsupported relocation table")
+        if section != symbol.section:
+            fail("external or cross-section relocation")
+        if value > len(code) or patch > len(code)-4:
+            fail("relocation outside text section")
+        span = set(range(patch, patch+4))
+        if span & used:
+            fail("overlapping relocations")
+        used.update(span)
+        displacement = value + addend - patch
+        if symbol.target == "x86_64":
+            # R_X86_64_PC32 / PLT32: the assembler supplies the -4 addend.
+            if opcode not in (2, 4):
+                fail("unsupported x86-64 relocation")
+            if not -(1<<31) <= displacement < (1<<31):
+                fail("x86-64 relocation overflow")
+            struct.pack_into("<i", code, patch, displacement)
+        elif symbol.target == "arm64":
+            # R_AARCH64_JUMP26 / CALL26, with opcode validation.
+            if opcode not in (282, 283):
+                fail("unsupported AArch64 relocation")
+            if patch % 4 or displacement % 4:
+                fail("unaligned AArch64 relocation")
+            if not -(1<<27) <= displacement < (1<<27):
+                fail("AArch64 relocation overflow")
+            word, = struct.unpack_from("<I", code, patch)
+            expected = 0x94000000 if opcode == 283 else 0x14000000
+            if word & 0xfc000000 != expected:
+                fail("AArch64 relocation opcode mismatch")
+            struct.pack_into("<I", code, patch, expected | ((displacement >> 2) & 0x3ffffff))
+        else:
+            fail("unsupported target")
+    return LinkedText(symbol.target, bytes(code), symbol.offset, symbol.alignment)
