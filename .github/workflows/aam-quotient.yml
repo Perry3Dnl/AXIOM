@@ -7,6 +7,10 @@ on:
       - 'compiler/modules/axiom/recurrence.axc'
       - 'compiler/modules/axiom/structured.axc'
       - 'compiler/modules/axiom/transforms.axc'
+      - 'compiler/modules/axiom/constraints.axc'
+      - 'compiler/modules/axiom/sparse.axc'
+      - 'core/exact/tests/sparse.axc'
+      - 'core/exact/tests/constraints.axc'
       - 'core/exact/tests/transforms.axc'
       - 'core/exact/tests/structured.axc'
       - 'core/exact/tests/polynomial_sum.axc'
@@ -43,6 +47,8 @@ jobs:
           python3 compiler/axc.py --interface axiom.recurrence
           python3 compiler/axc.py --interface axiom.structured
           python3 compiler/axc.py --interface axiom.transforms
+          python3 compiler/axc.py --interface axiom.constraints
+          python3 compiler/axc.py --interface axiom.sparse
       - name: Verify native capabilities independently
         run: |
           python3 - <<'PY'
@@ -53,7 +59,9 @@ jobs:
           import axfacts
           fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
                       'structured.axc': ('check_separable','check_kronecker','check_linear'),
-                      'transforms.axc': ('check_walsh','check_subset','check_xor','check_or')}
+                      'transforms.axc': ('check_walsh','check_subset','check_xor','check_or'),
+                      'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle'),
+                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract','check_mixed_native_sequences','check_product_quotient')}
           failures = []
           with tempfile.TemporaryDirectory() as d:
               root = Path(d)
@@ -69,7 +77,7 @@ jobs:
                       subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(code)],check=True)
                       data = code.read_bytes()
                       fs, consts, annex = axfacts.decode(data, chars=True)
-                      axfacts.Analysis(fs,consts).run()
+                      axfacts.Analysis(fs,consts,borrowable_literals=True).run()
                       print(entry, 'native analysis:', [(f.index,f.why) for f in fs if not f.ok], flush=True)
                       exe.write_bytes(bytecode_native.compile_program(data))
                       exe.chmod(0o755)

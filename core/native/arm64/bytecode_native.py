@@ -384,7 +384,7 @@ class Compiler:
         funcs, consts, annex = F.decode(data, chars=True)
         self.consts = consts
         self.names = annex.get('names') or []
-        native = F.Analysis(funcs, consts).run()
+        native = F.Analysis(funcs, consts, borrowable_literals=True).run()
         ok = {f.index for f in native}
         if library is None:
             entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
