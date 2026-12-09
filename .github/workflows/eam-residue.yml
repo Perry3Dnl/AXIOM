@@ -26,9 +26,7 @@ jobs:
           with tempfile.TemporaryDirectory() as d:
               root=Path(d)
               cases=[(name+'()',0) for name in ('check_chain','check_wide','check_boundaries')]
-              cases += [('residue_decode(residue_mul(residue_encode(20000,20000),residue_encode(30000,30000)))',1),
-                        ('residue_decode(residue_add(residue_encode(1,1),residue_encode(2,500000000)))',1),
-                        ('residue_decode(residue_encode(2,1))',1)]
+              cases += [(name+'()',1) for name in ('check_over_capacity','check_mixed_basis','check_invalid_bound')]
               for expr,expected in cases:
                   src=root/'p.axc'
                   bc=root/'p.axiom'

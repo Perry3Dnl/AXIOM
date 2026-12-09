@@ -19,4 +19,10 @@ check_boundaries() =
   b=residue_encode(0-edge,edge);
   residue_decode(a)==edge and residue_decode(b)==0-edge and
     residue_decode(residue_add(a,residue_reserve(residue_encode(0,0),edge)))==edge ? true -> 0 | false -> 1
+check_over_capacity() =
+  residue_decode(residue_mul(residue_encode(20000,20000),residue_encode(30000,30000)))
+check_mixed_basis() =
+  residue_decode(residue_add(residue_encode(1,1),residue_encode(2,500000000)))
+check_invalid_bound() =
+  residue_decode(residue_encode(2,1))
 main = >Out enc(Dec,check_chain()+check_wide()+check_boundaries())
