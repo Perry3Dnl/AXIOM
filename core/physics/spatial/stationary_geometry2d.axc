@@ -1,0 +1,86 @@
+# Rectangular slab geometric transport on the stationary material ledger.
+# Direction codes +/-1 = x, +/-2 = y. Cell water occupies a slab adjoining
+# its selected side; full-cross-section face sweeps are rectangular strips.
+# Equal-depth, rectangular, solid-free cells only; caller certifies adjacency
+# and full-face geometry. Cell volume <= 10^9 lattice units in this native
+# realization (products <= 10^18). This is an explicit axis-aligned interface
+# reconstruction, not arbitrary-angle PLIC or general unsplit advection.
+# Scratch: ledger cell slots 3..7; additional persistent geometry 75000 words.
+# Total workspace 435008 words. Geometry is reconfigured as needed per step.
+sg_cell_slot(i:I) = 360008+i
+sg_face_slot(e:I) = 375008+e
+sg_dir(d:I) = d==1 or d==0-1 or d==2 or d==0-2
+sg_init(n:I,m:I) =
+  s=sv_init(n,m);
+  s==1 ? true -> (
+    a=fold(0,0..n-1,(_,i)->native_store(sg_cell_slot(i),0));
+    b=fold(0,0..m-1,(_,e)->native_store(sg_face_slot(e),0)); 1
+  ) | false -> s
+sg_orientation(i:I,d:I) =
+  i>=0 and i<sv_n() and sg_dir(d) ? true -> (
+    a=native_store(sg_cell_slot(i),d); 1
+  ) | false -> -1
+sg_direction(e:I,d:I) =
+  e>=0 and e<sv_m() and sg_dir(d) ? true -> (
+    a=native_store(sg_face_slot(e),d); 1
+  ) | false -> -1
+sg_min(a:I,b:I) = a<b ? true -> a | false -> b
+sg_max(a:I,b:I) = a>b ? true -> a | false -> b
+# Same-side exact intersection, opposite-side exact intersection.
+# Transverse intersection is q*w/v, rounded down on the volume lattice.
+# -1 invalid bounded realization or direction; no silent approximation.
+sg_overlap(v:I,w:I,q:I,side:I,out:I) =
+  v>0 and v<=1000000000 and w>=0 and w<=v and q>=0 and q<=v and sg_dir(side) and sg_dir(out) ? true -> (
+    q==0 or w==0 ? true -> 0 | false -> (
+      w==v ? true -> q | false -> (
+        side==out ? true -> sg_min(q,w) | false -> (
+          side==0-out ? true -> sg_max(0,q-(v-w)) | false -> q*w//v)))
+  ) | false -> -1
+# One strip per side, and opposing strips only on one axis for each donor.
+# Corner overlap is not resolved by pretending independent sweeps are disjoint.
+# Slots 3/4 are temporary signed direction codes; slot 5 is total donor sweep.
+sg_mark(i:I,d:I,q:I) =
+  first=sv_read(i,3); second=sv_read(i,4); total=sv_read(i,5);
+  q<=sv_read(i,0)-total and (first==0 or (second==0 and first==0-d)) ? true -> (
+    a=first==0 ? true -> sv_write(i,3,d) | false -> sv_write(i,4,d);
+    b=sv_write(i,5,total+q); 1
+  ) | false -> -5
+sg_scan(e:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
+  sv_face_valid(i,j,q,0) and sg_dir(d) ? true -> (
+    q==0 ? true -> 1 | false -> (
+      q>0 ? true -> sg_mark(i,d,q) | false -> sg_mark(j,0-d,0-q))
+  ) | false -> -1
+sg_water(e:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
+  q>=0 ? true -> sg_overlap(sv_read(i,0),sv_read(i,1),q,native_load(sg_cell_slot(i)),d)
+    | false -> 0-sg_overlap(sv_read(j,0),sv_read(j,1),0-q,native_load(sg_cell_slot(j)),0-d)
+sg_ledger(e:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); w=sg_water(e);
+  sv_face_valid(i,j,q,w) ? true -> (
+    q>=0 ? true -> sv_accumulate(i,j,w,q-w) | false -> sv_accumulate(j,i,0-w,w-q)
+  ) | false -> -1
+# Status 1 committed; -1 invalid rectangular geometry; -2 inventory;
+# -3 nonzero divergence; -5 overlapping/unsupported donor sweep geometry.
+# No face or material mutation until full geometry and ledger preflight passes.
+# Caller supplies exactly conservative total sweeps (e.g. sv_repair_flux).
+sg_step() =
+  n=sv_n(); m=sv_m();
+  n>=1 and n<=sv_cap() and m>=0 and m<=sv_face_cap() ? true -> (
+    valid=sv_budget()>=0 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)<=1000000000 and sv_read(i,2)==0 and sg_dir(native_load(sg_cell_slot(i))));
+    valid ? true -> (
+      clear=fold(0,0..n-1,(_,i)->sv_clear(i));
+      geom=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_scan(e) | false -> s);
+      geom==1 ? true -> (
+        reset=fold(0,0..n-1,(_,i)->sv_clear(i));
+        ledger=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_ledger(e) | false -> s);
+        ledger==1 ? true -> (
+          feasible=fold(true,0..n-1,(ok,i)->sv_trial_valid(i) and ok);
+          feasible ? true -> (
+            faces=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,3),sg_water(e)));
+            cells=fold(0,0..n-1,(_,i)->sv_write(i,1,sv_read(i,1)+sv_read(i,5))); 1
+          ) | false -> -3
+        ) | false -> ledger
+      ) | false -> geom
+    ) | false -> -1
+  ) | false -> -1
