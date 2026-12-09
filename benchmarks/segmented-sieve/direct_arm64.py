@@ -64,13 +64,15 @@ def improvement(root, source, ref, env, sizes, runs):
             for power in (2, 3):
                 cases.update(x for x in (p**power-1, p**power, p**power+1) if x<=maximum)
     cases = sorted(cases)
-    program = (f'use "{module}" (prime_count)\n'
-               f'check() = (ns = {cases}; expected = {[counts[n] for n in cases]}; '
-               'sum([prime_count(ns[i as N] as N)==expected[i as N] ? true -> 0 | false -> 1 | i<-0..len(ns)-1]))\n'
-               'main = >Out enc(Dec,check())\n')
-    command = compile_source('verify', program)
-    result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=120)
-    assert result.returncode == 0 and result.stdout.strip() == '0', (result.returncode,result.stdout,result.stderr)
+    for offset in range(0, len(cases), 64):
+        batch = cases[offset:offset+64]
+        program = (f'use "{module}" (prime_count)\n'
+                   f'check() = (ns = {batch}; expected = {[counts[n] for n in batch]}; '
+                   'sum([prime_count(ns[i as N] as N)==expected[i as N] ? true -> 0 | false -> 1 | i<-0..len(ns)-1]))\n'
+                   'main = >Out enc(Dec,check())\n')
+        command = compile_source('verify', program)
+        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=120)
+        assert result.returncode == 0 and result.stdout.strip() == '0', (offset,result.returncode,result.stdout,result.stderr)
     print(json.dumps({'verification':'independent sieve oracle','cases':len(cases),'maximum':maximum,'failures':0}),flush=True)
     for n in sizes:
         commands = {'C': [str(ref), 'bytes', str(n), '32768']}
