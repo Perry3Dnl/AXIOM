@@ -264,5 +264,28 @@ tree({'lib/acme/artifact.axc': 'artifact "native.bin" "abcd"\nexport answer():I=
 result = axc_run('--interface', 'acme.artifact', roots)
 check('short artifact digest rejected', result.returncode == 1 and 'full lowercase SHA-256' in result.stderr, result.stderr)
 
+# A linker consumes the exact verified bytes, even after the initial load.
+sys.path.insert(0, os.path.dirname(axc))
+import axc as shared_compiler
+from axc_parse import CompileError
+d = tree({'lib/acme/asset.axc': f'artifact "native.bin" "{digest}"\nexport answer():I=42\n'})
+path = os.path.join(d, 'lib', 'acme', 'asset.axc')
+asset = os.path.join(os.path.dirname(path), 'native.bin')
+with open(asset, 'wb') as f: f.write(payload)
+with open(path, encoding='utf-8') as f:
+    compiler = shared_compiler.Compiler(f.read(), path)
+module = compiler.root
+snapshot = compiler.loader.artifact_bytes(module, 'native.bin')
+check('linker receives verified artifact bytes', snapshot == payload)
+with open(asset, 'wb') as f: f.write(b'replacement')
+check('verified snapshot is independent of later file mutation', snapshot == payload)
+for name, diagnostic in (('native.bin', 'artifact digest mismatch'), ('other.bin', 'undeclared artifact')):
+    try:
+        compiler.loader.artifact_bytes(module, name)
+    except CompileError as e:
+        check('linker rejects '+name, diagnostic in str(e), str(e))
+    else:
+        check('linker rejects '+name, False)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

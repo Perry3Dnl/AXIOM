@@ -113,7 +113,7 @@ class PlaceTests(unittest.TestCase):
         for perm in pl.PERMISSIONS: self.assertIn('<uses-permission android:name="%s"/>'%perm,text)
         self.assertNotIn("uses-permission",manifest(frozenset({"@Sensor"}),"a.b","T"))
         with self.assertRaisesRegex(ValueError, r"has effect\(s\) @Place"):
-            ScalarCompiler(A64(),APP.replace("ui_init() @Place","ui_init() !Range")).compile()
+            ScalarCompiler(A64(),APP.replace("ui_init() @Place","ui_init() !Range @Clock")).compile()
 
     def test_permission_prompt_then_fixes_then_stop(self):
         m,f=self.machine()
