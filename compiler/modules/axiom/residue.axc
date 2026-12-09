@@ -1,0 +1,57 @@
+# Certified one/two-lane exact residue representation.
+# A value is {a,b,bound,lanes}; |integer| <= bound <= floor(product/2).
+# The two-lane basis is identical to axiom.convolution's CRT pair.
+# This is an explicit specialist calculator, not a compiler-wide integer type.
+export residue_encode(x:I,bound:N) : {a:N,b:N,bound:N,lanes:N} !Range =
+  need bound<=234468656333979648 and x>=0-bound and x<=bound !Range;
+  lanes=bound<=499122176 ? true -> 1 | false -> 2;
+  {a:x%998244353,b:lanes==1 ? true -> 0 | false -> x%469762049,bound:bound,lanes:lanes}
+
+# Validate canonical residues and capacity. The bound is a certificate carried
+# by the caller; arbitrary forged records must be decoded/checked at the boundary.
+valid(v:{a:N,b:N,bound:N,lanes:N}) : B =
+  v.a<998244353 and v.b<469762049 and
+  ((v.lanes==1 and v.b==0 and v.bound<=499122176) or
+   (v.lanes==2 and v.bound<=234468656333979648))
+
+export residue_decode(v:{a:N,b:N,bound:N,lanes:N}) : I !Range =
+  need valid(v) !Range;
+  p=998244353;
+  value=v.lanes==1 ? true -> (v.a>499122176 ? true -> v.a-p | false -> v.a) | false -> (
+    t=((v.b-v.a)*208783132)%469762049;
+    raw=v.a+p*t;
+    raw>234468656333979648 ? true -> raw-468937312667959297 | false -> raw);
+  need value>=0-v.bound and value<=v.bound !Range;
+  value
+
+# Preserve representation for a chain; require compatible input basis.
+# These operations consume certified records produced by encode/extend/ops.
+# A caller constructing arbitrary records must validate them via decode first.
+export residue_add(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a:N,b:N,bound:N,lanes:N} !Range =
+  need valid(x) and valid(y) and x.lanes==y.lanes !Range;
+  cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
+  need x.bound+y.bound<=cap !Range;
+  {a:(x.a+y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b+y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
+
+export residue_sub(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a:N,b:N,bound:N,lanes:N} !Range =
+  need valid(x) and valid(y) and x.lanes==y.lanes !Range;
+  cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
+  need x.bound+y.bound<=cap !Range;
+  {a:(x.a-y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b-y.b)%469762049,bound:x.bound+y.bound,lanes:x.lanes}
+
+export residue_mul(x:{a:N,b:N,bound:N,lanes:N},y:{a:N,b:N,bound:N,lanes:N}) : {a:N,b:N,bound:N,lanes:N} !Range =
+  need valid(x) and valid(y) and x.lanes==y.lanes !Range;
+  cap=x.lanes==1 ? true -> 499122176 | false -> 234468656333979648;
+  divisor=y.bound;
+  safe=divisor==0 ? true -> true | false -> (need divisor>=1 !Range; x.bound<=cap//divisor);
+  need safe !Range;
+  {a:(x.a*y.a)%998244353,b:x.lanes==1 ? true -> 0 | false -> (x.b*y.b)%469762049,bound:x.bound*y.bound,lanes:x.lanes}
+
+# Widen BEFORE loss. The old certificate uniquely identifies the integer.
+# A larger reserved bound selects a basis sufficient for subsequent work;
+# retain the actual tighter bound to avoid inflating every operation.
+export residue_reserve(v:{a:N,b:N,bound:N,lanes:N},capacity:N) : {a:N,b:N,bound:N,lanes:N} !Range =
+  need capacity>=v.bound and capacity<=234468656333979648 !Range;
+  x=residue_decode(v);
+  lanes=capacity<=499122176 ? true -> 1 | false -> 2;
+  {a:x%998244353,b:lanes==1 ? true -> 0 | false -> x%469762049,bound:v.bound,lanes:lanes}
