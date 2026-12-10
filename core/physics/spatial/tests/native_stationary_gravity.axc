@@ -1,0 +1,30 @@
+# Hydrostatic rest: horizontally uniform water layers create a discrete
+# pressure gradient, hence no circulation after exact projection.
+gm_rest() =
+  a=gr_init(2,2,1000,[v | v<-[0,0,1000,1000]]);
+  s=gm_step(80,[v | v<-[100,0,40]],0);
+  quiet=fold(true,0..3,(ok,e)->ok and sv_face(e,2)==0 and sv_face(e,3)==0);
+  a==1 and s==1 and quiet and sv_read(0,1)==0 and sv_read(3,1)==1000 and sv_total_water()==2000 ? true -> 0 | false -> 1
+# One-sided occupancy generates a nonzero circulation. With the initial
+# water in top-left, vertical left impulse=40, right=0; projection gives
+# clockwise orientation q=[-10,10,10,-10]. Only one outgoing strip/cell.
+gm_motion() =
+  a=gr_init(2,2,1000,[v | v<-[1000,0,0,0]]);
+  rejected=gm_step(80,[v | v<-[100,0,0]],0);
+  old=sv_face(0,2)==0 and sv_face(2,2)==0 and sv_read(0,1)==1000 and sv_total_water()==1000;
+  s=gm_step(80,[v | v<-[100,2,40]],8);
+  q=sv_face(2,2);
+  circ=q>=8 and q<=12 and sv_face(0,2)==0-q and sv_face(1,2)==q and sv_face(3,2)==0-q;
+  conserved=sv_total_water()==1000 and sv_total_air()==3000 and sv_read(0,1)==1000-q and sv_read(2,1)==q;
+  # Zero gravity on next step preserves accepted circulation (inertia).
+  t=gm_step(0,[v | v<-[100,0,0]],0);
+  inertial=t==1 and sv_face(2,2)==q and sv_total_water()==1000;
+  a==1 and rejected==0-6 and old and s==1 and circ and conserved and inertial ? true -> 0 | false -> 1
+gm_cfl() =
+  a=gr_init(2,2,1000,[1000 as I | i<-0..3]);
+  b=sv_set_face(2,0,2,950,900);
+  s=gm_step(80,[v | v<-[100,2,40]],8);
+  a==1 and s==0-7 and sv_face(2,2)==950 and sv_face(2,3)==900 and sv_total_water()==4000 ? true -> 0 | false -> 1
+ui_init()=native_set(0,gm_rest()+gm_motion()+gm_cfl())
+ui_frame()=0
+ui_touch(x:I,y:I)=0

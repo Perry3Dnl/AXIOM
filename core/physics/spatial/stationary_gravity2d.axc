@@ -1,0 +1,38 @@
+# Gravity predictor in the Boussinesq approximation: constant reference
+# inertia, buoyancy proportional to local water fraction. This is not a
+# physical water/air density-ratio solver. The signed gravity impulse is
+# full-water swept-volume increment per step at fixed timestep.
+# Constant reference density and uniform geometry make face sweep a
+# scaled face velocity. Previous accepted sweeps retain inertial state.
+# Vertical face fraction = arithmetic mean of neighboring occupancies.
+# Signed rounding toward zero is explicit. No body force on x faces.
+gm_impulse(e:I,gravity:I,w:I,h:I) =
+  gr_direction(e,w,h)==1 ? true -> 0 | false -> (
+    i=gr_source(e,w,h); j=gr_target(e,w,h);
+    v=sv_read(i,0); amount=sv_read(i,1)+sv_read(j,1);
+    gravity>=0 ? true -> gravity*amount//(2*v) | false -> 0-((0-gravity)*amount//(2*v)))
+# All physical face state remains unchanged on ordinary rejected steps.
+# Snapshot only q; the predictor never alters water flux. The inner
+# transaction restores its own staged q/w before this outer rollback.
+# Bound gravity and previous q so native products and sums fit.
+# Status -7: invalid predictor configuration or requested face CFL bound.
+gm_step(gravity:I,control:Seq[I],limit:I) =
+  w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and gravity>=0-1000000000 and gravity<=1000000000 ? true -> (
+    v=sv_read(0,0);
+    valid=v>0 and v<=1000000000 and sv_abs(gravity)<=v and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
+    valid ? true -> (
+      oldq=[sv_face(e,2) | e<-0..m-1];
+      bounded=fold(true,0..m-1,(ok,e)->ok and oldq[e as N]>=0-v and oldq[e as N]<=v);
+      bounded ? true -> (
+        trial=[oldq[e as N]+gm_impulse(e,gravity,w,h) | e<-0..m-1];
+        cfl=fold(true,0..m-1,(ok,e)->ok and trial[e as N]>=0-v and trial[e as N]<=v);
+        cfl ? true -> (
+          staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),trial[e as N]));
+          result=gr_step(control,limit);
+          result==1 ? true -> 1 | false -> (
+            restore=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),oldq[e as N])); result)
+        ) | false -> -7
+      ) | false -> -7
+    ) | false -> -7
+  ) | false -> -7
