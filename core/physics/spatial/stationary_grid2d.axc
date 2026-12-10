@@ -75,14 +75,18 @@ gr_parent(i:I,w:I,h:I) =
 # Descending cell order is child-before-parent for left/up parent choice.
 # Geometry metadata regenerated from current occupancy; topology arrays
 # constructed in O(V+E), no search or dense matrix.
-gr_step(control:Seq[I],limit:I) =
+gr_weighted_step(weights:Seq[I],control:Seq[I],limit:I) =
   w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
-  gr_valid(w,h) and n==w*h and m==gr_count(w,h) ? true -> (
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and len(weights)==m and fold(true,0..m-1,(ok,e)->ok and weights[e as N]>0) ? true -> (
     reconstruct=gr_reconstruct();
     off=[gr_offset(i,w,h) | i<-0..n];
     js=[gr_neighbor(k,w,h) | k<-0..2*m-1];
     rev=[gr_reverse(k,w,h) | k<-0..2*m-1];
     forward=[gr_arc(gr_source(e,w,h),gr_direction(e,w,h),w,h) | e<-0..m-1];
     arc=[native_load(gr_arcslot(k)) | k<-0..2*m-1];
-    ss_step(off,js,[1 as I | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],control,[n-1-i | i<-0..n-1],[gr_parent(i,w,h) | i<-0..n-1],limit)
+    ss_step(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],control,[n-1-i | i<-0..n-1],[gr_parent(i,w,h) | i<-0..n-1],limit)
   ) | false -> -1
+
+# Unit-conductance contract retained for constant reference inertia.
+gr_step(control:Seq[I],limit:I) =
+  gr_weighted_step([1 as I | e<-0..sv_m()-1],control,limit)

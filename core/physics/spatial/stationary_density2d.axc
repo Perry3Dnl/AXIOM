@@ -1,0 +1,31 @@
+# Variable-density pressure projection for a uniform, equal-volume grid.
+# Density units common to both phases. Arithmetic mean face density,
+# conductance proportional to reciprocal density, quantized to nearest
+# positive integer (ties upward). Scale is the pure-air conductance.
+# Pressure lattice remains integer: high conductance may require finer
+# swept-volume units and a compatible residual/repair budget.
+# This is a pressure-only variable-inertia component, not yet momentum
+# advection or a replacement for the verified Boussinesq gravity predictor.
+# Native bounds: volume <=1e9, densities <=1000000, scale <=1000000.
+gd_weight(v:I,amount:I,air:I,water:I,scale:I) =
+  v>0 and v<=1000000000 and amount>=0 and amount<=2*v and air>0 and water>=air and water<=1000000 and scale>=1 and scale<=1000000 ? true -> (
+    den=2*v*air+(water-air)*amount;
+    # Products fit signed native arithmetic within declared bounds.
+    q=(2*v*air*scale+den//2)//den;
+    q>=1 ? true -> q | false -> 0
+  ) | false -> 0
+# A zero quantized weight is rejected, never silently clamped.
+gd_face_weight(e:I,air:I,water:I,scale:I) =
+  i=sv_face(e,0); j=sv_face(e,1);
+  gd_weight(sv_read(i,0),sv_read(i,1)+sv_read(j,1),air,water,scale)
+# Status -8: invalid density or insufficient conductance precision.
+gd_step(air:I,water:I,scale:I,control:Seq[I],limit:I) =
+  n=sv_n(); m=sv_m(); w=gr_width(); h=gr_height();
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and air>=1 and water>=air and water<=1000000 and scale>=1 and scale<=1000000 ? true -> (
+    v=sv_read(0,0);
+    valid=v>0 and v<=1000000000 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
+    valid ? true -> (
+      weights=[gd_face_weight(e,air,water,scale) | e<-0..m-1];
+      fold(true,0..m-1,(ok,e)->ok and weights[e as N]>0) ? true -> gr_weighted_step(weights,control,limit) | false -> -8
+    ) | false -> -8
+  ) | false -> -8
