@@ -1,0 +1,35 @@
+# Automatically generated topology and reconstructed interface.
+gr_fixture_topology(w:I,h:I) =
+  init=gr_init(w,h,1000,[0 as I | i<-0..w*h-1]);
+  m=sv_m(); n=sv_n();
+  valid=fold(true,0..n-1,(ok,i)->(
+    count=gr_flag(gr_left(i,w))+gr_flag(gr_right(i,w))+gr_flag(gr_up(i,w))+gr_flag(gr_down(i,w,h));
+    ok and gr_offset(i+1,w,h)-gr_offset(i,w,h)==count));
+  arcs=fold(true,0..2*m-1,(ok,k)->(
+    t=gr_reverse(k,w,h);
+    ok and t>=0 and t<2*m and gr_reverse(t,w,h)==k and native_load(gr_arcslot(k))==0-native_load(gr_arcslot(t))));
+  tree=fold(true,1..n-1,(ok,i)->(
+    e=gr_parent(i,w,h);
+    ok and e>=0 and e<m and gr_target(e,w,h)==i and gr_source(e,w,h)<i));
+  init==1 and valid and arcs and tree and gr_offset(n,w,h)==2*m ? true -> 0 | false -> 1
+gr_fixture_step() =
+  init=gr_init(2,2,1000,[v | v<-[600,300,500,0]]);
+  f=sv_set_face(0,0,1,800,400);
+  rejected=gr_step([v | v<-[100,2,0]],8);
+  preserved=sv_total_water()==1400 and sv_face(0,2)==800 and sv_face(0,3)==400;
+  good=gr_step([v | v<-[100,2,40]],8);
+  q=sv_face(0,2);
+  exact=q==sv_face(3,2) and q==0-sv_face(1,2) and q==0-sv_face(2,2);
+  changed=sv_read(0,1)!=600 or sv_read(1,1)!=300 or sv_read(2,1)!=500 or sv_read(3,1)!=0;
+  init==1 and rejected==0-6 and preserved and good==1 and exact and q>=198 and q<=202 and sv_total_water()==1400 and sv_total_air()==2600 and changed ? true -> 0 | false -> 1
+gr_fixture_orientation() =
+  a=gr_init(3,3,1000,[i//3*500 | i<-0..8]);
+  b=gr_reconstruct();
+  fold(true,0..8,(ok,i)->ok and native_load(sg_cell_slot(i))==2) ? true -> 0 | false -> 1
+ui_init() =
+  bad=fold(0,2..8,(s,w)->fold(s,2..7,(t,h)->t+gr_fixture_topology(w,h)));
+  orientation=gr_fixture_orientation();
+  step=gr_fixture_step();
+  native_set(0,bad+orientation+step)
+ui_frame()=0
+ui_touch(x:I,y:I)=0

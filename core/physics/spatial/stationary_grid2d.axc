@@ -1,0 +1,88 @@
+# Uniform closed rectangular grid. Faces ordered horizontal first, then
+# vertical; each points toward increasing coordinate. No stored dense graph.
+# Grid dimensions stored in reserved ledger header slots 2/3.
+# Equal cell capacities, solid-free. Unit pressure conductance is a
+# dimensionless initial realization; variable density/metric is future work.
+gr_valid(w:I,h:I) = w>=2 and h>=2 and w<=15000 and h<=15000 and w*h<=sv_cap()
+gr_width() = native_load(2)
+gr_height() = native_load(3)
+gr_hfaces(w:I,h:I) = (w-1)*h
+gr_count(w:I,h:I) = gr_hfaces(w,h)+w*(h-1)
+gr_left(i:I,w:I) = i%w>0
+gr_right(i:I,w:I) = i%w<w-1
+gr_up(i:I,w:I) = i>=w
+gr_down(i:I,w:I,h:I) = i<w*(h-1)
+gr_flag(b:B) = b ? true -> 1 | false -> 0
+# Prefix of degrees: 4*i minus missing boundary arcs in preceding rows.
+gr_offset(i:I,w:I,h:I) =
+  row=i//w; col=i%w;
+  top=i<w ? true -> i | false -> w;
+  bottom=i>w*(h-1) ? true -> i-w*(h-1) | false -> 0;
+  4*i-row-row-gr_flag(col>0)-top-bottom
+# CSR row order left,right,up,down. Arc index calculated directly.
+gr_arc(i:I,d:I,w:I,h:I) =
+  base=gr_offset(i,w,h); left=gr_flag(gr_left(i,w)); right=gr_flag(gr_right(i,w));
+  d==0-1 ? true -> base | false -> (
+    d==1 ? true -> base+left | false -> (
+      d==0-2 ? true -> base+left+right | false -> base+left+right+gr_flag(gr_up(i,w))))
+gr_hface(i:I,w:I) = i-i//w
+gr_source(e:I,w:I,h:I) =
+  e<gr_hfaces(w,h) ? true -> e+e//(w-1) | false -> e-gr_hfaces(w,h)
+gr_direction(e:I,w:I,h:I) = e<gr_hfaces(w,h) ? true -> 1 | false -> 2
+gr_target(e:I,w:I,h:I) = gr_source(e,w,h)+(gr_direction(e,w,h)==1 ? true -> 1 | false -> w)
+# Build inverse arc mapping in existing spare buffer following geometry.
+# 120000 words are enough for every directed arc. Total 555008 words.
+gr_arcslot(k:I) = 435008+k
+gr_init_face(e:I,w:I,h:I) =
+  i=gr_source(e,w,h); j=gr_target(e,w,h); d=gr_direction(e,w,h);
+  f=sv_set_face(e,i,j,0,0); g=sg_direction(e,d);
+  a=native_store(gr_arcslot(gr_arc(i,d,w,h)),e+1);
+  b=native_store(gr_arcslot(gr_arc(j,0-d,w,h)),0-e-1); 1
+# Validate whole setup before changing existing state.
+gr_init(w:I,h:I,volume:I,water:Seq[I]) =
+  gr_valid(w,h) and volume>0 and volume<=1000000000 and len(water)==w*h ? true -> (
+    valid=fold(true,0..w*h-1,(ok,i)->ok and water[i as N]>=0 and water[i as N]<=volume);
+    valid ? true -> (
+      s=sg_init(w*h,gr_count(w,h));
+      a=native_store(2,w); b=native_store(3,h);
+      cells=fold(0,0..w*h-1,(_,i)->sv_cell(i,volume,water[i as N],0));
+      faces=fold(0,0..gr_count(w,h)-1,(_,e)->gr_init_face(e,w,h)); s
+    ) | false -> -1
+  ) | false -> -1
+# Closed boundary uses the central cell value for absent neighbors.
+# Orient water toward increasing occupancy along dominant gradient.
+# Ties favor vertical (positive y downward); uniform cells choose +y.
+gr_orientation(i:I,w:I,h:I) =
+  c=sv_read(i,1);
+  l=gr_left(i,w) ? true -> sv_read(i-1,1) | false -> c;
+  r=gr_right(i,w) ? true -> sv_read(i+1,1) | false -> c;
+  u=gr_up(i,w) ? true -> sv_read(i-w,1) | false -> c;
+  d=gr_down(i,w,h) ? true -> sv_read(i+w,1) | false -> c;
+  dx=r-l; dy=d-u;
+  sv_abs(dx)>sv_abs(dy) ? true -> (dx>=0 ? true -> 1 | false -> -1) | false -> (dy>=0 ? true -> 2 | false -> -2)
+gr_reconstruct() =
+  w=gr_width(); h=gr_height();
+  fold(0,0..w*h-1,(_,i)->sg_orientation(i,gr_orientation(i,w,h)))
+gr_neighbor(k:I,w:I,h:I) =
+  a=native_load(gr_arcslot(k)); e=sv_abs(a)-1;
+  a>0 ? true -> gr_target(e,w,h) | false -> gr_source(e,w,h)
+gr_reverse(k:I,w:I,h:I) =
+  a=native_load(gr_arcslot(k)); e=sv_abs(a)-1; d=gr_direction(e,w,h);
+  a>0 ? true -> gr_arc(gr_target(e,w,h),0-d,w,h) | false -> gr_arc(gr_source(e,w,h),d,w,h)
+gr_parent(i:I,w:I,h:I) =
+  i==0 ? true -> -1 | false -> (
+    gr_left(i,w) ? true -> gr_hface(i-1,w) | false -> gr_hfaces(w,h)+i-w)
+# Descending cell order is child-before-parent for left/up parent choice.
+# Geometry metadata regenerated from current occupancy; topology arrays
+# constructed in O(V+E), no search or dense matrix.
+gr_step(control:Seq[I],limit:I) =
+  w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) ? true -> (
+    reconstruct=gr_reconstruct();
+    off=[gr_offset(i,w,h) | i<-0..n];
+    js=[gr_neighbor(k,w,h) | k<-0..2*m-1];
+    rev=[gr_reverse(k,w,h) | k<-0..2*m-1];
+    forward=[gr_arc(gr_source(e,w,h),gr_direction(e,w,h),w,h) | e<-0..m-1];
+    arc=[native_load(gr_arcslot(k)) | k<-0..2*m-1];
+    ss_step(off,js,[1 as I | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],control,[n-1-i | i<-0..n-1],[gr_parent(i,w,h) | i<-0..n-1],limit)
+  ) | false -> -1
