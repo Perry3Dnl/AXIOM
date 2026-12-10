@@ -1,0 +1,59 @@
+# Compose pressure, exact circulation repair and geometric material transport.
+# Imported stationary_pressure_project and stationary ledger/geometry must be
+# present in the same checked native application. Caller owns topology,
+# direction/weight construction, warm-start values and serialized buffer.
+# Status 1 committed; -6 pressure rejected; -1 invalid mapping/configuration;
+# other negative statuses from repair and geometry. Face sweeps restored
+# on ordinary rejection; material state is only written by final sg_step.
+# Scratch forest metadata is not persistent physical state.
+ss_restore(oldq:Seq[I],oldw:Seq[I]) =
+  fold(0,0..sv_m()-1,(_,e)->(
+    a=native_store(sv_fslot(e,2),oldq[e as N]);
+    native_store(sv_fslot(e,3),oldw[e as N])))
+
+# Verify that the pressure graph is the actual buffer graph. In particular
+# the forward arc must occur in the source row and reverse in destination.
+ss_matches(off:Seq[I],js:Seq[I],rev:Seq[I],forward:Seq[I]) =
+  n=sv_n(); m=sv_m();
+  len(off)==n+1 and len(js)==2*m and len(rev)==2*m and len(forward)==m ? true -> (
+    fold(true,0..m-1,(ok,e)->(
+      i=sv_face(e,0); j=sv_face(e,1); k=forward[e as N];
+      i>=0 and i<n and j>=0 and j<n and i!=j and k>=0 and k<2*m ? true -> (
+        t=rev[k as N];
+        t>=0 and t<2*m ? true -> (
+          ok and k>=off[i as N] and k<off[(i+1) as N] and
+          t>=off[j as N] and t<off[(j+1) as N] and js[k as N]==j and js[t as N]==i
+        ) | false -> false
+      ) | false -> false))
+  ) | false -> false
+
+# Forest is supplied as [child order...] and [parent edge by cell...].
+ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
+  n=sv_n(); m=sv_m();
+  valid=fold(true,0..m-1,(ok,e)->(
+    q=projected[(e+3) as N];
+    ok and sv_face_valid(sv_face(e,0),sv_face(e,1),q,0)));
+  valid ? true -> (
+    configured=fold(1,0..n-1,(s,k)->(
+      i=order[k as N];
+      s==1 and i>=0 and i<n ? true -> sv_repair_order(k,i,parents[i as N]) | false -> -1));
+    configured==1 ? true -> (
+      oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
+      stage=fold(0,0..m-1,(_,e)->(
+        a=native_store(sv_fslot(e,2),projected[(e+3) as N]);
+        native_store(sv_fslot(e,3),0)));
+      repair=sv_repair_flux(limit);
+      result=repair==1 ? true -> sg_step() | false -> repair;
+      result==1 ? true -> 1 | false -> (rollback=ss_restore(oldq,oldw); result)
+    ) | false -> configured
+  ) | false -> -1
+
+ss_step(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],control:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
+  n=sv_n(); m=sv_m();
+  n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and len(parents)==n and limit>=0 and limit<=1000000000000000 ? true -> (
+    ss_matches(off,js,rev,forward) ? true -> (
+      predicted=[sv_face(e,2) | e<-0..m-1];
+      projected=stationary_pressure_project(off,js,ws,rev,forward,arc,predicted,initial,control);
+      projected[0]==0 ? true -> ss_trial(projected,order,parents,limit) | false -> -6
+    ) | false -> -1
+  ) | false -> -1

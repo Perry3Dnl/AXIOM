@@ -86,3 +86,33 @@ jobs:
           result=$(/tmp/stationary-pressure)
           echo "stationary pressure check: $result"
           test "$result" = 0
+
+  stationary-step:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - name: Native Android pressure and material transaction
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          root=Path.cwd()
+          sys.path.insert(0,str(root/'core/native/android'))
+          from test_direct import Machine,backend,UC_HOOK_CODE
+          base=root/'core/physics/spatial'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project)\n'
+          source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','tests/native_stationary_step.axc'])
+          backend.BUFFER_WORDS=435008
+          backend.TOUCH_EVENTS=False
+          backend.set_frame(160,128)
+          machine=Machine(source,engine=True)
+          machine.uc.hook_del(machine.code_hook)
+          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x4000000,end=0x4000000)
+          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x5000000,end=0x5000fff)
+          machine.call('axiom:ui_init',limit=200000000)
+          assert not machine.fault, machine.logs
+          assert machine.get(0)==0, machine.get(0)
+          print('PASS stationary pressure/repair/geometry native Android transaction')
+          PY

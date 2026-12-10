@@ -1,0 +1,39 @@
+# Actual Android native library path: sequence-based EAM + native app buffer.
+ss_fixture_setup() =
+  a=sg_init(4,4);
+  b=sv_cell(0,1000,600,0); c=sv_cell(1,1000,300,0);
+  d=sv_cell(2,1000,500,0); e=sv_cell(3,1000,0,0);
+  o0=sg_orientation(0,1); o1=sg_orientation(1,0-2);
+  o2=sg_orientation(2,2); o3=sg_orientation(3,0-1);
+  f0=sv_set_face(0,0,1,800,400); f1=sv_set_face(1,1,2,0,0);
+  f2=sv_set_face(2,2,3,0,0); f3=sv_set_face(3,3,0,0,0);
+  d0=sg_direction(0,1); d1=sg_direction(1,2);
+  d2=sg_direction(2,0-1); d3=sg_direction(3,0-2);
+  a
+ss_fixture_run(budget:I,wrong:I) =
+  off=[v | v<-[0,2,4,6,8]]; js=[v | v<-[1,3,0,2,1,3,2,0]];
+  ws=[1 as I | i<-0..7]; rev=[v | v<-[2,7,0,4,3,6,5,1]];
+  forward=[v | v<-[0,3,5,7]]; arc=[v | v<-[1,-4,-1,2,-2,3,-3,4]];
+  order=[v | v<-[0,1,2,3]]; parents=[v | v<-[0,1,2,-1]];
+  control=[100 as I,2 as I,budget];
+  selected=[i==0 and wrong==1 ? true -> 3 | false -> forward[i as N] | i<-0..3];
+  ss_step(off,js,ws,rev,selected,arc,[0 as I | i<-0..3],control,order,parents,8)
+ss_fixture_old() =
+  sv_total_water()==1400 and sv_read(0,1)==600 and sv_face(0,2)==800 and sv_face(0,3)==400 and sv_face(1,2)==0
+ui_init() =
+  a=ss_fixture_setup();
+  rejected=ss_fixture_run(0,0); unchanged=ss_fixture_old();
+  mismatch=ss_fixture_run(40,1); unchanged2=ss_fixture_old();
+  bad=sg_direction(0,2);
+  # Unsupported donor geometry is forced by invalid orientation in the
+  # underlying buffer after setup. Ordinary geometry rejection rolls back.
+  broken=native_store(sg_cell_slot(0),0);
+  failed=ss_fixture_run(40,0); restored=ss_fixture_old();
+  fix=sg_orientation(0,1); dir=sg_direction(0,1);
+  good=ss_fixture_run(40,0);
+  balanced=sv_total_water()==1400 and sv_total_air()==2600;
+  flux=sv_face(0,2)==sv_face(1,2) and sv_face(1,2)==sv_face(2,2) and sv_face(2,2)==sv_face(3,2) and sv_face(0,2)>=198 and sv_face(0,2)<=202;
+  result=a==1 and rejected==0-6 and unchanged and mismatch==0-1 and unchanged2 and failed==0-1 and restored and good==1 and balanced and flux and sv_read(0,1)<600 ? true -> 0 | false -> 1;
+  native_set(0,result)
+ui_frame()=0
+ui_touch(x:I,y:I)=0
