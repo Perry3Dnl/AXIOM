@@ -1,0 +1,60 @@
+# Conservative cell-centered momentum advection on accepted phase sweeps.
+# Two components of extensive momentum stored per cell, in mass*velocity
+# lattice units. Frozen donor cell velocity = momentum / pre-step mass.
+# Each face transports exactly the mass implied by the geometric water/air
+# sweeps. Round each signed momentum transfer using the shared EAM rounded product
+# quotient (nearest, ties away from zero). Equal and opposite
+# updates preserve total momentum exactly. No separate face force or pressure
+# momentum update here. Caller owns serialized state.
+# Persistent momentum slots use 30000 words after grid workspace.
+# Total workspace 585008 words. Per-cell mass <= 10^15, aggregate absolute
+# momentum budget <=10^15 per component; no language-level numerical limit.
+mm_slot(i:I,k:I) = 555008+2*i+k
+mm_read(i:I,k:I) = native_load(mm_slot(i,k))
+mm_mass(v:I,water:I,ra:I,rw:I) = ra*(v-water)+rw*water
+mm_init() =
+  fold(0,0..sv_n()-1,(_,i)->(
+    a=native_store(mm_slot(i,0),0); native_store(mm_slot(i,1),0)))
+mm_set(i:I,px:I,py:I) =
+  i>=0 and i<sv_n() and px>=0-1000000000000000 and px<=1000000000000000 and py>=0-1000000000000000 and py<=1000000000000000 ? true -> (
+    a=native_store(mm_slot(i,0),px); b=native_store(mm_slot(i,1),py); 1
+  ) | false -> -1
+mm_budget(k:I) =
+  fold(1000000000000000,0..sv_n()-1,(left,i)->(
+    p=mm_read(i,k);
+    p>=0-left and p<=left and left>=0 ? true -> left-sv_abs(p) | false -> -1))
+# Pre-step mass snapshot, final accepted phase sweep, frozen donor momentum.
+# Exact signed extensive mass transfer; q and w have the same orientation.
+mm_flux(e:I,k:I,ra:I,rw:I,oldwater:Seq[I]) =
+  q=sv_face(e,2); w=sv_face(e,3);
+  donor=q>=0 ? true -> sv_face(e,0) | false -> sv_face(e,1);
+  mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
+  moved=ra*(q-w)+rw*w;
+  rounded_product_quotient(mm_read(donor,k),moved,mass)
+# Called only immediately after a successful density projection and material
+# transaction. Cell scratch 3/4 hold staged momentum deltas; no physical
+# momentum is changed until all face transfers have been evaluated.
+mm_advect(ra:I,rw:I,oldwater:Seq[I]) =
+  clear=fold(0,0..sv_n()-1,(_,i)->(
+    a=sv_write(i,3,0); sv_write(i,4,0)));
+  ledger=fold(0,0..sv_m()-1,(_,e)->(
+    i=sv_face(e,0); j=sv_face(e,1);
+    px=mm_flux(e,0,ra,rw,oldwater); py=mm_flux(e,1,ra,rw,oldwater);
+    a=sv_write(i,3,sv_read(i,3)-px); b=sv_write(j,3,sv_read(j,3)+px);
+    c=sv_write(i,4,sv_read(i,4)-py); sv_write(j,4,sv_read(j,4)+py)));
+  fold(0,0..sv_n()-1,(_,i)->(
+    a=native_store(mm_slot(i,0),mm_read(i,0)+sv_read(i,3));
+    native_store(mm_slot(i,1),mm_read(i,1)+sv_read(i,4))))
+# Status -9 invalid momentum budget, all other statuses from gd_step.
+# No ordinary failure after phase commit: validated mass strictly positive,
+# native bounds and donor inventory bound every transfer and ledger sum.
+# Native resource failure is fatal, not an ordinary rollback.
+mm_step(ra:I,rw:I,scale:I,control:Seq[I],limit:I) =
+  n=sv_n(); w=gr_width(); h=gr_height();
+  gr_valid(w,h) and n==w*h and ra>=1 and rw>=ra and rw<=1000000 ? true -> (
+    mm_budget(0)>=0 and mm_budget(1)>=0 ? true -> (
+      oldwater=[sv_read(i,1) | i<-0..n-1];
+      s=gd_step(ra,rw,scale,control,limit);
+      s==1 ? true -> (done=mm_advect(ra,rw,oldwater); 1) | false -> s
+    ) | false -> -9
+  ) | false -> -9
