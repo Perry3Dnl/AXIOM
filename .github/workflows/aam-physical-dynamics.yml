@@ -259,7 +259,7 @@ jobs:
 
   stationary-app:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     needs: [verify, stationary-pressure, stationary-step, stationary-coupled]
     steps:
       - uses: actions/checkout@v4
@@ -350,7 +350,7 @@ jobs:
           PY
       - uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools emulator'
           log-accepted-android-sdk-licenses: 'false'
       - name: Package verified stationary APK
         env:
@@ -380,6 +380,65 @@ jobs:
           cat signing-certificate.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
           sed -n '1p' package-info.txt
+      - name: Install and exercise the signed APK on Android
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/physical-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/physical-android/avd
+        run: |
+          sdkmanager "system-images;android-30;google_apis;x86_64"
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name physical-scene --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/physical-scene.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd physical-scene -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > android-emulator.log 2>&1 &
+          trap 'tail -80 android-emulator.log; timeout 10 adb logcat -d -s AXIOM AndroidRuntime DEBUG | tail -80 || true; timeout 10 adb emu kill || true' EXIT
+          for i in $(seq 1 90); do
+            boot=$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$boot" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$boot" = 1
+          adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
+          adb shell wm size 720x1280
+          adb shell wm density 160
+          adb shell input keyevent 82
+          adb install --abi arm64-v8a AXIOM-Droplets.apk
+          adb logcat -c
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.physicalscene/android.app.NativeActivity
+          python3 - <<'PY'
+          from io import BytesIO
+          import subprocess
+          import time
+          from PIL import Image
+
+          def adb(*args):
+              return subprocess.check_output(['adb', *args], timeout=30)
+
+          def wait_block(check):
+              for _ in range(25):
+                  image = Image.open(BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
+                  if image.width > image.height:
+                      pixels = list(image.getdata())
+                      if (36, 180, 120) in pixels:
+                          points = [i for i, pixel in enumerate(pixels) if pixel == (218, 160, 91)]
+                          if points:
+                              x = sum(i % image.width for i in points) // len(points)
+                              y = sum(i // image.width for i in points) // len(points)
+                              if check(x, y):
+                                  return x, y
+                  time.sleep(1)
+              image.save('android-failed.png')
+              raise AssertionError('Expected solid and accepted fluid step were not visible')
+
+          x, y = wait_block(lambda *_: True)
+          target_x, target_y = x + 75, y + 150
+          adb('shell', 'input', 'swipe', str(x), str(y), str(target_x), str(target_y), '600')
+          wait_block(lambda a, b: abs(a-target_x)<20 and abs(b-target_y)<20)
+          adb('shell', 'input', 'tap', str(x-339), str(y+282))
+          wait_block(lambda a, b: (a, b)==(x, y))
+          logs = adb('logcat', '-d', '-s', 'AXIOM', 'AndroidRuntime', 'DEBUG').decode(errors='replace')
+          assert all(marker not in logs for marker in ('AXIOM native fault', 'FATAL EXCEPTION', 'Fatal signal')), logs
+          print('PASS signed ARM64 APK installed and launched on Android; fluid rendered, solid dragged, and scene reset')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: AXIOM-Droplets-APK
