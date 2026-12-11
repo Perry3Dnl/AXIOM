@@ -13,7 +13,7 @@ ui_touch(x:I,y:I,phase:I) =
       mm_set(i,mass*12,0-mass*12)
     ) | false -> 0)
 sp_step() =
-  s=cp_step(1,800,800,2,[v | v<-[10,2,80]],8);
+  s=cp_step(1,800,800,2,[v | v<-[100,4,160]],32);
   a=native_set(20,s); s
 ui_frame() =
   s=sp_step();

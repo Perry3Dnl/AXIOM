@@ -313,12 +313,10 @@ jobs:
           print('PASS application init, render, touch, three dynamic frames, conservation and reset')
           PY
       - uses: android-actions/setup-android@v4
-        if: ${{ false }}
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: 'false'
       - name: Package verified stationary APK
-        if: ${{ false }}
         env:
           AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
           AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
@@ -347,9 +345,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
           sed -n '1p' package-info.txt
       - uses: actions/upload-artifact@v4
-        if: ${{ false }}
         with:
-          name: AXIOM-Droplets-stationary-integration
+          name: AXIOM-Droplets-APK
           path: |
             AXIOM-Droplets.apk
             signing-certificate.txt
