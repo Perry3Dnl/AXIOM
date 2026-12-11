@@ -639,10 +639,11 @@ ui_touch(x:I,y:I)=0
         # No drawable surface (scale 0): no pointer events at all, but a cancel still closes a gesture.
         feed(0); m.uc.mem_write(m.state+64,bytes(8)); feed(2,1); feed(3)
         m.call("render_step"); self.assertEqual(counts(),[32,3,2])
-    def test_pointer_queue_overflow_rule_with_touch_events(self):
-        """The same rule with --touch-events: every action queued, the reserved cancel is action 3."""
+    def test_touch_burst_keeps_terminal_coordinates(self):
         from unicorn.arm64_const import UC_ARM64_REG_S0
-        src=("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I,a:I) = native_set(10+a,native_get(10+a)+1)\n"
+        src=("ui_init() = 0\nui_frame() = 0\n"
+             "ui_touch(x:I,y:I,a:I) = (n=native_set(10+a,native_get(10+a)+1); "
+             "k=native_set(21,x); native_set(22,y))\n"
              "ui_lost() = native_set(3,native_get(3)+1)\n")
         backend.TOUCH_EVENTS=True
         try: m=Machine(src)
@@ -651,17 +652,42 @@ ui_touch(x:I,y:I)=0
         def get_event(q,out,*_):
             if not events: return 0xffffffff
             m.uc.mem_write(out,struct.pack("<Q",0x77)); return 0
-        def coordinate(*_): m.uc.reg_write(UC_ARM64_REG_S0,struct.unpack("<I",struct.pack("<f",5.0))[0]); return 0
-        m.platform_stubs({"AInputQueue_getEvent":get_event,"AInputQueue_preDispatchEvent":lambda *a:0,
-            "AInputEvent_getType":lambda *a:2,"AMotionEvent_getAction":lambda *a:events[0],
-            "AMotionEvent_getX":coordinate,"AMotionEvent_getY":coordinate,
-            "AInputQueue_finishEvent":lambda *a:events.pop(0)})
-        m.uc.mem_write(m.state+8,struct.pack("<Q",0x55)); m.uc.mem_write(m.state+64,struct.pack("<QQQ",1,0,0))
-        def feed(*acts): events.extend(acts); m.call("input_callback"); self.assertFalse(m.fault)
+        def coordinate(i):
+            def get(*_):
+                bits=struct.unpack("<I",struct.pack("<f",float(events[0][i])))[0]
+                m.uc.reg_write(UC_ARM64_REG_S0,bits)
+                return 0
+            return get
+        def finish(*_):
+            events.pop(0)
+        m.platform_stubs({"AInputQueue_getEvent":get_event,"AInputQueue_preDispatchEvent":lambda *_:1,
+            "AInputEvent_getType":lambda *_:2,"AMotionEvent_getAction":lambda *_:events[0][0],
+            "AMotionEvent_getX":coordinate(1),"AMotionEvent_getY":coordinate(2),
+            "AInputQueue_finishEvent":finish})
+        m.uc.mem_write(m.state+8,struct.pack("<Q",0x55))
+        m.uc.mem_write(m.state+64,struct.pack("<QQQ",2,80,40))
+        def feed(*acts):
+            events.extend(acts); m.call("input_callback"); self.assertFalse(m.fault)
         counts=lambda: [m.get(i) for i in (10,11,12,13,3)]
-        feed(0,*[2]*20); self.assertEqual(m.word(LOST),1)      # down + 14 moves fit, then loss and one cancel
-        m.call("render_step"); self.assertEqual(counts(),[1,0,14,1,1]); self.assertEqual(m.word(LOST),0)
-        feed(1,0,1); m.call("render_step"); self.assertEqual(counts(),[2,1,14,1,1])   # stray up ignored
+        events.extend([(0,100,60), *((2,i,150) for i in range(110,220)), (1,240,180)])
+        m.call("frame_callback",1_000_000_000)  # frame drains a deferred Looper wake
+        self.assertFalse(m.fault)
+        self.assertEqual(events,[])
+        self.assertEqual(m.word(LOST),0)
+        m.call("render_step")
+        self.assertEqual(counts(),[1,1,13,0,0])
+        self.assertEqual([m.get(21),m.get(22)],[80,70])
+        feed((0,100,60))
+        m.uc.mem_write(m.state+64,bytes(8))
+        feed((3,0,0))
+        m.call("render_step")
+        self.assertEqual(counts(),[2,1,13,1,0])
+        m.uc.mem_write(m.state+64,struct.pack("<QQQ",1,0,0))
+        feed(*[(0,100,60),(1,100,60)]*9)
+        self.assertEqual(m.word(LOST),1)   # boundary overflow remains observable
+        m.call("render_step")
+        self.assertEqual(counts(),[10,8,13,2,1])
+        self.assertEqual(m.word(LOST),0)
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',

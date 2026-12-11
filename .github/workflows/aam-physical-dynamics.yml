@@ -264,6 +264,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - name: Verify the native input queue under high-rate motion
+        run: PYTHONPATH=core/native/android python3 -m unittest test_direct.NativeTests.test_touch_burst_keeps_terminal_coordinates
       - name: Compile stationary Android library
         run: |
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc
@@ -342,6 +344,9 @@ jobs:
               if frame == 30:
                   drag(46)
               check_frame()
+              if frame == 0:
+                  assert machine.pixel(448-9,300-9) == (255,244,183,255)
+          call('ui_touch', 50, 480, 0)
           call('ui_touch', 50, 480, 1)
           assert machine.get(22) == 35 and machine.get(21) == 0
           assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(96))
@@ -385,10 +390,10 @@ jobs:
           ANDROID_USER_HOME: ${{ runner.temp }}/physical-android
           ANDROID_AVD_HOME: ${{ runner.temp }}/physical-android/avd
         run: |
-          sdkmanager "system-images;android-30;google_apis;x86_64"
+          sdkmanager "system-images;android-35;google_apis;x86_64"
           sudo chmod 666 /dev/kvm
           mkdir -p "$ANDROID_AVD_HOME"
-          avdmanager create avd --name physical-scene --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/physical-scene.avd" --force
+          avdmanager create avd --name physical-scene --package "system-images;android-35;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/physical-scene.avd" --force
           "$ANDROID_HOME/emulator/emulator" -avd physical-scene -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > android-emulator.log 2>&1 &
           trap 'tail -80 android-emulator.log; timeout 10 adb logcat -d -s AXIOM AndroidRuntime DEBUG | tail -80 || true; timeout 10 adb emu kill || true' EXIT
           for i in $(seq 1 90); do
@@ -398,7 +403,7 @@ jobs:
           done
           test "$boot" = 1
           adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
-          adb shell wm size 720x1280
+          adb shell wm size 720x1600
           adb shell wm density 160
           adb shell input keyevent 82
           adb install --abi arm64-v8a AXIOM-Droplets.apk
@@ -413,12 +418,12 @@ jobs:
           def adb(*args):
               return subprocess.check_output(['adb', *args], timeout=30)
 
-          def wait_block(check):
+          def wait_block(check, required_color=None):
               for _ in range(25):
                   image = Image.open(BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
                   if image.width > image.height:
                       pixels = list(image.getdata())
-                      if (36, 180, 120) in pixels:
+                      if (36, 180, 120) in pixels and (required_color is None or required_color in pixels):
                           points = [i for i, pixel in enumerate(pixels) if pixel == (218, 160, 91)]
                           if points:
                               x = sum(i % image.width for i in points) // len(points)
@@ -430,8 +435,11 @@ jobs:
               raise AssertionError('Expected solid and accepted fluid step were not visible')
 
           x, y = wait_block(lambda *_: True)
+          tap = [str(x+18), str(y+102)]
+          adb('shell', 'input', 'touchscreen', 'tap', *tap)
+          wait_block(lambda a, b: (a, b)==(x, y), (255, 244, 183))
           target_x, target_y = x + 75, y + 150
-          adb('shell', 'input', 'swipe', str(x), str(y), str(target_x), str(target_y), '600')
+          adb('shell', 'input', 'touchscreen', 'swipe', str(x), str(y), str(target_x), str(target_y), '240')
           wait_block(lambda a, b: abs(a-target_x)<20 and abs(b-target_y)<20)
           adb('shell', 'input', 'tap', str(x-339), str(y+282))
           wait_block(lambda a, b: (a, b)==(x, y))

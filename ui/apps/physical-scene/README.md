@@ -1,7 +1,8 @@
 # AXIOM Droplets for Android
 
 Tap inside the tank to disturb the fluid. Drag the brown block to move it
-between cells, and tap the lower-left button to reset the scene.
+between cells, and tap **RESET** to restore the scene. A gold marker confirms
+where the tank received a press.
 
 The APK runs the shared EXONOMS native pressure, phase transport, momentum
 and gravity calculations. Pressure uses a finer lattice than transported

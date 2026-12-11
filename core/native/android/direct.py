@@ -294,7 +294,16 @@ def platform(c,uses=frozenset()):
     # CAP-1 entries. On overflow nothing queued is dropped: LOST is set and, if a gesture is down,
     # a cancel goes into the reserved entry so that gesture is closed exactly once.
     c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
-    over,push,done=c.unique(),c.unique(),c.unique(); c.op("sub",13,11,12); c.cmpi(13,CAP-1); c.branch(over,"cond",10)
+    over,push,done=c.unique(),c.unique(),c.unique()
+    c.op("sub",13,11,12)
+    if TOUCH_EVENTS:
+        # Keep room for the gesture's terminal event. The up coordinates
+        # carry the final position even when a burst of moves is truncated.
+        boundary=c.unique()
+        c.cmpi(2,2); c.branch(boundary,"cond",1)
+        c.cmpi(13,CAP-2); c.branch(done,"cond",10)
+        c.mark(boundary)
+    c.cmpi(13,CAP-1); c.branch(over,"cond",10)
     c.mark(push); c.mov(12,CAP-1); c.op("and",13,11,12)
     if not TOUCH_EVENTS: c.imm(14,9,KINDS); c.emit(0x38206800|(13<<16)|(14<<5)|2)  # strb w2,[x14,x13]
     c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
@@ -352,6 +361,10 @@ def platform(c,uses=frozenset()):
     # x0 = frame time in ns. Slot 10 keeps the shortest frame interval in microseconds since
     # the AXIOM program last cleared it, i.e. the display refresh period.
     c.mark("frame_callback"); c.enter(); global_(c); c.st(31,19,208)
+    if TOUCH_EVENTS:
+        # Drain pending input on the main looper even when the wake callback
+        # was deferred/coalesced. Keep the frame timestamp across the drain.
+        c.reg(20,0); c.call("input_callback"); c.reg(0,20)
     nov=c.unique(); setv=c.unique(); c.ld(9,19,216); c.st(0,19,216); c.branch(nov,"zero",9)
     c.op("sub",10,0,9); c.mov(11,1000); c.op("udiv",10,10,11); c.branch(nov,"zero",10)
     c.ld(11,19,256+10*8); c.branch(setv,"zero",11); c.cmp(10,11); c.branch(nov,"cond",10)
@@ -379,7 +392,8 @@ def platform(c,uses=frozenset()):
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
     c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
     c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
-    c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
+    c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); c.st(31,19,64)
+    z=c.unique(); c.branch(z,"zero",0)
     c.call("ANativeWindow_release"); c.mark(z); c.leave()
     c.mark("redraw"); c.branch("draw")
     c.mark("input_destroyed"); c.enter(); global_(c); c.ld(0,19,8); c.st(31,19,8); z=c.unique(); c.branch(z,"zero",0)
@@ -389,8 +403,11 @@ def platform(c,uses=frozenset()):
     c.mark("input_callback"); c.enter(); global_(c); loop=c.unique(); end=c.unique(); finish=c.unique(); c.mark(loop)
     c.ld(0,19,8); c.branch(end,"zero",0); c.imm(1,19,160); c.callint("AInputQueue_getEvent")
     c.cmpi(0,0); c.branch(end,"cond",11)
+    c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType")
+    motion=c.unique(); c.cmpi(0,2); c.branch(motion,"cond",0)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
-    c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
+    c.branch(finish)
+    c.mark(motion)
     # Action: 0 down, 1 up, 2 move, 3 cancel. A gesture is ACTIVE from down to up/cancel; while LOST
     # (an overflow the app has not drained) no new gesture starts, and up/move/cancel of no gesture
     # are ignored. With --touch-events every action is queued for ui_touch(x, y, action); without,
@@ -399,10 +416,10 @@ def platform(c,uses=frozenset()):
     c.mov(20,1); c.cmpi(23,0); notdown=c.unique(); c.branch(notdown,"cond",1)
     c.imm(10,19,LOST); ldar(c,9,10); c.branch(finish,"nonzero",9); c.mov(9,1); c.st(9,19,ACTIVE); c.mark(notdown)
     c.ld(9,19,ACTIVE); c.branch(finish,"zero",9)
-    if not TOUCH_EVENTS:
-        notcancel=c.unique(); c.cmpi(23,3); c.branch(notcancel,"cond",1)
-        c.mov(0,0); c.mov(1,0); c.mov(2,1); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.branch(finish)
-        c.mark(notcancel)
+    notcancel=c.unique(); c.cmpi(23,3); c.branch(notcancel,"cond",1)
+    c.mov(0,0); c.mov(1,0); c.mov(2,3 if TOUCH_EVENTS else 1); c.call("queue_touch")
+    global_(c); c.st(31,19,ACTIVE); c.branch(finish)
+    c.mark(notcancel)
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getX"); c.emit(0x9e380015) # fcvtzs x21,s0
     c.ld(0,19,160); c.mov(1,0); c.call("AMotionEvent_getY"); c.emit(0x9e380016) # fcvtzs x22,s0
     c.ld(9,19,64); c.branch(finish,"zero",9); c.ld(10,19,72); c.op("sub",21,21,10); c.op("sdiv",0,21,9)

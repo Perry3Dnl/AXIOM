@@ -3,7 +3,7 @@ sp_reset() =
   a=gr_init(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
   b=mm_init(); c=so_place(35);
   d=native_set(20,0); f=native_set(21,0);
-  g=native_set(22,35); native_set(23,0)
+  g=native_set(22,35); h=native_set(23,0); native_set(28,0)
 ui_init()=sp_reset()
 
 # Pointer events are delivered on the render thread. A drag visits each
@@ -14,24 +14,31 @@ sp_drag(current:I,target:I) =
   ) | false -> (current<target ? true -> current+8 | false -> current-8);
   current==target ? true -> current | false -> (
     so_translate(current,next)==1 ? true -> next | false -> current)
-sp_touch_scene(x:I,y:I,phase:I) =
+sp_cell(x:I,y:I) =
   col=((x-298+1)*8-1)//300; row=((y-30+1)*12-1)//450;
-  i=row*8+col;
-  solid=native_get(22);
-  phase==0 ? true -> (
-    i==solid ? true -> native_set(23,1) | false -> (
-      mass=cp_mass(i,1,800); mm_set(i,mass*12,0-mass*12))
-  ) | false -> (
-    native_get(23)==1 ? true -> (
-      target=sr_clamp(row,1,10)*8+sr_clamp(col,1,6);
-      dest=fold(solid,0..13,(pos,_)->sp_drag(pos,target));
-      a=native_set(22,dest);
-      phase==1 ? true -> native_set(23,0) | false -> 0
-    ) | false -> 0)
+  row*8+col
+sp_tank(x:I,y:I) = x>=298 and x<598 and y>=30 and y<480
+sp_reset_button(x:I,y:I) = x>=8 and x<180 and y>=460 and y<500
+sp_press(x:I,y:I) =
+  sp_reset_button(x,y) ? true -> native_set(23,2) | false -> (
+    sp_tank(x,y) ? true -> (
+      i=sp_cell(x,y);
+      fx=native_set(26,x); fy=native_set(27,y); show=native_set(28,60);
+      i==native_get(22) ? true -> native_set(23,1) | false -> (
+        state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*36,0-mass*36))
+    ) | false -> native_set(23,0))
+sp_move_block(x:I,y:I) =
+  col=((sr_clamp(x,298,597)-298+1)*8-1)//300;
+  row=((sr_clamp(y,30,479)-30+1)*12-1)//450;
+  target=sr_clamp(row,1,10)*8+sr_clamp(col,1,6);
+  dest=fold(native_get(22),0..13,(pos,_)->sp_drag(pos,target));
+  native_set(22,dest)
 ui_touch(x:I,y:I,phase:I) =
-  phase==3 ? true -> native_set(23,0) | false -> (
-    phase==1 and x>=8 and x<180 and y>=460 and y<500 and native_get(23)==0 ? true -> sp_reset() | false -> (
-      x>=298 and x<598 and y>=30 and y<480 ? true -> sp_touch_scene(x,y,phase) | false -> (
+  phase==0 ? true -> sp_press(x,y) | false -> (
+    active=native_get(23);
+    phase==3 ? true -> native_set(23,0) | false -> (
+      phase==1 and active==2 and sp_reset_button(x,y) ? true -> sp_reset() | false -> (
+        moved=active==1 ? true -> sp_move_block(x,y) | false -> 0;
         phase==1 ? true -> native_set(23,0) | false -> 0)))
 
 sp_step() =
@@ -44,11 +51,31 @@ sp_draw_solid() =
   h=(row+1)*450//12-row*450//12;
   a=native_fill(x,y,w,h,sr_rgb(60,40,34));
   native_fill(x+3,y+3,w-6,h-6,sr_rgb(218,160,91))
+sp_reset_caption() =
+  ink=sr_rgb(242,247,252);
+  glyphs=[v | v<-[23275,29391,31183,29391,9367]];
+  fold(0,0..4,(_,letter)->fold(0,0..14,(_,bit)->(
+    band(glyphs[letter as N],shl(1,bit as N))!=0
+      ? true -> native_fill(66+12*letter+3*(bit%3),472+3*(bit//3),3,3,ink)
+      | false -> 0)))
+# A short marker confirms a tank press even when its fluid disturbance is small.
+sp_draw_touch() =
+  left=native_get(28);
+  left>0 ? true -> (
+    x=native_get(26); y=native_get(27);
+    r=9+(60-left)//4; ink=sr_rgb(255,244,183);
+    top=native_fill(x-r,y-r,2*r+1,2,ink);
+    bottom=native_fill(x-r,y+r-1,2*r+1,2,ink);
+    west=native_fill(x-r,y-r,2,2*r+1,ink);
+    east=native_fill(x+r-1,y-r,2,2*r+1,ink);
+    native_set(28,left-1)
+  ) | false -> 0
 ui_frame() =
   s=sp_step();
   clear=native_clear(sr_rgb(18,30,48));
   scene=sr_draw(298,30,300,450);
   solid=sp_draw_solid();
   button=native_fill(8,460,172,40,sr_rgb(43,83,111));
+  caption=sp_reset_caption(); touch=sp_draw_touch();
   indicator=native_fill(8,20,172,12,s==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66));
   native_set(21,native_get(21)+1)
