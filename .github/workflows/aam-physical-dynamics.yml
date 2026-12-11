@@ -102,7 +102,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','tests/native_stationary_step.axc'])
           backend.BUFFER_WORDS=435008
           backend.TOUCH_EVENTS=False
@@ -136,7 +136,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','tests/native_stationary_grid.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -170,7 +170,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_gravity2d.axc','tests/native_stationary_gravity.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -204,7 +204,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','tests/native_stationary_density.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -238,7 +238,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','tests/native_stationary_momentum.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False
@@ -278,7 +278,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','tests/native_stationary_coupled.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False

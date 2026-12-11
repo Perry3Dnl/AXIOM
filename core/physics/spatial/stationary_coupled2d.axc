@@ -25,7 +25,7 @@ cp_reconstruct(i:I,k:I,w:I,h:I) =
 # Bound mass*velocity before any physical mutation, conservatively.
 cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
   w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
-  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 ? true -> (
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 and len(control)==3 ? true -> (
     v=sv_read(0,0);
     valid=v>0 and v<=1000000000 and sv_abs(gravity)<=v and v<=1000000000000000//rw//v//n and mm_budget(0)>=0 and mm_budget(1)>=0 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
     valid ? true -> (
@@ -34,7 +34,7 @@ cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
       bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
       bounded ? true -> (
         staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));
-        result=mm_step(ra,rw,scale,control,limit);
+        result=mm_step_scalar(ra,rw,scale,control[0],control[1],control[2],limit);
         result==1 ? true -> (
           done=fold(0,0..n-1,(_,i)->(
             mass=cp_mass(i,ra,rw);

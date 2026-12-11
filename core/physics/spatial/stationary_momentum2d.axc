@@ -49,12 +49,15 @@ mm_advect(ra:I,rw:I,oldwater:Seq[I]) =
 # No ordinary failure after phase commit: validated mass strictly positive,
 # native bounds and donor inventory bound every transfer and ledger sum.
 # Native resource failure is fatal, not an ordinary rollback.
-mm_step(ra:I,rw:I,scale:I,control:Seq[I],limit:I) =
+mm_step_scalar(ra:I,rw:I,scale:I,direction_scale:I,tolerance:I,budget:I,limit:I) =
   n=sv_n(); w=gr_width(); h=gr_height();
   gr_valid(w,h) and n==w*h and ra>=1 and rw>=ra and rw<=1000000 ? true -> (
     mm_budget(0)>=0 and mm_budget(1)>=0 ? true -> (
       oldwater=[sv_read(i,1) | i<-0..n-1];
-      s=gd_step(ra,rw,scale,control,limit);
+      s=gd_step_scalar(ra,rw,scale,direction_scale,tolerance,budget,limit);
       s==1 ? true -> (done=mm_advect(ra,rw,oldwater); 1) | false -> s
     ) | false -> -9
   ) | false -> -9
+
+mm_step(ra:I,rw:I,scale:I,control:Seq[I],limit:I) =
+  len(control)==3 ? true -> mm_step_scalar(ra,rw,scale,control[0],control[1],control[2],limit) | false -> -9
