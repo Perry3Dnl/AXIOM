@@ -265,11 +265,39 @@ class FnCode:
     def __init__(self, nparams, name='?'):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
         self.name, self.pos, self.offs = name, [], []
+        self.exact_reuse = {}
         self.origins = {}   # ('F', name) / ('E', effect) -> first site in this body (diagnostics only)
     def reg(self): self.nregs += 1; return self.nregs - 1
     def label(self): return object()
-    def place(self, l): self.labels[l] = len(self.ins)
-    def emit(self, op, *a): self.ins.append((op, a)); self.pos.append(CUR_POS[0])
+    def place(self, l):
+        self.labels[l] = len(self.ins)
+        self.exact_reuse.clear()
+
+    def emit(self, op, *a):
+        # Only explicitly admitted scalar operations participate. Every other
+        # instruction is a barrier, including calls, writes, effects and jumps.
+        self.exact_reuse.clear()
+        self.ins.append((op, a)); self.pos.append(CUR_POS[0])
+
+    def emit_exact(self, op, dst, *args):
+        """Reuse a completed exact integer operation within a straight-line run."""
+        if op not in ('ADD', 'SUB', 'MUL', 'NEG') or dst in args:
+            self.emit(op, dst, *args)
+            return
+        # A destination may be overwritten by a later instruction.
+        if len(self.exact_reuse) >= 64:
+            self.exact_reuse.clear()
+        else:
+            self.exact_reuse = {
+                k: v for k, v in self.exact_reuse.items()
+                if dst != v and dst not in k[1]
+            }
+        key = (op, tuple(sorted(args)) if op in ('ADD', 'MUL') else args)
+        prev = self.exact_reuse.get(key)
+        self.ins.append((op, (dst, *args)) if prev is None else ('MOVE', (dst, prev)))
+        self.pos.append(CUR_POS[0])
+        if prev is None:
+            self.exact_reuse[key] = dst
     def assemble(self):
         offs = [0] * (len(self.ins) + 1)
         for _ in range(20):
@@ -721,7 +749,7 @@ class Compiler:
     def x_neg(self, e, sc):
         a = self.expr(e.a, sc)
         if not isnum(a.t): self.err(e.pos, f"'-' expects a number, got {show(a.t)}")
-        r = sc.code.reg(); sc.code.emit('NEG', r, a.reg)
+        r = sc.code.reg(); (sc.code.emit_exact if isint(a.t) else sc.code.emit)('NEG', r, a.reg)
         return R(r, self.refine('Q' if a.t == 'Q' else 'I', e, sc), a.F, a.E)
     def x_not(self, e, sc):
         a = self.expr(e.a, sc)
@@ -747,9 +775,9 @@ class Compiler:
         if not (isnum(a.t) and isnum(b.t)): self.err(e.pos, f"'{op}' expects numbers, got {show(a.t)} and {show(b.t)}")
         if op in '+*':
             t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I' if isint(a.t) and isint(b.t) else 'Q'
-            sc.code.emit('ADD' if op == '+' else 'MUL', r, a.reg, b.reg)
+            (sc.code.emit_exact if isint(a.t) and isint(b.t) else sc.code.emit)('ADD' if op == '+' else 'MUL', r, a.reg, b.reg)
         elif op == '-':
-            t = 'I' if isint(a.t) and isint(b.t) else 'Q'; sc.code.emit('SUB', r, a.reg, b.reg)
+            t = 'I' if isint(a.t) and isint(b.t) else 'Q'; (sc.code.emit_exact if t == 'I' else sc.code.emit)('SUB', r, a.reg, b.reg)
         elif op == '/':
             t = 'Q'; sc.code.emit('DIV', r, a.reg, b.reg)
             if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "divisor of '/' is not proven != 0")
