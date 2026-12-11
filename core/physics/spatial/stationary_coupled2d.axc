@@ -1,8 +1,12 @@
-# Fixed timestep velocity lattice: momentum is mass times swept-volume velocity.
-# Retain phase-consistent advected momentum; add the collocated projection
-# increment and gravity, with zero normal velocity at closed walls.
-# The increment includes integer circulation repair. This is not a
-# conservative pressure-stress discretization; wall reactions are implicit.
+# Uniform closed rectangular finite-volume pressure stress.
+# Pressure unknown has the opposite sign of physical pressure. For the
+# conductance convention weight ~= ra*scale/rho, convert p to extensive
+# impulse with C=cell_volume*ra*scale. Interior face stress uses the
+# arithmetic mean pressure, rounded once, and equal/opposite updates.
+# Walls use one-sided linear extrapolation; this is not a general
+# variable-density well-balanced or moving-boundary discretization.
+# Gravity is an external impulse using post-transport mass. Integer repair
+# changes transport sweeps but is not treated as physical pressure stress.
 cp_mass(i:I,ra:I,rw:I) = mm_mass(sv_read(i,0),sv_read(i,1),ra,rw)
 cp_velocity(i:I,k:I,ra:I,rw:I) =
   stationary_round_product(mm_read(i,k),1,cp_mass(i,ra,rw))
@@ -10,37 +14,78 @@ cp_predict(e:I,ra:I,rw:I,gravity:I) =
   i=sv_face(e,0); j=sv_face(e,1); d=gr_direction(e,gr_width(),gr_height()); k=d-1;
   u=cp_velocity(i,k,ra,rw); v=cp_velocity(j,k,ra,rw);
   stationary_round_product(u+v,1,2)+(k==1 ? true -> gravity | false -> 0)
-# Interior face correction relative to the staged predictor. At a closed
-# wall the normal gravity increment is cancelled by the wall reaction.
-cp_delta(i:I,d:I,w:I,h:I,gravity:I,q:Seq[I]) =
-  wall=sv_abs(d)==2 ? true -> 0-gravity | false -> 0;
-  e=d==0-1 ? true -> (gr_left(i,w) ? true -> gr_hface(i-1,w) | false -> -1) | false -> (
-    d==1 ? true -> (gr_right(i,w) ? true -> gr_hface(i,w) | false -> -1) | false -> (
-      d==0-2 ? true -> (gr_up(i,w) ? true -> gr_hfaces(w,h)+i-w | false -> -1) | false -> (
-        gr_down(i,w,h) ? true -> gr_hfaces(w,h)+i | false -> -1)));
-  e<0 ? true -> wall | false -> sv_face(e,2)-q[e as N]
-cp_increment(i:I,k:I,w:I,h:I,gravity:I,q:Seq[I]) =
-  d=k+1;
-  stationary_round_product(cp_delta(i,d,w,h,gravity,q)+cp_delta(i,0-d,w,h,gravity,q),1,2)+(k==1 ? true -> gravity | false -> 0)
-# Reserve aggregate momentum headroom before mutation. Each accepted face
-# sweep and predictor is bounded by v. Gravity <= v, hence |increment| <=
-# 3*v; face-transfer rounding can increase the L1 budget by at most 2*m.
+# Gauge normalization keeps the stress independent of pressure offset.
+cp_pressure(i:I) = sv_read(i,7)-sv_read(0,7)
+cp_traction(twice:I,coef:I) = stationary_round_product(twice,coef,2)
+cp_add(i:I,k:I,impulse:I) = sv_write(i,5+k,sv_read(i,5+k)+impulse)
+cp_internal(e:I,coef:I,w:I,h:I) =
+  i=sv_face(e,0); j=sv_face(e,1); k=gr_direction(e,w,h)-1;
+  impulse=cp_traction(cp_pressure(i)+cp_pressure(j),coef);
+  a=cp_add(i,k,impulse); cp_add(j,k,0-impulse)
+# Extrapolate pressure from cell centre to its exterior face using the
+# opposite interior neighbour. Outward normal sign determines reaction.
+cp_wall(i:I,j:I,sign:I,coef:I) =
+  sign*cp_traction(3*cp_pressure(i)-cp_pressure(j),coef)
+cp_boundary(i:I,k:I,w:I,h:I,coef:I) =
+  k==0 ? true -> (
+    gr_left(i,w) ? true -> (
+      gr_right(i,w) ? true -> 0 | false -> cp_wall(i,i-1,1,coef)
+    ) | false -> cp_wall(i,i+1,0-1,coef)
+  ) | false -> (
+    gr_up(i,w) ? true -> (
+      gr_down(i,w,h) ? true -> 0 | false -> cp_wall(i,i-w,1,coef)
+    ) | false -> cp_wall(i,i+w,0-1,coef))
+# First certify raw and normalized pressure bounds before multiplication.
+# At most four face impulses per cell, each <= 5e14; native sums fit.
+# Slots 5/6 hold force deltas, slot 7 holds pressure; mm_advect uses 3/4.
+cp_stage_forces(ra:I,rw:I,coef:I,gravity:I,w:I,h:I) =
+  n=sv_n(); m=sv_m();
+  raw=fold(true,0..n-1,(ok,i)->ok and sv_read(i,7)>=0-1000000000000000 and sv_read(i,7)<=1000000000000000);
+  raw ? true -> (
+    bound=1000000000000000//coef//4;
+    fits=fold(true,0..n-1,(ok,i)->ok and sv_abs(cp_pressure(i))<=bound);
+    fits ? true -> (
+      clear=fold(0,0..n-1,(_,i)->(
+        a=sv_write(i,5,0); sv_write(i,6,0)));
+      interior=fold(0,0..m-1,(_,e)->cp_internal(e,coef,w,h));
+      walls=fold(0,0..n-1,(_,i)->(
+        a=cp_add(i,0,cp_boundary(i,0,w,h,coef));
+        cp_add(i,1,cp_boundary(i,1,w,h,coef)+cp_mass(i,ra,rw)*gravity)));
+      1
+    ) | false -> -9
+  ) | false -> -9
+# Advection is L1 nonexpansive except for at most 2*m rounding units.
+# Reserve actual force magnitudes before any momentum mutation.
+cp_force_budget(k:I) =
+  fold(mm_budget(k)-2*sv_m(),0..sv_n()-1,(left,i)->(
+    impulse=sv_abs(sv_read(i,5+k));
+    left>=0 and impulse<=left ? true -> left-impulse | false -> -1))
+cp_rollback(oldwater:Seq[I],oldq:Seq[I],oldw:Seq[I]) =
+  cells=fold(0,0..sv_n()-1,(_,i)->sv_write(i,1,oldwater[i as N]));
+  ss_restore(oldq,oldw)
+# Physical commit is atomic for ordinary rejection: phase transport is
+# provisionally committed, force budget checked, then momentum is advected
+# and forces applied. A force rejection restores water and both face sweeps.
+# Native resource failure remains fatal, not an ordinary rollback.
 cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
   w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
-  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 and len(control)==3 ? true -> (
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 and scale>=1 and scale<=1000000 and len(control)==3 ? true -> (
     v=sv_read(0,0);
-    valid=v>0 and v<=1000000000 and sv_abs(gravity)<=v and v<=1000000000000000//3//rw//v//n and mm_budget(0)>=3*v*v*rw*n+2*m and mm_budget(1)>=3*v*v*rw*n+2*m and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
+    valid=v>0 and v<=1000000000 and gravity>=0-v and gravity<=v and v<=1000000000000000//rw//v//n and v<=1000000000000000//ra//scale and mm_budget(0)>=2*m and mm_budget(1)>=2*m and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
     valid ? true -> (
+      oldwater=[sv_read(i,1) | i<-0..n-1];
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
       q=[cp_predict(e,ra,rw,gravity) | e<-0..m-1];
       bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
       bounded ? true -> (
         staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));
-        result=mm_step_scalar(ra,rw,scale,control[0],control[1],control[2],limit);
+        result=gd_step_scalar(ra,rw,scale,control[0],control[1],control[2],limit);
         result==1 ? true -> (
-          done=fold(0,0..n-1,(_,i)->(
-            mass=cp_mass(i,ra,rw);
-            mm_set(i,mm_read(i,0)+mass*cp_increment(i,0,w,h,gravity,q),mm_read(i,1)+mass*cp_increment(i,1,w,h,gravity,q)))); 1
+          forces=cp_stage_forces(ra,rw,v*ra*scale,gravity,w,h);
+          forces==1 and cp_force_budget(0)>=0 and cp_force_budget(1)>=0 ? true -> (
+            advect=mm_advect(ra,rw,oldwater);
+            done=fold(0,0..n-1,(_,i)->mm_set(i,mm_read(i,0)+sv_read(i,5),mm_read(i,1)+sv_read(i,6))); 1
+          ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); -9)
         ) | false -> (rollback=ss_restore(oldq,oldw); result)
       ) | false -> -7
     ) | false -> -9

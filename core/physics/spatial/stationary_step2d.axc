@@ -44,7 +44,11 @@ ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
         native_store(sv_fslot(e,3),0)));
       repair=sv_repair_flux(limit);
       result=repair==1 ? true -> sg_step() | false -> repair;
-      result==1 ? true -> 1 | false -> (rollback=ss_restore(oldq,oldw); result)
+      result==1 ? true -> (
+        # Scratch slot 7 is dead after geometry validation; retain the solved
+        # pressure until the next transport/repair. No extra native buffer.
+        pressure=fold(0,0..n-1,(_,i)->sv_write(i,7,projected[(m+3+i) as N])); 1
+      ) | false -> (rollback=ss_restore(oldq,oldw); result)
     ) | false -> configured
   ) | false -> -1
 
@@ -53,7 +57,7 @@ ss_step_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[
   n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and len(parents)==n and limit>=0 and limit<=1000000000000000 ? true -> (
     ss_matches(off,js,rev,forward) ? true -> (
       predicted=[sv_face(e,2) | e<-0..m-1];
-      projected=stationary_pressure_project_scalar(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget);
+      projected=stationary_pressure_project_field(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget);
       projected[0]==0 ? true -> ss_trial(projected,order,parents,limit) | false -> -6
     ) | false -> -1
   ) | false -> -1

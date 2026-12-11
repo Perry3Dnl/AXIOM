@@ -26,7 +26,8 @@ pg_outgoing(arc:I,qs:Seq[I]) : I !Range !Oob =
 # control = [positive direction scale, nonnegative residual tolerance, budget].
 # Even status zero requires exact integer circulation repair (if tolerance>0)
 # and subsequent donor/phase checks. No change to physical state in this call.
-export stationary_pressure_project_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
+# Extended result appends n solved cell pressures after m face sweeps.
+export stationary_pressure_project_field(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
   n=len(initial); m=len(qs);
   need n>=1 and len(off)==n+1 and len(forward)==m and len(js)==2*m and len(ws)==2*m !Range;
   need off[0]==0 and off[n]==2*m and pg_map_valid(forward,arc,rev) !Range;
@@ -36,12 +37,18 @@ export stationary_pressure_project_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq
   sol=sparse_graph_solve(off,js,ws,rev,[0 as I | i<-0..n-1],rhs,initial,direction_scale,tolerance,budget as N);
   [j<3 ? true -> sol[j as N] | false -> (
     f=j-3;
+    f>=m ? true -> sol[(f-m+3) as N] | false -> (
     sol[0]!=0 ? true -> qs[f as N] | false -> (
       k=forward[f as N];
       u=js[rev[k as N] as N]; v=js[k as N];
       qs[f as N]-ws[k as N]*(sol[(u+3) as N]-sol[(v+3) as N])
-    )
-  ) | j<-0..m+2]
+    ))
+  ) | j<-0..m+n+2]
+
+# Existing flux-only API keeps its original result layout.
+export stationary_pressure_project_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
+  field=stationary_pressure_project_field(off,js,ws,rev,forward,arc,qs,initial,direction_scale,tolerance,budget);
+  [field[j as N] | j<-0..len(qs)+2]
 
 export stationary_round_product(a:I,b:I,d:I) : I !Range !Div0 = rounded_product_quotient(a,b,d)
 

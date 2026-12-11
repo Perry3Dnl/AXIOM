@@ -15,6 +15,26 @@ cp_fixture_retention() =
   e=mm_set(2,12000,0); f=mm_set(3,0-12000,0);
   s=cp_step(1,3,6,0,[v | v<-[100,0,0]],0);
   a==1 and s==1 and mm_read(0,0)==12000 and mm_read(1,0)==0-12000 and mm_read(2,0)==12000 and mm_read(3,0)==0-12000 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention())
+# Manufactured pressure field: exact shared interior impulses, independent
+# wall force totals, and gauge invariance for a nonuniform pressure field.
+cp_fixture_stress() =
+  a=gr_init(2,2,1000,[0 as I | i<-0..3]); b=mm_init();
+  p=fold(0,0..3,(_,i)->sv_write(i,7,3*(i%2)-2*(i//2)+17));
+  staged=cp_stage_forces(1,3,6000,0,2,2);
+  # Linear field produces +18000 x and -12000 y in every cell.
+  local=fold(true,0..3,(ok,i)->ok and sv_read(i,5)==18000 and sv_read(i,6)==0-12000);
+  sx=fold(0,0..3,(sum,i)->sum+sv_read(i,5));
+  sy=fold(0,0..3,(sum,i)->sum+sv_read(i,6));
+  shift=fold(0,0..3,(_,i)->sv_write(i,7,sv_read(i,7)-31));
+  restaged=cp_stage_forces(1,3,6000,0,2,2);
+  gauge=fold(true,0..3,(ok,i)->ok and sv_read(i,5)==18000 and sv_read(i,6)==0-12000);
+  a==1 and staged==1 and local and sx==72000 and sy==0-48000 and restaged==1 and gauge ? true -> 0 | false -> 1
+# Uniform hydrostatic rest under nonzero gravity, exact lattice solution.
+cp_fixture_gravity() =
+  a=gr_init(2,2,1000,[0 as I | i<-0..3]); b=mm_init();
+  s=cp_step(1,3,6,12,[v | v<-[100,0,40]],0);
+  rest=fold(true,0..3,(ok,i)->ok and mm_read(i,0)==0 and mm_read(i,1)==0 and sv_face(i,2)==0);
+  a==1 and s==1 and rest ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity())
 ui_frame()=0
 ui_touch(x:I,y:I)=0
