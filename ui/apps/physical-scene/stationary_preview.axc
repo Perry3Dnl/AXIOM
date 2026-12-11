@@ -1,63 +1,54 @@
 # Android interaction and rendering for the coupled stationary grid.
+sp_gravity() = 8
 sp_reset() =
   a=gr_init(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
-  b=mm_init(); c=so_place(35);
-  d=native_set(20,0); f=native_set(21,0);
-  g=native_set(22,35); h=native_set(23,0); native_set(28,0)
-ui_init()=sp_reset()
+  b=mm_init(); c=so_init(35);
+  d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
+  h=native_set(28,0); native_set(29,0)
+ui_init() =
+  view=native_set(22,0); sp_reset()
 
-# Pointer events are delivered on the render thread. A drag visits each
-# intervening cell, including when Android coalesces motion events.
-sp_drag(current:I,target:I) =
-  next=current%8!=target%8 ? true -> (
-    current%8<target%8 ? true -> current+1 | false -> current-1
-  ) | false -> (current<target ? true -> current+8 | false -> current-8);
-  current==target ? true -> current | false -> (
-    so_translate(current,next)==1 ? true -> next | false -> current)
-sp_cell(x:I,y:I) =
-  col=((x-298+1)*8-1)//300; row=((y-30+1)*12-1)//450;
-  row*8+col
-sp_tank(x:I,y:I) = x>=298 and x<598 and y>=30 and y<480
-sp_reset_button(x:I,y:I) = x>=8 and x<180 and y>=460 and y<500
+sp_world_x(x:I) = (x-586)*gr_width()*sv_read(0,0)//300
+sp_world_y(y:I) = (y-30)*gr_height()*sv_read(0,0)//450
+sp_body_x() = 586+so_get(0)*300//(gr_width()*sv_read(0,0))
+sp_body_y() = 30+so_get(1)*450//(gr_height()*sv_read(0,0))
+sp_tank(x:I,y:I) = x>=586 and x<886 and y>=30 and y<480
+sp_reset_button(x:I,y:I) = x>=6 and x<556 and y>=476 and y<506
+sp_view_button(x:I,y:I) = x>=6 and x<552 and y>=422 and y<456 and (x-6)%184<178
 sp_press(x:I,y:I) =
   sp_reset_button(x,y) ? true -> native_set(23,2) | false -> (
-    sp_tank(x,y) ? true -> (
-      i=sp_cell(x,y);
-      fx=native_set(26,x); fy=native_set(27,y); show=native_set(28,60);
-      i==native_get(22) ? true -> native_set(23,1) | false -> (
-        state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*36,0-mass*36))
-    ) | false -> native_set(23,0))
-sp_move_block(x:I,y:I) =
-  col=((sr_clamp(x,298,597)-298+1)*8-1)//300;
-  row=((sr_clamp(y,30,479)-30+1)*12-1)//450;
-  target=sr_clamp(row,1,10)*8+sr_clamp(col,1,6);
-  dest=fold(native_get(22),0..13,(pos,_)->sp_drag(pos,target));
-  native_set(22,dest)
+    sp_view_button(x,y) ? true -> native_set(23,3+(x-6)//184) | false -> (
+      sp_tank(x,y) ? true -> (
+        xx=sp_world_x(x); yy=sp_world_y(y); v=sv_read(0,0);
+        i=(yy//v)*gr_width()+xx//v;
+        fx=native_set(26,x); fy=native_set(27,y); show=native_set(28,60);
+        sv_abs(xx-so_get(0))<=v//2 and sv_abs(yy-so_get(1))<=v//2 ? true -> (
+          u=native_set(24,so_get(0)-xx); z=native_set(25,so_get(1)-yy);
+          stop=so_clear_momentum(); native_set(23,1)
+        ) | false -> (
+          state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*36,0-mass*36))
+      ) | false -> native_set(23,0)))
 ui_touch(x:I,y:I,phase:I) =
   phase==0 ? true -> sp_press(x,y) | false -> (
     active=native_get(23);
     phase==3 ? true -> native_set(23,0) | false -> (
       phase==1 and active==2 and sp_reset_button(x,y) ? true -> sp_reset() | false -> (
-        moved=active==1 ? true -> sp_move_block(x,y) | false -> 0;
+        moved=active==1 ? true -> so_move_pose(sp_world_x(x)+native_get(24),sp_world_y(y)+native_get(25)) | false -> 0;
+        view=phase==1 and active>=3 and sp_view_button(x,y) and active==3+(x-6)//184
+          ? true -> native_set(22,active-3) | false -> 0;
         phase==1 ? true -> native_set(23,0) | false -> 0)))
 
 sp_step() =
-  s=cp_step_precise(1,800,800,2,[v | v<-[16,1,160]],32,4096);
-  a=native_set(20,s); s
+  body=native_get(23)==1 ? true -> (
+    hold=so_set(5,so_submerged()); 1
+  ) | false -> so_advance(1,800,sp_gravity());
+  resting=cp_layer_rest(1,800,sp_gravity(),gr_width(),gr_height());
+  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,1,160]],32,4096) | false -> body;
+  a=native_set(20,s); b=native_set(29,gr_flag(s==1 and not resting)); s
 sp_draw_solid() =
-  i=native_get(22); col=i%8; row=i//8;
-  x=298+col*300//8; y=30+row*450//12;
-  w=(col+1)*300//8-col*300//8;
-  h=(row+1)*450//12-row*450//12;
-  a=native_fill(x,y,w,h,sr_rgb(60,40,34));
-  native_fill(x+3,y+3,w-6,h-6,sr_rgb(218,160,91))
-sp_reset_caption() =
-  ink=sr_rgb(242,247,252);
-  glyphs=[v | v<-[23275,29391,31183,29391,9367]];
-  fold(0,0..4,(_,letter)->fold(0,0..14,(_,bit)->(
-    band(glyphs[letter as N],shl(1,bit as N))!=0
-      ? true -> native_fill(66+12*letter+3*(bit%3),472+3*(bit//3),3,3,ink)
-      | false -> 0)))
+  x=sp_body_x()-18; y=sp_body_y()-18;
+  a=native_fill(x,y,36,36,sr_rgb(60,40,34));
+  native_fill(x+3,y+3,30,30,sr_rgb(218,160,91))
 # A short marker confirms a tank press even when its fluid disturbance is small.
 sp_draw_touch() =
   left=native_get(28);
@@ -70,12 +61,88 @@ sp_draw_touch() =
     east=native_fill(x+r-1,y-r,2,2*r+1,ink);
     native_set(28,left-1)
   ) | false -> 0
+
+# Gauge pressure against the top reference, on the projection lattice.
+# The static shortcut has no solved field, so integrate row weight there.
+sp_hydro(row:I) =
+  w=gr_width(); v=sv_read(0,0);
+  fold(0,0..row-1,(sum,j)->(
+    a=cp_mass(cp_row_reference(j,w),1,800);
+    b=cp_mass(cp_row_reference(j+1,w),1,800);
+    sum+stationary_round_product(a+b,sp_gravity()*4096,1600*v)))
+sp_pressure(i:I) =
+  w=gr_width();
+  native_get(29)==1 ? true -> sv_read(cp_row_reference(0,w),7)-sv_read(i,7) | false -> sp_hydro(i//w)
+sp_row_mean(row:I,w:I) =
+  total=fold(0,0..w-1,(sum,x)->(
+    i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));
+  count=fold(0,0..w-1,(n,x)->n+gr_flag(not gr_solid(row*w+x)));
+  total//count
+sp_pressure_color(dp:I) =
+  shade=sr_min(115,sv_abs(dp)//24);
+  dp>=0 ? true -> sr_rgb(120+shade,154-shade,154-shade)
+        | false -> sr_rgb(120-shade,154-shade,154+shade//2)
+sp_tile(i:I,mode:I,rowbase:I) =
+  w=gr_width(); h=gr_height(); col=i%w; row=i//w;
+  x=586+col*300//w; y=30+row*450//h;
+  ww=(col+1)*300//w-col*300//w; hh=(row+1)*450//h-row*450//h;
+  gr_solid(i) ? true -> native_fill(x,y,ww,hh,sr_rgb(116,155,168)) | false -> (
+    mode==2 ? true -> (
+      dp=native_get(29)==1 ? true -> sp_pressure(i)-rowbase | false -> 0;
+      native_fill(x,y,ww,hh,sp_pressure_color(dp))
+    ) | false -> (
+      amount=sv_read(i,1); v=sv_read(0,0); side=gr_orientation(i,w,h);
+      sx=ww*amount//v; sy=hh*amount//v; xaxis=sv_abs(side)==1;
+      dx=xaxis and side>0 ? true -> ww-sx | false -> 0;
+      dy=not xaxis and side>0 ? true -> hh-sy | false -> 0;
+      a=native_fill(x+dx,y+dy,xaxis ? true -> sx | false -> ww,xaxis ? true -> hh | false -> sy,sr_rgb(18,135,193));
+      b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))))
+sp_scene(mode:I) =
+  mode==0 ? true -> sr_draw(586,30,300,450) | false -> (
+    w=gr_width(); h=gr_height(); air=native_fill(586,30,300,450,sr_rgb(147,191,207));
+    fold(0,0..h-1,(_,row)->(
+      rowbase=mode==2 and native_get(29)==1 ? true -> sp_row_mean(row,w) | false -> 0;
+      fold(0,0..w-1,(_,col)->sp_tile(row*w+col,mode,rowbase)))))
+sp_label(codes:Seq[I],x:I,y:I) =
+  fold(0,0..len(codes)-1,(_,i)->letter(codes[i as N],x+12*i,y,2,4294967295))
+sp_number(value:I,x:I,y:I) =
+  sign=value<0 ? true -> letter(45,x-12,y,2,4294967295) | false -> 0;
+  fold(sv_abs(value),0..9,(left,i)->(
+    digit=left>0 or i==0 ? true -> letter(48+left%10,x+(9-i)*12,y,2,4294967295) | false -> 0;
+    left//10))
+sp_stats(codes:Seq[I],value:I,y:I) =
+  tag=sp_label(codes,16,y); sp_number(value,250,y)
+sp_controls(mode:I) =
+  modes=fold(0,0..2,(_,k)->(
+    x=6+k*184;
+    fill=native_fill(x,422,178,34,mode==k ? true -> sr_rgb(30,130,165) | false -> sr_rgb(43,83,111));
+    k ? 0 -> sp_label([v | v<-[87,65,84,69,82]],x+12,432) | 1 -> sp_label([v | v<-[68,82,79,80,76,69,84,83]],x+12,432) | _ -> sp_label([v | v<-[80,82,69,83,83,85,82,69]],x+12,432)));
+  reset=native_fill(6,476,550,30,sr_rgb(43,83,111));
+  caption=sp_label([v | v<-[82,69,83,69,84]],16,484);
+  title=mode ? 0 -> sp_label([v | v<-[87,65,84,69,82,32,86,73,69,87]],586,8) | 1 -> sp_label([v | v<-[68,82,79,80,76,69,84,83]],586,8) | _ -> sp_label([v | v<-[80,82,69,83,83,85,82,69]],586,8);
+  mode==2 ? true -> (b=sp_label([v | v<-[66,76,85,69,32,76,79,87]],586,486); sp_label([v | v<-[82,69,68,32,72,73,71,72]],744,486)) | false -> 0
+sp_dashboard(status:I,solve:I,draw:I) =
+  v=sv_read(0,0); n=sv_n(); w=gr_width(); h=gr_height();
+  a=sp_stats([v | v<-[66,85,73,76,68]],sp_build(),12);
+  b=sp_stats([v | v<-[67,69,76,76,83]],n,39);
+  c=sp_stats([v | v<-[67,65,80]],sv_cap(),66);
+  d=sp_stats([v | v<-[83,79,76,86,69,32,85,83]],solve,93);
+  e=sp_stats([v | v<-[68,82,65,87,32,85,83]],draw,120);
+  f=sp_stats([v | v<-[70,80,83]],native_get(13),147);
+  g=sp_stats([v | v<-[87,65,84,69,82,32,86,79,76]],sv_total_water(),174);
+  i=sp_stats([v | v<-[65,73,82,32,86,79,76]],sv_total_air(),201);
+  j=sp_stats([v | v<-[80,32,84,79,80]],sp_pressure(cp_row_reference(0,w))//4096,228);
+  k=sp_stats([v | v<-[80,32,66,79,84,84,79,77]],sp_pressure(cp_row_reference(h-1,w))//4096,255);
+  l=sp_stats([v | v<-[67,85,66,69,32,86,88]],so_speed(0),282);
+  m=sp_stats([v | v<-[67,85,66,69,32,86,89]],so_speed(1),309);
+  q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//v,336);
+  z=sp_stats([v | v<-[83,84,69,80]],native_get(21),363);
+  s=sp_stats([v | v<-[83,84,65,84,85,83]],status,390);
+  native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))
 ui_frame() =
-  s=sp_step();
+  started=native_us(); s=sp_step(); solved=native_us();
+  mode=native_get(22);
   clear=native_clear(sr_rgb(18,30,48));
-  scene=sr_draw(298,30,300,450);
-  solid=sp_draw_solid();
-  button=native_fill(8,460,172,40,sr_rgb(43,83,111));
-  caption=sp_reset_caption(); touch=sp_draw_touch();
-  indicator=native_fill(8,20,172,12,s==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66));
+  scene=sp_scene(mode); solid=sp_draw_solid(); touch=sp_draw_touch(); drawn=native_us();
+  controls=sp_controls(mode); panel=sp_dashboard(s,solved-started,drawn-solved);
   native_set(21,native_get(21)+1)

@@ -46,6 +46,28 @@ cp_fixture_layered() =
   unstable=cp_layer_rest(1,800,0-17,3,3);
   touch=mm_set(4,1,0); disturbed=cp_layer_rest(1,800,17,3,3);
   a==1 and s==1 and cells and faces and not unstable and not disturbed ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered())
+# Every position of a single closed cell, including four corners.
+# Check the oriented repair tree under a non-rest pressure transaction.
+cp_fixture_obstacle(i:I) =
+  a=gr_init(3,3,1000,[0 as I | j<-0..8]);
+  b=mm_init(); placed=so_init(i);
+  fluid=i%3==2 ? true -> i-1 | false -> i+1;
+  moved=mm_set(fluid,8000,0-4000);
+  exchanged=so_drag_fluid(1,1);
+  px=fold(so_get(2),0..8,(sum,j)->sum+mm_read(j,0));
+  py=fold(so_get(3),0..8,(sum,j)->sum+mm_read(j,1));
+  flow=cp_step_precise(1,1,1,0,[v | v<-[100,1,64]],6,64);
+  closed=fold(true,0..sv_m()-1,(ok,e)->ok and
+    (gr_face_open(e) or (sv_face(e,2)==0 and sv_face(e,3)==0)));
+  a==1 and placed==1 and so_get(2)>0 and px==8000 and py==0-4000 and
+    flow==1 and closed and sv_total_air()==8000
+cp_fixture_walls() =
+  a=gr_init(3,3,1000,[0 as I | j<-0..8]); b=mm_init(); placed=so_init(0);
+  push=so_set(2,0-1000*350*100); lift=so_set(3,0-1000*350*100);
+  moved=so_advance(1,1,0);
+  stopped=so_get(0)==500 and so_get(1)==500 and so_get(2)==0 and so_get(3)==0 and so_get(4)==0;
+  stable=fold(true,0..8,(ok,i)->ok and cp_fixture_obstacle(i));
+  a==1 and placed==1 and moved==1 and stopped and stable ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

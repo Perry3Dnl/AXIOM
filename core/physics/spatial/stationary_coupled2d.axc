@@ -83,11 +83,12 @@ cp_rollback(oldwater:Seq[I],oldq:Seq[I],oldw:Seq[I]) =
 # density field with zero momentum. A pressure profile exists by integrating
 # each row's weight; there is no horizontal pressure gradient or flow.
 # This is a sufficient certificate, not a velocity threshold or a clamp.
+cp_row_reference(row:I,w:I) = row*w+(gr_solid(row*w) ? true -> 1 | false -> 0)
 cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
   fold(true,0..w*h-1,(ok,i)->(
     water=sv_read(i,1); row=i//w;
-    same=gr_solid(i) or ra==rw or water==sv_read(row*w,1);
-    above=row>0 and gr_solid(i-w) ? true -> row*w-w | false -> i-w;
+    same=gr_solid(i) or ra==rw or water==sv_read(cp_row_reference(row,w),1);
+    above=row>0 and gr_solid(i-w) ? true -> cp_row_reference(row-1,w) | false -> i-w;
     stable=gr_solid(i) or ra==rw or row==0 or gravity==0 or
       (gravity>0 ? true -> water>=sv_read(above,1) | false -> water<=sv_read(above,1));
     ok and same and stable and mm_read(i,0)==0 and mm_read(i,1)==0))

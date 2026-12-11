@@ -1,7 +1,7 @@
 # Uniform closed rectangular grid. Faces ordered horizontal first, then
 # vertical; each points toward increasing coordinate. No stored dense graph.
 # Grid dimensions stored in reserved ledger header slots 2/3.
-# Equal cell capacities with optional single interior solid. Unit conductance is a
+# Equal cell capacities with optional single full-cell solid. Unit conductance is a
 # dimensionless initial realization; variable density/metric is future work.
 gr_valid(w:I,h:I) = w>=2 and h>=2 and w<=15000 and h<=15000 and w*h<=sv_cap()
 gr_width() = native_load(2)
@@ -71,20 +71,26 @@ gr_reverse(k:I,w:I,h:I) =
   a>0 ? true -> gr_arc(gr_target(e,w,h),0-d,w,h) | false -> gr_arc(gr_source(e,w,h),d,w,h)
 gr_solid(i:I) = sv_read(i,2)>0
 gr_face_open(e:I) = not gr_solid(sv_face(e,0)) and not gr_solid(sv_face(e,1))
-gr_interior(i:I,w:I,h:I) =
-  i>=0 and i<w*h and gr_left(i,w) and gr_right(i,w) and gr_up(i,w) and gr_down(i,w,h)
-# At most one full interior cell may be closed. This guarantees the simple
-# left/up tree below reaches the top-left root for all fluid cells.
+# At most one closed cell. Orient the repair tree from a corner whose
+# root row and root column do not contain the obstacle.
 gr_solid_valid(w:I,h:I,v:I) =
   occupied=fold(0,0..w*h-1,(count,i)->(
     s=sv_read(i,2);
-    s==0 ? true -> count | false -> (
-      s==v and gr_interior(i,w,h) ? true -> count+1 | false -> count+2)));
+    s==0 ? true -> count | false -> (s==v ? true -> count+1 | false -> count+2)));
   occupied<=1
-gr_parent(i:I,w:I,h:I) =
-  i==0 or gr_solid(i) ? true -> -1 | false -> (
-    gr_left(i,w) and not gr_solid(i-1) ? true -> gr_hface(i-1,w) | false -> gr_hfaces(w,h)+i-w)
-# Descending cell order is child-before-parent for left/up parent choice.
+gr_reflect(i:I,w:I,h:I,flipx:B,flipy:B) =
+  x=i%w; y=i//w;
+  (flipy ? true -> h-1-y | false -> y)*w+(flipx ? true -> w-1-x | false -> x)
+gr_parent_oriented(i:I,w:I,h:I,flipx:B,flipy:B) =
+  root=gr_reflect(0,w,h,flipx,flipy);
+  i==root or gr_solid(i) ? true -> -1 | false -> (
+    dx=flipx ? true -> 1 | false -> -1;
+    dy=flipy ? true -> w | false -> 0-w;
+    leftward=i%w!=root%w;
+    leftward and not gr_solid(i+dx) ? true -> gr_hface(sg_min(i,i+dx),w)
+    | false -> gr_hfaces(w,h)+sg_min(i,i+dy))
+gr_parent(i:I,w:I,h:I) = gr_parent_oriented(i,w,h,false,false)
+# Reverse oriented order is child-before-parent.
 # Geometry metadata regenerated from current occupancy; topology arrays
 # constructed in O(V+E), no search or dense matrix.
 gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I,precision:I) =
@@ -96,7 +102,9 @@ gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,l
     rev=[gr_reverse(k,w,h) | k<-0..2*m-1];
     forward=[gr_arc(gr_source(e,w,h),gr_direction(e,w,h),w,h) | e<-0..m-1];
     arc=[native_load(gr_arcslot(k)) | k<-0..2*m-1];
-    ss_step_precise(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],direction_scale,tolerance,budget,[n-1-i | i<-0..n-1],[gr_parent(i,w,h) | i<-0..n-1],limit,precision)
+    solid=fold(-1,0..n-1,(found,i)->gr_solid(i) ? true -> i | false -> found);
+    flipx=solid>=0 and solid%w==0; flipy=solid>=0 and solid//w==0;
+    ss_step_precise(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],[gr_parent_oriented(i,w,h,flipx,flipy) | i<-0..n-1],limit,precision)
   ) | false -> -1
 
 gr_weighted_step(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I) =

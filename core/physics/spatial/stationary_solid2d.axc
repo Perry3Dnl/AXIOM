@@ -1,17 +1,17 @@
-# An interior solid occupies one entire cell. Translation by one face
+# A solid occupies one entire cell. Translation by one face
 # displaces the destination's complete fluid column into the vacated cell.
 # Both phase volumes and both extensive momenta are preserved exactly.
 # This is a grid-aligned remap. A subsequent fluid step treats the new
 # solid faces as impermeable and applies pressure traction to the fluid.
 so_place(i:I) =
   w=gr_width(); h=gr_height(); v=sv_read(0,0);
-  gr_interior(i,w,h) and sv_read(i,1)==0 and mm_read(i,0)==0 and mm_read(i,1)==0 and
+  i>=0 and i<w*h and sv_read(i,1)==0 and mm_read(i,0)==0 and mm_read(i,1)==0 and
     fold(true,0..w*h-1,(empty,j)->empty and not gr_solid(j)) ? true -> sv_cell(i,v,0,v) | false -> -1
 
 so_translate(from:I,to:I) =
   w=gr_width(); h=gr_height();
   adjacent=sv_abs(from//w-to//w)+sv_abs(from%w-to%w)==1;
-  gr_interior(from,w,h) and gr_interior(to,w,h) and adjacent and gr_solid(from) and not gr_solid(to) ? true -> (
+  from>=0 and from<w*h and to>=0 and to<w*h and adjacent and gr_solid(from) and not gr_solid(to) ? true -> (
     v=sv_read(from,0); water=sv_read(to,1);
     px=mm_read(to,0); py=mm_read(to,1);
     release=sv_cell(from,v,water,0); occupy=sv_cell(to,v,0,v);
@@ -23,3 +23,85 @@ so_translate(from:I,to:I) =
       ) | false -> 0));
     1
   ) | false -> -1
+
+
+# Axis-aligned rigid body. The continuous center uses the swept-volume
+# coordinate (one cell = one cell volume). The closed fluid mask moves
+# when the center crosses a cell edge. Body state follows the momentum
+# storage, at slots 585008..585013. The caller supplies scene densities
+# and gravity, using the same lattice as the fluid predictor.
+so_get(k:I) = native_load(585008+k)
+so_set(k:I,v:I) = native_store(585008+k,v)
+so_init(i:I) =
+  setup=so_place(i);
+  setup==1 ? true -> (
+    v=sv_read(0,0); w=gr_width();
+    a=so_set(0,(i%w)*v+v//2); b=so_set(1,(i//w)*v+v//2);
+    c=so_set(2,0); d=so_set(3,0); e=so_set(4,i); f=so_set(5,0); 1
+  ) | false -> setup
+so_clear_momentum() =
+  a=so_set(2,0); so_set(3,0)
+so_body_mass() = sv_read(0,0)*350
+so_speed(k:I) = stationary_round_product(so_get(2+k),1,so_body_mass())
+so_cell_step(from:I,to:I,w:I) =
+  from==to ? true -> from | false -> (
+    dx=from%w!=to%w;
+    step=dx ? true -> 1 | false -> w;
+    forward=dx ? true -> from%w<to%w | false -> from<to;
+    next=from+(forward ? true -> step | false -> 0-step);
+    so_translate(from,next)==1 ? true -> next | false -> from)
+so_bound(x:I,n:I,v:I) = sg_max(v//2,sg_min(n*v-v//2,x))
+so_move_pose(x:I,y:I) =
+  w=gr_width(); h=gr_height(); v=sv_read(0,0);
+  xx=so_bound(x,w,v); yy=so_bound(y,h,v);
+  target=(yy//v)*w+xx//v;
+  from=so_get(4); steps=sv_abs(from%w-target%w)+sv_abs(from//w-target//w);
+  moved=fold(from,0..steps-1,(cur,_)->so_cell_step(cur,target,w));
+  moved==target ? true -> (
+    a=so_set(0,xx); b=so_set(1,yy); c=so_set(4,moved); 1
+  ) | false -> -1
+
+# Free-surface reconstruction from the flanking column inventories.
+# This assumes a connected water column. Excluding the body's own
+# column avoids counting its solid mask as a drop in the surface.
+so_depth(col:I,w:I,h:I) =
+  fold(0,0..h-1,(sum,j)->sum+sv_read(j*w+col,1))
+so_submerged() =
+  w=gr_width(); h=gr_height(); v=sv_read(0,0); col=so_get(4)%w;
+  lo=col==0 ? true -> 1 | false -> col-1;
+  hi=col==w-1 ? true -> w-2 | false -> col+1;
+  surface=h*v-(so_depth(lo,w,h)+so_depth(hi,w,h))//2;
+  sg_max(0,sg_min(v,so_get(1)+v//2-surface))
+# Linear relative-motion drag with reduced mass. Each face exchanges
+# equal and opposite integer momentum; the 1/32 relaxation is bounded
+# and cannot amplify relative motion. Background buoyancy and weight
+# are external hydrostatic reference forces.
+so_contact_impulse(cell:I,k:I,fluid:I,body:I) =
+  relative=stationary_round_product(mm_read(cell,k),1,fluid)-so_speed(k);
+  reduced=stationary_round_product(fluid,body,fluid+body);
+  stationary_round_product(relative,reduced,32)
+so_contact(cell:I,ra:I,rw:I,body:I) =
+  fluid=cp_mass(cell,ra,rw);
+  jx=so_contact_impulse(cell,0,fluid,body);
+  jy=so_contact_impulse(cell,1,fluid,body);
+  changed=mm_set(cell,mm_read(cell,0)-jx,mm_read(cell,1)-jy);
+  changed==1 ? true -> (
+    a=so_set(2,so_get(2)+jx); so_set(3,so_get(3)+jy)
+  ) | false -> 0
+so_drag_fluid(ra:I,rw:I) =
+  i=so_get(4); w=gr_width(); h=gr_height(); body=so_body_mass();
+  l=gr_left(i,w) ? true -> so_contact(i-1,ra,rw,body) | false -> 0;
+  r=gr_right(i,w) ? true -> so_contact(i+1,ra,rw,body) | false -> 0;
+  t=gr_up(i,w) ? true -> so_contact(i-w,ra,rw,body) | false -> 0;
+  gr_down(i,w,h) ? true -> so_contact(i+w,ra,rw,body) | false -> 0
+so_advance(ra:I,rw:I,gravity:I) =
+  v=sv_read(0,0); wet=so_submerged();
+  exchanged=so_drag_fluid(ra,rw);
+  buoyancy=mm_mass(v,wet,ra,rw);
+  a=so_set(3,so_get(3)+gravity*(so_body_mass()-buoyancy));
+  x=so_get(0)+so_speed(0); y=so_get(1)+so_speed(1);
+  moved=so_move_pose(x,y);
+  # Inelastic wall impact removes normal momentum only.
+  stopx=x!=so_get(0) ? true -> so_set(2,0) | false -> 0;
+  stopy=y!=so_get(1) ? true -> so_set(3,0) | false -> 0;
+  noted=so_set(5,so_submerged()); moved

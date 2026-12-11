@@ -48,7 +48,7 @@ jobs:
 
       - name: Compile physical scene Android preview (static)
         run: |
-          python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
+          python3 core/native/android/direct.py --frame 512x896 --touch-events --fps-cap 60 --buffer-words 147456 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix ui/apps/physical-scene/hud-font.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - uses: actions/upload-artifact@v4
         with:

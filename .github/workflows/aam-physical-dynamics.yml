@@ -233,8 +233,8 @@ jobs:
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
           source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
-          source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','tests/native_stationary_coupled.axc'])
-          backend.BUFFER_WORDS=585008
+          source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','tests/native_stationary_coupled.axc'])
+          backend.BUFFER_WORDS=585014
           backend.TOUCH_EVENTS=False
           backend.set_frame(160,128)
           try:
@@ -254,7 +254,7 @@ jobs:
           machine.call('axiom:ui_init',limit=200000000)
           assert not machine.fault, machine.logs
           assert machine.get(0)==0, machine.get(0)
-          print('PASS coupled stationary step and renderer samples')
+          print('PASS coupled stationary step, solid contacts, wall constraints and renderer samples')
           PY
 
   stationary-app:
@@ -268,10 +268,10 @@ jobs:
         run: PYTHONPATH=core/native/android python3 -m unittest test_direct.NativeTests.test_touch_burst_keeps_terminal_coordinates
       - name: Compile stationary Android library
         run: |
-          python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc
-          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585008 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc --build "$GITHUB_RUN_NUMBER"
+          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585014 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
-      - name: Verify actual Android library, fluid frames, solid drag and reset
+      - name: Verify the Android library, rigid-body motion, conservation and dashboard
         run: |
           python3 - <<'PY'
           import struct
@@ -280,7 +280,7 @@ jobs:
           root = Path.cwd()
           sys.path.insert(0, str(root / 'core/native/android'))
           from test_direct import Machine, backend, BASE, UC_HOOK_CODE
-          backend.BUFFER_WORDS = 585008
+          backend.BUFFER_WORDS = 585014
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
@@ -304,54 +304,81 @@ jobs:
               air = sum(word(8 + 8*i) for i in range(96)) - water - solid
               return water, air, solid
 
-          def center(i):
-              return 298 + (2*(i%8)+1)*300//16, 30 + (2*(i//8)+1)*450//24
+          def body():
+              return tuple(word(585008 + i) for i in range(6))
+
+          def body_pixel():
+              x,y,*_ = body()
+              return 586 + x*300//80000, 30 + y*450//120000
 
           def momentum():
               return tuple(sum(word(555008 + 2*i + k) for i in range(96)) for k in range(2))
 
-          def check_frame():
-              call('ui_frame')
-              assert machine.get(20) == 1, (machine.get(21), machine.get(20))
+          def check_state():
+              assert machine.get(20) == 1, (machine.get(21), machine.get(20), body())
               assert inventories() == (480000, 470000, 10000)
-              solid = machine.get(22)
+              x,y,_,_,solid,_ = body()
+              assert 5000 <= x <= 75000 and 5000 <= y <= 115000
+              assert solid == y//10000*8+x//10000
               assert word(10 + 8*solid) == 10000 and word(9 + 8*solid) == 0
               assert word(555008 + 2*solid) == word(555009 + 2*solid) == 0
               for e in range(word(1)):
                   face = 120008 + 4*e
                   if solid in (word(face), word(face+1)):
                       assert word(face+2) == word(face+3) == 0
-              assert machine.pixel(*center(solid)) == (218, 160, 91, 255)
 
-          def drag(target):
+          def advance(count):
+              for _ in range(count):
+                  call('ui_frame')
+                  check_state()
+
+          def tap(x,y):
+              call('ui_touch',x,y,0)
+              call('ui_touch',x,y,1)
+
+          def drag(x,y):
               total = momentum()
-              call('ui_touch', *center(machine.get(22)), 0)
-              call('ui_touch', *center(target), 2)
-              assert machine.get(22) == target
+              call('ui_touch',*body_pixel(),0)
+              assert machine.get(23) == 1
+              call('ui_touch',x,y,2)
               assert momentum() == total and inventories() == (480000, 470000, 10000)
-              call('ui_touch', *center(target), 1)
+              position = body()
+              advance(2)
+              assert body()[:5] == position[:5]
+              call('ui_touch',x,y,1)
               assert machine.get(23) == 0
 
           call('ui_init')
-          check_frame()
-          assert machine.get(21) == 1
-          assert machine.pixel(448, 80) != machine.pixel(448, 430)
-          call('ui_touch', 448, 300, 0)
-          assert momentum() != (0, 0)
-          for frame in range(48):
-              if frame == 10:
-                  drag(75)
-              if frame == 30:
-                  drag(46)
-              check_frame()
-              if frame == 0:
-                  assert machine.pixel(448-9,300-9) == (255,244,183,255)
-          call('ui_touch', 50, 480, 0)
-          call('ui_touch', 50, 480, 1)
-          assert machine.get(22) == 35 and machine.get(21) == 0
+          initial = body()
+          call('ui_frame')
+          check_state()
+          assert machine.pixel(*body_pixel()) == (218, 160, 91, 255)
+          assert machine.pixel(736,80) != machine.pixel(736,430)
+          assert any(machine.pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
+          advance(48)
+          assert body()[1] > initial[1]+7000 and body()[3] > 0
+          drag(870,465)
+          deep = body()
+          assert deep[4] == 95, deep
+          advance(40)
+          assert body()[1] < deep[1]-3000 and body()[3] < 0
+
+          tap(736,320)
+          call('ui_frame')
+          check_state()
+          assert machine.pixel(727,311) == (255,244,183,255)
+          samples = []
+          for k in range(3):
+              tap(70+184*k,438)
+              call('ui_frame')
+              assert machine.get(22) == k
+              assert machine.pixel(11+184*k,426) == (30,130,165,255)
+              samples.append(machine.pixel(630,334))
+          assert len(set(samples)) == 3, samples
+          tap(50,490)
+          assert body() == initial and machine.get(22) == 2 and machine.get(21) == 0
           assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(96))
-          check_frame()
-          print('PASS packaged native library, 48 dynamic frames, solid displacement, inventories, and reset')
+          print('PASS exact library: fall, buoyant rise, conserved material, three views and reset')
           PY
       - uses: android-actions/setup-android@v4
         with:
@@ -418,34 +445,59 @@ jobs:
           def adb(*args):
               return subprocess.check_output(['adb', *args], timeout=30)
 
-          def wait_block(check, required_color=None):
-              for _ in range(25):
-                  image = Image.open(BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
-                  if image.width > image.height:
-                      pixels = list(image.getdata())
-                      if (36, 180, 120) in pixels and (required_color is None or required_color in pixels):
-                          points = [i for i, pixel in enumerate(pixels) if pixel == (218, 160, 91)]
-                          if points:
-                              x = sum(i % image.width for i in points) // len(points)
-                              y = sum(i // image.width for i in points) // len(points)
-                              if check(x, y):
-                                  return x, y
-                  time.sleep(1)
-              image.save('android-failed.png')
-              raise AssertionError('Expected solid and accepted fluid step were not visible')
+          def screen():
+              return Image.open(BytesIO(adb('exec-out', 'screencap', '-p'))).convert('RGB')
 
-          x, y = wait_block(lambda *_: True)
-          tap = [str(x+18), str(y+102)]
-          adb('shell', 'input', 'touchscreen', 'tap', *tap)
-          wait_block(lambda a, b: (a, b)==(x, y), (255, 244, 183))
-          target_x, target_y = x + 75, y + 150
-          adb('shell', 'input', 'touchscreen', 'swipe', str(x), str(y), str(target_x), str(target_y), '240')
-          wait_block(lambda a, b: abs(a-target_x)<20 and abs(b-target_y)<20)
-          adb('shell', 'input', 'tap', str(x-339), str(y+282))
-          wait_block(lambda a, b: (a, b)==(x, y))
+          def locate(image):
+              if image.width <= image.height:
+                  return None
+              status = (36, 180, 120)
+              wood = (218, 160, 91)
+              pixels = list(image.getdata())
+              if status not in pixels:
+                  return None
+              a = pixels.index(status)
+              ox,oy = a % image.width-390,a//image.width-392
+              points = [i for i,p in enumerate(pixels) if p == wood]
+              if not points:
+                  return None
+              x = sum(i % image.width for i in points)//len(points)-ox
+              y = sum(i // image.width for i in points)//len(points)-oy
+              return ox,oy,x,y
+
+          def wait(check, seconds=38):
+              deadline = time.monotonic()+seconds
+              while time.monotonic() < deadline:
+                  image = screen()
+                  pose = locate(image)
+                  if pose is not None and check(image,*pose):
+                      return pose
+                  time.sleep(0.13)
+              image.save('android-failed.png')
+              raise AssertionError('Expected dashboard, view, or rigid-body position did not appear')
+
+          def tap(x,y):
+              adb('shell','input','touchscreen','tap',str(ox+x),str(oy+y))
+
+          ox,oy,_,_ = wait(lambda *args: True)
+          tap(50,490)
+          _,_,_,start_y = wait(lambda im,ox,oy,x,y: y<228)
+          wait(lambda im,ox,oy,x,y: y>=start_y+17)
+          tap(736,322)
+          wait(lambda im,*_: (255,244,183) in set(im.getdata()))
+          for k in (1,2,0):
+              tap(70+184*k,438)
+              wait(lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))
+          _,_,x,y = wait(lambda im,a,b,x,y: 238<=y<=274)
+          target_x,target_y = 840,439
+          adb('shell','input','touchscreen','swipe',str(ox+x),str(oy+y),str(ox+target_x),str(oy+target_y),'280')
+          wait(lambda im,a,b,x,y: abs(x-target_x)<19 and y>=target_y-16)
+          wait(lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34)
+          tap(50,490)
+          wait(lambda im,a,b,x,y: abs(x-717)<18 and y<230)
           logs = adb('logcat', '-d', '-s', 'AXIOM', 'AndroidRuntime', 'DEBUG').decode(errors='replace')
           assert all(marker not in logs for marker in ('AXIOM native fault', 'FATAL EXCEPTION', 'Fatal signal')), logs
-          print('PASS signed ARM64 APK installed and launched on Android; fluid rendered, solid dragged, and scene reset')
+          print('PASS signed ARM64 APK installed and launched on Android; cube falls and floats, all three views switch, and scene resets')
           PY
       - uses: actions/upload-artifact@v4
         with:
