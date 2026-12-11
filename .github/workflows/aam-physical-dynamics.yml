@@ -20,55 +20,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
       - run: make -C tools/check native
-      - name: Compile experimental dynamic Android library
-        if: ${{ false }}
-        run: |
-          printf 'pv_build() = %s\n' "$GITHUB_RUN_NUMBER" > /tmp/physical-build.axc
-          python3 core/native/android/direct.py --source-prefix /tmp/physical-build.axc --frame 896x512 --touch-events --fps-cap 60 --buffer-words 570567 --source-prefix core/physics/spatial/pressure2d.axc --source-prefix core/physics/spatial/physical_scene2d.axc --source-prefix core/physics/spatial/adaptive_matter2d.axc --source-prefix core/physics/spatial/adaptive_acoustics2d.axc --source-prefix core/physics/spatial/adaptive_rigid2d.axc ui/apps/physical-scene/preview.axc -o /tmp/libaxiom_physical.so
-          readelf -h /tmp/libaxiom_physical.so
-      - uses: android-actions/setup-android@v4
-        if: ${{ false }}
-        with:
-          packages: 'platform-tools'
-          log-accepted-android-sdk-licenses: 'false'
-      - name: Package experimental dynamic APK
-        if: ${{ false }}
-        env:
-          AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
-          AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
-          AXIOM_ANDROID_KEY_ALIAS: physical-preview
-        run: |
-          umask 077
-          KS="$RUNNER_TEMP/physical-preview.p12"
-          trap 'rm -f "$KS"' EXIT
-          if [ -n "$AXIOM_ANDROID_KEYSTORE_B64" ] && [ -n "$AXIOM_ANDROID_STORE_PASSWORD" ]; then
-            printf '%s' "$AXIOM_ANDROID_KEYSTORE_B64" | base64 --decode > "$KS"
-            echo "Using configured preview signing identity."
-          else
-            export AXIOM_ANDROID_STORE_PASSWORD=android
-            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -keypass:env AXIOM_ANDROID_STORE_PASSWORD -keyalg RSA -keysize 3072 -validity 365 -alias "$AXIOM_ANDROID_KEY_ALIAS" -dname "CN=AXIOM Droplets Development"
-            echo "Using a temporary development certificate for this installable test build."
-          fi
-          unset AXIOM_ANDROID_KEYSTORE_B64
-          keytool -list -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -alias "$AXIOM_ANDROID_KEY_ALIAS" >/dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-          sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.3-droplets/0.3-droplets-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
-          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Droplets.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py AXIOM-Droplets.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Droplets.apk > signing-certificate.txt
-          cat signing-certificate.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
-          sed -n '1p' package-info.txt
-      - uses: actions/upload-artifact@v4
-        if: ${{ false }}
-        with:
-          name: AXIOM-Droplets
-          path: |
-            AXIOM-Droplets.apk
-            signing-certificate.txt
-          retention-days: 7
-
   stationary-pressure:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
@@ -305,3 +256,102 @@ jobs:
           assert machine.get(0)==0, machine.get(0)
           print('PASS coupled stationary step and renderer samples')
           PY
+
+  stationary-app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [verify, stationary-pressure, stationary-step, stationary-coupled]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
+      - name: Compile stationary Android library
+        run: |
+          python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc
+          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585008 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          readelf -h /tmp/libaxiom_physical.so
+      - name: Verify actual application frame, touch and reset
+        run: |
+          python3 - <<'PY'
+          import sys,struct,time
+          from pathlib import Path
+          root=Path.cwd()
+          sys.path.insert(0,str(root/'core/native/android'))
+          from test_direct import Machine,backend,BASE,UC_HOOK_CODE
+          backend.BUFFER_WORDS=585008
+          backend.TOUCH_EVENTS=True
+          backend.set_frame(896,512)
+          machine=Machine(Path('/tmp/stationary-app.axc').read_text(),engine=True)
+          machine.uc.hook_del(machine.code_hook)
+          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x4000000,end=0x4000000)
+          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x5000000,end=0x5000fff)
+          def call(name,*args):
+              start=time.monotonic()
+              machine.call('axiom:'+name,*args,limit=500000000)
+              assert not machine.fault, (name,machine.logs)
+              print(name,round(time.monotonic()-start,3),'host seconds',flush=True)
+          def word(i):
+              return struct.unpack('<q',machine.uc.mem_read(BASE+machine.c.labels['buffer']+8*i,8))[0]
+          def water():
+              return sum(word(8+8*i+1) for i in range(96))
+          call('ui_init')
+          initial=water()
+          assert initial==480000, initial
+          call('ui_frame')
+          assert machine.get(20)==1 and machine.get(21)==1
+          assert machine.pixel(448,80)!=machine.pixel(448,430)
+          call('ui_touch',448,300,0)
+          assert any(word(555008+2*i)!=0 for i in range(96))
+          for frame in range(3):
+              call('ui_frame')
+              assert machine.get(20)==1, ('step rejected',frame,machine.get(20))
+              assert water()==initial
+          call('ui_touch',50,480,1)
+          assert water()==initial and machine.get(21)==0
+          assert all(word(555008+2*i)==0 and word(555009+2*i)==0 for i in range(96))
+          call('ui_frame')
+          assert machine.get(20)==1
+          print('PASS application init, render, touch, three dynamic frames, conservation and reset')
+          PY
+      - uses: android-actions/setup-android@v4
+        if: ${{ false }}
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Package verified stationary APK
+        if: ${{ false }}
+        env:
+          AXIOM_ANDROID_KEYSTORE_B64: ${{ secrets.AXIOM_PHYSICAL_KEYSTORE_B64 }}
+          AXIOM_ANDROID_STORE_PASSWORD: ${{ secrets.AXIOM_PHYSICAL_STORE_PASSWORD }}
+          AXIOM_ANDROID_KEY_ALIAS: physical-preview
+        run: |
+          umask 077
+          KS="$RUNNER_TEMP/physical-preview.p12"
+          trap 'rm -f "$KS"' EXIT
+          if [ -n "$AXIOM_ANDROID_KEYSTORE_B64" ] && [ -n "$AXIOM_ANDROID_STORE_PASSWORD" ]; then
+            printf '%s' "$AXIOM_ANDROID_KEYSTORE_B64" | base64 --decode > "$KS"
+            echo "Using configured preview signing identity."
+          else
+            export AXIOM_ANDROID_STORE_PASSWORD=android
+            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -keypass:env AXIOM_ANDROID_STORE_PASSWORD -keyalg RSA -keysize 3072 -validity 365 -alias "$AXIOM_ANDROID_KEY_ALIAS" -dname "CN=AXIOM Droplets Development"
+            echo "Using a temporary development certificate for this installable test build."
+          fi
+          unset AXIOM_ANDROID_KEYSTORE_B64
+          keytool -list -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -alias "$AXIOM_ANDROID_KEY_ALIAS" >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+          sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.3-droplets/0.3-droplets-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
+          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Droplets.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py AXIOM-Droplets.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Droplets.apk > signing-certificate.txt
+          cat signing-certificate.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
+          sed -n '1p' package-info.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ false }}
+        with:
+          name: AXIOM-Droplets-stationary-integration
+          path: |
+            AXIOM-Droplets.apk
+            signing-certificate.txt
+          retention-days: 7
+
