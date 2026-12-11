@@ -1,0 +1,25 @@
+# Render-only continuous occupancy field on the stationary grid.
+# Bilinear interpolation between cell centers, clamped at closed walls.
+# Pixel intensity is coverage, not an additional physical material field.
+sr_min(a:I,b:I) = a<b ? true -> a | false -> b
+sr_max(a:I,b:I) = a>b ? true -> a | false -> b
+sr_clamp(x:I,l:I,h:I) = sr_min(h,sr_max(l,x))
+sr_sample(x:I,y:I,pw:I,ph:I) =
+  w=gr_width(); h=gr_height();
+  fx=sr_clamp((2*x+1)*w*512//pw-512,0,(w-1)*1024);
+  fy=sr_clamp((2*y+1)*h*512//ph-512,0,(h-1)*1024);
+  i=fx//1024; j=fy//1024; a=fx%1024; b=fy%1024;
+  r=sr_min(i+1,w-1); d=sr_min(j+1,h-1);
+  top=sv_read(j*w+i,1)*(1024-a)+sv_read(j*w+r,1)*a;
+  bottom=sv_read(d*w+i,1)*(1024-a)+sv_read(d*w+r,1)*a;
+  (top*(1024-b)+bottom*b)//1048576
+sr_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
+sr_color(f:I,v:I) =
+  coverage=sr_clamp((f*8-v*3)*256//v,0,256);
+  sr_rgb((147*(256-coverage)+12*coverage)//256,(191*(256-coverage)+126*coverage)//256,(207*(256-coverage)+192*coverage)//256)
+# Sample at two-pixel intervals for a bounded rendering cost.
+sr_draw(x:I,y:I,pw:I,ph:I) =
+  v=sv_read(0,0);
+  fold(0,0..(ph+1)//2-1,(_,j)->fold(0,0..(pw+1)//2-1,(_,i)->(
+    xx=2*i; yy=2*j; f=sr_sample(xx,yy,pw,ph);
+    native_fill(x+xx,y+yy,sr_min(2,pw-xx),sr_min(2,ph-yy),sr_color(f,v)))))

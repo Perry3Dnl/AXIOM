@@ -1,0 +1,24 @@
+# Experimental stationary-grid phone entry point; no legacy solver calls.
+# Small initial domain until native runtime cost and pressure precision are
+# measured. Reset and touch impulse are independent of rendering.
+sp_reset() =
+  a=gr_init(8,12,100000,[i//8>=6 ? true -> 100000 | false -> 0 | i<-0..95]);
+  b=mm_init(); c=native_set(20,0); native_set(21,0)
+ui_init()=sp_reset()
+ui_touch(x:I,y:I,phase:I) =
+  phase==1 and x<180 and y>=460 ? true -> sp_reset() | false -> (
+    phase==0 and x>=298 and x<598 and y>=30 and y<480 ? true -> (
+      i=(y-30)*12//450*8+(x-298)*8//300;
+      mass=cp_mass(i,1,800);
+      mm_set(i,mass*1000,0-mass*1000)
+    ) | false -> 0)
+sp_step() =
+  s=cp_step(1,800,800,20,[v | v<-[100,20,80]],200);
+  a=native_set(20,s); s
+ui_frame() =
+  s=sp_step();
+  clear=native_clear(sr_rgb(18,30,48));
+  scene=sr_draw(298,30,300,450);
+  button=native_fill(8,460,172,40,sr_rgb(43,83,111));
+  indicator=native_fill(8,20,172,12,s==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66));
+  native_set(21,native_get(21)+1)
