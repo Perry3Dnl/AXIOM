@@ -1,0 +1,44 @@
+# Mixed radix reconstruction without forming the product of the moduli.
+# Odd pairwise coprime lane moduli in 3..2147483647 keep lane products
+# within the existing native scalar realization. Lane count is not fixed.
+inverse_mod(a:N,p:N) : N !Range !Bound =
+  need p>=3 and p<=2147483647 !Range;
+  st=until(s->s.b==0,s->(
+    divisor=s.b;
+    need divisor>=1 !Range;
+    q=s.a//divisor;
+    {a:divisor,b:s.a%divisor,u:s.v,v:(s.u-q*s.v)%p}),
+    {a:p,b:a%p,u:0 as N,v:1 as N},2*bitlen(p)+2);
+  need st.a==1 !Range;
+  st.u
+
+# Garner digits: canonical nonnegative representative, least significant first.
+export mixed_radix(rs:Seq[I],ps:Seq[N]) : Seq[N] !Range !Oob !Bound =
+  n=len(ps);
+  need n>=1 and len(rs)==n !Range;
+  need fold(true,0..n-1,(ok,i)->ok and ps[i as N]>=3 and ps[i as N]<=2147483647 and ps[i as N]%2==1) !Range;
+  fold([0 as N | i<-0..n-1],0..n-1,(d,i)->(
+    p=ps[i as N];
+    need p>=3 !Range;
+    v=fold(rs[i as N]%p,0..i-1,(x,j)->(
+      inv=inverse_mod(ps[j as N],p);
+      ((x-d[j as N])*inv)%p));
+    [j==i ? true -> v | false -> d[j as N] | j<-0..n-1]))
+
+# Return sign and magnitude as mixed-radix digits. The midpoint digits
+# are (p_i-1)/2 for odd bases; most significant differing digit wins.
+export centered_radix(rs:Seq[I],ps:Seq[N]) : {negative:B,digits:Seq[N]} !Range !Oob !Bound =
+  ds=mixed_radix(rs,ps);
+  negative=fold(false,0..len(ps)-1,(s,i)->(
+    half=(ps[i as N]-1)//2;
+    ds[i as N]==half ? true -> s | false -> ds[i as N]>half));
+  mag=negative ? true -> mixed_radix([0-v | v<-rs],ps) | false -> [v | v<-ds];
+  {negative:negative,digits:mag}
+
+# Evaluate digits modulo another lane, without scalar reconstruction.
+export radix_mod(ds:Seq[N],ps:Seq[N],p:N) : N !Range !Oob =
+  need len(ds)==len(ps) and len(ps)>=1 and p>=3 and p<=2147483647 !Range;
+  need fold(true,0..len(ps)-1,(ok,i)->ok and ps[i as N]>=3 and ps[i as N]<=2147483647 and ds[i as N]<ps[i as N]) !Range;
+  fold(0 as N,0..len(ps)-1,(v,j)->(
+    i=(len(ps)-1-j) as N;
+    (v*ps[i]+ds[i])%p))

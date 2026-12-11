@@ -873,10 +873,13 @@
         {
           "id": "aam.kernels.012",
           "title": "Chinese remainder reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 modular, signed and CRT entry groups passed at d56d4ab: https://github.com/Perry3Dnl/AXIOM/actions/runs/48295752749; merged PR #198. Two fixed coprime NTT primes, centered CRT boundaries and adaptive 1024x1024 convolution; arbitrary bases and cost measurements pending.",
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. General pairwise coprime odd supported lane moduli now accepted."
+          ]
         },
         {
           "id": "aam.kernels.013",
@@ -3427,52 +3430,63 @@
         {
           "id": "aam.residue.001",
           "title": "Adaptive residue bases and certified capacity",
-          "status": "in development",
+          "status": "implemented",
           "acceptance": "Choose pairwise coprime moduli by proven signed result bounds; reject insufficient bases before information loss.",
           "dependencies": [
             "aam.kernels.012"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Checked one/two-prime basis selection and insufficient capacity rejection."
+          ]
         },
         {
           "id": "aam.residue.002",
           "title": "Persistent residue arithmetic",
-          "status": "in development",
+          "status": "implemented",
           "acceptance": "Retain compatible residue vectors across add/subtract/multiply chains with explicit basis and exactness contracts.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. 625 signed arithmetic chains and compatible basis checks; explicit records, no compiler selection."
+          ]
         },
         {
           "id": "aam.residue.003",
           "title": "Bound propagation and deferred reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Prove intermediate/result magnitude and reconstruct only at required integer boundaries; test adversarial cancellation and overflow.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Checked conservative bounds, deferred decode and three failure gates; automatic compiler propagation pending."
+          ]
         },
         {
           "id": "aam.residue.004",
           "title": "Adaptive residue expansion and base conversion",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Extend bases only from sufficient certified information or original exact values; verify mixed radix conversion and reject ambiguous expansion.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 positive and negative entry groups passed at 5d3375a: https://github.com/Perry3Dnl/AXIOM/actions/runs/48298195996; merged PR #199. Explicit certified one/two-lane reserve and 41 wide products; arbitrary bases pending.",
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Modular digit evaluation provides a primitive for basis conversion; automatic certified expansion pending."
+          ]
         },
         {
           "id": "aam.residue.005",
           "title": "Residue comparison and division boundaries",
-          "status": "research",
+          "status": "in development",
           "acceptance": "Provide mathematically valid comparisons, sign and exact division or explicit conversion, not modular substitutes for integer division.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Centered sign implemented; general comparison and division remain outstanding."
+          ]
         },
         {
           "id": "aam.residue.006",
@@ -3497,12 +3511,14 @@
         {
           "id": "aam.residue.008",
           "title": "Unbounded adaptive residue reconstruction",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Use variable-capacity exact reconstruction and proven modulus generation with physical resource limits only; verify large values independently.",
           "dependencies": [
             "aam.residue.001"
           ],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 variable-length mixed radix, centered sign/magnitude and modular digit evaluation passed at ce4e188: https://github.com/Perry3Dnl/AXIOM/actions/runs/48300987517; merged PR #201. 231 small signed cases, six-prime reconstruction without materializing total product, invalid noncoprime/even rejection; independent 1000 BigInt cases up to 216-bit bases. Variable-length structured reconstruction implemented; unrestricted modulus generation, native integer integration and resource measurements pending."
+          ]
         }
       ]
     }

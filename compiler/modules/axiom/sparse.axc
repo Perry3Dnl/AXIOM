@@ -45,7 +45,7 @@ sp_max(a:Seq[I]) : I !Range !Oob =
   fold(0 as I,0..len(a)-1,(s,i)->(
     v=sp_abs(a[i as N]); v>s ? true -> v | false -> s))
 
-sp_validate(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I]) : B !Range !Oob =
+sp_validate(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],allow_closed:B) : B !Range !Oob =
   n=len(anchor); e=len(js);
   need len(off)==n+1 and len(ws)==e and len(rev)==e !Range;
   need off[0]==0 and off[n]==e !Range;
@@ -53,14 +53,14 @@ sp_validate(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I]) : B !Range 
   need ranges !Range;
   fold(true,0..n-1,(ok,i)->fold(ok,off[i as N]..off[(i+1) as N]-1,(valid,k)->(
     j=js[k as N]; q=rev[k as N];
-    j>=0 and j<n and j!=i and q>=0 and q<e and ws[k as N]>0 ? true -> (
+    j>=0 and j<n and j!=i and q>=0 and q<e and (ws[k as N]>0 or (allow_closed and ws[k as N]==0)) ? true -> (
       valid and q>=off[j as N] and q<off[(j+1) as N] and js[q as N]==i and rev[q as N]==k and ws[q as N]==ws[k as N]
     ) | false -> false)))
 
 sp_apply(off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
   [fold(anchor[i as N]*xs[i as N],off[i as N]..off[(i+1) as N]-1,(s,k)->s+ws[k as N]*(xs[i as N]-xs[js[k as N] as N])) | i<-0..len(xs)-1]
 export sparse_graph_apply(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
-  need len(anchor)==len(xs) and sp_validate(off,js,ws,rev,anchor) !Range;
+  need len(anchor)==len(xs) and sp_validate(off,js,ws,rev,anchor,false) !Range;
   sp_apply(off,js,ws,anchor,xs)
 sp_residual(off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],rhs:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
   ax=sp_apply(off,js,ws,anchor,xs);
@@ -74,9 +74,9 @@ sp_precondition(rs:Seq[I],diag:Seq[I],scale:I) : Seq[I] !Range !Oob !Div0 =
 # Caller supplies warm start, positive direction scale, absolute residual
 # tolerance, and budget. No claim that small residual implies small state
 # error without a spectral lower bound. Singular compatible graphs allowed.
-export sparse_graph_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],rhs:Seq[I],initial:Seq[I],scale:I,tol:I,budget:N) : Seq[I] !Range !Oob !Div0 !Bound =
+sp_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],rhs:Seq[I],initial:Seq[I],scale:I,tol:I,budget:N,allow_closed:B) : Seq[I] !Range !Oob !Div0 !Bound =
   n=len(rhs);
-  need len(anchor)==n and len(initial)==n and scale>0 and tol>=0 and sp_validate(off,js,ws,rev,anchor) !Range;
+  need len(anchor)==n and len(initial)==n and scale>0 and tol>=0 and sp_validate(off,js,ws,rev,anchor,allow_closed) !Range;
   diag=[fold(anchor[i as N],off[i as N]..off[(i+1) as N]-1,(s,k)->s+ws[k as N]) | i<-0..n-1];
   need fold(true,0..n-1,(ok,i)->ok and diag[i as N]>0) !Range;
   rr=sp_residual(off,js,ws,anchor,rhs,initial);
@@ -104,3 +104,11 @@ export sparse_graph_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I
     {x:[v | v<-initial],res:rr,pre:zz,dir:[v | v<-zz],rz:sp_dot(rr,zz),err:sp_max(rr),count:0 as N,stop:0 as I},budget+1);
   status=st.err<=tol ? true -> 0 | false -> (st.stop==1 ? true -> 2 | false -> 1);
   [j==0 ? true -> status | false -> (j==1 ? true -> st.count as I | false -> (j==2 ? true -> st.err | false -> st.x[(j-3) as N])) | j<-0..n+2]
+
+export sparse_graph_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],rhs:Seq[I],initial:Seq[I],scale:I,tol:I,budget:N) : Seq[I] !Range !Oob !Div0 !Bound =
+  sp_solve(off,js,ws,rev,anchor,rhs,initial,scale,tol,budget,false)
+
+# Zero-weight reciprocal arcs represent closed connections. A row with no
+# open connections needs a positive anchor to retain a valid preconditioner.
+export sparse_graph_solve_masked(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],rhs:Seq[I],initial:Seq[I],scale:I,tol:I,budget:N) : Seq[I] !Range !Oob !Div0 !Bound =
+  sp_solve(off,js,ws,rev,anchor,rhs,initial,scale,tol,budget,true)

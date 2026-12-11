@@ -27,10 +27,11 @@ mm_budget(k:I) =
 # Exact signed extensive mass transfer; q and w have the same orientation.
 mm_flux(e:I,k:I,ra:I,rw:I,oldwater:Seq[I]) =
   q=sv_face(e,2); w=sv_face(e,3);
-  donor=q>=0 ? true -> sv_face(e,0) | false -> sv_face(e,1);
-  mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
-  moved=ra*(q-w)+rw*w;
-  stationary_round_product(mm_read(donor,k),moved,mass)
+  q==0 ? true -> 0 | false -> (
+    donor=q>0 ? true -> sv_face(e,0) | false -> sv_face(e,1);
+    mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
+    moved=ra*(q-w)+rw*w;
+    stationary_round_product(mm_read(donor,k),moved,mass))
 # Called only immediately after a successful density projection and material
 # transaction. Cell scratch 3/4 hold staged momentum deltas; no physical
 # momentum is changed until all face transfers have been evaluated.

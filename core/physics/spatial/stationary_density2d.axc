@@ -20,16 +20,19 @@ gd_face_weight(e:I,air:I,water:I,scale:I) =
   i=sv_face(e,0); j=sv_face(e,1);
   gd_weight(sv_read(i,0),sv_read(i,1)+sv_read(j,1),air,water,scale)
 # Status -8: invalid density or insufficient conductance precision.
-gd_step_scalar(air:I,water:I,scale:I,direction_scale:I,tolerance:I,budget:I,limit:I) =
+gd_step_precise(air:I,water:I,scale:I,direction_scale:I,tolerance:I,budget:I,limit:I,precision:I) =
   n=sv_n(); m=sv_m(); w=gr_width(); h=gr_height();
   gr_valid(w,h) and n==w*h and m==gr_count(w,h) and air>=1 and water>=air and water<=1000000 and scale>=1 and scale<=1000000 ? true -> (
     v=sv_read(0,0);
-    valid=v>0 and v<=1000000000 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
+    valid=v>0 and v<=1000000000 and gr_solid_valid(w,h,v) and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,1)>=0 and sv_read(i,1)<=v-sv_read(i,2));
     valid ? true -> (
-      weights=[gd_face_weight(e,air,water,scale) | e<-0..m-1];
-      fold(true,0..m-1,(ok,e)->ok and weights[e as N]>0) ? true -> gr_weighted_step(weights,direction_scale,tolerance,budget,limit) | false -> -8
+      weights=[gr_face_open(e) ? true -> gd_face_weight(e,air,water,scale) | false -> 0 | e<-0..m-1];
+      fold(true,0..m-1,(ok,e)->ok and (weights[e as N]>0 or not gr_face_open(e))) ? true -> gr_weighted_step_precise(weights,direction_scale,tolerance,budget,limit,precision) | false -> -8
     ) | false -> -8
   ) | false -> -8
+
+gd_step_scalar(air:I,water:I,scale:I,direction_scale:I,tolerance:I,budget:I,limit:I) =
+  gd_step_precise(air,water,scale,direction_scale,tolerance,budget,limit,1)
 
 gd_step(air:I,water:I,scale:I,control:Seq[I],limit:I) =
   len(control)==3 ? true -> gd_step_scalar(air,water,scale,control[0],control[1],control[2],limit) | false -> -8

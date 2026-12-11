@@ -1,11 +1,12 @@
-use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_solve, rounded_product_quotient)
+use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_solve_masked, rounded_product_quotient)
 
 # Closed stationary-region pressure projection on the same oriented face
 # graph used for material transport. Positive q leaves the face's source.
 # The pressure lattice is chosen so that weight*(p_u-p_v) is in swept
 # volume units. No dense matrix; no independently calculated reverse flux.
-# Caller supplies geometry-derived positive weights and CSR topology.
-# No open boundaries, isolated active rows, moving solid or momentum here.
+# Caller supplies geometry-derived weights and CSR topology.
+# A zero-weight face is closed and must have zero predicted sweep.
+# An isolated row is anchored at its initial pressure.
 # Each face owns exactly two CSR arcs; arc encodes +/- (face index+1).
 pg_map_valid(forward:Seq[I],arc:Seq[I],rev:Seq[I]) : B !Range !Oob =
   m=len(forward);
@@ -26,24 +27,31 @@ pg_outgoing(arc:I,qs:Seq[I]) : I !Range !Oob =
 # control = [positive direction scale, nonnegative residual tolerance, budget].
 # Even status zero requires exact integer circulation repair (if tolerance>0)
 # and subsequent donor/phase checks. No change to physical state in this call.
-# Extended result appends n solved cell pressures after m face sweeps.
-export stationary_pressure_project_field(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
+# Extended result appends n solved pressures in units of 1/precision.
+# Round each shared face correction once on return to the volume lattice.
+export stationary_pressure_project_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,precision:I) : Seq[I] !Range !Oob !Div0 !Bound =
   n=len(initial); m=len(qs);
   need n>=1 and len(off)==n+1 and len(forward)==m and len(js)==2*m and len(ws)==2*m !Range;
   need off[0]==0 and off[n]==2*m and pg_map_valid(forward,arc,rev) !Range;
   need fold(true,0..n-1,(ok,i)->ok and off[i as N]>=0 and off[(i+1) as N]>off[i as N] and off[(i+1) as N]<=2*m) !Range;
-  need direction_scale>0 and tolerance>=0 and budget>=0 !Range;
-  rhs=[fold(0 as I,off[i as N]..off[(i+1) as N]-1,(s,k)->s+pg_outgoing(arc[k as N],qs)) | i<-0..n-1];
-  sol=sparse_graph_solve(off,js,ws,rev,[0 as I | i<-0..n-1],rhs,initial,direction_scale,tolerance,budget as N);
+  need direction_scale>0 and tolerance>=0 and budget>=0 and precision>=1 !Range;
+  rhs=[precision*fold(0 as I,off[i as N]..off[(i+1) as N]-1,(s,k)->s+pg_outgoing(arc[k as N],qs)) | i<-0..n-1];
+  need fold(true,0..m-1,(ok,e)->ok and (ws[forward[e as N] as N]>0 or qs[e as N]==0)) !Range;
+  anchors=[fold(true,off[i as N]..off[(i+1) as N]-1,(closed,k)->closed and ws[k as N]==0) ? true -> 1 as I | false -> 0 as I | i<-0..n-1];
+  sol=sparse_graph_solve_masked(off,js,ws,rev,anchors,[rhs[i as N]+anchors[i as N]*initial[i as N]*precision | i<-0..n-1],[v*precision | v<-initial],direction_scale,tolerance*precision,budget as N);
   [j<3 ? true -> sol[j as N] | false -> (
     f=j-3;
     f>=m ? true -> sol[(f-m+3) as N] | false -> (
     sol[0]!=0 ? true -> qs[f as N] | false -> (
       k=forward[f as N];
       u=js[rev[k as N] as N]; v=js[k as N];
-      qs[f as N]-ws[k as N]*(sol[(u+3) as N]-sol[(v+3) as N])
+      qs[f as N]-rounded_product_quotient(ws[k as N],sol[(u+3) as N]-sol[(v+3) as N],precision)
     ))
   ) | j<-0..m+n+2]
+
+export stationary_pressure_project_field(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
+  need fold(true,ws,(ok,weight)->ok and weight>0) !Range;
+  stationary_pressure_project_precise(off,js,ws,rev,forward,arc,qs,initial,direction_scale,tolerance,budget,1)
 
 # Existing flux-only API keeps its original result layout.
 export stationary_pressure_project_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =

@@ -2,7 +2,7 @@
 # Direction codes +/-1 = x, +/-2 = y. Cell water occupies a slab adjoining
 # its selected side. Normal-axis strips are allocated first, then transverse
 # strips cover only the remaining rectangle, with cumulative lattice rounding.
-# Equal-depth, rectangular, solid-free cells only; caller certifies adjacency
+# Equal-depth rectangular fluid cells and fully closed solid cells. Caller certifies adjacency
 # and full-face geometry. Cell volume <= 10^9 lattice units in this native
 # realization (products <= 10^18). This is an explicit axis-aligned interface
 # reconstruction, not arbitrary-angle PLIC or general unsplit advection.
@@ -50,7 +50,9 @@ sg_scan(e:I) =
   i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
   sv_face_valid(i,j,q,0) and sg_dir(d) ? true -> (
     q==0 ? true -> 1 | false -> (
-      q>0 ? true -> sg_mark(i,d,q) | false -> sg_mark(j,0-d,0-q))
+      sv_read(i,2)==0 and sv_read(j,2)==0 ? true -> (
+        q>0 ? true -> sg_mark(i,d,q) | false -> sg_mark(j,0-d,0-q)
+      ) | false -> -1)
   ) | false -> -1
 # Slab-normal strips are disjoint because their total width <= cell width.
 # Perpendicular strips are widened only within the unclaimed rectangle.
@@ -83,7 +85,7 @@ sg_ledger(e:I,w:I) =
 sg_step() =
   n=sv_n(); m=sv_m();
   n>=1 and n<=sv_cap() and m>=0 and m<=sv_face_cap() ? true -> (
-    valid=sv_budget()>=0 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)<=1000000000 and sv_read(i,2)==0 and sg_dir(native_load(sg_cell_slot(i))));
+    valid=sv_budget()>=0 and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)<=1000000000 and (sv_read(i,2)==0 or sv_read(i,2)==sv_read(i,0)) and sg_dir(native_load(sg_cell_slot(i))));
     valid ? true -> (
       clear=fold(0,0..n-1,(_,i)->sv_clear(i));
       geom=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_scan(e) | false -> s);

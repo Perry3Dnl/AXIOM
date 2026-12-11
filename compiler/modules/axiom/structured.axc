@@ -16,3 +16,36 @@ export kronecker_apply(a:Seq[I],b:Seq[I],xs:Seq[I],ar:N,ac:N,br:N,bc:N) : Seq[I]
     | false -> (
       mid=[fold(0 as I,0..ac-1,(s,k)->s+a[(i*ac+k) as N]*xs[(k*bc+j) as N]) | i<-0..ar-1,j<-0..bc-1];
       [fold(0 as I,0..bc-1,(s,k)->s+b[(j*bc+k) as N]*mid[(i*bc+k) as N]) | i<-0..ar-1,j<-0..br-1]))
+
+# Contiguous exact dot product. Offset arithmetic is outside the reduction.
+dot_slice(a:Seq[I],b:Seq[I],ao:N,bo:N,count:N) : I !Range !Oob =
+  need ao+count<=len(a) and bo+count<=len(b) !Range;
+  fold(0 as I,0..count-1,(s,k)->s+a[(ao+k) as N]*b[(bo+k) as N])
+
+# Row-major transpose. No numerical changes.
+transpose_flat(a:Seq[I],rows:N,cols:N) : Seq[I] !Range !Oob =
+  need len(a)==rows*cols !Range;
+  [a[(i*cols+j) as N] | j<-0..cols-1,i<-0..rows-1]
+
+# Full row-major exact matrix product; contiguous reduction for both operands.
+export matrix_product(a:Seq[I],b:Seq[I],rows:N,inner:N,cols:N) : Seq[I] !Range !Oob =
+  need len(a)==rows*inner and len(b)==inner*cols !Range;
+  rows==0 or cols==0 or inner==0 ? true -> [0 as I | i<-0..rows*cols-1] | false -> (
+    bt=transpose_flat(b,inner,cols);
+    [dot_slice(a,bt,(i*inner) as N,(j*inner) as N,inner) | i<-0..rows-1,j<-0..cols-1])
+
+# Full row-major product of U V^T (rows x inner) with B (inner x cols).
+# Exact factorization supplied by caller, not inferred or approximated.
+# Both contractions use contiguous slices. Choose order by arithmetic count.
+export separable_product(u:Seq[I],v:Seq[I],b:Seq[I],rows:N,inner:N,cols:N,rank:N) : Seq[I] !Range !Oob =
+  need len(u)==rows*rank and len(v)==inner*rank and len(b)==inner*cols !Range;
+  rows==0 or cols==0 or rank==0 or inner==0 ? true -> [0 as I | i<-0..rows*cols-1] | false -> (
+    bt=transpose_flat(b,inner,cols);
+    (inner+rows)*rank*cols<=rows*inner*(rank+cols) ? true -> (
+      vt=transpose_flat(v,inner,rank);
+      # Column-major intermediate: each output dot uses adjacent rank entries.
+      mid=[dot_slice(vt,bt,(t*inner) as N,(j*inner) as N,inner) | j<-0..cols-1,t<-0..rank-1];
+      [dot_slice(u,mid,(i*rank) as N,(j*rank) as N,rank) | i<-0..rows-1,j<-0..cols-1])
+    | false -> (
+      a=[dot_slice(u,v,(i*rank) as N,(k*rank) as N,rank) | i<-0..rows-1,k<-0..inner-1];
+      [dot_slice(a,bt,(i*inner) as N,(j*inner) as N,inner) | i<-0..rows-1,j<-0..cols-1]))

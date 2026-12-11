@@ -1,0 +1,28 @@
+use "../../../compiler/modules/axiom/residue.axc" (residue_encode,residue_decode,residue_add,residue_sub,residue_mul,residue_reserve)
+check_chain() =
+  fold(0 as I,-12..12,(f,i)->
+    fold(f,-12..12,(g,j)->(
+      x=residue_encode(i,12);
+      y=residue_encode(j,12);
+      z=residue_encode(7,7);
+      got=residue_decode(residue_sub(residue_add(residue_mul(x,y),z),x));
+      g+(got==i*j+7-i ? true -> 0 | false -> 1))))
+check_wide() =
+  fold(0 as I,-20..20,(f,i)->(
+    x=residue_reserve(residue_encode(i*1000000,20000000),234468656333979648);
+    y=residue_reserve(residue_encode(2000000,2000000),234468656333979648);
+    got=residue_decode(residue_mul(x,y));
+    f+(got==i*2000000000000 ? true -> 0 | false -> 1)))
+check_boundaries() =
+  edge=234468656333979648;
+  a=residue_encode(edge,edge);
+  b=residue_encode(0-edge,edge);
+  residue_decode(a)==edge and residue_decode(b)==0-edge and
+    residue_decode(residue_add(a,residue_reserve(residue_encode(0,0),edge)))==edge ? true -> 0 | false -> 1
+check_over_capacity() =
+  residue_decode(residue_mul(residue_encode(20000,20000),residue_encode(30000,30000)))
+check_mixed_basis() =
+  residue_decode(residue_add(residue_encode(1,1),residue_encode(2,500000000)))
+check_invalid_bound() =
+  residue_decode(residue_encode(2,1))
+main = >Out enc(Dec,check_chain()+check_wide()+check_boundaries())

@@ -1,4 +1,4 @@
-use "../../../compiler/modules/axiom/convolution.axc" (ntt_convolution,integer_convolution)
+use "../../../compiler/modules/axiom/convolution.axc" (ntt_convolution,integer_convolution,crt_signed_pair)
 same(xs:Seq[I],ys:Seq[I]) =
   len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
 reference(xs:Seq[I],ys:Seq[I]) =
@@ -24,4 +24,20 @@ check_signed() =
   b=[(i*3)%17-8 | i<-0..511];
   # 512*512 exceeds 12*1024*11, so the certified NTT branch is selected.
   checks+(same(integer_convolution(a,b),reference(a,b)) ? true -> 0 | false -> 1)
-main = >Out enc(Dec,check_modular()+check_signed())
+check_crt() =
+  p=998244353;
+  q=469762049;
+  bound=234468656333979648;
+  edge=fold(0 as I,0..4,(f,i)->(
+    v=[0,1,-1,bound,0-bound][i as N];
+    f+(crt_signed_pair(v%p,v%q)==v ? true -> 0 | false -> 1)));
+  more=fold(edge,-32..32,(f,i)->(
+    v=i*7000000000000000;
+    f+(crt_signed_pair(v%p-p,v%q+q)==v ? true -> 0 | false -> 1)));
+  a=[1000000 as I | i<-0..1023];
+  b=[-2000000 as I | i<-0..1023];
+  want=[(i<1024 ? true -> i+1 | false -> 2047-i)*(-2000000000000) | i<-0..2046];
+  got=integer_convolution(a,b);
+  wide=integer_convolution([v | v<-[1000000000]],[v | v<-[-1000000000]]);
+  more+(same(got,want) and same(wide,[v | v<-[-1000000000000000000]]) ? true -> 0 | false -> 1)
+main = >Out enc(Dec,check_modular()+check_signed()+check_crt())

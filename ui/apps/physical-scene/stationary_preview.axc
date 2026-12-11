@@ -1,24 +1,54 @@
-# Stationary-grid Android application; no legacy solver calls.
-# Small initial domain until native runtime cost and pressure precision are
-# measured. Reset and touch impulse are independent of rendering.
+# Android interaction and rendering for the coupled stationary grid.
 sp_reset() =
   a=gr_init(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
-  b=mm_init(); c=native_set(20,0); native_set(21,0)
+  b=mm_init(); c=so_place(35);
+  d=native_set(20,0); f=native_set(21,0);
+  g=native_set(22,35); native_set(23,0)
 ui_init()=sp_reset()
-ui_touch(x:I,y:I,phase:I) =
-  phase==1 and x<180 and y>=460 ? true -> sp_reset() | false -> (
-    phase==0 and x>=298 and x<598 and y>=30 and y<480 ? true -> (
-      i=(y-30)*12//450*8+(x-298)*8//300;
-      mass=cp_mass(i,1,800);
-      mm_set(i,mass*12,0-mass*12)
+
+# Pointer events are delivered on the render thread. A drag visits each
+# intervening cell, including when Android coalesces motion events.
+sp_drag(current:I,target:I) =
+  next=current%8!=target%8 ? true -> (
+    current%8<target%8 ? true -> current+1 | false -> current-1
+  ) | false -> (current<target ? true -> current+8 | false -> current-8);
+  current==target ? true -> current | false -> (
+    so_translate(current,next)==1 ? true -> next | false -> current)
+sp_touch_scene(x:I,y:I,phase:I) =
+  col=((x-298+1)*8-1)//300; row=((y-30+1)*12-1)//450;
+  i=row*8+col;
+  solid=native_get(22);
+  phase==0 ? true -> (
+    i==solid ? true -> native_set(23,1) | false -> (
+      mass=cp_mass(i,1,800); mm_set(i,mass*12,0-mass*12))
+  ) | false -> (
+    native_get(23)==1 ? true -> (
+      target=sr_clamp(row,1,10)*8+sr_clamp(col,1,6);
+      dest=fold(solid,0..13,(pos,_)->sp_drag(pos,target));
+      a=native_set(22,dest);
+      phase==1 ? true -> native_set(23,0) | false -> 0
     ) | false -> 0)
+ui_touch(x:I,y:I,phase:I) =
+  phase==3 ? true -> native_set(23,0) | false -> (
+    phase==1 and x>=8 and x<180 and y>=460 and y<500 and native_get(23)==0 ? true -> sp_reset() | false -> (
+      x>=298 and x<598 and y>=30 and y<480 ? true -> sp_touch_scene(x,y,phase) | false -> (
+        phase==1 ? true -> native_set(23,0) | false -> 0)))
+
 sp_step() =
-  s=cp_step(1,800,800,2,[v | v<-[100,4,160]],32);
+  s=cp_step_precise(1,800,800,2,[v | v<-[16,1,160]],32,4096);
   a=native_set(20,s); s
+sp_draw_solid() =
+  i=native_get(22); col=i%8; row=i//8;
+  x=298+col*300//8; y=30+row*450//12;
+  w=(col+1)*300//8-col*300//8;
+  h=(row+1)*450//12-row*450//12;
+  a=native_fill(x,y,w,h,sr_rgb(60,40,34));
+  native_fill(x+3,y+3,w-6,h-6,sr_rgb(218,160,91))
 ui_frame() =
   s=sp_step();
   clear=native_clear(sr_rgb(18,30,48));
   scene=sr_draw(298,30,300,450);
+  solid=sp_draw_solid();
   button=native_fill(8,460,172,40,sr_rgb(43,83,111));
   indicator=native_fill(8,20,172,12,s==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66));
   native_set(21,native_get(21)+1)

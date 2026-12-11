@@ -1,0 +1,25 @@
+# An interior solid occupies one entire cell. Translation by one face
+# displaces the destination's complete fluid column into the vacated cell.
+# Both phase volumes and both extensive momenta are preserved exactly.
+# This is a grid-aligned remap. A subsequent fluid step treats the new
+# solid faces as impermeable and applies pressure traction to the fluid.
+so_place(i:I) =
+  w=gr_width(); h=gr_height(); v=sv_read(0,0);
+  gr_interior(i,w,h) and sv_read(i,1)==0 and mm_read(i,0)==0 and mm_read(i,1)==0 and
+    fold(true,0..w*h-1,(empty,j)->empty and not gr_solid(j)) ? true -> sv_cell(i,v,0,v) | false -> -1
+
+so_translate(from:I,to:I) =
+  w=gr_width(); h=gr_height();
+  adjacent=sv_abs(from//w-to//w)+sv_abs(from%w-to%w)==1;
+  gr_interior(from,w,h) and gr_interior(to,w,h) and adjacent and gr_solid(from) and not gr_solid(to) ? true -> (
+    v=sv_read(from,0); water=sv_read(to,1);
+    px=mm_read(to,0); py=mm_read(to,1);
+    release=sv_cell(from,v,water,0); occupy=sv_cell(to,v,0,v);
+    fluid=mm_set(from,px,py); solid=mm_set(to,0,0);
+    faces=fold(0,0..sv_m()-1,(_,e)->(
+      i=sv_face(e,0); j=sv_face(e,1);
+      i==from or j==from or i==to or j==to ? true -> (
+        q=native_store(sv_fslot(e,2),0); native_store(sv_fslot(e,3),0)
+      ) | false -> 0));
+    1
+  ) | false -> -1

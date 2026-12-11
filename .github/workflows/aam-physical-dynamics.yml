@@ -56,7 +56,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','tests/native_stationary_step.axc'])
           backend.BUFFER_WORDS=435008
           backend.TOUCH_EVENTS=False
@@ -90,7 +90,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','tests/native_stationary_grid.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -124,7 +124,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_gravity2d.axc','tests/native_stationary_gravity.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -158,7 +158,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','tests/native_stationary_density.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -192,7 +192,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','tests/native_stationary_momentum.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False
@@ -232,7 +232,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','tests/native_stationary_coupled.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False
@@ -269,48 +269,84 @@ jobs:
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc
           python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585008 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
-      - name: Verify actual application frame, touch and reset
+      - name: Verify actual Android library, fluid frames, solid drag and reset
         run: |
           python3 - <<'PY'
-          import sys,struct,time
+          import struct
+          import sys
           from pathlib import Path
-          root=Path.cwd()
-          sys.path.insert(0,str(root/'core/native/android'))
-          from test_direct import Machine,backend,BASE,UC_HOOK_CODE
-          backend.BUFFER_WORDS=585008
-          backend.TOUCH_EVENTS=True
-          backend.set_frame(896,512)
-          machine=Machine(Path('/tmp/stationary-app.axc').read_text(),engine=True)
+          root = Path.cwd()
+          sys.path.insert(0, str(root / 'core/native/android'))
+          from test_direct import Machine, backend, BASE, UC_HOOK_CODE
+          backend.BUFFER_WORDS = 585008
+          backend.TOUCH_EVENTS = True
+          backend.FPS_CAP = 60
+          backend.set_frame(896, 512)
+          machine = Machine(Path('/tmp/stationary-app.axc').read_text(), engine=True)
+          assert backend.elf(machine.c) == Path('/tmp/libaxiom_physical.so').read_bytes()
           machine.uc.hook_del(machine.code_hook)
-          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x4000000,end=0x4000000)
-          machine.uc.hook_add(UC_HOOK_CODE,machine.step,begin=0x5000000,end=0x5000fff)
-          def call(name,*args):
-              start=time.monotonic()
-              machine.call('axiom:'+name,*args,limit=500000000)
-              assert not machine.fault, (name,machine.logs)
-              print(name,round(time.monotonic()-start,3),'host seconds',flush=True)
+          machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x4000000, end=0x4000000)
+          machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x5000000, end=0x5000fff)
+
+          def call(name, *args):
+              machine.call('axiom:' + name, *args, limit=500000000)
+              assert not machine.fault, (name, machine.logs)
+
           def word(i):
-              return struct.unpack('<q',machine.uc.mem_read(BASE+machine.c.labels['buffer']+8*i,8))[0]
-          def water():
-              return sum(word(8+8*i+1) for i in range(96))
-          call('ui_init')
-          initial=water()
-          assert initial==480000, initial
-          call('ui_frame')
-          assert machine.get(20)==1 and machine.get(21)==1
-          assert machine.pixel(448,80)!=machine.pixel(448,430)
-          call('ui_touch',448,300,0)
-          assert any(word(555008+2*i)!=0 for i in range(96))
-          for frame in range(3):
+              addr = BASE + machine.c.labels['buffer'] + 8*i
+              return struct.unpack('<q', machine.uc.mem_read(addr, 8))[0]
+
+          def inventories():
+              water = sum(word(9 + 8*i) for i in range(96))
+              solid = sum(word(10 + 8*i) for i in range(96))
+              air = sum(word(8 + 8*i) for i in range(96)) - water - solid
+              return water, air, solid
+
+          def center(i):
+              return 298 + (2*(i%8)+1)*300//16, 30 + (2*(i//8)+1)*450//24
+
+          def momentum():
+              return tuple(sum(word(555008 + 2*i + k) for i in range(96)) for k in range(2))
+
+          def check_frame():
               call('ui_frame')
-              assert machine.get(20)==1, ('step rejected',frame,machine.get(20))
-              assert water()==initial
-          call('ui_touch',50,480,1)
-          assert water()==initial and machine.get(21)==0
-          assert all(word(555008+2*i)==0 and word(555009+2*i)==0 for i in range(96))
-          call('ui_frame')
-          assert machine.get(20)==1
-          print('PASS application init, render, touch, three dynamic frames, conservation and reset')
+              assert machine.get(20) == 1, (machine.get(21), machine.get(20))
+              assert inventories() == (480000, 470000, 10000)
+              solid = machine.get(22)
+              assert word(10 + 8*solid) == 10000 and word(9 + 8*solid) == 0
+              assert word(555008 + 2*solid) == word(555009 + 2*solid) == 0
+              for e in range(word(1)):
+                  face = 120008 + 4*e
+                  if solid in (word(face), word(face+1)):
+                      assert word(face+2) == word(face+3) == 0
+              assert machine.pixel(*center(solid)) == (218, 160, 91, 255)
+
+          def drag(target):
+              total = momentum()
+              call('ui_touch', *center(machine.get(22)), 0)
+              call('ui_touch', *center(target), 2)
+              assert machine.get(22) == target
+              assert momentum() == total and inventories() == (480000, 470000, 10000)
+              call('ui_touch', *center(target), 1)
+              assert machine.get(23) == 0
+
+          call('ui_init')
+          check_frame()
+          assert machine.get(21) == 1
+          assert machine.pixel(448, 80) != machine.pixel(448, 430)
+          call('ui_touch', 448, 300, 0)
+          assert momentum() != (0, 0)
+          for frame in range(48):
+              if frame == 10:
+                  drag(75)
+              if frame == 30:
+                  drag(46)
+              check_frame()
+          call('ui_touch', 50, 480, 1)
+          assert machine.get(22) == 35 and machine.get(21) == 0
+          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(96))
+          check_frame()
+          print('PASS packaged native library, 48 dynamic frames, solid displacement, inventories, and reset')
           PY
       - uses: android-actions/setup-android@v4
         with:
