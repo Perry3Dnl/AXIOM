@@ -1,10 +1,20 @@
 # End-to-end coupled rest and continuous renderer sampling.
-ui_init() =
+cp_fixture_rest() =
   a=gr_init(2,2,1000,[v | v<-[0,0,1000,1000]]);
   init=mm_init();
   top=sr_sample(0,0,20,20); bottom=sr_sample(19,19,20,20);
   s=cp_step(1,3,6,0,[v | v<-[100,0,0]],0);
   result=a==1 and top==0 and bottom==1000 and s==1 and sv_total_water()==2000 and mm_read(0,0)==0 and mm_read(3,1)==0;
-  native_set(0,result ? true -> 0 | false -> 1)
+  result ? true -> 0 | false -> 1
+# Alternating cell momentum has zero face-average predictor. With no
+# gravity or transport it must not be erased by face reconstruction.
+cp_fixture_retention() =
+  a=gr_init(2,2,1000,[0 as I | i<-0..3]);
+  b=mm_init();
+  c=mm_set(0,12000,0); d=mm_set(1,0-12000,0);
+  e=mm_set(2,12000,0); f=mm_set(3,0-12000,0);
+  s=cp_step(1,3,6,0,[v | v<-[100,0,0]],0);
+  a==1 and s==1 and mm_read(0,0)==12000 and mm_read(1,0)==0-12000 and mm_read(2,0)==12000 and mm_read(3,0)==0-12000 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention())
 ui_frame()=0
 ui_touch(x:I,y:I)=0
