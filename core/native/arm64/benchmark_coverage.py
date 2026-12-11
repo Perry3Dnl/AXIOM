@@ -5,6 +5,8 @@ import json, os, platform, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import direct
 import bytecode_native
+import lowering
+from types import SimpleNamespace
 from collection_source import CollectionNative
 ROOT=Path(__file__).resolve().parents[3]
 CASES=(
@@ -16,7 +18,24 @@ CASES=(
  ("nqueens","nqueens.axc","nqmirror(8)",92,True),
  ("nqueens","nqueens.axc","nqsym(8)",92,True),
 )
+def check_dying_operands():
+    # Force all nine caller-saved homes to be occupied by other live inputs.
+    # Keep eight inputs live after the operation, and one operand dead. The
+    # result must reuse that operand or unnecessarily consume a saved register.
+    for op in ('IDIV', 'MOD', 'SHL', 'SHR'):
+        for operand in (0, 1):
+            args = [0, 1] if operand == 0 else [1, 0]
+            code = [lowering.Ins(op, [9, *args]),
+                    lowering.Ins('RET', [[9, *range(1, 9)]])]
+            low = SimpleNamespace(code=code, param_regs=list(range(9)))
+            homes = lowering.allocate(low, {i:[i] for i in range(10)}, [], list(range(9)))
+            assert homes[0] == homes[9] and homes[0] is not None, (op, operand, homes)
+            assert len({homes[i] for i in range(1, 10)}) == 9, (op, homes)
+    print('PASS native division/remainder/shift dead-operand register reuse', flush=True)
+
+
 def main():
+    check_dying_operands()
     # Off ARM64, qemu-aarch64 (user mode) runs the same images: a local check before using CI.
     qemu=None if platform.machine().lower() in ("aarch64","arm64") else shutil.which("qemu-aarch64")
     with tempfile.TemporaryDirectory() as d:
