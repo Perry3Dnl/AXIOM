@@ -33,7 +33,7 @@ export stationary_pressure_project_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq
   need fold(true,0..n-1,(ok,i)->ok and off[i as N]>=0 and off[(i+1) as N]>off[i as N] and off[(i+1) as N]<=2*m) !Range;
   need direction_scale>0 and tolerance>=0 and budget>=0 !Range;
   rhs=[fold(0 as I,off[i as N]..off[(i+1) as N]-1,(s,k)->s+pg_outgoing(arc[k as N],qs)) | i<-0..n-1];
-  sol=sparse_graph_solve(off,js,ws,rev,[0 as I | i<-0..n-1],rhs,initial,control[0],control[1],control[2] as N);
+  sol=sparse_graph_solve(off,js,ws,rev,[0 as I | i<-0..n-1],rhs,initial,direction_scale,tolerance,budget as N);
   [j<3 ? true -> sol[j as N] | false -> (
     f=j-3;
     sol[0]!=0 ? true -> qs[f as N] | false -> (
