@@ -37,3 +37,15 @@ Separate hardware existence, host authority and operational availability. Missin
 
 ## Evidence and budget
 Add common AXIOM fixtures and backend-specific independent verification as each implementation lands. Track proposed, built, executed and independently verified separately. Prefer local tests, no automatic broad CI matrix or artifacts unless needed, and no new scheduled jobs. No desktop parity claim until actual target execution is recorded.
+
+## 2026-12-07 evidence update
+
+Android interface #114 and location/permission #115 are merged; the allocation
+above mentioning #115 in review is historical. Linux x86-64 now has a headless
+numbered-storage backend in `core/native/linux/files.S`, with explicit private-root
+provisioning. `check-storage.sh` executes a common AXIOM source, independently
+checks bytes, then checks restart persistence, canonical multi-batch enumeration,
+file/index limits and unsafe entries on the real host filesystem. Root selection,
+partial I/O and concurrency limits are specified in `core/native/linux/README.md`.
+Windows storage, Linux ARM64 and Linux windows remain pending. No new opcode or
+cross-platform parity claim; no CI workflow added.
