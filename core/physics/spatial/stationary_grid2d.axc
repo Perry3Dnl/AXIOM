@@ -1,7 +1,7 @@
 # Uniform closed rectangular grid. Faces ordered horizontal first, then
 # vertical; each points toward increasing coordinate. No stored dense graph.
 # Grid dimensions stored in reserved ledger header slots 2/3.
-# Equal cell capacities with optional single full-cell solid. Unit conductance is a
+# Equal cell capacities with optional square solid mask. Unit conductance is a
 # dimensionless initial realization; variable density/metric is future work.
 gr_valid(w:I,h:I) = w>=2 and h>=2 and w<=15000 and h<=15000 and w*h<=sv_cap()
 gr_width() = native_load(2)
@@ -44,11 +44,24 @@ gr_init(w:I,h:I,volume:I,water:Seq[I]) =
     valid=fold(true,0..w*h-1,(ok,i)->ok and water[i as N]>=0 and water[i as N]<=volume);
     valid ? true -> (
       s=sg_init(w*h,gr_count(w,h));
-      a=native_store(2,w); b=native_store(3,h);
+      a=native_store(2,w); b=native_store(3,h); c=native_store(4,0); d=native_store(5,0);
       cells=fold(0,0..w*h-1,(_,i)->sv_cell(i,volume,water[i as N],0));
       faces=fold(0,0..gr_count(w,h)-1,(_,e)->gr_init_face(e,w,h)); s
     ) | false -> -1
   ) | false -> -1
+# Split every parent into four equal cells. Split each parent's
+# bottom-aligned water slab across its children; integer remainders go
+# to the right child, preserving the total exactly.
+gr_child_water(i:I,w:I,cap:I,water:Seq[I]) =
+  row=i//(2*w); col=i%(2*w); parent=(row//2)*w+col//2;
+  amount=sg_min(2*cap,sg_max(0,water[parent as N]-(row%2==0 ? true -> 2*cap | false -> 0)));
+  col%2==0 ? true -> amount//2 | false -> amount-amount//2
+gr_init_subdivided(w:I,h:I,volume:I,water:Seq[I]) =
+  gr_valid(w,h) and gr_valid(2*w,2*h) and volume>=4 and volume%4==0 and volume//4<=1000000000 and len(water)==w*h and
+    fold(true,water,(ok,amount)->ok and amount>=0 and amount<=volume) ? true -> (
+      cap=volume//4;
+      gr_init(2*w,2*h,cap,[gr_child_water(i,w,cap,water) | i<-0..4*w*h-1])
+    ) | false -> -1
 # Closed boundary uses the central cell value for absent neighbors.
 # Orient water toward increasing occupancy along dominant gradient.
 # Ties favor vertical (positive y downward); uniform cells choose +y.
@@ -71,13 +84,23 @@ gr_reverse(k:I,w:I,h:I) =
   a>0 ? true -> gr_arc(gr_target(e,w,h),0-d,w,h) | false -> gr_arc(gr_source(e,w,h),d,w,h)
 gr_solid(i:I) = sv_read(i,2)>0
 gr_face_open(e:I) = not gr_solid(sv_face(e,0)) and not gr_solid(sv_face(e,1))
-# At most one closed cell. Orient the repair tree from a corner whose
-# root row and root column do not contain the obstacle.
+# Header slot 4 registers the anchor of a two-by-two mask plus one.
+# Zero admits the existing zero/single-cell cases. The root row and
+# column of the oriented repair tree must lie outside the closed block.
+gr_block() = native_load(4)-1
+gr_in_block(i:I,anchor:I,w:I) =
+  x=i%w-anchor%w; y=i//w-anchor//w;
+  x>=0 and x<2 and y>=0 and y<2
 gr_solid_valid(w:I,h:I,v:I) =
-  occupied=fold(0,0..w*h-1,(count,i)->(
-    s=sv_read(i,2);
-    s==0 ? true -> count | false -> (s==v ? true -> count+1 | false -> count+2)));
-  occupied<=1
+  anchor=gr_block();
+  anchor>=0 ? true -> (
+    w>=3 and h>=3 and anchor<w*(h-1) and anchor%w<w-1 and
+      fold(true,0..w*h-1,(ok,i)->ok and sv_read(i,2)==(gr_in_block(i,anchor,w) ? true -> v | false -> 0))
+  ) | false -> (
+    occupied=fold(0,0..w*h-1,(count,i)->(
+      s=sv_read(i,2);
+      s==0 ? true -> count | false -> (s==v ? true -> count+1 | false -> count+2)));
+    occupied<=1)
 gr_reflect(i:I,w:I,h:I,flipx:B,flipy:B) =
   x=i%w; y=i//w;
   (flipy ? true -> h-1-y | false -> y)*w+(flipx ? true -> w-1-x | false -> x)
@@ -102,9 +125,12 @@ gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,l
     rev=[gr_reverse(k,w,h) | k<-0..2*m-1];
     forward=[gr_arc(gr_source(e,w,h),gr_direction(e,w,h),w,h) | e<-0..m-1];
     arc=[native_load(gr_arcslot(k)) | k<-0..2*m-1];
-    solid=fold(-1,0..n-1,(found,i)->gr_solid(i) ? true -> i | false -> found);
+    solid=gr_block()>=0 ? true -> gr_block()
+      | false -> fold(-1,0..n-1,(found,i)->gr_solid(i) ? true -> i | false -> found);
     flipx=solid>=0 and solid%w==0; flipy=solid>=0 and solid//w==0;
-    ss_step_precise(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,[0 as I | i<-0..n-1],direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],[gr_parent_oriented(i,w,h,flipx,flipy) | i<-0..n-1],limit,precision)
+    warm=native_load(5)==precision;
+    initial=[warm ? true -> sv_read(i,7) | false -> 0 as I | i<-0..n-1];
+    ss_step_lattice(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,initial,direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],[gr_parent_oriented(i,w,h,flipx,flipy) | i<-0..n-1],limit,precision)
   ) | false -> -1
 
 gr_weighted_step(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I) =

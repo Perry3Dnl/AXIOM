@@ -52,18 +52,18 @@ ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
     ) | false -> configured
   ) | false -> -1
 
-ss_step_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I) =
+ss_step_lattice(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I) =
   n=sv_n(); m=sv_m();
   n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and len(parents)==n and limit>=0 and limit<=1000000000000000 ? true -> (
     ss_matches(off,js,rev,forward) ? true -> (
       predicted=[sv_face(e,2) | e<-0..m-1];
-      projected=stationary_pressure_project_precise(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget,precision);
+      projected=stationary_pressure_project_lattice(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget,precision);
       projected[0]==0 ? true -> ss_trial(projected,order,parents,limit) | false -> -6
     ) | false -> -1
   ) | false -> -1
 
 ss_step_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I) =
-  ss_step_precise(off,js,ws,rev,forward,arc,initial,direction_scale,tolerance,budget,order,parents,limit,1)
+  ss_step_lattice(off,js,ws,rev,forward,arc,initial,direction_scale,tolerance,budget,order,parents,limit,1)
 
 ss_step(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],control:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
   len(control)==3 ? true -> ss_step_scalar(off,js,ws,rev,forward,arc,initial,control[0],control[1],control[2],order,parents,limit) | false -> -1

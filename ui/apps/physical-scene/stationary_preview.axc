@@ -1,8 +1,8 @@
 # Android interaction and rendering for the coupled stationary grid.
-sp_gravity() = 8
+sp_gravity() = 4
 sp_reset() =
-  a=gr_init(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
-  b=mm_init(); c=so_init(35);
+  a=gr_init_subdivided(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
+  b=mm_init(); c=so_init_block(134);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
   h=native_set(28,0); native_set(29,0)
 ui_init() =
@@ -22,11 +22,11 @@ sp_press(x:I,y:I) =
         xx=sp_world_x(x); yy=sp_world_y(y); v=sv_read(0,0);
         i=(yy//v)*gr_width()+xx//v;
         fx=native_set(26,x); fy=native_set(27,y); show=native_set(28,60);
-        sv_abs(xx-so_get(0))<=v//2 and sv_abs(yy-so_get(1))<=v//2 ? true -> (
+        sv_abs(xx-so_get(0))<=so_size()//2 and sv_abs(yy-so_get(1))<=so_size()//2 ? true -> (
           u=native_set(24,so_get(0)-xx); z=native_set(25,so_get(1)-yy);
           stop=so_clear_momentum(); native_set(23,1)
         ) | false -> (
-          state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*36,0-mass*36))
+          state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*18,0-mass*18))
       ) | false -> native_set(23,0)))
 ui_touch(x:I,y:I,phase:I) =
   phase==0 ? true -> sp_press(x,y) | false -> (
@@ -43,7 +43,7 @@ sp_step() =
     hold=so_set(5,so_submerged()); 1
   ) | false -> so_advance(1,800,sp_gravity());
   resting=cp_layer_rest(1,800,sp_gravity(),gr_width(),gr_height());
-  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,1,160]],32,4096) | false -> body;
+  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,2,220]],96,4096) | false -> body;
   a=native_set(20,s); b=native_set(29,gr_flag(s==1 and not resting)); s
 sp_draw_solid() =
   x=sp_body_x()-18; y=sp_body_y()-18;
@@ -122,7 +122,7 @@ sp_controls(mode:I) =
   title=mode ? 0 -> sp_label([v | v<-[87,65,84,69,82,32,86,73,69,87]],586,8) | 1 -> sp_label([v | v<-[68,82,79,80,76,69,84,83]],586,8) | _ -> sp_label([v | v<-[80,82,69,83,83,85,82,69]],586,8);
   mode==2 ? true -> (b=sp_label([v | v<-[66,76,85,69,32,76,79,87]],586,486); sp_label([v | v<-[82,69,68,32,72,73,71,72]],744,486)) | false -> 0
 sp_dashboard(status:I,solve:I,draw:I) =
-  v=sv_read(0,0); n=sv_n(); w=gr_width(); h=gr_height();
+  n=sv_n(); w=gr_width(); h=gr_height();
   a=sp_stats([v | v<-[66,85,73,76,68]],sp_build(),12);
   b=sp_stats([v | v<-[67,69,76,76,83]],n,39);
   c=sp_stats([v | v<-[67,65,80]],sv_cap(),66);
@@ -135,7 +135,7 @@ sp_dashboard(status:I,solve:I,draw:I) =
   k=sp_stats([v | v<-[80,32,66,79,84,84,79,77]],sp_pressure(cp_row_reference(h-1,w))//4096,255);
   l=sp_stats([v | v<-[67,85,66,69,32,86,88]],so_speed(0),282);
   m=sp_stats([v | v<-[67,85,66,69,32,86,89]],so_speed(1),309);
-  q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//v,336);
+  q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//so_size(),336);
   z=sp_stats([v | v<-[83,84,69,80]],native_get(21),363);
   s=sp_stats([v | v<-[83,84,65,84,85,83]],status,390);
   native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))

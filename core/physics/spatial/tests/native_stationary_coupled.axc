@@ -68,6 +68,25 @@ cp_fixture_walls() =
   stopped=so_get(0)==500 and so_get(1)==500 and so_get(2)==0 and so_get(3)==0 and so_get(4)==0;
   stable=fold(true,0..8,(ok,i)->ok and cp_fixture_obstacle(i));
   a==1 and placed==1 and moved==1 and stopped and stable ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls())
+# Exact four-child split for mixed, full, dry and odd-water parents.
+cp_fixture_subdivide() =
+  a=gr_init_subdivided(2,2,100,[v | v<-[51,0,100,77]]);
+  expected=[v | v<-[0,1,0,0,25,25,0,0,25,25,13,14,25,25,25,25]];
+  identical=fold(true,0..15,(ok,i)->ok and sv_read(i,0)==25 and sv_read(i,1)==expected[i as N]);
+  a==1 and sv_n()==16 and gr_width()==4 and gr_height()==4 and identical and sv_total_water()==228 ? true -> 0 | false -> 1
+# A refined cube retains its four-cell area at the corner and along two
+# walls. Moving it through wet cells preserves both phase inventories.
+cp_fixture_refined_cube() =
+  a=gr_init_subdivided(3,3,1000,[i//3>=1 ? true -> 1000 | false -> 0 | i<-0..8]);
+  b=mm_init(); placed=so_init_block(0);
+  valid=gr_solid_valid(6,6,250);
+  traveled=so_move_pose(1250,1250);
+  closed=gr_solid_valid(6,6,250) and gr_block()==28 and so_get(4)==28;
+  flow=cp_step_precise(1,800,800,3,[v | v<-[16,1,160]],32,4096);
+  warm=native_load(5)==4096;
+  next=cp_step_precise(1,800,800,3,[v | v<-[16,1,160]],32,4096);
+  a==1 and placed==1 and valid and traveled==1 and closed and flow==1 and warm and next==1 and
+    sv_total_water()==6000 and sv_total_air()==2000 and so_body_mass()==350000 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

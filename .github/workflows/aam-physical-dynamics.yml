@@ -56,7 +56,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','tests/native_stationary_step.axc'])
           backend.BUFFER_WORDS=435008
           backend.TOUCH_EVENTS=False
@@ -90,7 +90,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','tests/native_stationary_grid.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -124,7 +124,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_gravity2d.axc','tests/native_stationary_gravity.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -158,7 +158,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','tests/native_stationary_density.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -192,7 +192,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','tests/native_stationary_momentum.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False
@@ -232,7 +232,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','tests/native_stationary_coupled.axc'])
           backend.BUFFER_WORDS=585014
           backend.TOUCH_EVENTS=False
@@ -299,9 +299,9 @@ jobs:
               return struct.unpack('<q', machine.uc.mem_read(addr, 8))[0]
 
           def inventories():
-              water = sum(word(9 + 8*i) for i in range(96))
-              solid = sum(word(10 + 8*i) for i in range(96))
-              air = sum(word(8 + 8*i) for i in range(96)) - water - solid
+              water = sum(word(9 + 8*i) for i in range(384))
+              solid = sum(word(10 + 8*i) for i in range(384))
+              air = sum(word(8 + 8*i) for i in range(384)) - water - solid
               return water, air, solid
 
           def body():
@@ -309,22 +309,26 @@ jobs:
 
           def body_pixel():
               x,y,*_ = body()
-              return 586 + x*300//80000, 30 + y*450//120000
+              return 586 + x*300//40000, 30 + y*450//60000
 
           def momentum():
-              return tuple(sum(word(555008 + 2*i + k) for i in range(96)) for k in range(2))
+              return tuple(sum(word(555008 + 2*i + k) for i in range(384)) for k in range(2))
 
           def check_state():
               assert machine.get(20) == 1, (machine.get(21), machine.get(20), body())
               assert inventories() == (480000, 470000, 10000)
               x,y,_,_,solid,_ = body()
-              assert 5000 <= x <= 75000 and 5000 <= y <= 115000
-              assert solid == y//10000*8+x//10000
-              assert word(10 + 8*solid) == 10000 and word(9 + 8*solid) == 0
-              assert word(555008 + 2*solid) == word(555009 + 2*solid) == 0
+              assert 2500 <= x <= 37500 and 2500 <= y <= 57500
+              assert solid == (y-1250)//2500*16+(x-1250)//2500
+              mask = {solid, solid+1, solid+16, solid+17}
+              assert word(4) == solid+1
+              assert {i for i in range(384) if word(10+8*i)} == mask
+              for i in mask:
+                  assert word(10+8*i) == 2500 and word(9+8*i) == 0
+                  assert word(555008+2*i) == word(555009+2*i) == 0
               for e in range(word(1)):
                   face = 120008 + 4*e
-                  if solid in (word(face), word(face+1)):
+                  if word(face) in mask or word(face+1) in mask:
                       assert word(face+2) == word(face+3) == 0
 
           def advance(count):
@@ -350,18 +354,20 @@ jobs:
 
           call('ui_init')
           initial = body()
+          assert (word(0),word(1),word(2),word(3)) == (384,728,16,24)
+          assert all(word(8+8*i) == 2500 for i in range(384))
           call('ui_frame')
           check_state()
           assert machine.pixel(*body_pixel()) == (218, 160, 91, 255)
           assert machine.pixel(736,80) != machine.pixel(736,430)
           assert any(machine.pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
           advance(48)
-          assert body()[1] > initial[1]+7000 and body()[3] > 0
+          assert body()[1] > initial[1]+3500 and body()[3] > 0
           drag(870,465)
           deep = body()
-          assert deep[4] == 95, deep
+          assert deep[4] == 366, deep
           advance(40)
-          assert body()[1] < deep[1]-3000 and body()[3] < 0
+          assert body()[1] < deep[1]-1500 and body()[3] < 0
 
           tap(736,320)
           call('ui_frame')
@@ -373,12 +379,17 @@ jobs:
               call('ui_frame')
               assert machine.get(22) == k
               assert machine.pixel(11+184*k,426) == (30,130,165,255)
-              samples.append(machine.pixel(630,334))
+              samples.append(machine.pixel(631,334))
+              if k == 1:
+                  grid = (173,211,219,255)
+                  for row_y in (82,420):
+                      assert machine.pixel(604,row_y) == grid
+                      assert machine.pixel(605,row_y) != grid
           assert len(set(samples)) == 3, samples
           tap(50,490)
           assert body() == initial and machine.get(22) == 2 and machine.get(21) == 0
-          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(96))
-          print('PASS exact library: fall, buoyant rise, conserved material, three views and reset')
+          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(384))
+          print('PASS exact library: 384 refined cells, full-size cube, fall, buoyant rise, conserved material, three views and reset')
           PY
       - uses: android-actions/setup-android@v4
         with:
@@ -465,7 +476,7 @@ jobs:
               y = sum(i // image.width for i in points)//len(points)-oy
               return ox,oy,x,y
 
-          def wait(check, seconds=38):
+          def wait(check, seconds=60):
               deadline = time.monotonic()+seconds
               while time.monotonic() < deadline:
                   image = screen()

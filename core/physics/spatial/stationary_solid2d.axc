@@ -8,22 +8,40 @@ so_place(i:I) =
   i>=0 and i<w*h and sv_read(i,1)==0 and mm_read(i,0)==0 and mm_read(i,1)==0 and
     fold(true,0..w*h-1,(empty,j)->empty and not gr_solid(j)) ? true -> sv_cell(i,v,0,v) | false -> -1
 
+# Transfer the complete entering fluid state to a vacated cell.
+so_exchange(from:I,to:I) =
+  v=sv_read(from,0); water=sv_read(to,1);
+  px=mm_read(to,0); py=mm_read(to,1);
+  release=sv_cell(from,v,water,0); occupy=sv_cell(to,v,0,v);
+  fluid=mm_set(from,px,py); mm_set(to,0,0)
+so_clear_incident(cell:I) =
+  w=gr_width(); h=gr_height();
+  left=gr_left(cell,w) ? true -> so_clear_face(gr_hface(cell-1,w)) | false -> 0;
+  right=gr_right(cell,w) ? true -> so_clear_face(gr_hface(cell,w)) | false -> 0;
+  up=gr_up(cell,w) ? true -> so_clear_face(gr_hfaces(w,h)+cell-w) | false -> 0;
+  gr_down(cell,w,h) ? true -> so_clear_face(gr_hfaces(w,h)+cell) | false -> 0
+so_clear_face(e:I) =
+  q=native_store(sv_fslot(e,2),0); native_store(sv_fslot(e,3),0)
+so_relocate(from:I,to:I) =
+  moved=so_exchange(from,to); a=so_clear_incident(from); so_clear_incident(to)
 so_translate(from:I,to:I) =
   w=gr_width(); h=gr_height();
   adjacent=sv_abs(from//w-to//w)+sv_abs(from%w-to%w)==1;
   from>=0 and from<w*h and to>=0 and to<w*h and adjacent and gr_solid(from) and not gr_solid(to) ? true -> (
-    v=sv_read(from,0); water=sv_read(to,1);
-    px=mm_read(to,0); py=mm_read(to,1);
-    release=sv_cell(from,v,water,0); occupy=sv_cell(to,v,0,v);
-    fluid=mm_set(from,px,py); solid=mm_set(to,0,0);
-    faces=fold(0,0..sv_m()-1,(_,e)->(
-      i=sv_face(e,0); j=sv_face(e,1);
-      i==from or j==from or i==to or j==to ? true -> (
-        q=native_store(sv_fslot(e,2),0); native_store(sv_fslot(e,3),0)
-      ) | false -> 0));
-    1
+    moved=so_relocate(from,to); 1
   ) | false -> -1
 
+# A one-cell translation of the finer mask moves only its entering and
+# departing strips. The two overlapping solid cells stay untouched.
+so_translate_block(from:I,to:I,w:I) =
+  axis=sv_abs(to-from); lateral=axis==1;
+  parallel=lateral ? true -> 1 | false -> w;
+  across=lateral ? true -> w | false -> 1;
+  back=to<from;
+  old=back ? true -> from+parallel | false -> from;
+  fresh=back ? true -> to | false -> to+parallel;
+  a=so_relocate(old,fresh); b=so_relocate(old+across,fresh+across);
+  c=native_store(4,to+1); 1
 
 # Axis-aligned rigid body. The continuous center uses the swept-volume
 # coordinate (one cell = one cell volume). The closed fluid mask moves
@@ -32,16 +50,26 @@ so_translate(from:I,to:I) =
 # and gravity, using the same lattice as the fluid predictor.
 so_get(k:I) = native_load(585008+k)
 so_set(k:I,v:I) = native_store(585008+k,v)
+so_span() = gr_block()>=0 ? true -> 2 | false -> 1
+so_size() = so_span()*sv_read(0,0)
+so_start(i:I) =
+  half=so_size()//2; v=sv_read(0,0); w=gr_width();
+  a=so_set(0,(i%w)*v+half); b=so_set(1,(i//w)*v+half);
+  c=so_set(2,0); d=so_set(3,0); e=so_set(4,i); f=so_set(5,0); 1
 so_init(i:I) =
   setup=so_place(i);
-  setup==1 ? true -> (
-    v=sv_read(0,0); w=gr_width();
-    a=so_set(0,(i%w)*v+v//2); b=so_set(1,(i//w)*v+v//2);
-    c=so_set(2,0); d=so_set(3,0); e=so_set(4,i); f=so_set(5,0); 1
-  ) | false -> setup
+  setup==1 ? true -> so_start(i) | false -> setup
+so_init_block(i:I) =
+  w=gr_width(); h=gr_height(); v=sv_read(0,0);
+  valid=w>=3 and h>=3 and i>=0 and i<w*(h-1) and i%w<w-1;
+  valid and fold(true,0..w*h-1,(ok,j)->ok and not gr_solid(j) and
+    (not gr_in_block(j,i,w) or (sv_read(j,1)==0 and mm_read(j,0)==0 and mm_read(j,1)==0))) ? true -> (
+      cells=fold(0,0..3,(_,k)->sv_cell(i+(k//2)*w+k%2,v,0,v));
+      mask=native_store(4,i+1); so_start(i)
+    ) | false -> -1
 so_clear_momentum() =
   a=so_set(2,0); so_set(3,0)
-so_body_mass() = sv_read(0,0)*350
+so_body_mass() = so_size()*so_span()*350
 so_speed(k:I) = stationary_round_product(so_get(2+k),1,so_body_mass())
 so_cell_step(from:I,to:I,w:I) =
   from==to ? true -> from | false -> (
@@ -49,16 +77,19 @@ so_cell_step(from:I,to:I,w:I) =
     step=dx ? true -> 1 | false -> w;
     forward=dx ? true -> from%w<to%w | false -> from<to;
     next=from+(forward ? true -> step | false -> 0-step);
-    so_translate(from,next)==1 ? true -> next | false -> from)
-so_bound(x:I,n:I,v:I) = sg_max(v//2,sg_min(n*v-v//2,x))
+    moved=gr_block()>=0 ? true -> so_translate_block(from,next,w) | false -> so_translate(from,next);
+    moved==1 ? true -> next | false -> from)
+so_bound(x:I,extent:I,half:I) = sg_max(half,sg_min(extent-half,x))
 so_move_pose(x:I,y:I) =
   w=gr_width(); h=gr_height(); v=sv_read(0,0);
-  xx=so_bound(x,w,v); yy=so_bound(y,h,v);
-  target=(yy//v)*w+xx//v;
+  half=so_size()//2;
+  xx=so_bound(x,w*v,half); yy=so_bound(y,h*v,half);
+  target=((yy-half+v//2)//v)*w+(xx-half+v//2)//v;
   from=so_get(4); steps=sv_abs(from%w-target%w)+sv_abs(from//w-target//w);
   moved=fold(from,0..steps-1,(cur,_)->so_cell_step(cur,target,w));
   moved==target ? true -> (
-    a=so_set(0,xx); b=so_set(1,yy); c=so_set(4,moved); 1
+    a=so_set(0,xx); b=so_set(1,yy); c=so_set(4,moved);
+    warm=steps>2 ? true -> native_store(5,0) | false -> 0; 1
   ) | false -> -1
 
 # Free-surface reconstruction from the flanking column inventories.
@@ -68,10 +99,12 @@ so_depth(col:I,w:I,h:I) =
   fold(0,0..h-1,(sum,j)->sum+sv_read(j*w+col,1))
 so_submerged() =
   w=gr_width(); h=gr_height(); v=sv_read(0,0); col=so_get(4)%w;
-  lo=col==0 ? true -> 1 | false -> col-1;
-  hi=col==w-1 ? true -> w-2 | false -> col+1;
+  span=so_span(); right=col+span;
+  lo=col==0 ? true -> right | false -> col-1;
+  hi=right==w ? true -> lo | false -> right;
   surface=h*v-(so_depth(lo,w,h)+so_depth(hi,w,h))//2;
-  sg_max(0,sg_min(v,so_get(1)+v//2-surface))
+  size=so_size();
+  sg_max(0,sg_min(size,so_get(1)+size//2-surface))
 # Linear relative-motion drag with reduced mass. Each face exchanges
 # equal and opposite integer momentum; the 1/32 relaxation is bounded
 # and cannot amplify relative motion. Background buoyancy and weight
@@ -89,15 +122,17 @@ so_contact(cell:I,ra:I,rw:I,body:I) =
     a=so_set(2,so_get(2)+jx); so_set(3,so_get(3)+jy)
   ) | false -> 0
 so_drag_fluid(ra:I,rw:I) =
-  i=so_get(4); w=gr_width(); h=gr_height(); body=so_body_mass();
-  l=gr_left(i,w) ? true -> so_contact(i-1,ra,rw,body) | false -> 0;
-  r=gr_right(i,w) ? true -> so_contact(i+1,ra,rw,body) | false -> 0;
-  t=gr_up(i,w) ? true -> so_contact(i-w,ra,rw,body) | false -> 0;
-  gr_down(i,w,h) ? true -> so_contact(i+w,ra,rw,body) | false -> 0
+  i=so_get(4); w=gr_width(); h=gr_height(); body=so_body_mass(); span=so_span();
+  fold(0,0..span-1,(_,k)->(
+    left=i+k*w; top=i+k;
+    a=gr_left(i,w) ? true -> so_contact(left-1,ra,rw,body) | false -> 0;
+    b=i%w+span<w ? true -> so_contact(left+span,ra,rw,body) | false -> 0;
+    c=gr_up(i,w) ? true -> so_contact(top-w,ra,rw,body) | false -> 0;
+    i//w+span<h ? true -> so_contact(top+span*w,ra,rw,body) | false -> 0))
 so_advance(ra:I,rw:I,gravity:I) =
-  v=sv_read(0,0); wet=so_submerged();
+  wet=so_submerged(); span=so_span();
   exchanged=so_drag_fluid(ra,rw);
-  buoyancy=mm_mass(v,wet,ra,rw);
+  buoyancy=mm_mass(so_size(),wet,ra,rw)*span;
   a=so_set(3,so_get(3)+gravity*(so_body_mass()-buoyancy));
   x=so_get(0)+so_speed(0); y=so_get(1)+so_speed(1);
   moved=so_move_pose(x,y);

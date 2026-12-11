@@ -29,7 +29,8 @@ pg_outgoing(arc:I,qs:Seq[I]) : I !Range !Oob =
 # and subsequent donor/phase checks. No change to physical state in this call.
 # Extended result appends n solved pressures in units of 1/precision.
 # Round each shared face correction once on return to the volume lattice.
-export stationary_pressure_project_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,precision:I) : Seq[I] !Range !Oob !Div0 !Bound =
+# Initial pressures are already expressed on the requested lattice.
+export stationary_pressure_project_lattice(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,precision:I) : Seq[I] !Range !Oob !Div0 !Bound =
   n=len(initial); m=len(qs);
   need n>=1 and len(off)==n+1 and len(forward)==m and len(js)==2*m and len(ws)==2*m !Range;
   need off[0]==0 and off[n]==2*m and pg_map_valid(forward,arc,rev) !Range;
@@ -38,7 +39,7 @@ export stationary_pressure_project_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Se
   rhs=[precision*fold(0 as I,off[i as N]..off[(i+1) as N]-1,(s,k)->s+pg_outgoing(arc[k as N],qs)) | i<-0..n-1];
   need fold(true,0..m-1,(ok,e)->ok and (ws[forward[e as N] as N]>0 or qs[e as N]==0)) !Range;
   anchors=[fold(true,off[i as N]..off[(i+1) as N]-1,(closed,k)->closed and ws[k as N]==0) ? true -> 1 as I | false -> 0 as I | i<-0..n-1];
-  sol=sparse_graph_solve_masked(off,js,ws,rev,anchors,[rhs[i as N]+anchors[i as N]*initial[i as N]*precision | i<-0..n-1],[v*precision | v<-initial],direction_scale,tolerance*precision,budget as N);
+  sol=sparse_graph_solve_masked(off,js,ws,rev,anchors,[rhs[i as N]+anchors[i as N]*initial[i as N] | i<-0..n-1],initial,direction_scale,tolerance*precision,budget as N);
   [j<3 ? true -> sol[j as N] | false -> (
     f=j-3;
     f>=m ? true -> sol[(f-m+3) as N] | false -> (
@@ -48,6 +49,9 @@ export stationary_pressure_project_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Se
       qs[f as N]-rounded_product_quotient(ws[k as N],sol[(u+3) as N]-sol[(v+3) as N],precision)
     ))
   ) | j<-0..m+n+2]
+
+export stationary_pressure_project_precise(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,precision:I) : Seq[I] !Range !Oob !Div0 !Bound =
+  stationary_pressure_project_lattice(off,js,ws,rev,forward,arc,qs,[v*precision | v<-initial],direction_scale,tolerance,budget,precision)
 
 export stationary_pressure_project_field(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],qs:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I) : Seq[I] !Range !Oob !Div0 !Bound =
   need fold(true,ws,(ok,weight)->ok and weight>0) !Range;

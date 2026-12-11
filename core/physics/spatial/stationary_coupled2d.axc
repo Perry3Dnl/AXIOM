@@ -83,7 +83,9 @@ cp_rollback(oldwater:Seq[I],oldq:Seq[I],oldw:Seq[I]) =
 # density field with zero momentum. A pressure profile exists by integrating
 # each row's weight; there is no horizontal pressure gradient or flow.
 # This is a sufficient certificate, not a velocity threshold or a clamp.
-cp_row_reference(row:I,w:I) = row*w+(gr_solid(row*w) ? true -> 1 | false -> 0)
+cp_row_reference(row:I,w:I) =
+  left=row*w;
+  not gr_solid(left) ? true -> left | false -> (gr_solid(left+1) ? true -> left+2 | false -> left+1)
 cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
   fold(true,0..w*h-1,(ok,i)->(
     water=sv_read(i,1); row=i//w;
@@ -97,7 +99,21 @@ cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
 cp_commit_rest() =
   a=fold(0,0..sv_m()-1,(_,e)->(
     q=native_store(sv_fslot(e,2),0); native_store(sv_fslot(e,3),0)));
-  b=fold(0,0..sv_n()-1,(_,i)->sv_write(i,7,0)); 1
+  b=fold(0,0..sv_n()-1,(_,i)->sv_write(i,7,0));
+  warm=native_store(5,0); 1
+# A hydrostatic initial guess for a cold solve. The solver still checks
+# the actual reciprocal graph residual and the transport transaction.
+cp_seed_pressure(ra:I,rw:I,scale:I,gravity:I,precision:I) =
+  w=gr_width(); h=gr_height(); v=sv_read(0,0);
+  top=fold(0,0..w-1,(_,x)->sv_write(x,7,0));
+  rows=fold(0,1..h-1,(p,row)->(
+    a=sv_read(cp_row_reference(row-1,w),1);
+    b=sv_read(cp_row_reference(row,w),1);
+    k=gd_weight(v,a+b,ra,rw,scale);
+    value=k>0 ? true -> p-stationary_round_product(gravity,precision,k) | false -> p;
+    stored=fold(0,0..w-1,(_,x)->sv_write(row*w+x,7,value));
+    value));
+  native_store(5,precision)
 # Physical commit is atomic for ordinary rejection: phase transport is
 # provisionally committed, force budget checked, then momentum is advected
 # and forces applied. A force rejection restores water and both face sweeps.
@@ -116,14 +132,17 @@ cp_step_precise(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I) 
       bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
       bounded ? true -> (
         staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));
+        refined=gr_block()>=0;
+        seeded=refined and native_load(5)!=precision ? true -> cp_seed_pressure(ra,rw,scale,gravity,precision) | false -> 0;
         result=gd_step_precise(ra,rw,scale,control[0],control[1],control[2],limit,precision);
         result==1 ? true -> (
           forces=cp_stage_forces_precise(ra,rw,v*ra*scale,gravity,precision,oldwater);
           forces==1 and cp_force_budget(0)>=0 and cp_force_budget(1)>=0 ? true -> (
             advect=mm_advect(ra,rw,oldwater);
-            done=fold(0,0..n-1,(_,i)->mm_set(i,mm_read(i,0)+sv_read(i,5),mm_read(i,1)+sv_read(i,6))); 1
-          ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); -9)
-        ) | false -> (rollback=ss_restore(oldq,oldw); result)
+            done=fold(0,0..n-1,(_,i)->mm_set(i,mm_read(i,0)+sv_read(i,5),mm_read(i,1)+sv_read(i,6)));
+            warm=native_store(5,refined ? true -> precision | false -> 0); 1
+          ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); warm=native_store(5,0); -9)
+        ) | false -> (rollback=ss_restore(oldq,oldw); warm=native_store(5,0); result)
       ) | false -> -7
       )
       ) | false -> -1

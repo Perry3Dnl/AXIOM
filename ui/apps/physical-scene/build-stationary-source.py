@@ -14,7 +14,7 @@ NAMES = (
 def source(build: int = 0) -> str:
     pressure = BASE / "stationary_pressure_graph.axc"
     parts = [
-        f'use "{pressure}" (stationary_pressure_project_field, stationary_pressure_project_precise, stationary_round_product)',
+        f'use "{pressure}" (stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)',
         *((BASE / name).read_text() for name in NAMES),
         (APP / "hud-font.axc").read_text(),
         (APP / "stationary_preview.axc").read_text(),
