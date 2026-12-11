@@ -26,10 +26,21 @@ gr_fixture_orientation() =
   a=gr_init(3,3,1000,[i//3*500 | i<-0..8]);
   b=gr_reconstruct();
   fold(true,0..8,(ok,i)->ok and native_load(sg_cell_slot(i))==2) ? true -> 0 | false -> 1
+# Two counterflow loops share a donor at cell 4. Perpendicular sweeps
+# remove 300 water along +x, then floor(200*100/700)=28 along +y.
+gr_fixture_corner() =
+  a=gr_init(3,3,1000,[i==4 ? true -> 400 | false -> 0 | i<-0..8]);
+  o=fold(0,0..8,(_,i)->sg_orientation(i,1));
+  f0=sv_set_face(3,4,5,300,0); f1=sv_set_face(8,2,5,0-300,0);
+  f2=sv_set_face(1,1,2,0-300,0); f3=sv_set_face(7,1,4,300,0);
+  f4=sv_set_face(10,4,7,200,0); f5=sv_set_face(4,6,7,0-200,0);
+  f6=sv_set_face(9,3,6,0-200,0); f7=sv_set_face(2,3,4,200,0);
+  s=sg_step();
+  a==1 and s==1 and sv_total_water()==400 and sv_total_air()==8600 and sv_read(4,1)==72 and sv_read(5,1)==300 and sv_read(7,1)==28 and sv_face(3,3)==300 and sv_face(10,3)==28 ? true -> 0 | false -> 1
 ui_init() =
   bad=fold(0,2..8,(s,w)->fold(s,2..7,(t,h)->t+gr_fixture_topology(w,h)));
   orientation=gr_fixture_orientation();
   step=gr_fixture_step();
-  native_set(0,bad+orientation+step)
+  native_set(0,bad+orientation+step+gr_fixture_corner())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

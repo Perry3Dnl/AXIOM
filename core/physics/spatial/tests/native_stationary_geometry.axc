@@ -38,5 +38,12 @@ native_slab_corner() =
   rejected=sg_step();
   opposite=sg_direction(1,0-1);
   diverge=sg_step();
-  rejected==0-5 and diverge==0-3 and sv_read(0,1)==50 and sv_face(0,3)==0 ? true -> 0 | false -> 1
-native_test() = native_slab_math()+native_slab_cycle()+native_slab_corner()
+  rejected==0-3 and diverge==0-3 and sv_read(0,1)==50 and sv_face(0,3)==0 ? true -> 0 | false -> 1
+# Full donor drainage: independent discrete volume oracle for both phases.
+native_partition_math() =
+  fold(0,1..6,(s,v)->fold(s,0..v,(a,w)->fold(a,0..v,(b,l)->fold(b,0..v-l,(c,r)->fold(c,0..v-l-r,(d,t)->(
+    u=v-l-r-t;
+    x=sg_partition(v,w,1,0-1,l,r,t,l); y=sg_partition(v,w,1,1,l,r,t,r);
+    z=sg_partition(v,w,1,0-2,l,r,t,t); k=sg_partition(v,w,1,2,l,r,t,u);
+    d+(x+y+z+k==w and x>=0 and x<=l and y>=0 and y<=r and z>=0 and z<=t and k>=0 and k<=u ? true -> 0 | false -> 1)))))))
+native_test() = native_slab_math()+native_slab_cycle()+native_slab_corner()+native_partition_math()

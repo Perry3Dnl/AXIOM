@@ -1,6 +1,7 @@
 # Rectangular slab geometric transport on the stationary material ledger.
 # Direction codes +/-1 = x, +/-2 = y. Cell water occupies a slab adjoining
-# its selected side; full-cross-section face sweeps are rectangular strips.
+# its selected side. Normal-axis strips are allocated first, then transverse
+# strips cover only the remaining rectangle, with cumulative lattice rounding.
 # Equal-depth, rectangular, solid-free cells only; caller certifies adjacency
 # and full-face geometry. Cell volume <= 10^9 lattice units in this native
 # realization (products <= 10^18). This is an explicit axis-aligned interface
@@ -36,14 +37,14 @@ sg_overlap(v:I,w:I,q:I,side:I,out:I) =
         side==out ? true -> sg_min(q,w) | false -> (
           side==0-out ? true -> sg_max(0,q-(v-w)) | false -> q*w//v)))
   ) | false -> -1
-# One strip per side, and opposing strips only on one axis for each donor.
-# Corner overlap is not resolved by pretending independent sweeps are disjoint.
-# Slots 3/4 are temporary signed direction codes; slot 5 is total donor sweep.
+# Four outgoing volumes in scratch slots 3..6; duplicate side rejected.
+# Their sum may not exceed donor volume. Zero sweeps do not reserve a side.
+sg_side_slot(d:I) = d==0-1 ? true -> 3 | false -> (d==1 ? true -> 4 | false -> (d==0-2 ? true -> 5 | false -> 6))
 sg_mark(i:I,d:I,q:I) =
-  first=sv_read(i,3); second=sv_read(i,4); total=sv_read(i,5);
-  q<=sv_read(i,0)-total and (first==0 or (second==0 and first==0-d)) ? true -> (
-    a=first==0 ? true -> sv_write(i,3,d) | false -> sv_write(i,4,d);
-    b=sv_write(i,5,total+q); 1
+  k=sg_side_slot(d);
+  total=sv_read(i,3)+sv_read(i,4)+sv_read(i,5)+sv_read(i,6);
+  q<=sv_read(i,0)-total and sv_read(i,k)==0 ? true -> (
+    a=sv_write(i,k,q); 1
   ) | false -> -5
 sg_scan(e:I) =
   i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
@@ -51,17 +52,32 @@ sg_scan(e:I) =
     q==0 ? true -> 1 | false -> (
       q>0 ? true -> sg_mark(i,d,q) | false -> sg_mark(j,0-d,0-q))
   ) | false -> -1
+# Slab-normal strips are disjoint because their total width <= cell width.
+# Perpendicular strips are widened only within the unclaimed rectangle.
+# Cumulative floor differences allocate both transverse strips without
+# independently rounding away material (negative direction first).
+# All products <= v*v <= 10^18.
+sg_partition(v:I,w:I,side:I,out:I,normal_lo:I,normal_hi:I,trans_lo:I,q:I) =
+  q==0 ? true -> 0 | false -> (
+    sv_abs(side)==sv_abs(out) ? true -> sg_overlap(v,w,q,side,out) | false -> (
+      axis=sv_abs(side);
+      remaining=v-normal_lo-normal_hi;
+      wet=w-sg_overlap(v,w,normal_lo,side,0-axis)-sg_overlap(v,w,normal_hi,side,axis);
+      prefix=out<0 ? true -> 0 | false -> trans_lo;
+      ((prefix+q)*wet//remaining)-(prefix*wet//remaining)))
+sg_donor_water(i:I,out:I,q:I) =
+  side=native_load(sg_cell_slot(i)); axis=sv_abs(side); other=3-axis;
+  sg_partition(sv_read(i,0),sv_read(i,1),side,out,sv_read(i,sg_side_slot(0-axis)),sv_read(i,sg_side_slot(axis)),sv_read(i,sg_side_slot(0-other)),q)
 sg_water(e:I) =
   i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
-  q>=0 ? true -> sg_overlap(sv_read(i,0),sv_read(i,1),q,native_load(sg_cell_slot(i)),d)
-    | false -> 0-sg_overlap(sv_read(j,0),sv_read(j,1),0-q,native_load(sg_cell_slot(j)),0-d)
-sg_ledger(e:I) =
-  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); w=sg_water(e);
+  q>=0 ? true -> sg_donor_water(i,d,q) | false -> 0-sg_donor_water(j,0-d,0-q)
+sg_ledger(e:I,w:I) =
+  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2);
   sv_face_valid(i,j,q,w) ? true -> (
     q>=0 ? true -> sv_accumulate(i,j,w,q-w) | false -> sv_accumulate(j,i,0-w,w-q)
   ) | false -> -1
 # Status 1 committed; -1 invalid rectangular geometry; -2 inventory;
-# -3 nonzero divergence; -5 overlapping/unsupported donor sweep geometry.
+# -3 nonzero divergence; -5 duplicate outgoing side or donor overdraw.
 # No face or material mutation until full geometry and ledger preflight passes.
 # Caller supplies exactly conservative total sweeps (e.g. sv_repair_flux).
 sg_step() =
@@ -72,12 +88,14 @@ sg_step() =
       clear=fold(0,0..n-1,(_,i)->sv_clear(i));
       geom=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_scan(e) | false -> s);
       geom==1 ? true -> (
+        # Materialize each signed phase sweep exactly once before reusing scratch.
+        phase=[sg_water(e) | e<-0..m-1];
         reset=fold(0,0..n-1,(_,i)->sv_clear(i));
-        ledger=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_ledger(e) | false -> s);
+        ledger=fold(1,0..m-1,(s,e)->s==1 ? true -> sg_ledger(e,phase[e as N]) | false -> s);
         ledger==1 ? true -> (
           feasible=fold(true,0..n-1,(ok,i)->sv_trial_valid(i) and ok);
           feasible ? true -> (
-            faces=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,3),sg_water(e)));
+            faces=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,3),phase[e as N]));
             cells=fold(0,0..n-1,(_,i)->sv_write(i,1,sv_read(i,1)+sv_read(i,5))); 1
           ) | false -> -3
         ) | false -> ledger
