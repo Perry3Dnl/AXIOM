@@ -10,8 +10,9 @@
 gd_weight(v:I,amount:I,air:I,water:I,scale:I) =
   v>0 and v<=1000000000 and amount>=0 and amount<=2*v and air>0 and water>=air and water<=1000000 and scale>=1 and scale<=1000000 ? true -> (
     den=2*v*air+(water-air)*amount;
-    # Products fit signed native arithmetic within declared bounds.
-    q=(2*v*air*scale+den//2)//den;
+    # The numerator can exceed a native word even when the quotient fits.
+    # Use the shared exact rounded multiply/divide without materializing it.
+    q=stationary_round_product(2*v*air,scale,den);
     q>=1 ? true -> q | false -> 0
   ) | false -> 0
 # A zero quantized weight is rejected, never silently clamped.
