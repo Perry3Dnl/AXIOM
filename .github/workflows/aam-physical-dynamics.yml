@@ -4,6 +4,9 @@ on:
     branches: [gpt/aam-physical-dynamics]
     paths:
       - 'core/physics/spatial/**'
+      - 'compiler/**'
+      - 'core/native/arm64/**'
+      - 'core/native/android/**'
       - 'tools/check/**'
       - 'ui/apps/physical-scene/**'
       - '.github/workflows/aam-physical-dynamics.yml'
