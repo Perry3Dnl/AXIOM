@@ -2,7 +2,7 @@
 # Small initial domain until native runtime cost and pressure precision are
 # measured. Reset and touch impulse are independent of rendering.
 sp_reset() =
-  a=gr_init(8,12,10000,[i//8>=6 ? true -> 100000 | false -> 0 | i<-0..95]);
+  a=gr_init(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
   b=mm_init(); c=native_set(20,0); native_set(21,0)
 ui_init()=sp_reset()
 ui_touch(x:I,y:I,phase:I) =
