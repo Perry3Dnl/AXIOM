@@ -6,11 +6,11 @@
 # conservation or a staggered momentum discretization.
 cp_mass(i:I,ra:I,rw:I) = mm_mass(sv_read(i,0),sv_read(i,1),ra,rw)
 cp_velocity(i:I,k:I,ra:I,rw:I) =
-  rounded_product_quotient(mm_read(i,k),1,cp_mass(i,ra,rw))
+  stationary_round_product(mm_read(i,k),1,cp_mass(i,ra,rw))
 cp_predict(e:I,ra:I,rw:I,gravity:I) =
   i=sv_face(e,0); j=sv_face(e,1); d=gr_direction(e,gr_width(),gr_height()); k=d-1;
   u=cp_velocity(i,k,ra,rw); v=cp_velocity(j,k,ra,rw);
-  rounded_product_quotient(u+v,1,2)+(k==1 ? true -> gravity | false -> 0)
+  stationary_round_product(u+v,1,2)+(k==1 ? true -> gravity | false -> 0)
 cp_face(i:I,d:I,w:I,h:I) =
   d==0-1 ? true -> (gr_left(i,w) ? true -> sv_face(gr_hface(i-1,w),2) | false -> 0) | false -> (
     d==1 ? true -> (gr_right(i,w) ? true -> sv_face(gr_hface(i,w),2) | false -> 0) | false -> (
@@ -18,7 +18,7 @@ cp_face(i:I,d:I,w:I,h:I) =
         gr_down(i,w,h) ? true -> sv_face(gr_hfaces(w,h)+i,2) | false -> 0)))
 cp_reconstruct(i:I,k:I,w:I,h:I) =
   d=k+1;
-  rounded_product_quotient(cp_face(i,d,w,h)+cp_face(i,0-d,w,h),1,2)
+  stationary_round_product(cp_face(i,d,w,h)+cp_face(i,0-d,w,h),1,2)
 # Projection's velocity correction is applied to advected cell momentum,
 # using the same final face flux, not another pressure solve. Current
 # implementation reconstructs the complete post-projection velocity.

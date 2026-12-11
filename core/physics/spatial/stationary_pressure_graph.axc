@@ -1,4 +1,4 @@
-use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_solve)
+use "../../../compiler/modules/axiom/sparse.axc" (sparse_graph_solve, rounded_product_quotient)
 
 # Closed stationary-region pressure projection on the same oriented face
 # graph used for material transport. Positive q leaves the face's source.
@@ -42,3 +42,5 @@ export stationary_pressure_project(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],for
       qs[f as N]-ws[k as N]*(sol[(u+3) as N]-sol[(v+3) as N])
     )
   ) | j<-0..m+2]
+
+export stationary_round_product(a:I,b:I,d:I) : I !Range !Div0 = rounded_product_quotient(a,b,d)

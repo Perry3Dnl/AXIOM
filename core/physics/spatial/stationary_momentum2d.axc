@@ -30,7 +30,7 @@ mm_flux(e:I,k:I,ra:I,rw:I,oldwater:Seq[I]) =
   donor=q>=0 ? true -> sv_face(e,0) | false -> sv_face(e,1);
   mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
   moved=ra*(q-w)+rw*w;
-  rounded_product_quotient(mm_read(donor,k),moved,mass)
+  stationary_round_product(mm_read(donor,k),moved,mass)
 # Called only immediately after a successful density projection and material
 # transaction. Cell scratch 3/4 hold staged momentum deltas; no physical
 # momentum is changed until all face transfers have been evaluated.
