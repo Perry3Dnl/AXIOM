@@ -384,17 +384,25 @@ class Compiler:
         funcs, consts, annex = F.decode(data, chars=True)
         self.consts = consts
         self.names = annex.get('names') or []
-        native = F.Analysis(funcs, consts, borrowable_literals=True).run()
-        ok = {f.index for f in native}
+        self.by_index = {f.index: f for f in funcs}
+        self.main = funcs[0]
         if library is None:
+            native = F.Analysis(funcs, consts, borrowable_literals=True).run()
+            ok = {f.index for f in native}
             entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
         else:
             where = {name: i for i, name in enumerate(self.names)}
             self.library = {name: where[name] for name in library if name in where}
             entries = set(self.library.values())
+            # The checked source may contain unused compatibility exports.
+            # Their unconstrained parameter defaults are not actual host calls
+            # and must not contaminate the native representation of live code.
+            # Include every direct call and closure target of every host entry.
+            reachable = set(self.reachable(entries))
+            self.by_index = {i: f for i, f in self.by_index.items() if i in reachable}
+            active = [f for f in funcs if f.index in reachable]
+            native = F.Analysis(active, consts, borrowable_literals=True).run()
         F.Ranges(native, consts, engine=False, entries=entries).run()   # only native code and main (or the host) call them
-        self.by_index = {f.index: f for f in funcs}
-        self.main = funcs[0]
         self.c = Asm()
         self.gpu_sites(data, library=library is not None)   # an app's host: gpu_slot, gpu_dlopen, gpu_dlsym
         self.funcs = {}
