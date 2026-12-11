@@ -63,6 +63,23 @@ cp_force_budget(k:I) =
 cp_rollback(oldwater:Seq[I],oldq:Seq[I],oldw:Seq[I]) =
   cells=fold(0,0..sv_n()-1,(_,i)->sv_write(i,1,oldwater[i as N]));
   ss_restore(oldq,oldw)
+# Exact equilibrium of a horizontally layered, gravitationally stable
+# density field with zero momentum. A pressure profile exists by integrating
+# each row's weight; there is no horizontal pressure gradient or flow.
+# This is a sufficient certificate, not a velocity threshold or a clamp.
+cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
+  fold(true,0..w*h-1,(ok,i)->(
+    water=sv_read(i,1); row=i//w;
+    same=ra==rw or water==sv_read(row*w,1);
+    stable=ra==rw or row==0 or gravity==0 or
+      (gravity>0 ? true -> water>=sv_read(i-w,1) | false -> water<=sv_read(i-w,1));
+    ok and same and stable and mm_read(i,0)==0 and mm_read(i,1)==0))
+# Accepted equilibrium publishes zero face sweeps; material and momentum
+# are unchanged. Scratch pressure is invalidated as no solve was necessary.
+cp_commit_rest() =
+  a=fold(0,0..sv_m()-1,(_,e)->(
+    q=native_store(sv_fslot(e,2),0); native_store(sv_fslot(e,3),0)));
+  b=fold(0,0..sv_n()-1,(_,i)->sv_write(i,7,0)); 1
 # Physical commit is atomic for ordinary rejection: phase transport is
 # provisionally committed, force budget checked, then momentum is advected
 # and forces applied. A force rejection restores water and both face sweeps.
@@ -73,6 +90,8 @@ cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
     v=sv_read(0,0);
     valid=v>0 and v<=1000000000 and gravity>=0-v and gravity<=v and v<=1000000000000000//rw//v//n and v<=1000000000000000//ra//scale and mm_budget(0)>=2*m and mm_budget(1)>=2*m and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,2)==0 and sv_read(i,1)>=0 and sv_read(i,1)<=v);
     valid ? true -> (
+      control[0]>0 and control[1]>=0 and control[2]>=0 and limit>=0 and limit<=1000000000000000 ? true -> (
+      cp_layer_rest(ra,rw,gravity,w,h) ? true -> cp_commit_rest() | false -> (
       oldwater=[sv_read(i,1) | i<-0..n-1];
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
       q=[cp_predict(e,ra,rw,gravity) | e<-0..m-1];
@@ -88,5 +107,7 @@ cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
           ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); -9)
         ) | false -> (rollback=ss_restore(oldq,oldw); result)
       ) | false -> -7
+      )
+      ) | false -> -1
     ) | false -> -9
   ) | false -> -9
