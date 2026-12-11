@@ -15,7 +15,7 @@ class Machine:
         if engine: program=backend.EngineProgram(src); program.emit(self.c)
         else: program=ScalarCompiler(self.c,src); program.compile()
         platform(self.c,program.uses); self.mapped=0x100000000
-        image=elf(self.c); self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
+        image=elf(self.c); self.image=image; self.uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         self.uc.mem_map(BASE,align(max(len(image),self.c.labels['frame']+FRAMES*backend.FRAME_BYTES),4096)); self.uc.mem_write(BASE,image)
         self.uc.mem_write(BASE+self.c.labels['frame'],bytes(FRAMES*backend.FRAME_BYTES))
         for off,val in ((SHOWN,1),(READY,2)): self.uc.mem_write(BASE+self.c.labels['state']+off,struct.pack("<Q",val))   # the loader zero-fills memsz beyond filesz

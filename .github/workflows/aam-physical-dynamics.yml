@@ -283,7 +283,7 @@ jobs:
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
           machine = Machine(Path('/tmp/stationary-app.axc').read_text(), engine=True)
-          assert backend.elf(machine.c) == Path('/tmp/libaxiom_physical.so').read_bytes()
+          assert machine.image == Path('/tmp/libaxiom_physical.so').read_bytes()
           machine.uc.hook_del(machine.code_hook)
           machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x4000000, end=0x4000000)
           machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x5000000, end=0x5000fff)
