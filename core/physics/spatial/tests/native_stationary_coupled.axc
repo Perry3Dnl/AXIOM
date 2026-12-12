@@ -109,6 +109,18 @@ cp_fixture_adaptation() =
   interface=sv_write(0,1,1); marked=sa_adapt(1,800);
   a==1 and merged and shares and conserved and opened and stayed and joined and
     not sa_coarse(root) and not sa_coarse(child) and sv_total_water()==1 and sv_total_air()==15999 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation())
+# Three equal vertical residuals need no lateral transfers. The alternative
+# route stays within the correction budget when the first concentrates them.
+cp_fixture_repair_routes() =
+  a=gr_init(3,3,100,[0 as I | i<-0..8]);
+  order=[8-i | i<-0..8];
+  parents=[gr_parent_oriented(i%9,3,3,false,false,i<9) | i<-0..17];
+  projected=[i>=9 and i<=11 ? true -> 1 | false -> 0 | i<-0..23];
+  first=ss_trial(projected,order,parents,0,1);
+  untouched=fold(true,0..11,(ok,e)->ok and sv_face(e,2)==0);
+  second=ss_trial(projected,order,parents,9,1);
+  closed=fold(true,0..11,(ok,e)->ok and sv_face(e,2)==0);
+  a==1 and first==(-4) and untouched and second==1 and closed and sv_total_air()==900 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

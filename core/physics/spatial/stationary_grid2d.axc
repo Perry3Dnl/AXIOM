@@ -106,15 +106,16 @@ gr_solid_valid(w:I,h:I,v:I) =
 gr_reflect(i:I,w:I,h:I,flipx:B,flipy:B) =
   x=i%w; y=i//w;
   (flipy ? true -> h-1-y | false -> y)*w+(flipx ? true -> w-1-x | false -> x)
-gr_parent_oriented(i:I,w:I,h:I,flipx:B,flipy:B) =
+gr_parent_oriented(i:I,w:I,h:I,flipx:B,flipy:B,horizontal:B) =
   root=gr_reflect(0,w,h,flipx,flipy);
   i==root or gr_solid(i) ? true -> -1 | false -> (
     dx=flipx ? true -> 1 | false -> -1;
     dy=flipy ? true -> w | false -> 0-w;
-    leftward=i%w!=root%w;
-    leftward and not gr_solid(i+dx) ? true -> gr_hface(sg_min(i,i+dx),w)
+    across=i%w!=root%w; down=i//w!=root//w;
+    usex=horizontal ? true -> across and not gr_solid(i+dx) | false -> not down or gr_solid(i+dy);
+    usex ? true -> gr_hface(sg_min(i,i+dx),w)
     | false -> gr_hfaces(w,h)+sg_min(i,i+dy))
-gr_parent(i:I,w:I,h:I) = gr_parent_oriented(i,w,h,false,false)
+gr_parent(i:I,w:I,h:I) = gr_parent_oriented(i,w,h,false,false,true)
 # Reverse oriented order is child-before-parent.
 # Geometry metadata regenerated from current occupancy; topology arrays
 # constructed in O(V+E), no search or dense matrix.
@@ -132,7 +133,8 @@ gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,l
     flipx=solid>=0 and solid%w==0; flipy=solid>=0 and solid//w==0;
     warm=native_load(5)==precision;
     initial=[warm ? true -> sv_read(i,7) | false -> 0 as I | i<-0..n-1];
-    ss_step_lattice(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,initial,direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],[gr_parent_oriented(i,w,h,flipx,flipy) | i<-0..n-1],limit,precision)
+    parents=[gr_parent_oriented(i%n,w,h,flipx,flipy,i<n) | i<-0..2*n-1];
+    ss_step_lattice(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,initial,direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],parents,limit,precision)
   ) | false -> -1
 
 gr_weighted_step(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I) =

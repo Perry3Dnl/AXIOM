@@ -27,8 +27,8 @@ ss_matches(off:Seq[I],js:Seq[I],rev:Seq[I],forward:Seq[I]) =
       ) | false -> false))
   ) | false -> false
 
-# Forest is supplied as [child order...] and [parent edge by cell...].
-ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
+# The fixed child order applies to one or two consecutive parent-edge maps.
+ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I) =
   n=sv_n(); m=sv_m();
   valid=fold(true,0..m-1,(ok,e)->(
     q=projected[(e+3) as N];
@@ -36,7 +36,7 @@ ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
   valid ? true -> (
     configured=fold(1,0..n-1,(s,k)->(
       i=order[k as N];
-      s==1 and i>=0 and i<n ? true -> sv_repair_order(k,i,parents[i as N]) | false -> -1));
+      s==1 and i>=0 and i<n ? true -> sv_repair_order(k,i,parents[(offset+i) as N]) | false -> -1));
     configured==1 ? true -> (
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
       stage=fold(0,0..m-1,(_,e)->(
@@ -54,11 +54,16 @@ ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],limit:I) =
 
 ss_step_lattice(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I) =
   n=sv_n(); m=sv_m();
-  n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and len(parents)==n and limit>=0 and limit<=1000000000000000 ? true -> (
+  n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and (len(parents)==n or len(parents)==2*n) and limit>=0 and limit<=1000000000000000 ? true -> (
     ss_matches(off,js,rev,forward) ? true -> (
       predicted=[sv_face(e,2) | e<-0..m-1];
       projected=stationary_pressure_project_lattice(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget,precision);
-      projected[0]==0 ? true -> ss_trial(projected,order,parents,limit) | false -> -6
+      projected[0]==0 ? true -> (
+        result=ss_trial(projected,order,parents,0,limit);
+        # Try the other routing before rejecting an otherwise valid pressure
+        # field. The first transaction has restored its provisional sweeps.
+        result==(-4) and len(parents)==2*n ? true -> ss_trial(projected,order,parents,n,limit) | false -> result
+      ) | false -> -6
     ) | false -> -1
   ) | false -> -1
 
