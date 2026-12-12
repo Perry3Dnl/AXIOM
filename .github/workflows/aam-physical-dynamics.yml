@@ -433,7 +433,18 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager create avd --name physical-scene --package "system-images;android-35;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/physical-scene.avd" --force
           "$ANDROID_HOME/emulator/emulator" -avd physical-scene -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > android-emulator.log 2>&1 &
-          trap 'tail -80 android-emulator.log; timeout 10 adb logcat -d -s AXIOM AndroidRuntime DEBUG | tail -80 || true; timeout 10 adb emu kill || true' EXIT
+          collect_android_diagnostics() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              timeout 8 adb exec-out screencap -p > android-failed.png || true
+              timeout 8 adb shell dumpsys window > android-window.txt || true
+              timeout 8 adb logcat -d -s AXIOM AndroidRuntime DEBUG ActivityTaskManager ActivityManager > android-logcat.txt || true
+              tail -80 android-logcat.txt || true
+              tail -80 android-emulator.log
+            fi
+            timeout 10 adb emu kill || true
+          }
+          trap collect_android_diagnostics EXIT
           for i in $(seq 1 90); do
             boot=$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
             if [ "$boot" = 1 ]; then break; fi
@@ -443,6 +454,8 @@ jobs:
           adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
           adb shell wm size 720x1600
           adb shell wm density 160
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb shell input keyevent 82
           adb install --abi arm64-v8a AXIOM-Droplets.apk
           adb logcat -c
@@ -476,36 +489,39 @@ jobs:
               y = sum(i // image.width for i in points)//len(points)-oy
               return ox,oy,x,y
 
-          def wait(check, seconds=60):
+          def wait(description, check, seconds=60):
               deadline = time.monotonic()+seconds
               while time.monotonic() < deadline:
                   image = screen()
                   pose = locate(image)
                   if pose is not None and check(image,*pose):
+                      print(f"PASS {description} at {pose}", flush=True)
                       return pose
                   time.sleep(0.13)
+              colors = image.getcolors(image.width*image.height)
+              print(f"Frame dimensions: {image.size}, last detected pose: {pose}, top colors: {sorted(colors, reverse=True)[:12]}", flush=True)
               image.save('android-failed.png')
-              raise AssertionError('Expected dashboard, view, or rigid-body position did not appear')
+              raise AssertionError(f"Android check timed out: {description}")
 
           def tap(x,y):
               adb('shell','input','touchscreen','tap',str(ox+x),str(oy+y))
 
-          ox,oy,_,_ = wait(lambda *args: True)
+          ox,oy,_,_ = wait("initial dashboard", lambda *args: True)
           tap(50,490)
-          _,_,_,start_y = wait(lambda im,ox,oy,x,y: y<228)
-          wait(lambda im,ox,oy,x,y: y>=start_y+17)
+          _,_,_,start_y = wait("reset cube near its initial position", lambda im,ox,oy,x,y: y<228)
+          wait("free fall", lambda im,ox,oy,x,y: y>=start_y+17)
           tap(736,322)
-          wait(lambda im,*_: (255,244,183) in set(im.getdata()))
+          wait("water tap", lambda im,*_: (255,244,183) in set(im.getdata()))
           for k in (1,2,0):
               tap(70+184*k,438)
-              wait(lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))
-          _,_,x,y = wait(lambda im,a,b,x,y: 238<=y<=274)
+              wait(f"view {k}", lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))
+          _,_,x,y = wait("cube near the waterline", lambda im,a,b,x,y: 238<=y<=274)
           target_x,target_y = 840,439
           adb('shell','input','touchscreen','swipe',str(ox+x),str(oy+y),str(ox+target_x),str(oy+target_y),'280')
-          wait(lambda im,a,b,x,y: abs(x-target_x)<19 and y>=target_y-16)
-          wait(lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34)
+          wait("drag into water", lambda im,a,b,x,y: abs(x-target_x)<19 and y>=target_y-16)
+          wait("buoyant rise", lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34)
           tap(50,490)
-          wait(lambda im,a,b,x,y: abs(x-717)<18 and y<230)
+          wait("final reset", lambda im,a,b,x,y: abs(x-717)<18 and y<230)
           logs = adb('logcat', '-d', '-s', 'AXIOM', 'AndroidRuntime', 'DEBUG').decode(errors='replace')
           assert all(marker not in logs for marker in ('AXIOM native fault', 'FATAL EXCEPTION', 'Fatal signal')), logs
           print('PASS signed ARM64 APK installed and launched on Android; cube falls and floats, all three views switch, and scene resets')
@@ -518,3 +534,14 @@ jobs:
             signing-certificate.txt
           retention-days: 7
 
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: physical-android-diagnostics
+          path: |
+            android-failed.png
+            android-window.txt
+            android-logcat.txt
+            android-emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
