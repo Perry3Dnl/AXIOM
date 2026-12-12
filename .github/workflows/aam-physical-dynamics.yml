@@ -514,11 +514,25 @@ jobs:
               raise AssertionError(f"Android check timed out: {description}")
 
           def tap(x,y):
+              ox,oy,_,_ = wait("dashboard position for touch", lambda *args: True)
               adb('shell','input','touchscreen','tap',str(ox+x),str(oy+y))
 
-          ox,oy,_,_ = wait("initial dashboard", lambda *args: True)
-          tap(50,490)
-          _,_,_,start_y = wait("reset cube near its initial position", lambda im,ox,oy,x,y: y<228)
+          def reset(description):
+              next_tap = 0
+
+              def check(im,ox,oy,x,y):
+                  nonlocal next_tap
+                  if next_tap and abs(x-717)<18 and y<228:
+                      return True
+                  if time.monotonic() >= next_tap:
+                      adb('shell','input','touchscreen','tap',str(ox+50),str(oy+490))
+                      next_tap = time.monotonic()+1
+                  return False
+
+              return wait(description, check)
+
+          wait("initial dashboard", lambda *args: True)
+          _,_,_,start_y = reset("reset cube near its initial position")
           wait("free fall", lambda im,ox,oy,x,y: y>=start_y+17)
           tap(736,322)
           wait("water tap", lambda im,*_: (255,244,183) in set(im.getdata()))
@@ -531,13 +545,12 @@ jobs:
           for k in (2,0):
               tap(70+184*k,438)
               wait(f"view {k}", lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))
-          _,_,x,y = wait("cube near the waterline", lambda im,a,b,x,y: 238<=y<=274)
+          ox,oy,x,y = wait("cube near the waterline", lambda im,a,b,x,y: 238<=y<=274)
           target_x,target_y = 840,439
           adb('shell','input','touchscreen','swipe',str(ox+x),str(oy+y),str(ox+target_x),str(oy+target_y),'280')
           wait("drag into water", lambda im,a,b,x,y: abs(x-target_x)<19 and y>=target_y-16)
           wait("buoyant rise", lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34)
-          tap(50,490)
-          wait("final reset", lambda im,a,b,x,y: abs(x-717)<18 and y<230)
+          reset("final reset")
           logs = adb('logcat', '-d', '-s', 'AXIOM', 'AndroidRuntime', 'DEBUG').decode(errors='replace')
           assert all(marker not in logs for marker in ('AXIOM native fault', 'FATAL EXCEPTION', 'Fatal signal')), logs
           print('PASS signed ARM64 APK installed and launched on Android; cube falls and floats, all three views switch, and scene resets')
