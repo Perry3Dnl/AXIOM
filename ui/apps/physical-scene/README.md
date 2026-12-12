@@ -20,17 +20,18 @@ reported in simulation lattice units. Timings are measured in microseconds.
 **DT DIV** is the divisor of the nominal timestep. Fast motion can require a
 shorter timestep to keep swept volume within the donor cells' capacities.
 
-The material mesh can split 16 × 16 regions into 8 × 8, 4 × 4, 2 × 2,
-and individual stencil cells. Four quiet siblings merge after 12 accepted
+The material mesh can split 32 × 32 regions into 16 × 16, 8 × 8, 4 × 4,
+2 × 2, and individual stencil cells. Four quiet siblings merge after 12 accepted
 steps at their level. Smaller regions tolerate more small-scale velocity
 variation before reopening. Interfaces and nearby solid cells still refine
 to the stencil. A tap opens the relevant path through the tree. Both water
 and air adapt across the whole tank.
 
-Merged regions store exact phase volumes and total momentum. Pressure
-projection and flux checks use a 32 × 48 fine stencil. Prolongation
+Merged regions store exact phase volumes and total momentum. Pressure,
+phase advection and momentum exchange use a 64 × 96 stencil. The dashboard
+shows volumes in the same units as Build 70. Prolongation
 preserves integer totals and removes only the admitted within-region
-velocity variation. The full-size cube uses a 4 × 4 impermeable mask on
+velocity variation. The full-size cube uses an 8 × 8 impermeable mask on
 that stencil and moves conservatively between adjacent positions. Buoyancy integrates submerged volume from the neighboring water
 columns. The reciprocal drag impulse conserves the represented total momentum
 of the cube and fluid. Wall impacts are inelastic, and the cube stays

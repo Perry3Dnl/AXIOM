@@ -17,6 +17,8 @@ sp_round(x:I,d:I) : I !Range !Div0 =
 export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
   need d>0 !Range;
   aa=sp_abs(a); bb=sp_abs(b);
+  b==1 ? true -> sp_round(a,d) | false -> (
+  a==1 ? true -> sp_round(b,d) | false -> (
   aa==0 or bb==0 ? true -> 0 | false -> (
     lo=aa<bb ? true -> aa | false -> bb;
     hi=aa<bb ? true -> bb | false -> aa;
@@ -35,7 +37,7 @@ export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
         digit ? true -> {q:twice+whole+(extra ? true -> 1 | false -> 0),r:extra ? true -> tail-(d-rem) | false -> tail+rem}
           | false -> {q:twice,r:tail}));
       st.q+(st.r>=d-st.r ? true -> 1 | false -> 0));
-    (a<0 and b>=0) or (a>=0 and b<0) ? true -> 0-mag | false -> mag)
+    (a<0 and b>=0) or (a>=0 and b<0) ? true -> 0-mag | false -> mag)))
 
 
 sp_dot(a:Seq[I],b:Seq[I]) : I !Range !Oob =

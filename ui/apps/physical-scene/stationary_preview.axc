@@ -1,8 +1,8 @@
 # Android interaction and rendering for the coupled stationary grid.
-sp_gravity() = 2
+sp_gravity() = 4
 sp_reset() =
-  a=gr_init(32,48,625,[i//32>=24 ? true -> 625 | false -> 0 | i<-0..1535]);
-  b=mm_init(); c=so_init_square(524,4); mesh=sa_init(16);
+  a=gr_init(64,96,625,[i//64>=48 ? true -> 625 | false -> 0 | i<-0..6143]);
+  b=mm_init(); c=so_init_square(2072,8); mesh=sa_init(32);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
   h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0); native_set(19,1)
 ui_init() =
@@ -26,7 +26,7 @@ sp_press(x:I,y:I) =
           u=native_set(24,so_get(0)-xx); z=native_set(25,so_get(1)-yy);
           stop=so_clear_momentum(); native_set(23,1)
         ) | false -> (
-          state=native_set(23,0); opened=sa_touch(i); mass=cp_mass(i,1,800); mm_set(i,mass*9,0-mass*9))
+          state=native_set(23,0); opened=sa_touch(i); mass=cp_mass(i,1,800); mm_set(i,mass*18,0-mass*18))
       ) | false -> native_set(23,0)))
 ui_touch(x:I,y:I,phase:I) =
   prepared=sa_prepare();
@@ -45,7 +45,7 @@ sp_step() =
   start=last>1 and native_get(21)%16==0 ? true -> last//2 | false -> last;
   # Rejected candidates leave water, face sweeps, body and momentum intact.
   # Retry with a shorter interval and advance the cube only once, on commit.
-  best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,270]],160,4096,start);
+  best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start);
   best.status==1 ? true -> (
     solved=native_load(5)==4096;
     held=native_get(23)==1;
@@ -84,7 +84,7 @@ sp_hydro(row:I) =
 sp_pressure(i:I) =
   w=gr_width();
   step=native_get(19);
-  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step | false -> sp_hydro(i//w)
+  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step//4 | false -> sp_hydro(i//w)//4
 sp_row_mean(row:I,w:I) =
   total=fold(0,0..w-1,(sum,x)->(
     i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));
@@ -97,29 +97,32 @@ sp_pressure_color(dp:I) =
   dp>=0 ? true -> sr_rgb(120+shade,154-shade//2,154-shade//2)
         | false -> sr_rgb(120-shade,154-shade//2,154+shade)
 # One signed history sample per fine cell, after the material-mesh workspace.
+sp_pressure_base(w:I,h:I) = sa_base()+4*sa_nodes(sa_outer(),w,h)
 sp_pressure_field(w:I,h:I,keep:B) =
+  base=sp_pressure_base(w,h);
   fold(0,0..h-1,(_,row)->(
     rowbase=sp_row_mean(row,w);
     fold(0,0..w-1,(_,col)->(
-      i=row*w+col; slot=587747+i;
+      i=row*w+col; slot=base+i;
       dp=gr_solid(i) ? true -> 0 | false -> sp_pressure(i)-rowbase;
       old=keep ? true -> native_load(slot) | false -> dp;
       next=old+stationary_round_product(dp-old,1,4);
       native_store(slot,next)))))
-sp_pressure_sample(fx:I,fy:I,w:I,h:I) =
+sp_pressure_sample(fx:I,fy:I,w:I,h:I,base:I) =
   x=fx//1024; y=fy//1024;
   r=sr_min(x+1,w-1); d=sr_min(y+1,h-1);
-  top=587747+y*w; bottom=587747+d*w;
+  top=base+y*w; bottom=base+d*w;
   sr_bilinear(native_load(top+x),native_load(top+r),native_load(bottom+x),native_load(bottom+r),fx%1024,fy%1024)
 sp_draw_pressure(w:I,h:I) =
   native_get(29)==1 ? true -> (
     sampled=sp_pressure_field(w,h,native_get(18)==1);
+    base=sp_pressure_base(w,h);
     saved=native_set(18,1);
     fold(0,0..224,(_,j)->(
       fy=sr_axis(2*j, h,450);
       fold(0,0..149,(_,i)->(
         fx=sr_axis(2*i,w,300);
-        native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(fx,fy,w,h)))))))
+        native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(fx,fy,w,h,base)))))))
   ) | false -> (
     cleared=native_set(18,0); native_fill(586,30,300,450,sp_pressure_color(0)))
 sp_tile(i:I) =
@@ -141,11 +144,17 @@ sp_parent_tile(first:I,span:I,slot:I,w:I,h:I) =
   a=native_fill(x,y,ww,hh,fill);
   b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))
 sp_droplets(w:I,h:I) =
-  valid=native_get(20)==1; outer=sa_outer();
-  fold(0,0..sv_n()-1,(_,cell)->(
-    span=valid ? true -> sa_owner(cell,outer,w) | false -> 1;
-    span==1 ? true -> sp_tile(cell) | false -> (
-      cell==sa_align(cell,span,w) ? true -> sp_parent_tile(cell,span,sa_slot(cell,span,w),w,h) | false -> 0)))
+  native_get(20)==1 ? true -> (
+    outer=sa_outer();
+    fold(0,1..sa_depth(outer),(_,level)->(
+      span=shl(1,level as N);
+      fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
+        first=sa_first(tile,span,w); slot=sa_slot(first,span,w);
+        owner=sa_owner(first,outer,w);
+        owner==span ? true -> sp_parent_tile(first,span,slot,w,h) | false -> (
+          span==2 and owner==1 ? true -> fold(0,0..3,(_,i)->sp_tile(sa_child(first,i,span,w)))
+            | false -> 0)))))
+  ) | false -> fold(0,0..sv_n()-1,(_,cell)->sp_tile(cell))
 sp_scene(mode:I) =
   history=mode==2 ? true -> 0 | false -> native_set(18,0);
   mode==0 ? true -> sr_draw(586,30,300,450) | false -> (
@@ -178,12 +187,12 @@ sp_dashboard(status:I,solve:I,draw:I) =
   d=sp_stats([v | v<-[83,79,76,86,69,32,85,83]],solve,93);
   e=sp_stats([v | v<-[68,82,65,87,32,85,83]],draw,120);
   f=sp_stats([v | v<-[70,80,83]],native_get(13),147);
-  g=sp_stats([v | v<-[87,65,84,69,82,32,86,79,76]],sv_total_water(),174);
-  i=sp_stats([v | v<-[65,73,82,32,86,79,76]],sv_total_air(),201);
+  g=sp_stats([v | v<-[87,65,84,69,82,32,86,79,76]],sv_total_water()//4,174);
+  i=sp_stats([v | v<-[65,73,82,32,86,79,76]],sv_total_air()//4,201);
   j=sp_stats([v | v<-[80,32,84,79,80]],sp_pressure(cp_row_reference(0,w))//4096,228);
   k=sp_stats([v | v<-[80,32,66,79,84,84,79,77]],sp_pressure(cp_row_reference(h-1,w))//4096,255);
-  l=sp_stats([v | v<-[67,85,66,69,32,86,88]],so_speed(0),282);
-  m=sp_stats([v | v<-[67,85,66,69,32,86,89]],so_speed(1),309);
+  l=sp_stats([v | v<-[67,85,66,69,32,86,88]],so_speed(0)//2,282);
+  m=sp_stats([v | v<-[67,85,66,69,32,86,89]],so_speed(1)//2,309);
   q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//so_size(),336);
   z=sp_stats([v | v<-[83,84,69,80]],native_get(21),363);
   s=sp_stats([v | v<-[83,84,65,84,85,83]],status,390);

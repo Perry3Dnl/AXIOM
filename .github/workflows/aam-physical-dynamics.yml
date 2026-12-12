@@ -42,24 +42,34 @@ jobs:
           test "$result" = 0
       - name: Run the Android native engine past the reported failure step
         run: |
-          python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-endurance.axc --build "$GITHUB_RUN_NUMBER"
-          PYTHONPATH=core/native/android python3 - <<'PY'
+          git fetch --depth=1 origin 5428bfe6a8f3f64ce0f7c0227432f6661c609cc2
+          git worktree add --detach "$RUNNER_TEMP/build70" FETCH_HEAD
+          cat >"$RUNNER_TEMP/droplets-endurance.py" <<'PY'
           import ctypes as ct
           import hashlib
           import mmap
+          import sys
+          from collections import defaultdict
+          from statistics import median, quantiles
+          from time import perf_counter_ns
           from pathlib import Path
           import direct as backend
 
-          backend.BUFFER_WORDS = 589283
+          path, grid_width, buffer_words = sys.argv[1:]
+          width = int(grid_width)
+          height = width * 3 // 2
+          count = width * height
+          multiplier = count // 1536
+          backend.BUFFER_WORDS = int(buffer_words)
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
-          program = backend.EngineProgram(Path('/tmp/stationary-endurance.axc').read_text())
+          program = backend.EngineProgram(Path(path).read_text())
           code = backend.A64()
           program.emit(code)
           backend.platform(code, program.uses)
           image = backend.elf(code)
-          print('Endurance ARM64 payload:', hashlib.sha256(image).hexdigest(), flush=True)
+          print(f'{width}x{height} endurance ARM64 payload:', hashlib.sha256(image).hexdigest(), flush=True)
           size = backend.align(code.labels['frame'] + backend.FRAMES*backend.FRAME_BYTES, mmap.PAGESIZE)
           engine = mmap.mmap(-1, size, prot=mmap.PROT_READ | mmap.PROT_WRITE)
           engine[:len(image)] = image
@@ -89,23 +99,24 @@ jobs:
 
           def check(frame_number):
               assert slots[20] == 1, (frame_number, slots[20], slots[19], tuple(words[585008:585014]))
-              assert sum(words[9:8+8*1536:8]) == 480000
-              assert sum(words[10:8+8*1536:8]) == 10000
-              assert sum(words[8:8+8*1536:8]) - 480000 - 10000 == 470000
+              assert sum(words[9:8+8*count:8]) == 480000 * multiplier
+              assert sum(words[10:8+8*count:8]) == 10000 * multiplier
+              assert sum(words[8:8+8*count:8]) == 960000 * multiplier
 
           def tap(x, y):
               touch(x, y, 0)
               touch(x, y, 1)
 
           def drag(x, y):
-              px = 586 + words[585008]*300//20000
-              py = 30 + words[585009]*450//30000
+              px = 586 + words[585008]*300//(625*width)
+              py = 30 + words[585009]*450//(625*height)
               touch(px, py, 0)
               assert slots[23] == 1
               touch(x, y, 2)
               touch(x, y, 1)
 
           initialize()
+          assert tuple(words[:4:2]) == (count, width) and words[3] == height
           # A dry cell moving by 1,500 units produces a 750-unit face
           # prediction. Build 68 rejects this against the 625-unit capacity.
           words[555008] = 625 * 1500
@@ -115,6 +126,7 @@ jobs:
           print(f'PASS over-capacity sweep recovered at 1/{slots[19]} of a nominal step', flush=True)
 
           initialize()
+          timing = defaultdict(list)
           elapsed = 0
           for number in range(1, 3201):
               cycle = number % 480
@@ -132,14 +144,26 @@ jobs:
                   tap(648, 200)
               if number % 160 == 0:
                   tap(70 + 184*((number//160) % 3), 438)
+              start = perf_counter_ns()
               frame()
+              timing[slots[22]].append((perf_counter_ns() - start) // 1000)
               check(number)
               elapsed += 256 // slots[19]
               if number % 400 == 0:
                   print(f'PASS {number} consecutive frames, dt 1/{slots[19]}, {words[585014]} regions', flush=True)
+          for mode, samples in sorted(timing.items()):
+              print(f'{width}x{height} ARM64 step and frame mode {mode}: median {median(samples):.0f}µs, p95 {quantiles(samples,n=20)[18]:.0f}µs', flush=True)
           assert words[585015] > 0 and words[585016] > 0
           print(f'Exact simulated duration: {elapsed}/256 nominal steps', flush=True)
           PY
+          (
+            cd "$RUNNER_TEMP/build70"
+            python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/build70.axc" --build 70
+            PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/build70.axc" 32 589283
+          )
+          python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/current.axc" --build "$GITHUB_RUN_NUMBER"
+          PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/current.axc" 64 585019
+
 
   stationary-step:
     runs-on: ubuntu-24.04
@@ -334,7 +358,7 @@ jobs:
           base=root/'core/physics/spatial'
           source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','stationary_adaptive2d.axc','tests/native_stationary_coupled.axc'])
-          backend.BUFFER_WORDS=589283
+          backend.BUFFER_WORDS=585019
           backend.TOUCH_EVENTS=False
           backend.set_frame(160,128)
           try:
@@ -369,7 +393,7 @@ jobs:
       - name: Compile stationary Android library
         run: |
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc --build "$GITHUB_RUN_NUMBER"
-          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 589283 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585019 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - name: Verify the Android library, rigid-body motion, conservation and dashboard
         run: |
@@ -380,7 +404,7 @@ jobs:
           root = Path.cwd()
           sys.path.insert(0, str(root / 'core/native/android'))
           from test_direct import Machine, backend, BASE, UC_HOOK_CODE
-          backend.BUFFER_WORDS = 589283
+          backend.BUFFER_WORDS = 585019
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
@@ -391,7 +415,7 @@ jobs:
           machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x5000000, end=0x5000fff)
 
           def call(name, *args):
-              machine.call('axiom:' + name, *args, limit=500000000)
+              machine.call('axiom:' + name, *args, limit=2000000000)
               assert not machine.fault, (name, machine.logs)
 
           def word(i):
@@ -399,9 +423,9 @@ jobs:
               return struct.unpack('<q', machine.uc.mem_read(addr, 8))[0]
 
           def inventories():
-              water = sum(word(9 + 8*i) for i in range(1536))
-              solid = sum(word(10 + 8*i) for i in range(1536))
-              air = sum(word(8 + 8*i) for i in range(1536)) - water - solid
+              water = sum(word(9 + 8*i) for i in range(6144))
+              solid = sum(word(10 + 8*i) for i in range(6144))
+              air = sum(word(8 + 8*i) for i in range(6144)) - water - solid
               return water, air, solid
 
           def body():
@@ -409,20 +433,20 @@ jobs:
 
           def body_pixel():
               x,y,*_ = body()
-              return 586 + x*300//20000, 30 + y*450//30000
+              return 586 + x*300//40000, 30 + y*450//60000
 
           def momentum():
-              return tuple(sum(word(555008 + 2*i + k) for i in range(1536)) for k in range(2))
+              return tuple(sum(word(555008 + 2*i + k) for i in range(6144)) for k in range(2))
 
           def check_state():
               assert machine.get(20) == 1, (machine.get(21), machine.get(20), body())
-              assert inventories() == (480000, 470000, 10000)
+              assert inventories() == (1920000, 1880000, 40000)
               x,y,_,_,solid,_ = body()
-              assert 1250 <= x <= 18750 and 1250 <= y <= 28750
-              assert solid == (y-938)//625*32+(x-938)//625
-              mask = {solid+32*j+k for j in range(4) for k in range(4)}
+              assert 2500 <= x <= 37500 and 2500 <= y <= 57500
+              assert solid == (y-2188)//625*64+(x-2188)//625
+              mask = {solid+64*j+k for j in range(8) for k in range(8)}
               assert word(4) == solid+1
-              assert {i for i in range(1536) if word(10+8*i)} == mask
+              assert {i for i in range(6144) if word(10+8*i)} == mask
               for i in mask:
                   assert word(10+8*i) == 625 and word(9+8*i) == 0
                   assert word(555008+2*i) == word(555009+2*i) == 0
@@ -445,7 +469,7 @@ jobs:
               call('ui_touch',*body_pixel(),0)
               assert machine.get(23) == 1
               call('ui_touch',x,y,2)
-              assert momentum() == total and inventories() == (480000, 470000, 10000)
+              assert momentum() == total and inventories() == (1920000, 1880000, 40000)
               position = body()
               advance(2)
               assert body()[:5] == position[:5]
@@ -454,31 +478,31 @@ jobs:
 
           call('ui_init')
           initial = body()
-          assert (word(0),word(1),word(2),word(3)) == (1536,2992,32,48)
-          assert all(word(8+8*i) == 625 for i in range(1536))
+          assert (word(0),word(1),word(2),word(3)) == (6144,12128,64,96)
+          assert all(word(8+8*i) == 625 for i in range(6144))
           call('ui_frame')
           check_state()
           assert machine.pixel(*body_pixel()) == (218, 160, 91, 255)
           assert machine.pixel(736,80) != machine.pixel(736,430)
           assert any(machine.pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
           advance(48)
-          assert body()[1] > initial[1]+1750 and body()[3] > 0
-          assert 96 < word(585014) < 1536 and word(585016) > 0
-          assert word(586553) < 0 and word(585017) < 0  # nested top-left leaves
+          assert body()[1] > initial[1]+3500 and body()[3] > 0
+          assert 96 < word(585014) < 6144 and word(585016) > 0
+          assert word(573440) < 0 and word(567296) < 0  # nested top-left leaves
           tap(70+184,438)
           call('ui_frame')
-          assert all(machine.pixel(x,38) != (173,211,219,255) for x in (595,604))
+          assert all(machine.pixel(x,34) != (173,211,219,255) for x in (590,595))
           previous_splits = word(585015)
-          tap(600,42)
+          tap(592,37)
           call('ui_frame')
           check_state()
-          assert word(585015) >= previous_splits+2 and word(586553) >= 0 and word(585017) >= 0
-          assert all(machine.pixel(x,38) == (173,211,219,255) for x in (595,604))
+          assert word(585015) >= previous_splits+2 and word(573440) >= 0 and word(567296) >= 0
+          assert all(machine.pixel(x,34) == (173,211,219,255) for x in (590,595))
           drag(870,465)
           deep = body()
-          assert deep[4] == 1436, deep
+          assert deep[4] == 5688, deep
           advance(64)
-          assert body()[1] < deep[1]-750 and body()[3] < 0
+          assert body()[1] < deep[1]-1500 and body()[3] < 0
 
           tap(736,320)
           call('ui_frame')
@@ -494,8 +518,8 @@ jobs:
           assert len(set(samples)) == 3, samples
           tap(50,490)
           assert body() == initial and machine.get(22) == 2 and machine.get(21) == 0
-          assert word(585014) == 1536 and word(585015) == word(585016) == 0
-          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(1536))
+          assert word(585014) == 6144 and word(585015) == word(585016) == 0
+          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(6144))
           print('PASS exact library: nested split/merge, full-size cube, free fall, buoyant rise, conservation, views and reset')
           PY
       - uses: android-actions/setup-android@v4
@@ -639,10 +663,10 @@ jobs:
           tap(70+184,438)
           grid = (173,211,219)
           wait("merged air tile", lambda im,a,b,x,y: im.getpixel((a+11+184,b+426))==(30,130,165)
-               and all(im.getpixel((a+c,b+38))!=grid for c in (595,604)))
-          tap(600,42)
+               and all(im.getpixel((a+c,b+34))!=grid for c in (590,595)))
+          tap(592,37)
           wait("two successive subdivisions in a disturbed air tile", lambda im,a,b,x,y:
-               all(im.getpixel((a+c,b+38))==grid for c in (595,604)))
+               all(im.getpixel((a+c,b+34))==grid for c in (590,595)))
           for k in (2,0):
               tap(70+184*k,438)
               wait(f"view {k}", lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))

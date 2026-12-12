@@ -8,14 +8,19 @@
 # Pressure and gravity accelerate the swept mass before advection. Integer repair
 # changes transport sweeps but is not treated as physical pressure stress.
 cp_mass(i:I,ra:I,rw:I) = mm_mass(sv_read(i,0)-sv_read(i,2),sv_read(i,1),ra,rw)
-cp_velocity(i:I,k:I,ra:I,rw:I) =
-  stationary_round_product(mm_read(i,k),1,cp_mass(i,ra,rw))
-cp_predict(e:I,ra:I,rw:I,gravity:I,step:I) =
-  i=sv_face(e,0); j=sv_face(e,1); d=gr_direction(e,gr_width(),gr_height()); k=d-1;
+# Every interior cell contributes to two faces per axis. Round each
+# mass-weighted velocity once. Geometry reuses scratch 3/4 after prediction.
+cp_velocities(n:I,ra:I,rw:I) =
+  fold(0,0..n-1,(_,i)->gr_solid(i) ? true -> 0 | false -> (
+    mass=cp_mass(i,ra,rw);
+    a=sv_write(i,3,stationary_round_product(mm_read(i,0),1,mass));
+    sv_write(i,4,stationary_round_product(mm_read(i,1),1,mass))))
+cp_predict(e:I,horizontal:I,gravity:I,step:I) =
+  i=sv_face(e,0); j=sv_face(e,1);
   gr_face_open(e) ? true -> (
-    u=cp_velocity(i,k,ra,rw); v=cp_velocity(j,k,ra,rw);
-    g=k==1 ? true -> gravity | false -> 0;
-    stationary_round_product((u+v)*step+2*g,1,2*step*step)
+    k=e<horizontal ? true -> 3 | false -> 4;
+    g=k==4 ? true -> gravity | false -> 0;
+    stationary_round_product((sv_read(i,k)+sv_read(j,k))*step+2*g,1,2*step*step)
   ) | false -> 0
 # Gauge normalization keeps the stress independent of pressure offset.
 cp_pressure(i:I) = sv_read(i,7)-sv_read(0,7)
@@ -25,9 +30,12 @@ cp_add(i:I,k:I,impulse:I) = sv_write(i,5+k,sv_read(i,5+k)+impulse)
 # proportional to pre-transport density. This shares one face pressure
 # and gives the same gradient divided by density on both sides.
 cp_face_delta(i:I,j:I,ra:I,rw:I,oldwater:Seq[I]) =
-  mi=mm_mass(sv_read(i,0),oldwater[i as N],ra,rw);
-  mj=mm_mass(sv_read(j,0),oldwater[j as N],ra,rw);
-  stationary_round_product(cp_pressure(j)-cp_pressure(i),2*mi,mi+mj)
+  wi=oldwater[i as N]; wj=oldwater[j as N];
+  vi=sv_read(i,0); vj=sv_read(j,0);
+  delta=sv_read(j,7)-sv_read(i,7);
+  vi==vj and (wi==wj or ra==rw) ? true -> delta | false -> (
+    mi=mm_mass(vi,wi,ra,rw); mj=mm_mass(vj,wj,ra,rw);
+    stationary_round_product(delta,2*mi,mi+mj))
 cp_internal(e:I,coef:I,precision:I,ra:I,rw:I,oldwater:Seq[I]) =
   i=sv_face(e,0); j=sv_face(e,1); k=gr_direction(e,gr_width(),gr_height())-1;
   impulse=cp_traction(2*cp_pressure(i)+cp_face_delta(i,j,ra,rw,oldwater),coef,precision);
@@ -134,7 +142,8 @@ cp_step_timed(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I,ste
       cp_layer_rest(ra,rw,gravity,w,h) ? true -> cp_commit_rest() | false -> (
       oldwater=[sv_read(i,1) | i<-0..n-1];
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
-      q=[cp_predict(e,ra,rw,gravity,step) | e<-0..m-1];
+      speed=cp_velocities(n,ra,rw); horizontal=gr_hfaces(w,h);
+      q=[cp_predict(e,horizontal,gravity,step) | e<-0..m-1];
       bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
       bounded ? true -> (
         staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));

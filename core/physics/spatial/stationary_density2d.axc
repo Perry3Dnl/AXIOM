@@ -19,6 +19,15 @@ gd_weight(v:I,amount:I,air:I,water:I,scale:I) =
 gd_face_weight(e:I,air:I,water:I,scale:I) =
   i=sv_face(e,0); j=sv_face(e,1);
   gd_weight(sv_read(i,0),sv_read(i,1)+sv_read(j,1),air,water,scale)
+
+# For a validated uniform ledger, every pure-phase face has the same
+# conductance. Mixed faces still use the exact rounded density ratio.
+gd_uniform_weight(e:I,v:I,air:I,water:I,scale:I,wet:I) =
+  gr_face_open(e) ? true -> (
+    amount=sv_read(sv_face(e,0),1)+sv_read(sv_face(e,1),1);
+    amount==0 or air==water ? true -> scale | false -> (
+      amount==2*v ? true -> wet | false -> gd_weight(v,amount,air,water,scale))
+  ) | false -> 0
 # Status -8: invalid density or insufficient conductance precision.
 gd_step_precise(air:I,water:I,scale:I,direction_scale:I,tolerance:I,budget:I,limit:I,precision:I) =
   n=sv_n(); m=sv_m(); w=gr_width(); h=gr_height();
@@ -26,7 +35,8 @@ gd_step_precise(air:I,water:I,scale:I,direction_scale:I,tolerance:I,budget:I,lim
     v=sv_read(0,0);
     valid=v>0 and v<=1000000000 and gr_solid_valid(w,h,v) and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,1)>=0 and sv_read(i,1)<=v-sv_read(i,2));
     valid ? true -> (
-      weights=[gr_face_open(e) ? true -> gd_face_weight(e,air,water,scale) | false -> 0 | e<-0..m-1];
+      wet=gd_weight(v,2*v,air,water,scale);
+      weights=[gd_uniform_weight(e,v,air,water,scale,wet) | e<-0..m-1];
       fold(true,0..m-1,(ok,e)->ok and (weights[e as N]>0 or not gr_face_open(e))) ? true -> gr_weighted_step_precise(weights,direction_scale,tolerance,budget,limit,precision) | false -> -8
     ) | false -> -8
   ) | false -> -8

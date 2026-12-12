@@ -1,30 +1,34 @@
 # Conservative dyadic material mesh above a stationary pressure stencil.
 # Active leaves own exact phase volume and signed momentum. Every internal
-# node of a dyadic cover uses four words. The total is less than n/3, so
-# 682 records cover the adaptivity workspace (up to 2048 fine cells).
+# node needs four words. Borrow only the unused tail of the momentum arena.
+# On initialization, check that active momentum and the tree both fit.
 sa_regions() = native_load(585014)
 sa_splits() = native_load(585015)
 sa_merges() = native_load(585016)
-sa_outer() = native_load(587746)
+sa_outer() = native_load(585018)
 sa_count(span:I,w:I,h:I) = (w//span)*(h//span)
 sa_first(tile:I,span:I,w:I) = span*(tile//(w//span))*w+span*(tile%(w//span))
 sa_align(cell:I,span:I,w:I) = (cell//w//span)*span*w+(cell%w//span)*span
 sa_child(first:I,k:I,span:I,w:I) = first+(k//span)*w+k%span
+sa_nodes(outer:I,w:I,h:I) = (sv_n()-sa_count(outer,w,h))//3
+sa_base() = mm_slot(sv_n(),0)
 sa_slot(first:I,span:I,w:I) =
   # The geometric sum of finer-level record counts.
   n=sv_n(); half=span//2;
   offset=(n-n//(half*half))//3;
   tile=(first//w//span)*(w//span)+(first%w)//span;
-  585017+4*(offset+tile)
+  sa_base()+4*(offset+tile)
 sa_coarse(slot:I) = native_load(slot)<0
 sa_depth(span:I) = bitlen(span as N)-1
 sa_init(span:I) =
   w=gr_width(); h=gr_height();
-  sv_n()<=2048 and span>=2 and span<=w and span<=h and band(span,span-1)==0 and w%span==0 and h%span==0 ? true -> (
-    parents=(sv_n()-sa_count(span,w,h))//3;
-    tiles=fold(0,0..parents-1,(_,i)->native_store(585017+4*i,0));
+  span>=2 and span<=w and span<=h and band(span,span-1)==0 and w%span==0 and h%span==0 ? true -> (
+    parents=sa_nodes(span,w,h);
+    sa_base()+4*parents<=585008 ? true -> (
+    tiles=fold(0,0..parents-1,(_,i)->native_store(sa_base()+4*i,0));
     a=native_store(585014,sv_n()); b=native_store(585015,0); c=native_store(585016,0);
-    pending=native_store(587745,0); native_store(587746,span)
+    pending=native_store(585017,0); native_store(585018,span)
+    ) | false -> -1
   ) | false -> -1
 
 # Keep the interface and a one-fine-cell margin around the solid resolved.
@@ -38,6 +42,32 @@ sa_pure(i:I,water:I,w:I,h:I) =
 sa_sum(first:I,span:I,axis:I,w:I) =
   fold(0,0..span*span-1,(sum,k)->sum+mm_read(sa_child(first,k,span,w),axis))
 sa_share(total:I,k:I,count:I) = total//count+gr_flag(k<total%count)
+
+# Once transport and body motion commit, the cell scratch is available.
+# Integral sums make each tile's phase and total-momentum checks constant
+# time, including ancestors that overlap the same physical cells.
+sa_integrate(i:I,k:I,w:I,value:I) =
+  left=gr_left(i,w); above=gr_up(i,w);
+  a=left ? true -> sv_read(i-1,k) | false -> 0;
+  b=above ? true -> sv_read(i-w,k) | false -> 0;
+  c=left and above ? true -> sv_read(i-w-1,k) | false -> 0;
+  sv_write(i,k,value+a+b-c)
+sa_integrals(w:I,h:I,radix:I) =
+  v=sv_read(0,0);
+  fold(0,0..sv_n()-1,(_,i)->(
+    water=sv_read(i,1);
+    tag=(water==0 or water==v) and sa_pure(i,water,w,h)
+      ? true -> (water==0 ? true -> 1 | false -> radix) | false -> 0;
+    phase=sa_integrate(i,3,w,tag);
+    px=sa_integrate(i,4,w,mm_read(i,0));
+    sa_integrate(i,5,w,mm_read(i,1))))
+sa_tile_sum(first:I,span:I,w:I,k:I) =
+  side=span-1; last=first+side*(w+1);
+  left=gr_left(first,w); above=gr_up(first,w);
+  a=left ? true -> sv_read(last-span,k) | false -> 0;
+  b=above ? true -> sv_read(last-span*w,k) | false -> 0;
+  c=left and above ? true -> sv_read(first-w-1,k) | false -> 0;
+  sv_read(last,k)-a-b+c
 
 # A split exposes four children, including four already-closed tiles when
 # opening a large parent. Descendants stay closed while their parent owns
@@ -59,12 +89,13 @@ sa_restrict(slot:I,water:I,px:I,py:I) =
   c=native_store(slot+2,px); d=native_store(slot+3,py);
   coarse ? true -> 0 | false -> (
     count=native_store(585014,sa_regions()-3); native_store(585016,sa_merges()+1))
-sa_adapt_tile(first:I,span:I,ra:I,rw:I,w:I,h:I) =
+sa_adapt_tile(first:I,span:I,ra:I,rw:I,w:I) =
   slot=sa_slot(first,span,w); count=span*span;
   v=sv_read(0,0); water=sv_read(first,1);
-  pure=(water==0 or water==v) and fold(true,0..count-1,(ok,k)->ok and sa_pure(sa_child(first,k,span,w),water,w,h));
+  radix=sv_n()+1;
+  pure=(water==0 or water==v) and sa_tile_sum(first,span,w,3)==count*(water==0 ? true -> 1 | false -> radix);
   pure ? true -> (
-    px=sa_sum(first,span,0,w); py=sa_sum(first,span,1,w);
+    px=sa_tile_sum(first,span,w,4); py=sa_tile_sum(first,span,w,5);
     coarse=sa_coarse(slot);
     # Hysteresis in fine-cell velocity lattice units. Only admitted
     # subcell momentum variation is removed; the sum is exact.
@@ -91,12 +122,13 @@ sa_subquiet(first:I,span:I,w:I) =
   half==1 or fold(true,0..3,(ok,k)->ok and sa_coarse(sa_slot(sa_quadrant(first,k,half,w),half,w)))
 sa_adapt(ra:I,rw:I) =
   w=gr_width(); h=gr_height(); outer=sa_outer(); depth=sa_depth(outer);
+  sums=sa_integrals(w,h,sv_n()+1);
   # Reopen top-down so each newly exposed child sees the current field.
   opens=fold(0,1..depth,(_,level)->(
     span=shl(1,(depth+1-level) as N);
     fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
       first=sa_first(tile,span,w);
-      sa_owner(first,outer,w)==span ? true -> sa_adapt_tile(first,span,ra,rw,w,h) | false -> 0))));
+      sa_owner(first,outer,w)==span ? true -> sa_adapt_tile(first,span,ra,rw,w) | false -> 0))));
   # Merge bottom-up, allowing a parent to age once all four children are
   # merged. Hidden descendants cannot change the active-leaf counters.
   joins=fold(0,1..depth,(_,level)->(
@@ -105,9 +137,9 @@ sa_adapt(ra:I,rw:I) =
       first=sa_first(tile,span,w); slot=sa_slot(first,span,w);
       owner=sa_owner(first,outer,w);
       owner<span ? true -> (
-        sa_subquiet(first,span,w) ? true -> sa_adapt_tile(first,span,ra,rw,w,h) | false -> sa_open(slot)
+        sa_subquiet(first,span,w) ? true -> sa_adapt_tile(first,span,ra,rw,w) | false -> sa_open(slot)
       ) | false -> 0))));
-  native_store(587745,1)
+  native_store(585017,1)
 
 # Expand only the active leaves. Child records of a merged ancestor must
 # never overwrite any part of that ancestor's extensive state.
@@ -119,12 +151,12 @@ sa_expand(first:I,span:I,slot:I,w:I) =
     phase=sv_read(i,1)==water ? true -> 0 | false -> sv_write(i,1,water);
     mm_read(i,0)==x and mm_read(i,1)==y ? true -> 0 | false -> mm_set(i,x,y)))
 sa_prepare() =
-  native_load(587745)==1 ? true -> (
+  native_load(585017)==1 ? true -> (
     w=gr_width(); h=gr_height(); outer=sa_outer();
     leaves=fold(0,1..sa_depth(outer),(_,level)->(
       span=shl(1,level as N);
       fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
         first=sa_first(tile,span,w); slot=sa_slot(first,span,w);
         sa_coarse(slot) and sa_owner(first,outer,w)==span ? true -> sa_expand(first,span,slot,w) | false -> 0))));
-    native_store(587745,0)
+    native_store(585017,0)
   ) | false -> 0
