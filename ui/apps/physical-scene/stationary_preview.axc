@@ -2,7 +2,7 @@
 sp_gravity() = 4
 sp_reset() =
   a=gr_init_subdivided(8,12,10000,[i//8>=6 ? true -> 10000 | false -> 0 | i<-0..95]);
-  b=mm_init(); c=so_init_block(134);
+  b=mm_init(); c=so_init_block(134); mesh=sa_init();
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
   h=native_set(28,0); native_set(29,0)
 ui_init() =
@@ -26,9 +26,10 @@ sp_press(x:I,y:I) =
           u=native_set(24,so_get(0)-xx); z=native_set(25,so_get(1)-yy);
           stop=so_clear_momentum(); native_set(23,1)
         ) | false -> (
-          state=native_set(23,0); mass=cp_mass(i,1,800); mm_set(i,mass*18,0-mass*18))
+          state=native_set(23,0); opened=sa_touch(i); mass=cp_mass(i,1,800); mm_set(i,mass*18,0-mass*18))
       ) | false -> native_set(23,0)))
 ui_touch(x:I,y:I,phase:I) =
+  prepared=sa_prepare();
   phase==0 ? true -> sp_press(x,y) | false -> (
     active=native_get(23);
     phase==3 ? true -> native_set(23,0) | false -> (
@@ -39,11 +40,13 @@ ui_touch(x:I,y:I,phase:I) =
         phase==1 ? true -> native_set(23,0) | false -> 0)))
 
 sp_step() =
+  prepared=sa_prepare();
   body=native_get(23)==1 ? true -> (
     hold=so_set(5,so_submerged()); 1
   ) | false -> so_advance(1,800,sp_gravity());
   resting=cp_layer_rest(1,800,sp_gravity(),gr_width(),gr_height());
   s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,2,220]],96,4096) | false -> body;
+  updated=s==1 ? true -> sa_adapt(1,800) | false -> 0;
   a=native_set(20,s); b=native_set(29,gr_flag(s==1 and not resting)); s
 sp_draw_solid() =
   x=sp_body_x()-18; y=sp_body_y()-18;
@@ -97,12 +100,24 @@ sp_tile(i:I,mode:I,rowbase:I) =
       dy=not xaxis and side>0 ? true -> hh-sy | false -> 0;
       a=native_fill(x+dx,y+dy,xaxis ? true -> sx | false -> ww,xaxis ? true -> hh | false -> sy,sr_rgb(18,135,193));
       b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))))
+sp_parent_tile(parent:I,w:I,h:I) =
+  i=sa_first(parent,w); col=i%w; row=i//w;
+  x=586+col*300//w; y=30+row*450//h;
+  ww=(col+2)*300//w-col*300//w; hh=(row+2)*450//h-row*450//h;
+  fill=sa_read(parent,1)>0 ? true -> sr_rgb(18,135,193) | false -> sr_rgb(147,191,207);
+  a=native_fill(x,y,ww,hh,fill);
+  b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))
+sp_droplets(w:I,h:I) =
+  fold(0,0..sa_count()-1,(_,parent)->(
+    sa_coarse(parent) and native_get(20)==1 ? true -> sp_parent_tile(parent,w,h)
+    | false -> fold(0,0..3,(_,k)->sp_tile(sa_child(parent,k,w),1,0))))
 sp_scene(mode:I) =
   mode==0 ? true -> sr_draw(586,30,300,450) | false -> (
     w=gr_width(); h=gr_height(); air=native_fill(586,30,300,450,sr_rgb(147,191,207));
-    fold(0,0..h-1,(_,row)->(
-      rowbase=mode==2 and native_get(29)==1 ? true -> sp_row_mean(row,w) | false -> 0;
-      fold(0,0..w-1,(_,col)->sp_tile(row*w+col,mode,rowbase)))))
+    mode==1 ? true -> sp_droplets(w,h) | false -> (
+      fold(0,0..h-1,(_,row)->(
+        rowbase=native_get(29)==1 ? true -> sp_row_mean(row,w) | false -> 0;
+        fold(0,0..w-1,(_,col)->sp_tile(row*w+col,2,rowbase))))))
 sp_label(codes:Seq[I],x:I,y:I) =
   fold(0,0..len(codes)-1,(_,i)->letter(codes[i as N],x+12*i,y,2,4294967295))
 sp_number(value:I,x:I,y:I) =
@@ -124,8 +139,8 @@ sp_controls(mode:I) =
 sp_dashboard(status:I,solve:I,draw:I) =
   n=sv_n(); w=gr_width(); h=gr_height();
   a=sp_stats([v | v<-[66,85,73,76,68]],sp_build(),12);
-  b=sp_stats([v | v<-[67,69,76,76,83]],n,39);
-  c=sp_stats([v | v<-[67,65,80]],sv_cap(),66);
+  b=sp_stats([v | v<-[82,69,71,73,79,78,83]],sa_regions(),39);
+  c=sp_stats([v | v<-[71,82,73,68,32,67,65,80]],n,66);
   d=sp_stats([v | v<-[83,79,76,86,69,32,85,83]],solve,93);
   e=sp_stats([v | v<-[68,82,65,87,32,85,83]],draw,120);
   f=sp_stats([v | v<-[70,80,83]],native_get(13),147);
@@ -138,6 +153,10 @@ sp_dashboard(status:I,solve:I,draw:I) =
   q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//so_size(),336);
   z=sp_stats([v | v<-[83,84,69,80]],native_get(21),363);
   s=sp_stats([v | v<-[83,84,65,84,85,83]],status,390);
+  split_label=sp_label([v | v<-[83,80,76,73,84,83]],390,93);
+  split_value=sp_number(sa_splits(),420,120);
+  merge_label=sp_label([v | v<-[77,69,82,71,69,83]],390,147);
+  merge_value=sp_number(sa_merges(),420,174);
   native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))
 ui_frame() =
   started=native_us(); s=sp_step(); solved=native_us();

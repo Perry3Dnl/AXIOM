@@ -87,6 +87,24 @@ cp_fixture_refined_cube() =
   next=cp_step_precise(1,800,800,3,[v | v<-[16,1,160]],32,4096);
   a==1 and placed==1 and valid and traveled==1 and closed and flow==1 and warm and next==1 and
     sv_total_water()==6000 and sv_total_air()==2000 and so_body_mass()==350000 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube())
+# Restriction and prolongation conserve signed momentum, even when
+# fewer than four quanta remain. A disturbance reopens its own parent.
+cp_fixture_adaptation() =
+  a=gr_init(4,4,250,[0 as I | i<-0..15]);
+  b=mm_init(); fresh=sa_init(); kick=mm_set(0,-9,11);
+  quiet=fold(0,0..11,(_,i)->sa_adapt(1,800));
+  merged=sa_regions()==4 and sa_merges()==4 and sa_read(0,2)==-9 and sa_read(0,3)==11;
+  expanded=sa_prepare();
+  shares=mm_read(0,0)==-2 and mm_read(5,0)==-3 and mm_read(0,1)==3 and mm_read(5,1)==2;
+  reopened=sa_touch(0);
+  disturbed=mm_set(0,2500,0);
+  busy=fold(0,0..15,(_,i)->(advance=sa_adapt(1,800); sa_prepare()));
+  stayed=not sa_coarse(0) and sa_regions()==7 and sa_splits()==1;
+  clear=fold(0,0..3,(_,i)->mm_set(sa_child(0,i,4),0,0));
+  restored=fold(0,0..11,(_,i)->(advance=sa_adapt(1,800); sa_prepare()));
+  interface=sv_write(0,1,1); marked=sa_adapt(1,800);
+  a==1 and merged and shares and stayed and sa_merges()==5 and not sa_coarse(0) and
+    sv_total_water()==1 and sv_total_air()==3999 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

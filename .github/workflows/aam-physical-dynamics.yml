@@ -233,8 +233,8 @@ jobs:
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
           source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
-          source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','tests/native_stationary_coupled.axc'])
-          backend.BUFFER_WORDS=585014
+          source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','stationary_adaptive2d.axc','tests/native_stationary_coupled.axc'])
+          backend.BUFFER_WORDS=585402
           backend.TOUCH_EVENTS=False
           backend.set_frame(160,128)
           try:
@@ -269,7 +269,7 @@ jobs:
       - name: Compile stationary Android library
         run: |
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc --build "$GITHUB_RUN_NUMBER"
-          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585014 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585402 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - name: Verify the Android library, rigid-body motion, conservation and dashboard
         run: |
@@ -280,7 +280,7 @@ jobs:
           root = Path.cwd()
           sys.path.insert(0, str(root / 'core/native/android'))
           from test_direct import Machine, backend, BASE, UC_HOOK_CODE
-          backend.BUFFER_WORDS = 585014
+          backend.BUFFER_WORDS = 585402
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
@@ -363,6 +363,17 @@ jobs:
           assert any(machine.pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
           advance(48)
           assert body()[1] > initial[1]+3500 and body()[3] > 0
+          assert 96 < word(585014) < 384 and word(585016) > 0
+          assert word(585017) < 0  # top-left parent before a tap
+          tap(70+184,438)
+          call('ui_frame')
+          assert machine.pixel(604,38) != (173,211,219,255)
+          previous_splits = word(585015)
+          tap(600,60)
+          call('ui_frame')
+          check_state()
+          assert word(585015) > previous_splits and word(585017) >= 0
+          assert machine.pixel(604,38) == (173,211,219,255)
           drag(870,465)
           deep = body()
           assert deep[4] == 366, deep
@@ -380,16 +391,12 @@ jobs:
               assert machine.get(22) == k
               assert machine.pixel(11+184*k,426) == (30,130,165,255)
               samples.append(machine.pixel(631,334))
-              if k == 1:
-                  grid = (173,211,219,255)
-                  for row_y in (82,420):
-                      assert machine.pixel(604,row_y) == grid
-                      assert machine.pixel(605,row_y) != grid
           assert len(set(samples)) == 3, samples
           tap(50,490)
           assert body() == initial and machine.get(22) == 2 and machine.get(21) == 0
+          assert word(585014) == 384 and word(585015) == word(585016) == 0
           assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(384))
-          print('PASS exact library: 384 refined cells, full-size cube, fall, buoyant rise, conserved material, three views and reset')
+          print('PASS exact library: adaptive split/merge, full-size cube, free fall, buoyant rise, conservation, views and reset')
           PY
       - uses: android-actions/setup-android@v4
         with:
@@ -512,7 +519,13 @@ jobs:
           wait("free fall", lambda im,ox,oy,x,y: y>=start_y+17)
           tap(736,322)
           wait("water tap", lambda im,*_: (255,244,183) in set(im.getdata()))
-          for k in (1,2,0):
+          tap(70+184,438)
+          grid = (173,211,219)
+          wait("merged air tile", lambda im,a,b,x,y: im.getpixel((a+11+184,b+426))==(30,130,165)
+               and im.getpixel((a+604,b+38))!=grid)
+          tap(600,60)
+          wait("split air tile", lambda im,a,b,x,y: im.getpixel((a+604,b+38))==grid)
+          for k in (2,0):
               tap(70+184*k,438)
               wait(f"view {k}", lambda im,a,b,x,y: im.getpixel((a+11+184*k,b+426))==(30,130,165))
           _,_,x,y = wait("cube near the waterline", lambda im,a,b,x,y: 238<=y<=274)

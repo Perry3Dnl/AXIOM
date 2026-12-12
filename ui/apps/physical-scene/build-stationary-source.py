@@ -8,7 +8,7 @@ NAMES = (
     "stationary_transport2d.axc", "stationary_geometry2d.axc",
     "stationary_step2d.axc", "stationary_grid2d.axc", "stationary_density2d.axc",
     "stationary_momentum2d.axc", "stationary_coupled2d.axc",
-    "stationary_render2d.axc", "stationary_solid2d.axc",
+    "stationary_render2d.axc", "stationary_solid2d.axc", "stationary_adaptive2d.axc",
 )
 
 def source(build: int = 0) -> str:
