@@ -43,8 +43,7 @@ ui_touch(x:I,y:I,phase:I) =
 sp_step() =
   prepared=sa_prepare();
   last=native_get(19);
-  recovery=native_get(16)==(-7) ? true -> 4 | false -> 16;
-  start=last>1 and native_get(21)%recovery==0 ? true -> last//2 | false -> last;
+  start=last>1 and native_get(21)%16==0 ? true -> last//2 | false -> last;
   # Rejected candidates leave water, face sweeps, body and momentum intact.
   # Retry with a shorter interval and advance the cube only once, on commit.
   best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start);
@@ -88,7 +87,7 @@ sp_hydro(row:I) =
 sp_pressure(i:I) =
   w=gr_width();
   step=native_get(19);
-  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step//4 | false -> sp_hydro(i//w)//4
+  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step//4 | false -> sp_hydro(i//w)//4
 sp_row_mean(row:I,w:I) =
   total=fold(0,0..w-1,(sum,x)->(
     i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));

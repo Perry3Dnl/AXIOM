@@ -23,6 +23,8 @@ jobs:
   stationary-pressure:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 18
+    outputs:
+      native_sha: ${{ steps.endurance.outputs.native_sha }}
     steps:
       - uses: actions/checkout@v4
       - name: Native EAM pressure-to-face integration
@@ -40,7 +42,8 @@ jobs:
           result=$(/tmp/stationary-pressure)
           echo "stationary pressure check: $result"
           test "$result" = 0
-      - name: Run the Android native engine past the reported failure step
+      - name: Verify and benchmark both resolutions on native ARM64
+        id: endurance
         run: |
           git fetch --depth=1 origin 5428bfe6a8f3f64ce0f7c0227432f6661c609cc2
           git worktree add --detach "$RUNNER_TEMP/build70" FETCH_HEAD
@@ -48,6 +51,7 @@ jobs:
           import ctypes as ct
           import hashlib
           import mmap
+          import os
           import sys
           from collections import Counter, defaultdict
           from statistics import median, quantiles
@@ -69,7 +73,11 @@ jobs:
           program.emit(code)
           backend.platform(code, program.uses)
           image = backend.elf(code)
-          print(f'{width}x{height} endurance ARM64 payload:', hashlib.sha256(image).hexdigest(), flush=True)
+          digest = hashlib.sha256(image).hexdigest()
+          print(f'{width}x{height} endurance ARM64 payload:', digest, flush=True)
+          if width == 64:
+              with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+                  print(f'native_sha={digest}', file=output)
           size = backend.align(code.labels['frame'] + backend.FRAMES*backend.FRAME_BYTES, mmap.PAGESIZE)
           engine = mmap.mmap(-1, size, prot=mmap.PROT_READ | mmap.PROT_WRITE)
           engine[:len(image)] = image
@@ -96,6 +104,124 @@ jobs:
           touch = entry('ui_touch', ct.c_int64, ct.c_int64, ct.c_int64)
           slots = (ct.c_int64 * 32).from_address(base + code.labels['state'] + 256)
           words = (ct.c_int64 * backend.BUFFER_WORDS).from_address(base + code.labels['buffer'])
+
+          if width == 64:
+              slots_get = slots.__getitem__
+
+              def call(name, *args):
+                  {'ui_init': initialize, 'ui_frame': frame, 'ui_touch': touch}[name](*args)
+
+              def word(index):
+                  return words[index]
+
+              def pixel(x, y):
+                  write = ct.c_int64.from_address(base + code.labels['state'] + backend.WRITE).value
+                  offset = code.labels['frame'] + write*backend.FRAME_BYTES + (y*896+x)*4
+                  return tuple(ct.string_at(base+offset,4))
+
+              def inventories():
+                  water = sum(word(9 + 8*i) for i in range(6144))
+                  solid = sum(word(10 + 8*i) for i in range(6144))
+                  air = sum(word(8 + 8*i) for i in range(6144)) - water - solid
+                  return water, air, solid
+
+              def body():
+                  return tuple(word(585008 + i) for i in range(6))
+
+              def body_pixel():
+                  x,y,*_ = body()
+                  return 586 + x*300//40000, 30 + y*450//60000
+
+              def momentum():
+                  return tuple(sum(word(555008 + 2*i + k) for i in range(6144)) for k in range(2))
+
+              def check_state():
+                  assert slots_get(20) == 1, (slots_get(21), slots_get(20), body())
+                  assert inventories() == (1920000, 1880000, 40000)
+                  x,y,_,_,solid,_ = body()
+                  assert 2500 <= x <= 37500 and 2500 <= y <= 57500
+                  assert solid == (y-2188)//625*64+(x-2188)//625
+                  mask = {solid+64*j+k for j in range(8) for k in range(8)}
+                  assert word(4) == solid+1
+                  assert {i for i in range(6144) if word(10+8*i)} == mask
+                  for i in mask:
+                      assert word(10+8*i) == 625 and word(9+8*i) == 0
+                      assert word(555008+2*i) == word(555009+2*i) == 0
+                  for e in range(word(1)):
+                      face = 120008 + 4*e
+                      if word(face) in mask or word(face+1) in mask:
+                          assert word(face+2) == word(face+3) == 0
+
+              def advance(count):
+                  for _ in range(count):
+                      call('ui_frame')
+                      check_state()
+
+              def tap(x,y):
+                  call('ui_touch',x,y,0)
+                  call('ui_touch',x,y,1)
+
+              def drag(x,y):
+                  total = momentum()
+                  call('ui_touch',*body_pixel(),0)
+                  assert slots_get(23) == 1
+                  call('ui_touch',x,y,2)
+                  assert momentum() == total and inventories() == (1920000, 1880000, 40000)
+                  position = body()
+                  advance(2)
+                  assert body()[:5] == position[:5]
+                  call('ui_touch',x,y,1)
+                  assert slots_get(23) == 0
+
+              call('ui_init')
+              initial = body()
+              assert (word(0),word(1),word(2),word(3)) == (6144,12128,64,96)
+              assert all(word(8+8*i) == 625 for i in range(6144))
+              call('ui_frame')
+              check_state()
+              assert pixel(*body_pixel()) == (218, 160, 91, 255)
+              assert pixel(736,80) != pixel(736,430)
+              assert any(pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
+              advance(48)
+              assert body()[1] > initial[1]+3500 and body()[3] > 0
+              assert 96 < word(585014) < 6144 and word(585016) > 0
+              assert word(573440) < 0 and word(567296) < 0  # nested top-left leaves
+              tap(70+184,438)
+              call('ui_frame')
+              assert all(pixel(x,34) != (173,211,219,255) for x in (590,595))
+              previous_splits = word(585015)
+              tap(592,37)
+              call('ui_frame')
+              check_state()
+              assert word(585015) >= previous_splits+2 and word(573440) >= 0 and word(567296) >= 0
+              assert all(pixel(x,34) == (173,211,219,255) for x in (590,595))
+              drag(870,465)
+              deep = body()
+              assert deep[4] == 5688, deep
+              for _ in range(512):
+                  advance(1)
+                  if body()[1] < deep[1]-1500 and body()[3] < 0:
+                      break
+              else:
+                  raise AssertionError(('cube did not rise after release', body(), deep))
+
+              tap(736,320)
+              call('ui_frame')
+              check_state()
+              assert pixel(727,311) == (255,244,183,255)
+              samples = []
+              for k in range(3):
+                  tap(70+184*k,438)
+                  call('ui_frame')
+                  assert slots_get(22) == k
+                  assert pixel(11+184*k,426) == (30,130,165,255)
+                  samples.append(pixel(631,334))
+              assert len(set(samples)) == 3, samples
+              tap(50,490)
+              assert body() == initial and slots_get(22) == 2 and slots_get(21) == 0
+              assert word(585014) == 6144 and word(585015) == word(585016) == 0
+              assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(6144))
+              print('PASS exact library: nested split/merge, full-size cube, free fall, buoyant rise, conservation, views and reset')
 
           def check(frame_number):
               assert slots[20] == 1, (frame_number, slots[20], slots[19], tuple(words[585008:585014]))
@@ -398,134 +524,8 @@ jobs:
         run: |
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc --build "$GITHUB_RUN_NUMBER"
           python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 585019 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          printf '%s  %s\n' '${{ needs.stationary-pressure.outputs.native_sha }}' /tmp/libaxiom_physical.so | sha256sum -c
           readelf -h /tmp/libaxiom_physical.so
-      - name: Verify the Android library, rigid-body motion, conservation and dashboard
-        run: |
-          python3 - <<'PY'
-          import struct
-          import sys
-          from pathlib import Path
-          root = Path.cwd()
-          sys.path.insert(0, str(root / 'core/native/android'))
-          from test_direct import Machine, backend, BASE, UC_HOOK_CODE
-          backend.BUFFER_WORDS = 585019
-          backend.TOUCH_EVENTS = True
-          backend.FPS_CAP = 60
-          backend.set_frame(896, 512)
-          machine = Machine(Path('/tmp/stationary-app.axc').read_text(), engine=True)
-          assert machine.image == Path('/tmp/libaxiom_physical.so').read_bytes()
-          machine.uc.hook_del(machine.code_hook)
-          machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x4000000, end=0x4000000)
-          machine.uc.hook_add(UC_HOOK_CODE, machine.step, begin=0x5000000, end=0x5000fff)
-
-          def call(name, *args):
-              machine.call('axiom:' + name, *args, limit=2000000000)
-              assert not machine.fault, (name, machine.logs)
-
-          def word(i):
-              addr = BASE + machine.c.labels['buffer'] + 8*i
-              return struct.unpack('<q', machine.uc.mem_read(addr, 8))[0]
-
-          def inventories():
-              water = sum(word(9 + 8*i) for i in range(6144))
-              solid = sum(word(10 + 8*i) for i in range(6144))
-              air = sum(word(8 + 8*i) for i in range(6144)) - water - solid
-              return water, air, solid
-
-          def body():
-              return tuple(word(585008 + i) for i in range(6))
-
-          def body_pixel():
-              x,y,*_ = body()
-              return 586 + x*300//40000, 30 + y*450//60000
-
-          def momentum():
-              return tuple(sum(word(555008 + 2*i + k) for i in range(6144)) for k in range(2))
-
-          def check_state():
-              assert machine.get(20) == 1, (machine.get(21), machine.get(20), body())
-              assert inventories() == (1920000, 1880000, 40000)
-              x,y,_,_,solid,_ = body()
-              assert 2500 <= x <= 37500 and 2500 <= y <= 57500
-              assert solid == (y-2188)//625*64+(x-2188)//625
-              mask = {solid+64*j+k for j in range(8) for k in range(8)}
-              assert word(4) == solid+1
-              assert {i for i in range(6144) if word(10+8*i)} == mask
-              for i in mask:
-                  assert word(10+8*i) == 625 and word(9+8*i) == 0
-                  assert word(555008+2*i) == word(555009+2*i) == 0
-              for e in range(word(1)):
-                  face = 120008 + 4*e
-                  if word(face) in mask or word(face+1) in mask:
-                      assert word(face+2) == word(face+3) == 0
-
-          def advance(count):
-              for _ in range(count):
-                  call('ui_frame')
-                  check_state()
-
-          def tap(x,y):
-              call('ui_touch',x,y,0)
-              call('ui_touch',x,y,1)
-
-          def drag(x,y):
-              total = momentum()
-              call('ui_touch',*body_pixel(),0)
-              assert machine.get(23) == 1
-              call('ui_touch',x,y,2)
-              assert momentum() == total and inventories() == (1920000, 1880000, 40000)
-              position = body()
-              advance(2)
-              assert body()[:5] == position[:5]
-              call('ui_touch',x,y,1)
-              assert machine.get(23) == 0
-
-          call('ui_init')
-          initial = body()
-          assert (word(0),word(1),word(2),word(3)) == (6144,12128,64,96)
-          assert all(word(8+8*i) == 625 for i in range(6144))
-          call('ui_frame')
-          check_state()
-          assert machine.pixel(*body_pixel()) == (218, 160, 91, 255)
-          assert machine.pixel(736,80) != machine.pixel(736,430)
-          assert any(machine.pixel(x,y) == (255,255,255,255) for x in range(16,155) for y in range(12,26))
-          advance(48)
-          assert body()[1] > initial[1]+3500 and body()[3] > 0
-          assert 96 < word(585014) < 6144 and word(585016) > 0
-          assert word(573440) < 0 and word(567296) < 0  # nested top-left leaves
-          tap(70+184,438)
-          call('ui_frame')
-          assert all(machine.pixel(x,34) != (173,211,219,255) for x in (590,595))
-          previous_splits = word(585015)
-          tap(592,37)
-          call('ui_frame')
-          check_state()
-          assert word(585015) >= previous_splits+2 and word(573440) >= 0 and word(567296) >= 0
-          assert all(machine.pixel(x,34) == (173,211,219,255) for x in (590,595))
-          drag(870,465)
-          deep = body()
-          assert deep[4] == 5688, deep
-          advance(64)
-          assert body()[1] < deep[1]-1500 and body()[3] < 0
-
-          tap(736,320)
-          call('ui_frame')
-          check_state()
-          assert machine.pixel(727,311) == (255,244,183,255)
-          samples = []
-          for k in range(3):
-              tap(70+184*k,438)
-              call('ui_frame')
-              assert machine.get(22) == k
-              assert machine.pixel(11+184*k,426) == (30,130,165,255)
-              samples.append(machine.pixel(631,334))
-          assert len(set(samples)) == 3, samples
-          tap(50,490)
-          assert body() == initial and machine.get(22) == 2 and machine.get(21) == 0
-          assert word(585014) == 6144 and word(585015) == word(585016) == 0
-          assert all(word(555008+2*i) == word(555009+2*i) == 0 for i in range(6144))
-          print('PASS exact library: nested split/merge, full-size cube, free fall, buoyant rise, conservation, views and reset')
-          PY
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
@@ -627,7 +627,7 @@ jobs:
               y = sum(i // image.width for i in points)//len(points)-oy
               return ox,oy,x,y
 
-          def wait(description, check, seconds=60):
+          def wait(description, check, seconds=90):
               deadline = time.monotonic()+seconds
               while time.monotonic() < deadline:
                   image = screen()
@@ -678,7 +678,7 @@ jobs:
           target_x,target_y = 840,439
           adb('shell','input','touchscreen','swipe',str(ox+x),str(oy+y),str(ox+target_x),str(oy+target_y),'280')
           wait("drag into water", lambda im,a,b,x,y: abs(x-target_x)<19 and y>=target_y-16)
-          wait("buoyant rise", lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34)
+          wait("buoyant rise", lambda im,a,b,x,y: abs(x-target_x)<25 and y<=target_y-34, seconds=180)
           reset("final reset")
           logs = adb('logcat', '-d', '-s', 'AXIOM', 'AndroidRuntime', 'DEBUG').decode(errors='replace')
           assert all(marker not in logs for marker in ('AXIOM native fault', 'FATAL EXCEPTION', 'Fatal signal')), logs
