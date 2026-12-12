@@ -4,7 +4,8 @@ sp_reset() =
   a=gr_init(64,96,625,[i//64>=48 ? true -> 625 | false -> 0 | i<-0..6143]);
   b=mm_init(); c=so_init_square(2072,8); mesh=sa_init(32);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
-  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0); native_set(19,1)
+  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0);
+  attempts=native_set(15,0); rejected=native_set(16,0); native_set(19,1)
 ui_init() =
   view=native_set(22,0); sp_reset()
 
@@ -42,10 +43,13 @@ ui_touch(x:I,y:I,phase:I) =
 sp_step() =
   prepared=sa_prepare();
   last=native_get(19);
-  start=last>1 and native_get(21)%16==0 ? true -> last//2 | false -> last;
+  recovery=native_get(16)==(-7) ? true -> 4 | false -> 16;
+  start=last>1 and native_get(21)%recovery==0 ? true -> last//2 | false -> last;
   # Rejected candidates leave water, face sweeps, body and momentum intact.
   # Retry with a shorter interval and advance the cube only once, on commit.
   best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start);
+  attempts=native_set(15,best.trials-1);
+  prior=best.rejected!=0 ? true -> native_set(16,best.rejected) | false -> 0;
   best.status==1 ? true -> (
     solved=native_load(5)==4096;
     held=native_get(23)==1;
@@ -202,6 +206,8 @@ sp_dashboard(status:I,solve:I,draw:I) =
   merge_value=sp_number(sa_merges(),420,174);
   duration_label=sp_label([v | v<-[68,84,32,68,73,86]],390,201);
   duration_value=sp_number(native_get(19),420,228);
+  retry_label=sp_label([v | v<-[82,69,84,82,73,69,83]],390,255);
+  retry_value=sp_number(native_get(15),420,282);
   native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))
 ui_frame() =
   started=native_us(); s=sp_step(); solved=native_us();

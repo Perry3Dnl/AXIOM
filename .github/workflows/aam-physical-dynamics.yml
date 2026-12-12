@@ -49,7 +49,7 @@ jobs:
           import hashlib
           import mmap
           import sys
-          from collections import defaultdict
+          from collections import Counter, defaultdict
           from statistics import median, quantiles
           from time import perf_counter_ns
           from pathlib import Path
@@ -127,6 +127,7 @@ jobs:
 
           initialize()
           timing = defaultdict(list)
+          rejections = Counter()
           elapsed = 0
           for number in range(1, 3201):
               cycle = number % 480
@@ -148,12 +149,15 @@ jobs:
               frame()
               timing[slots[22]].append((perf_counter_ns() - start) // 1000)
               check(number)
+              if slots[15] > 0:
+                  rejections[slots[16]] += 1
               elapsed += 256 // slots[19]
               if number % 400 == 0:
                   print(f'PASS {number} consecutive frames, dt 1/{slots[19]}, {words[585014]} regions', flush=True)
           for mode, samples in sorted(timing.items()):
               print(f'{width}x{height} ARM64 step and frame mode {mode}: median {median(samples):.0f}µs, p95 {quantiles(samples,n=20)[18]:.0f}µs', flush=True)
           assert words[585015] > 0 and words[585016] > 0
+          print(f'Last rejection in frames requiring a retry: {dict(rejections)}', flush=True)
           print(f'Exact simulated duration: {elapsed}/256 nominal steps', flush=True)
           PY
           (

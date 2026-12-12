@@ -59,14 +59,17 @@ sp_validate(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],allow_closed
       valid and q>=off[j as N] and q<off[(j+1) as N] and js[q as N]==i and rev[q as N]==k and ws[q as N]==ws[k as N]
     ) | false -> false)))
 
+sp_row(i:I,off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],xs:Seq[I]) : I !Range !Oob =
+  center=xs[i as N];
+  fold(anchor[i as N]*center,off[i as N]..off[(i+1) as N]-1,
+    (s,k)->s+ws[k as N]*(center-xs[js[k as N] as N]))
 sp_apply(off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
-  [fold(anchor[i as N]*xs[i as N],off[i as N]..off[(i+1) as N]-1,(s,k)->s+ws[k as N]*(xs[i as N]-xs[js[k as N] as N])) | i<-0..len(xs)-1]
+  [sp_row(i,off,js,ws,anchor,xs) | i<-0..len(xs)-1]
 export sparse_graph_apply(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
   need len(anchor)==len(xs) and sp_validate(off,js,ws,rev,anchor,false) !Range;
   sp_apply(off,js,ws,anchor,xs)
 sp_residual(off:Seq[I],js:Seq[I],ws:Seq[I],anchor:Seq[I],rhs:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob =
-  ax=sp_apply(off,js,ws,anchor,xs);
-  [rhs[i as N]-ax[i as N] | i<-0..len(xs)-1]
+  [rhs[i as N]-sp_row(i,off,js,ws,anchor,xs) | i<-0..len(xs)-1]
 sp_precondition(rs:Seq[I],diag:Seq[I],scale:I) : Seq[I] !Range !Oob !Div0 =
   [rounded_product_quotient(rs[i as N],scale,diag[i as N]) | i<-0..len(rs)-1]
 
@@ -93,11 +96,12 @@ sp_solve(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],anchor:Seq[I],rhs:Seq[I],init
     den<=0 or s.rz<=0 ? true -> (
       {x:[v | v<-s.x],res:[v | v<-s.res],pre:[v | v<-s.pre],dir:[v | v<-pp],rz:s.rz,err:s.err,count:s.count,stop:1 as I}
     ) | false -> (
-      step=[rounded_product_quotient(pp[i as N],s.rz,den) | i<-0..n-1];
-      sp_max(step)==0 ? true -> (
+      # For a positive scalar, the largest-magnitude direction determines
+      # whether every rounded update is zero. Fuse the successful update.
+      rounded_product_quotient(sp_max(pp),s.rz,den)==0 ? true -> (
         {x:[v | v<-s.x],res:[v | v<-s.res],pre:[v | v<-s.pre],dir:[v | v<-pp],rz:s.rz,err:s.err,count:s.count,stop:1 as I}
       ) | false -> (
-        xx=[s.x[i as N]+step[i as N] | i<-0..n-1];
+        xx=[s.x[i as N]+rounded_product_quotient(pp[i as N],s.rz,den) | i<-0..n-1];
         nextres=sp_residual(off,js,ws,anchor,rhs,xx);
         nextpre=sp_precondition(nextres,diag,scale);
         nextdot=sp_dot(nextres,nextpre);
