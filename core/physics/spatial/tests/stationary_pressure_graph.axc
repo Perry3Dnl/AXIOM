@@ -1,4 +1,4 @@
-use "../stationary_pressure_graph.axc" (stationary_pressure_project)
+use "../stationary_pressure_graph.axc" (stationary_pressure_project, stationary_round_product)
 
 # A four-cell ring. A single predicted face sweep projects to the unique
 # uniform circulation. The two orientations of each edge share one flux.
@@ -19,4 +19,11 @@ check_stationary_pressure() =
   got[0]==0 and err==got[2] and err<=2 and near and quiet[0]==0 and quiet[1]==0 and
     fold(true,3..6,(ok,j)->ok and quiet[j as N]==9) and rejected[0]==1 and rejected[3]==800 and rejected[4]==0 ? true -> 0 | false -> 1
 
-main = >Out enc(Dec,check_stationary_pressure())
+check_rounding() =
+  small=stationary_round_product(3037000499,3037000499,7);
+  wide=stationary_round_product(-3037000500,3037000500,7);
+  tie=stationary_round_product(-27,1,2);
+  small==1317624575846607000 and wide==(-1317624576714321429) and tie==(-14) ? true -> 0 | false -> 1
+
+check_all() = check_stationary_pressure()+check_rounding()
+main = >Out enc(Dec,check_all())

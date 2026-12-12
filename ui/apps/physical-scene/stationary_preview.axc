@@ -45,7 +45,9 @@ sp_step() =
     hold=so_set(5,so_submerged()); 1
   ) | false -> so_advance(1,800,sp_gravity());
   resting=cp_layer_rest(1,800,sp_gravity(),gr_width(),gr_height());
-  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,2,220]],96,4096) | false -> body;
+  # Pressure may leave a residual of four swept-volume units on this
+  # 625-unit stencil. Transport still requires exact circulation repair.
+  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,4,270]],96,4096) | false -> body;
   updated=s==1 ? true -> sa_adapt(1,800) | false -> 0;
   a=native_set(20,s); b=native_set(29,gr_flag(s==1 and not resting)); s
 sp_draw_solid() =

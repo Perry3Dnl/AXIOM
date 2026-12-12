@@ -377,7 +377,7 @@ jobs:
           drag(870,465)
           deep = body()
           assert deep[4] == 1436, deep
-          advance(40)
+          advance(64)
           assert body()[1] < deep[1]-750 and body()[3] < 0
 
           tap(736,320)

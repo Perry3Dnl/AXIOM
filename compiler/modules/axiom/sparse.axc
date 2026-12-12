@@ -20,9 +20,9 @@ export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
   aa==0 or bb==0 ? true -> 0 | false -> (
     lo=aa<bb ? true -> aa | false -> bb;
     hi=aa<bb ? true -> bb | false -> aa;
-    # Cheap direct path if the full product is bounded by the divisor.
-    # Otherwise quotient/remainder digit accumulation.
-    mag=lo<=d//hi ? true -> sp_round(lo*hi,d) | false -> (
+    # Use a direct product when it fits the small integer realization or
+    # is bounded by the divisor. Larger products use exact digit accumulation.
+    mag=(lo<=9223372036854775807//hi or lo<=d//hi) ? true -> sp_round(lo*hi,d) | false -> (
       whole=hi//d; rem=hi%d;
       width=bitlen(lo as N);
       st=fold({q:0 as I,r:0 as I},0..width-1,(s,k)->(
