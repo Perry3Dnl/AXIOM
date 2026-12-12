@@ -12,22 +12,22 @@ initial scene while keeping the selected view.
   lower pressure, and red is higher.
 
 The dashboard reports active regions, total splits and merges, the fine-grid
-capacity, solver and drawing
-times, FPS, conserved phase volumes, pressure, cube velocity and submerged
+capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
 percentage, simulation step, and solver status. Pressure and velocity are
 reported in simulation lattice units. Timings are measured in microseconds.
 
-The material mesh can merge four neighboring siblings into one parent
-after 12 quiet accepted steps. Interfaces, nearby solid cells and velocity
-gradients reopen the parent automatically. A tap also opens its own
-region. Both water and air participate across the whole tank.
-A merged parent stores exact phase volumes and total momentum. The
-existing pressure projection and flux checks still use the 16 × 24
-fine stencil. The parent is reconstructed on that stencil before the
-next step, preserving integer totals and discarding only the admitted
-within-region velocity variation. The cube translates continuously
-on the fixed-point lattice, with a full-size two-by-two impermeable mask
-that moves conservatively between adjacent positions. Buoyancy integrates submerged volume from the neighboring water
+The material mesh has three region sizes. Each 4 × 4 region can subdivide
+into four 2 × 2 regions, and those can subdivide into individual cells
+where needed. Four quiet siblings merge after 12 accepted steps at their
+level. Interfaces, nearby solid cells, and velocity gradients reopen
+regions automatically. A tap opens both ancestors of the affected cell.
+Both water and air adapt across the whole tank.
+
+Merged regions store exact phase volumes and total momentum. Pressure
+projection and flux checks use a 32 × 48 fine stencil. Prolongation
+preserves integer totals and removes only the admitted within-region
+velocity variation. The full-size cube uses a 4 × 4 impermeable mask on
+that stencil and moves conservatively between adjacent positions. Buoyancy integrates submerged volume from the neighboring water
 columns. The reciprocal drag impulse conserves the represented total momentum
 of the cube and fluid. Wall impacts are inelastic, and the cube stays
 axis-aligned.

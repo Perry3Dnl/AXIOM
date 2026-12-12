@@ -85,7 +85,7 @@ cp_rollback(oldwater:Seq[I],oldq:Seq[I],oldw:Seq[I]) =
 # This is a sufficient certificate, not a velocity threshold or a clamp.
 cp_row_reference(row:I,w:I) =
   left=row*w;
-  not gr_solid(left) ? true -> left | false -> (gr_solid(left+1) ? true -> left+2 | false -> left+1)
+  not gr_solid(left) ? true -> left | false -> left+(gr_block()>=0 ? true -> gr_span() | false -> 1)
 cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
   fold(true,0..w*h-1,(ok,i)->(
     water=sv_read(i,1); row=i//w;

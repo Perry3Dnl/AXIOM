@@ -31,16 +31,17 @@ so_translate(from:I,to:I) =
     moved=so_relocate(from,to); 1
   ) | false -> -1
 
-# A one-cell translation of the finer mask moves only its entering and
-# departing strips. The two overlapping solid cells stay untouched.
+# A one-cell translation moves only the entering and departing strips.
 so_translate_block(from:I,to:I,w:I) =
+  span=gr_span();
   axis=sv_abs(to-from); lateral=axis==1;
   parallel=lateral ? true -> 1 | false -> w;
   across=lateral ? true -> w | false -> 1;
   back=to<from;
-  old=back ? true -> from+parallel | false -> from;
-  fresh=back ? true -> to | false -> to+parallel;
-  a=so_relocate(old,fresh); b=so_relocate(old+across,fresh+across);
+  far=(span-1)*parallel;
+  old=back ? true -> from+far | false -> from;
+  fresh=back ? true -> to | false -> to+far;
+  moved=fold(0,0..span-1,(_,k)->so_relocate(old+k*across,fresh+k*across));
   c=native_store(4,to+1); 1
 
 # Axis-aligned rigid body. The continuous center uses the swept-volume
@@ -50,7 +51,7 @@ so_translate_block(from:I,to:I,w:I) =
 # and gravity, using the same lattice as the fluid predictor.
 so_get(k:I) = native_load(585008+k)
 so_set(k:I,v:I) = native_store(585008+k,v)
-so_span() = gr_block()>=0 ? true -> 2 | false -> 1
+so_span() = gr_block()>=0 ? true -> gr_span() | false -> 1
 so_size() = so_span()*sv_read(0,0)
 so_start(i:I) =
   half=so_size()//2; v=sv_read(0,0); w=gr_width();
@@ -59,14 +60,15 @@ so_start(i:I) =
 so_init(i:I) =
   setup=so_place(i);
   setup==1 ? true -> so_start(i) | false -> setup
-so_init_block(i:I) =
+so_init_square(i:I,span:I) =
   w=gr_width(); h=gr_height(); v=sv_read(0,0);
-  valid=w>=3 and h>=3 and i>=0 and i<w*(h-1) and i%w<w-1;
+  valid=span>=2 and span<w and span<h and i>=0 and i//w<=h-span and i%w<=w-span;
   valid and fold(true,0..w*h-1,(ok,j)->ok and not gr_solid(j) and
-    (not gr_in_block(j,i,w) or (sv_read(j,1)==0 and mm_read(j,0)==0 and mm_read(j,1)==0))) ? true -> (
-      cells=fold(0,0..3,(_,k)->sv_cell(i+(k//2)*w+k%2,v,0,v));
-      mask=native_store(4,i+1); so_start(i)
+    (not gr_in_block(j,i,w,span) or (sv_read(j,1)==0 and mm_read(j,0)==0 and mm_read(j,1)==0))) ? true -> (
+      cells=fold(0,0..span*span-1,(_,k)->sv_cell(i+(k//span)*w+k%span,v,0,v));
+      mask=native_store(4,i+1); width=native_store(6,span); so_start(i)
     ) | false -> -1
+so_init_block(i:I) = so_init_square(i,2)
 so_clear_momentum() =
   a=so_set(2,0); so_set(3,0)
 so_body_mass() = so_size()*so_span()*350

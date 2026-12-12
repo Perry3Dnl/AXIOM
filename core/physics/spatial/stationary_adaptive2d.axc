@@ -1,26 +1,28 @@
-# Two-level, conservative material mesh on an even stationary grid.
-# Four siblings may share a pure-phase parent after quiet accepted steps.
-# Pressure continues to use the fine face stencil. A parent's extensive
-# state is prolonged to that stencil with exact signed integer remainders.
-# The pressure/transport step returns fine trial states; a tile that sees
-# an interface, an obstacle or a velocity gradient keeps those states.
-# Workspace after the rigid body: counters, four words per parent and one
-# pending-prolongation flag at 585401 (96 parents maximum).
-sa_count() = (gr_width()//2)*(gr_height()//2)
-sa_slot(parent:I,k:I) = 585017+4*parent+k
-sa_read(parent:I,k:I) = native_load(sa_slot(parent,k))
-sa_write(parent:I,k:I,value:I) = native_store(sa_slot(parent,k),value)
+# Conservative quadtree material state above a stationary pressure stencil.
+# A leaf spans one, two or four fine cells along each axis. A merged leaf
+# owns its exact water and signed momentum until the next prolongation.
+# The workspace holds 480 parent records for up to 1536 fine cells.
 sa_regions() = native_load(585014)
 sa_splits() = native_load(585015)
 sa_merges() = native_load(585016)
-sa_coarse(parent:I) = sa_read(parent,0)<0
-sa_parent(cell:I,w:I) = (cell//w//2)*(w//2)+(cell%w)//2
-sa_first(parent:I,w:I) = 2*(parent//(w//2))*w+2*(parent%(w//2))
-sa_child(parent:I,k:I,w:I) = sa_first(parent,w)+(k//2)*w+k%2
-sa_init() =
-  a=fold(0,0..sa_count()-1,(_,i)->sa_write(i,0,0));
-  b=native_store(585014,sv_n()); c=native_store(585015,0); d=native_store(585016,0);
-  native_store(585401,0)
+sa_outer() = native_load(586938)
+sa_count(span:I,w:I,h:I) = (w//span)*(h//span)
+sa_first(tile:I,span:I,w:I) = span*(tile//(w//span))*w+span*(tile%(w//span))
+sa_align(cell:I,span:I,w:I) = (cell//w//span)*span*w+(cell%w//span)*span
+sa_child(first:I,k:I,span:I,w:I) = first+(k//span)*w+k%span
+sa_slot(first:I,span:I,w:I) =
+  offset=span==4 ? true -> sv_n()//4 | false -> 0;
+  tile=(first//w//span)*(w//span)+(first%w)//span;
+  585017+4*(offset+tile)
+sa_coarse(slot:I) = native_load(slot)<0
+sa_init(span:I) =
+  w=gr_width(); h=gr_height();
+  (span==2 or span==4) and w%span==0 and h%span==0 and sv_n()<=1536 ? true -> (
+    parents=sv_n()//4+(span==4 ? true -> sv_n()//16 | false -> 0);
+    tiles=fold(0,0..parents-1,(_,i)->native_store(585017+4*i,0));
+    a=native_store(585014,sv_n()); b=native_store(585015,0); c=native_store(585016,0);
+    pending=native_store(586937,0); native_store(586938,span)
+  ) | false -> -1
 
 # Keep the interface and a one-fine-cell margin around the solid resolved.
 sa_matches(i:I,water:I) = not gr_solid(i) and sv_read(i,1)==water
@@ -30,59 +32,81 @@ sa_pure(i:I,water:I,w:I,h:I) =
     (not gr_right(i,w) or sa_matches(i+1,water)) and
     (not gr_up(i,w) or sa_matches(i-w,water)) and
     (not gr_down(i,w,h) or sa_matches(i+w,water))
-sa_sum(parent:I,axis:I,w:I) =
-  fold(0,0..3,(sum,k)->sum+mm_read(sa_child(parent,k,w),axis))
-sa_share(total:I,k:I) = total//4+gr_flag(k<total%4)
+sa_sum(first:I,span:I,axis:I,w:I) =
+  fold(0,0..span*span-1,(sum,k)->sum+mm_read(sa_child(first,k,span,w),axis))
+sa_share(total:I,k:I,count:I) = total//count+gr_flag(k<total%count)
 
-sa_open(parent:I) =
-  coarse=sa_coarse(parent);
-  a=sa_write(parent,0,0);
+# A split exposes four children, including four already-closed tiles when
+# opening a large parent. Descendants stay closed while their parent owns
+# the state. Opening a path for input occurs before the impulse is written.
+sa_open(slot:I) =
+  coarse=sa_coarse(slot);
+  age=native_store(slot,0);
   coarse ? true -> (
-    b=native_store(585014,sa_regions()+3); native_store(585015,sa_splits()+1)
+    count=native_store(585014,sa_regions()+3); native_store(585015,sa_splits()+1)
   ) | false -> 0
-# A touch uses the current prolongation. Open its parent before applying
-# the impulse so later restriction cannot average the impulse away.
-sa_touch(cell:I) = sa_open(sa_parent(cell,gr_width()))
-sa_restrict(parent:I,water:I,px:I,py:I) =
-  coarse=sa_coarse(parent);
-  a=sa_write(parent,0,-1); b=sa_write(parent,1,4*water);
-  c=sa_write(parent,2,px); d=sa_write(parent,3,py);
+sa_touch(cell:I) =
+  w=gr_width(); span=sa_outer();
+  root=span==4 ? true -> sa_open(sa_slot(sa_align(cell,4,w),4,w)) | false -> 0;
+  sa_open(sa_slot(sa_align(cell,2,w),2,w))
+sa_restrict(slot:I,water:I,px:I,py:I) =
+  coarse=sa_coarse(slot);
+  a=native_store(slot,-1); b=native_store(slot+1,water);
+  c=native_store(slot+2,px); d=native_store(slot+3,py);
   coarse ? true -> 0 | false -> (
     count=native_store(585014,sa_regions()-3); native_store(585016,sa_merges()+1))
-sa_adapt_tile(parent:I,ra:I,rw:I,w:I,h:I) =
-  v=sv_read(0,0); water=sv_read(sa_first(parent,w),1);
-  pure=(water==0 or water==v) and fold(true,0..3,(ok,k)->ok and sa_pure(sa_child(parent,k,w),water,w,h));
+sa_adapt_tile(first:I,span:I,ra:I,rw:I,w:I,h:I) =
+  slot=sa_slot(first,span,w); count=span*span;
+  v=sv_read(0,0); water=sv_read(first,1);
+  pure=(water==0 or water==v) and fold(true,0..count-1,(ok,k)->ok and sa_pure(sa_child(first,k,span,w),water,w,h));
   pure ? true -> (
-    px=sa_sum(parent,0,w); py=sa_sum(parent,1,w);
-    coarse=sa_coarse(parent);
-    # Hysteresis in velocity lattice units. Summation is exact; restriction
-    # removes only the admitted subcell velocity variation.
-    limit=mm_mass(v,water,ra,rw)*(coarse ? true -> 3 | false -> 1);
-    quiet=fold(true,0..3,(ok,k)->(
-      i=sa_child(parent,k,w);
-      ok and sv_abs(mm_read(i,0)-sa_share(px,k))<=limit and sv_abs(mm_read(i,1)-sa_share(py,k))<=limit));
+    px=sa_sum(first,span,0,w); py=sa_sum(first,span,1,w);
+    coarse=sa_coarse(slot);
+    # Hysteresis in fine-cell velocity lattice units. Only admitted
+    # subcell momentum variation is removed; the sum is exact.
+    limit=mm_mass(v,water,ra,rw)*(coarse ? true -> 2 | false -> 1);
+    quiet=fold(true,0..count-1,(ok,k)->(
+      i=sa_child(first,k,span,w);
+      ok and sv_abs(mm_read(i,0)-sa_share(px,k,count))<=limit and sv_abs(mm_read(i,1)-sa_share(py,k,count))<=limit));
     quiet ? true -> (
-      age=sa_read(parent,0);
-      coarse or age>=11 ? true -> sa_restrict(parent,water,px,py)
-        | false -> sa_write(parent,0,age+1)
-    ) | false -> sa_open(parent)
-  ) | false -> sa_open(parent)
+      age=native_load(slot);
+      coarse or age>=11 ? true -> sa_restrict(slot,count*water,px,py)
+        | false -> native_store(slot,age+1)
+    ) | false -> sa_open(slot)
+  ) | false -> sa_open(slot)
+sa_quadrant(first:I,k:I,w:I) = first+2*((k//2)*w+k%2)
+sa_adapt_root(first:I,ra:I,rw:I,w:I,h:I) =
+  slot=sa_slot(first,4,w); coarse=sa_coarse(slot);
+  checked=coarse ? true -> sa_adapt_tile(first,4,ra,rw,w,h) | false -> 0;
+  sa_coarse(slot) ? true -> 0 | false -> (
+    children=fold(0,0..3,(_,k)->sa_adapt_tile(sa_quadrant(first,k,w),2,ra,rw,w,h));
+    ready=fold(true,0..3,(ok,k)->ok and sa_coarse(sa_slot(sa_quadrant(first,k,w),2,w)));
+    ready and not coarse ? true -> sa_adapt_tile(first,4,ra,rw,w,h) | false -> sa_open(slot))
 sa_adapt(ra:I,rw:I) =
-  w=gr_width(); h=gr_height();
-  tiles=fold(0,0..sa_count()-1,(_,i)->sa_adapt_tile(i,ra,rw,w,h));
-  native_store(585401,1)
+  w=gr_width(); h=gr_height(); span=sa_outer();
+  tiles=fold(0,0..sa_count(span,w,h)-1,(_,i)->(
+    first=sa_first(i,span,w);
+    span==4 ? true -> sa_adapt_root(first,ra,rw,w,h) | false -> sa_adapt_tile(first,2,ra,rw,w,h)));
+  native_store(586937,1)
 
-# Parent records own the merged material state between accepted steps.
-# Expand each pending record once, before the next solver or user mutation.
-sa_expand(parent:I,w:I) =
-  water=sa_read(parent,1)//4; px=sa_read(parent,2); py=sa_read(parent,3);
-  fold(0,0..3,(_,k)->(
-    i=sa_child(parent,k,w); x=sa_share(px,k); y=sa_share(py,k);
+# Expand only the active leaves. Child records of a merged ancestor must
+# never overwrite any part of that ancestor's extensive state.
+sa_expand(first:I,span:I,slot:I,w:I) =
+  count=span*span;
+  water=native_load(slot+1)//count; px=native_load(slot+2); py=native_load(slot+3);
+  fold(0,0..count-1,(_,k)->(
+    i=sa_child(first,k,span,w); x=sa_share(px,k,count); y=sa_share(py,k,count);
     phase=sv_read(i,1)==water ? true -> 0 | false -> sv_write(i,1,water);
     mm_read(i,0)==x and mm_read(i,1)==y ? true -> 0 | false -> mm_set(i,x,y)))
+sa_expand_pair(first:I,w:I) =
+  slot=sa_slot(first,2,w);
+  sa_coarse(slot) ? true -> sa_expand(first,2,slot,w) | false -> 0
 sa_prepare() =
-  native_load(585401)==1 ? true -> (
-    w=gr_width();
-    tiles=fold(0,0..sa_count()-1,(_,i)->sa_coarse(i) ? true -> sa_expand(i,w) | false -> 0);
-    native_store(585401,0)
+  native_load(586937)==1 ? true -> (
+    w=gr_width(); h=gr_height(); span=sa_outer();
+    tiles=fold(0,0..sa_count(span,w,h)-1,(_,i)->(
+      first=sa_first(i,span,w); slot=sa_slot(first,span,w);
+      sa_coarse(slot) ? true -> sa_expand(first,span,slot,w) | false -> (
+        span==4 ? true -> fold(0,0..3,(_,k)->sa_expand_pair(sa_quadrant(first,k,w),w)) | false -> 0)));
+    native_store(586937,0)
   ) | false -> 0
