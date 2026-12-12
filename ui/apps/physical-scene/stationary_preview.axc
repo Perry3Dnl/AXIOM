@@ -4,8 +4,7 @@ sp_reset() =
   a=gr_init(64,96,625,[i//64>=48 ? true -> 625 | false -> 0 | i<-0..6143]);
   b=mm_init(); c=so_init_square(2072,8); mesh=sa_init(32);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
-  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0);
-  attempts=native_set(15,0); rejected=native_set(16,0); native_set(19,1)
+  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0); native_set(19,1)
 ui_init() =
   view=native_set(22,0); sp_reset()
 
@@ -47,8 +46,6 @@ sp_step() =
   # Rejected candidates leave water, face sweeps, body and momentum intact.
   # Retry with a shorter interval and advance the cube only once, on commit.
   best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start);
-  attempts=native_set(15,best.trials-1);
-  prior=best.rejected!=0 ? true -> native_set(16,best.rejected) | false -> 0;
   best.status==1 ? true -> (
     solved=native_load(5)==4096;
     held=native_get(23)==1;
@@ -87,12 +84,12 @@ sp_hydro(row:I) =
 sp_pressure(i:I) =
   w=gr_width();
   step=native_get(19);
-  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step//4 | false -> sp_hydro(i//w)//4
+  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step//4 | false -> sp_hydro(i//w)//4
 sp_row_mean(row:I,w:I) =
-  total=fold(0,0..w-1,(sum,x)->(
-    i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));
-  count=fold(0,0..w-1,(n,x)->n+gr_flag(not gr_solid(row*w+x)));
-  total//count
+  totals=fold({press:0 as I,fluid:0 as I},0..w-1,(sum,x)->(
+    i=row*w+x;
+    gr_solid(i) ? true -> sum | false -> {press:sum.press+sp_pressure(i),fluid:sum.fluid+1}));
+  totals.press//totals.fluid
 # Display-only row anomalies. Keep the contrast fixed across frames, ignore
 # differences below a quarter unit and cap the colors at four units.
 sp_pressure_color(dp:I) =
@@ -121,11 +118,11 @@ sp_draw_pressure(w:I,h:I) =
     sampled=sp_pressure_field(w,h,native_get(18)==1);
     base=sp_pressure_base(w,h);
     saved=native_set(18,1);
+    horizontal=[sr_axis(2*i,w,300) | i<-0..149];
     fold(0,0..224,(_,j)->(
       fy=sr_axis(2*j, h,450);
       fold(0,0..149,(_,i)->(
-        fx=sr_axis(2*i,w,300);
-        native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(fx,fy,w,h,base)))))))
+        native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(horizontal[i as N],fy,w,h,base)))))))
   ) | false -> (
     cleared=native_set(18,0); native_fill(586,30,300,450,sp_pressure_color(0)))
 sp_tile(i:I) =
@@ -205,8 +202,6 @@ sp_dashboard(status:I,solve:I,draw:I) =
   merge_value=sp_number(sa_merges(),420,174);
   duration_label=sp_label([v | v<-[68,84,32,68,73,86]],390,201);
   duration_value=sp_number(native_get(19),420,228);
-  retry_label=sp_label([v | v<-[82,69,84,82,73,69,83]],390,255);
-  retry_value=sp_number(native_get(15),420,282);
   native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))
 ui_frame() =
   started=native_us(); s=sp_step(); solved=native_us();

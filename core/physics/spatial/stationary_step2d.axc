@@ -28,13 +28,10 @@ ss_matches(off:Seq[I],js:Seq[I],rev:Seq[I],forward:Seq[I]) =
   ) | false -> false
 
 # The fixed child order applies to one or two consecutive parent-edge maps.
-ss_sweep(projected:Seq[I],e:I,divisor:I) =
-  q=projected[(e+3) as N];
-  divisor==1 ? true -> q | false -> stationary_round_product(q,1,divisor)
-ss_trial_scaled(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I,divisor:I) =
+ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I) =
   n=sv_n(); m=sv_m();
   valid=fold(true,0..m-1,(ok,e)->(
-    q=ss_sweep(projected,e,divisor);
+    q=projected[(e+3) as N];
     ok and sv_face_valid(sv_face(e,0),sv_face(e,1),q,0)));
   valid ? true -> (
     configured=fold(1,0..n-1,(s,k)->(
@@ -43,7 +40,7 @@ ss_trial_scaled(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I,di
     configured==1 ? true -> (
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
       stage=fold(0,0..m-1,(_,e)->(
-        a=native_store(sv_fslot(e,2),ss_sweep(projected,e,divisor));
+        a=native_store(sv_fslot(e,2),projected[(e+3) as N]);
         native_store(sv_fslot(e,3),0)));
       repair=sv_repair_flux(limit);
       result=repair==1 ? true -> sg_step() | false -> repair;
@@ -55,36 +52,20 @@ ss_trial_scaled(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I,di
     ) | false -> configured
   ) | false -> -1
 
-ss_trial(projected:Seq[I],order:Seq[I],parents:Seq[I],offset:I,limit:I) =
-  ss_trial_scaled(projected,order,parents,offset,limit,1)
-
-# Trial pressure is scratch. Keeping the last iterate lets the next
-# timestep or a transport retry avoid restarting the same projection.
-ss_cache_pressure(projected:Seq[I],n:I,m:I,precision:I) =
-  valid=fold(true,0..n-1,(ok,i)->ok and sv_abs(projected[(m+3+i) as N])<=1000000000000000);
-  stored=valid ? true -> fold(0,0..n-1,(_,i)->sv_write(i,7,projected[(m+3+i) as N])) | false -> 0;
-  native_store(5,valid ? true -> precision | false -> 0)
-
-ss_step_scaled(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I,divisor:I) =
+ss_step_lattice(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I) =
   n=sv_n(); m=sv_m();
-  n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and (len(parents)==n or len(parents)==2*n) and limit>=0 and limit<=1000000000000000 and divisor>=1 ? true -> (
+  n>=1 and n<=sv_cap() and m>=1 and m<=sv_face_cap() and len(initial)==n and len(order)==n and (len(parents)==n or len(parents)==2*n) and limit>=0 and limit<=1000000000000000 ? true -> (
     ss_matches(off,js,rev,forward) ? true -> (
       predicted=[sv_face(e,2) | e<-0..m-1];
       projected=stationary_pressure_project_lattice(off,js,ws,rev,forward,arc,predicted,initial,direction_scale,tolerance,budget,precision);
-      outcome=projected[0]==0 ? true -> (
-        result=ss_trial_scaled(projected,order,parents,0,limit,divisor);
+      projected[0]==0 ? true -> (
+        result=ss_trial(projected,order,parents,0,limit);
         # Try the other routing before rejecting an otherwise valid pressure
         # field. The first transaction has restored its provisional sweeps.
-        result==(-4) and len(parents)==2*n ? true -> ss_trial_scaled(projected,order,parents,n,limit,divisor) | false -> result
-      ) | false -> -6;
-      cached=outcome==(-4) or outcome==(-5) or outcome==(-6)
-        ? true -> ss_cache_pressure(projected,n,m,precision) | false -> 0;
-      outcome
+        result==(-4) and len(parents)==2*n ? true -> ss_trial(projected,order,parents,n,limit) | false -> result
+      ) | false -> -6
     ) | false -> -1
   ) | false -> -1
-
-ss_step_lattice(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I,precision:I) =
-  ss_step_scaled(off,js,ws,rev,forward,arc,initial,direction_scale,tolerance,budget,order,parents,limit,precision,1)
 
 ss_step_scalar(off:Seq[I],js:Seq[I],ws:Seq[I],rev:Seq[I],forward:Seq[I],arc:Seq[I],initial:Seq[I],direction_scale:I,tolerance:I,budget:I,order:Seq[I],parents:Seq[I],limit:I) =
   ss_step_lattice(off,js,ws,rev,forward,arc,initial,direction_scale,tolerance,budget,order,parents,limit,1)
