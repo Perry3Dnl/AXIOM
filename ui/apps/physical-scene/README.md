@@ -9,7 +9,9 @@ initial scene while keeping the selected view.
 - **Droplets** shows the active material regions. Small tiles are fine cells,
   and large tiles are merged siblings.
 - **Pressure** shows pressure relative to the average at each depth. Blue is
-  lower pressure, and red is higher.
+  lower pressure, and red is higher. The view uses a fixed color scale,
+  a small neutral range, interpolation between samples, and a short
+  display-only time filter.
 
 The dashboard reports active regions, total splits and merges, the fine-grid
 capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
@@ -18,12 +20,12 @@ reported in simulation lattice units. Timings are measured in microseconds.
 **DT DIV** is the divisor of the nominal timestep. Fast motion can require a
 shorter timestep to keep swept volume within the donor cells' capacities.
 
-The material mesh has three region sizes. Each 4 × 4 region can subdivide
-into four 2 × 2 regions, and those can subdivide into individual cells
-where needed. Four quiet siblings merge after 12 accepted steps at their
-level. Interfaces, nearby solid cells, and velocity gradients reopen
-regions automatically. A tap opens both ancestors of the affected cell.
-Both water and air adapt across the whole tank.
+The material mesh can split 16 × 16 regions into 8 × 8, 4 × 4, 2 × 2,
+and individual stencil cells. Four quiet siblings merge after 12 accepted
+steps at their level. Smaller regions tolerate more small-scale velocity
+variation before reopening. Interfaces and nearby solid cells still refine
+to the stencil. A tap opens the relevant path through the tree. Both water
+and air adapt across the whole tank.
 
 Merged regions store exact phase volumes and total momentum. Pressure
 projection and flux checks use a 32 × 48 fine stencil. Prolongation

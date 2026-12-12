@@ -5,15 +5,17 @@ sr_min(a:I,b:I) = a<b ? true -> a | false -> b
 sr_max(a:I,b:I) = a>b ? true -> a | false -> b
 sr_clamp(x:I,l:I,h:I) = sr_min(h,sr_max(l,x))
 sr_axis(p:I,cells:I,pixels:I) = sr_clamp((2*p+1)*cells*512//pixels-512,0,(cells-1)*1024)
+sr_bilinear(tl:I,tr:I,bl:I,br:I,a:I,b:I) =
+  top=tl*(1024-a)+tr*a;
+  bottom=bl*(1024-a)+br*a;
+  (top*(1024-b)+bottom*b)//1048576
 sr_sample(x:I,y:I,pw:I,ph:I) =
   w=gr_width(); h=gr_height();
   fx=sr_axis(x,w,pw);
   fy=sr_axis(y,h,ph);
   i=fx//1024; j=fy//1024; a=fx%1024; b=fy%1024;
   r=sr_min(i+1,w-1); d=sr_min(j+1,h-1);
-  top=sv_read(j*w+i,1)*(1024-a)+sv_read(j*w+r,1)*a;
-  bottom=sv_read(d*w+i,1)*(1024-a)+sv_read(d*w+r,1)*a;
-  (top*(1024-b)+bottom*b)//1048576
+  sr_bilinear(sv_read(j*w+i,1),sv_read(j*w+r,1),sv_read(d*w+i,1),sv_read(d*w+r,1),a,b)
 sr_rgb(r:I,g:I,b:I) = 4278190080+b*65536+g*256+r
 sr_color(f:I,v:I) =
   coverage=sr_clamp((f*8-v*3)*256//v,0,256);

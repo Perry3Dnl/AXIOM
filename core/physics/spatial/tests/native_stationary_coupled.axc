@@ -134,6 +134,15 @@ cp_fixture_substep() =
   retried=cp_step_retry(1,1,1,0,control,160,4096,1);
   a==1 and rejected==(-7) and unmodified and retried.status==1 and retried.step>1 and
     sv_total_air()==5625 and sv_total_water()==0 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep())
+cp_fixture_four_levels() =
+  a=gr_init(16,16,250,[250 as I | i<-0..255]); b=mm_init(); fresh=sa_init(16);
+  kick=mm_set(0,-95,97);
+  quiet=fold(0,0..44,(_,i)->(advance=sa_adapt(1,800); sa_prepare()));
+  merged=sa_regions()==1 and sa_merges()==85 and sa_owner(0,16,16)==16 and
+    sa_sum(0,16,0,16)==(-95) and sa_sum(0,16,1,16)==97;
+  reopened=sa_touch(0);
+  a==1 and merged and sa_regions()==13 and sa_splits()==4 and sa_owner(0,16,16)==1 and
+    sa_owner(15,16,16)==8 and sv_total_water()==64000 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep()+cp_fixture_four_levels())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

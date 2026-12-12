@@ -50,7 +50,7 @@ jobs:
           from pathlib import Path
           import direct as backend
 
-          backend.BUFFER_WORDS = 586939
+          backend.BUFFER_WORDS = 589283
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)
@@ -334,7 +334,7 @@ jobs:
           base=root/'core/physics/spatial'
           source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','stationary_adaptive2d.axc','tests/native_stationary_coupled.axc'])
-          backend.BUFFER_WORDS=586939
+          backend.BUFFER_WORDS=589283
           backend.TOUCH_EVENTS=False
           backend.set_frame(160,128)
           try:
@@ -369,7 +369,7 @@ jobs:
       - name: Compile stationary Android library
         run: |
           python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-app.axc --build "$GITHUB_RUN_NUMBER"
-          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 586939 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
+          python3 core/native/android/direct.py --engine --frame 896x512 --touch-events --fps-cap 60 --buffer-words 589283 /tmp/stationary-app.axc -o /tmp/libaxiom_physical.so
           readelf -h /tmp/libaxiom_physical.so
       - name: Verify the Android library, rigid-body motion, conservation and dashboard
         run: |
@@ -380,7 +380,7 @@ jobs:
           root = Path.cwd()
           sys.path.insert(0, str(root / 'core/native/android'))
           from test_direct import Machine, backend, BASE, UC_HOOK_CODE
-          backend.BUFFER_WORDS = 586939
+          backend.BUFFER_WORDS = 589283
           backend.TOUCH_EVENTS = True
           backend.FPS_CAP = 60
           backend.set_frame(896, 512)

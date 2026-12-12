@@ -2,9 +2,9 @@
 sp_gravity() = 2
 sp_reset() =
   a=gr_init(32,48,625,[i//32>=24 ? true -> 625 | false -> 0 | i<-0..1535]);
-  b=mm_init(); c=so_init_square(524,4); mesh=sa_init(4);
+  b=mm_init(); c=so_init_square(524,4); mesh=sa_init(16);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
-  h=native_set(28,0); k=native_set(29,0); native_set(19,1)
+  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0); native_set(19,1)
 ui_init() =
   view=native_set(22,0); sp_reset()
 
@@ -90,25 +90,49 @@ sp_row_mean(row:I,w:I) =
     i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));
   count=fold(0,0..w-1,(n,x)->n+gr_flag(not gr_solid(row*w+x)));
   total//count
+# Display-only row anomalies. Keep the contrast fixed across frames, ignore
+# differences below a quarter unit and cap the colors at four units.
 sp_pressure_color(dp:I) =
-  shade=sr_min(115,sv_abs(dp)//24);
-  dp>=0 ? true -> sr_rgb(120+shade,154-shade,154-shade)
-        | false -> sr_rgb(120-shade,154-shade,154+shade//2)
-sp_tile(i:I,mode:I,rowbase:I) =
+  shade=sr_clamp((sv_abs(dp)-1024)*75//15360,0,75);
+  dp>=0 ? true -> sr_rgb(120+shade,154-shade//2,154-shade//2)
+        | false -> sr_rgb(120-shade,154-shade//2,154+shade)
+# One signed history sample per fine cell, after the material-mesh workspace.
+sp_pressure_field(w:I,h:I,keep:B) =
+  fold(0,0..h-1,(_,row)->(
+    rowbase=sp_row_mean(row,w);
+    fold(0,0..w-1,(_,col)->(
+      i=row*w+col; slot=587747+i;
+      dp=gr_solid(i) ? true -> 0 | false -> sp_pressure(i)-rowbase;
+      old=keep ? true -> native_load(slot) | false -> dp;
+      next=old+stationary_round_product(dp-old,1,4);
+      native_store(slot,next)))))
+sp_pressure_sample(fx:I,fy:I,w:I,h:I) =
+  x=fx//1024; y=fy//1024;
+  r=sr_min(x+1,w-1); d=sr_min(y+1,h-1);
+  top=587747+y*w; bottom=587747+d*w;
+  sr_bilinear(native_load(top+x),native_load(top+r),native_load(bottom+x),native_load(bottom+r),fx%1024,fy%1024)
+sp_draw_pressure(w:I,h:I) =
+  native_get(29)==1 ? true -> (
+    sampled=sp_pressure_field(w,h,native_get(18)==1);
+    saved=native_set(18,1);
+    fold(0,0..224,(_,j)->(
+      fy=sr_axis(2*j, h,450);
+      fold(0,0..149,(_,i)->(
+        fx=sr_axis(2*i,w,300);
+        native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(fx,fy,w,h)))))))
+  ) | false -> (
+    cleared=native_set(18,0); native_fill(586,30,300,450,sp_pressure_color(0)))
+sp_tile(i:I) =
   w=gr_width(); h=gr_height(); col=i%w; row=i//w;
   x=586+col*300//w; y=30+row*450//h;
   ww=(col+1)*300//w-col*300//w; hh=(row+1)*450//h-row*450//h;
   gr_solid(i) ? true -> native_fill(x,y,ww,hh,sr_rgb(116,155,168)) | false -> (
-    mode==2 ? true -> (
-      dp=native_get(29)==1 ? true -> sp_pressure(i)-rowbase | false -> 0;
-      native_fill(x,y,ww,hh,sp_pressure_color(dp))
-    ) | false -> (
-      amount=sv_read(i,1); v=sv_read(0,0); side=gr_orientation(i,w,h);
-      sx=ww*amount//v; sy=hh*amount//v; xaxis=sv_abs(side)==1;
-      dx=xaxis and side>0 ? true -> ww-sx | false -> 0;
-      dy=not xaxis and side>0 ? true -> hh-sy | false -> 0;
-      a=native_fill(x+dx,y+dy,xaxis ? true -> sx | false -> ww,xaxis ? true -> hh | false -> sy,sr_rgb(18,135,193));
-      b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))))
+    amount=sv_read(i,1); v=sv_read(0,0); side=gr_orientation(i,w,h);
+    sx=ww*amount//v; sy=hh*amount//v; xaxis=sv_abs(side)==1;
+    dx=xaxis and side>0 ? true -> ww-sx | false -> 0;
+    dy=not xaxis and side>0 ? true -> hh-sy | false -> 0;
+    a=native_fill(x+dx,y+dy,xaxis ? true -> sx | false -> ww,xaxis ? true -> hh | false -> sy,sr_rgb(18,135,193));
+    b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219)))
 sp_parent_tile(first:I,span:I,slot:I,w:I,h:I) =
   col=first%w; row=first//w;
   x=586+col*300//w; y=30+row*450//h;
@@ -116,23 +140,18 @@ sp_parent_tile(first:I,span:I,slot:I,w:I,h:I) =
   fill=native_load(slot+1)>0 ? true -> sr_rgb(18,135,193) | false -> sr_rgb(147,191,207);
   a=native_fill(x,y,ww,hh,fill);
   b=native_fill(x,y,ww,1,sr_rgb(173,211,219)); native_fill(x,y,1,hh,sr_rgb(173,211,219))
-sp_pair(first:I,w:I,h:I,valid:B) =
-  slot=sa_slot(first,2,w);
-  valid and sa_coarse(slot) ? true -> sp_parent_tile(first,2,slot,w,h)
-    | false -> fold(0,0..3,(_,k)->sp_tile(sa_child(first,k,2,w),1,0))
 sp_droplets(w:I,h:I) =
-  valid=native_get(20)==1;
-  fold(0,0..sa_count(4,w,h)-1,(_,tile)->(
-    first=sa_first(tile,4,w); slot=sa_slot(first,4,w);
-    valid and sa_coarse(slot) ? true -> sp_parent_tile(first,4,slot,w,h)
-      | false -> fold(0,0..3,(_,k)->sp_pair(sa_quadrant(first,k,w),w,h,valid))))
+  valid=native_get(20)==1; outer=sa_outer();
+  fold(0,0..sv_n()-1,(_,cell)->(
+    span=valid ? true -> sa_owner(cell,outer,w) | false -> 1;
+    span==1 ? true -> sp_tile(cell) | false -> (
+      cell==sa_align(cell,span,w) ? true -> sp_parent_tile(cell,span,sa_slot(cell,span,w),w,h) | false -> 0)))
 sp_scene(mode:I) =
+  history=mode==2 ? true -> 0 | false -> native_set(18,0);
   mode==0 ? true -> sr_draw(586,30,300,450) | false -> (
-    w=gr_width(); h=gr_height(); air=native_fill(586,30,300,450,sr_rgb(147,191,207));
-    mode==1 ? true -> sp_droplets(w,h) | false -> (
-      fold(0,0..h-1,(_,row)->(
-        rowbase=native_get(29)==1 ? true -> sp_row_mean(row,w) | false -> 0;
-        fold(0,0..w-1,(_,col)->sp_tile(row*w+col,2,rowbase))))))
+    w=gr_width(); h=gr_height();
+    mode==2 ? true -> sp_draw_pressure(w,h) | false -> (
+      air=native_fill(586,30,300,450,sr_rgb(147,191,207)); sp_droplets(w,h)))
 sp_label(codes:Seq[I],x:I,y:I) =
   fold(0,0..len(codes)-1,(_,i)->letter(codes[i as N],x+12*i,y,2,4294967295))
 sp_number(value:I,x:I,y:I) =
@@ -150,7 +169,7 @@ sp_controls(mode:I) =
   reset=native_fill(6,476,550,30,sr_rgb(43,83,111));
   caption=sp_label([v | v<-[82,69,83,69,84]],16,484);
   title=mode ? 0 -> sp_label([v | v<-[87,65,84,69,82,32,86,73,69,87]],586,8) | 1 -> sp_label([v | v<-[68,82,79,80,76,69,84,83]],586,8) | _ -> sp_label([v | v<-[80,82,69,83,83,85,82,69]],586,8);
-  mode==2 ? true -> (b=sp_label([v | v<-[66,76,85,69,32,76,79,87]],586,486); sp_label([v | v<-[82,69,68,32,72,73,71,72]],744,486)) | false -> 0
+  mode==2 ? true -> (b=sp_label([v | v<-[66,69,76,79,87,32,65,86,71]],586,486); sp_label([v | v<-[65,66,79,86,69,32,65,86,71]],762,486)) | false -> 0
 sp_dashboard(status:I,solve:I,draw:I) =
   n=sv_n(); w=gr_width(); h=gr_height();
   a=sp_stats([v | v<-[66,85,73,76,68]],sp_build(),12);
