@@ -113,6 +113,7 @@ cp_fixture_adaptation() =
 # route stays within the correction budget when the first concentrates them.
 cp_fixture_repair_routes() =
   a=gr_init(3,3,100,[0 as I | i<-0..8]);
+  reconstructed=gr_reconstruct();
   order=[8-i | i<-0..8];
   parents=[gr_parent_oriented(i%9,3,3,false,false,i<9) | i<-0..17];
   projected=[i>=9 and i<=11 ? true -> 1 | false -> 0 | i<-0..23];
