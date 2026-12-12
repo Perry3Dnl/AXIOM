@@ -211,11 +211,12 @@ def platform(c,uses=frozenset()):
     c.mark(done); c.mov(0,0); c.emit(0xd65f03c0)
     # Draw once. AXIOM source owns the pixels of its area; the platform owns lock/post and timing.
     c.mark("draw"); c.enter(); global_(c); c.ld(20,19,0); end=c.unique(); c.branch(end,"zero",20)
+    unavailable, retry_format=[c.unique() for _ in range(2)]
     # Geometry from the window before locking, so the dirty rectangle can be requested.
     c.reg(0,20); c.call("ANativeWindow_getWidth"); c.emit(0x93407c15)   # sxtw x21,w0
     c.reg(0,20); c.call("ANativeWindow_getHeight"); c.emit(0x93407c16)  # sxtw x22,w0
     for r in (21,22):
-        c.cmpi(r,0); c.branch(end,"cond",13); c.mov(10,8192); c.cmp(r,10); c.branch("native_fault","cond",8)
+        c.cmpi(r,0); c.branch(end,"cond",13); c.mov(10,8192); c.cmp(r,10); c.branch(end,"cond",8)
     c.mov(10,W); c.op("udiv",9,21,10); c.mov(10,H); c.op("udiv",10,22,10)
     small=c.unique(); c.cmp(9,10); c.branch(small,"cond",13); c.reg(9,10); c.mark(small)
     c.branch(end,"zero",9); c.st(9,19,64)
@@ -227,11 +228,14 @@ def platform(c,uses=frozenset()):
     c.call("native_us"); c.reg(25,0)          # slot 8: time spent waiting in lock for a free buffer
     c.reg(0,20); c.imm(1,19,96); c.imm(2,19,184); c.callint("ANativeWindow_lock"); c.branch(end,"nonzero",0)
     c.call("native_us"); c.op("sub",1,0,25); c.mov(0,8); c.call("native_set")
+    # A new or reconfigured surface can return a buffer from its previous
+    # geometry. The copy below requires four bytes per pixel in RGBA order.
+    c.ld(9,19,108,w=True); c.imm(9,9,1,True); c.cmpi(9,1); c.branch(retry_format,"cond",8)
     for dest,off in ((40,96),(48,100),(56,104)):
-        c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch("native_fault","cond",13)
-        c.mov(10,8192); c.cmp(9,10); c.branch("native_fault","cond",8); c.st(9,19,dest)
-    c.ld(9,19,56); c.ld(10,19,40); c.cmp(9,10); c.branch("native_fault","cond",11)
-    c.ld(9,19,112); c.branch("native_fault","zero",9); c.st(9,19,32)
+        c.ld(9,19,off,w=True); c.cmpi(9,0); c.branch(unavailable,"cond",13)
+        c.mov(10,8192); c.cmp(9,10); c.branch(unavailable,"cond",8); c.st(9,19,dest)
+    c.ld(9,19,56); c.ld(10,19,40); c.cmp(9,10); c.branch(unavailable,"cond",11)
+    c.ld(9,19,112); c.branch(unavailable,"zero",9); c.st(9,19,32)
     # The buffer must match the geometry the area was laid out for. While the screen turns, a
     # buffer of the old size can still come back: paint it plain and post it; the next frame fits.
     mismatch=c.unique()
@@ -276,7 +280,10 @@ def platform(c,uses=frozenset()):
     c.mark(mismatch); c.ld(9,19,32); c.ld(10,19,56); c.mov(11,4); c.op("mul",10,10,11)
     c.ld(2,19,40); c.ld(3,19,48); c.ld(4,19,200); span(c,9,10,2,3,4)
     c.reg(0,20); c.call("ANativeWindow_unlockAndPost"); c.mov(0,1); c.leave()
-    c.mark(end); c.mov(0,0); c.leave()
+    c.mark(retry_format); c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
+    c.reg(0,20); c.call("request_rgba_window"); c.branch(end)
+    c.mark(unavailable); c.reg(0,20); c.call("ANativeWindow_unlockAndPost")
+    c.mark(end); c.st(31,19,64); c.mov(0,0); c.leave()
     # One AXIOM frame into its own buffer. Slot 5: microseconds it took.
     c.mark("render"); c.enter(); global_(c); c.call("native_us"); c.st(0,19,176)
     c.call("axiom:ui_frame")
@@ -389,9 +396,12 @@ def platform(c,uses=frozenset()):
     c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
     c.mark("pause"); c.enter(); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216)
     device.on_pause(c,uses,sys.modules[__name__]); c.leave()
+    c.mark("request_rgba_window"); c.enter(); c.mov(1,0); c.mov(2,0); c.mov(3,1)
+    c.callint("ANativeWindow_setBuffersGeometry"); c.leave()
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
-    c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
-    c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
+    # A failed format request can leave an already compatible default window.
+    # The locked buffer, rather than the request result, determines whether to draw.
+    c.reg(0,20); c.call("request_rgba_window"); c.call("draw"); c.leave()
     c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); c.st(31,19,64)
     z=c.unique(); c.branch(z,"zero",0)
     c.call("ANativeWindow_release"); c.mark(z); c.leave()

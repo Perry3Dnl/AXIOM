@@ -292,6 +292,42 @@ ui_touch(x:I,y:I)=0
             S=min(W//160,H//128); OX,OY=(W-160*S)//2,(H-128*S)//2
             self.assertEqual(tuple(m.uc.mem_read(0x2000000+((OY+1)*W+OX+1)*4,4)),(0,255,0,255))
             self.assertEqual(tuple(m.uc.mem_read(0x2000000,4)),(4278255360).to_bytes(4,"little") and ((0,255,0,255) if full else (7,7,7,7)))
+    def test_startup_window_recovers_from_format_and_geometry_changes(self):
+        src="ui_init()=0\nui_touch(x:I,y:I)=0\nui_frame()=native_clear(4278255360)\n"
+        m=Machine(src)
+        m.call("axiom:ui_frame")
+        m.call("publish")
+        formats=iter([(160,128,160,4,0x2000000), (160,128,159,1,0x2000000),
+                      (160,128,160,1,0), (160,128,160,2,0x2000000)])
+        requests=[]
+        posts=[]
+
+        def lock(_window, buf, _rect, *_):
+            m.uc.mem_write(buf,struct.pack("<iiiiQ",*next(formats)))
+            return 0
+
+        def set_geometry(window, width, height, fmt):
+            requests.append((window,width,height,fmt))
+            return -22 if len(requests)==1 else 0
+
+        m.platform_stubs({"ANativeWindow_getWidth":lambda *a:160,"ANativeWindow_getHeight":lambda *a:128,
+                          "ANativeWindow_acquire":lambda *a:0,"ANativeWindow_setBuffersGeometry":set_geometry,
+                          "ANativeWindow_lock":lock,"ANativeWindow_unlockAndPost":lambda *a:posts.append(1)})
+        sentinel=b"\x07"*(160*128*4)
+        m.uc.mem_write(0x2000000,sentinel)
+        m.call("window_created",0,0x1234)
+        self.assertFalse(m.fault,m.logs)
+        self.assertEqual(requests,[(0x1234,0,0,1)]*2)
+        for expected_posts in (2,3):
+            self.assertEqual(m.call("draw"),0)
+            self.assertFalse(m.fault,m.logs)
+            self.assertEqual(len(posts),expected_posts)
+            self.assertEqual(m.word(64),0)
+            self.assertEqual(bytes(m.uc.mem_read(0x2000000,len(sentinel))),sentinel)
+        self.assertEqual(m.call("draw"),1)
+        self.assertFalse(m.fault,m.logs)
+        self.assertEqual(len(posts),4)
+        self.assertEqual(tuple(m.uc.mem_read(0x2000000,4)),(0,255,0,255))
     def test_frame_handoff_touch_queue_and_display_rates(self):
         m=Machine(APP); m.call("axiom:ui_init")
         m.platform_stubs({"AChoreographer_getInstance":lambda *a:0x99,"AChoreographer_postFrameCallback":lambda *a:0})
