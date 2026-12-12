@@ -111,34 +111,39 @@ so_submerged() =
 # equal and opposite integer momentum; the 1/32 relaxation is bounded
 # and cannot amplify relative motion. Background buoyancy and weight
 # are external hydrostatic reference forces.
-so_contact_impulse(cell:I,k:I,fluid:I,body:I) =
+so_contact_impulse(cell:I,k:I,fluid:I,body:I,step:I) =
   relative=stationary_round_product(mm_read(cell,k),1,fluid)-so_speed(k);
   reduced=stationary_round_product(fluid,body,fluid+body);
-  stationary_round_product(relative,reduced,32)
-so_contact(cell:I,ra:I,rw:I,body:I) =
+  stationary_round_product(relative,reduced,32*step)
+so_contact(cell:I,ra:I,rw:I,body:I,step:I) =
   fluid=cp_mass(cell,ra,rw);
-  jx=so_contact_impulse(cell,0,fluid,body);
-  jy=so_contact_impulse(cell,1,fluid,body);
+  jx=so_contact_impulse(cell,0,fluid,body,step);
+  jy=so_contact_impulse(cell,1,fluid,body,step);
   changed=mm_set(cell,mm_read(cell,0)-jx,mm_read(cell,1)-jy);
   changed==1 ? true -> (
     a=so_set(2,so_get(2)+jx); so_set(3,so_get(3)+jy)
   ) | false -> 0
-so_drag_fluid(ra:I,rw:I) =
+so_drag_timed(ra:I,rw:I,step:I) =
   i=so_get(4); w=gr_width(); h=gr_height(); body=so_body_mass(); span=so_span();
   fold(0,0..span-1,(_,k)->(
     left=i+k*w; top=i+k;
-    a=gr_left(i,w) ? true -> so_contact(left-1,ra,rw,body) | false -> 0;
-    b=i%w+span<w ? true -> so_contact(left+span,ra,rw,body) | false -> 0;
-    c=gr_up(i,w) ? true -> so_contact(top-w,ra,rw,body) | false -> 0;
-    i//w+span<h ? true -> so_contact(top+span*w,ra,rw,body) | false -> 0))
-so_advance(ra:I,rw:I,gravity:I) =
+    a=gr_left(i,w) ? true -> so_contact(left-1,ra,rw,body,step) | false -> 0;
+    b=i%w+span<w ? true -> so_contact(left+span,ra,rw,body,step) | false -> 0;
+    c=gr_up(i,w) ? true -> so_contact(top-w,ra,rw,body,step) | false -> 0;
+    i//w+span<h ? true -> so_contact(top+span*w,ra,rw,body,step) | false -> 0))
+so_drag_fluid(ra:I,rw:I) = so_drag_timed(ra,rw,1)
+
+so_advance_timed(ra:I,rw:I,gravity:I,step:I) =
   wet=so_submerged(); span=so_span();
-  exchanged=so_drag_fluid(ra,rw);
+  exchanged=so_drag_timed(ra,rw,step);
   buoyancy=mm_mass(so_size(),wet,ra,rw)*span;
-  a=so_set(3,so_get(3)+gravity*(so_body_mass()-buoyancy));
-  x=so_get(0)+so_speed(0); y=so_get(1)+so_speed(1);
+  a=so_set(3,so_get(3)+stationary_round_product(so_body_mass()-buoyancy,gravity,step));
+  x=so_get(0)+stationary_round_product(so_get(2),1,so_body_mass()*step);
+  y=so_get(1)+stationary_round_product(so_get(3),1,so_body_mass()*step);
   moved=so_move_pose(x,y);
   # Inelastic wall impact removes normal momentum only.
   stopx=x!=so_get(0) ? true -> so_set(2,0) | false -> 0;
   stopy=y!=so_get(1) ? true -> so_set(3,0) | false -> 0;
   noted=so_set(5,so_submerged()); moved
+
+so_advance(ra:I,rw:I,gravity:I) = so_advance_timed(ra,rw,gravity,1)

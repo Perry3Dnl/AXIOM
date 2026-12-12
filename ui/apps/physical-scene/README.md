@@ -15,6 +15,8 @@ The dashboard reports active regions, total splits and merges, the fine-grid
 capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
 percentage, simulation step, and solver status. Pressure and velocity are
 reported in simulation lattice units. Timings are measured in microseconds.
+**DT DIV** is the divisor of the nominal timestep. Fast motion can require a
+shorter timestep to keep swept volume within the donor cells' capacities.
 
 The material mesh has three region sizes. Each 4 × 4 region can subdivide
 into four 2 × 2 regions, and those can subdivide into individual cells
@@ -31,6 +33,11 @@ that stencil and moves conservatively between adjacent positions. Buoyancy integ
 columns. The reciprocal drag impulse conserves the represented total momentum
 of the cube and fluid. Wall impacts are inelastic, and the cube stays
 axis-aligned.
+
+A rejected flow candidate is retried at half the timestep. Pressure, gravity,
+and cube motion use the accepted duration, and donor and conservation checks
+run on each candidate. The solver applies pressure and gravity to the donor
+momentum before transport, so departing material carries its share of impulse.
 
 The [physical dynamics workflow](../../../.github/workflows/aam-physical-dynamics.yml)
 checks the native solver, interaction, views and signed Android APK.

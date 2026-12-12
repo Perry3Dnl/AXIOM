@@ -4,7 +4,7 @@ sp_reset() =
   a=gr_init(32,48,625,[i//32>=24 ? true -> 625 | false -> 0 | i<-0..1535]);
   b=mm_init(); c=so_init_square(524,4); mesh=sa_init(4);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
-  h=native_set(28,0); native_set(29,0)
+  h=native_set(28,0); k=native_set(29,0); native_set(19,1)
 ui_init() =
   view=native_set(22,0); sp_reset()
 
@@ -41,16 +41,21 @@ ui_touch(x:I,y:I,phase:I) =
 
 sp_step() =
   prepared=sa_prepare();
-  body=native_get(23)==1 ? true -> (
-    hold=so_set(5,so_submerged()); 1
-  ) | false -> so_advance(1,800,sp_gravity());
-  resting=cp_layer_rest(1,800,sp_gravity(),gr_width(),gr_height());
-  # Pressure allows three swept-volume units of residual on this 625-unit
-  # stencil. Repair can route up to 160 units per edge and must close every
-  # cell exactly before geometric transport checks donor feasibility.
-  s=body==1 ? true -> cp_step_precise(1,800,800,sp_gravity(),[v | v<-[16,3,270]],160,4096) | false -> body;
-  updated=s==1 ? true -> sa_adapt(1,800) | false -> 0;
-  a=native_set(20,s); b=native_set(29,gr_flag(s==1 and not resting)); s
+  last=native_get(19);
+  start=last>1 and native_get(21)%16==0 ? true -> last//2 | false -> last;
+  # Rejected candidates leave water, face sweeps, body and momentum intact.
+  # Retry with a shorter interval and advance the cube only once, on commit.
+  best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,270]],160,4096,start);
+  best.status==1 ? true -> (
+    solved=native_load(5)==4096;
+    held=native_get(23)==1;
+    body=held ? true -> (hold=so_set(5,so_submerged()); 1)
+      | false -> so_advance_timed(1,800,sp_gravity(),best.step);
+    mesh=body==1 ? true -> sa_adapt(1,800) | false -> 0;
+    saved=native_set(19,best.step);
+    a=native_set(20,body); b=native_set(29,gr_flag(body==1 and solved)); body
+  ) | false -> (
+    a=native_set(20,best.status); b=native_set(29,0); best.status)
 sp_draw_solid() =
   x=sp_body_x()-18; y=sp_body_y()-18;
   a=native_fill(x,y,36,36,sr_rgb(60,40,34));
@@ -78,7 +83,8 @@ sp_hydro(row:I) =
     sum+stationary_round_product(a+b,sp_gravity()*4096,1600*v)))
 sp_pressure(i:I) =
   w=gr_width();
-  native_get(29)==1 ? true -> sv_read(cp_row_reference(0,w),7)-sv_read(i,7) | false -> sp_hydro(i//w)
+  step=native_get(19);
+  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step | false -> sp_hydro(i//w)
 sp_row_mean(row:I,w:I) =
   total=fold(0,0..w-1,(sum,x)->(
     i=row*w+x; gr_solid(i) ? true -> sum | false -> sum+sp_pressure(i)));
@@ -166,6 +172,8 @@ sp_dashboard(status:I,solve:I,draw:I) =
   split_value=sp_number(sa_splits(),420,120);
   merge_label=sp_label([v | v<-[77,69,82,71,69,83]],390,147);
   merge_value=sp_number(sa_merges(),420,174);
+  duration_label=sp_label([v | v<-[68,84,32,68,73,86]],390,201);
+  duration_value=sp_number(native_get(19),420,228);
   native_fill(390,392,140,10,status==1 ? true -> sr_rgb(36,180,120) | false -> sr_rgb(220,84,66))
 ui_frame() =
   started=native_us(); s=sp_step(); solved=native_us();

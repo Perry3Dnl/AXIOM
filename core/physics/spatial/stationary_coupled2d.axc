@@ -5,16 +5,17 @@
 # interpolation so both fluid half-cells share a pressure and acceleration.
 # Each shared interior impulse yields equal/opposite momentum updates.
 # Closed walls use one-sided extrapolation.
-# Gravity is an external impulse using post-transport mass. Integer repair
+# Pressure and gravity accelerate the swept mass before advection. Integer repair
 # changes transport sweeps but is not treated as physical pressure stress.
 cp_mass(i:I,ra:I,rw:I) = mm_mass(sv_read(i,0)-sv_read(i,2),sv_read(i,1),ra,rw)
 cp_velocity(i:I,k:I,ra:I,rw:I) =
   stationary_round_product(mm_read(i,k),1,cp_mass(i,ra,rw))
-cp_predict(e:I,ra:I,rw:I,gravity:I) =
+cp_predict(e:I,ra:I,rw:I,gravity:I,step:I) =
   i=sv_face(e,0); j=sv_face(e,1); d=gr_direction(e,gr_width(),gr_height()); k=d-1;
   gr_face_open(e) ? true -> (
     u=cp_velocity(i,k,ra,rw); v=cp_velocity(j,k,ra,rw);
-    stationary_round_product(u+v,1,2)+(k==1 ? true -> gravity | false -> 0)
+    g=k==1 ? true -> gravity | false -> 0;
+    stationary_round_product((u+v)*step+2*g,1,2*step*step)
   ) | false -> 0
 # Gauge normalization keeps the stress independent of pressure offset.
 cp_pressure(i:I) = sv_read(i,7)-sv_read(0,7)
@@ -46,27 +47,28 @@ cp_boundary(i:I,k:I,coef:I,precision:I,ra:I,rw:I,oldwater:Seq[I]) =
       open_low ? true -> cp_wall(i,i-offset,1,coef,precision,ra,rw,oldwater)
       | false -> cp_wall(i,i+offset,0-1,coef,precision,ra,rw,oldwater)))
 # A column closed at both ends has an exact vertical constraint reaction.
-cp_body_force(i:I,gravity:I,ra:I,rw:I) =
+cp_body_force(i:I,gravity:I,ra:I,rw:I,step:I,water:I) =
   w=gr_width(); h=gr_height();
   open_above=gr_up(i,w) and not gr_solid(i-w);
   open_below=gr_down(i,w,h) and not gr_solid(i+w);
-  not gr_solid(i) and (open_above or open_below) ? true -> cp_mass(i,ra,rw)*gravity | false -> 0
+  not gr_solid(i) and (open_above or open_below) ? true -> stationary_round_product(mm_mass(sv_read(i,0),water,ra,rw),gravity,step) | false -> 0
 # First certify raw and normalized pressure bounds before multiplication.
 # At most four face impulses per cell, each <= 5e14; native sums fit.
 # Slots 5/6 hold force deltas, slot 7 holds pressure; mm_advect uses 3/4.
-cp_stage_forces_precise(ra:I,rw:I,coef:I,gravity:I,precision:I,oldwater:Seq[I]) =
+cp_stage_forces_precise(ra:I,rw:I,coef:I,gravity:I,precision:I,step:I,oldwater:Seq[I]) =
   n=sv_n(); m=sv_m();
   raw=fold(true,0..n-1,(ok,i)->ok and sv_read(i,7)>=0-1000000000000000 and sv_read(i,7)<=1000000000000000);
   raw ? true -> (
-    bound=1000000000000000//coef//4;
+    bound=1000000000000000//coef//4//step;
+    impulse_coef=coef*step;
     fits=fold(true,0..n-1,(ok,i)->ok and sv_abs(cp_pressure(i))<=bound);
     fits ? true -> (
       clear=fold(0,0..n-1,(_,i)->(
         a=sv_write(i,5,0); sv_write(i,6,0)));
-      interior=fold(0,0..m-1,(_,e)->gr_face_open(e) ? true -> cp_internal(e,coef,precision,ra,rw,oldwater) | false -> 0);
+      interior=fold(0,0..m-1,(_,e)->gr_face_open(e) ? true -> cp_internal(e,impulse_coef,precision,ra,rw,oldwater) | false -> 0);
       walls=fold(0,0..n-1,(_,i)->(
-        a=cp_add(i,0,cp_boundary(i,0,coef,precision,ra,rw,oldwater));
-        cp_add(i,1,cp_boundary(i,1,coef,precision,ra,rw,oldwater)+cp_body_force(i,gravity,ra,rw))));
+        a=cp_add(i,0,cp_boundary(i,0,impulse_coef,precision,ra,rw,oldwater));
+        cp_add(i,1,cp_boundary(i,1,impulse_coef,precision,ra,rw,oldwater)+cp_body_force(i,gravity,ra,rw,step,oldwater[i as N]))));
       1
     ) | false -> -9
   ) | false -> -9
@@ -103,24 +105,28 @@ cp_commit_rest() =
   warm=native_store(5,0); 1
 # A hydrostatic initial guess for a cold solve. The solver still checks
 # the actual reciprocal graph residual and the transport transaction.
-cp_seed_pressure(ra:I,rw:I,scale:I,gravity:I,precision:I) =
+cp_seed_pressure(ra:I,rw:I,scale:I,gravity:I,precision:I,step:I) =
   w=gr_width(); h=gr_height(); v=sv_read(0,0);
   top=fold(0,0..w-1,(_,x)->sv_write(x,7,0));
   rows=fold(0,1..h-1,(p,row)->(
     a=sv_read(cp_row_reference(row-1,w),1);
     b=sv_read(cp_row_reference(row,w),1);
     k=gd_weight(v,a+b,ra,rw,scale);
-    value=k>0 ? true -> p-stationary_round_product(gravity,precision,k) | false -> p;
+    value=k>0 ? true -> p-stationary_round_product(gravity,precision,k*step*step) | false -> p;
     stored=fold(0,0..w-1,(_,x)->sv_write(row*w+x,7,value));
     value));
   native_store(5,precision)
 # Physical commit is atomic for ordinary rejection: phase transport is
-# provisionally committed, force budget checked, then momentum is advected
-# and forces applied. A force rejection restores water and both face sweeps.
+# provisionally committed, the force budget is checked, then momentum is
+# accelerated and advected with the accepted phase sweeps. A force rejection
+# restores water and both face sweeps.
 # Native resource failure remains fatal, not an ordinary rollback.
-cp_step_precise(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I) =
+# step is the reciprocal of the nominal step duration. The pressure field
+# projects swept volume, so gravity enters the predictor as duration squared
+# and the solved pressure is divided by duration when applying its impulse.
+cp_step_timed(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I,step:I) =
   w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
-  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 and scale>=1 and scale<=1000000 and len(control)==3 and precision>=1 and precision<=4096 ? true -> (
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and ra>=1 and rw>=ra and rw<=1000000 and scale>=1 and scale<=1000000 and len(control)==3 and precision>=1 and precision<=4096 and step>=1 and step<=256 ? true -> (
     v=sv_read(0,0);
     valid=v>0 and v<=1000000000 and gravity>=0-v and gravity<=v and v<=1000000000000000//rw//v//n and v<=1000000000000000//ra//scale and mm_budget(0)>=2*m and mm_budget(1)>=2*m and gr_solid_valid(w,h,v) and fold(true,0..n-1,(ok,i)->ok and sv_read(i,0)==v and sv_read(i,1)>=0 and sv_read(i,1)<=v-sv_read(i,2) and (not gr_solid(i) or (mm_read(i,0)==0 and mm_read(i,1)==0)));
     valid ? true -> (
@@ -128,18 +134,21 @@ cp_step_precise(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I) 
       cp_layer_rest(ra,rw,gravity,w,h) ? true -> cp_commit_rest() | false -> (
       oldwater=[sv_read(i,1) | i<-0..n-1];
       oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
-      q=[cp_predict(e,ra,rw,gravity) | e<-0..m-1];
+      q=[cp_predict(e,ra,rw,gravity,step) | e<-0..m-1];
       bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
       bounded ? true -> (
         staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));
         refined=gr_block()>=0;
-        seeded=refined and native_load(5)!=precision ? true -> cp_seed_pressure(ra,rw,scale,gravity,precision) | false -> 0;
+        new_duration=native_load(7)!=step;
+        invalidate=new_duration ? true -> native_store(5,0) | false -> 0;
+        seeded=refined and native_load(5)!=precision ? true -> cp_seed_pressure(ra,rw,scale,gravity,precision,step) | false -> 0;
         result=gd_step_precise(ra,rw,scale,control[0],control[1],control[2],limit,precision);
         result==1 ? true -> (
-          forces=cp_stage_forces_precise(ra,rw,v*ra*scale,gravity,precision,oldwater);
+          forces=cp_stage_forces_precise(ra,rw,v*ra*scale,gravity,precision,step,oldwater);
           forces==1 and cp_force_budget(0)>=0 and cp_force_budget(1)>=0 ? true -> (
+            impulse=fold(0,0..n-1,(_,i)->mm_set(i,mm_read(i,0)+sv_read(i,5),mm_read(i,1)+sv_read(i,6)));
             advect=mm_advect(ra,rw,oldwater);
-            done=fold(0,0..n-1,(_,i)->mm_set(i,mm_read(i,0)+sv_read(i,5),mm_read(i,1)+sv_read(i,6)));
+            accepted=native_store(7,step);
             warm=native_store(5,refined ? true -> precision | false -> 0); 1
           ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); warm=native_store(5,0); -9)
         ) | false -> (rollback=ss_restore(oldq,oldw); warm=native_store(5,0); result)
@@ -149,8 +158,20 @@ cp_step_precise(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I) 
     ) | false -> -9
   ) | false -> -9
 
+cp_step_precise(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I) =
+  cp_step_timed(ra,rw,scale,gravity,control,limit,precision,1)
+
+# These rejections depend on trial sweeps. Halving duration offers a fresh
+# pressure projection using the same physical state and density contract.
+cp_retriable(status:I) = status==(-4) or status==(-5) or status==(-6) or status==(-7)
+cp_step_retry(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I,start:I) =
+  until(s->not cp_retriable(s.status) or s.step>=256,s->(
+    step=s.step*2;
+    {step:step,status:cp_step_timed(ra,rw,scale,gravity,control,limit,precision,step)}
+  ),{step:start,status:cp_step_timed(ra,rw,scale,gravity,control,limit,precision,start)},9)
+
 cp_step(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I) =
   cp_step_precise(ra,rw,scale,gravity,control,limit,1)
 
 cp_stage_forces(ra:I,rw:I,coef:I,gravity:I,w:I,h:I) =
-  cp_stage_forces_precise(ra,rw,coef,gravity,1,[sv_read(i,1) | i<-0..w*h-1])
+  cp_stage_forces_precise(ra,rw,coef,gravity,1,1,[sv_read(i,1) | i<-0..w*h-1])

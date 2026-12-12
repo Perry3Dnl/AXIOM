@@ -22,7 +22,7 @@ jobs:
       - run: make -C tools/check native
   stationary-pressure:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - name: Native EAM pressure-to-face integration
@@ -40,6 +40,106 @@ jobs:
           result=$(/tmp/stationary-pressure)
           echo "stationary pressure check: $result"
           test "$result" = 0
+      - name: Run the Android native engine past the reported failure step
+        run: |
+          python3 ui/apps/physical-scene/build-stationary-source.py /tmp/stationary-endurance.axc --build "$GITHUB_RUN_NUMBER"
+          PYTHONPATH=core/native/android python3 - <<'PY'
+          import ctypes as ct
+          import hashlib
+          import mmap
+          from pathlib import Path
+          import direct as backend
+
+          backend.BUFFER_WORDS = 586939
+          backend.TOUCH_EVENTS = True
+          backend.FPS_CAP = 60
+          backend.set_frame(896, 512)
+          program = backend.EngineProgram(Path('/tmp/stationary-endurance.axc').read_text())
+          code = backend.A64()
+          program.emit(code)
+          backend.platform(code, program.uses)
+          image = backend.elf(code)
+          print('Endurance ARM64 payload:', hashlib.sha256(image).hexdigest(), flush=True)
+          size = backend.align(code.labels['frame'] + backend.FRAMES*backend.FRAME_BYTES, mmap.PAGESIZE)
+          engine = mmap.mmap(-1, size, prot=mmap.PROT_READ | mmap.PROT_WRITE)
+          engine[:len(image)] = image
+          base = ct.addressof(ct.c_char.from_buffer(engine))
+          libc = ct.CDLL(None, use_errno=True)
+          libc.mprotect.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_int]
+          assert libc.mprotect(base + backend.TEXT, backend.DATA - backend.TEXT,
+                               mmap.PROT_READ | mmap.PROT_EXEC) == 0, ct.get_errno()
+
+          def install(name, signature, callback):
+              hook = signature(callback)
+              ct.c_void_p.from_address(base + code.labels['got:' + name]).value = ct.cast(hook, ct.c_void_p).value
+              return hook
+
+          logger = install('__android_log_write', ct.CFUNCTYPE(ct.c_int, ct.c_int, ct.c_char_p, ct.c_char_p),
+                           lambda priority, tag, msg: print(tag, msg, flush=True) or 0)
+          loader = install('dlopen', ct.CFUNCTYPE(ct.c_void_p, ct.c_char_p, ct.c_int), lambda *args: None)
+
+          def entry(name, *domain):
+              return ct.CFUNCTYPE(ct.c_int64, *domain)(base + code.labels['axiom:' + name])
+
+          initialize = entry('ui_init')
+          frame = entry('ui_frame')
+          touch = entry('ui_touch', ct.c_int64, ct.c_int64, ct.c_int64)
+          slots = (ct.c_int64 * 32).from_address(base + code.labels['state'] + 256)
+          words = (ct.c_int64 * backend.BUFFER_WORDS).from_address(base + code.labels['buffer'])
+
+          def check(frame_number):
+              assert slots[20] == 1, (frame_number, slots[20], slots[19], tuple(words[585008:585014]))
+              assert sum(words[9:8+8*1536:8]) == 480000
+              assert sum(words[10:8+8*1536:8]) == 10000
+              assert sum(words[8:8+8*1536:8]) - 480000 - 10000 == 470000
+
+          def tap(x, y):
+              touch(x, y, 0)
+              touch(x, y, 1)
+
+          def drag(x, y):
+              px = 586 + words[585008]*300//20000
+              py = 30 + words[585009]*450//30000
+              touch(px, py, 0)
+              assert slots[23] == 1
+              touch(x, y, 2)
+              touch(x, y, 1)
+
+          initialize()
+          # A dry cell moving by 1,500 units produces a 750-unit face
+          # prediction. Build 68 rejects this against the 625-unit capacity.
+          words[555008] = 625 * 1500
+          frame()
+          check('over-capacity predictor')
+          assert slots[19] > 1, slots[19]
+          print(f'PASS over-capacity sweep recovered at 1/{slots[19]} of a nominal step', flush=True)
+
+          initialize()
+          elapsed = 0
+          for number in range(1, 3201):
+              cycle = number % 480
+              if cycle == 28:
+                  tap(600, 42)
+              if cycle == 64:
+                  drag(870, 465)
+              if cycle == 215:
+                  drag(608, 452)
+              if cycle == 245:
+                  tap(780, 450)
+              if cycle == 275:
+                  drag(810, 148)
+              if cycle == 310:
+                  tap(648, 200)
+              if number % 160 == 0:
+                  tap(70 + 184*((number//160) % 3), 438)
+              frame()
+              check(number)
+              elapsed += 256 // slots[19]
+              if number % 400 == 0:
+                  print(f'PASS {number} consecutive frames, dt 1/{slots[19]}, {words[585014]} regions', flush=True)
+          assert words[585015] > 0 and words[585016] > 0
+          print(f'Exact simulated duration: {elapsed}/256 nominal steps', flush=True)
+          PY
 
   stationary-step:
     runs-on: ubuntu-24.04

@@ -122,6 +122,18 @@ cp_fixture_repair_routes() =
   second=ss_trial(projected,order,parents,9,1);
   closed=fold(true,0..11,(ok,e)->ok and sv_face(e,2)==0);
   a==1 and first==(-4) and untouched and second==1 and closed and sv_total_air()==900 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes())
+# The nominal predictor exceeds one cell. Its rejection leaves momentum and
+# both phase inventories intact. Retrying the same state advances at shorter dt.
+cp_fixture_substep() =
+  a=gr_init(3,3,625,[0 as I | i<-0..8]); b=mm_init();
+  motion=mm_set(0,625*1500,0);
+  control=[v | v<-[16,2,160]];
+  rejected=cp_step_precise(1,1,1,0,control,160,4096);
+  unmodified=mm_read(0,0)==625*1500 and sv_total_air()==5625 and
+    fold(true,0..11,(ok,e)->ok and sv_face(e,2)==0);
+  retried=cp_step_retry(1,1,1,0,control,160,4096,1);
+  a==1 and rejected==(-7) and unmodified and retried.status==1 and retried.step>1 and
+    sv_total_air()==5625 and sv_total_water()==0 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep())
 ui_frame()=0
 ui_touch(x:I,y:I)=0
