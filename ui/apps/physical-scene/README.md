@@ -10,13 +10,18 @@ initial scene while keeping the selected view.
   and large tiles are merged siblings.
 - **Pressure** shows pressure relative to the average at each depth. Blue is
   lower pressure, and red is higher. The view uses a fixed color scale,
-  a small neutral range, interpolation between samples, and a 200 ms
-  display-only time filter based on elapsed time.
+  a half-unit neutral range, interpolation between samples, and a one-second
+  display filter. Each update uses up to 100 ms of elapsed time so a delayed
+  frame cannot give one sample disproportionate weight.
 
 The dashboard reports active regions, total splits and merges, the fine-grid
 capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
 percentage, simulation step, and solver status. Pressure and velocity are
 reported in simulation lattice units. Timings are measured in microseconds.
+**P BOT AVG** tracks the mean bottom-row pressure relative to the mean top
+row. Both rows exclude solid cells. The readout and color map use the accepted
+timestep to normalize the projected pressure, and they retain their readings
+when a solver step is rejected.
 **DT DIV** is the divisor of the nominal timestep. Fast motion can require a
 shorter timestep to keep swept volume within the donor cells' capacities.
 

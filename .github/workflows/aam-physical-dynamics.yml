@@ -213,10 +213,20 @@ jobs:
               samples = []
               for k in range(3):
                   tap(70+184*k,438)
+                  previous_bottom = slots_get(15)
+                  if k == 2:
+                      slots[17] = 0  # one delayed sample, including on entry to Pressure
                   call('ui_frame')
                   assert slots_get(22) == k
                   assert pixel(11+184*k,426) == (30,130,165,255)
                   samples.append(pixel(631,334))
+                  assert abs(slots_get(15)-previous_bottom) <= 11916
+                  if k == 2:
+                      outer = word(585018)
+                      parents = (6144-(64//outer)*(96//outer))//3
+                      history_base = 555008+2*6144+4*parents
+                      assert slots_get(18) == 1
+                      assert max(abs(value) for value in words[history_base:history_base+6144]) <= 4469
               assert len(set(samples)) == 3, samples
               # The rightmost legal tap must render the whole marker animation.
               tap(885,320)

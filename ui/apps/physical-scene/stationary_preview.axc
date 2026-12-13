@@ -4,7 +4,8 @@ sp_reset() =
   a=gr_init(64,96,625,[i//64>=48 ? true -> 625 | false -> 0 | i<-0..6143]);
   b=mm_init(); c=so_init_square(2072,8); mesh=sa_init(32);
   d=native_set(20,0); f=native_set(21,0); g=native_set(23,0);
-  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0); native_set(19,1)
+  h=native_set(28,0); k=native_set(29,0); filter=native_set(18,0);
+  pressure=native_set(15,0); native_set(19,1)
 ui_init() =
   view=native_set(22,0); sp_reset()
 
@@ -79,61 +80,77 @@ sp_draw_touch() =
     native_set(28,left-1)
   ) | false -> 0
 
-# Gauge pressure against the top reference, on the projection lattice.
-# The static shortcut has no solved field, so integrate row weight there.
+# The exact rest shortcut has no projected field. Integrate the row
+# weights to obtain its gauge pressure.
 sp_hydro(row:I) =
   w=gr_width(); v=sv_read(0,0);
   fold(0,0..row-1,(sum,j)->(
     a=cp_mass(cp_row_reference(j,w),1,800);
     b=cp_mass(cp_row_reference(j+1,w),1,800);
     sum+stationary_round_product(a+b,sp_gravity()*4096,1600*v)))
-sp_pressure(i:I) =
-  w=gr_width();
-  step=native_get(19);
-  native_get(29)==1 ? true -> (sv_read(cp_row_reference(0,w),7)-sv_read(i,7))*step*step//4 | false -> sp_hydro(i//w)//4
-sp_row_mean(row:I,w:I) =
-  totals=fold({press:0 as I,fluid:0 as I},0..w-1,(sum,x)->(
+# The projection stores signed swept-volume pressure. Use the accepted
+# timestep divisor squared to put readings on a common pressure lattice.
+sp_pressure_row(row:I,w:I) =
+  fold({press:0 as I,fluid:0 as I},0..w-1,(sum,x)->(
     i=row*w+x;
-    gr_solid(i) ? true -> sum | false -> {press:sum.press+sp_pressure(i),fluid:sum.fluid+1}));
-  totals.press//totals.fluid
-# Display-only row anomalies. Keep the contrast fixed across frames, ignore
-# differences below a quarter unit and cap the colors at four units.
+    gr_solid(i) ? true -> sum | false -> {press:sum.press+sv_read(i,7),fluid:sum.fluid+1}))
+sp_bottom_pressure(w:I,h:I,solved:B,step2:I) =
+  solved ? true -> (
+    top=sp_pressure_row(0,w); bottom=sp_pressure_row(h-1,w);
+    (top.press*bottom.fluid-bottom.press*top.fluid)*step2//(4*top.fluid*bottom.fluid)
+  ) | false -> sp_hydro(h-1)//4
+# Pressure display: 4096 ticks per unit. The fixed range is ±12 units.
+sp_pressure_limit() = 12*4096
+sp_pressure_follow(old:I,target:I,elapsed:I) =
+  old+stationary_round_product(target-old,elapsed,1000000+elapsed)
 sp_pressure_color(dp:I) =
-  shade=sr_clamp((sv_abs(dp)-1024)*75//15360,0,75);
+  shade=sr_clamp((sv_abs(dp)-2048)*75//(sp_pressure_limit()-2048),0,75);
   dp>=0 ? true -> sr_rgb(120+shade,154-shade//2,154-shade//2)
         | false -> sr_rgb(120-shade,154-shade//2,154+shade)
 # One signed history sample per fine cell, after the material-mesh workspace.
 sp_pressure_base(w:I,h:I) = sa_base()+4*sa_nodes(sa_outer(),w,h)
-sp_pressure_field(w:I,h:I,keep:B,elapsed:I) =
+sp_pressure_field(w:I,h:I,keep:B,elapsed:I,solved:B,step2:I) =
   base=sp_pressure_base(w,h);
+  limit=sp_pressure_limit();
   fold(0,0..h-1,(_,row)->(
-    rowbase=sp_row_mean(row,w);
+    layer=solved ? true -> sp_pressure_row(row,w) | false -> {press:0 as I,fluid:1 as I};
     fold(0,0..w-1,(_,col)->(
       i=row*w+col; slot=base+i;
-      dp=gr_solid(i) ? true -> 0 | false -> sp_pressure(i)-rowbase;
-      old=keep ? true -> native_load(slot) | false -> dp;
-      next=old+stationary_round_product(dp-old,elapsed,200000+elapsed);
-      native_store(slot,next)))))
+      solid=gr_solid(i);
+      dp=solved and not solid ? true ->
+        (layer.press-layer.fluid*sv_read(i,7))*step2//(4*layer.fluid) | false -> 0;
+      old=keep and not solid ? true -> native_load(slot) | false -> 0;
+      native_store(slot,sp_pressure_follow(old,sr_clamp(dp,0-limit,limit),elapsed))))))
+sp_track_pressure(status:I,mode:I,now:I) =
+  initial=native_get(21)==0;
+  elapsed=initial ? true -> 16667 | false -> sr_clamp(now-native_get(17),0,100000);
+  stamp=native_set(17,now);
+  keep=native_get(18)==1 and mode==2;
+  view=keep ? true -> 0 | false -> native_set(18,0);
+  status==1 ? true -> (
+    w=gr_width(); h=gr_height(); step=native_get(19); step2=step*step; solved=native_get(29)==1;
+    old=initial ? true -> sp_hydro(h-1)//4 | false -> native_get(15);
+    bottom=sp_bottom_pressure(w,h,solved,step2);
+    swing=32*4096;
+    readout=native_set(15,sp_pressure_follow(old,sr_clamp(bottom,old-swing,old+swing),elapsed));
+    mode==2 and (solved or keep) ? true -> (
+      field=sp_pressure_field(w,h,keep,elapsed,solved,step2); native_set(18,1)
+    ) | false -> 0
+  ) | false -> 0
 sp_pressure_sample(fx:I,fy:I,w:I,h:I,base:I) =
   x=fx//1024; y=fy//1024;
   r=sr_min(x+1,w-1); d=sr_min(y+1,h-1);
   top=base+y*w; bottom=base+d*w;
   sr_bilinear(native_load(top+x),native_load(top+r),native_load(bottom+x),native_load(bottom+r),fx%1024,fy%1024)
 sp_draw_pressure(w:I,h:I) =
-  native_get(29)==1 ? true -> (
-    now=native_us();
-    elapsed=sr_clamp(now-native_get(17),0,1000000);
-    sampled=sp_pressure_field(w,h,native_get(18)==1,elapsed);
-    clock=native_set(17,now);
+  native_get(18)==1 ? true -> (
     base=sp_pressure_base(w,h);
-    saved=native_set(18,1);
     horizontal=[sr_axis(2*i,w,300) | i<-0..149];
     fold(0,0..224,(_,j)->(
       fy=sr_axis(2*j, h,450);
       fold(0,0..149,(_,i)->(
         native_fill(586+2*i,30+2*j,2,2,sp_pressure_color(sp_pressure_sample(horizontal[i as N],fy,w,h,base)))))))
-  ) | false -> (
-    cleared=native_set(18,0); native_fill(586,30,300,450,sp_pressure_color(0)))
+  ) | false -> native_fill(586,30,300,450,sp_pressure_color(0))
 sp_tile(i:I) =
   w=gr_width(); h=gr_height(); col=i%w; row=i//w;
   x=586+col*300//w; y=30+row*450//h;
@@ -165,7 +182,6 @@ sp_droplets(w:I,h:I) =
             | false -> 0)))))
   ) | false -> fold(0,0..sv_n()-1,(_,cell)->sp_tile(cell))
 sp_scene(mode:I) =
-  history=mode==2 ? true -> 0 | false -> native_set(18,0);
   mode==0 ? true -> sr_draw(586,30,300,450) | false -> (
     w=gr_width(); h=gr_height();
     mode==2 ? true -> sp_draw_pressure(w,h) | false -> (
@@ -189,7 +205,7 @@ sp_controls(mode:I) =
   title=mode ? 0 -> sp_label([v | v<-[87,65,84,69,82,32,86,73,69,87]],586,8) | 1 -> sp_label([v | v<-[68,82,79,80,76,69,84,83]],586,8) | _ -> sp_label([v | v<-[80,82,69,83,83,85,82,69]],586,8);
   mode==2 ? true -> (b=sp_label([v | v<-[66,69,76,79,87,32,65,86,71]],586,486); sp_label([v | v<-[65,66,79,86,69,32,65,86,71]],762,486)) | false -> 0
 sp_dashboard(status:I,solve:I,draw:I) =
-  n=sv_n(); w=gr_width(); h=gr_height();
+  n=sv_n();
   a=sp_stats([v | v<-[69,88,79,78,79,77,83,32,66,85,73,76,68]],sp_build(),12);
   b=sp_stats([v | v<-[82,69,71,73,79,78,83]],sa_regions(),39);
   c=sp_stats([v | v<-[71,82,73,68,32,67,65,80]],n,66);
@@ -198,8 +214,8 @@ sp_dashboard(status:I,solve:I,draw:I) =
   f=sp_stats([v | v<-[70,80,83]],native_get(13),147);
   g=sp_stats([v | v<-[87,65,84,69,82,32,86,79,76]],sv_total_water()//4,174);
   i=sp_stats([v | v<-[65,73,82,32,86,79,76]],sv_total_air()//4,201);
-  j=sp_stats([v | v<-[80,32,84,79,80]],sp_pressure(cp_row_reference(0,w))//4096,228);
-  k=sp_stats([v | v<-[80,32,66,79,84,84,79,77]],sp_pressure(cp_row_reference(h-1,w))//4096,255);
+  j=sp_stats([v | v<-[80,32,84,79,80]],0,228);
+  k=sp_stats([v | v<-[80,32,66,79,84,32,65,86,71]],native_get(15)//4096,255);
   l=sp_stats([v | v<-[67,85,66,69,32,86,88]],so_speed(0)//2,282);
   m=sp_stats([v | v<-[67,85,66,69,32,86,89]],so_speed(1)//2,309);
   q=sp_stats([v | v<-[83,85,66,77,69,82,71,69,68,32,80,67,84]],100*so_get(5)//so_size(),336);
@@ -215,6 +231,7 @@ sp_dashboard(status:I,solve:I,draw:I) =
 ui_frame() =
   started=native_us(); s=sp_step(); solved=native_us();
   mode=native_get(22);
+  pressure=sp_track_pressure(s,mode,solved);
   clear=native_clear(sr_rgb(18,30,48));
   scene=sp_scene(mode); solid=sp_draw_solid(); touch=sp_draw_touch(); drawn=native_us();
   controls=sp_controls(mode); panel=sp_dashboard(s,solved-started,drawn-solved);
