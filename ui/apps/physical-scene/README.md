@@ -8,11 +8,9 @@ initial scene while keeping the selected view.
 - **Water** shows the continuous interpolated water surface.
 - **Droplets** shows the active material regions. Small tiles are fine cells,
   and large tiles are merged siblings.
-- **Pressure** shows pressure relative to the average at each depth. Blue is
-  lower pressure, and red is higher. The view uses a fixed color scale,
-  a half-unit neutral range, interpolation between samples, and a one-second
-  display filter. Each update uses up to 100 ms of elapsed time so a delayed
-  frame cannot give one sample disproportionate weight.
+- **Pressure** shows gauge pressure relative to the top row. The fixed 0–64
+  color key shows the depth gradient and local pressure changes. A 350 ms
+  display filter limits the effect of spikes and delayed frames.
 
 The dashboard reports active regions, total splits and merges, the fine-grid
 capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
@@ -23,7 +21,12 @@ row. Both rows exclude solid cells. The readout and color map use the accepted
 timestep to normalize the projected pressure, and they retain their readings
 when a solver step is rejected.
 **DT DIV** is the divisor of the nominal timestep. Fast motion can require a
-shorter timestep to keep swept volume within the donor cells' capacities.
+shorter timestep to keep swept volume within the donor cells' capacities. Fractional
+sweeps enter the pressure projection before rounding. This retains gravity
+on short steps. The projected sweeps still undergo exact conservation and
+donor-capacity checks. Buoyancy samples the reconstructed water on the two
+flanks of the cube over its current height.
+
 
 The material mesh can split 32 × 32 regions into 16 × 16, 8 × 8, 4 × 4,
 2 × 2, and individual stencil cells. Four quiet siblings merge after 12 accepted

@@ -43,11 +43,11 @@ jobs:
           result=$(/tmp/stationary-pressure)
           echo "stationary pressure check: $result"
           test "$result" = 0
-      - name: Verify and benchmark both resolutions on native ARM64
+      - name: Verify and benchmark both 64×96 builds on native ARM64
         id: endurance
         run: |
-          git fetch --depth=1 origin 5428bfe6a8f3f64ce0f7c0227432f6661c609cc2
-          git worktree add --detach "$RUNNER_TEMP/build70" FETCH_HEAD
+          git fetch --depth=1 origin f5642c4b8c6f27228e3d7757361e1ab2162257d9
+          git worktree add --detach "$RUNNER_TEMP/build79" FETCH_HEAD
           cat >"$RUNNER_TEMP/droplets-endurance.py" <<'PY'
           import ctypes as ct
           import hashlib
@@ -60,7 +60,8 @@ jobs:
           from pathlib import Path
           import direct as backend
 
-          path, grid_width, buffer_words = sys.argv[1:]
+          path, grid_width, buffer_words, *options = sys.argv[1:]
+          baseline = options == ["baseline"]
           width = int(grid_width)
           height = width * 3 // 2
           count = width * height
@@ -76,7 +77,7 @@ jobs:
           image = backend.elf(code)
           digest = hashlib.sha256(image).hexdigest()
           print(f'{width}x{height} endurance ARM64 payload:', digest, flush=True)
-          if width == 64:
+          if not baseline:
               with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
                   print(f'native_sha={digest}', file=output)
           size = backend.align(code.labels['frame'] + backend.FRAMES*backend.FRAME_BYTES, mmap.PAGESIZE)
@@ -106,7 +107,7 @@ jobs:
           slots = (ct.c_int64 * 32).from_address(base + code.labels['state'] + 256)
           words = (ct.c_int64 * backend.BUFFER_WORDS).from_address(base + code.labels['buffer'])
 
-          if width == 64:
+          if not baseline:
               slots_get = slots.__getitem__
 
               def call(name, *args):
@@ -226,7 +227,9 @@ jobs:
                       parents = (6144-(64//outer)*(96//outer))//3
                       history_base = 555008+2*6144+4*parents
                       assert slots_get(18) == 1
-                      assert max(abs(value) for value in words[history_base:history_base+6144]) <= 4469
+                      assert abs(word(history_base)) <= 14564
+                      assert word(history_base+6143) > 40*4096
+                      assert pixel(731,62) != pixel(731,456)
               assert len(set(samples)) == 3, samples
               # The rightmost legal tap must render the whole marker animation.
               tap(885,320)
@@ -268,6 +271,8 @@ jobs:
 
           initialize()
           timing = defaultdict(list)
+          bottom_changes = []
+          previous_bottom = None
           elapsed = 0
           for number in range(1, 3201):
               cycle = number % 480
@@ -289,18 +294,31 @@ jobs:
               frame()
               timing[slots[22]].append((perf_counter_ns() - start) // 1000)
               check(number)
+              if slots[29] == 1:
+                  rows = []
+                  for row in (0, height-1):
+                      cells = [i for i in range(row*width, (row+1)*width) if words[10+8*i] == 0]
+                      rows.append(sum(words[15+8*i] for i in cells)/len(cells))
+                  bottom = (rows[0]-rows[1])*slots[19]**2/(4*4096)
+                  if previous_bottom is not None:
+                      bottom_changes.append(abs(bottom-previous_bottom))
+                  previous_bottom = bottom
+              else:
+                  previous_bottom = None
               elapsed += 256 // slots[19]
               if number % 400 == 0:
                   print(f'PASS {number} consecutive frames, dt 1/{slots[19]}, {words[585014]} regions', flush=True)
           for mode, samples in sorted(timing.items()):
               print(f'{width}x{height} ARM64 step and frame mode {mode}: median {median(samples):.0f}µs, p95 {quantiles(samples,n=20)[18]:.0f}µs', flush=True)
           assert words[585015] > 0 and words[585016] > 0
+          if bottom_changes:
+              print(f'Raw bottom pressure step change: median {median(bottom_changes):.2f}, p95 {quantiles(bottom_changes,n=20)[18]:.2f} pressure units', flush=True)
           print(f'Exact simulated duration: {elapsed}/256 nominal steps', flush=True)
           PY
           (
-            cd "$RUNNER_TEMP/build70"
-            python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/build70.axc" --build 70
-            PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/build70.axc" 32 589283
+            cd "$RUNNER_TEMP/build79"
+            python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/build79.axc" --build 79
+            PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/build79.axc" 64 585019 baseline
           )
           python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/current.axc" --build "$GITHUB_RUN_NUMBER"
           PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/current.axc" 64 585019
@@ -321,7 +339,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','tests/native_stationary_step.axc'])
           backend.BUFFER_WORDS=435008
           backend.TOUCH_EVENTS=False
@@ -355,7 +373,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','tests/native_stationary_grid.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -389,7 +407,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_gravity2d.axc','tests/native_stationary_gravity.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -423,7 +441,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','tests/native_stationary_density.axc'])
           backend.BUFFER_WORDS=555008
           backend.TOUCH_EVENTS=False
@@ -457,7 +475,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','tests/native_stationary_momentum.axc'])
           backend.BUFFER_WORDS=585008
           backend.TOUCH_EVENTS=False
@@ -497,7 +515,7 @@ jobs:
           sys.path.insert(0,str(root/'core/native/android'))
           from test_direct import Machine,backend,UC_HOOK_CODE
           base=root/'core/physics/spatial'
-          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_round_product)\n'
+          source='use "'+str(base/'stationary_pressure_graph.axc')+'" (stationary_pressure_project, stationary_pressure_project_scalar, stationary_pressure_project_field, stationary_pressure_project_lattice, stationary_pressure_project_ticks, stationary_round_product)\n'
           source+='\n'.join((base/p).read_text() for p in ['stationary_transport2d.axc','stationary_geometry2d.axc','stationary_step2d.axc','stationary_grid2d.axc','stationary_density2d.axc','stationary_momentum2d.axc','stationary_coupled2d.axc','stationary_render2d.axc','stationary_solid2d.axc','stationary_adaptive2d.axc','tests/native_stationary_coupled.axc'])
           backend.BUFFER_WORDS=585019
           backend.TOUCH_EVENTS=False

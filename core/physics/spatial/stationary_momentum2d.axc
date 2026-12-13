@@ -25,13 +25,11 @@ mm_budget(k:I) =
     p>=0-left and p<=left and left>=0 ? true -> left-sv_abs(p) | false -> -1))
 # Pre-step mass snapshot, final accepted phase sweep, frozen donor momentum.
 # Exact signed extensive mass transfer; q and w have the same orientation.
-mm_flux(e:I,k:I,ra:I,rw:I,oldwater:Seq[I]) =
-  q=sv_face(e,2); w=sv_face(e,3);
-  q==0 ? true -> 0 | false -> (
-    donor=q>0 ? true -> sv_face(e,0) | false -> sv_face(e,1);
-    mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
-    moved=ra*(q-w)+rw*w;
-    stationary_round_product(mm_read(donor,k),moved,mass))
+mm_flux(donor:I,q:I,w:I,ra:I,rw:I,oldwater:Seq[I]) =
+  mass=mm_mass(sv_read(donor,0),oldwater[donor as N],ra,rw);
+  moved=ra*(q-w)+rw*w;
+  {px:stationary_round_product(mm_read(donor,0),moved,mass),
+   py:stationary_round_product(mm_read(donor,1),moved,mass)}
 # Called only immediately after a successful density projection and material
 # transaction. Cell scratch 3/4 hold staged momentum deltas; no physical
 # momentum is changed until all face transfers have been evaluated.
@@ -39,10 +37,12 @@ mm_advect(ra:I,rw:I,oldwater:Seq[I]) =
   clear=fold(0,0..sv_n()-1,(_,i)->(
     a=sv_write(i,3,0); sv_write(i,4,0)));
   ledger=fold(0,0..sv_m()-1,(_,e)->(
-    i=sv_face(e,0); j=sv_face(e,1);
-    px=mm_flux(e,0,ra,rw,oldwater); py=mm_flux(e,1,ra,rw,oldwater);
-    a=sv_write(i,3,sv_read(i,3)-px); b=sv_write(j,3,sv_read(j,3)+px);
-    c=sv_write(i,4,sv_read(i,4)-py); sv_write(j,4,sv_read(j,4)+py)));
+    q=sv_face(e,2);
+    q==0 ? true -> 0 | false -> (
+      i=sv_face(e,0); j=sv_face(e,1);
+      flux=mm_flux(q>0 ? true -> i | false -> j,q,sv_face(e,3),ra,rw,oldwater);
+      a=sv_write(i,3,sv_read(i,3)-flux.px); b=sv_write(j,3,sv_read(j,3)+flux.px);
+      c=sv_write(i,4,sv_read(i,4)-flux.py); sv_write(j,4,sv_read(j,4)+flux.py))));
   fold(0,0..sv_n()-1,(_,i)->(
     a=native_store(mm_slot(i,0),mm_read(i,0)+sv_read(i,3));
     native_store(mm_slot(i,1),mm_read(i,1)+sv_read(i,4))))

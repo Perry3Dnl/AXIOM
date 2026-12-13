@@ -1,4 +1,4 @@
-use "../stationary_pressure_graph.axc" (stationary_pressure_project, stationary_round_product)
+use "../stationary_pressure_graph.axc" (stationary_pressure_project, stationary_pressure_project_ticks, stationary_round_product)
 
 # A four-cell ring. A single predicted face sweep projects to the unique
 # uniform circulation. The two orientations of each edge share one flux.
@@ -25,5 +25,15 @@ check_rounding() =
   tie=stationary_round_product(-27,1,2);
   small==1317624575846607000 and wide==(-1317624576714321429) and tie==(-14) ? true -> 0 | false -> 1
 
-check_all() = check_stationary_pressure()+check_rounding()
+# 1/8 of a swept-volume unit on a closed two-cell edge. It must
+# produce a pressure difference even though the committed face sweep is zero.
+check_fractional_predictor() =
+  off=[v | v<-[0,1,2]]; js=[v | v<-[1,0]];
+  ws=[1 as I | i<-0..1]; rev=[v | v<-[1,0]];
+  forward=[0 as I]; arc=[v | v<-[1,-1]];
+  initial=[0 as I | i<-0..1]; qs=[512 as I];
+  result=stationary_pressure_project_ticks(off,js,ws,rev,forward,arc,qs,initial,16,0,8,4096);
+  result[0]==0 and result[3]==0 and result[4]-result[5]==512 ? true -> 0 | false -> 1
+
+check_all() = check_stationary_pressure()+check_rounding()+check_fractional_predictor()
 main = >Out enc(Dec,check_all())

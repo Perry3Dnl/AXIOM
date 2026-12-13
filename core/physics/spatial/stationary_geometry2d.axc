@@ -70,9 +70,16 @@ sg_partition(v:I,w:I,side:I,out:I,normal_lo:I,normal_hi:I,trans_lo:I,q:I) =
 sg_donor_water(i:I,out:I,q:I) =
   side=native_load(sg_cell_slot(i)); axis=sv_abs(side); other=3-axis;
   sg_partition(sv_read(i,0),sv_read(i,1),side,out,sv_read(i,sg_side_slot(0-axis)),sv_read(i,sg_side_slot(axis)),sv_read(i,sg_side_slot(0-other)),q)
+# Empty, full and stationary donors already have an exact phase sweep.
 sg_water(e:I) =
-  i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2); d=native_load(sg_face_slot(e));
-  q>=0 ? true -> sg_donor_water(i,d,q) | false -> 0-sg_donor_water(j,0-d,0-q)
+  q=sv_face(e,2);
+  q==0 ? true -> 0 | false -> (
+    donor=sv_face(e,q>0 ? true -> 0 | false -> 1);
+    water=sv_read(donor,1); v=sv_read(donor,0);
+    water==0 ? true -> 0 | false -> (
+      water==v ? true -> q | false -> (
+        d=native_load(sg_face_slot(e));
+        q>0 ? true -> sg_donor_water(donor,d,q) | false -> 0-sg_donor_water(donor,0-d,0-q))))
 sg_ledger(e:I,w:I) =
   i=sv_face(e,0); j=sv_face(e,1); q=sv_face(e,2);
   sv_face_valid(i,j,q,w) ? true -> (

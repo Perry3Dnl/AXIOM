@@ -94,19 +94,27 @@ so_move_pose(x:I,y:I) =
     warm=steps>2 ? true -> native_store(5,0) | false -> 0; 1
   ) | false -> -1
 
-# Free-surface reconstruction from the flanking column inventories.
-# This assumes a connected water column. Excluding the body's own
-# column avoids counting its solid mask as a drop in the surface.
-so_depth(col:I,w:I,h:I) =
-  fold(0,0..h-1,(sum,j)->sum+sv_read(j*w+col,1))
+# Integrate the reconstructed water only along the part of each flank
+# beside the continuous body. Detached droplets elsewhere in the column
+# cannot contribute to buoyancy. Horizontal slabs contribute area fraction.
+so_wet_flank(col:I,w:I,h:I,v:I,top:I,bottom:I) =
+  fold(0,top//v..(bottom-1)//v,(sum,row)->(
+    cell=row*w+col; water=sv_read(cell,1);
+    lo=sg_max(0,top-row*v); hi=sg_min(v,bottom-row*v);
+    water==0 ? true -> sum | false -> (
+      water==v ? true -> sum+hi-lo | false -> (
+        side=gr_orientation(cell,w,h);
+        side==2 ? true -> sum+sg_max(0,hi-sg_max(lo,v-water)) | false -> (
+          side==(-2) ? true -> sum+sg_max(0,sg_min(hi,water)-lo)
+          | false -> sum+stationary_round_product(hi-lo,water,v))))))
 so_submerged() =
   w=gr_width(); h=gr_height(); v=sv_read(0,0); col=so_get(4)%w;
   span=so_span(); right=col+span;
   lo=col==0 ? true -> right | false -> col-1;
   hi=right==w ? true -> lo | false -> right;
-  surface=h*v-(so_depth(lo,w,h)+so_depth(hi,w,h))//2;
-  size=so_size();
-  sg_max(0,sg_min(size,so_get(1)+size//2-surface))
+  size=so_size(); top=so_get(1)-size//2; bottom=sg_min(h*v,top+size);
+  left=so_wet_flank(lo,w,h,v,top,bottom);
+  right==w or lo==hi ? true -> left | false -> (left+so_wet_flank(hi,w,h,v,top,bottom))//2
 # Linear relative-motion drag with reduced mass. Each face exchanges
 # equal and opposite integer momentum; the 1/32 relaxation is bounded
 # and cannot amplify relative motion. Background buoyancy and weight

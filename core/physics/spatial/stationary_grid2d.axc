@@ -75,7 +75,10 @@ gr_orientation(i:I,w:I,h:I) =
   sv_abs(dx)>sv_abs(dy) ? true -> (dx>=0 ? true -> 1 | false -> -1) | false -> (dy>=0 ? true -> 2 | false -> -2)
 gr_reconstruct() =
   w=gr_width(); h=gr_height();
-  fold(0,0..w*h-1,(_,i)->sg_orientation(i,gr_orientation(i,w,h)))
+  v=sv_read(0,0);
+  fold(0,0..w*h-1,(_,i)->(
+    a=sv_read(i,1); d=a==0 or a==v ? true -> 2 | false -> gr_orientation(i,w,h);
+    sg_orientation(i,d)))
 gr_neighbor(k:I,w:I,h:I) =
   a=native_load(gr_arcslot(k)); e=sv_abs(a)-1;
   a>0 ? true -> gr_target(e,w,h) | false -> gr_source(e,w,h)
@@ -119,9 +122,9 @@ gr_parent(i:I,w:I,h:I) = gr_parent_oriented(i,w,h,false,false,true)
 # Reverse oriented order is child-before-parent.
 # Geometry metadata regenerated from current occupancy; topology arrays
 # constructed in O(V+E), no search or dense matrix.
-gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I,precision:I) =
+gr_weighted_step_predicted(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I,precision:I,predicted:Seq[I],ticks:B) =
   w=gr_width(); h=gr_height(); n=sv_n(); m=sv_m();
-  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and len(weights)==m and gr_solid_valid(w,h,sv_read(0,0)) and fold(true,0..m-1,(ok,e)->ok and (gr_face_open(e) ? true -> weights[e as N]>0 | false -> weights[e as N]==0 and sv_face(e,2)==0)) ? true -> (
+  gr_valid(w,h) and n==w*h and m==gr_count(w,h) and len(weights)==m and len(predicted)==m and gr_solid_valid(w,h,sv_read(0,0)) and fold(true,0..m-1,(ok,e)->ok and (gr_face_open(e) ? true -> weights[e as N]>0 | false -> weights[e as N]==0 and predicted[e as N]==0)) ? true -> (
     reconstruct=gr_reconstruct();
     off=[gr_offset(i,w,h) | i<-0..n];
     js=[gr_neighbor(k,w,h) | k<-0..2*m-1];
@@ -134,8 +137,11 @@ gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,l
     warm=native_load(5)==precision;
     initial=[warm ? true -> sv_read(i,7) | false -> 0 as I | i<-0..n-1];
     parents=[gr_parent_oriented(i%n,w,h,flipx,flipy,i<n) | i<-0..2*n-1];
-    ss_step_lattice(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,initial,direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],parents,limit,precision)
+    ss_step_projected(off,js,[weights[(sv_abs(arc[k as N])-1) as N] | k<-0..2*m-1],rev,forward,arc,initial,direction_scale,tolerance,budget,[gr_reflect(n-1-i,w,h,flipx,flipy) | i<-0..n-1],parents,limit,precision,predicted,ticks)
   ) | false -> -1
+
+gr_weighted_step_precise(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I,precision:I) =
+  gr_weighted_step_predicted(weights,direction_scale,tolerance,budget,limit,precision,[sv_face(e,2) | e<-0..sv_m()-1],false)
 
 gr_weighted_step(weights:Seq[I],direction_scale:I,tolerance:I,budget:I,limit:I) =
   gr_weighted_step_precise(weights,direction_scale,tolerance,budget,limit,1)

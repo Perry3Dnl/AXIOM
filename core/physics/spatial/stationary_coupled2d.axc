@@ -15,12 +15,12 @@ cp_velocities(n:I,ra:I,rw:I) =
     mass=cp_mass(i,ra,rw);
     a=sv_write(i,3,stationary_round_product(mm_read(i,0),1,mass));
     sv_write(i,4,stationary_round_product(mm_read(i,1),1,mass))))
-cp_predict(e:I,horizontal:I,gravity:I,step:I) =
+cp_predict(e:I,horizontal:I,gravity:I,step:I,units:I) =
   i=sv_face(e,0); j=sv_face(e,1);
   gr_face_open(e) ? true -> (
     k=e<horizontal ? true -> 3 | false -> 4;
     g=k==4 ? true -> gravity | false -> 0;
-    stationary_round_product((sv_read(i,k)+sv_read(j,k))*step+2*g,1,2*step*step)
+    stationary_round_product((sv_read(i,k)+sv_read(j,k))*step+2*g,units,2*step*step)
   ) | false -> 0
 # Gauge normalization keeps the stress independent of pressure offset.
 cp_pressure(i:I) = sv_read(i,7)-sv_read(0,7)
@@ -107,13 +107,17 @@ cp_row_reference(row:I,w:I) =
   left=row*w;
   not gr_solid(left) ? true -> left | false -> left+(gr_block()>=0 ? true -> gr_span() | false -> 1)
 cp_layer_rest(ra:I,rw:I,gravity:I,w:I,h:I) =
-  fold(true,0..w*h-1,(ok,i)->(
-    water=sv_read(i,1); row=i//w;
-    same=gr_solid(i) or ra==rw or water==sv_read(cp_row_reference(row,w),1);
-    above=row>0 and gr_solid(i-w) ? true -> cp_row_reference(row-1,w) | false -> i-w;
-    stable=gr_solid(i) or ra==rw or row==0 or gravity==0 or
-      (gravity>0 ? true -> water>=sv_read(above,1) | false -> water<=sv_read(above,1));
-    ok and same and stable and mm_read(i,0)==0 and mm_read(i,1)==0))
+  n=w*h;
+  end=until(i->i==n or not cp_rest_cell(i,ra,rw,gravity,w),i->i+1,0 as I,(n+1) as N);
+  end==n
+cp_rest_cell(i:I,ra:I,rw:I,gravity:I,w:I) =
+  mm_read(i,0)==0 and mm_read(i,1)==0 and
+    (gr_solid(i) or ra==rw or (
+      water=sv_read(i,1); row=i//w;
+      water==sv_read(cp_row_reference(row,w),1) and
+        (row==0 or gravity==0 or (
+          above=gr_solid(i-w) ? true -> cp_row_reference(row-1,w) | false -> i-w;
+          gravity>0 ? true -> water>=sv_read(above,1) | false -> water<=sv_read(above,1)))))
 # Accepted equilibrium publishes zero face sweeps; material and momentum
 # are unchanged. Scratch pressure is invalidated as no solve was necessary.
 cp_commit_rest() =
@@ -151,17 +155,17 @@ cp_step_timed(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I,ste
       control[0]>0 and control[1]>=0 and control[2]>=0 and limit>=0 and limit<=1000000000000000 ? true -> (
       cp_layer_rest(ra,rw,gravity,w,h) ? true -> cp_commit_rest() | false -> (
       oldwater=[sv_read(i,1) | i<-0..n-1];
-      oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
       speed=cp_velocities(n,ra,rw); horizontal=gr_hfaces(w,h);
-      q=[cp_predict(e,horizontal,gravity,step) | e<-0..m-1];
-      bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v);
+      refined=gr_block()>=0;
+      units=refined ? true -> precision | false -> 1;
+      q=[cp_predict(e,horizontal,gravity,step,units) | e<-0..m-1];
+      bounded=fold(true,0..m-1,(ok,e)->ok and sv_abs(q[e as N])<=v*units);
       bounded ? true -> (
-        staged=fold(0,0..m-1,(_,e)->native_store(sv_fslot(e,2),q[e as N]));
-        refined=gr_block()>=0;
+        oldq=[sv_face(e,2) | e<-0..m-1]; oldw=[sv_face(e,3) | e<-0..m-1];
         new_duration=native_load(7)!=step;
         invalidate=new_duration ? true -> native_store(5,0) | false -> 0;
         seeded=refined and native_load(5)!=precision ? true -> cp_seed_pressure(ra,rw,scale,gravity,precision,step) | false -> 0;
-        result=gd_step_precise(ra,rw,scale,control[0],control[1],control[2],limit,precision);
+        result=gd_step_predicted(ra,rw,scale,control[0],control[1],control[2],limit,precision,q,refined);
         result==1 ? true -> (
           forces=cp_stage_forces_precise(ra,rw,v*ra*scale,gravity,precision,step,oldwater,grouped);
           forces==1 and cp_force_budget(0)>=0 and cp_force_budget(1)>=0 ? true -> (
@@ -170,7 +174,7 @@ cp_step_timed(ra:I,rw:I,scale:I,gravity:I,control:Seq[I],limit:I,precision:I,ste
             accepted=native_store(7,step);
             warm=native_store(5,refined ? true -> precision | false -> 0); 1
           ) | false -> (rollback=cp_rollback(oldwater,oldq,oldw); warm=native_store(5,0); -9)
-        ) | false -> (rollback=ss_restore(oldq,oldw); warm=native_store(5,0); result)
+        ) | false -> (warm=native_store(5,0); result)
       ) | false -> -7
       )
       ) | false -> -1
