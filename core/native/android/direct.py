@@ -47,13 +47,13 @@ POINTER,GESTURES,MOVED,SEEN=960,968,976,984
 # without --touch-events (with it, the entry's third word holds the action, 3 = cancel).
 ACTIVE,LOST,KINDS=992,1000,1008
 CAP=16                   # queue entries; normal events use CAP-1, one slot stays free for a cancel
-GEN=1024                 # render thread generation; kept across onCreate, never zeroed
+GEN=1024                 # activity generation for the worker and display callbacks
 # The AXIOM engine's memory (--engine): its floor (0 until the first entry sets it up) and the lock
 # that lets one thread at a time run AXIOM code. Kept across onCreate, like GEN.
 ENGINE,LOCK=1032,1040
 # The GPU host's records (core/gpu/host_arm64.py, library mode): 0 until the first GPU call copies them.
 GPU_SLOT=1048
-STACK=1024*1024; GUARD=65536
+WORKER=1056              # joinable Android pthread; only the main thread owns it
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
 def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
 def ldar(c,t,n): c.emit(0xc8dffc00|(n<<5)|t)
@@ -68,7 +68,8 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
- "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write",
+ "pthread_create","pthread_join"]+device.IMPORTS+["dlopen","dlsym"]
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
@@ -342,10 +343,10 @@ def platform(c,uses=frozenset()):
     c.mark(td); c.imm(10,19,LOST); c.mov(9,0); swap(c,10,9,11); nolost=c.unique(); c.branch(nolost,"zero",11)
     c.call("axiom:ui_lost"); c.mark(nolost)
     c.call("render"); c.call("publish"); c.leave()
-    # The render thread: a raw thread (no C library) that runs only AXIOM code and syscalls.
-    # x28 = its generation; it exits when onCreate or destroy moves the generation on.
+    # Bionic creates the native render worker with its own TLS and guarded stack.
+    # x28 = its generation; it returns to Bionic after destroy advances the generation.
     # While paused it sleeps on the running word with futex.
-    c.mark("render_main"); loop=c.unique(); work=c.unique(); quit=c.unique()
+    c.mark("render_main"); c.enter(); c.reg(28,0); loop=c.unique(); work=c.unique(); quit=c.unique()
     c.mark(loop); global_(c); c.ld(9,19,GEN); c.cmp(9,28); c.branch(quit,"cond",1)
     c.imm(10,19,24); ldar(c,9,10); c.branch(work,"nonzero",9)
     c.imm(0,19,24); c.mov(1,128); c.mov(2,0); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
@@ -362,12 +363,13 @@ def platform(c,uses=frozenset()):
         c.emit(0x910003e0); c.mov(1,0); syscall(c,101)
         c.imm(31,31,16)
     c.branch(loop)
-    c.mark(quit); c.mov(0,0); syscall(c,93)
+    c.mark(quit); c.mov(0,0); c.leave()
     c.mark("wake_render"); global_(c,9); c.imm(0,9,24); c.mov(1,129); c.mov(2,1); syscall(c,98); c.emit(0xd65f03c0)
     # Frames follow the display: Choreographer calls back once per refresh while running.
     # x0 = frame time in ns. Slot 10 keeps the shortest frame interval in microseconds since
     # the AXIOM program last cleared it, i.e. the display refresh period.
-    c.mark("frame_callback"); c.enter(); global_(c); c.st(31,19,208)
+    c.mark("frame_callback"); c.enter(); global_(c); off=c.unique()
+    c.ld(9,19,GEN); c.cmp(1,9); c.branch(off,"cond",1); c.st(31,19,208)
     if TOUCH_EVENTS:
         # Drain pending input on the main looper even when the wake callback
         # was deferred/coalesced. Keep the frame timestamp across the drain.
@@ -377,7 +379,7 @@ def platform(c,uses=frozenset()):
     c.ld(11,19,256+10*8); c.branch(setv,"zero",11); c.cmp(10,11); c.branch(nov,"cond",10)
     c.mark(setv); c.st(10,19,256+10*8); c.mark(nov)
     # Show a frame only when the render thread has made a new one.
-    off=c.unique(); nodraw=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9)
+    nodraw=c.unique(); c.ld(9,19,24); c.branch(off,"zero",9)
     c.imm(10,19,READY); ldar(c,9,10); c.mov(10,4); c.op("and",9,9,10); c.branch(nodraw,"zero",9)
     c.call("draw"); c.ld(9,19,POSTS); c.op("add",9,9,0); c.st(9,19,POSTS)
     c.mark(nodraw); device.on_frame(c,uses,sys.modules[__name__])
@@ -392,7 +394,7 @@ def platform(c,uses=frozenset()):
     c.mark(later); c.ld(9,19,24); c.branch(off,"zero",9); c.call("post_frame"); c.mark(off); c.leave()
     c.mark("post_frame"); c.enter(); global_(c); c.ld(9,19,208); skip=c.unique(); c.branch(skip,"nonzero",9)
     c.mov(9,1); c.st(9,19,208); c.call("AChoreographer_getInstance"); c.branch("native_fault","zero",0)
-    c.adr(1,"frame_callback"); c.mov(2,0); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
+    c.adr(1,"frame_callback"); c.ld(2,19,GEN); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
     c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
     c.mark("pause"); c.enter(); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216)
     device.on_pause(c,uses,sys.modules[__name__]); c.leave()
@@ -448,23 +450,21 @@ def platform(c,uses=frozenset()):
         c.mark(tap); c.mov(2,0); c.call("queue_touch"); global_(c); c.st(31,19,ACTIVE); c.mov(20,1)
     c.mark(finish); c.ld(0,19,8); c.ld(1,19,160); c.reg(2,20); c.call("AInputQueue_finishEvent"); c.branch(loop)
     c.mark(end); c.mov(0,1); c.leave()
-    # Destroy: move the generation on and wake the render thread so that it exits.
+    # Quiesce the worker before releasing Android resources or reusing the shared state.
     c.mark("destroy"); c.enter(); global_(c); c.ld(9,19,GEN); c.imm(9,9,1); c.imm(10,19,GEN); stlr(c,9,10)
     c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render")
+    stopped=c.unique(); c.ld(0,19,WORKER); c.branch(stopped,"zero",0)
+    c.mov(1,0); c.callint("pthread_join"); c.branch("native_fault","nonzero",0)
+    c.st(31,19,WORKER); c.mark(stopped); c.st(31,19,24)
     c.call("input_destroyed"); c.call("window_destroyed"); device.on_destroy(c,uses,sys.modules[__name__]); c.leave()
     c.mark("ANativeActivity_onCreate"); c.enter(); c.reg(20,0); global_(c); c.mov(9,0); c.reg(10,19); c.mov(11,GEN//8)
     zero=c.unique(); c.mark(zero); c.st(9,10); c.imm(10,10,8); c.imm(11,11,1,True); c.branch(zero,"nonzero",11)
     c.mov(9,0xff000000); c.st(9,19,200)
     c.mov(9,1); c.st(9,19,SHOWN); c.mov(9,2); c.st(9,19,READY)              # WRITE 0, SHOWN 1, READY 2
-    c.ld(9,19,GEN); c.imm(9,9,1); c.st(9,19,GEN)                            # an older render thread exits
+    c.ld(9,19,GEN); c.imm(9,9,1); c.st(9,19,GEN)
     c.st(20,19,168); device.on_create(c,uses,sys.modules[__name__]); c.call("axiom:ui_init")
-    # Start the render thread: mmap a stack with a guard page below it, then clone.
-    c.mov(0,0); c.mov(1,STACK+GUARD); c.mov(2,3); c.mov(3,0x22); c.mov(4,-1); c.mov(5,0); syscall(c,222)
-    c.cmpi(0,0); c.branch("native_fault","cond",11); c.reg(21,0)
-    c.reg(0,21); c.mov(1,GUARD); c.mov(2,0); syscall(c,226); c.branch("native_fault","nonzero",0)
-    c.mov(9,STACK+GUARD); c.op("add",1,21,9); c.ld(28,19,GEN)
-    c.mov(0,0x50f00); c.mov(2,0); c.mov(3,0); c.mov(4,0); syscall(c,220)   # CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
-    c.branch("render_main","zero",0); c.cmpi(0,0); c.branch("native_fault","cond",11)
+    c.imm(0,19,WORKER); c.mov(1,0); c.adr(2,"render_main"); c.ld(3,19,GEN)
+    c.callint("pthread_create"); c.branch("native_fault","nonzero",0)
     c.ld(21,20)
     entries={1:"resume",3:"pause",5:"destroy",7:"window_created",8:"redraw",9:"redraw",10:"window_destroyed",11:"input_created",12:"input_destroyed"}
     entries.update(device.callbacks(uses))
@@ -800,7 +800,8 @@ def elf(c):
     DATA=max(PAGE*8,align(TEXT+grow,PAGE)); STATE=DATA+4096; FRAME=DATA+8192+align(BUFFER_WORDS*8,PAGE)
     strings=bytearray(b"\0")
     def string(s): at=len(strings); strings.extend(s.encode()+b"\0"); return at
-    lib=string("libandroid.so"); log=string("liblog.so"); dl=string("libdl.so"); soname=string("libaxiom_native.so")
+    libs=[string(name) for name in ("libandroid.so","liblog.so","libdl.so","libc.so")]
+    soname=string("libaxiom_native.so")
     names=[string("ANativeActivity_onCreate")]+[string(s) for s in IMPORTS]
     syms=bytearray(bytes(24))
     syms.extend(struct.pack("<IBBHQQ",names[0],0x12,0,1,c.labels["ANativeActivity_onCreate"],0))
@@ -816,7 +817,7 @@ def elf(c):
     for i,name in enumerate(IMPORTS):
         off=DATA+i*8; c.labels["got:"+name]=off; rel.extend(struct.pack("<QQq",off,((i+2)<<32)|1025,0))
     rel_off=append(rel); c.labels["state"]=STATE; c.labels["frame"]=FRAME; c.labels["buffer"]=DATA+8192
-    dynamic=[(1,lib),(1,log),(1,dl),(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
+    dynamic=[(1,lib) for lib in libs]+[(14,soname),(5,str_off),(10,len(strings)),(6,sym_off),(11,24),(4,hash_off),(7,rel_off),(8,len(rel)),(9,24),(30,8),(0x6ffffffb,1),(0,0)]
     dyn= b"".join(struct.pack("<QQ",*p) for p in dynamic)
     dyn_off=DATA+1024
     code=c.finish(); require(TEXT+len(code)<DATA,"native text exceeds reserved segment")

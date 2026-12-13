@@ -19,6 +19,7 @@ class DeviceMachine(Machine):
     def __init__(self,src,folder):
         super().__init__(src); self.folder=folder; self.fds={}; self.listing={}
         self.stamp=123; self.events=[]; self.registered=[]; self.disabled=[]; self.orient=1; self.queue_cb=None
+        self.worker_start=None; self.joined=[]
         self.uc.mem_write(ACTIVITY,struct.pack("<QQQQQQ",CALLBACKS,0,0,0,PATHTEXT,0))
         self.uc.mem_write(ACTIVITY+64,struct.pack("<Q",0xa55e7))
         self.uc.mem_write(PATHTEXT,folder.encode()+b"\0")
@@ -41,8 +42,21 @@ class DeviceMachine(Machine):
             "AConfiguration_fromAssetManager":lambda cfg,am,*_: self.assertions.append(am==0xa55e7),
             "AConfiguration_getOrientation":lambda *_:self.orient,"AConfiguration_getDensity":lambda *_:420,
             "ANativeActivity_setWindowFlags":lambda *_:0,
+            "pthread_create":self.start_worker,
+            "pthread_join":self.join_worker,
             "AChoreographer_getInstance":lambda *_:0x99,"AChoreographer_postFrameCallback":lambda *_:0})
         self.assertions=[]
+    def start_worker(self, result, attributes, entry, arg):
+        assert attributes == 0
+        self.worker_start = (entry, arg)
+        self.uc.mem_write(result,struct.pack("<Q",4321))
+        return 0
+    def join_worker(self, worker, result, *_):
+        assert worker == 4321 and result == 0
+        self.joined.append(self.worker_start)
+        return 0
+    def display_frame(self, timestamp):
+        return self.call("frame_callback",timestamp,self.word(GEN))
     def platform_stubs(self,handlers):
         """Later stubs add to (and replace) earlier ones instead of dropping them."""
         self.base={**getattr(self,"base",{}),**handlers}; super().platform_stubs(self.base)
@@ -51,9 +65,7 @@ class DeviceMachine(Machine):
         s=lambda v: v-(1<<64) if v>>63 else v
         def ret(v): uc.reg_write(UC_ARM64_REG_X0,v&((1<<64)-1))
         try:
-            if call==222: ret(0x2400000)                       # mmap: the render thread's stack
-            elif call in (226,98): ret(0)                      # mprotect, futex
-            elif call==220: ret(4321)                          # clone: we are the parent
+            if call==98: ret(0)                                # futex
             elif call==34:
                 assert s(a[0])==-100; path=self.text(a[1]); os.makedirs(path,exist_ok=True) if path.startswith(self.folder) else None; ret(0)
             elif call==56:
@@ -130,6 +142,36 @@ ui_touch(x:I,y:I) @File >File >AppState =
 ui_frame() @File >AppState = native_set(1,device_file_read(1,0))
 '''
 class DeviceTests(unittest.TestCase):
+    def test_activity_recreation_joins_worker_and_ignores_stale_display_callback(self):
+        source = "ui_init()=native_set(0,42)\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+        with tempfile.TemporaryDirectory() as folder:
+            m = DeviceMachine(source,folder)
+            posted = []
+            m.platform_stubs({
+                "AChoreographer_postFrameCallback":lambda _,entry,token,*a: posted.append((entry,token))
+            })
+            m.create()
+            first = (BASE+m.c.labels["render_main"],m.word(GEN))
+            self.assertEqual(m.worker_start,first)
+            self.assertEqual(m.get(0),42)
+            m.run_at(m.callback(1))
+            self.assertEqual(posted[-1],(BASE+m.c.labels["frame_callback"],first[1]))
+            m.run_at(m.callback(5))
+            self.assertEqual(m.joined,[first])
+            self.assertEqual(m.word(WORKER),0)
+            self.assertEqual(m.call("render_main",first[1]),0)
+            m.create()
+            m.run_at(m.callback(1))
+            self.assertNotEqual(first,m.worker_start)
+            self.assertEqual(len(posted),2)
+            m.call("frame_callback",1000,first[1])
+            self.assertEqual((m.word(208),m.word(216),len(posted)),(1,0,2))
+            m.display_frame(2000)
+            self.assertEqual((m.word(216),len(posted)),(2000,3))
+            m.run_at(m.callback(5))
+            self.assertEqual(m.joined,[first,m.worker_start])
+            self.assertFalse(m.fault,m.logs)
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.folder=os.path.join(self.tmp.name,"files")
     def tearDown(self): self.tmp.cleanup()
@@ -162,9 +204,9 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([m.get(i) for i in range(3)],[1,0,1])        # accelerometer, no magnetometer, gyroscope
         self.assertTrue(m.queue_cb)
         # Requests become registrations on the next display frame, on the main thread.
-        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("frame_callback",1000)
+        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.display_frame(1000)
         self.assertEqual(sorted(m.registered),[(1,20000),(4,5000)])
-        m.call("frame_callback",2000); self.assertEqual(len(m.registered),2)     # nothing new
+        m.display_frame(2000); self.assertEqual(len(m.registered),2)     # nothing new
         m.events=[(1,(0.25,-9.80665,1.5)),(4,(0.001,0,0)),(1,(0.5,-9.5,-3.25)),(19,(4242,))]
         self.assertEqual(m.run_at(m.queue_cb,0,1,0),1)
         m.call("axiom:ui_frame")
@@ -172,9 +214,9 @@ class DeviceTests(unittest.TestCase):
                          [millionths(0.5),millionths(-9.5),millionths(-3.25),2,millionths(0.001)])
         self.assertEqual(m.get(8),4242*1000000)                         # steps: a 64-bit count
         # Off from AXIOM, then pause turns every sensor off; resume brings back what is wanted.
-        m.call("axiom:ui_touch",0,0); m.call("frame_callback",3000); self.assertEqual(m.disabled,[4])
+        m.call("axiom:ui_touch",0,0); m.display_frame(3000); self.assertEqual(m.disabled,[4])
         m.registered.clear(); m.run_at(m.callback(3)); self.assertEqual(m.disabled,[4,1])
-        m.run_at(m.callback(1)); m.call("frame_callback",4000); self.assertEqual(m.registered,[(1,20000)])
+        m.run_at(m.callback(1)); m.display_frame(4000); self.assertEqual(m.registered,[(1,20000)])
         m.run_at(m.callback(5)); self.assertFalse(m.fault)
         for bad in ((13,1),(1,201),(-1,1)):
             m.call("device_sensor_on",*bad); self.assertTrue(m.fault)
@@ -282,7 +324,7 @@ class DeviceTests(unittest.TestCase):
         m=DeviceMachine(src,self.folder); fw=test_place.Framework(m); m.create(); self.assertFalse(m.fault)
         self.assertEqual(m.get(0),1)                                          # first launch
         self.assertEqual(sorted(m.registered),[])
-        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("frame_callback",1000)
+        m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.display_frame(1000)
         self.assertEqual(sorted(m.registered),[(1,16666),(4,16666),(5,100000)])  # no magnetometer here
         m.events=[(1,(-4.9,4.9,7.0))]; m.run_at(m.queue_cb,0,1,0)
         rects,posted=[],[]; test_direct.NativeTests.window(None,m,1080,2400,1088,False,rects,posted)

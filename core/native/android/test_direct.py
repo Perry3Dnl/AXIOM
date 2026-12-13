@@ -350,8 +350,8 @@ ui_touch(x:I,y:I)=0
         m.uc.mem_write(m.state+24,struct.pack("<Q",1)); m.call("render_step")
         t=1000000000
         for k in range(6):
-            m.call("frame_callback",t); t+=8333333
-        m.clock+=2000000000; m.call("frame_callback",t)
+            m.call("frame_callback",t,0); t+=8333333
+        m.clock+=2000000000; m.call("frame_callback",t,0)
         self.assertEqual(m.get(14),120); self.assertEqual(m.get(10),0)
     def test_buoyancy_touch_and_displacement(self):
         backend.set_frame(512,896); backend.TOUCH_EVENTS=True
@@ -706,7 +706,7 @@ ui_touch(x:I,y:I)=0
             events.extend(acts); m.call("input_callback"); self.assertFalse(m.fault)
         counts=lambda: [m.get(i) for i in (10,11,12,13,3)]
         events.extend([(0,100,60), *((2,i,150) for i in range(110,220)), (1,240,180)])
-        m.call("frame_callback",1_000_000_000)  # frame drains a deferred Looper wake
+        m.call("frame_callback",1_000_000_000,0)  # frame drains a deferred Looper wake
         self.assertFalse(m.fault)
         self.assertEqual(events,[])
         self.assertEqual(m.word(LOST),0)

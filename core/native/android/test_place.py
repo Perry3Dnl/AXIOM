@@ -105,7 +105,7 @@ class PlaceTests(unittest.TestCase):
         m=DeviceMachine(APP,os.path.join(self.tmp.name,"files")); f=Framework(m)
         m.create(); self.assertFalse(m.fault); m.uc.mem_write(m.state+24,struct.pack("<Q",1)); return m,f
     def tick(self,m,f,seconds=1.1):
-        m.clock+=int(seconds*1e9); m.call("frame_callback",m.clock); self.assertFalse(m.fault); self.assertEqual(f.frames,0)
+        m.clock+=int(seconds*1e9); m.display_frame(m.clock); self.assertFalse(m.fault); self.assertEqual(f.frames,0)
 
     def test_effect_and_manifest(self):
         p=ScalarCompiler(A64(),APP); p.compile(); self.assertEqual(p.uses,frozenset({"@Place",">AppState"}))

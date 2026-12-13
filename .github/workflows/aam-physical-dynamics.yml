@@ -217,6 +217,10 @@ jobs:
                   assert pixel(11+184*k,426) == (30,130,165,255)
                   samples.append(pixel(631,334))
               assert len(set(samples)) == 3, samples
+              # The rightmost legal tap must render the whole marker animation.
+              tap(885,320)
+              advance(60)
+              assert slots_get(28) == 0
               tap(50,490)
               assert body() == initial and slots_get(22) == 2 and slots_get(21) == 0
               assert word(585014) == 6144 and word(585015) == word(585016) == 0
@@ -665,10 +669,18 @@ jobs:
               adb('shell', 'wm', 'size', size)
               adb('shell', 'am', 'start', '-W', '-n', package+'/android.app.NativeActivity')
               wait(f"cold launch at {size}", lambda *args: True)
+          pid = adb('shell','pidof',package).strip()
+          adb('shell','input','keyevent','KEYCODE_HOME')
+          adb('shell','am','start','-W','-n',package+'/android.app.NativeActivity')
+          wait("return from the home screen", lambda *args: True)
+          assert pid and adb('shell','pidof',package).strip()==pid
           _,_,_,start_y = reset("reset cube near its initial position")
           wait("free fall", lambda im,ox,oy,x,y: y>=start_y+17)
           tap(736,322)
           wait("water tap", lambda im,*_: (255,244,183) in set(im.getdata()))
+          tap(884,322)
+          wait("right-edge tap", lambda im,a,b,x,y:
+               (255,244,183) in set(im.crop((a+879,b+295,a+896,b+350)).getdata()))
           tap(70+184,438)
           grid = (173,211,219)
           wait("merged air tile", lambda im,a,b,x,y: im.getpixel((a+11+184,b+426))==(30,130,165)

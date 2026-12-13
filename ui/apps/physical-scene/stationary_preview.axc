@@ -71,10 +71,11 @@ sp_draw_touch() =
   left>0 ? true -> (
     x=native_get(26); y=native_get(27);
     r=9+(60-left)//4; ink=sr_rgb(255,244,183);
-    top=native_fill(x-r,y-r,2*r+1,2,ink);
-    bottom=native_fill(x-r,y+r-1,2*r+1,2,ink);
+    wide=sr_min(2*r+1,896-(x-r));
+    top=native_fill(x-r,y-r,wide,2,ink);
+    bottom=native_fill(x-r,y+r-1,wide,2,ink);
     west=native_fill(x-r,y-r,2,2*r+1,ink);
-    east=native_fill(x+r-1,y-r,2,2*r+1,ink);
+    east=x+r-1<896 ? true -> native_fill(x+r-1,y-r,sr_min(2,896-(x+r-1)),2*r+1,ink) | false -> 0;
     native_set(28,left-1)
   ) | false -> 0
 
