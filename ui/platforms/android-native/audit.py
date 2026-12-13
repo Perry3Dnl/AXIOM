@@ -11,5 +11,6 @@ for name in sys.argv[1:]:
         assert data[:4]==b"\x7fELF" and struct.unpack_from("<H",data,18)[0]==183
         assert b"ANativeActivity_onCreate\0" in data
         assert b"axiom_runtime" not in data and b"UiNative" not in data
-        assert b"libc.so\0" not in data and b"libandroid.so\0" in data
+        assert all(name+b"\0" in data for name in
+                   (b"libandroid.so", b"libc.so", b"pthread_create", b"pthread_join"))
         print("PASS native package audit:",name,hashlib.sha256(data).hexdigest())

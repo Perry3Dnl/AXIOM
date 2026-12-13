@@ -9,6 +9,7 @@ on:
       - 'core/native/android/**'
       - 'tools/check/**'
       - 'ui/apps/physical-scene/**'
+      - 'ui/platforms/android-native/**'
       - '.github/workflows/aam-physical-dynamics.yml'
 permissions:
   contents: read

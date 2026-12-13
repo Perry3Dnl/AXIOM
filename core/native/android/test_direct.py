@@ -737,7 +737,9 @@ ui_touch(x:I,y:I)=0
             if ph[0]==1:
                 self.assertEqual(ph[2]%16384,ph[3]%16384); self.assertEqual(ph[7],16384)
                 self.assertNotEqual(ph[1]&3,3)
-        self.assertNotIn(b"axiom_runtime",image); self.assertNotIn(b"libc.so",image)
+        self.assertTrue(b"axiom_runtime" not in image)
+        self.assertTrue(all(name+b"\0" in image for name in
+                            (b"libc.so",b"pthread_create",b"pthread_join")))
 class EngineTests(unittest.TestCase):
     """--engine: the app compiled by axc and the native engine (bytecode_native, library mode). Same
     slots, buffer and pixels as the scalar profile, call for call; AXIOM failures stop the app."""

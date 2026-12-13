@@ -25,16 +25,17 @@ invalid primitive bounds and unsupported syntax fail; no silent VM/C fallback. N
 division is rejected at runtime until exact AXIOM floor-division semantics are implemented.
 This does not make the entire AXIOM language native.
 
-Making frames and showing them are separate, on two threads. AXIOM runs on its own render
-thread: a raw thread started with clone (no C library, own mmap'd stack with a guard page) that
-runs only AXIOM code and system calls. It applies queued touches, draws a 160x128 frame and
+Making frames and showing them are separate, on two threads. Android's Bionic libc starts
+the native render worker with its own thread-local storage and guarded stack. The worker
+applies queued touches, draws a 160x128 frame and
 publishes it, as fast as the CPU allows. Three frames rotate with one atomic swap each way, so
 the render thread never waits and the screen never shows a frame that is still being drawn.
 The main thread keeps everything Android: input (touches go into a 16-entry queue), the window,
 and a Choreographer callback that, once per display refresh, takes the newest frame and copies
 it, scaled, into the window. Waiting for a free window buffer (L) now happens only on the main
-thread and never pauses AXIOM. While paused the render thread sleeps on a futex; destroy moves
-a generation counter on so that the thread exits. FPS (frames AXIOM made), S (frames that reached
+thread and never pauses AXIOM. While paused the render thread sleeps on a futex. Destroy advances
+the activity generation, wakes and joins the worker, then releases the app's Android resources.
+Display callbacks from previous generations are ignored. FPS (frames AXIOM made), S (frames that reached
 the screen) and V (the display's refresh rate) are shown separately. Animation advances by the
 clock (one step per 8 ms), not per frame. Window access is
 synchronous on that thread; destroyed input queues are detached and windows released before
