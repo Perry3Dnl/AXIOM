@@ -28,24 +28,29 @@ sp_press(x:I,y:I) =
         ) | false -> (
           state=native_set(23,0); opened=sa_touch(i); mass=cp_mass(i,1,800); mm_set(i,mass*18,0-mass*18))
       ) | false -> native_set(23,0)))
+sp_move(x:I,y:I) =
+  moved=so_move_pose(x,y);
+  mesh=moved==1 ? true -> sa_recheck(1,800) | false -> 0;
+  moved
 ui_touch(x:I,y:I,phase:I) =
   prepared=sa_prepare();
   phase==0 ? true -> sp_press(x,y) | false -> (
     active=native_get(23);
     phase==3 ? true -> native_set(23,0) | false -> (
       phase==1 and active==2 and sp_reset_button(x,y) ? true -> sp_reset() | false -> (
-        moved=active==1 ? true -> so_move_pose(sp_world_x(x)+native_get(24),sp_world_y(y)+native_get(25)) | false -> 0;
+        moved=active==1 ? true -> sp_move(sp_world_x(x)+native_get(24),sp_world_y(y)+native_get(25)) | false -> 0;
         view=phase==1 and active>=3 and sp_view_button(x,y) and active==3+(x-6)//184
           ? true -> native_set(22,active-3) | false -> 0;
         phase==1 ? true -> native_set(23,0) | false -> 0)))
 
 sp_step() =
   prepared=sa_prepare();
+  grouped=sa_regions()<sv_n() and sa_make_chunks();
   last=native_get(19);
   start=last>1 and native_get(21)%16==0 ? true -> last//2 | false -> last;
   # Rejected candidates leave water, face sweeps, body and momentum intact.
   # Retry with a shorter interval and advance the cube only once, on commit.
-  best=cp_step_retry(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start);
+  best=cp_step_chunks(1,800,800,sp_gravity(),[v | v<-[16,3,360]],160,4096,start,grouped);
   best.status==1 ? true -> (
     solved=native_load(5)==4096;
     held=native_get(23)==1;
@@ -98,7 +103,7 @@ sp_pressure_color(dp:I) =
         | false -> sr_rgb(120-shade,154-shade//2,154+shade)
 # One signed history sample per fine cell, after the material-mesh workspace.
 sp_pressure_base(w:I,h:I) = sa_base()+4*sa_nodes(sa_outer(),w,h)
-sp_pressure_field(w:I,h:I,keep:B) =
+sp_pressure_field(w:I,h:I,keep:B,elapsed:I) =
   base=sp_pressure_base(w,h);
   fold(0,0..h-1,(_,row)->(
     rowbase=sp_row_mean(row,w);
@@ -106,7 +111,7 @@ sp_pressure_field(w:I,h:I,keep:B) =
       i=row*w+col; slot=base+i;
       dp=gr_solid(i) ? true -> 0 | false -> sp_pressure(i)-rowbase;
       old=keep ? true -> native_load(slot) | false -> dp;
-      next=old+stationary_round_product(dp-old,1,4);
+      next=old+stationary_round_product(dp-old,elapsed,200000+elapsed);
       native_store(slot,next)))))
 sp_pressure_sample(fx:I,fy:I,w:I,h:I,base:I) =
   x=fx//1024; y=fy//1024;
@@ -115,7 +120,10 @@ sp_pressure_sample(fx:I,fy:I,w:I,h:I,base:I) =
   sr_bilinear(native_load(top+x),native_load(top+r),native_load(bottom+x),native_load(bottom+r),fx%1024,fy%1024)
 sp_draw_pressure(w:I,h:I) =
   native_get(29)==1 ? true -> (
-    sampled=sp_pressure_field(w,h,native_get(18)==1);
+    now=native_us();
+    elapsed=sr_clamp(now-native_get(17),0,1000000);
+    sampled=sp_pressure_field(w,h,native_get(18)==1,elapsed);
+    clock=native_set(17,now);
     base=sp_pressure_base(w,h);
     saved=native_set(18,1);
     horizontal=[sr_axis(2*i,w,300) | i<-0..149];
@@ -181,7 +189,7 @@ sp_controls(mode:I) =
   mode==2 ? true -> (b=sp_label([v | v<-[66,69,76,79,87,32,65,86,71]],586,486); sp_label([v | v<-[65,66,79,86,69,32,65,86,71]],762,486)) | false -> 0
 sp_dashboard(status:I,solve:I,draw:I) =
   n=sv_n(); w=gr_width(); h=gr_height();
-  a=sp_stats([v | v<-[66,85,73,76,68]],sp_build(),12);
+  a=sp_stats([v | v<-[69,88,79,78,79,77,83,32,66,85,73,76,68]],sp_build(),12);
   b=sp_stats([v | v<-[82,69,71,73,79,78,83]],sa_regions(),39);
   c=sp_stats([v | v<-[71,82,73,68,32,67,65,80]],n,66);
   d=sp_stats([v | v<-[83,79,76,86,69,32,85,83]],solve,93);

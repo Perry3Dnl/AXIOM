@@ -89,11 +89,23 @@ sa_restrict(slot:I,water:I,px:I,py:I) =
   c=native_store(slot+2,px); d=native_store(slot+3,py);
   coarse ? true -> 0 | false -> (
     count=native_store(585014,sa_regions()-3); native_store(585016,sa_merges()+1))
+# Minimum rectangle distance from the moving cube footprint. A tile
+# touching the near band is reopened even when its contents are quiet.
+sa_axis_gap(lo:I,hi:I,boxlo:I,boxhi:I) =
+  sg_max(0,sg_max(boxlo-hi,lo-boxhi))
+sa_interest(first:I,span:I,w:I) =
+  gr_block()>=0 ? true -> (
+    anchor=gr_block(); body=gr_span(); x=first%w; y=first//w;
+    gx=sa_axis_gap(x,x+span-1,anchor%w,anchor%w+body-1);
+    gy=sa_axis_gap(y,y+span-1,anchor//w,anchor//w+body-1);
+    reach=span==2 ? true -> body//2 | false -> body+3*sa_depth(span);
+    sg_max(gx,gy) < reach
+  ) | false -> false
 sa_adapt_tile(first:I,span:I,ra:I,rw:I,w:I) =
   slot=sa_slot(first,span,w); count=span*span;
   v=sv_read(0,0); water=sv_read(first,1);
   radix=sv_n()+1;
-  pure=(water==0 or water==v) and sa_tile_sum(first,span,w,3)==count*(water==0 ? true -> 1 | false -> radix);
+  pure=not sa_interest(first,span,w) and (water==0 or water==v) and sa_tile_sum(first,span,w,3)==count*(water==0 ? true -> 1 | false -> radix);
   pure ? true -> (
     px=sa_tile_sum(first,span,w,4); py=sa_tile_sum(first,span,w,5);
     coarse=sa_coarse(slot);
@@ -120,15 +132,23 @@ sa_owner(cell:I,outer:I,w:I) =
 sa_subquiet(first:I,span:I,w:I) =
   half=span//2;
   half==1 or fold(true,0..3,(ok,k)->ok and sa_coarse(sa_slot(sa_quadrant(first,k,half,w),half,w)))
+sa_refresh_closed(ra:I,rw:I,w:I,h:I,outer:I,depth:I) =
+  # Reopen top-down so each newly exposed child sees the current field.
+  fold(0,1..depth,(_,level)->(
+    span=shl(1,(depth+1-level) as N);
+    fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
+      first=sa_first(tile,span,w); slot=sa_slot(first,span,w);
+      sa_coarse(slot) and sa_owner(first,outer,w)==span
+        ? true -> sa_adapt_tile(first,span,ra,rw,w) | false -> 0))))
+sa_recheck(ra:I,rw:I) =
+  w=gr_width(); h=gr_height(); outer=sa_outer();
+  sums=sa_integrals(w,h,sv_n()+1);
+  opens=sa_refresh_closed(ra,rw,w,h,outer,sa_depth(outer));
+  native_store(585017,1)
 sa_adapt(ra:I,rw:I) =
   w=gr_width(); h=gr_height(); outer=sa_outer(); depth=sa_depth(outer);
   sums=sa_integrals(w,h,sv_n()+1);
-  # Reopen top-down so each newly exposed child sees the current field.
-  opens=fold(0,1..depth,(_,level)->(
-    span=shl(1,(depth+1-level) as N);
-    fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
-      first=sa_first(tile,span,w);
-      sa_owner(first,outer,w)==span ? true -> sa_adapt_tile(first,span,ra,rw,w) | false -> 0))));
+  opens=sa_refresh_closed(ra,rw,w,h,outer,depth);
   # Merge bottom-up, allowing a parent to age once all four children are
   # merged. Hidden descendants cannot change the active-leaf counters.
   joins=fold(0,1..depth,(_,level)->(
@@ -160,3 +180,36 @@ sa_prepare() =
         sa_coarse(slot) and sa_owner(first,outer,w)==span ? true -> sa_expand(first,span,slot,w) | false -> 0))));
     native_store(585017,0)
   ) | false -> 0
+
+
+# The active CSR arcs occupy the prefix of this arena. Ownership is stored
+# after that prefix, and stays unchanged through pressure and transport.
+sa_map_slot(cell:I) = gr_arcslot(2*sv_m()+cell)
+sa_chunk(cell:I) = native_load(sa_map_slot(cell))
+sa_map_tile(first:I,span:I,w:I,merged:B) =
+  leaf=first*w+span-1;
+  fold(0,0..span*span-1,(_,k)->(
+    cell=sa_child(first,k,span,w);
+    native_store(sa_map_slot(cell),merged ? true -> leaf | false -> cell*w)))
+sa_make_chunks() =
+  w=gr_width(); h=gr_height(); outer=sa_outer(); n=sv_n();
+  2*sv_m()+n<=120000 ? true -> (
+    ids=fold(0,1..sa_depth(outer),(_,level)->(
+      span=shl(1,level as N);
+      fold(0,0..sa_count(span,w,h)-1,(_,tile)->(
+        first=sa_first(tile,span,w); owner=sa_owner(first,outer,w);
+        span==owner or (span==2 and owner==1)
+          ? true -> sa_map_tile(first,span,w,span==owner) | false -> 0))));
+    true
+  ) | false -> false
+sa_force_owner(cell:I,w:I,grouped:B) =
+  grouped ? true -> sa_chunk(cell)//w | false -> cell
+sa_spread_impulse(first:I,span:I,w:I) =
+  count=span*span; x=sv_read(first,5); y=sv_read(first,6);
+  fold(0,0..count-1,(_,k)->(
+    cell=sa_child(first,k,span,w);
+    px=sv_write(cell,5,sa_share(x,k,count)); sv_write(cell,6,sa_share(y,k,count))))
+sa_expand_impulses(n:I,w:I) =
+  fold(0,0..n-1,(_,cell)->(
+    owner=sa_chunk(cell); span=owner%w+1;
+    owner//w==cell and span>1 ? true -> sa_spread_impulse(cell,span,w) | false -> 0))

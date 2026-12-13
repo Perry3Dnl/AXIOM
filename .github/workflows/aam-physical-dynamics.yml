@@ -1,4 +1,4 @@
-name: AXIOM physical dynamics native checks
+name: EXONOMS physical dynamics native checks
 on:
   push:
     branches: [gpt/aam-physical-dynamics]
@@ -543,7 +543,7 @@ jobs:
             echo "Using configured preview signing identity."
           else
             export AXIOM_ANDROID_STORE_PASSWORD=android
-            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -keypass:env AXIOM_ANDROID_STORE_PASSWORD -keyalg RSA -keysize 3072 -validity 365 -alias "$AXIOM_ANDROID_KEY_ALIAS" -dname "CN=AXIOM Droplets Development"
+            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass:env AXIOM_ANDROID_STORE_PASSWORD -keypass:env AXIOM_ANDROID_STORE_PASSWORD -keyalg RSA -keysize 3072 -validity 365 -alias "$AXIOM_ANDROID_KEY_ALIAS" -dname "CN=EXONOMS Droplets Development"
             echo "Using a temporary development certificate for this installable test build."
           fi
           unset AXIOM_ANDROID_KEYSTORE_B64
@@ -551,11 +551,11 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
           sed -i 's/android:versionCode="2"/android:versionCode="'"${GITHUB_RUN_NUMBER}"'"/; s/0.3-droplets/0.3-droplets-b'"${GITHUB_RUN_NUMBER}"'/' ui/apps/physical-scene/AndroidManifest.xml
-          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so AXIOM-Droplets.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py AXIOM-Droplets.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs AXIOM-Droplets.apk > signing-certificate.txt
+          ui/platforms/android-native/package.sh /tmp/libaxiom_physical.so EXONOMS-Droplets.apk "$KS" ui/apps/physical-scene/AndroidManifest.xml
+          python3 ui/platforms/android-native/audit.py EXONOMS-Droplets.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs EXONOMS-Droplets.apk > signing-certificate.txt
           cat signing-certificate.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging AXIOM-Droplets.apk > package-info.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging EXONOMS-Droplets.apk > package-info.txt
           sed -n '1p' package-info.txt
       - name: Install and exercise the signed APK on Android
         env:
@@ -592,7 +592,7 @@ jobs:
           adb shell wm dismiss-keyguard
           adb shell input keyevent 82
           adb shell settings put secure anr_show_background 0
-          adb install --abi arm64-v8a AXIOM-Droplets.apk
+          adb install --abi arm64-v8a EXONOMS-Droplets.apk
           adb logcat -c
           timeout 60 adb shell am start -W -n nl.perry3d.axiom.physicalscene/android.app.NativeActivity
           # A launcher ANR during boot can leave a modal window over the resumed app.
@@ -691,9 +691,9 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: AXIOM-Droplets-APK
+          name: EXONOMS-Droplets-APK
           path: |
-            AXIOM-Droplets.apk
+            EXONOMS-Droplets.apk
             signing-certificate.txt
           retention-days: 7
 

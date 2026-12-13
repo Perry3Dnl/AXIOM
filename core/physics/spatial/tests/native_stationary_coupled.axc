@@ -143,6 +143,37 @@ cp_fixture_four_levels() =
   reopened=sa_touch(0);
   a==1 and merged and sa_regions()==13 and sa_splits()==4 and sa_owner(0,16,16)==1 and
     sa_owner(15,16,16)==8 and sv_total_water()==64000 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep()+cp_fixture_four_levels())
+# Manufactured field with coarse/coarse and coarse/fine interfaces.
+# Compare the chunk result against exact fine-grid sums independently.
+cp_fixture_chunk_force() =
+  a=gr_init(8,8,250,[0 as I | i<-0..63]); b=mm_init(); fresh=sa_init(4);
+  quiet=fold(0,0..22,(_,i)->(advance=sa_adapt(1,800); sa_prepare()));
+  opened=sa_touch(0);
+  grouped=sa_make_chunks();
+  pressure=fold(0,0..63,(_,i)->sv_write(i,7,3*(i%8)*(i%8)-7*(i//8)));
+  water=[0 as I | i<-0..63];
+  reference=cp_stage_forces_precise(1,800,4000,4,4,1,water,false);
+  px=[sv_read(i,5) | i<-0..63]; py=[sv_read(i,6) | i<-0..63];
+  trial=cp_stage_forces_precise(1,800,4000,4,4,1,water,grouped);
+  exact=fold(true,0..63,(ok,i)->(
+    code=sa_chunk(i); span=code%8+1;
+    code//8!=i ? true -> ok | false -> (
+      fold(0,0..span*span-1,(sum,k)->(
+        j=sa_child(i,k,span,8); sum+sv_read(j,5)-px[j as N]))==0 and
+      fold(0,0..span*span-1,(sum,k)->(
+        j=sa_child(i,k,span,8); sum+sv_read(j,6)-py[j as N]))==0 and ok)));
+  a==1 and sa_regions()==10 and grouped and reference==1 and trial==1 and exact ? true -> 0 | false -> 1
+# A coarse wall-adjacent region opens when the cube comes near, and at
+# another wall the same physical cell is outside the moving band again.
+cp_fixture_moving_interest() =
+  a=gr_init(16,16,250,[0 as I | i<-0..255]); b=mm_init(); placed=so_init_square(238,2);
+  fresh=sa_init(4);
+  quiet=fold(0,0..22,(_,i)->(advance=sa_adapt(1,800); sa_prepare()));
+  merged=sa_owner(0,4,16)==4 and not sa_interest(0,4,16);
+  moved=so_move_pose(250,250);
+  reopened=sa_recheck(1,800);
+  near=sa_owner(0,4,16)==1 and sa_interest(0,2,16);
+  a==1 and placed==1 and moved==1 and merged and near and sv_total_air()==63000 ? true -> 0 | false -> 1
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep()+cp_fixture_four_levels()+cp_fixture_chunk_force()+cp_fixture_moving_interest())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

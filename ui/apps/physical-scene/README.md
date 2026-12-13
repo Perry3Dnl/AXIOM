@@ -1,4 +1,4 @@
-# AXIOM Droplets for Android
+# EXONOMS Droplets for Android
 
 Tap the tank to disturb the fluid, or drag the cube and release it. The cube
 falls under gravity, floats according to the submerged volume, exchanges
@@ -10,8 +10,8 @@ initial scene while keeping the selected view.
   and large tiles are merged siblings.
 - **Pressure** shows pressure relative to the average at each depth. Blue is
   lower pressure, and red is higher. The view uses a fixed color scale,
-  a small neutral range, interpolation between samples, and a short
-  display-only time filter.
+  a small neutral range, interpolation between samples, and a 200 ms
+  display-only time filter based on elapsed time.
 
 The dashboard reports active regions, total splits and merges, the fine-grid
 capacity, solver and drawing times, FPS, conserved phase volumes, pressure, cube velocity and submerged
@@ -26,6 +26,16 @@ steps at their level. Smaller regions tolerate more small-scale velocity
 variation before reopening. Interfaces and nearby solid cells still refine
 to the stencil. A tap opens the relevant path through the tree. Both water
 and air adapt across the whole tank.
+
+The cube carries nested refinement bands as it moves. Nearby fluid
+can reopen at walls. The quiet-step merge delay also applies to regions
+that leave those bands.
+
+Pressure and gravity impulses are accumulated on active regions.
+Internal pressure faces cancel within each region, and a face crossing
+a region boundary contributes the same signed impulse to both sides
+with opposite signs. The fine pressure solve and geometric transport
+still certify pressure and phase sweeps on the 64 × 96 grid.
 
 Merged regions store exact phase volumes and total momentum. Pressure,
 phase advection and momentum exchange use a 64 × 96 stencil. The dashboard
