@@ -1,5 +1,5 @@
-# A solid occupies one entire cell. Translation by one face
-# displaces the destination's complete fluid column into the vacated cell.
+# A solid occupies one or more entire cells. A translating square
+# remaps its displaced fluid around the flanks of its mask.
 # Both phase volumes and both extensive momenta are preserved exactly.
 # This is a grid-aligned remap. A subsequent fluid step treats the new
 # solid faces as impermeable and applies pressure traction to the fluid.
@@ -31,17 +31,45 @@ so_translate(from:I,to:I) =
     moved=so_relocate(from,to); 1
   ) | false -> -1
 
-# A one-cell translation moves only the entering and departing strips.
+so_copy_fluid(dst:I,src:I) =
+  phase=sv_cell(dst,sv_read(dst,0),sv_read(src,1),0);
+  momentum=mm_set(dst,mm_read(src,0),mm_read(src,1));
+  so_clear_incident(dst)
+
+# Treat each flank lane as a column of fluid parcels ordered from the
+# trailing plane to the leading plane. The rear releases local parcels
+# into the uncovered strip; the incoming strip feeds the front.
+# Copy toward the rear in order, preserving the original donors.
+so_remap_flank(rear:I,front:I,along:I,outward:I,span:I,waterways:I,parcels:I) =
+  lanes=sg_min(waterways,parcels);
+  fold(0,0..lanes-1,(_,lane)->(
+    first=rear+(lane+1)*outward;
+    count=(parcels-1-lane)//lanes+1;
+    released=fold(0,0..count-1,(_,j)->
+      so_copy_fluid(rear-(lane+j*lanes)*outward,first+j*along));
+    shifted=fold(0,0..span-count,(_,j)->
+      so_copy_fluid(first+j*along,first+(j+count)*along));
+    fold(0,0..count-1,(_,j)->(
+      donor=front-(lane+j*lanes)*outward;
+      diverted=so_copy_fluid(first+(span-count+1+j)*along,donor);
+      closed=sv_cell(donor,sv_read(donor,0),0,sv_read(donor,0));
+      cleared=mm_set(donor,0,0);
+      so_clear_incident(donor)))))
+
 so_translate_block(from:I,to:I,w:I) =
-  span=gr_span();
-  axis=sv_abs(to-from); lateral=axis==1;
-  parallel=lateral ? true -> 1 | false -> w;
+  span=gr_span(); along=to-from;
+  lateral=sv_abs(along)==1;
   across=lateral ? true -> w | false -> 1;
-  back=to<from;
-  far=(span-1)*parallel;
-  old=back ? true -> from+far | false -> from;
-  fresh=back ? true -> to | false -> to+far;
-  moved=fold(0,0..span-1,(_,k)->so_relocate(old+k*across,fresh+k*across));
+  low=lateral ? true -> from//w | false -> from%w;
+  high=(lateral ? true -> gr_height() | false -> w)-low-span;
+  low_count=low+high>=span ? true ->
+    sg_min(low,sg_max(span//2,span-high))
+  | false -> (span*low+(low+high)//2)//(low+high);
+  rear=along<0 ? true -> from-(span-1)*along | false -> from;
+  front=rear+span*along;
+  far=(span-1)*across;
+  left=so_remap_flank(rear,front,along,0-across,span,low,low_count);
+  right=so_remap_flank(rear+far,front+far,along,across,span,high,span-low_count);
   c=native_store(4,to+1); 1
 
 # Axis-aligned rigid body. The continuous center uses the swept-volume

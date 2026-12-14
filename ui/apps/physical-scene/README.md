@@ -5,6 +5,10 @@ falls under gravity, floats according to the submerged volume, exchanges
 momentum with the fluid, and stops at the tank walls. **RESET** restores the
 initial scene while keeping the selected view.
 
+When the cube crosses a grid line, the entering strip displaces fluid along
+the cube’s flanks. The uncovered strip fills from the fluid immediately
+beside it. The remap conserves water, air, and fluid momentum exactly.
+
 - **Water** shows the continuous interpolated water surface.
 - **Droplets** shows the active material regions. Small tiles are fine cells,
   and large tiles are merged siblings.

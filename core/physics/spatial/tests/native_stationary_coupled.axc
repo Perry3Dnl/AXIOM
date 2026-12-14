@@ -87,6 +87,21 @@ cp_fixture_refined_cube() =
   next=cp_step_precise(1,800,800,3,[v | v<-[16,1,160]],32,4096);
   a==1 and placed==1 and valid and traveled==1 and closed and flow==1 and warm and next==1 and
     sv_total_water()==6000 and sv_total_air()==2000 and so_body_mass()==350000 ? true -> 0 | false -> 1
+# First contact with a flat surface. Displaced water can rise along
+# the flanks, while the rear strip is supplied by the surrounding air.
+cp_fixture_cube_entry() =
+  init=gr_init(10,10,250,[i>=60 ? true -> 250 | false -> 0 | i<-0..99]);
+  momentum=mm_init(); placed=so_init_square(23,4);
+  kick=mm_set(63,177,-83);
+  moved=so_move_pose(1250,1250);
+  dry=fold(true,0..49,(ok,i)->ok and sv_read(i,1)==0);
+  sides=sv_read(52,1)==250 and sv_read(57,1)==250;
+  redirected=mm_read(62,0)==177 and mm_read(62,1)==(-83);
+  px=fold(0,0..99,(sum,i)->sum+mm_read(i,0));
+  py=fold(0,0..99,(sum,i)->sum+mm_read(i,1));
+  init==1 and placed==1 and moved==1 and gr_block()==33 and gr_solid_valid(10,10,250) and
+    dry and sides and redirected and px==177 and py==(-83) and
+    sv_total_water()==10000 and sv_total_air()==11000 ? true -> 0 | false -> 1
 # Two nested merges and splits preserve signed extensive state, including
 # nondivisible negative and positive momentum. The tapped path alone opens.
 cp_fixture_adaptation() =
@@ -174,6 +189,6 @@ cp_fixture_moving_interest() =
   reopened=sa_recheck(1,800);
   near=sa_owner(0,4,16)==1 and sa_interest(0,2,16);
   a==1 and placed==1 and moved==1 and merged and near and sv_total_air()==63000 ? true -> 0 | false -> 1
-ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep()+cp_fixture_four_levels()+cp_fixture_chunk_force()+cp_fixture_moving_interest())
+ui_init()=native_set(0,cp_fixture_rest()+cp_fixture_retention()+cp_fixture_stress()+cp_fixture_gravity()+cp_fixture_layered()+cp_fixture_walls()+cp_fixture_subdivide()+cp_fixture_refined_cube()+cp_fixture_cube_entry()+cp_fixture_adaptation()+cp_fixture_repair_routes()+cp_fixture_substep()+cp_fixture_four_levels()+cp_fixture_chunk_force()+cp_fixture_moving_interest())
 ui_frame()=0
 ui_touch(x:I,y:I)=0

@@ -46,8 +46,8 @@ jobs:
       - name: Verify and benchmark both 64×96 builds on native ARM64
         id: endurance
         run: |
-          git fetch --depth=1 origin f5642c4b8c6f27228e3d7757361e1ab2162257d9
-          git worktree add --detach "$RUNNER_TEMP/build79" FETCH_HEAD
+          git fetch --depth=1 origin a66a0686bcdae7b7c4daf1229630f7a35bebe65c
+          git worktree add --detach "$RUNNER_TEMP/build80" FETCH_HEAD
           cat >"$RUNNER_TEMP/droplets-endurance.py" <<'PY'
           import ctypes as ct
           import hashlib
@@ -316,9 +316,9 @@ jobs:
           print(f'Exact simulated duration: {elapsed}/256 nominal steps', flush=True)
           PY
           (
-            cd "$RUNNER_TEMP/build79"
-            python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/build79.axc" --build 79
-            PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/build79.axc" 64 585019 baseline
+            cd "$RUNNER_TEMP/build80"
+            python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/build80.axc" --build 80
+            PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/build80.axc" 64 585019 baseline
           )
           python3 ui/apps/physical-scene/build-stationary-source.py "$RUNNER_TEMP/current.axc" --build "$GITHUB_RUN_NUMBER"
           PYTHONPATH=core/native/android python3 "$RUNNER_TEMP/droplets-endurance.py" "$RUNNER_TEMP/current.axc" 64 585019
