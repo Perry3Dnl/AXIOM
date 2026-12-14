@@ -677,6 +677,16 @@ jobs:
               ox,oy,_,_ = wait("dashboard position for touch", lambda *args: True)
               adb('shell','input','touchscreen','tap',str(ox+x),str(oy+y))
 
+          def wait_for_focus(package):
+              deadline = time.monotonic()+30
+              while time.monotonic() < deadline:
+                  windows = adb('shell','dumpsys','window').decode(errors='replace')
+                  if any(f'{package}/' in line for line in windows.splitlines()
+                         if 'mCurrentFocus=' in line):
+                      return
+                  time.sleep(0.25)
+              raise AssertionError(f'Android did not focus {package}')
+
           def reset(description):
               next_tap = 0
 
@@ -700,7 +710,9 @@ jobs:
               wait(f"cold launch at {size}", lambda *args: True)
           pid = adb('shell','pidof',package).strip()
           adb('shell','input','keyevent','KEYCODE_HOME')
+          wait_for_focus('com.google.android.apps.nexuslauncher')
           adb('shell','am','start','-W','-n',package+'/android.app.NativeActivity')
+          wait_for_focus(package)
           wait("return from the home screen", lambda *args: True)
           assert pid and adb('shell','pidof',package).strip()==pid
           _,_,_,start_y = reset("reset cube near its initial position")
