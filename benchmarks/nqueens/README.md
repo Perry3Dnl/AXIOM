@@ -8,19 +8,19 @@ classic benchmark: the record is Q(27) (TU Dresden on FPGAs, 2016; checked in 20
   the first row. `nqsym(n)` uses all 8 symmetries of the board (Takaken's method: only boards that are
   smallest among their rotations and reflections are searched to the end, weighted 2, 4 or 8). It is
   split into independent tasks (first-row choice x second-row choice) and summed with `fold`, which the
-  native realization runs on all cores (docs/NATIVE.md, "Parallel realization").
+  native realization runs on all cores (the former docs/NATIVE.md (removed under native-only, #168; see Git history), "Parallel realization").
 - `reference.c`: the same algorithms in C (`mirror`, `sym`, and `sym-mt` with pthreads over the same tasks).
-- `benchmark.py`: builds both, checks every count against the known values, prints best-of-R wall times.
-
-```sh
-make -C axiom_adapter
-python3 benchmarks/nqueens/benchmark.py 12 14 15 16 17 --runs 3 --threads 4
-```
+- `direct_arm64.py`: compiles the AXIOM solvers to ARM64 machine code and compares them with C.
 
 ## Results (2026-12-02, Linux cloud sandbox, 4 cores, gcc 13, C with -O3 -march=native, best of 3)
 
 AXIOM times include starting the host and loading the program; every count was checked. This sandbox
 ran about 25% slower than on 2026-12-01, so compare ratios, not seconds, with older tables.
+
+> **Historical.** The AXIOM numbers below used the former C-generating accelerator (`axnative.py`,
+> `axiom-host --native`), removed under the native-only mandate (#168). Current native comparisons are
+> made by `direct_arm64.py` in this folder.
+
 
 | N | solutions | C mirror | AXIOM mirror | C sym | AXIOM sym | C sym 4T | AXIOM sym 4T |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -31,13 +31,13 @@ ran about 25% slower than on 2026-12-01, so compare ratios, not seconds, with ol
 
 - **Against C, same algorithm:** AXIOM is 1.15x C with mirror symmetry (1.46x before this round) and
   1.65x with all 8 symmetries (1.79x), single-threaded and multi-threaded alike.
-- **Where the gap went:** see docs/NATIVE.md, "Where the time goes". The generated C was already as good
+- **Where the gap went:** see the former docs/NATIVE.md (removed under native-only, #168; see Git history), "Where the time goes". The generated C was already as good
   as hand-written C carrying the same duties; the cost was the step budget checked at every step and gcc
   not unrolling a recursion that went through a lambda. Both are fixed without changing any count.
 - **Where the remaining 1.65x goes (8 symmetries):** the board for the symmetry check (about 8%), and gcc
   not inlining the 12-parameter recursion the way it inlines the C one. The board is a plain sequence
   (`board ++ [b]`), which native code keeps in place like a C array while checking that no value it
-  overwrote is still read (docs/NATIVE.md, "Sequences built in native code"); that runs at the speed of
+  overwrote is still read (the former docs/NATIVE.md (removed under native-only, #168; see Git history), "Sequences built in native code"); that runs at the speed of
   the earlier version that packed it into two words of 5-bit hash codes.
 - **Fastest AXIOM run:** N=17 in 6.1 s on 4 threads, 6.4x faster than single-thread AXIOM with mirror
   symmetry only (39.1 s): about 1.6x from the 8 symmetries and 3.9x from the threads.

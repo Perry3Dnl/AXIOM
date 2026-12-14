@@ -21,15 +21,11 @@ The readable .axc notation (AXIOM-C) is AXIOM, not the C programming language.
 The frontend validates source and emits portable .axiom bytecode.
 For running precompiled programs without development tooling, see [runtime-only deployment](RUNTIME_ONLY.md).
 
-## Optional existing native accelerator
+## Native compilation
 
-```sh
-python3 compiler/axnative.py program.axiom -o program.so
-./axiom_adapter/axiom-host --native ./program.so program.axiom
-```
-
-This existing accelerator generates C for supported functions and relies on the portable engine
-for unsupported cases. This is separate from the [direct native compiler](../core/native/arm64/README.md).
+Programs compile directly to machine code: see the [direct native compiler](../core/native/arm64/README.md)
+and [native-only execution](../core/native/NATIVE_ONLY.md). The former C-generating accelerator
+(`axnative.py`, `axiom-host --native`) was removed under the native-only mandate (#168).
 
 ## Module inspection
 
@@ -44,7 +40,6 @@ python3 compiler/axc.py --interface std.stats
 make -C axiom_memory test
 make -C axiom_adapter test
 env -u DISPLAY python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
-python3 compiler/tests/test_native.py "$PWD/axiom_adapter/axiom-host"
 python3 compiler/tests/test_modules_v2.py "$PWD/axiom_adapter/axiom-host"
 python3 compiler/tests/test_budget.py "$PWD/axiom_adapter/axiom-host"
 python3 challenges/euler-14/verify.py

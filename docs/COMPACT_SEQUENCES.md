@@ -12,7 +12,7 @@ SEQ literals and comprehension builders start as byte storage, promote monotonic
 
 Bulk fill is a separate guarded bytecode loop optimization: a constant byte comprehension over a virtual range can reserve the same final logical capacity and fill it in one operation. It retains logical step charges and the final loop register state. As with earlier fusion, it is disabled under cost/budget. The existing constant scatter and sum fusion have direct packed byte paths; nonmatching shapes, arbitrary-precision integers and unsupported writes follow the normal VM instructions.
 
-The compact representation itself changed no syntax, opcodes, public runtime ABI, compiler output, native ABI or DHMP. (Native ABI 3, which reads these packed layouts from native code, came later: docs/NATIVE.md.)
+The compact representation itself changed no syntax, opcodes, public runtime ABI, compiler output, native ABI or DHMP. (A later C-generating native ABI that read these layouts has since been removed under native-only, #168.)
 
 ## Reproducible A/B controls
 

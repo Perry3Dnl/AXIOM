@@ -33,7 +33,8 @@ no presieve, no AXIOM code.
 
 `segbytes` is written with one 0/1 flag per odd number. The engine stores such a table as bits
 (docs/COMPACT_SEQUENCES.md), so it is compared with the C bit window of the same number of odd numbers
-(span/64 words). "native" is `axiom-host --native` with the `axnative` library.
+(span/64 words). "native" was the former `axiom-host --native` with the `axnative` library, removed under
+native-only (#168); these rows are historical, and `direct_arm64.py` makes the current native comparison.
 
 | n | window (odd numbers; bits) | C bits | AXIOM interp | AXIOM native | native / C | RSS native (C) |
 |---|---|---:|---:|---:|---:|---:|
@@ -60,7 +61,7 @@ Reproduce: `python3 benchmarks/segmented-sieve/benchmark.py` (bounded, about 2 m
 1. **Bit slots** (docs/COMPACT_SEQUENCES.md): a constant 0/1 fill stores the table as bits; any other value
    promotes it. The fused constant scatter sets bits, the fused `sum` is a population count. No syntax, no
    opcode, same cells. `AXIOM_VM_NO_BITS=1` is the A/B switch.
-2. **Native sequence reads** (docs/NATIVE.md, library ABI 3): a loop-free function may take a packed table
+2. **Native sequence reads** (the former docs/NATIVE.md (removed under native-only, #168; see Git history), library ABI 3): a loop-free function may take a packed table
    from the interpreter (byte, int64, bit or range; read-only, borrowed) and return a range. Here the
    scatter step `(t, q) -> o[q]-lo .. hi-lo by ps[q]` and `carry` run natively.
 3. **Fused loops from the first iteration**: a planned loop is also entered at its test, so each prime's

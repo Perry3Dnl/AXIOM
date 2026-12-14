@@ -11,8 +11,8 @@ instruction, what each register holds:
 - the call graph (call_edges, components).
 
 Every fact is a proof about the bytecode. A backend may add runtime guards; what a failed guard does is
-the backend's choice (compiler/axnative.py bails to the interpreter, which reruns the call exactly; a
-direct backend raises the AXIOM failure or rejects the program). `python3 compiler/axfacts.py
+the backend's choice (a direct backend raises the AXIOM failure or rejects the program; there is no
+interpreted fallback, core/native/NATIVE_ONLY.md). `python3 compiler/axfacts.py
 prog.axiom --json` prints the facts. No code is generated here.
 """
 import copy

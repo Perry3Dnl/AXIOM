@@ -6,11 +6,10 @@ math.isqrt. Values cover 0, 1, every perfect square k^2 and its neighbours k^2 -
 2^j - 1 up to 2^150 (both sides of the int64 fast path), int64 limits, random values up to 4,000 bits and a
 value of 2^16 bits. Also: the identity r^2 <= n < (r + 1)^2 written in AXIOM itself, checker rules (the
 argument must be N; text and wrong arity are rejected), the facts 0 <= r <= n (so a result indexes a
-table) and r >= 1 for n >= 1, and the native backend.
+table) and r >= 1 for n >= 1.
 """
 import json
 import math
-import os
 from pathlib import Path
 import random
 import subprocess
@@ -19,7 +18,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 AXC = HERE.parent / "axc.py"
-AXNATIVE = HERE.parent / "axnative.py"
 
 
 def main():
@@ -47,19 +45,11 @@ def main():
                                capture_output=True, text=True, timeout=120, check=False)
             return out, r
 
-        def run(source, native=False, cflags=""):
+        def run(source):
             out, r = compile_(source)
             if r.returncode != 0:
                 return None, r.stderr
             cmd = [str(host), str(out)]
-            if native:
-                lib = out.with_suffix(".so")
-                q = subprocess.run([sys.executable, "-I", str(AXNATIVE), str(out), "-o", str(lib)],
-                                   capture_output=True, text=True, timeout=300, check=False,
-                                   env=dict(os.environ, AXNATIVE_CFLAGS=cflags))
-                if q.returncode != 0:
-                    return None, q.stderr
-                cmd = [str(host), "--native", str(lib), str(out)]
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
             return p.stdout, p.stderr
 
@@ -118,24 +108,16 @@ def main():
               r.stdout[-300:] + r.stderr[-300:])
         out, err = run(src)
         check("facts: values", out is not None and json.loads(out or "null") == [0, 10, 20, 100, 1], (err or out or "")[-300:])
-        # 10: native backend gives the same values (int64, a fold and a computed argument), and a big argument is interpreted
+        # 10: int64 and big arguments, a fold and a computed argument
         src = ("f(n:N) : N = isqrt(n) + isqrt(n // 3)\n"
                "s(n:N) : N = fold(0, 0..n, (a, i) -> a + isqrt(i))\n"
                "d(x:N, y:N) : N = isqrt(x * x + y * y)\n")
         exprs = [f"f({v})" for v in [0, 1, 2, 3, 4, 15, 16, 17, 2 ** 31, 2 ** 62, 2 ** 63 - 1, 2 ** 63, 2 ** 100 + 7]]
         exprs += ["s(100000)", "d(3, 4)", "d(5, 12)", "d(3037000499, 3037000499)", f"d({2 ** 40}, {2 ** 40})"]
         a, e1 = values(exprs, src)
-        body = ", ".join(exprs)
-        b, e2 = run(f'{src}main = >Out enc(Json, [{body}]) ++ "\\n"\n', native=True)
-        check("native backend agrees with the interpreter", a is not None and b is not None and json.loads(b) == a,
-              (e1 + e2)[-300:])
-        # without the square root instruction (other processors), Newton's integer method gives the same
-        c, e3 = run(f'{src}main = >Out enc(Json, [{body}]) ++ "\\n"\n', native=True, cflags="-DAX_NO_HW_SQRT")
-        check("native backend without the square root instruction agrees", a is not None and c is not None
-              and json.loads(c) == a, (e1 + e3)[-300:])
-        check("native values are right", a is not None and a[-5:] == [sum(math.isqrt(i) for i in range(100001)), 5, 13,
-                                                                       math.isqrt(2 * 3037000499 ** 2), math.isqrt(2 ** 81)],
-              str(a and a[-5:]))
+        want = [math.isqrt(v) + math.isqrt(v // 3) for v in [0, 1, 2, 3, 4, 15, 16, 17, 2 ** 31, 2 ** 62, 2 ** 63 - 1, 2 ** 63, 2 ** 100 + 7]]
+        want += [sum(math.isqrt(i) for i in range(100001)), 5, 13, math.isqrt(2 * 3037000499 ** 2), math.isqrt(2 ** 81)]
+        check("int64, big, fold and computed-argument values are right", a == want, (e1 or str(a))[-300:])
 
     print("ALL PASS" if not failures else f"FAILURES: {len(failures)}")
     return 1 if failures else 0

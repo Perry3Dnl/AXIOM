@@ -1,11 +1,11 @@
 """Same-run comparison: V2, V3, and C with the V3 recurrence.
 
 Compilation is separate. Wall times include one process startup, not correctness
-oracle execution. Native stats are collected in a separate untimed invocation.
+oracle execution.
 The scaling workload computes one prefix rather than repeating known answers.
 """
 from pathlib import Path
-import os, subprocess, sys, tempfile, time, statistics, json
+import subprocess, sys, tempfile, time, statistics, json
 here=Path(__file__).resolve().parent
 root=here.parents[1]
 host=root/"axiom_adapter/axiom-host"
@@ -21,18 +21,10 @@ def measure(label,cmd):
     return warm
 def axiom(d,label,source,expr):
     axc=d/(label+".axc"); axc.write_text(source.read_text()+'\nmain = >Out enc(Dec,'+expr+')++"\\n"\n')
-    prog=d/(label+".axiom"); lib=d/(label+".so")
+    prog=d/(label+".axiom")
     _,dt,_=call([sys.executable,root/"compiler/axc.py",axc,"-o",prog])
     print(f"COMPILE {label} ms={dt:.3f}",flush=True)
-    hosted=measure(label+"_hosted",[host,prog])
-    _,dt,_=call([sys.executable,root/"compiler/axnative.py",prog,"-o",lib])
-    print(f"NATIVE_COMPILE {label} ms={dt:.3f}",flush=True)
-    cmd=[host,"--native",lib,prog]
-    native=measure(label+"_native",cmd)
-    assert native==hosted
-    _,_,stats=call(cmd,dict(os.environ,AXIOM_NATIVE_STATS="1"))
-    print(f"NATIVE_STATS {label} {stats.strip()}",flush=True)
-    return hosted
+    return measure(label+"_hosted",[host,prog])
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     exe=d/"baseline"

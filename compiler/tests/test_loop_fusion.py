@@ -19,40 +19,25 @@ def checked(cmd):
         raise AssertionError(p.stderr + p.stdout)
     return p
 
-def run(bc, lib, disabled, native):
+def run(bc, disabled):
     env = dict(os.environ)
     env.pop("AXIOM_VM_NO_FUSION", None)
-    env.pop("AXIOM_NATIVE_STATS", None)
     if disabled:
         env["AXIOM_VM_NO_FUSION"] = "1"
-    if native:
-        env["AXIOM_NATIVE_STATS"] = "1"
-    cmd = [HOST] + (["--native", lib] if native else []) + [bc]
-    p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, timeout=30, env=env)
-    stats, err = None, []
-    for line in p.stderr.splitlines(keepends=True):
-        if line.startswith('{"native"'):
-            stats = json.loads(line)["native"]
-        else:
-            err.append(line)
-    return (p.returncode, p.stdout, "".join(err)), stats
+    p = subprocess.run([str(HOST), str(bc)], capture_output=True, text=True, timeout=30, env=env)
+    return p.returncode, p.stdout, p.stderr
 
-def verify(tmp, name, source, expected=None, exercise=False):
-    src, bc, lib = (tmp / (name+ext) for ext in (".axc",".axiom",".so"))
+def verify(tmp, name, source, expected=None):
+    src, bc = (tmp / (name+ext) for ext in (".axc",".axiom"))
     src.write_text(source+"\n", encoding="utf-8")
     checked([sys.executable, ROOT/"compiler/axc.py", src, "-o", bc])
-    checked([sys.executable, ROOT/"compiler/axnative.py", bc, "-o", lib])
-    base,_=run(bc,lib,True,False)
-    opt,_=run(bc,lib,False,False)
-    nb,ns=run(bc,lib,True,True)
-    no,os_=run(bc,lib,False,True)
-    assert base==opt==nb==no, (name,base,opt,nb,no)
+    base=run(bc,True)
+    opt=run(bc,False)
+    assert base==opt, (name,base,opt)
     assert base[0]==0, (name,base)
     if expected is not None:
         assert json.loads(base[1])==expected,(name,base,expected)
-    if exercise:
-        assert ns is not None and os_ is not None and ns["entries"]>os_["entries"]*10,(name,ns,os_)
-    print(json.dumps({"test":name,"status":"pass","native_off":ns,"native_on":os_}),flush=True)
+    print(json.dumps({"test":name,"status":"pass"}),flush=True)
 
 def main():
     with tempfile.TemporaryDirectory() as d:
@@ -62,7 +47,7 @@ main =
   a = sum(0..10000);
   b = sum(scatter([1 | i<-0..10000], [1], (t,x) -> 0..10000 by 2, (v,x) -> 0));
   >Out enc(Json,[a,b])
-''',[50005000,5000],True)
+''',[50005000,5000])
         verify(tmp,"shared-and-snapshot",'''
 main =
   t = [0,1,2,1];

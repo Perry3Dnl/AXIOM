@@ -16,27 +16,24 @@ def checked(cmd):
     p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, (cmd,p.stderr,p.stdout)
 
-def run(bc, lib, compact, fill, fusion, native, bits=True):
+def run(bc, compact, fill, fusion, bits=True):
     env = dict(os.environ)
     for var,enabled in (("AXIOM_VM_NO_COMPACT",compact),("AXIOM_VM_NO_FILL",fill),("AXIOM_VM_NO_FUSION",fusion),("AXIOM_VM_NO_BITS",bits)):
         env.pop(var,None)
         if not enabled: env[var]="1"
-    env.pop("AXIOM_NATIVE_STATS",None)
-    cmd = [HOST]+(["--native",lib] if native else [])+[bc]
+    cmd = [HOST,bc]
     p = subprocess.run([str(x) for x in cmd],capture_output=True,text=True,timeout=30,env=env)
     return p.returncode,p.stdout,p.stderr
 
 def verify(tmp,name,source,expected=None,success=True):
-    src,bc,lib=(tmp/(name+ext) for ext in (".axc",".axiom",".so"))
+    src,bc=(tmp/(name+ext) for ext in (".axc",".axiom"))
     src.write_text(source+"\n",encoding="utf-8")
     checked([sys.executable,ROOT/"compiler/axc.py",src,"-o",bc])
-    checked([sys.executable,ROOT/"compiler/axnative.py",bc,"-o",lib])
-    base=run(bc,lib,False,False,False,False)
+    base=run(bc,False,False,False)
     for compact,fill,fusion,bits in ((False,False,True,True),(True,False,False,True),(True,False,True,True),
                                      (True,True,True,False),(True,True,True,True)):
-        for native in (False,True):
-            out=run(bc,lib,compact,fill,fusion,native,bits)
-            assert out==base,(name,compact,fill,fusion,native,bits,base,out)
+        out=run(bc,compact,fill,fusion,bits)
+        assert out==base,(name,compact,fill,fusion,bits,base,out)
     if success:
         assert base[0]==0,(name,base)
         if expected is not None:assert json.loads(base[1])==expected,(name,base,expected)

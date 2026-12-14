@@ -280,32 +280,6 @@ main =
     return run_axiom(main)
 
 
-def native_vs_interp(K=4):
-    """Wall time of one program on the interpreter and with the native backend (same output)."""
-    main = f"""
-main =
-  sc = wsSceneZ(wsWalls(6, 16) ++ wsBlock(1, 0, 0, 6, 12), 0);
-  r = fold(wsStart(sc), 1..200, (a, t) -> wsTick(sc, {K}, a));
-  >Out enc(Json, {{x: r.x, y: r.y}}) ++ "\\n"
-"""
-    src = (HERE / "solver.axc").read_text(encoding="utf-8") + "\n" + main
-    with tempfile.TemporaryDirectory(prefix="water-n-") as tmp:
-        t = Path(tmp)
-        (t / "r.axc").write_text(src, encoding="utf-8")
-        subprocess.run([sys.executable, str(ROOT / "compiler/axc.py"), str(t / "r.axc"), "-o", str(t / "r.axiom")], check=True)
-        t0 = time.time()
-        a = subprocess.run([str(ROOT / "axiom_adapter/axiom-host"), str(t / "r.axiom")], capture_output=True, text=True, check=True).stdout
-        ti = time.time() - t0
-        rep = subprocess.run([sys.executable, str(ROOT / "compiler/axnative.py"), str(t / "r.axiom"), "-o", str(t / "r.so"), "--report"],
-                             capture_output=True, text=True, check=True).stdout
-        t0 = time.time()
-        b = subprocess.run([str(ROOT / "axiom_adapter/axiom-host"), "--native", str(t / "r.so"), str(t / "r.axiom")],
-                           capture_output=True, text=True, check=True).stdout
-        tn = time.time() - t0
-    m = re.search(r"(\d+) of (\d+) functions native", rep)
-    return {"interp": ti, "native": tn, "same": a == b, "native_fns": m.group(0) if m else "?"}
-
-
 # ---- main ---------------------------------------------------------------------------------------
 def main():
     quick = "--quick" in sys.argv
@@ -434,11 +408,6 @@ def main():
           f"pool asleep at tick {o['t']}; after the drop up to {max(e[0] for e in log)} awake, asleep again at tick {resleep}; "
           f"kept pressure reset {sum(e[2] for e in log)} times (neighbour count changed by > 2)")
     print(f"  dropped block draft {draft_of(o, 3):.3f} (3 rows tall: one row is 0.33 of the height)")
-
-    print("== native backend (wall time; the steps above are the C engine's own count) ==")
-    n = native_vs_interp()
-    print(f"  6 x 12 column, 200 ticks: interpreter {n['interp']:.2f} s, native {n['native']:.2f} s, same output {n['same']}, "
-          f"{n['native_fns']}")
 
     print("== fixed-point bounds: largest magnitude seen in any run ==")
     names = {"c": "density excess c", "den": "D = sum w |grad|^2", "num": "c * 2^36", "dl": "multiplier step",

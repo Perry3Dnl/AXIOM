@@ -1,7 +1,7 @@
 """Direct ARM64 executables from AXIOM format-2 bytecode, with the facts of compiler/axfacts.py.
 
-This is the bytecode path of the plan in ../ROADMAP.md: the same bytecode and the same proven facts
-(kinds, exact intervals, liveness) that compiler/axnative.py uses, turned into AArch64 instruction
+This is the bytecode path of the plan in ../ROADMAP.md: format-2 bytecode and its proven facts
+(kinds, exact intervals, liveness), turned into AArch64 instruction
 words and a static ELF executable. No C, assembler, linker, libc or interpreter is involved.
 
 What it compiles: a program whose `main` calls integer functions and prints their results

@@ -29,7 +29,8 @@ Everything runs in AXIOM on the engine.
   it is at most `lim`; otherwise `!NotFound`. For five primes, `lim = 30000` is enough, and the search proves it.
 - **Native:** every function of the pair test (`e60prime`, `e60mr`, `e60spp`, `e60sq`, `e60odd`,
   `e60twos`, `e60pow10`, `e60cat`, `e60pair`, ...) touches only integers and Booleans, so
-  `axnative.py` translates 18 of the program's functions, with 0 bails.
+  the former `axnative.py` translated 18 of the program's functions, with 0 bails (that accelerator was
+  removed under native-only, #168; its timings below are historical).
 - **Cross-check without `powmod`:** `e60tdsolve` runs the same search with trial division and no mod-3
   shortcut.
 
@@ -49,8 +50,8 @@ Everything runs in AXIOM on the engine.
 - **Engine:** int64 fast path with 128-bit products (a portable shift-and-add `mulmod` for compilers
   without a 128-bit type, i.e. MSVC), exact big path in `axiom_num.c` (`axb_powmod`) when any of b, e, m
   is beyond int64. One step, like any instruction.
-- **Native backend:** `axnative.py` translates POWMOD directly (`axn_powmod`); results always fit, so it
-  bails only on `m = 0` and `e < 0`, where the interpreter decides.
+- **Native backend (historical, removed in #168):** `axnative.py` translated POWMOD directly (`axn_powmod`); results always fit, so it
+  bailed only on `m = 0` and `e < 0`.
 - Today `b ^ e % m` has no counterpart (there is no `^`), and a `fold` of multiplications builds a
   number with e · log b digits: `powmod(7, 10^200, 10^9 + 7)` is instant.
 
@@ -77,4 +78,4 @@ The references share no code or method with the solver.
   3,215,031,751, Carmichael numbers, semiprimes) and `!Unproven` at the proof bound; 286 prime pairs; the
   least sum for k = 2, 3, 4 at ten limits, including the statement's 792 and `!NotFound` when the limit is
   too small; the powmod-free AXIOM search on the small limits (`--full`: all); and the problem itself
-  against `oracle.min_clique(5, 30000)`. `--native` repeats everything with `axiom-host --native`.
+  against `oracle.min_clique(5, 30000)`.

@@ -77,29 +77,6 @@ def main():
                  "median_mean_frame_ms":statistics.median(s["mean_frame_ms"] for s in samples)}
             rows.append(row); print(json.dumps(row),flush=True)
 
-        # Native report and real entry/bail counts; process timing includes startup/output.
-        native_bc = compile_case(tmp,"native",
-            'main = >Out enc(Json, states(run(100,10,false,2,2)))')
-        lib = tmp/"native.so"
-        report = command([sys.executable,ROOT/"compiler/axnative.py",native_bc,"-o",lib,"--report"])
-        (OUT/"native-report.txt").write_text(report.stdout+report.stderr)
-        print("NATIVE REPORT\n"+report.stdout+report.stderr,flush=True)
-        for native in (False,True):
-            samples=[]
-            for repeat in range(4):
-                args=[ROOT/"axiom_adapter/axiom-host"]
-                if native: args += ["--native",lib]
-                args += [native_bc]
-                env=dict(os.environ,AXIOM_NATIVE_STATS="1")
-                start=time.perf_counter_ns()
-                p=command(args,env=env)
-                elapsed=(time.perf_counter_ns()-start)/1e6
-                assert exact(json.loads(p.stdout)) == oracle(100,10,False,2)
-                if repeat: samples.append({"process_ms":elapsed,"stderr":p.stderr.strip()})
-            row={"case":"native-attached" if native else "ordinary-host",
-                 "median_process_ms":statistics.median(s["process_ms"] for s in samples),"samples":samples}
-            rows.append(row);print(json.dumps(row),flush=True)
-
         # Uncosted two-frame exact physics workload; -pg is for diagnosis, not timing claims.
         bc=compile_case(tmp,"profile",
             'main = >Out enc(Json, states(run(1000,10,false,2,2)))')
@@ -110,6 +87,6 @@ def main():
         print("GPROF FLAT PROFILE\n"+gp.stdout.split("Call graph")[0],flush=True)
 
     (OUT/"summary.json").write_text(json.dumps({"cases":rows},indent=2))
-    print("PASS: raw/cost/copy/native/profile results checked against exact oracle",flush=True)
+    print("PASS: raw/cost/copy/profile results checked against exact oracle",flush=True)
 
 if __name__=="__main__": main()

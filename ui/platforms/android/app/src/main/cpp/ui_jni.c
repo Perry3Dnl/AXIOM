@@ -1,6 +1,5 @@
 #include <jni.h>
 #include "axiom_runtime.h"
-#include "axiom_native.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,7 +70,6 @@ JNIEXPORT jint JNICALL Java_nl_perry3d_axiom_ui_UiNative_run(
     if(!h) { (*env)->ReleaseByteArrayElements(env,code,program,JNI_ABORT); return -1; }
     h->env=env; h->bridge=bridge; h->present=present; h->read=read; h->header=1;
     AxHost host={0}; host.context=h; host.write_text=emit; host.read_line=read_line;
-    ax_native_attach(NULL);
     AxRunResult result=ax_run((unsigned char*)program,(size_t)size,host);
     int status=(int)result.status;
     if(!h->header || h->digits) status=-2;
