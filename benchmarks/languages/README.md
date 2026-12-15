@@ -26,3 +26,7 @@ language skips the larger sizes of the workload.
 
 Run: `.github/workflows/benchmark-languages.yml` on a GitHub `ubuntu-24.04-arm` runner;
 results are uploaded as the `benchmark-languages` artifact (`languages.json`).
+
+`RESULTS.json` holds the published run (copied from that artifact); the website's
+benchmark page is generated from it at a pinned AXIOM commit. Changing only that file
+does not start the workflow again.

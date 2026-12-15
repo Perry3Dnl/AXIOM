@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/benchmark-languages.yml'
       - 'benchmarks/languages/**'
+      - '!benchmarks/languages/RESULTS.json'
   workflow_dispatch:
 permissions:
   contents: read
