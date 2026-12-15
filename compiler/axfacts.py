@@ -59,7 +59,7 @@ QARITH = {'ADD', 'SUB', 'MUL'}            # the arithmetic that also takes ratio
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
-                     'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
+                     'CALLF', 'TRYOK', 'TRYCODE', 'RAISE', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP',
                      'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE', 'DIV'}
 ENC_DEC, ENC_BOOLTEXT = 1, 4     # compiler/axc_registry.py REPS: the enc forms with a native realization
@@ -231,6 +231,7 @@ def decode(data, chars=False):
         if chars:
             ins = [(at, dict(e, name='LINT') if e['name'] == 'LCH' else e, a) for at, e, a in ins]
             ins = unit_returns(ins, nparams, ops[1])
+            ins, nregs = try_calls(ins, nregs)
         out.append(Func(i, nparams, nregs, ins))
     return out, consts, annex
 
@@ -247,16 +248,65 @@ def rational(n, a, K):
     return False
 
 
+def try_calls(ins, nregs):
+    """A match with failure arms (`e ? !F -> ...`) runs e as a function: TRYF out, ok, f, captures, then
+    JT ok to the value arms; the failure arms compare out (then the failure's code) with each one's code
+    and RAISE it if none matches. Here that is CALLF out, f, captures (the call), then TRYOK ok (true when
+    the call returned, false when it failed) and TRYCODE c (the failure's code, a new register), and the
+    failure arms read c: out keeps one kind (the result's), c is an integer."""
+    pos = {at: k for k, (at, e, a) in enumerate(ins)}
+    out = []
+    rename = {}                                      # failure-arm instruction index -> (out, c)
+    code = {}                                        # TRYF index -> c
+    for k, (at, e, a) in enumerate(ins):
+        if e['name'] != 'TRYF':
+            continue
+        r, ok, fid, caps = a
+        c = code[k] = nregs
+        nregs += 1
+        jt = ins[k + 1] if k + 1 < len(ins) else None
+        if jt is None or jt[1]['name'] != 'JT' or jt[2][0] != ok:
+            return ins, nregs - 1                    # not the shape the compiler writes: left as TRYF
+        for j in range(k + 2, pos[jt[2][1]]):
+            rename[j] = (r, c)
+    flags = {}                                       # the jump after a renamed EQ -> its new register
+    for k, (at, e, a) in enumerate(ins):
+        if e['name'] == 'TRYF':
+            r, ok, fid, caps = a
+            c = code[k]
+            out.append((at, dict(e, name='CALLF'), [r, fid, list(caps)]))
+            out.append((at + 0.25, dict(e, name='TRYOK'), [ok]))
+            out.append((at + 0.5, dict(e, name='TRYCODE'), [c]))
+            continue
+        if k in rename and e['name'] in ('EQ', 'RAISE'):
+            r, c = rename[k]
+            a = [c if (q > 0 or e['name'] == 'RAISE') and x == r else x for q, x in enumerate(a)]
+            nxt = ins[k + 1] if k + 1 < len(ins) else None
+            if (e['name'] == 'EQ' and a[0] == a[1] and c in a and nxt and nxt[1]['name'] in ('JF', 'JT')
+                    and nxt[2][0] == a[0]):
+                # LINT t, code; EQ t, t, c; JF t: t would be an integer, then a Boolean
+                flags[k + 1] = nregs
+                a = [nregs, a[1], a[2]]
+                nregs += 1
+        elif k in flags:
+            a = [flags[k]] + list(a[1:])
+        out.append((at, e, a))
+    return out, nregs
+
+
 def unit_returns(ins, nparams, lint):
     """A function whose value is only its effects (`show(n) = >Out ...`) returns a register nothing
     sets. Here that register is set to 0 right before the return (taking the return's position, so a
-    jump to the return sets it too): a value no AXIOM code reads, of one kind."""
+    jump to the return sets it too): a value no AXIOM code reads, of one kind. A move of such a
+    register (a match arm whose value is an effect's) moves 0."""
     written = {writes(e['name'], a) for at, e, a in ins}
     out = []
     for at, e, a in ins:
         if e['name'] == 'RET' and a[0] >= nparams and a[0] not in written:
             out.append((at, lint, [a[0], 0]))
             at += 0.5
+        elif e['name'] == 'MOVE' and a[1] >= nparams and a[1] not in written:
+            e, a = lint, [a[0], 0]        # the unit value of an effect (a match arm `-> >Out ...`)
         out.append((at, e, a))
     return out
 
@@ -305,6 +355,8 @@ def reads(name, a):
         return [(a[2], TXT)]
     if name == 'OUT':
         return [(a[0], TXT)]
+    if name == 'RAISE':
+        return [(a[0], I)]
     if name == 'PUSH':
         return [(a[1], TAB), (a[2], I)]
     if name == 'SETX':
@@ -313,7 +365,7 @@ def reads(name, a):
 
 
 def writes(name, a):
-    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL', 'OUT') or not a:     # SEND has no operands
+    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL', 'RAISE', 'OUT') or not a:     # SEND has no operands
         return None
     return a[0]
 
@@ -343,7 +395,7 @@ def successors(ins, k, pos):
         return [pos[a[0]]]
     if n in ('JF', 'JT'):
         return [pos[a[1]], k + 1]
-    if n in ('RET', 'FAIL'):
+    if n in ('RET', 'FAIL', 'RAISE'):
         return []
     return [k + 1] if k + 1 < len(ins) else []
 
@@ -719,7 +771,7 @@ class Analysis:
                 out = Q
                 if final and not all(kind(r) in (I, Q) for r in a[1:]):
                     return fail(f'{n} of {show(kind(a[1]))} at {at}')
-            elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
+            elif n in ('LINT', 'LEN', 'IDX', 'APP', 'TRYCODE') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
                 if final and (n in QARITH or n in ('NEG', 'ASI')) and not all(kind(r) in (I, Q if n == 'ASI' else I) for r in a[1:]):
                     return fail(f'{n} of {show(kind(a[1]))} at {at}')
@@ -727,7 +779,7 @@ class Analysis:
                     return fail(f'len of {show(kind(a[1]))} at {at}')
                 if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
-            elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
+            elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN', 'TRYOK'):
                 out = B
                 if final and n in ('LT', 'LE') and not {kind(a[1]), kind(a[2])} <= {I, Q}:
                     return fail(f'{n} of {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
@@ -834,7 +886,7 @@ class Analysis:
                 succ = [pos[a[0]]]
             elif n in ('JF', 'JT'):
                 succ = [pos[a[1]], k + 1]
-            elif n in ('RET', 'FAIL'):
+            elif n in ('RET', 'FAIL', 'RAISE'):
                 succ = []
             else:
                 succ = [k + 1]
@@ -979,7 +1031,7 @@ def fold_constants(f, targets):
         if val is not None and d is not None:
             known[d] = val
             folded[k] = val
-        if n in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+        if n in ('JMP', 'JF', 'JT', 'RET', 'FAIL', 'RAISE'):
             known = {}
     # A value beyond int64 needs no code if every read of it (until it is rewritten, within its run) is
     # an instruction that itself needs no code: a folded result that fits, or another such value. Shrink
@@ -1001,7 +1053,7 @@ def fold_constants(f, targets):
                 rs.append(j)
             if writes(e['name'], a) == d:
                 break
-            if e['name'] in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+            if e['name'] in ('JMP', 'JF', 'JT', 'RET', 'FAIL', 'RAISE'):
                 ok = d not in f.live_out[j]
                 break
             j += 1
@@ -1239,7 +1291,7 @@ class Ranges:
                 taken = n == 'JT'
                 succ = [(pos[a[1]],) + self.assume(st, fa, a[0], taken),
                         (k + 1,) + self.assume(st, fa, a[0], not taken)]
-            elif n in ('RET', 'FAIL'):
+            elif n in ('RET', 'FAIL', 'RAISE'):
                 succ = []
             else:
                 succ = [(k + 1, st, fa)]

@@ -13,10 +13,10 @@ qemu-aarch64 and compared with the interpreter (repository files) or with the ca
 (conformance). Files that `axc` itself refuses (12 repository files that need module or capability
 context, 5 conformance cases that test compile errors) are left out.
 
-| Corpus | Before #205 | After #205 | After text in functions | After rationals |
-|---|---|---|---|---|
-| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash | 26 compile | 26 compile |
-| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 exit 3 | 26 correct, 1 exit 3 | 34 correct, 1 exit 3 |
+| Corpus | Before #205 | After #205 | After text in functions | After rationals | After failure matching |
+|---|---|---|---|---|---|
+| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash | 26 compile | 26 compile | 28 compile |
+| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 exit 3 | 26 correct, 1 exit 3 | 34 correct, 1 exit 3 | 35 correct, 1 exit 3 |
 
 Every program that now compiles gives the interpreter's output and exit status, except two recursion
 tests (`compiler/tests/deep.axc`, `run_program/deep.axc`) where the interpreter stops at its own
@@ -80,18 +80,35 @@ helps also need one of the gaps below.
 Repository coverage is unchanged (the programs using `/` also need another gap); 8 more conformance
 cases are now correct. Rationals in the Android library mode are rejected at compile time.
 
+## Closed: failure matching
+
+- `e ? v -> ... | !F -> ... | !_ -> ...` runs natively, however deep inside `e` the failure is
+  raised. The shared facts (`axfacts.try_calls`) read the compiler's `TRYF` as a call, then `TRYOK`
+  (did it return) and `TRYCODE` (the failure's code, a register of its own, so the call's result
+  keeps one kind); the failure arms compare that code and `RAISE` it on if none matches.
+- Every native failure now carries its code (`Div0`, `Oob`, `Parse`, `Range`, `Empty`, or a
+  program's own `!Name`). A try call stores a try record in its frame (x19..x27, x29, sp, the
+  record before it, the landing) and makes it the innermost one (`[x28 - 40]`). A failure goes to
+  the innermost landing with its code, the callee-saved registers and the stack as they were at
+  the call; with no record the program stops with exit 1 as before. Results beyond int64 or the
+  native stack (exit 3) are not failures and are never caught; neither are reads the checker rules
+  out (an unset register, a negative shift or bit length).
+- Objects a failed call made are not freed (they stay allocated until exit); nothing reachable
+  changes, since the failed call's values are never seen.
+- A match arm whose value is an effect's (`!F -> >Out "..."`) moves the unit value 0.
+- Try calls are Linux-executable only: the Android library mode rejects them.
+
 ## Remaining gaps, largest first
 
-1. **Failure matching** (`e ? !F -> ...`, `TRYF`, about 7).
-2. **Values passed between functions that the facts cannot type** (about 6): a list or record
+1. **Values passed between functions that the facts cannot type** (about 6): a list or record
    from `main` ("a structured parameter no native caller passes"), list equality, a parameter or
    result that is sometimes a list and sometimes a number.
-3. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
+2. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
    folding over the characters of a text; text bytes are not reclaimed yet.
-4. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
+3. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
    mailboxes and the other platform services.
-5. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
-6. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
+4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
+5. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
 
 The x64 emitter (`core/native/x64`) and the Android scalar compiler cover a smaller profile than the
 ARM64 bytecode compiler and are not counted here.
