@@ -13,14 +13,16 @@ qemu-aarch64 and compared with the interpreter (repository files) or with the ca
 (conformance). Files that `axc` itself refuses (12 repository files that need module or capability
 context, 5 conformance cases that test compile errors) are left out.
 
-| Corpus | Before this slice | After |
-|---|---|---|
-| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash |
-| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 stops at the int64 limit (exit 3) |
+| Corpus | Before #205 | After #205 | After text in functions |
+|---|---|---|---|
+| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash | 26 compile |
+| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 exit 3 | 26 correct, 1 exit 3 |
 
 Every program that now compiles gives the interpreter's output and exit status, except two recursion
 tests (`compiler/tests/deep.axc`, `run_program/deep.axc`) where the interpreter stops at its own
-measured C-stack limit and native code, with a larger stack, finishes with the exact answer.
+measured C-stack limit and native code, with a larger stack, finishes with the exact answer, and two
+demos (`compiler/demo.axc`, `compiler/sum.axc`) whose first output needs integers beyond int64: they
+stop with exit 3 (gap 4 below) where they used to be rejected at compile time.
 
 ## Closed in this slice
 
@@ -32,14 +34,26 @@ measured C-stack limit and native code, with a larger stack, finishes with the e
   and digits is `!Parse` (exit 1). Before, both stopped with exit 3 and a message pointing to the interpreter. That message no longer
   names the interpreter: exit 3 now only says the exact result is beyond this native realization.
 
+## Closed: text inside functions
+
+- Text is a value of its own kind (`axfacts.TXT`: the bytes' address and length). Literals point at the
+  program's constant bytes; `enc(Dec, n)`, `enc(BoolText, b)`, `++` and `>Out` work in every function.
+  New bytes come from text chunks of their own (`TXT_TOP`/`TXT_LIMIT` below x28), apart from the
+  counted list and table objects, so releasing list memory never touches text. Text bytes are not
+  reclaimed yet: a program that makes text without end grows until memory runs out (exit 3).
+- `main` is compiled like any other function whenever the shared facts prove it native, so it gets
+  branches, comparisons, lists, records and closures like the rest. The restricted `main` remains only
+  for programs that read input (`@In.line`, `dec`), until input is native in functions.
+- A function whose value is only its effects (`show(n) = >Out ...`) returns a register nothing sets;
+  the decoder sets it to 0 before the return, a value no AXIOM code reads.
+- App calls (`APP`) in a Linux executable are rejected at compile time (they need a platform host);
+  before, such a program compiled to a call of address 0.
+
 ## Remaining gaps, largest first
 
-1. **Text inside functions** (about 25 programs and cases): text literals, `enc`, `dec`, `++`,
-   slices, `len` of text and `enc(BoolText, ...)` are only native in `main`. Next slice.
-2. **`main` is a special case** (about 22): it takes literals, calls, arithmetic, text and input only.
-   Lists, records, closures, branches (`and`/`or`), failure matching, `as U8`, rationals and JSON in
-   `main` are rejected. The goal is to compile `main` like any other function once functions can
-   perform output.
+1. **More text**: `dec`, slices, `len` and `==` of text, `enc(Utf8, ...)`/`Hex2`, and input
+   (`@In.line`) inside functions. Text in records (`{t: Text, v: Int}`) is not yet native.
+2. **`main` with input** still uses the restricted form; failure matching (`TRYF`) in `main`.
 3. **Values passed from `main`** (about 8): a list or record built in `main` and passed to a function
    ("a structured parameter no native caller passes").
 4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3. Large literals in
