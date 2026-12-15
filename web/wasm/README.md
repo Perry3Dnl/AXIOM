@@ -41,20 +41,28 @@ printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
 - **Other calls.** `native_ms`/`native_us` read the host clock. `native_frame` is 0, because there is one frame and it keeps its pixels.
 - **Setup.** `setup(width, height, words)` gives the size and buffer, with the same limits as Android's `--frame` and buffer options.
 - **Pointer.** A three-parameter `ui_touch(x, y, phase)` gets 0 down, 2 move, 1 up and 3 cancel. A two-parameter one gets the up, alongside `ui_move` and `ui_cancel` when the app has them. Positions are logical pixels.
-- **Not yet.** `device_*` calls (sensors, files, place) are not on the web target yet, and the program is refused.
+- **Device.** `device_*` calls (core/native/device/INTERFACE.md) go to one import, `axiom.device`. AXIOM checks every argument's range first, with the Android limits (kind 1..12, axis 0..5, field 0..2, file 0..999,999,999, word 0..2^20-1), so an out-of-range argument is a fault (exit 1) before the host sees it. `device.mjs` is the browser's backend: motion sensors 1, 2, 7 and 8 from `devicemotion` (gyroscope converted to rad/s), the screen from the window (width and height in device pixels, orientation, dpi, device pixels per logical pixel), place from `navigator.geolocation` (the browser asks the person), and files as words in `localStorage` under the app's name. It reports state codes the way INTERFACE.md says. On iOS the first tap asks for motion permission. Hosts without a device use `noDevice` in `axiom-wasm.mjs`: everything missing (0, -1, state unsupported).
 
 Evidence: `test_axs.py` drives the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 18 FPS. Under node, a particle frame went from 301 ms with the first version (every instruction through the memory value stack) to 65 ms with the value stack in locals and inline reference-count checks. Next: frame slots in locals and structured loops instead of the `br_table` dispatch.
+
+The device app (`ui/apps/device/device.axc`) is checked the same way, over 4 steps: `drive.mjs`
+answers its `device_*` calls the way the ARM64 test machine's stubbed Android services answer them,
+and frames and state are equal. A small app with an out-of-range axis fails on both. In headless
+Chromium with a faked location and motion events, the device app showed the accelerometer
+(0.5, 9.7, 1.2 m/s²), the gyroscope in rad/s, the window size, orientation, dpi and scale, and the
+position, and it kept its launch counter and snapshot in `localStorage`.
 
 ## The host
 
 A browser can only start WebAssembly from JavaScript. `axiom-wasm.mjs` is that part and nothing
-more: it instantiates the module, provides two imports and maps the result to an exit code.
+more: it instantiates the module, provides its imports and maps the result to an exit code.
 
 | import | meaning |
 |---|---|
 | `axiom.exit(code)` | stop with this exit code |
 | `axiom.write(fd, address, length)` | output bytes from the module's memory (fd 1) |
 | `axiom.clock_us()` | monotonic microseconds (f64), for `native_ms`/`native_us` |
+| `axiom.device(id, a, b, c)` | a `device_*` call, id 10 + its index in axs's `devnames()`; arguments already range-checked (i64) |
 
 No AXIOM logic, formatting or arithmetic runs in JavaScript. `run.mjs` (node) and `run.html` (any
 browser) are thin wrappers that collect the output. `app.html` is the platform layer for UI apps
@@ -63,8 +71,7 @@ browser) are thin wrappers that collect the output. `app.html` is the platform l
 
 Not on the web target yet: `@In.line`, `@File[path]` and `>File[path]`. A program that uses them is
 refused at compile time ("the WebAssembly target has no files or input lines yet") instead of failing
-halfway. Network access will come through DHMP (see `docs/AXIOM_DHMP.md`), and device capabilities
-through the shared device interface, both as further imports.
+halfway. Network access will come through DHMP (see `docs/AXIOM_DHMP.md`) as a further import.
 
 ## Evidence
 
@@ -84,5 +91,5 @@ Results on 2026-12-15:
 ## Next
 
 - Faster code: frame slots in locals and structured loops (stage 5 of `core/native/self/README.md`).
-- Input, files, `device_*` and DHMP as imports.
+- Input lines, path files and DHMP as imports.
 - The AXIOM browser (`web/README.md`, roadmap web.002 to web.007).

@@ -5,6 +5,7 @@ on:
       - 'core/native/self/**'
       - 'web/wasm/**'
       - 'ui/platforms/android-native/lab.axc'
+      - 'ui/apps/device/device.axc'
       - 'compiler/axc.py'
       - 'axiom_adapter/axiom_vm2.c'
       - '.github/workflows/self-hosting.yml'

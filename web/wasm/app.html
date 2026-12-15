@@ -20,6 +20,7 @@
 // only hands the frame to the canvas, calls the app's entries (ui_init, ui_frame, ui_touch, ...) and
 // maps pointer events to logical pixels, as the Android and Windows platform layers do.
 import { loadAxiom } from './axiom-wasm.mjs';
+import { browserDevice, askMotionPermission } from './device.mjs';
 
 const q = new URLSearchParams(location.search);
 const W = Number(q.get('w') ?? 160), H = Number(q.get('h') ?? 128), WORDS = Number(q.get('words') ?? 0);
@@ -30,13 +31,17 @@ canvas.width = W; canvas.height = H;
 
 function fit() {
   const s = Math.max(1, Math.floor(Math.min(innerWidth / W, (innerHeight - 40) / H)));
+  scale = s;
   canvas.style.width = `${W * s}px`; canvas.style.height = `${H * s}px`;
 }
+let scale = 1;
 addEventListener('resize', fit); fit();
 
 const out = new TextDecoder();
+const name = q.get('wasm').replace(/^.*\//, '').replace(/\.wasm$/, '');
 const app = await loadAxiom(await (await fetch(q.get('wasm'))).arrayBuffer(),
-                            (fd, b) => console.log(out.decode(b)));
+                            (fd, b) => console.log(out.decode(b)),
+                            browserDevice({ app: name, scale: () => scale }));
 const x = app.exports;
 let stopped = false;
 function enter(name, ...args) {
@@ -61,7 +66,9 @@ function at(e) {
   const r = canvas.getBoundingClientRect();
   return [Math.floor((e.clientX - r.left) * W / r.width), Math.floor((e.clientY - r.top) * H / r.height)];
 }
+let asked = false;
 canvas.addEventListener('pointerdown', (e) => {
+  if (!asked) { asked = true; askMotionPermission(); }
   canvas.setPointerCapture(e.pointerId); down = true; gestures++;
   if (phased) enter('ui_touch', ...at(e), 0);
 });

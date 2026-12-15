@@ -199,13 +199,26 @@ PARTICLE_STEPS = [["setup", 512, 896, 147456], ["call", "ui_init"], ["call", "ui
                   ["call", "ui_touch", 256, 360, 0], ["call", "ui_touch", 286, 390, 2], ["clock", 16000000],
                   ["call", "ui_touch", 286, 390, 1], ["call", "ui_frame"], ["call", "ui_touch", 410, 20, 0],
                   ["clock", 16000000], ["call", "ui_frame"]]
+# The device app: its device_* calls answered on the web like the ARM64 test machine's stubbed
+# Android services answer them (drive.mjs [id, a, b, value]; ids from axs's devnames, 10 + index).
+DEVICE_ANSWERS = [[16, 0, None, 160], [16, 1, None, 128], [16, 2, None, 2], [16, 4, None, 1],
+                  [12, None, 2, 1], [12, None, None, 0], [13, None, None, 1], [15, 0, None, 1], [15, None, None, 0],
+                  [22, None, None, 1]]
+# An out-of-range device argument (axis 6) is an AXIOM failure on both targets.
+RANGE_APP = ('ui_init() = 0\nui_touch(x:I,y:I) = native_set(1, x)\n'
+             'ui_frame() = native_set(0, device_sensor(1, native_get(1) + 6))\n')
+RANGE_STEPS = [["setup", 160, 128, 0], ["call", "ui_touch", 0, 0], ["call", "ui_touch", 0, 0], ["call", "ui_frame"]]
+DEVICE_STEPS = [["setup", 180, 320, 0], ["call", "ui_init"], ["call", "ui_frame"], ["call", "ui_touch", 30, 40],
+                ["clock", 16000000], ["call", "ui_frame"]]
 
 
 def apps(work, engine_axs, native_axs, full):
     """UI apps on WebAssembly against the ARM64 Android backend, step by step."""
-    cases = [('app-lab', [ROOT / 'ui/platforms/android-native/lab.axc'], LAB_STEPS)]
+    cases = [('app-lab', [ROOT / 'ui/platforms/android-native/lab.axc'], LAB_STEPS, []),
+             ('app-device', [ROOT / 'ui/apps/device/device.axc'], DEVICE_STEPS, DEVICE_ANSWERS),
+             ('app-device-range', [RANGE_APP], RANGE_STEPS, [])]
     if full:
-        cases.append(('app-particles', [ROOT / 'core/physics/dddb/dynamic.axc', ROOT / 'ui/apps/buoyancy/particles.axc'], PARTICLE_STEPS))
+        cases.append(('app-particles', [ROOT / 'core/physics/dddb/dynamic.axc', ROOT / 'ui/apps/buoyancy/particles.axc'], PARTICLE_STEPS, []))
     lab = work / 'app-lab.axc'
     lab.write_text((ROOT / 'ui/platforms/android-native/lab.axc').read_text())
     built, msg = axs(engine_axs, lab, work / 'app-lab.elf')
@@ -220,8 +233,8 @@ def apps(work, engine_axs, native_axs, full):
     except ImportError as e:
         print(f'SKIP apps: {e} (pip install unicorn)')
         return
-    for name, parts, steps in cases:
-        src = '\n'.join(p.read_text() for p in parts)
+    for name, parts, steps, answers in cases:
+        src = '\n'.join(p if isinstance(p, str) else p.read_text() for p in parts)
         s = work / f'{name}.axc'
         s.write_text(src)
         wasm = work / f'{name}.wasm'
@@ -233,7 +246,7 @@ def apps(work, engine_axs, native_axs, full):
             nbuilt, nmsg = axs(native_axs, s, work / f'{name}.native.wasm')
             check(f'{name} (native axs writes the same bytes)', nbuilt and (work / f'{name}.native.wasm').read_bytes() == wasm.read_bytes(), nmsg.strip())
         w, h, words = steps[0][1:]
-        td.backend.set_frame(w, h); td.backend.TOUCH_EVENTS = name != 'app-lab'; td.backend.BUFFER_WORDS = words
+        td.backend.set_frame(w, h); td.backend.TOUCH_EVENTS = name == 'app-particles'; td.backend.BUFFER_WORDS = words
         try:
             m = td.Machine(src)
             ref = []
@@ -247,7 +260,7 @@ def apps(work, engine_axs, native_axs, full):
                             'frame': hashlib.sha256(m.frame()).hexdigest()})
         finally:
             td.backend.set_frame(160, 128); td.backend.TOUCH_EVENTS = False; td.backend.BUFFER_WORDS = 0
-        r = subprocess.run([NODE, str(ROOT / 'web/wasm/drive.mjs'), str(wasm), json.dumps(steps)], capture_output=True, text=True, timeout=600)
+        r = subprocess.run([NODE, str(ROOT / 'web/wasm/drive.mjs'), str(wasm), json.dumps(steps), json.dumps(answers)], capture_output=True, text=True, timeout=600)
         got = json.loads(r.stdout)[1:] if r.returncode == 0 else []
         bad = [i for i, (a, b) in enumerate(zip(ref, got)) if a != b]
         check(f'{name} (wasm frames and state equal ARM64, {len(ref)} steps)', len(got) == len(ref) and not bad,

@@ -517,6 +517,11 @@ params(d:N, c, p:N, sc, chk) =
      (issym(c, q, 41) ? true -> {p: q + 1, sc: sc ++ [p], chk: chk ++ ck} | false ->
       {p: eofi(c), sc: sc, chk: chk ++ [op(30, q, 7)]}))))
 nslots(np:N, code) : I = fold(np, code, (m, o) -> (o.o == 3 and o.a + 1 > m ? true -> o.a + 1 | false -> m))
+# Effect and error annotations after the parameters or the result type (@Clock, >File, !Parse) are the
+# checker's; axs skips them.
+effs(d:N, c, q:N) : N =
+  need d >= 1 !Bound;
+  (issym(c, q, 64) or issym(c, q, 62) or issym(c, q, 33)) and isname(c, q + 1) ? true -> effs(d - 1, c, q + 2) | false -> q
 # One definition or type alias: {kind 0 definition / 1 alias, name token, np parameters, entry label,
 # code, p, l}.
 def_(c, p:N, l:N) =
@@ -524,13 +529,14 @@ def_(c, p:N, l:N) =
     {kind: 1, name: p, np: 0, entry: l, code: [], p: typ(len(c.ts) + 1, c, p + 2), l: l} | false ->
   (isvar(c, p) ? false -> {kind: 0, name: p, np: 0, entry: l, code: [op(30, p, 6)], p: eofi(c), l: l} | true ->
   (ps = (issym(c, p + 1, 40) ? true -> params(len(c.ts) + 1, c, p + 2, [], []) | false -> {p: p + 1, sc: [], chk: []});
-   q = ps.p;
+   q = effs(len(c.ts) + 1, c, ps.p);
    ann = issym(c, q, 58) and isname(c, q + 1);
    bq = (ann ? true -> typ(len(c.ts) + 1, c, q + 1) | false -> q);
    rc = (ann and bq == q + 2 and iskw(c, q + 1, "N") ? true -> [op(23, 0, 0)] | false ->
          (ann and bq == q + 2 and iskw(c, q + 1, "U8") ? true -> [op(24, 0, 0)] | false -> []));
-   issym(c, bq, 61) ? false -> {kind: 0, name: p, np: 0, entry: l, code: ps.chk ++ [op(30, bq, 8)], p: eofi(c), l: l} | true ->
-   (b = body(16 * len(c.ts) + 64, c, ps.sc, bq + 1, l + 1);
+   eq = effs(len(c.ts) + 1, c, bq);
+   issym(c, eq, 61) ? false -> {kind: 0, name: p, np: 0, entry: l, code: ps.chk ++ [op(30, eq, 8)], p: eofi(c), l: l} | true ->
+   (b = body(16 * len(c.ts) + 64, c, ps.sc, eq + 1, l + 1);
     np = len(ps.sc); ns = nslots(np, b.code);
     {kind: 0, name: p, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
      p: b.p, l: b.l})))
@@ -612,8 +618,15 @@ appid(w:Seq[U8]) : I =
   (w == bytes("native_load") ? true -> 3 | false -> (w == bytes("native_store") ? true -> 4 | false ->
   (w == bytes("native_fill") ? true -> 5 | false -> (w == bytes("native_clear") ? true -> 6 | false ->
   (w == bytes("native_frame") ? true -> 7 | false -> (w == bytes("native_ms") ? true -> 8 | false ->
-  (w == bytes("native_us") ? true -> 9 | false -> 0))))))))
-appargs(id:I) : I = id ? 1 -> 1 | 2 -> 2 | 3 -> 1 | 4 -> 2 | 5 -> 5 | 6 -> 1 | _ -> 0
+  (w == bytes("native_us") ? true -> 9 | false -> devid(w, 0)))))))))
+# The device interface (core/native/device/INTERFACE.md), ids 10 .. 23 in the registry's order.
+devnames() = ["device_sensor_on", "device_sensor", "device_sensor_state", "device_screen_state", "device_file_state",
+              "device_place_state", "device_screen", "device_file_size", "device_file_read", "device_file_next",
+              "device_file_write", "device_file_delete", "device_place_on", "device_place"]
+devid(w:Seq[U8], z:I) : I = (h = [k | k <- 0..13, bytes(devnames()[k]) == w]; len(h) == 0 ? true -> z | false -> 10 + h[0])
+appargs(id:I) : I =
+  id ? 1 -> 1 | 2 -> 2 | 3 -> 1 | 4 -> 2 | 5 -> 5 | 6 -> 1 | 10 -> 2 | 11 -> 2 | 12 -> 2 | 18 -> 2 | 20 -> 3
+     | 13 -> 1 | 14 -> 1 | 15 -> 1 | 16 -> 1 | 17 -> 1 | 19 -> 1 | 21 -> 1 | 22 -> 1 | 23 -> 1 | _ -> 0
 # Rules this compiler checks itself: one main, slots within reach of one load, names unique by hash.
 rules(c, ds, dh:Seq[I], ri, app:B) =
   mains = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes("main")];
@@ -1042,10 +1055,11 @@ wi32(v:I) = [65] ++ wsleb(v)
 wi64(v:I) = [66] ++ wsleb(v)
 wld(off:I) = [41, 3] ++ wuleb(off)
 wst(off:I) = [55, 3] ++ wuleb(off)
-# Imports are 0 exit, 1 write, 2 clock_us; the numbers used below skip the clock (wfn).
-wfn(f:I) = f >= 2 ? true -> f + 1 | false -> f
+# Imports are 0 exit, 1 write, 2 clock_us, 3 device; the numbers used below skip the last two (wfn).
+wfn(f:I) = f >= 2 ? true -> f + 2 | false -> f
 wcall(f:I) = [16] ++ wuleb(wfn(f))
 wclock() = [16, 2]
+wdevice() = [16, 3]
 wbr(d:I) = [12] ++ wuleb(d)
 wif(cnd, t) = cnd ++ [4, 64] ++ t ++ [11]
 wife(cnd, t, e) = cnd ++ [4, 64] ++ t ++ [5] ++ e ++ [11]
@@ -1282,6 +1296,21 @@ wdstep(st, o, labs:Seq[I]) =
 wbin(d:I, f) = wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ f ++ wls(wt(d - 2))
 # Arguments t(d-n) .. t(d-1) on the WebAssembly stack, in order.
 wargs(d:I, n:I) = [x | j <- 0..n - 1, x <- wlg(wt(d - n + j))]
+# A device call: arguments untagged and checked here, with the Android backend's limits (an argument
+# out of range is a fault, exit 1); then the host's axiom.device(id, a, b, c) does the reading or the
+# file access, and its answer is tagged. Limits per id and argument: [lo, hi].
+devlim(id:I, j:I) =
+  id ? 10 -> (j == 0 ? true -> [1, 12] | false -> [0, 200]) | 11 -> (j == 0 ? true -> [1, 12] | false -> [0, 5])
+     | 12 -> (j == 0 ? true -> [1, 12] | false -> [0, 2]) | 16 -> [0, 4] | 23 -> [0, 5] | 22 -> [0, 1]
+     | 17 -> [0, 999999999] | 21 -> [0, 999999999] | 19 -> [0 - 1, 999999999]
+     | 18 -> (j == 0 ? true -> [0, 999999999] | false -> [0, 1048575])
+     | 20 -> (j == 0 ? true -> [0, 999999999] | false -> (j == 1 ? true -> [0, 1048575] | false -> [0 - 4611686018427387903 - 1, 4611686018427387903]))
+     | _ -> [0, 2]
+wdevcall(d:I, o) =
+  [x | j <- 0..o.b - 1, x <- wlg(wt(d - o.b + j)) ++ wi64(1) ++ [135] ++ wls(wt(d - o.b + j)) ++
+     (lm = devlim(o.a, j); j == 2 ? true -> [] | false ->
+      wif(wlg(wt(d - o.b + j)) ++ wi64(lm[0]) ++ [125] ++ wi64(lm[1] - lm[0]) ++ [86], wfail()))] ++
+  wi32(o.a) ++ wargs(d, o.b) ++ [x | j <- o.b..2, x <- wi64(0)] ++ wdevice() ++ wi64(1) ++ [134] ++ wls(wt(d - o.b))
 # Reference counts only matter for objects (low bit 1): integers and Booleans skip the call.
 wrel(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(6))
 wret(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(7) ++ [26])
@@ -1323,7 +1352,7 @@ wop(g, k, o, i:N, d:I, dl:I, labs:Seq[I], ents:Seq[I]) =
       | 20 -> [x | j <- 0..o.b - 1, x <- wgg(0) ++ wlg(wt(d - o.b + j)) ++ wst(8 * j)] ++
               (o.b > 0 ? true -> wgg(0) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) | false -> []) ++
               wcall(46 + findi(ents, o.a)) ++ wls(wt(d - o.b))
-      | 62 -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b))
+      | 62 -> (o.a >= 10 ? true -> wdevcall(d, o) | false -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b)))
       | 21 -> wlg(wt(d - 1)) ++ wls(0) ++
               (o.b <= 16 ? true -> [x | j <- 0..o.b - 1, x <- wgg(1) ++ wld(8 * j) ++ wls(1) ++ wrel(1)] | false -> wlg(0) ++ wi64(o.b) ++ wcall(26) ++ wls(0)) ++
               wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
@@ -1369,7 +1398,8 @@ wvec(items) = wuleb(len(items)) ++ [x | it <- items, x <- it]
 wname(t:Text) = (bs = [b + 0 | b <- bytes(t)]; wuleb(len(bs)) ++ bs)
 wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [96, 3, 126, 126, 126, 1, 126],
             [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0],
-            [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0]]
+            [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0],
+            [96, 4, 127, 126, 126, 126, 1, 126]]
 wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | _ -> 12
 wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
 
@@ -1394,7 +1424,7 @@ wimage(c, ds, code, mainlab:I, ri) =
   m = [0, 97, 115, 109, 1, 0, 0, 0] ++
       wsec(1, wvec(wtypes())) ++
       wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5],
-                    wname("axiom") ++ wname("clock_us") ++ [0, 9]])) ++
+                    wname("axiom") ++ wname("clock_us") ++ [0, 9], wname("axiom") ++ wname("device") ++ [0, 13]])) ++
       wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns] ++ [wentrytype(ds[u.d].np) | u <- ui]])) ++
       wsec(5, wvec([[0] ++ wuleb(heap // 65536 + 16)])) ++
       wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0), wglobal(0), wglobal(0), wglobal(0),
@@ -1425,7 +1455,7 @@ message(m:I) =
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "the WebAssembly target has no files or input lines yet (>Out only)"
-    | 30 -> "app calls (native_*) are compiled for the WebAssembly target only (.wasm output)"
+    | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
     | 31 -> "a UI entry (ui_*) takes at most 3 parameters" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
