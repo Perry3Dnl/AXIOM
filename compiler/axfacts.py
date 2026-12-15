@@ -47,11 +47,17 @@ STK = ('stk',)
 # or stored. PUSH and SETX change it in place where no other register that may hold it is still live
 # (the interpreter's sole-owner rule, proven instead of counted); otherwise they copy.
 TAB = ('tab',)
+# Text: UTF-8 bytes that never change once made, (pointer, byte length). A literal points at the
+# program's constant bytes; enc and ++ make new bytes. Text is never indexed in place or updated, so a
+# text value can be copied and shared freely.
+TXT = ('txt',)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
-                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP'}
+                     'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP',
+                     'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'}
+ENC_DEC, ENC_BOOLTEXT = 1, 4     # compiler/axc_registry.py REPS: the enc forms with a native realization
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
 
@@ -93,6 +99,8 @@ def nslots(k):
     if k == STK:
         return 3
     if k == TAB:
+        return 2
+    if k == TXT:
         return 2
     if k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
@@ -173,6 +181,8 @@ def show(k):
         return 'Seq(native)'
     if k == TAB:
         return 'Table(native)'
+    if k == TXT:
+        return 'Text'
     if isinstance(k, tuple) and k[0] == 'rec':
         return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -213,8 +223,23 @@ def decode(data, chars=False):
         ins = funcs[i][1]
         if chars:
             ins = [(at, dict(e, name='LINT') if e['name'] == 'LCH' else e, a) for at, e, a in ins]
+            ins = unit_returns(ins, nparams, ops[1])
         out.append(Func(i, nparams, nregs, ins))
     return out, consts, annex
+
+
+def unit_returns(ins, nparams, lint):
+    """A function whose value is only its effects (`show(n) = >Out ...`) returns a register nothing
+    sets. Here that register is set to 0 right before the return (taking the return's position, so a
+    jump to the return sets it too): a value no AXIOM code reads, of one kind."""
+    written = {writes(e['name'], a) for at, e, a in ins}
+    out = []
+    for at, e, a in ins:
+        if e['name'] == 'RET' and a[0] >= nparams and a[0] not in written:
+            out.append((at, lint, [a[0], 0]))
+            at += 0.5
+        out.append((at, e, a))
+    return out
 
 
 def reads(name, a):
@@ -249,8 +274,14 @@ def reads(name, a):
         return [(a[1], None), (a[2], I)]
     if name in ('SEQ', 'APP'):
         return [(r, I) for r in (a[1] if name == 'SEQ' else a[2])]
-    if name == 'CAT':
-        return [(a[1], STK), (a[2], STK)]
+    if name == 'CAT':                  # two sequences or two texts (flow checks which)
+        return [(a[1], None), (a[2], None)]
+    if name == 'ENC':
+        return [(a[2], None)]
+    if name == 'DEC':
+        return [(a[2], TXT)]
+    if name == 'OUT':
+        return [(a[0], TXT)]
     if name == 'PUSH':
         return [(a[1], TAB), (a[2], I)]
     if name == 'SETX':
@@ -259,7 +290,7 @@ def reads(name, a):
 
 
 def writes(name, a):
-    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL') or not a:     # SEND has no operands
+    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL', 'OUT') or not a:     # SEND has no operands
         return None
     return a[0]
 
@@ -661,13 +692,13 @@ class Analysis:
                 pass
             elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
-                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
+                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB, TXT):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
                 if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
-                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B)):
+                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B, TXT)):
                     return fail(f'== on {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
             elif n == 'MOVE':
                 out = kind(a[1])
@@ -677,7 +708,22 @@ class Analysis:
                 cls = f.seqcls.get(a[0])
                 out = TAB if cls == 'tab' else RNG if cls == 'empty' else STK
             elif n == 'CAT':
-                out = STK
+                ks = {kind(a[1]), kind(a[2])} - {BOT}
+                out = TXT if TXT in ks else BOT if not ks else STK
+                if final and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (STK, TXT)):
+                    return fail(f'++ of {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
+            elif n in ('LTXT', 'INLINE'):
+                out = TXT
+            elif n == 'DEC':
+                out = I
+                if final and a[1] != ENC_DEC:
+                    return fail(f'dec form {a[1]} at {at}')
+            elif n == 'ENC':
+                out = TXT
+                if final and (a[1], kind(a[2])) not in ((ENC_DEC, I), (ENC_BOOLTEXT, B)):
+                    return fail(f'enc form {a[1]} of {show(kind(a[2]))} at {at}')
+            elif n == 'OUT':
+                pass
             elif n in ('PUSH', 'SETX'):
                 out = TAB
             elif n == 'REC':
@@ -857,6 +903,8 @@ def slot_ranges(k):
         return [FULL, (0, MAX_SEQ), FULL]
     if k == TAB:
         return [FULL, (0, MAX_SEQ)]
+    if k == TXT:
+        return [FULL, (0, INT64_MAX)]
     if isinstance(k, tuple) and k[0] == 'rec':
         return [x for _, v in k[1] for x in slot_ranges(v)]
     if isinstance(k, tuple) and k[0] == 'clo':

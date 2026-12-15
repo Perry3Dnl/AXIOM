@@ -25,7 +25,7 @@ CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
 JUMPS = ('JMP', 'JF', 'JT', 'JEMPTY')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
-        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE', 'IDXU'}
+        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE', 'IDXU', 'LTXT', 'ENC'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
 
 
@@ -98,8 +98,10 @@ def rename(i, reg, tgt):
 
     def regs(x):
         return [reg(y) for y in x] if isinstance(x, list) else reg(x)
-    if n in ('LINT', 'LBOOL'):
+    if n in ('LINT', 'LBOOL', 'LTXT'):
         b = [reg(a[0]), a[1]]
+    elif n == 'ENC':                        # d, form, value
+        b = [reg(a[0]), a[1], reg(a[2])]
     elif n in ('JMP', 'JEMPTY'):
         b = [tgt(a[0])]
     elif n in ('FPUSH', 'FPOP'):

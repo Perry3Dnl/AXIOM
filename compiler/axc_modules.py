@@ -14,7 +14,7 @@ with each `use` path replaced by the identity of the module it names. Two files 
 definitions and the same dependencies therefore have the same identity wherever they are stored.
 
 Modules v2 (docs/proposals/modules-v2.md): a header line `alias => full.name#pin @E…` at the top of a file
-names a module by its global full name (`std.stats` is the file std/stats.axc under a module root); the
+names a module by its global full name (`axiom.stats` is the file axiom/stats.axc under a module root); the
 body reaches it only as `alias.member`. The pin is required and must be a prefix of the module's identity;
 the effects must be exactly those declared by the exports the file uses. In identity, the full name and
 pin are replaced by the named module's identity.

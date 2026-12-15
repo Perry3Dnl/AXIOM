@@ -3194,13 +3194,13 @@
         {
           "id": "docs.002",
           "title": "Built-in namespace consistency",
-          "status": "implemented",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "axiom.theme migrated; broader namespace audit pending.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/AGENTS.md",
-            "https://github.com/Perry3Dnl/AXIOM/pull/174"
+            "Audit 2026-12-15 of every bundled module root (compiler/modules) and UI theme: the official libraries outside axiom.* were std.text and std.stats; both migrated to axiom.text and axiom.stats with every consumer, pin and test (identities unchanged; module tests 33/33, modules v2 112/112, context and remote-compute tests pass). perry.* is the owner's own namespace, not a built-in library; axiom.theme was migrated in PR 174.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/174",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/compiler/modules/axiom/text.axc"
           ]
         },
         {

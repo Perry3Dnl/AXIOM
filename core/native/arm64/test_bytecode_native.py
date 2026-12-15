@@ -231,6 +231,45 @@ MAINS = [
 ]
 
 
+# text inside functions: literals, enc(Dec), enc(BoolText), ++ and >Out, and main as an ordinary function
+SHOW = 'show(n:I) = >Out enc(Dec, n) ++ "\\n"'
+TEXTS = [
+    ('text-show', SHOW, 'main = show(5); show(0 - 12); show(0)', b'', 0),
+    ('text-enc-edges', SHOW, f'main = show({BIG}); show(0 - {BIG} - 1); show(1); show(0 - 1)', b'', 0),
+    ('text-label', 'label(n:I) : Text = "n=" ++ enc(Dec, n * 2) ++ (n > 3 ? true -> " big" | false -> " small")',
+     'main = >Out label(7) ++ "|" ++ label(1) ++ "\\n"', b'', 0),
+    ('text-booltext', 'yes(n:I) : Text = enc(BoolText, n > 2)', 'main = >Out yes(3) ++ yes(1) ++ enc(BoolText, 1 == 2)', b'', 0),
+    ('text-repeat', 'rep(s:Text, n:N) : Text = n == 0 ? true -> "" | false -> s ++ rep(s, n - 1)',
+     'main = >Out rep("ab", 5) ++ "|" ++ rep("", 3) ++ "|" ++ rep("x", 0)', b'', 0),
+    ('text-fold-chunks', 'digits(n:N) : Text = fold("", 0..n, (acc, i) -> acc ++ enc(Dec, i % 10))',
+     'main = >Out digits(3000)', b'', 0),
+    ('text-utf8-nul', 'wrap(s:Text) : Text = "\u00e9[" ++ s ++ "]\u2603"', 'main = >Out wrap("\u0000a") ++ wrap("")', b'', 0),
+    ('text-out-in-loop', 'f(n:N) : N = fold(0, 0..n, (a, i) -> (>Out enc(Dec, i) ++ " "; a + i))',
+     'main = >Out enc(Dec, f(12))', b'', 0),
+    ('text-out-then-fail', 'g(n:I) = (>Out "before "; need n > 3 !Range; >Out "after")', 'main = g(5); g(1); >Out "never"', b'', 1),
+    ('text-beyond-after-out', 'h(n:I) : I = n * n', f'main = >Out "x"; >Out enc(Dec, h({BIG}))', b'', 3),
+    # ==, len (characters, not bytes) and dec of text; input in functions
+    ('text-eq-len', 'same(a:Text, b:Text) : B = a == b\nsize(t:Text) : N = len(t)',
+     'main = >Out enc(BoolText, same("ab", "a" ++ "b")) ++ enc(BoolText, same("ab", "ac")) ++ enc(BoolText, same("", ""))'
+     ' ++ enc(BoolText, same("a", "ab")) ++ " " ++ enc(Dec, size("h\u00e9\u2603!")) ++ " " ++ enc(Dec, size(""))', b'', 0),
+    ('text-dec-in-function', 'num(t:Text) : I = dec(Dec, t) * 2', 'main = >Out enc(Dec, num("-21") + num("007"))', b'', 0),
+    ('text-dec-parse-fails', 'num(t:Text) : I = dec(Dec, t)', 'main = >Out enc(Dec, num("12a"))', b'', 1),
+    ('text-dec-beyond', 'num(t:Text) : I = dec(Dec, t)', 'main = >Out enc(Dec, num("99999999999999999999"))', b'', 3),
+    ('in-function-lines', 'ask(q:Text) : Text = (>Out q ++ "? "; @In.line)\ngreet(n:Text) : Text = "hi " ++ n',
+     'main = a = ask("name"); b = ask("age"); >Out greet(a) ++ "/" ++ b ++ "/" ++ enc(Dec, len(a))', b'Per\xc3\xa9\n42\r\n', 0),
+    ('in-long-line', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'x' * 5000 + b'\n', 0),
+    ('in-too-long-line', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'x' * 70000 + b'\n', 3),
+    ('in-not-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'a\xc3(\n', 1),
+    ('in-overlong-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xc0\xaf\n', 1),
+    ('in-surrogate-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xed\xa0\x80\n', 1),
+    ('in-four-byte-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line) ++ enc(Dec, len(@In.line))',
+     b'\xf0\x9f\x91\x8b\n\xf4\x8f\xbf\xbf\xf0\x90\x80\x80\n', 0),
+    ('in-above-max-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xf4\x90\x80\x80\n', 1),
+    ('in-sum-lines', 'total(k:N, acc:I) : I = k == 0 ? true -> acc | false -> total(k - 1, acc + dec(Dec, @In.line))',
+     'main = >Out enc(Dec, total(4, 0))', b'1\n-2\n30\n400\n', 0),
+]
+
+
 def runner():
     if platform.machine().lower() in ('aarch64', 'arm64'):
         return []
@@ -413,8 +452,8 @@ def main(argv):
         if ch.run('memory-reclaim-reuse', 'mk(n:N, g:I) : I = (t = [k * g + 1 | k <- 0..n]; t[n] + t[n // 3] + len(t))\n'
                   'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(300000 + g % 3, g) % 1000)', 'f(40)', 0):
             print('PASS memory-reclaim-reuse')
-        for name, src, main_, stdin, want in INPUTS + MAINS:
-            if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
+        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS:
+            if ch.run(name, src, stdin.decode(errors='replace'), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)
         for i in range(fuzz):
