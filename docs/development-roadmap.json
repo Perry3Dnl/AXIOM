@@ -164,10 +164,15 @@
         {
           "id": "core.007",
           "title": "Removal of interpreted execution",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Issue 168 under way: the C-generating axnative accelerator and its interpreter bail-out were removed (PR 204); the remaining gaps between the interpreter and native code are measured and ranked (PR 205, core/native/NATIVE_GAPS.md). The interpreter remains as the native-test oracle.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/204",
+            "https://github.com/Perry3Dnl/AXIOM/pull/205",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/core/native/NATIVE_GAPS.md"
+          ]
         }
       ]
     },
@@ -548,18 +553,26 @@
         {
           "id": "memory.004",
           "title": "Fragmentation measurement",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 memory report (bytecode_native STATS): peak live, free-list, carved, resident (mincore), mapped and chunk-tail bytes measured separately on churn, repeat, peak and growth workloads; free lists walked at exit equal carved bytes (test_bytecode_native memory-report). Scope: ARM64 bytecode backend under qemu; spare capacity in live objects not yet measured.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/core/native/arm64/NATIVE_MEMORY.md",
+            "https://github.com/Perry3Dnl/AXIOM/issues/152"
+          ]
         },
         {
           "id": "memory.005",
           "title": "Chunk reclamation",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Freed objects of 256 KiB and more return their pages (madvise), keeping the newest free one per size up to 1 MiB; resident memory after a 48 MiB peak falls from 62.5 to 2.3 MiB. Whole chunks are not unmapped yet.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/core/native/arm64/NATIVE_MEMORY.md",
+            "https://github.com/Perry3Dnl/AXIOM/issues/152"
+          ]
         },
         {
           "id": "memory.006",
@@ -3212,10 +3225,13 @@
         {
           "id": "docs.006",
           "title": "Release notes",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Release notes for main since 2026-12-01, grouped by date and area, each line linked to its merged pull request; kept by adding a line per merge.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/docs/RELEASE_NOTES.md"
+          ]
         },
         {
           "id": "docs.007",
