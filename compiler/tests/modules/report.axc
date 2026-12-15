@@ -1,8 +1,8 @@
 # Uses two modules written in AXIOM. The header is this file's complete list of outside code: each line
 # names a module by its full name, pins its identity, and lists the effects of the exports used (none here).
 # The body reaches outside code only as alias.member.
-stats => std.stats#45fc4585c10e206f
-text => std.text#947c1553f9400ebd
+stats => axiom.stats#45fc4585c10e206f
+text => axiom.text#947c1553f9400ebd
 
 row(label:Text, v:I) = >Out text.pad_left(label, 8, ' ') ++ ": " ++ enc(Dec, v) ++ "\n"
 report(s:stats.Summary) = row("count", s.count); row("total", s.total); row("low", s.low); row("high", s.high)

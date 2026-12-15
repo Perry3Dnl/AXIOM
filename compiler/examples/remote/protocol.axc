@@ -6,7 +6,7 @@
 #   reply        "A <id> <kind> <args> = <answer>"     e.g. "A 7 F 91 = ok 7 13"
 #   certificate  "C <id> <m> <a> <q1> ... <qk>"        one Pratt line (pratt.axc), sent before its reply
 # The reply repeats the request, so the requester can check the answer against what it asked.
-text => std.text#947c1553f9400ebd
+text => axiom.text#947c1553f9400ebd
 use "pratt.axc" (Line, certify, proves)
 
 export Req = {id:N, kind:Text, args:Seq[N]}

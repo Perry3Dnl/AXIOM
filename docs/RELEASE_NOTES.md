@@ -20,6 +20,8 @@ user or developer can now do, and the link. Group lines by area, not by author.
   resident instead of 62.5 MiB (`core/native/arm64/NATIVE_MEMORY.md`,
   [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
 - Release notes start (this file, [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
+- Built-in namespace: the bundled `std.text` and `std.stats` modules are now `axiom.text` and
+  `axiom.stats`. Header lines change from `std.` to `axiom.`; the pins stay the same.
 - ARM64: dead division and shift operands reuse their registers
   ([#195](https://github.com/Perry3Dnl/AXIOM/pull/195)).
 - The UI demo uses the EXONOMS name ([#185](https://github.com/Perry3Dnl/AXIOM/pull/185)).

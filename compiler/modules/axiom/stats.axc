@@ -1,6 +1,6 @@
-# std.stats: small statistics over integers, written in AXIOM. Uses std.text; text.words stays
+# axiom.stats: small statistics over integers, written in AXIOM. Uses axiom.text; text.words stays
 # private here (a module re-exports nothing it uses).
-text => std.text#947c1553f9400ebd
+text => axiom.text#947c1553f9400ebd
 
 export Summary = {count:N, total:I, low:I, high:I}
 
