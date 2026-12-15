@@ -171,15 +171,15 @@ r = axc_run(os.path.join(d, 'p.axc'), '-o', os.path.join(d, 'p.axiom'), env={'AX
 check('AXIOM_PATH is a module root', r.returncode == 0, r.stderr)
 r = axc_run(os.path.join(d, 'p.axc'), '-o', os.path.join(d, 'p.axiom'))
 check('without a root the module is not found', r.returncode == 1 and 'no module named acme.math' in r.stderr, r.stderr)
-r = axc_run('--interface', 'std')
-check('--interface std prints every std module', r.returncode == 0 and '  name std.stats' in r.stdout and '  name std.text' in r.stdout
-      and re.search(r'  header stats => std\.stats#[0-9a-f]{16}', r.stdout) is not None, r.stdout + r.stderr)
+r = axc_run('--interface', 'axiom')
+check('--interface axiom prints every axiom module', r.returncode == 0 and '  name axiom.stats' in r.stdout and '  name axiom.text' in r.stdout
+      and re.search(r'  header stats => axiom\.stats#[0-9a-f]{16}', r.stdout) is not None, r.stdout + r.stderr)
 r = axc_run('--interface', 'acme', f'--path={os.path.join(d, "lib")}')
 check('--interface shows effects to add', 'add the effects of the exports you use: >Out' in r.stdout and 'export loud(t:Text) : Unit !Io >Out' in r.stdout, r.stdout + r.stderr)
-r = axc_run('--interface', 'sdt')
-check('--interface unknown namespace suggests', r.returncode == 1 and 'Did you mean: std?' in r.stderr, r.stderr)
+r = axc_run('--interface', 'axoim')
+check('--interface unknown namespace suggests', r.returncode == 1 and 'Did you mean: axiom?' in r.stderr, r.stderr)
 r = axc_run('--modules', f'--path={os.path.join(d, "lib")}')
-check('--modules lists every module', all(n in r.stdout for n in ('acme.math', 'std.stats', 'std.text', 'perry.ginor')), r.stdout)
+check('--modules lists every module', all(n in r.stdout for n in ('acme.math', 'axiom.stats', 'axiom.text', 'perry.ginor')), r.stdout)
 
 # ---------------------------------------------------------------- legacy use still works, also of a v2 module
 tree({'p.axc': 'use "lib/acme/math.axc" (twice)\nmain = >Out enc(Dec, twice(5))\n'}, d)
@@ -188,7 +188,7 @@ check('legacy use still compiles', r.returncode == 0, r.stderr)
 if host: check('  ... runs', run(out) == '10', repr(run(out)))
 
 # ---------------------------------------------------------------- bundled modules pin each other correctly
-for n in ('std.text', 'std.stats', 'perry.ginor'):
+for n in ('axiom.text', 'axiom.stats', 'perry.ginor'):
     r = axc_run('--interface', n)
     check(f'bundled {n} checks', r.returncode == 0, r.stderr)
 

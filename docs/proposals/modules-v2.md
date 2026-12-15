@@ -4,12 +4,12 @@ Status: **implemented** (compiler only; engine format unchanged). Proposed by Pe
 Open for comment on PR #15. Supersedes the `use "path"` form of manual §14, which keeps working.
 
 This document is written for AI models that read and write AXIOM, and for people reviewing them.
-Each rule is stated once, exactly. Examples with `std.*` are real and compile with `compiler/axc.py`; `acme.*` is a made-up namespace used for illustration (the tests build one).
+Each rule is stated once, exactly. Examples with `axiom.text`/`axiom.stats` are real and compile with `compiler/axc.py`; `acme.*` is a made-up namespace used for illustration (the tests build one).
 
 ## 1. The idea in five lines
 
-1. Every module has one **full name**, such as `std.stats`, that is the same everywhere.
-2. A file names the modules it uses in a **header** at the top: `stats => std.stats#45fc4585c10e206f`.
+1. Every module has one **full name**, such as `axiom.stats`, that is the same everywhere.
+2. A file names the modules it uses in a **header** at the top: `stats => axiom.stats#45fc4585c10e206f`.
 3. The `#…` **pin** is required. It is the start of the module's identity hash, so if the module changes, the file stops compiling until someone looks and re-pins.
 4. The **body** reaches outside code only as `alias.member` (`stats.mean_of(xs)`). The header is therefore the file's complete list of dependencies.
 5. The **compiler supplies the pins and the effects**: a missing or wrong pin is an error that prints the exact line to copy. Nobody has to compute a hash by hand.
@@ -34,12 +34,12 @@ A full name is two or more **parts** joined by dots. Each part is lowercase lett
 
 A full name must be found in **exactly one** root. If two roots both have `acme/math.axc`, that is an error naming both files, never a silent choice.
 
-The first part is the **namespace** (`std`, `perry`, `acme`). Bundled today:
+The first part is the **namespace** (`axiom`, `perry`, `acme`). Bundled today:
 
 | Full name | File | What it is |
 |---|---|---|
-| `std.text` | `compiler/modules/std/text.axc` | `words`, `repeat`, `pad_left`, `lines` |
-| `std.stats` | `compiler/modules/std/stats.axc` | `parse_numbers`, `summarize`, `mean_of`, type `Summary` |
+| `axiom.text` | `compiler/modules/axiom/text.axc` | `words`, `repeat`, `pad_left`, `lines` |
+| `axiom.stats` | `compiler/modules/axiom/stats.axc` | `parse_numbers`, `summarize`, `mean_of`, type `Summary` |
 | `perry.ginor` | `compiler/modules/perry/ginor.axc` | Ginor syllable numerals |
 
 A module file is an ordinary AXIOM file: `export` marks what other files may use, and every export has a complete signature (manual §14 rules unchanged). A module may have its own header.
@@ -48,8 +48,8 @@ A module file is an ordinary AXIOM file: `export` marks what other files may use
 
 ```text
 # report.axc
-stats => std.stats#45fc4585c10e206f
-text  => std.text#947c1553f9400ebd
+stats => axiom.stats#45fc4585c10e206f
+text  => axiom.text#947c1553f9400ebd
 net   => acme.net#0d9e5c11a7b2f430 @Net
 
 main = …
@@ -85,8 +85,8 @@ main = xs = stats.parse_numbers("3 1 4"); >Out enc(Dec, stats.mean_of(xs))
 
 - `alias.f(…)` calls an exported definition; `alias.f` alone is the function as a value.
 - `alias.T` is an exported type alias, usable wherever a type is (`p:stats.Summary`, `e : stats.Summary`).
-- Full names never appear in a body. `std.stats.mean_of(xs)` is an error that says which header line to add.
-- An exported name is never used bare. `mean_of(xs)` with a header for `std.stats` is an error: write `stats.mean_of(xs)`.
+- Full names never appear in a body. `axiom.stats.mean_of(xs)` is an error that says which header line to add.
+- An exported name is never used bare. `mean_of(xs)` with a header for `axiom.stats` is an error: write `stats.mean_of(xs)`.
 - No local name may equal an alias (parameter, binding, lambda parameter, generator or match variable). `f(stats:N) = …` is an error when `stats` is an alias, so `stats.x` always means one thing.
 - Record fields still use a dot (`s.count`). There is no conflict: a dot after an alias is a qualified name; a dot after anything else is a field.
 
@@ -96,7 +96,7 @@ A module's **identity** is SHA-256 over its tokens (comments and layout removed)
 
 - Reformatting a module or editing its comments does not change its identity.
 - Changing any token of a module changes its identity, and therefore breaks every pin on it.
-- A module's identity includes the identities of the modules it names, so a pin covers **everything below it**. If `std.text` changes, `std.stats` (which names it) has a new identity too, and a file pinned to `std.stats` stops compiling. That is deliberate: nothing under a pinned module can change unseen.
+- A module's identity includes the identities of the modules it names, so a pin covers **everything below it**. If `axiom.text` changes, `axiom.stats` (which names it) has a new identity too, and a file pinned to `axiom.stats` stops compiling. That is deliberate: nothing under a pinned module can change unseen.
 - Where a module is stored does not matter. The same file in two roots has the same identity, but the same full name in two roots is still an error (§2).
 
 Pin length: 12 to 64 hex digits, matched as a prefix. The compiler prints 16 (64 bits), which is plenty against accidental change. Write all 64 when you need full SHA-256 strength against a deliberate forgery.
@@ -111,13 +111,13 @@ All errors stop compilation (exit 1). They are written so that an AI can act on 
 
 ```text
 report.axc: line 4:1: the header does not match the modules it names:
-  line 4: std.stats has no pin (a pin is required)
-  line 5: std.text is not the module that was pinned: the pin is #000000000000, its identity is now #947c1553f9400ebd… (check what changed in std.text before updating the pin)
+  line 4: axiom.stats has no pin (a pin is required)
+  line 5: axiom.text is not the module that was pinned: the pin is #000000000000, its identity is now #947c1553f9400ebd… (check what changed in axiom.text before updating the pin)
   line 6: the effects of acme.net must be exactly those of the exports this file uses: the exports used have @Net
   line 7: 'm => acme.math' is not used; remove the line
 Replace the header with:
-stats => std.stats#45fc4585c10e206f
-text => std.text#947c1553f9400ebd
+stats => axiom.stats#45fc4585c10e206f
+text => axiom.text#947c1553f9400ebd
 net => acme.net#0d9e5c11a7b2f430 @Net
 ```
 
@@ -126,15 +126,15 @@ net => acme.net#0d9e5c11a7b2f430 @Net
 **Unknown module** (closest names, else the modules of that namespace, else the namespaces):
 
 ```text
-p.axc: line 1:1: no module named std.stat (looked for std/stat.axc in: /…/compiler/modules). Did you mean: std.stats, std.text?
-p.axc: line 1:1: no module named zzz.math (…). There is no namespace zzz; namespaces: acme, perry, std.
+p.axc: line 1:1: no module named axiom.stat (looked for axiom/stat.axc in: /…/compiler/modules). Did you mean: axiom.stats, axiom.text?
+p.axc: line 1:1: no module named zzz.math (…). There is no namespace zzz; namespaces: acme, axiom, perry.
 ```
 
 **Unknown or private export:**
 
 ```text
-p.axc: line 2:22: std.stats has no export 'mena_of'. Did you mean: mean_of? Its exports: Summary, mean_of, parse_numbers, summarize
-p.axc: line 2:12: 'lo' is private to std.stats; only exported names can be used from another module
+p.axc: line 2:22: axiom.stats has no export 'mena_of'. Did you mean: mean_of? Its exports: Summary, mean_of, parse_numbers, summarize
+p.axc: line 2:12: 'lo' is private to axiom.stats; only exported names can be used from another module
 ```
 
 **Wrong kind:** `acme.math.Pair is a type` / `acme.math.twice is a definition, not a type`.
@@ -148,10 +148,10 @@ p.axc: line 2:22: 'mean_of' is not defined in this file; it is exported by a hea
 **Full name in a body:**
 
 ```text
-p.axc: line 1:25: 'std.stats.mean_of(…)': only a header alias can be called with a dot, and 'std' is not one. Outside code is reached through a header line at the top of the file, e.g. 'stats => std.stats#…', then written as 'stats.mean_of(…)' (the compiler prints the exact line with its pin)
+p.axc: line 1:25: 'axiom.stats.mean_of(…)': only a header alias can be called with a dot, and 'axiom' is not one. Outside code is reached through a header line at the top of the file, e.g. 'stats => axiom.stats#…', then written as 'stats.mean_of(…)' (the compiler prints the exact line with its pin)
 ```
 
-**Structure:** `header lines (alias => full.name#pin) go at the top of the file, before the first definition`; `alias 'm' is declared twice in the header`; `module acme.math is named twice in the header`; `in 'f': local name 'stats' hides the header alias 'stats' (for std.stats); choose another name`; `'#cafe00' touches the name before it, so it reads as a module pin; …`; `modules use each other in a cycle (a.axc -> b.axc -> a.axc)`; `module acme.math is found in more than one module root (…)`.
+**Structure:** `header lines (alias => full.name#pin) go at the top of the file, before the first definition`; `alias 'm' is declared twice in the header`; `module acme.math is named twice in the header`; `in 'f': local name 'stats' hides the header alias 'stats' (for axiom.stats); choose another name`; `'#cafe00' touches the name before it, so it reads as a module pin; …`; `modules use each other in a cycle (a.axc -> b.axc -> a.axc)`; `module acme.math is found in more than one module root (…)`.
 
 ## 7. Reading what exists: `--interface` and `--modules`
 
@@ -160,14 +160,14 @@ Everything a writer needs is printable as plain text:
 ```text
 $ python3 compiler/axc.py --modules                 # every module in the roots
 perry.ginor  /…/compiler/modules/perry/ginor.axc
-std.stats  /…/compiler/modules/std/stats.axc
-std.text  /…/compiler/modules/std/text.axc
+axiom.stats  /…/compiler/modules/axiom/stats.axc
+axiom.text  /…/compiler/modules/axiom/text.axc
 
-$ python3 compiler/axc.py --interface std           # a whole namespace (or one module: std.stats)
+$ python3 compiler/axc.py --interface axiom         # a whole namespace (or one module: axiom.stats)
 module identity 45fc4585c10e206fca7027427e85d6e9c8802d8628c4abe547a476bcc17a253d
-  name std.stats
-  header stats => std.stats#45fc4585c10e206f
-  uses std.text  947c1553f9400ebd819b438abb95da01a3f5de8a2808562b790f7fa246e3c2c7
+  name axiom.stats
+  header stats => axiom.stats#45fc4585c10e206f
+  uses axiom.text  947c1553f9400ebd819b438abb95da01a3f5de8a2808562b790f7fa246e3c2c7
 export parse_numbers(t:Text) : Seq[I] !Parse
 export summarize(xs:Seq[I]) : {count:N, high:I, low:I, total:I} !Empty
     requires  need len(xs) > 0 !Empty
@@ -176,15 +176,15 @@ export mean_of(xs:Seq[I]) : Q !Empty
 export type Summary = {count:N, high:I, low:I, total:I}
 
 module identity 947c…
-  name std.text
-  header text => std.text#947c1553f9400ebd
+  name axiom.text
+  header text => axiom.text#947c1553f9400ebd
 export words(t:Text) : Seq[Text]
 …
 ```
 
 The `header` line is ready to copy. When a module's exports have effects, it adds `(add the effects of the exports you use: @Net >Out)`. Each export line shows its own `!failures` and `@effects`, and `requires` lists the preconditions a caller can prove to avoid a failure. `--interface` and `--modules` take `--path=DIR` like a compile. `--interface file.axc` still works for a single file.
 
-The workflow for an AI writing a program: list what exists (`--modules` or `--interface std`), write the header lines it needs, write the body with `alias.member`, compile, and copy the corrected header if the compiler prints one.
+The workflow for an AI writing a program: list what exists (`--modules` or `--interface axiom`), write the header lines it needs, write the body with `alias.member`, compile, and copy the corrected header if the compiler prints one.
 
 ## 8. Migrating from `use "path"`
 
@@ -192,12 +192,12 @@ The workflow for an AI writing a program: list what exists (`--modules` or `--in
 
 To migrate one `use` line:
 
-1. Put the module under a module root at the path that matches its full name (e.g. `compiler/lib/stats.axc` became `compiler/modules/std/stats.axc`, full name `std.stats`).
-2. Replace `use "lib/stats.axc" (parse_numbers, mean_of, Summary)` with a header line `stats => std.stats` (no pin yet).
+1. Put the module under a module root at the path that matches its full name (e.g. `compiler/lib/stats.axc` became `compiler/modules/axiom/stats.axc`, full name `axiom.stats`).
+2. Replace `use "lib/stats.axc" (parse_numbers, mean_of, Summary)` with a header line `stats => axiom.stats` (no pin yet).
 3. In the body, write each imported name with the alias: `parse_numbers(…)` becomes `stats.parse_numbers(…)`, `Summary` becomes `stats.Summary`. Names imported with `as` go back to their exported name (`rep(…)` becomes `text.repeat(…)`).
 4. Compile. Copy the header the compiler prints.
 
-Done in this change: `compiler/lib/{text,stats,ginor}.axc` moved to `compiler/modules/{std/text,std/stats,perry/ginor}.axc`; `std.stats`, `compiler/tests/modules/report.axc` and `compiler/examples/remote/protocol.axc` use headers. The remote example still reaches its project-local `pratt.axc` with `use`, which is the intended use of the old form until projects have their own roots.
+Done in this change: `compiler/lib/{text,stats,ginor}.axc` moved to `compiler/modules/{std/text,std/stats,perry/ginor}.axc` (renamed to `axiom.text` and `axiom.stats` on 2026-12-15, AGENTS.md built-in namespace rule); `axiom.stats`, `compiler/tests/modules/report.axc` and `compiler/examples/remote/protocol.axc` use headers. The remote example still reaches its project-local `pratt.axc` with `use`, which is the intended use of the old form until projects have their own roots.
 
 ## 9. Decisions and the reasons for them
 
