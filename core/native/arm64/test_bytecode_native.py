@@ -278,6 +278,28 @@ class Checker:
             return self.bad('memory-reuse', f'a child reached {peak // 1024} MiB: objects are not reused')
         return True
 
+    def memory_report(self):
+        """The measurement build's report (native_memory.py) agrees with itself and with the program:
+        the free lists, walked at exit, hold exactly the bytes taken from chunks (every object was
+        freed and nothing else was made), the answer matches the interpreter, and after a 4,000,000-
+        item list is dropped its pages are given back (not resident at exit) while reused blocks still
+        compute correctly."""
+        import native_memory
+        ok = True
+        for name, src, check in (
+                ('memory-report-churn', native_memory.WORKLOADS[1][2],
+                 lambda r: r['live'] == 0 and r['free_bytes'] == r['carved'] and r['freed'] == r['fresh'] + r['reused']),
+                ('memory-report-reclaim', native_memory.WORKLOADS[4][2],
+                 lambda r: r['given_bytes'] >= 32 << 20 and r['resident'] < 8 << 20 and r['peak'] >= 32 << 20)):
+            try:
+                r = native_memory.measure(name, src, self.work, 1, self.host)
+            except (RuntimeError, ValueError) as e:
+                ok = self.bad(name, str(e))
+                continue
+            if not check(r):
+                ok = self.bad(name, f'report {dict((k, v) for k, v in r.items() if k != "chunk_table")}')
+        return ok
+
     def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
         p = self.work / 'p.axc'
         p.write_text(src + '\n' + (main or f'main = >Out enc(Dec, {expr})') + '\n', encoding='utf-8')
@@ -387,6 +409,8 @@ def main(argv):
         # in all; with every object freed at its last use the process stays small.
         if ch.memory_reuse():
             print('PASS memory-reuse')
+        if ch.memory_report():
+            print('PASS memory-report')
         # no fixed amount of memory: with 64 KiB chunks, live lists and tables take many new chunks
         keep = bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES
         bytecode_native.ARENA_BYTES = bytecode_native.CHUNK_BYTES = 1 << 16
@@ -404,6 +428,11 @@ def main(argv):
                     print(f'PASS {name}')
         finally:
             bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES = keep
+        # given-back pages read 0 when an object is taken again: large lists made, dropped and made
+        # again (each 300,000 items, above the reclaim threshold) still compute exactly
+        if ch.run('memory-reclaim-reuse', 'mk(n:N, g:I) : I = (t = [k * g + 1 | k <- 0..n]; t[n] + t[n // 3] + len(t))\n'
+                  'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(300000 + g % 3, g) % 1000)', 'f(40)', 0):
+            print('PASS memory-reclaim-reuse')
         for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS:
             if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')

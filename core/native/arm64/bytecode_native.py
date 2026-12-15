@@ -64,6 +64,25 @@ TXT_LIMIT = -32                   # [x28 - 32]: the text chunk's end. Text bytes
 TXT_CHUNK = 1 << 16               # freed: they live in chunks of their own, apart from counted objects
 FREE = 1024                       # [x28 - FREE + 8c]: the first free object of size class c (capacity 2^c)
 CHUNK_BYTES = 1 << 30             # memory is asked for chunk by chunk (reserved, pages made on first touch)
+# Freed objects of at least RECLAIM_CELLS cells give their pages back to the system (madvise
+# DONTNEED). Up to RECLAIM_KEEP_CELLS the newest free one of each size class keeps its pages, as it
+# is the one taken next (the policy and its measurements: NATIVE_MEMORY.md). The address range stays
+# reserved; only physical pages are returned.
+RECLAIM_CELLS = 1 << 15
+RECLAIM_KEEP_CELLS = 1 << 17      # larger free objects give their pages back at once, even the newest
+RECLAIM_ALIGN = 1 << 16           # whole 64 KiB blocks: aligned on systems with 4, 16 or 64 KiB pages
+RECLAIMED = -1                    # a free object's length word: its pages were given back already
+# Measurement builds only (native_memory.py; never in ordinary executables): counters below the
+# floor, and at a normal exit a report of them written to file descriptor 3, if it is open.
+STATS = False
+STATS_AT = 16384                  # the report's words start at x28 - STATS_AT (in the guard)
+STATS_MAGIC = int.from_bytes(b'AXMEMST1', 'little')
+STATS_TABLE = 64                  # chunks whose residency the report measures
+(W_MAGIC, W_MAPPED, W_FRESH, W_FRESH_BYTES, W_REUSED, W_FREED, W_GIVEN, W_GIVEN_BYTES, W_CHUNKS,
+ W_TAIL, W_TEXT_BYTES, W_TOP, W_LIMIT, W_RESIDENT, W_LIVE, W_PEAK) = range(16)
+W_FREE = 16                       # 64 words: objects on the free list of each size class
+W_TABLE = 80                      # (base, bytes) of each chunk, STATS_TABLE pairs
+STATS_WORDS = W_TABLE + 2 * STATS_TABLE
 MAX_RANGE = 1 << 28               # the interpreter's largest sequence
 assert 2 * (ARENA_BYTES // 8) <= MAX_RANGE   # two arena lists joined never pass it (CAT checks no length)
 MAX_FRAME = 4080
@@ -218,6 +237,14 @@ ADD, ADDS, SUB, SUBS = 0x8B000000, 0xAB000000, 0xCB000000, 0xEB000000
 AND, ORR, EOR = 0x8A000000, 0xAA000000, 0xCA000000
 MUL, SMULH, SDIV = 0x9B007C00, 0x9B407C00, 0x9AC00C00
 LSLV, ASRV = 0x9AC02000, 0x9AC02800
+
+
+def lsr_i(d, n, sh):
+    return 0xD3400000 | (sh << 16) | (63 << 10) | (n << 5) | d
+
+
+def lsl_i(d, n, sh):
+    return 0xD3400000 | (((64 - sh) % 64) << 16) | ((63 - sh) << 10) | (n << 5) | d
 
 
 def msub(c, d, n, m, a):       # d = a - n*m
@@ -409,6 +436,33 @@ class Compiler:
         self.gpu_sites(data, library=library is not None)   # an app's host: gpu_slot, gpu_dlopen, gpu_dlsym
         self.funcs = {}
         self.labels = 0
+        self.stats = STATS and library is None
+
+    def stat(self, word, plus=None, minus=None, imm=1, peak=False):
+        """Measurement builds: report word `word` += x[plus] (- x[minus]), or += imm. Keeps every
+        register; uses 32 bytes below sp. `peak`: W_PEAK = max(W_PEAK, the new value), which changes
+        the flags (only after an object is made or freed, where no flags are live)."""
+        if not self.stats:
+            return
+        c = self.c
+        a, b, d, e = [r for r in (10, 11, 12, 13, 14, 15) if r not in (plus, minus)][:4]
+        for x, y in ((a, b), (d, e)):
+            c.emit(0xA9800000 | (0x7E << 15) | (y << 10) | (31 << 5) | x)    # stp x, y, [sp, #-16]!
+        c.mov(a, STATS_AT); c.rrr(SUB, a, FLOOR, a)
+        c.ldr(b, 8 * word, base=a)
+        if plus is None and minus is None:
+            c.immediate(b, b, imm)
+        if plus is not None:
+            c.rrr(ADD, b, b, plus)
+        if minus is not None:
+            c.rrr(SUB, b, b, minus)
+        c.str_(b, 8 * word, base=a)
+        if peak:
+            c.ldr(d, 8 * W_PEAK, base=a)
+            c.cmp(b, d); c.csel(d, b, d, HI)
+            c.str_(d, 8 * W_PEAK, base=a)
+        for x, y in ((d, e), (a, b)):
+            c.emit(0xA8C00000 | (2 << 15) | (y << 10) | (31 << 5) | x)        # ldp x, y, [sp], #16
 
     def label(self, what):
         self.labels += 1
@@ -469,6 +523,7 @@ class Compiler:
         need(not getattr(self, 'text_used', False), 'library: text is not native in a host library yet')
         c = self.c
         self.heap_grow()
+        self.reclaim()
         for label in ('fail', 'beyond', 'io-error'):
             c.mark(label)
             c.bl('ext:engine_' + ('beyond' if label == 'beyond' else 'fail'))
@@ -560,11 +615,19 @@ class Compiler:
         c.mov(10, ARENA_BYTES)
         c.rrr(ADD, 9, 0, 10)
         c.stur(9, LIMIT, FLOOR)                                          # the first chunk's end
+        if self.stats:                    # the report: the first chunk is the arena
+            c.mov(10, STATS_AT); c.rrr(SUB, 10, FLOOR, 10)
+            c.mov(9, STATS_MAGIC); c.str_(9, 8 * W_MAGIC, base=10)
+            c.mov(9, ARENA_BYTES); c.str_(9, 8 * W_MAPPED, base=10); c.str_(9, 8 * W_TABLE + 8, base=10)
+            c.str_(0, 8 * W_TABLE, base=10)
+            c.mov(9, 1); c.str_(9, 8 * W_CHUNKS, base=10)
         c.mov(10, STACK_BYTES)
         c.rrr(ADD, 9, FLOOR, 10)
         c.emit(0x9100013F)                # mov sp, x9
         if self.main_native:
             c.bl('f0')
+            if self.stats:
+                c.bl('mem-report')
             c.mov(0, 0); c.mov(8, 94); c.svc()                      # exit_group(0)
         else:
             self.entry()
@@ -679,6 +742,8 @@ class Compiler:
                 c.ldr(1, at(a[0])); c.ldr(2, at(a[0], 1))
                 self.write(1)
             elif n == 'RET':
+                if self.stats:
+                    c.bl('mem-report')
                 c.mov(0, 0); c.mov(8, 94); c.svc()
             else:
                 raise CompileError(f'main: unsupported instruction {n}')
@@ -972,6 +1037,9 @@ class Compiler:
         c = self.c
         self.heap_grow()
         self.text_routines()
+        self.reclaim()
+        if self.stats:
+            self.mem_report()
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack)\n', BEYOND_EXIT),
@@ -1533,6 +1601,7 @@ class Compiler:
         c.ldr(16, 0, base=17)
         c.branch(L + 'fresh', 'zero', 16)
         c.ldur(9, -24, 16); c.str_(9, 0, base=17)                    # unlink: the next free object
+        self.stat(W_REUSED)
         c.branch(L + 'got')
         c.mark(L + 'fresh')
         c.ldur(16, TOP, FLOOR)
@@ -1543,11 +1612,15 @@ class Compiler:
         c.mov_r(9, 30); c.bl('heap-grow'); c.mov_r(30, 9)             # a new chunk (keeps x10..x17)
         c.branch(L + 'fresh')
         c.mark(L + 'fits')
+        self.stat(W_FRESH); self.stat(W_FRESH_BYTES, plus=17, minus=16)
         c.stur(17, TOP, FLOOR)
         c.immediate(16, 16, 24)
         c.mark(L + 'got')
         c.mov(9, 1); c.stur(9, -24, 16)                              # one reference: its maker's
         c.stur(15, -8, 16)
+        if self.stats:
+            c.mov(17, 24); c.emit(ADD | (15 << 16) | (3 << 10) | (17 << 5) | 17)   # x17 = 24 + 8 * capacity
+            self.stat(W_LIVE, plus=17, peak=True)
 
     def size_class(self, cap, d):
         """x[d] = the address of the free list head of capacity x[cap] (a power of two)."""
@@ -1572,6 +1645,21 @@ class Compiler:
         c.ldr(15, 0, base=17)
         c.stur(15, -24, p)                                            # link: the previous first free one
         c.str_(p, 0, base=17)
+        if self.stats:
+            self.stat(W_FREED)
+            c.ldur(17, -8, p); c.emit(0xD37DF231)                     # lsl x17, x17, #3
+            c.immediate(17, 17, 24)
+            self.stat(W_LIVE, minus=17)
+        # a large object gives its pages back: itself when larger than RECLAIM_KEEP_CELLS, else the
+        # one it now lies on (the previous newest free one of its size, idle longer); once per free
+        c.ldur(17, -8, p); c.mov(9, RECLAIM_CELLS); c.cmp(17, 9); c.branch(L + 'kept', 'cond', LO)
+        c.mov(9, RECLAIM_KEEP_CELLS); c.cmp(17, 9); c.branch(L + 'older', 'cond', LS)
+        c.mov_r(15, p); c.branch(L + 'give')
+        c.mark(L + 'older')
+        c.branch(L + 'kept', 'zero', 15)
+        c.mark(L + 'give')
+        c.ldur(17, -16, 15); c.cmp_i(17, 0); c.branch(L + 'kept', 'cond', LT)   # given back already
+        c.mov_r(9, 30); c.bl('reclaim'); c.mov_r(30, 9)
         c.mark(L + 'kept')
 
     def heap_grow(self):
@@ -1590,12 +1678,103 @@ class Compiler:
         c.mov(0, 0); c.mov(2, 3); c.mov(3, 0x22 | 0x4000); c.mov(4, (1 << 64) - 1); c.mov(5, 0)
         c.mov(8, 222); c.svc()                                              # mmap
         c.mov(17, (1 << 64) - 4096); c.cmp(0, 17); c.branch('beyond', 'cond', HS)
+        if self.stats:                    # the old chunk's unused tail, the new chunk (x0..x8 are saved)
+            L = self.label('grow')
+            c.mov(5, STATS_AT); c.rrr(SUB, 5, FLOOR, 5)
+            c.ldur(1, TOP, FLOOR); c.ldur(2, LIMIT, FLOOR)
+            c.cmp(2, 1); c.branch(L + 'tail', 'cond', LS)
+            c.rrr(SUB, 3, 2, 1); c.ldr(4, 8 * W_TAIL, base=5); c.rrr(ADD, 4, 4, 3); c.str_(4, 8 * W_TAIL, base=5)
+            c.mark(L + 'tail')
+            c.ldr(4, 8 * W_MAPPED, base=5); c.rrr(ADD, 4, 4, 16); c.str_(4, 8 * W_MAPPED, base=5)
+            c.ldr(4, 8 * W_CHUNKS, base=5)
+            c.cmp_i(4, STATS_TABLE); c.branch(L + 'full', 'cond', HS)
+            c.emit(ADD | (4 << 16) | (4 << 10) | (5 << 5) | 3)            # x3 = report + 16 * chunk
+            c.str_(0, 8 * W_TABLE, base=3); c.str_(16, 8 * W_TABLE + 8, base=3)
+            c.mark(L + 'full')
+            c.immediate(4, 4, 1); c.str_(4, 8 * W_CHUNKS, base=5)
         c.stur(0, TOP, FLOOR)
         c.rrr(ADD, 16, 0, 16); c.stur(16, LIMIT, FLOOR)
         for q in range(0, 8, 2):
             c.emit(0xA9400000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)   # ldp
         c.ldr(8, 64)
         c.sp_add(80)
+        c.emit(0xD65F03C0)
+
+    def reclaim(self):
+        """x15 = a free object of at least RECLAIM_CELLS cells: the system takes back the whole
+        RECLAIM_ALIGN blocks inside its cells (madvise DONTNEED: they read 0 when touched again; the
+        header and the address range stay), and its length word says so. Keeps every register but
+        x15 and x17 (x9 holds the caller's return address)."""
+        c = self.c
+        L = 'reclaim-'
+        sh = RECLAIM_ALIGN.bit_length() - 1
+        c.mark('reclaim')
+        c.sp_sub(32)
+        c.emit(0xA9000000 | (1 << 10) | (31 << 5) | 0)                     # stp x0, x1, [sp]
+        c.emit(0xA9000000 | (2 << 15) | (8 << 10) | (31 << 5) | 2)          # stp x2, x8, [sp, #16]
+        c.ldur(17, -8, 15)
+        c.emit(ADD | (17 << 16) | (3 << 10) | (15 << 5) | 1)               # x1 = the cells' end
+        c.emit(lsr_i(1, 1, sh)); c.emit(lsl_i(1, 1, sh))                   # rounded down
+        c.mov(17, RECLAIM_ALIGN - 1); c.rrr(ADD, 0, 15, 17)
+        c.emit(lsr_i(0, 0, sh)); c.emit(lsl_i(0, 0, sh))                   # the cells' start, rounded up
+        c.cmp(1, 0); c.branch(L + 'marked', 'cond', LS)                    # no whole block inside
+        c.rrr(SUB, 1, 1, 0)
+        c.mov(2, 4); c.mov(8, 233); c.svc()                                # madvise(MADV_DONTNEED)
+        c.branch(L + 'marked', 'nonzero', 0)                               # refused: nothing given back
+        self.stat(W_GIVEN); self.stat(W_GIVEN_BYTES, plus=1)
+        c.mark(L + 'marked')
+        c.mov(17, RECLAIMED & ((1 << 64) - 1)); c.stur(17, -16, 15)        # tried once per free
+        c.emit(0xA9400000 | (1 << 10) | (31 << 5) | 0)                     # ldp x0, x1, [sp]
+        c.emit(0xA9400000 | (2 << 15) | (8 << 10) | (31 << 5) | 2)          # ldp x2, x8, [sp, #16]
+        c.sp_add(32)
+        c.emit(0xD65F03C0)
+
+    def mem_report(self):
+        """Measurement builds: at a normal exit, the free lists counted, each chunk's resident pages
+        (mincore, counted as 4 KiB pages), then the report's words written to file descriptor 3 (an
+        error is ignored: no one asked for the report). Uses any register; returns to x30."""
+        c = self.c
+        L = 'mem-report-'
+        B, R, I, N, CB, CL, VS, V = 20, 21, 22, 23, 24, 25, 26, 27
+        c.mark('mem-report')
+        c.mov(B, STATS_AT); c.rrr(SUB, B, FLOOR, B)
+        c.ldur(1, TOP, FLOOR); c.str_(1, 8 * W_TOP, base=B)
+        c.ldur(1, LIMIT, FLOOR); c.str_(1, 8 * W_LIMIT, base=B)
+        c.immediate(6, FLOOR, FREE, True); c.mov(7, 0)
+        c.mark(L + 'class')                                                  # each free list's length
+        c.emit(ADD | (7 << 16) | (3 << 10) | (6 << 5) | 2); c.ldr(1, 0, base=2); c.mov(3, 0)
+        c.mark(L + 'walk')
+        c.branch(L + 'walked', 'zero', 1)
+        c.immediate(3, 3, 1); c.ldur(1, -24, 1); c.branch(L + 'walk')
+        c.mark(L + 'walked')
+        c.emit(ADD | (7 << 16) | (3 << 10) | (B << 5) | 2); c.str_(3, 8 * W_FREE, base=2)
+        c.immediate(7, 7, 1); c.cmp_i(7, 64); c.branch(L + 'class', 'cond', LO)
+        c.mov(I, 0); c.mov(R, 0)
+        c.ldr(N, 8 * W_CHUNKS, base=B); c.mov(9, STATS_TABLE); c.cmp(N, 9); c.csel(N, N, 9, LS)
+        c.mark(L + 'chunk')                                                  # each chunk's resident pages
+        c.cmp(I, N); c.branch(L + 'chunks', 'cond', HS)
+        c.emit(ADD | (I << 16) | (4 << 10) | (B << 5) | 2)
+        c.ldr(CB, 8 * W_TABLE, base=2); c.ldr(CL, 8 * W_TABLE + 8, base=2)
+        c.mov(9, 4095); c.rrr(ADD, VS, CL, 9); c.emit(lsr_i(VS, VS, 12))      # one byte per page
+        c.mov(0, 0); c.mov_r(1, VS); c.mov(2, 3); c.mov(3, 0x22); c.mov(4, (1 << 64) - 1); c.mov(5, 0)
+        c.mov(8, 222); c.svc()                                               # mmap: the page vector
+        c.mov(9, (1 << 64) - 4096); c.cmp(0, 9); c.branch(L + 'next', 'cond', HS)
+        c.mov_r(V, 0)
+        c.mov_r(0, CB); c.mov_r(1, CL); c.mov_r(2, V); c.mov(8, 232); c.svc()   # mincore
+        c.branch(L + 'free', 'nonzero', 0)
+        c.mov(3, 0)
+        c.mark(L + 'page')
+        c.cmp(3, VS); c.branch(L + 'free', 'cond', HS)
+        c.emit(0x38606800 | (3 << 16) | (V << 5) | 1)                         # ldrb w1, [V, x3]
+        c.emit(0x92400021)                                                   # and x1, x1, #1
+        c.rrr(ADD, R, R, 1); c.immediate(3, 3, 1); c.branch(L + 'page')
+        c.mark(L + 'free')
+        c.mov_r(0, V); c.mov_r(1, VS); c.mov(8, 215); c.svc()                # munmap
+        c.mark(L + 'next')
+        c.immediate(I, I, 1); c.branch(L + 'chunk')
+        c.mark(L + 'chunks')
+        c.emit(lsl_i(R, R, 12)); c.str_(R, 8 * W_RESIDENT, base=B)
+        c.mov(0, 3); c.mov_r(1, B); c.mov(2, 8 * STATS_WORDS); c.mov(8, 64); c.svc()   # write(3, ...)
         c.emit(0xD65F03C0)
 
     def copy_loop(self, dst, src, cnt):
