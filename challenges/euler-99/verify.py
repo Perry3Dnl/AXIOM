@@ -1,6 +1,6 @@
 """Checks AXIOM Euler 99 against independent Python references. TEST CODE ONLY.
 
-Run: python3 challenges/euler-99/verify.py [--data PATH] [--full] [--native] [--show]
+Run: python3 challenges/euler-99/verify.py [--data PATH] [--full] [--show]
   default  the fixed-point log2 intervals (e99log) contain 2^p * log2(b) for 400 (b, p) and are at most
            a few units wide; 3-way comparisons (e99cmp) against oracle.compare on random pairs, exact
            ties (perfect-power families such as 2^12, 4^6, 8^4, 16^3, 64^2, 4096^1), and near-ties from
@@ -12,7 +12,6 @@ Run: python3 challenges/euler-99/verify.py [--data PATH] [--full] [--native] [--
   --data   the Project Euler file (https://projecteuler.net/resources/documents/0099_base_exp.txt).
            Default: base_exp.txt next to this script. It is not stored in the repository.
   --full   also every pair of adjacent lines of the real file through e99cmp against oracle.compare.
-  --native also run the AXIOM calls with a native library (axiom-host --native) and compare.
   --show   print the answer. Off by default: Project Euler asks not to publish answers.
 Every AXIOM value is computed by the engine: the solver reads each file itself with @File[path].
 """
@@ -58,7 +57,7 @@ def failure_sets(work):
     return out
 
 
-def run_axiom(exprs, work, native=False, timeout=900):
+def run_axiom(exprs, work, timeout=900):
     """Each expression's value (or '!Failure') as parsed JSON, and the engine's run time."""
     fails = failure_sets(work)
 
@@ -67,13 +66,10 @@ def run_axiom(exprs, work, native=False, timeout=900):
         return f'(({x}) ? {arms} | v -> enc(Json, v))'
     calls = ", ".join(f'{wrap(x)} ++ "\\n#\\n"' for x in exprs)   # a list, not a deep chain of ++
     src = (HERE / "solver.axc").read_text(encoding="utf-8") + WRAPPERS + f"\nmain = >Out join([{calls}], \"\")\n"
-    axc, prog, lib = Path(work) / "run.axc", Path(work) / "run.axiom", Path(work) / "run.so"
+    axc, prog = Path(work) / "run.axc", Path(work) / "run.axiom"
     axc.write_text(src, encoding="utf-8")
     subprocess.run([sys.executable, str(ROOT / "compiler/axc.py"), str(axc), "-o", str(prog)], check=True, timeout=120)
     cmd = [str(ROOT / "axiom_adapter/axiom-host"), str(prog)]
-    if native:
-        subprocess.run([sys.executable, str(ROOT / "compiler/axnative.py"), str(prog), "-o", str(lib)], check=True, timeout=300)
-        cmd = [cmd[0], "--native", str(lib), cmd[1]]
     t0 = time.time()
     r = subprocess.run(cmd, cwd=work, check=False, capture_output=True, text=True, timeout=timeout)
     dt = time.time() - t0
@@ -103,7 +99,7 @@ def log_ok(b, p, lo, hi):
 
 
 def main():
-    full, show, native = "--full" in sys.argv, "--show" in sys.argv, "--native" in sys.argv
+    full, show = "--full" in sys.argv, "--show" in sys.argv
     data = HERE / "base_exp.txt"
     if "--data" in sys.argv:
         data = Path(sys.argv[sys.argv.index("--data") + 1]).resolve()
@@ -239,10 +235,6 @@ def main():
         known = ("interval", "cmp", "best", "exact", "layout", "malformed", "real", "lines", "AXIOM parse")
         check("every mismatch belongs to a group above", [m for m in errs if not m.startswith(known)][:3], [])
         print(f"  ({len(cmps)} comparisons, {near} near-tie pairs, {len(smalls)} small files)")
-        if native:
-            got2, dt2 = run_axiom(exprs, tmp, native=True)
-            print(f"AXIOM native: {dt2:.2f} s")
-            check("native run gives the same values", got2 == got, True)
 
     if show and real and not failures:
         print("answer:", answer)

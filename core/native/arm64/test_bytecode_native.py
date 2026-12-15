@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / 'compiler' / 'tests'))
 import bytecode_native  # noqa: E402
 import direct  # noqa: E402
-from test_native import gen_expr, NQUEENS, NQUEENS_UNTIL  # noqa: E402
+from native_programs import gen_expr, NQUEENS, NQUEENS_UNTIL  # noqa: E402
 
 NQ = (ROOT / 'benchmarks' / 'nqueens' / 'nqueens.axc').read_text(encoding='utf-8')
 BIG = (1 << 63) - 1

@@ -35,6 +35,5 @@ jobs:
             artp-results/results.md
             artp-profile/summary.json
             artp-profile/gprof.txt
-            artp-profile/native-report.txt
           retention-days: 1
           if-no-files-found: warn

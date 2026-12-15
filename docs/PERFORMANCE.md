@@ -4,7 +4,8 @@ For the subsequent hosted-VM memory profiling and packed-concatenation work (202
 [`benchmarks/memory/README.md`](../benchmarks/memory/README.md). The measurements below are historical.
 
 Measured in the 4-core Linux cloud sandbox (gcc 13, best of 3 unless noted). Profiles: callgrind
-instruction counts of the engine, and the C that `axnative.py` generates, read instruction by instruction.
+instruction counts of the engine, and the C that the former `axnative.py` generated (removed under
+native-only, #168), read instruction by instruction.
 
 ## The gaps
 

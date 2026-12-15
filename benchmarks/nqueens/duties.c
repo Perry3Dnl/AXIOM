@@ -1,4 +1,4 @@
-/* The C mirror solver with AXIOM's run-time duties added one at a time (docs/NATIVE.md, "Where the time
+/* The C mirror solver with AXIOM's run-time duties added one at a time (the former docs/NATIVE.md (removed under native-only, #168; see Git history), "Where the time
    goes"). LEVEL 0: the reference; 1: until's bound and a rows parameter; 2: a context pointer and depth
    check; 3: steps counted, checked once per call; 4: overflow-checked sums. CHECK_EVERY_STEP checks
    every step instead, as AXIOM did before 2026-12-02.

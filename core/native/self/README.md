@@ -23,7 +23,6 @@ compiler that compiles itself.
 | `compiler/axfacts.py` | Python | proven value facts for native code | axs facts (stage 5) |
 | `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py` | Python | bytecode to ARM64 ELF, optimizer | axs code generator (stage 0 started) |
 | `core/native/android/direct.py` | Python | Android ARM64 app packaging | axs Android entry (stage 7) |
-| `compiler/axnative.py` | Python, emits C | engine acceleration through a C compiler | not needed once axs output is the native path |
 | `axiom_adapter/axiom_vm2.c`, `axiom_num.c` | C | the engine (interpreter) and exact numbers | native runtime written by axs (stages 2, 6) |
 | `axiom_adapter/console_host.c`, DHMP, web, trace | C | devices, files, input, network, crypto | AXIOM runtime over raw system calls (stage 7) |
 | `compiler/tests/*.py`, `tools/*.py` | Python | test and build drivers | AXIOM-written drivers once AXIOM can start processes |

@@ -88,7 +88,7 @@ nqc_aam(mask:N, k1:N, rest:N, left:N, down:N, right:N) : N =
     s.total))
 
 # The board: the queen's bit of each row so far, a sequence that grows by one row per level
-# (board ++ [b]). Native code keeps it in place, like a C array, see docs/NATIVE.md.
+# (board ++ [b]). Native code keeps it in place, like a C array, see the former docs/NATIVE.md (removed under native-only, #168; see Git history).
 # The column of the queen in row y.
 nqat(board:Seq[N], y:N) : I = bitlen(board[y]) - 1
 

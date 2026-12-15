@@ -3,7 +3,7 @@
 # Find the lowest sum of five primes in which every two are a pair.
 
 # ---- primality: deterministic Miller-Rabin with powmod. Integers and Booleans only, so that every function
-# of the pair test can run as machine code under axiom-host --native.
+# of the pair test can be compiled to machine code.
 # The odd part d of m, and the s with m = d * 2^s (m >= 1).
 e60odd(m:N) : N = m > 0 and even(m) ? true -> e60odd(m // 2) | false -> m
 e60twos(m:N) : N = m > 0 and even(m) ? true -> 1 + e60twos(m // 2) | false -> 0

@@ -2,7 +2,7 @@
 
 This backend emits AArch64 instruction words and an ELF64 Linux executable directly
 from a **restricted subset** of AXIOM format-2 bytecode. It does not generate C,
-call axnative, invoke an assembler/linker, or load the AXIOM interpreter at runtime.
+invoke an assembler/linker, or load the AXIOM interpreter at runtime.
 The executable uses Linux write/exit syscalls. It has no libc, Java, Python, dynamic
 loader, shared library or VM runtime dependency. QEMU is a CI test tool on an x86
 runner; real ARM64 Linux hardware would execute the same instructions directly.
@@ -80,8 +80,7 @@ See [SINGLE_POINT.md](SINGLE_POINT.md) for the source-level inlining/record path
 
 ## Bytecode path: functions, branches, recursion and closures
 
-[bytecode_native.py](bytecode_native.py) compiles the same format-2 bytecode that the C path
-(compiler/axnative.py) reads, with the same proven facts from compiler/axfacts.py: kinds, exact
+[bytecode_native.py](bytecode_native.py) compiles format-2 bytecode with the proven facts from compiler/axfacts.py: kinds, exact
 intervals and unset registers. It is the shared-IR plan in ../ROADMAP.md. Every function reachable
 from `main` becomes a machine function (BL/RET, its own frame, the most used values in callee-saved
 registers x19..x27), so recursion, loops, `until`, `fold` over ranges, records (their fields),

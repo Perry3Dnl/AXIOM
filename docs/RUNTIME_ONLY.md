@@ -77,7 +77,7 @@ failure.axiom deliberately exits with the explicit failure !Expected.
 Build-time Python packages precompiled bytecode. The acceptance test then extracts
 only the archive into a fresh directory, starts the engine there by absolute path
 and gives it a PATH containing an empty directory. Compiler/Python tool commands
-are confirmed absent from that child search path; no --native library is supplied.
+are confirmed absent from that child search path.
 It verifies output, Unicode input, exit status, explicit failure, and record/replay.
 Python is the external CI test driver, not a dependency shipped to the program.
 
