@@ -200,12 +200,34 @@ INPUTS = [
     ('in-no-newline', 'f(n:N, w:I) : I = n*w-1', READ3, b'5\n9', 0),
     ('in-min', 'f(n:N, w:I) : I = w+n', READ3, b'0\n-9223372036854775808\n', 0),
     ('in-negative-as-N', 'f(n:N, w:I) : I = n', READ3, b'-3\n1\n', 1),
-    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 3),
+    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 1),           # !Parse
+    ('in-minus-alone', 'f(n:N, w:I) : I = n', READ3, b'-\n1\n', 1),
+    ('in-blank-line', 'f(n:N, w:I) : I = n', READ3, b'\n1\n', 1),
+    ('in-space', 'f(n:N, w:I) : I = n', READ3, b'3 \n1\n', 1),
+    ('in-big-then-junk', 'f(n:N, w:I) : I = n', READ3, b'99999999999999999999x\n1\n', 1),
     ('in-crlf', 'f(n:N, w:I) : I = n*w', READ3, b'3\r\n4\r\n', 0),
     ('in-cr-inside', 'f(n:N, w:I) : I = n*w', READ3, b'3\r5\n4\n', None),
     ('in-big', 'f(n:N, w:I) : I = n', READ3, b'9223372036854775808\n1\n', 3),
-    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 3),
+    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 1),        # no second line: the failure !Empty
     ('in-table', 'f(n:N, w:I) : I = (t = [k*w | k <- 0..n]; t[n] + len(t))', READ3, b'50\n3\n', 0),
+]
+
+
+# main beyond literals and calls: checked arithmetic of call results, and text ++ (bytes made at run time)
+TRIPLE = 'f(a:I) : I = a * 3'
+MAINS = [
+    ('main-sum-of-calls', TRIPLE, 'main = >Out enc(Dec, f(2) + f(5) - f(1) * f(4))', b'', 0),
+    ('main-add-over', 'f(a:I) : I = a', f'main = >Out enc(Dec, f({BIG}) + f(1))', b'', 3),
+    ('main-sub-over', 'f(a:I) : I = a', f'main = >Out enc(Dec, f(0 - {BIG}) - f(2))', b'', 3),
+    ('main-mul-over', 'f(a:I) : I = a', 'main = >Out enc(Dec, f(4294967296) * f(4294967296))', b'', 3),
+    ('main-mul-neg-edge', 'f(a:I) : I = a', 'main = >Out enc(Dec, f(0 - 4294967296) * f(2147483648))', b'', 0),
+    ('main-neg-min', 'f(a:I) : I = a', f'main = >Out enc(Dec, 0 - f(0 - {BIG} - 1))', b'', 3),
+    ('main-cat', TRIPLE, 'main = >Out enc(Dec, f(4)) ++ " and " ++ enc(Dec, f(0 - 2)) ++ "\n"', b'', 0),
+    ('main-cat-reuse', TRIPLE, 'main = t = "ab" ++ enc(Dec, f(1)); >Out t ++ t ++ "\n"; >Out t', b'', 0),
+    ('main-cat-empty', TRIPLE, 'main = >Out "" ++ "" ++ enc(Dec, f(0)) ++ ""', b'', 0),
+    ('main-cat-utf8-nul', TRIPLE, 'main = >Out "\u00e9\u0000x" ++ enc(Dec, f(7)) ++ "\u2603"', b'', 0),
+    ('main-cat-input', 'f(n:N, w:I) : I = n*w', 'main = a = @In.line; >Out "<" ++ a ++ ">" ++ a ++ "\n"', b'hello\n', 0),
+    ('main-input-none', 'f(n:N, w:I) : I = n*w', 'main = a = @In.line; >Out a', b'', 1),
 ]
 
 
@@ -352,12 +374,17 @@ def main(argv):
             for name, src, expr in (
                     ('memory-chunks-table', 'f(n:N) : I = (t = [k * 3 | k <- 0..n]; t[n] + t[n // 2] + len(t))', 'f(4000000)'),
                     ('memory-chunks-lists', 'g(n:N) : I = (xs = fold([0], 1..n, (o, k) -> o ++ [k]); ys = fold([1], 1..n, (o, k) -> o ++ [o[k - 1] + k]); xs[n] + ys[n] + len(xs))', 'g(30000)'),
+                    ('memory-chunks-text', 'f(a:I) : I = a * 3', None),
                     ('memory-chunks-reuse', 'mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\nf(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(9999, g) % 7)', 'f(3000)')):
-                if ch.run(name, src, expr, 0):
+                main_ = None
+                if expr is None:                  # text ++ across many chunks (each one 64 KiB)
+                    expr, main_ = '', 'main = t = enc(Dec, f(11111)); ' + ''.join(
+                        f't{k} = t ++ t ++ t ++ t; t = t{k} ++ t{k}; ' for k in range(5)) + '>Out enc(Dec, f(2)) ++ t'
+                if ch.run(name, src, expr, 0, main=main_):
                     print(f'PASS {name}')
         finally:
             bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES = keep
-        for name, src, main_, stdin, want in INPUTS:
+        for name, src, main_, stdin, want in INPUTS + MAINS:
             if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)
