@@ -1,0 +1,46 @@
+name: Benchmark against other languages
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/benchmark-languages.yml'
+      - 'benchmarks/languages/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  languages:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rust
+        run: |
+          command -v rustc || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Tool versions
+        run: |
+          cc --version | head -1; rustc --version; go version; java -version; node --version; python3 --version
+          lscpu | head -20
+      - run: python3 compiler/axc.py --interface axiom.structured
+      - name: Same-worker comparison
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 benchmarks/languages/compare_arm64.py --runs 3 --limit 120 languages.json | tee languages.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-languages
+          path: |
+            languages.json
+            languages.jsonl
