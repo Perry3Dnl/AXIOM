@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AXIOM app</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d10; color: #c9d1d9; font: 13px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  canvas { image-rendering: pixelated; touch-action: none; background: #000; }
+  #status { min-height: 1.2em; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="status"></div>
+<script type="module">
+// Shows an AXIOM UI app compiled to WebAssembly by axs: app.html?wasm=lab.wasm&w=160&h=128&words=0
+// The app draws every pixel of its W x H frame in AXIOM code (native_fill / native_clear). This page
+// only hands the frame to the canvas, calls the app's entries (ui_init, ui_frame, ui_touch, ...) and
+// maps pointer events to logical pixels, as the Android and Windows platform layers do.
+import { loadAxiom } from './axiom-wasm.mjs';
+
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') ?? 160), H = Number(q.get('h') ?? 128), WORDS = Number(q.get('words') ?? 0);
+const canvas = document.getElementById('screen');
+const status = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+canvas.width = W; canvas.height = H;
+
+function fit() {
+  const s = Math.max(1, Math.floor(Math.min(innerWidth / W, (innerHeight - 40) / H)));
+  canvas.style.width = `${W * s}px`; canvas.style.height = `${H * s}px`;
+}
+addEventListener('resize', fit); fit();
+
+const out = new TextDecoder();
+const app = await loadAxiom(await (await fetch(q.get('wasm'))).arrayBuffer(),
+                            (fd, b) => console.log(out.decode(b)));
+const x = app.exports;
+let stopped = false;
+function enter(name, ...args) {
+  if (stopped || !x[name]) return;
+  const code = app.enter(name, ...args);
+  if (code !== null) {
+    stopped = true;
+    const meaning = { 0: 'finished', 1: 'an AXIOM failure', 3: 'beyond 63 bits or a full stack' }[code] ?? 'stopped';
+    status.textContent = `${name}: exit ${code} (${meaning})`;
+    document.body.dataset.exit = String(code);
+  }
+}
+
+enter('setup', W, H, WORDS);
+enter('ui_init');
+
+// Pointer: ui_touch(x, y, phase) gets 0 down, 2 move, 1 up, 3 cancel; a two-parameter ui_touch(x, y)
+// gets the up, with ui_move(x, y, gesture) and ui_cancel() when the app has them.
+const phased = x.ui_touch && x.ui_touch.length === 3;
+let down = false, gestures = 0;
+function at(e) {
+  const r = canvas.getBoundingClientRect();
+  return [Math.floor((e.clientX - r.left) * W / r.width), Math.floor((e.clientY - r.top) * H / r.height)];
+}
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId); down = true; gestures++;
+  if (phased) enter('ui_touch', ...at(e), 0);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!down) return;
+  if (phased) enter('ui_touch', ...at(e), 2); else enter('ui_move', ...at(e), gestures);
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (!down) return; down = false;
+  enter('ui_touch', ...at(e), 1);
+});
+canvas.addEventListener('pointercancel', (e) => {
+  if (!down) return; down = false;
+  if (phased) enter('ui_touch', ...at(e), 3); else enter('ui_cancel');
+});
+
+let frames = 0;
+function tick() {
+  enter('ui_frame');
+  // The frame lives in the module's memory; re-view it each time, since memory.grow can move it.
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
+  document.body.dataset.frames = String(++frames);
+  if (!stopped) requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
