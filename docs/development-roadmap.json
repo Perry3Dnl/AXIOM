@@ -2980,6 +2980,19 @@
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": []
+        },
+        {
+          "id": "web.008",
+          "title": "WebAssembly target",
+          "status": "implemented",
+          "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
+          "dependencies": [
+            "bootstrap.001"
+          ],
+          "evidence": [
+            "The AXIOM-authored compiler (axs) writes WebAssembly modules for the language subset it compiles: same values, objects, failures and exit codes as its ARM64 output; files and input lines refused. Differential tests against the interpreter under node; Chromium run checked.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/web/wasm/README.md"
+          ]
         }
       ]
     },

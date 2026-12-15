@@ -10,6 +10,9 @@ ARM64 or under qemu-aarch64 elsewhere. The interpreter runs the same program as 
 Then the fixed point: the engine runs axs on its own source (axs1), axs1 compiles axs.axc (axs2), axs2
 compiles it again (axs3); axs1, axs2 and axs3 must be the same bytes, and the native axs must write the
 same executable as the engine-run axs for every test program.
+WebAssembly: every program is also compiled to a .wasm module (axs writes it when the output path
+ends in .wasm) and run by node with web/wasm/run.mjs, under the same rule; the native axs must write
+the same module bytes. Programs using files or input lines must be refused for the web target.
 Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S]
 This harness only drives processes and compares; no Python or C takes part in compiling.
 """
@@ -46,6 +49,25 @@ def runner():
 def axc(src, out):
     r = subprocess.run([sys.executable, str(AXC), str(src), '-o', str(out)], capture_output=True, text=True)
     return r.returncode == 0, r.stderr
+
+
+NODE = shutil.which('node')
+WASM_RUN = ROOT / 'web' / 'wasm' / 'run.mjs'
+# Targeted programs whose web outcome differs from the native one.
+WEB_EXPECT = {'stdin-and-files': 'reject'}
+
+
+def judge(code, out, r, expect):
+    """The rule above, for a native or WebAssembly run against the interpreter's run r."""
+    if code == 0:
+        good = r.returncode == 0 and out == r.stdout
+    elif code == 1:
+        good = r.returncode != 0 and r.stdout.startswith(out)
+    elif code == 3:
+        good = r.stdout.startswith(out)
+    else:
+        good = False
+    return good and (expect in (None, 'fuzz') or code == expect)
 
 
 def axs(cmd, src, out, cwd=None):
@@ -199,6 +221,28 @@ def main():
         check('fixed-point-identical', b[0] == b[1] == b[2], f'sizes {[len(x) for x in b]}')
     native_axs = stages[-1] if len(stages) == 4 else None
 
+    def web(name, s, r, expect):
+        if not NODE:
+            print(f'SKIP {name} (wasm): node not found')
+            return
+        wasm = work / f'{name}.wasm'
+        built, msg = axs(engine_axs, s, wasm)
+        if native_axs:
+            nwasm = work / f'{name}.native.wasm'
+            nbuilt, nmsg = axs(native_axs, s, nwasm)
+            same = nbuilt == built and (not built or nwasm.read_bytes() == wasm.read_bytes())
+            check(f'{name} (wasm; native axs writes the same bytes)', same, f'engine: {msg.strip()} native: {nmsg.strip()}')
+        if not built:
+            check(f'{name} (wasm)', expect in ('reject', 'fuzz'), f'axs refused it: {msg.strip()}')
+            return
+        if expect == 'reject':
+            check(f'{name} (wasm)', False, 'axs compiled a program the web target should refuse')
+            return
+        w = subprocess.run([NODE, str(WASM_RUN), str(wasm)], capture_output=True, timeout=600, cwd=work)
+        good = judge(w.returncode, w.stdout, r, expect)
+        check(f'{name} (wasm)', good, f'wasm exit {w.returncode} stdout {w.stdout[:200]!r} stderr {w.stderr[-300:]!r}; '
+                                      f'interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
+
     def one(name, src, expect, stdin=b''):
         s = work / f'{name}.axc'
         s.write_text(src, encoding='utf-8')
@@ -226,17 +270,9 @@ def main():
         (work / 'out.txt').unlink(missing_ok=True)
         n = subprocess.run(run + [str(elf)], input=stdin, capture_output=True, timeout=600, cwd=work)
         code = n.returncode
-        if code == 0:
-            good = r.returncode == 0 and n.stdout == r.stdout
-        elif code == 1:
-            good = r.returncode != 0 and r.stdout.startswith(n.stdout)
-        elif code == 3:
-            good = r.stdout.startswith(n.stdout)
-        else:
-            good = False
-        if expect not in (None, 'fuzz') and code != expect:
-            good = False
+        good = judge(code, n.stdout, r, expect)
         check(name, good, f'native exit {code} stdout {n.stdout[:200]!r}; interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
+        web(name, s, r, WEB_EXPECT.get(name, expect))
         return code
 
     for t in TARGETED:

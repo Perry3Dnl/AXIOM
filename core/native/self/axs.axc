@@ -9,6 +9,7 @@
 #   printf 'prog.axc\nprog.elf\n' | axiom-host axs.axiom      (the engine runs axs)
 #   printf 'prog.axc\nprog.elf\n' | ./axs.elf                  (axs compiled by itself)
 # The executable is written with >File[path] bytes; mark it executable (chmod +x) to run it.
+# An output path ending in .wasm gets a WebAssembly module instead (section "WebAssembly" below).
 #
 # What it compiles: definitions (parameters of any type; N and U8 are checked on entry), integers,
 # Booleans, Text, Bytes, sequences and records; bindings, need, blocks, matches with literal, name and
@@ -975,7 +976,9 @@ elfhead(entry:I, codeend:I, doff:I, dlen:I) =
   phdr(1, 6, 0, bss(), 0, heapend() - bss()) ++ phdr(1685382481, 6, 0, 0, 0, 0)
 pad(n:I) = [0 as U8 | i <- 1..n]
 
-image(c, code, mainlab:N, nlab:N, ri) =
+# Data both targets share: the record table, then the text literals; g says where each literal is and
+# which shape, position and field id each record instruction uses.
+layout(c, code, ri) =
   lits = [litof(c, o) | o <- code];
   tabw = len(ri.table);
   lofs = scan(8 * tabw, lits, (a, x) -> (len(x) == 0 ? true -> a | false -> a + 32 + 8 * len(x)));
@@ -984,15 +987,316 @@ image(c, code, mainlab:N, nlab:N, ri) =
           (n = code[i].b // 65536; k = code[i].b % 65536; st = i - n + k; nm = recnames(c, code, st as N);
            rank(nm, k as N)) | i <- 0..len(code) - 1];
   fid = [code[i].o == 41 ? true -> findi(ri.fh, hash(word(c, code[i].a as N))) | false -> 0 | i <- 0..len(code) - 1];
-  g = {lits: lofs, rec: rk, fid: fid};
+  {g: {lits: lofs, rec: rk, fid: fid},
+   data: [b | x <- ri.table, b <- le(x, 8)] ++ [b | x <- lits, len(x) > 0, b <- [b | v <- litobj(x), b <- le(v, 8)]]}
+
+image(c, code, mainlab:N, nlab:N, ri) =
+  lay = layout(c, code, ri);
+  g = lay.g;
   its = start(plab(mainlab)) ++ runtime(ri.nf, 0) ++ [it | i <- 0..len(code) - 1, it <- emit(g, code[i], i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 4095) // 4096 * 4096;
-  data = [b | x <- ri.table, b <- le(x, 8)] ++ [b | x <- lits, len(x) > 0, b <- [b | v <- litobj(x), b <- le(v, 8)]];
+  data = lay.data;
   words = assemble(its, plab(nlab) + 1, base() + doff);
   [b as U8 | b <- elfhead(base() + codeoff(), codeend, doff, len(data))] ++ pad(codeoff() - 288) ++
   [b | x <- words, b <- le(x, 4)] ++ pad(doff - codeend) ++ [b as U8 | b <- data]
+
+# ============================================================== WebAssembly
+# An output path ending in .wasm gets a WebAssembly module instead of an ELF executable. The program
+# is the same: the same stack instructions, the same values (an integer v is 2v, a Boolean 0 or 2,
+# an object a pointer with its low bit set), the same objects, reference counts and free lists, the
+# same exit codes (1 an AXIOM failure, 3 beyond 63 bits or a full stack). Only the last step differs:
+# instead of AArch64 words, every instruction becomes WebAssembly bytes, decided here.
+# Memory (one linear memory): free lists at 4 KiB, data (record table, text literals) at 8 KiB, the
+# value stack (64 MiB, the last MiB kept free), then the heap, which grows with memory.grow.
+# The module imports two host routines, axiom.exit(code) and axiom.write(fd, address, length), and
+# exports memory and run(). Files and input lines are not part of the web target yet: a program that
+# uses them is refused. A host is a few lines (web/wasm/axiom-wasm.mjs); it runs no AXIOM logic.
+# Control flow: WebAssembly has no jumps, so each definition is one loop around a br_table over its
+# labels. Label k closes block k; jumping to label k sets the local pc to k and branches to the loop.
+wuleb(n:I) = [band(shr(n, 7 * i), 127) + (shr(n, 7 * i + 7) > 0 ? true -> 128 | false -> 0) | i <- 0..9, i == 0 or shr(n, 7 * i) > 0]
+wsdone(v:I, i:N) = (r = shr(v, 7 * i + 7); g = band(shr(v, 7 * i), 64); (r == 0 and g == 0) or (r == 0 - 1 and g == 64))
+wsleb(v:I) = (e = fold(9, 0..9, (m, i) -> (wsdone(v, i) and i < m ? true -> i | false -> m));
+              [band(shr(v, 7 * i), 127) + (i < e ? true -> 128 | false -> 0) | i <- 0..e])
+# Instructions: local.get/set, global.get/set, i32/i64 constants, i64 load/store (8-byte aligned), call,
+# br, br_if, and the structured forms (block, loop, if).
+wlg(i:I) = [32] ++ wuleb(i)
+wls(i:I) = [33] ++ wuleb(i)
+wgg(i:I) = [35] ++ wuleb(i)
+wgs(i:I) = [36] ++ wuleb(i)
+wi32(v:I) = [65] ++ wsleb(v)
+wi64(v:I) = [66] ++ wsleb(v)
+wld(off:I) = [41, 3] ++ wuleb(off)
+wst(off:I) = [55, 3] ++ wuleb(off)
+wcall(f:I) = [16] ++ wuleb(f)
+wbr(d:I) = [12] ++ wuleb(d)
+wif(cnd, t) = cnd ++ [4, 64] ++ t ++ [11]
+wife(cnd, t, e) = cnd ++ [4, 64] ++ t ++ [5] ++ e ++ [11]
+# for i in 0 .. n-1 (n: code leaving an i64): local i counts.
+wfor(i:I, n, bd) = wi64(0) ++ wls(i) ++ [2, 64, 3, 64] ++ wlg(i) ++ n ++ [89, 13, 1] ++ bd ++
+                   wlg(i) ++ wi64(1) ++ [124] ++ wls(i) ++ wbr(0) ++ [11, 11]
+# Objects: the i32 address of the object in local p (a pointer, address + 1); a header word (0 count,
+# 8 info, 16 length, 24 capacity); the address of item i (local, untagged), to load or store at +32.
+wa(p:I) = wlg(p) ++ [167] ++ wi32(1) ++ [107]
+wh(p:I, off:I) = wa(p) ++ wld(off)
+whs(p:I, off:I, v) = wa(p) ++ v ++ wst(off)
+we(p:I, i:I) = wa(p) ++ wlg(i) ++ [167] ++ wi32(3) ++ [116, 106]
+wkind(p:I) = wh(p, 8) ++ wi64(255) ++ [131]
+wfreeat() = 4096
+wdataat() = 8192
+# Function indexes: 0 exit, 1 write (imported); 2 fail, 3 beyond, 4 alloc, 5 free, 6 release, 7 retain,
+# 8 push, 9 copy, 10 cat, 11 index, 12 len, 13 slice, 14 setx, 15 eq, 16 eqrel, 17 get, 18 textk,
+# 19 istext, 20 wr, 21 readfile, 22 writefile, 23 readline, 24 div, 25 mod, 26 relframe, 27 pushv,
+# 28 popv, 29 add, 30 sub, 31 mul, 32 tagged div, 33 tagged mod, 34 shr, 35 run; definitions from 36.
+wfail() = wcall(2)
+wbeyond() = wcall(3)
+# alloc(n, kind): a block of 2^c words with c the bit length of n + 3, from the free list of class c
+# or carved from the heap end (memory.grow when it passes the memory's size).
+w_alloc() =
+  wi64(64) ++ wlg(0) ++ wi64(3) ++ [124, 121, 125] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(28) ++ [85], wbeyond()) ++
+  wi64(wfreeat()) ++ wlg(2) ++ wi64(3) ++ [134, 124] ++ wls(3) ++
+  wlg(3) ++ [167] ++ wld(0) ++ wls(4) ++
+  wife(wlg(4) ++ [80],
+       wgg(2) ++ [173] ++ wls(4) ++ wlg(4) ++ wi64(8) ++ wlg(2) ++ [134, 124] ++ wls(5) ++
+       wif(wlg(5) ++ [63, 0, 173] ++ wi64(16) ++ [134, 85],
+           wif(wlg(5) ++ wi64(65535) ++ [124] ++ wi64(16) ++ [136, 63, 0, 173, 125, 167, 64, 0] ++ wi32(0 - 1) ++ [70], wbeyond())) ++
+       wlg(5) ++ [167] ++ wgs(2),
+       wlg(3) ++ [167] ++ wlg(4) ++ [167] ++ wld(0) ++ wst(0)) ++
+  wlg(4) ++ [167] ++ wi64(1) ++ wst(0) ++
+  wlg(4) ++ [167] ++ wlg(1) ++ wlg(2) ++ wi64(8) ++ [134, 132] ++ wst(8) ++
+  wlg(4) ++ [167] ++ wi64(0) ++ wst(16) ++
+  wlg(4) ++ [167] ++ wi64(1) ++ wlg(2) ++ [134] ++ wi64(4) ++ [125] ++ wst(24) ++
+  wlg(4) ++ wi64(1) ++ [124]
+# free(p): onto the free list of its class; class 255 (literals) is never freed.
+w_free() =
+  wlg(0) ++ wi64(1) ++ [125] ++ wls(1) ++ wh(0, 8) ++ wi64(8) ++ [136] ++ wi64(255) ++ [131] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(255) ++ [82],
+      wi64(wfreeat()) ++ wlg(2) ++ wi64(3) ++ [134, 124] ++ wls(3) ++
+      wlg(1) ++ [167] ++ wlg(3) ++ [167] ++ wld(0) ++ wst(0) ++ wlg(3) ++ [167] ++ wlg(1) ++ wst(0))
+# release(v): count down; at zero release the items of a sequence or record, then free it.
+w_release() =
+  wif(wlg(0) ++ wi64(1) ++ [131, 80], [15]) ++
+  wh(0, 0) ++ wi64(1) ++ [125] ++ wls(1) ++ whs(0, 0, wlg(1)) ++
+  wif(wlg(1) ++ [80, 69], [15]) ++
+  wkind(0) ++ wls(2) ++
+  wif(wlg(2) ++ wi64(1) ++ [81] ++ wlg(2) ++ wi64(3) ++ [81, 114], wfor(3, wh(0, 16), we(0, 3) ++ wld(32) ++ wcall(6))) ++
+  wlg(0) ++ wcall(5)
+w_retain() = wif(wlg(0) ++ wi64(1) ++ [131, 167], whs(0, 0, wh(0, 0) ++ wi64(1) ++ [124])) ++ wlg(0)
+# copy(p, extra): a new object with room for extra more items (shape kept, items retained); p released.
+w_copy() =
+  wh(0, 16) ++ wls(2) ++ wlg(2) ++ wlg(1) ++ [124] ++ wkind(0) ++ wcall(4) ++ wls(3) ++
+  whs(3, 8, wh(3, 8) ++ wh(0, 8) ++ wi64(16) ++ [136] ++ wi64(16) ++ [134, 132]) ++
+  wfor(4, wlg(2), we(3, 4) ++ we(0, 4) ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(3, 16, wlg(2)) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+# push(s, x): x after the last item; one owner and room: in place, else a copy (twice the length + 1).
+w_push() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(1) ++ wcall(9) ++ wls(0)) ++
+  wh(0, 16) ++ wls(2) ++
+  wif(wlg(2) ++ wh(0, 24) ++ [89],
+      wlg(2) ++ wi64(2) ++ [126] ++ wi64(1) ++ [124] ++ wkind(0) ++ wcall(4) ++ wls(3) ++
+      wfor(4, wlg(2), we(3, 4) ++ we(0, 4) ++ wld(32) ++ wst(32)) ++
+      whs(3, 16, wlg(2)) ++ wlg(0) ++ wcall(5) ++ wlg(3) ++ wls(0)) ++
+  we(0, 2) ++ wlg(1) ++ wst(32) ++ whs(0, 16, wlg(2) ++ wi64(1) ++ [124]) ++ wlg(0)
+# cat(a, b): a ++ b, in place when a has one owner and room; text when b is text; b released.
+w_cat() =
+  wh(1, 16) ++ wls(2) ++ wh(0, 16) ++ wlg(2) ++ [124] ++ wls(3) ++
+  wife(wh(0, 0) ++ wi64(1) ++ [81] ++ wh(0, 24) ++ wlg(3) ++ [89, 113], wlg(0) ++ wls(4), wlg(0) ++ wlg(2) ++ wcall(9) ++ wls(4)) ++
+  wh(4, 16) ++ wls(5) ++
+  wfor(6, wlg(2), wa(4) ++ wlg(5) ++ wlg(6) ++ [124, 167] ++ wi32(3) ++ [116, 106] ++ we(1, 6) ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(4, 16, wlg(5) ++ wlg(2) ++ [124]) ++
+  wif(wkind(1) ++ wi64(2) ++ [81], whs(4, 8, wh(4, 8) ++ wi64(0 - 256) ++ [131] ++ wi64(2) ++ [132])) ++
+  wlg(1) ++ wcall(6) ++ wlg(4)
+# index(s, i): item i (tagged), !Oob outside 0 .. len - 1; s released.
+w_index() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(0) ++ [83], wfail()) ++ wif(wlg(2) ++ wh(0, 16) ++ [89], wfail()) ++
+  we(0, 2) ++ wld(32) ++ wcall(7) ++ wls(3) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+w_len() = wh(0, 16) ++ wi64(1) ++ [134] ++ wls(1) ++ wlg(0) ++ wcall(6) ++ wlg(1)
+# slice(s, a, b): items a .. b - 1, both clamped to 0 .. len; the whole of s is s itself.
+wclamp(x:I, n:I) = wif(wlg(x) ++ wi64(0) ++ [83], wi64(0) ++ wls(x)) ++ wif(wlg(x) ++ wlg(n) ++ [85], wlg(n) ++ wls(x))
+w_slice() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(3) ++ wlg(2) ++ wi64(1) ++ [135] ++ wls(4) ++ wh(0, 16) ++ wls(5) ++
+  wclamp(3, 5) ++ wclamp(4, 5) ++ wif(wlg(4) ++ wlg(3) ++ [83], wlg(3) ++ wls(4)) ++
+  wif(wlg(3) ++ [80] ++ wlg(4) ++ wlg(5) ++ [81, 113], wlg(0) ++ [15]) ++
+  wlg(4) ++ wlg(3) ++ [125] ++ wls(6) ++ wlg(6) ++ wkind(0) ++ wcall(4) ++ wls(7) ++
+  wfor(8, wlg(6), we(7, 8) ++ wa(0) ++ wlg(3) ++ wlg(8) ++ [124, 167] ++ wi32(3) ++ [116, 106] ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(7, 16, wlg(6)) ++ wlg(0) ++ wcall(6) ++ wlg(7)
+# setx(s, i, v): item i becomes v (one owner first); the old item released.
+w_setx() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(0) ++ wcall(9) ++ wls(0)) ++
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wfail()) ++ wif(wlg(3) ++ wh(0, 16) ++ [89], wfail()) ++
+  we(0, 3) ++ wld(32) ++ wls(4) ++ we(0, 3) ++ wlg(2) ++ wst(32) ++ wlg(4) ++ wcall(6) ++ wlg(0)
+# eq(a, b): 1 when equal (records also need the same shape), else 0; nothing released.
+w_eq() =
+  wif(wlg(0) ++ wlg(1) ++ [81], wi64(1) ++ [15]) ++
+  wif(wlg(0) ++ wlg(1) ++ [131] ++ wi64(1) ++ [131, 80], wi64(0) ++ [15]) ++
+  wkind(0) ++ wls(2) ++ wkind(1) ++ wls(3) ++
+  wife(wlg(2) ++ wi64(3) ++ [81],
+       wif(wlg(3) ++ wi64(3) ++ [82], wi64(0) ++ [15]) ++
+       wif(wh(0, 8) ++ wi64(16) ++ [136] ++ wh(1, 8) ++ wi64(16) ++ [136, 82], wi64(0) ++ [15]),
+       wif(wlg(3) ++ wi64(3) ++ [81], wi64(0) ++ [15])) ++
+  wif(wh(0, 16) ++ wh(1, 16) ++ [82], wi64(0) ++ [15]) ++
+  wfor(4, wh(0, 16), wif(we(0, 4) ++ wld(32) ++ we(1, 4) ++ wld(32) ++ wcall(15) ++ [80], wi64(0) ++ [15])) ++
+  wi64(1)
+w_eqrel() = wlg(0) ++ wlg(1) ++ wcall(15) ++ wls(2) ++ wlg(0) ++ wcall(6) ++ wlg(1) ++ wcall(6) ++ wlg(2) ++ wi64(1) ++ [134]
+# get(r, field id): the table (at the start of the data) gives the field's position for r's shape.
+w_get(nf:I) =
+  wi64(wdataat()) ++ wh(0, 8) ++ wi64(16) ++ [136] ++ wi64(nf) ++ [126] ++ wlg(1) ++ [124] ++ wi64(3) ++ [134, 124, 167] ++ wld(0) ++ wls(2) ++
+  wif(wlg(2) ++ wi64(0) ++ [83], wfail()) ++
+  we(0, 2) ++ wld(32) ++ wcall(7) ++ wls(3) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+w_textk() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(0) ++ wcall(9) ++ wls(0)) ++
+  whs(0, 8, wh(0, 8) ++ wi64(0 - 256) ++ [131] ++ wi64(2) ++ [132]) ++ wlg(0)
+w_istext() =
+  wi64(0) ++ wls(1) ++ wif(wlg(0) ++ wi64(1) ++ [131, 167], wif(wkind(0) ++ wi64(2) ++ [81], wi64(2) ++ wls(1))) ++
+  wlg(0) ++ wcall(6) ++ wlg(1)
+# wr(fd, bytes): the byte values packed into a raw block, handed to the host's write; !Io is the host's.
+w_wr() =
+  wh(1, 16) ++ wls(2) ++ wlg(2) ++ wi64(3) ++ [136] ++ wi64(1) ++ [124] ++ wi64(4) ++ wcall(4) ++ wls(3) ++
+  wfor(4, wlg(2), wa(3) ++ wlg(4) ++ [167, 106] ++ we(1, 4) ++ wld(32) ++ wi64(1) ++ [135, 60, 0, 32]) ++
+  wlg(0) ++ wi64(1) ++ [135, 167] ++ wa(3) ++ wi32(32) ++ [106] ++ wlg(2) ++ [167] ++ wcall(1) ++
+  wlg(3) ++ wcall(5) ++ wlg(1) ++ wcall(6) ++ wi64(0)
+wnodevice() = wfail() ++ wi64(0)
+# Euclidean division of untagged integers (0 <= remainder < |b|); b = 0 is !Div0.
+w_div() =
+  wif(wlg(1) ++ [80], wfail()) ++ wlg(0) ++ wlg(1) ++ [127] ++ wls(2) ++ wlg(0) ++ wlg(1) ++ [129] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wife(wlg(1) ++ wi64(0) ++ [85], wlg(2) ++ wi64(1) ++ [125] ++ wls(2), wlg(2) ++ wi64(1) ++ [124] ++ wls(2))) ++
+  wlg(2)
+w_mod() =
+  wif(wlg(1) ++ [80], wfail()) ++ wlg(0) ++ wlg(1) ++ [129] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wife(wlg(1) ++ wi64(0) ++ [85], wlg(3) ++ wlg(1) ++ [124] ++ wls(3), wlg(3) ++ wlg(1) ++ [125] ++ wls(3))) ++
+  wlg(3)
+# relframe(result, n): release the n slots of the frame; keep the result.
+w_relframe() = wfor(2, wlg(1), wgg(1) ++ wlg(2) ++ [167] ++ wi32(3) ++ [116, 106] ++ wld(0) ++ wcall(6)) ++ wlg(0)
+w_pushv() = wgg(0) ++ wlg(0) ++ wst(0) ++ wgg(0) ++ wi32(8) ++ [106] ++ wgs(0)
+w_popv() = wgg(0) ++ wi32(8) ++ [107] ++ wgs(0) ++ wgg(0) ++ wld(0)
+# Checked arithmetic on tagged integers: a result beyond 63 bits is exit 3, never a wrong number.
+w_add() = wlg(0) ++ wlg(1) ++ [124] ++ wls(2) ++ wif(wlg(0) ++ wlg(2) ++ [133] ++ wlg(1) ++ wlg(2) ++ [133, 131] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2)
+w_sub() = wlg(0) ++ wlg(1) ++ [125] ++ wls(2) ++ wif(wlg(0) ++ wlg(1) ++ [133] ++ wlg(0) ++ wlg(2) ++ [133, 131] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2)
+w_mul() =
+  wlg(0) ++ wi64(1) ++ [135] ++ wls(2) ++ wlg(2) ++ wlg(1) ++ [126] ++ wls(3) ++
+  wif(wlg(2) ++ wi64(0 - 1) ++ [81], wif(wlg(1) ++ wi64(1) ++ wi64(63) ++ [134, 81], wbeyond())) ++
+  wif(wlg(2) ++ [80, 69] ++ wlg(2) ++ wi64(0 - 1) ++ [82, 113], wif(wlg(3) ++ wlg(2) ++ [127] ++ wlg(1) ++ [82], wbeyond())) ++
+  wlg(3)
+w_divt() =
+  wlg(0) ++ wi64(1) ++ [135] ++ wlg(1) ++ wi64(1) ++ [135] ++ wcall(24) ++ wls(2) ++
+  wif(wlg(2) ++ wlg(2) ++ wi64(1) ++ [134, 133] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2) ++ wi64(1) ++ [134]
+w_modt() = wlg(0) ++ wi64(1) ++ [135] ++ wlg(1) ++ wi64(1) ++ [135] ++ wcall(25) ++ wi64(1) ++ [134]
+w_shr() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(2) ++ wif(wlg(2) ++ wi64(63) ++ [85], wi64(63) ++ wls(2)) ++
+  wlg(0) ++ wi64(1) ++ [135] ++ wlg(2) ++ [135] ++ wi64(1) ++ [134]
+wexit(code:I) = wi32(code) ++ wcall(0) ++ [0]
+# The runtime's function types and bodies, in index order from 2.
+wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 1, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6]
+wruntime(nf:I, mainf:I) =
+  [wexit(1), wexit(3), w_alloc(), w_free(), w_release(), w_retain(), w_push(), w_copy(), w_cat(), w_index(), w_len(),
+   w_slice(), w_setx(), w_eq(), w_eqrel(), w_get(nf), w_textk(), w_istext(), w_wr(), wnodevice(), wnodevice(), wnodevice(),
+   w_div(), w_mod(), w_relframe(), w_pushv(), w_popv(), w_add(), w_sub(), w_mul(), w_divt(), w_modt(), w_shr(),
+   wcall(mainf) ++ [26]]
+wcmp(cc:I) = cc ? 0 -> 81 | 1 -> 82 | 10 -> 89 | 11 -> 83 | 12 -> 85 | _ -> 87
+wprim(id:I) = id ? 1 -> 18 | 2 -> 19 | 3 -> 20 | 4 -> 21 | 5 -> 22 | _ -> 23
+# Binary operations: the right operand into local 1, the left stays on the WebAssembly stack.
+wbin(f) = wcall(28) ++ wls(1) ++ wcall(28) ++ wlg(1) ++ f ++ wcall(27)
+# A tagged constant 2a; a near the 63-bit edge is shifted by the module, since 2a needs 64 bits.
+wtagged(a:I) = a < 2305843009213693952 and a >= 0 - 2305843009213693952 ? true -> wi64(2 * a) | false -> wi64(a) ++ wi64(1) ++ [134]
+wjump(seg:I, dl:I) = wi32(seg) ++ wls(4) ++ wbr(dl)
+# One instruction of a definition. Locals: 0 1 2 scratch, 3 the record being built, 4 pc, 5 the caller's
+# frame. dl: how many blocks lie between this instruction and the loop.
+wop(g, k, o, i:N, dl:I, labs:Seq[I], ents:Seq[I]) =
+  o.o ? 1 -> wtagged(o.a) ++ wcall(27)
+      | 2 -> wgg(1) ++ wld(8 * o.a) ++ wcall(7) ++ wcall(27)
+      | 3 -> wcall(28) ++ wls(0) ++ wgg(1) ++ wld(8 * o.a) ++ wls(1) ++ wgg(1) ++ wlg(0) ++ wst(8 * o.a) ++ wlg(1) ++ wcall(6)
+      | 34 -> wgg(1) ++ wld(8 * o.a) ++ wcall(27) ++ wgg(1) ++ wi64(0) ++ wst(8 * o.a)
+      | 4 -> wcall(28) ++ wcall(6)
+      | 50 -> wcall(28) ++ wls(0) ++ wcall(28) ++ wls(1) ++ wlg(0) ++ wcall(27) ++ wlg(1) ++ wcall(27)
+      | 5 -> wbin(wcall(29))
+      | 6 -> wbin(wcall(30))
+      | 7 -> wbin(wcall(31))
+      | 8 -> wbin(wcall(32))
+      | 9 -> wbin(wcall(33))
+      | 10 -> wi64(0) ++ wcall(28) ++ wcall(30) ++ wcall(27)
+      | 11 -> wbin([wcmp(o.a), 173] ++ wi64(1) ++ [134])
+      | 12 -> wcall(28) ++ wi64(2) ++ [133] ++ wcall(27)
+      | 13 -> wbin([131])
+      | 14 -> wbin([132])
+      | 15 -> wbin([133])
+      | 35 -> wbin(wcall(34))
+      | 23 -> wif(wgg(0) ++ wi32(8) ++ [107] ++ wld(0) ++ wi64(0) ++ [83], wfail())
+      | 24 -> wif(wgg(0) ++ wi32(8) ++ [107] ++ wld(0) ++ wi64(510) ++ [86], wfail())
+      | 36 -> wbin(wcall(16) ++ (o.a == 1 ? true -> wi64(2) ++ [133] | false -> []))
+      | 16 -> wjump(findi(labs, o.a), dl)
+      | 17 -> wcall(28) ++ wif([80], wjump(findi(labs, o.a), dl + 1))
+      | 18 -> wcall(28) ++ wif([80, 69], wjump(findi(labs, o.a), dl + 1))
+      | 19 -> [11]
+      | 20 -> wcall(36 + findi(ents, o.a)) ++ wcall(27)
+      | 21 -> wcall(28) ++ wi64(o.b) ++ wcall(26) ++ wls(0) ++ wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
+              wgg(3) ++ wi32(1) ++ [107] ++ wgs(3) ++ wlg(0) ++ [15]
+      | 22 -> wfail() ++ [0]
+      | 31 -> wgg(1) ++ wls(5) ++ wgg(0) ++ wi32(8 * o.a) ++ [107] ++ wgs(1) ++
+              wgg(3) ++ wi32(1) ++ [106] ++ wgs(3) ++ wif(wgg(3) ++ wi32(k.depth) ++ [74], wbeyond()) ++
+              (o.b > o.a ? true -> wgg(1) ++ wi32(8 * o.a) ++ [106] ++ wi32(0) ++ wi32(8 * (o.b - o.a)) ++ [252, 11, 0] | false -> []) ++
+              wgg(1) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) ++ wif(wgg(0) ++ wi32(k.vlimit) ++ [75], wbeyond())
+      | 32 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(0) ++ [83], wfail())
+      | 33 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(510) ++ [86], wfail())
+      | 37 -> wi64(wdataat() + g.lits[i] + 1) ++ wcall(7) ++ wcall(27)
+      | 38 -> wi64(o.b) ++ wi64(3) ++ wcall(4) ++ wls(3) ++ whs(3, 8, wh(3, 8) ++ wi64(g.rec[i] * 65536) ++ [132]) ++ whs(3, 16, wi64(o.b))
+      | 39 -> wcall(28) ++ wls(0) ++ wa(3) ++ wlg(0) ++ wst(32 + 8 * g.rec[i])
+      | 40 -> wlg(3) ++ wcall(27)
+      | 41 -> wcall(28) ++ wi64(g.fid[i]) ++ wcall(17) ++ wcall(27)
+      | 42 -> wi64(o.b) ++ wi64(1) ++ wcall(4) ++ wls(2) ++
+              [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(0) ++ wa(2) ++ wlg(0) ++ wst(32 + 8 * (o.b - 1 - j))] ++
+              whs(2, 16, wi64(o.b)) ++ wlg(2) ++ wcall(27)
+      | 43 -> wbin(wcall(11))
+      | 44 -> wcall(28) ++ wcall(12) ++ wcall(27)
+      | 45 -> wbin(wcall(10))
+      | 46 -> wcall(28) ++ wls(2) ++ wcall(28) ++ wls(1) ++ wcall(28) ++ wlg(1) ++ wlg(2) ++ wcall(13) ++ wcall(27)
+      | 47 -> wbin(wcall(8))
+      | 48 -> wcall(28) ++ wls(1) ++ wcall(28) ++ wls(0) ++ wcall(28) ++ wls(2) ++ wlg(0) ++ wlg(1) ++ wlg(2) ++ wcall(14) ++ wcall(27)
+      | 49 -> wgg(1) ++ wld(8 * o.a) ++ wls(0) ++ wa(0) ++ wgg(1) ++ wld(8 * o.b) ++ wi64(1) ++ [135, 167] ++ wi32(3) ++ [116, 106] ++
+              wld(32) ++ wcall(7) ++ wcall(27)
+      | 60 -> [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(o.b - 1 - j)] ++ [x | j <- 0..o.b - 1, x <- wlg(j)] ++ wcall(wprim(o.a)) ++ wcall(27)
+      | _ -> []
+# A definition: a loop, one block per label, a br_table on pc; label k closes block k.
+wdef(g, k, dc, base:N, ents:Seq[I]) =
+  labs = [o.a | o <- dc, o.o == 19];
+  n = len(labs);
+  before = scan(0, dc, (s, o) -> (o.o == 19 ? true -> s + 1 | false -> s));
+  [3, 64] ++ [x | j <- 1..n, x <- [2, 64]] ++ wlg(4) ++ [14] ++ wuleb(n - 1) ++ [x | j <- 0..n - 2, x <- wuleb(j)] ++ wuleb(n - 1) ++
+  [x | j <- 0..len(dc) - 1, x <- wop(g, k, dc[j], base + j, n - before[j], labs, ents)] ++ [11, 0]
+wbody(locals, code) = (b = locals ++ code ++ [11]; wuleb(len(b)) ++ b)
+wsec(id:I, b) = [id] ++ wuleb(len(b)) ++ b
+wvec(items) = wuleb(len(items)) ++ [x | it <- items, x <- it]
+wname(t:Text) = (bs = [b + 0 | b <- bytes(t)]; wuleb(len(bs)) ++ bs)
+wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [96, 3, 126, 126, 126, 1, 126],
+            [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0]]
+wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
+
+wimage(c, ds, code, mainlab:I, ri) =
+  lay = layout(c, code, ri);
+  data = [b + 0 | b <- lay.data];
+  starts = scan(0, ds, (a, df) -> a + len(df.code));
+  fns = [i | i <- 0..len(ds) - 1, ds[i].kind == 0];
+  ents = [ds[i].entry | i <- fns];
+  vstack = (wdataat() + len(data) + 65535) // 65536 * 65536;
+  heap = vstack + 67108864;
+  k = {vlimit: heap - 1048576, depth: 10000};
+  bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, 36 + findi(ents, mainlab))] ++
+           [wbody([2, 4, 126, 2, 127], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns];
+  m = [0, 97, 115, 109, 1, 0, 0, 0] ++
+      wsec(1, wvec(wtypes())) ++
+      wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5]])) ++
+      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns]])) ++
+      wsec(5, wvec([[0] ++ wuleb(heap // 65536 + 16)])) ++
+      wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0)])) ++
+      wsec(7, wvec([wname("memory") ++ [2, 0], wname("run") ++ [0, 35]])) ++
+      wsec(10, wvec(bodies)) ++
+      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
+  [b as U8 | b <- m]
+# Files and input lines have no web host yet: a program that uses them is refused, not half-run.
+webrules(ds) = [op(30, 0, 29) | df <- ds, o <- df.code, o.o == 61, o.a >= 7]
 
 # ============================================================== errors
 message(m:I) =
@@ -1008,14 +1312,15 @@ message(m:I) =
     | 22 -> "a range a..b is compiled only as a loop source (generator, fold, scan, scatter)"
     | 23 -> "expected ']'" | 24 -> "expected 'name: value' in a record" | 25 -> "expected a generator or a condition"
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
-    | 28 -> "two names with the same hash; rename one" | _ -> "error"
+    | 28 -> "two names with the same hash; rename one"
+    | 29 -> "the WebAssembly target has no files or input lines yet (>Out only)" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8]) =
+compile(bs:Seq[U8], wasm:B) =
   ts = lex(bs);
   c = {bs: bs, ts: ts};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
@@ -1023,17 +1328,19 @@ compile(bs:Seq[U8]) =
   dh = [hash(word(c, df.name)) | df <- ds];
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
-  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++ rules(c, ds, dh, ri);
+  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++ rules(c, ds, dh, ri) ++
+         (wasm ? true -> webrules(ds) | false -> []);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: []} | false ->
-  {ok: true, err: op(0, 0, 0), out: image(c, code, mainlab[0], nlab, ri)}
+  {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, mainlab[0], ri) | false -> image(c, code, mainlab[0], nlab, ri))}
 
 main =
   src = @In.line;
   dst = @In.line;
   bs = enc(Utf8, @File[src] ++ "\n" ++ prelude());
-  r = compile(bs);
+  db = bytes(dst);
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"));
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out src ++ ": " ++ where(bs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
