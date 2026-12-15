@@ -231,6 +231,58 @@ MAINS = [
 ]
 
 
+# exact rationals inside functions: a / b, + - * / < <= == with I operands, as I, enc(Dec); int64 parts, beyond -> 3
+Q = 'h(a:I, b:I) : Q = a / b'
+QSHOW = Q + '\nshow(q:Q) = >Out enc(Dec, q) ++ " "'
+RATIONALS = [
+    ('q-basic', QSHOW, 'main = show(h(3, 2)); show(h(0 - 6, 4)); show(h(6, 3)); show(h(3, 0 - 6)); show(h(0, 0 - 5))', b'', 0),
+    ('q-arith', QSHOW, 'main = show(h(1, 3) + h(1, 6)); show(h(1, 3) - h(1, 2)); show(h(2, 3) * h(9, 4)); '
+     'show(h(1, 2) / h(0 - 3, 4)); show(h(5, 2) + 1); show(3 - h(1, 2)); show(0 - h(7, 3))', b'', 0),
+    ('q-compare', Q, 'main = >Out enc(BoolText, h(1, 2) < h(2, 3)) ++ enc(BoolText, h(2, 4) == h(1, 2)) ++ '
+     'enc(BoolText, h(4, 2) == 2) ++ enc(BoolText, h(0 - 1, 2) <= h(0 - 2, 4)) ++ enc(BoolText, h(7, 2) > 3)', b'', 0),
+    ('q-as-int', Q, 'main = >Out enc(Dec, (h(8, 2) as I) + 1)', b'', 0),
+    ('q-as-int-fail', Q, 'main = >Out enc(Dec, h(7, 2) as I)', b'', 1),
+    ('q-div-zero', Q, 'main = >Out enc(Dec, h(1, 0))', b'', 1),
+    ('q-div-zero-q', Q, 'main = >Out enc(Dec, h(1, 2) / h(0, 3))', b'', 1),
+    ('q-over', Q, f'main = >Out enc(Dec, h({BIG}, 3) * h({BIG}, 5))', b'', 3),
+    ('q-big-cancel', Q, f'main = >Out enc(Dec, h({BIG}, 7) * h(7, {BIG}))', b'', 0),
+    ('q-sum', 'h(k:I) : Q = 1 / k\nhsum(n:N) : Q = n == 0 ? true -> 0 / 1 | false -> h(n) + hsum(n - 1)',
+     'main = >Out enc(Dec, hsum(10))', b'', 0),
+]
+
+# failure matching (e ? v -> ... | !F -> ...): a failure anywhere in e, however deep, lands at the match
+SAFE = 'safe(a:I, b:I) : I = need b != 0 !Zero; a // b'
+DEEP = SAFE + '\ndeep(n:N, b:I) : I = n == 0 ? true -> safe(100, b) | false -> 1 + deep(n - 1, b)'
+FAILS = [
+    ('try-basic', SAFE + '\npick(a:I, b:I) : I = safe(a, b) ? v -> v + 1 | !Zero -> 0 - 1',
+     'main = >Out enc(Dec, pick(7, 2)) ++ " " ++ enc(Dec, pick(7, 0))', b'', 0),
+    ('try-deep', DEEP + '\nf(n:N, b:I) : I = (k = n * 3; m = n + b; r = deep(n, b) ? v -> v | !Zero -> 0 - k - m; r * 2 + k)',
+     'main = >Out enc(Dec, f(50, 4)) ++ " " ++ enc(Dec, f(50, 0)) ++ " " ++ enc(Dec, f(400, 0))', b'', 0),
+    ('try-builtin', 'g(a:I, b:I) : I = a // b\nh(xs:Seq[I], i:N) : I = xs[i]\n'
+     'f(a:I, b:I) : I = g(a, b) ? v -> v | !Div0 -> 0 - 1\nk(i:N) : I = h([1, 2, 3], i) ? v -> v | !Oob -> 0 - 2',
+     'main = >Out enc(Dec, f(9, 3)) ++ enc(Dec, f(9, 0)) ++ enc(Dec, k(1)) ++ enc(Dec, k(5))', b'', 0),
+    ('try-parse', 'p(t:Text) : I = dec(Dec, t) ? v -> v | !Parse -> 0 - 1',
+     'main = >Out enc(Dec, p("42")) ++ " " ++ enc(Dec, p("4x")) ++ " " ++ enc(Dec, p(""))', b'', 0),
+    ('try-line', 'r(u:I) : Text = @In.line ? l -> l | !Empty -> "none"',
+     'main = >Out r(0) ++ "|" ++ r(0) ++ "|" ++ r(0)', b'one\ntwo\n', 0),
+    ('try-reraise', SAFE + '\nneedpos(n:I) : I = need n > 0 !Neg; safe(10, n - 1)\n'
+     'inner(n:I) : I = needpos(n) ? v -> v | !Neg -> 0 - 1\nouter(n:I) : I = inner(n) ? v -> v | !Zero -> 0 - 2',
+     'main = >Out enc(Dec, outer(3)) ++ " " ++ enc(Dec, outer(0 - 3)) ++ " " ++ enc(Dec, outer(1))', b'', 0),
+    ('try-uncaught', SAFE + '\nneedpos(n:I) : I = need n > 0 !Neg; safe(10, n - 1)\ninner(n:I) : I = needpos(n) ? v -> v | !Neg -> 0 - 1',
+     'main = >Out enc(Dec, inner(5)); >Out enc(Dec, inner(1))', b'', 1),
+    ('try-catch-all', SAFE + '\nf(a:I, b:I) : I = safe(a, b) ? v -> v | !_ -> 0',
+     'main = >Out enc(Dec, f(8, 2) + f(8, 0))', b'', 0),
+    ('try-loop', SAFE + '\nf(n:N) : I = fold(0, 0..n, (s, i) -> s + (safe(i * 7, i % 3) ? v -> v | !Zero -> 1000))',
+     'main = >Out enc(Dec, f(3000))', b'', 0),
+    ('try-lists', 'mk(n:N, bad:I) : Seq[I] = (t = [k * 2 | k <- 0..n]; need bad != n !Bad; t)\n'
+     'f(m:N) : I = fold(0, 0..m, (s, i) -> s + (mk(500, i % 4) ? t -> len(t) + t[3] | !Bad -> 1))',
+     'main = >Out enc(Dec, f(2000))', b'', 0),
+    ('try-text', 'lab(n:I) : Text = need n >= 0 !Neg; "n=" ++ enc(Dec, n)\nshow(n:I) : Text = lab(n) ? t -> t | !Neg -> "negative"',
+     'main = >Out show(5) ++ "," ++ show(0 - 5)', b'', 0),
+    ('try-beyond', 'big(n:I) : I = n * n * n * n\nf(n:I) : I = big(n) ? v -> v | !_ -> 0',
+     'main = >Out enc(Dec, f(10)); >Out enc(Dec, f(100000))', b'', 3),
+]
+
 # text inside functions: literals, enc(Dec), enc(BoolText), ++ and >Out, and main as an ordinary function
 SHOW = 'show(n:I) = >Out enc(Dec, n) ++ "\\n"'
 TEXTS = [
@@ -452,7 +504,7 @@ def main(argv):
         if ch.run('memory-reclaim-reuse', 'mk(n:N, g:I) : I = (t = [k * g + 1 | k <- 0..n]; t[n] + t[n // 3] + len(t))\n'
                   'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(300000 + g % 3, g) % 1000)', 'f(40)', 0):
             print('PASS memory-reclaim-reuse')
-        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS:
+        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS + RATIONALS + FAILS:
             if ch.run(name, src, stdin.decode(errors='replace'), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)

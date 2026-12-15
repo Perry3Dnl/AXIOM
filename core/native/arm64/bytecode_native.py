@@ -36,7 +36,7 @@ import axfacts as F  # noqa: E402
 import direct  # noqa: E402
 import lowering as L  # noqa: E402
 sys.path.insert(0, str(HERE.parents[1] / 'gpu'))
-from axc_registry import APP_CALLS  # noqa: E402  (app calls: code -> the platform's label)
+from axc_registry import APP_CALLS, BUILTIN_FAIL  # noqa: E402  (app calls: code -> the platform's label)
 import kernel as gpu_kernel  # noqa: E402  (core/gpu: which loops go to the GPU, and their kernels)
 import host_arm64 as gpu_host  # noqa: E402  (the Vulkan host in machine code)
 
@@ -62,6 +62,8 @@ LIMIT = -16                       # [x28 - 16]: the current chunk's end (globals
 TXT_TOP = -24                     # [x28 - 24]: where the current text chunk's unused part starts (0: none yet)
 TXT_LIMIT = -32                   # [x28 - 32]: the text chunk's end. Text bytes never change and are not
 TXT_CHUNK = 1 << 16               # freed: they live in chunks of their own, apart from counted objects
+TRY = -40                         # [x28 - 40]: the innermost try record (0: none), see try_call
+TRY_BYTES = 112                   # a try record: x19..x27, x29, sp, the record before, the landing
 LINE_MAX = 1 << 16                # @In.line: a longer line is beyond this realization (exit 3)
 FREE = 1024                       # [x28 - FREE + 8c]: the first free object of size class c (capacity 2^c)
 CHUNK_BYTES = 1 << 30             # memory is asked for chunk by chunk (reserved, pages made on first touch)
@@ -91,7 +93,7 @@ FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
                         'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP',
-                        'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'})
+                        'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE', 'DIV', 'TRYOK', 'TRYCODE', 'RAISE'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
@@ -152,7 +154,7 @@ def field(k, name):
 def scalar_kind(k):
     """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
     into the arena and a length), records and closures of those."""
-    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK, F.TXT):
+    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK, F.TXT, F.Q):
         return True
     if isinstance(k, tuple) and k[0] == 'rec':
         return all(scalar_kind(v) for _, v in k[1])
@@ -230,6 +232,14 @@ class Asm(direct.Code):
 
     def svc(self):
         self.emit(0xD4000001)
+
+    def pair(self, t1, t2, base, off, load):            # stp / ldp t1, t2, [base, #off]
+        need(off % 8 == 0 and -512 <= off < 512, 'pair offset')
+        self.emit((0xA9400000 if load else 0xA9000000) | (((off // 8) & 0x7F) << 15) | (t2 << 10) | (base << 5) | t1)
+
+    def adr(self, reg, name):
+        self.fixups.append((len(self.words), name, 'adr', reg))
+        self.emit(0)
 
 
 APP_LABEL = {code: name for name, (code, arity, effects, fails) in APP_CALLS.items()}
@@ -347,6 +357,10 @@ class Function:
         at += 8 * len(self.saved)
         self.mark_at = at
         at += 8
+        self.try_at = None
+        if any(i.name == 'TRYOK' for i in self.code):     # one try record, reused by each try call
+            self.try_at = at
+            at += TRY_BYTES
         home = {}
         used = set(self.params) | set(self.flag.values())
         for i in self.code:
@@ -439,6 +453,17 @@ class Compiler:
         self.funcs = {}
         self.labels = 0
         self.stats = STATS and library is None
+        self.trap = library is None          # failures carry their code (a try call may catch them)
+        self.fail_codes = set()
+
+    def failure(self, name):
+        """The label a failure branches to: one that sets its code (BUILTIN_FAIL[name], or a number:
+        a user failure's code, 0: a failure no AXIOM code can match) and goes to 'fail'."""
+        if not self.trap:
+            return 'fail'
+        code = BUILTIN_FAIL[name] if isinstance(name, str) else name
+        self.fail_codes.add(code)
+        return f'fail-{code}'
 
     def stat(self, word, plus=None, minus=None, imm=1, peak=False):
         """Measurement builds: report word `word` += x[plus] (- x[minus]), or += imm. Keeps every
@@ -524,6 +549,7 @@ class Compiler:
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
         need(not getattr(self, 'text_used', False), 'library: text is not native in a host library yet')
+        need(not getattr(self, 'q_used', False), 'library: rationals are not native in a host library yet')
         c = self.c
         self.heap_grow()
         self.reclaim()
@@ -570,7 +596,7 @@ class Compiler:
         lent = lambda i: borrow.get(i, frozenset())
         for i in todo:
             self.funcs[i].setup(lent)
-        goff = TXT_LIMIT
+        goff = TRY
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
@@ -631,6 +657,113 @@ class Compiler:
         if self.stats:
             c.bl('mem-report')
         c.mov(0, 0); c.mov(8, 94); c.svc()                          # exit_group(0)
+
+    def rational(self, fn, n, a):
+        """Rationals (axfacts.Q): two words, numerator and denominator, always normalized. An integer
+        operand is n/1. The work is done by the shared routines q-* (rational_routines)."""
+        c, S, K = self.c, fn.slots, fn.K
+
+        def load(r, regs):
+            for slot, reg in zip(S[r], regs):
+                c.mov_r(reg, self.src(fn, slot, reg))
+            if K[r] != F.Q:
+                c.mov(regs[1], 1)
+        self.q_used = True
+        if n in ('QADD', 'QSUB', 'QMUL', 'QDIV', 'QLT', 'QLE', 'QEQ'):
+            load(a[1], (9, 10)); load(a[2], (11, 12))
+            c.bl({'QADD': 'q-add', 'QSUB': 'q-sub', 'QMUL': 'q-mul', 'QDIV': 'q-div'}.get(n, 'q-cmp'))
+            if n in ('QLT', 'QLE', 'QEQ'):
+                d = self.dst(fn, S[a[0]][0], 11)
+                c.cmp(9, 31)                                         # x9 - 0: the comparison's sign
+                c.cset(d, {'QLT': LT, 'QLE': LE, 'QEQ': EQ}[n])
+                self.commit(fn, S[a[0]][0], d)
+                return
+        elif n == 'QNEG':
+            load(a[1], (9, 10))
+            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)    # negs x9, x9
+        elif n == 'QASI':                                            # as I: a whole number, else !Range
+            load(a[1], (9, 10))
+            c.cmp_i(10, 1); c.branch(self.failure('Range'), 'cond', NE)
+            self.commit(fn, S[a[0]][0], 9)
+            return
+        else:                                                        # QENC: enc(Dec, q)
+            load(a[2], (9, 10))
+            self.text_used = True
+            c.bl('q-enc')
+        self.commit(fn, S[a[0]][0], 9)
+        self.commit(fn, S[a[0]][1], 10)
+
+    def rational_routines(self):
+        """q-add, q-sub, q-mul, q-div: x9/x10 op x11/x12 into x9/x10, normalized; q-cmp: x9 = the sign of
+        x9/x10 - x11/x12; q-enc: the decimal text of x9/x10 (\"n\" or \"n/d\"). A product or sum beyond int64
+        is 'beyond' (exit 3), never a wrapped number; a zero divisor is !Div0. They keep x0..x8 and
+        x18..x29 and may change x9..x17 (q-enc: x30 too, saved)."""
+        if not getattr(self, 'q_used', False):
+            return
+        c = self.c
+        RET = 0xD65F03C0
+
+        def mul(d, n, m):                    # d = n * m, exactly, or 'beyond'
+            c.rrr(SMULH, 16, n, m); c.rrr(MUL, d, n, m)
+            c.emit(0xEB80FC1F | (d << 16) | (16 << 5))               # cmp x16, xd, asr #63
+            c.branch('beyond', 'cond', NE)
+
+        def norm(L):
+            """x9/x10 (x10 not 0) in lowest terms with x10 > 0: Euclid on the magnitudes."""
+            c.cmp_i(10, 0); c.branch(L + 'pos', 'cond', GE)
+            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)
+            c.rrr(SUBS, 10, 31, 10); c.branch('beyond', 'cond', VS)
+            c.mark(L + 'pos')
+            c.emit(0xCB0003E0 | (9 << 16) | 13)                      # x13 = -x9 (unsigned |MIN| = 2^63)
+            c.cmp_i(9, 0); c.csel(13, 9, 13, GE)
+            c.mov_r(14, 10)
+            c.mark(L + 'gcd')
+            c.branch(L + 'done', 'zero', 14)
+            c.rrr(0x9AC00800, 15, 13, 14)                            # udiv x15, x13, x14
+            msub(c, 15, 15, 14, 13)                                  # x15 = x13 mod x14
+            c.mov_r(13, 14); c.mov_r(14, 15)
+            c.branch(L + 'gcd')
+            c.mark(L + 'done')                                       # x13: the gcd, 1..den
+            c.rrr(SDIV, 9, 9, 13); c.rrr(0x9AC00800, 10, 10, 13)
+            c.emit(RET)
+
+        for name in ('q-add', 'q-sub'):
+            c.mark(name)
+            mul(13, 9, 12); mul(14, 11, 10)                          # a*d, c*b
+            c.rrr(ADDS if name == 'q-add' else SUBS, 9, 13, 14); c.branch('beyond', 'cond', VS)
+            mul(10, 10, 12)                                          # b*d
+            norm(name + '-')
+        c.mark('q-mul')
+        mul(9, 9, 11); mul(10, 10, 12)
+        norm('q-mul-')
+        c.mark('q-div')
+        c.branch(self.failure('Div0'), 'zero', 11)                   # !Div0
+        mul(13, 9, 12); mul(10, 10, 11)                              # a*d / (b*c), the sign normalized
+        c.mov_r(9, 13)
+        norm('q-div-')
+        c.mark('q-cmp')                                              # a*d against c*b, as 128-bit numbers
+        c.rrr(SMULH, 13, 9, 12); c.rrr(MUL, 14, 9, 12)
+        c.rrr(SMULH, 15, 11, 10); c.rrr(MUL, 16, 11, 10)
+        c.cmp(13, 15); c.branch('q-cmp-lt', 'cond', LT); c.branch('q-cmp-gt', 'cond', GT)
+        c.cmp(14, 16); c.branch('q-cmp-lt', 'cond', LO); c.branch('q-cmp-gt', 'cond', HI)
+        c.mov(9, 0); c.emit(RET)
+        c.mark('q-cmp-lt')
+        c.mov(9, (1 << 64) - 1); c.emit(RET)
+        c.mark('q-cmp-gt')
+        c.mov(9, 1); c.emit(RET)
+        c.mark('q-enc')
+        c.sp_sub(32); c.str_(30, 0); c.str_(10, 8)
+        c.bl('txt-dec')                                              # the numerator
+        c.ldr(11, 8); c.cmp_i(11, 1); c.branch('q-enc-done', 'cond', EQ)
+        c.str_(9, 16); c.str_(10, 24)
+        c.mov_r(9, 11); c.bl('txt-dec')                              # the denominator
+        c.mov_r(11, 9); c.mov_r(12, 10)
+        c.address(9, b'/'); c.mov(10, 1); c.bl('txt-cat')
+        c.mov_r(11, 9); c.mov_r(12, 10)
+        c.ldr(9, 16); c.ldr(10, 24); c.bl('txt-cat')
+        c.mark('q-enc-done')
+        c.ldr(30, 0); c.sp_add(32)
+        c.emit(RET)
 
     def text_call(self, name):
         self.text_used = True
@@ -772,16 +905,16 @@ class Compiler:
         L = 'txt-parse'
         c.mark(L)
         c.mov_r(11, 10); c.mov_r(10, 9)
-        c.branch('fail', 'zero', 11)                                 # "": !Parse
+        c.branch(self.failure('Parse'), 'zero', 11)                  # "": !Parse
         c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10); c.mov(17, 0)
         c.emit(0x39400149)                                           # ldrb w9, [x10]
         c.cmp_i(9, 45); c.branch(L + 'digit', 'cond', NE)            # '-'
         c.mov(12, 1); c.mov(13, 1)
-        c.cmp_i(11, 1); c.branch('fail', 'cond', EQ)                 # "-" alone
+        c.cmp_i(11, 1); c.branch(self.failure('Parse'), 'cond', EQ)  # "-" alone
         c.mark(L + 'digit')                                          # x14 = -(the value so far)
         c.emit(0x38606800 | (13 << 16) | (10 << 5) | 9)              # ldrb w9, [x10, x13]
         c.immediate(9, 9, 48, subtract=True)
-        c.cmp_i(9, 9); c.branch('fail', 'cond', HI)                  # not a digit
+        c.cmp_i(9, 9); c.branch(self.failure('Parse'), 'cond', HI)   # not a digit
         c.branch(L + 'next', 'nonzero', 17)                          # beyond int64 already: syntax only
         c.rrr(SMULH, 16, 14, 15); c.rrr(MUL, 14, 14, 15)
         c.emit(0xEB80FC1F | (14 << 16) | (16 << 5))                  # cmp x16, x14, asr #63
@@ -823,7 +956,7 @@ class Compiler:
         c.branch(L + 'read')
         c.mark(L + 'end')
         c.cmp_i(0, 0); c.branch('beyond', 'cond', NE)                # a read error
-        c.branch('fail', 'zero', 13)                                 # no line at all: !Empty
+        c.branch(self.failure('Empty'), 'zero', 13)                  # no line at all: !Empty
         c.branch(L + 'got')
         c.mark(L + 'eol')                                            # "\r\n" ends a line as "\n" does
         c.branch(L + 'got', 'zero', 13)
@@ -840,12 +973,12 @@ class Compiler:
         c.cmp(16, 17); c.branch(L + 'valid', 'cond', HS)
         c.emit(0x38401609)                                           # ldrb w9, [x16], #1
         c.cmp_i(9, 0x80); c.branch(L + 'char', 'cond', LO)
-        c.cmp_i(9, 0xC2); c.branch('fail', 'cond', LO)
+        c.cmp_i(9, 0xC2); c.branch(self.failure('Parse'), 'cond', LO)
         c.mov(10, 0x80); c.mov(11, 0xBF); c.mov(12, 0)
         c.cmp_i(9, 0xE0); c.branch(L + 'second', 'cond', LO)
         c.mov(12, 1)
         c.cmp_i(9, 0xF0); c.branch(L + 'three', 'cond', LO)
-        c.cmp_i(9, 0xF5); c.branch('fail', 'cond', HS)
+        c.cmp_i(9, 0xF5); c.branch(self.failure('Parse'), 'cond', HS)
         c.mov(12, 2)
         c.mov(15, 0x90); c.cmp_i(9, 0xF0); c.csel(10, 15, 10, EQ)
         c.mov(15, 0x8F); c.cmp_i(9, 0xF4); c.csel(11, 15, 11, EQ)
@@ -854,16 +987,16 @@ class Compiler:
         c.mov(15, 0xA0); c.cmp_i(9, 0xE0); c.csel(10, 15, 10, EQ)
         c.mov(15, 0x9F); c.cmp_i(9, 0xED); c.csel(11, 15, 11, EQ)
         c.mark(L + 'second')
-        c.cmp(16, 17); c.branch('fail', 'cond', HS)
+        c.cmp(16, 17); c.branch(self.failure('Parse'), 'cond', HS)
         c.emit(0x38401609)
-        c.cmp(9, 10); c.branch('fail', 'cond', LO)
-        c.cmp(9, 11); c.branch('fail', 'cond', HI)
+        c.cmp(9, 10); c.branch(self.failure('Parse'), 'cond', LO)
+        c.cmp(9, 11); c.branch(self.failure('Parse'), 'cond', HI)
         c.mark(L + 'cont')
         c.branch(L + 'char', 'zero', 12)
-        c.cmp(16, 17); c.branch('fail', 'cond', HS)
+        c.cmp(16, 17); c.branch(self.failure('Parse'), 'cond', HS)
         c.emit(0x38401609)
-        c.cmp_i(9, 0x80); c.branch('fail', 'cond', LO)
-        c.cmp_i(9, 0xBF); c.branch('fail', 'cond', HI)
+        c.cmp_i(9, 0x80); c.branch(self.failure('Parse'), 'cond', LO)
+        c.cmp_i(9, 0xBF); c.branch(self.failure('Parse'), 'cond', HI)
         c.immediate(12, 12, 1, True)
         c.branch(L + 'cont')
         c.mark(L + 'valid')
@@ -953,14 +1086,60 @@ class Compiler:
         c.branch(L + 'again')
         c.mark(L + 'done')
 
+    def try_landing(self):
+        """'fail', with the failure's code in x0: to the innermost try call's landing if there is one
+        (its record gives back x19..x27, x29 and sp as they were at the call, and the record before
+        it becomes the innermost), else the program stops with exit 1. 'fail-<code>' set x0 first;
+        'fail-0' (a failure no AXIOM code can match) stops at once."""
+        c = self.c
+        for code in sorted(self.fail_codes):
+            c.mark(f'fail-{code}')
+            if code == 0:
+                c.branch('fail-exit')
+            else:
+                c.mov(0, code)
+                c.branch('fail')
+        c.mark('fail')
+        c.ldur(9, TRY, FLOOR)
+        c.branch('fail-exit', 'zero', 9)
+        for q, (t1, t2) in enumerate(((19, 20), (21, 22), (23, 24), (25, 26), (27, 29))):
+            c.pair(t1, t2, 9, 16 * q, load=True)
+        c.pair(10, 11, 9, 80, load=True)
+        c.ldr(12, 96, base=9)
+        c.stur(11, TRY, FLOOR)
+        c.emit(0x91000000 | (10 << 5) | 31)          # mov sp, x10
+        c.emit(0xD61F0000 | (12 << 5))                # br x12
+
+    def try_call(self, fn, landing):
+        """Before a try call: its record (in fn's frame at try_at) becomes the innermost."""
+        c = self.c
+        c.immediate(9, fn.base, fn.try_at)
+        for q, (t1, t2) in enumerate(((19, 20), (21, 22), (23, 24), (25, 26), (27, 29))):
+            c.pair(t1, t2, 9, 16 * q, load=False)
+        c.emit(0x910003E0 | 10)                       # mov x10, sp
+        c.ldur(11, TRY, FLOOR)
+        c.pair(10, 11, 9, 80, load=False)
+        c.adr(12, landing)
+        c.str_(12, 96, base=9)
+        c.stur(9, TRY, FLOOR)
+
+    def try_return(self, fn):
+        """After a try call that returned: the record before it is the innermost again."""
+        c = self.c
+        c.immediate(9, fn.base, fn.try_at)
+        c.ldr(11, 88, base=9)
+        c.stur(11, TRY, FLOOR)
+
     def exits(self):
         c = self.c
         self.heap_grow()
+        self.rational_routines()
         self.text_routines()
         self.reclaim()
         if self.stats:
             self.mem_report()
-        for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
+        self.try_landing()
+        for label, text, code in (('fail-exit', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack)\n', BEYOND_EXIT),
                                   ('io-error', b'', FAIL_EXIT)):
@@ -1101,7 +1280,7 @@ class Compiler:
             if not carry:
                 for r in dict.fromkeys(L.reads(ins)):
                     if r in fn.flag:
-                        c.branch('fail', 'zero', self.src(fn, fn.flag[r], 9))
+                        c.branch(self.failure(0), 'zero', self.src(fn, fn.flag[r], 9))
             if k - 1 in fn.branch_fused or k in fn.skip:
                 continue                                  # emitted with the instruction before it
             self.instruction(fn, k, ins)
@@ -1265,7 +1444,7 @@ class Compiler:
             return None
         i = code[k + 1]
         if i.name == 'FAIL':
-            return 'fail'
+            return self.failure(i.a[0])
         if i.name == 'JMP':
             return self.jump(fn, i.a[0])
         return None
@@ -1276,6 +1455,9 @@ class Compiler:
     def instruction(self, fn, k, ins):
         c, f, S, K = self.c, fn.f, fn.slots, fn.K
         n, a, safe = ins.name, ins.a, ins.safe
+        if n in L.QOPS:
+            self.rational(fn, n, a)
+            return
         if k in fn.branch_fused:
             j = fn.code[k + 1]
             cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
@@ -1417,7 +1599,7 @@ class Compiler:
                 c.ldur(13, -16, self.src(fn, S[a[0]][0], 12)); m = 13
             else:
                 m = self.src(fn, S[a[0]][1 if K[a[0]] == F.STK else 2], 13)
-            c.cmp(i, m); c.branch('fail', 'cond', HS)                          # !Oob
+            c.cmp(i, m); c.branch(self.failure('Oob'), 'cond', HS)             # !Oob
         elif n in ('LTXT', 'ENC', 'OUT', 'DEC', 'INLINE') or (n in ('CAT', 'EQ', 'LEN') and K[a[1]] == F.TXT):
             self.text(fn, n, a)
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
@@ -1430,15 +1612,33 @@ class Compiler:
             d = self.dst(fn, S[a[0]][0], 11)
             c.emit((0xF8607800 if a[3] == 64 else 0xB8A07800) | (i << 16) | (h << 5) | d)   # ldr / ldrsw, scaled
             self.commit(fn, S[a[0]][0], d)
+        elif n == 'TRYOK':                      # ok: the try call before returned; on its landing, false
+            done = self.label('tried')
+            for slot, value in ((S[a[0]][0], 1), (S[a[1]][0], None)):
+                if value is not None and fn.home[slot][1] is not None:
+                    c.mov(9, value); self.commit(fn, slot, 9)
+            c.branch(done)
+            c.mark(fn.landing)                  # x0: the failure's code
+            if fn.home[S[a[1]][0]][1] is not None:
+                self.commit(fn, S[a[1]][0], 0)
+            if fn.home[S[a[0]][0]][1] is not None:
+                self.commit(fn, S[a[0]][0], 31)  # xzr
+            c.mark(done)
         elif n == 'CALLF':
             target = a[1]
             mine = target == fn.f.index and fn.inv
+            if len(a) > 3:                      # a try call: a failure inside lands at the TRYOK after it
+                need(self.trap and fn.try_at is not None, f'{fn.name}: a try call needs a Linux executable')
+                fn.landing = self.label('landing')
+                self.try_call(fn, fn.landing)
             args = [s for r in (fn.call_regs(ins) if mine else a[2]) for s in S[r]]
             g = self.funcs[target]
             need(len(args) == len(g.params if mine else g.all_params), f'{fn.name}: call of {g.name} with {len(args)} values')
             self.parallel(fn, [(('r', i) if i < 8 else ('o', 8 * (i - 8)), self.where(fn, s))
                                for i, s in enumerate(args)])
             c.bl(f'f{target}-self' if mine else f'f{target}')
+            if len(a) > 3:
+                self.try_return(fn)
             self.parallel(fn, [(self.where(fn, s), ('r', i)) for i, s in enumerate(x for r in a[0] for x in S[r])])
         elif n == 'APP':                        # an app call: the platform's code, called like a function
             self.parallel(fn, [(('r', q), self.where(fn, s)) for q, s in enumerate(x for r in a[2] for x in S[r])])
@@ -1468,6 +1668,9 @@ class Compiler:
                 c.sp_add(fn.frame)
             c.emit(0xD65F03C0)
         elif n == 'FAIL':
+            c.branch(self.failure(a[0]))
+        elif n == 'RAISE':                      # a failure no arm matched: on to the next try call
+            c.mov_r(0, self.src(fn, S[a[0]][0], 9))
             c.branch('fail')
         else:
             raise CompileError(f'{fn.name}: unsupported instruction {n}')
@@ -1752,7 +1955,7 @@ class Compiler:
         if n == 'SETX':
             c.mov_r(11, self.src(fn, S[a[2]][0], 11))
             if not fn.code[k].mask:                       # mask: lowering.prove_bounds proved it in bounds
-                c.cmp(11, 13); c.branch('fail', 'cond', HS)                    # !Oob
+                c.cmp(11, 13); c.branch(self.failure('Oob'), 'cond', HS)       # !Oob
             if not safe:
                 c.ldur(17, -24, 12); c.cmp_i(17, 1); c.branch(label + 'copy', 'cond', NE)
             c.mark(label + 'here')
@@ -1858,7 +2061,7 @@ class Compiler:
                 d = self.dst(fn, S[a[0]][0], 9)
                 if check:
                     c.ldur(13, -16, p)
-                    c.cmp(i, 13); c.branch('fail', 'cond', HS)
+                    c.cmp(i, 13); c.branch(self.failure('Oob'), 'cond', HS)
                 c.emit(0xF8607800 | (i << 16) | (p << 5) | d)          # ldr d, [p, i, lsl #3]
                 self.commit(fn, S[a[0]][0], d)
                 return
@@ -1869,19 +2072,19 @@ class Compiler:
                 p = self.src(fn, S[a[1]][0], 12)
                 if check:
                     m = self.src(fn, S[a[1]][1], 13)
-                    c.cmp(i, m); c.branch('fail', 'cond', HS)              # !Oob
+                    c.cmp(i, m); c.branch(self.failure('Oob'), 'cond', HS)  # !Oob
                 c.emit(0xF8607800 | (i << 16) | (p << 5) | d)              # ldr d, [p, i, lsl #3]
             else:
                 first, step = (self.src(fn, s, r) for s, r in zip(S[a[1]][:2], (12, 13)))
                 if check:
                     count = self.src(fn, S[a[1]][2], 14)
-                    c.cmp(i, count); c.branch('fail', 'cond', HS)
+                    c.cmp(i, count); c.branch(self.failure('Oob'), 'cond', HS)
                 c.emit(0x9B000000 | (step << 16) | (first << 10) | (i << 5) | d)   # madd d, i, step, first
             self.commit(fn, S[a[0]][0], d)
         elif n == 'RANGE':
             lo, hi, st = (self.src(fn, S[r][0], q) for r, q in zip(a[1:4], (9, 10, 11)))
             L = self.label('range')
-            c.cmp_i(st, 0); c.branch('fail', 'cond', LE)                   # !Range
+            c.cmp_i(st, 0); c.branch(self.failure('Range'), 'cond', LE)    # !Range
             c.mov(12, 0)
             c.cmp(lo, hi); c.branch(L + 'done', 'cond', GT)
             c.rrr(SUB, 12, hi, lo)
@@ -2028,9 +2231,9 @@ class Compiler:
             c.emit(0xD2400000 | (d << 5) | d)          # eor d, d, #1
         elif n in ('ASN', 'ASU8'):
             if not safe:
-                c.cmp_i(x, 0); c.branch('fail', 'cond', LT)
+                c.cmp_i(x, 0); c.branch(self.failure('Range'), 'cond', LT)
                 if n == 'ASU8':
-                    c.cmp_i(x, 255); c.branch('fail', 'cond', GT)
+                    c.cmp_i(x, 255); c.branch(self.failure('Range'), 'cond', GT)
             c.mov_r(d, x)
         elif n == 'ASI':
             c.mov_r(d, x)
@@ -2061,7 +2264,7 @@ class Compiler:
             c.mark(L + 'done')
             c.mov_r(d, 12)
         elif n == 'BITLEN':
-            c.cmp_i(x, 0); c.branch('fail', 'cond', LT)
+            c.cmp_i(x, 0); c.branch(self.failure(0), 'cond', LT)        # the checker requires N
             c.emit(0xDAC01000 | (x << 5) | 12)         # clz x12, x
             c.mov(13, 64)
             c.rrr(SUB, d, 13, 12)
@@ -2092,7 +2295,7 @@ class Compiler:
             c.rrr({'BAND': AND, 'BOR': ORR, 'BXOR': EOR}[n], d, x, y)
         elif n in ('IDIV', 'MOD'):
             if not safe:
-                c.branch('fail', 'zero', y)                          # !Div0
+                c.branch(self.failure('Div0'), 'zero', y)            # !Div0
             if not safe and n == 'IDIV':                             # MIN // -1 = 2^63; MIN % -1 = 0 fits
                 c.emit(0xB100041F | (y << 5))                        # cmn y, #1
                 c.branch(L + 'ok', 'cond', NE)
@@ -2128,7 +2331,7 @@ class Compiler:
                 else:
                     c.rrr(LSLV, d, x, y)
             else:
-                c.cmp_i(y, 0); c.branch('fail', 'cond', LT)           # k not N
+                c.cmp_i(y, 0); c.branch(self.failure(0), 'cond', LT)  # k not N (the checker requires N)
                 c.mov(12, 0)
                 c.branch(L + 'done', 'zero', x)
                 c.cmp_i(y, 63); c.branch('beyond', 'cond', GE)
@@ -2139,7 +2342,7 @@ class Compiler:
                 c.mov_r(d, 12)
         elif n == 'SHR':
             if not safe:
-                c.cmp_i(y, 0); c.branch('fail', 'cond', LT)
+                c.cmp_i(y, 0); c.branch(self.failure(0), 'cond', LT)
             c.mov(12, 63)
             c.cmp(y, 12)
             c.csel(12, y, 12, LT)
