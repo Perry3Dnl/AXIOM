@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-09",
+  "updated": "2026-12-15",
   "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
@@ -691,10 +691,12 @@
         {
           "id": "aam.types.008",
           "title": "Finite fields",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at 0c84b09: https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506382; PR #214. axiom.finite_field: certified Miller-Rabin primality (p<2^81), ring ops, inverse, division, signed powers, Tonelli-Shanks roots against trial division and brute force, incl. 2^61-1 via overflow-free doubling products; 6 entries. Prime fields only; extension fields and cost measurements pending."
+          ]
         },
         {
           "id": "aam.types.009",
@@ -804,10 +806,12 @@
         {
           "id": "aam.kernels.002",
           "title": "Karatsuba multiplication",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at 0c84b09: https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506203; PR #214. axiom.convolution karatsuba_convolution (crossover 32 to schoolbook), selected by integer_convolution when no CRT modulus pair is certified; 65 shapes plus an out-of-certificate 100x120 case against the triangular reference. Hardware crossover measurement and unbalanced chunking pending."
+          ]
         },
         {
           "id": "aam.kernels.003",
@@ -1463,10 +1467,12 @@
         {
           "id": "aam.science.013",
           "title": "Verified root finding",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at 0c84b09: https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506382; PR #214. axiom.real_roots: square-free Sturm chains with sign-preserving pseudo-remainders, exact root counts on (a/d,b/d] and isolation to 2^-bits intervals, against polynomials built from known rational roots with multiplicities and sqrt(2); 4 entries. Integer coefficients only; int64 realization limits degree/precision natively."
+          ]
         },
         {
           "id": "aam.science.014",
@@ -3312,10 +3318,12 @@
         {
           "id": "aam.reduction.006",
           "title": "Exact combinatorial identities",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Select proven counting identities and compare exact results against independent enumeration on small domains.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at 0c84b09: https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506382; PR #214. axiom.combinatorics: closed-form binomial/row, multinomial, Catalan, Stirling S2 (inclusion-exclusion), Bell, derangements and Lucas binomial mod prime against Pascal/recurrence tables, 7 entries. Cost measurements pending; int64 realization bounds Stirling to n<=13 natively."
+          ]
         },
         {
           "id": "aam.reduction.007",
@@ -3386,10 +3394,12 @@
         {
           "id": "aam.reduction.014",
           "title": "Toeplitz and Hankel operators",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Exploit constant diagonal or anti-diagonal structure; verify rectangular shapes and exact convolution bounds.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Native ARM64 fixtures passed at 0c84b09: https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506382; PR #214. axiom.toeplitz: Toeplitz, Hankel, circulant apply and lower-triangular composition through axiom.convolution, against dense matrices (30+30 shapes, 7 circulant sizes); 4 entries. Toeplitz solvers and cost measurements pending."
+          ]
         },
         {
           "id": "aam.reduction.015",

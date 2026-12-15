@@ -26,6 +26,12 @@ user or developer can now do, and the link. Group lines by area, not by author.
   ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)). Web programs read input lines and files,
   and the AXIOM compiler itself runs in the browser and compiles itself there
   ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)).
+- Math library (EAM): four new exact modules written in AXIOM. `axiom.combinatorics` (binomials,
+  Catalan, Stirling, Bell, Lucas), `axiom.finite_field` (proven primality, inverses, square roots
+  mod a prime), `axiom.toeplitz` (Toeplitz, Hankel and circulant matrices without building them)
+  and `axiom.real_roots` (every real root of an integer polynomial, boxed with a proof). Karatsuba
+  multiplication in `axiom.convolution` (`docs/EAM_ALGEBRA.md`,
+  [#214](https://github.com/Perry3Dnl/AXIOM/pull/214)).
 - Release notes start (this file, [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
 - Built-in namespace: the bundled `std.text` and `std.stats` modules are now `axiom.text` and
   `axiom.stats`. Header lines change from `std.` to `axiom.`; the pins stay the same.

@@ -100,4 +100,6 @@ share one cell at 4 bits (count 2) and separate at 6; (x²-2)(x+1) gives three i
 lo² < 2·d² ≤ hi² for √2; x²+1 and constants have no roots; the zero polynomial is refused; for
 (x-1)(x-2)(x-3) all 231 windows (a/4, b/4] with -4 ≤ a ≤ b ≤ 16 give the right count.
 
+All 21 native entries passed on an ARM64 runner in [run 49668506382](https://github.com/Perry3Dnl/AXIOM/actions/runs/49668506382), tested revision 0c84b09, PR #214; every applicable workflow green.
+
 Not claimed: time, memory or crossover measurements; native runs beyond int64.
