@@ -1,0 +1,110 @@
+# EAM exact prime-field arithmetic: the integers modulo p, GF(p) when p is prime.
+# Elements are canonical residues 0..p-1; any integer argument is first
+# reduced with the Euclidean %, so every result is a canonical residue.
+# Arithmetic needs only p>=1; inverse, division and square roots state their
+# own preconditions. Hardware widths are realization constraints, never moduli
+# limits of the mathematics.
+
+# Residue product. For p*p < 2^63 the direct product is used; above it the
+# same exact value comes from binary doubling over the bits of b (most
+# significant first), whose partial sums stay below 2p, so a 64-bit
+# realization never needs a wider product.
+mul_mod(a:N,b:N,p:N) : N !Range =
+  need p>=1 !Range;
+  p<=3037000499 ? true -> (a*b)%p | false -> (
+    x=a%p;
+    top=bitlen(b);
+    fold(0 as N,1..top,(acc,k)->(
+      twice=(acc+acc)%p;
+      band(shr(b,(top-k) as N),1)==1 ? true -> (twice+x)%p | false -> twice)))
+
+# a^e mod p by square-and-multiply over the bits of e, most significant first.
+pow_mod(a:N,e:N,p:N) : N !Range =
+  need p>=1 !Range;
+  x=a%p;
+  top=bitlen(e);
+  fold(1%p,1..top,(acc,k)->(
+    sq=mul_mod(acc,acc,p);
+    band(shr(e,(top-k) as N),1)==1 ? true -> mul_mod(sq,x,p) | false -> sq))
+
+# Deterministic Miller-Rabin with the first twelve prime bases is a proof of
+# primality for every n < 3317044064679887385961981 (Sorenson and Webster).
+# The contract certifies p < 2^81 (below that bound); larger p is not
+# certified and fails !Range rather than guessing.
+mr_witness(n:N,d:N,s:N,b:N) : B !Range !Bound =
+  need n>=3 !Range;
+  x=pow_mod(b,d,n);
+  x==1 or x==n-1 ? true -> false | false -> (
+    st=until(t->t.left==0 or t.x==n-1,t->{left:(t.left-1) as N,x:mul_mod(t.x,t.x,n)},
+      {left:(s-1) as N,x:x},s);
+    st.x!=n-1)
+
+export field_prime(p:N) : B !Range !Bound =
+  need bitlen(p)<=81 !Range;
+  bases=[2,3,5,7,11,13,17,19,23,29,31,37];
+  p<2 ? true -> false | false -> (
+    small=fold(0 as N,bases,(s,b)->s==0 and (need b>=2 !Range; p%b==0) ? true -> (p==b ? true -> 1 | false -> 2) | false -> s);
+    small==1 ? true -> true | false -> (small==2 ? true -> false | false -> (
+      odd=until(t->not even(t.d),t->{d:t.d//2,s:t.s+1},{d:(p-1) as N,s:0 as N},bitlen(p));
+      not fold(false,bases,(w,b)->w or mr_witness(p,odd.d,odd.s,b)))))
+
+export field_add(a:I,b:I,p:N) : N !Range =
+  need p>=1 !Range;
+  (a+b)%p
+
+export field_sub(a:I,b:I,p:N) : N !Range =
+  need p>=1 !Range;
+  (a-b)%p
+
+export field_neg(a:I,p:N) : N !Range =
+  need p>=1 !Range;
+  (0-a)%p
+
+export field_mul(a:I,b:I,p:N) : N !Range =
+  need p>=1 !Range;
+  mul_mod(a%p,b%p,p)
+
+# Extended Euclid on (p, a mod p). The inverse exists exactly when
+# gcd(a,p)=1; otherwise (a = 0 in a field) the result is !Div0.
+export field_inverse(a:I,p:N) : N !Range !Div0 !Bound =
+  need p>=1 !Range;
+  st=until(t->t.r1==0,t->(
+    need t.r1>=1 !Range;
+    q=t.r0//t.r1;
+    {r0:t.r1,r1:t.r0-q*t.r1,t0:t.t1,t1:t.t0-q*t.t1}),
+    {r0:p as I,r1:(a%p) as I,t0:0 as I,t1:1 as I},2*bitlen(p)+2);
+  need st.r0==1 !Div0;
+  st.t0%p
+
+export field_divide(a:I,b:I,p:N) : N !Range !Div0 !Bound =
+  need p>=1 !Range;
+  mul_mod(a%p,field_inverse(b,p),p)
+
+# a^e for any integer e; a negative exponent uses the inverse.
+export field_power(a:I,e:I,p:N) : N !Range !Div0 !Bound =
+  need p>=1 !Range;
+  e>=0 ? true -> pow_mod(a%p,e as N,p) | false -> pow_mod(field_inverse(a,p),(0-e) as N,p)
+
+# All square roots of a in GF(p), ascending: [], [r] or [r, p-r].
+# p must be a certified prime (!Range otherwise). Euler's criterion decides
+# existence; Tonelli-Shanks finds a root in O(log^2 p) multiplications.
+export field_sqrt(a:I,p:N) : Seq[N] !Range !Bound =
+  need field_prime(p) !Range;
+  need p>=2 !Range;
+  x=a%p;
+  x==0 ? true -> [0 as N] | false -> (
+    p==2 ? true -> [x] | false -> (
+      half=(p-1)//2;
+      pow_mod(x,half,p)!=1 ? true -> [] | false -> (
+        odd=until(t->not even(t.q),t->{q:t.q//2,s:t.s+1},{q:(p-1) as N,s:0 as N},bitlen(p));
+        z=until(c->pow_mod(c,half,p)==p-1,c->c+1,2 as N,p);
+        st=until(t->t.t==1,t->(
+          i=until(k->pow_mod(t.t,shl(1,k),p)==1,k->k+1,1 as N,t.m);
+          need i<t.m and i>=1 !Range;
+          b=pow_mod(t.c,shl(1,(t.m-i-1) as N),p);
+          bb=mul_mod(b,b,p);
+          {m:i,c:bb,t:mul_mod(t.t,bb,p),r:mul_mod(t.r,b,p)}),
+          {m:odd.s,c:pow_mod(z,odd.q,p),t:pow_mod(x,odd.q,p),r:pow_mod(x,(odd.q+1)//2,p)},odd.s+1);
+        r=st.r;
+        other=(p-r) as N;
+        r<other ? true -> [r,other] | false -> [other,r])))

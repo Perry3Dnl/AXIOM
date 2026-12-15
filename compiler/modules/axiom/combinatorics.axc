@@ -1,0 +1,63 @@
+# EAM exact combinatorial identities. Every result is an exact integer;
+# closed forms replace table recurrences where an identity exists.
+
+# C(n,k) by the multiplicative identity C(n-k+i,i) = C(n-k+i-1,i-1)*(n-k+i)/i.
+# Every quotient is exact, so no rational intermediate or table is built.
+# Symmetry C(n,k)=C(n,n-k) bounds the work by min(k,n-k) steps.
+export binomial(n:N,k:N) : N =
+  k>n ? true -> 0 | false -> (
+    rest=(n-k) as N;
+    k>rest ? true -> fold(1 as N,1..rest,(c,i)->c*(k+i)//i)
+    | false -> fold(1 as N,1..k,(c,i)->c*(rest+i)//i))
+
+# Row n of Pascal's triangle by the ratio C(n,k+1)=C(n,k)*(n-k)/(k+1).
+# One exact multiply and divide per entry instead of n(n+1)/2 additions.
+export binomial_row(n:N) : Seq[N] =
+  scan(1 as N,0..n-1,(c,k)->c*((n-k) as N)//(k+1))
+
+# (k_1+...+k_m)! / (k_1!...k_m!) as a product of binomials over prefix sums.
+export multinomial(ks:Seq[N]) : N =
+  st=fold({total:0 as N,value:1 as N},ks,(s,k)->(
+    t=s.total+k;
+    {total:t,value:s.value*binomial(t,k)}));
+  st.value
+
+# Catalan number C(2n,n)/(n+1); the division is exact.
+export catalan(n:N) : N =
+  binomial(2*n,n)//(n+1)
+
+# Stirling numbers of the second kind by the inclusion-exclusion identity
+# S(n,k) = (1/k!) sum_j (-1)^j C(k,j) (k-j)^n. The alternating sum is an
+# exact multiple of k!; no (n+1)x(k+1) recurrence table is built.
+export stirling_second(n:N,k:N) : N !Range =
+  k>n ? true -> 0 | false -> (
+    total=fold(0 as I,0..k,(s,j)->(
+      base=(k-j) as N;
+      term=binomial(k,j)*fold(1 as N,1..n,(p,i)->p*base);
+      even(j) ? true -> s+term | false -> s-term));
+    fact=fold(1 as N,1..k,(p,i)->p*i);
+    need fact>=1 !Range;
+    (total//fact) as N)
+
+# Bell number B(n) = sum_k S(n,k).
+export bell(n:N) : N !Range =
+  fold(0 as N,0..n,(s,k)->s+stirling_second(n,k))
+
+# Derangements by the exact closed recurrence D(n) = n*D(n-1) + (-1)^n.
+export derangements(n:N) : N !Range =
+  st=fold(1 as I,1..n,(d,i)->even(i) ? true -> i*d+1 | false -> i*d-1);
+  st as N
+
+# C(n,k) mod p for a prime p by Lucas' theorem: the product of the
+# digit binomials of n and k in base p. n and k may be far beyond the
+# range where C(n,k) itself could be formed; only digits below p are used.
+# p must be prime; that precondition is the caller's (see field_prime in
+# axiom.finite_field). p<2 fails !Range.
+export binomial_mod_prime(n:N,k:N,p:N) : N !Range !Bound =
+  need p>=2 !Range;
+  st=until(s->s.k==0 or s.value==0,s->(
+    a=s.n%p;
+    b=s.k%p;
+    {n:s.n//p,k:s.k//p,value:b>a ? true -> 0 | false -> (s.value*binomial(a,b))%p}),
+    {n:n,k:k,value:1%p},bitlen(k)+1);
+  k>n ? true -> 0 | false -> st.value

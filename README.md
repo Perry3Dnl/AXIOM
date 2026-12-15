@@ -132,6 +132,8 @@ Exact butterfly mathematics adds six native-tested exports in `axiom.transforms`
 
 Exact polynomial convolution adds two native-tested exports in `axiom.convolution`, with certified single-modulus reconstruction and adaptive direct/NTT selection. [Contracts and evidence](docs/EAM_CONVOLUTION.md).
 
+Exact algebra adds four native-tested modules: `axiom.combinatorics` (closed-form binomials, Catalan, Stirling, Bell, Lucas), `axiom.finite_field` (certified primality, inverses, Tonelli-Shanks square roots), `axiom.toeplitz` (Toeplitz, Hankel and circulant operators through convolution, no dense matrix) and `axiom.real_roots` (Sturm-verified real root isolation in integers only). `axiom.convolution` gains Karatsuba multiplication. [Contracts and evidence](docs/EAM_ALGEBRA.md).
+
 Variable-length mixed-radix reconstruction and certified residue arithmetic are native-tested EAM capabilities; [contracts and evidence](docs/EAM_RESIDUE_SYSTEMS.md). Compiler-wide selection and unrestricted bound propagation remain research.
 
 ## Development roadmap
