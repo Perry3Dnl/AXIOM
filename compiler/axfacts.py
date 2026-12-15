@@ -259,7 +259,7 @@ def reads(name, a):
 
 
 def writes(name, a):
-    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL'):
+    if name in ('JMP', 'JF', 'JT', 'RET', 'FAIL') or not a:     # SEND has no operands
         return None
     return a[0]
 

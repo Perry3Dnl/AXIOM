@@ -13,7 +13,7 @@ function (BL/RET), every value an int64 machine value, a record its fields, a cl
 Exactness. AXIOM integers are unbounded; here they are int64, so every operation whose exact result
 might not fit is checked, except where axfacts' interval proof (f.safe) shows it cannot fail. A check
 that fires never yields a wrong number: the program stops with exit code 3 and says the exact result
-is beyond this native realization (the interpreter computes it). AXIOM failures (need, FAIL, division
+is beyond this native realization. AXIOM failures (need, FAIL, division
 by zero, a negative N) stop with exit code 1. The stack is checked at every function entry (exit 3).
 Step budgets are not enforced (the console host's default budget is not part of this subset).
 Unsupported programs are rejected at compile time, before an executable exists.
@@ -578,6 +578,19 @@ class Compiler:
                 need(v is not None and F.INT64_MIN <= v <= F.INT64_MAX, 'main: value beyond int64')
                 known[a[0]] = v
                 c.mov(9, v); c.str_(9, at(a[0])); kinds[a[0]] = 'i'
+            elif n in MAIN_CHECKED:
+                # arithmetic of values known only at run time (call results): checked, so a result
+                # beyond int64 stops the program (exit 3) instead of wrapping
+                need(all(kinds.get(r) == 'i' for r in a[1:]), f'main: {n} of a non-integer')
+                for i, r in enumerate(a[1:]):
+                    c.ldr(9 + i, at(r))
+                self.main_arith(n)
+                c.str_(9, at(a[0])); kinds[a[0]] = 'i'
+                known.pop(a[0], None)
+            elif n == 'CAT':
+                need(kinds.get(a[1]) == 't' and kinds.get(a[2]) == 't', 'main: ++ takes text')
+                self.concat(at(a[1]), at(a[2]), at(a[0]))
+                kinds[a[0]] = 't'
             elif n == 'LBOOL':
                 c.mov(9, 1 if a[1] else 0); c.str_(9, at(a[0])); kinds[a[0]] = 'b'
             elif n == 'LTXT':
@@ -649,6 +662,50 @@ class Compiler:
             else:
                 raise CompileError(f'main: unsupported instruction {n}')
 
+    def main_arith(self, n):
+        """x9 = x9 op x10 (NEG: x9 = -x9), exactly, or the program stops at 'beyond'."""
+        c = self.c
+        if n == 'ADD':
+            c.rrr(ADDS, 9, 9, 10); c.branch('beyond', 'cond', VS)
+        elif n == 'SUB':
+            c.rrr(SUBS, 9, 9, 10); c.branch('beyond', 'cond', VS)
+        elif n == 'NEG':
+            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)     # negs x9, x9
+        else:                                                         # MUL: the high word must be the sign of the low
+            c.rrr(SMULH, 11, 9, 10); c.rrr(MUL, 9, 9, 10)
+            c.emit(0xEB80FC1F | (9 << 16) | (11 << 5))                # cmp x11, x9, asr #63
+            c.branch('beyond', 'cond', NE)
+
+    def concat(self, x, y, dst):
+        """Text [sp+x] ++ [sp+y] into fresh bytes at the memory chunk's top, or a new chunk when it is
+        full (main runs once and has no loops, so what it takes is bounded by its own instructions and
+        is never given back)."""
+        c = self.c
+        L = self.label('cat')
+        c.ldr(11, x + 8); c.ldr(12, y + 8)
+        c.rrr(ADD, 13, 11, 12)                                        # the new length
+        c.mark(L + 'room')
+        c.ldur(14, TOP, FLOOR)                                        # the new bytes start here
+        c.immediate(15, 13, 7); c.emit(0x927DF1EF)                    # x15 = (len + 7) & ~7
+        c.rrr(ADD, 15, 14, 15)
+        c.ldur(16, LIMIT, FLOOR)
+        c.cmp(15, 16); c.branch(L + 'fits', 'cond', LS)
+        c.immediate(15, 13, 7); c.emit(0xD343FDEF)                    # the chunk is full: a new one of
+        c.bl('heap-grow'); c.branch(L + 'room')                       # at least (len + 7) / 8 words
+        c.mark(L + 'fits')
+        c.stur(15, TOP, FLOOR)
+        c.mov_r(15, 14)                                               # dst may be x or y: stored last
+        for src, n in ((x, 11), (y, 12)):
+            c.ldr(10, src)
+            c.mark(L + f'{n}-next')
+            c.branch(L + f'{n}-done', 'zero', n)
+            c.emit(0x38401549)                                        # ldrb w9, [x10], #1
+            c.emit(0x380015C9)                                        # strb w9, [x14], #1
+            c.immediate(n, n, 1, True)
+            c.branch(L + f'{n}-next')
+            c.mark(L + f'{n}-done')
+        c.str_(15, dst); c.str_(13, dst + 8)
+
     def range_check(self, reg, rng):
         """Bail unless lo <= reg <= hi (an entry argument outside the range the facts assume)."""
         c = self.c
@@ -660,8 +717,8 @@ class Compiler:
 
     def read_line(self, buf, ptr, length):
         """@In.line: the bytes before the next newline (or the end of input) into the 32 bytes at
-        [sp+buf], one read at a time so later lines stay unread. What this exact path does not cover
-        (no input at all, a read error, a line of 32 bytes or more) bails, so the engine decides."""
+        [sp+buf], one read at a time so later lines stay unread. No input at all is the AXIOM failure
+        !Empty (exit 1); a read error or a line of 32 bytes or more is beyond this realization (exit 3)."""
         c = self.c
         L = self.label('line')
         c.mov(11, 0)
@@ -678,7 +735,7 @@ class Compiler:
         c.branch(L + 'next')
         c.mark(L + 'end')
         c.cmp_i(0, 0); c.branch('beyond', 'cond', NE)          # a read error
-        c.branch('beyond', 'zero', 11)                         # no line at all (!Empty): the engine's
+        c.branch('fail', 'zero', 11)                           # no line at all: the failure !Empty
         c.branch(L + 'done')
         c.mark(L + 'eol')                                      # "\r\n" ends a line as "\n" does
         c.branch(L + 'done', 'zero', 11)
@@ -690,27 +747,33 @@ class Compiler:
         c.str_(10, ptr); c.str_(11, length)
 
     def parse_decimal(self, ptr, length, dst):
-        """dec(Dec, text) for text of an optional '-' and decimal digits whose value fits int64; any
-        other text bails, so the engine gives its own answer (a !Parse, or a big integer)."""
+        """dec(Dec, text): an optional '-' and one or more decimal digits. Any other text is the
+        failure !Parse (exit 1); a well-formed value beyond int64 stops at 'beyond' (exit 3). The whole
+        text is checked before that, so a malformed one is !Parse however long its digits run."""
         c = self.c
         L = self.label('dec')
         c.ldr(10, ptr); c.ldr(11, length)
-        c.branch('beyond', 'zero', 11)
-        c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10)
+        c.branch('fail', 'zero', 11)                           # "": !Parse
+        c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10); c.mov(17, 0)
         c.emit(0x39400149)                                     # ldrb w9, [x10]
         c.cmp_i(9, 45); c.branch(L + 'digit', 'cond', NE)      # '-'
         c.mov(12, 1); c.mov(13, 1)
-        c.cmp_i(11, 1); c.branch('beyond', 'cond', EQ)
+        c.cmp_i(11, 1); c.branch('fail', 'cond', EQ)           # "-" alone: !Parse
         c.mark(L + 'digit')                                    # x14 = -(the value so far), never > 0
         c.emit(0x38606800 | (13 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x13]
         c.immediate(9, 9, 48, subtract=True)
-        c.cmp_i(9, 9); c.branch('beyond', 'cond', HI)
+        c.cmp_i(9, 9); c.branch('fail', 'cond', HI)            # not a digit: !Parse
+        c.branch(L + 'next', 'nonzero', 17)                    # beyond int64 already: syntax only
         c.rrr(SMULH, 16, 14, 15); c.rrr(MUL, 14, 14, 15)
         c.emit(0xEB80FC1F | (14 << 16) | (16 << 5))            # cmp x16, x14, asr #63
-        c.branch('beyond', 'cond', NE)
-        c.rrr(SUBS, 14, 14, 9); c.branch('beyond', 'cond', VS)
+        c.branch(L + 'over', 'cond', NE)
+        c.rrr(SUBS, 14, 14, 9); c.branch(L + 'next', 'cond', VC)
+        c.mark(L + 'over')
+        c.mov(17, 1)
+        c.mark(L + 'next')
         c.immediate(13, 13, 1)
         c.cmp(13, 11); c.branch(L + 'digit', 'cond', LO)
+        c.branch('beyond', 'nonzero', 17)
         c.branch(L + 'pos', 'zero', 12)                        # negative: as accumulated
         c.branch(L + 'store')
         c.mark(L + 'pos')
@@ -765,7 +828,7 @@ class Compiler:
         self.heap_grow()
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
-                                             b'(int64, native stack); run it with the interpreter\n', BEYOND_EXIT),
+                                             b'(int64, native stack)\n', BEYOND_EXIT),
                                   ('io-error', b'', FAIL_EXIT)):
             c.mark(label)
             if text:
@@ -1840,6 +1903,7 @@ MAIN_FOLD = {
     'IDIV': lambda x, y: None if y == 0 else (x - x % abs(y)) // y,
     'MOD': lambda x, y: None if y == 0 else x % abs(y),
 }
+MAIN_CHECKED = ('ADD', 'SUB', 'MUL', 'NEG')   # main's arithmetic of run-time values (main_arith)
 
 
 def plain(k):
