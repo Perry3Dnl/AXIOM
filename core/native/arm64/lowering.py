@@ -44,7 +44,12 @@ def holds_arena(k):
     return k is not None and (F.has_stk(k) or F.has_kind(k, F.TAB))
 
 
+QOPS = {'QADD', 'QSUB', 'QMUL', 'QDIV', 'QLT', 'QLE', 'QEQ', 'QNEG', 'QASI', 'QENC'}
+
+
 def reads(i):
+    if i.name in QOPS:                       # rationals (axfacts.Q): d, operands (QENC: d, form, value)
+        return [i.a[2]] if i.name == 'QENC' else list(i.a[1:])
     if i.name == 'FPUSH':
         return list(i.a[0])
     if i.name in ('FPOP', 'JEMPTY'):
@@ -100,7 +105,7 @@ def rename(i, reg, tgt):
         return [reg(y) for y in x] if isinstance(x, list) else reg(x)
     if n in ('LINT', 'LBOOL', 'LTXT'):
         b = [reg(a[0]), a[1]]
-    elif n == 'ENC':                        # d, form, value
+    elif n in ('ENC', 'QENC'):              # d, form, value
         b = [reg(a[0]), a[1], reg(a[2])]
     elif n in ('JMP', 'JEMPTY'):
         b = [tgt(a[0])]
@@ -147,7 +152,8 @@ def from_bytecode(f):
                 r != d and F.has_kind(f.regkind.get(r), F.TAB)
                 and (not origins.get(r) or origins[r] & mine)
                 for r in live[k])
-        i = Ins(e['name'], a, safe, k in getattr(f, 'mask_cand', {}))
+        name = 'Q' + e['name'] if F.rational(e['name'], a, f.regkind) else e['name']
+        i = Ins(name, a, safe and name == e['name'], k in getattr(f, 'mask_cand', {}))
         if e['name'] != 'LINT' and k in getattr(f, 'folded', {}):
             i = Ins('LINT', [a[0], f.folded[k]])        # arithmetic of constants, computed exactly
         elif k in getattr(f, 'bigconst', {}):

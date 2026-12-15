@@ -13,10 +13,10 @@ qemu-aarch64 and compared with the interpreter (repository files) or with the ca
 (conformance). Files that `axc` itself refuses (12 repository files that need module or capability
 context, 5 conformance cases that test compile errors) are left out.
 
-| Corpus | Before #205 | After #205 | After text in functions |
-|---|---|---|---|
-| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash | 26 compile |
-| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 exit 3 | 26 correct, 1 exit 3 |
+| Corpus | Before #205 | After #205 | After text in functions | After rationals |
+|---|---|---|---|---|
+| Repository programs (60 that axc compiles) | 4 compile natively, 7 crash the native compiler | 19 compile, 0 crash | 26 compile | 26 compile |
+| Conformance cases (51 that axc compiles) | 5 correct | 7 correct, 1 exit 3 | 26 correct, 1 exit 3 | 34 correct, 1 exit 3 |
 
 Every program that now compiles gives the interpreter's output and exit status, except two recursion
 tests (`compiler/tests/deep.axc`, `run_program/deep.axc`) where the interpreter stops at its own
@@ -63,19 +63,35 @@ stop with exit 3 (gap 4 below) where they used to be rejected at compile time.
 Coverage is unchanged by this slice (26 repository programs, 26 conformance cases): the programs it
 helps also need one of the gaps below.
 
+## Closed: rationals
+
+- `a / b` makes an exact rational (`axfacts.Q`: numerator and denominator, each int64, kept in
+  lowest terms with a positive denominator). `+ - *` and `/` of rationals, mixed with integers (an
+  integer is n/1), `< <= == > >=`, `0 - q`, `q as I` (a `!Range` failure, exit 1, when the
+  denominator is not 1) and `enc(Dec, q)` (`n` or `n/d`, as the interpreter writes it) work in every
+  function. Division by zero is a failure (exit 1).
+- Products are checked: a numerator or denominator that leaves int64 before reduction stops with
+  exit 3 (beyond this realization), never wraps. Comparisons use full 128-bit products, so they are
+  exact for every pair of int64 parts.
+- The facts wait for an operand's kind before choosing integer or rational arithmetic, so `f(q + 1)`
+  passes a rational, not a mix of kinds.
+- Rational instructions get no interval facts and are never marked as needing no check.
+
+Repository coverage is unchanged (the programs using `/` also need another gap); 8 more conformance
+cases are now correct. Rationals in the Android library mode are rejected at compile time.
+
 ## Remaining gaps, largest first
 
-1. **Rationals** (`DIV`, about 10 programs and cases): `/` and `Q` values.
-2. **Failure matching** (`e ? !F -> ...`, `TRYF`, about 7).
-3. **Values passed between functions that the facts cannot type** (about 6): a list or record
+1. **Failure matching** (`e ? !F -> ...`, `TRYF`, about 7).
+2. **Values passed between functions that the facts cannot type** (about 6): a list or record
    from `main` ("a structured parameter no native caller passes"), list equality, a parameter or
    result that is sometimes a list and sometimes a number.
-4. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
+3. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
    folding over the characters of a text; text bytes are not reclaimed yet.
-5. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
+4. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
    mailboxes and the other platform services.
-6. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
-7. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
+5. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
+6. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
 
 The x64 emitter (`core/native/x64`) and the Android scalar compiler cover a smaller profile than the
 ARM64 bytecode compiler and are not counted here.

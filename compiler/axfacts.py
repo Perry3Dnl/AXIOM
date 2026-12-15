@@ -51,12 +51,17 @@ TAB = ('tab',)
 # program's constant bytes; enc and ++ make new bytes. Text is never indexed in place or updated, so a
 # text value can be copied and shared freely.
 TXT = ('txt',)
+# An exact rational: (numerator, denominator), int64 each, always normalized (denominator > 0, no common
+# factor), as the interpreter keeps its rationals. A value that `/` made has this kind even when it is
+# a whole number (4/2 is 2/1): enc, ==, < and `as I` give the interpreter's answers for it.
+Q = ('q',)
+QARITH = {'ADD', 'SUB', 'MUL'}            # the arithmetic that also takes rationals (an integer is n/1)
 
 ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'}
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP',
-                     'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'}
+                     'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE', 'DIV'}
 ENC_DEC, ENC_BOOLTEXT = 1, 4     # compiler/axc_registry.py REPS: the enc forms with a native realization
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
@@ -100,7 +105,7 @@ def nslots(k):
         return 3
     if k == TAB:
         return 2
-    if k == TXT:
+    if k in (TXT, Q):
         return 2
     if k[0] == 'rec':
         return sum(nslots(v) for _, v in k[1])
@@ -183,6 +188,8 @@ def show(k):
         return 'Table(native)'
     if k == TXT:
         return 'Text'
+    if k == Q:
+        return 'Q'
     if isinstance(k, tuple) and k[0] == 'rec':
         return '{' + ', '.join(f'{n}: {show(v)}' for n, v in k[1]) + '}'
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -228,6 +235,18 @@ def decode(data, chars=False):
     return out, consts, annex
 
 
+def rational(n, a, K):
+    """An instruction on rationals (kinds K): `/`, or arithmetic, a comparison, `as I` or enc that
+    reads or makes a Q."""
+    if n == 'DIV':
+        return True
+    if n in QARITH or n in ('NEG', 'LT', 'LE', 'EQ', 'ASI'):
+        return any(K.get(r) == Q for r in a[:3] if isinstance(r, int))
+    if n == 'ENC':
+        return K.get(a[2]) == Q
+    return False
+
+
 def unit_returns(ins, nparams, lint):
     """A function whose value is only its effects (`show(n) = >Out ...`) returns a register nothing
     sets. Here that register is set to 0 right before the return (taking the return's position, so a
@@ -244,8 +263,12 @@ def unit_returns(ins, nparams, lint):
 
 def reads(name, a):
     """(register, required kind or None for any) for each register an instruction reads."""
-    if name in ARITH or name in ('LT', 'LE'):
+    if name in QARITH or name in ('LT', 'LE', 'DIV'):   # integers or rationals (flow checks which)
+        return [(a[1], None), (a[2], None)]
+    if name in ARITH:
         return [(a[1], I), (a[2], I)]
+    if name in ('NEG', 'ASI'):
+        return [(a[1], None)]
     if name == 'POWMOD':
         return [(a[1], I), (a[2], I), (a[3], I)]
     if name in ('NEG', 'EVEN', 'ASN', 'ASU8', 'ASI', 'BITLEN', 'ISQRT'):
@@ -690,15 +713,27 @@ class Analysis:
                 n = 'NOP'
             if n == 'NOP':
                 pass
+            elif (n in QARITH or n == 'NEG') and BOT in (kind(a[1]), kind(a[-1])):
+                out = BOT                                       # integer or rational: wait for the operand
+            elif n == 'DIV' or ((n in QARITH or n == 'NEG') and Q in (kind(a[1]), kind(a[-1]))):
+                out = Q
+                if final and not all(kind(r) in (I, Q) for r in a[1:]):
+                    return fail(f'{n} of {show(kind(a[1]))} at {at}')
             elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
+                if final and (n in QARITH or n in ('NEG', 'ASI')) and not all(kind(r) in (I, Q if n == 'ASI' else I) for r in a[1:]):
+                    return fail(f'{n} of {show(kind(a[1]))} at {at}')
                 if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB, TXT):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
                 if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
-                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B, TXT)):
+                if final and n in ('LT', 'LE') and not {kind(a[1]), kind(a[2])} <= {I, Q}:
+                    return fail(f'{n} of {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
+                if final and n == 'EQ' and {kind(a[1]), kind(a[2])} <= {I, Q}:
+                    pass                                        # numbers: an integer is n/1
+                elif final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B, TXT)):
                     return fail(f'== on {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
             elif n == 'MOVE':
                 out = kind(a[1])
@@ -720,7 +755,7 @@ class Analysis:
                     return fail(f'dec form {a[1]} at {at}')
             elif n == 'ENC':
                 out = TXT
-                if final and (a[1], kind(a[2])) not in ((ENC_DEC, I), (ENC_BOOLTEXT, B)):
+                if final and (a[1], kind(a[2])) not in ((ENC_DEC, I), (ENC_DEC, Q), (ENC_BOOLTEXT, B)):
                     return fail(f'enc form {a[1]} of {show(kind(a[2]))} at {at}')
             elif n == 'OUT':
                 pass
@@ -905,6 +940,8 @@ def slot_ranges(k):
         return [FULL, (0, MAX_SEQ)]
     if k == TXT:
         return [FULL, (0, INT64_MAX)]
+    if k == Q:
+        return [FULL, (1, INT64_MAX)]
     if isinstance(k, tuple) and k[0] == 'rec':
         return [x for _, v in k[1] for x in slot_ranges(v)]
     if isinstance(k, tuple) and k[0] == 'clo':
@@ -1106,6 +1143,8 @@ class Ranges:
                 f.intervals[k] = {r: list(v) for r, v in st.items()}
             at, e, a = ins[k]
             n = e['name']
+            if rational(n, a, K):
+                n = 'Q' + n             # no interval of its own (its slots' ranges), never unchecked
             g1 = lambda r: st[r][0] if r in st and st[r] else FULL     # None: not known yet
             res = None
             if n == 'LINT':

@@ -231,6 +231,25 @@ MAINS = [
 ]
 
 
+# exact rationals inside functions: a / b, + - * / < <= == with I operands, as I, enc(Dec); int64 parts, beyond -> 3
+Q = 'h(a:I, b:I) : Q = a / b'
+QSHOW = Q + '\nshow(q:Q) = >Out enc(Dec, q) ++ " "'
+RATIONALS = [
+    ('q-basic', QSHOW, 'main = show(h(3, 2)); show(h(0 - 6, 4)); show(h(6, 3)); show(h(3, 0 - 6)); show(h(0, 0 - 5))', b'', 0),
+    ('q-arith', QSHOW, 'main = show(h(1, 3) + h(1, 6)); show(h(1, 3) - h(1, 2)); show(h(2, 3) * h(9, 4)); '
+     'show(h(1, 2) / h(0 - 3, 4)); show(h(5, 2) + 1); show(3 - h(1, 2)); show(0 - h(7, 3))', b'', 0),
+    ('q-compare', Q, 'main = >Out enc(BoolText, h(1, 2) < h(2, 3)) ++ enc(BoolText, h(2, 4) == h(1, 2)) ++ '
+     'enc(BoolText, h(4, 2) == 2) ++ enc(BoolText, h(0 - 1, 2) <= h(0 - 2, 4)) ++ enc(BoolText, h(7, 2) > 3)', b'', 0),
+    ('q-as-int', Q, 'main = >Out enc(Dec, (h(8, 2) as I) + 1)', b'', 0),
+    ('q-as-int-fail', Q, 'main = >Out enc(Dec, h(7, 2) as I)', b'', 1),
+    ('q-div-zero', Q, 'main = >Out enc(Dec, h(1, 0))', b'', 1),
+    ('q-div-zero-q', Q, 'main = >Out enc(Dec, h(1, 2) / h(0, 3))', b'', 1),
+    ('q-over', Q, f'main = >Out enc(Dec, h({BIG}, 3) * h({BIG}, 5))', b'', 3),
+    ('q-big-cancel', Q, f'main = >Out enc(Dec, h({BIG}, 7) * h(7, {BIG}))', b'', 0),
+    ('q-sum', 'h(k:I) : Q = 1 / k\nhsum(n:N) : Q = n == 0 ? true -> 0 / 1 | false -> h(n) + hsum(n - 1)',
+     'main = >Out enc(Dec, hsum(10))', b'', 0),
+]
+
 # text inside functions: literals, enc(Dec), enc(BoolText), ++ and >Out, and main as an ordinary function
 SHOW = 'show(n:I) = >Out enc(Dec, n) ++ "\\n"'
 TEXTS = [
@@ -452,7 +471,7 @@ def main(argv):
         if ch.run('memory-reclaim-reuse', 'mk(n:N, g:I) : I = (t = [k * g + 1 | k <- 0..n]; t[n] + t[n // 3] + len(t))\n'
                   'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(300000 + g % 3, g) % 1000)', 'f(40)', 0):
             print('PASS memory-reclaim-reuse')
-        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS:
+        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS + RATIONALS:
             if ch.run(name, src, stdin.decode(errors='replace'), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)

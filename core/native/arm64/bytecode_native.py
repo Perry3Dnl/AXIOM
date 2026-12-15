@@ -91,7 +91,7 @@ FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
                         'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP',
-                        'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'})
+                        'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE', 'DIV'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
@@ -152,7 +152,7 @@ def field(k, name):
 def scalar_kind(k):
     """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
     into the arena and a length), records and closures of those."""
-    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK, F.TXT):
+    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK, F.TXT, F.Q):
         return True
     if isinstance(k, tuple) and k[0] == 'rec':
         return all(scalar_kind(v) for _, v in k[1])
@@ -524,6 +524,7 @@ class Compiler:
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
         need(not getattr(self, 'text_used', False), 'library: text is not native in a host library yet')
+        need(not getattr(self, 'q_used', False), 'library: rationals are not native in a host library yet')
         c = self.c
         self.heap_grow()
         self.reclaim()
@@ -631,6 +632,113 @@ class Compiler:
         if self.stats:
             c.bl('mem-report')
         c.mov(0, 0); c.mov(8, 94); c.svc()                          # exit_group(0)
+
+    def rational(self, fn, n, a):
+        """Rationals (axfacts.Q): two words, numerator and denominator, always normalized. An integer
+        operand is n/1. The work is done by the shared routines q-* (rational_routines)."""
+        c, S, K = self.c, fn.slots, fn.K
+
+        def load(r, regs):
+            for slot, reg in zip(S[r], regs):
+                c.mov_r(reg, self.src(fn, slot, reg))
+            if K[r] != F.Q:
+                c.mov(regs[1], 1)
+        self.q_used = True
+        if n in ('QADD', 'QSUB', 'QMUL', 'QDIV', 'QLT', 'QLE', 'QEQ'):
+            load(a[1], (9, 10)); load(a[2], (11, 12))
+            c.bl({'QADD': 'q-add', 'QSUB': 'q-sub', 'QMUL': 'q-mul', 'QDIV': 'q-div'}.get(n, 'q-cmp'))
+            if n in ('QLT', 'QLE', 'QEQ'):
+                d = self.dst(fn, S[a[0]][0], 11)
+                c.cmp(9, 31)                                         # x9 - 0: the comparison's sign
+                c.cset(d, {'QLT': LT, 'QLE': LE, 'QEQ': EQ}[n])
+                self.commit(fn, S[a[0]][0], d)
+                return
+        elif n == 'QNEG':
+            load(a[1], (9, 10))
+            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)    # negs x9, x9
+        elif n == 'QASI':                                            # as I: a whole number, else !Range
+            load(a[1], (9, 10))
+            c.cmp_i(10, 1); c.branch('fail', 'cond', NE)
+            self.commit(fn, S[a[0]][0], 9)
+            return
+        else:                                                        # QENC: enc(Dec, q)
+            load(a[2], (9, 10))
+            self.text_used = True
+            c.bl('q-enc')
+        self.commit(fn, S[a[0]][0], 9)
+        self.commit(fn, S[a[0]][1], 10)
+
+    def rational_routines(self):
+        """q-add, q-sub, q-mul, q-div: x9/x10 op x11/x12 into x9/x10, normalized; q-cmp: x9 = the sign of
+        x9/x10 - x11/x12; q-enc: the decimal text of x9/x10 (\"n\" or \"n/d\"). A product or sum beyond int64
+        is 'beyond' (exit 3), never a wrapped number; a zero divisor is !Div0. They keep x0..x8 and
+        x18..x29 and may change x9..x17 (q-enc: x30 too, saved)."""
+        if not getattr(self, 'q_used', False):
+            return
+        c = self.c
+        RET = 0xD65F03C0
+
+        def mul(d, n, m):                    # d = n * m, exactly, or 'beyond'
+            c.rrr(SMULH, 16, n, m); c.rrr(MUL, d, n, m)
+            c.emit(0xEB80FC1F | (d << 16) | (16 << 5))               # cmp x16, xd, asr #63
+            c.branch('beyond', 'cond', NE)
+
+        def norm(L):
+            """x9/x10 (x10 not 0) in lowest terms with x10 > 0: Euclid on the magnitudes."""
+            c.cmp_i(10, 0); c.branch(L + 'pos', 'cond', GE)
+            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)
+            c.rrr(SUBS, 10, 31, 10); c.branch('beyond', 'cond', VS)
+            c.mark(L + 'pos')
+            c.emit(0xCB0003E0 | (9 << 16) | 13)                      # x13 = -x9 (unsigned |MIN| = 2^63)
+            c.cmp_i(9, 0); c.csel(13, 9, 13, GE)
+            c.mov_r(14, 10)
+            c.mark(L + 'gcd')
+            c.branch(L + 'done', 'zero', 14)
+            c.rrr(0x9AC00800, 15, 13, 14)                            # udiv x15, x13, x14
+            msub(c, 15, 15, 14, 13)                                  # x15 = x13 mod x14
+            c.mov_r(13, 14); c.mov_r(14, 15)
+            c.branch(L + 'gcd')
+            c.mark(L + 'done')                                       # x13: the gcd, 1..den
+            c.rrr(SDIV, 9, 9, 13); c.rrr(0x9AC00800, 10, 10, 13)
+            c.emit(RET)
+
+        for name in ('q-add', 'q-sub'):
+            c.mark(name)
+            mul(13, 9, 12); mul(14, 11, 10)                          # a*d, c*b
+            c.rrr(ADDS if name == 'q-add' else SUBS, 9, 13, 14); c.branch('beyond', 'cond', VS)
+            mul(10, 10, 12)                                          # b*d
+            norm(name + '-')
+        c.mark('q-mul')
+        mul(9, 9, 11); mul(10, 10, 12)
+        norm('q-mul-')
+        c.mark('q-div')
+        c.branch('fail', 'zero', 11)                                 # !Div0
+        mul(13, 9, 12); mul(10, 10, 11)                              # a*d / (b*c), the sign normalized
+        c.mov_r(9, 13)
+        norm('q-div-')
+        c.mark('q-cmp')                                              # a*d against c*b, as 128-bit numbers
+        c.rrr(SMULH, 13, 9, 12); c.rrr(MUL, 14, 9, 12)
+        c.rrr(SMULH, 15, 11, 10); c.rrr(MUL, 16, 11, 10)
+        c.cmp(13, 15); c.branch('q-cmp-lt', 'cond', LT); c.branch('q-cmp-gt', 'cond', GT)
+        c.cmp(14, 16); c.branch('q-cmp-lt', 'cond', LO); c.branch('q-cmp-gt', 'cond', HI)
+        c.mov(9, 0); c.emit(RET)
+        c.mark('q-cmp-lt')
+        c.mov(9, (1 << 64) - 1); c.emit(RET)
+        c.mark('q-cmp-gt')
+        c.mov(9, 1); c.emit(RET)
+        c.mark('q-enc')
+        c.sp_sub(32); c.str_(30, 0); c.str_(10, 8)
+        c.bl('txt-dec')                                              # the numerator
+        c.ldr(11, 8); c.cmp_i(11, 1); c.branch('q-enc-done', 'cond', EQ)
+        c.str_(9, 16); c.str_(10, 24)
+        c.mov_r(9, 11); c.bl('txt-dec')                              # the denominator
+        c.mov_r(11, 9); c.mov_r(12, 10)
+        c.address(9, b'/'); c.mov(10, 1); c.bl('txt-cat')
+        c.mov_r(11, 9); c.mov_r(12, 10)
+        c.ldr(9, 16); c.ldr(10, 24); c.bl('txt-cat')
+        c.mark('q-enc-done')
+        c.ldr(30, 0); c.sp_add(32)
+        c.emit(RET)
 
     def text_call(self, name):
         self.text_used = True
@@ -956,6 +1064,7 @@ class Compiler:
     def exits(self):
         c = self.c
         self.heap_grow()
+        self.rational_routines()
         self.text_routines()
         self.reclaim()
         if self.stats:
@@ -1276,6 +1385,9 @@ class Compiler:
     def instruction(self, fn, k, ins):
         c, f, S, K = self.c, fn.f, fn.slots, fn.K
         n, a, safe = ins.name, ins.a, ins.safe
+        if n in L.QOPS:
+            self.rational(fn, n, a)
+            return
         if k in fn.branch_fused:
             j = fn.code[k + 1]
             cond = {'LT': LT, 'LE': LE, 'EQ': EQ, 'NE': NE}[n]
