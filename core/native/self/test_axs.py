@@ -138,6 +138,7 @@ TARGETED = [
     ('scatter', 'h = scatter([0 | i <- 0..9], [3, 5, 3, 7], (t, x) -> [x], (v, x) -> v + 1); >Out enc(Dec, h[3]) ++ enc(Dec, h[5]) ++ enc(Dec, h[0]) ++ "\\n"', 0),
     ('records-in-lists', 'ts = [mk(i) | i <- 0..5]; nested = [[1, 2], [3], []]; >Out ts[3].name ++ " " ++ enc(Dec, ts[4].s) ++ " " ++ enc(Dec, len(nested[0] ++ nested[1] ++ nested[2])) ++ "\\n"', 0),
     ('text', 't = "h\u00e9llo" ++ " world"; bs = enc(Utf8, "AZ"); >Out t ++ " " ++ enc(Dec, len(enc(Utf8, t))) ++ " " ++ enc(Dec, bs[0]) ++ dec(Utf8, enc(Utf8, "hi")) ++ enc(Dec, cls("a")) ++ enc(Dec, cls("bb")) ++ enc(Dec, cls("zz")) ++ enc(Dec, dec(Dec, "12345") + 1) ++ "\\n"', 0),
+    ('scan-comprehension-start', 'ys = [3, 4]; zs = scan({d: 0, ld: [0 - 1 | j <- ys]}, [x * 2 | x <- ys], (st, o) -> {d: st.d + o, ld: st.ld ++ [o]}); >Out enc(Dec, zs[2].d) ++ " " ++ enc(Dec, len(zs[2].ld)) ++ "\\n"', 0),
     ('index-oob', 'xs = [1, 2]; >Out "a\\n"; >Out enc(Dec, xs[7]) ++ "\\n"', 1),
     ('stdin-and-files', 'line = @In.line; >Out "got " ++ line ++ "\\n"; >File["out.txt"] "file body\\n" ++ line; back = @File["out.txt"]; >Out back ++ "|" ++ enc(Dec, len(enc(Utf8, back))) ++ "\\n"', 0, 'hello\\n'),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),

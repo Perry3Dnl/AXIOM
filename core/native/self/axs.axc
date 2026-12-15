@@ -413,7 +413,8 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
       lp = (src.rng ? true -> rangeloop(sl + 3, sl + 1, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac) | false ->
                               seqloop(sl + 1, sl + 2, sl + 3, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac));
       init = (isscan ? true -> [op(42, 0, 0), op(3, b0, 0)] | false -> []);
-      res(b.p + 1, b.l, init ++ s0.code ++ src.r.code ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
+      # init after s0 and the source: a comprehension in either uses the slots from b0 too.
+      res(b.p + 1, b.l, s0.code ++ src.r.code ++ init ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
                          [op(34, (isscan ? true -> b0 | false -> sl), 0)])))))
 # until(p, step, s0, m): slots M, K, S. grow(p, f, xs0, m): slots M, K, ACC.
 untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
@@ -1188,7 +1189,7 @@ w_mod() =
   wif(wlg(3) ++ wi64(0) ++ [83], wife(wlg(1) ++ wi64(0) ++ [85], wlg(3) ++ wlg(1) ++ [124] ++ wls(3), wlg(3) ++ wlg(1) ++ [125] ++ wls(3))) ++
   wlg(3)
 # relframe(result, n): release the n slots of the frame; keep the result.
-w_relframe() = wfor(2, wlg(1), wgg(1) ++ wlg(2) ++ [167] ++ wi32(3) ++ [116, 106] ++ wld(0) ++ wcall(6)) ++ wlg(0)
+w_relframe() = wfor(2, wlg(1), wgg(1) ++ wlg(2) ++ [167] ++ wi32(3) ++ [116, 106] ++ wld(0) ++ wls(3) ++ wrel(3)) ++ wlg(0)
 w_pushv() = wgg(0) ++ wlg(0) ++ wst(0) ++ wgg(0) ++ wi32(8) ++ [106] ++ wgs(0)
 w_popv() = wgg(0) ++ wi32(8) ++ [107] ++ wgs(0) ++ wgg(0) ++ wld(0)
 # Checked arithmetic on tagged integers: a result beyond 63 bits is exit 3, never a wrong number.
@@ -1249,44 +1250,83 @@ wruntime(nf:I, mainf:I, k) =
    w_appget(), w_appset(), w_appload(k), w_appstore(k), w_appfill(k), w_appclear(), wi64(0), w_appms(), w_appus(), w_setup()]
 wcmp(cc:I) = cc ? 0 -> 81 | 1 -> 82 | 10 -> 89 | 11 -> 83 | 12 -> 85 | _ -> 87
 wprim(id:I) = id ? 1 -> 18 | 2 -> 19 | 3 -> 20 | 4 -> 21 | 5 -> 22 | _ -> 23
-# Binary operations: the right operand into local 1, the left stays on the WebAssembly stack.
-wbin(f) = wcall(28) ++ wls(1) ++ wcall(28) ++ wlg(1) ++ f ++ wcall(27)
+wjump(seg:I, dl:I) = wi32(seg) ++ wls(4) ++ wbr(dl)
 # A tagged constant 2a; a near the 63-bit edge is shifted by the module, since 2a needs 64 bits.
 wtagged(a:I) = a < 2305843009213693952 and a >= 0 - 2305843009213693952 ? true -> wi64(2 * a) | false -> wi64(a) ++ wi64(1) ++ [134]
-# Scratch locals for up to 8 arguments: 0..3, then 6..9 (4 and 5 are pc and the caller's frame).
-wsc(j:I) = j < 4 ? true -> j | false -> j + 2
-wjump(seg:I, dl:I) = wi32(seg) ++ wls(4) ++ wbr(dl)
+# The value stack of a definition lives in WebAssembly locals: the stack depth before every
+# instruction is known when compiling, so entry k of the stack is local wt(k). Only call arguments go
+# to the value stack in memory (the callee's first slots). wpp: how many entries an instruction takes
+# and leaves.
+wt(k:I) = 10 + k
+wpp(o) =
+  o.o ? 1 -> {p: 0, q: 1} | 2 -> {p: 0, q: 1} | 34 -> {p: 0, q: 1} | 37 -> {p: 0, q: 1} | 40 -> {p: 0, q: 1} | 49 -> {p: 0, q: 1}
+      | 3 -> {p: 1, q: 0} | 4 -> {p: 1, q: 0} | 17 -> {p: 1, q: 0} | 18 -> {p: 1, q: 0} | 21 -> {p: 1, q: 0} | 39 -> {p: 1, q: 0}
+      | 10 -> {p: 1, q: 1} | 12 -> {p: 1, q: 1} | 41 -> {p: 1, q: 1} | 44 -> {p: 1, q: 1}
+      | 50 -> {p: 2, q: 2} | 46 -> {p: 3, q: 1} | 48 -> {p: 3, q: 1}
+      | 20 -> {p: o.b, q: 1} | 42 -> {p: o.b, q: 1} | 60 -> {p: o.b, q: 1} | 62 -> {p: o.b, q: 1}
+      | 5 -> {p: 2, q: 1} | 6 -> {p: 2, q: 1} | 7 -> {p: 2, q: 1} | 8 -> {p: 2, q: 1} | 9 -> {p: 2, q: 1} | 11 -> {p: 2, q: 1}
+      | 13 -> {p: 2, q: 1} | 14 -> {p: 2, q: 1} | 15 -> {p: 2, q: 1} | 35 -> {p: 2, q: 1} | 36 -> {p: 2, q: 1} | 43 -> {p: 2, q: 1}
+      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1}
+      | _ -> {p: 0, q: 0}
+# Depth before each instruction: after a jump, return or failure the next label's depth is the one
+# its first jump recorded (ld, per label of the definition); otherwise it falls through.
+wdstep(st, o, labs:Seq[I]) =
+  e = wpp(o);
+  o.o == 19 ? true ->
+    (k = findi(labs, o.a); d = (st.dead and k >= 0 ? true -> st.ld[k as N] | false -> st.d); {d: d, dead: false, ld: st.ld}) | false ->
+  (d = st.d - e.p + e.q;
+   o.o == 16 or o.o == 17 or o.o == 18 ? true ->
+     (k = findi(labs, o.a); {d: d, dead: o.o == 16, ld: [(j == k and st.ld[j] < 0 ? true -> d | false -> st.ld[j]) | j <- 0..len(labs) - 1]}) | false ->
+   {d: d, dead: o.o == 21 or o.o == 22, ld: st.ld})
+# A binary operation: operands t(d-2), t(d-1); the answer replaces t(d-2).
+wbin(d:I, f) = wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ f ++ wls(wt(d - 2))
+# Arguments t(d-n) .. t(d-1) on the WebAssembly stack, in order.
+wargs(d:I, n:I) = [x | j <- 0..n - 1, x <- wlg(wt(d - n + j))]
+# Reference counts only matter for objects (low bit 1): integers and Booleans skip the call.
+wrel(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(6))
+wret(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(7) ++ [26])
+# Checked + and - in place (beyond 63 bits is exit 3), answer in t(d-2).
+waddsub(d:I, add:B) =
+  wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ [(add ? true -> 124 | false -> 125)] ++ wls(0) ++
+  wif((add ? true -> wlg(wt(d - 2)) ++ wlg(0) ++ [133] ++ wlg(wt(d - 1)) ++ wlg(0) ++ [133, 131]
+           | false -> wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ [133] ++ wlg(wt(d - 2)) ++ wlg(0) ++ [133, 131]) ++ wi64(0) ++ [83], wbeyond()) ++
+  wlg(0) ++ wls(wt(d - 2))
 # One instruction of a definition. Locals: 0 1 2 scratch, 3 the record being built, 4 pc, 5 the caller's
-# frame, 6..9 more scratch. dl: how many blocks lie between this instruction and the loop.
-wop(g, k, o, i:N, dl:I, labs:Seq[I], ents:Seq[I]) =
-  o.o ? 1 -> wtagged(o.a) ++ wcall(27)
-      | 2 -> wgg(1) ++ wld(8 * o.a) ++ wcall(7) ++ wcall(27)
-      | 3 -> wcall(28) ++ wls(0) ++ wgg(1) ++ wld(8 * o.a) ++ wls(1) ++ wgg(1) ++ wlg(0) ++ wst(8 * o.a) ++ wlg(1) ++ wcall(6)
-      | 34 -> wgg(1) ++ wld(8 * o.a) ++ wcall(27) ++ wgg(1) ++ wi64(0) ++ wst(8 * o.a)
-      | 4 -> wcall(28) ++ wcall(6)
-      | 50 -> wcall(28) ++ wls(0) ++ wcall(28) ++ wls(1) ++ wlg(0) ++ wcall(27) ++ wlg(1) ++ wcall(27)
-      | 5 -> wbin(wcall(29))
-      | 6 -> wbin(wcall(30))
-      | 7 -> wbin(wcall(31))
-      | 8 -> wbin(wcall(32))
-      | 9 -> wbin(wcall(33))
-      | 10 -> wi64(0) ++ wcall(28) ++ wcall(30) ++ wcall(27)
-      | 11 -> wbin([wcmp(o.a), 173] ++ wi64(1) ++ [134])
-      | 12 -> wcall(28) ++ wi64(2) ++ [133] ++ wcall(27)
-      | 13 -> wbin([131])
-      | 14 -> wbin([132])
-      | 15 -> wbin([133])
-      | 35 -> wbin(wcall(34))
-      | 23 -> wif(wgg(0) ++ wi32(8) ++ [107] ++ wld(0) ++ wi64(0) ++ [83], wfail())
-      | 24 -> wif(wgg(0) ++ wi32(8) ++ [107] ++ wld(0) ++ wi64(510) ++ [86], wfail())
-      | 36 -> wbin(wcall(16) ++ (o.a == 1 ? true -> wi64(2) ++ [133] | false -> []))
+# frame, 6..9 scratch, 10.. the value stack. d: the stack depth before it; dl: how many blocks lie
+# between this instruction and the loop.
+wop(g, k, o, i:N, d:I, dl:I, labs:Seq[I], ents:Seq[I]) =
+  o.o ? 1 -> wtagged(o.a) ++ wls(wt(d))
+      | 2 -> wgg(1) ++ wld(8 * o.a) ++ wls(wt(d)) ++ wret(wt(d))
+      | 3 -> wgg(1) ++ wld(8 * o.a) ++ wls(1) ++ wgg(1) ++ wlg(wt(d - 1)) ++ wst(8 * o.a) ++ wrel(1)
+      | 34 -> wgg(1) ++ wld(8 * o.a) ++ wls(wt(d)) ++ wgg(1) ++ wi64(0) ++ wst(8 * o.a)
+      | 4 -> wrel(wt(d - 1))
+      | 50 -> wlg(wt(d - 1)) ++ wls(0) ++ wlg(wt(d - 2)) ++ wls(wt(d - 1)) ++ wlg(0) ++ wls(wt(d - 2))
+      | 5 -> waddsub(d, true)
+      | 6 -> waddsub(d, false)
+      | 7 -> wbin(d, wcall(31))
+      | 8 -> wbin(d, wcall(32))
+      | 9 -> wbin(d, wcall(33))
+      | 10 -> wi64(0) ++ wlg(wt(d - 1)) ++ wcall(30) ++ wls(wt(d - 1))
+      | 11 -> wbin(d, [wcmp(o.a), 173] ++ wi64(1) ++ [134])
+      | 12 -> wlg(wt(d - 1)) ++ wi64(2) ++ [133] ++ wls(wt(d - 1))
+      | 13 -> wbin(d, [131])
+      | 14 -> wbin(d, [132])
+      | 15 -> wbin(d, [133])
+      | 35 -> wbin(d, wcall(34))
+      | 23 -> wif(wlg(wt(d - 1)) ++ wi64(0) ++ [83], wfail())
+      | 24 -> wif(wlg(wt(d - 1)) ++ wi64(510) ++ [86], wfail())
+      | 36 -> wbin(d, wcall(16) ++ (o.a == 1 ? true -> wi64(2) ++ [133] | false -> []))
       | 16 -> wjump(findi(labs, o.a), dl)
-      | 17 -> wcall(28) ++ wif([80], wjump(findi(labs, o.a), dl + 1))
-      | 18 -> wcall(28) ++ wif([80, 69], wjump(findi(labs, o.a), dl + 1))
+      | 17 -> wif(wlg(wt(d - 1)) ++ [80], wjump(findi(labs, o.a), dl + 1))
+      | 18 -> wif(wlg(wt(d - 1)) ++ [80, 69], wjump(findi(labs, o.a), dl + 1))
       | 19 -> [11]
-      | 20 -> wcall(46 + findi(ents, o.a)) ++ wcall(27)
-      | 62 -> [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(wsc(o.b - 1 - j))] ++ [x | j <- 0..o.b - 1, x <- wlg(wsc(j))] ++ wcall(35 + o.a) ++ wcall(27)
-      | 21 -> wcall(28) ++ wi64(o.b) ++ wcall(26) ++ wls(0) ++ wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
+      | 20 -> [x | j <- 0..o.b - 1, x <- wgg(0) ++ wlg(wt(d - o.b + j)) ++ wst(8 * j)] ++
+              (o.b > 0 ? true -> wgg(0) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) | false -> []) ++
+              wcall(46 + findi(ents, o.a)) ++ wls(wt(d - o.b))
+      | 62 -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b))
+      | 21 -> wlg(wt(d - 1)) ++ wls(0) ++
+              (o.b <= 16 ? true -> [x | j <- 0..o.b - 1, x <- wgg(1) ++ wld(8 * j) ++ wls(1) ++ wrel(1)] | false -> wlg(0) ++ wi64(o.b) ++ wcall(26) ++ wls(0)) ++
+              wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
               wgg(3) ++ wi32(1) ++ [107] ++ wgs(3) ++ wlg(0) ++ [15]
       | 22 -> wfail() ++ [0]
       | 31 -> wgg(1) ++ wls(5) ++ wgg(0) ++ wi32(8 * o.a) ++ [107] ++ wgs(1) ++
@@ -1295,31 +1335,34 @@ wop(g, k, o, i:N, dl:I, labs:Seq[I], ents:Seq[I]) =
               wgg(1) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) ++ wif(wgg(0) ++ wi32(k.vlimit) ++ [75], wbeyond())
       | 32 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(0) ++ [83], wfail())
       | 33 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(510) ++ [86], wfail())
-      | 37 -> wi64(wdataat() + g.lits[i] + 1) ++ wcall(7) ++ wcall(27)
+      | 37 -> wi64(wdataat() + g.lits[i] + 1) ++ wcall(7) ++ wls(wt(d))
       | 38 -> wi64(o.b) ++ wi64(3) ++ wcall(4) ++ wls(3) ++ whs(3, 8, wh(3, 8) ++ wi64(g.rec[i] * 65536) ++ [132]) ++ whs(3, 16, wi64(o.b))
-      | 39 -> wcall(28) ++ wls(0) ++ wa(3) ++ wlg(0) ++ wst(32 + 8 * g.rec[i])
-      | 40 -> wlg(3) ++ wcall(27)
-      | 41 -> wcall(28) ++ wi64(g.fid[i]) ++ wcall(17) ++ wcall(27)
+      | 39 -> wa(3) ++ wlg(wt(d - 1)) ++ wst(32 + 8 * g.rec[i])
+      | 40 -> wlg(3) ++ wls(wt(d))
+      | 41 -> wlg(wt(d - 1)) ++ wi64(g.fid[i]) ++ wcall(17) ++ wls(wt(d - 1))
       | 42 -> wi64(o.b) ++ wi64(1) ++ wcall(4) ++ wls(2) ++
-              [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(0) ++ wa(2) ++ wlg(0) ++ wst(32 + 8 * (o.b - 1 - j))] ++
-              whs(2, 16, wi64(o.b)) ++ wlg(2) ++ wcall(27)
-      | 43 -> wbin(wcall(11))
-      | 44 -> wcall(28) ++ wcall(12) ++ wcall(27)
-      | 45 -> wbin(wcall(10))
-      | 46 -> wcall(28) ++ wls(2) ++ wcall(28) ++ wls(1) ++ wcall(28) ++ wlg(1) ++ wlg(2) ++ wcall(13) ++ wcall(27)
-      | 47 -> wbin(wcall(8))
-      | 48 -> wcall(28) ++ wls(1) ++ wcall(28) ++ wls(0) ++ wcall(28) ++ wls(2) ++ wlg(0) ++ wlg(1) ++ wlg(2) ++ wcall(14) ++ wcall(27)
+              [x | j <- 0..o.b - 1, x <- wa(2) ++ wlg(wt(d - o.b + j)) ++ wst(32 + 8 * j)] ++
+              whs(2, 16, wi64(o.b)) ++ wlg(2) ++ wls(wt(d - o.b))
+      | 43 -> wbin(d, wcall(11))
+      | 44 -> wlg(wt(d - 1)) ++ wcall(12) ++ wls(wt(d - 1))
+      | 45 -> wbin(d, wcall(10))
+      | 46 -> wargs(d, 3) ++ wcall(13) ++ wls(wt(d - 3))
+      | 47 -> wbin(d, wcall(8))
+      | 48 -> wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ wlg(wt(d - 3)) ++ wcall(14) ++ wls(wt(d - 3))
       | 49 -> wgg(1) ++ wld(8 * o.a) ++ wls(0) ++ wa(0) ++ wgg(1) ++ wld(8 * o.b) ++ wi64(1) ++ [135, 167] ++ wi32(3) ++ [116, 106] ++
-              wld(32) ++ wcall(7) ++ wcall(27)
-      | 60 -> [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(o.b - 1 - j)] ++ [x | j <- 0..o.b - 1, x <- wlg(j)] ++ wcall(wprim(o.a)) ++ wcall(27)
+              wld(32) ++ wls(wt(d)) ++ wret(wt(d))
+      | 60 -> wargs(d, o.b) ++ wcall(wprim(o.a)) ++ wls(wt(d - o.b))
       | _ -> []
 # A definition: a loop, one block per label, a br_table on pc; label k closes block k.
 wdef(g, k, dc, base:N, ents:Seq[I]) =
   labs = [o.a | o <- dc, o.o == 19];
   n = len(labs);
   before = scan(0, dc, (s, o) -> (o.o == 19 ? true -> s + 1 | false -> s));
+  ds = scan({d: 0, dead: false, ld: [0 - 1 | j <- labs]}, dc, (st, o) -> wdstep(st, o, labs));
+  maxd = fold(1, 0..len(dc) - 1, (m, j) -> (ds[j].d + wpp(dc[j]).q > m ? true -> ds[j].d + wpp(dc[j]).q | false -> m));
+  [3, 4, 126, 2, 127, 4 + maxd, 126] ++
   [3, 64] ++ [x | j <- 1..n, x <- [2, 64]] ++ wlg(4) ++ [14] ++ wuleb(n - 1) ++ [x | j <- 0..n - 2, x <- wuleb(j)] ++ wuleb(n - 1) ++
-  [x | j <- 0..len(dc) - 1, x <- wop(g, k, dc[j], base + j, n - before[j], labs, ents)] ++ [11, 0]
+  [x | j <- 0..len(dc) - 1, x <- wop(g, k, dc[j], base + j, ds[j].d, n - before[j], labs, ents)] ++ [11, 0]
 wbody(locals, code) = (b = locals ++ code ++ [11]; wuleb(len(b)) ++ b)
 wsec(id:I, b) = [id] ++ wuleb(len(b)) ++ b
 wvec(items) = wuleb(len(items)) ++ [x | it <- items, x <- it]
@@ -1346,7 +1389,7 @@ wimage(c, ds, code, mainlab:I, ri) =
   mainf = (mainlab < 0 ? true -> 0 - 1 | false -> 46 + findi(ents, mainlab));
   nfn = 46 + len(fns);
   bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, mainf, k)] ++
-           [wbody([3, 4, 126, 2, 127, 4, 126], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns] ++
+           [wbody([], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns] ++
            [wbody([0], wentry(ds[u.d].np, 46 + findi(fns, u.d))) | u <- ui];
   m = [0, 97, 115, 109, 1, 0, 0, 0] ++
       wsec(1, wvec(wtypes())) ++

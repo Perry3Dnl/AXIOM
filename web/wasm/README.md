@@ -20,6 +20,7 @@ It's the same program as the ARM64 output. Only the last step differs:
 - **Values.** An integer v is 2v (63-bit integers), a Boolean is 0 or 2, and an object is a pointer with its low bit set.
 - **Objects.** Same header (count, info, length, capacity), reference counts, free lists per power-of-two size, in-place growth for a single owner, and record shapes.
 - **Exactness.** A result beyond 63 bits stops with exit code 3, never a wrong number. An AXIOM failure (`need`, `!Div0`, `!Oob`, `!Range`, `!Parse`, ...) stops with exit code 1. Overflow checks use WebAssembly's 64-bit arithmetic plus a division check for products, because WebAssembly has no overflow flag.
+- **Value stack in locals.** The stack depth before every instruction is known when compiling, so stack entry k is WebAssembly local k. Only call arguments go to the value stack in memory, where they become the callee's first slots. Reference counting is skipped inline for integers and Booleans (low bit 0), and checked `+` and `-` are inline.
 - **Control flow.** WebAssembly has no jumps. Each AXIOM definition becomes one function: a loop around a `br_table` with one block per label. Jumping to label k sets a local `pc` to k and branches back to the loop. Loops that `fold`, `until`, `scan`, `grow` and `scatter` write stay in the function that wrote them.
 - **Memory.** One linear memory holds the free lists (4 KiB), the data (record table and text literals, from 8 KiB), the value stack (64 MiB) and then the heap, which grows with `memory.grow`. When the memory can't grow, that is exit 3.
 - **Call depth.** The limit is 10,000 nested AXIOM calls, which is exit 3 beyond that. AXIOM sets the limit itself, below the call stacks of current engines, so every engine stops at the same place. The ARM64 output allows far deeper recursion.
@@ -42,7 +43,7 @@ printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
 - **Pointer.** A three-parameter `ui_touch(x, y, phase)` gets 0 down, 2 move, 1 up and 3 cancel. A two-parameter one gets the up, alongside `ui_move` and `ui_cancel` when the app has them. Positions are logical pixels.
 - **Not yet.** `device_*` calls (sensors, files, place) are not on the web target yet, and the program is refused.
 
-Evidence: `test_axs.py` drives the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 4 FPS. The code is stage 0, with every instruction going through the memory value stack, so speed is the next step.
+Evidence: `test_axs.py` drives the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 18 FPS. Under node, a particle frame went from 301 ms with the first version (every instruction through the memory value stack) to 65 ms with the value stack in locals and inline reference-count checks. Next: frame slots in locals and structured loops instead of the `br_table` dispatch.
 
 ## The host
 
@@ -82,6 +83,6 @@ Results on 2026-12-15:
 
 ## Next
 
-- Faster code: locals instead of the memory value stack, where facts allow it (stage 5 of `core/native/self/README.md`).
+- Faster code: frame slots in locals and structured loops (stage 5 of `core/native/self/README.md`).
 - Input, files, `device_*` and DHMP as imports.
 - The AXIOM browser (`web/README.md`, roadmap web.002 to web.007).
