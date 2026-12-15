@@ -23,6 +23,8 @@ user or developer can now do, and the link. Group lines by area, not by author.
   node, and UI apps run in a canvas page, frame for frame equal to the Android build
   ([#209](https://github.com/Perry3Dnl/AXIOM/pull/209)). UI apps can use the device interface in
   the browser: motion sensors, screen, location and the app's own files
+  ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)). Web programs read input lines and files,
+  and the AXIOM compiler itself runs in the browser and compiles itself there
   ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)).
 - Release notes start (this file, [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
 - Built-in namespace: the bundled `std.text` and `std.stats` modules are now `axiom.text` and
