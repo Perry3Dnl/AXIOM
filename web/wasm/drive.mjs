@@ -25,6 +25,9 @@ const { instance } = await WebAssembly.instantiate(bytes, {
     write() {},
     clock_us() { const us = Math.floor(ns / 1000); ns += 1000000; return us; },
     device,
+    input() { return -1n; },        // no input lines or files (as axiom-wasm.mjs's noFiles)
+    take() {},
+    save() { return 1; },
   },
 });
 const x = instance.exports;

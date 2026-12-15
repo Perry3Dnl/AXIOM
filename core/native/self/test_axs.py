@@ -58,7 +58,7 @@ def axc(src, out):
 NODE = shutil.which('node')
 WASM_RUN = ROOT / 'web' / 'wasm' / 'run.mjs'
 # Targeted programs whose web outcome differs from the native one.
-WEB_EXPECT = {'stdin-and-files': 'reject'}
+WEB_EXPECT = {}
 
 
 def judge(code, out, r, expect):
@@ -141,6 +141,9 @@ TARGETED = [
     ('scan-comprehension-start', 'ys = [3, 4]; zs = scan({d: 0, ld: [0 - 1 | j <- ys]}, [x * 2 | x <- ys], (st, o) -> {d: st.d + o, ld: st.ld ++ [o]}); >Out enc(Dec, zs[2].d) ++ " " ++ enc(Dec, len(zs[2].ld)) ++ "\\n"', 0),
     ('index-oob', 'xs = [1, 2]; >Out "a\\n"; >Out enc(Dec, xs[7]) ++ "\\n"', 1),
     ('stdin-and-files', 'line = @In.line; >Out "got " ++ line ++ "\\n"; >File["out.txt"] "file body\\n" ++ line; back = @File["out.txt"]; >Out back ++ "|" ++ enc(Dec, len(enc(Utf8, back))) ++ "\\n"', 0, 'hello\\n'),
+    ('crlf-line', 'line = @In.line; >Out enc(Dec, len(enc(Utf8, line))) ++ "\\n"', 0, 'abc\r\nnext\n'),
+    ('end-of-input', 'line = @In.line; >Out "never\\n"', 1),
+    ('missing-file', '>Out "a\\n"; back = @File["missing.txt"]; >Out back', 1),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
     ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
 ]
@@ -304,7 +307,20 @@ def main():
         check('fixed-point-identical', b[0] == b[1] == b[2], f'sizes {[len(x) for x in b]}')
     native_axs = stages[-1] if len(stages) == 4 else None
 
-    def web(name, s, r, expect):
+    # axs as WebAssembly (node, files and input lines through the host): it writes the same ARM64
+    # executable of itself as the engine-run axs, and the same WebAssembly module of itself.
+    if NODE and len(stages) == 4:
+        wasm_axs = work / 'axs.wasm'
+        built, msg = axs(engine_axs, HERE / 'axs.axc', wasm_axs)
+        check('axs as WebAssembly (builds)', built, msg.strip())
+        if built:
+            web_axs = [NODE, str(WASM_RUN), str(wasm_axs)]
+            e, emsg = axs(web_axs, HERE / 'axs.axc', work / 'axs-web.elf')
+            check('axs as WebAssembly writes axs1 byte for byte', e and (work / 'axs-web.elf').read_bytes() == b[0], emsg.strip())
+            w, wmsg = axs(web_axs, HERE / 'axs.axc', work / 'axs-web.wasm')
+            check('axs as WebAssembly writes itself (fixed point)', w and (work / 'axs-web.wasm').read_bytes() == wasm_axs.read_bytes(), wmsg.strip())
+
+    def web(name, s, r, expect, stdin=b''):
         if not NODE:
             print(f'SKIP {name} (wasm): node not found')
             return
@@ -321,7 +337,8 @@ def main():
         if expect == 'reject':
             check(f'{name} (wasm)', False, 'axs compiled a program the web target should refuse')
             return
-        w = subprocess.run([NODE, str(WASM_RUN), str(wasm)], capture_output=True, timeout=600, cwd=work)
+        (work / 'out.txt').unlink(missing_ok=True)
+        w = subprocess.run([NODE, str(WASM_RUN), str(wasm)], input=stdin, capture_output=True, timeout=600, cwd=work)
         good = judge(w.returncode, w.stdout, r, expect)
         check(f'{name} (wasm)', good, f'wasm exit {w.returncode} stdout {w.stdout[:200]!r} stderr {w.stderr[-300:]!r}; '
                                       f'interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
@@ -355,7 +372,7 @@ def main():
         code = n.returncode
         good = judge(code, n.stdout, r, expect)
         check(name, good, f'native exit {code} stdout {n.stdout[:200]!r}; interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
-        web(name, s, r, WEB_EXPECT.get(name, expect))
+        web(name, s, r, WEB_EXPECT.get(name, expect), stdin)
         return code
 
     for t in TARGETED:
