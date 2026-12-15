@@ -4,20 +4,69 @@
 //   axiom.exit(code)                 stop: 0 done, 1 an AXIOM failure, 3 beyond 63 bits or a full stack
 //   axiom.write(fd, address, length) bytes from the module's memory to fd 1 (output)
 //   axiom.clock_us()                 monotonic microseconds (native_ms / native_us of UI apps)
+//   axiom.device(id, a, b, c)        a device_* call (core/native/device/INTERFACE.md); AXIOM has
+//                                    checked the arguments' ranges; i64 values are BigInts here
+//   axiom.input(kind, path, length)  byte count of the next input line (kind 0) or of the file at
+//                                    path (kind 1), -1 when there is none; the bytes wait for take
+//   axiom.take(address)              copy those bytes to the module's memory
+//   axiom.save(path, length, data, length)  write a whole file; 0 when written
 
-class AxiomExit extends Error {
+export class AxiomExit extends Error {
   constructor(code) { super(`exit ${code}`); this.code = code; }
+}
+
+// A device that has nothing: no sensors, no screen size, no files, no location. Every answer says
+// so the way the interface does (0, -1, state "unsupported"). device.mjs is the browser's device.
+export function noDevice(id, a, b) {
+  if (id === 17 || id === 19) return -1n;         // device_file_size, device_file_next
+  if (id === 18) throw new AxiomExit(1);          // device_file_read: no such word is a fault
+  if (id >= 12 && id <= 15) {                     // *_state: support 2 (unsupported), the rest unknown
+    const field = id === 12 ? b : a;
+    return field === 0n ? 2n : 0n;
+  }
+  return 0n;
+}
+
+// Files and input lines: line() the next line's bytes without its newline or null at the end,
+// read(path) a file's bytes or null, save(path, bytes) true when written. Paths are UTF-8 text.
+// This one has none of them; run.mjs gives node's standard input and files.
+export const noFiles = { line: () => null, read: () => null, save: () => false };
+
+// Lines of a whole input (bytes): each ends at a newline; a last line without one still counts.
+export function lines(bytes) {
+  let at = 0;
+  return () => {
+    if (at >= bytes.length) return null;
+    let end = bytes.indexOf(10, at);
+    if (end < 0) end = bytes.length;
+    const line = bytes.subarray(at, end);
+    at = end + 1;
+    return line;
+  };
 }
 
 // Instantiate; enter(name, ...args) calls an export and answers null while the program goes on, or
 // its exit code once it stopped (after which it must not be entered again).
-export async function loadAxiom(bytes, write) {
+export async function loadAxiom(bytes, write, device = noDevice, files = noFiles) {
   let memory = null;
+  let waiting = new Uint8Array(0);
+  const text = new TextDecoder();
+  const at = (address, length) => new Uint8Array(memory.buffer, address, length);
   const imports = {
     axiom: {
       exit(code) { throw new AxiomExit(code); },
       write(fd, address, length) { write(fd, new Uint8Array(memory.buffer, address, length).slice()); },
       clock_us() { return Math.floor(performance.now() * 1000); },
+      device(id, a, b, c) { return device(id, a, b, c); },
+      input(kind, path, length) {
+        const got = kind === 0 ? files.line() : files.read(text.decode(at(path, length)));
+        waiting = got ?? new Uint8Array(0);
+        return got === null || got === undefined ? -1n : BigInt(got.length);
+      },
+      take(address) { at(address, waiting.length).set(waiting); waiting = new Uint8Array(0); },
+      save(path, length, data, dlength) {
+        return files.save(text.decode(at(path, length)), at(data, dlength).slice()) ? 0 : 1;
+      },
     },
   };
   const { instance } = await WebAssembly.instantiate(bytes, imports);
@@ -37,7 +86,7 @@ export async function loadAxiom(bytes, write) {
 }
 
 // A program with main: run it to the end and resolve to its exit code.
-export async function runAxiom(bytes, write) {
-  const m = await loadAxiom(bytes, write);
+export async function runAxiom(bytes, write, files = noFiles) {
+  const m = await loadAxiom(bytes, write, noDevice, files);
   return m.enter('run') ?? 0;
 }

@@ -19,6 +19,13 @@ user or developer can now do, and the link. Group lines by area, not by author.
   give the pages of large freed objects back to the system; after a 48 MiB peak, 2.3 MiB stays
   resident instead of 62.5 MiB (`core/native/arm64/NATIVE_MEMORY.md`,
   [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
+- Web: the self-hosted compiler (axs) writes WebAssembly. Programs run in any browser or under
+  node, and UI apps run in a canvas page, frame for frame equal to the Android build
+  ([#209](https://github.com/Perry3Dnl/AXIOM/pull/209)). UI apps can use the device interface in
+  the browser: motion sensors, screen, location and the app's own files
+  ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)). Web programs read input lines and files,
+  and the AXIOM compiler itself runs in the browser and compiles itself there
+  ([#212](https://github.com/Perry3Dnl/AXIOM/pull/212)).
 - Release notes start (this file, [#207](https://github.com/Perry3Dnl/AXIOM/pull/207)).
 - Built-in namespace: the bundled `std.text` and `std.stats` modules are now `axiom.text` and
   `axiom.stats`. Header lines change from `std.` to `axiom.`; the pins stay the same.

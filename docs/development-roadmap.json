@@ -2990,9 +2990,11 @@
             "bootstrap.001"
           ],
           "evidence": [
-            "The AXIOM-authored compiler (axs) writes WebAssembly modules for the language subset it compiles: same values, objects, failures and exit codes as its ARM64 output; files and input lines refused. Differential tests against the interpreter under node; Chromium run checked.",
+            "The AXIOM-authored compiler (axs) writes WebAssembly modules for the language subset it compiles: same values, objects, failures and exit codes as its ARM64 output; input lines and files through host imports. Differential tests against the interpreter under node; Chromium run checked.",
             "https://github.com/Perry3Dnl/AXIOM/blob/main/web/wasm/README.md",
-  "https://github.com/Perry3Dnl/AXIOM/pull/209"
+            "https://github.com/Perry3Dnl/AXIOM/pull/209",
+            "axs itself runs as WebAssembly (node and Chromium) and compiles itself byte for byte: the same ARM64 executable as the engine-run axs, and the same module (fixed point).",
+            "UI apps (native_* and device_* calls) run in a canvas page; device_* answered by the browser (motion sensors, screen, geolocation, localStorage files) after AXIOM-side range checks. Frames and state equal the ARM64 Android build for the lab, device and particle apps."
           ]
         }
       ]
