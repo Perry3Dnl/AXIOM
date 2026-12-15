@@ -6,8 +6,9 @@ words and a static ELF executable. No C, assembler, linker, libc or interpreter 
 
 What it compiles: a program whose `main` calls integer functions and prints their results
 (`main = >Out enc(Dec, f(...))`), where every function reachable from main is one axfacts proves
-native: integers, Booleans, records of those and closures of known functions (until, fold bodies),
-with branches, loops, direct and closure calls and recursion. Each function becomes a real machine
+native: integers, Booleans, text, records of those and closures of known functions (until, fold bodies),
+with branches, loops, direct and closure calls and recursion. main is such a function too when the facts
+prove it native (entry() compiles the restricted main that reads input). Each function becomes a real machine
 function (BL/RET), every value an int64 machine value, a record its fields, a closure its captures.
 
 Exactness. AXIOM integers are unbounded; here they are int64, so every operation whose exact result
@@ -58,6 +59,9 @@ ARENA_BYTES = 1 << 30
 GUARD = 64 << 10
 TOP = -8                          # [x28 - 8]: where the current memory chunk's unused part starts
 LIMIT = -16                       # [x28 - 16]: the current chunk's end (globals live in the guard below the stack)
+TXT_TOP = -24                     # [x28 - 24]: where the current text chunk's unused part starts (0: none yet)
+TXT_LIMIT = -32                   # [x28 - 32]: the text chunk's end. Text bytes never change and are not
+TXT_CHUNK = 1 << 16               # freed: they live in chunks of their own, apart from counted objects
 FREE = 1024                       # [x28 - FREE + 8c]: the first free object of size class c (capacity 2^c)
 CHUNK_BYTES = 1 << 30             # memory is asked for chunk by chunk (reserved, pages made on first touch)
 MAX_RANGE = 1 << 28               # the interpreter's largest sequence
@@ -66,7 +70,8 @@ MAX_FRAME = 4080
 FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
-                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP'})
+                        'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP',
+                        'LTXT', 'ENC', 'OUT'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
@@ -127,7 +132,7 @@ def field(k, name):
 def scalar_kind(k):
     """Kinds this backend represents: integers, Booleans, ranges, sequences built here (STK: a pointer
     into the arena and a length), records and closures of those."""
-    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK):
+    if k in (F.I, F.B, F.RNG, F.STK, F.TAB, F.SEQK, F.TXT):
         return True
     if isinstance(k, tuple) and k[0] == 'rec':
         return all(scalar_kind(v) for _, v in k[1])
@@ -386,8 +391,13 @@ class Compiler:
         self.names = annex.get('names') or []
         native = F.Analysis(funcs, consts, borrowable_literals=True).run()
         ok = {f.index for f in native}
+        # main is an ordinary function when the facts prove it native (it then runs from _start);
+        # otherwise entry() compiles the restricted main it supports (input lines, dec)
+        self.main_native = library is None and 0 in ok
         if library is None:
             entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
+            if self.main_native:
+                entries.add(0)
         else:
             where = {name: i for i, name in enumerate(self.names)}
             self.library = {name: where[name] for name in library if name in where}
@@ -436,11 +446,12 @@ class Compiler:
 
     # ---- the program
     def compile(self):
-        self.prepare(self.reachable())
+        self.prepare(self.reachable([0]) if self.main_native else self.reachable())
         self.start()
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
         self.exits()
+        need(not getattr(self.c, 'externs', None), 'app calls (APP) need a platform host: not in a Linux executable')
         if self.host:
             self.host.emit(self.c)
         code, data = self.c.finish()
@@ -455,6 +466,7 @@ class Compiler:
         self.prepare(self.reachable(list(self.library.values())))
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
+        need(not getattr(self, 'text_used', False), 'library: text is not native in a host library yet')
         c = self.c
         self.heap_grow()
         for label in ('fail', 'beyond', 'io-error'):
@@ -500,7 +512,7 @@ class Compiler:
         lent = lambda i: borrow.get(i, frozenset())
         for i in todo:
             self.funcs[i].setup(lent)
-        goff = LIMIT
+        goff = TXT_LIMIT
         for i, fn in self.funcs.items():
             # Sequences made during a call die with it unless the result holds one: the arena's top
             # goes back to where it was at entry.
@@ -551,7 +563,11 @@ class Compiler:
         c.mov(10, STACK_BYTES)
         c.rrr(ADD, 9, FLOOR, 10)
         c.emit(0x9100013F)                # mov sp, x9
-        self.entry()
+        if self.main_native:
+            c.bl('f0')
+            c.mov(0, 0); c.mov(8, 94); c.svc()                      # exit_group(0)
+        else:
+            self.entry()
 
     def entry(self):
         """main: integer literals, calls of native functions, enc(Dec, n), >Out, RET."""
@@ -561,7 +577,8 @@ class Compiler:
         W = max([2] + [nslots(self.funcs[a[1]].f.ret) for at, e, a in f.ins
                        if e['name'] == 'CALLF' and a[1] in self.funcs])
         bufs = sum(1 for at, e, a in f.ins if e['name'] in ('ENC', 'INLINE'))
-        out = 8 * max([0] + [max(0, len(a[2]) - 8) for at, e, a in f.ins if e['name'] == 'CALLF'])
+        out = 8 * max([0] + [max(0, len(self.funcs[a[1]].all_params) - 8) for at, e, a in f.ins
+                             if e['name'] == 'CALLF' and a[1] in self.funcs])
         base = out
         frame = (base + 8 * W * f.nregs + 32 * bufs + 15) // 16 * 16
         need(frame <= MAX_FRAME, 'main: frame too large')
@@ -614,24 +631,28 @@ class Compiler:
                 kinds[a[0]] = 'i' if fk == F.I else 'b'
             elif n == 'CALLF':
                 g = self.funcs[a[1]]
-                need(all(kinds.get(r) in ('i', 'b') for r in a[2]), 'main: calls take integers or Booleans')
+                need(all(kinds.get(r) in ('i', 'b', 't') for r in a[2]), 'main: calls take integers, Booleans or text')
                 plain = isinstance(g.f.ret, tuple) and g.f.ret[0] == 'rec' and all(v in (F.I, F.B) for _, v in g.f.ret[1])
-                need(len(g.all_params) == len(a[2]) and (g.f.ret in (F.I, F.B) or plain), f'main: call of {g.name}')
+                need(len(g.f.params) == len(a[2]) and (g.f.ret in (F.I, F.B, F.TXT) or plain), f'main: call of {g.name}')
+                q = 0                           # the argument's first machine word
                 for i, r in enumerate(a[2]):
-                    want = F.I if kinds[r] == 'i' else F.B
+                    want = {'i': F.I, 'b': F.B, 't': F.TXT}[kinds[r]]
                     need(g.f.params[i] == want, f'main: argument {i} of {g.name}')
-                    reg = i if i < 8 else 9
-                    c.ldr(reg, at(r))
-                    rng = g.f.pr[i] if getattr(g.f, 'pr', None) else None
-                    if want == F.I and rng is not None and rng != (F.INT64_MIN, F.INT64_MAX):
-                        self.range_check(reg, rng)
-                    if i >= 8:
-                        c.str_(9, 8 * (i - 8))
+                    for h in range(nslots(want)):
+                        reg = q if q < 8 else 9
+                        c.ldr(reg, at(r, h))
+                        rng = g.f.pr[q] if getattr(g.f, 'pr', None) and q < len(g.f.pr) else None
+                        if want == F.I and rng is not None and rng != (F.INT64_MIN, F.INT64_MAX):
+                            self.range_check(reg, rng)
+                        if q >= 8:
+                            c.str_(9, 8 * (q - 8))
+                        q += 1
+                need(q == len(g.all_params), f'main: arguments of {g.name}')
                 c.bl(f'f{a[1]}')
-                if plain:                       # a record of integers and Booleans: one word each
+                if plain or g.f.ret == F.TXT:   # one word each: a record's fields, a text's pointer and length
                     for h in range(nslots(g.f.ret)):
                         c.str_(h, at(a[0], h))
-                    kinds[a[0]] = g.f.ret
+                    kinds[a[0]] = 't' if g.f.ret == F.TXT else g.f.ret
                 else:
                     c.str_(0, at(a[0])); kinds[a[0]] = 'i' if g.f.ret == F.I else 'b'
             elif n == 'INLINE':
@@ -677,34 +698,158 @@ class Compiler:
             c.branch('beyond', 'cond', NE)
 
     def concat(self, x, y, dst):
-        """Text [sp+x] ++ [sp+y] into fresh bytes at the memory chunk's top, or a new chunk when it is
-        full (main runs once and has no loops, so what it takes is bounded by its own instructions and
-        is never given back)."""
+        """Text [sp+x] ++ [sp+y] into [sp+dst] (the shared text routine txt-cat)."""
         c = self.c
-        L = self.label('cat')
-        c.ldr(11, x + 8); c.ldr(12, y + 8)
-        c.rrr(ADD, 13, 11, 12)                                        # the new length
-        c.mark(L + 'room')
-        c.ldur(14, TOP, FLOOR)                                        # the new bytes start here
-        c.immediate(15, 13, 7); c.emit(0x927DF1EF)                    # x15 = (len + 7) & ~7
-        c.rrr(ADD, 15, 14, 15)
-        c.ldur(16, LIMIT, FLOOR)
-        c.cmp(15, 16); c.branch(L + 'fits', 'cond', LS)
-        c.immediate(15, 13, 7); c.emit(0xD343FDEF)                    # the chunk is full: a new one of
-        c.bl('heap-grow'); c.branch(L + 'room')                       # at least (len + 7) / 8 words
-        c.mark(L + 'fits')
-        c.stur(15, TOP, FLOOR)
-        c.mov_r(15, 14)                                               # dst may be x or y: stored last
-        for src, n in ((x, 11), (y, 12)):
-            c.ldr(10, src)
+        c.ldr(9, x); c.ldr(10, x + 8); c.ldr(11, y); c.ldr(12, y + 8)
+        self.text_call('txt-cat')
+        c.str_(9, dst); c.str_(10, dst + 8)
+
+    def text_call(self, name):
+        self.text_used = True
+        self.c.bl(name)
+
+    def text_routines(self):
+        """Shared machine routines for text, emitted once when used. They keep x0..x8 and x18..x29
+        and may change x9..x17 and x30. Text bytes are taken from chunks of their own (TXT_TOP,
+        TXT_LIMIT below x28, zero at the start: the first use asks the system for a chunk)."""
+        if not getattr(self, 'text_used', False):
+            return
+        c = self.c
+        RET = 0xD65F03C0
+
+        def take(L, size_reg):
+            """x14 = the start of x[size_reg] fresh bytes (a multiple of 8); x15 = their end."""
+            c.mark(L + 'room')
+            c.ldur(14, TXT_TOP, FLOOR)
+            c.rrr(ADD, 15, 14, size_reg)
+            c.ldur(16, TXT_LIMIT, FLOOR)
+            c.cmp(15, 16); c.branch(L + 'fits', 'cond', LS)
+            c.branch(L + 'fits', 'zero', size_reg)                 # nothing wanted (no chunk yet either)
+            c.bl('txt-chunk'); c.branch(L + 'room')
+            c.mark(L + 'fits')
+            c.stur(15, TXT_TOP, FLOOR)
+
+        # txt-chunk: a new text chunk of max(TXT_CHUNK, x[size]) bytes. In: x17 = the size wanted.
+        # Keeps x0..x8 (the system call's registers saved) and x9..x14.
+        c.mark('txt-chunk')
+        c.sp_sub(80)
+        for q in range(0, 8, 2):
+            c.emit(0xA9000000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)   # stp xq, xq+1, [sp, #8q]
+        c.str_(8, 64)
+        c.mov(16, TXT_CHUNK); c.cmp(17, 16); c.csel(1, 17, 16, HI)
+        c.mov_r(16, 1)
+        c.mov(0, 0); c.mov(2, 3); c.mov(3, 0x22 | 0x4000); c.mov(4, (1 << 64) - 1); c.mov(5, 0)
+        c.mov(8, 222); c.svc()                                       # mmap
+        c.mov(2, (1 << 64) - 4096); c.cmp(0, 2); c.branch('beyond', 'cond', HS)
+        c.stur(0, TXT_TOP, FLOOR)
+        c.rrr(ADD, 16, 0, 16); c.stur(16, TXT_LIMIT, FLOOR)
+        for q in range(0, 8, 2):
+            c.emit(0xA9400000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)   # ldp
+        c.ldr(8, 64)
+        c.sp_add(80)
+        c.emit(RET)
+
+        # txt-dec: x9 = the int64 to write in decimal; out x9 = the text's bytes, x10 = its length.
+        L = 'txt-dec'
+        c.mark(L)
+        c.sp_sub(16); c.str_(30, 0)
+        c.mov_r(13, 9)
+        c.mov(17, 24)
+        take(L + '-', 17)
+        c.mov_r(10, 15); c.mov(11, 0); c.mov(12, 0)                 # digits backwards from the end
+        c.cmp_i(13, 0); c.branch(L + 'pos', 'cond', GE)
+        c.emit(0xCB0003E0 | (13 << 16) | 13)                         # neg x13, x13 (MIN stays 2^63 unsigned)
+        c.mov(12, 1)
+        c.mark(L + 'pos')
+        c.mov(16, 10)
+        c.mark(L + 'digit')
+        c.rrr(0x9AC00800, 14, 13, 16)                                # udiv x14, x13, x16
+        msub(c, 17, 14, 16, 13)                                      # x17 = x13 - x14*10
+        c.immediate(17, 17, 48)
+        c.immediate(10, 10, 1, True)
+        c.emit(0x39000000 | (10 << 5) | 17)                         # strb w17, [x10]
+        c.immediate(11, 11, 1)
+        c.mov_r(13, 14)
+        c.branch(L + 'digit', 'nonzero', 13)
+        c.branch(L + 'done', 'zero', 12)
+        c.immediate(10, 10, 1, True); c.mov(17, 45)
+        c.emit(0x39000000 | (10 << 5) | 17); c.immediate(11, 11, 1)
+        c.mark(L + 'done')
+        c.mov_r(9, 10); c.mov_r(10, 11)
+        c.ldr(30, 0); c.sp_add(16)
+        c.emit(RET)
+
+        # txt-cat: x9, x10 = the first text, x11, x12 = the second; out x9, x10 = both, one after the
+        # other. A side that is empty gives the other one itself: no bytes are made.
+        L = 'txt-cat'
+        c.mark(L)
+        c.branch(L + 'make', 'nonzero', 12)
+        c.emit(RET)
+        c.mark(L + 'make')
+        c.branch(L + 'both', 'nonzero', 10)
+        c.mov_r(9, 11); c.mov_r(10, 12)
+        c.emit(RET)
+        c.mark(L + 'both')
+        c.sp_sub(16); c.str_(30, 0)
+        c.rrr(ADD, 13, 10, 12)                                       # the length
+        c.immediate(17, 13, 7); c.emit(0x927DF231)                   # x17 = (length + 7) & ~7
+        take(L + '-', 17)
+        c.mov_r(15, 14)                                              # the start
+        for src, n, ld in ((9, 10, 0x38401530), (11, 12, 0x38401570)):   # ldrb w16, [x_src], #1
             c.mark(L + f'{n}-next')
             c.branch(L + f'{n}-done', 'zero', n)
-            c.emit(0x38401549)                                        # ldrb w9, [x10], #1
-            c.emit(0x380015C9)                                        # strb w9, [x14], #1
+            c.emit(ld)
+            c.emit(0x380015D0)                                       # strb w16, [x14], #1
             c.immediate(n, n, 1, True)
             c.branch(L + f'{n}-next')
             c.mark(L + f'{n}-done')
-        c.str_(15, dst); c.str_(13, dst + 8)
+        c.mov_r(9, 15); c.mov_r(10, 13)
+        c.ldr(30, 0); c.sp_add(16)
+        c.emit(RET)
+
+        # txt-out: >Out of the text x9, x10. Keeps x0..x8.
+        L = 'txt-out'
+        c.mark(L)
+        c.sp_sub(80)
+        for q in range(0, 8, 2):
+            c.emit(0xA9000000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)
+        c.str_(8, 64)
+        c.mov_r(1, 9); c.mov_r(2, 10)
+        self.write(1)
+        for q in range(0, 8, 2):
+            c.emit(0xA9400000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)
+        c.ldr(8, 64)
+        c.sp_add(80)
+        c.emit(RET)
+
+    def text(self, fn, n, a):
+        """Text in a function: a value is two words, the bytes' address and their length."""
+        c, S = self.c, fn.slots
+        if n == 'LTXT':
+            raw = self.consts[a[1]]
+            raw = raw.encode() if isinstance(raw, str) else raw
+            c.address(9, raw); c.mov(10, len(raw))
+        elif n == 'ENC' and a[1] == F.ENC_DEC:
+            c.mov_r(9, self.src(fn, S[a[2]][0], 9))
+            self.text_call('txt-dec')
+        elif n == 'ENC':                        # BoolText: "true" or "false", the program's own bytes
+            need(a[1] == F.ENC_BOOLTEXT and fn.K[a[2]] == F.B, f'{fn.name}: enc form {a[1]}')
+            b = self.src(fn, S[a[2]][0], 11)
+            c.address(9, b'true'); c.address(10, b'false')
+            c.mov(12, 4); c.mov(13, 5)
+            c.cmp_i(b, 0)
+            c.csel(9, 9, 10, NE); c.csel(10, 12, 13, NE)
+        elif n == 'CAT':
+            for slot, reg in zip(S[a[1]] + S[a[2]], (9, 10, 11, 12)):
+                c.mov_r(reg, self.src(fn, slot, reg))
+            self.text_call('txt-cat')
+        else:                                   # OUT
+            for slot, reg in zip(S[a[0]], (9, 10)):
+                c.mov_r(reg, self.src(fn, slot, reg))
+            self.text_call('txt-out')
+            return
+        self.commit(fn, S[a[0]][0], 9)
+        self.commit(fn, S[a[0]][1], 10)
 
     def range_check(self, reg, rng):
         """Bail unless lo <= reg <= hi (an entry argument outside the range the facts assume)."""
@@ -826,6 +971,7 @@ class Compiler:
     def exits(self):
         c = self.c
         self.heap_grow()
+        self.text_routines()
         for label, text, code in (('fail', b'axiom: failure (an AXIOM failure was raised)\n', FAIL_EXIT),
                                   ('beyond', b'axiom: the exact result is beyond this native realization '
                                              b'(int64, native stack)\n', BEYOND_EXIT),
@@ -1282,6 +1428,8 @@ class Compiler:
             else:
                 m = self.src(fn, S[a[0]][1 if K[a[0]] == F.STK else 2], 13)
             c.cmp(i, m); c.branch('fail', 'cond', HS)                          # !Oob
+        elif n in ('LTXT', 'ENC', 'OUT') or (n == 'CAT' and K[a[0]] == F.TXT):
+            self.text(fn, n, a)
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
         elif n == 'GPU':
