@@ -10,7 +10,14 @@ ARM64 or under qemu-aarch64 elsewhere. The interpreter runs the same program as 
 Then the fixed point: the engine runs axs on its own source (axs1), axs1 compiles axs.axc (axs2), axs2
 compiles it again (axs3); axs1, axs2 and axs3 must be the same bytes, and the native axs must write the
 same executable as the engine-run axs for every test program.
-Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S]
+WebAssembly: every program is also compiled to a .wasm module (axs writes it when the output path
+ends in .wasm) and run by node with web/wasm/run.mjs, under the same rule; the native axs must write
+the same module bytes. Programs using files or input lines must be refused for the web target.
+UI apps: the lab app (and with --apps-full the particle water app) is compiled to WebAssembly and
+driven step by step (web/wasm/drive.mjs) next to the ARM64 Android backend's build of the same app
+in Unicorn (core/native/android/test_direct.py): after every step the frame bytes and the 32 state
+slots must be equal. axs must refuse app calls for an ARM64 executable.
+Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S] [--apps-full]
 This harness only drives processes and compares; no Python or C takes part in compiling.
 """
 import os
@@ -46,6 +53,25 @@ def runner():
 def axc(src, out):
     r = subprocess.run([sys.executable, str(AXC), str(src), '-o', str(out)], capture_output=True, text=True)
     return r.returncode == 0, r.stderr
+
+
+NODE = shutil.which('node')
+WASM_RUN = ROOT / 'web' / 'wasm' / 'run.mjs'
+# Targeted programs whose web outcome differs from the native one.
+WEB_EXPECT = {'stdin-and-files': 'reject'}
+
+
+def judge(code, out, r, expect):
+    """The rule above, for a native or WebAssembly run against the interpreter's run r."""
+    if code == 0:
+        good = r.returncode == 0 and out == r.stdout
+    elif code == 1:
+        good = r.returncode != 0 and r.stdout.startswith(out)
+    elif code == 3:
+        good = r.stdout.startswith(out)
+    else:
+        good = False
+    return good and (expect in (None, 'fuzz') or code == expect)
 
 
 def axs(cmd, src, out, cwd=None):
@@ -112,6 +138,7 @@ TARGETED = [
     ('scatter', 'h = scatter([0 | i <- 0..9], [3, 5, 3, 7], (t, x) -> [x], (v, x) -> v + 1); >Out enc(Dec, h[3]) ++ enc(Dec, h[5]) ++ enc(Dec, h[0]) ++ "\\n"', 0),
     ('records-in-lists', 'ts = [mk(i) | i <- 0..5]; nested = [[1, 2], [3], []]; >Out ts[3].name ++ " " ++ enc(Dec, ts[4].s) ++ " " ++ enc(Dec, len(nested[0] ++ nested[1] ++ nested[2])) ++ "\\n"', 0),
     ('text', 't = "h\u00e9llo" ++ " world"; bs = enc(Utf8, "AZ"); >Out t ++ " " ++ enc(Dec, len(enc(Utf8, t))) ++ " " ++ enc(Dec, bs[0]) ++ dec(Utf8, enc(Utf8, "hi")) ++ enc(Dec, cls("a")) ++ enc(Dec, cls("bb")) ++ enc(Dec, cls("zz")) ++ enc(Dec, dec(Dec, "12345") + 1) ++ "\\n"', 0),
+    ('scan-comprehension-start', 'ys = [3, 4]; zs = scan({d: 0, ld: [0 - 1 | j <- ys]}, [x * 2 | x <- ys], (st, o) -> {d: st.d + o, ld: st.ld ++ [o]}); >Out enc(Dec, zs[2].d) ++ " " ++ enc(Dec, len(zs[2].ld)) ++ "\\n"', 0),
     ('index-oob', 'xs = [1, 2]; >Out "a\\n"; >Out enc(Dec, xs[7]) ++ "\\n"', 1),
     ('stdin-and-files', 'line = @In.line; >Out "got " ++ line ++ "\\n"; >File["out.txt"] "file body\\n" ++ line; back = @File["out.txt"]; >Out back ++ "|" ++ enc(Dec, len(enc(Utf8, back))) ++ "\\n"', 0, 'hello\\n'),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
@@ -164,13 +191,78 @@ def gen_program(rng):
     return '\n'.join(defs) + '\nmain =\n  ' + ';\n  '.join(outs) + '\n'
 
 
+LAB_STEPS = ([["setup", 160, 128, 0], ["call", "ui_init"], ["call", "ui_frame"]] + [["call", "ui_touch", 110, 84]] * 5 +
+             [["call", "ui_touch", 14, 108], ["call", "ui_touch", 10, 84], ["clock", 10000000], ["call", "ui_frame"],
+              ["call", "ui_frame"], ["clock", 10000000], ["call", "ui_frame"], ["call", "ui_touch", 10, 84],
+              ["clock", 10000000], ["call", "ui_frame"], ["call", "ui_touch", 60, 84]])
+PARTICLE_STEPS = [["setup", 512, 896, 147456], ["call", "ui_init"], ["call", "ui_frame"], ["clock", 16000000], ["call", "ui_frame"],
+                  ["call", "ui_touch", 256, 360, 0], ["call", "ui_touch", 286, 390, 2], ["clock", 16000000],
+                  ["call", "ui_touch", 286, 390, 1], ["call", "ui_frame"], ["call", "ui_touch", 410, 20, 0],
+                  ["clock", 16000000], ["call", "ui_frame"]]
+
+
+def apps(work, engine_axs, native_axs, full):
+    """UI apps on WebAssembly against the ARM64 Android backend, step by step."""
+    cases = [('app-lab', [ROOT / 'ui/platforms/android-native/lab.axc'], LAB_STEPS)]
+    if full:
+        cases.append(('app-particles', [ROOT / 'core/physics/dddb/dynamic.axc', ROOT / 'ui/apps/buoyancy/particles.axc'], PARTICLE_STEPS))
+    lab = work / 'app-lab.axc'
+    lab.write_text((ROOT / 'ui/platforms/android-native/lab.axc').read_text())
+    built, msg = axs(engine_axs, lab, work / 'app-lab.elf')
+    check('app calls refused for ARM64 executables', not built and 'WebAssembly target only' in msg, msg.strip())
+    if not NODE:
+        print('SKIP apps: node not found')
+        return
+    try:
+        sys.path.insert(0, str(ROOT / 'core/native/android'))
+        import struct, hashlib, json
+        import test_direct as td
+    except ImportError as e:
+        print(f'SKIP apps: {e} (pip install unicorn)')
+        return
+    for name, parts, steps in cases:
+        src = '\n'.join(p.read_text() for p in parts)
+        s = work / f'{name}.axc'
+        s.write_text(src)
+        wasm = work / f'{name}.wasm'
+        built, msg = axs(engine_axs, s, wasm)
+        check(f'{name} (wasm builds)', built, msg.strip())
+        if not built:
+            continue
+        if native_axs:
+            nbuilt, nmsg = axs(native_axs, s, work / f'{name}.native.wasm')
+            check(f'{name} (native axs writes the same bytes)', nbuilt and (work / f'{name}.native.wasm').read_bytes() == wasm.read_bytes(), nmsg.strip())
+        w, h, words = steps[0][1:]
+        td.backend.set_frame(w, h); td.backend.TOUCH_EVENTS = name != 'app-lab'; td.backend.BUFFER_WORDS = words
+        try:
+            m = td.Machine(src)
+            ref = []
+            for st in steps[1:]:
+                if st[0] == 'clock':
+                    m.clock += st[1]
+                    continue
+                m.call('axiom:' + st[1], *st[2:], limit=2000000000)
+                ref.append({'code': 1 if m.fault else None,
+                            'slots': [str(struct.unpack('<q', struct.pack('<Q', m.get(i)))[0]) for i in range(32)],
+                            'frame': hashlib.sha256(m.frame()).hexdigest()})
+        finally:
+            td.backend.set_frame(160, 128); td.backend.TOUCH_EVENTS = False; td.backend.BUFFER_WORDS = 0
+        r = subprocess.run([NODE, str(ROOT / 'web/wasm/drive.mjs'), str(wasm), json.dumps(steps)], capture_output=True, text=True, timeout=600)
+        got = json.loads(r.stdout)[1:] if r.returncode == 0 else []
+        bad = [i for i, (a, b) in enumerate(zip(ref, got)) if a != b]
+        check(f'{name} (wasm frames and state equal ARM64, {len(ref)} steps)', len(got) == len(ref) and not bad,
+              f'first different step {bad[:1]} {r.stderr[-300:]}')
+
+
 def main():
     args = sys.argv[1:]
     host = str(ROOT / 'axiom_adapter' / 'axiom-host')
-    fuzz, seed = 60, 1
+    fuzz, seed, apps_full = 60, 1, False
     i = 0
     while i < len(args):
-        if args[i] == '--fuzz':
+        if args[i] == '--apps-full':
+            apps_full = True; i += 1
+        elif args[i] == '--fuzz':
             fuzz = int(args[i + 1]); i += 2
         elif args[i] == '--seed':
             seed = int(args[i + 1]); i += 2
@@ -199,6 +291,28 @@ def main():
         check('fixed-point-identical', b[0] == b[1] == b[2], f'sizes {[len(x) for x in b]}')
     native_axs = stages[-1] if len(stages) == 4 else None
 
+    def web(name, s, r, expect):
+        if not NODE:
+            print(f'SKIP {name} (wasm): node not found')
+            return
+        wasm = work / f'{name}.wasm'
+        built, msg = axs(engine_axs, s, wasm)
+        if native_axs:
+            nwasm = work / f'{name}.native.wasm'
+            nbuilt, nmsg = axs(native_axs, s, nwasm)
+            same = nbuilt == built and (not built or nwasm.read_bytes() == wasm.read_bytes())
+            check(f'{name} (wasm; native axs writes the same bytes)', same, f'engine: {msg.strip()} native: {nmsg.strip()}')
+        if not built:
+            check(f'{name} (wasm)', expect in ('reject', 'fuzz'), f'axs refused it: {msg.strip()}')
+            return
+        if expect == 'reject':
+            check(f'{name} (wasm)', False, 'axs compiled a program the web target should refuse')
+            return
+        w = subprocess.run([NODE, str(WASM_RUN), str(wasm)], capture_output=True, timeout=600, cwd=work)
+        good = judge(w.returncode, w.stdout, r, expect)
+        check(f'{name} (wasm)', good, f'wasm exit {w.returncode} stdout {w.stdout[:200]!r} stderr {w.stderr[-300:]!r}; '
+                                      f'interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
+
     def one(name, src, expect, stdin=b''):
         s = work / f'{name}.axc'
         s.write_text(src, encoding='utf-8')
@@ -226,23 +340,16 @@ def main():
         (work / 'out.txt').unlink(missing_ok=True)
         n = subprocess.run(run + [str(elf)], input=stdin, capture_output=True, timeout=600, cwd=work)
         code = n.returncode
-        if code == 0:
-            good = r.returncode == 0 and n.stdout == r.stdout
-        elif code == 1:
-            good = r.returncode != 0 and r.stdout.startswith(n.stdout)
-        elif code == 3:
-            good = r.stdout.startswith(n.stdout)
-        else:
-            good = False
-        if expect not in (None, 'fuzz') and code != expect:
-            good = False
+        good = judge(code, n.stdout, r, expect)
         check(name, good, f'native exit {code} stdout {n.stdout[:200]!r}; interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
+        web(name, s, r, WEB_EXPECT.get(name, expect))
         return code
 
     for t in TARGETED:
         name, body, expect = t[:3]
         stdin = t[3].encode() if len(t) > 3 else b''
         one(name, SUPPORT + FEATURES + 'main =\n  ' + body + '\n', expect, stdin)
+    apps(work, engine_axs, native_axs, apps_full)
     rng = random.Random(seed)
     counts = {}
     for k in range(fuzz):

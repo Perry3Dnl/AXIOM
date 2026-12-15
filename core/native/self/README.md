@@ -76,6 +76,14 @@ layer, continuing the native Android UI work); an x86-64 Linux code generator. T
 hosts are retired, and the reference for tests becomes cross-stage parity, the manual's derived
 examples and independent oracles.
 
+## WebAssembly
+
+An output path ending in `.wasm` makes axs write a WebAssembly module instead of an ELF executable:
+the same instructions, values, objects and exit codes, with WebAssembly bytes in place of AArch64
+words. Files and input lines are refused on this target for now. UI apps (`ui_init`, `ui_frame`,
+`ui_touch`, `native_*` calls) compile to WebAssembly too and run in a browser canvas; app calls are
+refused for ARM64 executables (those apps go through the Android backend). See `web/wasm/README.md`.
+
 ## Running axs
 
 ```
@@ -84,6 +92,7 @@ python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # the checker
 printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
 chmod +x axs1
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
+printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
 python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
 ```
 

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AXIOM WebAssembly</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem; color: #1b1f24; }
+  pre { background: #f4f5f7; padding: 1rem; border-radius: 6px; white-space: pre-wrap; }
+  #status { color: #57606a; }
+</style>
+</head>
+<body>
+<h1>AXIOM in WebAssembly</h1>
+<p>Runs a module written by axs (<code>printf 'prog.axc\nprog.wasm\n' | axs</code>). Open with <code>?wasm=prog.wasm</code> or pick a file.</p>
+<input type="file" id="file" accept=".wasm">
+<p id="status"></p>
+<pre id="out"></pre>
+<script type="module">
+import { runAxiom } from './axiom-wasm.mjs';
+
+const out = document.getElementById('out');
+const status = document.getElementById('status');
+const decoder = new TextDecoder();
+
+async function run(bytes, name) {
+  out.textContent = '';
+  status.textContent = `running ${name}`;
+  const t0 = performance.now();
+  const code = await runAxiom(bytes, (fd, chunk) => { out.textContent += decoder.decode(chunk, { stream: true }); });
+  const meaning = { 0: 'done', 1: 'an AXIOM failure', 3: 'beyond 63 bits or a full stack' }[code] ?? 'unknown';
+  status.textContent = `${name}: exit ${code} (${meaning}) in ${(performance.now() - t0).toFixed(1)} ms`;
+  document.body.dataset.exit = String(code);
+}
+
+document.getElementById('file').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (f) run(await f.arrayBuffer(), f.name);
+});
+const src = new URLSearchParams(location.search).get('wasm');
+if (src) run(await (await fetch(src)).arrayBuffer(), src);
+</script>
+</body>
+</html>
