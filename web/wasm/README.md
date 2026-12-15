@@ -24,6 +24,26 @@ It's the same program as the ARM64 output. Only the last step differs:
 - **Memory.** One linear memory holds the free lists (4 KiB), the data (record table and text literals, from 8 KiB), the value stack (64 MiB) and then the heap, which grows with `memory.grow`. When the memory can't grow, that is exit 3.
 - **Call depth.** The limit is 10,000 nested AXIOM calls, which is exit 3 beyond that. AXIOM sets the limit itself, below the call stacks of current engines, so every engine stops at the same place. The ARM64 output allows far deeper recursion.
 
+## UI apps in a canvas
+
+The AXIOM UI apps (the ones Android and Windows run: `ui_init`, `ui_frame`, `ui_touch`, `native_*`
+calls) compile to WebAssembly too. axs exports their entries, and `app.html` shows them:
+
+```
+cat core/physics/dddb/dynamic.axc ui/apps/buoyancy/particles.axc > particles.axc
+printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
+# serve web/wasm with the module, open app.html?wasm=particles.wasm&w=512&h=896&words=147456
+```
+
+- **State and buffer.** `native_get`/`native_set` (32 state slots) and `native_load`/`native_store` (the app buffer) live in the module's memory, with the Android bounds. An index out of range is a fault, which is exit 1 here.
+- **Drawing.** `native_fill` and `native_clear` write a W×H RGBA frame in the module's memory, and every pixel is computed in AXIOM code. The page only copies that frame to the canvas (`putImageData`).
+- **Other calls.** `native_ms`/`native_us` read the host clock. `native_frame` is 0, because there is one frame and it keeps its pixels.
+- **Setup.** `setup(width, height, words)` gives the size and buffer, with the same limits as Android's `--frame` and buffer options.
+- **Pointer.** A three-parameter `ui_touch(x, y, phase)` gets 0 down, 2 move, 1 up and 3 cancel. A two-parameter one gets the up, alongside `ui_move` and `ui_cancel` when the app has them. Positions are logical pixels.
+- **Not yet.** `device_*` calls (sensors, files, place) are not on the web target yet, and the program is refused.
+
+Evidence: `test_axs.py` drives the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 4 FPS. The code is stage 0, with every instruction going through the memory value stack, so speed is the next step.
+
 ## The host
 
 A browser can only start WebAssembly from JavaScript. `axiom-wasm.mjs` is that part and nothing
@@ -33,9 +53,12 @@ more: it instantiates the module, provides two imports and maps the result to an
 |---|---|
 | `axiom.exit(code)` | stop with this exit code |
 | `axiom.write(fd, address, length)` | output bytes from the module's memory (fd 1) |
+| `axiom.clock_us()` | monotonic microseconds (f64), for `native_ms`/`native_us` |
 
 No AXIOM logic, formatting or arithmetic runs in JavaScript. `run.mjs` (node) and `run.html` (any
-browser) are thin wrappers that collect the output.
+browser) are thin wrappers that collect the output. `app.html` is the platform layer for UI apps
+(canvas, pointer, animation frames), the counterpart of Android's and Windows' platform code.
+`drive.mjs` is the test driver with a model clock.
 
 Not on the web target yet: `@In.line`, `@File[path]` and `>File[path]`. A program that uses them is
 refused at compile time ("the WebAssembly target has no files or input lines yet") instead of failing
@@ -59,7 +82,6 @@ Results on 2026-12-15:
 
 ## Next
 
-- AXIOM UI apps drawing into a browser canvas through the same module boundary.
 - Faster code: locals instead of the memory value stack, where facts allow it (stage 5 of `core/native/self/README.md`).
-- Input, files and DHMP as imports.
+- Input, files, `device_*` and DHMP as imports.
 - The AXIOM browser (`web/README.md`, roadmap web.002 to web.007).

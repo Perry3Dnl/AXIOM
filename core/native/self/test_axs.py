@@ -13,7 +13,11 @@ same executable as the engine-run axs for every test program.
 WebAssembly: every program is also compiled to a .wasm module (axs writes it when the output path
 ends in .wasm) and run by node with web/wasm/run.mjs, under the same rule; the native axs must write
 the same module bytes. Programs using files or input lines must be refused for the web target.
-Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S]
+UI apps: the lab app (and with --apps-full the particle water app) is compiled to WebAssembly and
+driven step by step (web/wasm/drive.mjs) next to the ARM64 Android backend's build of the same app
+in Unicorn (core/native/android/test_direct.py): after every step the frame bytes and the 32 state
+slots must be equal. axs must refuse app calls for an ARM64 executable.
+Usage: python3 core/native/self/test_axs.py [axiom-host] [--fuzz N] [--seed S] [--apps-full]
 This harness only drives processes and compares; no Python or C takes part in compiling.
 """
 import os
@@ -186,13 +190,78 @@ def gen_program(rng):
     return '\n'.join(defs) + '\nmain =\n  ' + ';\n  '.join(outs) + '\n'
 
 
+LAB_STEPS = ([["setup", 160, 128, 0], ["call", "ui_init"], ["call", "ui_frame"]] + [["call", "ui_touch", 110, 84]] * 5 +
+             [["call", "ui_touch", 14, 108], ["call", "ui_touch", 10, 84], ["clock", 10000000], ["call", "ui_frame"],
+              ["call", "ui_frame"], ["clock", 10000000], ["call", "ui_frame"], ["call", "ui_touch", 10, 84],
+              ["clock", 10000000], ["call", "ui_frame"], ["call", "ui_touch", 60, 84]])
+PARTICLE_STEPS = [["setup", 512, 896, 147456], ["call", "ui_init"], ["call", "ui_frame"], ["clock", 16000000], ["call", "ui_frame"],
+                  ["call", "ui_touch", 256, 360, 0], ["call", "ui_touch", 286, 390, 2], ["clock", 16000000],
+                  ["call", "ui_touch", 286, 390, 1], ["call", "ui_frame"], ["call", "ui_touch", 410, 20, 0],
+                  ["clock", 16000000], ["call", "ui_frame"]]
+
+
+def apps(work, engine_axs, native_axs, full):
+    """UI apps on WebAssembly against the ARM64 Android backend, step by step."""
+    cases = [('app-lab', [ROOT / 'ui/platforms/android-native/lab.axc'], LAB_STEPS)]
+    if full:
+        cases.append(('app-particles', [ROOT / 'core/physics/dddb/dynamic.axc', ROOT / 'ui/apps/buoyancy/particles.axc'], PARTICLE_STEPS))
+    lab = work / 'app-lab.axc'
+    lab.write_text((ROOT / 'ui/platforms/android-native/lab.axc').read_text())
+    built, msg = axs(engine_axs, lab, work / 'app-lab.elf')
+    check('app calls refused for ARM64 executables', not built and 'WebAssembly target only' in msg, msg.strip())
+    if not NODE:
+        print('SKIP apps: node not found')
+        return
+    try:
+        sys.path.insert(0, str(ROOT / 'core/native/android'))
+        import struct, hashlib, json
+        import test_direct as td
+    except ImportError as e:
+        print(f'SKIP apps: {e} (pip install unicorn)')
+        return
+    for name, parts, steps in cases:
+        src = '\n'.join(p.read_text() for p in parts)
+        s = work / f'{name}.axc'
+        s.write_text(src)
+        wasm = work / f'{name}.wasm'
+        built, msg = axs(engine_axs, s, wasm)
+        check(f'{name} (wasm builds)', built, msg.strip())
+        if not built:
+            continue
+        if native_axs:
+            nbuilt, nmsg = axs(native_axs, s, work / f'{name}.native.wasm')
+            check(f'{name} (native axs writes the same bytes)', nbuilt and (work / f'{name}.native.wasm').read_bytes() == wasm.read_bytes(), nmsg.strip())
+        w, h, words = steps[0][1:]
+        td.backend.set_frame(w, h); td.backend.TOUCH_EVENTS = name != 'app-lab'; td.backend.BUFFER_WORDS = words
+        try:
+            m = td.Machine(src)
+            ref = []
+            for st in steps[1:]:
+                if st[0] == 'clock':
+                    m.clock += st[1]
+                    continue
+                m.call('axiom:' + st[1], *st[2:], limit=2000000000)
+                ref.append({'code': 1 if m.fault else None,
+                            'slots': [str(struct.unpack('<q', struct.pack('<Q', m.get(i)))[0]) for i in range(32)],
+                            'frame': hashlib.sha256(m.frame()).hexdigest()})
+        finally:
+            td.backend.set_frame(160, 128); td.backend.TOUCH_EVENTS = False; td.backend.BUFFER_WORDS = 0
+        r = subprocess.run([NODE, str(ROOT / 'web/wasm/drive.mjs'), str(wasm), json.dumps(steps)], capture_output=True, text=True, timeout=600)
+        got = json.loads(r.stdout)[1:] if r.returncode == 0 else []
+        bad = [i for i, (a, b) in enumerate(zip(ref, got)) if a != b]
+        check(f'{name} (wasm frames and state equal ARM64, {len(ref)} steps)', len(got) == len(ref) and not bad,
+              f'first different step {bad[:1]} {r.stderr[-300:]}')
+
+
 def main():
     args = sys.argv[1:]
     host = str(ROOT / 'axiom_adapter' / 'axiom-host')
-    fuzz, seed = 60, 1
+    fuzz, seed, apps_full = 60, 1, False
     i = 0
     while i < len(args):
-        if args[i] == '--fuzz':
+        if args[i] == '--apps-full':
+            apps_full = True; i += 1
+        elif args[i] == '--fuzz':
             fuzz = int(args[i + 1]); i += 2
         elif args[i] == '--seed':
             seed = int(args[i + 1]); i += 2
@@ -279,6 +348,7 @@ def main():
         name, body, expect = t[:3]
         stdin = t[3].encode() if len(t) > 3 else b''
         one(name, SUPPORT + FEATURES + 'main =\n  ' + body + '\n', expect, stdin)
+    apps(work, engine_axs, native_axs, apps_full)
     rng = random.Random(seed)
     counts = {}
     for k in range(fuzz):

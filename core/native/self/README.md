@@ -80,7 +80,9 @@ examples and independent oracles.
 
 An output path ending in `.wasm` makes axs write a WebAssembly module instead of an ELF executable:
 the same instructions, values, objects and exit codes, with WebAssembly bytes in place of AArch64
-words. Files and input lines are refused on this target for now. See `web/wasm/README.md`.
+words. Files and input lines are refused on this target for now. UI apps (`ui_init`, `ui_frame`,
+`ui_touch`, `native_*` calls) compile to WebAssembly too and run in a browser canvas; app calls are
+refused for ARM64 executables (those apps go through the Android backend). See `web/wasm/README.md`.
 
 ## Running axs
 

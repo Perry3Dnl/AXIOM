@@ -148,10 +148,11 @@ expr(d:N, c, sc, p:N, l:N) : R =
 exprna(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   islam(c, p) ? true -> bad(c, p, l, 3) | false -> or_(d - 1, c, sc, p, l)
-# A function value's body: a full body when it starts with need or a binding, else one expression.
+# A function value's body: a full body when it starts with need or a binding, else one expression
+# (a match too: its arms end at the ')' or ',' after them).
 lambody(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> exprna(d - 1, c, sc, p, l)
+  iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> expr(d - 1, c, sc, p, l)
 
 # e ? arm | arm ...: the subject goes to slot len(sc); each literal arm tests it and jumps on.
 match(d:N, c, sc, e) : R =
@@ -599,15 +600,26 @@ resolve(c, ds, dh:Seq[I], o) : Op =
   o.o != 20 and o.o != 61 ? true -> o | false ->
   (w = (o.o == 20 ? true -> word(c, o.a as N) | false -> bytes(rtname(o.a)));
    i = findef(c, ds, dh, w);
-   i < 0 ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 16) | false ->
-   (df = ds[i as N]; df.np != o.b ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 17) | false -> op(20, df.entry, o.b)))
+   ap = (o.o == 20 ? true -> appid(w) | false -> 0);
+   ap > 0 ? true -> (appargs(ap) == o.b ? true -> op(62, ap, o.b) | false -> op(30, o.a, 17)) | false ->
+   (i < 0 ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 16) | false ->
+   (df = ds[i as N]; df.np != o.b ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 17) | false -> op(20, df.entry, o.b))))
+# App calls: the platform capabilities of the AXIOM UI apps (ids as compiler/axc_registry.py APP_CALLS).
+# A definition with the same name is the program's own and wins.
+appid(w:Seq[U8]) : I =
+  w == bytes("native_get") ? true -> 1 | false -> (w == bytes("native_set") ? true -> 2 | false ->
+  (w == bytes("native_load") ? true -> 3 | false -> (w == bytes("native_store") ? true -> 4 | false ->
+  (w == bytes("native_fill") ? true -> 5 | false -> (w == bytes("native_clear") ? true -> 6 | false ->
+  (w == bytes("native_frame") ? true -> 7 | false -> (w == bytes("native_ms") ? true -> 8 | false ->
+  (w == bytes("native_us") ? true -> 9 | false -> 0))))))))
+appargs(id:I) : I = id ? 1 -> 1 | 2 -> 2 | 3 -> 1 | 4 -> 2 | 5 -> 5 | 6 -> 1 | _ -> 0
 # Rules this compiler checks itself: one main, slots within reach of one load, names unique by hash.
-rules(c, ds, dh:Seq[I], ri) =
+rules(c, ds, dh:Seq[I], ri, app:B) =
   mains = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes("main")];
   wide = [op(30, df.name, 19) | df <- ds, o <- df.code, o.o == 31, o.b > 4000];
   clash = [op(30, ds[i].name, 28) | i <- 0..len(ds) - 1, j <- 0..i - 1, dh[i] == dh[j], ds[i].kind == 0, ds[j].kind == 0, word(c, ds[i].name) != word(c, ds[j].name)];
   fclash = (ri.collide > 0 ? true -> [op(30, 0, 28)] | false -> []);
-  (len(mains) == 0 ? true -> [op(30, 0, 20)] | false -> []) ++ wide ++ clash ++ fclash
+  (len(mains) == 0 and not app ? true -> [op(30, 0, 20)] | false -> []) ++ wide ++ clash ++ fclash
 
 # Records: field names get ids (fid, by first appearance), each record literal a shape (its sorted
 # field names); the table shape x field -> position is data the GET routine reads.
@@ -1029,7 +1041,10 @@ wi32(v:I) = [65] ++ wsleb(v)
 wi64(v:I) = [66] ++ wsleb(v)
 wld(off:I) = [41, 3] ++ wuleb(off)
 wst(off:I) = [55, 3] ++ wuleb(off)
-wcall(f:I) = [16] ++ wuleb(f)
+# Imports are 0 exit, 1 write, 2 clock_us; the numbers used below skip the clock (wfn).
+wfn(f:I) = f >= 2 ? true -> f + 1 | false -> f
+wcall(f:I) = [16] ++ wuleb(wfn(f))
+wclock() = [16, 2]
 wbr(d:I) = [12] ++ wuleb(d)
 wif(cnd, t) = cnd ++ [4, 64] ++ t ++ [11]
 wife(cnd, t, e) = cnd ++ [4, 64] ++ t ++ [5] ++ e ++ [11]
@@ -1048,7 +1063,10 @@ wdataat() = 8192
 # Function indexes: 0 exit, 1 write (imported); 2 fail, 3 beyond, 4 alloc, 5 free, 6 release, 7 retain,
 # 8 push, 9 copy, 10 cat, 11 index, 12 len, 13 slice, 14 setx, 15 eq, 16 eqrel, 17 get, 18 textk,
 # 19 istext, 20 wr, 21 readfile, 22 writefile, 23 readline, 24 div, 25 mod, 26 relframe, 27 pushv,
-# 28 popv, 29 add, 30 sub, 31 mul, 32 tagged div, 33 tagged mod, 34 shr, 35 run; definitions from 36.
+# 28 popv, 29 add, 30 sub, 31 mul, 32 tagged div, 33 tagged mod, 34 shr, 35 run; app calls 36 native_get,
+# 37 native_set, 38 native_load, 39 native_store, 40 native_fill, 41 native_clear, 42 native_frame,
+# 43 native_ms, 44 native_us, 45 setup; definitions from 46, then one export wrapper per UI entry.
+# (wfn turns these into module indexes.)
 wfail() = wcall(2)
 wbeyond() = wcall(3)
 # alloc(n, kind): a block of 2^c words with c the bit length of n + 3, from the free list of class c
@@ -1189,22 +1207,57 @@ w_shr() =
   wlg(1) ++ wi64(1) ++ [135] ++ wls(2) ++ wif(wlg(2) ++ wi64(63) ++ [85], wi64(63) ++ wls(2)) ++
   wlg(0) ++ wi64(1) ++ [135] ++ wlg(2) ++ [135] ++ wi64(1) ++ [134]
 wexit(code:I) = wi32(code) ++ wcall(0) ++ [0]
+# App calls (core/native/device/INTERFACE.md, compiler/axc_registry.py): 32 state slots at 6 KiB, the
+# app buffer (setup's word count, at most 196,608) and one W x H RGBA frame, all in the module's
+# memory. AXIOM code fills the frame; the host only shows it. An index or rectangle out of range is a
+# fault, here an AXIOM failure (exit 1). Arguments and answers are tagged integers.
+wstateat() = 6144
+wslot(base, lim, j:I) = wlg(j) ++ wi64(1) ++ [135] ++ wls(j) ++ wif(wlg(j) ++ lim ++ [90], wfail()) ++ base ++ wlg(j) ++ wi64(3) ++ [134, 124, 167]
+w_appget() = wslot(wi64(wstateat()), wi64(32), 0) ++ wld(0)
+w_appset() = wslot(wi64(wstateat()), wi64(32), 0) ++ wlg(1) ++ wst(0) ++ wi64(0)
+w_appload(k) = wslot(wi64(k.buf), wgg(6) ++ [173], 0) ++ wld(0)
+w_appstore(k) = wslot(wi64(k.buf), wgg(6) ++ [173], 0) ++ wlg(1) ++ wst(0) ++ wi64(0)
+wdim(j:I) = wgg((j == 0 or j == 2) ? true -> 4 | false -> 5) ++ [173]
+w_appfill(k) =
+  [x | j <- 0..4, x <- wlg(j) ++ wi64(1) ++ [135] ++ wls(j)] ++
+  [x | j <- 0..3, x <- wif(wlg(j) ++ wi64(0) ++ [83] ++ wlg(j) ++ wdim(j) ++ [85, 114], wfail())] ++
+  wif(wlg(0) ++ wlg(2) ++ [124] ++ wdim(0) ++ [85] ++ wlg(1) ++ wlg(3) ++ [124] ++ wdim(1) ++ [85, 114], wfail()) ++
+  wfor(5, wlg(3), wi64(k.frame) ++ wlg(1) ++ wlg(5) ++ [124] ++ wdim(0) ++ [126] ++ wlg(0) ++ [124] ++ wi64(2) ++ [134, 124] ++ wls(7) ++
+                  wfor(6, wlg(2), wlg(7) ++ wlg(6) ++ wi64(2) ++ [134, 124, 167] ++ wlg(4) ++ [167, 54, 2, 0])) ++
+  wi64(0)
+w_appclear() = wi64(0) ++ wi64(0) ++ wdim(0) ++ wi64(1) ++ [134] ++ wdim(1) ++ wi64(1) ++ [134] ++ wlg(0) ++ wcall(40)
+w_appms() = wclock() ++ [176] ++ wi64(1000) ++ [127] ++ wi64(1) ++ [134]
+w_appus() = wclock() ++ [176] ++ wi64(1) ++ [134]
+# setup(width, height, buffer words), called by the host before ui_init: width a multiple of 4, both
+# 4..1024 (as on Android), at most 196,608 buffer words; anything else stops with exit 1.
+w_setup() =
+  wif(wlg(0) ++ wi32(3) ++ [113] ++ wlg(0) ++ wi32(4) ++ [73, 114] ++ wlg(0) ++ wi32(1024) ++ [75, 114] ++
+      wlg(1) ++ wi32(4) ++ [73, 114] ++ wlg(1) ++ wi32(1024) ++ [75, 114] ++ wlg(2) ++ wi32(196608) ++ [75, 114], wexit(1)) ++
+  wlg(0) ++ wgs(4) ++ wlg(1) ++ wgs(5) ++ wlg(2) ++ wgs(6)
+# An exported UI entry: its i32 arguments tagged and pushed, the definition called, its answer released.
+wentry(np:I, f:I) = [x | j <- 0..np - 1, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wcall(6)
+uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost"]
+entries(c, ds, nm:Text) = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes(nm)]
 # The runtime's function types and bodies, in index order from 2.
-wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 1, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6]
-wruntime(nf:I, mainf:I) =
+wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 1, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6,
+              1, 2, 1, 2, 8, 1, 0, 0, 0, 12]
+wruntime(nf:I, mainf:I, k) =
   [wexit(1), wexit(3), w_alloc(), w_free(), w_release(), w_retain(), w_push(), w_copy(), w_cat(), w_index(), w_len(),
    w_slice(), w_setx(), w_eq(), w_eqrel(), w_get(nf), w_textk(), w_istext(), w_wr(), wnodevice(), wnodevice(), wnodevice(),
    w_div(), w_mod(), w_relframe(), w_pushv(), w_popv(), w_add(), w_sub(), w_mul(), w_divt(), w_modt(), w_shr(),
-   wcall(mainf) ++ [26]]
+   (mainf >= 0 ? true -> wcall(mainf) ++ [26] | false -> []),
+   w_appget(), w_appset(), w_appload(k), w_appstore(k), w_appfill(k), w_appclear(), wi64(0), w_appms(), w_appus(), w_setup()]
 wcmp(cc:I) = cc ? 0 -> 81 | 1 -> 82 | 10 -> 89 | 11 -> 83 | 12 -> 85 | _ -> 87
 wprim(id:I) = id ? 1 -> 18 | 2 -> 19 | 3 -> 20 | 4 -> 21 | 5 -> 22 | _ -> 23
 # Binary operations: the right operand into local 1, the left stays on the WebAssembly stack.
 wbin(f) = wcall(28) ++ wls(1) ++ wcall(28) ++ wlg(1) ++ f ++ wcall(27)
 # A tagged constant 2a; a near the 63-bit edge is shifted by the module, since 2a needs 64 bits.
 wtagged(a:I) = a < 2305843009213693952 and a >= 0 - 2305843009213693952 ? true -> wi64(2 * a) | false -> wi64(a) ++ wi64(1) ++ [134]
+# Scratch locals for up to 8 arguments: 0..3, then 6..9 (4 and 5 are pc and the caller's frame).
+wsc(j:I) = j < 4 ? true -> j | false -> j + 2
 wjump(seg:I, dl:I) = wi32(seg) ++ wls(4) ++ wbr(dl)
 # One instruction of a definition. Locals: 0 1 2 scratch, 3 the record being built, 4 pc, 5 the caller's
-# frame. dl: how many blocks lie between this instruction and the loop.
+# frame, 6..9 more scratch. dl: how many blocks lie between this instruction and the loop.
 wop(g, k, o, i:N, dl:I, labs:Seq[I], ents:Seq[I]) =
   o.o ? 1 -> wtagged(o.a) ++ wcall(27)
       | 2 -> wgg(1) ++ wld(8 * o.a) ++ wcall(7) ++ wcall(27)
@@ -1231,7 +1284,8 @@ wop(g, k, o, i:N, dl:I, labs:Seq[I], ents:Seq[I]) =
       | 17 -> wcall(28) ++ wif([80], wjump(findi(labs, o.a), dl + 1))
       | 18 -> wcall(28) ++ wif([80, 69], wjump(findi(labs, o.a), dl + 1))
       | 19 -> [11]
-      | 20 -> wcall(36 + findi(ents, o.a)) ++ wcall(27)
+      | 20 -> wcall(46 + findi(ents, o.a)) ++ wcall(27)
+      | 62 -> [x | j <- 0..o.b - 1, x <- wcall(28) ++ wls(wsc(o.b - 1 - j))] ++ [x | j <- 0..o.b - 1, x <- wlg(wsc(j))] ++ wcall(35 + o.a) ++ wcall(27)
       | 21 -> wcall(28) ++ wi64(o.b) ++ wcall(26) ++ wls(0) ++ wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
               wgg(3) ++ wi32(1) ++ [107] ++ wgs(3) ++ wlg(0) ++ [15]
       | 22 -> wfail() ++ [0]
@@ -1271,7 +1325,9 @@ wsec(id:I, b) = [id] ++ wuleb(len(b)) ++ b
 wvec(items) = wuleb(len(items)) ++ [x | it <- items, x <- it]
 wname(t:Text) = (bs = [b + 0 | b <- bytes(t)]; wuleb(len(bs)) ++ bs)
 wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [96, 3, 126, 126, 126, 1, 126],
-            [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0]]
+            [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0],
+            [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0]]
+wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | _ -> 12
 wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
 
 wimage(c, ds, code, mainlab:I, ri) =
@@ -1280,23 +1336,35 @@ wimage(c, ds, code, mainlab:I, ri) =
   starts = scan(0, ds, (a, df) -> a + len(df.code));
   fns = [i | i <- 0..len(ds) - 1, ds[i].kind == 0];
   ents = [ds[i].entry | i <- fns];
-  vstack = (wdataat() + len(data) + 65535) // 65536 * 65536;
+  ui = [{nm: nm, d: e} | nm <- uinames(), e <- entries(c, ds, nm)];
+  app = len(ui) > 0;
+  frame = (wdataat() + len(data) + 65535) // 65536 * 65536;
+  buf = frame + (app ? true -> 4194304 | false -> 0);
+  vstack = buf + (app ? true -> 1572864 | false -> 0);
   heap = vstack + 67108864;
-  k = {vlimit: heap - 1048576, depth: 10000};
-  bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, 36 + findi(ents, mainlab))] ++
-           [wbody([2, 4, 126, 2, 127], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns];
+  k = {vlimit: heap - 1048576, depth: 10000, frame: frame, buf: buf};
+  mainf = (mainlab < 0 ? true -> 0 - 1 | false -> 46 + findi(ents, mainlab));
+  nfn = 46 + len(fns);
+  bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, mainf, k)] ++
+           [wbody([3, 4, 126, 2, 127, 4, 126], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns] ++
+           [wbody([0], wentry(ds[u.d].np, 46 + findi(fns, u.d))) | u <- ui];
   m = [0, 97, 115, 109, 1, 0, 0, 0] ++
       wsec(1, wvec(wtypes())) ++
-      wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5]])) ++
-      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns]])) ++
+      wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5],
+                    wname("axiom") ++ wname("clock_us") ++ [0, 9]])) ++
+      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns] ++ [wentrytype(ds[u.d].np) | u <- ui]])) ++
       wsec(5, wvec([[0] ++ wuleb(heap // 65536 + 16)])) ++
-      wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0)])) ++
-      wsec(7, wvec([wname("memory") ++ [2, 0], wname("run") ++ [0, 35]])) ++
+      wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0), wglobal(0), wglobal(0), wglobal(0),
+                    [127, 0] ++ wi32(frame) ++ [11]])) ++
+      wsec(7, wvec([wname("memory") ++ [2, 0], wname("setup") ++ [0] ++ wuleb(wfn(45)), wname("frame") ++ [3, 7]] ++
+                   (mainf >= 0 ? true -> [wname("run") ++ [0] ++ wuleb(wfn(35))] | false -> []) ++
+                   [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1])) ++
       wsec(10, wvec(bodies)) ++
       wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
   [b as U8 | b <- m]
 # Files and input lines have no web host yet: a program that uses them is refused, not half-run.
-webrules(ds) = [op(30, 0, 29) | df <- ds, o <- df.code, o.o == 61, o.a >= 7]
+webrules(c, ds) = [op(30, 0, 29) | df <- ds, o <- df.code, o.o == 61, o.a >= 7] ++
+                  [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 3]
 
 # ============================================================== errors
 message(m:I) =
@@ -1313,7 +1381,9 @@ message(m:I) =
     | 23 -> "expected ']'" | 24 -> "expected 'name: value' in a record" | 25 -> "expected a generator or a condition"
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
     | 28 -> "two names with the same hash; rename one"
-    | 29 -> "the WebAssembly target has no files or input lines yet (>Out only)" | _ -> "error"
+    | 29 -> "the WebAssembly target has no files or input lines yet (>Out only)"
+    | 30 -> "app calls (native_*) are compiled for the WebAssembly target only (.wasm output)"
+    | 31 -> "a UI entry (ui_*) takes at most 3 parameters" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
@@ -1328,12 +1398,13 @@ compile(bs:Seq[U8], wasm:B) =
   dh = [hash(word(c, df.name)) | df <- ds];
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
-  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++ rules(c, ds, dh, ri) ++
-         (wasm ? true -> webrules(ds) | false -> []);
+  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
+         (wasm ? true -> webrules(c, ds) | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: []} | false ->
-  {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, mainlab[0], ri) | false -> image(c, code, mainlab[0], nlab, ri))}
+  {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri) | false -> image(c, code, mainlab[0], nlab, ri))}
 
 main =
   src = @In.line;
