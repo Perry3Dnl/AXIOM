@@ -49,20 +49,33 @@ stop with exit 3 (gap 4 below) where they used to be rejected at compile time.
 - App calls (`APP`) in a Linux executable are rejected at compile time (they need a platform host);
   before, such a program compiled to a call of address 0.
 
+## Closed: the rest of plain text, input, and the special-case main
+
+- `==` of texts (same bytes), `len` of text (characters: UTF-8 continuation bytes are not counted),
+  `dec(Dec, text)` and `@In.line` work in every function. A line is read byte by byte into a text
+  chunk, so later lines stay unread for the next reader; no line is `!Empty`, bytes that are not
+  UTF-8 (overlong forms, surrogates, above U+10FFFF) are `!Parse`, and a line of 65,536 bytes or
+  more is beyond this realization (exit 3). The old main-only reader stopped at 32 bytes.
+- The restricted `main` compiler (`entry()`, with its own reader, decimal parser, formatter and
+  `++`) is deleted. Every program's `main` goes through the one function compiler; a `main` the
+  shared facts do not prove native is rejected with the reason.
+
+Coverage is unchanged by this slice (26 repository programs, 26 conformance cases): the programs it
+helps also need one of the gaps below.
+
 ## Remaining gaps, largest first
 
-1. **More text**: `dec`, slices, `len` and `==` of text, `enc(Utf8, ...)`/`Hex2`, and input
-   (`@In.line`) inside functions. Text in records (`{t: Text, v: Int}`) is not yet native.
-2. **`main` with input** still uses the restricted form; failure matching (`TRYF`) in `main`.
-3. **Values passed from `main`** (about 8): a list or record built in `main` and passed to a function
-   ("a structured parameter no native caller passes").
-4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3. Large literals in
-   `main` are rejected at compile time.
-5. **Rationals in functions** (`DIV`, about 6).
-6. **Failure matching** (`e ? !F -> ...`, `TRYF`, about 6).
+1. **Rationals** (`DIV`, about 10 programs and cases): `/` and `Q` values.
+2. **Failure matching** (`e ? !F -> ...`, `TRYF`, about 7).
+3. **Values passed between functions that the facts cannot type** (about 6): a list or record
+   from `main` ("a structured parameter no native caller passes"), list equality, a parameter or
+   result that is sometimes a list and sometimes a number.
+4. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
+   folding over the characters of a text; text bytes are not reclaimed yet.
+5. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
+   mailboxes and the other platform services.
+6. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
 7. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
-8. Values without one kind ("no single kind": a parameter or result that is sometimes a list and
-   sometimes a number, about 4).
 
 The x64 emitter (`core/native/x64`) and the Android scalar compiler cover a smaller profile than the
 ARM64 bytecode compiler and are not counted here.

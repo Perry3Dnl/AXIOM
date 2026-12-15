@@ -7,8 +7,8 @@ words and a static ELF executable. No C, assembler, linker, libc or interpreter 
 What it compiles: a program whose `main` calls integer functions and prints their results
 (`main = >Out enc(Dec, f(...))`), where every function reachable from main is one axfacts proves
 native: integers, Booleans, text, records of those and closures of known functions (until, fold bodies),
-with branches, loops, direct and closure calls and recursion. main is such a function too when the facts
-prove it native (entry() compiles the restricted main that reads input). Each function becomes a real machine
+with branches, loops, direct and closure calls and recursion. main is such a function too, called from
+_start; a program whose main the facts do not prove native is rejected. Each function becomes a real machine
 function (BL/RET), every value an int64 machine value, a record its fields, a closure its captures.
 
 Exactness. AXIOM integers are unbounded; here they are int64, so every operation whose exact result
@@ -62,6 +62,7 @@ LIMIT = -16                       # [x28 - 16]: the current chunk's end (globals
 TXT_TOP = -24                     # [x28 - 24]: where the current text chunk's unused part starts (0: none yet)
 TXT_LIMIT = -32                   # [x28 - 32]: the text chunk's end. Text bytes never change and are not
 TXT_CHUNK = 1 << 16               # freed: they live in chunks of their own, apart from counted objects
+LINE_MAX = 1 << 16                # @In.line: a longer line is beyond this realization (exit 3)
 FREE = 1024                       # [x28 - FREE + 8c]: the first free object of size class c (capacity 2^c)
 CHUNK_BYTES = 1 << 30             # memory is asked for chunk by chunk (reserved, pages made on first touch)
 # Freed objects of at least RECLAIM_CELLS cells give their pages back to the system (madvise
@@ -90,7 +91,7 @@ FAIL_EXIT, BEYOND_EXIT = 1, 3
 SUPPORTED = (F.ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                         'CALLF', 'CALL', 'CLOS', 'REC', 'GET', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI',
                         'EVEN', 'BITLEN', 'SEQ', 'CAT', 'LEN', 'IDX', 'RANGE', 'PUSH', 'SETX', 'ISQRT', 'APP',
-                        'LTXT', 'ENC', 'OUT'})
+                        'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'})
 # made by lowering.py: BIC (band(m, -1 - x)), MARK, RELEASE, COMPACT, SLOTS
 
 
@@ -418,9 +419,10 @@ class Compiler:
         self.names = annex.get('names') or []
         native = F.Analysis(funcs, consts, borrowable_literals=True).run()
         ok = {f.index for f in native}
-        # main is an ordinary function when the facts prove it native (it then runs from _start);
-        # otherwise entry() compiles the restricted main it supports (input lines, dec)
+        # main is an ordinary function, called from _start: a program whose main the facts do not
+        # prove native is rejected (compile)
         self.main_native = library is None and 0 in ok
+        self.main_why = funcs[0].why
         if library is None:
             entries = {a[1] for f in funcs if f.index not in ok for at, e, a in f.ins if e['name'] in ('CALLF', 'CLOS')}
             if self.main_native:
@@ -500,7 +502,8 @@ class Compiler:
 
     # ---- the program
     def compile(self):
-        self.prepare(self.reachable([0]) if self.main_native else self.reachable())
+        need(self.main_native, f'main: not native ({self.main_why})')
+        self.prepare(self.reachable([0]))
         self.start()
         for i in sorted(self.funcs):
             self.function(self.funcs[i])
@@ -624,150 +627,10 @@ class Compiler:
         c.mov(10, STACK_BYTES)
         c.rrr(ADD, 9, FLOOR, 10)
         c.emit(0x9100013F)                # mov sp, x9
-        if self.main_native:
-            c.bl('f0')
-            if self.stats:
-                c.bl('mem-report')
-            c.mov(0, 0); c.mov(8, 94); c.svc()                      # exit_group(0)
-        else:
-            self.entry()
-
-    def entry(self):
-        """main: integer literals, calls of native functions, enc(Dec, n), >Out, RET."""
-        f, c = self.main, self.c
-        kinds, known = {}, {}
-        # each register gets W words: two for text, or a call's whole result (a record of scalars)
-        W = max([2] + [nslots(self.funcs[a[1]].f.ret) for at, e, a in f.ins
-                       if e['name'] == 'CALLF' and a[1] in self.funcs])
-        bufs = sum(1 for at, e, a in f.ins if e['name'] in ('ENC', 'INLINE'))
-        out = 8 * max([0] + [max(0, len(self.funcs[a[1]].all_params) - 8) for at, e, a in f.ins
-                             if e['name'] == 'CALLF' and a[1] in self.funcs])
-        base = out
-        frame = (base + 8 * W * f.nregs + 32 * bufs + 15) // 16 * 16
-        need(frame <= MAX_FRAME, 'main: frame too large')
-        c.sp_sub(frame)
-
-        def at(r, half=0):
-            return base + 8 * W * r + 8 * half
-        buf = base + 8 * W * f.nregs
-        for k, (pos, e, a) in enumerate(f.ins):
-            n = e['name']
-            if n == 'LINT' or (n in MAIN_FOLD and all(r in known for r in a[1:])):
-                # literals, and arithmetic of literals (main's arguments, such as 0 - 5), exactly
-                v = a[1] if n == 'LINT' else MAIN_FOLD[n](*(known[r] for r in a[1:]))
-                need(v is not None and F.INT64_MIN <= v <= F.INT64_MAX, 'main: value beyond int64')
-                known[a[0]] = v
-                c.mov(9, v); c.str_(9, at(a[0])); kinds[a[0]] = 'i'
-            elif n in MAIN_CHECKED:
-                # arithmetic of values known only at run time (call results): checked, so a result
-                # beyond int64 stops the program (exit 3) instead of wrapping
-                need(all(kinds.get(r) == 'i' for r in a[1:]), f'main: {n} of a non-integer')
-                for i, r in enumerate(a[1:]):
-                    c.ldr(9 + i, at(r))
-                self.main_arith(n)
-                c.str_(9, at(a[0])); kinds[a[0]] = 'i'
-                known.pop(a[0], None)
-            elif n == 'CAT':
-                need(kinds.get(a[1]) == 't' and kinds.get(a[2]) == 't', 'main: ++ takes text')
-                self.concat(at(a[1]), at(a[2]), at(a[0]))
-                kinds[a[0]] = 't'
-            elif n == 'LBOOL':
-                c.mov(9, 1 if a[1] else 0); c.str_(9, at(a[0])); kinds[a[0]] = 'b'
-            elif n == 'LTXT':
-                raw = self.consts[a[1]]
-                raw = raw.encode() if isinstance(raw, str) else raw
-                c.address(9, raw); c.str_(9, at(a[0]))
-                c.mov(9, len(raw)); c.str_(9, at(a[0], 1)); kinds[a[0]] = 't'
-            elif n == 'MOVE':
-                need(a[1] in kinds, 'main: read of an unset register')
-                if a[1] in known:
-                    known[a[0]] = known[a[1]]
-                for h in range(W):
-                    c.ldr(9, at(a[1], h)); c.str_(9, at(a[0], h))
-                kinds[a[0]] = kinds[a[1]]
-            elif n == 'GET':
-                rk = kinds.get(a[1])
-                need(isinstance(rk, tuple) and rk[0] == 'rec', 'main: field of a non-record')
-                off, fk = field(rk, self.consts[a[2]])
-                need(fk in (F.I, F.B), 'main: only integer or Boolean fields')
-                c.ldr(9, at(a[1], off)); c.str_(9, at(a[0]))
-                kinds[a[0]] = 'i' if fk == F.I else 'b'
-            elif n == 'CALLF':
-                g = self.funcs[a[1]]
-                need(all(kinds.get(r) in ('i', 'b', 't') for r in a[2]), 'main: calls take integers, Booleans or text')
-                plain = isinstance(g.f.ret, tuple) and g.f.ret[0] == 'rec' and all(v in (F.I, F.B) for _, v in g.f.ret[1])
-                need(len(g.f.params) == len(a[2]) and (g.f.ret in (F.I, F.B, F.TXT) or plain), f'main: call of {g.name}')
-                q = 0                           # the argument's first machine word
-                for i, r in enumerate(a[2]):
-                    want = {'i': F.I, 'b': F.B, 't': F.TXT}[kinds[r]]
-                    need(g.f.params[i] == want, f'main: argument {i} of {g.name}')
-                    for h in range(nslots(want)):
-                        reg = q if q < 8 else 9
-                        c.ldr(reg, at(r, h))
-                        rng = g.f.pr[q] if getattr(g.f, 'pr', None) and q < len(g.f.pr) else None
-                        if want == F.I and rng is not None and rng != (F.INT64_MIN, F.INT64_MAX):
-                            self.range_check(reg, rng)
-                        if q >= 8:
-                            c.str_(9, 8 * (q - 8))
-                        q += 1
-                need(q == len(g.all_params), f'main: arguments of {g.name}')
-                c.bl(f'f{a[1]}')
-                if plain or g.f.ret == F.TXT:   # one word each: a record's fields, a text's pointer and length
-                    for h in range(nslots(g.f.ret)):
-                        c.str_(h, at(a[0], h))
-                    kinds[a[0]] = 't' if g.f.ret == F.TXT else g.f.ret
-                else:
-                    c.str_(0, at(a[0])); kinds[a[0]] = 'i' if g.f.ret == F.I else 'b'
-            elif n == 'INLINE':
-                end = buf + 32
-                self.read_line(buf, at(a[0]), at(a[0], 1))
-                buf = end
-                kinds[a[0]] = 't'
-            elif n == 'DEC':
-                need(a[1] == 1 and kinds.get(a[2]) == 't', 'main: only dec(Dec, text)')
-                self.parse_decimal(at(a[2]), at(a[2], 1), at(a[0]))
-                kinds[a[0]] = 'i'
-            elif n == 'ASN' and kinds.get(a[1]) == 'i':
-                c.ldr(9, at(a[1]))
-                c.cmp_i(9, 0); c.branch('fail', 'cond', LT)         # a negative value as N
-                c.str_(9, at(a[0])); kinds[a[0]] = 'i'
-            elif n == 'ENC':
-                need(a[1] == 1 and kinds.get(a[2]) == 'i', 'main: only enc(Dec, integer)')
-                end = buf + 32
-                buf = end
-                self.decimal(at(a[2]), end, at(a[0]), at(a[0], 1))
-                kinds[a[0]] = 't'
-            elif n == 'OUT':
-                need(kinds.get(a[0]) == 't', 'main: >Out takes text')
-                c.ldr(1, at(a[0])); c.ldr(2, at(a[0], 1))
-                self.write(1)
-            elif n == 'RET':
-                if self.stats:
-                    c.bl('mem-report')
-                c.mov(0, 0); c.mov(8, 94); c.svc()
-            else:
-                raise CompileError(f'main: unsupported instruction {n}')
-
-    def main_arith(self, n):
-        """x9 = x9 op x10 (NEG: x9 = -x9), exactly, or the program stops at 'beyond'."""
-        c = self.c
-        if n == 'ADD':
-            c.rrr(ADDS, 9, 9, 10); c.branch('beyond', 'cond', VS)
-        elif n == 'SUB':
-            c.rrr(SUBS, 9, 9, 10); c.branch('beyond', 'cond', VS)
-        elif n == 'NEG':
-            c.rrr(SUBS, 9, 31, 9); c.branch('beyond', 'cond', VS)     # negs x9, x9
-        else:                                                         # MUL: the high word must be the sign of the low
-            c.rrr(SMULH, 11, 9, 10); c.rrr(MUL, 9, 9, 10)
-            c.emit(0xEB80FC1F | (9 << 16) | (11 << 5))                # cmp x11, x9, asr #63
-            c.branch('beyond', 'cond', NE)
-
-    def concat(self, x, y, dst):
-        """Text [sp+x] ++ [sp+y] into [sp+dst] (the shared text routine txt-cat)."""
-        c = self.c
-        c.ldr(9, x); c.ldr(10, x + 8); c.ldr(11, y); c.ldr(12, y + 8)
-        self.text_call('txt-cat')
-        c.str_(9, dst); c.str_(10, dst + 8)
+        c.bl('f0')
+        if self.stats:
+            c.bl('mem-report')
+        c.mov(0, 0); c.mov(8, 94); c.svc()                          # exit_group(0)
 
     def text_call(self, name):
         self.text_used = True
@@ -857,6 +720,7 @@ class Compiler:
         c.mark(L + 'both')
         c.sp_sub(16); c.str_(30, 0)
         c.rrr(ADD, 13, 10, 12)                                       # the length
+        c.mov(17, MAX_RANGE); c.cmp(13, 17); c.branch('beyond', 'cond', HI)   # the interpreter's largest
         c.immediate(17, 13, 7); c.emit(0x927DF231)                   # x17 = (length + 7) & ~7
         take(L + '-', 17)
         c.mov_r(15, 14)                                              # the start
@@ -870,6 +734,144 @@ class Compiler:
             c.mark(L + f'{n}-done')
         c.mov_r(9, 15); c.mov_r(10, 13)
         c.ldr(30, 0); c.sp_add(16)
+        c.emit(RET)
+
+        # txt-eq: x9, x10 == x11, x12 (the same bytes: the same characters, as both are UTF-8); out x9.
+        L = 'txt-eq'
+        c.mark(L)
+        c.cmp(10, 12); c.branch(L + 'no', 'cond', NE)
+        c.branch(L + 'yes', 'zero', 10)
+        c.mark(L + 'next')
+        c.emit(0x3840152D); c.emit(0x3840156E)                       # ldrb w13, [x9], #1; ldrb w14, [x11], #1
+        c.cmp(13, 14); c.branch(L + 'no', 'cond', NE)
+        c.emit(0xF100054A)                                           # subs x10, x10, #1
+        c.branch(L + 'next', 'cond', NE)
+        c.mark(L + 'yes')
+        c.mov(9, 1); c.emit(RET)
+        c.mark(L + 'no')
+        c.mov(9, 0); c.emit(RET)
+
+        # txt-len: the characters (code points) of the text x9, x10: its bytes but UTF-8 continuations.
+        L = 'txt-len'
+        c.mark(L)
+        c.mov(11, 0)
+        c.mark(L + 'next')
+        c.branch(L + 'done', 'zero', 10)
+        c.emit(0x3840152C)                                           # ldrb w12, [x9], #1
+        c.emit(lsr_i(12, 12, 6)); c.cmp_i(12, 2)                     # 10xxxxxx: a continuation
+        c.branch(L + 'cont', 'cond', EQ)
+        c.immediate(11, 11, 1)
+        c.mark(L + 'cont')
+        c.immediate(10, 10, 1, True)
+        c.branch(L + 'next')
+        c.mark(L + 'done')
+        c.mov_r(9, 11); c.emit(RET)
+
+        # txt-parse: dec(Dec, text x9, x10): an optional '-' and one or more decimal digits, else the
+        # failure !Parse; a well-formed value beyond int64 is 'beyond' (after the whole text is checked).
+        L = 'txt-parse'
+        c.mark(L)
+        c.mov_r(11, 10); c.mov_r(10, 9)
+        c.branch('fail', 'zero', 11)                                 # "": !Parse
+        c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10); c.mov(17, 0)
+        c.emit(0x39400149)                                           # ldrb w9, [x10]
+        c.cmp_i(9, 45); c.branch(L + 'digit', 'cond', NE)            # '-'
+        c.mov(12, 1); c.mov(13, 1)
+        c.cmp_i(11, 1); c.branch('fail', 'cond', EQ)                 # "-" alone
+        c.mark(L + 'digit')                                          # x14 = -(the value so far)
+        c.emit(0x38606800 | (13 << 16) | (10 << 5) | 9)              # ldrb w9, [x10, x13]
+        c.immediate(9, 9, 48, subtract=True)
+        c.cmp_i(9, 9); c.branch('fail', 'cond', HI)                  # not a digit
+        c.branch(L + 'next', 'nonzero', 17)                          # beyond int64 already: syntax only
+        c.rrr(SMULH, 16, 14, 15); c.rrr(MUL, 14, 14, 15)
+        c.emit(0xEB80FC1F | (14 << 16) | (16 << 5))                  # cmp x16, x14, asr #63
+        c.branch(L + 'over', 'cond', NE)
+        c.rrr(SUBS, 14, 14, 9); c.branch(L + 'next', 'cond', VC)
+        c.mark(L + 'over')
+        c.mov(17, 1)
+        c.mark(L + 'next')
+        c.immediate(13, 13, 1)
+        c.cmp(13, 11); c.branch(L + 'digit', 'cond', LO)
+        c.branch('beyond', 'nonzero', 17)
+        c.branch(L + 'neg', 'nonzero', 12)
+        c.rrr(SUBS, 14, 31, 14); c.branch('beyond', 'cond', VS)      # negs x14, x14
+        c.mark(L + 'neg')
+        c.mov_r(9, 14); c.emit(RET)
+
+        # txt-line: @In.line, the bytes before the next newline (a final "\r" dropped) or the end of
+        # input, read one at a time so later lines stay unread. No line at all: the failure !Empty;
+        # bytes that are not UTF-8: !Parse; a read error or a line of LINE_MAX bytes: 'beyond'.
+        # Out x9, x10. Keeps x0..x8.
+        L = 'txt-line'
+        c.mark(L)
+        c.sp_sub(80)
+        for q in range(0, 8, 2):
+            c.emit(0xA9000000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)
+        c.str_(8, 64); c.str_(30, 72)
+        c.mov(17, LINE_MAX)
+        take(L + '-', 17)                                            # x14: room for the longest line
+        c.mov(13, 0)
+        c.mark(L + 'read')
+        c.mov(0, 0); c.rrr(ADD, 1, 14, 13); c.mov(2, 1); c.mov(8, 63); c.svc()   # read(0, x1, 1)
+        c.mov(9, (1 << 64) - 4)
+        c.cmp(0, 9); c.branch(L + 'read', 'cond', EQ)               # EINTR: again
+        c.cmp_i(0, 1); c.branch(L + 'end', 'cond', NE)
+        c.emit(0x38606800 | (13 << 16) | (14 << 5) | 9)              # ldrb w9, [x14, x13]
+        c.cmp_i(9, 10); c.branch(L + 'eol', 'cond', EQ)
+        c.immediate(13, 13, 1)
+        c.mov(9, LINE_MAX); c.cmp(13, 9); c.branch('beyond', 'cond', HS)
+        c.branch(L + 'read')
+        c.mark(L + 'end')
+        c.cmp_i(0, 0); c.branch('beyond', 'cond', NE)                # a read error
+        c.branch('fail', 'zero', 13)                                 # no line at all: !Empty
+        c.branch(L + 'got')
+        c.mark(L + 'eol')                                            # "\r\n" ends a line as "\n" does
+        c.branch(L + 'got', 'zero', 13)
+        c.immediate(12, 13, 1, subtract=True)
+        c.emit(0x38606800 | (12 << 16) | (14 << 5) | 9)              # ldrb w9, [x14, x12]
+        c.cmp_i(9, 13); c.branch(L + 'got', 'cond', NE)
+        c.mov_r(13, 12)
+        c.mark(L + 'got')
+        c.immediate(15, 13, 7); c.emit(0x927DF1EF)                   # keep only the line's bytes
+        c.rrr(ADD, 15, 14, 15); c.stur(15, TXT_TOP, FLOOR)
+        # UTF-8: each lead byte, its second byte's range, then 80..BF continuations
+        c.mov_r(16, 14); c.rrr(ADD, 17, 14, 13)
+        c.mark(L + 'char')
+        c.cmp(16, 17); c.branch(L + 'valid', 'cond', HS)
+        c.emit(0x38401609)                                           # ldrb w9, [x16], #1
+        c.cmp_i(9, 0x80); c.branch(L + 'char', 'cond', LO)
+        c.cmp_i(9, 0xC2); c.branch('fail', 'cond', LO)
+        c.mov(10, 0x80); c.mov(11, 0xBF); c.mov(12, 0)
+        c.cmp_i(9, 0xE0); c.branch(L + 'second', 'cond', LO)
+        c.mov(12, 1)
+        c.cmp_i(9, 0xF0); c.branch(L + 'three', 'cond', LO)
+        c.cmp_i(9, 0xF5); c.branch('fail', 'cond', HS)
+        c.mov(12, 2)
+        c.mov(15, 0x90); c.cmp_i(9, 0xF0); c.csel(10, 15, 10, EQ)
+        c.mov(15, 0x8F); c.cmp_i(9, 0xF4); c.csel(11, 15, 11, EQ)
+        c.branch(L + 'second')
+        c.mark(L + 'three')
+        c.mov(15, 0xA0); c.cmp_i(9, 0xE0); c.csel(10, 15, 10, EQ)
+        c.mov(15, 0x9F); c.cmp_i(9, 0xED); c.csel(11, 15, 11, EQ)
+        c.mark(L + 'second')
+        c.cmp(16, 17); c.branch('fail', 'cond', HS)
+        c.emit(0x38401609)
+        c.cmp(9, 10); c.branch('fail', 'cond', LO)
+        c.cmp(9, 11); c.branch('fail', 'cond', HI)
+        c.mark(L + 'cont')
+        c.branch(L + 'char', 'zero', 12)
+        c.cmp(16, 17); c.branch('fail', 'cond', HS)
+        c.emit(0x38401609)
+        c.cmp_i(9, 0x80); c.branch('fail', 'cond', LO)
+        c.cmp_i(9, 0xBF); c.branch('fail', 'cond', HI)
+        c.immediate(12, 12, 1, True)
+        c.branch(L + 'cont')
+        c.mark(L + 'valid')
+        c.mov_r(9, 14); c.mov_r(10, 13)
+        for q in range(0, 8, 2):
+            c.emit(0xA9400000 | (((8 * q) // 8) << 15) | ((q + 1) << 10) | (31 << 5) | q)
+        c.ldr(8, 64); c.ldr(30, 72)
+        c.sp_add(80)
         c.emit(RET)
 
         # txt-out: >Out of the text x9, x10. Keeps x0..x8.
@@ -904,10 +906,22 @@ class Compiler:
             c.mov(12, 4); c.mov(13, 5)
             c.cmp_i(b, 0)
             c.csel(9, 9, 10, NE); c.csel(10, 12, 13, NE)
-        elif n == 'CAT':
+        elif n in ('CAT', 'EQ'):
             for slot, reg in zip(S[a[1]] + S[a[2]], (9, 10, 11, 12)):
                 c.mov_r(reg, self.src(fn, slot, reg))
-            self.text_call('txt-cat')
+            self.text_call('txt-cat' if n == 'CAT' else 'txt-eq')
+            if n == 'EQ':
+                self.commit(fn, S[a[0]][0], 9)
+                return
+        elif n in ('LEN', 'DEC'):               # code points; dec(Dec, text)
+            src = a[1] if n == 'LEN' else a[2]
+            for slot, reg in zip(S[src], (9, 10)):
+                c.mov_r(reg, self.src(fn, slot, reg))
+            self.text_call('txt-len' if n == 'LEN' else 'txt-parse')
+            self.commit(fn, S[a[0]][0], 9)
+            return
+        elif n == 'INLINE':
+            self.text_call('txt-line')
         else:                                   # OUT
             for slot, reg in zip(S[a[0]], (9, 10)):
                 c.mov_r(reg, self.src(fn, slot, reg))
@@ -924,100 +938,6 @@ class Compiler:
             c.mov(16, lo); c.cmp(reg, 16); c.branch('beyond', 'cond', LT)
         if hi < F.INT64_MAX:
             c.mov(16, hi); c.cmp(reg, 16); c.branch('beyond', 'cond', GT)
-
-    def read_line(self, buf, ptr, length):
-        """@In.line: the bytes before the next newline (or the end of input) into the 32 bytes at
-        [sp+buf], one read at a time so later lines stay unread. No input at all is the AXIOM failure
-        !Empty (exit 1); a read error or a line of 32 bytes or more is beyond this realization (exit 3)."""
-        c = self.c
-        L = self.label('line')
-        c.mov(11, 0)
-        c.mark(L + 'next')
-        c.emit(0x910003EA | (buf << 10))                       # add x10, sp, #buf
-        c.mov(0, 0); c.rrr(ADD, 1, 10, 11); c.mov(2, 1); c.mov(8, 63); c.svc()   # read(0, x1, 1)
-        c.mov(9, (1 << 64) - 4)
-        c.cmp(0, 9); c.branch(L + 'next', 'cond', EQ)          # EINTR: again
-        c.cmp_i(0, 1); c.branch(L + 'end', 'cond', NE)         # end of input (or an error)
-        c.emit(0x38606800 | (11 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x11]
-        c.cmp_i(9, 10); c.branch(L + 'eol', 'cond', EQ)
-        c.immediate(11, 11, 1)
-        c.cmp_i(11, 32); c.branch('beyond', 'cond', HS)
-        c.branch(L + 'next')
-        c.mark(L + 'end')
-        c.cmp_i(0, 0); c.branch('beyond', 'cond', NE)          # a read error
-        c.branch('fail', 'zero', 11)                           # no line at all: the failure !Empty
-        c.branch(L + 'done')
-        c.mark(L + 'eol')                                      # "\r\n" ends a line as "\n" does
-        c.branch(L + 'done', 'zero', 11)
-        c.immediate(12, 11, 1, subtract=True)
-        c.emit(0x38606800 | (12 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x12]
-        c.cmp_i(9, 13); c.branch(L + 'done', 'cond', NE)
-        c.mov_r(11, 12)
-        c.mark(L + 'done')
-        c.str_(10, ptr); c.str_(11, length)
-
-    def parse_decimal(self, ptr, length, dst):
-        """dec(Dec, text): an optional '-' and one or more decimal digits. Any other text is the
-        failure !Parse (exit 1); a well-formed value beyond int64 stops at 'beyond' (exit 3). The whole
-        text is checked before that, so a malformed one is !Parse however long its digits run."""
-        c = self.c
-        L = self.label('dec')
-        c.ldr(10, ptr); c.ldr(11, length)
-        c.branch('fail', 'zero', 11)                           # "": !Parse
-        c.mov(12, 0); c.mov(13, 0); c.mov(14, 0); c.mov(15, 10); c.mov(17, 0)
-        c.emit(0x39400149)                                     # ldrb w9, [x10]
-        c.cmp_i(9, 45); c.branch(L + 'digit', 'cond', NE)      # '-'
-        c.mov(12, 1); c.mov(13, 1)
-        c.cmp_i(11, 1); c.branch('fail', 'cond', EQ)           # "-" alone: !Parse
-        c.mark(L + 'digit')                                    # x14 = -(the value so far), never > 0
-        c.emit(0x38606800 | (13 << 16) | (10 << 5) | 9)        # ldrb w9, [x10, x13]
-        c.immediate(9, 9, 48, subtract=True)
-        c.cmp_i(9, 9); c.branch('fail', 'cond', HI)            # not a digit: !Parse
-        c.branch(L + 'next', 'nonzero', 17)                    # beyond int64 already: syntax only
-        c.rrr(SMULH, 16, 14, 15); c.rrr(MUL, 14, 14, 15)
-        c.emit(0xEB80FC1F | (14 << 16) | (16 << 5))            # cmp x16, x14, asr #63
-        c.branch(L + 'over', 'cond', NE)
-        c.rrr(SUBS, 14, 14, 9); c.branch(L + 'next', 'cond', VC)
-        c.mark(L + 'over')
-        c.mov(17, 1)
-        c.mark(L + 'next')
-        c.immediate(13, 13, 1)
-        c.cmp(13, 11); c.branch(L + 'digit', 'cond', LO)
-        c.branch('beyond', 'nonzero', 17)
-        c.branch(L + 'pos', 'zero', 12)                        # negative: as accumulated
-        c.branch(L + 'store')
-        c.mark(L + 'pos')
-        c.rrr(SUBS, 14, 31, 14); c.branch('beyond', 'cond', VS)    # negs x14, x14
-        c.mark(L + 'store')
-        c.str_(14, dst)
-
-    def decimal(self, src, end, ptr, length):
-        """Signed decimal text of the int64 at [sp+src] into the bytes before [sp+end]."""
-        c = self.c
-        L = self.label('dec')
-        c.ldr(9, src)
-        c.emit(0x910003EA | (end << 10))       # add x10, sp, #end
-        c.mov(11, 0); c.mov(12, 0)
-        c.cmp_i(9, 0)
-        c.branch(L + 'pos', 'cond', GE)
-        c.emit(0xCB0003E0 | (9 << 16) | 9)     # neg x9, x9 (unsigned magnitude; MIN stays 2^63)
-        c.mov(12, 1)
-        c.mark(L + 'pos')
-        c.mov(13, 10)
-        c.mark(L + 'digit')
-        c.rrr(0x9AC00800, 14, 9, 13)           # udiv x14, x9, x13
-        msub(c, 15, 14, 13, 9)                 # x15 = x9 - x14*10
-        c.immediate(15, 15, 48)
-        c.immediate(10, 10, 1, True)
-        c.emit(0x39000000 | (10 << 5) | 15)    # strb w15, [x10]
-        c.immediate(11, 11, 1)
-        c.mov_r(9, 14)
-        c.branch(L + 'digit', 'nonzero', 9)
-        c.branch(L + 'done', 'zero', 12)
-        c.immediate(10, 10, 1, True); c.mov(15, 45)
-        c.emit(0x39000000 | (10 << 5) | 15); c.immediate(11, 11, 1)
-        c.mark(L + 'done')
-        c.str_(10, ptr); c.str_(11, length)
 
     def write(self, fd):
         """write(fd, x1, x2) until done; EINTR retried; an error exits 1."""
@@ -1420,6 +1340,8 @@ class Compiler:
                 c.cmp(self.src(fn, S[a[1]][0], 9), self.src(fn, S[a[2]][0], 10))
             c.cset(d, cond)
             self.commit(fn, S[a[0]][0], d)
+        elif n == 'EQ' and K[a[1]] == F.TXT:
+            self.text(fn, n, a)
         elif n == 'EQ':
             need(K[a[1]] == K[a[2]] and plain(K[a[1]]), f'{fn.name}: equality of {F.show(K[a[1]])}')
             d = self.dst(fn, S[a[0]][0], 11)
@@ -1496,7 +1418,7 @@ class Compiler:
             else:
                 m = self.src(fn, S[a[0]][1 if K[a[0]] == F.STK else 2], 13)
             c.cmp(i, m); c.branch('fail', 'cond', HS)                          # !Oob
-        elif n in ('LTXT', 'ENC', 'OUT') or (n == 'CAT' and K[a[0]] == F.TXT):
+        elif n in ('LTXT', 'ENC', 'OUT', 'DEC', 'INLINE') or (n in ('CAT', 'EQ', 'LEN') and K[a[1]] == F.TXT):
             self.text(fn, n, a)
         elif n in ('SEQ', 'CAT', 'LEN', 'IDX', 'IDXU', 'RANGE', 'PUSH', 'SETX'):
             self.sequence(fn, k, n, a)
@@ -2225,12 +2147,6 @@ class Compiler:
         self.commit(fn, S[a[0]][0], d)
 
 
-MAIN_FOLD = {
-    'ADD': lambda x, y: x + y, 'SUB': lambda x, y: x - y, 'MUL': lambda x, y: x * y, 'NEG': lambda x: -x,
-    'IDIV': lambda x, y: None if y == 0 else (x - x % abs(y)) // y,
-    'MOD': lambda x, y: None if y == 0 else x % abs(y),
-}
-MAIN_CHECKED = ('ADD', 'SUB', 'MUL', 'NEG')   # main's arithmetic of run-time values (main_arith)
 
 
 def plain(k):

@@ -56,7 +56,7 @@ ARITH = {'ADD', 'SUB', 'MUL', 'IDIV', 'MOD', 'BAND', 'BOR', 'BXOR', 'SHL', 'SHR'
 SUPPORTED = ARITH | {'LINT', 'LBOOL', 'MOVE', 'NEG', 'EQ', 'LT', 'LE', 'NOT', 'JMP', 'JF', 'JT',
                      'CALLF', 'RET', 'FAIL', 'ASN', 'ASU8', 'ASI', 'EVEN', 'POWMOD', 'BITLEN', 'ISQRT',
                      'REC', 'GET', 'CLOS', 'CALL', 'RANGE', 'LEN', 'IDX', 'SEQ', 'CAT', 'PUSH', 'SETX', 'APP',
-                     'LTXT', 'ENC', 'OUT'}
+                     'LTXT', 'ENC', 'OUT', 'DEC', 'INLINE'}
 ENC_DEC, ENC_BOOLTEXT = 1, 4     # compiler/axc_registry.py REPS: the enc forms with a native realization
 ALLOCATING = {'REC', 'CLOS', 'RANGE', 'SEQ', 'CAT', 'PUSH', 'SETX'}
 
@@ -278,6 +278,8 @@ def reads(name, a):
         return [(a[1], None), (a[2], None)]
     if name == 'ENC':
         return [(a[2], None)]
+    if name == 'DEC':
+        return [(a[2], TXT)]
     if name == 'OUT':
         return [(a[0], TXT)]
     if name == 'PUSH':
@@ -690,13 +692,13 @@ class Analysis:
                 pass
             elif n in ('LINT', 'LEN', 'IDX', 'APP') or n in ARITH or n in ('NEG', 'ASN', 'ASU8', 'ASI', 'POWMOD', 'BITLEN', 'ISQRT'):
                 out = I
-                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
+                if final and n == 'LEN' and kind(a[1]) not in (RNG, SEQK, STK, TAB, TXT):
                     return fail(f'len of {show(kind(a[1]))} at {at}')
                 if final and n == 'IDX' and kind(a[1]) not in (RNG, SEQK, STK, TAB):
                     return fail(f'indexing {show(kind(a[1]))} at {at}')
             elif n in ('LBOOL', 'EQ', 'LT', 'LE', 'NOT', 'EVEN'):
                 out = B
-                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B)):
+                if final and n == 'EQ' and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (I, B, TXT)):
                     return fail(f'== on {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
             elif n == 'MOVE':
                 out = kind(a[1])
@@ -710,8 +712,12 @@ class Analysis:
                 out = TXT if TXT in ks else BOT if not ks else STK
                 if final and not (kind(a[1]) == kind(a[2]) and kind(a[1]) in (STK, TXT)):
                     return fail(f'++ of {show(kind(a[1]))} and {show(kind(a[2]))} at {at}')
-            elif n == 'LTXT':
+            elif n in ('LTXT', 'INLINE'):
                 out = TXT
+            elif n == 'DEC':
+                out = I
+                if final and a[1] != ENC_DEC:
+                    return fail(f'dec form {a[1]} at {at}')
             elif n == 'ENC':
                 out = TXT
                 if final and (a[1], kind(a[2])) not in ((ENC_DEC, I), (ENC_BOOLTEXT, B)):
