@@ -3225,10 +3225,13 @@
         {
           "id": "docs.006",
           "title": "Release notes",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Release notes for main since 2026-12-01, grouped by date and area, each line linked to its merged pull request; kept by adding a line per merge.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/docs/RELEASE_NOTES.md"
+          ]
         },
         {
           "id": "docs.007",
