@@ -4,7 +4,7 @@
 
 **Computational freedom for AI. Bound by physics, not convention.**
 
-[Official website](https://exonoms.com/) · [Language reference](docs/AXIOM_Language_Manual_v0_5.md) · [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) · [Development roadmap](https://exonoms.com/roadmap/) · [Development setup](docs/DEVELOPMENT_SETUP.md)
+[Official website](https://exonoms.com/) · [Language reference](docs/AXIOM_Language_Manual_v0_5.md) · [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) · [Writing guide for AI models](docs/AI_GUIDE.md) · [AI tool server (MCP)](tools/mcp/README.md) · [Development roadmap](https://exonoms.com/roadmap/) · [Development setup](docs/DEVELOPMENT_SETUP.md)
 
 > **New identity — 8 December 2026.** EXONOMS is the continuation of AXIOM, not a new project or fork. The language, architecture, development history and computational semantics remain unchanged. EXONOMS is now the project name; EAM (EXONOMS Adaptive Mathematics) is the new name for AAM. EXONOMS Core, EXONOMS UI and EXONOMS Web describe capabilities of the same product. Existing repository names, commands, file extensions, namespaces and source identifiers may still say AXIOM or AAM; retain them where required by current tooling and migrate them alongside substantive development, not through a disruptive global rename.
 

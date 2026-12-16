@@ -1,0 +1,10 @@
+# Failures are values in the type, not exceptions. "need p !F" fails with !F when p is false.
+# Handle a failure with a failure arm "!F -> ..." in a match on the call that can fail.
+withdraw(balance:N, amount:N) : N = need amount <= balance !Overdraft; balance - amount
+show(r:N) = enc(Dec, r)
+main =
+  >Out show(withdraw(10, 3)) ++ "\n";
+  left = withdraw(10, 30) ? !Overdraft -> 0 | v -> v;
+  >Out show(left) ++ "\n"
+#> 7
+#> 0

@@ -1,0 +1,7 @@
+# Input: @In.line reads one line (!Empty when input has ended). dec(Dec, t) parses
+# an integer (!Parse when it is not one). Each failure can get its own answer.
+main =
+  n = dec(Dec, @In.line) ? !Parse -> 0 | !Empty -> 0 | v -> v;
+  >Out enc(Dec, n * 2) ++ "\n"
+#< 21
+#> 42

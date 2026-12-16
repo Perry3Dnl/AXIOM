@@ -1,0 +1,7 @@
+# Records: {field: value}. A type alias names a record type. Fields are read with ".".
+Point = {x:I, y:I}
+shift(p:Point, dx:I) : Point = {x: p.x + dx, y: p.y}
+main =
+  p = shift({x: 1, y: 2}, 5);
+  >Out enc(Dec, p.x) ++ "," ++ enc(Dec, p.y) ++ "\n"
+#> 6,2

@@ -1,0 +1,6 @@
+# Match: subject ? arm | arm. Arms are tried top-down and must cover every value.
+# A variable arm (m) binds the value; "_" matches anything.
+sign(n:I) = n < 0 ? true -> "negative" | false -> (n ? 0 -> "zero" | _ -> "positive")
+main =
+  >Out sign(-5) ++ " " ++ sign(0) ++ " " ++ sign(9) ++ "\n"
+#> negative zero positive
