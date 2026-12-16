@@ -49,6 +49,17 @@ place; text-literal match arms; `enc`/`dec` with Dec, Utf8 and BoolText; `@In.li
 (`tools/mcp/axiom_mcp.axc`) uses. A program that uses something else is refused with a
 message and a line:column (for example a function value stored in a name).
 
+**Modules in axs.** A program's header lines (`stats => axiom.stats#pin`) are compiled by axs too:
+it reads each module from a module root and compiles it with the program, and modules they name in
+turn. The roots are `--path=DIR` input lines given before the source path, then the first
+`compiler/modules` folder in the program's folder or above it
+(`printf -- '--path=DIR\nprog.axc\nprog\n' | ./axs1`). A module's definitions are renamed with the
+chain of aliases that reached it, so `stats.mean_of` in the program and `mean_of` in the module are
+the same definition, and private helpers of different modules never meet. The program keeps its
+byte positions, so messages point at the right line; a message inside a module names the module
+(`axiom.text: line 3:66: ...`). The pins, exports and contracts stay the shared checker's job until
+stage 4. The test framework (`axiom.test`, `tools/test`, [TESTING.md](../../../docs/TESTING.md)) uses this.
+
 **Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
 a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
 are the same bytes, and the native axs writes the same executable as the engine-run axs for every test
@@ -95,6 +106,7 @@ printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
 chmod +x axs1
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
 printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
+printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
 python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
 ```
 

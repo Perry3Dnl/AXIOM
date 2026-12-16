@@ -1,0 +1,23 @@
+# Tests for axiom.polynomial, written in AXIOM: closed-form sums and moments against plain loops.
+t => axiom.test#fffa9012b3381fdb >Out
+p => axiom.polynomial#0afa71d92d007474
+
+# P(x) for coefficients in ascending order, term by term with explicit powers.
+pow(x:I, k:N) : I = k ? 0 -> 1 | m -> x * pow(x, m - 1)
+at(cs:Seq[I], x:I) : I = sum([cs[k] * pow(x, k) | k <- 0..len(cs) - 1])
+plainsum(cs:Seq[I], start:I, count:N) : I = sum([at(cs, start + j) | j <- 0..count - 1])
+moments(xs:Seq[I], origin:I, degree:N) : Seq[I] = [sum([xs[j] * pow(origin + j, k) | j <- 0..len(xs) - 1]) | k <- 0..degree]
+
+cs() = [1, 0, 1]
+cubic() = [0 - 4, 3, 0, 2]
+xs() = [2, 5, 0 - 7, 1]
+
+main = t.report("axiom.polynomial", [
+  t.eq_int("sum of x^2 + 1 for x = 3..7", p.polynomial_sum(cs(), 3, 5), 140),
+  t.eq_int("quadratic sum agrees with a plain loop", p.polynomial_sum(cs(), 0 - 6, 20), plainsum(cs(), 0 - 6, 20)),
+  t.eq_int("cubic() sum agrees with a plain loop", p.polynomial_sum(cubic(), 0 - 3, 11), plainsum(cubic(), 0 - 3, 11)),
+  t.eq_int("fewer terms than coefficients", p.polynomial_sum(cubic(), 5, 2), plainsum(cubic(), 5, 2)),
+  t.eq_int("an empty range sums to 0", p.polynomial_sum(cubic(), 5, 0), 0),
+  t.eq_ints("moments up to degree 3", p.polynomial_moments(xs(), 1, 3), moments(xs(), 1, 3)),
+  t.eq_ints("update_moments matches recomputing", p.update_moments(p.polynomial_moments(xs(), 1, 3), 3, 4),
+            moments([2, 5, 0 - 3, 1], 1, 3))])

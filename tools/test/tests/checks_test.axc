@@ -1,0 +1,12 @@
+# Every kind of check in axiom.test, all passing.
+t => axiom.test#fffa9012b3381fdb >Out
+sq(n:I) : I = n * n
+main = t.report("checks", [
+  t.eq_int("square of 7", sq(7), 49),
+  t.eq_int("negative", 0 - sq(3), 0 - 9),
+  t.eq_text("join", "a" ++ "b", "ab"),
+  t.eq_ints("squares", [sq(k) | k <- 1..4], [1, 4, 9, 16]),
+  t.eq_texts("list of text", ["x", "y"], ["x", "y"]),
+  t.is_true("10 is even", even(10)),
+  t.is_false("3 is even", even(3)),
+  t.eq_bool("3 < 4", 3 < 4, true)])

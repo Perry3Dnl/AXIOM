@@ -5,7 +5,8 @@
 # calls), every byte decided here. No Python, C, assembler, linker or libc turns source into machine
 # code. Plan and status: core/native/self/README.md.
 #
-# Input (two lines on standard input): the source path, then the output path.
+# Input (lines on standard input): the source path, then the output path. Module roots, if any, come
+# first as "--path=DIR" lines (section "modules" below).
 #   printf 'prog.axc\nprog.elf\n' | axiom-host axs.axiom      (the engine runs axs)
 #   printf 'prog.axc\nprog.elf\n' | ./axs.elf                  (axs compiled by itself)
 # The executable is written with >File[path] bytes; mark it executable (chmod +x) to run it.
@@ -48,7 +49,7 @@ findi(xs:Seq[I], v:I) : I = (h = [k | k <- 0..len(xs) - 1, xs[k] == v]; len(h) =
 # v the integer value or the symbol code (one byte c, two bytes a*256+b; the arrow '→' is '->').
 at(bs:Seq[U8], j:N) : N = j < len(bs) ? true -> bs[j] | false -> 0
 isdig(b:N) = b >= 48 and b <= 57
-isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 1
 isalnum(b:N) = isdig(b) or isalpha(b)
 isws(b:N) = b == 32 or b == 9 or b == 10 or b == 13
 skipline(bs:Seq[U8], j:N) : N = until(i -> i >= len(bs) or at(bs, i) == 10, i -> i + 1, j, len(bs) + 1)
@@ -528,20 +529,22 @@ effs(d:N, c, q:N) : N =
 # One definition or type alias: {kind 0 definition / 1 alias, name token, np parameters, entry label,
 # code, p, l}.
 def_(c, p:N, l:N) =
-  isupper(c, p) and issym(c, p + 1, 61) ? true ->
-    {kind: 1, name: p, np: 0, entry: l, code: [], p: typ(len(c.ts) + 1, c, p + 2), l: l} | false ->
-  (isvar(c, p) ? false -> {kind: 0, name: p, np: 0, entry: l, code: [op(30, p, 6)], p: eofi(c), l: l} | true ->
-  (ps = (issym(c, p + 1, 40) ? true -> params(len(c.ts) + 1, c, p + 2, [], []) | false -> {p: p + 1, sc: [], chk: []});
+  # an exported definition (a module's public part) compiles like any other: skip `export`
+  q0 = (iskw(c, p, "export") and isname(c, p + 1) ? true -> p + 1 | false -> p);
+  isupper(c, q0) and issym(c, q0 + 1, 61) ? true ->
+    {kind: 1, name: q0, np: 0, entry: l, code: [], p: typ(len(c.ts) + 1, c, q0 + 2), l: l} | false ->
+  (isvar(c, q0) ? false -> {kind: 0, name: q0, np: 0, entry: l, code: [op(30, q0, 6)], p: eofi(c), l: l} | true ->
+  (ps = (issym(c, q0 + 1, 40) ? true -> params(len(c.ts) + 1, c, q0 + 2, [], []) | false -> {p: q0 + 1, sc: [], chk: []});
    q = effs(len(c.ts) + 1, c, ps.p);
-   ann = issym(c, q, 58) and isname(c, q + 1);
+   ann = issym(c, q, 58) and (isname(c, q + 1) or issym(c, q + 1, 123));
    bq = (ann ? true -> typ(len(c.ts) + 1, c, q + 1) | false -> q);
    rc = (ann and bq == q + 2 and iskw(c, q + 1, "N") ? true -> [op(23, 0, 0)] | false ->
          (ann and bq == q + 2 and iskw(c, q + 1, "U8") ? true -> [op(24, 0, 0)] | false -> []));
    eq = effs(len(c.ts) + 1, c, bq);
-   issym(c, eq, 61) ? false -> {kind: 0, name: p, np: 0, entry: l, code: ps.chk ++ [op(30, eq, 8)], p: eofi(c), l: l} | true ->
+   issym(c, eq, 61) ? false -> {kind: 0, name: q0, np: 0, entry: l, code: ps.chk ++ [op(30, eq, 8)], p: eofi(c), l: l} | true ->
    (b = body(16 * len(c.ts) + 64, c, ps.sc, eq + 1, l + 1);
     np = len(ps.sc); ns = nslots(np, b.code);
-    {kind: 0, name: p, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
+    {kind: 0, name: q0, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
      p: b.p, l: b.l})))
 defs(c) =
   d0 = {kind: 1, name: 0, np: 0, entry: 0, code: [op(19, 0, 0)], p: 0, l: 0};
@@ -1561,6 +1564,119 @@ webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds,
 
 isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
 
+# ============================================================== modules
+# A program names the modules it uses with header lines at its top (modules v2):
+#   alias => full.name#pin
+# axs reads each module's source from a module root and compiles it together with the program. The
+# roots are the "--path=DIR" input lines given before the source path, in order, then the first
+# compiler/modules folder found in the program's folder or above it. full.name a.b.c is the file a/b/c.axc in a root.
+# Names: a module's definitions get the module's prefix, the chain of aliases that reached it joined
+# by byte 1 (a name byte that no source may contain). In the program, `stats.mean_of` becomes
+# stats<1>mean_of, which is the name the module's own `mean_of` gets; private helpers of different
+# modules never meet. The program's rewrite keeps every length, so messages keep their positions.
+# The pins, exports and contracts are the shared checker's (compiler/axc.py runs before axs, see
+# compile-checked.sh); axs does not recompute module identities (stage 4 of README.md).
+Hd = {ok:B, i:N, nx:N, s:N, e:N, alias:Seq[U8], name:Seq[U8]}
+Ed = {s:N, e:N, rep:Seq[U8]}
+Seg = {s:N, name:Text}
+Ex = {bs:Seq[U8], segs:Seq[Seg], err:Text}
+adj(c, i:N) = i ? 0 -> false | m -> tk(c, i).s == tk(c, m - 1).e
+# After the full name a.b.c starting at name token i: the index of the token after it.
+fullend(c, i:N) : N =
+  until(j -> not (issym(c, j, 46) and adj(c, j) and isname(c, j + 1) and adj(c, j + 1)), j -> j + 2, i + 1, len(c.ts) + 1)
+ishdr(c, i:N) =
+  isname(c, i) and issym(c, i + 1, 61) and issym(c, i + 2, 62) and adj(c, i + 2) and isname(c, i + 3) and
+  (j = fullend(c, i + 3); j > i + 4 and at(c.bs, tk(c, (j - 1) as N).e) == 35)
+nexttok(c, pos:N) : N = until(j -> tk(c, j).k == 0 or tk(c, j).s >= pos, j -> j + 1, 0, len(c.ts) + 1)
+hdrat(c, i:N) : Hd =
+  t = tk(c, i); e = skipline(c.bs, t.s); ok = ishdr(c, i);
+  {ok: ok, i: i, nx: nexttok(c, e), s: t.s, e: e, alias: word(c, i),
+   name: (ok ? true -> slice(c.bs, tk(c, i + 3).s, tk(c, (fullend(c, i + 3) - 1) as N).e) | false -> [])}
+# The header lines at the top of a source, in order.
+hdrs(c) : Seq[Hd] =
+  hs = grow(hs -> not lastt(hs).ok, hs -> hdrat(c, lastt(hs).nx), [{ok: true, i: 0, nx: 0, s: 0, e: 0, alias: [], name: []}], len(c.ts) + 1);
+  [h | h <- slice(hs, 1, len(hs)), h.ok]
+linestart(bs:Seq[U8], s:N) = s == 0 or at(bs, s - 1) == 10
+islower(b:N) = b >= 97 and b <= 122
+# Definitions at the start of a line after the headers (`export` skipped), lowercase names only:
+# type names are not compiled (the checker proves types), so they need no prefix.
+topdefs(c, h0:N) : Seq[Seq[U8]] =
+  [word(c, j) | i <- h0..len(c.ts) - 1, isname(c, i), linestart(c.bs, tk(c, i).s),
+                j <- [(iskw(c, i, "export") ? true -> i + 1 | false -> i)], isname(c, j), islower(at(c.bs, tk(c, j).s))]
+hasw(ws:Seq[Seq[U8]], w:Seq[U8]) = len([x | x <- ws, x == w]) > 0
+alpre(als:Seq[Hd], w:Seq[U8]) = [h.name | h <- als, h.alias == w]
+spaces(n:N) = [(32 as U8) | k <- 0..n - 1]
+# One token's rewrite (none or one): alias.name becomes the module's prefixed name; in a module, a use of its own definition gets the module's prefix (not a
+# field after '.', not a field name before ':' in a record).
+edit(c, i:N, pre:Seq[U8], als:Seq[Hd], own:Seq[Seq[U8]]) : Seq[Ed] =
+  t = tk(c, i); w = word(c, i);
+  afterdot = (i ? 0 -> false | m -> issym(c, m - 1, 46));
+  isname(c, i) ? false -> [] | true ->
+  (p = alpre(als, w);
+   not afterdot and len(p) > 0 and issym(c, i + 1, 46) and adj(c, i + 1) and isname(c, i + 2) and adj(c, i + 2) ?
+     true -> [{s: t.s, e: tk(c, i + 2).e, rep: p[0] ++ [(1 as U8)] ++ word(c, i + 2)}] | false ->
+   (fieldname = issym(c, i + 1, 58) and (i ? 0 -> false | m -> issym(c, m - 1, 123) or issym(c, m - 1, 44));
+    len(pre) > 0 and not afterdot and not fieldname and hasw(own, w) ? true -> [{s: t.s, e: t.e, rep: pre ++ [(1 as U8)] ++ w}] | false -> []))
+apply(bs:Seq[U8], eds:Seq[Ed]) =
+  r = fold({at: 0, out: slice(bs, 0, 0)}, eds, (s, ed) -> {at: ed.e, out: s.out ++ slice(bs, s.at, ed.s) ++ ed.rep});
+  r.out ++ slice(bs, r.at, len(bs))
+# The module file of full name n in root, or "" (each level is looked up in its folder's listing).
+haspart(dir:Text, nm:Text) = len([f | f <- @Dir[dir], f == nm or f == nm ++ "/"]) > 0
+modstep(s, nm:Text) = s.ok ? false -> s | true -> (haspart(s.p, nm) ? true -> {p: s.p ++ "/" ++ nm, ok: true} | false -> {p: s.p, ok: false})
+dotparts(n:Seq[U8]) =
+  ds = [i | i <- 0..len(n) - 1, n[i] == 46];
+  st = [0] ++ [i + 1 | i <- ds]; en = ds ++ [len(n)];
+  [dec(Utf8, slice(n, st[k], en[k])) | k <- 0..len(st) - 1]
+modin(root:Text, n:Seq[U8]) : Text =
+  ps = dotparts(n);
+  r = fold({p: root, ok: true}, [k | k <- 0..len(ps) - 1], (s, k) -> modstep(s, (k + 1 == len(ps) ? true -> ps[k] ++ ".axc" | false -> ps[k])));
+  r.ok ? true -> r.p | false -> ""
+findmod(roots:Seq[Text], n:Seq[U8]) : Text = (hits = [p | r <- roots, p <- [modin(r, n)], len(p) > 0]; len(hits) < 1 ? true -> "" | false -> hits[0])
+# The first compiler/modules folder in dir or above it (16 levels), or none.
+uproot(dir:Text) : Seq[Text] =
+  r2 = until(s -> s.k >= 16 or s.ok, s -> (found = haspart(s.p, "compiler") and haspart(s.p ++ "/compiler", "modules");
+                                          found ? true -> {k: s.k, p: s.p, ok: true} | false -> {k: s.k + 1, p: s.p ++ "/..", ok: false}),
+             {k: 0, p: dir, ok: false}, 17);
+  r2.ok ? true -> [r2.p ++ "/compiler/modules"] | false -> []
+dirof(src:Text) : Text =
+  b = bytes(src); sl = [i | i <- 0..len(b) - 1, b[i] == 47];
+  len(sl) < 1 ? true -> "." | false -> (sl[len(sl) - 1] ? 0 -> "/" | k -> dec(Utf8, slice(b, 0, k)))
+# The input lines before the source path: module roots, one "--path=DIR" line each (at most 64).
+Opts = {paths:Seq[Text], src:Text}
+readopts(d:N, paths:Seq[Text]) : Opts =
+  l = @In.line; b = bytes(l);
+  d ? 0 -> {paths: paths, src: l} | m ->
+  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, paths ++ [dec(Utf8, slice(b, 7, len(b)))]) | false -> {paths: paths, src: l})
+# One source and, after it, every module it names (each preceded by a newline), with segments.
+expand(d:N, roots:Seq[Text], label:Text, raw:Seq[U8], pre:Seq[U8]) : Ex =
+  d ? 0 -> {bs: [], segs: [], err: label ++ ": modules nested more than 16 deep"} | m ->
+  (c = {bs: raw, ts: lex(raw)};
+   one = [i | i <- 0..len(raw) - 1, raw[i] == 1];
+   len(one) > 0 ? true -> {bs: [], segs: [], err: label ++ ": " ++ where(raw, one[0]) ++ ": unexpected character"} | false ->
+   (hs = hdrs(c);
+    als = [{ok: h.ok, i: h.i, nx: h.nx, s: h.s, e: h.e, alias: h.alias, name: (len(pre) > 0 ? true -> pre ++ [(1 as U8)] ++ h.alias | false -> h.alias)} | h <- hs];
+    h0 = (len(hs) < 1 ? true -> 0 | false -> lastt(hs).nx);
+    own = (len(pre) > 0 ? true -> topdefs(c, h0) | false -> []);
+    eds = [{s: h.s, e: h.e, rep: spaces((h.e - h.s) as N)} | h <- hs] ++ [x | i <- h0..len(c.ts) - 1, x <- edit(c, i, pre, als, own)];
+    text = apply(raw, eds);
+    fold({bs: text, segs: [{s: 0, name: label}], err: ""}, [k | k <- 0..len(hs) - 1], (r, k) ->
+      (len(r.err) > 0 ? true -> r | false ->
+       (h = hs[k]; path = findmod(roots, h.name);
+        len(path) < 1 ? true -> {bs: [], segs: [], err: label ++ ": " ++ where(raw, h.s) ++ ": module " ++ dec(Utf8, h.name) ++ " not found in " ++ roottext(roots)} | false ->
+        (sub = expand(m - 1, roots, dec(Utf8, h.name), enc(Utf8, @File[path]), als[k].name);
+         len(sub.err) > 0 ? true -> sub | false ->
+         {bs: r.bs ++ [(10 as U8)] ++ sub.bs, segs: r.segs ++ [{s: len(r.bs) + 1 + g.s, name: g.name} | g <- sub.segs], err: ""}))))))
+roottext(roots:Seq[Text]) = len(roots) < 1 ? true -> "(no module root: give --path=DIR)" | false -> fold("", roots, (a, r) -> a ++ (len(a) > 0 ? true -> ", " | false -> "") ++ r)
+# The program with its modules. A program without header lines is used as it is.
+withmods(paths:Seq[Text], src:Text, raw:Seq[U8]) : Ex =
+  c = {bs: raw, ts: lex(raw)};
+  len(hdrs(c)) < 1 ? true -> {bs: raw, segs: [{s: 0, name: src}], err: ""} | false ->
+  expand(17, paths ++ uproot(dirof(src)), src, raw, [])
+# Where position s of the combined source is: its source's name and line:column.
+segwhere(bs:Seq[U8], segs:Seq[Seg], s:N) : Text =
+  g = fold(segs[0], segs, (a, x) -> x.s <= s ? true -> x | false -> a);
+  g.name ++ ": " ++ where(slice(bs, g.s, len(bs)), (s - g.s) as N)
+
 # ============================================================== errors
 message(m:I) =
   m ? 1 -> "unexpected character" | 2 -> "expected an expression"
@@ -1603,16 +1719,19 @@ compile(bs:Seq[U8], wasm:B) =
   {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri) | false -> image(c, code, mainlab[0], nlab, ri))}
 
 main =
-  src = @In.line;
+  o = readopts(64, []);
+  src = o.src;
   dst = @In.line;
-  bs = enc(Utf8, @File[src] ++ "\n" ++ prelude());
+  x = withmods(o.paths, src, enc(Utf8, @File[src]));
+  len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
+  (bs = x.bs ++ enc(Utf8, "\n" ++ prelude());
   db = bytes(dst);
   r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"));
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
-     >Out src ++ ": " ++ where(bs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
+     >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (>File[dst] r.out;
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
-   0)
+   0))

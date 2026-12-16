@@ -136,6 +136,8 @@ Exact algebra adds four native-tested modules: `axiom.combinatorics` (closed-for
 
 Variable-length mixed-radix reconstruction and certified residue arithmetic are native-tested EAM capabilities; [contracts and evidence](docs/EAM_RESIDUE_SYSTEMS.md). Compiler-wide selection and unrestricted bound propagation remain research.
 
+Tests of AXIOM code are written in AXIOM: a test program names `axiom.test` and reports its checks, and the runner `tools/test/axiom_test.axc` (itself AXIOM, compiled by the self-hosted compiler) checks, compiles and runs test programs as ARM64 executables or WebAssembly. [Testing](docs/TESTING.md).
+
 ## Development roadmap
 
 The checked-in [objective registry](docs/development-roadmap.json) records 357 objectives in 31 groups at the current snapshot:

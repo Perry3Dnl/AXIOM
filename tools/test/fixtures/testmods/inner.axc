@@ -1,0 +1,6 @@
+# Fixture for tools/test/tests/modules_test.axc: a module with a private helper named like the
+# helpers of the program and of testmods.outer, and a record with a field named like a definition.
+export Pair = {helper:I, total:I}
+helper(x:I) : I = x + 1000
+export add(a:I, b:I) : I = helper(a) + b - 1000
+export pair(a:I, b:I) : Pair = {helper: helper(a), total: add(a, b)}

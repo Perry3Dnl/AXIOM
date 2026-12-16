@@ -1,5 +1,61 @@
 # Testing AXIOM with AXIOM
 
+## Tests written in AXIOM: axiom.test and axiom-test
+
+AXIOM code is tested by AXIOM code, compiled to native code. Nothing in the framework or its runner
+is Python or C; the one Python step left is the shared checker (`compiler/axc.py`, AGENTS.md rule 3),
+which the runner calls before compiling, until axs checks programs itself (stage 4 of
+`core/native/self/README.md`).
+
+A test is an ordinary program. It names the module `axiom.test`, lists checks and reports them:
+
+```text
+t => axiom.test#fffa9012b3381fdb >Out
+s => axiom.structured#8a483a3571eef7ea
+
+main = t.report("axiom.structured", [
+  t.eq_ints("matrix_product 2x3 by 3x2", s.matrix_product([1, 2, 3, 4, 5, 6], [1, 0, 0, 1, 1, 1], 2, 3, 2), [4, 5, 10, 11]),
+  t.eq_int("1 + 2", 1 + 2, 3),
+  t.is_true("10 is even", even(10))])
+```
+
+Checks (each makes a record `Check = {name, ok, got, want}`): `is_true`, `is_false`, `eq_int`, `eq_bool`,
+`eq_text`, `eq_ints`, `eq_texts`. `report(suite, checks)` prints `PASS name` or `FAIL name` with what
+it got and expected, then `suite: P passed, F failed`, and ends with the failure `!Failed` (exit
+code 1) when a check failed. Get the current header with `python3 compiler/axc.py --interface axiom.test`.
+
+A test can also say what the whole program must do, with comment lines (the format of
+`docs/ai/examples`): `#< line` is a line of its input, `#> line` a line of its expected output
+(then the output must be exactly those lines), `#exit N` its exit code (default 0). That tests
+programs that read input, that must fail (`#exit 1`), or the report itself
+(`tools/test/tests/report_fails_test.axc`).
+
+### Running tests
+
+    sh tools/test/build.sh                                   # axs1 and the runner, both native
+    tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom
+    tools/test/build/axiom-test --wasm compiler/tests/axiom  # the same tests as WebAssembly
+
+On x86-64, run the runner with `qemu-aarch64` in front; it runs axs and the tests under qemu too.
+A folder means every `*_test.axc` file in it and below it; a file is run whatever its name. For each
+program the runner (`tools/test/axiom_test.axc`, an AXIOM program built by axs) checks it with the
+shared checker, compiles it with axs (an ARM64 executable, or WebAssembly with `--wasm`, run by
+`node web/wasm/run.mjs`), runs it under a time limit (`--timeout=S`, default 60) and judges the exit
+code and output. It prints one line per program, the program's own output when it fails, and a
+summary, and exits 1 if anything failed. Options: `--root=DIR` (the repository, default the current
+folder), `--axs=PATH`, `--path=DIR` (another module root, for the checker and axs), `--verbose`.
+
+Where tests live: `tools/test/tests` (the framework's own tests, with fixture modules in
+`tools/test/fixtures`) and `compiler/tests/axiom` (tests of the `axiom.*` modules). Expected values
+come from plain definitions written out in the test, never from the module's own helpers
+(verification rule: generator and verifier share no helpers). CI: `.github/workflows/axiom-test.yml`.
+
+What a test can use is what axs compiles (`core/native/self/README.md`): integers within 63 bits,
+records, sequences, text, files and input, modules. Not yet: rationals, big integers, failure arms
+(so a test cannot catch a failure in-process; give it its own program with `#exit 1`), `sort`.
+
+## The engine runner (transitional)
+
     make -C tools/check fast      # or: full
 
 The runner, `tools/check/check.axc`, is an AXIOM program. It reads `tools/check/manifest.txt` and

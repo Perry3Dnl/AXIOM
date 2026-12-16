@@ -1,0 +1,150 @@
+# axiom-test: the AXIOM test runner, written in AXIOM (docs/TESTING.md, "Tests written in AXIOM").
+#
+#   tools/test/build/axiom-test [options] PATH...
+#
+# Every PATH is a test program (.axc) or a folder; a folder means every file ending in _test.axc in
+# it and below it. For each program the runner
+#   1. checks it with the shared checker (compiler/axc.py: AGENTS.md rule 3, until axs checks itself),
+#   2. compiles it with axs, the AXIOM compiler written in AXIOM, to a native Linux ARM64 executable
+#      (or a WebAssembly module with --wasm),
+#   3. runs it under a time limit with the input from its "#< " lines, and
+#   4. judges it: the exit code must be the one its "#exit N" line names (0 when none), and when the
+#      program has "#> " lines its output must be exactly those lines.
+# A program that uses axiom.test prints PASS/FAIL per check and exits 1 when one fails, so it needs
+# no "#> " lines. The runner prints one line per program (with its own PASS/FAIL lines when it
+# fails) and a summary, and ends with !Failed, exit code 1, if anything failed.
+#
+# Options:
+#   --root=DIR     the repository (default: the current folder); the checker, axs and the module
+#                  root compiler/modules are found there
+#   --axs=PATH     the axs executable (default ROOT/tools/test/build/axs1)
+#   --path=DIR     another module root, for the checker and axs (repeatable)
+#   --wasm         compile to WebAssembly and run with node ROOT/web/wasm/run.mjs
+#   --timeout=S    seconds each program may run (default 60)
+#   --verbose      print every program's output, not only of those that fail
+# On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
+#
+# Written for the subset axs compiles: text is handled as bytes (Seq[N]).
+
+# ============================================================== bytes
+tb(t:Text) = enc(Utf8, t)
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+isws(c:N) = c == 32 or c == 10 or c == 13 or c == 9
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+after(bs:Seq[N], n:N) = slice(bs, (n < len(bs) ? true -> n | false -> len(bs)), len(bs))
+nlpos(bs:Seq[N]) = [i | i <- 0..len(bs) - 1, bs[i] == 10]
+# The lines of bs without their ends (a last line without an end counts too).
+lines(bs:Seq[N]) =
+  ends = nlpos(bs) ++ [len(bs)];
+  starts = [0] ++ [e + 1 | e <- nlpos(bs)];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] < ends[k] or ends[k] < len(bs)]
+trimend(bs:Seq[N]) =
+  ks = [i + 1 | i <- 0..len(bs) - 1, not isws(bs[i])];
+  slice(bs, 0, (len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1]))
+dv(c:N) : N = c >= 48 and c <= 57 ? true -> c - 48 | false -> 0
+digitsval(bs:Seq[N]) : N = fold(0, bs, (a, c) -> a * 10 + dv(c))
+alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
+indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
+
+# ============================================================== options
+Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text]}
+opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
+optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
+isopt(a:Text) = startsw(tb(a), tb("--"))
+
+# ============================================================== processes
+P = {exit:I, out:Seq[N], err:Seq[N]}
+sh(args:Seq[Text], input:Text) : P =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: tb(r.out), err: tb(r.err)}
+arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+rp(cfg:Cfg, rel:Text) = cfg.root ++ "/" ++ rel
+
+# ============================================================== finding test programs
+# Every file ending in _test.axc in dir and below it (folders up to d levels deep), sorted.
+found(d:N, dir:Text) : Seq[Text] =
+  d ? 0 -> [] | m ->
+  [f | e <- @Dir[dir], f <- (endsw(tb(e), [47]) ? true -> found(m - 1, dir ++ "/" ++ txt(slice(tb(e), 0, len(tb(e)) - 1)))
+                                               | false -> (endsw(tb(e), tb("_test.axc")) ? true -> [dir ++ "/" ++ e] | false -> []))]
+isdir(p:Text) = sh(["test", "-d", p], "").exit == 0
+expandpath(p:Text) : Seq[Text] =
+  q = (endsw(tb(p), [47]) and len(tb(p)) > 1 ? true -> txt(slice(tb(p), 0, len(tb(p)) - 1)) | false -> p);
+  isdir(q) ? true -> found(32, q) | false -> [p]
+
+# ============================================================== one test program
+# What the program's comment lines ask for: its input, its expected output and exit code.
+Want = {input:Seq[N], out:Seq[N], hasout:B, exit:I}
+wantof(src:Seq[N]) : Want =
+  ls = lines(src);
+  ins = [x | l <- ls, startsw(l, tb("#<")), x <- after(l, 3) ++ [10]];
+  outs = [l | l <- ls, startsw(l, tb("#>"))];
+  ex = [after(l, 6) | l <- ls, startsw(l, tb("#exit "))];
+  {input: ins, out: [x | l <- outs, x <- after(l, 3) ++ [10]], hasout: len(outs) > 0,
+   exit: (len(ex) < 1 ? true -> 0 | false -> (alldigits(trimend(ex[0])) ? true -> digitsval(trimend(ex[0])) | false -> 0 - 1))}
+# A result: passed or not, the number of PASS / FAIL lines the program printed, and what to show.
+Res = {ok:B, checks:N, failed:N, show:Seq[N]}
+fail(why:Text, detail:Seq[N]) : Res = {ok: false, checks: 0, failed: 0, show: tb("  " ++ why) ++ [10] ++ indent(trimend(detail))}
+counted(out:Seq[N], p:Text) = len([l | l <- lines(out), startsw(l, tb(p))])
+# The first line where the output differs from the expected output.
+firstdiff(got:Seq[N], want:Seq[N]) : Seq[N] =
+  g = lines(got); w = lines(want);
+  n = (len(g) < len(w) ? true -> len(g) | false -> len(w));
+  ds = [i | i <- 0..n - 1, g[i] != w[i]];
+  len(ds) > 0 ? true -> tb("line " ++ enc(Dec, ds[0] + 1) ++ ": got \"") ++ g[ds[0]] ++ tb("\", expected \"") ++ w[ds[0]] ++ tb("\"")
+              | false -> tb("got " ++ enc(Dec, len(g)) ++ " lines, expected " ++ enc(Dec, len(w)))
+meaning(e:I) : Text =
+  e == 1 ? true -> " (an AXIOM failure reached main)" | false ->
+  (e == 3 ? true -> " (beyond this native realization: 63-bit integers, stack or memory)" | false ->
+  (e == 124 ? true -> " (time limit)" | false -> (e == 127 ? true -> " (could not start)" | false -> (e < 0 ? true -> " (signal)" | false -> ""))))
+judge(cfg:Cfg, w:Want, r:P) : Res =
+  checks = counted(r.out, "PASS ") + counted(r.out, "FAIL ");
+  failed = counted(r.out, "FAIL ");
+  outok = not w.hasout or r.out == w.out;
+  r.exit == w.exit and outok ? true -> {ok: true, checks: checks, failed: failed, show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
+  {ok: false, checks: checks, failed: failed,
+   show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
+         (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
+pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
+runone(cfg:Cfg, k:N, src:Text) : Res =
+  w = wantof(tb(@File[src]));
+  base = cfg.work ++ "/t" ++ enc(Dec, k);
+  exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
+  c = sh(["python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
+  c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
+  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
+   a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->
+   (x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
+    r = sh(["timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input));
+    x != 0 ? true -> fail("could not mark it executable", []) | false -> judge(cfg, w, r)))
+
+# ============================================================== main
+Tally = {files:N, failed:N, checks:N}
+step(cfg:Cfg, s:Tally, src:Text) : Tally =
+  r = runone(cfg, s.files, src);
+  >Out (r.ok ? true -> "PASS " | false -> "FAIL ") ++ src ++
+       (r.checks > 0 ? true -> "  (" ++ enc(Dec, r.checks) ++ " checks" ++ (r.failed > 0 ? true -> ", " ++ enc(Dec, r.failed) ++ " failed" ++ (r.ok ? true -> " as expected" | false -> "") | false -> "") ++ ")" | false -> "") ++ "\n" ++ txt(r.show);
+  {files: s.files + 1, failed: s.failed + (r.ok ? true -> 0 | false -> 1), checks: s.checks + r.checks}
+
+main =
+  args = program_args();
+  root = optone(args, "--root=", ".");
+  uname = sh(["uname", "-m"], "");
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  secs = optone(args, "--timeout=", "60");
+  need alldigits(tb(secs)) !Usage;
+  cfg = {root: root, axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
+         paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
+         secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
+         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
+         files: [f | a <- args, not isopt(a), f <- expandpath(a)]};
+  >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] PATH...\n");
+  need len(cfg.files) > 0 !Usage;
+  s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));
+  rm = sh(["rm", "-rf", cfg.work], "");
+  >Out "axiom-test: " ++ enc(Dec, s.files - s.failed) ++ " of " ++ enc(Dec, s.files) ++ " programs passed, " ++ enc(Dec, s.checks) ++ " checks" ++
+       (cfg.wasm ? true -> " (WebAssembly)" | false -> " (native ARM64)") ++ "\n";
+  need s.failed == 0 and rm.exit == 0 !Failed;
+  >Out ""
