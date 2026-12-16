@@ -11,7 +11,7 @@ user or developer can now do, and the link. Group lines by area, not by author.
 
 - File management: `make_dir`, `remove_file`, `remove_dir` and `rename` (atomic move), and
   `@Bytes[path]` to read binary files byte for byte, on the engine, in ARM64 executables and in
-  WebAssembly ([#216](https://github.com/Perry3Dnl/AXIOM/pull/216)).
+  WebAssembly ([#218](https://github.com/Perry3Dnl/AXIOM/pull/218)).
 
 - Files: one written contract for `@File`/`>File` (`docs/FILES.md`). Executables from the
   self-hosted compiler now refuse an empty path or a path with a NUL inside (before, `a\0b` wrote
