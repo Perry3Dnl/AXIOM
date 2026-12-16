@@ -113,6 +113,15 @@ class ExactDependencyReuse(unittest.TestCase):
             f.emit_exact('MUL', 3, 0, 1)
             self.assertEqual(f.ins[-1], ('MUL', (3, 0, 1)), barrier)
 
+    def test_truncate_forgets_removed_definitions(self):
+        from axc import FnCode
+        f = FnCode(2)
+        mark = len(f.ins)
+        f.emit_exact('MUL', 2, 0, 1)
+        f.truncate(mark)
+        f.emit_exact('MUL', 3, 0, 1)
+        self.assertEqual(f.ins, [('MUL', (3, 0, 1))])
+
     def test_actual_compiler_reuses_product(self):
         import subprocess
         import tempfile
