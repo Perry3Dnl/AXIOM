@@ -43,7 +43,7 @@ check_witness(bs:Seq[N], want:Seq[N]) =
 # CRLF is accepted too, but CR within an expression is not.
 without_cr(bs:Seq[N]) : Seq[N] =
   len(bs) == 0 ? true -> bs | false ->
-  (bs[len(bs)-1] == 13 ? true -> slice(bs,0,len(bs)-1) | false -> bs)
+  (bs[(len(bs)-1) as N] == 13 ? true -> slice(bs,0,(len(bs)-1) as N) | false -> bs)
 witness_lines(bs:Seq[N]) =
   breaks = [i | i <- 0..len(bs)-1, bs[i] == 10];
   starts = [0] ++ [i+1 | i <- breaks];
