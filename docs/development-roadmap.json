@@ -2489,10 +2489,15 @@
         {
           "id": "files.002",
           "title": "Directory operations",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Folder listing @Dir[path] (sorted UTF-8 names, folders with /, !Io/!Parse) on the engine (opcode 86), axs ARM64 executables (getdents64) and WebAssembly under node, compared case by case in test_axs.py, with record/replay. Creating, renaming and removing folders, and Windows listing, remain.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/core/native/self/test_axs.py",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+          ]
         },
         {
           "id": "files.003",

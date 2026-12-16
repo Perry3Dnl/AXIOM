@@ -7,12 +7,16 @@ requests, not new claims. Roadmap: `docs/development-roadmap.json` (published on
 How to add an entry: after a pull request merges, add one line under its date range with what a
 user or developer can now do, and the link. Group lines by area, not by author.
 
-## 2026-12-16: files
+## 2026-12-16: files and folders
 
 - Files: one written contract for `@File`/`>File` (`docs/FILES.md`). Executables from the
   self-hosted compiler now refuse an empty path or a path with a NUL inside (before, `a\0b` wrote
   the file `a`) and remove the temporary file when a replacement fails, like the engine; the
   WebAssembly host replaces files atomically too ([#215](https://github.com/Perry3Dnl/AXIOM/pull/215)).
+- Folders: `@Dir[path]` lists a folder's names, sorted, folders ending in `/`, on the engine, in
+  ARM64 executables and in WebAssembly. Fixed on the way: an empty text literal `""` in programs
+  built by the self-hosted compiler pointed at the next literal, so `"" ++ "q"` gave `"qq"`
+  ([#215](https://github.com/Perry3Dnl/AXIOM/pull/215)).
 
 ## 2026-12-14 to 2026-12-15: native-only execution begins
 
