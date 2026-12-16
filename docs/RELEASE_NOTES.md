@@ -14,8 +14,16 @@ user or developer can now do, and the link. Group lines by area, not by author.
   `tools/mcp/axiom_mcp.py` is an MCP tool server: an AI checks a program, runs it as native code
   (no interpreter fallback), asks what can be written at a position and gets a module's pinned
   header line ([#216](https://github.com/Perry3Dnl/AXIOM/pull/216)).
+- Processes: AXIOM programs can start other programs with `run_process(path, args, input)` and read
+  their own command-line arguments with `program_args()` (ARM64 executables from axs;
+  `docs/PROCESSES.md`). The MCP tool server is now written in AXIOM (`tools/mcp/axiom_mcp.axc`) and
+  the Python server is removed ([#219](https://github.com/Perry3Dnl/AXIOM/pull/219)).
 
 ## 2026-12-16: files and folders
+
+- File management: `make_dir`, `remove_file`, `remove_dir` and `rename` (atomic move), and
+  `@Bytes[path]` to read binary files byte for byte, on the engine, in ARM64 executables and in
+  WebAssembly ([#218](https://github.com/Perry3Dnl/AXIOM/pull/218)).
 
 - Files: one written contract for `@File`/`>File` (`docs/FILES.md`). Executables from the
   self-hosted compiler now refuse an empty path or a path with a NUL inside (before, `a\0b` wrote

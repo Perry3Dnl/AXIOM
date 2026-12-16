@@ -12,6 +12,8 @@
 //                                    -1 when there is none; the bytes wait for take
 //   axiom.take(address)              copy those bytes to the module's memory
 //   axiom.save(path, length, data, length)  write a whole file; 0 when written
+//   axiom.fileop(op, a, length, b, length)  1 make folder a, 2 remove file a, 3 remove empty
+//                                    folder a, 4 rename a to b; 0 when done
 
 export class AxiomExit extends Error {
   constructor(code) { super(`exit ${code}`); this.code = code; }
@@ -33,7 +35,8 @@ export function noDevice(id, a, b) {
 // read(path) a file's bytes or null, save(path, bytes) true when written, list(path) a folder's
 // entries [{name: bytes, dir: true when a folder}] or null. Paths are UTF-8 text.
 // This one has none of them; run.mjs gives node's standard input and files.
-export const noFiles = { line: () => null, read: () => null, save: () => false, list: () => null };
+// op(code, a, b) does make_dir (1), remove_file (2), remove_dir (3) or rename (4), true when done.
+export const noFiles = { line: () => null, read: () => null, save: () => false, list: () => null, op: () => false };
 
 // Folder entries as linux_dirent64 records (inode and offset 0, record length, type 4 for a folder
 // or 8, the name, a NUL, padded to 8 bytes): the bytes the prelude of axs reads (docs/FILES.md).
@@ -86,6 +89,9 @@ export async function loadAxiom(bytes, write, device = noDevice, files = noFiles
       take(address) { at(address, waiting.length).set(waiting); waiting = new Uint8Array(0); },
       save(path, length, data, dlength) {
         return files.save(text.decode(at(path, length)), at(data, dlength).slice()) ? 0 : 1;
+      },
+      fileop(op, a, alength, b, blength) {
+        return (files.op ?? noFiles.op)(op, text.decode(at(a, alength)), text.decode(at(b, blength))) ? 0 : 1;
       },
     },
   };

@@ -2489,14 +2489,15 @@
         {
           "id": "files.002",
           "title": "Directory operations",
-          "status": "implemented",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "Folder listing @Dir[path] (sorted UTF-8 names, folders with /, !Io/!Parse) on the engine (opcode 86), axs ARM64 executables (getdents64) and WebAssembly under node, compared case by case in test_axs.py, with record/replay. Creating, renaming and removing folders, and Windows listing, remain.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/docs/FILES.md",
-            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/core/native/self/test_axs.py",
-            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+            "Folder listing @Dir[path] and management calls make_dir, remove_file, remove_dir, rename (one system call each, >File) on the engine (opcodes 86, 87, with record/replay), axs ARM64 executables and WebAssembly under node; every success and failure case compared across the three in test_axs.py with folder checks after each run. Windows console host: not yet (!Deny).",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/core/native/self/test_axs.py",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215",
+            "https://github.com/Perry3Dnl/AXIOM/pull/218"
           ]
         },
         {
@@ -2510,10 +2511,14 @@
         {
           "id": "files.004",
           "title": "Import and export",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "@Bytes[path] reads any file as its bytes on engine, ARM64 and Wasm, so formats can be imported and exported in AXIOM itself (with >File bytes); format modules (CSV first) next.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/218"
+          ]
         },
         {
           "id": "files.005",
@@ -3224,7 +3229,7 @@
             "Model writing guide docs/AI_GUIDE.md with 15 examples (docs/ai/examples) run natively by tools/mcp/axiom_mcp.py --self-check; MCP stdio server (dual-era 2026-07-28 / initialize) tested locally with the official Python SDK client; ARM64 CI run passed.",
             "https://github.com/Perry3Dnl/AXIOM/pull/216",
             "https://github.com/Perry3Dnl/AXIOM/actions/runs/49738242499",
-            "2026-12-16: the server is rewritten in AXIOM (tools/mcp/axiom_mcp.axc, compiled by axs); the Python server is removed. Its --self-check (AXIOM) runs every example and 14 protocol requests."
+            "2026-12-16: the server is rewritten in AXIOM (tools/mcp/axiom_mcp.axc, compiled by axs); the Python server is removed. Its --self-check (AXIOM) runs every example and 14 protocol requests (PR 219, run https://github.com/Perry3Dnl/AXIOM/actions/runs/49743807798)."
           ]
         },
         {
@@ -3234,7 +3239,10 @@
           "acceptance": "An AXIOM program starts an operating-system program with arguments and input and gets its exit code and output, and reads its own command-line arguments; checked effects; native realization; explicit refusal elsewhere.",
           "dependencies": [],
           "evidence": [
-            "run_process (effect @Proc) and program_args (effect @Env), docs/PROCESSES.md; axs ARM64: memfd_create, clone, execve, wait4; engine answers !Deny, WebAssembly refuses at compile time. core/native/self/test_axs.py proc-* cases pass locally under qemu-aarch64; CI run pending."
+            "run_process (effect @Proc) and program_args (effect @Env), docs/PROCESSES.md; axs ARM64: memfd_create, clone, execve, wait4; engine answers !Deny, WebAssembly refuses at compile time. core/native/self/test_axs.py proc-* cases pass (opcodes 89 PROC, 90 ARGS); self-hosting and AI tool server CI passed at 57a3cba.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/219",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49743807523",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49743807798"
           ]
         }
       ]
