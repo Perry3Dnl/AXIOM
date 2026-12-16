@@ -107,9 +107,13 @@ cls(t:Text) = t ? "a" -> 1 | "bb" -> 2 | _ -> 3
 
 # Files that must not exist after a targeted program ran (natively and as WebAssembly), and files
 # whose contents must be exactly these bytes.
-ABSENT = {'file-nul-path': ['a'], 'file-failed-replace': ['..tmp'], 'file-replace': ['keep.txt.tmp']}
-KEPT = {'file-failed-replace': {'keep.txt': b'old'}, 'file-replace': {'keep.txt': b'new'}}
-SCRATCH = ['out.txt', 'keep.txt', 'a', 'raw.bin']
+ABSENT = {'file-nul-path': ['a'], 'file-failed-replace': ['..tmp'], 'file-replace': ['keep.txt.tmp'],
+          'fs-manage': ['t'], 'fs-rename-replaces': ['r1'], 'fs-nul-path': ['t'], 'fs-make-no-parent': ['nope']}
+KEPT = {'file-failed-replace': {'keep.txt': b'old'}, 'file-replace': {'keep.txt': b'new'},
+        'fs-rename-replaces': {'r2': b'one'}, 'fs-remove-folder-as-file': {'dirt/a': b''},
+        'fs-remove-full-folder': {'dirt/a': b''}, 'fs-remove-file-as-folder': {'dirt/a': b''},
+        'bytes-copy': {'keep.txt': bytes([0, 1, 254])}}
+SCRATCH = ['out.txt', 'keep.txt', 'a', 'raw.bin', 'r1', 'r2', 't']
 
 
 # (name, main body, expected native outcome: 0 ok, 1 failure, 3 beyond, 'reject', or None = as the
@@ -171,6 +175,23 @@ TARGETED = [
     ('dir-nul-path', '>Out "a\\n"; p = dec(Utf8, [100 as U8, 0 as U8]); >Out enc(Dec, len(@Dir[p]))', 1),
     # An empty text literal is its own empty text (axs once pointed it at the next literal's data).
     ('empty-literal', '>Out ("" ++ "q") ++ "|" ++ fold("", ["x", "yy"], (a, n) -> a ++ n ++ ",") ++ "|" ++ enc(Dec, len("")) ++ "\\n"', 0),
+    # Managing files and folders (docs/FILES.md): make_dir, remove_file, remove_dir, rename.
+    ('fs-manage', 'make_dir("t"); make_dir("t/u"); >File["t/x"] "hi"; rename("t/x", "t/y"); >Out fold("", @Dir["t"], (a, n) -> a ++ n ++ ",") ++ @File["t/y"] ++ "\\n"; remove_file("t/y"); remove_dir("t/u"); remove_dir("t"); make_dir("t"); remove_dir("t"); >Out "done\\n"', 0),
+    ('fs-make-existing', '>Out "a\\n"; make_dir("dirt"); >Out "never\\n"', 1),
+    ('fs-make-no-parent', '>Out "a\\n"; make_dir("nope/t"); >Out "never\\n"', 1),
+    ('fs-remove-missing', '>Out "a\\n"; remove_file("nope"); >Out "never\\n"', 1),
+    ('fs-remove-folder-as-file', '>Out "a\\n"; remove_file("dirt/sub"); >Out "never\\n"', 1),
+    ('fs-remove-full-folder', '>Out "a\\n"; remove_dir("dirt"); >Out "never\\n"', 1),
+    ('fs-remove-file-as-folder', '>Out "a\\n"; remove_dir("dirt/a"); >Out "never\\n"', 1),
+    ('fs-rename-replaces', '>File["r1"] "one"; >File["r2"] "two"; rename("r1", "r2"); >Out @File["r2"] ++ "\\n"; >Out @File["r1"]', 1),
+    ('fs-rename-missing', '>Out "a\\n"; rename("nope", "r2"); >Out "never\\n"', 1),
+    ('fs-nul-path', '>Out "a\\n"; make_dir(dec(Utf8, [116 as U8, 0 as U8])); >Out "never\\n"', 1),
+    # Binary files (docs/FILES.md): @Bytes reads a file's bytes as they are.
+    ('bytes-read', '>File["raw.bin"] [104 as U8, 0 as U8, 255 as U8, 10 as U8]; bs = @Bytes["raw.bin"]; >Out enc(Dec, len(bs)) ++ ":" ++ fold("", bs, (a, b) -> a ++ enc(Dec, b) ++ ",") ++ "\\n"', 0),
+    ('bytes-of-text', '>File["out.txt"] "h\u00e9"; >Out enc(Dec, len(@Bytes["out.txt"])) ++ " " ++ enc(Dec, len(@Bytes["dirt/a"])) ++ "\\n"', 0),
+    ('bytes-copy', '>File["raw.bin"] [0 as U8, 1 as U8, 254 as U8]; >File["keep.txt"] @Bytes["raw.bin"]; >Out "ok\\n"', 0),
+    ('bytes-missing', '>Out "a\\n"; >Out enc(Dec, len(@Bytes["nope"]))', 1),
+    ('bytes-of-folder', '>Out "a\\n"; >Out enc(Dec, len(@Bytes["dirt"]))', 1),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
     ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
 ]
@@ -388,6 +409,8 @@ def main():
 
     def scratch():
         for f in SCRATCH:
+            if (work / f).is_dir():
+                shutil.rmtree(work / f)
             (work / f).unlink(missing_ok=True)
 
     def files_left(name, label):
@@ -396,6 +419,8 @@ def main():
         if name in ABSENT or name in KEPT:
             check(f'{name} ({label} files)', not left and not wrong, f'left behind {left}, wrong contents {wrong}')
         for f in ABSENT.get(name, []):
+            if (work / f).is_dir():
+                shutil.rmtree(work / f)
             (work / f).unlink(missing_ok=True)
 
     def web(name, s, r, expect, stdin=b''):

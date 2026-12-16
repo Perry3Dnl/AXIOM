@@ -83,6 +83,13 @@ static int rec_dlist(void *c, const char *path, unsigned char **bytes, size_t *n
     fputc(' ',t->out); put_hex(t,r==1?*bytes:NULL,r==1?*n:0); end_line(t);
     return r;
 }
+static int rec_fop(void *c, unsigned op, const char *a, const char *b) {
+    AxTrace *t=c; int r = t->real.file_op ? t->real.file_op(t->real.context,op,a,b) : -1;
+    if (r<0) r=-1; else if (r>1) r=1;
+    fprintf(t->out,"fop %d %u ",r,op); put_hex(t,(const unsigned char*)a,strlen(a));
+    fputc(' ',t->out); put_hex(t,(const unsigned char*)b,strlen(b)); end_line(t);
+    return r;
+}
 static int rec_sbeg(void *c, size_t *w, size_t *h) {
     AxTrace *t=c; int ok=t->real.screen_begin && t->real.screen_begin(t->real.context,w,h) ? 1 : 0;
     fprintf(t->out,"sbeg %d %zu %zu",ok,ok?*w:0,ok?*h:0); end_line(t);
@@ -356,6 +363,15 @@ static int rep_dlist(void *c, const char *path, unsigned char **bytes, size_t *n
     if (r!=1) return strcmp(t->tok[3],"-") ? (diverge(t,"F_TRACE_FORMAT","a failed folder listing has names"),-1) : r;
     return parse_hex(t,t->tok[3],bytes,n) ? 1 : -1;   /* the recorded names; the disk is not read */
 }
+static int rep_fop(void *c, unsigned op, const char *a, const char *b) {
+    AxTrace *t=c; int r; char want[16];
+    snprintf(want,sizeof want,"%u",op);
+    if (!next_event(t,"fop",5) || !parse_status(t,t->tok[1],-1,&r)) return -1;
+    if (strcmp(t->tok[2],want)) { diverge(t,"F_REPLAY_DIVERGED","file operation differs from the recording"); return -1; }
+    if (!same_bytes(t,t->tok[3],(const unsigned char*)a,strlen(a),"file path differs from the recording")
+        || !same_bytes(t,t->tok[4],(const unsigned char*)b,strlen(b),"file path differs from the recording")) return -1;
+    return r;   /* the recorded answer; the disk is not touched */
+}
 static int rep_sbeg(void *c, size_t *w, size_t *h) {
     AxTrace *t=c; int ok;
     if (!next_event(t,"sbeg",4) || !parse_status(t,t->tok[1],0,&ok)) return 0;
@@ -566,13 +582,13 @@ AxHost ax_trace_host(AxTrace *t) {
     memset(&h,0,sizeof h);
     h.context=t;
     if (t->replay) { h.write_text=rep_out; h.entropy=rep_rnd; h.screen_begin=rep_sbeg; h.screen_read=rep_sread;
-                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.read_file=rep_fread; h.list_dir=rep_dlist; h.offers=rep_offers; h.clock_ms=rep_clk;
+                     h.screen_end=rep_send; h.read_line=rep_line; h.read_secret=rep_secret; h.write_file=rep_file; h.read_file=rep_fread; h.list_dir=rep_dlist; h.file_op=rep_fop; h.offers=rep_offers; h.clock_ms=rep_clk;
                      h.mb_open=rep_mbo; h.mb_send=rep_mbs; h.mb_recv=rep_mbr;
                      h.dh_open=rep_dho; h.dh_send=rep_dhs; h.dh_recv=rep_dhr; h.dh_close=rep_dhc;
                      h.http=rep_http; h.tcp_open=rep_tco; h.tcp_send=rep_tcs; h.tcp_recv=rep_tcr; h.tcp_close=rep_tcc;
                      h.serve=rep_dsv; h.answer=rep_dan; }
     else { h.write_text=rec_out; h.entropy=rec_rnd; h.screen_begin=rec_sbeg; h.screen_read=rec_sread;
-           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.read_file=rec_fread; h.list_dir=rec_dlist; h.offers=rec_offers; h.clock_ms=rec_clk;
+           h.screen_end=rec_send; h.read_line=rec_line; h.read_secret=rec_secret; h.write_file=rec_file; h.read_file=rec_fread; h.list_dir=rec_dlist; h.file_op=rec_fop; h.offers=rec_offers; h.clock_ms=rec_clk;
            h.mb_open=rec_mbo; h.mb_send=rec_mbs; h.mb_recv=rec_mbr;
            h.dh_open=rec_dho; h.dh_send=rec_dhs; h.dh_recv=rec_dhr; h.dh_close=rec_dhc;
            h.http=rec_http; h.tcp_open=rec_tco; h.tcp_send=rec_tcs; h.tcp_recv=rec_tcr; h.tcp_close=rec_tcc;

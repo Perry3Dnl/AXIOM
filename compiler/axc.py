@@ -1326,6 +1326,21 @@ class Compiler:
         F = set(F); E = {'@Net'}
         for a in args: F |= a.F; E |= a.E
         return R(r, result, F, E)
+    def b_fileop(self, e, sc, code, n):
+        """make_dir / remove_file / remove_dir / rename (docs/FILES.md): opcode 87 FOP code a b."""
+        self.need_args(e, n)
+        args = [self.expr(a, sc) for a in e.args]
+        for a in args:
+            if a.t != TEXT: self.err(e.pos, f"{e.fn} expects Text paths, got {show(a.t)}")
+        b = args[1] if n == 2 else args[0]
+        sc.code.emit('FOP', sc.code.reg(), code, args[0].reg, b.reg)
+        F = {'Io', 'Deny'}; E = {'>File'}
+        for a in args: F |= a.F; E |= a.E
+        return R(sc.code.reg(), 'Unit', F, E)
+    def b_make_dir(self, e, sc): return self.b_fileop(e, sc, 1, 1)
+    def b_remove_file(self, e, sc): return self.b_fileop(e, sc, 2, 1)
+    def b_remove_dir(self, e, sc): return self.b_fileop(e, sc, 3, 1)
+    def b_rename(self, e, sc): return self.b_fileop(e, sc, 4, 2)
     def b_run_program(self, e, sc):
         """run_program(path, input, steps, cells) : {out: Text, status: Text, steps: N}.
         Runs the compiled AXIOM program in the file at path, isolated: input is its whole stdin, its
@@ -1935,6 +1950,12 @@ class Compiler:
             if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
             r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
             return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
+        if e.dev == 'Bytes':                    # @Bytes[path]: a whole file's bytes (opcode 88, docs/FILES.md)
+            if len(e.sel) != 1: self.err(e.pos, "@Bytes[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@Bytes[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('BREAD', r, p.reg)
+            return R(r, BYTES, p.F | {'Deny', 'Io'}, p.E | {'@File'})
         if e.dev == 'Dir':                      # @Dir[path]: the sorted names in a folder (opcode 86, docs/FILES.md)
             if len(e.sel) != 1: self.err(e.pos, "@Dir[path] takes one path")
             p = self.expr(e.sel[0], sc)
