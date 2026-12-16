@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:8: 'f' exported twice
+#exit 1
+export f(x:N) : N = x
+export f(x:N) : N = x
+main = 1

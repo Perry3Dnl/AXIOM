@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: expected ']', found 'end of file'
+#exit 1
+main = @File["a"

@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:18: artifact requires a full lowercase SHA-256 digest
+#exit 1
+artifact "a.bin" "00"
+main = 1

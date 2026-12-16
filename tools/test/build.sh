@@ -17,4 +17,8 @@ chmod +x "$out/axs1"
 python3 "$root/compiler/axc.py" "$root/tools/test/axiom_test.axc" -o "$out/axiom-test.axiom"
 printf '%s\n%s\n' "$root/tools/test/axiom_test.axc" "$out/axiom-test" | $run "$out/axs1" >/dev/null
 chmod +x "$out/axiom-test"
-echo "built $out/axiom-test"
+# axcheck, the checker written in AXIOM (self-hosting stage 4), for checker cases (axiom-test --checker).
+python3 "$root/compiler/axc.py" "$root/core/native/self/axcheck.axc" -o "$out/axcheck.axiom"
+printf '%s\n%s\n' "$root/core/native/self/axcheck.axc" "$out/axcheck" | $run "$out/axs1" >/dev/null
+chmod +x "$out/axcheck"
+echo "built $out/axiom-test and $out/axcheck"

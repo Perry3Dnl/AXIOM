@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:11: '#abc123' touches the name before it, so it reads as a module pin; pins belong only at the end of a header line (alias => full.name#pin). For a comment, put a space before '#'
+#exit 1
+f(x:N) = x#abc123
+main = f(1)

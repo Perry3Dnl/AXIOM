@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:6: module axiom.stats is named twice in the header
+#exit 1
+s => axiom.stats#45fc4585c10e206f
+t => axiom.stats#45fc4585c10e206f
+main = 1

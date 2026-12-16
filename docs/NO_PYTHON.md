@@ -1,0 +1,74 @@
+# Taking Python out of AXIOM
+
+Owner direction (Perry, 2026-12-16): "i dont like using other languages so lets get that out our
+project again". Earlier (2026-12-03): everything native AXIOM, no Python or C compiler in the
+toolchain. This file is the inventory and the order of work. Roadmap: bootstrap.003 (checker
+parity) and bootstrap.007 (removal of obsolete bootstrap dependencies), issue #168.
+
+Rules for every slice: a Python file is deleted only when AXIOM does its job, with evidence (tests
+run and passing), never by dropping the check it performed. No "Python for now" stopgaps in new
+work. Python that stays until its replacement lands is migration debt, listed here.
+
+## What is left (2026-12-16, main at c3e26f6)
+
+194 Python files, 41,700 lines (the repository has 12,100 lines of AXIOM).
+
+| Group | Files | Lines | What it is | Replaced by |
+|---|---:|---:|---|---|
+| A1 checker and bytecode | 8 | 4,365 | `compiler/axc.py`, `axc_parse`, `axc_modules`, `axc_registry`, `axc_native_objects`, `axc1`, `axrepresentation`, `lincert_verify` | axcheck, the checker written in AXIOM (stage 4) |
+| A2 native code generator | 12 | 8,252 | `compiler/axfacts.py`, `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py`, … | axs: missing features (big integers, failure arms, sort, …), facts, register allocation (stages 5, 6) |
+| A3 registry generator | 1 | 289 | `tools/gen_registry.py` | an AXIOM program |
+| B target emitters | 33 | 8,399 | Android (`core/native/android`), Windows PE, x86-64, GPU SPIR-V (`core/gpu`), UI (`ui/axui`, `ui/renderer`, `ui/tools`) | axs back ends (stage 7) |
+| C test runners | 84 | 13,934 | `compiler/tests/*.py`, `conformance/run_conformance.py`, `core/native/*/test_*.py`, UI and physics tests | AXIOM tests (`axiom.test`, `axiom-test`) |
+| D challenges and benchmarks | 43 | 4,774 | `challenges/*/verify.py`, `oracle.py`, `benchmarks/*` drivers | AXIOM tests with AXIOM-written reference solutions; benchmark drivers in AXIOM (`run_process`) |
+| E other tools | 18 | 1,780 | `tools/flow.py`, `evidence.py`, runtime bundles, `axiom_adapter/tools`, water verify | AXIOM programs, or deleted when unused |
+
+Also Python inside CI: about 120 `python3 …` steps in `.github/workflows`, five with inline
+Python, twelve `pip install` / `unittest` steps. They go with the file they run.
+
+Other languages besides Python, for later and listed so nothing is hidden: the C engine and hosts
+(`axiom_adapter`, 32 files, 8,900 lines; retired at stage 7), a JavaScript runner for WebAssembly
+(`web/wasm/*.mjs`, 556 lines; a browser needs some JavaScript to start a module), Java (19 files,
+Android framework calls Perry allowed for GPS and permissions), and the comparison programs of the
+language benchmark (Rust, Go, …), which are the subject of that benchmark, not toolchain.
+
+## Order (worst offender first)
+
+Everything a program goes through passes `compiler/axc.py` first: the tool server, the test
+runner, every build script. So the checker comes first.
+
+1. **axcheck: the checker in AXIOM** (stage 4). Lexer, parser to a tree, names and arity, domains
+   (U8 ⊂ N ⊂ I ⊂ Q, B, Text, Seq, records), failures and effects with signature checks, linear facts
+   (Fourier–Motzkin, integer rows), `need`, index and division proofs, recursion measures, match
+   coverage, modules with pins and exports. Built by axs, run natively. Parity is measured by an AXIOM
+   program on the conformance cases and every `.axc` in the repository: same accept or refuse, same
+   message. Slices: 4a parse and names, 4b domains, 4c failures and effects, 4d facts, 4e recursion
+   and matches, 4f modules and pins. When parity holds, axcheck becomes the gate in
+   `compile-checked.sh`, the tool server and `axiom-test`, and `axc.py` stops being called.
+2. **Bootstrap without Python.** Today `axc.py` turns `axs.axc` into engine bytecode once, and the C
+   engine runs it to write `axs1`. Replaced by a checked-in or released `axs` seed executable whose
+   output is verified by the fixed point (seed → axs1 → axs2, byte-identical).
+3. **Registry generator in AXIOM** (`tools/gen_registry.py`).
+4. **axs native coverage** until `bytecode_native.py` is not needed: big integers and rationals,
+   failure arms, `sort`, `budget`, `enc(Json)`, text indexing, `split`/`join`
+   (core/native/NATIVE_GAPS.md). Then `bytecode_native.py`, `lowering.py`, `axfacts.py` go.
+5. **Test runners → AXIOM tests**, file by file, as their programs run on axs.
+6. **Target emitters as axs back ends**: Android, Windows, x86-64, GPU, UI.
+7. **Challenges and benchmarks**: reference solutions in AXIOM, drivers in AXIOM.
+
+## Progress
+
+| Slice | State | PR |
+|---|---|---|
+| inventory and plan (this file) | done | |
+| 4a: axcheck lexer, parser, header lines; parity tool; checker cases | done: same messages as axc.py on 36 checker cases and 750 fuzzed programs; 0 differ on the repository's 202 programs | |
+
+How to measure (no Python in either tool; `parity` starts axc.py only to compare):
+
+```
+sh tools/test/build.sh && tools/test/build/axiom-test --checker core/native/self/checks
+sh tools/parity/build.sh && tools/parity/build/parity $(git ls-files '*.axc')
+```
+
+`parity` counts each program as same, not checked by axcheck yet (axc.py refuses it for a rule
+axcheck does not have yet) or differ. The second number goes to 0 slice by slice; differ must stay 0.

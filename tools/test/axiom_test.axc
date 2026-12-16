@@ -22,6 +22,10 @@
 #   --wasm         compile to WebAssembly and run with node ROOT/web/wasm/run.mjs
 #   --timeout=S    seconds each program may run (default 60)
 #   --verbose      print every program's output, not only of those that fail
+#   --checker      the programs are checker cases: run axcheck (the checker written in AXIOM) on each
+#                  instead of compiling it, and judge what it prints ("#> " lines, without the leading
+#                  "path: ") and its exit code ("#exit 1" for a program it must refuse)
+#   --axcheck=PATH the axcheck executable (default ROOT/tools/test/build/axcheck)
 # On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
 #
 # Written for the subset axs compiles: text is handled as bytes (Seq[N]).
@@ -49,7 +53,7 @@ alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
 indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
 
 # ============================================================== options
-Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text]}
+Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text}
 opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
 optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
 isopt(a:Text) = startsw(tb(a), tb("--"))
@@ -107,9 +111,15 @@ judge(cfg:Cfg, w:Want, r:P) : Res =
    show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
          (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
 pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
+# A checker case: axcheck's lines, each without the leading "src: ", judged like a program's output.
+unprefix(l:Seq[N], p:Seq[N]) : Seq[N] = startsw(l, p) ? true -> after(l, len(p)) | false -> l
+checkone(cfg:Cfg, w:Want, src:Text) : Res =
+  r = sh(arm(cfg, [cfg.axcheck] ++ pathopts(cfg) ++ [src]), "");
+  judge(cfg, w, {exit: r.exit, out: [x | l <- lines(r.out), x <- unprefix(l, tb(src ++ ": ")) ++ [10]], err: r.err})
 runone(cfg:Cfg, k:N, src:Text) : Res =
   w = wantof(tb(@File[src]));
-  base = cfg.work ++ "/t" ++ enc(Dec, k);
+  cfg.checker ? true -> checkone(cfg, w, src) | false ->
+  (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
   c = sh(["python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
@@ -117,7 +127,7 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
    a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->
    (x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
     r = sh(["timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input));
-    x != 0 ? true -> fail("could not mark it executable", []) | false -> judge(cfg, w, r)))
+    x != 0 ? true -> fail("could not mark it executable", []) | false -> judge(cfg, w, r))))
 
 # ============================================================== main
 Tally = {files:N, failed:N, checks:N}
@@ -139,12 +149,13 @@ main =
          paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
          qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
-         files: [f | a <- args, not isopt(a), f <- expandpath(a)]};
-  >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] PATH...\n");
+         files: [f | a <- args, not isopt(a), f <- expandpath(a)], checker: len([a | a <- args, a == "--checker"]) > 0,
+         axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck")};
+  >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] [--checker] [--axcheck=PATH] PATH...\n");
   need len(cfg.files) > 0 !Usage;
   s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));
   rm = sh(["rm", "-rf", cfg.work], "");
   >Out "axiom-test: " ++ enc(Dec, s.files - s.failed) ++ " of " ++ enc(Dec, s.files) ++ " programs passed, " ++ enc(Dec, s.checks) ++ " checks" ++
-       (cfg.wasm ? true -> " (WebAssembly)" | false -> " (native ARM64)") ++ "\n";
+       (cfg.checker ? true -> " (checker cases, axcheck)" | false -> (cfg.wasm ? true -> " (WebAssembly)" | false -> " (native ARM64)")) ++ "\n";
   need s.failed == 0 and rm.exit == 0 !Failed;
   >Out ""

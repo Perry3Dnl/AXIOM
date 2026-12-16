@@ -67,10 +67,12 @@ program (test_axs.py checks both). From here compiling AXIOM (the part axs cover
 no C: the engine is only needed to build the first `axs1`, or to check that anyone rebuilding from the
 source gets the same bytes. Under qemu on x86-64, axs1 compiles its own 1,040 lines in about 2 seconds.
 
-**Stage 4: the checker in AXIOM.** Domains, failures and effects, linear facts (Fourier–Motzkin),
+**Stage 4: the checker in AXIOM.** In progress: `axcheck.axc` (slice 4a: lexer, parser to a tree,
+header lines, with axc.py's messages; plan and progress in [NO_PYTHON.md](../../../docs/NO_PYTHON.md)). The rest: domains, failures and effects, linear facts (Fourier–Motzkin),
 recursion measures, match coverage, modules with pinned full names. Until then axc.py stays the gate
 in front of axs: a program goes to axs only after axc.py accepts it, and axs adds run-time checks
-where it does not prove something itself (N and U8 parameters, `as`, declared results). Parity test:
+where it does not prove something itself (N and U8 parameters, `as`, declared results). Parity test
+(tools/parity, written in AXIOM):
 axs accepts and refuses the same programs as axc.py on the conformance suite and the test corpus,
 with the same messages. Then axc.py is retired.
 

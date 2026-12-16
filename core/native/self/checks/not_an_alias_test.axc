@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:13: 'perry.stats.mean(…)': only a header alias can be called with a dot, and 'perry' is not one. Outside code is reached through a header line at the top of the file, e.g. 'stats => perry.stats#…', then written as 'stats.mean(…)' (the compiler prints the exact line with its pin)
+#exit 1
+main = perry.stats.mean([1])

@@ -1,0 +1,79 @@
+# parity: does axcheck (the checker written in AXIOM) accept and refuse the same programs as
+# compiler/axc.py, with the same message? (docs/NO_PYTHON.md, self-hosting stage 4.)
+#
+#   tools/parity/build/parity [--root=DIR] [--axcheck=PATH] [--show-ahead] PATH...
+#
+# Every PATH is a program (.axc) or a folder (every .axc in it and below it). For each program both
+# checkers run, and the program counts as
+#   same     both accept it, or both refuse it with the same first line;
+#   ahead    axc.py refuses it for a rule axcheck does not check yet (axcheck accepts it);
+#   differ   anything else: axcheck refuses what axc.py accepts, or refuses with other words.
+# Each differ is printed with both messages. The exit code is 1 (!Differ) when one differs.
+# This tool is transitional: it starts axc.py, and goes away with it once axcheck has parity.
+
+tb(t:Text) = enc(Utf8, t)
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+after(bs:Seq[N], n:N) = slice(bs, (n < len(bs) ? true -> n | false -> len(bs)), len(bs))
+firstline(bs:Seq[N]) : Seq[N] = (e = [i | i <- 0..len(bs) - 1, bs[i] == 10]; len(e) < 1 ? true -> bs | false -> slice(bs, 0, e[0]))
+trimend(bs:Seq[N]) =
+  ks = [i + 1 | i <- 0..len(bs) - 1, not (bs[i] == 32 or bs[i] == 10 or bs[i] == 13 or bs[i] == 9)];
+  slice(bs, 0, (len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1]))
+opt(av:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- av, startsw(tb(a), tb(key))]
+optone(av:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(av, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
+isopt(a:Text) = startsw(tb(a), tb("--"))
+
+P = {exit:I, out:Seq[N], err:Seq[N]}
+sh(av:Seq[Text], input:Text) : P = (r = run_process("/usr/bin/env", av, input); {exit: r.exit, out: tb(r.out), err: tb(r.err)})
+
+# Every .axc file in dir and below it (folders up to d levels deep).
+found(d:N, dir:Text) : Seq[Text] =
+  d ? 0 -> [] | m ->
+  [f | e <- @Dir[dir], f <- (endsw(tb(e), [47]) ? true -> found(m - 1, dir ++ "/" ++ txt(slice(tb(e), 0, len(tb(e)) - 1)))
+                                               | false -> (endsw(tb(e), tb(".axc")) ? true -> [dir ++ "/" ++ e] | false -> []))]
+isdir(p:Text) = sh(["test", "-d", p], "").exit == 0
+expandpath(p:Text) : Seq[Text] =
+  q = (endsw(tb(p), [47]) and len(tb(p)) > 1 ? true -> txt(slice(tb(p), 0, len(tb(p)) - 1)) | false -> p);
+  isdir(q) ? true -> found(32, q) | false -> [p]
+
+Cfg = {root:Text, axcheck:Text, qemu:B, work:Text, ahead:B}
+arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+# A checker's verdict: accepted, or the first line it printed (the error).
+V = {ok:B, msg:Seq[N]}
+pyverdict(cfg:Cfg, src:Text) : V =
+  r = sh(["python3", cfg.root ++ "/compiler/axc.py", src, "-o", cfg.work ++ "/p.axiom"], "");
+  {ok: r.exit == 0, msg: trimend(firstline(r.err ++ r.out))}
+axverdict(cfg:Cfg, src:Text) : V =
+  r = sh(arm(cfg, [cfg.axcheck, src]), "");
+  {ok: r.exit == 0, msg: trimend(firstline(r.out ++ r.err))}
+Tally = {same:N, ahead:N, differ:N}
+step(cfg:Cfg, t:Tally, src:Text) : Tally =
+  a = pyverdict(cfg, src); b = axverdict(cfg, src);
+  same = a.ok == b.ok and (a.ok or a.msg == b.msg);
+  ahead = not same and b.ok and not a.ok;
+  >Out (same ? true -> "" | false ->
+        (ahead ? true -> (cfg.ahead ? true -> "AHEAD  " ++ txt(a.msg) ++ "\n" | false -> "") | false ->
+         "DIFFER " ++ src ++ "\n  axc.py:  " ++ (a.ok ? true -> "accepts" | false -> txt(a.msg)) ++
+         "\n  axcheck: " ++ (b.ok ? true -> "accepts" | false -> txt(b.msg)) ++ "\n"));
+  {same: t.same + (same ? true -> 1 | false -> 0), ahead: t.ahead + (ahead ? true -> 1 | false -> 0),
+   differ: t.differ + (same or ahead ? true -> 0 | false -> 1)}
+
+main =
+  av = program_args();
+  root = optone(av, "--root=", ".");
+  uname = sh(["uname", "-m"], "");
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  cfg = {root: root, axcheck: optone(av, "--axcheck=", root ++ "/tools/parity/build/axcheck"),
+         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)), ahead: len([a | a <- av, a == "--show-ahead"]) > 0};
+  files = [f | a <- av, not isopt(a), f <- expandpath(a)];
+  >Out (len(files) > 0 ? true -> "" | false -> "usage: parity [--root=DIR] [--axcheck=PATH] [--show-ahead] PATH...\n");
+  need len(files) > 0 !Usage;
+  t = fold({same: 0, ahead: 0, differ: 0}, files, (t, f) -> step(cfg, t, f));
+  rm = sh(["rm", "-rf", cfg.work], "");
+  >Out "parity: " ++ enc(Dec, len(files)) ++ " programs: " ++ enc(Dec, t.same) ++ " same, " ++ enc(Dec, t.ahead) ++
+       " not checked by axcheck yet, " ++ enc(Dec, t.differ) ++ " differ\n";
+  need t.differ == 0 and rm.exit == 0 !Differ;
+  >Out ""

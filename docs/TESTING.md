@@ -45,6 +45,11 @@ code and output. It prints one line per program, the program's own output when i
 summary, and exits 1 if anything failed. Options: `--root=DIR` (the repository, default the current
 folder), `--axs=PATH`, `--path=DIR` (another module root, for the checker and axs), `--verbose`.
 
+`--checker` runs checker cases instead (`core/native/self/checks`): each file is a program the checker
+must refuse, run through axcheck, the checker written in AXIOM (`--axcheck=PATH`, default
+`tools/test/build/axcheck`). Its `#> ` lines are the expected messages without the leading
+`path: `, and `#exit 1` says it is refused.
+
 Where tests live: `tools/test/tests` (the framework's own tests, with fixture modules in
 `tools/test/fixtures`) and `compiler/tests/axiom` (tests of the `axiom.*` modules). Expected values
 come from plain definitions written out in the test, never from the module's own helpers
