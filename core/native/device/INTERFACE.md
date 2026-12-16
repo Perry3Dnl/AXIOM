@@ -79,8 +79,8 @@ arrives, the same codes become `!Unsupported`, `!Unavailable` and `!Deny`.
 ### Pointer input (shared rule, agreed on #15)
 
 The platform queues touch actions, navigation keys and lifecycle notifications in publication
-order. Android uses 32 entries, with four reserved for gesture cancellation and lifecycle.
-Normal input uses at most 28 entries. On touch overflow queued events are kept, `ui_lost()`
+order. Android uses 32 entries, with eight reserved for gesture cancellation and lifecycle.
+Normal input uses at most 24 entries. On touch overflow queued events are kept, `ui_lost()`
 is notified after draining, and a cancel closes the active gesture exactly once. New gestures
 wait until the loss is drained. A rejected key stays unhandled by the app so Android retains
 its default action; it also sets the loss flag. Applications must clear any held-key state

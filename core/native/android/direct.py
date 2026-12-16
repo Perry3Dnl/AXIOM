@@ -37,7 +37,7 @@ SHOWN=528                # frame the main thread shows (main thread only)
 HEAD,TAIL,RING=536,544,552   # main publishes HEAD, worker publishes TAIL
 # Ordered platform events: 32 entries {kind,a,b}, ending before this metadata.
 CAP=32
-NORMAL_LIMIT=CAP-4        # reserve cancellation/lifecycle space
+NORMAL_LIMIT=CAP-8        # room for cancel, background teardown and foreground restoration
 POSTS,SECOND=1320,1328
 POINTER,GESTURES,MOVED,SEEN=1336,1344,1352,1360
 ACTIVE,LOST=1368,1376
@@ -316,7 +316,7 @@ def platform(c,uses=frozenset()):
     c.st(0,13,RING); c.st(1,13,RING+8); c.st(2,13,RING+16)
     c.imm(11,11,1); c.imm(10,19,HEAD); stlr(c,11,10)
     c.call("wake_render"); c.mov(0,1); c.leave()
-    c.mark(done); c.mov(0,0); c.leave()
+    c.mark(done); c.call("wake_render"); c.mov(0,0); c.leave()
     c.mark("cancel_pointer"); c.enter(); global_(c); c.ld(9,19,ACTIVE); idle=c.unique()
     c.branch(idle,"zero",9); c.mov(0,0); c.mov(1,0); c.mov(2,3 if TOUCH_EVENTS else 1); c.call("queue_touch")
     c.st(31,19,ACTIVE); c.mark(idle); c.leave()
