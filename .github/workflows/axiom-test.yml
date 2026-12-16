@@ -1,0 +1,27 @@
+name: Tests written in AXIOM
+on:
+  pull_request:
+    paths:
+      - 'tools/test/**'
+      - 'compiler/tests/axiom/**'
+      - 'compiler/modules/**'
+      - 'core/native/self/axs.axc'
+      - 'web/wasm/**'
+      - '.github/workflows/axiom-test.yml'
+permissions:
+  contents: read
+concurrency:
+  group: axiom-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the test runner (bootstraps axs, then axs compiles the runner)
+        run: sh tools/test/build.sh
+      - name: AXIOM tests as native ARM64 executables
+        run: tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom
+      - name: The same tests as WebAssembly
+        run: tools/test/build/axiom-test --wasm --path=tools/test/fixtures tools/test/tests compiler/tests/axiom

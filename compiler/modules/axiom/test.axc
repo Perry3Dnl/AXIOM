@@ -1,0 +1,38 @@
+# axiom.test: tests for AXIOM code, written in AXIOM. A test program names this module in its
+# header, builds a list of checks and reports them:
+#
+#   t => axiom.test#<pin>          (axc.py --interface axiom.test prints the line with the current pin)
+#   main = t.report("sums", [
+#     t.eq_int("1 + 2", 1 + 2, 3),
+#     t.eq_text("greeting", "hi " ++ "you", "hi you"),
+#     t.is_true("10 is even", even(10))])
+#
+# report prints one line per check (PASS name, or FAIL name with what it got and expected), then
+# "suite: P passed, F failed". If any check failed it ends with the failure !Failed, so the program
+# exits with code 1. The runner tools/test/axiom_test.axc compiles and runs test programs natively.
+# Plain text only: a check is a record, a test is a list of them; no annotations, no discovery magic.
+
+export Check = {name:Text, ok:B, got:Text, want:Text}
+
+export is_true(name:Text, cond:B) : Check = {name: name, ok: cond, got: enc(BoolText, cond), want: "true"}
+export is_false(name:Text, cond:B) : Check = {name: name, ok: not cond, got: enc(BoolText, cond), want: "false"}
+export eq_int(name:Text, got:I, want:I) : Check = {name: name, ok: got == want, got: enc(Dec, got), want: enc(Dec, want)}
+export eq_bool(name:Text, got:B, want:B) : Check = {name: name, ok: got == want, got: enc(BoolText, got), want: enc(BoolText, want)}
+export eq_text(name:Text, got:Text, want:Text) : Check = {name: name, ok: got == want, got: quoted(got), want: quoted(want)}
+export eq_ints(name:Text, got:Seq[I], want:Seq[I]) : Check = {name: name, ok: got == want, got: ints(got), want: ints(want)}
+export eq_texts(name:Text, got:Seq[Text], want:Seq[Text]) : Check = {name: name, ok: got == want, got: texts(got), want: texts(want)}
+
+# Prints every check and the summary; any failed check ends the program with !Failed.
+export report(suite:Text, checks:Seq[Check]) : Unit !Io !Failed >Out =
+  failed = len([c | c <- checks, not c.ok]);
+  >Out fold("", checks, (a, c) -> a ++ line(c)) ++ suite ++ ": " ++ enc(Dec, len(checks) - failed) ++ " passed, " ++ enc(Dec, failed) ++ " failed\n";
+  need failed == 0 !Failed;
+  >Out ""
+
+line(c:Check) : Text =
+  c.ok ? true -> "PASS " ++ c.name ++ "\n"
+       | false -> "FAIL " ++ c.name ++ "\n     got:      " ++ c.got ++ "\n     expected: " ++ c.want ++ "\n"
+quoted(t:Text) : Text = "\"" ++ t ++ "\""
+joined(xs:Seq[Text]) : Text = fold("", xs, (a, x) -> a ++ (len(a) > 0 ? true -> ", " | false -> "") ++ x)
+ints(xs:Seq[I]) : Text = "[" ++ joined([enc(Dec, x) | x <- xs]) ++ "]"
+texts(xs:Seq[Text]) : Text = "[" ++ joined([quoted(x) | x <- xs]) ++ "]"

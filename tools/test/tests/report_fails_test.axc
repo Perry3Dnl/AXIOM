@@ -1,0 +1,20 @@
+# A failing check: the report shows what it got and expected, then the program exits with 1.
+# The runner compares the whole output with the lines below, so this tests axiom.test's report.
+t => axiom.test#fffa9012b3381fdb >Out
+main = t.report("report", [
+  t.eq_int("right", 2 + 2, 4),
+  t.eq_int("wrong number", 2 + 2, 5),
+  t.eq_text("wrong text", "ab", "abc"),
+  t.eq_ints("wrong list", [1, 2], [1, 2, 3])])
+#> PASS right
+#> FAIL wrong number
+#>      got:      4
+#>      expected: 5
+#> FAIL wrong text
+#>      got:      "ab"
+#>      expected: "abc"
+#> FAIL wrong list
+#>      got:      [1, 2]
+#>      expected: [1, 2, 3]
+#> report: 1 passed, 3 failed
+#exit 1

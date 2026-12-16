@@ -1,0 +1,5 @@
+# Fixture for tools/test/tests/modules_test.axc: uses testmods.inner and has its own helper.
+inner => testmods.inner#b4b97b1ec782d906
+helper(x:I) : I = x * 10
+export scaled_sum(a:I, b:I) : I = helper(inner.add(a, b))
+export field(a:I) : I = inner.pair(a, 0).helper
