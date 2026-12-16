@@ -86,7 +86,8 @@
     {"code": 81, "name": "DHANSWER", "operands": "rrrrrr", "group": "network", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-yt6ncd", "defs": [0], "observes": "@Net", "emits": ">Net", "fails": true},
     {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]},
     {"code": 84, "name": "RUN", "operands": "rrrrr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-w6c094", "defs": [0], "observes": "@File", "fails": true},
-    {"code": 85, "name": "APP", "operands": "ruL", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0], "fails": true}
+    {"code": 85, "name": "APP", "operands": "ruL", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0], "fails": true},
+    {"code": 86, "name": "DLIST", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ivxa04", "defs": [0], "observes": "@File", "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -172,6 +173,7 @@
     {"form": ">Out", "sig": ">Out text:Text : Unit", "fails": ["Io"], "effects": [">Out"]},
     {"form": "@File[path]", "sig": "@File[path:Text] : Text", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)"},
     {"form": ">File[path]", "sig": ">File[path:Text] text:Text : Unit", "fails": ["Io", "Deny"], "effects": [">File"]},
+    {"form": "@Dir[path]", "sig": "@Dir[path:Text] : Seq[Text]", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "the names in a folder, sorted by their UTF-8 bytes, folders ending in /, without . and .. (docs/FILES.md); !Io missing or not a folder, !Parse a name that is not UTF-8 (provisional opcode 86)"},
     {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)"}
   ],
   "app_calls": [

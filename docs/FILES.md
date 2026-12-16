@@ -1,6 +1,7 @@
 # Files: the semantic contract
 
-This is the contract every target follows for `@File[path]` and `>File[path]` (manual §7). The
+This is the contract every target follows for `@File[path]`, `>File[path]` and `@Dir[path]`
+(manual §7). The
 numbered word files of UI apps (`device_file_*`) have their own contract in
 `core/native/device/INTERFACE.md`.
 
@@ -19,6 +20,22 @@ numbered word files of UI apps (`device_file_*`) have their own contract in
   surrogates, values above U+10FFFF, stray continuation bytes and cut-off sequences are `!Parse`.
   Malformed input is never repaired or partly returned.
 
+## Folders: `@Dir[path]`
+
+- `@Dir[path] : Seq[Text]` is one listing of the folder at `path`, with the effect `@File` (the
+  same authority as reading a file). The path rules above apply.
+- Every name in the folder except `.` and `..`, sorted by its UTF-8 bytes (that is code point
+  order; a name comes before the longer names it starts). A name ends in `/` when the folder entry
+  says it is a folder; a symbolic link is listed as a plain name, never followed.
+- `!Io` when `path` is missing or not a folder, or the listing cannot be read (on axs ARM64: its raw
+  entries need more than 1 MiB, about 25,000 names). `!Deny` when access is refused or the host
+  offers no folders. `!Parse` when a name is not valid UTF-8: such a name is never altered or
+  skipped.
+- Like every observation it is an access attempt: two listings of the same folder are never
+  assumed equal. Record/replay stores the path and the names (trace event `dlist`).
+- Known limit: the folder flag comes from the entry type the system reports (`d_type`); on the rare
+  file systems that report no type, folders are listed without `/`.
+
 ## Writing: `>File[path] value`
 
 - Text is written as UTF-8, Bytes (`Seq[U8]`) as they are. The whole file is replaced.
@@ -34,11 +51,14 @@ numbered word files of UI apps (`device_file_*`) have their own contract in
 
 ## Where it is implemented
 
-| Target | Reading | Writing |
-|---|---|---|
-| Engine console host (`axiom_adapter/console_host.c`, `axiom_vm2.c`) | `read_file` | `write_file`: `path.tmp`, `fsync`, `rename`, `remove` on failure |
-| axs, Linux ARM64 executables (`core/native/self/axs.axc`) | prelude `rt_path`, `rt_fileread`; routine `readfile` | prelude `rt_path`, `rt_filewrite`; routine `writefile`: `openat`, `write`, `fsync`, `close`, `renameat`, `unlinkat` on failure |
-| axs, WebAssembly under node (`web/wasm/run.mjs`) | `read` | `save`: same steps as the console host |
+| Target | Reading | Folders | Writing |
+|---|---|---|---|
+| Engine console host (`axiom_adapter/console_host.c`, `axiom_vm2.c`) | `read_file` | `list_dir` (`readdir`); the engine checks UTF-8 and sorts (opcode 86 `DLIST`) | `write_file`: `path.tmp`, `fsync`, `rename`, `remove` on failure |
+| axs, Linux ARM64 executables (`core/native/self/axs.axc`) | prelude `rt_path`, `rt_fileread`; routine `readfile` | routine `readfile` kind 1: `openat` with `O_DIRECTORY`, `getdents64`; prelude `rt_dirlist` reads the records, sorts (merge sort) and decodes | prelude `rt_path`, `rt_filewrite`; routine `writefile`: `openat`, `write`, `fsync`, `close`, `renameat`, `unlinkat` on failure |
+| axs, WebAssembly under node (`web/wasm/run.mjs`, `axiom-wasm.mjs`) | `read` | `list` (`readdirSync`), handed over as the same `linux_dirent64` records | `save`: same steps as the console host |
+
+Windows: the console host offers no folder listing yet (`@Dir` is `!Deny` there). The browser page
+`web/wasm/run.html` lists its loaded files as the one folder `.`.
 
 ## Evidence
 
@@ -54,6 +74,11 @@ run it also checks the folder: files that must not exist and files that must kee
 | `file-nul-path`, `file-nul-read` | a path with a NUL inside is `!Io`; no file `a` is created |
 | `file-empty-path`, `missing-file` | `!Io` |
 | `file-bad-utf8` | a file holding byte 255 is `!Parse` when read as Text |
+| `dir-list` | files and folders mixed, upper case, a space, a dot, `é`: the same sorted names with `/` on folders |
+| `dir-empty` | an empty folder is the empty list |
+| `dir-many` | 400 names in scrambled order come back sorted |
+| `dir-missing`, `dir-of-file`, `dir-nul-path` | `!Io` |
+| `dir-bad-name` | a folder holding a name with byte 255 is `!Parse` |
 
 Before this contract was written down, axs-built executables wrote `>File["a\0b"]` to the file
 `a`, and left `..tmp` behind after the failed write to `.`; both now match the engine.

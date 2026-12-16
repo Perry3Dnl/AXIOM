@@ -160,6 +160,17 @@ TARGETED = [
     ('file-empty-path', '>Out "a\\n"; >Out @File[""]', 1),
     ('file-failed-replace', '>File["keep.txt"] "old"; >File["."] "x"; >Out "never\\n"', 1),
     ('file-bad-utf8', '>File["raw.bin"] [104 as U8, 255 as U8]; >Out "a\\n"; >Out @File["raw.bin"]', 1),
+    # Folders (docs/FILES.md): @Dir lists names sorted by their bytes, folders with a final /; the
+    # folders are made by make_folders below.
+    ('dir-list', 'ns = @Dir["dirt"]; >Out enc(Dec, len(ns)) ++ " " ++ fold("", ns, (a, n) -> a ++ n ++ ",") ++ "\\n"', 0),
+    ('dir-empty', '>Out enc(Dec, len(@Dir["dirt/sub"])) ++ "\\n"', 0),
+    ('dir-many', 'ns = @Dir["many"]; >Out enc(Dec, len(ns)) ++ " " ++ fold("", ns, (a, n) -> a ++ n ++ ",") ++ "\\n"', 0),
+    ('dir-missing', '>Out "a\\n"; >Out enc(Dec, len(@Dir["nope"]))', 1),
+    ('dir-of-file', '>Out "a\\n"; >Out enc(Dec, len(@Dir["dirt/a"]))', 1),
+    ('dir-bad-name', '>Out "a\\n"; >Out enc(Dec, len(@Dir["badnames"]))', 1),
+    ('dir-nul-path', '>Out "a\\n"; p = dec(Utf8, [100 as U8, 0 as U8]); >Out enc(Dec, len(@Dir[p]))', 1),
+    # An empty text literal is its own empty text (axs once pointed it at the next literal's data).
+    ('empty-literal', '>Out ("" ++ "q") ++ "|" ++ fold("", ["x", "yy"], (a, n) -> a ++ n ++ ",") ++ "|" ++ enc(Dec, len("")) ++ "\\n"', 0),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
     ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
 ]
@@ -335,6 +346,27 @@ def main():
             check('axs as WebAssembly writes axs1 byte for byte', e and (work / 'axs-web.elf').read_bytes() == b[0], emsg.strip())
             w, wmsg = axs(web_axs, HERE / 'axs.axc', work / 'axs-web.wasm')
             check('axs as WebAssembly writes itself (fixed point)', w and (work / 'axs-web.wasm').read_bytes() == wasm_axs.read_bytes(), wmsg.strip())
+
+    def make_folders():
+        d = work / 'dirt'
+        for f in ('b', 'a', 'Ab', '\u00e9', 'a b', 'a.txt'):
+            (d / f).parent.mkdir(exist_ok=True)
+            (d / f).write_bytes(b'')
+        for f in ('sub', 'zz', 'A'):
+            (d / f).mkdir(exist_ok=True)
+        m = work / 'many'
+        m.mkdir(exist_ok=True)
+        for k in range(400):
+            (m / f'n{(k * 7919) % 400:03d}-{"x" * (k % 50)}').write_bytes(b'')
+        b = work / 'badnames'
+        b.mkdir(exist_ok=True)
+        (b / 'ok').write_bytes(b'')
+        try:
+            os.close(os.open(os.fsencode(str(b)) + b'/bad\xff', os.O_CREAT | os.O_WRONLY, 0o644))
+        except OSError as e:
+            print(f'SKIP dir-bad-name setup: {e}')
+
+    make_folders()
 
     def scratch():
         for f in SCRATCH:

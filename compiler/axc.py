@@ -1917,6 +1917,12 @@ class Compiler:
             if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
             r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
             return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
+        if e.dev == 'Dir':                      # @Dir[path]: the sorted names in a folder (opcode 86, docs/FILES.md)
+            if len(e.sel) != 1: self.err(e.pos, "@Dir[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@Dir[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('DLIST', r, p.reg)
+            return R(r, ('Seq', TEXT), p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
         kind = self.device(e.dev, sc, e.pos)
         code = sc.code
         if kind == 'Rnd':
