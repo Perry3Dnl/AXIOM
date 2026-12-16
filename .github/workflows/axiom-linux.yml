@@ -1,13 +1,25 @@
 name: AXIOM Linux verification
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'compiler/axc.py'
+      - 'compiler/tests/test_semantic_intervals.py'
+      - '.github/workflows/axiom-linux.yml'
 permissions:
   contents: read
 concurrency:
   group: axiom-linux-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  exact-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s compiler/tests -p test_semantic_intervals.py
   headless-tests:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

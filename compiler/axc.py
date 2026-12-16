@@ -265,11 +265,45 @@ class FnCode:
     def __init__(self, nparams, name='?'):
         self.nparams, self.nregs, self.ins, self.labels = nparams, nparams, [], {}
         self.name, self.pos, self.offs = name, [], []
+        self.exact_reuse = {}
         self.origins = {}   # ('F', name) / ('E', effect) -> first site in this body (diagnostics only)
     def reg(self): self.nregs += 1; return self.nregs - 1
     def label(self): return object()
-    def place(self, l): self.labels[l] = len(self.ins)
-    def emit(self, op, *a): self.ins.append((op, a)); self.pos.append(CUR_POS[0])
+    def place(self, l):
+        self.labels[l] = len(self.ins)
+        self.exact_reuse.clear()
+
+    def emit(self, op, *a):
+        # Only explicitly admitted scalar operations participate. Every other
+        # instruction is a barrier, including calls, writes, effects and jumps.
+        self.exact_reuse.clear()
+        self.ins.append((op, a)); self.pos.append(CUR_POS[0])
+
+    def truncate(self, mark):
+        # Removed instructions may have defined registers the reuse table
+        # still names; forget them so no MOVE copies a never-computed value.
+        del self.ins[mark:]
+        self.exact_reuse.clear()
+
+    def emit_exact(self, op, dst, *args):
+        """Reuse a completed exact integer operation within a straight-line run."""
+        if op not in ('ADD', 'SUB', 'MUL', 'NEG') or dst in args:
+            self.emit(op, dst, *args)
+            return
+        # A destination may be overwritten by a later instruction.
+        if len(self.exact_reuse) >= 64:
+            self.exact_reuse.clear()
+        else:
+            self.exact_reuse = {
+                k: v for k, v in self.exact_reuse.items()
+                if dst != v and dst not in k[1]
+            }
+        key = (op, tuple(sorted(args)) if op in ('ADD', 'MUL') else args)
+        prev = self.exact_reuse.get(key)
+        self.ins.append((op, (dst, *args)) if prev is None else ('MOVE', (dst, prev)))
+        self.pos.append(CUR_POS[0])
+        if prev is None:
+            self.exact_reuse[key] = dst
     def assemble(self):
         offs = [0] * (len(self.ins) + 1)
         for _ in range(20):
@@ -721,7 +755,7 @@ class Compiler:
     def x_neg(self, e, sc):
         a = self.expr(e.a, sc)
         if not isnum(a.t): self.err(e.pos, f"'-' expects a number, got {show(a.t)}")
-        r = sc.code.reg(); sc.code.emit('NEG', r, a.reg)
+        r = sc.code.reg(); (sc.code.emit_exact if isint(a.t) else sc.code.emit)('NEG', r, a.reg)
         return R(r, self.refine('Q' if a.t == 'Q' else 'I', e, sc), a.F, a.E)
     def x_not(self, e, sc):
         a = self.expr(e.a, sc)
@@ -747,9 +781,9 @@ class Compiler:
         if not (isnum(a.t) and isnum(b.t)): self.err(e.pos, f"'{op}' expects numbers, got {show(a.t)} and {show(b.t)}")
         if op in '+*':
             t = 'N' if sub(a.t, 'N') and sub(b.t, 'N') else 'I' if isint(a.t) and isint(b.t) else 'Q'
-            sc.code.emit('ADD' if op == '+' else 'MUL', r, a.reg, b.reg)
+            (sc.code.emit_exact if isint(a.t) and isint(b.t) else sc.code.emit)('ADD' if op == '+' else 'MUL', r, a.reg, b.reg)
         elif op == '-':
-            t = 'I' if isint(a.t) and isint(b.t) else 'Q'; sc.code.emit('SUB', r, a.reg, b.reg)
+            t = 'I' if isint(a.t) and isint(b.t) else 'Q'; (sc.code.emit_exact if t == 'I' else sc.code.emit)('SUB', r, a.reg, b.reg)
         elif op == '/':
             t = 'Q'; sc.code.emit('DIV', r, a.reg, b.reg)
             if not sc.facts.ne0(self.lin(e.b, sc)): F |= {'Div0'}; self.open_check(sc, e.pos, 'Div0', "divisor of '/' is not proven != 0")
@@ -985,7 +1019,7 @@ class Compiler:
                 h = self.expr(e.head, s); F |= h.F; E |= h.E
                 elem[0] = join(elem[0], h.t)
                 if count_only:
-                    if not h.F and not h.E: del s.code.ins[mark:]   # cannot fail, no effect: not evaluated
+                    if not h.F and not h.E: s.code.truncate(mark)   # cannot fail, no effect: not evaluated
                     s.code.emit('ADD', out, out, one_c)
                 else: s.code.emit('PUSH', out, out, h.reg)
                 return
@@ -1533,7 +1567,7 @@ class Compiler:
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"fold runs over a sequence, got {show(xs.t)}")
         st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             c = self.call_lifted(fv, [st, xs.t[1]], sc, arg_ranges=[None, self.range_bounds(e.args[1], sc)])
             nst = join(st, c.t)
             if nst == st: break
@@ -1557,7 +1591,7 @@ class Compiler:
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"scan runs over a sequence, got {show(xs.t)}")
         st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             c = self.call_lifted(fv, [st, xs.t[1]], sc, arg_ranges=[None, self.range_bounds(e.args[1], sc)])
             nst = join(st, c.t)
             if nst == st: break
@@ -1582,7 +1616,7 @@ class Compiler:
         if not sub(m.t, 'N'): self.err(e.pos, f"until's maximum must be N, got {show(m.t)}")
         st = s0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             pc = self.call_lifted(pv, [st], sc)
             if pc.t != 'B': self.err(e.pos, f"until's condition must return B, got {show(pc.t)}")
             stc = self.call_lifted(sv, [st], sc)
@@ -1612,7 +1646,7 @@ class Compiler:
         if not sub(m.t, 'N'): self.err(e.pos, f"grow's maximum must be N, got {show(m.t)}")
         st = xs0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             pc = self.call_lifted(pv, [st], sc)
             if pc.t != 'B': self.err(e.pos, f"grow's condition must return B, got {show(pc.t)}")
             fc = self.call_lifted(fv, [st], sc)
@@ -1648,7 +1682,7 @@ class Compiler:
         if not (isinstance(xs.t, tuple) and xs.t[0] == 'Seq'): self.err(e.pos, f"scatter runs over a sequence, got {show(xs.t)}")
         st = t0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             xr = self.range_bounds(e.args[1], sc)
             gc = self.call_lifted(gv, [st, xs.t[1]], sc, arg_ranges=[None, xr])
             if not (isinstance(gc.t, tuple) and gc.t[0] == 'Seq' and sub(gc.t, ('Seq', 'I'))):
@@ -1703,7 +1737,7 @@ class Compiler:
             self.err(e.pos, f"amend's writes must be a sequence of {{i: N, v: T}} records, got {show(t)}")
         tt, st = t0.t, s0.t; mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             c = self.call_lifted(fv, [tt, st, xs.t[1]], sc, arg_ranges=[None, None, self.range_bounds(e.args[2], sc)])
             if not (isinstance(c.t, tuple) and c.t[0] == 'Rec' and [n for n, _ in c.t[1]] == ['s', 'w']):
                 self.err(e.pos, f"amend's step must return a record {{s: S, w: Seq[{{i: N, v: T}}]}}, got {show(c.t)}")
@@ -1768,7 +1802,7 @@ class Compiler:
         qk, _ = entry(q0.t[1], 'seeds')
         st = t0.t if qk is None else join(t0.t, ('Seq', qk)); mark = len(sc.code.ins)
         for _ in range(6):
-            del sc.code.ins[mark:]
+            sc.code.truncate(mark)
             if st[1] == 'Any': st = ('Seq', 'N')
             gc = self.call_lifted(gv, [st, st[1], 'N'], sc)
             if not (isinstance(gc.t, tuple) and gc.t[0] == 'Seq'):
