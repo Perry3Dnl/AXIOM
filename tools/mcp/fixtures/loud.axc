@@ -1,0 +1,4 @@
+# Prints 20000 bytes, ten at a time (used by axiom-mcp --self-check with a smaller output limit).
+main =
+  n = until(k -> k >= 2000, k -> (>Out "012345678\n"; k + 1), 0, 2001);
+  >Out enc(Dec, n) ++ "\n"

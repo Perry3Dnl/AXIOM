@@ -1,0 +1,9 @@
+# A test that fails: total starts from 1 instead of 0 (used by axiom-mcp --self-check).
+t => axiom.test#fffa9012b3381fdb >Out
+
+total(xs:Seq[I]) : I = fold(1, xs, (a, x) -> a + x)
+
+main = t.report("total", [
+  t.eq_int("no numbers", total([] : Seq[I]), 0),
+  t.eq_int("1 2 3", total([1, 2, 3]), 6),
+  t.eq_int("negative", total([5, 0 - 7]), 0 - 2)])

@@ -6,6 +6,8 @@ on:
       - 'docs/AI_GUIDE.md'
       - 'docs/ai/**'
       - 'core/native/self/axs.axc'
+      - 'tools/test/**'
+      - 'compiler/modules/axiom/test.axc'
       - '.github/workflows/ai-tools.yml'
 permissions:
   contents: read
@@ -15,10 +17,10 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Build the AXIOM tool server (bootstraps axs, then axs compiles the server)
         run: sh tools/mcp/build.sh
-      - name: Every guide example natively, and the MCP protocol answers (an AXIOM program checks it)
+      - name: Every guide example natively, the MCP protocol answers, and the test loop on ARM64 and WebAssembly (an AXIOM program checks it)
         run: tools/mcp/build/axiom-mcp "$PWD" --self-check

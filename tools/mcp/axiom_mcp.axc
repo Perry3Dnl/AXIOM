@@ -8,6 +8,10 @@
 # program_args (docs/PROCESSES.md), @File, @Dir, @In.line, >Out, >File.
 #
 # Arguments: the repository root (absolute), then optionally --self-check.
+# Bounds: every program the server runs gets an explicit argument list (no shell parses a request),
+# a wall-clock limit with its whole process group killed, and a size limit on its stdout, stderr and
+# every file it writes; paths in requests must lie inside the repository. This is not an operating-
+# system sandbox: the program runs as the server's user (tools/mcp/README.md, "Bounded execution").
 # Native only: a program is compiled by core/native/arm64/bytecode_native.py, or else by axs, the
 # compiler written in AXIOM; there is no interpreter fallback.
 #
@@ -134,16 +138,24 @@ sh(args:Seq[Text], input:Text) : P =
 mkwork() = trimend(sh(["mktemp", "-d"], "").out)
 rmwork(d:Seq[N]) = sh(["rm", "-rf", txt(d)], "").exit
 rp(cfg:Cfg, rel:Text) = txt(cfg.root ++ tb(rel))
-# The program: given source text is written to work/main.axc; a path must name an existing file.
+# The program: given source text is written to work/NAME; a path must name an existing file (or, for
+# tests, a folder) inside the repository, after links are resolved. Anything else is refused.
 Src = {ok:B, path:Seq[N], why:Text}
-srcof(cfg:Cfg, bs:Seq[N], args:I, work:Seq[N]) : Src =
+noarg() = "give \"source\" (the program text) or \"path\" (a .axc file in the repository)"
+inroot(cfg:Cfg, real:Seq[N]) = real == cfg.root or startsw(real, cfg.root ++ [47])
+srcof(cfg:Cfg, bs:Seq[N], args:I, work:Seq[N], name:Text, dirok:B) : Src =
   s = getpos(bs, (args < 0 ? true -> 0 | false -> args as N), "source");
   p = jstr(bs, getpos(bs, (args < 0 ? true -> 0 | false -> args as N), "path"));
-  args < 0 ? true -> {ok: false, path: [], why: "give \"source\" (the program text) or \"path\" (a .axc file)"} | false ->
-  (s >= 0 ? true -> (f = work ++ tb("/main.axc"); >File[txt(f)] txt(jstr(bs, s)); {ok: true, path: f, why: ""}) | false ->
-   (len(p) < 1 ? true -> {ok: false, path: [], why: "give \"source\" (the program text) or \"path\" (a .axc file)"} | false ->
+  args < 0 ? true -> {ok: false, path: [], why: noarg()} | false ->
+  (s >= 0 ? true -> (f = work ++ tb("/" ++ name); >File[txt(f)] txt(jstr(bs, s)); {ok: true, path: f, why: ""}) | false ->
+   (len(p) < 1 ? true -> {ok: false, path: [], why: noarg()} | false ->
     (full = (at(p, 0) == 47 ? true -> p | false -> cfg.root ++ [47] ++ p);
-     sh(["test", "-f", txt(full)], "").exit == 0 ? true -> {ok: true, path: full, why: ""} | false -> {ok: false, path: [], why: "no such file: " ++ txt(p)})))
+     r = sh(["realpath", "-e", "--", txt(full)], "");
+     real = trimend(r.out);
+     r.exit != 0 ? true -> {ok: false, path: [], why: "no such file: " ++ txt(p)} | false ->
+     (not inroot(cfg, real) ? true -> {ok: false, path: [], why: "refused: " ++ txt(p) ++ " is outside the repository"} | false ->
+      (sh(["test", "-f", txt(real)], "").exit == 0 or (dirok and sh(["test", "-d", txt(real)], "").exit == 0) ? true -> {ok: true, path: real, why: ""}
+       | false -> {ok: false, path: [], why: "not a file: " ++ txt(p)})))))
 
 # Checker messages: "PATH: line L:C: message", "PATH: warning: ...", and continuation lines.
 Msg = {w:B, line:N, col:N, text:Seq[N]}
@@ -203,35 +215,59 @@ arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | fal
 native(cfg:Cfg, src:Seq[N], prog:Seq[N], exe:Seq[N]) : Nat =
   b = sh(["python3", rp(cfg, "/core/native/arm64/bytecode_native.py"), txt(prog), "-o", txt(exe)], "");
   b.exit == 0 ? true -> {ok: true, backend: "bytecode_native", refusals: [], text: []} | false ->
-  (a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), txt(src) ++ "\n" ++ txt(exe) ++ "\n");
+  (a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, exe));
    r1 = obj([fld("compiler", qt("bytecode_native")), fld("message", q(trimend(b.err)))]);
    r2 = obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))]);
    a.exit == 0 and sh(["chmod", "+x", txt(exe)], "").exit == 0 ? true -> {ok: true, backend: "axs", refusals: [r1], text: []}
    | false -> {ok: false, backend: "", refusals: [r1, r2], text: b.err ++ a.out})
 
+axsin(cfg:Cfg, src:Seq[N], exe:Seq[N]) = "--path=" ++ rp(cfg, "/compiler/modules") ++ "\n" ++ txt(src) ++ "\n" ++ txt(exe) ++ "\n"
+# WebAssembly: only axs writes it (exe ends in .wasm); node runs it with web/wasm/run.mjs.
+wasmc(cfg:Cfg, src:Seq[N], exe:Seq[N]) : Nat =
+  a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, exe));
+  a.exit == 0 ? true -> {ok: true, backend: "axs (WebAssembly)", refusals: [], text: []}
+  | false -> {ok: false, backend: "", refusals: [obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))])], text: a.out}
+hasnode() = sh(["sh", "-c", "command -v node"], "").exit == 0
+
+# How a run ended, for machines (kind) and for people (meaning). Native executables end with exit
+# code 1 for every AXIOM failure and do not name it yet, so "failure" is null for them.
+kindof(e:I) : Text =
+  e == 0 ? true -> "ok" | false -> (e == 1 ? true -> "axiom_failure" | false -> (e == 3 ? true -> "beyond_native" | false ->
+  (e == 124 or e == 137 ? true -> "timeout" | false -> (e == 153 or e == 0 - 25 ? true -> "output_limit" | false -> "process_failure"))))
 meaning(e:I) : Text =
   e == 0 ? true -> "success" | false -> (e == 1 ? true -> "an AXIOM failure reached main unhandled (a need, !Div0, !Oob, !Range, !Parse, !Io, !Empty, !Bound or a named failure)" | false ->
   (e == 3 ? true -> "the exact result is beyond this native realization (beyond 63/64-bit integers, or the stack or memory is full)" | false ->
-  (e == 124 ? true -> "stopped at the time limit" | false -> "stopped by the system (signal or crash)")))
+  (e == 124 or e == 137 ? true -> "stopped at the time limit; its whole process group was killed" | false ->
+  (e == 153 or e == 0 - 25 ? true -> "stopped at the output limit: stdout, stderr or a file it wrote reached max_output_bytes" | false ->
+  (e == 127 or e == 126 ? true -> "could not be started" | false -> (e < 0 ? true -> "stopped by signal " ++ enc(Dec, 0 - e) | false -> "stopped by the system (signal or crash)"))))))
+# The bounds: wall-clock seconds (then the process group is killed) and bytes per output or file.
+Lim = {secs:N, bytes:N, wasm:B}
+bounded(lim:Lim, prog:Seq[Text]) : Seq[Text] =
+  ["timeout", "-k", "2", enc(Dec, lim.secs), "prlimit", "--fsize=" ++ enc(Dec, lim.bytes), "--"] ++ prog
 
 # axiom_run: check, compile natively, run in an empty folder under a time limit.
 Run = {json:Seq[N], exit:I, out:Seq[N], backend:Text, warned:B}
-runprog(cfg:Cfg, src:Seq[N], work:Seq[N], input:Text, secs:N) : Run =
+runprog(cfg:Cfg, src:Seq[N], work:Seq[N], input:Text, lim:Lim) : Run =
   c = check(cfg, src, work);
-  not c.ok ? true -> {json: tail(c.json, [fld("stage", qt("check"))]), exit: 0 - 1, out: [], backend: "", warned: false} | false ->
-  (exe = work ++ tb("/program");
-   n = native(cfg, src, c.prog, exe);
-   not n.ok ? true -> {json: obj([fld("stage", qt("native")), fld("ok", jb(false)), fld("refusals", arr(n.refusals)), fld("warnings", arr(c.warns)),
+  not c.ok ? true -> {json: tail(c.json, [fld("stage", qt("check")), fld("kind", qt("check_rejected"))]), exit: 0 - 1, out: [], backend: "", warned: false} | false ->
+  (lim.wasm and not hasnode() ? true -> {json: obj([fld("stage", qt("run")), fld("ok", jb(false)), fld("kind", qt("unavailable")),
+                                                    fld("message", qt("the WebAssembly target needs node on the server's PATH; nothing was run"))]), exit: 0 - 1, out: [], backend: "", warned: false} | false ->
+  (exe = work ++ tb(lim.wasm ? true -> "/program.wasm" | false -> "/program");
+   n = (lim.wasm ? true -> wasmc(cfg, src, exe) | false -> native(cfg, src, c.prog, exe));
+   not n.ok ? true -> {json: obj([fld("stage", qt("native")), fld("ok", jb(false)), fld("kind", qt("compile_rejected")), fld("refusals", arr(n.refusals)), fld("warnings", arr(c.warns)),
                                  fld("hints", arr(hints(n.text) ++ [qt("The checker accepted the program; only the native realization is missing. There is no interpreter to fall back to.")]))]),
                        exit: 0 - 1, out: [], backend: "", warned: len(c.warns) > 0} | false ->
    (rundir = work ++ tb("/run");
     mk = sh(["mkdir", txt(rundir)], "");
-    r = sh(["sh", "-c", "cd \"$0\" && exec \"$@\"", txt(rundir), "timeout", enc(Dec, secs)] ++ arm(cfg, [txt(exe)]), input);
+    prog = (lim.wasm ? true -> ["node", rp(cfg, "/web/wasm/run.mjs"), txt(exe)] | false -> arm(cfg, [txt(exe)]));
+    r = sh(["sh", "-c", "cd \"$0\" && exec \"$@\"", txt(rundir)] ++ bounded(lim, prog), input);
     files = @Dir[txt(rundir)];
-    {json: obj([fld("stage", qt("run")), fld("ok", jb(r.exit == 0)), fld("backend", qt(n.backend)), fld("exit", num(r.exit + mk.exit)),
-                fld("meaning", qt(meaning(r.exit))), fld("stdout", q(r.out)), fld("stderr", q(r.err)), fld("warnings", arr(c.warns))] ++
+    {json: obj([fld("stage", qt("run")), fld("ok", jb(r.exit == 0)), fld("kind", qt(kindof(r.exit))), fld("failure", tb("null")),
+                fld("target", qt(lim.wasm ? true -> "wasm" | false -> "arm64")), fld("backend", qt(n.backend)), fld("exit", num(r.exit + mk.exit)),
+                fld("meaning", qt(meaning(r.exit))), fld("stdout", q(r.out)), fld("stderr", q(r.err)), fld("warnings", arr(c.warns)),
+                fld("limits", obj([fld("seconds", num(lim.secs)), fld("max_output_bytes", num(lim.bytes))]))] ++
                (len(files) < 1 ? true -> [] | false -> [fld("files_written", arr([qt(f) | f <- files]))])),
-     exit: r.exit, out: r.out, backend: n.backend, warned: len(c.warns) > 0}))
+     exit: r.exit, out: r.out, backend: n.backend, warned: len(c.warns) > 0})))
 # An object with more members at its end.
 tail(o:Seq[N], fs:Seq[Seq[N]]) = slice(o, 0, (len(o) >= 1 ? true -> len(o) - 1 | false -> 0)) ++ [x | f <- fs, x <- [44] ++ f] ++ [125]
 
@@ -239,13 +275,63 @@ tail(o:Seq[N], fs:Seq[Seq[N]]) = slice(o, 0, (len(o) >= 1 ? true -> len(o) - 1 |
 T = {json:Seq[N], err:B}
 withsrc(cfg:Cfg, bs:Seq[N], args:I, k:N) : T =
   work = mkwork();
-  s = srcof(cfg, bs, args, work);
+  s = srcof(cfg, bs, args, work, (k == 3 ? true -> "main_test.axc" | false -> "main.axc"), k == 3);
+  a = (args < 0 ? true -> 0 | false -> args as N);
+  target = jstr(bs, getpos(bs, a, "target"));
+  lim = {secs: clampsecs(jnat(bs, getpos(bs, a, "timeout_seconds"))), bytes: clampbytes(jnat(bs, getpos(bs, a, "max_output_bytes"))), wasm: target == tb("wasm")};
   out = (not s.ok ? true -> {json: obj([fld("error", qt(s.why))]), err: true} | false ->
+         (len(target) > 0 and target != tb("wasm") and target != tb("arm64") ? true -> {json: obj([fld("error", qt("target must be \"arm64\" (default) or \"wasm\""))]), err: true} | false ->
          (k ? 0 -> {json: check(cfg, s.path, work).json, err: false}
-            | 1 -> {json: runprog(cfg, s.path, work, txt(jstr(bs, getpos(bs, args as N, "input"))), clampsecs(jnat(bs, getpos(bs, args as N, "timeout_seconds")))).json, err: false}
-            | _ -> context(cfg, bs, args as N, s.path)));
+            | 1 -> {json: runprog(cfg, s.path, work, txt(jstr(bs, getpos(bs, a, "input"))), lim).json, err: false}
+            | 2 -> context(cfg, bs, a, s.path)
+            | _ -> {json: runtests(cfg, s.path, lim), err: false})));
   rmwork(work) == 0 or true ? true -> out | false -> out
 clampsecs(n:N) : N = n == 0 ? true -> 10 | false -> (n > 120 ? true -> 120 | false -> n)
+clampbytes(n:N) : N = n == 0 ? true -> 1048576 | false -> (n > 16777216 ? true -> 16777216 | false -> n)
+
+# axiom_test: the test runner tools/test/axiom_test.axc (built next to the server) checks, compiles
+# and runs every test program and judges it; its report is turned into structured results here.
+TP = {path:Seq[N], ok:B, checks:N, body:Seq[Seq[N]]}
+tline(l:Seq[N]) = startsw(l, tb("PASS ")) or startsw(l, tb("FAIL "))
+tstart(l:Seq[N]) : TP =
+  e = findat(l, tb("  ("), 5);
+  ds = slice(l, (e + 3 < len(l) ? true -> e + 3 | false -> len(l)), len(l));
+  {path: slice(l, 5, e), ok: startsw(l, tb("PASS ")), checks: digitsval(slice(ds, 0, findat(ds, [32], 0))), body: ([] : Seq[Seq[N]])}
+tstep(ts:Seq[TP], l:Seq[N]) : Seq[TP] =
+  tline(l) ? true -> ts ++ [tstart(l)] | false ->
+  (len(ts) < 1 or not startsw(l, tb("  ")) ? true -> ts | false ->
+   (z = ts[len(ts) - 1]; slice(ts, 0, len(ts) - 1) ++ [{path: z.path, ok: z.ok, checks: z.checks, body: z.body ++ [l]}]))
+anyl(b:Seq[Seq[N]], p:Text) = len([l | l <- b, startsw(l, tb(p))]) > 0
+tkind(t:TP) : Text =
+  b = t.body;
+  t.ok ? true -> "ok" | false -> (anyl(b, "  the checker refused it") ? true -> "check_rejected" | false ->
+  (anyl(b, "  axs did not compile it") ? true -> "compile_rejected" | false ->
+  (anyl(b, "  exit 124") or anyl(b, "  exit 137") ? true -> "timeout" | false ->
+  (anyl(b, "  exit 153") or anyl(b, "  exit -25 ") ? true -> "output_limit" | false ->
+  (anyl(b, "    FAIL ") ? true -> "assertion_failed" | false ->
+  (anyl(b, "  exit 1 ") ? true -> "axiom_failure" | false -> (anyl(b, "  exit 3 ") ? true -> "beyond_native" | false ->
+  (anyl(b, "  exit -") or anyl(b, "  exit 12") or anyl(b, "  could not") ? true -> "process_failure" | false ->
+  (anyl(b, "  exit ") ? true -> "exit_mismatch" | false -> (anyl(b, "  output differs") ? true -> "output_mismatch" | false -> "process_failure"))))))))))
+afterp(b:Seq[Seq[N]], k:N, p:Text) : Seq[N] = k < len(b) and startsw(b[k], tb(p)) ? true -> slice(b[k], len(tb(p)), len(b[k])) | false -> []
+failedchecks(b:Seq[Seq[N]]) =
+  [obj([fld("name", q(afterp(b, k, "    FAIL "))), fld("got", q(afterp(b, k + 1, "         got:      "))), fld("expected", q(afterp(b, k + 2, "         expected: ")))])
+   | k <- 0..len(b) - 1, startsw(b[k], tb("    FAIL "))]
+tjson(t:TP) =
+  obj([fld("path", q(t.path)), fld("ok", jb(t.ok)), fld("kind", qt(tkind(t))), fld("checks", num(t.checks)),
+       fld("failed_checks", arr(failedchecks(t.body))), fld("detail", q([x | l <- t.body, x <- l ++ [10]]))])
+runtests(cfg:Cfg, src:Seq[N], lim:Lim) : Seq[N] =
+  lim.wasm and not hasnode() ? true -> obj([fld("ok", jb(false)), fld("kind", qt("unavailable")), fld("message", qt("the WebAssembly target needs node on the server's PATH; nothing was run"))]) | false ->
+  (r = sh(bounded({secs: 900, bytes: 67108864, wasm: false},
+                  arm(cfg, [rp(cfg, "/tools/mcp/build/axiom-test"), "--root=" ++ txt(cfg.root), "--axs=" ++ rp(cfg, "/tools/mcp/build/axs1"),
+                            "--timeout=" ++ enc(Dec, lim.secs)] ++ (lim.wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)])), "");
+   ts = fold([] : Seq[TP], lines(r.out), (a, l) -> tstep(a, l));
+   bad = [t | t <- ts, not t.ok];
+   sums = [l | l <- lines(r.out), startsw(l, tb("axiom-test: "))];
+   ran = (r.exit == 0 or r.exit == 1) and len(ts) > 0;
+   kind = (not ran ? true -> (r.exit == 0 or r.exit == 1 ? true -> "process_failure" | false -> kindof(r.exit)) | false -> (len(bad) < 1 ? true -> "ok" | false -> tkind(bad[0])));
+   obj([fld("ok", jb(ran and r.exit == 0 and len(bad) < 1)), fld("kind", qt(kind)), fld("target", qt(lim.wasm ? true -> "wasm" | false -> "arm64")),
+        fld("programs", arr([tjson(t) | t <- ts])), fld("summary", q(len(sums) < 1 ? true -> [] | false -> sums[len(sums) - 1]))] ++
+       (ran ? true -> [] | false -> [fld("runner_exit", num(r.exit)), fld("runner_output", q(trimend(r.out ++ r.err)))])))
 context(cfg:Cfg, bs:Seq[N], args:N, src:Seq[N]) : T =
   l = jnat(bs, getpos(bs, args, "line")); c = jnat(bs, getpos(bs, args, "col"));
   r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "--at=" ++ enc(Dec, l) ++ ":" ++ enc(Dec, c)], "");
@@ -276,21 +362,23 @@ calltool(cfg:Cfg, bs:Seq[N], name:Seq[N], args:I) : T =
   name == tb("axiom_check") ? true -> withsrc(cfg, bs, args, 0) | false ->
   (name == tb("axiom_run") ? true -> withsrc(cfg, bs, args, 1) | false ->
   (name == tb("axiom_context") ? true -> withsrc(cfg, bs, args, 2) | false ->
+  (name == tb("axiom_test") ? true -> withsrc(cfg, bs, args, 3) | false ->
   (name == tb("axiom_modules") ? true -> modules(cfg) | false ->
   (name == tb("axiom_interface") ? true -> interface(cfg, jstr(bs, getpos(bs, a, "name"))) | false ->
   (name == tb("axiom_guide") ? true -> {json: obj([fld("guide", q(guide(cfg)))]), err: false} | false ->
-  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true}))))))
+  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true})))))))
 
 srcprops() = "\"source\": {\"type\": \"string\", \"description\": \"AXIOM program text (.axc notation)\"}, \"path\": {\"type\": \"string\", \"description\": \"or: a .axc file, relative to the repository root or absolute\"}"
 toollist() = "[
  {\"name\": \"axiom_check\", \"description\": \"Check AXIOM source with the shared checker (domains, failures, effects, linear facts, recursion measures, match coverage, module pins). Returns ok, errors with line and column, warnings, and hints for the usual fix.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ "}}},
- {\"name\": \"axiom_run\", \"description\": \"Check, compile to native ARM64 code and run an AXIOM program. Returns stdout, stderr, the exit code and its meaning, and which native compiler built it. No interpreter fallback: a program the native compilers cannot realize is reported with their reasons. The program runs in an empty temporary folder; files it writes there are listed and then removed.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"input\": {\"type\": \"string\", \"description\": \"text given to the program as its input (lines for @In.line)\"}, \"timeout_seconds\": {\"type\": \"integer\", \"description\": \"run time limit, default 10, at most 120\"}}}},
+ {\"name\": \"axiom_run\", \"description\": \"Check, compile to native ARM64 code and run an AXIOM program. Returns stdout, stderr, the exit code and its meaning, and which native compiler built it. No interpreter fallback: a program the native compilers cannot realize is reported with their reasons. The program runs in an empty temporary folder; files it writes there are listed and then removed.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"input\": {\"type\": \"string\", \"description\": \"text given to the program as its input (lines for @In.line)\"}, \"timeout_seconds\": {\"type\": \"integer\", \"description\": \"run time limit, default 10, at most 120\"}, \"max_output_bytes\": {\"type\": \"integer\", \"description\": \"limit for stdout, stderr and each file written, default 1048576, at most 16777216\"}, \"target\": {\"type\": \"string\", \"enum\": [\"arm64\", \"wasm\"], \"description\": \"native ARM64 executable (default) or WebAssembly run by node\"}}}},
+ {\"name\": \"axiom_test\", \"description\": \"Run AXIOM tests natively with the AXIOM test runner: a test program uses the module axiom.test (t.report with t.eq_int, t.eq_text, t.is_true, ...) or states its expected output with #> lines, its input with #< lines and its exit code with #exit N. Gives per program ok and a kind (ok, check_rejected, compile_rejected, assertion_failed, axiom_failure, beyond_native, timeout, output_limit, exit_mismatch, output_mismatch, process_failure, unavailable) and every failed check with what it got and expected.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"source\": {\"type\": \"string\", \"description\": \"a test program (.axc notation)\"}, \"path\": {\"type\": \"string\", \"description\": \"or: a test file, or a folder (every *_test.axc in it), inside the repository\"}, \"timeout_seconds\": {\"type\": \"integer\", \"description\": \"time limit per test program, default 10, at most 120\"}, \"target\": {\"type\": \"string\", \"enum\": [\"arm64\", \"wasm\"]}}}},
  {\"name\": \"axiom_context\", \"description\": \"What can be written at a position (line and col from 1): names in scope with their domains, linear facts known there, callable definitions with failures and effects, and checks the checker could not prove. Works on programs that do not compile yet.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"line\": {\"type\": \"integer\", \"minimum\": 1}, \"col\": {\"type\": \"integer\", \"minimum\": 1}, \"include_catalog\": {\"type\": \"boolean\", \"description\": \"also list every builtin, app call and form (large)\"}}, \"required\": [\"line\", \"col\"]}},
  {\"name\": \"axiom_modules\", \"description\": \"List every module that can be used (full names such as axiom.stats).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
  {\"name\": \"axiom_interface\", \"description\": \"Exports of a module (or a whole namespace) with their checked signatures, preconditions and the exact pinned header line to put at the top of a program, e.g. stats => axiom.stats#45fc4585c10e206f.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"description\": \"full name, e.g. axiom.stats\"}}, \"required\": [\"name\"]}},
  {\"name\": \"axiom_guide\", \"description\": \"The compact AXIOM writing guide for models (same as resource axiom://guide).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
  {\"name\": \"axiom_examples\", \"description\": \"Small AXIOM programs with their expected output, each checked by running it natively.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}]"
-instructions() = "Tools for writing AXIOM (EXONOMS) programs. Read the resource axiom://guide first: it is short and lists the syntax, the rules the checker enforces and the common errors with their fixes. Then write a program, call axiom_check until it passes, and axiom_run to see its output. Programs run as native code only; when a feature has no native realization yet, axiom_run says so, and the program has to be written with features that do. Use axiom_interface to get the exact pinned header line for a module."
+instructions() = "Tools for writing AXIOM (EXONOMS) programs. Read the resource axiom://guide first: it is short and lists the syntax, the rules the checker enforces and the common errors with their fixes. Then write a program, call axiom_check until it passes, and axiom_run to see its output. Write tests with the module axiom.test and run them with axiom_test; correct the program until they pass. Programs run as native code only; when a feature has no native realization yet, axiom_run says so, and the program has to be written with features that do. Use axiom_interface to get the exact pinned header line for a module."
 
 # Resources: the guide, the manual, the native gaps and every example.
 Res = {uri:Text, name:Text, file:Text, mime:Text}
@@ -304,7 +392,7 @@ resources(cfg:Cfg) : Seq[Res] =
 modern() = "\"2026-07-28\""
 versions() = "[\"2026-07-28\", \"2025-11-25\", \"2025-06-18\", \"2025-03-26\", \"2024-11-05\"]"
 known(v:Seq[N]) = v == tb("2026-07-28") or v == tb("2025-11-25") or v == tb("2025-06-18") or v == tb("2025-03-26") or v == tb("2024-11-05")
-info() = "{\"name\": \"axiom-tools\", \"version\": \"0.2.0\"}"
+info() = "{\"name\": \"axiom-tools\", \"version\": \"0.3.0\"}"
 cache() = ", \"ttlMs\": 60000, \"cacheScope\": \"private\""
 # A result: resultType and the server's identity are added to every one.
 done(body:Text) = "{" ++ body ++ ", \"resultType\": \"complete\", \"_meta\": {\"io.modelcontextprotocol/serverInfo\": " ++ info() ++ "}}"
@@ -371,7 +459,7 @@ expect(src:Seq[N]) : Ex =
 onecheck(cfg:Cfg, n:Text) =
   e = expect(exsrc(cfg, n));
   work = mkwork();
-  r = runprog(cfg, tb(rp(cfg, "/docs/ai/examples/" ++ n)), work, e.input, 60);
+  r = runprog(cfg, tb(rp(cfg, "/docs/ai/examples/" ++ n)), work, e.input, {secs: 60, bytes: 1048576, wasm: false});
   good = r.exit == e.exit and r.out == e.stdout and not r.warned;
   >Out (good ? true -> "PASS" | false -> "FAIL") ++ " example " ++ txt(stem(n)) ++ " (" ++ r.backend ++ ")\n" ++ (good ? true -> "" | false -> txt(r.json) ++ "\n");
   rmwork(work) + (good ? true -> 0 | false -> 1)
@@ -405,12 +493,45 @@ selfcheck(cfg:Cfg) =
             ["\"stdout\":\"café 😀\\n\""]) +
       proto(cfg, "an unknown method", "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"nope\"}", ["-32601"]) +
       proto(cfg, "a malformed line", "[1, 2", ["-32600"]);
-  >Out enc(Dec, ex + p) ++ " failure(s)\n";
-  need ex + p == 0 !Failed;
+  t = loop(cfg);
+  >Out enc(Dec, ex + p + t) ++ " failure(s)\n";
+  need ex + p + t == 0 !Failed;
   0
+
+# The write, check, test, correct loop end to end, with the bounds and both targets
+# (fixtures in tools/mcp/fixtures).
+call(id:Text, tool:Text, args:Text) = "{\"jsonrpc\": \"2.0\", \"id\": \"" ++ id ++ "\", \"method\": \"tools/call\", \"params\": {\"name\": \"" ++ tool ++ "\", \"arguments\": {" ++ args ++ "}}}"
+fx(n:Text) = "\"path\": \"tools/mcp/fixtures/" ++ n ++ "\""
+loop(cfg:Cfg) =
+  proto(cfg, "tools/list names axiom_test", "{\"jsonrpc\": \"2.0\", \"id\": 20, \"method\": \"tools/list\"}", ["\"axiom_test\"", "assertion_failed"]) +
+  proto(cfg, "test: a wrong program fails its checks", call("t1", "axiom_test", fx("total_wrong_test.axc")),
+        ["\"ok\":false", "\"kind\":\"assertion_failed\"", "\"name\":\"1 2 3\",\"got\":\"7\",\"expected\":\"6\"", "\"checks\":3", "\"isError\": false"]) +
+  proto(cfg, "test: the corrected program passes", call("t2", "axiom_test", fx("total_test.axc")),
+        ["\"ok\":true,\"kind\":\"ok\"", "\"checks\":3", "\"failed_checks\":[]", "axiom-test: 1 of 1 programs passed, 3 checks (native ARM64)"]) +
+  proto(cfg, "test: given source that the checker refuses", call("t3", "axiom_test", "\"source\": \"main = >Out 6 * 7\\n\""),
+        ["\"ok\":false", "\"kind\":\"check_rejected\"", "Text or Bytes"]) +
+  proto(cfg, "test: a folder runs every _test.axc", call("t4", "axiom_test", "\"path\": \"tools/mcp/fixtures\""),
+        ["\"kind\":\"assertion_failed\"", "total_test.axc", "total_wrong_test.axc", "axiom-test: 1 of 2 programs passed"]) +
+  proto(cfg, "test: WebAssembly gives the same result", call("t5", "axiom_test", fx("total_test.axc") ++ ", \"target\": \"wasm\""),
+        ["\"ok\":true,\"kind\":\"ok\"", "\"target\":\"wasm\"", "(WebAssembly)"]) +
+  proto(cfg, "run: the checker's refusal is check_rejected", call("r1", "axiom_run", fx("invalid.axc")),
+        ["\"stage\":\"check\"", "\"kind\":\"check_rejected\"", "\"line\":2"]) +
+  proto(cfg, "run: the time limit is timeout", call("r2", "axiom_run", fx("slow.axc") ++ ", \"timeout_seconds\": 1"),
+        ["\"kind\":\"timeout\"", "\"seconds\":1"]) +
+  proto(cfg, "run: the output limit is output_limit", call("r3", "axiom_run", fx("loud.axc") ++ ", \"max_output_bytes\": 1000"),
+        ["\"kind\":\"output_limit\"", "\"max_output_bytes\":1000"]) +
+  proto(cfg, "run: WebAssembly prints 42", call("r4", "axiom_run", "\"source\": \"main = >Out enc(Dec, 6 * 7) ++ \\\"\\\\n\\\"\\n\", \"target\": \"wasm\""),
+        ["\"stdout\":\"42\\n\"", "\"kind\":\"ok\"", "\"target\":\"wasm\""]) +
+  proto(cfg, "run: a path outside the repository is refused", call("r5", "axiom_run", "\"path\": \"../../../../../../etc/passwd\""),
+        ["outside the repository", "\"isError\": true"]) +
+  proto(cfg, "run: an unknown target is refused", call("r6", "axiom_run", fx("total_test.axc") ++ ", \"target\": \"x86\""),
+        ["target must be", "\"isError\": true"])
 
 main =
   args = program_args();
-  root = (len(args) < 1 ? true -> tb(".") | false -> tb(args[0]));
+  given = (len(args) < 1 ? true -> "." | false -> args[0]);
+  real = sh(["realpath", "-e", "--", given], "");
+  need real.exit == 0 !Usage;
+  root = trimend(real.out);
   cfg = {root: root, qemu: trimend(sh(["uname", "-m"], "").out) != tb("aarch64")};
   len([a | a <- args, a == "--self-check"]) > 0 ? true -> selfcheck(cfg) | false -> serve(cfg)
