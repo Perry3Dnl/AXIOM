@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "axiom": {
+      "type": "stdio",
+      "command": "sh",
+      "args": ["tools/mcp/serve.sh"]
+    }
+  }
+}
