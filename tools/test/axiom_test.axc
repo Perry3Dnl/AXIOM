@@ -63,7 +63,7 @@ sh(args:Seq[Text], input:Text) : P =
 bounded(cfg:Cfg, base:Text, args:Seq[Text], input:Text) : P =
   rundir = base ++ "-run";
   mk = sh(["mkdir", "-p", rundir], "");
-  mk.exit != 0 ? true -> {exit: 125, out: [], err: mk.err} | false -> sh(["sh", "-c", "dir=$1; log=$2; shift 2; (cd \"$dir\" || exit 125; ulimit -f 2048 || exit 125; ulimit -v 2097152 || exit 125; exec \"$@\") >\"$log.out\" 2>\"$log.err\"; rc=$?; head -c 1048576 \"$log.out\"; head -c 1048576 \"$log.err\" >&2; exit \"$rc\"", "axiom-test", rundir, base] ++ args, input)
+  mk.exit != 0 ? true -> {exit: 125, out: [], err: mk.err} | false -> sh(["sh", "-c", "dir=$1; log=$2; mode=$3; shift 3; (cd \"$dir\" || exit 125; ulimit -f 2048 || exit 125; if [ \"$mode\" = native ]; then ulimit -v 2097152 || exit 125; fi; exec \"$@\") >\"$log.out\" 2>\"$log.err\"; rc=$?; if [ \"$(wc -c < \"$log.out\")\" -ge 1048576 ] || [ \"$(wc -c < \"$log.err\")\" -ge 1048576 ]; then rc=153; fi; head -c 1048576 \"$log.out\"; head -c 1048576 \"$log.err\" >&2; exit \"$rc\"", "axiom-test", rundir, base, (cfg.wasm ? true -> "wasm" | false -> "native")] ++ args, input)
 arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
 rp(cfg:Cfg, rel:Text) = cfg.root ++ "/" ++ rel
 
@@ -109,7 +109,7 @@ judge(cfg:Cfg, w:Want, r:P) : Res =
   outok = not w.hasout or r.out == w.out;
   r.exit != 124 and r.exit != 137 and r.exit != 125 and r.exit != 126 and r.exit != 127 and r.exit != 153 and r.exit == w.exit and outok ? true -> {ok: true, checks: checks, failed: failed, stage: "pass", show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
   {ok: false, checks: checks, failed: failed, stage: (r.exit == 124 or r.exit == 137 ? true -> "timeout" | false -> (r.exit == 153 ? true -> "resource" | false -> (r.exit == 127 or r.exit == 126 or r.exit == 125 ? true -> "process" | false -> (failed > 0 ? true -> "assertion" | false -> "expectation")))),
-   show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
+   show: (r.exit == 153 ? true -> tb("  resource or capture limit reached\n") | false -> []) ++ (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
          (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
 pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
 runone(cfg:Cfg, k:N, src:Text) : Res =
@@ -140,16 +140,18 @@ main =
   need rootreal.exit == 0 !Io;
   root = txt(trimend(rootreal.out));
   uname = sh(["uname", "-m"], "");
-  mk = sh(["mktemp", "-d"], "");
-  need mk.exit == 0 !Io;
   secs = optone(args, "--timeout=", "60");
   need alldigits(tb(secs)) and len(tb(secs)) <= 3 !Usage;
   need digitsval(tb(secs)) >= 1 and digitsval(tb(secs)) <= 120 !Usage;
+  files = [f | a <- args, not isopt(a), f <- expandpath(a)];
+  need len(files) > 0 !Usage;
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
   cfg = {root: root, axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
          paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
          machine: len([a | a <- args, a == "--machine"]) > 0, qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
-         files: [f | a <- args, not isopt(a), f <- expandpath(a)]};
+         files: files};
   >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] PATH...\n");
   need len(cfg.files) > 0 !Usage;
   s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));
