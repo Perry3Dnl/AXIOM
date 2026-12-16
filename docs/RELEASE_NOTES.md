@@ -7,6 +7,19 @@ requests, not new claims. Roadmap: `docs/development-roadmap.json` (published on
 How to add an entry: after a pull request merges, add one line under its date range with what a
 user or developer can now do, and the link. Group lines by area, not by author.
 
+## 2026-12-16: Android lifecycle and navigation
+
+- Android apps can receive pause/resume, focus, surface and stop notifications, plus navigation
+  keys such as Enter and opt-in Back. Events run in order on the app worker, including while
+  paused. Backgrounding or losing the input/surface cancels a held drag
+  ([#224](https://github.com/Perry3Dnl/AXIOM/pull/224)).
+- Verification: 53 emitted-ARM64 tests and both native APK audits passed. The
+  [Android emulator run](https://github.com/Perry3Dnl/AXIOM/actions/runs/49767595033) checked Enter,
+  held-drag cancellation, pause/focus loss, state kept on resume and Back delivery. This is
+  Android 11 with ARM64 translation and target SDK 35, not physical-phone verification.
+- Still pending: Unicode/IME text entry, multi-touch, predictive Back and automatic restoration
+  after process death. The key-based Back profile explicitly opts out of predictive Back.
+
 ## 2026-12-16: AI writing tools
 
 - Testing: tests of AXIOM code are written in AXIOM. A test program names `axiom.test` and reports

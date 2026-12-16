@@ -2455,10 +2455,14 @@
         {
           "id": "platform.009",
           "title": "Lifecycle parity",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Android native apps receive serialized pause/resume, focus, surface and stop notifications; events drain while paused. 53 instruction-model tests and an Android 11 emulator with ARM64 translation verified the recorded scope. Desktop lifecycle parity and automatic process-death restoration remain pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/224",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49767595033"
+          ]
         },
         {
           "id": "platform.010",
@@ -2639,10 +2643,14 @@
         {
           "id": "ui.006",
           "title": "Keyboard input",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Android navigation keys, modifiers, repeat and explicit cancelled-key actions are implemented. Enter and opt-in key-based Back passed Android 11 emulator checks (target SDK 35). Unicode/IME text entry, predictive Back and other-platform input remain pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/224",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49767595033"
+          ]
         },
         {
           "id": "ui.007",
@@ -2653,7 +2661,9 @@
           "evidence": [
             "Native Android pointer interaction verified in emulator; desktop parity pending.",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
-            "https://github.com/Perry3Dnl/AXIOM/pull/101"
+            "https://github.com/Perry3Dnl/AXIOM/pull/101",
+            "Android cancels active drags on pause, focus loss and input/surface removal; a shared ordered queue preserves discrete event order and reports input loss. Instruction checks and held-drag backgrounding acceptance passed; multi-touch and physical-phone verification remain pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/224"
           ]
         },
         {
