@@ -806,7 +806,7 @@ ui_touch(x:I,y:I)=0
     def test_lifecycle_acceptance_app_builds_natively(self):
         src=(ROOT/"ui/apps/lifecycle/lifecycle.axc").read_text()
         image=compile_source(src,engine=True)
-        self.assertTrue(image.startswith(b"\\x7fELF"))
+        self.assertTrue(image[:4]==bytes((127,69,76,70)))
         import xml.etree.ElementTree as ET
         doc=ET.fromstring(manifest(frozenset({">File"}),"nl.perry3d.axiom.lifecycle","Lifecycle",True))
         activity=doc.find("application/activity")
