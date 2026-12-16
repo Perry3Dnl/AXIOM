@@ -7,6 +7,14 @@ requests, not new claims. Roadmap: `docs/development-roadmap.json` (published on
 How to add an entry: after a pull request merges, add one line under its date range with what a
 user or developer can now do, and the link. Group lines by area, not by author.
 
+## 2026-12-16: AI writing tools
+
+- AI models: `docs/AI_GUIDE.md` is a compact guide to writing AXIOM (syntax, checker rules, what runs
+  natively, common errors and fixes) with 15 examples that are compiled and run natively.
+  `tools/mcp/axiom_mcp.py` is an MCP tool server: an AI checks a program, runs it as native code
+  (no interpreter fallback), asks what can be written at a position and gets a module's pinned
+  header line ([#216](https://github.com/Perry3Dnl/AXIOM/pull/216)).
+
 ## 2026-12-16: files and folders
 
 - File management: `make_dir`, `remove_file`, `remove_dir` and `rename` (atomic move), and

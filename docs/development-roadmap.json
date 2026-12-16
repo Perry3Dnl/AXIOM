@@ -3199,6 +3199,21 @@
             "Generated capability registry drift checks documented; development registry maintenance ongoing.",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
           ]
+        },
+        {
+          "id": "tools.008",
+          "title": "Tool server for AI models (MCP)",
+          "status": "implemented",
+          "acceptance": "An AI client checks, natively compiles and runs AXIOM, queries context and module pins through MCP; a compact model writing guide whose examples are executed natively.",
+          "dependencies": [
+            "tools.002",
+            "tools.003"
+          ],
+          "evidence": [
+            "Model writing guide docs/AI_GUIDE.md with 15 examples (docs/ai/examples) run natively by tools/mcp/axiom_mcp.py --self-check; MCP stdio server (dual-era 2026-07-28 / initialize) tested locally with the official Python SDK client; ARM64 CI run passed.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/216",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49738242499"
+          ]
         }
       ]
     },

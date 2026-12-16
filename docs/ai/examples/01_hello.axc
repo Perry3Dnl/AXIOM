@@ -1,0 +1,3 @@
+# Output: >Out writes Text. No newline is added, so write "\n" yourself.
+main = >Out "Hello, AXIOM!\n"
+#> Hello, AXIOM!

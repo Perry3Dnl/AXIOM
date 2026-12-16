@@ -1,0 +1,5 @@
+# Exported definitions need a complete signature: every parameter domain, the result,
+# and every failure (!F) and effect (@E) the body can have. None listed = none allowed.
+export safe_half(n:I) : I !Odd = need even(n) !Odd; n // 2
+main = >Out enc(Dec, safe_half(42)) ++ "\n"
+#> 21

@@ -1,0 +1,6 @@
+# Lists: literals, ranges a..b (inclusive), comprehensions [e | x <- xs, condition],
+# sum, len, indexing xs[i] with i : N (out of range is !Oob).
+main =
+  odds = [x * x | x <- 1..10, not even(x)];
+  >Out enc(Dec, sum(odds)) ++ " " ++ enc(Dec, len(odds)) ++ " " ++ enc(Dec, odds[0]) ++ "\n"
+#> 165 5 1

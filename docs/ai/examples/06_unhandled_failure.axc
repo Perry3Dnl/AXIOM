@@ -1,0 +1,8 @@
+# A failure that reaches main unhandled ends the program: exit code 1 natively.
+# Output written before it stays written.
+pick(xs:Seq[I], i:N) = xs[i]
+main =
+  >Out "before\n";
+  >Out enc(Dec, pick([1, 2, 3], 7)) ++ "\n"
+#> before
+#exit 1
