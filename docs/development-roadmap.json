@@ -3126,8 +3126,9 @@
             "language.007"
           ],
           "evidence": [
-            "axiom.test (compiler/modules/axiom/test.axc) and tools/test/axiom_test.axc, built by axs; axs compiles module header lines (core/native/self/README.md, 'Modules in axs'). 8 test programs, 39 checks pass as ARM64 executables (qemu-aarch64) and as WebAssembly (node) locally; axs fixed point axs1==axs2==axs3 and test_axs.py pass. The shared checker step stays compiler/axc.py until bootstrap.003. CI run pending.",
-            "https://github.com/Perry3Dnl/AXIOM/pull/221"
+            "axiom.test (compiler/modules/axiom/test.axc) and tools/test/axiom_test.axc, built by axs; axs compiles module header lines (core/native/self/README.md, 'Modules in axs'). 8 test programs, 39 checks pass as ARM64 executables (qemu-aarch64) and as WebAssembly (node) locally; axs fixed point axs1==axs2==axs3 and test_axs.py pass. The shared checker step stays compiler/axc.py until bootstrap.003. ARM64 CI (ubuntu-24.04-arm) passed native and WebAssembly runs.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/221",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/49745323316"
           ]
         }
       ]
