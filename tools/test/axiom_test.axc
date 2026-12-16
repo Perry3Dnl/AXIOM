@@ -60,10 +60,10 @@ P = {exit:I, out:Seq[N], err:Seq[N]}
 sh(args:Seq[Text], input:Text) : P =
   r = run_process("/usr/bin/env", args, input);
   {exit: r.exit, out: tb(r.out), err: tb(r.err)}
-bounded(cfg:Cfg, base:Text, args:Seq[Text], input:Text) : P =
-  rundir = base ++ "-run";
+bounded(cfg:Cfg, base:Text, args:Seq[Text], input:Text, execution:B) : P =
+  rundir = (execution ? true -> base ++ "-run" | false -> ".");
   mk = sh(["mkdir", "-p", rundir], "");
-  mk.exit != 0 ? true -> {exit: 125, out: [], err: mk.err} | false -> sh(["sh", "-c", "dir=$1; log=$2; mode=$3; shift 3; (cd \"$dir\" || exit 125; ulimit -f 2048 || exit 125; if [ \"$mode\" = native ]; then ulimit -v 2097152 || exit 125; fi; exec \"$@\") >\"$log.out\" 2>\"$log.err\"; rc=$?; if [ \"$(wc -c < \"$log.out\")\" -ge 1048576 ] || [ \"$(wc -c < \"$log.err\")\" -ge 1048576 ]; then rc=153; fi; head -c 1048576 \"$log.out\"; head -c 1048576 \"$log.err\" >&2; exit \"$rc\"", "axiom-test", rundir, base, (cfg.wasm ? true -> "wasm" | false -> "native")] ++ args, input)
+  mk.exit != 0 ? true -> {exit: 125, out: [], err: mk.err} | false -> sh(["sh", "-c", "dir=$1; log=$2; mode=$3; shift 3; (cd \"$dir\" || exit 125; ulimit -f 2048 || exit 125; if [ \"$mode\" = native ]; then ulimit -v 2097152 || exit 125; fi; exec \"$@\") >\"$log.out\" 2>\"$log.err\"; rc=$?; if [ \"$(wc -c < \"$log.out\")\" -ge 1048576 ] || [ \"$(wc -c < \"$log.err\")\" -ge 1048576 ]; then rc=153; fi; head -c 1048576 \"$log.out\"; head -c 1048576 \"$log.err\" >&2; exit \"$rc\"", "axiom-test", rundir, base, (execution and not cfg.wasm ? true -> "native" | false -> "host")] ++ args, input)
 arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
 rp(cfg:Cfg, rel:Text) = cfg.root ++ "/" ++ rel
 
@@ -116,12 +116,12 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
   w = wantof(tb(@File[src]));
   base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
-  c = sh(["timeout", "--kill-after=2s", enc(Dec, cfg.secs), "python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
-  c.exit != 0 ? true -> fail((c.exit == 124 or c.exit == 137 ? true -> "timeout" | false -> "check"), "the checker refused it", c.out ++ c.err) | false ->
-  (a = sh(["timeout", "--kill-after=2s", enc(Dec, cfg.secs)] ++ arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
-   a.exit != 0 ? true -> fail((a.exit == 124 or a.exit == 137 ? true -> "timeout" | false -> "compile"), "axs did not compile it", a.out ++ a.err) | false ->
+  c = bounded(cfg, base ++ "-check", ["timeout", "--kill-after=2s", enc(Dec, cfg.secs), "python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "", false);
+  c.exit != 0 ? true -> fail((c.exit == 153 ? true -> "resource" | false -> (c.exit == 124 or c.exit == 137 ? true -> "timeout" | false -> "check")), "the checker refused it", c.out ++ c.err) | false ->
+  (a = bounded(cfg, base ++ "-compile", ["timeout", "--kill-after=2s", enc(Dec, cfg.secs)] ++ arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n", false);
+   a.exit != 0 ? true -> fail((a.exit == 153 ? true -> "resource" | false -> (a.exit == 124 or a.exit == 137 ? true -> "timeout" | false -> "compile")), "axs did not compile it", a.out ++ a.err) | false ->
    (x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
-    r = bounded(cfg, base, ["timeout", "--kill-after=2s", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input));
+    r = bounded(cfg, base, ["timeout", "--kill-after=2s", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input), true);
     x != 0 ? true -> fail("process", "could not mark it executable", []) | false -> judge(cfg, w, r)))
 
 # ============================================================== main
