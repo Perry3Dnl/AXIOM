@@ -46,7 +46,7 @@ ENGINE,LOCK=1392,1400
 GPU_SLOT=1408
 EVENT_WAKE=1416          # futex sequence prevents lost wakeups while paused
 KEYS={4:1,66:2,111:3,21:4,22:5,19:6,20:7,61:8,67:9,112:10,62:11}
-OPTIONAL_ARITY={"ui_move":3,"ui_cancel":0,"ui_lost":0,"ui_lifecycle":1,"ui_key":4}
+OPTIONAL_ARITY=device.ax.UI_OPTIONAL_ARITY
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
 def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
@@ -63,10 +63,16 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
  "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY",
- "AKeyEvent_getAction","AKeyEvent_getKeyCode","AKeyEvent_getRepeatCount","AKeyEvent_getMetaState","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
+ "AKeyEvent_getAction","AKeyEvent_getKeyCode","AKeyEvent_getRepeatCount","AKeyEvent_getMetaState","AKeyEvent_getFlags","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
+def check_event_contracts(checked):
+    """The shared checker admits platform-supplied arguments, not a second type system."""
+    for name in ("ui_lifecycle","ui_key"):
+        d=checked.defs.get(name)
+        if d is not None:
+            checked.spec(name,("I",)*OPTIONAL_ARITY[name],d.pos)
 class A64:
     def __init__(self): self.words=[]; self.labels={}; self.fix=[]; self.serial=0; self.faults=[]; self.context=""
     def emit(self,w): self.words.append(w)
@@ -333,8 +339,8 @@ def platform(c,uses=frozenset()):
         c.mark(up); c.call("axiom:ui_touch"); c.branch(next_)
     c.mark(life); c.call("axiom:ui_lifecycle"); c.branch(next_)
     c.mark(key)
-    # b: action bit 0; repeat bits 1..32; normalized modifiers bits 33..36.
-    c.mov(9,33); c.op("lsr",3,1,9); c.mov(9,1); c.op("and",10,1,9); c.op("lsr",2,1,9)
+    # b: action bits 0..1; repeat bits 2..33; normalized modifiers bits 34..37.
+    c.mov(9,34); c.op("lsr",3,1,9); c.mov(9,3); c.op("and",10,1,9); c.mov(9,2); c.op("lsr",2,1,9)
     c.mov(9,0xffffffff); c.op("and",2,2,9); c.reg(1,10); c.call("axiom:ui_key")
     c.mark(next_); c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
     c.mark(td); c.imm(10,19,LOST); c.mov(9,0); swap(c,10,9,11); nolost=c.unique(); c.branch(nolost,"zero",11)
@@ -427,14 +433,17 @@ def platform(c,uses=frozenset()):
             skip=c.unique(); c.cmpi(0,android); c.branch(skip,"cond",1)
             c.mov(21,key_id); c.branch(mapped); c.mark(skip)
         c.branch(finish)
-        c.mark(mapped); c.ld(0,19,160); c.callint("AKeyEvent_getRepeatCount"); c.reg(22,0)
+        c.mark(mapped); c.ld(0,19,160); c.callint("AKeyEvent_getFlags")
+        c.mov(9,32); c.op("and",9,0,9); uncancelled=c.unique(); c.branch(uncancelled,"zero",9)
+        c.mov(23,2); c.mark(uncancelled)
+        c.ld(0,19,160); c.callint("AKeyEvent_getRepeatCount"); c.reg(22,0)
         c.ld(0,19,160); c.callint("AKeyEvent_getMetaState")
         c.mov(24,0)
         for mask,bit in ((1,1),(4096,2),(2,4),(65536,8)):
             skip=c.unique(); c.mov(9,mask); c.op("and",9,0,9); c.branch(skip,"zero",9)
             c.imm(24,24,bit); c.mark(skip)
-        c.mov(9,1); c.emit(0x9ac02000|(9<<16)|(22<<5)|22)   # lsl x22,x22,x9
-        c.op("add",22,22,23); c.mov(9,33); c.emit(0x9ac02000|(9<<16)|(24<<5)|24)
+        c.mov(9,2); c.emit(0x9ac02000|(9<<16)|(22<<5)|22)   # lsl x22,x22,x9
+        c.op("add",22,22,23); c.mov(9,34); c.emit(0x9ac02000|(9<<16)|(24<<5)|24)
         c.op("add",2,22,24); c.reg(1,21); c.mov(0,5); c.call("queue_event")
         c.reg(20,0); c.branch(finish)
         c.mark(motion); c.cmpi(0,2); c.branch(finish,"cond",1)
@@ -521,6 +530,7 @@ class ScalarCompiler:
         if not any(d.name=='main' for d in pdefs): checked_source+='\nmain = 0\n'
         try:
             self.checked=axc.Compiler(checked_source,name,roots=roots)
+            check_event_contracts(self.checked)
             self.checked.compile()
         except axc.CompileError as e:
             raise ValueError('axc: %s'%e)
@@ -894,7 +904,10 @@ class EngineProgram:
         """expose: more functions the platform side may call as axiom:<name> (tests; "all": every one)."""
         axc,bn=engine_modules()
         if not __import__("re").search(r"^main\s*=",source,__import__("re").M): source+="\nmain = 0\n"
-        try: data=axc.Compiler(source,name).compile(annex=True)
+        try:
+            checked=axc.Compiler(source,name)
+            check_event_contracts(checked)
+            data=checked.compile(annex=True)
         except axc.CompileError as e: raise ValueError("axc: %s"%e)
         funcs,consts,annex=bn.F.decode(data); names=annex.get("names") or []
         arity={names[f.index]:f.nparams for f in funcs if 0<f.index<len(names)}

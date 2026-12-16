@@ -745,17 +745,20 @@ ui_touch(x:I,y:I)=0
                     "AKeyEvent_getKeyCode":lambda *_:events[0][0],
                     "AKeyEvent_getRepeatCount":lambda *_:events[0][2],
                     "AKeyEvent_getMetaState":lambda *_:events[0][3],
+                    "AKeyEvent_getFlags":lambda *_:events[0][4],
                     "AInputQueue_finishEvent":lambda q,e,h,*_: (handled.append(h),events.pop(0),0)[2]})
                 m.dirty_int=True
                 m.uc.mem_write(m.state+8,struct.pack("<Q",0x55))
-                def feed(key,action=0,repeat=0,meta=0):
-                    events.append((key,action,repeat,meta)); m.call("input_callback")
+                def feed(key,action=0,repeat=0,meta=0,flags=0):
+                    events.append((key,action,repeat,meta,flags)); m.call("input_callback")
                     self.assertFalse(m.fault)
                 for android,portable in KEYS.items():
                     feed(android,1,7,1|2|4096|65536)
                     self.assertEqual(handled[-1],1)
                     m.call("drain_events")
                     self.assertEqual([m.get(i) for i in (1,2,3,4)],[portable,1,7,15])
+                feed(66,1,flags=32); m.call("drain_events")
+                self.assertEqual(m.get(2),2)         # cancelled key never masquerades as activation
                 before=m.get(0); feed(24); feed(66,2)   # volume and ACTION_MULTIPLE remain with Android
                 m.call("drain_events")
                 self.assertEqual(handled[-2:],[0,0]); self.assertEqual(m.get(0),before)
@@ -814,7 +817,8 @@ ui_touch(x:I,y:I)=0
 
     def test_new_entry_arities_rejected(self):
         base="ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
-        for extra in ("ui_lifecycle()=0\n","ui_key(k:I)=0\n"):
+        for extra in ("ui_lifecycle()=0\n","ui_key(k:I)=0\n",
+                      "ui_lifecycle(e:B)=0\n","ui_key(k:Text,a:I,r:I,m:I)=0\n"):
             for engine in (False,True):
                 with self.subTest(extra=extra,engine=engine):
                     with self.assertRaises((ValueError,CompileError)): compile_source(base+extra,engine=engine)

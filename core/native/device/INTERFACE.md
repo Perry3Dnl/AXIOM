@@ -103,7 +103,8 @@ concurrently by the Android main looper. Existing apps may omit every optional e
   5 drawable surface created, 6 drawable surface removed, 7 stopped.
   Lifecycle notifications are delivered in observed platform order, even while paused.
   Focus and activity state are independent; do not assume one implies the other.
-- `ui_key(key:I,action:I,repeat:I,modifiers:I)`: optional navigation keys, 0 down / 1 up.
+- `ui_key(key:I,action:I,repeat:I,modifiers:I)`: optional navigation keys, 0 down / 1 up / 2 cancelled.
+  Android flags a cancelled key explicitly; it must not activate a control.
   Repeat is Android's nonnegative repeat count. Modifiers are a portable bit mask:
   1 Shift, 2 Control, 4 Alt, 8 Meta. Defining this callback opts into the listed keys;
   queued events are consumed, and its return value does not decide consumption.
