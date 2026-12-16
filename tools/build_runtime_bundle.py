@@ -44,7 +44,7 @@ def main():
                         str(ROOT / f"runtime/examples/{program}.axc"),
                         "-o", str(programs / (program + ".axiom"))],
                        check=True, timeout=30)
-    # This stage uses the AXIOM bytecode compiler only, never axnative or C generation.
+    # This stage uses the AXIOM bytecode compiler only, never C generation.
     description = subprocess.run([str(bundle / engine_name), "--describe"],
                                  capture_output=True, check=True, text=True, timeout=10)
     build = dict(target=args.target, engine=engine_name,

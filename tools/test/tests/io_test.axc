@@ -1,0 +1,10 @@
+# An output test without axiom.test: input from the "#< " lines, output compared with the "#> " lines.
+twice(n:I) : I = n + n
+main =
+  a = dec(Dec, @In.line);
+  b = dec(Dec, @In.line);
+  >Out enc(Dec, twice(a)) ++ "\n" ++ enc(Dec, twice(b)) ++ "\n"
+#< 21
+#< -5
+#> 42
+#> -10

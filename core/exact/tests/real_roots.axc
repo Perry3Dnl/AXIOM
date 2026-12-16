@@ -1,0 +1,62 @@
+use "../../../compiler/modules/axiom/real_roots.axc" (real_root_count,root_count_between,isolate_real_roots)
+ok(b:B) : I = b ? true -> 0 | false -> 1
+# Independent construction: the polynomial with given rational roots num/den
+# (repeated for multiplicity) is the product of the factors (den x - num).
+times(cs:Seq[I],num:I,den:I) : Seq[I] =
+  n=len(cs);
+  [(i<n ? true -> 0-num*cs[i as N] | false -> 0)+(i>=1 ? true -> den*cs[(i-1) as N] | false -> 0) | i<-0..n]
+from_roots(ns:Seq[I],ds:Seq[I]) : Seq[I] =
+  fold([1 as I | i<-0..0],0..len(ns)-1,(p,k)->times(p,ns[k as N],ds[k as N]))
+# Each distinct root lies in exactly one reported interval, every interval has
+# width one unit, counts add up, and the count reported matches the roots inside.
+inside(out:Seq[I],ns:Seq[I],ds:Seq[I],d:I,k:I,j:I) : B =
+  out[(3*k) as N]*ds[j as N]<ns[j as N]*d and ns[j as N]*d<=out[(3*k+1) as N]*ds[j as N]
+covers(out:Seq[I],ns:Seq[I],ds:Seq[I],bits:N) : B =
+  d=shl(1,bits);
+  m=len(out)//3;
+  distinct=[j | j<-0..len(ns)-1, fold(true,0..j-1,(u,i)->u and ns[i as N]*ds[j as N]!=ns[j as N]*ds[i as N])];
+  len(out)%3==0
+  and fold(true,0..m-1,(u,k)->u and out[(3*k+1) as N]-out[(3*k) as N]==1
+    and out[(3*k+2) as N]==len([j | j<-distinct, inside(out,ns,ds,d,k,j)]))
+  and fold(true,distinct,(u,j)->u and len([k | k<-0..m-1, inside(out,ns,ds,d,k,j)])==1)
+case(ns:Seq[I],ds:Seq[I],bits:N) : I =
+  p=from_roots(ns,ds);
+  distinct=len([j | j<-0..len(ns)-1, fold(true,0..j-1,(u,i)->u and ns[i as N]*ds[j as N]!=ns[j as N]*ds[i as N])]);
+  ok(real_root_count(p)==distinct)+ok(covers(isolate_real_roots(p,bits),ns,ds,bits))
+check_rational() =
+  case([1,2,3],[1,1,1],8)
+  +case([0,0,-1,1],[1,1,1,2],8)
+  +case([1,2,2,2],[3,3,3,3],6)
+  +case([-5,7,0],[2,3,1],5)
+  +case([1,-1,1,-1],[1,1,1,1],4)
+  +case([3],[4],10)
+  +case([-7,-7,5,11,0],[1,1,1,2,1],4)
+check_close() =
+  # 1/64 and 1/32 share the cell (0,1/16]: one interval, count 2.
+  p=from_roots([1,1],[64,32]);
+  out=isolate_real_roots(p,4);
+  ok(len(out)==3 and out[0]==0 and out[1]==1 and out[2]==2)+ok(covers(isolate_real_roots(p,6),[1,1],[64,32],6))
+check_irrational() =
+  # (x^2-2)(x+1): -1 and +-sqrt(2). Each sqrt(2) cell satisfies lo^2 < 2 d^2 <= hi^2.
+  p=[v | v<-[-2,-2,1,1]];
+  bits=10;
+  d=shl(1,bits);
+  out=isolate_real_roots(p,bits);
+  pos=[k | k<-0..len(out)//3-1, out[(3*k) as N]>=0];
+  root2=len(pos)==1 and (
+    k=pos[0];
+    lo=out[(3*k) as N];
+    hi=out[(3*k+1) as N];
+    lo*lo<2*d*d and 2*d*d<=hi*hi);
+  none=[v | v<-[1,0,1]];
+  a=ok(real_root_count(p)==3)+ok(len(out)==9)+ok(root2);
+  b=ok(real_root_count(none)==0)+ok(len(isolate_real_roots(none,8))==0)+ok(real_root_count([v | v<-[5]])==0);
+  zero=real_root_count([v | v<-[0,0]]) ? !Range -> 0 | _ -> 1;
+  a+b+zero
+check_between() =
+  # x^3-6x^2+11x-6: roots 1,2,3; counts on (a/4, b/4], endpoints included on the right.
+  p=from_roots([1,2,3],[1,1,1]);
+  fold(0 as I,-4..16,(f,a)->fold(f,a..16,(g,b)->(
+    want=len([r | r<-[4,8,12], a<r and r<=b]);
+    g+ok(root_count_between(p,a,b,4)==want))))
+main = >Out enc(Dec,check_rational()+check_close()+check_irrational()+check_between())

@@ -8,7 +8,6 @@
 #include "axiom_dhmp_session.h"
 #include "axiom_dhmp_mailbox.h"
 #include "axiom_crypto.h"
-#include "axiom_native.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -110,7 +109,6 @@ static int read_line(void *context,unsigned char **line,size_t *length) {
 }
 #else
 #include <signal.h>
-#include <dlfcn.h>
 #include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
@@ -353,37 +351,12 @@ static unsigned char *read_all(FILE *file,size_t limit,size_t *n,const char **is
     if(fread(bytes,1,*n,file)!=*n) {free(bytes);*issue="F_PROGRAM_READ";return NULL;}
     return bytes;
 }
-/* --native lib: a library made by compiler/axnative.py from exactly this program (docs/NATIVE.md). */
-static const AxNatModule *native_module;
-#ifdef _WIN32
-static int load_native(const wchar_t *path) {
-    HMODULE h=LoadLibraryW(path);
-    FARPROC f=h?GetProcAddress(h,AXN_SYMBOL):NULL;
-    AxNatModuleFn get=NULL; if(f) memcpy(&get,&f,sizeof get);
-    native_module=f?get():NULL;
-    return native_module!=NULL;
-}
-#else
-static int load_native(const char *path) {
-    void *h=dlopen(path,RTLD_NOW|RTLD_LOCAL);
-    void *f=h?dlsym(h,AXN_SYMBOL):NULL;
-    AxNatModuleFn get=NULL; if(f) memcpy(&get,&f,sizeof get);   /* object to function pointer, without a cast ISO C forbids */
-    native_module=f?get():NULL;
-    return native_module!=NULL;
-}
-#endif
 static int run_file(FILE *file,TraceOptions trace) {
     if(!file) return report("F_PROGRAM_OPEN",0);
     size_t n; const char *issue;
     unsigned char *bytes=read_all(file,4*1024*1024ul,&n,&issue);
     fclose(file);
     if(!bytes) return report(issue,0);
-    if(native_module && !ax_native_matches(native_module,bytes,n)) {
-        free(bytes);
-        fputs("{\"status\":\"failed\",\"issue\":\"F_NATIVE_MISMATCH\",\"detail\":\"the native library was generated from other program bytes or another ABI\"}\n",stderr);
-        return 1;
-    }
-    ax_native_attach(native_module);
     AxHost host=console_host();
     DhmpHost dhmp={0};
     host.context=&dhmp;              /* DHMP services keep their state here; the others ignore context */
@@ -404,11 +377,6 @@ static int run_file(FILE *file,TraceOptions trace) {
     }
     AxRunResult result=ax_run(bytes,n,t?ax_trace_host(t):host);
     ax_web_shutdown();
-    if(native_module && getenv("AXIOM_NATIVE_STATS")) {
-        uint64_t entries,bails,outs; ax_native_stats(&entries,&bails); ax_native_budget_stats(&outs);
-        fprintf(stderr,"{\"native\":{\"functions\":%zu,\"entries\":%llu,\"bails\":%llu,\"steps_out\":%llu}}\n",
-                native_module->nfn,(unsigned long long)entries,(unsigned long long)bails,(unsigned long long)outs);
-    }
     ax_dhmp_session_close(dhmp.session);
     free(bytes);
     if(t) {
@@ -447,6 +415,50 @@ static int read_file(void *context,const char *path,unsigned char **bytes,size_t
     if(bad || n>READ_FILE_LIMIT) { free(b); return 0; }   /* a directory reads as an error on Linux */
     *bytes=b; *length=n; return 1;
 }
+#ifndef _WIN32
+/* @Dir[path] (docs/FILES.md): every name but "." and "..", each ended by a NUL; a name ends in '/'
+   when the folder entry says it is a folder (d_type, as the native targets read it with getdents64;
+   a symlink to a folder is not followed). Denied (-1) for permission errors, else I/O failure (0). */
+#include <dirent.h>
+static int list_dir(void *context,const char *path,unsigned char **bytes,size_t *length) {
+    (void)context; *bytes=NULL; *length=0;
+    errno=0; DIR *d=opendir(path);
+    if(!d) return errno==EACCES||errno==EPERM ? -1 : 0;
+    size_t cap=4096,n=0; unsigned char *b=malloc(cap);
+    if(!b) { closedir(d); return 0; }
+    for(;;) {
+        errno=0; struct dirent *e=readdir(d);
+        if(!e) { if(errno) { free(b); closedir(d); return 0; } break; }
+        if(!strcmp(e->d_name,".") || !strcmp(e->d_name,"..")) continue;
+        size_t k=strlen(e->d_name), need=k+2;
+        if(n+need>cap) {
+            while(n+need>cap) cap*=2;
+            if(cap>READ_FILE_LIMIT) { free(b); closedir(d); return 0; }
+            unsigned char *m=realloc(b,cap); if(!m) { free(b); closedir(d); return 0; } b=m;
+        }
+        memcpy(b+n,e->d_name,k); n+=k;
+        if(e->d_type==DT_DIR) b[n++]='/';
+        b[n++]=0;
+    }
+    closedir(d); *bytes=b; *length=n; return 1;
+}
+/* make_dir, remove_file, remove_dir, rename (docs/FILES.md), as the native targets do them:
+   mkdir 0755 (umask applies), unlink (never a folder, never a link's target), rmdir, rename. */
+#include <sys/stat.h>
+static int file_op(void *context,unsigned op,const char *a,const char *b) {
+    (void)context; int r;
+    errno=0;
+    switch(op) {
+    case 1: r=mkdir(a,0755); break;
+    case 2: r=unlink(a); break;
+    case 3: r=rmdir(a); break;
+    case 4: r=rename(a,b); break;
+    default: return 0;
+    }
+    if(r==0) return 1;
+    return errno==EACCES||errno==EPERM||errno==EROFS ? -1 : 0;
+}
+#endif
 /* offers(): refine "callbacks present" with side-effect-free probes. */
 static int offers(void *context,unsigned service) {
     (void)context;
@@ -461,7 +473,7 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
     if(ax_web_configured()) {   /* AXIOM_NET: the person's allowlist for http and tcp (axiom_web.h) */
@@ -469,6 +481,10 @@ static AxHost console_host(void) {
         host.tcp_recv=ax_web_tcp_recv; host.tcp_close=ax_web_tcp_close;
     }
     if(ax_web_serve_configured()) { host.serve=ax_web_serve; host.answer=ax_web_answer; }   /* AXIOM_DHMP_SERVE */
+#ifndef _WIN32
+    host.list_dir=list_dir;
+    host.file_op=file_op;
+#endif
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif
@@ -535,7 +551,7 @@ static int describe(void) {
            !dhmp_ready?0u:dhmp.mode==AX_DHMP_RAW6?1240u:1232u);
     return fflush(stdout)==0 ? 0 : 1;
 }
-#define USAGE " [--native lib] [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"
+#define USAGE " [--record trace.axtrace [--record-secrets] | --replay trace.axtrace] program.axiom\n       or: --describe\n"
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
     TraceOptions trace={NULL,NULL,0}; int i=1;
@@ -546,8 +562,6 @@ int wmain(int argc,wchar_t **argv) {
             if(!(trace.record_to=_wfopen(argv[++i],L"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
         } else if(!wcscmp(argv[i],L"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
             if(!(trace.replay_from=_wfopen(argv[++i],L"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
-        } else if(!wcscmp(argv[i],L"--native") && i+1<argc-1 && !native_module) {
-            if(!load_native(argv[++i])) return trace_report("F_NATIVE_OPEN",0,"cannot load the native library");
         } else break;
     }
     if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: WindowsAdapter.exe" USAGE,stderr);return 2;}
@@ -567,8 +581,6 @@ int main(int argc,char **argv) {
             if(!(trace.record_to=fopen(argv[++i],"wb"))) return trace_report("F_TRACE_OPEN",0,"cannot create the recording");
         } else if(!strcmp(argv[i],"--replay") && i+1<argc-1 && !trace.record_to && !trace.replay_from) {
             if(!(trace.replay_from=fopen(argv[++i],"rb"))) return trace_report("F_TRACE_OPEN",0,"cannot open the recording");
-        } else if(!strcmp(argv[i],"--native") && i+1<argc-1 && !native_module) {
-            if(!load_native(argv[++i])) return trace_report("F_NATIVE_OPEN",0,"cannot load the native library");
         } else break;
     }
     if(i!=argc-1 || (trace.keep_secrets && !trace.record_to)) {fputs("Usage: axiom-host" USAGE,stderr);return 2;}

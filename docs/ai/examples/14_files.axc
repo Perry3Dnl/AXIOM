@@ -1,0 +1,8 @@
+# Files: >File[path] text replaces the whole file atomically; @File[path] reads it as Text.
+# Both are effects; failures are !Io, !Deny (and !Parse for bytes that are not UTF-8).
+main =
+  >File["axiom-example.txt"] "saved\n";
+  t = @File["axiom-example.txt"];
+  >Out t ++ enc(Dec, len(t)) ++ "\n"
+#> saved
+#> 6

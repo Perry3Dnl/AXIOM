@@ -4,7 +4,7 @@
 
 **Computational freedom for AI. Bound by physics, not convention.**
 
-[Official website](https://exonoms.com/) · [Language reference](docs/AXIOM_Language_Manual_v0_5.md) · [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) · [Development roadmap](https://exonoms.com/roadmap/) · [Development setup](docs/DEVELOPMENT_SETUP.md)
+[Official website](https://exonoms.com/) · [Language reference](docs/AXIOM_Language_Manual_v0_5.md) · [AI authoring guide](docs/How_to_Use_AXIOM_v0_1.txt) · [Writing guide for AI models](docs/AI_GUIDE.md) · [AI tool server (MCP)](tools/mcp/README.md) · [Development roadmap](https://exonoms.com/roadmap/) · [Development setup](docs/DEVELOPMENT_SETUP.md)
 
 > **New identity — 8 December 2026.** EXONOMS is the continuation of AXIOM, not a new project or fork. The language, architecture, development history and computational semantics remain unchanged. EXONOMS is now the project name; EAM (EXONOMS Adaptive Mathematics) is the new name for AAM. EXONOMS Core, EXONOMS UI and EXONOMS Web describe capabilities of the same product. Existing repository names, commands, file extensions, namespaces and source identifiers may still say AXIOM or AAM; retain them where required by current tooling and migrate them alongside substantive development, not through a disruptive global rename.
 
@@ -116,19 +116,41 @@ python3 conformance/run_conformance.py --native-target auto --reference --output
 
 See the [conformance guide](conformance/README.md) for target requirements and Android device selection. Python is build tooling here, not the execution backend. For compiler development and bootstrap instructions see [development setup](docs/DEVELOPMENT_SETUP.md) and [self-hosting](core/native/self/README.md).
 
+## Public core capabilities and external modules
+
+EXONOMS is building reusable public core interfaces through its existing hash-pinned module system. First-party and independent module authors will use the same checked methods while internal implementations remain under core control. External integrations extend generic capabilities, not the compiler with framework-specific paths.
+
+Flutter is a planned optional graphical ecosystem module, selected for its established components and developer familiarity. EXONOMS retains its own platform architecture, native execution and independent UI. See the [integration roadmap](docs/EXTERNAL_MODULE_INTEGRATION.md).
+
+## EAM analytical reduction — 9 December 2026
+
+Five reusable exports in `axiom.polynomial` and `axiom.recurrence` now pass standalone native ARM64 correctness fixtures: polynomial summation, shared moments, incremental moment updates, structured polynomial matrix-vector multiplication and affine recurrence acceleration. Explicit selection; native intermediate bounds, wider-degree coverage, memory measurements and automatic selection remain development objectives. [Mathematical contracts and evidence](docs/EAM_POLYNOMIAL_SUM.md).
+
+The structured-mathematics extension adds three native-tested exports: separable matrix contraction, adaptive Kronecker contraction, and general linear recurrence acceleration. [Contracts and evidence](docs/EAM_STRUCTURED_CONTRACTIONS.md).
+
+Exact butterfly mathematics adds six native-tested exports in `axiom.transforms`, including Walsh/inverse, subset Zeta/Möbius and XOR/OR convolution. [Contracts and evidence](docs/EAM_TRANSFORMS.md).
+
+Exact polynomial convolution adds two native-tested exports in `axiom.convolution`, with certified single-modulus reconstruction and adaptive direct/NTT selection. [Contracts and evidence](docs/EAM_CONVOLUTION.md).
+
+Exact algebra adds four native-tested modules: `axiom.combinatorics` (closed-form binomials, Catalan, Stirling, Bell, Lucas), `axiom.finite_field` (certified primality, inverses, Tonelli-Shanks square roots), `axiom.toeplitz` (Toeplitz, Hankel and circulant operators through convolution, no dense matrix) and `axiom.real_roots` (Sturm-verified real root isolation in integers only). `axiom.convolution` gains Karatsuba multiplication. [Contracts and evidence](docs/EAM_ALGEBRA.md).
+
+Variable-length mixed-radix reconstruction and certified residue arithmetic are native-tested EAM capabilities; [contracts and evidence](docs/EAM_RESIDUE_SYSTEMS.md). Compiler-wide selection and unrestricted bound propagation remain research.
+
+Tests of AXIOM code are written in AXIOM: a test program names `axiom.test` and reports its checks, and the runner `tools/test/axiom_test.axc` (itself AXIOM, compiled by the self-hosted compiler) checks, compiles and runs test programs as ARM64 executables or WebAssembly. [Testing](docs/TESTING.md).
+
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 314 objectives in 28 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 357 objectives in 31 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
-| Verified | 42 |
-| Implemented (not recorded as verified) | 58 |
-| In development | 5 |
-| Planned | 52 |
-| Research | 157 |
+| Verified | 44 |
+| Implemented (not recorded as verified) | 81 |
+| In development | 9 |
+| Planned | 57 |
+| Research | 166 |
 
-These are objective counts, not percentages of engineering effort or production readiness. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
+These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 108 milestones across eleven research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
 ## Documentation and development
 
@@ -140,6 +162,7 @@ These are objective counts, not percentages of engineering effort or production 
 | [Constitution](docs/AXIOM_Constitution_v0_3.md) | Foundational principles |
 | [Native-only architecture](core/native/NATIVE_ONLY.md) | Mandatory execution direction |
 | [Capability registry](registry/registry.json) | Machine-discoverable contracts |
+| [External module integration](docs/EXTERNAL_MODULE_INTEGRATION.md) | Public core methods and optional ecosystem integration |
 | [Development setup](docs/DEVELOPMENT_SETUP.md) | Build and test tooling |
 | [Challenges](challenges/) | Independent computational verification |
 | [Agent instructions](AGENTS.md) | Development rules |

@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / 'compiler' / 'tests'))
 import bytecode_native  # noqa: E402
 import direct  # noqa: E402
-from test_native import gen_expr, NQUEENS, NQUEENS_UNTIL  # noqa: E402
+from native_programs import gen_expr, NQUEENS, NQUEENS_UNTIL  # noqa: E402
 
 NQ = (ROOT / 'benchmarks' / 'nqueens' / 'nqueens.axc').read_text(encoding='utf-8')
 BIG = (1 << 63) - 1
@@ -200,12 +200,125 @@ INPUTS = [
     ('in-no-newline', 'f(n:N, w:I) : I = n*w-1', READ3, b'5\n9', 0),
     ('in-min', 'f(n:N, w:I) : I = w+n', READ3, b'0\n-9223372036854775808\n', 0),
     ('in-negative-as-N', 'f(n:N, w:I) : I = n', READ3, b'-3\n1\n', 1),
-    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 3),
+    ('in-plus', 'f(n:N, w:I) : I = n', READ3, b'+3\n1\n', 1),           # !Parse
+    ('in-minus-alone', 'f(n:N, w:I) : I = n', READ3, b'-\n1\n', 1),
+    ('in-blank-line', 'f(n:N, w:I) : I = n', READ3, b'\n1\n', 1),
+    ('in-space', 'f(n:N, w:I) : I = n', READ3, b'3 \n1\n', 1),
+    ('in-big-then-junk', 'f(n:N, w:I) : I = n', READ3, b'99999999999999999999x\n1\n', 1),
     ('in-crlf', 'f(n:N, w:I) : I = n*w', READ3, b'3\r\n4\r\n', 0),
     ('in-cr-inside', 'f(n:N, w:I) : I = n*w', READ3, b'3\r5\n4\n', None),
     ('in-big', 'f(n:N, w:I) : I = n', READ3, b'9223372036854775808\n1\n', 3),
-    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 3),
+    ('in-empty', 'f(n:N, w:I) : I = n', READ3, b'5\n', 1),        # no second line: the failure !Empty
     ('in-table', 'f(n:N, w:I) : I = (t = [k*w | k <- 0..n]; t[n] + len(t))', READ3, b'50\n3\n', 0),
+]
+
+
+# main beyond literals and calls: checked arithmetic of call results, and text ++ (bytes made at run time)
+TRIPLE = 'f(a:I) : I = a * 3'
+MAINS = [
+    ('main-sum-of-calls', TRIPLE, 'main = >Out enc(Dec, f(2) + f(5) - f(1) * f(4))', b'', 0),
+    ('main-add-over', 'f(a:I) : I = a', f'main = >Out enc(Dec, f({BIG}) + f(1))', b'', 3),
+    ('main-sub-over', 'f(a:I) : I = a', f'main = >Out enc(Dec, f(0 - {BIG}) - f(2))', b'', 3),
+    ('main-mul-over', 'f(a:I) : I = a', 'main = >Out enc(Dec, f(4294967296) * f(4294967296))', b'', 3),
+    ('main-mul-neg-edge', 'f(a:I) : I = a', 'main = >Out enc(Dec, f(0 - 4294967296) * f(2147483648))', b'', 0),
+    ('main-neg-min', 'f(a:I) : I = a', f'main = >Out enc(Dec, 0 - f(0 - {BIG} - 1))', b'', 3),
+    ('main-cat', TRIPLE, 'main = >Out enc(Dec, f(4)) ++ " and " ++ enc(Dec, f(0 - 2)) ++ "\n"', b'', 0),
+    ('main-cat-reuse', TRIPLE, 'main = t = "ab" ++ enc(Dec, f(1)); >Out t ++ t ++ "\n"; >Out t', b'', 0),
+    ('main-cat-empty', TRIPLE, 'main = >Out "" ++ "" ++ enc(Dec, f(0)) ++ ""', b'', 0),
+    ('main-cat-utf8-nul', TRIPLE, 'main = >Out "\u00e9\u0000x" ++ enc(Dec, f(7)) ++ "\u2603"', b'', 0),
+    ('main-cat-input', 'f(n:N, w:I) : I = n*w', 'main = a = @In.line; >Out "<" ++ a ++ ">" ++ a ++ "\n"', b'hello\n', 0),
+    ('main-input-none', 'f(n:N, w:I) : I = n*w', 'main = a = @In.line; >Out a', b'', 1),
+]
+
+
+# exact rationals inside functions: a / b, + - * / < <= == with I operands, as I, enc(Dec); int64 parts, beyond -> 3
+Q = 'h(a:I, b:I) : Q = a / b'
+QSHOW = Q + '\nshow(q:Q) = >Out enc(Dec, q) ++ " "'
+RATIONALS = [
+    ('q-basic', QSHOW, 'main = show(h(3, 2)); show(h(0 - 6, 4)); show(h(6, 3)); show(h(3, 0 - 6)); show(h(0, 0 - 5))', b'', 0),
+    ('q-arith', QSHOW, 'main = show(h(1, 3) + h(1, 6)); show(h(1, 3) - h(1, 2)); show(h(2, 3) * h(9, 4)); '
+     'show(h(1, 2) / h(0 - 3, 4)); show(h(5, 2) + 1); show(3 - h(1, 2)); show(0 - h(7, 3))', b'', 0),
+    ('q-compare', Q, 'main = >Out enc(BoolText, h(1, 2) < h(2, 3)) ++ enc(BoolText, h(2, 4) == h(1, 2)) ++ '
+     'enc(BoolText, h(4, 2) == 2) ++ enc(BoolText, h(0 - 1, 2) <= h(0 - 2, 4)) ++ enc(BoolText, h(7, 2) > 3)', b'', 0),
+    ('q-as-int', Q, 'main = >Out enc(Dec, (h(8, 2) as I) + 1)', b'', 0),
+    ('q-as-int-fail', Q, 'main = >Out enc(Dec, h(7, 2) as I)', b'', 1),
+    ('q-div-zero', Q, 'main = >Out enc(Dec, h(1, 0))', b'', 1),
+    ('q-div-zero-q', Q, 'main = >Out enc(Dec, h(1, 2) / h(0, 3))', b'', 1),
+    ('q-over', Q, f'main = >Out enc(Dec, h({BIG}, 3) * h({BIG}, 5))', b'', 3),
+    ('q-big-cancel', Q, f'main = >Out enc(Dec, h({BIG}, 7) * h(7, {BIG}))', b'', 0),
+    ('q-sum', 'h(k:I) : Q = 1 / k\nhsum(n:N) : Q = n == 0 ? true -> 0 / 1 | false -> h(n) + hsum(n - 1)',
+     'main = >Out enc(Dec, hsum(10))', b'', 0),
+]
+
+# failure matching (e ? v -> ... | !F -> ...): a failure anywhere in e, however deep, lands at the match
+SAFE = 'safe(a:I, b:I) : I = need b != 0 !Zero; a // b'
+DEEP = SAFE + '\ndeep(n:N, b:I) : I = n == 0 ? true -> safe(100, b) | false -> 1 + deep(n - 1, b)'
+FAILS = [
+    ('try-basic', SAFE + '\npick(a:I, b:I) : I = safe(a, b) ? v -> v + 1 | !Zero -> 0 - 1',
+     'main = >Out enc(Dec, pick(7, 2)) ++ " " ++ enc(Dec, pick(7, 0))', b'', 0),
+    ('try-deep', DEEP + '\nf(n:N, b:I) : I = (k = n * 3; m = n + b; r = deep(n, b) ? v -> v | !Zero -> 0 - k - m; r * 2 + k)',
+     'main = >Out enc(Dec, f(50, 4)) ++ " " ++ enc(Dec, f(50, 0)) ++ " " ++ enc(Dec, f(400, 0))', b'', 0),
+    ('try-builtin', 'g(a:I, b:I) : I = a // b\nh(xs:Seq[I], i:N) : I = xs[i]\n'
+     'f(a:I, b:I) : I = g(a, b) ? v -> v | !Div0 -> 0 - 1\nk(i:N) : I = h([1, 2, 3], i) ? v -> v | !Oob -> 0 - 2',
+     'main = >Out enc(Dec, f(9, 3)) ++ enc(Dec, f(9, 0)) ++ enc(Dec, k(1)) ++ enc(Dec, k(5))', b'', 0),
+    ('try-parse', 'p(t:Text) : I = dec(Dec, t) ? v -> v | !Parse -> 0 - 1',
+     'main = >Out enc(Dec, p("42")) ++ " " ++ enc(Dec, p("4x")) ++ " " ++ enc(Dec, p(""))', b'', 0),
+    ('try-line', 'r(u:I) : Text = @In.line ? l -> l | !Empty -> "none"',
+     'main = >Out r(0) ++ "|" ++ r(0) ++ "|" ++ r(0)', b'one\ntwo\n', 0),
+    ('try-reraise', SAFE + '\nneedpos(n:I) : I = need n > 0 !Neg; safe(10, n - 1)\n'
+     'inner(n:I) : I = needpos(n) ? v -> v | !Neg -> 0 - 1\nouter(n:I) : I = inner(n) ? v -> v | !Zero -> 0 - 2',
+     'main = >Out enc(Dec, outer(3)) ++ " " ++ enc(Dec, outer(0 - 3)) ++ " " ++ enc(Dec, outer(1))', b'', 0),
+    ('try-uncaught', SAFE + '\nneedpos(n:I) : I = need n > 0 !Neg; safe(10, n - 1)\ninner(n:I) : I = needpos(n) ? v -> v | !Neg -> 0 - 1',
+     'main = >Out enc(Dec, inner(5)); >Out enc(Dec, inner(1))', b'', 1),
+    ('try-catch-all', SAFE + '\nf(a:I, b:I) : I = safe(a, b) ? v -> v | !_ -> 0',
+     'main = >Out enc(Dec, f(8, 2) + f(8, 0))', b'', 0),
+    ('try-loop', SAFE + '\nf(n:N) : I = fold(0, 0..n, (s, i) -> s + (safe(i * 7, i % 3) ? v -> v | !Zero -> 1000))',
+     'main = >Out enc(Dec, f(3000))', b'', 0),
+    ('try-lists', 'mk(n:N, bad:I) : Seq[I] = (t = [k * 2 | k <- 0..n]; need bad != n !Bad; t)\n'
+     'f(m:N) : I = fold(0, 0..m, (s, i) -> s + (mk(500, i % 4) ? t -> len(t) + t[3] | !Bad -> 1))',
+     'main = >Out enc(Dec, f(2000))', b'', 0),
+    ('try-text', 'lab(n:I) : Text = need n >= 0 !Neg; "n=" ++ enc(Dec, n)\nshow(n:I) : Text = lab(n) ? t -> t | !Neg -> "negative"',
+     'main = >Out show(5) ++ "," ++ show(0 - 5)', b'', 0),
+    ('try-beyond', 'big(n:I) : I = n * n * n * n\nf(n:I) : I = big(n) ? v -> v | !_ -> 0',
+     'main = >Out enc(Dec, f(10)); >Out enc(Dec, f(100000))', b'', 3),
+]
+
+# text inside functions: literals, enc(Dec), enc(BoolText), ++ and >Out, and main as an ordinary function
+SHOW = 'show(n:I) = >Out enc(Dec, n) ++ "\\n"'
+TEXTS = [
+    ('text-show', SHOW, 'main = show(5); show(0 - 12); show(0)', b'', 0),
+    ('text-enc-edges', SHOW, f'main = show({BIG}); show(0 - {BIG} - 1); show(1); show(0 - 1)', b'', 0),
+    ('text-label', 'label(n:I) : Text = "n=" ++ enc(Dec, n * 2) ++ (n > 3 ? true -> " big" | false -> " small")',
+     'main = >Out label(7) ++ "|" ++ label(1) ++ "\\n"', b'', 0),
+    ('text-booltext', 'yes(n:I) : Text = enc(BoolText, n > 2)', 'main = >Out yes(3) ++ yes(1) ++ enc(BoolText, 1 == 2)', b'', 0),
+    ('text-repeat', 'rep(s:Text, n:N) : Text = n == 0 ? true -> "" | false -> s ++ rep(s, n - 1)',
+     'main = >Out rep("ab", 5) ++ "|" ++ rep("", 3) ++ "|" ++ rep("x", 0)', b'', 0),
+    ('text-fold-chunks', 'digits(n:N) : Text = fold("", 0..n, (acc, i) -> acc ++ enc(Dec, i % 10))',
+     'main = >Out digits(3000)', b'', 0),
+    ('text-utf8-nul', 'wrap(s:Text) : Text = "\u00e9[" ++ s ++ "]\u2603"', 'main = >Out wrap("\u0000a") ++ wrap("")', b'', 0),
+    ('text-out-in-loop', 'f(n:N) : N = fold(0, 0..n, (a, i) -> (>Out enc(Dec, i) ++ " "; a + i))',
+     'main = >Out enc(Dec, f(12))', b'', 0),
+    ('text-out-then-fail', 'g(n:I) = (>Out "before "; need n > 3 !Range; >Out "after")', 'main = g(5); g(1); >Out "never"', b'', 1),
+    ('text-beyond-after-out', 'h(n:I) : I = n * n', f'main = >Out "x"; >Out enc(Dec, h({BIG}))', b'', 3),
+    # ==, len (characters, not bytes) and dec of text; input in functions
+    ('text-eq-len', 'same(a:Text, b:Text) : B = a == b\nsize(t:Text) : N = len(t)',
+     'main = >Out enc(BoolText, same("ab", "a" ++ "b")) ++ enc(BoolText, same("ab", "ac")) ++ enc(BoolText, same("", ""))'
+     ' ++ enc(BoolText, same("a", "ab")) ++ " " ++ enc(Dec, size("h\u00e9\u2603!")) ++ " " ++ enc(Dec, size(""))', b'', 0),
+    ('text-dec-in-function', 'num(t:Text) : I = dec(Dec, t) * 2', 'main = >Out enc(Dec, num("-21") + num("007"))', b'', 0),
+    ('text-dec-parse-fails', 'num(t:Text) : I = dec(Dec, t)', 'main = >Out enc(Dec, num("12a"))', b'', 1),
+    ('text-dec-beyond', 'num(t:Text) : I = dec(Dec, t)', 'main = >Out enc(Dec, num("99999999999999999999"))', b'', 3),
+    ('in-function-lines', 'ask(q:Text) : Text = (>Out q ++ "? "; @In.line)\ngreet(n:Text) : Text = "hi " ++ n',
+     'main = a = ask("name"); b = ask("age"); >Out greet(a) ++ "/" ++ b ++ "/" ++ enc(Dec, len(a))', b'Per\xc3\xa9\n42\r\n', 0),
+    ('in-long-line', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'x' * 5000 + b'\n', 0),
+    ('in-too-long-line', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'x' * 70000 + b'\n', 3),
+    ('in-not-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'a\xc3(\n', 1),
+    ('in-overlong-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xc0\xaf\n', 1),
+    ('in-surrogate-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xed\xa0\x80\n', 1),
+    ('in-four-byte-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line) ++ enc(Dec, len(@In.line))',
+     b'\xf0\x9f\x91\x8b\n\xf4\x8f\xbf\xbf\xf0\x90\x80\x80\n', 0),
+    ('in-above-max-utf8', 'twice(t:Text) : Text = t ++ t', 'main = >Out twice(@In.line)', b'\xf4\x90\x80\x80\n', 1),
+    ('in-sum-lines', 'total(k:N, acc:I) : I = k == 0 ? true -> acc | false -> total(k - 1, acc + dec(Dec, @In.line))',
+     'main = >Out enc(Dec, total(4, 0))', b'1\n-2\n30\n400\n', 0),
 ]
 
 
@@ -235,6 +348,28 @@ class Checker:
         if peak > max(before, 300 * 1024):
             return self.bad('memory-reuse', f'a child reached {peak // 1024} MiB: objects are not reused')
         return True
+
+    def memory_report(self):
+        """The measurement build's report (native_memory.py) agrees with itself and with the program:
+        the free lists, walked at exit, hold exactly the bytes taken from chunks (every object was
+        freed and nothing else was made), the answer matches the interpreter, and after a 4,000,000-
+        item list is dropped its pages are given back (not resident at exit) while reused blocks still
+        compute correctly."""
+        import native_memory
+        ok = True
+        for name, src, check in (
+                ('memory-report-churn', native_memory.WORKLOADS[1][2],
+                 lambda r: r['live'] == 0 and r['free_bytes'] == r['carved'] and r['freed'] == r['fresh'] + r['reused']),
+                ('memory-report-reclaim', native_memory.WORKLOADS[4][2],
+                 lambda r: r['given_bytes'] >= 32 << 20 and r['resident'] < 8 << 20 and r['peak'] >= 32 << 20)):
+            try:
+                r = native_memory.measure(name, src, self.work, 1, self.host)
+            except (RuntimeError, ValueError) as e:
+                ok = self.bad(name, str(e))
+                continue
+            if not check(r):
+                ok = self.bad(name, f'report {dict((k, v) for k, v in r.items() if k != "chunk_table")}')
+        return ok
 
     def run(self, name, src, expr, want=None, reject_ok=False, main=None, stdin=b''):
         p = self.work / 'p.axc'
@@ -345,6 +480,8 @@ def main(argv):
         # in all; with every object freed at its last use the process stays small.
         if ch.memory_reuse():
             print('PASS memory-reuse')
+        if ch.memory_report():
+            print('PASS memory-report')
         # no fixed amount of memory: with 64 KiB chunks, live lists and tables take many new chunks
         keep = bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES
         bytecode_native.ARENA_BYTES = bytecode_native.CHUNK_BYTES = 1 << 16
@@ -352,13 +489,23 @@ def main(argv):
             for name, src, expr in (
                     ('memory-chunks-table', 'f(n:N) : I = (t = [k * 3 | k <- 0..n]; t[n] + t[n // 2] + len(t))', 'f(4000000)'),
                     ('memory-chunks-lists', 'g(n:N) : I = (xs = fold([0], 1..n, (o, k) -> o ++ [k]); ys = fold([1], 1..n, (o, k) -> o ++ [o[k - 1] + k]); xs[n] + ys[n] + len(xs))', 'g(30000)'),
+                    ('memory-chunks-text', 'f(a:I) : I = a * 3', None),
                     ('memory-chunks-reuse', 'mk(n:N, g:I) : I = (t = [k + g | k <- 0..n]; t[n] + len(t))\nf(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(9999, g) % 7)', 'f(3000)')):
-                if ch.run(name, src, expr, 0):
+                main_ = None
+                if expr is None:                  # text ++ across many chunks (each one 64 KiB)
+                    expr, main_ = '', 'main = t = enc(Dec, f(11111)); ' + ''.join(
+                        f't{k} = t ++ t ++ t ++ t; t = t{k} ++ t{k}; ' for k in range(5)) + '>Out enc(Dec, f(2)) ++ t'
+                if ch.run(name, src, expr, 0, main=main_):
                     print(f'PASS {name}')
         finally:
             bytecode_native.ARENA_BYTES, bytecode_native.CHUNK_BYTES = keep
-        for name, src, main_, stdin, want in INPUTS:
-            if ch.run(name, src, stdin.decode(), want, main=main_, stdin=stdin):
+        # given-back pages read 0 when an object is taken again: large lists made, dropped and made
+        # again (each 300,000 items, above the reclaim threshold) still compute exactly
+        if ch.run('memory-reclaim-reuse', 'mk(n:N, g:I) : I = (t = [k * g + 1 | k <- 0..n]; t[n] + t[n // 3] + len(t))\n'
+                  'f(m:N) : I = fold(0, 0..m, (a, g) -> a + mk(300000 + g % 3, g) % 1000)', 'f(40)', 0):
+            print('PASS memory-reclaim-reuse')
+        for name, src, main_, stdin, want in INPUTS + MAINS + TEXTS + RATIONALS + FAILS:
+            if ch.run(name, src, stdin.decode(errors='replace'), want, main=main_, stdin=stdin):
                 print(f'PASS {name}')
         rng = random.Random(seed)
         for i in range(fuzz):

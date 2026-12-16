@@ -23,7 +23,6 @@ compiler that compiles itself.
 | `compiler/axfacts.py` | Python | proven value facts for native code | axs facts (stage 5) |
 | `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py` | Python | bytecode to ARM64 ELF, optimizer | axs code generator (stage 0 started) |
 | `core/native/android/direct.py` | Python | Android ARM64 app packaging | axs Android entry (stage 7) |
-| `compiler/axnative.py` | Python, emits C | engine acceleration through a C compiler | not needed once axs output is the native path |
 | `axiom_adapter/axiom_vm2.c`, `axiom_num.c` | C | the engine (interpreter) and exact numbers | native runtime written by axs (stages 2, 6) |
 | `axiom_adapter/console_host.c`, DHMP, web, trace | C | devices, files, input, network, crypto | AXIOM runtime over raw system calls (stage 7) |
 | `compiler/tests/*.py`, `tools/*.py` | Python | test and build drivers | AXIOM-written drivers once AXIOM can start processes |
@@ -45,8 +44,21 @@ header. One language addition made it possible: `>File[path] bytes` writes raw b
 literals and comprehensions (generators over sequences and ranges, conditions); `++`, indexing, `len`,
 `slice`, `==` on any values; `fold`, `until`, `scan`, `grow`, `scatter` with function values written in
 place; text-literal match arms; `enc`/`dec` with Dec, Utf8 and BoolText; `@In.line`, `@File[path]`,
-`>Out`, `>File[path]` as Linux system calls. A program that uses something else is refused with a
+`>Out`, `>File[path]` as Linux system calls. Other programs: `run_process` and `program_args`
+(memfd_create, clone, execve, wait4; [PROCESSES.md](../../../docs/PROCESSES.md)), which the AXIOM tool server for AI models
+(`tools/mcp/axiom_mcp.axc`) uses. A program that uses something else is refused with a
 message and a line:column (for example a function value stored in a name).
+
+**Modules in axs.** A program's header lines (`stats => axiom.stats#pin`) are compiled by axs too:
+it reads each module from a module root and compiles it with the program, and modules they name in
+turn. The roots are `--path=DIR` input lines given before the source path, then the first
+`compiler/modules` folder in the program's folder or above it
+(`printf -- '--path=DIR\nprog.axc\nprog\n' | ./axs1`). A module's definitions are renamed with the
+chain of aliases that reached it, so `stats.mean_of` in the program and `mean_of` in the module are
+the same definition, and private helpers of different modules never meet. The program keeps its
+byte positions, so messages point at the right line; a message inside a module names the module
+(`axiom.text: line 3:66: ...`). The pins, exports and contracts stay the shared checker's job until
+stage 4. The test framework (`axiom.test`, `tools/test`, [TESTING.md](../../../docs/TESTING.md)) uses this.
 
 **Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
 a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
@@ -77,6 +89,14 @@ layer, continuing the native Android UI work); an x86-64 Linux code generator. T
 hosts are retired, and the reference for tests becomes cross-stage parity, the manual's derived
 examples and independent oracles.
 
+## WebAssembly
+
+An output path ending in `.wasm` makes axs write a WebAssembly module instead of an ELF executable:
+the same instructions, values, objects and exit codes, with WebAssembly bytes in place of AArch64
+words. Files and input lines are refused on this target for now. UI apps (`ui_init`, `ui_frame`,
+`ui_touch`, `native_*` calls) compile to WebAssembly too and run in a browser canvas; app calls are
+refused for ARM64 executables (those apps go through the Android backend). See `web/wasm/README.md`.
+
 ## Running axs
 
 ```
@@ -85,6 +105,8 @@ python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # the checker
 printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
 chmod +x axs1
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
+printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
+printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
 python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
 ```
 

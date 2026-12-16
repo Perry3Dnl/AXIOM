@@ -1,0 +1,9 @@
+# Numbers are exact. "/" gives an exact rational (Q); "//" and "%" are Euclidean
+# (the remainder is never negative). There are no floating-point numbers.
+main =
+  >Out enc(Dec, 1/3 + 1/6) ++ "\n";
+  >Out enc(Dec, -7 // 2) ++ " " ++ enc(Dec, -7 % 2) ++ "\n";
+  >Out enc(Dec, 10 / 4) ++ "\n"
+#> 1/2
+#> -4 1
+#> 5/2

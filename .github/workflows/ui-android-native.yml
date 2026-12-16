@@ -6,6 +6,9 @@ on:
       - 'core/native/android/**'
       - 'ui/platforms/android-native/**'
       - 'compiler/axc_parse.py'
+      - 'compiler/axc_modules.py'
+      - 'compiler/axc_native_objects.py'
+      - 'compiler/tests/test_modules_v2.py'
       - '.github/workflows/ui-android-native.yml'
   workflow_dispatch:
     inputs:
@@ -28,6 +31,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Verify pinned module contracts and artifact identities
+        run: python3 compiler/tests/test_modules_v2.py
       - name: Execute emitted ARM64 instructions and build the native library
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0

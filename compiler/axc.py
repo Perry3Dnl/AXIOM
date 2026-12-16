@@ -1354,6 +1354,21 @@ class Compiler:
         F = set(F); E = {'@Net'}
         for a in args: F |= a.F; E |= a.E
         return R(r, result, F, E)
+    def b_fileop(self, e, sc, code, n):
+        """make_dir / remove_file / remove_dir / rename (docs/FILES.md): opcode 87 FOP code a b."""
+        self.need_args(e, n)
+        args = [self.expr(a, sc) for a in e.args]
+        for a in args:
+            if a.t != TEXT: self.err(e.pos, f"{e.fn} expects Text paths, got {show(a.t)}")
+        b = args[1] if n == 2 else args[0]
+        sc.code.emit('FOP', sc.code.reg(), code, args[0].reg, b.reg)
+        F = {'Io', 'Deny'}; E = {'>File'}
+        for a in args: F |= a.F; E |= a.E
+        return R(sc.code.reg(), 'Unit', F, E)
+    def b_make_dir(self, e, sc): return self.b_fileop(e, sc, 1, 1)
+    def b_remove_file(self, e, sc): return self.b_fileop(e, sc, 2, 1)
+    def b_remove_dir(self, e, sc): return self.b_fileop(e, sc, 3, 1)
+    def b_rename(self, e, sc): return self.b_fileop(e, sc, 4, 2)
     def b_run_program(self, e, sc):
         """run_program(path, input, steps, cells) : {out: Text, status: Text, steps: N}.
         Runs the compiled AXIOM program in the file at path, isolated: input is its whole stdin, its
@@ -1369,6 +1384,24 @@ class Compiler:
         F = {'Deny', 'Io', 'Range', 'Parse'}; E = {'@File'}
         for a in args: F |= a.F; E |= a.E
         return R(r, ('Rec', (('out', TEXT), ('status', TEXT), ('steps', 'N'))), F, E)
+    def b_run_process(self, e, sc):
+        """run_process(path, args, input) : {exit: I, out: Text, err: Text} (docs/PROCESSES.md).
+        Starts the operating-system program at path with args and input as its whole stdin, waits
+        for it, and answers its exit code (minus the signal that ended it) and what it wrote. Native
+        only: the engine answers !Deny."""
+        self.need_args(e, 3)
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, [TEXT, ('Seq', TEXT), TEXT]):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('PROC', r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Parse'}; E = {'@Proc'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, ('Rec', (('err', TEXT), ('exit', 'I'), ('out', TEXT))), F, E)
+    def b_program_args(self, e, sc):
+        """program_args() : Seq[Text], the command-line arguments without the program's own name."""
+        self.need_args(e, 0)
+        r = sc.code.reg(); sc.code.emit('ARGS', r)
+        return R(r, ('Seq', TEXT), {'Parse'}, {'@Env'})
     def b_dhmp_request(self, e, sc):
         """dhmp_request(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}.
         One request and its answer; the host picks the carrier (DHMP when the peer advertises it, else HTTPS/HTTP)."""
@@ -1945,6 +1978,18 @@ class Compiler:
             if p.t != TEXT: self.err(e.pos, f"@File[path] needs a Text path, got {show(p.t)}")
             r = sc.code.reg(); sc.code.emit('FREAD', r, p.reg)
             return R(r, TEXT, p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
+        if e.dev == 'Bytes':                    # @Bytes[path]: a whole file's bytes (opcode 88, docs/FILES.md)
+            if len(e.sel) != 1: self.err(e.pos, "@Bytes[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@Bytes[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('BREAD', r, p.reg)
+            return R(r, BYTES, p.F | {'Deny', 'Io'}, p.E | {'@File'})
+        if e.dev == 'Dir':                      # @Dir[path]: the sorted names in a folder (opcode 86, docs/FILES.md)
+            if len(e.sel) != 1: self.err(e.pos, "@Dir[path] takes one path")
+            p = self.expr(e.sel[0], sc)
+            if p.t != TEXT: self.err(e.pos, f"@Dir[path] needs a Text path, got {show(p.t)}")
+            r = sc.code.reg(); sc.code.emit('DLIST', r, p.reg)
+            return R(r, ('Seq', TEXT), p.F | {'Deny', 'Io', 'Parse'}, p.E | {'@File'})
         kind = self.device(e.dev, sc, e.pos)
         code = sc.code
         if kind == 'Rnd':
@@ -2093,6 +2138,7 @@ class Compiler:
             lines.append(f"  header {header_line(self.fullname.split('.')[-1], self.fullname, self.root.ident[:PIN_SHOWN], ())}"
                          + (f"   (add the effects of the exports you use: {' '.join(sorted(effects))})" if effects else ''))
         for p, ident in self.root.uses: lines.append(f"  uses {p}  {ident}")
+        for path, digest in sorted(self.root.artifacts.items()): lines.append(f"  artifact {path}  sha256 {digest}")
         for d in self.root.defs:
             if not d.export: continue
             sp, pts = self.spec(d.name, [self.tyann(t, pp) for _, t, pp in d.params], d.pos)

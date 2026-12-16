@@ -1,0 +1,38 @@
+use "../../../compiler/modules/axiom/transforms.axc" (walsh_hadamard,inverse_walsh_hadamard,subset_zeta,subset_mobius,xor_convolution,or_convolution)
+same(xs:Seq[I],ys:Seq[I]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
+parity(n:N) =
+  fold(0 as I,0..bitlen(n)-1,(s,i)->xor(s,band(shr(n,i as N),1)))
+check_walsh() =
+  fold(0 as I,0..5,(f,k)->
+    fold(f,0..7,(g,seed)->(
+      n=shl(1,k as N);
+      xs=[(i*7+seed*3)%23-11 | i<-0..n-1];
+      want=[fold(0 as I,0..n-1,(s,j)->s+(parity(band(i as N,j as N))==0 ? true -> xs[j as N] | false -> 0-xs[j as N])) | i<-0..n-1];
+      got=walsh_hadamard(xs);
+      g+(same(got,want) and same(inverse_walsh_hadamard(got),xs) ? true -> 0 | false -> 1))))
+check_subset() =
+  fold(0 as I,0..5,(f,k)->
+    fold(f,0..7,(g,seed)->(
+      n=shl(1,k as N);
+      xs=[(i*7+seed*3)%23-11 | i<-0..n-1];
+      want=[fold(0 as I,0..n-1,(s,j)->s+(band(i as N,j as N)==j ? true -> xs[j as N] | false -> 0)) | i<-0..n-1];
+      got=subset_zeta(xs);
+      g+(same(got,want) and same(subset_mobius(got),xs) ? true -> 0 | false -> 1))))
+check_xor() =
+  fold(0 as I,0..5,(f,k)->
+    fold(f,0..7,(g,seed)->(
+      n=shl(1,k as N);
+      xs=[(i*7+seed*3)%23-11 | i<-0..n-1];
+      ys=[(i*3+seed*5)%17-8 | i<-0..n-1];
+      want=[fold(0 as I,0..n-1,(s,j)->s+xs[j as N]*ys[xor(i as N,j as N) as N]) | i<-0..n-1];
+      g+(same(xor_convolution(xs,ys),want) ? true -> 0 | false -> 1))))
+check_or() =
+  fold(0 as I,0..4,(f,k)->
+    fold(f,0..7,(g,seed)->(
+      n=shl(1,k as N);
+      xs=[(i*7+seed*3)%23-11 | i<-0..n-1];
+      ys=[(i*3+seed*5)%17-8 | i<-0..n-1];
+      want=[fold(0 as I,0..n-1,(s,j)->s+fold(0 as I,0..n-1,(t,l)->t+(bor(j as N,l as N)==i ? true -> xs[j as N]*ys[l as N] | false -> 0))) | i<-0..n-1];
+      g+(same(or_convolution(xs,ys),want) ? true -> 0 | false -> 1))))
+main = >Out enc(Dec,check_walsh()+check_subset()+check_xor()+check_or())

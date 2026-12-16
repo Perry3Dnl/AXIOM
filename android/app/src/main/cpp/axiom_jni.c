@@ -1,6 +1,5 @@
 #include <jni.h>
 #include "axiom_runtime.h"
-#include "axiom_native.h"
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -64,7 +63,6 @@ JNIEXPORT jobject JNICALL Java_nl_perry3d_axiom_NativeEngine_run(
     }
     AxHost host={0}; host.context=&h; host.write_text=write_text;
     host.read_line=read_line; host.entropy=entropy; host.clock_ms=clock_ms;
-    ax_native_attach(NULL);
     AxRunResult r=ax_run((unsigned char*)cp,(size_t)cn,host);
     const char *issue=r.status==AX_RUN_OK ? "" : r.failure ? r.failure : ax_run_issue(r.status);
     if(h.overflow) issue="Output limit (256 KiB)";

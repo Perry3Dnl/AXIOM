@@ -1,8 +1,19 @@
-name: AAM quotient prime count
+name: EAM exact mathematical reductions
 on:
   pull_request:
     paths:
       - 'compiler/modules/axiom/number_theory.axc'
+      - 'compiler/modules/axiom/polynomial.axc'
+      - 'compiler/modules/axiom/recurrence.axc'
+      - 'compiler/modules/axiom/structured.axc'
+      - 'compiler/modules/axiom/transforms.axc'
+      - 'compiler/modules/axiom/constraints.axc'
+      - 'compiler/modules/axiom/sparse.axc'
+      - 'core/exact/tests/sparse.axc'
+      - 'core/exact/tests/constraints.axc'
+      - 'core/exact/tests/transforms.axc'
+      - 'core/exact/tests/structured.axc'
+      - 'core/exact/tests/polynomial_sum.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
 permissions:
@@ -13,13 +24,68 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check public mathematical contract
         run: python3 compiler/axc.py --interface compiler/modules/axiom/number_theory.axc
       - name: Native boundary and scale comparisons
         shell: bash
-        run: python3 benchmarks/segmented-sieve/direct_arm64.py --quotient --runs 3 0 1 2 3 4 9 25 49 10000 1000000 100000000 10000000000 | tee quotient-results.jsonl
+        run: python3 benchmarks/segmented-sieve/direct_arm64.py --improvement --runs 5 1000000 10000000 100000000 10000000000 | tee quotient-results.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: quotient-results
           path: quotient-results.jsonl
+  polynomial:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contracts
+        run: |
+          python3 compiler/axc.py --interface axiom.polynomial
+          python3 compiler/axc.py --interface axiom.recurrence
+          python3 compiler/axc.py --interface axiom.structured
+          python3 compiler/axc.py --interface axiom.transforms
+          python3 compiler/axc.py --interface axiom.constraints
+          python3 compiler/axc.py --interface axiom.sparse
+      - name: Verify native capabilities independently
+        run: |
+          python3 - <<'PY'
+          import sys, subprocess, tempfile
+          from pathlib import Path
+          sys.path.insert(0, 'core/native/arm64')
+          import bytecode_native
+          import axfacts
+          fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
+                      'structured.axc': ('check_separable','check_kronecker','check_linear'),
+                      'transforms.axc': ('check_walsh','check_subset','check_xor','check_or'),
+                      'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle'),
+                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract','check_mixed_native_sequences','check_product_quotient')}
+          failures = []
+          with tempfile.TemporaryDirectory() as d:
+              root = Path(d)
+              for filename, entries in fixtures.items():
+                source = Path('core/exact/tests') / filename
+                body = source.read_text().replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/').rsplit('main =',1)[0]
+                for entry in entries:
+                  try:
+                      src = root / 'p.axc'
+                      code = root / 'p.axiom'
+                      exe = root / 'p'
+                      src.write_text(body + f'main = >Out enc(Dec,{entry}())\n')
+                      subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(code)],check=True)
+                      data = code.read_bytes()
+                      fs, consts, annex = axfacts.decode(data, chars=True)
+                      axfacts.Analysis(fs,consts,borrowable_literals=True).run()
+                      print(entry, 'native analysis:', [(f.index,f.why) for f in fs if not f.ok], flush=True)
+                      exe.write_bytes(bytecode_native.compile_program(data))
+                      exe.chmod(0o755)
+                      result = subprocess.run([str(exe)],capture_output=True,text=True,timeout=60)
+                      assert result.returncode == 0 and result.stdout.strip() == '0', (result.returncode,result.stdout,result.stderr)
+                      print('PASS', entry, flush=True)
+                  except Exception as e:
+                      failures.append((entry,str(e)))
+                      print('FAIL',entry,repr(e),flush=True)
+          assert not failures, failures
+          PY

@@ -1,0 +1,10 @@
+# Public core capability boundary. Existing registered native calls; no new runtime.
+# See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
+# 0 <= a0 <= 31; result is the current signed integer slot value.
+export read_slot(a0:I) : I !Range @AppState = native_get(a0)
+# 0 <= a0 <= 31; a1 is a signed integer value; returns zero.
+export write_slot(a0:I, a1:I) : I !Range >AppState = native_set(a0, a1)
+# 0 <= a0 < configured app buffer word count; reads one initialized app-owned word.
+export read_word(a0:I) : I !Range @AppState = native_load(a0)
+# 0 <= a0 < configured app buffer word count; writes a1 to that word; returns zero.
+export write_word(a0:I, a1:I) : I !Range >AppState = native_store(a0, a1)

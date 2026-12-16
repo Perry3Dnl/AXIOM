@@ -25,7 +25,7 @@ CALLER = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 CALLEE = (19, 20, 21, 22, 23, 24, 25, 26, 27)
 JUMPS = ('JMP', 'JF', 'JT', 'JEMPTY')
 PURE = {'LINT', 'LBOOL', 'MOVE', 'NOT', 'EQ', 'LT', 'LE', 'BAND', 'BOR', 'BXOR', 'GET', 'REC', 'CLOS',
-        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE', 'IDXU'}
+        'SLOTS', 'LEN', 'EVEN', 'ASI', 'RANGE_EMPTY', 'BIC', 'NE', 'IDXU', 'LTXT', 'ENC'}
 SAFE_PURE = {'ADD', 'SUB', 'MUL', 'NEG', 'SHL', 'SHR'}       # pure when proven unable to overflow
 
 
@@ -44,7 +44,12 @@ def holds_arena(k):
     return k is not None and (F.has_stk(k) or F.has_kind(k, F.TAB))
 
 
+QOPS = {'QADD', 'QSUB', 'QMUL', 'QDIV', 'QLT', 'QLE', 'QEQ', 'QNEG', 'QASI', 'QENC'}
+
+
 def reads(i):
+    if i.name in QOPS:                       # rationals (axfacts.Q): d, operands (QENC: d, form, value)
+        return [i.a[2]] if i.name == 'QENC' else list(i.a[1:])
     if i.name == 'FPUSH':
         return list(i.a[0])
     if i.name in ('FPOP', 'JEMPTY'):
@@ -69,6 +74,8 @@ def reads(i):
         return [i.a[3], i.a[4]] + list(i.a[5]) + list(i.a[6])
     if i.name == 'GPUGET':
         return [i.a[1], i.a[2]]
+    if i.name == 'TRYOK':
+        return []
     return [r for r, _ in F.reads('IDX' if i.name == 'IDXU' else i.name, i.a)]
 
 
@@ -86,7 +93,7 @@ def defs(i):
         return list(i.a[0])
     if i.name in ('FPUSH', 'JEMPTY'):
         return []
-    if i.name == 'GPU':
+    if i.name in ('GPU', 'TRYOK'):
         return [i.a[0], i.a[1]]
     w = F.writes('IDX' if i.name == 'IDXU' else i.name, i.a)
     return [] if w is None else list(w) if isinstance(w, list) else [w]
@@ -98,8 +105,10 @@ def rename(i, reg, tgt):
 
     def regs(x):
         return [reg(y) for y in x] if isinstance(x, list) else reg(x)
-    if n in ('LINT', 'LBOOL'):
+    if n in ('LINT', 'LBOOL', 'LTXT'):
         b = [reg(a[0]), a[1]]
+    elif n in ('ENC', 'QENC'):              # d, form, value
+        b = [reg(a[0]), a[1], reg(a[2])]
     elif n in ('JMP', 'JEMPTY'):
         b = [tgt(a[0])]
     elif n in ('FPUSH', 'FPOP'):
@@ -107,7 +116,7 @@ def rename(i, reg, tgt):
     elif n in ('JF', 'JT'):
         b = [reg(a[0]), tgt(a[1])]
     elif n in ('CALLF', 'CLOS', 'CALLR', 'APP'):
-        b = [regs(a[0]), a[1], [reg(r) for r in a[2]]]
+        b = [regs(a[0]), a[1], [reg(r) for r in a[2]]] + list(a[3:])    # CALLF ..., 'try': see TRYOK
     elif n == 'CALL':
         b = [reg(a[0]), reg(a[1]), [reg(r) for r in a[2]]]
     elif n == 'REC':
@@ -145,7 +154,14 @@ def from_bytecode(f):
                 r != d and F.has_kind(f.regkind.get(r), F.TAB)
                 and (not origins.get(r) or origins[r] & mine)
                 for r in live[k])
-        i = Ins(e['name'], a, safe, k in getattr(f, 'mask_cand', {}))
+        name = 'Q' + e['name'] if F.rational(e['name'], a, f.regkind) else e['name']
+        if name == 'CALLF' and k + 1 < len(f.ins) and f.ins[k + 1][1]['name'] == 'TRYOK':
+            a = list(a) + ['try']      # a call whose failure lands at the TRYOK after it (axfacts.try_calls)
+        elif name == 'TRYOK':
+            a = [a[0], f.ins[k + 1][2][0]]  # ok, and the failure's code (TRYCODE's register)
+        elif name == 'TRYCODE':
+            name, a = 'MOVE', [a[0], a[0]]  # set by TRYOK: nothing left to do here
+        i = Ins(name, a, safe and name == e['name'], k in getattr(f, 'mask_cand', {}))
         if e['name'] != 'LINT' and k in getattr(f, 'folded', {}):
             i = Ins('LINT', [a[0], f.folded[k]])        # arithmetic of constants, computed exactly
         elif k in getattr(f, 'bigconst', {}):
@@ -162,7 +178,7 @@ def successors(code, k):
         return [k + 1, i.a[1]]
     if i.name == 'JEMPTY':
         return [k + 1, i.a[0]]
-    if i.name in ('RET', 'FAIL'):
+    if i.name in ('RET', 'FAIL', 'RAISE'):
         return []
     return [k + 1]
 
@@ -495,6 +511,8 @@ class Lowered:
             for k, i in enumerate(self.code):
                 start[k] = len(out)
                 t = i.a[1] if i.name == 'CALLF' else self.K[i.a[1]][1] if i.name == 'CALL' else None
+                if i.name == 'CALLF' and len(i.a) > 3:
+                    t = None                     # a try call stays a call: its failure lands after it
                 g = by_index.get(t) if t is not None else None
                 args = None
                 if (g is not None and inline_ok(g) and t != self.f.index
@@ -633,7 +651,7 @@ class Lowered:
                 off = sum(width(v) for v in caps[:a[2]])
                 out += moves(L(a[0]), L(a[1])[off:off + len(L(a[0]))])
             elif n == 'CALLF':
-                out.append(Ins('CALLF', [L(a[0]), a[1], [x for r in a[2] for x in L(r)]], i.safe, i.mask))
+                out.append(Ins('CALLF', [L(a[0]), a[1], [x for r in a[2] for x in L(r)]] + a[3:], i.safe, i.mask))
             elif n == 'APP':                       # an app call: integers in, one integer out, like a call
                 out.append(Ins('APP', [L(a[0]), a[1], [x for r in a[2] for x in L(r)]]))
             elif n == 'CALL':                      # a closure of a known function: its captures, then the arguments
@@ -803,7 +821,7 @@ class Lowered:
                     body.append(Ins('JMP', [('after',)]))
                     continue
                 body.append(rename(x, lambda r: ren[r], lambda t: ('at', t)))
-                if x.name not in ('JMP', 'FAIL') and (idx + 1 == len(order) or order[idx + 1] != q + 1):
+                if x.name not in ('JMP', 'FAIL', 'RAISE') and (idx + 1 == len(order) or order[idx + 1] != q + 1):
                     body.append(Ins('JMP', [('at', q + 1)]))
             stub = len(body)
             body.append(Ins('CALLR', [list(i.a[0]), me, [ren[r] for r in live]]))
@@ -936,7 +954,7 @@ class Lowered:
         for h, js in back.items():
             end = max(js)
             body = range(h, end + 1)
-            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL') or any(code[j].name != 'JMP' for j in js):
+            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL', 'RAISE') or any(code[j].name != 'JMP' for j in js):
                 continue
             made = {w for k in body for w in defs(code[k]) if self.K.get(w) == F.STK}
             if not made or made & live_in[h]:
@@ -991,7 +1009,7 @@ class Lowered:
         for h, js in back.items():
             end = max(js)
             body = range(h, end + 1)
-            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL') or any(code[j].name != 'JMP' for j in js):
+            if h == 0 or code[h - 1].name in ('JMP', 'RET', 'FAIL', 'RAISE') or any(code[j].name != 'JMP' for j in js):
                 continue
             made = {w for k in body for w in defs(code[k]) if holds_arena(self.K.get(w))}
             if not made:
@@ -1285,7 +1303,7 @@ class Lowered:
             if j >= k or defs(self.code[j]) != [t] or self.code[j].name in CALL_LIKE + ('MARK',):
                 continue
             between = self.code[j + 1:k]
-            if any(x in targets for x in range(j + 1, k + 1)) or any(b.name in JUMPS + ('RET', 'FAIL') for b in between):
+            if any(x in targets for x in range(j + 1, k + 1)) or any(b.name in JUMPS + ('RET', 'FAIL', 'RAISE') for b in between):
                 continue
             if any(u in reads(b) or u in defs(b) for b in between):
                 continue
@@ -1649,7 +1667,7 @@ class Lowered:
                 return K.get(i.a[0]) != STK
             if i.name == 'CALLF':
                 g = by_index.get(i.a[1])
-                return g is not None and not F.has_stk(g.ret) and not F.has_kind(g.ret, F.TAB)
+                return len(i.a) == 3 and g is not None and not F.has_stk(g.ret) and not F.has_kind(g.ret, F.TAB)
             if i.name == 'CALLR':
                 return not F.has_stk(self.f.ret) and not F.has_kind(self.f.ret, F.TAB)
             return i.name not in ('CALL', 'CLOS')
@@ -2033,7 +2051,10 @@ def loop_depth(code):
 
 
 CALL_LIKE = ('CALL', 'CALLF', 'CALLR', 'APP')
-ONE_WRITE = ('ADD', 'SUB', 'MUL', 'BAND', 'BOR', 'BXOR')   # (bytecode_native.arith): d may take a dying operand's register   # APP: the platform's code, which keeps only x19..x28
+# arith reads both operands before its first write to the destination, including
+# checked division, remainder and shifts (their intermediates use reserved scratch).
+# The final destination can therefore reuse either dead operand's machine register.
+ONE_WRITE = ('ADD', 'SUB', 'MUL', 'BAND', 'BOR', 'BXOR', 'IDIV', 'MOD', 'SHL', 'SHR')
 
 
 def allocate(low, slots, flags, params):
@@ -2062,6 +2083,10 @@ def allocate(low, slots, flags, params):
         for r in reads(i) + ws:
             weight[r] = weight.get(r, 0) + 8 ** min(depth[k], 6)
         d = min(depth[k], 6)                 # hints: the most frequent first; a position before a move
+        if i.name in ONE_WRITE:
+            for r in sorted(dying):
+                hint.setdefault(i.a[0], []).append((-d, 1, 'reg', r))
+                hint.setdefault(r, []).append((-d, 1, 'reg', i.a[0]))
         if i.name in CALL_LIKE:
             cross |= {r for r in live_out[k] if r not in ws}
             for q, r in enumerate(i.a[2]):

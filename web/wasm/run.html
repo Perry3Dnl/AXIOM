@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AXIOM WebAssembly</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem; color: #1b1f24; max-width: 60rem; }
+  pre { background: #f4f5f7; padding: 1rem; border-radius: 6px; white-space: pre-wrap; }
+  textarea { width: 100%; font: 14px/1.4 ui-monospace, monospace; }
+  #status { color: #57606a; }
+  li button { margin-left: .5rem; }
+</style>
+</head>
+<body>
+<h1>AXIOM in WebAssembly</h1>
+<p>Runs a module written by axs (<code>printf 'prog.axc\nprog.wasm\n' | axs</code>). Open with
+<code>?wasm=prog.wasm</code> or pick a module. Add <code>&amp;files=a.axc,b.txt</code> to load files
+next to it.</p>
+<p><label>Module <input type="file" id="module" accept=".wasm"></label></p>
+<p><label>Input lines (<code>@In.line</code>)<br><textarea id="input" rows="3"></textarea></label></p>
+<p><label>Files (<code>@File[path]</code>) <input type="file" id="add" multiple></label></p>
+<ul id="files"></ul>
+<p><button id="run" disabled>Run</button> <span id="status"></span></p>
+<pre id="out"></pre>
+<script type="module">
+import { runAxiom, lines } from './axiom-wasm.mjs';
+
+// The program's files live in this page: picked or fetched ones, and the ones it writes. A written
+// module (.wasm) can be run from the list, so axs as WebAssembly can compile and run a program here.
+const files = new Map();
+const out = document.getElementById('out');
+const status = document.getElementById('status');
+const input = document.getElementById('input');
+const runButton = document.getElementById('run');
+const decoder = new TextDecoder();
+let module = null;
+
+function show() {
+  const list = document.getElementById('files');
+  list.replaceChildren();
+  for (const [path, bytes] of files) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.textContent = `${path} (${bytes.length} bytes)`;
+    a.download = path.split('/').pop();
+    a.href = URL.createObjectURL(new Blob([bytes]));
+    li.append(a);
+    if (path.endsWith('.wasm')) {
+      const b = document.createElement('button');
+      b.textContent = 'use as module';
+      b.onclick = () => use(bytes, path);
+      li.append(b);
+    }
+    list.append(li);
+  }
+}
+
+function use(bytes, name) {
+  module = { bytes, name };
+  runButton.disabled = false;
+  status.textContent = `module ${name}`;
+}
+
+async function run() {
+  out.textContent = '';
+  status.textContent = `running ${module.name}`;
+  const t0 = performance.now();
+  const io = {
+    line: lines(new TextEncoder().encode(input.value)),
+    read: (path) => files.get(path) ?? null,
+    save: (path, bytes) => { files.set(path, bytes); return true; },
+    // The page's files form one flat folder, ".".
+    op: (code, a, b) => {                       // one flat folder: remove and rename files only
+      if (code === 2 && files.has(a)) return files.delete(a);
+      if (code === 4 && files.has(a)) { files.set(b, files.get(a)); files.delete(a); return true; }
+      return false;
+    },
+    list: (path) => path === '.' ? [...files.keys()].map((name) => ({ name: new TextEncoder().encode(name), dir: false })) : null,
+  };
+  const code = await runAxiom(module.bytes, (fd, chunk) => { out.textContent += decoder.decode(chunk, { stream: true }); }, io);
+  const meaning = { 0: 'done', 1: 'an AXIOM failure', 3: 'beyond 63 bits or a full stack' }[code] ?? 'unknown';
+  status.textContent = `${module.name}: exit ${code} (${meaning}) in ${(performance.now() - t0).toFixed(1)} ms`;
+  document.body.dataset.exit = String(code);
+  show();
+}
+
+runButton.onclick = run;
+document.getElementById('module').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (f) use(new Uint8Array(await f.arrayBuffer()), f.name);
+});
+document.getElementById('add').addEventListener('change', async (e) => {
+  for (const f of e.target.files) files.set(f.name, new Uint8Array(await f.arrayBuffer()));
+  show();
+});
+const q = new URLSearchParams(location.search);
+for (const path of (q.get('files') ?? '').split(',').filter(Boolean))
+  files.set(path, new Uint8Array(await (await fetch(path)).arrayBuffer()));
+if (q.has('input')) input.value = q.get('input');
+show();
+const src = q.get('wasm');
+if (src) {
+  use(new Uint8Array(await (await fetch(src)).arrayBuffer()), src);
+  await run();
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 """Checks AXIOM Euler 60 against independent Python references. TEST CODE ONLY.
 
-Run: python3 challenges/euler-60/verify.py [--full] [--native] [--show]
+Run: python3 challenges/euler-60/verify.py [--full] [--show]
   default   primality of every n <= 5,000 and of 300 random n below 2.15 * 10^12 plus strong
             pseudoprimes and Carmichael numbers, against oracle.is_prime (Miller-Rabin with a different,
             64-bit base set on Python's pow); !Unproven at the proof limit; 300 random prime pairs against
@@ -10,7 +10,6 @@ Run: python3 challenges/euler-60/verify.py [--full] [--native] [--show]
             (e60tdsolve, trial division) on the small cases; and the answer, e60solve(5, 30000),
             against oracle.min_clique(5, 30000).
   --full    also the powmod-free AXIOM search on k = 4, lim 1,000 and every limit used above.
-  --native  also run every AXIOM call with its native library (axiom-host --native) and compare.
   --show    print the answer. Off by default: Project Euler asks not to publish answers.
 Every AXIOM value is computed by the engine.
 """
@@ -31,7 +30,7 @@ import oracle  # noqa: E402
 LIMIT = 2152302898747
 
 
-def run_axiom(exprs, work, native=False, timeout=600):
+def run_axiom(exprs, work, timeout=600):
     """Each expression's value (or failure name) as parsed JSON, and the run time of the engine."""
     # A call whose need the checker proves cannot fail, and matching that failure would be an error.
     # So only calls written as (expression, value of the same type for the failure, failure names) are
@@ -43,16 +42,12 @@ def run_axiom(exprs, work, native=False, timeout=600):
         return f'(({x[0]}) ?{arms} v -> {{ok: true, v: v, fail: ""}})'
     calls = " ++ ".join(f'enc(Json, {wrap(x)}) ++ "\\n#\\n"' for x in exprs)
     src = (HERE / "solver.axc").read_text(encoding="utf-8") + f"\nmain = >Out {calls}\n"
-    axc, prog, lib = Path(work) / "run.axc", Path(work) / "run.axiom", Path(work) / "run.so"
+    axc, prog = Path(work) / "run.axc", Path(work) / "run.axiom"
     axc.write_text(src, encoding="utf-8")
     subprocess.run([sys.executable, str(ROOT / "compiler/axc.py"), str(axc), "-o", str(prog)], check=True, timeout=120)
     cmd = [str(ROOT / "axiom_adapter/axiom-host"), str(prog)]
-    if native:
-        subprocess.run([sys.executable, str(ROOT / "compiler/axnative.py"), str(prog), "-o", str(lib)], check=True, timeout=300)
-        cmd = [cmd[0], "--native", str(lib), cmd[1]]
     t0 = time.time()
-    r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout,
-                       env=dict(os.environ, AXIOM_NATIVE_STATS="1") if native else None)
+    r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
     dt = time.time() - t0
     assert r.returncode == 0, (r.stdout[-300:], r.stderr[-500:])
     blocks = [b for b in r.stdout.split("#\n") if b.strip()]
@@ -64,7 +59,7 @@ UNPROVEN, NOTFOUND = "!Unproven", "!NotFound"
 
 
 def main():
-    full, native, show = "--full" in sys.argv, "--native" in sys.argv, "--show" in sys.argv
+    full, show = "--full" in sys.argv, "--show" in sys.argv
     failures = []
     rng = random.Random(60)
 
@@ -75,7 +70,7 @@ def main():
             failures.append(name)
 
     with tempfile.TemporaryDirectory(prefix="euler60-") as work:
-        modes = [False, True] if native else [False]
+        modes = [False]
         for nat in modes:
             tag = " (native)" if nat else ""
             # 1. Primality.
@@ -88,7 +83,7 @@ def main():
             exprs = (["[" + ", ".join(f"e60prime({n})" for n in small[i:i + 500]) + "]" for i in range(0, len(small), 500)]
                      + ["[" + ", ".join(f"e60prime({n})" for n in nums) + "]",
                         (f"e60prime({LIMIT})", "false", ["Unproven"]), (f"e60prime({LIMIT * 10 + 7})", "false", ["Unproven"])])
-            got, dt, _ = run_axiom(exprs, work, nat)
+            got, dt, _ = run_axiom(exprs, work)
             flat = [x for g in got[:len(small) // 500 + 1] for x in g]
             check(f"e60prime(n) for n = 0..5000 = trial division{tag}", flat, [oracle.trial_prime(n) for n in small])
             check(f"e60prime on {len(nums)} large n (random, strong pseudoprimes, Carmichael, semiprimes){tag}",
@@ -97,7 +92,7 @@ def main():
             # 2. The pair relation.
             ps = oracle.primes_below(30000)
             pairs = [(rng.choice(ps), rng.choice(ps)) for _ in range(280)] + [(3, 7), (7, 109), (109, 673), (3, 3), (2, 3), (11, 23)]
-            got, dt, _ = run_axiom([("[" + ", ".join(f"e60pair({p}, {q})" for p, q in pairs) + "]", "([] : Seq[B])", ["Unproven"])], work, nat)
+            got, dt, _ = run_axiom([("[" + ", ".join(f"e60pair({p}, {q})" for p, q in pairs) + "]", "([] : Seq[B])", ["Unproven"])], work)
             want = [oracle.pair(p, q) for p, q in pairs]
             check(f"e60pair on {len(pairs)} prime pairs ({sum(want)} are pairs){tag}", got[0], want)
             # 3. Least sums for small k and limits.
@@ -111,7 +106,7 @@ def main():
             assert oracle.min_clique(4, 1000) == 792
             exprs = [(f"e60solve({k}, {lim})", "0", ["Unproven", "NotFound"]) for k, lim in cases]
             exprs += [(f"e60tdsolve({k}, {lim})", "0", ["NotFound"]) for k, lim in cases if full or lim <= 500]
-            got, dt, _ = run_axiom(exprs, work, nat)
+            got, dt, _ = run_axiom(exprs, work)
             for (k, lim), g, w in zip(cases, got, wants):
                 check(f"least sum of {k} pairwise primes below {lim}{tag}", g, w)
             for (k, lim), g, w in zip([c for c in cases if full or c[1] <= 500], got[len(cases):], [w for c, w in zip(cases, wants) if full or c[1] <= 500]):
@@ -120,7 +115,7 @@ def main():
             # 4. The problem.
             want = oracle.min_clique(5, 30000) if not nat else want5
             want5 = want
-            got, dt, st = run_axiom([("e60solve(5, 30000)", "0", ["Unproven", "NotFound"])], work, nat)
+            got, dt, st = run_axiom([("e60solve(5, 30000)", "0", ["Unproven", "NotFound"])], work)
             check(f"the problem: five primes, searched below 30,000 = oracle ({dt:.2f} s{tag}{', ' + st if st else ''})", got[0], want)
             if show and not failures and not nat:
                 print(f"answer: {want}")

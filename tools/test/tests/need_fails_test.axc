@@ -1,0 +1,7 @@
+# A program whose need fails: an unhandled failure ends it with exit code 1 (its output before stays).
+withdraw(balance:I, amount:I) : I = need amount <= balance !Overdraft; balance - amount
+main =
+  >Out enc(Dec, withdraw(10, 3)) ++ "\n";
+  >Out enc(Dec, withdraw(10, 30)) ++ "\n"
+#> 7
+#exit 1

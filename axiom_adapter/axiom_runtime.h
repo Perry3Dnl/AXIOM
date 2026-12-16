@@ -112,6 +112,15 @@ typedef struct {
        answer: the answer to request id; 1 once every piece has been sent, -2 for an unknown id. */
     int (*serve)(void *context, unsigned timeout_ms, struct AxServed *request);
     int (*answer)(void *context, const struct AxAnswer *answer);
+    /* list_dir (@Dir[path], docs/FILES.md): the names in the folder at path (UTF-8, NUL-free), each
+       ended by a NUL, a folder's name with a final '/', without "." and "..", in any order (the
+       engine sorts). Into a malloc'ed buffer; 1 ok, 0 I/O failure (missing, not a folder), -1 denied.
+       Appended last; missing = NULL = !Deny. */
+    int (*list_dir)(void *context, const char *path, unsigned char **bytes, size_t *length);
+    /* file_op (docs/FILES.md): op 1 make folder a, 2 remove file a, 3 remove empty folder a,
+       4 rename a to b (b is a for the others). Paths UTF-8, NUL-free. 1 ok, 0 I/O failure, -1 denied.
+       Appended last; missing = NULL = !Deny. */
+    int (*file_op)(void *context, unsigned op, const char *a, const char *b);
 } AxHost;
 /* Service ids for offers (format-2 opcode 57). Net (7): http or tcp. */
 enum { AX_SERVICE_OUT=1, AX_SERVICE_RND=2, AX_SERVICE_SCR=3, AX_SERVICE_IN=4, AX_SERVICE_IN_SECRET=5, AX_SERVICE_FILE=6, AX_SERVICE_NET=7, AX_SERVICE_CLOCK=8, AX_SERVICE_RELAY=9 };

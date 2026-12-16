@@ -1,0 +1,30 @@
+# Public core capability boundary. Existing registered native calls; no new runtime.
+# See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export sensor_enable(a0:I, a1:I) : I !Range @Sensor = device_sensor_on(a0, a1)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export sensor_read(a0:I, a1:I) : I !Range @Sensor = device_sensor(a0, a1)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export sensor_status(a0:I, a1:I) : I !Range @Sensor = device_sensor_state(a0, a1)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export screen_status(a0:I) : I !Range @Screen = device_screen_state(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export screen_read(a0:I) : I !Range @Screen = device_screen(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_status(a0:I) : I !Range @File = device_file_state(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_size(a0:I) : I !Range @File = device_file_size(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_read(a0:I, a1:I) : I !Range @File = device_file_read(a0, a1)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_next(a0:I) : I !Range @File = device_file_next(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_write(a0:I, a1:I, a2:I) : I !Range >File = device_file_write(a0, a1, a2)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export file_delete(a0:I) : I !Range >File = device_file_delete(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export location_status(a0:I) : I !Range @Place = device_place_state(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export location_enable(a0:I) : I !Range @Place = device_place_on(a0)
+# Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
+export location_read(a0:I) : I !Range @Place = device_place(a0)

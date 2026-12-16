@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'core/native/self/**'
+      - 'web/wasm/**'
+      - 'ui/platforms/android-native/lab.axc'
+      - 'ui/apps/device/device.axc'
       - 'compiler/axc.py'
       - 'axiom_adapter/axiom_vm2.c'
       - '.github/workflows/self-hosting.yml'
@@ -18,7 +21,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unicorn (runs the ARM64 Android build of the UI apps for the WebAssembly comparison)
+        run: pip install --break-system-packages unicorn
       - name: Build the interpreter (runs axs and is the reference)
         run: make -C axiom_adapter axiom-host
-      - name: axs compiles programs to ARM64 executables; they run natively and match the interpreter
+      - name: axs compiles programs to ARM64 executables and WebAssembly modules; both match the interpreter
         run: timeout 480 python3 core/native/self/test_axs.py axiom_adapter/axiom-host --fuzz 60

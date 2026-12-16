@@ -11,6 +11,8 @@ features can grow without changing what a program means.
  AXIOM device interface   core/native/device/interface.py  (names, kinds, units, effects)
         |
  platform backend         core/native/android/device.py    (ARM64, libandroid, Linux syscalls)
+                          web backend                      web/wasm/device.mjs       (WebAssembly from axs;
+                                                           the browser's motion, geolocation and storage APIs)
                           Windows 11 backend               (x86-64 PE, Win32)        planned
                           Apple backend                                              planned
 ```

@@ -90,9 +90,14 @@ static const char *const SPEC[] = {
     [83] = "rr",         /* ISQRT (provisional, claude/project-thread-ipvbil) */
     [84] = "rrrrr",      /* RUN (provisional, claude/project-thread-w6c094) */
     [85] = "ruL",        /* APP (provisional, claude/project-thread-ipvbil) */
+    [86] = "rr",         /* DLIST (provisional, claude/project-thread-ivxa04) */
+    [87] = "rurr",       /* FOP (provisional, claude/project-thread-ivxa04) */
+    [88] = "rr",         /* BREAD (provisional, claude/project-thread-ivxa04) */
+    [89] = "rrrr",       /* PROC (provisional, claude/project-thread-u34ydk) */
+    [90] = "r",          /* ARGS (provisional, claude/project-thread-u34ydk) */
 };
 
-#define AX_REG_OPCODE_LIMIT 86u
+#define AX_REG_OPCODE_LIMIT 91u
 
 /* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */
 static const char *const AX_REG_FAILURE_NAME[] = {

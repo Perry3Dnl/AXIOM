@@ -1,0 +1,18 @@
+# Tests for axiom.residue, written in AXIOM: encoding round trips and arithmetic against plain integers.
+t => axiom.test#fffa9012b3381fdb >Out
+r => axiom.residue#5b6e8833071a8142
+
+back(x:I, bound:N) : I = r.residue_decode(r.residue_encode(x, bound))
+add(x:I, y:I, bound:N) : I = r.residue_decode(r.residue_add(r.residue_encode(x, bound), r.residue_encode(y, bound)))
+sub(x:I, y:I, bound:N) : I = r.residue_decode(r.residue_sub(r.residue_encode(x, bound), r.residue_encode(y, bound)))
+mul(x:I, y:I, bound:N) : I = r.residue_decode(r.residue_mul(r.residue_encode(x, bound), r.residue_encode(y, bound)))
+vals() = [0 - 100, 0 - 37, 0 - 1, 0, 1, 2, 63, 100]
+
+main = t.report("axiom.residue", [
+  t.eq_ints("encode then decode gives the value back", [back(x, 100) | x <- vals()], vals()),
+  t.eq_ints("round trip near a large bound", [back(x, 1000000000) | x <- [0 - 1000000000, 0 - 999999999, 999999999, 1000000000]],
+            [0 - 1000000000, 0 - 999999999, 999999999, 1000000000]),
+  t.eq_ints("add", [add(x, y, 100) | x <- vals(), y <- vals()], [x + y | x <- vals(), y <- vals()]),
+  t.eq_ints("sub", [sub(x, y, 100) | x <- vals(), y <- vals()], [x - y | x <- vals(), y <- vals()]),
+  t.eq_ints("mul", [mul(x, y, 100) | x <- vals(), y <- vals()], [x * y | x <- vals(), y <- vals()]),
+  t.eq_int("-12 * 7", mul(0 - 12, 7, 100), 0 - 84)])

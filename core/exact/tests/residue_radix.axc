@@ -1,0 +1,27 @@
+use "../../../compiler/modules/axiom/residue_radix.axc" (mixed_radix,centered_radix,radix_mod)
+same(a:Seq[N],b:Seq[N]) =
+  len(a)==len(b) and fold(true,0..len(a)-1,(ok,i)->ok and a[i as N]==b[i as N])
+check_small() =
+  fold(0 as I,-115..115,(f,x)->(
+    ps=[v as N | v<-[3,7,11]];
+    rs=[x%p | p<-ps];
+    got=centered_radix(rs,ps);
+    mag=x<0 ? true -> 0-x | false -> x;
+    want=[(mag%3) as N,((mag//3)%7) as N,((mag//21)%11) as N];
+    f+(got.negative==(x<0) and same(got.digits,[v | v<-want]) ? true -> 0 | false -> 1)))
+check_large() =
+  ps=[v as N | v<-[998244353,469762049,167772161,754974721,1224736769,2013265921]];
+  # Independent residues from Horner evaluation of known digits; full product > 2^170.
+  ds=[(p-2) as N | p<-ps];
+  rs=[radix_mod(ds,ps,p) | p<-ps];
+  got=mixed_radix(rs,ps);
+  # All maximum digits represent product-1; centered result is -1.
+  neg=centered_radix([0-1 | p<-ps],ps);
+  same(got,ds) and neg.negative and same(neg.digits,[i==0 ? true -> 1 | false -> 0 | i<-0..len(ps)-1]) ? true -> 0 | false -> 1
+check_noncoprime() =
+  ds=mixed_radix([v | v<-[1,2]],[v as N | v<-[9,15]]);
+  len(ds)
+check_even() =
+  ds=mixed_radix([v | v<-[1]],[v as N | v<-[4]]);
+  len(ds)
+main = >Out enc(Dec,check_small()+check_large())

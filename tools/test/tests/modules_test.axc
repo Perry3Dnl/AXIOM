@@ -1,0 +1,15 @@
+# Modules compiled by axs: the program, testmods.outer and testmods.inner each define a private
+# `helper`, and inner is used twice (by the program as `i`, by outer as `inner`). Every call must
+# reach its own module's definition. Needs the module root tools/test/fixtures (--path).
+t => axiom.test#fffa9012b3381fdb >Out
+o => testmods.outer#7e87fca55b9b66b9
+i => testmods.inner#b4b97b1ec782d906
+
+helper(x:I) : I = x - 1
+main = t.report("modules", [
+  t.eq_int("the program's own helper", helper(5), 4),
+  t.eq_int("inner.add uses inner's helper", i.add(2, 3), 5),
+  t.eq_int("outer uses its own helper on inner's result", o.scaled_sum(2, 3), 50),
+  t.eq_int("a record field named like a definition", i.pair(7, 1).helper, 1007),
+  t.eq_int("the same field through outer", o.field(7), 1007),
+  t.eq_int("a record from a module", i.pair(7, 1).total, 8)])

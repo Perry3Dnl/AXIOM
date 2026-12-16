@@ -5,7 +5,7 @@ bitlen(n) is the number of binary digits of n >= 0, with bitlen(0) = 0: exactly 
 Values cover 0, 1, every power of two and its neighbours up to 2^200 (both sides of the int64 fast path),
 random values up to 10,000 bits, and a value of 2^20 bits. Also: the identity 2^(r-1) <= n < 2^r written
 in AXIOM itself, checker rules (the argument must be N; text and wrong arity are rejected), the facts
-0 <= r <= n (so a result indexes a table) and r >= 1 for n >= 1, and the native backend.
+0 <= r <= n (so a result indexes a table) and r >= 1 for n >= 1.
 """
 import json
 from pathlib import Path
@@ -16,7 +16,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 AXC = HERE.parent / "axc.py"
-AXNATIVE = HERE.parent / "axnative.py"
 
 
 def main():
@@ -43,18 +42,11 @@ def main():
                                capture_output=True, text=True, timeout=120, check=False)
             return out, r
 
-        def run(source, native=False):
+        def run(source):
             out, r = compile_(source)
             if r.returncode != 0:
                 return None, r.stderr
             cmd = [str(host), str(out)]
-            if native:
-                lib = out.with_suffix(".so")
-                q = subprocess.run([sys.executable, "-I", str(AXNATIVE), str(out), "-o", str(lib)],
-                                   capture_output=True, text=True, timeout=300, check=False)
-                if q.returncode != 0:
-                    return None, q.stderr
-                cmd = [str(host), "--native", str(lib), str(out)]
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
             return p.stdout, p.stderr
 
@@ -107,14 +99,6 @@ def main():
               r.stdout[-300:] + r.stderr[-300:])
         out, err = run(src)
         check("facts: values", out is not None and json.loads(out or "null") == [0, 10, 30, 70, 3], (err or out or "")[-300:])
-        # 9: native backend gives the same values (int64), and a big argument is interpreted
-        src = "f(n:N) : N = bitlen(n) + bitlen(n // 3)\n"
-        exprs = [f"f({v})" for v in [0, 1, 2, 3, 7, 8, 2 ** 31, 2 ** 62, 2 ** 63 - 1, 2 ** 63, 2 ** 100 + 7]]
-        a, e1 = values(exprs, src)
-        body = ", ".join(exprs)
-        b, e2 = run(f'{src}main = >Out enc(Json, [{body}]) ++ "\\n"\n', native=True)
-        check("native backend agrees with the interpreter", a is not None and b is not None and json.loads(b) == a,
-              (e1 + e2)[-300:])
 
     print("ALL PASS" if not failures else f"FAILURES: {len(failures)}")
     return 1 if failures else 0

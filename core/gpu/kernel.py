@@ -668,9 +668,10 @@ def captures(site):
             if not (isinstance(a, tuple) and a[0] == 'ext'):
                 raise Reject('the item indexes a list made inside the loop')
             tabs.setdefault(a[1], ('tab', len(tabs)))
-    for op, d, a, b, g in site.body:
-        names = operands(op, a, b)[1:] if op in ('IDX', 'LEN') else operands(op, a, b)
-        for nm in names + [g, site.result, site.keep]:
+    reads = [(operands(op, a, b)[1:] if op in ('IDX', 'LEN') else operands(op, a, b)) + [g]
+             for op, d, a, b, g in site.body]
+    for names in reads + [[site.result, site.keep]]:   # the result may be a captured value itself
+        for nm in names:
             if isinstance(nm, tuple) and nm[0] == 'ext':
                 if nm[1] in tabs:
                     raise Reject('a list is used as a number')

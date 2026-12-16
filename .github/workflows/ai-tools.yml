@@ -1,0 +1,24 @@
+name: AI writing guide and tool server
+on:
+  pull_request:
+    paths:
+      - 'tools/mcp/**'
+      - 'docs/AI_GUIDE.md'
+      - 'docs/ai/**'
+      - 'core/native/self/axs.axc'
+      - '.github/workflows/ai-tools.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ai-tools-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the AXIOM tool server (bootstraps axs, then axs compiles the server)
+        run: sh tools/mcp/build.sh
+      - name: Every guide example natively, and the MCP protocol answers (an AXIOM program checks it)
+        run: tools/mcp/build/axiom-mcp "$PWD" --self-check

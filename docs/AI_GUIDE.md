@@ -1,0 +1,203 @@
+# Writing AXIOM: a guide for AI models
+
+Read this once before writing AXIOM (EXONOMS) code. It is short on purpose. Every rule here was
+checked against the current compiler, and every example in [ai/examples](ai/examples) is compiled
+to native code and run by the tool server's own check (`tools/mcp/build/axiom-mcp ROOT --self-check`,
+an AXIOM program). The full reference is the
+[language manual](AXIOM_Language_Manual_v0_5.md); the design rules for authors are in
+[How to Use AXIOM](How_to_Use_AXIOM_v0_1.txt) and [function contracts](FUNCTION_CONTRACTS.md).
+
+## 1. How to work
+
+1. Write the program (`.axc` text; every program has a `main`).
+2. Check it: tool `axiom_check`, or `python3 compiler/axc.py prog.axc -o prog.axiom`.
+3. Read the error. It names line:column, what was needed, what was known and often a value that
+   breaks it. Fix exactly that, then check again.
+4. Run it: tool `axiom_run`. Programs run as native machine code only. If a feature has no native
+   realization yet, the run says so: rewrite with features from section 9, do not look for an
+   interpreter.
+5. Unsure what is allowed at some spot? Tool `axiom_context` (or `axc.py prog.axc --at=LINE:COL`)
+   lists names in scope, their domains, the facts known there and what can be called.
+6. Test it with AXIOM: a test is a program that names `axiom.test` and reports checks
+   (`t.report("suite", [t.eq_int("name", got, want), ...])`); `tools/test/build/axiom-test` compiles
+   and runs tests natively ([TESTING.md](TESTING.md)).
+
+The tool server is [tools/mcp](../tools/mcp/README.md). Without it, the same commands work in a shell.
+
+## 2. What AXIOM is not
+
+- No `if`, `for`, `while`, `let`, `return`, classes, exceptions or mutation. Decisions are matches,
+  repetition is `fold`/`until`/`scan`/comprehensions, failures are values in the type.
+- No floating point. `/` gives an exact rational; there are no decimal literals (write `7/2`).
+- No implicit conversions. `true` is not `1`; a number is not text (`enc(Dec, n)`).
+- Comments start with `#` (not `//`).
+- Do not translate another language line by line. State the result; let the checker prove it.
+
+## 3. Program shape
+
+```text
+# header lines (module aliases) come first, then definitions, in any order
+stats => axiom.stats#45fc4585c10e206f
+
+Point = {x:I, y:I}                              # a type alias
+dist2(a:Point, b:Point) : I = (dx = a.x - b.x; dy = a.y - b.y; dx * dx + dy * dy)
+main = >Out enc(Dec, dist2({x: 0, y: 0}, {x: 3, y: 4})) ++ " " ++ enc(Dec, stats.mean_of([1, 2])) ++ "\n"
+```
+
+(This is [ai/examples/00_shape.axc](ai/examples/00_shape.axc). `: N` would be refused: `dx * dx` of an I is I.)
+
+| Form | Meaning |
+|---|---|
+| `f(a:T, b:U) = body` | definition; result, failures and effects are inferred |
+| `f(a:T) : R = body` | declared result, checked (the inferred result must lie within R) |
+| `x = e; rest` | binding: names a value for `rest` (not an assignment) |
+| `( a; b; e )` | block: steps in order, value of the last |
+| `need p !F; rest` | fail with `!F` unless p; after it, p is a known fact |
+| `e ? pat -> r \| pat -> r` | match, top-down, must cover every value (`->` or `→`) |
+| `x -> e`, `(s, x) -> e`, `() -> e` | function values, passed to `fold`, `until`, `sort`, … |
+| `main = (>Out "a"; >Out "b")` | effects happen in the written order |
+
+Match patterns: a literal (`0`, `true`, `"yes"`), a variable (`m`, binds the value), `_`, a failure
+`!F`, any failure `!_`. Nested matches need parentheses: `a ? 0 -> "z" | _ -> (b ? true -> "x" | false -> "y")`.
+
+Binding strength, strongest first: `.f [i]` · unary `-` · `* / // %` · `+ - ++` · `..` `by` ·
+comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
+
+## 4. Values
+
+| Domain | Meaning | Examples |
+|---|---|---|
+| `U8 ⊂ N ⊂ I ⊂ Q` | bytes, naturals, integers, exact rationals; unbounded by meaning | `7`, `-7`, `3/2` |
+| `B` | Boolean | `true`, `false`, `a < b and not c` |
+| `Ch`, `Text` | a character `'a'`, text `"ab"` (escapes `\n \t \" \\`) | `"x" ++ "y"` |
+| `Seq[T]` | list | `[1, 2]`, `1..10`, `0..20 by 5`, `[] : Seq[I]` |
+| `{a:T, b:U}` | record | `{x: 1, y: 2}`, `p.x` |
+
+- Arithmetic never wraps. `N + N : N`, `N - N : I`, `I * I : I`, `/ : Q` (fails `!Div0`).
+- `//` and `%` are Euclidean: `-7 // 2 = -4`, `-7 % 2 = 1` (the remainder is never negative).
+- Domains are proven, not guessed: `n - 1` is `I` even if n is N, unless a fact (`need n >= 1`,
+  a match arm after `0`) proves it is N. Products of I stay I (no non-linear facts).
+- `e as N` narrows at run time (fails `!Range`); `e : N` is a compile-time assertion only.
+- Indexes and counts must be N: `xs[i]` needs `i : N` and fails `!Oob` when `i >= len(xs)`.
+- Text: `++` joins, `len(t)` counts characters, `t == u` compares, `enc(Dec, n)` writes a number,
+  `dec(Dec, t)` reads one (fails `!Parse`), `enc(BoolText, b)` writes a Boolean.
+
+## 5. Lists and loops
+
+| Capability | Use |
+|---|---|
+| `[e \| x <- xs, cond, y <- ys]` | comprehension: generators and conditions left to right |
+| `sum(xs)`, `len(xs)`, `even(n)` | built in; do not rebuild them (the checker warns) |
+| `fold(s0, xs, (s, x) -> s')` | one pass over a list |
+| `until(stop, step, s0, max)` | repeat `step` until `stop(s)`; `!Bound` after `max` steps |
+| `scan(s0, xs, f)` | every state of a fold (prefix sums, tables), linear |
+| `grow(stop, f, xs0, max)` | build a list where entry i reads earlier entries (dynamic programming) |
+| `scatter`, `amend`, `settle` | in-place tables, union-find, priority queues (manual §11b) |
+| `sort(key, xs)` | stable sort by key |
+| `split(t, c)`, `join(ts, sep)` | text pieces |
+
+Growing a list inside a `fold` state copies it each step; use `scan`/`grow`/`scatter` instead.
+Loop state with several values is a record: `{n: …, k: …}`.
+
+## 6. Failures and effects
+
+- Built-in failures: `!Div0 !Oob !Parse !Range !Empty !Bound !Deny !Io !Budget`. Name your own:
+  `need amount <= balance !Overdraft`.
+- A failure travels up through every caller until a match handles it:
+  `withdraw(10, 30) ? !Overdraft -> 0 | v -> v`. Failure arms only catch failures of the subject.
+- Unhandled in `main`, a failure ends the program (exit code 1). Output written before stays.
+- Effects are part of a function's type and propagate to callers:
+  `>Out t` (write, `!Io`), `@In.line` (`!Empty !Parse`), `@File[path]` (`!Io !Deny !Parse`),
+  `>File[path] t` (atomic replace), `@Dir[path]`, `@Rnd[n]` (random bytes), network via
+  `dhmp_request` (`@Net`, only to allowed hosts). Never hide an effect.
+- Other programs: `run_process(path, args, input)` gives `{exit, out, err}` (`@Proc`), and
+  `program_args()` gives the command-line arguments (`@Env`). Both are native only ([PROCESSES.md](PROCESSES.md)).
+
+## 7. Recursion
+
+Every recursive call must make the same N parameter smaller, and the checker must see it:
+
+```text
+fact(n:N) : N = n ? 0 -> 1 | m -> m * fact(m - 1)      # after the 0 arm, m >= 1
+gcd(a:N, b:N) : N = b ? 0 -> a | m -> gcd(m, a % m)     # a % m < m is a fact
+```
+
+In mutual recursion the measure is the same parameter position in every function of the cycle.
+When there is no such measure, use `until` with a step limit.
+
+## 8. Modules, pins and contracts
+
+- A module has a full name (`axiom.stats` is `compiler/modules/axiom/stats.axc`). List them with
+  `axc.py --modules` (tool `axiom_modules`).
+- Use one with a header line at the top of the file, pinned by its hash:
+  `stats => axiom.stats#45fc4585c10e206f`, then call `stats.mean_of(xs)`. Get the exact line with
+  `axc.py --interface axiom.stats` (tool `axiom_interface`); when a pin or effect is wrong, the
+  compiler prints the correct header. Never invent a hash.
+- `export` makes a definition public. Exports declare every parameter, the result, all failures and
+  all effects (none listed means none allowed):
+  `export greet(n:Text) : Unit !Io >Out = >Out "hi " ++ n ++ "\n"`.
+- Leading `need`s on parameters are preconditions: a caller that proves them does not get the failure.
+
+## 9. What runs natively today
+
+Native code is the only way programs run. Two native compilers are tried, in this order:
+`bytecode_native` (Python bootstrap, ARM64) and `axs` (written in AXIOM). Current coverage:
+
+| Works natively | Not yet (the run reports it) |
+|---|---|
+| integers and rationals that fit 64 bits; beyond that the program stops with exit 3 | big integers (e.g. 30!) |
+| functions, recursion, match, need, failures and failure arms | `sort`, `budget`, `enc(Json, …)` |
+| text literals, `++`, `enc/dec(Dec)`, `len`, `==` of text | indexing or iterating over Text, `split`, `join` |
+| lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | |
+| `@In.line`, `>Out`, modules; lists of text, `@File`/`>File` through axs | |
+
+The current measurement is [core/native/NATIVE_GAPS.md](../core/native/NATIVE_GAPS.md); trust the
+tool's answer over this table when they differ.
+
+## 10. Common errors and their fixes
+
+| Checker says | Fix |
+|---|---|
+| `recursion through f has no strictly decreasing N measure` | shrink one N parameter on every call (match `n ? 0 -> … \| m -> f(m - 1)`), or use `until` |
+| `>Out expects Text or Bytes, got N` | `>Out enc(Dec, n) ++ "\n"` |
+| `'+' expects numbers, got Text and Text` | join text with `++` |
+| `'++' joins sequences, got Text and N` | convert the number: `enc(Dec, n)` |
+| `index is I and not proven >= 0` | make the index N: declare it N, `need i >= 0 !Range`, or `i as N` |
+| `match does not cover all values of B` | add the missing arm or a final `\| _ -> …` |
+| `f: result is I, which is not within the declared N` | `n * n` of an I is I: declare the parameter N, or widen the result |
+| `expected '=', found 'in'` (or `then`) | no `for`/`if`/`let`: use a match, comprehension, `fold` or `until` |
+| `unknown name 'comment'` | comments start with `#` |
+| `'sum' defined twice` | do not redefine a built-in or prelude name (`sum`, `mean`, `split`, `join`) |
+| `'f' names a capability` | a local name may not equal a definition name: rename the local |
+| `enc(Dec, …) does not accept B` | `enc(BoolText, b)` |
+| `unexpected character "'"` | text uses double quotes; `'a'` is one character |
+| `expected ')', found '.'` | no decimals: `7/2` |
+| warning `rebuilds the indexed capability even(n)` | write `even(n)` / `not even(n)` |
+| `the header does not match the modules it names` | replace the header with the lines the compiler prints |
+| `unknown effect @Out` | output is the effect `>Out`; reads are `@In`, `@File`, `@Rnd` |
+| `no 'main' definition` | every program needs `main = …` |
+| run: `main: not native (uses SORT)` | the feature has no native realization yet (section 9) |
+| run exit 3 | a value went beyond 64 bits or the stack/memory filled up |
+
+## 11. Examples
+
+Each file in [ai/examples](ai/examples) ends with its expected output (`#> line`), input
+(`#< line`) and exit code (`#exit N`, default 0).
+
+| File | Shows |
+|---|---|
+| 00_shape | header, alias, definitions, main |
+| 01_hello | output |
+| 02_exact_numbers | rationals, Euclidean `//` and `%` |
+| 03_functions | definitions, declared results, bindings |
+| 04_match | matches, nested matches |
+| 05_failures | `need`, named failures, failure arms |
+| 06_unhandled_failure | exit 1 when a failure reaches main |
+| 07_recursion | measured recursion (factorial, gcd) |
+| 08_lists | ranges, comprehensions, `sum`, `even` |
+| 09_fold_until | `fold`, `until` with a record state |
+| 10_records | record types and fields |
+| 11_input | `@In.line`, `dec`, one answer per failure |
+| 12_module | a pinned module header |
+| 13_export | an exported contract |
+| 14_files | `>File` and `@File` |

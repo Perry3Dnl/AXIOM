@@ -5,10 +5,12 @@
 # calls), every byte decided here. No Python, C, assembler, linker or libc turns source into machine
 # code. Plan and status: core/native/self/README.md.
 #
-# Input (two lines on standard input): the source path, then the output path.
+# Input (lines on standard input): the source path, then the output path. Module roots, if any, come
+# first as "--path=DIR" lines (section "modules" below).
 #   printf 'prog.axc\nprog.elf\n' | axiom-host axs.axiom      (the engine runs axs)
 #   printf 'prog.axc\nprog.elf\n' | ./axs.elf                  (axs compiled by itself)
 # The executable is written with >File[path] bytes; mark it executable (chmod +x) to run it.
+# An output path ending in .wasm gets a WebAssembly module instead (section "WebAssembly" below).
 #
 # What it compiles: definitions (parameters of any type; N and U8 are checked on entry), integers,
 # Booleans, Text, Bytes, sequences and records; bindings, need, blocks, matches with literal, name and
@@ -16,7 +18,8 @@
 # as N / as U8, ++, indexing, len, slice, list literals and comprehensions (generators over sequences
 # and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter with
 # function values written in place, enc / dec with Dec, Utf8 and BoolText, @In.line, @File[path],
-# >Out and >File[path]. Anything else is refused with a message and a line:column.
+# @Bytes[path], @Dir[path], >Out, >File[path], make_dir, remove_file, remove_dir and rename.
+# Anything else is refused with a message and a line:column.
 #
 # Values are 64-bit words: an integer v is 2v (so 63-bit integers), a Boolean 0 or 2, everything
 # else a pointer to an object with its low bit set. Objects are reference counted: a value on the
@@ -47,7 +50,7 @@ findi(xs:Seq[I], v:I) : I = (h = [k | k <- 0..len(xs) - 1, xs[k] == v]; len(h) =
 # v the integer value or the symbol code (one byte c, two bytes a*256+b; the arrow '→' is '->').
 at(bs:Seq[U8], j:N) : N = j < len(bs) ? true -> bs[j] | false -> 0
 isdig(b:N) = b >= 48 and b <= 57
-isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 1
 isalnum(b:N) = isdig(b) or isalpha(b)
 isws(b:N) = b == 32 or b == 9 or b == 10 or b == 13
 skipline(bs:Seq[U8], j:N) : N = until(i -> i >= len(bs) or at(bs, i) == 10, i -> i + 1, j, len(bs) + 1)
@@ -147,10 +150,11 @@ expr(d:N, c, sc, p:N, l:N) : R =
 exprna(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   islam(c, p) ? true -> bad(c, p, l, 3) | false -> or_(d - 1, c, sc, p, l)
-# A function value's body: a full body when it starts with need or a binding, else one expression.
+# A function value's body: a full body when it starts with need or a binding, else one expression
+# (a match too: its arms end at the ')' or ',' after them).
 lambody(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> exprna(d - 1, c, sc, p, l)
+  iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> expr(d - 1, c, sc, p, l)
 
 # e ? arm | arm ...: the subject goes to slot len(sc); each literal arm tests it and jumps on.
 match(d:N, c, sc, e) : R =
@@ -281,8 +285,10 @@ builtin(c, t:N) =
 prim(c, t:N) =
   w = word(c, t);
   w == bytes("__text") ? true -> {o: 1, n: 1} | false -> (w == bytes("__istext") ? true -> {o: 2, n: 1} | false ->
-  (w == bytes("__wr") ? true -> {o: 3, n: 2} | false -> (w == bytes("__readfile") ? true -> {o: 4, n: 1} | false ->
-  (w == bytes("__writefile") ? true -> {o: 5, n: 3} | false -> (w == bytes("__readline") ? true -> {o: 6, n: 0} | false -> {o: 0, n: 0})))))
+  (w == bytes("__wr") ? true -> {o: 3, n: 2} | false -> (w == bytes("__readfile") ? true -> {o: 4, n: 2} | false ->
+  (w == bytes("__writefile") ? true -> {o: 5, n: 3} | false -> (w == bytes("__readline") ? true -> {o: 6, n: 0} | false ->
+  (w == bytes("__fileop") ? true -> {o: 7, n: 3} | false -> (w == bytes("__args") ? true -> {o: 8, n: 0} | false ->
+  (w == bytes("__spawn") ? true -> {o: 9, n: 2} | false -> (w == bytes("__close") ? true -> {o: 10, n: 1} | false -> {o: 0, n: 0})))))))))
 callop(c, f:N, k:N) : Op =
   b = builtin(c, f); pr = prim(c, f);
   b.o > 0 and b.n == k ? true -> op(b.o, 0, 0) | false ->
@@ -411,7 +417,8 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
       lp = (src.rng ? true -> rangeloop(sl + 3, sl + 1, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac) | false ->
                               seqloop(sl + 1, sl + 2, sl + 3, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac));
       init = (isscan ? true -> [op(42, 0, 0), op(3, b0, 0)] | false -> []);
-      res(b.p + 1, b.l, init ++ s0.code ++ src.r.code ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
+      # init after s0 and the source: a comprehension in either uses the slots from b0 too.
+      res(b.p + 1, b.l, s0.code ++ src.r.code ++ init ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
                          [op(34, (isscan ? true -> b0 | false -> sl), 0)])))))
 # until(p, step, s0, m): slots M, K, S. grow(p, f, xs0, m): slots M, K, ACC.
 untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
@@ -474,13 +481,14 @@ write(d:N, c, sc, p:N, l:N) : R =
    (f = expr(d - 1, c, sc, p + 3, l);
     issym(c, f.p, 93) ? false -> badr(c, f, 23) | true ->
     (e = exprna(d - 1, c, sc, f.p + 1, f.l); res(e.p, e.l, f.code ++ e.code ++ [op(61, 8, 2)]))))
-# @In.line · @File[path]
+# @In.line · @File[path] · @Dir[path] · @Bytes[path]
 observe(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   iskw(c, p + 1, "In") and issym(c, p + 2, 46) and iskw(c, p + 3, "line") ? true -> res(p + 4, l, [op(61, 9, 0)]) | false ->
-  (iskw(c, p + 1, "File") and issym(c, p + 2, 91) ? false -> bad(c, p, l, 11) | true ->
+  (id = (iskw(c, p + 1, "File") ? true -> 7 | false -> (iskw(c, p + 1, "Dir") ? true -> 10 | false -> (iskw(c, p + 1, "Bytes") ? true -> 11 | false -> 0)));
+   id > 0 and issym(c, p + 2, 91) ? false -> bad(c, p, l, 11) | true ->
    (f = expr(d - 1, c, sc, p + 3, l);
-    issym(c, f.p, 93) ? false -> badr(c, f, 23) | true -> res(f.p + 1, f.l, f.code ++ [op(61, 7, 1)])))
+    issym(c, f.p, 93) ? false -> badr(c, f, 23) | true -> res(f.p + 1, f.l, f.code ++ [op(61, id, 1)])))
 
 # A body: items separated by ';' (need, binding, expression); its value is the last expression's.
 body(d:N, c, sc, p:N, l:N) : R =
@@ -514,22 +522,30 @@ params(d:N, c, p:N, sc, chk) =
      (issym(c, q, 41) ? true -> {p: q + 1, sc: sc ++ [p], chk: chk ++ ck} | false ->
       {p: eofi(c), sc: sc, chk: chk ++ [op(30, q, 7)]}))))
 nslots(np:N, code) : I = fold(np, code, (m, o) -> (o.o == 3 and o.a + 1 > m ? true -> o.a + 1 | false -> m))
+# Effect and error annotations after the parameters or the result type (@Clock, >File, !Parse) are the
+# checker's; axs skips them.
+effs(d:N, c, q:N) : N =
+  need d >= 1 !Bound;
+  (issym(c, q, 64) or issym(c, q, 62) or issym(c, q, 33)) and isname(c, q + 1) ? true -> effs(d - 1, c, q + 2) | false -> q
 # One definition or type alias: {kind 0 definition / 1 alias, name token, np parameters, entry label,
 # code, p, l}.
 def_(c, p:N, l:N) =
-  isupper(c, p) and issym(c, p + 1, 61) ? true ->
-    {kind: 1, name: p, np: 0, entry: l, code: [], p: typ(len(c.ts) + 1, c, p + 2), l: l} | false ->
-  (isvar(c, p) ? false -> {kind: 0, name: p, np: 0, entry: l, code: [op(30, p, 6)], p: eofi(c), l: l} | true ->
-  (ps = (issym(c, p + 1, 40) ? true -> params(len(c.ts) + 1, c, p + 2, [], []) | false -> {p: p + 1, sc: [], chk: []});
-   q = ps.p;
-   ann = issym(c, q, 58) and isname(c, q + 1);
+  # an exported definition (a module's public part) compiles like any other: skip `export`
+  q0 = (iskw(c, p, "export") and isname(c, p + 1) ? true -> p + 1 | false -> p);
+  isupper(c, q0) and issym(c, q0 + 1, 61) ? true ->
+    {kind: 1, name: q0, np: 0, entry: l, code: [], p: typ(len(c.ts) + 1, c, q0 + 2), l: l} | false ->
+  (isvar(c, q0) ? false -> {kind: 0, name: q0, np: 0, entry: l, code: [op(30, q0, 6)], p: eofi(c), l: l} | true ->
+  (ps = (issym(c, q0 + 1, 40) ? true -> params(len(c.ts) + 1, c, q0 + 2, [], []) | false -> {p: q0 + 1, sc: [], chk: []});
+   q = effs(len(c.ts) + 1, c, ps.p);
+   ann = issym(c, q, 58) and (isname(c, q + 1) or issym(c, q + 1, 123));
    bq = (ann ? true -> typ(len(c.ts) + 1, c, q + 1) | false -> q);
    rc = (ann and bq == q + 2 and iskw(c, q + 1, "N") ? true -> [op(23, 0, 0)] | false ->
          (ann and bq == q + 2 and iskw(c, q + 1, "U8") ? true -> [op(24, 0, 0)] | false -> []));
-   issym(c, bq, 61) ? false -> {kind: 0, name: p, np: 0, entry: l, code: ps.chk ++ [op(30, bq, 8)], p: eofi(c), l: l} | true ->
-   (b = body(16 * len(c.ts) + 64, c, ps.sc, bq + 1, l + 1);
+   eq = effs(len(c.ts) + 1, c, bq);
+   issym(c, eq, 61) ? false -> {kind: 0, name: q0, np: 0, entry: l, code: ps.chk ++ [op(30, eq, 8)], p: eofi(c), l: l} | true ->
+   (b = body(16 * len(c.ts) + 64, c, ps.sc, eq + 1, l + 1);
     np = len(ps.sc); ns = nslots(np, b.code);
-    {kind: 0, name: p, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
+    {kind: 0, name: q0, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
      p: b.p, l: b.l})))
 defs(c) =
   d0 = {kind: 1, name: 0, np: 0, entry: 0, code: [op(19, 0, 0)], p: 0, l: 0};
@@ -580,13 +596,41 @@ rt_decdec(t) =
   neg ? true -> 0 - v | false -> v
 rt_bytes(v) = __istext(v) ? true -> rt_utf8enc(v) | false -> v
 rt_out(v) = __wr(1, rt_bytes(v))
-rt_fileread(p) = rt_utf8dec(__readfile(rt_utf8enc(p)))
-rt_filewrite(p, v) = (pb = rt_utf8enc(p); __writefile(pb, pb ++ [46, 116, 109, 112], rt_bytes(v)))
+rt_path(p) = (pb = rt_utf8enc(p); need len(pb) > 0 and len([b | b <- pb, b == 0]) == 0 !Io; pb)
+rt_fileread(p) = rt_utf8dec(__readfile(rt_path(p), 0))
+rt_bytesread(p) = __readfile(rt_path(p), 0)
+rt_le16(bs, i) = bs[i] + 256 * bs[i + 1]
+rt_doffs(bs) = (s = grow(s -> s[len(s) - 1] >= len(bs), s -> (o = s[len(s) - 1]; o + rt_le16(bs, o + 16)), [0], len(bs) + 1); slice(s, 0, len(s) - 1))
+rt_dname(bs, o) = (n = until(i -> bs[o + 19 + i] == 0, i -> i + 1, 0, rt_le16(bs, o + 16)); slice(bs, o + 19, o + 19 + n) ++ (bs[o + 18] == 4 ? true -> [47] | false -> []))
+rt_bless(a, b, i) = i >= len(a) ? true -> i < len(b) | false -> (i >= len(b) ? true -> false | false -> (a[i] == b[i] ? true -> rt_bless(a, b, i + 1) | false -> a[i] < b[i]))
+rt_mstep(xs, ys, s) = s.j >= len(ys) or (s.i < len(xs) and rt_bless(xs[s.i], ys[s.j], 0)) ? true -> {i: s.i + 1, j: s.j, out: s.out ++ [xs[s.i]]} | false -> {i: s.i, j: s.j + 1, out: s.out ++ [ys[s.j]]}
+rt_merge(xs, ys) = until(s -> s.i >= len(xs) and s.j >= len(ys), s -> rt_mstep(xs, ys, s), {i: 0, j: 0, out: slice(xs, 0, 0)}, len(xs) + len(ys) + 1).out
+rt_msort(xs) = len(xs) <= 1 ? true -> xs | false -> (h = len(xs) // 2; rt_merge(rt_msort(slice(xs, 0, h)), rt_msort(slice(xs, h, len(xs)))))
+rt_dirlist(p) =
+  bs = __readfile(rt_path(p), 1);
+  ns = [rt_dname(bs, o) | o <- rt_doffs(bs)];
+  [rt_utf8dec(n) | n <- rt_msort([n | n <- ns, n != [46, 47], n != [46, 46, 47]])]
+rt_filewrite(p, v) = (pb = rt_path(p); __writefile(pb, pb ++ [46, 116, 109, 112], rt_bytes(v)))
 rt_inline() = rt_utf8dec(__readline())
+make_dir(p) = (pb = rt_path(p); __fileop(1, pb, pb))
+remove_file(p) = (pb = rt_path(p); __fileop(2, pb, pb))
+remove_dir(p) = (pb = rt_path(p); __fileop(3, pb, pb))
+rename(a, b) = __fileop(4, rt_path(a), rt_path(b))
+program_args() = [rt_utf8dec(a) | a <- __args()]
+rt_cstr(t) = (b = rt_utf8enc(t); need len([x | x <- b, x == 0]) == 0 !Io; b ++ [0])
+rt_fdpath(fd) = rt_utf8enc(\"/proc/self/fd/\" ++ rt_encdec(fd))
+rt_wexit(st) = st % 128 == 0 ? true -> st // 256 % 256 | false -> 0 - st % 128
+run_process(path, args, input) =
+  pb = rt_path(path);
+  r = __spawn(pb ++ [0] ++ [x | a <- args, x <- rt_cstr(a)], rt_bytes(input));
+  out = __readfile(rt_fdpath(r[1]), 0);
+  err = __readfile(rt_fdpath(r[2]), 0);
+  c = __close(r[1]) + __close(r[2]);
+  {err: rt_utf8dec(err), exit: rt_wexit(r[0]) + c, out: rt_utf8dec(out)}
 "
 rtname(id:I) =
   id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
-     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | _ -> "rt_inline"
+     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | _ -> "rt_inline"
 
 # ============================================================== resolve: calls, records, fields
 # Definitions are found by name hash, then the name itself is compared (a collision is refused).
@@ -598,15 +642,33 @@ resolve(c, ds, dh:Seq[I], o) : Op =
   o.o != 20 and o.o != 61 ? true -> o | false ->
   (w = (o.o == 20 ? true -> word(c, o.a as N) | false -> bytes(rtname(o.a)));
    i = findef(c, ds, dh, w);
-   i < 0 ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 16) | false ->
-   (df = ds[i as N]; df.np != o.b ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 17) | false -> op(20, df.entry, o.b)))
+   ap = (o.o == 20 ? true -> appid(w) | false -> 0);
+   ap > 0 ? true -> (appargs(ap) == o.b ? true -> op(62, ap, o.b) | false -> op(30, o.a, 17)) | false ->
+   (i < 0 ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 16) | false ->
+   (df = ds[i as N]; df.np != o.b ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 17) | false -> op(20, df.entry, o.b))))
+# App calls: the platform capabilities of the AXIOM UI apps (ids as compiler/axc_registry.py APP_CALLS).
+# A definition with the same name is the program's own and wins.
+appid(w:Seq[U8]) : I =
+  w == bytes("native_get") ? true -> 1 | false -> (w == bytes("native_set") ? true -> 2 | false ->
+  (w == bytes("native_load") ? true -> 3 | false -> (w == bytes("native_store") ? true -> 4 | false ->
+  (w == bytes("native_fill") ? true -> 5 | false -> (w == bytes("native_clear") ? true -> 6 | false ->
+  (w == bytes("native_frame") ? true -> 7 | false -> (w == bytes("native_ms") ? true -> 8 | false ->
+  (w == bytes("native_us") ? true -> 9 | false -> devid(w, 0)))))))))
+# The device interface (core/native/device/INTERFACE.md), ids 10 .. 23 in the registry's order.
+devnames() = ["device_sensor_on", "device_sensor", "device_sensor_state", "device_screen_state", "device_file_state",
+              "device_place_state", "device_screen", "device_file_size", "device_file_read", "device_file_next",
+              "device_file_write", "device_file_delete", "device_place_on", "device_place"]
+devid(w:Seq[U8], z:I) : I = (h = [k | k <- 0..13, bytes(devnames()[k]) == w]; len(h) == 0 ? true -> z | false -> 10 + h[0])
+appargs(id:I) : I =
+  id ? 1 -> 1 | 2 -> 2 | 3 -> 1 | 4 -> 2 | 5 -> 5 | 6 -> 1 | 10 -> 2 | 11 -> 2 | 12 -> 2 | 18 -> 2 | 20 -> 3
+     | 13 -> 1 | 14 -> 1 | 15 -> 1 | 16 -> 1 | 17 -> 1 | 19 -> 1 | 21 -> 1 | 22 -> 1 | 23 -> 1 | _ -> 0
 # Rules this compiler checks itself: one main, slots within reach of one load, names unique by hash.
-rules(c, ds, dh:Seq[I], ri) =
+rules(c, ds, dh:Seq[I], ri, app:B) =
   mains = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes("main")];
   wide = [op(30, df.name, 19) | df <- ds, o <- df.code, o.o == 31, o.b > 4000];
   clash = [op(30, ds[i].name, 28) | i <- 0..len(ds) - 1, j <- 0..i - 1, dh[i] == dh[j], ds[i].kind == 0, ds[j].kind == 0, word(c, ds[i].name) != word(c, ds[j].name)];
   fclash = (ri.collide > 0 ? true -> [op(30, 0, 28)] | false -> []);
-  (len(mains) == 0 ? true -> [op(30, 0, 20)] | false -> []) ++ wide ++ clash ++ fclash
+  (len(mains) == 0 and not app ? true -> [op(30, 0, 20)] | false -> []) ++ wide ++ clash ++ fclash
 
 # Records: field names get ids (fid, by first appearance), each record literal a shape (its sorted
 # field names); the table shape x field -> position is data the GET routine reads.
@@ -637,6 +699,7 @@ imm64(d:N, v:I) = [movz(d, band(v, 65535), 0), movk(d, band(shr(v, 16), 65535), 
 addi(d:N, n:N, i:I) = hx("91000000") + i * 1024 + n * 32 + d
 subi(d:N, n:N, i:I) = hx("D1000000") + i * 1024 + n * 32 + d
 cmpi(n:N, i:I) = hx("F1000000") + i * 1024 + n * 32 + 31
+cmni(n:N, i:I) = hx("B1000000") + i * 1024 + n * 32 + 31
 addr(d:N, n:N, m:N) = hx("8B000000") + m * 65536 + n * 32 + d
 addl3(d:N, n:N, m:N) = hx("8B000000") + m * 65536 + 3 * 1024 + n * 32 + d
 subr(d:N, n:N, m:N) = hx("CB000000") + m * 65536 + n * 32 + d
@@ -828,9 +891,11 @@ r_wr() =
   [lab(1900)] ++ save3() ++ W([asri(19, 0, 1), movr(20, 1), movr(0, 1)]) ++ [jbl(2500)] ++ W([movr(21, 0), movr(2, 1), addi(1, 0, 31)]) ++
   [lab(1901), jcbz(2, 1902)] ++ W([movr(0, 19), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++
   W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(1901), lab(1902), wd(movr(0, 21)), jbl(400), wd(movr(0, 20)), jbl(500), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
-# readfile(path bytes) -> bytes. openat, lseek for the size, read, close.
+# readfile(path bytes, kind) -> bytes. Kind 0, a file: openat, lseek for the size, read, close.
+# Kind 1, a folder (2600): openat with O_DIRECTORY, getdents64 into a 1 MiB block until it answers 0
+# (the raw linux_dirent64 records; the prelude reads them); a folder whose records need more is !Io.
 r_readfile() =
-  [lab(2000)] ++ save3() ++ W([movr(19, 0)]) ++ [jbl(2500)] ++ W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 0, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++
+  [lab(2000), jcbnz(1, 2600)] ++ save3() ++ W([movr(19, 0)]) ++ [jbl(2500)] ++ W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 0, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++
   [jtbnz(0, 63, 100)] ++ W([movr(21, 0), movz(1, 0, 0), movz(2, 2, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
   W([movr(22, 0), movr(0, 21), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
   W([movr(0, 20)]) ++ [jbl(400)] ++ W([lsri(0, 22, 3), addi(0, 0, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++ W([movr(20, 0), addi(1, 20, 31), movr(2, 22)]) ++
@@ -838,19 +903,38 @@ r_readfile() =
   W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2001), lab(2002)] ++
   W([subr(22, 22, 2), movr(0, 21), movz(8, 57, 0), svc(), movr(0, 22), movz(1, 1, 0)]) ++ [jbl(300), wd(movz(3, 0, 0))] ++
   [lab(2003), wd(cmpr(3, 22)), jbc(10, 2004)] ++ W([addr(9, 20, 3), ldrb(4, 9, 31), lsli(4, 4, 1), addl3(9, 0, 3), stur(4, 9, 31), addi(3, 3, 1)]) ++
-  [jb(2003), lab(2004)] ++ W([stur(22, 0, 15), movr(21, 0), movr(0, 20)]) ++ [jbl(400), wd(movr(0, 19)), jbl(500), wd(movr(0, 21))] ++ rest3() ++ [wd(ret())]
+  [jb(2003), lab(2004)] ++ W([stur(22, 0, 15), movr(21, 0), movr(0, 20)]) ++ [jbl(400), wd(movr(0, 19)), jbl(500), wd(movr(0, 21))] ++ rest3() ++ [wd(ret())] ++
+  [lab(2600)] ++ save3() ++ W([movr(19, 0)]) ++ [jbl(2500)] ++
+  W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 16384, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W([movr(21, 0), movr(0, 20)]) ++ [jbl(400)] ++ W([movz(22, 16, 1), lsri(0, 22, 3), addi(0, 0, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++
+  W([movr(20, 0), addi(1, 20, 31), movr(2, 22)]) ++
+  [lab(2601), wd(cmpi(2, 512)), jbc(11, 100)] ++ W([movr(0, 21), movz(8, 61, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 2002)] ++
+  W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2601)]
 # writefile(path bytes, temporary path bytes, data bytes): write the temporary file, flush it, then
-# rename it over the path, so the file is never half-written.
+# rename it over the path, so the file is never half-written. On any failure after the temporary
+# file was created it is closed and removed (unlinkat), the old file stays as it was, then !Io.
 r_writefile() =
   [lab(2100)] ++ save3() ++ W([movr(19, 1), movr(20, 2), movr(21, 0)]) ++ [jbl(2500)] ++ W([movr(22, 0), movr(0, 21)]) ++ [jbl(500)] ++
   [wd(movr(0, 19)), jbl(2500), wd(movr(21, 0)), wd(movr(0, 19)), jbl(500)] ++
   [wd(movr(0, 20)), jbl(2500)] ++ W([movr(19, 0), stpre(1, 31), movr(0, 20)]) ++ [jbl(500)] ++
   W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 577, 0), movz(3, 420, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
   W([movr(20, 0), ldpost(2, 9), addi(1, 19, 31)]) ++
-  [lab(2101), jcbz(2, 2102)] ++ W([movr(0, 20), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2101), lab(2102)] ++
-  W([movr(0, 20), movz(8, 82, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 22, 31), movz(8, 38, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  [wd(movr(0, 19)), jbl(400), wd(movr(0, 21)), jbl(400), wd(movr(0, 22)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
+  [lab(2101), jcbz(2, 2102)] ++ W([movr(0, 20), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 2103)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2101), lab(2102)] ++
+  W([movr(0, 20), movz(8, 82, 0), svc()]) ++ [jtbnz(0, 63, 2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
+  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 22, 31), movz(8, 38, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
+  [wd(movr(0, 19)), jbl(400), wd(movr(0, 21)), jbl(400), wd(movr(0, 22)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())] ++
+  [lab(2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++
+  [lab(2104)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 0, 0), movz(8, 35, 0), svc()]) ++ [jb(100)]
+# fileop(op, a bytes, b bytes): 1 mkdirat a (0755), 2 unlinkat a, 3 unlinkat a AT_REMOVEDIR,
+# 4 renameat a to b. A failed call is !Io. Answers 0 (the unit).
+r_fileop() =
+  [lab(2700)] ++ save3() ++ W([asri(19, 0, 1), movr(20, 1), movr(21, 2), movr(0, 1)]) ++ [jbl(2500)] ++ W([movr(22, 0), movr(0, 20)]) ++ [jbl(500)] ++
+  W([movr(0, 21)]) ++ [jbl(2500)] ++ W([movr(20, 0), movr(0, 21)]) ++ [jbl(500)] ++
+  [wd(cmpi(19, 1)), jbc(1, 2701)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(2, 493, 0), movz(8, 34, 0), svc()]) ++ [jb(2705)] ++
+  [lab(2701), wd(cmpi(19, 4)), jbc(1, 2702)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 20, 31), movz(8, 38, 0), svc()]) ++ [jb(2705)] ++
+  [lab(2702), wd(movz(2, 0, 0)), wd(cmpi(19, 3)), jbc(1, 2703), wd(movz(2, 512, 0)), lab(2703)] ++
+  W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(8, 35, 0), svc()]) ++
+  [lab(2705), jtbnz(0, 63, 100), wd(movr(0, 22)), jbl(400), wd(movr(0, 20)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
 # readline() -> bytes of one line of standard input, without its line ending; end of input is !Empty.
 r_readline() =
   [lab(2200)] ++ save3() ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++ W([movr(19, 0), movz(20, 0, 0), subi(31, 31, 16)]) ++
@@ -869,6 +953,47 @@ r_relframe() =
   [lab(2401), wd(cmpr(20, 21)), jbc(10, 2402), wd(ldrr(0, 27, 20)), jtbz(0, 0, 2403), jbl(500), lab(2403), wd(addi(20, 20, 1)), jb(2401), lab(2402)] ++
   [wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
 
+# args() -> the command-line arguments after the program's name, each as a sequence of byte values,
+# read from argv (NULL-terminated) at the stack pointer the program started with.
+r_args() =
+  [lab(3700)] ++ save3() ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++ W([movr(19, 0)] ++ imm64(9, argsat()) ++ [ldr(21, 9, 0), addi(21, 21, 16)]) ++
+  [lab(3701), wd(ldr(22, 21, 0)), jcbz(22, 3709)] ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300), wd(movr(20, 0))] ++
+  [lab(3702), wd(ldrb(1, 22, 0)), jcbz(1, 3703)] ++ W([lsli(1, 1, 1), movr(0, 20)]) ++ [jbl(700)] ++ W([movr(20, 0), addi(22, 22, 1)]) ++ [jb(3702)] ++
+  [lab(3703)] ++ W([movr(1, 20), movr(0, 19)]) ++ [jbl(700)] ++ W([movr(19, 0), addi(21, 21, 8)]) ++ [jb(3701)] ++
+  [lab(3709), wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
+# close(fd): close a descriptor spawn handed over; answers 0.
+r_close() = [lab(3800)] ++ W([asri(0, 0, 1), movz(8, 57, 0), svc(), movz(0, 0, 0), ret()])
+# spawn(strings, input) -> [wait status, out fd, err fd]. strings: the path, then argv, each ended by a
+# 0 byte. The program's stdin, stdout and stderr are anonymous memory files (memfd_create), so no
+# pipe can fill up and nothing is left on disk; the prelude reads the two outputs through
+# /proc/self/fd and closes them. A path that is not executable (faccessat X_OK) is !Io before
+# anything starts. The child gets this program's environment; if execve fails it exits 127.
+# Frame (sp): 0 strings raw, 8 argv, 16 input raw, 24 input count, 32/40/48 fds, 56 wait status.
+r_spawn() =
+  [lab(3900)] ++ save3() ++ W([movr(19, 0), movr(20, 1)]) ++ [jbl(2500)] ++ W([movr(21, 0), movr(22, 1), movr(0, 19)]) ++ [jbl(500)] ++
+  W([subi(31, 31, 64), str(21, 31, 0), str(31, 31, 56), addi(0, 22, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++
+  W([str(0, 31, 8), addi(2, 0, 31), addi(3, 21, 31), movz(4, 0, 0), movr(5, 3)]) ++
+  [lab(3901), wd(cmpr(4, 22)), jbc(10, 3902)] ++ W([addr(9, 3, 4), ldrb(6, 9, 0)]) ++ [jcbnz(6, 3903)] ++
+  W([str(5, 2, 0), addi(2, 2, 8), addi(5, 9, 1)]) ++ [lab(3903), wd(addi(4, 4, 1)), jb(3901), lab(3902)] ++ W([str(31, 2, 0)]) ++
+  W([movr(0, 20)]) ++ [jbl(2500)] ++ W([str(0, 31, 16), str(1, 31, 24), movr(0, 20)]) ++ [jbl(500)] ++
+  W([addi(19, 21, 31), addr(19, 19, 22)]) ++
+  [x | k <- 0..2, x <- W([movr(0, 19), movz(1, 0, 0), movz(8, 279, 0), svc()]) ++ [jtbnz(0, 63, 100), wd(str(0, 31, 32 + 8 * k))]] ++
+  W([ldr(1, 31, 16), addi(1, 1, 31), ldr(2, 31, 24)]) ++
+  [lab(3904), jcbz(2, 3905)] ++ W([ldr(0, 31, 32), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(3904), lab(3905)] ++
+  W([ldr(0, 31, 32), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W(imm64(0, 0 - 100) ++ [ldr(1, 31, 0), addi(1, 1, 31), movz(2, 1, 0), movz(3, 0, 0), movz(8, 48, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W([movz(0, 17, 0), movz(1, 0, 0), movz(2, 0, 0), movz(3, 0, 0), movz(4, 0, 0), movz(8, 220, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 3950)] ++
+  [lab(3906)] ++ W([movr(21, 0), addi(1, 31, 56), movz(2, 0, 0), movz(3, 0, 0), movz(8, 260, 0), svc()]) ++ [jtbz(0, 63, 3907)] ++
+  W([cmni(0, 4)]) ++ [jbc(0, 3908), jb(100), lab(3908), wd(movr(0, 21)), jb(3906), lab(3907)] ++
+  W([ldr(0, 31, 32), movz(8, 57, 0), svc(), movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++
+  W([movr(19, 0), ldr(1, 31, 56), ubfx(1, 1, 0, 32), lsli(1, 1, 1)]) ++ [jbl(700)] ++
+  W([ldr(1, 31, 40), lsli(1, 1, 1)]) ++ [jbl(700)] ++ W([movr(19, 0), ldr(1, 31, 48), lsli(1, 1, 1)]) ++ [jbl(700)] ++
+  W([movr(19, 0), ldr(0, 31, 0)]) ++ [jbl(400)] ++ W([ldr(0, 31, 8)]) ++ [jbl(400)] ++ W([ldr(0, 31, 16)]) ++ [jbl(400)] ++
+  W([addi(31, 31, 64), movr(0, 19)]) ++ rest3() ++ [wd(ret())] ++
+  [lab(3950)] ++ [x | k <- 0..2, x <- W([ldr(0, 31, 32 + 8 * k), movz(1, k, 0), movz(2, 0, 0), movz(8, 24, 0), svc()])] ++
+  W([ldr(0, 31, 0), addi(0, 0, 31), ldr(1, 31, 8), addi(1, 1, 31)] ++ imm64(9, argsat()) ++
+    [ldr(9, 9, 0), ldr(10, 9, 0), addi(10, 10, 2), addl3(2, 9, 10), movz(8, 221, 0), svc(), movz(0, 127, 0), movz(8, 94, 0), svc()])
+
 # Fixed places: code from 0x400200; its data in the next page boundary of the file, mapped writable;
 # memory without file bytes at 0x10000000: free lists (4 KiB), the value stack (64 MiB, the last MiB
 # kept free so a function's temporaries always fit), the heap from 0x20000000 (1 GiB).
@@ -876,16 +1001,18 @@ base() = hx("400000")
 codeoff() = 512
 bss() = hx("10000000")
 evalat() = hx("10001000")
+# The stack pointer the program started with (argc, argv, envp), kept after the free lists.
+argsat() = hx("10000800")
 evalend() = hx("14001000")
 heapat() = hx("20000000")
 heapend() = hx("60000000")
 start(mainlab:I) =
-  [lab(50)] ++ W([hx("910003FA"), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
+  [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
   imm64(24, heapat()) ++ imm64(23, heapend())) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
 runtime(nf:I, tab:I) =
   exits() ++ r_alloc() ++ r_free() ++ r_release() ++ r_push() ++ r_copy() ++ r_cat() ++ r_index() ++ r_len() ++ r_slice() ++
   r_setx() ++ r_eq() ++ r_eqrel() ++ r_get(nf, tab) ++ r_textk() ++ r_istext() ++ r_pack() ++ r_wr() ++ r_readfile() ++
-  r_writefile() ++ r_readline() ++ r_divmod() ++ r_relframe()
+  r_writefile() ++ r_readline() ++ r_fileop() ++ r_divmod() ++ r_relframe() ++ r_args() ++ r_close() ++ r_spawn()
 
 # ============================================================== instructions -> assembly items
 # g: {lits: data offset of each instruction's text literal, rec: per instruction the shape (RECNEW) or
@@ -943,7 +1070,8 @@ emit(g, o, i:N) =
       | _ -> []
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
-  id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | _ -> [jbl(2200)]
+  id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | 7 -> [jbl(2700)]
+     | 8 -> [jbl(3700)] | 9 -> [jbl(3900)] | 10 -> [jbl(3800)] | _ -> [jbl(2200)]
 
 # A text literal's code points, escapes decoded (the source is UTF-8; axs decodes it like the prelude).
 escv(b:N) : N = b == 110 ? true -> 10 | false -> (b == 116 ? true -> 9 | false -> b)
@@ -975,24 +1103,606 @@ elfhead(entry:I, codeend:I, doff:I, dlen:I) =
   phdr(1, 6, 0, bss(), 0, heapend() - bss()) ++ phdr(1685382481, 6, 0, 0, 0, 0)
 pad(n:I) = [0 as U8 | i <- 1..n]
 
-image(c, code, mainlab:N, nlab:N, ri) =
+# Data both targets share: the record table, then the text literals (an empty literal too: it is its
+# own empty text, never the next literal); g says where each literal is and
+# which shape, position and field id each record instruction uses.
+layout(c, code, ri) =
   lits = [litof(c, o) | o <- code];
+  isl = [o.o == 37 | o <- code];
   tabw = len(ri.table);
-  lofs = scan(8 * tabw, lits, (a, x) -> (len(x) == 0 ? true -> a | false -> a + 32 + 8 * len(x)));
+  lofs = scan(8 * tabw, 0..len(code) - 1, (a, i) -> (isl[i] ? true -> a + 32 + 8 * len(lits[i]) | false -> a));
   rp = scatter([0 | i <- 0..len(code)], [k | k <- 0..len(ri.recs) - 1], (t, k) -> [ri.recs[k]], (v, k) -> ri.shapeof[k]);
   rk = [code[i].o != 39 ? true -> rp[i] | false ->
           (n = code[i].b // 65536; k = code[i].b % 65536; st = i - n + k; nm = recnames(c, code, st as N);
            rank(nm, k as N)) | i <- 0..len(code) - 1];
   fid = [code[i].o == 41 ? true -> findi(ri.fh, hash(word(c, code[i].a as N))) | false -> 0 | i <- 0..len(code) - 1];
-  g = {lits: lofs, rec: rk, fid: fid};
+  {g: {lits: lofs, rec: rk, fid: fid},
+   data: [b | x <- ri.table, b <- le(x, 8)] ++ [b | i <- 0..len(code) - 1, isl[i], b <- [b | v <- litobj(lits[i]), b <- le(v, 8)]]}
+
+image(c, code, mainlab:N, nlab:N, ri) =
+  lay = layout(c, code, ri);
+  g = lay.g;
   its = start(plab(mainlab)) ++ runtime(ri.nf, 0) ++ [it | i <- 0..len(code) - 1, it <- emit(g, code[i], i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 4095) // 4096 * 4096;
-  data = [b | x <- ri.table, b <- le(x, 8)] ++ [b | x <- lits, len(x) > 0, b <- [b | v <- litobj(x), b <- le(v, 8)]];
+  data = lay.data;
   words = assemble(its, plab(nlab) + 1, base() + doff);
   [b as U8 | b <- elfhead(base() + codeoff(), codeend, doff, len(data))] ++ pad(codeoff() - 288) ++
   [b | x <- words, b <- le(x, 4)] ++ pad(doff - codeend) ++ [b as U8 | b <- data]
+
+# ============================================================== WebAssembly
+# An output path ending in .wasm gets a WebAssembly module instead of an ELF executable. The program
+# is the same: the same stack instructions, the same values (an integer v is 2v, a Boolean 0 or 2,
+# an object a pointer with its low bit set), the same objects, reference counts and free lists, the
+# same exit codes (1 an AXIOM failure, 3 beyond 63 bits or a full stack). Only the last step differs:
+# instead of AArch64 words, every instruction becomes WebAssembly bytes, decided here.
+# Memory (one linear memory): free lists at 4 KiB, data (record table, text literals) at 8 KiB, the
+# value stack (64 MiB, the last MiB kept free), then the heap, which grows with memory.grow.
+# The module imports two host routines, axiom.exit(code) and axiom.write(fd, address, length), and
+# exports memory and run(). Files and input lines are not part of the web target yet: a program that
+# uses them is refused. A host is a few lines (web/wasm/axiom-wasm.mjs); it runs no AXIOM logic.
+# Control flow: WebAssembly has no jumps, so each definition is one loop around a br_table over its
+# labels. Label k closes block k; jumping to label k sets the local pc to k and branches to the loop.
+wuleb(n:I) = [band(shr(n, 7 * i), 127) + (shr(n, 7 * i + 7) > 0 ? true -> 128 | false -> 0) | i <- 0..9, i == 0 or shr(n, 7 * i) > 0]
+wsdone(v:I, i:N) = (r = shr(v, 7 * i + 7); g = band(shr(v, 7 * i), 64); (r == 0 and g == 0) or (r == 0 - 1 and g == 64))
+wsleb(v:I) = (e = fold(9, 0..9, (m, i) -> (wsdone(v, i) and i < m ? true -> i | false -> m));
+              [band(shr(v, 7 * i), 127) + (i < e ? true -> 128 | false -> 0) | i <- 0..e])
+# Instructions: local.get/set, global.get/set, i32/i64 constants, i64 load/store (8-byte aligned), call,
+# br, br_if, and the structured forms (block, loop, if).
+wlg(i:I) = [32] ++ wuleb(i)
+wls(i:I) = [33] ++ wuleb(i)
+wgg(i:I) = [35] ++ wuleb(i)
+wgs(i:I) = [36] ++ wuleb(i)
+wi32(v:I) = [65] ++ wsleb(v)
+wi64(v:I) = [66] ++ wsleb(v)
+wld(off:I) = [41, 3] ++ wuleb(off)
+wst(off:I) = [55, 3] ++ wuleb(off)
+# Imports are 0 exit, 1 write, 2 clock_us, 3 device; the numbers used below skip the last two (wfn).
+wfn(f:I) = f >= 2 ? true -> f + 6 | false -> f
+wcall(f:I) = [16] ++ wuleb(wfn(f))
+wclock() = [16, 2]
+wdevice() = [16, 3]
+winput() = [16, 4]
+wtake() = [16, 5]
+wsave() = [16, 6]
+wfileop() = [16, 7]
+wbr(d:I) = [12] ++ wuleb(d)
+wif(cnd, t) = cnd ++ [4, 64] ++ t ++ [11]
+wife(cnd, t, e) = cnd ++ [4, 64] ++ t ++ [5] ++ e ++ [11]
+# for i in 0 .. n-1 (n: code leaving an i64): local i counts.
+wfor(i:I, n, bd) = wi64(0) ++ wls(i) ++ [2, 64, 3, 64] ++ wlg(i) ++ n ++ [89, 13, 1] ++ bd ++
+                   wlg(i) ++ wi64(1) ++ [124] ++ wls(i) ++ wbr(0) ++ [11, 11]
+# Objects: the i32 address of the object in local p (a pointer, address + 1); a header word (0 count,
+# 8 info, 16 length, 24 capacity); the address of item i (local, untagged), to load or store at +32.
+wa(p:I) = wlg(p) ++ [167] ++ wi32(1) ++ [107]
+wh(p:I, off:I) = wa(p) ++ wld(off)
+whs(p:I, off:I, v) = wa(p) ++ v ++ wst(off)
+we(p:I, i:I) = wa(p) ++ wlg(i) ++ [167] ++ wi32(3) ++ [116, 106]
+wkind(p:I) = wh(p, 8) ++ wi64(255) ++ [131]
+wfreeat() = 4096
+wdataat() = 8192
+# Function indexes: 0 exit, 1 write (imported); 2 fail, 3 beyond, 4 alloc, 5 free, 6 release, 7 retain,
+# 8 push, 9 copy, 10 cat, 11 index, 12 len, 13 slice, 14 setx, 15 eq, 16 eqrel, 17 get, 18 textk,
+# 19 istext, 20 wr, 21 readfile, 22 writefile, 23 readline, 24 div, 25 mod, 26 relframe, 27 pushv,
+# 28 popv, 29 add, 30 sub, 31 mul, 32 tagged div, 33 tagged mod, 34 shr, 35 run; app calls 36 native_get,
+# 37 native_set, 38 native_load, 39 native_store, 40 native_fill, 41 native_clear, 42 native_frame,
+# 43 native_ms, 44 native_us, 45 setup, 46 fileop; definitions from 47 (wdefs), then one export
+# wrapper per UI entry.
+# (wfn turns these into module indexes.)
+wfail() = wcall(2)
+wbeyond() = wcall(3)
+# alloc(n, kind): a block of 2^c words with c the bit length of n + 3, from the free list of class c
+# or carved from the heap end (memory.grow when it passes the memory's size).
+w_alloc() =
+  wi64(64) ++ wlg(0) ++ wi64(3) ++ [124, 121, 125] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(28) ++ [85], wbeyond()) ++
+  wi64(wfreeat()) ++ wlg(2) ++ wi64(3) ++ [134, 124] ++ wls(3) ++
+  wlg(3) ++ [167] ++ wld(0) ++ wls(4) ++
+  wife(wlg(4) ++ [80],
+       wgg(2) ++ [173] ++ wls(4) ++ wlg(4) ++ wi64(8) ++ wlg(2) ++ [134, 124] ++ wls(5) ++
+       wif(wlg(5) ++ [63, 0, 173] ++ wi64(16) ++ [134, 85],
+           wif(wlg(5) ++ wi64(65535) ++ [124] ++ wi64(16) ++ [136, 63, 0, 173, 125, 167, 64, 0] ++ wi32(0 - 1) ++ [70], wbeyond())) ++
+       wlg(5) ++ [167] ++ wgs(2),
+       wlg(3) ++ [167] ++ wlg(4) ++ [167] ++ wld(0) ++ wst(0)) ++
+  wlg(4) ++ [167] ++ wi64(1) ++ wst(0) ++
+  wlg(4) ++ [167] ++ wlg(1) ++ wlg(2) ++ wi64(8) ++ [134, 132] ++ wst(8) ++
+  wlg(4) ++ [167] ++ wi64(0) ++ wst(16) ++
+  wlg(4) ++ [167] ++ wi64(1) ++ wlg(2) ++ [134] ++ wi64(4) ++ [125] ++ wst(24) ++
+  wlg(4) ++ wi64(1) ++ [124]
+# free(p): onto the free list of its class; class 255 (literals) is never freed.
+w_free() =
+  wlg(0) ++ wi64(1) ++ [125] ++ wls(1) ++ wh(0, 8) ++ wi64(8) ++ [136] ++ wi64(255) ++ [131] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(255) ++ [82],
+      wi64(wfreeat()) ++ wlg(2) ++ wi64(3) ++ [134, 124] ++ wls(3) ++
+      wlg(1) ++ [167] ++ wlg(3) ++ [167] ++ wld(0) ++ wst(0) ++ wlg(3) ++ [167] ++ wlg(1) ++ wst(0))
+# release(v): count down; at zero release the items of a sequence or record, then free it.
+w_release() =
+  wif(wlg(0) ++ wi64(1) ++ [131, 80], [15]) ++
+  wh(0, 0) ++ wi64(1) ++ [125] ++ wls(1) ++ whs(0, 0, wlg(1)) ++
+  wif(wlg(1) ++ [80, 69], [15]) ++
+  wkind(0) ++ wls(2) ++
+  wif(wlg(2) ++ wi64(1) ++ [81] ++ wlg(2) ++ wi64(3) ++ [81, 114], wfor(3, wh(0, 16), we(0, 3) ++ wld(32) ++ wcall(6))) ++
+  wlg(0) ++ wcall(5)
+w_retain() = wif(wlg(0) ++ wi64(1) ++ [131, 167], whs(0, 0, wh(0, 0) ++ wi64(1) ++ [124])) ++ wlg(0)
+# copy(p, extra): a new object with room for extra more items (shape kept, items retained); p released.
+w_copy() =
+  wh(0, 16) ++ wls(2) ++ wlg(2) ++ wlg(1) ++ [124] ++ wkind(0) ++ wcall(4) ++ wls(3) ++
+  whs(3, 8, wh(3, 8) ++ wh(0, 8) ++ wi64(16) ++ [136] ++ wi64(16) ++ [134, 132]) ++
+  wfor(4, wlg(2), we(3, 4) ++ we(0, 4) ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(3, 16, wlg(2)) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+# push(s, x): x after the last item; one owner and room: in place, else a copy (twice the length + 1).
+w_push() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(1) ++ wcall(9) ++ wls(0)) ++
+  wh(0, 16) ++ wls(2) ++
+  wif(wlg(2) ++ wh(0, 24) ++ [89],
+      wlg(2) ++ wi64(2) ++ [126] ++ wi64(1) ++ [124] ++ wkind(0) ++ wcall(4) ++ wls(3) ++
+      wfor(4, wlg(2), we(3, 4) ++ we(0, 4) ++ wld(32) ++ wst(32)) ++
+      whs(3, 16, wlg(2)) ++ wlg(0) ++ wcall(5) ++ wlg(3) ++ wls(0)) ++
+  we(0, 2) ++ wlg(1) ++ wst(32) ++ whs(0, 16, wlg(2) ++ wi64(1) ++ [124]) ++ wlg(0)
+# cat(a, b): a ++ b, in place when a has one owner and room; text when b is text; b released.
+w_cat() =
+  wh(1, 16) ++ wls(2) ++ wh(0, 16) ++ wlg(2) ++ [124] ++ wls(3) ++
+  wife(wh(0, 0) ++ wi64(1) ++ [81] ++ wh(0, 24) ++ wlg(3) ++ [89, 113], wlg(0) ++ wls(4), wlg(0) ++ wlg(2) ++ wcall(9) ++ wls(4)) ++
+  wh(4, 16) ++ wls(5) ++
+  wfor(6, wlg(2), wa(4) ++ wlg(5) ++ wlg(6) ++ [124, 167] ++ wi32(3) ++ [116, 106] ++ we(1, 6) ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(4, 16, wlg(5) ++ wlg(2) ++ [124]) ++
+  wif(wkind(1) ++ wi64(2) ++ [81], whs(4, 8, wh(4, 8) ++ wi64(0 - 256) ++ [131] ++ wi64(2) ++ [132])) ++
+  wlg(1) ++ wcall(6) ++ wlg(4)
+# index(s, i): item i (tagged), !Oob outside 0 .. len - 1; s released.
+w_index() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(2) ++
+  wif(wlg(2) ++ wi64(0) ++ [83], wfail()) ++ wif(wlg(2) ++ wh(0, 16) ++ [89], wfail()) ++
+  we(0, 2) ++ wld(32) ++ wcall(7) ++ wls(3) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+w_len() = wh(0, 16) ++ wi64(1) ++ [134] ++ wls(1) ++ wlg(0) ++ wcall(6) ++ wlg(1)
+# slice(s, a, b): items a .. b - 1, both clamped to 0 .. len; the whole of s is s itself.
+wclamp(x:I, n:I) = wif(wlg(x) ++ wi64(0) ++ [83], wi64(0) ++ wls(x)) ++ wif(wlg(x) ++ wlg(n) ++ [85], wlg(n) ++ wls(x))
+w_slice() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(3) ++ wlg(2) ++ wi64(1) ++ [135] ++ wls(4) ++ wh(0, 16) ++ wls(5) ++
+  wclamp(3, 5) ++ wclamp(4, 5) ++ wif(wlg(4) ++ wlg(3) ++ [83], wlg(3) ++ wls(4)) ++
+  wif(wlg(3) ++ [80] ++ wlg(4) ++ wlg(5) ++ [81, 113], wlg(0) ++ [15]) ++
+  wlg(4) ++ wlg(3) ++ [125] ++ wls(6) ++ wlg(6) ++ wkind(0) ++ wcall(4) ++ wls(7) ++
+  wfor(8, wlg(6), we(7, 8) ++ wa(0) ++ wlg(3) ++ wlg(8) ++ [124, 167] ++ wi32(3) ++ [116, 106] ++ wld(32) ++ wcall(7) ++ wst(32)) ++
+  whs(7, 16, wlg(6)) ++ wlg(0) ++ wcall(6) ++ wlg(7)
+# setx(s, i, v): item i becomes v (one owner first); the old item released.
+w_setx() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(0) ++ wcall(9) ++ wls(0)) ++
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wfail()) ++ wif(wlg(3) ++ wh(0, 16) ++ [89], wfail()) ++
+  we(0, 3) ++ wld(32) ++ wls(4) ++ we(0, 3) ++ wlg(2) ++ wst(32) ++ wlg(4) ++ wcall(6) ++ wlg(0)
+# eq(a, b): 1 when equal (records also need the same shape), else 0; nothing released.
+w_eq() =
+  wif(wlg(0) ++ wlg(1) ++ [81], wi64(1) ++ [15]) ++
+  wif(wlg(0) ++ wlg(1) ++ [131] ++ wi64(1) ++ [131, 80], wi64(0) ++ [15]) ++
+  wkind(0) ++ wls(2) ++ wkind(1) ++ wls(3) ++
+  wife(wlg(2) ++ wi64(3) ++ [81],
+       wif(wlg(3) ++ wi64(3) ++ [82], wi64(0) ++ [15]) ++
+       wif(wh(0, 8) ++ wi64(16) ++ [136] ++ wh(1, 8) ++ wi64(16) ++ [136, 82], wi64(0) ++ [15]),
+       wif(wlg(3) ++ wi64(3) ++ [81], wi64(0) ++ [15])) ++
+  wif(wh(0, 16) ++ wh(1, 16) ++ [82], wi64(0) ++ [15]) ++
+  wfor(4, wh(0, 16), wif(we(0, 4) ++ wld(32) ++ we(1, 4) ++ wld(32) ++ wcall(15) ++ [80], wi64(0) ++ [15])) ++
+  wi64(1)
+w_eqrel() = wlg(0) ++ wlg(1) ++ wcall(15) ++ wls(2) ++ wlg(0) ++ wcall(6) ++ wlg(1) ++ wcall(6) ++ wlg(2) ++ wi64(1) ++ [134]
+# get(r, field id): the table (at the start of the data) gives the field's position for r's shape.
+w_get(nf:I) =
+  wi64(wdataat()) ++ wh(0, 8) ++ wi64(16) ++ [136] ++ wi64(nf) ++ [126] ++ wlg(1) ++ [124] ++ wi64(3) ++ [134, 124, 167] ++ wld(0) ++ wls(2) ++
+  wif(wlg(2) ++ wi64(0) ++ [83], wfail()) ++
+  we(0, 2) ++ wld(32) ++ wcall(7) ++ wls(3) ++ wlg(0) ++ wcall(6) ++ wlg(3)
+w_textk() =
+  wif(wh(0, 0) ++ wi64(1) ++ [82], wlg(0) ++ wi64(0) ++ wcall(9) ++ wls(0)) ++
+  whs(0, 8, wh(0, 8) ++ wi64(0 - 256) ++ [131] ++ wi64(2) ++ [132]) ++ wlg(0)
+w_istext() =
+  wi64(0) ++ wls(1) ++ wif(wlg(0) ++ wi64(1) ++ [131, 167], wif(wkind(0) ++ wi64(2) ++ [81], wi64(2) ++ wls(1))) ++
+  wlg(0) ++ wcall(6) ++ wlg(1)
+# wr(fd, bytes): the byte values packed into a raw block, handed to the host's write; !Io is the host's.
+w_wr() =
+  wh(1, 16) ++ wls(2) ++ wlg(2) ++ wi64(3) ++ [136] ++ wi64(1) ++ [124] ++ wi64(4) ++ wcall(4) ++ wls(3) ++
+  wfor(4, wlg(2), wa(3) ++ wlg(4) ++ [167, 106] ++ we(1, 4) ++ wld(32) ++ wi64(1) ++ [135, 60, 0, 32]) ++
+  wlg(0) ++ wi64(1) ++ [135, 167] ++ wa(3) ++ wi32(32) ++ [106] ++ wlg(2) ++ [167] ++ wcall(1) ++
+  wlg(3) ++ wcall(5) ++ wlg(1) ++ wcall(6) ++ wi64(0)
+# Files and input lines go through the host: input(kind, path, length) says how many bytes the next
+# line (kind 0) or the file at path (kind 1) has, -1 when there is none; take(address) then copies
+# them; save(path, length, data, length) writes a whole file, 0 when it did. Paths and data are packed
+# into raw blocks here; the bytes that come back become a byte list here.
+wraw(p:I) = wa(p) ++ wi32(32) ++ [106]
+# The bytes of list src (its length to local n) into a new raw block in local dst.
+wpack(src:I, n:I, dst:I, i:I) =
+  wh(src, 16) ++ wls(n) ++ wlg(n) ++ wi64(3) ++ [136] ++ wi64(1) ++ [124] ++ wi64(4) ++ wcall(4) ++ wls(dst) ++
+  wfor(i, wlg(n), wa(dst) ++ wlg(i) ++ [167, 106] ++ we(src, i) ++ wld(32) ++ wi64(1) ++ [135, 60, 0, 32])
+# A byte list of n (local) bytes from the host into local out: the raw bytes land at the end of its
+# items (from 7n) and are widened from the front, so no byte is overwritten before it is read.
+wtail(out:I, n:I) = wa(out) ++ wlg(n) ++ wi64(7) ++ [126, 167, 106]
+wbytesin(n:I, out:I, i:I) =
+  wlg(n) ++ wi64(1) ++ wcall(4) ++ wls(out) ++ whs(out, 16, wlg(n)) ++ wtail(out, n) ++ wi32(32) ++ [106] ++ wtake() ++
+  wfor(i, wlg(n), we(out, i) ++ wtail(out, n) ++ wlg(i) ++ [167, 106, 49, 0, 32] ++ wi64(1) ++ [134] ++ wst(32))
+# readfile(path bytes, kind) -> bytes; a missing or unreadable file is a failure. Kind 0 asks the
+# host for a file (input kind 1), kind 1 for a folder (input kind 2: linux_dirent64 records).
+w_readfile() =
+  wpack(0, 2, 3, 4) ++ wlg(1) ++ wi64(1) ++ [135, 167] ++ wi32(1) ++ [106] ++ wraw(3) ++ wlg(2) ++ [167] ++ winput() ++ wls(5) ++
+  wlg(3) ++ wcall(5) ++ wlg(0) ++ wcall(6) ++
+  wif(wlg(5) ++ wi64(0) ++ [83], wfail()) ++ wbytesin(5, 6, 4) ++ wlg(6)
+# writefile(path, temporary path, data): the host writes the whole file at once, so the temporary
+# path is not needed here.
+w_writefile() =
+  wlg(1) ++ wcall(6) ++ wpack(0, 3, 4, 5) ++ wpack(2, 6, 7, 5) ++
+  wraw(4) ++ wlg(3) ++ [167] ++ wraw(7) ++ wlg(6) ++ [167] ++ wsave() ++ [172] ++ wls(8) ++
+  wlg(4) ++ wcall(5) ++ wlg(7) ++ wcall(5) ++ wlg(0) ++ wcall(6) ++ wlg(2) ++ wcall(6) ++
+  wif(wlg(8) ++ [80, 69], wfail()) ++ wi64(0)
+# readline() -> one line of input without its line ending (a carriage return before it is dropped
+# too); the end of the input is a failure.
+w_readline() =
+  wi32(0) ++ wi32(0) ++ wi32(0) ++ winput() ++ wls(0) ++ wif(wlg(0) ++ wi64(0) ++ [83], wfail()) ++ wbytesin(0, 1, 2) ++
+  wif(wlg(0) ++ wi64(0) ++ [85],
+      wlg(0) ++ wi64(1) ++ [125] ++ wls(2) ++ wif(we(1, 2) ++ wld(32) ++ wi64(26) ++ [81], whs(1, 16, wlg(2)))) ++ wlg(1)
+# fileop(op, a, b): the host's fileop(op, a, length, b, length), 0 when done; else a failure.
+w_fileop() =
+  wpack(1, 3, 4, 5) ++ wpack(2, 6, 7, 5) ++
+  wlg(0) ++ wi64(1) ++ [135, 167] ++ wraw(4) ++ wlg(3) ++ [167] ++ wraw(7) ++ wlg(6) ++ [167] ++ wfileop() ++ [172] ++ wls(8) ++
+  wlg(4) ++ wcall(5) ++ wlg(7) ++ wcall(5) ++ wlg(1) ++ wcall(6) ++ wlg(2) ++ wcall(6) ++
+  wif(wlg(8) ++ [80, 69], wfail()) ++ wi64(0)
+# Euclidean division of untagged integers (0 <= remainder < |b|); b = 0 is !Div0.
+w_div() =
+  wif(wlg(1) ++ [80], wfail()) ++ wlg(0) ++ wlg(1) ++ [127] ++ wls(2) ++ wlg(0) ++ wlg(1) ++ [129] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wife(wlg(1) ++ wi64(0) ++ [85], wlg(2) ++ wi64(1) ++ [125] ++ wls(2), wlg(2) ++ wi64(1) ++ [124] ++ wls(2))) ++
+  wlg(2)
+w_mod() =
+  wif(wlg(1) ++ [80], wfail()) ++ wlg(0) ++ wlg(1) ++ [129] ++ wls(3) ++
+  wif(wlg(3) ++ wi64(0) ++ [83], wife(wlg(1) ++ wi64(0) ++ [85], wlg(3) ++ wlg(1) ++ [124] ++ wls(3), wlg(3) ++ wlg(1) ++ [125] ++ wls(3))) ++
+  wlg(3)
+# relframe(result, n): release the n slots of the frame; keep the result.
+w_relframe() = wfor(2, wlg(1), wgg(1) ++ wlg(2) ++ [167] ++ wi32(3) ++ [116, 106] ++ wld(0) ++ wls(3) ++ wrel(3)) ++ wlg(0)
+w_pushv() = wgg(0) ++ wlg(0) ++ wst(0) ++ wgg(0) ++ wi32(8) ++ [106] ++ wgs(0)
+w_popv() = wgg(0) ++ wi32(8) ++ [107] ++ wgs(0) ++ wgg(0) ++ wld(0)
+# Checked arithmetic on tagged integers: a result beyond 63 bits is exit 3, never a wrong number.
+w_add() = wlg(0) ++ wlg(1) ++ [124] ++ wls(2) ++ wif(wlg(0) ++ wlg(2) ++ [133] ++ wlg(1) ++ wlg(2) ++ [133, 131] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2)
+w_sub() = wlg(0) ++ wlg(1) ++ [125] ++ wls(2) ++ wif(wlg(0) ++ wlg(1) ++ [133] ++ wlg(0) ++ wlg(2) ++ [133, 131] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2)
+w_mul() =
+  wlg(0) ++ wi64(1) ++ [135] ++ wls(2) ++ wlg(2) ++ wlg(1) ++ [126] ++ wls(3) ++
+  wif(wlg(2) ++ wi64(0 - 1) ++ [81], wif(wlg(1) ++ wi64(1) ++ wi64(63) ++ [134, 81], wbeyond())) ++
+  wif(wlg(2) ++ [80, 69] ++ wlg(2) ++ wi64(0 - 1) ++ [82, 113], wif(wlg(3) ++ wlg(2) ++ [127] ++ wlg(1) ++ [82], wbeyond())) ++
+  wlg(3)
+w_divt() =
+  wlg(0) ++ wi64(1) ++ [135] ++ wlg(1) ++ wi64(1) ++ [135] ++ wcall(24) ++ wls(2) ++
+  wif(wlg(2) ++ wlg(2) ++ wi64(1) ++ [134, 133] ++ wi64(0) ++ [83], wbeyond()) ++ wlg(2) ++ wi64(1) ++ [134]
+w_modt() = wlg(0) ++ wi64(1) ++ [135] ++ wlg(1) ++ wi64(1) ++ [135] ++ wcall(25) ++ wi64(1) ++ [134]
+w_shr() =
+  wlg(1) ++ wi64(1) ++ [135] ++ wls(2) ++ wif(wlg(2) ++ wi64(63) ++ [85], wi64(63) ++ wls(2)) ++
+  wlg(0) ++ wi64(1) ++ [135] ++ wlg(2) ++ [135] ++ wi64(1) ++ [134]
+wexit(code:I) = wi32(code) ++ wcall(0) ++ [0]
+# App calls (core/native/device/INTERFACE.md, compiler/axc_registry.py): 32 state slots at 6 KiB, the
+# app buffer (setup's word count, at most 196,608) and one W x H RGBA frame, all in the module's
+# memory. AXIOM code fills the frame; the host only shows it. An index or rectangle out of range is a
+# fault, here an AXIOM failure (exit 1). Arguments and answers are tagged integers.
+wstateat() = 6144
+wslot(base, lim, j:I) = wlg(j) ++ wi64(1) ++ [135] ++ wls(j) ++ wif(wlg(j) ++ lim ++ [90], wfail()) ++ base ++ wlg(j) ++ wi64(3) ++ [134, 124, 167]
+w_appget() = wslot(wi64(wstateat()), wi64(32), 0) ++ wld(0)
+w_appset() = wslot(wi64(wstateat()), wi64(32), 0) ++ wlg(1) ++ wst(0) ++ wi64(0)
+w_appload(k) = wslot(wi64(k.buf), wgg(6) ++ [173], 0) ++ wld(0)
+w_appstore(k) = wslot(wi64(k.buf), wgg(6) ++ [173], 0) ++ wlg(1) ++ wst(0) ++ wi64(0)
+wdim(j:I) = wgg((j == 0 or j == 2) ? true -> 4 | false -> 5) ++ [173]
+w_appfill(k) =
+  [x | j <- 0..4, x <- wlg(j) ++ wi64(1) ++ [135] ++ wls(j)] ++
+  [x | j <- 0..3, x <- wif(wlg(j) ++ wi64(0) ++ [83] ++ wlg(j) ++ wdim(j) ++ [85, 114], wfail())] ++
+  wif(wlg(0) ++ wlg(2) ++ [124] ++ wdim(0) ++ [85] ++ wlg(1) ++ wlg(3) ++ [124] ++ wdim(1) ++ [85, 114], wfail()) ++
+  wfor(5, wlg(3), wi64(k.frame) ++ wlg(1) ++ wlg(5) ++ [124] ++ wdim(0) ++ [126] ++ wlg(0) ++ [124] ++ wi64(2) ++ [134, 124] ++ wls(7) ++
+                  wfor(6, wlg(2), wlg(7) ++ wlg(6) ++ wi64(2) ++ [134, 124, 167] ++ wlg(4) ++ [167, 54, 2, 0])) ++
+  wi64(0)
+w_appclear() = wi64(0) ++ wi64(0) ++ wdim(0) ++ wi64(1) ++ [134] ++ wdim(1) ++ wi64(1) ++ [134] ++ wlg(0) ++ wcall(40)
+w_appms() = wclock() ++ [176] ++ wi64(1000) ++ [127] ++ wi64(1) ++ [134]
+w_appus() = wclock() ++ [176] ++ wi64(1) ++ [134]
+# setup(width, height, buffer words), called by the host before ui_init: width a multiple of 4, both
+# 4..1024 (as on Android), at most 196,608 buffer words; anything else stops with exit 1.
+w_setup() =
+  wif(wlg(0) ++ wi32(3) ++ [113] ++ wlg(0) ++ wi32(4) ++ [73, 114] ++ wlg(0) ++ wi32(1024) ++ [75, 114] ++
+      wlg(1) ++ wi32(4) ++ [73, 114] ++ wlg(1) ++ wi32(1024) ++ [75, 114] ++ wlg(2) ++ wi32(196608) ++ [75, 114], wexit(1)) ++
+  wlg(0) ++ wgs(4) ++ wlg(1) ++ wgs(5) ++ wlg(2) ++ wgs(6)
+# An exported UI entry: its i32 arguments tagged and pushed, the definition called, its answer released.
+wentry(np:I, f:I) = [x | j <- 0..np - 1, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wcall(6)
+uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost"]
+entries(c, ds, nm:Text) = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes(nm)]
+# The runtime's function types and bodies, in index order from 2.
+wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 2, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6,
+              1, 2, 1, 2, 8, 1, 0, 0, 0, 12, 3]
+wruntime(nf:I, mainf:I, k) =
+  [wexit(1), wexit(3), w_alloc(), w_free(), w_release(), w_retain(), w_push(), w_copy(), w_cat(), w_index(), w_len(),
+   w_slice(), w_setx(), w_eq(), w_eqrel(), w_get(nf), w_textk(), w_istext(), w_wr(), w_readfile(), w_writefile(), w_readline(),
+   w_div(), w_mod(), w_relframe(), w_pushv(), w_popv(), w_add(), w_sub(), w_mul(), w_divt(), w_modt(), w_shr(),
+   (mainf >= 0 ? true -> wcall(mainf) ++ [26] | false -> []),
+   w_appget(), w_appset(), w_appload(k), w_appstore(k), w_appfill(k), w_appclear(), wi64(0), w_appms(), w_appus(), w_setup(),
+   w_fileop()]
+wcmp(cc:I) = cc ? 0 -> 81 | 1 -> 82 | 10 -> 89 | 11 -> 83 | 12 -> 85 | _ -> 87
+wprim(id:I) = id ? 1 -> 18 | 2 -> 19 | 3 -> 20 | 4 -> 21 | 5 -> 22 | 7 -> 46 | _ -> 23
+wdefs() = 47
+wjump(seg:I, dl:I) = wi32(seg) ++ wls(4) ++ wbr(dl)
+# A tagged constant 2a; a near the 63-bit edge is shifted by the module, since 2a needs 64 bits.
+wtagged(a:I) = a < 2305843009213693952 and a >= 0 - 2305843009213693952 ? true -> wi64(2 * a) | false -> wi64(a) ++ wi64(1) ++ [134]
+# The value stack of a definition lives in WebAssembly locals: the stack depth before every
+# instruction is known when compiling, so entry k of the stack is local wt(k). Only call arguments go
+# to the value stack in memory (the callee's first slots). wpp: how many entries an instruction takes
+# and leaves.
+wt(k:I) = 10 + k
+wpp(o) =
+  o.o ? 1 -> {p: 0, q: 1} | 2 -> {p: 0, q: 1} | 34 -> {p: 0, q: 1} | 37 -> {p: 0, q: 1} | 40 -> {p: 0, q: 1} | 49 -> {p: 0, q: 1}
+      | 3 -> {p: 1, q: 0} | 4 -> {p: 1, q: 0} | 17 -> {p: 1, q: 0} | 18 -> {p: 1, q: 0} | 21 -> {p: 1, q: 0} | 39 -> {p: 1, q: 0}
+      | 10 -> {p: 1, q: 1} | 12 -> {p: 1, q: 1} | 41 -> {p: 1, q: 1} | 44 -> {p: 1, q: 1}
+      | 50 -> {p: 2, q: 2} | 46 -> {p: 3, q: 1} | 48 -> {p: 3, q: 1}
+      | 20 -> {p: o.b, q: 1} | 42 -> {p: o.b, q: 1} | 60 -> {p: o.b, q: 1} | 62 -> {p: o.b, q: 1}
+      | 5 -> {p: 2, q: 1} | 6 -> {p: 2, q: 1} | 7 -> {p: 2, q: 1} | 8 -> {p: 2, q: 1} | 9 -> {p: 2, q: 1} | 11 -> {p: 2, q: 1}
+      | 13 -> {p: 2, q: 1} | 14 -> {p: 2, q: 1} | 15 -> {p: 2, q: 1} | 35 -> {p: 2, q: 1} | 36 -> {p: 2, q: 1} | 43 -> {p: 2, q: 1}
+      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1}
+      | _ -> {p: 0, q: 0}
+# Depth before each instruction: after a jump, return or failure the next label's depth is the one
+# its first jump recorded (ld, per label of the definition); otherwise it falls through.
+wdstep(st, o, labs:Seq[I]) =
+  e = wpp(o);
+  o.o == 19 ? true ->
+    (k = findi(labs, o.a); d = (st.dead and k >= 0 ? true -> st.ld[k as N] | false -> st.d); {d: d, dead: false, ld: st.ld}) | false ->
+  (d = st.d - e.p + e.q;
+   o.o == 16 or o.o == 17 or o.o == 18 ? true ->
+     (k = findi(labs, o.a); {d: d, dead: o.o == 16, ld: [(j == k and st.ld[j] < 0 ? true -> d | false -> st.ld[j]) | j <- 0..len(labs) - 1]}) | false ->
+   {d: d, dead: o.o == 21 or o.o == 22, ld: st.ld})
+# A binary operation: operands t(d-2), t(d-1); the answer replaces t(d-2).
+wbin(d:I, f) = wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ f ++ wls(wt(d - 2))
+# Arguments t(d-n) .. t(d-1) on the WebAssembly stack, in order.
+wargs(d:I, n:I) = [x | j <- 0..n - 1, x <- wlg(wt(d - n + j))]
+# A device call: arguments untagged and checked here, with the Android backend's limits (an argument
+# out of range is a fault, exit 1); then the host's axiom.device(id, a, b, c) does the reading or the
+# file access, and its answer is tagged. Limits per id and argument: [lo, hi].
+devlim(id:I, j:I) =
+  id ? 10 -> (j == 0 ? true -> [1, 12] | false -> [0, 200]) | 11 -> (j == 0 ? true -> [1, 12] | false -> [0, 5])
+     | 12 -> (j == 0 ? true -> [1, 12] | false -> [0, 2]) | 16 -> [0, 4] | 23 -> [0, 5] | 22 -> [0, 1]
+     | 17 -> [0, 999999999] | 21 -> [0, 999999999] | 19 -> [0 - 1, 999999999]
+     | 18 -> (j == 0 ? true -> [0, 999999999] | false -> [0, 1048575])
+     | 20 -> (j == 0 ? true -> [0, 999999999] | false -> (j == 1 ? true -> [0, 1048575] | false -> [0 - 4611686018427387903 - 1, 4611686018427387903]))
+     | _ -> [0, 2]
+wdevcall(d:I, o) =
+  [x | j <- 0..o.b - 1, x <- wlg(wt(d - o.b + j)) ++ wi64(1) ++ [135] ++ wls(wt(d - o.b + j)) ++
+     (lm = devlim(o.a, j); j == 2 ? true -> [] | false ->
+      wif(wlg(wt(d - o.b + j)) ++ wi64(lm[0]) ++ [125] ++ wi64(lm[1] - lm[0]) ++ [86], wfail()))] ++
+  wi32(o.a) ++ wargs(d, o.b) ++ [x | j <- o.b..2, x <- wi64(0)] ++ wdevice() ++ wi64(1) ++ [134] ++ wls(wt(d - o.b))
+# Reference counts only matter for objects (low bit 1): integers and Booleans skip the call.
+wrel(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(6))
+wret(l:I) = wif(wlg(l) ++ wi64(1) ++ [131, 167], wlg(l) ++ wcall(7) ++ [26])
+# Checked + and - in place (beyond 63 bits is exit 3), answer in t(d-2).
+waddsub(d:I, add:B) =
+  wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ [(add ? true -> 124 | false -> 125)] ++ wls(0) ++
+  wif((add ? true -> wlg(wt(d - 2)) ++ wlg(0) ++ [133] ++ wlg(wt(d - 1)) ++ wlg(0) ++ [133, 131]
+           | false -> wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ [133] ++ wlg(wt(d - 2)) ++ wlg(0) ++ [133, 131]) ++ wi64(0) ++ [83], wbeyond()) ++
+  wlg(0) ++ wls(wt(d - 2))
+# One instruction of a definition. Locals: 0 1 2 scratch, 3 the record being built, 4 pc, 5 the caller's
+# frame, 6..9 scratch, 10.. the value stack. d: the stack depth before it; dl: how many blocks lie
+# between this instruction and the loop.
+wop(g, k, o, i:N, d:I, dl:I, labs:Seq[I], ents:Seq[I]) =
+  o.o ? 1 -> wtagged(o.a) ++ wls(wt(d))
+      | 2 -> wgg(1) ++ wld(8 * o.a) ++ wls(wt(d)) ++ wret(wt(d))
+      | 3 -> wgg(1) ++ wld(8 * o.a) ++ wls(1) ++ wgg(1) ++ wlg(wt(d - 1)) ++ wst(8 * o.a) ++ wrel(1)
+      | 34 -> wgg(1) ++ wld(8 * o.a) ++ wls(wt(d)) ++ wgg(1) ++ wi64(0) ++ wst(8 * o.a)
+      | 4 -> wrel(wt(d - 1))
+      | 50 -> wlg(wt(d - 1)) ++ wls(0) ++ wlg(wt(d - 2)) ++ wls(wt(d - 1)) ++ wlg(0) ++ wls(wt(d - 2))
+      | 5 -> waddsub(d, true)
+      | 6 -> waddsub(d, false)
+      | 7 -> wbin(d, wcall(31))
+      | 8 -> wbin(d, wcall(32))
+      | 9 -> wbin(d, wcall(33))
+      | 10 -> wi64(0) ++ wlg(wt(d - 1)) ++ wcall(30) ++ wls(wt(d - 1))
+      | 11 -> wbin(d, [wcmp(o.a), 173] ++ wi64(1) ++ [134])
+      | 12 -> wlg(wt(d - 1)) ++ wi64(2) ++ [133] ++ wls(wt(d - 1))
+      | 13 -> wbin(d, [131])
+      | 14 -> wbin(d, [132])
+      | 15 -> wbin(d, [133])
+      | 35 -> wbin(d, wcall(34))
+      | 23 -> wif(wlg(wt(d - 1)) ++ wi64(0) ++ [83], wfail())
+      | 24 -> wif(wlg(wt(d - 1)) ++ wi64(510) ++ [86], wfail())
+      | 36 -> wbin(d, wcall(16) ++ (o.a == 1 ? true -> wi64(2) ++ [133] | false -> []))
+      | 16 -> wjump(findi(labs, o.a), dl)
+      | 17 -> wif(wlg(wt(d - 1)) ++ [80], wjump(findi(labs, o.a), dl + 1))
+      | 18 -> wif(wlg(wt(d - 1)) ++ [80, 69], wjump(findi(labs, o.a), dl + 1))
+      | 19 -> [11]
+      | 20 -> [x | j <- 0..o.b - 1, x <- wgg(0) ++ wlg(wt(d - o.b + j)) ++ wst(8 * j)] ++
+              (o.b > 0 ? true -> wgg(0) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) | false -> []) ++
+              wcall(wdefs() + findi(ents, o.a)) ++ wls(wt(d - o.b))
+      | 62 -> (o.a >= 10 ? true -> wdevcall(d, o) | false -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b)))
+      | 21 -> wlg(wt(d - 1)) ++ wls(0) ++
+              (o.b <= 16 ? true -> [x | j <- 0..o.b - 1, x <- wgg(1) ++ wld(8 * j) ++ wls(1) ++ wrel(1)] | false -> wlg(0) ++ wi64(o.b) ++ wcall(26) ++ wls(0)) ++
+              wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
+              wgg(3) ++ wi32(1) ++ [107] ++ wgs(3) ++ wlg(0) ++ [15]
+      | 22 -> wfail() ++ [0]
+      | 31 -> wgg(1) ++ wls(5) ++ wgg(0) ++ wi32(8 * o.a) ++ [107] ++ wgs(1) ++
+              wgg(3) ++ wi32(1) ++ [106] ++ wgs(3) ++ wif(wgg(3) ++ wi32(k.depth) ++ [74], wbeyond()) ++
+              (o.b > o.a ? true -> wgg(1) ++ wi32(8 * o.a) ++ [106] ++ wi32(0) ++ wi32(8 * (o.b - o.a)) ++ [252, 11, 0] | false -> []) ++
+              wgg(1) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) ++ wif(wgg(0) ++ wi32(k.vlimit) ++ [75], wbeyond())
+      | 32 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(0) ++ [83], wfail())
+      | 33 -> wif(wgg(1) ++ wld(8 * o.a) ++ wi64(510) ++ [86], wfail())
+      | 37 -> wi64(wdataat() + g.lits[i] + 1) ++ wcall(7) ++ wls(wt(d))
+      | 38 -> wi64(o.b) ++ wi64(3) ++ wcall(4) ++ wls(3) ++ whs(3, 8, wh(3, 8) ++ wi64(g.rec[i] * 65536) ++ [132]) ++ whs(3, 16, wi64(o.b))
+      | 39 -> wa(3) ++ wlg(wt(d - 1)) ++ wst(32 + 8 * g.rec[i])
+      | 40 -> wlg(3) ++ wls(wt(d))
+      | 41 -> wlg(wt(d - 1)) ++ wi64(g.fid[i]) ++ wcall(17) ++ wls(wt(d - 1))
+      | 42 -> wi64(o.b) ++ wi64(1) ++ wcall(4) ++ wls(2) ++
+              [x | j <- 0..o.b - 1, x <- wa(2) ++ wlg(wt(d - o.b + j)) ++ wst(32 + 8 * j)] ++
+              whs(2, 16, wi64(o.b)) ++ wlg(2) ++ wls(wt(d - o.b))
+      | 43 -> wbin(d, wcall(11))
+      | 44 -> wlg(wt(d - 1)) ++ wcall(12) ++ wls(wt(d - 1))
+      | 45 -> wbin(d, wcall(10))
+      | 46 -> wargs(d, 3) ++ wcall(13) ++ wls(wt(d - 3))
+      | 47 -> wbin(d, wcall(8))
+      | 48 -> wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ wlg(wt(d - 3)) ++ wcall(14) ++ wls(wt(d - 3))
+      | 49 -> wgg(1) ++ wld(8 * o.a) ++ wls(0) ++ wa(0) ++ wgg(1) ++ wld(8 * o.b) ++ wi64(1) ++ [135, 167] ++ wi32(3) ++ [116, 106] ++
+              wld(32) ++ wls(wt(d)) ++ wret(wt(d))
+      | 60 -> wargs(d, o.b) ++ wcall(wprim(o.a)) ++ wls(wt(d - o.b))
+      | _ -> []
+# A definition: a loop, one block per label, a br_table on pc; label k closes block k.
+wdef(g, k, dc, base:N, ents:Seq[I]) =
+  labs = [o.a | o <- dc, o.o == 19];
+  n = len(labs);
+  before = scan(0, dc, (s, o) -> (o.o == 19 ? true -> s + 1 | false -> s));
+  ds = scan({d: 0, dead: false, ld: [0 - 1 | j <- labs]}, dc, (st, o) -> wdstep(st, o, labs));
+  maxd = fold(1, 0..len(dc) - 1, (m, j) -> (ds[j].d + wpp(dc[j]).q > m ? true -> ds[j].d + wpp(dc[j]).q | false -> m));
+  [3, 4, 126, 2, 127, 4 + maxd, 126] ++
+  [3, 64] ++ [x | j <- 1..n, x <- [2, 64]] ++ wlg(4) ++ [14] ++ wuleb(n - 1) ++ [x | j <- 0..n - 2, x <- wuleb(j)] ++ wuleb(n - 1) ++
+  [x | j <- 0..len(dc) - 1, x <- wop(g, k, dc[j], base + j, ds[j].d, n - before[j], labs, ents)] ++ [11, 0]
+wbody(locals, code) = (b = locals ++ code ++ [11]; wuleb(len(b)) ++ b)
+wsec(id:I, b) = [id] ++ wuleb(len(b)) ++ b
+wvec(items) = wuleb(len(items)) ++ [x | it <- items, x <- it]
+wname(t:Text) = (bs = [b + 0 | b <- bytes(t)]; wuleb(len(bs)) ++ bs)
+wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [96, 3, 126, 126, 126, 1, 126],
+            [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0],
+            [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0],
+            [96, 4, 127, 126, 126, 126, 1, 126], [96, 3, 127, 127, 127, 1, 126], [96, 4, 127, 127, 127, 127, 1, 127],
+            [96, 5, 127, 127, 127, 127, 127, 1, 127]]
+wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | _ -> 12
+wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
+
+wimage(c, ds, code, mainlab:I, ri) =
+  lay = layout(c, code, ri);
+  data = [b + 0 | b <- lay.data];
+  starts = scan(0, ds, (a, df) -> a + len(df.code));
+  fns = [i | i <- 0..len(ds) - 1, ds[i].kind == 0];
+  ents = [ds[i].entry | i <- fns];
+  ui = [{nm: nm, d: e} | nm <- uinames(), e <- entries(c, ds, nm)];
+  app = len(ui) > 0;
+  frame = (wdataat() + len(data) + 65535) // 65536 * 65536;
+  buf = frame + (app ? true -> 4194304 | false -> 0);
+  vstack = buf + (app ? true -> 1572864 | false -> 0);
+  heap = vstack + 67108864;
+  k = {vlimit: heap - 1048576, depth: 10000, frame: frame, buf: buf};
+  mainf = (mainlab < 0 ? true -> 0 - 1 | false -> wdefs() + findi(ents, mainlab));
+  nfn = wdefs() + len(fns);
+  bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, mainf, k)] ++
+           [wbody([], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns] ++
+           [wbody([0], wentry(ds[u.d].np, wdefs() + findi(fns, u.d))) | u <- ui];
+  m = [0, 97, 115, 109, 1, 0, 0, 0] ++
+      wsec(1, wvec(wtypes())) ++
+      wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5],
+                    wname("axiom") ++ wname("clock_us") ++ [0, 9], wname("axiom") ++ wname("device") ++ [0, 13],
+                    wname("axiom") ++ wname("input") ++ [0, 14], wname("axiom") ++ wname("take") ++ [0, 4],
+                    wname("axiom") ++ wname("save") ++ [0, 15], wname("axiom") ++ wname("fileop") ++ [0, 16]])) ++
+      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns] ++ [wentrytype(ds[u.d].np) | u <- ui]])) ++
+      wsec(5, wvec([[0] ++ wuleb(heap // 65536 + 16)])) ++
+      wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0), wglobal(0), wglobal(0), wglobal(0),
+                    [127, 0] ++ wi32(frame) ++ [11]])) ++
+      wsec(7, wvec([wname("memory") ++ [2, 0], wname("setup") ++ [0] ++ wuleb(wfn(45)), wname("frame") ++ [3, 7]] ++
+                   (mainf >= 0 ? true -> [wname("run") ++ [0] ++ wuleb(wfn(35))] | false -> []) ++
+                   [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1])) ++
+      wsec(10, wvec(bodies)) ++
+      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
+  [b as U8 | b <- m]
+webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 3]
+
+isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
+
+# ============================================================== modules
+# A program names the modules it uses with header lines at its top (modules v2):
+#   alias => full.name#pin
+# axs reads each module's source from a module root and compiles it together with the program. The
+# roots are the "--path=DIR" input lines given before the source path, in order, then the first
+# compiler/modules folder found in the program's folder or above it. full.name a.b.c is the file a/b/c.axc in a root.
+# Names: a module's definitions get the module's prefix, the chain of aliases that reached it joined
+# by byte 1 (a name byte that no source may contain). In the program, `stats.mean_of` becomes
+# stats<1>mean_of, which is the name the module's own `mean_of` gets; private helpers of different
+# modules never meet. The program's rewrite keeps every length, so messages keep their positions.
+# The pins, exports and contracts are the shared checker's (compiler/axc.py runs before axs, see
+# compile-checked.sh); axs does not recompute module identities (stage 4 of README.md).
+Hd = {ok:B, i:N, nx:N, s:N, e:N, alias:Seq[U8], name:Seq[U8]}
+Ed = {s:N, e:N, rep:Seq[U8]}
+Seg = {s:N, name:Text}
+Ex = {bs:Seq[U8], segs:Seq[Seg], err:Text}
+adj(c, i:N) = i ? 0 -> false | m -> tk(c, i).s == tk(c, m - 1).e
+# After the full name a.b.c starting at name token i: the index of the token after it.
+fullend(c, i:N) : N =
+  until(j -> not (issym(c, j, 46) and adj(c, j) and isname(c, j + 1) and adj(c, j + 1)), j -> j + 2, i + 1, len(c.ts) + 1)
+ishdr(c, i:N) =
+  isname(c, i) and issym(c, i + 1, 61) and issym(c, i + 2, 62) and adj(c, i + 2) and isname(c, i + 3) and
+  (j = fullend(c, i + 3); j > i + 4 and at(c.bs, tk(c, (j - 1) as N).e) == 35)
+nexttok(c, pos:N) : N = until(j -> tk(c, j).k == 0 or tk(c, j).s >= pos, j -> j + 1, 0, len(c.ts) + 1)
+hdrat(c, i:N) : Hd =
+  t = tk(c, i); e = skipline(c.bs, t.s); ok = ishdr(c, i);
+  {ok: ok, i: i, nx: nexttok(c, e), s: t.s, e: e, alias: word(c, i),
+   name: (ok ? true -> slice(c.bs, tk(c, i + 3).s, tk(c, (fullend(c, i + 3) - 1) as N).e) | false -> [])}
+# The header lines at the top of a source, in order.
+hdrs(c) : Seq[Hd] =
+  hs = grow(hs -> not lastt(hs).ok, hs -> hdrat(c, lastt(hs).nx), [{ok: true, i: 0, nx: 0, s: 0, e: 0, alias: [], name: []}], len(c.ts) + 1);
+  [h | h <- slice(hs, 1, len(hs)), h.ok]
+linestart(bs:Seq[U8], s:N) = s == 0 or at(bs, s - 1) == 10
+islower(b:N) = b >= 97 and b <= 122
+# Definitions at the start of a line after the headers (`export` skipped), lowercase names only:
+# type names are not compiled (the checker proves types), so they need no prefix.
+topdefs(c, h0:N) : Seq[Seq[U8]] =
+  [word(c, j) | i <- h0..len(c.ts) - 1, isname(c, i), linestart(c.bs, tk(c, i).s),
+                j <- [(iskw(c, i, "export") ? true -> i + 1 | false -> i)], isname(c, j), islower(at(c.bs, tk(c, j).s))]
+hasw(ws:Seq[Seq[U8]], w:Seq[U8]) = len([x | x <- ws, x == w]) > 0
+alpre(als:Seq[Hd], w:Seq[U8]) = [h.name | h <- als, h.alias == w]
+spaces(n:N) = [(32 as U8) | k <- 0..n - 1]
+# One token's rewrite (none or one): alias.name becomes the module's prefixed name; in a module, a use of its own definition gets the module's prefix (not a
+# field after '.', not a field name before ':' in a record).
+edit(c, i:N, pre:Seq[U8], als:Seq[Hd], own:Seq[Seq[U8]]) : Seq[Ed] =
+  t = tk(c, i); w = word(c, i);
+  afterdot = (i ? 0 -> false | m -> issym(c, m - 1, 46));
+  isname(c, i) ? false -> [] | true ->
+  (p = alpre(als, w);
+   not afterdot and len(p) > 0 and issym(c, i + 1, 46) and adj(c, i + 1) and isname(c, i + 2) and adj(c, i + 2) ?
+     true -> [{s: t.s, e: tk(c, i + 2).e, rep: p[0] ++ [(1 as U8)] ++ word(c, i + 2)}] | false ->
+   (fieldname = issym(c, i + 1, 58) and (i ? 0 -> false | m -> issym(c, m - 1, 123) or issym(c, m - 1, 44));
+    len(pre) > 0 and not afterdot and not fieldname and hasw(own, w) ? true -> [{s: t.s, e: t.e, rep: pre ++ [(1 as U8)] ++ w}] | false -> []))
+apply(bs:Seq[U8], eds:Seq[Ed]) =
+  r = fold({at: 0, out: slice(bs, 0, 0)}, eds, (s, ed) -> {at: ed.e, out: s.out ++ slice(bs, s.at, ed.s) ++ ed.rep});
+  r.out ++ slice(bs, r.at, len(bs))
+# The module file of full name n in root, or "" (each level is looked up in its folder's listing).
+haspart(dir:Text, nm:Text) = len([f | f <- @Dir[dir], f == nm or f == nm ++ "/"]) > 0
+modstep(s, nm:Text) = s.ok ? false -> s | true -> (haspart(s.p, nm) ? true -> {p: s.p ++ "/" ++ nm, ok: true} | false -> {p: s.p, ok: false})
+dotparts(n:Seq[U8]) =
+  ds = [i | i <- 0..len(n) - 1, n[i] == 46];
+  st = [0] ++ [i + 1 | i <- ds]; en = ds ++ [len(n)];
+  [dec(Utf8, slice(n, st[k], en[k])) | k <- 0..len(st) - 1]
+modin(root:Text, n:Seq[U8]) : Text =
+  ps = dotparts(n);
+  r = fold({p: root, ok: true}, [k | k <- 0..len(ps) - 1], (s, k) -> modstep(s, (k + 1 == len(ps) ? true -> ps[k] ++ ".axc" | false -> ps[k])));
+  r.ok ? true -> r.p | false -> ""
+findmod(roots:Seq[Text], n:Seq[U8]) : Text = (hits = [p | r <- roots, p <- [modin(r, n)], len(p) > 0]; len(hits) < 1 ? true -> "" | false -> hits[0])
+# The first compiler/modules folder in dir or above it (16 levels), or none.
+uproot(dir:Text) : Seq[Text] =
+  r2 = until(s -> s.k >= 16 or s.ok, s -> (found = haspart(s.p, "compiler") and haspart(s.p ++ "/compiler", "modules");
+                                          found ? true -> {k: s.k, p: s.p, ok: true} | false -> {k: s.k + 1, p: s.p ++ "/..", ok: false}),
+             {k: 0, p: dir, ok: false}, 17);
+  r2.ok ? true -> [r2.p ++ "/compiler/modules"] | false -> []
+dirof(src:Text) : Text =
+  b = bytes(src); sl = [i | i <- 0..len(b) - 1, b[i] == 47];
+  len(sl) < 1 ? true -> "." | false -> (sl[len(sl) - 1] ? 0 -> "/" | k -> dec(Utf8, slice(b, 0, k)))
+# The input lines before the source path: module roots, one "--path=DIR" line each (at most 64).
+Opts = {paths:Seq[Text], src:Text}
+readopts(d:N, paths:Seq[Text]) : Opts =
+  l = @In.line; b = bytes(l);
+  d ? 0 -> {paths: paths, src: l} | m ->
+  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, paths ++ [dec(Utf8, slice(b, 7, len(b)))]) | false -> {paths: paths, src: l})
+# One source and, after it, every module it names (each preceded by a newline), with segments.
+expand(d:N, roots:Seq[Text], label:Text, raw:Seq[U8], pre:Seq[U8]) : Ex =
+  d ? 0 -> {bs: [], segs: [], err: label ++ ": modules nested more than 16 deep"} | m ->
+  (c = {bs: raw, ts: lex(raw)};
+   one = [i | i <- 0..len(raw) - 1, raw[i] == 1];
+   len(one) > 0 ? true -> {bs: [], segs: [], err: label ++ ": " ++ where(raw, one[0]) ++ ": unexpected character"} | false ->
+   (hs = hdrs(c);
+    als = [{ok: h.ok, i: h.i, nx: h.nx, s: h.s, e: h.e, alias: h.alias, name: (len(pre) > 0 ? true -> pre ++ [(1 as U8)] ++ h.alias | false -> h.alias)} | h <- hs];
+    h0 = (len(hs) < 1 ? true -> 0 | false -> lastt(hs).nx);
+    own = (len(pre) > 0 ? true -> topdefs(c, h0) | false -> []);
+    eds = [{s: h.s, e: h.e, rep: spaces((h.e - h.s) as N)} | h <- hs] ++ [x | i <- h0..len(c.ts) - 1, x <- edit(c, i, pre, als, own)];
+    text = apply(raw, eds);
+    fold({bs: text, segs: [{s: 0, name: label}], err: ""}, [k | k <- 0..len(hs) - 1], (r, k) ->
+      (len(r.err) > 0 ? true -> r | false ->
+       (h = hs[k]; path = findmod(roots, h.name);
+        len(path) < 1 ? true -> {bs: [], segs: [], err: label ++ ": " ++ where(raw, h.s) ++ ": module " ++ dec(Utf8, h.name) ++ " not found in " ++ roottext(roots)} | false ->
+        (sub = expand(m - 1, roots, dec(Utf8, h.name), enc(Utf8, @File[path]), als[k].name);
+         len(sub.err) > 0 ? true -> sub | false ->
+         {bs: r.bs ++ [(10 as U8)] ++ sub.bs, segs: r.segs ++ [{s: len(r.bs) + 1 + g.s, name: g.name} | g <- sub.segs], err: ""}))))))
+roottext(roots:Seq[Text]) = len(roots) < 1 ? true -> "(no module root: give --path=DIR)" | false -> fold("", roots, (a, r) -> a ++ (len(a) > 0 ? true -> ", " | false -> "") ++ r)
+# The program with its modules. A program without header lines is used as it is.
+withmods(paths:Seq[Text], src:Text, raw:Seq[U8]) : Ex =
+  c = {bs: raw, ts: lex(raw)};
+  len(hdrs(c)) < 1 ? true -> {bs: raw, segs: [{s: 0, name: src}], err: ""} | false ->
+  expand(17, paths ++ uproot(dirof(src)), src, raw, [])
+# Where position s of the combined source is: its source's name and line:column.
+segwhere(bs:Seq[U8], segs:Seq[Seg], s:N) : Text =
+  g = fold(segs[0], segs, (a, x) -> x.s <= s ? true -> x | false -> a);
+  g.name ++ ": " ++ where(slice(bs, g.s, len(bs)), (s - g.s) as N)
 
 # ============================================================== errors
 message(m:I) =
@@ -1000,7 +1710,7 @@ message(m:I) =
     | 3 -> "a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter)" | 4 -> "expected a pattern"
     | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
     | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
-    | 11 -> "devices compiled: @In.line, @File[path], >Out, >File[path]"
+    | 11 -> "devices compiled: @In.line, @File[path], @Bytes[path], @Dir[path], >Out, >File[path]"
     | 12 -> "representations compiled: enc Dec, Utf8, BoolText; dec Dec, Utf8"
     | 13 -> "integer literal beyond 63 bits" | 14 -> "expected a type"
     | 15 -> "not compiled yet" | 16 -> "unknown definition" | 17 -> "wrong number of arguments"
@@ -1008,14 +1718,18 @@ message(m:I) =
     | 22 -> "a range a..b is compiled only as a loop source (generator, fold, scan, scatter)"
     | 23 -> "expected ']'" | 24 -> "expected 'name: value' in a record" | 25 -> "expected a generator or a condition"
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
-    | 28 -> "two names with the same hash; rename one" | _ -> "error"
+    | 28 -> "two names with the same hash; rename one"
+    | 29 -> "(no longer used)"
+    | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
+    | 31 -> "a UI entry (ui_*) takes at most 3 parameters"
+    | 32 -> "run_process and program_args are compiled for Linux executables only" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8]) =
+compile(bs:Seq[U8], wasm:B) =
   ts = lex(bs);
   c = {bs: bs, ts: ts};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
@@ -1023,22 +1737,28 @@ compile(bs:Seq[U8]) =
   dh = [hash(word(c, df.name)) | df <- ds];
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
-  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++ rules(c, ds, dh, ri);
+  errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
+         (wasm ? true -> webrules(c, ds) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: []} | false ->
-  {ok: true, err: op(0, 0, 0), out: image(c, code, mainlab[0], nlab, ri)}
+  {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri) | false -> image(c, code, mainlab[0], nlab, ri))}
 
 main =
-  src = @In.line;
+  o = readopts(64, []);
+  src = o.src;
   dst = @In.line;
-  bs = enc(Utf8, @File[src] ++ "\n" ++ prelude());
-  r = compile(bs);
+  x = withmods(o.paths, src, enc(Utf8, @File[src]));
+  len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
+  (bs = x.bs ++ enc(Utf8, "\n" ++ prelude());
+  db = bytes(dst);
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"));
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
-     >Out src ++ ": " ++ where(bs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
+     >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (>File[dst] r.out;
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
-   0)
+   0))

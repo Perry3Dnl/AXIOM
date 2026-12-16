@@ -21,7 +21,6 @@ jobs:
       - run: python3 conformance/run_conformance.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_loop_fusion.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_scatter.py axiom_adapter/axiom-host
-      - run: python3 compiler/tests/test_native.py axiom_adapter/axiom-host --fuzz 20
       - run: python3 benchmarks/prime-count/benchmark.py
       - name: Sanitized representation differential
         run: |

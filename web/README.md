@@ -1,6 +1,6 @@
 # AXIOM.Web
 
-**Status: proposed subproject; no browser implementation or compatibility claims yet.**
+**Status: proposed subproject; no browser implementation or compatibility claims yet.** AXIOM programs already run in existing browsers as WebAssembly modules written by AXIOM's own compiler: see [wasm/README.md](wasm/README.md) (roadmap web.008).
 
 ## Mission
 
