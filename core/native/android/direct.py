@@ -34,25 +34,19 @@ OPTIMIZE=True  # generic scalar codegen; False retains the reference lowering
 READY=512                # frame index | 4 when it is new; swapped atomically by both threads
 WRITE=520                # frame the render thread draws into (render thread only)
 SHOWN=528                # frame the main thread shows (main thread only)
-HEAD,TAIL,RING=536,544,552   # touch queue: 16 entries of {x, y}; main writes HEAD, render writes TAIL
-POSTS,SECOND=944,952     # frames shown and start of the current second (main thread only)
-# Pointer while a finger is down (main writes, render reads): position (x low 32 bits, y high 32 bits),
-# number of finger-downs so far, a sequence number moved on with release order after both, and the
-# sequence number the render thread has handled. Only the newest position matters, so nothing queues.
-# (After the touch ring, which holds 16 x 24 bytes with --touch-events.)
-POINTER,GESTURES,MOVED,SEEN=960,968,976,984
-# Pointer queue rule shared with every backend (core/native/device/INTERFACE.md, "Pointer input"):
-# ACTIVE = a gesture is down (main thread only); LOST = the queue overflowed and the app has not
-# drained it yet (main sets, render swaps to 0); KINDS = one byte per queue entry (0 up, 1 cancel)
-# without --touch-events (with it, the entry's third word holds the action, 3 = cancel).
-ACTIVE,LOST,KINDS=992,1000,1008
-CAP=16                   # queue entries; normal events use CAP-1, one slot stays free for a cancel
-GEN=1024                 # render thread generation; kept across onCreate, never zeroed
-# The AXIOM engine's memory (--engine): its floor (0 until the first entry sets it up) and the lock
-# that lets one thread at a time run AXIOM code. Kept across onCreate, like GEN.
-ENGINE,LOCK=1032,1040
-# The GPU host's records (core/gpu/host_arm64.py, library mode): 0 until the first GPU call copies them.
-GPU_SLOT=1048
+HEAD,TAIL,RING=536,544,552   # main publishes HEAD, worker publishes TAIL
+# Ordered platform events: 32 entries {kind,a,b}, ending before this metadata.
+CAP=32
+NORMAL_LIMIT=CAP-8        # room for cancel, background teardown and foreground restoration
+POSTS,SECOND=1320,1328
+POINTER,GESTURES,MOVED,SEEN=1336,1344,1352,1360
+ACTIVE,LOST=1368,1376
+GEN=1384                 # retained across activity creation
+ENGINE,LOCK=1392,1400
+GPU_SLOT=1408
+EVENT_WAKE=1416          # futex sequence prevents lost wakeups while paused
+KEYS={4:1,66:2,111:3,21:4,22:5,19:6,20:7,61:8,67:9,112:10,62:11}
+OPTIONAL_ARITY=device.ax.UI_OPTIONAL_ARITY
 STACK=1024*1024; GUARD=65536
 def ldaxr(c,t,n): c.emit(0xc85ffc00|(n<<5)|t)
 def stlxr(c,s,t,n): c.emit(0xc800fc00|(s<<16)|(n<<5)|t)
@@ -68,10 +62,20 @@ IMPORTS=["ALooper_forThread","AChoreographer_getInstance","AChoreographer_postFr
  "ANativeWindow_lock","ANativeWindow_unlockAndPost",
  "AInputQueue_attachLooper","AInputQueue_detachLooper","AInputQueue_getEvent",
  "AInputQueue_preDispatchEvent","AInputQueue_finishEvent","AInputEvent_getType",
- "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
+ "AMotionEvent_getAction","AMotionEvent_getX","AMotionEvent_getY",
+ "AKeyEvent_getAction","AKeyEvent_getKeyCode","AKeyEvent_getRepeatCount","AKeyEvent_getMetaState","AKeyEvent_getFlags","__android_log_write"]+device.IMPORTS+["dlopen","dlsym"]
 def require(ok,msg):
     if not ok: raise ValueError(msg)
 def align(v,n=16): return (v+n-1)//n*n
+def check_event_contracts(checked):
+    """The shared checker admits platform-supplied arguments, not a second type system."""
+    # Keep main in the compiler's first function slot before checking host-called entries.
+    # Android library discovery reserves that slot for main.
+    checked.spec("main",[],0)
+    for name in ("ui_lifecycle","ui_key"):
+        d=checked.defs.get(name)
+        if d is not None:
+            checked.spec(name,("I",)*OPTIONAL_ARITY[name],d.pos)
 class A64:
     def __init__(self): self.words=[]; self.labels={}; self.fix=[]; self.serial=0; self.faults=[]; self.context=""
     def emit(self,w): self.words.append(w)
@@ -170,7 +174,8 @@ def global_(c,r=19): c.adr(r,"state")
 # 13 frames shown per second, 14 display refresh Hz).
 def platform(c,uses=frozenset()):
     """uses: the device effects the program uses (device.KNOWN_EFFECTS); only their code is emitted."""
-    # All callbacks execute on Android's main looper; no worker or asynchronous window access.
+    entries=getattr(c,"app_entries",frozenset())
+    # Android callbacks publish events; the worker invokes application code.
     # x2 = message of the failing site. Log it (priority 6 = error, tag AXIOM), then exit_group(70).
     c.context="fault"; c.mark("native_fault"); c.mov(0,6); c.adr(1,"fault_tag"); c.call("__android_log_write")
     c.mov(0,70); syscall(c,94); c.branch("native_fault"); c.context=""
@@ -290,54 +295,73 @@ def platform(c,uses=frozenset()):
     c.mov(12,4); c.op("and",12,11,12); c.branch(old,"zero",12)
     c.ld(12,9,SHOWN); swap(c,10,12,11); c.mov(12,3); c.op("and",11,11,12); c.st(11,9,SHOWN)
     c.mark(old); c.ld(0,9,SHOWN); c.emit(0xd65f03c0)
-    # Pointer queue, main thread side: queue_touch(x, y, kind 0 up / 1 cancel). Normal events use
-    # CAP-1 entries. On overflow nothing queued is dropped: LOST is set and, if a gesture is down,
-    # a cancel goes into the reserved entry so that gesture is closed exactly once.
-    c.mark("queue_touch"); global_(c,9); c.ld(11,9,HEAD); c.imm(10,9,TAIL); ldar(c,12,10)
-    over,push,done=c.unique(),c.unique(),c.unique(); c.op("sub",13,11,12); c.cmpi(13,CAP-1); c.branch(over,"cond",10)
+    # One producer/consumer queue preserves touch, key and lifecycle ordering.
+    # kind 0..3 = touch action; 4 = lifecycle; 5 = key (packed action/repeat/modifiers).
+    c.mark("queue_touch"); c.reg(3,0); c.reg(0,2); c.reg(2,1); c.reg(1,3)
+    if not TOUCH_EVENTS:
+        c.op("add",0,0,0); c.imm(0,0,1)    # legacy 0 up / 1 cancel -> canonical 1 / 3
+    c.branch("queue_event")
+    c.mark("queue_event"); c.enter(); global_(c); c.ld(11,19,HEAD); c.imm(10,19,TAIL); ldar(c,12,10)
+    c.op("sub",13,11,12); c.cmpi(13,NORMAL_LIMIT)
+    push,over,done=c.unique(),c.unique(),c.unique()
+    c.branch(push,"cond",3)
+    # Lifecycle has reserved capacity. Exhaustion is an explicit platform resource fault.
+    c.cmpi(0,4); lifecycle=c.unique(); c.branch(lifecycle,"cond",0)
+    c.cmpi(0,5); c.branch(over,"cond",1)
+    c.mov(14,1); c.imm(10,19,LOST); stlr(c,14,10); c.call("wake_render")
+    c.mov(0,0); c.leave()                  # key not accepted: Android retains default handling
+    c.mark(lifecycle); c.cmpi(13,CAP); c.branch("native_fault","cond",2); c.branch(push)
+    c.mark(over); c.mov(14,1); c.imm(10,19,LOST); stlr(c,14,10)
+    c.ld(14,19,ACTIVE); c.branch(done,"zero",14); c.cmpi(13,CAP); c.branch(done,"cond",2)
+    c.st(31,19,ACTIVE); c.mov(0,3)          # close the active gesture exactly once
     c.mark(push); c.mov(12,CAP-1); c.op("and",13,11,12)
-    if not TOUCH_EVENTS: c.imm(14,9,KINDS); c.emit(0x38206800|(13<<16)|(14<<5)|2)  # strb w2,[x14,x13]
-    c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,9)
-    c.st(0,13,RING); c.st(1,13,RING+8)
-    if TOUCH_EVENTS: c.st(2,13,RING+16)
-    c.imm(11,11,1); c.imm(10,9,HEAD); stlr(c,11,10); c.emit(0xd65f03c0)
-    c.mark(over); c.mov(14,1); c.imm(10,9,LOST); stlr(c,14,10)
-    c.ld(14,9,ACTIVE); c.branch(done,"zero",14); c.cmpi(13,CAP); c.branch(done,"cond",10)
-    c.st(31,9,ACTIVE); c.mov(2,3 if TOUCH_EVENTS else 1); c.branch(push)
-    c.mark(done); c.emit(0xd65f03c0)
-    # One step of the render thread: apply queued touches, draw a frame, publish it.
-    c.mark("render_step"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
-    # The newest pointer position first (if it moved since the last step), then queued taps in order.
+    c.mov(12,24); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.st(0,13,RING); c.st(1,13,RING+8); c.st(2,13,RING+16)
+    c.imm(11,11,1); c.imm(10,19,HEAD); stlr(c,11,10)
+    c.call("wake_render"); c.mov(0,1); c.leave()
+    c.mark(done); c.call("wake_render"); c.mov(0,0); c.leave()
+    c.mark("cancel_pointer"); c.enter(); global_(c); c.ld(9,19,ACTIVE); idle=c.unique()
+    c.branch(idle,"zero",9); c.mov(0,0); c.mov(1,0); c.mov(2,3 if TOUCH_EVENTS else 1); c.call("queue_touch")
+    c.st(31,19,ACTIVE); c.mark(idle); c.leave()
+    # Drain while paused too. No Android callback runs AXIOM on the main looper.
+    c.mark("drain_events"); c.enter(); global_(c); tl=c.unique(); td=c.unique()
     nomove=c.unique(); c.imm(10,19,MOVED); ldar(c,11,10); c.ld(12,19,SEEN); c.cmp(11,12); c.branch(nomove,"cond",0)
-    c.st(11,19,SEEN); c.ld(9,19,POINTER); c.emit(0x93407c00|(9<<5)|0)     # sxtw x0,w9
-    c.emit(0x9340fc00|(32<<16)|(9<<5)|1)                                  # asr x1,x9,#32
+    c.st(11,19,SEEN); c.ld(9,19,POINTER); c.emit(0x93407c00|(9<<5)|0)
+    c.emit(0x9340fc00|(32<<16)|(9<<5)|1)
     c.ld(2,19,GESTURES); c.call("axiom:ui_move"); c.mark(nomove)
     c.mark(tl); c.imm(10,19,HEAD); ldar(c,11,10); c.ld(21,19,TAIL); c.cmp(21,11); c.branch(td,"cond",0)
-    c.mov(12,CAP-1); c.op("and",13,21,12); c.mov(12,24 if TOUCH_EVENTS else 16); c.op("mul",13,13,12); c.op("add",13,13,19)
-    c.ld(0,13,RING); c.ld(1,13,RING+8)
-    if TOUCH_EVENTS: c.ld(2,13,RING+16); c.call("axiom:ui_touch")
+    c.mov(12,CAP-1); c.op("and",13,21,12); c.mov(12,24); c.op("mul",13,13,12); c.op("add",13,13,19)
+    c.ld(22,13,RING); c.ld(0,13,RING+8); c.ld(1,13,RING+16)
+    life,key,next_=c.unique(),c.unique(),c.unique()
+    c.cmpi(22,4); c.branch(life,"cond",0); c.cmpi(22,5); c.branch(key,"cond",0)
+    if TOUCH_EVENTS:
+        c.reg(2,22); c.call("axiom:ui_touch"); c.branch(next_)
     else:
-        c.mov(12,CAP-1); c.op("and",14,21,12); c.imm(15,19,KINDS); c.emit(0x38606800|(14<<16)|(15<<5)|22)  # ldrb w22,[x15,x14]
-        up,next_=c.unique(),c.unique(); c.branch(up,"zero",22)
+        up=c.unique(); c.cmpi(22,1); c.branch(up,"cond",0)
         c.call("axiom:ui_cancel"); c.branch(next_)
-        c.mark(up); c.call("axiom:ui_touch"); c.mark(next_)
-    c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
-    # Drained: report a loss once, then the main thread accepts a new gesture again.
+        c.mark(up); c.call("axiom:ui_touch"); c.branch(next_)
+    c.mark(life); c.call("axiom:ui_lifecycle"); c.branch(next_)
+    c.mark(key)
+    # b: action bits 0..1; repeat bits 2..33; normalized modifiers bits 34..37.
+    c.mov(9,34); c.op("lsr",3,1,9); c.mov(9,3); c.op("and",10,1,9); c.mov(9,2); c.op("lsr",2,1,9)
+    c.mov(9,0xffffffff); c.op("and",2,2,9); c.reg(1,10); c.call("axiom:ui_key")
+    c.mark(next_); c.imm(21,21,1); c.imm(10,19,TAIL); stlr(c,21,10); c.branch(tl)
     c.mark(td); c.imm(10,19,LOST); c.mov(9,0); swap(c,10,9,11); nolost=c.unique(); c.branch(nolost,"zero",11)
-    c.call("axiom:ui_lost"); c.mark(nolost)
-    c.call("render"); c.call("publish"); c.leave()
+    c.call("axiom:ui_lost"); c.mark(nolost); c.leave()
+    c.mark("render_step"); c.enter(); c.call("drain_events"); c.call("render"); c.call("publish"); c.leave()
     # The render thread: a raw thread (no C library) that runs only AXIOM code and syscalls.
     # x28 = its generation; it exits when onCreate or destroy moves the generation on.
     # While paused it sleeps on the running word with futex.
     c.mark("render_main"); loop=c.unique(); work=c.unique(); quit=c.unique()
     c.mark(loop); global_(c); c.ld(9,19,GEN); c.cmp(9,28); c.branch(quit,"cond",1)
+    c.imm(10,19,EVENT_WAKE); ldar(c,27,10); c.call("drain_events")
     c.imm(10,19,24); ldar(c,9,10); c.branch(work,"nonzero",9)
-    c.imm(0,19,24); c.mov(1,128); c.mov(2,0); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
+    c.imm(0,19,EVENT_WAKE); c.mov(1,128); c.reg(2,27); c.mov(3,0); syscall(c,98); c.branch(loop)   # FUTEX_WAIT_PRIVATE
     c.mark(work)
     if FPS_CAP:
         # monotonic absolute deadline, render thread only. No spin or catch-up burst.
         c.call("native_us"); c.reg(24,0)
-    c.call("render_step")
+    c.call("render"); c.call("publish")
     if FPS_CAP:
         c.call("native_us"); c.op("sub",9,0,24); c.mov(10,(1000000+FPS_CAP-1)//FPS_CAP)
         c.cmp(9,10); c.branch(loop,"cond",10)
@@ -347,7 +371,9 @@ def platform(c,uses=frozenset()):
         c.imm(31,31,16)
     c.branch(loop)
     c.mark(quit); c.mov(0,0); syscall(c,93)
-    c.mark("wake_render"); global_(c,9); c.imm(0,9,24); c.mov(1,129); c.mov(2,1); syscall(c,98); c.emit(0xd65f03c0)
+    c.mark("wake_render"); global_(c,9); c.imm(10,9,EVENT_WAKE)
+    c.ld(11,10,w=True); c.imm(11,11,1); c.mov(12,0xffffffff); c.op("and",11,11,12); stlr(c,11,10)
+    c.reg(0,10); c.mov(1,129); c.mov(2,1); syscall(c,98); c.ret()
     # Frames follow the display: Choreographer calls back once per refresh while running.
     # x0 = frame time in ns. Slot 10 keeps the shortest frame interval in microseconds since
     # the AXIOM program last cleared it, i.e. the display refresh period.
@@ -373,16 +399,27 @@ def platform(c,uses=frozenset()):
     c.mark("post_frame"); c.enter(); global_(c); c.ld(9,19,208); skip=c.unique(); c.branch(skip,"nonzero",9)
     c.mov(9,1); c.st(9,19,208); c.call("AChoreographer_getInstance"); c.branch("native_fault","zero",0)
     c.adr(1,"frame_callback"); c.mov(2,0); c.call("AChoreographer_postFrameCallback"); c.mark(skip); c.leave()
-    c.mark("resume"); c.enter(); global_(c); c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
-    c.mark("pause"); c.enter(); global_(c,9); c.imm(10,9,24); stlr(c,31,10); c.st(31,9,216)
-    device.on_pause(c,uses,sys.modules[__name__]); c.leave()
+    def lifecycle(event):
+        if "ui_lifecycle" in entries:
+            c.mov(0,4); c.mov(1,event); c.mov(2,0); c.call("queue_event")
+    c.mark("resume"); c.enter(); global_(c); lifecycle(1)
+    c.mov(9,1); c.imm(10,19,24); stlr(c,9,10); c.call("wake_render"); c.call("post_frame"); c.leave()
+    c.mark("pause"); c.enter(); global_(c); c.call("cancel_pointer"); lifecycle(2)
+    c.imm(10,19,24); stlr(c,31,10); c.st(31,19,216)
+    device.on_pause(c,uses,sys.modules[__name__]); c.call("wake_render"); c.leave()
+    c.mark("stop"); c.enter(); c.call("cancel_pointer"); lifecycle(7); c.leave()
+    c.mark("focus_changed"); c.enter(); c.emit(0x93407c34)  # sxtw x20,w1: C int argument
+    focused=c.unique(); c.branch(focused,"nonzero",20)
+    c.call("cancel_pointer"); lifecycle(4); c.leave()
+    c.mark(focused); lifecycle(3); c.leave()
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)
     c.reg(0,20); c.mov(1,0); c.mov(2,0); c.mov(3,1); c.callint("ANativeWindow_setBuffersGeometry")
-    c.branch("native_fault","nonzero",0); c.call("draw"); c.leave()
-    c.mark("window_destroyed"); c.enter(); global_(c); c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
-    c.call("ANativeWindow_release"); c.mark(z); c.leave()
+    c.branch("native_fault","nonzero",0); c.call("draw"); lifecycle(5); c.leave()
+    c.mark("window_destroyed"); c.enter(); global_(c); c.call("cancel_pointer"); c.st(31,19,64)
+    c.ld(0,19); c.st(31,19); z=c.unique(); c.branch(z,"zero",0)
+    c.call("ANativeWindow_release"); lifecycle(6); c.mark(z); c.leave()
     c.mark("redraw"); c.branch("draw")
-    c.mark("input_destroyed"); c.enter(); global_(c); c.ld(0,19,8); c.st(31,19,8); z=c.unique(); c.branch(z,"zero",0)
+    c.mark("input_destroyed"); c.enter(); global_(c); c.call("cancel_pointer"); c.ld(0,19,8); c.st(31,19,8); z=c.unique(); c.branch(z,"zero",0)
     c.call("AInputQueue_detachLooper"); c.mark(z); c.leave()
     c.mark("input_created"); c.enter(); c.reg(20,1); c.call("input_destroyed"); global_(c); c.st(20,19,8)
     c.call("ALooper_forThread"); c.reg(1,0); c.reg(0,20); c.mov(2,-1); c.adr(3,"input_callback"); c.mov(4,0); c.call("AInputQueue_attachLooper"); c.leave()
@@ -390,7 +427,32 @@ def platform(c,uses=frozenset()):
     c.ld(0,19,8); c.branch(end,"zero",0); c.imm(1,19,160); c.callint("AInputQueue_getEvent")
     c.cmpi(0,0); c.branch(end,"cond",11)
     c.ld(0,19,8); c.ld(1,19,160); c.callint("AInputQueue_preDispatchEvent"); c.branch(loop,"nonzero",0)
-    c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType"); c.cmpi(0,2); c.branch(finish,"cond",1)
+    c.mov(20,0); c.ld(0,19,160); c.callint("AInputEvent_getType")
+    if "ui_key" in entries:
+        motion=c.unique(); c.cmpi(0,1); c.branch(motion,"cond",1)
+        c.ld(0,19,160); c.callint("AKeyEvent_getAction"); c.reg(23,0)
+        c.cmpi(23,1); c.branch(finish,"cond",8)
+        c.ld(0,19,160); c.callint("AKeyEvent_getKeyCode"); mapped=c.unique()
+        for android,key_id in KEYS.items():
+            skip=c.unique(); c.cmpi(0,android); c.branch(skip,"cond",1)
+            c.mov(21,key_id); c.branch(mapped); c.mark(skip)
+        c.branch(finish)
+        c.mark(mapped); c.ld(0,19,160); c.callint("AKeyEvent_getFlags")
+        c.mov(9,32); c.op("and",9,0,9); uncancelled=c.unique(); c.branch(uncancelled,"zero",9)
+        c.mov(23,2); c.mark(uncancelled)
+        c.ld(0,19,160); c.callint("AKeyEvent_getRepeatCount"); c.reg(22,0)
+        c.ld(0,19,160); c.callint("AKeyEvent_getMetaState")
+        c.mov(24,0)
+        for mask,bit in ((1,1),(4096,2),(2,4),(65536,8)):
+            skip=c.unique(); c.mov(9,mask); c.op("and",9,0,9); c.branch(skip,"zero",9)
+            c.imm(24,24,bit); c.mark(skip)
+        c.mov(9,2); c.emit(0x9ac02000|(9<<16)|(22<<5)|22)   # lsl x22,x22,x9
+        c.op("add",22,22,23); c.mov(9,34); c.emit(0x9ac02000|(9<<16)|(24<<5)|24)
+        c.op("add",2,22,24); c.reg(1,21); c.mov(0,5); c.call("queue_event")
+        c.reg(20,0); c.branch(finish)
+        c.mark(motion); c.cmpi(0,2); c.branch(finish,"cond",1)
+    else:
+        c.cmpi(0,2); c.branch(finish,"cond",1)
     # Action: 0 down, 1 up, 2 move, 3 cancel. A gesture is ACTIVE from down to up/cancel; while LOST
     # (an overflow the app has not drained) no new gesture starts, and up/move/cancel of no gesture
     # are ignored. With --touch-events every action is queued for ui_touch(x, y, action); without,
@@ -439,7 +501,7 @@ def platform(c,uses=frozenset()):
     c.mov(0,0x50f00); c.mov(2,0); c.mov(3,0); c.mov(4,0); syscall(c,220)   # CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
     c.branch("render_main","zero",0); c.cmpi(0,0); c.branch("native_fault","cond",11)
     c.ld(21,20)
-    entries={1:"resume",3:"pause",5:"destroy",7:"window_created",8:"redraw",9:"redraw",10:"window_destroyed",11:"input_created",12:"input_destroyed"}
+    entries={1:"resume",3:"pause",4:"stop",5:"destroy",6:"focus_changed",7:"window_created",8:"redraw",9:"redraw",10:"window_destroyed",11:"input_created",12:"input_destroyed"}
     entries.update(device.callbacks(uses))
     for index,name in sorted(entries.items()):
         c.adr(9,name); c.st(9,21,index*8)
@@ -472,6 +534,7 @@ class ScalarCompiler:
         if not any(d.name=='main' for d in pdefs): checked_source+='\nmain = 0\n'
         try:
             self.checked=axc.Compiler(checked_source,name,roots=roots)
+            check_event_contracts(self.checked)
             self.checked.compile()
         except axc.CompileError as e:
             raise ValueError('axc: %s'%e)
@@ -511,8 +574,8 @@ class ScalarCompiler:
         require(all(n in self.defs for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([len(self.defs[n].params) for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         require("ui_move" not in self.defs or len(self.defs["ui_move"].params)==3,"ui_move(x,y,gesture) takes 3 values")
-        for name in ("ui_cancel","ui_lost"):
-            require(name not in self.defs or not self.defs[name].params,name+"() takes no values")
+        for name,arity in OPTIONAL_ARITY.items():
+            require(name not in self.defs or len(self.defs[name].params)==arity,name+" entry arity")
         self.graph={n:set() for n in self.defs}
         self.uses=frozenset()
         # Only literal zero-argument bodies are substituted. All definitions
@@ -730,6 +793,7 @@ class ScalarCompiler:
                     c.call(n.fn if n.fn in CAPS else "axiom:"+n.fn)
         else: raise ValueError("unsupported native expression "+k)
     def compile(self):
+        self.c.app_entries=frozenset(self.defs)
         c=self.c
         for name,d in self.defs.items():
             self.current=name; c.context="AXIOM function "+name; self.slot=8 if OPTIMIZE else 96; c.mark("axiom:"+name)
@@ -752,7 +816,7 @@ class ScalarCompiler:
                 frame=align(self.slot,16); require(frame<4096,"native frame limit")
                 c.frame_close(start,frame)
             else: c.leave(4080)
-        for name in ("ui_move","ui_cancel","ui_lost"):                        # optional entries
+        for name in OPTIONAL_ARITY:                        # optional entries
             if name not in self.defs: c.mark("axiom:"+name); c.mov(0,0); c.ret()
         def walk(n,seen):
             require(n not in seen,"recursive native calls unsupported")
@@ -834,7 +898,7 @@ def engine_modules():
         else: sys.modules.pop("direct",None)
     import axc
     return axc,bn
-ENTRIES=("ui_init","ui_frame","ui_touch","ui_move","ui_cancel","ui_lost")
+ENTRIES=("ui_init","ui_frame","ui_touch",*OPTIONAL_ARITY)
 class EngineProgram:
     """An app compiled by AXIOM's own compiler (axc) and native engine (bytecode_native, library mode):
     the same bytecode, facts, memory (reference-counted objects in chunks anywhere) and failures as
@@ -844,7 +908,10 @@ class EngineProgram:
         """expose: more functions the platform side may call as axiom:<name> (tests; "all": every one)."""
         axc,bn=engine_modules()
         if not __import__("re").search(r"^main\s*=",source,__import__("re").M): source+="\nmain = 0\n"
-        try: data=axc.Compiler(source,name).compile(annex=True)
+        try:
+            checked=axc.Compiler(source,name)
+            check_event_contracts(checked)
+            data=checked.compile(annex=True)
         except axc.CompileError as e: raise ValueError("axc: %s"%e)
         funcs,consts,annex=bn.F.decode(data); names=annex.get("names") or []
         arity={names[f.index]:f.nparams for f in funcs if 0<f.index<len(names)}
@@ -854,7 +921,7 @@ class EngineProgram:
         require(all(n in arity for n in ("ui_init","ui_frame","ui_touch")),"missing UI entries")
         require([arity[n] for n in ("ui_init","ui_frame","ui_touch")]==[0,0,3 if TOUCH_EVENTS else 2],"UI entry arity")
         require(arity.get("ui_move",3)==3,"ui_move(x,y,gesture) takes 3 values")
-        for n in ("ui_cancel","ui_lost"): require(arity.get(n,0)==0,n+"() takes no values")
+        for n,count in OPTIONAL_ARITY.items(): require(arity.get(n,count)==count,n+" entry arity")
         calls={code:name for name,(code,_,_,_) in bn.APP_CALLS.items()}
         used={calls[a[1]] for f in funcs for at,e,a in f.ins if e["name"]=="APP"}
         require(BUFFER_WORDS>0 or not used&{"native_load","native_store"},"native buffer not enabled")
@@ -864,6 +931,7 @@ class EngineProgram:
         except bn.CompileError as e: raise ValueError("native engine: %s"%e)
         self.bn=bn
     def emit(self,c):
+        c.app_entries=frozenset(self.arity)
         bn=self.bn; base=len(c.words)
         c.words.extend(struct.unpack("<%dI"%(len(self.code)//4),self.code))
         for name,off in self.entries.items(): c.labels["engine:"+name]=TEXT+4*base+off
@@ -941,7 +1009,7 @@ def manifest(uses,package,label,debuggable=False):
     return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1" android:versionName="0.3-native-preview">\n'
       ' <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>\n'+perms+
       ' <application android:hasCode="false" android:extractNativeLibs="false" android:label="%s" android:allowBackup="false"%s android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">\n'
-      '  <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="%s" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode">\n'
+      '  <activity android:name="android.app.NativeActivity" android:exported="true" android:enableOnBackInvokedCallback="false" android:screenOrientation="%s" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density|uiMode">\n'
       '   <meta-data android:name="android.app.lib_name" android:value="axiom_native"/>\n'
       '   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n'
       '  </activity>\n </application>\n</manifest>\n')%(package,label,debug,turn)

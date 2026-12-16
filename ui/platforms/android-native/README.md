@@ -30,7 +30,7 @@ thread: a raw thread started with clone (no C library, own mmap'd stack with a g
 runs only AXIOM code and system calls. It applies queued touches, draws a 160x128 frame and
 publishes it, as fast as the CPU allows. Three frames rotate with one atomic swap each way, so
 the render thread never waits and the screen never shows a frame that is still being drawn.
-The main thread keeps everything Android: input (touches go into a 16-entry queue), the window,
+The main thread keeps everything Android: input (discrete input and lifecycle events use one 32-entry queue), the window,
 and a Choreographer callback that, once per display refresh, takes the newest frame and copies
 it, scaled, into the window. Waiting for a free window buffer (L) now happens only on the main
 thread and never pauses AXIOM. While paused the render thread sleeps on a futex; destroy moves
@@ -56,3 +56,19 @@ the APK audit rejects app DEX/classes/C sources and extra libraries. Android scr
 tests must separately pass on an emulator with ARM64 translation. check_phone.py reads AXIOM's
 own FPS and US digits back from screenshots. That is not a physical phone performance result,
 and this preview is signed with a throw-away CI key, not a Play-ready release.
+
+## Application lifecycle and navigation input
+
+Apps may define `ui_lifecycle(event:I)` and `ui_key(key:I,action:I,repeat:I,modifiers:I)`.
+The worker delivers these in order with queued touch actions, including while paused, so an app
+can react to backgrounding without waiting for another frame. Pause, focus loss and removal of
+the input queue or drawable surface cancel an active drag. Apps that omit the optional callbacks
+retain their existing behavior and default Android key handling.
+
+See the [shared event contract](../../../core/native/device/INTERFACE.md#pointer-input-shared-rule-agreed-on-15)
+for identities, ordering, effects, capacity and loss behavior. Navigation keys do not provide
+text entry or IME composition. Process-death restoration, multi-touch and predictive Back
+remain separate work. The generated manifest uses the target-35 key-based Back opt-out.
+
+Verification for this change is recorded in its pull request; instruction-model checks alone
+are not evidence of physical-phone behavior.

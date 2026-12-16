@@ -55,6 +55,12 @@ class Machine:
         elif call==222:                    # mmap (the engine's memory): fresh zero pages, anywhere
             size=(uc.reg_read(UC_ARM64_REG_X1)+0xffff)&~0xffff; at=self.mapped; self.mapped+=size+0x10000
             uc.mem_map(at,size); uc.reg_write(UC_ARM64_REG_X0,at)
+        elif call==98:                     # FUTEX_WAKE_PRIVATE, no host thread in this machine model
+            if uc.reg_read(UC_ARM64_REG_X1)==128 and hasattr(self,"futex_wait"):
+                self.futex_wait()
+            else:
+                assert uc.reg_read(UC_ARM64_REG_X1)==129
+                uc.reg_write(UC_ARM64_REG_X0,0)
         elif call==124: uc.reg_write(UC_ARM64_REG_X0,0)      # sched_yield
         else: raise AssertionError("unexpected syscall "+str(call))
     def call(self,name,*args,limit=10000000):
@@ -305,9 +311,9 @@ ui_touch(x:I,y:I)=0
         # Touches go through the queue and are applied by the render step, in order.
         for _ in range(3): m.call("queue_touch",10,84,0)
         self.assertEqual(m.get(1),0); m.call("render_step"); self.assertEqual(m.get(1),1)
-        for _ in range(17): m.call("queue_touch",10,84,0)        # more than the queue holds
+        for _ in range(NORMAL_LIMIT+2): m.call("queue_touch",10,84,0)        # more than the queue holds
         self.assertEqual(m.word(LOST),1)
-        m.call("render_step"); self.assertEqual(m.get(1),0)    # CAP-1 = 15 toggles applied, the rest lost
+        m.call("render_step"); self.assertEqual(m.get(1),(1+NORMAL_LIMIT)%2)    # accepted toggles only
         self.assertEqual(m.word(LOST),0)                       # drained: loss reported and cleared
         m.call("queue_touch",110,84,0); m.call("render_step"); self.assertEqual(m.get(2),2)
         # Display: shortest frame interval -> Hz once a second; frames shown counted.
@@ -628,17 +634,17 @@ ui_touch(x:I,y:I)=0
         feed(1,2); m.call("render_step"); self.assertEqual(counts(),[1,0,0])          # up/move of no gesture
         feed(0,3,1); m.call("render_step"); self.assertEqual(counts(),[1,1,0])        # system cancel, its up dropped
         # 15 finished taps fill the normal entries; the next gesture overflows: kept, lost, one cancel.
-        feed(*[0,1]*15); feed(0,2,1); self.assertEqual(m.word(LOST),1)
+        feed(*[0,1]*NORMAL_LIMIT); feed(0,2,1); self.assertEqual(m.word(LOST),1)
         feed(0,1)                                                                      # no new gesture while lost
-        m.call("render_step"); self.assertEqual(counts(),[16,2,1]); self.assertEqual(m.word(LOST),0)
-        feed(0,1); m.call("render_step"); self.assertEqual(counts(),[17,2,1])          # drained: accepted again
+        m.call("render_step"); self.assertEqual(counts(),[NORMAL_LIMIT+1,2,1]); self.assertEqual(m.word(LOST),0)
+        feed(0,1); m.call("render_step"); self.assertEqual(counts(),[NORMAL_LIMIT+2,2,1])          # drained: accepted again
         # Overflow with no gesture down: loss only, no cancel.
         m.uc.mem_write(m.state+ACTIVE,bytes(8))
-        for _ in range(16): m.call("queue_touch",1,1,0)
-        m.call("render_step"); self.assertEqual(counts(),[32,2,2])
+        for _ in range(NORMAL_LIMIT+1): m.call("queue_touch",1,1,0)
+        m.call("render_step"); self.assertEqual(counts(),[2*NORMAL_LIMIT+2,2,2])
         # No drawable surface (scale 0): no pointer events at all, but a cancel still closes a gesture.
         feed(0); m.uc.mem_write(m.state+64,bytes(8)); feed(2,1); feed(3)
-        m.call("render_step"); self.assertEqual(counts(),[32,3,2])
+        m.call("render_step"); self.assertEqual(counts(),[2*NORMAL_LIMIT+2,3,2])
     def test_pointer_queue_overflow_rule_with_touch_events(self):
         """The same rule with --touch-events: every action queued, the reserved cancel is action 3."""
         from unicorn.arm64_const import UC_ARM64_REG_S0
@@ -659,9 +665,164 @@ ui_touch(x:I,y:I)=0
         m.uc.mem_write(m.state+8,struct.pack("<Q",0x55)); m.uc.mem_write(m.state+64,struct.pack("<QQQ",1,0,0))
         def feed(*acts): events.extend(acts); m.call("input_callback"); self.assertFalse(m.fault)
         counts=lambda: [m.get(i) for i in (10,11,12,13,3)]
-        feed(0,*[2]*20); self.assertEqual(m.word(LOST),1)      # down + 14 moves fit, then loss and one cancel
-        m.call("render_step"); self.assertEqual(counts(),[1,0,14,1,1]); self.assertEqual(m.word(LOST),0)
-        feed(1,0,1); m.call("render_step"); self.assertEqual(counts(),[2,1,14,1,1])   # stray up ignored
+        feed(0,*[2]*(NORMAL_LIMIT+5)); self.assertEqual(m.word(LOST),1)      # down + 14 moves fit, then loss and one cancel
+        m.call("render_step"); self.assertEqual(counts(),[1,0,NORMAL_LIMIT-1,1,1]); self.assertEqual(m.word(LOST),0)
+        feed(1,0,1); m.call("render_step"); self.assertEqual(counts(),[2,1,NORMAL_LIMIT-1,1,1])   # stray up ignored
+    def test_lifecycle_and_touch_order_on_worker(self):
+        src=("ui_init()=0\nui_frame()=native_set(9,native_get(9)+1)\n"
+             "ui_touch(x:I,y:I)=native_set(0,native_get(0)*10+1)\n"
+             "ui_cancel()=native_set(0,native_get(0)*10+3)\n"
+             "ui_lifecycle(e:I)=native_set(0,native_get(0)*10+e)\n")
+        for engine in (False,True):
+            with self.subTest(engine=engine):
+                m=Machine(src,engine=engine)
+                m.platform_stubs({"AChoreographer_getInstance":lambda *_:0x99,
+                    "AChoreographer_postFrameCallback":lambda *_:0})
+                m.call("queue_touch",10,20,0)
+                m.uc.mem_write(m.state+ACTIVE,struct.pack("<Q",1))
+                m.call("pause")
+                self.assertEqual(m.get(0),0)         # Android main never invokes the app
+                self.assertEqual(m.word(ACTIVE),0)
+                self.assertEqual(m.word(24),0)
+                m.call("drain_events")
+                self.assertEqual(m.get(0),132)       # tap, cancel, pause, in publication order
+                self.assertEqual(m.get(9),0)         # no frame needed while paused
+                m.call("resume"); m.call("drain_events")
+                self.assertEqual(m.get(0),1321)
+                self.assertEqual(m.word(24),1)
+                m.call("focus_changed",0,0); m.call("stop"); m.call("drain_events")
+                self.assertEqual(m.get(0),132147)
+
+    def test_pause_queue_input_and_surface_loss_cancel_once(self):
+        src=("ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+             "ui_cancel()=native_set(0,native_get(0)+1)\n"
+             "ui_lifecycle(e:I)=native_set(1,native_get(1)*10+e)\n")
+        for engine in (False,True):
+            for callback,args in (("pause",()),("focus_changed",(0,0xdead000000000000)),
+                                  ("input_destroyed",()),("window_destroyed",())):
+                with self.subTest(engine=engine,callback=callback):
+                    m=Machine(src,engine=engine)
+                    m.platform_stubs({"AInputQueue_detachLooper":lambda *_:0,
+                                      "ANativeWindow_release":lambda *_:0})
+                    m.uc.mem_write(m.state+ACTIVE,struct.pack("<Q",1))
+                    if callback=="input_destroyed": m.uc.mem_write(m.state+8,struct.pack("<Q",0x55))
+                    if callback=="window_destroyed": m.uc.mem_write(m.state,struct.pack("<Q",0x66))
+                    m.call(callback,*args); self.assertFalse(m.fault)
+                    m.call(callback,*args); m.call("drain_events")
+                    self.assertEqual(m.get(0),1)
+                    self.assertEqual(m.word(ACTIVE),0)
+                    if callback=="window_destroyed": self.assertEqual(m.word(64),0)
+
+    def test_reserved_lifecycle_capacity_and_explicit_exhaustion(self):
+        src=("ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=native_set(0,native_get(0)+1)\n"
+             "ui_cancel()=native_set(1,native_get(1)+1)\n"
+             "ui_lifecycle(e:I)=native_set(2,e)\nui_lost()=native_set(3,native_get(3)+1)\n")
+        m=Machine(src)
+        for _ in range(NORMAL_LIMIT): m.call("queue_touch",1,2,0)
+        m.uc.mem_write(m.state+ACTIVE,struct.pack("<Q",1))
+        m.call("pause"); self.assertFalse(m.fault)
+        m.call("drain_events")
+        self.assertEqual([m.get(i) for i in range(4)],[NORMAL_LIMIT,1,2,1])
+        self.assertEqual(m.word(HEAD),m.word(TAIL))
+        # Control-only exhaustion fails explicitly rather than overwriting queued events.
+        for _ in range(CAP): m.call("queue_event",4,1,0); self.assertFalse(m.fault)
+        before=m.word(HEAD); m.call("queue_event",4,2,0)
+        self.assertTrue(m.fault); self.assertEqual(m.word(HEAD),before)
+
+    def test_navigation_keys_normalization_opt_in_and_pressure(self):
+        src=("ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+             "ui_key(k:I,a:I,r:I,m:I)=(v=native_set(0,native_get(0)+1); "
+             "w=native_set(1,k); x=native_set(2,a); y=native_set(3,r); native_set(4,m))\n"
+             "ui_lost()=native_set(5,native_get(5)+1)\n")
+        for engine in (False,True):
+            with self.subTest(engine=engine):
+                m=Machine(src,engine=engine); events=[]; handled=[]
+                def get_event(q,out,*_):
+                    if not events: return 0xffffffff
+                    m.uc.mem_write(out,struct.pack("<Q",0x77)); return 0
+                m.platform_stubs({"AInputQueue_getEvent":get_event,"AInputQueue_preDispatchEvent":lambda *_:0,
+                    "AInputEvent_getType":lambda *_:1,"AKeyEvent_getAction":lambda *_:events[0][1],
+                    "AKeyEvent_getKeyCode":lambda *_:events[0][0],
+                    "AKeyEvent_getRepeatCount":lambda *_:events[0][2],
+                    "AKeyEvent_getMetaState":lambda *_:events[0][3],
+                    "AKeyEvent_getFlags":lambda *_:events[0][4],
+                    "AInputQueue_finishEvent":lambda q,e,h,*_: (handled.append(h),events.pop(0),0)[2]})
+                m.dirty_int=True
+                m.uc.mem_write(m.state+8,struct.pack("<Q",0x55))
+                def feed(key,action=0,repeat=0,meta=0,flags=0):
+                    events.append((key,action,repeat,meta,flags)); m.call("input_callback")
+                    self.assertFalse(m.fault)
+                for android,portable in KEYS.items():
+                    feed(android,1,7,1|2|4096|65536)
+                    self.assertEqual(handled[-1],1)
+                    m.call("drain_events")
+                    self.assertEqual([m.get(i) for i in (1,2,3,4)],[portable,1,7,15])
+                feed(66,1,flags=32); m.call("drain_events")
+                self.assertEqual(m.get(2),2)         # cancelled key never masquerades as activation
+                before=m.get(0); feed(24); feed(66,2)   # volume and ACTION_MULTIPLE remain with Android
+                m.call("drain_events")
+                self.assertEqual(handled[-2:],[0,0]); self.assertEqual(m.get(0),before)
+                for _ in range(NORMAL_LIMIT): feed(66)
+                feed(66); self.assertEqual(handled[-1],0)   # no silent successful admission
+                m.call("drain_events"); self.assertEqual(m.get(5),1)
+                self.assertEqual(m.get(0),before+NORMAL_LIMIT)
+                # Without an optional handler Back remains Android's default; no key getters called.
+                plain=Machine("ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n",engine=engine)
+                pending=[1]; defaults=[]
+                def take(q,out,*_):
+                    if not pending: return 0xffffffff
+                    plain.uc.mem_write(out,struct.pack("<Q",0x77)); return 0
+                plain.platform_stubs({"AInputQueue_getEvent":take,"AInputQueue_preDispatchEvent":lambda *_:0,
+                    "AInputEvent_getType":lambda *_:1,
+                    "AInputQueue_finishEvent":lambda q,e,h,*_: (defaults.append(h),pending.pop(),0)[2]})
+                plain.uc.mem_write(plain.state+8,struct.pack("<Q",0x55)); plain.call("input_callback")
+                self.assertEqual(defaults,[0])
+
+    def test_paused_worker_drains_and_wait_sequence_closes_wakeup_race(self):
+        src=("ui_init()=0\nui_frame()=native_set(9,99)\nui_touch(x:I,y:I)=0\n"
+             "ui_lifecycle(e:I)=native_set(0,e)\n")
+        for engine in (False,True):
+            with self.subTest(engine=engine):
+                m=Machine(src,engine=engine); waits=[]
+                def wait():
+                    expected=m.uc.reg_read(UC_ARM64_REG_X2); waits.append(expected)
+                    if len(waits)==1:
+                        # Independent producer: publication just before FUTEX_WAIT.
+                        # The kernel sees a changed sequence and returns EAGAIN instead of sleeping.
+                        self.assertEqual(expected,0)
+                        m.uc.mem_write(m.state+RING,struct.pack("<QQQ",4,2,0))
+                        m.uc.mem_write(m.state+HEAD,struct.pack("<Q",1))
+                        m.uc.mem_write(m.state+EVENT_WAKE,struct.pack("<Q",1))
+                        m.uc.reg_write(UC_ARM64_REG_X0,(1<<64)-11)
+                    else:
+                        self.assertEqual(expected,1)
+                        self.assertEqual(m.get(0),2)
+                        self.assertEqual(m.get(9),0)
+                        m.uc.emu_stop()
+                m.futex_wait=wait
+                m.uc.reg_write(UC_ARM64_REG_X28,m.word(GEN))
+                m.uc.reg_write(UC_ARM64_REG_SP,0x301f000)
+                m.uc.emu_start(BASE+m.c.labels["render_main"],0x4000000,count=1000000)
+                self.assertEqual(waits,[0,1])
+                self.assertEqual(m.word(HEAD),m.word(TAIL))
+
+    def test_lifecycle_acceptance_app_builds_natively(self):
+        src=(ROOT/"ui/apps/lifecycle/lifecycle.axc").read_text()
+        image=compile_source(src,engine=True)
+        self.assertTrue(image[:4]==bytes((127,69,76,70)))
+        import xml.etree.ElementTree as ET
+        doc=ET.fromstring(manifest(frozenset({">File"}),"nl.perry3d.axiom.lifecycle","Lifecycle",True))
+        activity=doc.find("application/activity")
+        self.assertEqual(activity.get("{http://schemas.android.com/apk/res/android}enableOnBackInvokedCallback"),"false")
+
+    def test_new_entry_arities_rejected(self):
+        base="ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n"
+        for extra in ("ui_lifecycle()=0\n","ui_key(k:I)=0\n",
+                      "ui_lifecycle(e:B)=0\n","ui_key(k:Text,a:I,r:I,m:I)=0\n"):
+            for engine in (False,True):
+                with self.subTest(extra=extra,engine=engine):
+                    with self.assertRaises((ValueError,CompileError)): compile_source(base+extra,engine=engine)
+
     def test_unsupported_features_reject(self):
         for text in ('ui_init() = "hello"\nui_frame() = 0\nui_touch(x:I,y:I) = 0',
                      'ui_init() = 0\nui_frame() = ui_frame()\nui_touch(x:I,y:I) = 0',

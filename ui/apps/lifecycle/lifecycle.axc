@@ -1,0 +1,17 @@
+# Android lifecycle/navigation acceptance app. Callbacks own the counters and persistence.
+# File 0: resumes, pauses, focus losses, key events, last key, last action, cancelled drags.
+# App slot 5 is reserved for frame timing; file word 5 reads our action from slot 7.
+save() = fold(0,0..6,(s,i) -> device_file_write(0,i,native_get(i ? 5 -> 7 | _ -> i)))
+inc(i:I) = native_set(i,native_get(i)+1)
+ui_init() = native_clear(4278190080)
+ui_frame() = native_fill(16,16,128,96,4278255360)
+ui_touch(x:I,y:I) = 0
+ui_cancel() = (a=inc(6); save())
+ui_lifecycle(e:I) =
+  a = e ? 1 -> inc(0) | 2 -> inc(1) | 4 -> inc(2) | _ -> 0;
+  save()
+ui_key(k:I,a:I,r:I,m:I) =
+  b = inc(3);
+  c = native_set(4,k);
+  d = native_set(7,a);
+  save()

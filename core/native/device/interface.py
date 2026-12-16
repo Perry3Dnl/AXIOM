@@ -43,3 +43,6 @@ SENSOR_KINDS=max(SENSORS)
 FILE_LIMIT=999999999     # file numbers 0..FILE_LIMIT
 WORD_LIMIT=1<<20         # word indexes 0..WORD_LIMIT-1 (8 MiB per file)
 SCREEN=("width","height","orientation","density","scale")   # orientation: 1 portrait, 2 landscape, 0 unknown
+
+# Shared optional UI callback arities; platform adapters supply these arguments.
+UI_OPTIONAL_ARITY={"ui_move":3,"ui_cancel":0,"ui_lost":0,"ui_lifecycle":1,"ui_key":4}

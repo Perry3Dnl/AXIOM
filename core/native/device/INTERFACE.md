@@ -78,15 +78,70 @@ arrives, the same codes become `!Unsupported`, `!Unavailable` and `!Deny`.
 
 ### Pointer input (shared rule, agreed on #15)
 
-The pointer queue holds `cap` events; normal events use at most `cap-1`, so one slot is always
-free for a cancel. On overflow the queued events are kept, `lost` is set, and a cancel is added
-only if a gesture is active; down, up and cancel are never dropped silently. A drain returns the
-events and `lost` and clears `lost`, after which a new down is accepted. With `scale` 0 (no
-drawable surface) presentation stops, no pointer events are delivered and state is kept.
-Android follows it: entries `ui_touch(x, y)` (up), optional `ui_cancel()` (a gesture was cancelled
-by the system or by an overflow) and optional `ui_lost()` (called once after a drain that found
-the loss flag), next to `ui_move(x, y, gesture)` for the newest position (moves are coalesced:
-only the newest position is delivered). Up, move and cancel of no active gesture are ignored.
+The platform queues touch actions, navigation keys and lifecycle notifications in publication
+order. Android uses 32 entries, with eight reserved for gesture cancellation and lifecycle.
+Normal input uses at most 24 entries. On touch overflow queued events are kept, `ui_lost()`
+is notified after draining, and a cancel closes the active gesture exactly once. New gestures
+wait until the loss is drained. A rejected key stays unhandled by the app so Android retains
+its default action; it also sets the loss flag. Applications must clear any held-key state
+on `ui_lost()`, pause or focus loss. Exhausting all reserved control capacity is an explicit
+platform resource fault, never silent overwrite.
+
+The optional entries below are admitted through the same shared checker as other definitions.
+Their effects are inferred normally; explicit contracts must include their effects. Their return
+values are ignored. They are serialized with `ui_frame` on the application worker, never called
+concurrently by the Android main looper. Existing apps may omit every optional entry.
+
+- `ui_touch(x:I,y:I)`: release, or `ui_touch(x:I,y:I,action:I)` with `--touch-events`
+  (0 down, 1 up, 2 move, 3 cancel).
+- `ui_cancel()`: cancellation in the two-argument touch profile.
+- `ui_lost()`: once after draining a queue that experienced input loss.
+- `ui_move(x:I,y:I,gesture:I)`: latest coalesced position in the two-argument profile.
+  As before, this latest position is delivered before queued discrete events; it is not an
+  event history. Only the three-argument touch profile queues individual moves.
+- `ui_lifecycle(event:I)`: 1 resumed, 2 paused, 3 focus gained, 4 focus lost,
+  5 drawable surface created, 6 drawable surface removed, 7 stopped.
+  Lifecycle notifications are delivered in observed platform order, even while paused.
+  Focus and activity state are independent; do not assume one implies the other.
+- `ui_key(key:I,action:I,repeat:I,modifiers:I)`: optional navigation keys, 0 down / 1 up / 2 cancelled.
+  Android flags a cancelled key explicitly; it must not activate a control.
+  Repeat is Android's nonnegative repeat count. Modifiers are a portable bit mask:
+  1 Shift, 2 Control, 4 Alt, 8 Meta. Defining this callback opts into the listed keys;
+  queued events are consumed, and its return value does not decide consumption.
+
+| Key | Identity |
+|---|---|
+| Back | 1 |
+| Enter | 2 |
+| Escape | 3 |
+| Left / right | 4 / 5 |
+| Up / down | 6 / 7 |
+| Tab | 8 |
+| Backspace | 9 |
+| Delete | 10 |
+| Space | 11 |
+
+Other keys, unknown event kinds and Android ACTION_MULTIPLE remain with Android. These are
+navigation events, not Unicode text input or IME composition. Apps without `ui_key` keep
+Android's default key handling. Android's generated manifest explicitly opts out of predictive
+Back for this key-based profile (target SDK 35); predictive Back integration is still pending.
+No Android 16/target-36 custom Back compatibility is claimed.
+
+Pause, focus loss, input-queue removal and surface removal cancel an active gesture before
+subsequent lifecycle notification. Later up/move events cannot activate the cancelled gesture.
+Surface removal clears the scale to zero; input remains unavailable until drawing establishes
+a new scale. Draining paused events does not draw frames. Wakeups use a sequence word so an
+event arriving immediately before the worker sleeps is not stranded until resume.
+
+These callbacks are asynchronous observations, not synchronous Android save-state hooks.
+There is no guaranteed final callback on process death or destruction; persist important state
+through the existing file capability before it becomes indispensable. Automatic process-death
+restoration, IME text entry and multi-touch remain unimplemented in this profile.
+
+Android API references:
+[NativeActivity callbacks](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks),
+[input](https://developer.android.com/ndk/reference/group/input),
+[Back migration](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture).
 
 ### Sensor kinds
 
@@ -176,7 +231,8 @@ GPS, permission prompts, Windows and Apple backends remain outside this first PR
 
 ## Planned
 
-- Haptics, sound out (Android AAudio), keys/back button, multi-touch.
+- Haptics, sound out (Android AAudio), Unicode/IME text entry, predictive Back, multi-touch
+  and automatic process-death restoration.
 
 ## Backends
 
