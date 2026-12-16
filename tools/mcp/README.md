@@ -16,7 +16,13 @@ sh tools/mcp/build.sh            # writes tools/mcp/build/axiom-mcp (and axs1 an
 claude mcp add axiom -- /path/to/axiom/tools/mcp/build/axiom-mcp /path/to/axiom
 ```
 
-On a machine that is not ARM64, put `qemu-aarch64` in front (`apt install qemu-user`):
+In this repository Claude Code finds the server by itself: `.mcp.json` names `tools/mcp/serve.sh`,
+which builds the server when it is missing or out of date (a few seconds) and starts it, under
+qemu-aarch64 on a machine that is not ARM64. `.claude/settings.json` enables it. For sessions that do
+not start in this folder, add it once for the user:
+`claude mcp add --scope user axiom -- sh /path/to/axiom/tools/mcp/serve.sh`.
+
+By hand: on a machine that is not ARM64, put `qemu-aarch64` in front (`apt install qemu-user`):
 `claude mcp add axiom -- qemu-aarch64 /path/to/axiom/tools/mcp/build/axiom-mcp /path/to/axiom`.
 The one argument is the repository root. Other clients: a stdio server with that command line.
 
