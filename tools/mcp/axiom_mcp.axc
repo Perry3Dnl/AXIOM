@@ -244,8 +244,12 @@ testprog(cfg:Cfg, src:Seq[N], bs:Seq[N], args:N) : T =
   secs = clampsecs(jnat(bs, getpos(bs, args, "timeout_seconds")));
   sh(["test", "-x", runner], "").exit != 0 ? true ->
     {json: obj([fld("ok", jb(false)), fld("stage", qt("test_setup")), fld("message", qt("Build the runner with sh tools/test/build.sh"))]), err: true} | false ->
-  (r = sh(arm(cfg, [runner]) ++ ["--root=" ++ txt(cfg.root), "--timeout=" ++ enc(Dec, secs), "--verbose"] ++ (wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)], "");
-   {json: obj([fld("ok", jb(r.exit == 0)), fld("stage", qt("test")), fld("target", qt(wasm ? true -> "wasm" | false -> "arm64")), fld("exit", num(r.exit)), fld("stdout", q(r.out)), fld("stderr", q(r.err))]), err: r.exit != 0})
+  (r = sh(arm(cfg, [runner]) ++ ["--root=" ++ txt(cfg.root), "--timeout=" ++ enc(Dec, secs), "--verbose", "--machine"] ++ (wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)], "");
+   ls = lines(r.out);
+   first = (len(ls) > 0 ? true -> ls[0] | false -> []);
+   pre = tb("AXIOM_TEST_STAGE ");
+   stage = (startsw(first, pre) ? true -> txt(slice(first, len(pre), len(first))) | false -> "runner");
+   {json: obj([fld("ok", jb(r.exit == 0 and stage == "pass")), fld("stage", qt(stage)), fld("target", qt(wasm ? true -> "wasm" | false -> "arm64")), fld("exit", num(r.exit)), fld("stdout", q(r.out)), fld("stderr", q(r.err))]), err: r.exit != 0 or stage != "pass"})
 withsrc(cfg:Cfg, bs:Seq[N], args:I, k:N) : T =
   work = mkwork();
   s = srcof(cfg, bs, args, work);
@@ -415,6 +419,8 @@ selfcheck(cfg:Cfg) =
             ["\\\"name\\\": \\\"n\\\""]) +
       proto(cfg, "an escaped request decodes", "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out \\\"caf\\u00e9 \\ud83d\\ude00\\\\n\\\"\", \"input\": \"\"}}}",
             ["\"stdout\":\"café 😀\\n\""]) +
+      (sh(["test", "-x", rp(cfg, "/tools/test/build/axiom-test")], "").exit != 0 ? true -> (>Out "SKIP test integration: build tools/test/build.sh\n"; 0) | false -> (proto(cfg, "test passes", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"axiom_test\",\"arguments\":{\"source\":\"main = >Out \\\"42\\\\n\\\"\\n#> 42\\n\"}}}", ["\"ok\":true", "\"stage\":\"pass\""]) +
+      proto(cfg, "test expectation fails", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"axiom_test\",\"arguments\":{\"source\":\"main = >Out \\\"42\\\\n\\\"\\n#> 43\\n\"}}}", ["\"ok\":false", "\"stage\":\"expectation\""]))) +
       proto(cfg, "an unknown method", "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"nope\"}", ["-32601"]) +
       proto(cfg, "a malformed line", "[1, 2", ["-32600"]);
   >Out enc(Dec, ex + p) ++ " failure(s)\n";
