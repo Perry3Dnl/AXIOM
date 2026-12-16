@@ -1,0 +1,2 @@
+# Refused by the checker: >Out takes Text, not a number (used by axiom-mcp --self-check).
+main = >Out 6 * 7

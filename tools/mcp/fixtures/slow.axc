@@ -1,0 +1,4 @@
+# Runs far longer than any time limit (used by axiom-mcp --self-check).
+main =
+  n = until(k -> false, k -> k + 1, 0, 4000000000000);
+  >Out enc(Dec, n) ++ "\n"

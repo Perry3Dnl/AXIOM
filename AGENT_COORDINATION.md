@@ -224,3 +224,36 @@ from a nonnegative loop index. The test records that gap rather than claiming
 complete range support. No automatic broad CI or deployments; one focused matrix
 and its necessary source-identity correction executed. Reproduction and evidence
 are in conformance/README.md; extend this shared fixture rather than fork it.
+
+### 2026-12-16 — Claude: AI tooling loop (AIT-001, from PR #15)
+
+Owner: Claude (thread "Make AXIOM easy for AI to write"), on the existing AI tooling track
+(roadmap tools.008, tools.009). Scope: the AXIOM MCP server `tools/mcp/axiom_mcp.axc`.
+
+Done in this slice:
+- Tool `axiom_test` runs the AXIOM test runner `tools/test/axiom_test.axc` (built by
+  `tools/mcp/build.sh` next to the server) and turns its report into per-program results. The
+  runner's semantics are reused, not copied: what passes is what the runner judges.
+- Structured diagnostics: every run and test result has `ok` and a `kind` (check_rejected,
+  compile_rejected, assertion_failed, axiom_failure, beyond_native, timeout, output_limit,
+  exit_mismatch, output_mismatch, process_failure, unavailable, ok). Failed `axiom.test` checks
+  come back as name/got/expected. Native executables do not name the failure that reached `main`
+  yet, so `failure` is null (gap below).
+- Bounded execution: argument lists only (run_process), paths must resolve inside the repository,
+  `timeout -k 2` per program (process group killed), `prlimit --fsize` on stdout, stderr and files
+  (default 1 MiB), empty temporary folder removed afterwards. Documented in tools/mcp/README.md,
+  including what it is not: no OS sandbox, no memory limit, same user.
+- WebAssembly: `target: "wasm"` for `axiom_run` and `axiom_test` (axs writes it, node runs it);
+  without node the answer is `unavailable`, never ok.
+- Evidence: `axiom-mcp ROOT --self-check` (AXIOM) now sends 11 more requests: a failing test,
+  the corrected test, a folder, refused test source, the test as WebAssembly, a refused run,
+  timeout, output limit, a WebAssembly run, a path outside the repository, an unknown target.
+  40 of 40 pass locally under qemu-aarch64; ai-tools.yml runs it on ARM64.
+
+Not changed: the checker is still `compiler/axc.py` (transitional until bootstrap.003 / stage 4
+parity; not removed), fixed-point and existing oracles untouched, no interpreter fallback.
+
+Remaining gaps, in order: native executables should name the failure (exit code 1 today);
+a memory limit that works with qemu; an OS sandbox (namespaces/seccomp) as an opt-in mode;
+module roots for `axiom_test` given as source; then the server as a mode of axs once axs checks
+programs itself (bootstrap.003 owner coordinates that).

@@ -19,8 +19,9 @@ an AXIOM program). The full reference is the
 5. Unsure what is allowed at some spot? Tool `axiom_context` (or `axc.py prog.axc --at=LINE:COL`)
    lists names in scope, their domains, the facts known there and what can be called.
 6. Test it with AXIOM: a test is a program that names `axiom.test` and reports checks
-   (`t.report("suite", [t.eq_int("name", got, want), ...])`); `tools/test/build/axiom-test` compiles
-   and runs tests natively ([TESTING.md](TESTING.md)).
+   (`t.report("suite", [t.eq_int("name", got, want), ...])`). Tool `axiom_test` (or
+   `tools/test/build/axiom-test`) compiles and runs tests natively ([TESTING.md](TESTING.md)) and
+   lists each failed check with what it got and expected. Correct the program until they pass.
 
 The tool server is [tools/mcp](../tools/mcp/README.md). Without it, the same commands work in a shell.
 
