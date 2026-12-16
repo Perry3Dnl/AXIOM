@@ -69,6 +69,8 @@ async function run() {
     line: lines(new TextEncoder().encode(input.value)),
     read: (path) => files.get(path) ?? null,
     save: (path, bytes) => { files.set(path, bytes); return true; },
+    // The page's files form one flat folder, ".".
+    list: (path) => path === '.' ? [...files.keys()].map((name) => ({ name: new TextEncoder().encode(name), dir: false })) : null,
   };
   const code = await runAxiom(module.bytes, (fd, chunk) => { out.textContent += decoder.decode(chunk, { stream: true }); }, io);
   const meaning = { 0: 'done', 1: 'an AXIOM failure', 3: 'beyond 63 bits or a full stack' }[code] ?? 'unknown';

@@ -6,8 +6,10 @@
 //   axiom.clock_us()                 monotonic microseconds (native_ms / native_us of UI apps)
 //   axiom.device(id, a, b, c)        a device_* call (core/native/device/INTERFACE.md); AXIOM has
 //                                    checked the arguments' ranges; i64 values are BigInts here
-//   axiom.input(kind, path, length)  byte count of the next input line (kind 0) or of the file at
-//                                    path (kind 1), -1 when there is none; the bytes wait for take
+//   axiom.input(kind, path, length)  byte count of the next input line (kind 0), of the file at
+//                                    path (kind 1) or of the folder listing at path (kind 2, as
+//                                    linux_dirent64 records, like getdents64 on Linux ARM64),
+//                                    -1 when there is none; the bytes wait for take
 //   axiom.take(address)              copy those bytes to the module's memory
 //   axiom.save(path, length, data, length)  write a whole file; 0 when written
 
@@ -28,9 +30,25 @@ export function noDevice(id, a, b) {
 }
 
 // Files and input lines: line() the next line's bytes without its newline or null at the end,
-// read(path) a file's bytes or null, save(path, bytes) true when written. Paths are UTF-8 text.
+// read(path) a file's bytes or null, save(path, bytes) true when written, list(path) a folder's
+// entries [{name: bytes, dir: true when a folder}] or null. Paths are UTF-8 text.
 // This one has none of them; run.mjs gives node's standard input and files.
-export const noFiles = { line: () => null, read: () => null, save: () => false };
+export const noFiles = { line: () => null, read: () => null, save: () => false, list: () => null };
+
+// Folder entries as linux_dirent64 records (inode and offset 0, record length, type 4 for a folder
+// or 8, the name, a NUL, padded to 8 bytes): the bytes the prelude of axs reads (docs/FILES.md).
+export function dirents(entries) {
+  const size = (e) => (19 + e.name.length + 1 + 7) & ~7;
+  const out = new Uint8Array(entries.reduce((n, e) => n + size(e), 0));
+  let at = 0;
+  for (const e of entries) {
+    const n = size(e);
+    out[at + 16] = n & 255; out[at + 17] = n >> 8; out[at + 18] = e.dir ? 4 : 8;
+    out.set(e.name, at + 19);
+    at += n;
+  }
+  return out;
+}
 
 // Lines of a whole input (bytes): each ends at a newline; a last line without one still counts.
 export function lines(bytes) {
@@ -59,7 +77,9 @@ export async function loadAxiom(bytes, write, device = noDevice, files = noFiles
       clock_us() { return Math.floor(performance.now() * 1000); },
       device(id, a, b, c) { return device(id, a, b, c); },
       input(kind, path, length) {
-        const got = kind === 0 ? files.line() : files.read(text.decode(at(path, length)));
+        const where = kind === 0 ? null : text.decode(at(path, length));
+        const listed = kind === 2 ? (files.list ?? noFiles.list)(where) : null;
+        const got = kind === 0 ? files.line() : kind === 1 ? files.read(where) : listed && dirents(listed);
         waiting = got ?? new Uint8Array(0);
         return got === null || got === undefined ? -1n : BigInt(got.length);
       },

@@ -37,6 +37,7 @@ line <r -1|0|1> <bytes if r = 1>             read_line: 1 line, 0 end of input, 
 secret <r> <bytes>  |  secret 1 * <length>   read_secret; the second form is redacted
 file <r -1|0|1> <path bytes> <content bytes> write_file: 1 ok, 0 I/O failure, -1 denied
 fread <r -1|0|1> <path bytes> <bytes if r = 1> read_file (@File[path]): the whole content; replay returns it and never reads the disk
+dlist <r -1|0|1> <path bytes> <names if r = 1> list_dir (@Dir[path]): each name ended by a NUL, folders with a final /, in the host's order; replay returns them and never reads the disk
 sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end

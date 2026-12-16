@@ -94,6 +94,7 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 83 | ISQRT | `rr` | arithmetic | provisional (claude/project-thread-ipvbil) | tested |
 | 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
 | 85 | APP | `ruL` | effect | provisional (claude/project-thread-ipvbil) | tested |
+| 86 | DLIST | `rr` | effect | provisional (claude/project-thread-ivxa04) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -232,10 +233,11 @@ See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, pr
 | `>Out` | `>Out text:Text : Unit` | !Io >Out |
 | `@File[path]` | `@File[path:Text] : Text` | !Deny !Io !Parse @File (one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)) |
 | `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
+| `@Dir[path]` | `@Dir[path:Text] : Seq[Text]` | !Deny !Io !Parse @File (the names in a folder, sorted by their UTF-8 bytes, folders ending in /, without . and .. (docs/FILES.md); !Io missing or not a folder, !Parse a name that is not UTF-8 (provisional opcode 86)) |
 | `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T` | !Parse (!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)) |
 
 ## Numbering digest
 
-`bbee364f81d6f033e732c485daab25c1a28b0b76e3e0c2de8af51b6766d61570`
+`9358bd62d42fb230ecb0c2251b8a99f5e726d9b6d754773e9fd8930804b6a50f`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

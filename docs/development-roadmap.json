@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
@@ -2489,10 +2489,15 @@
         {
           "id": "files.002",
           "title": "Directory operations",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Folder listing @Dir[path] (sorted UTF-8 names, folders with /, !Io/!Parse) on the engine (opcode 86), axs ARM64 executables (getdents64) and WebAssembly under node, compared case by case in test_axs.py, with record/replay. Creating, renaming and removing folders, and Windows listing, remain.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/core/native/self/test_axs.py",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+          ]
         },
         {
           "id": "files.003",
@@ -2521,10 +2526,15 @@
         {
           "id": "files.006",
           "title": "Atomic replacement",
-          "status": "planned",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Atomic replacement (path.tmp, fsync, rename; temporary file removed and old file kept on failure) on the engine console host, axs ARM64 executables and the node Wasm host; compared case by case in test_axs.py, including a folder check after each run. Numbered device files are covered separately.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/1e8b3880ae6412bf3142d65b8c7d1e3b9fb1631f/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/1e8b3880ae6412bf3142d65b8c7d1e3b9fb1631f/core/native/self/test_axs.py",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+          ]
         },
         {
           "id": "files.007",
@@ -2537,10 +2547,14 @@
         {
           "id": "files.008",
           "title": "Malformed input validation",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Strict UTF-8 reads (!Parse) and path validation (empty or NUL path is !Io, never another file) on engine, axs ARM64 and Wasm; axs NUL-path bug fixed. Structured formats (Json, AXIOM format) not yet covered.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/1e8b3880ae6412bf3142d65b8c7d1e3b9fb1631f/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+          ]
         },
         {
           "id": "files.009",

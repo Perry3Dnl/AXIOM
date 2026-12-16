@@ -105,6 +105,13 @@ mk(i:N) = {k: i, s: i * i, name: "n" ++ enc(Dec, i)}
 cls(t:Text) = t ? "a" -> 1 | "bb" -> 2 | _ -> 3
 '''
 
+# Files that must not exist after a targeted program ran (natively and as WebAssembly), and files
+# whose contents must be exactly these bytes.
+ABSENT = {'file-nul-path': ['a'], 'file-failed-replace': ['..tmp'], 'file-replace': ['keep.txt.tmp']}
+KEPT = {'file-failed-replace': {'keep.txt': b'old'}, 'file-replace': {'keep.txt': b'new'}}
+SCRATCH = ['out.txt', 'keep.txt', 'a', 'raw.bin']
+
+
 # (name, main body, expected native outcome: 0 ok, 1 failure, 3 beyond, 'reject', or None = as the
 # interpreter, stdin). Integers are 63-bit natively: -2^62 .. 2^62-1.
 TARGETED = [
@@ -144,6 +151,26 @@ TARGETED = [
     ('crlf-line', 'line = @In.line; >Out enc(Dec, len(enc(Utf8, line))) ++ "\\n"', 0, 'abc\r\nnext\n'),
     ('end-of-input', 'line = @In.line; >Out "never\\n"', 1),
     ('missing-file', '>Out "a\\n"; back = @File["missing.txt"]; >Out back', 1),
+    # Files (docs/FILES.md): a write replaces the whole file; a path that cannot name a file (empty,
+    # or with a NUL inside) is !Io and never means another file; a failed replacement leaves the old
+    # file as it was and no temporary file behind (ABSENT is checked after every run).
+    ('file-replace', '>File["keep.txt"] "older and longer"; >File["keep.txt"] "new"; >Out @File["keep.txt"] ++ "\\n"', 0),
+    ('file-nul-path', '>Out "a\\n"; p = dec(Utf8, [97 as U8, 0 as U8, 98 as U8]); >File[p] "x"; >Out "never\\n"', 1),
+    ('file-nul-read', '>File["a"] "x"; >Out "a\\n"; p = dec(Utf8, [97 as U8, 0 as U8, 98 as U8]); >Out @File[p]', 1),
+    ('file-empty-path', '>Out "a\\n"; >Out @File[""]', 1),
+    ('file-failed-replace', '>File["keep.txt"] "old"; >File["."] "x"; >Out "never\\n"', 1),
+    ('file-bad-utf8', '>File["raw.bin"] [104 as U8, 255 as U8]; >Out "a\\n"; >Out @File["raw.bin"]', 1),
+    # Folders (docs/FILES.md): @Dir lists names sorted by their bytes, folders with a final /; the
+    # folders are made by make_folders below.
+    ('dir-list', 'ns = @Dir["dirt"]; >Out enc(Dec, len(ns)) ++ " " ++ fold("", ns, (a, n) -> a ++ n ++ ",") ++ "\\n"', 0),
+    ('dir-empty', '>Out enc(Dec, len(@Dir["dirt/sub"])) ++ "\\n"', 0),
+    ('dir-many', 'ns = @Dir["many"]; >Out enc(Dec, len(ns)) ++ " " ++ fold("", ns, (a, n) -> a ++ n ++ ",") ++ "\\n"', 0),
+    ('dir-missing', '>Out "a\\n"; >Out enc(Dec, len(@Dir["nope"]))', 1),
+    ('dir-of-file', '>Out "a\\n"; >Out enc(Dec, len(@Dir["dirt/a"]))', 1),
+    ('dir-bad-name', '>Out "a\\n"; >Out enc(Dec, len(@Dir["badnames"]))', 1),
+    ('dir-nul-path', '>Out "a\\n"; p = dec(Utf8, [100 as U8, 0 as U8]); >Out enc(Dec, len(@Dir[p]))', 1),
+    # An empty text literal is its own empty text (axs once pointed it at the next literal's data).
+    ('empty-literal', '>Out ("" ++ "q") ++ "|" ++ fold("", ["x", "yy"], (a, n) -> a ++ n ++ ",") ++ "|" ++ enc(Dec, len("")) ++ "\\n"', 0),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
     ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
 ]
@@ -320,6 +347,39 @@ def main():
             w, wmsg = axs(web_axs, HERE / 'axs.axc', work / 'axs-web.wasm')
             check('axs as WebAssembly writes itself (fixed point)', w and (work / 'axs-web.wasm').read_bytes() == wasm_axs.read_bytes(), wmsg.strip())
 
+    def make_folders():
+        d = work / 'dirt'
+        for f in ('b', 'a', 'Ab', '\u00e9', 'a b', 'a.txt'):
+            (d / f).parent.mkdir(exist_ok=True)
+            (d / f).write_bytes(b'')
+        for f in ('sub', 'zz', 'A'):
+            (d / f).mkdir(exist_ok=True)
+        m = work / 'many'
+        m.mkdir(exist_ok=True)
+        for k in range(400):
+            (m / f'n{(k * 7919) % 400:03d}-{"x" * (k % 50)}').write_bytes(b'')
+        b = work / 'badnames'
+        b.mkdir(exist_ok=True)
+        (b / 'ok').write_bytes(b'')
+        try:
+            os.close(os.open(os.fsencode(str(b)) + b'/bad\xff', os.O_CREAT | os.O_WRONLY, 0o644))
+        except OSError as e:
+            print(f'SKIP dir-bad-name setup: {e}')
+
+    make_folders()
+
+    def scratch():
+        for f in SCRATCH:
+            (work / f).unlink(missing_ok=True)
+
+    def files_left(name, label):
+        left = [f for f in ABSENT.get(name, []) if (work / f).exists()]
+        wrong = [f for f, b in KEPT.get(name, {}).items() if not (work / f).exists() or (work / f).read_bytes() != b]
+        if name in ABSENT or name in KEPT:
+            check(f'{name} ({label} files)', not left and not wrong, f'left behind {left}, wrong contents {wrong}')
+        for f in ABSENT.get(name, []):
+            (work / f).unlink(missing_ok=True)
+
     def web(name, s, r, expect, stdin=b''):
         if not NODE:
             print(f'SKIP {name} (wasm): node not found')
@@ -337,9 +397,10 @@ def main():
         if expect == 'reject':
             check(f'{name} (wasm)', False, 'axs compiled a program the web target should refuse')
             return
-        (work / 'out.txt').unlink(missing_ok=True)
+        scratch()
         w = subprocess.run([NODE, str(WASM_RUN), str(wasm)], input=stdin, capture_output=True, timeout=600, cwd=work)
         good = judge(w.returncode, w.stdout, r, expect)
+        files_left(name, 'wasm')
         check(f'{name} (wasm)', good, f'wasm exit {w.returncode} stdout {w.stdout[:200]!r} stderr {w.stderr[-300:]!r}; '
                                       f'interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
 
@@ -351,8 +412,9 @@ def main():
         if not ok:
             check(name, False, f'interpreter compiler refused it: {err.strip()}')
             return 'error'
-        (work / 'out.txt').unlink(missing_ok=True)
+        scratch()
         r = subprocess.run([host, str(ref)], input=stdin, capture_output=True, timeout=600, cwd=work)
+        files_left(name, 'interpreter')
         elf = work / f'{name}.elf'
         built, msg = axs(engine_axs, s, elf)
         if native_axs:
@@ -367,10 +429,11 @@ def main():
             check(name, False, 'axs compiled a program it should refuse')
             return 'error'
         elf.chmod(0o755)
-        (work / 'out.txt').unlink(missing_ok=True)
+        scratch()
         n = subprocess.run(run + [str(elf)], input=stdin, capture_output=True, timeout=600, cwd=work)
         code = n.returncode
         good = judge(code, n.stdout, r, expect)
+        files_left(name, 'native')
         check(name, good, f'native exit {code} stdout {n.stdout[:200]!r}; interpreter exit {r.returncode} stdout {r.stdout[:200]!r}')
         web(name, s, r, WEB_EXPECT.get(name, expect), stdin)
         return code

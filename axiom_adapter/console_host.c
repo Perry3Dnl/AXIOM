@@ -415,6 +415,34 @@ static int read_file(void *context,const char *path,unsigned char **bytes,size_t
     if(bad || n>READ_FILE_LIMIT) { free(b); return 0; }   /* a directory reads as an error on Linux */
     *bytes=b; *length=n; return 1;
 }
+#ifndef _WIN32
+/* @Dir[path] (docs/FILES.md): every name but "." and "..", each ended by a NUL; a name ends in '/'
+   when the folder entry says it is a folder (d_type, as the native targets read it with getdents64;
+   a symlink to a folder is not followed). Denied (-1) for permission errors, else I/O failure (0). */
+#include <dirent.h>
+static int list_dir(void *context,const char *path,unsigned char **bytes,size_t *length) {
+    (void)context; *bytes=NULL; *length=0;
+    errno=0; DIR *d=opendir(path);
+    if(!d) return errno==EACCES||errno==EPERM ? -1 : 0;
+    size_t cap=4096,n=0; unsigned char *b=malloc(cap);
+    if(!b) { closedir(d); return 0; }
+    for(;;) {
+        errno=0; struct dirent *e=readdir(d);
+        if(!e) { if(errno) { free(b); closedir(d); return 0; } break; }
+        if(!strcmp(e->d_name,".") || !strcmp(e->d_name,"..")) continue;
+        size_t k=strlen(e->d_name), need=k+2;
+        if(n+need>cap) {
+            while(n+need>cap) cap*=2;
+            if(cap>READ_FILE_LIMIT) { free(b); closedir(d); return 0; }
+            unsigned char *m=realloc(b,cap); if(!m) { free(b); closedir(d); return 0; } b=m;
+        }
+        memcpy(b+n,e->d_name,k); n+=k;
+        if(e->d_type==DT_DIR) b[n++]='/';
+        b[n++]=0;
+    }
+    closedir(d); *bytes=b; *length=n; return 1;
+}
+#endif
 /* offers(): refine "callbacks present" with side-effect-free probes. */
 static int offers(void *context,unsigned service) {
     (void)context;
@@ -429,7 +457,7 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
     if(ax_web_configured()) {   /* AXIOM_NET: the person's allowlist for http and tcp (axiom_web.h) */
@@ -437,6 +465,9 @@ static AxHost console_host(void) {
         host.tcp_recv=ax_web_tcp_recv; host.tcp_close=ax_web_tcp_close;
     }
     if(ax_web_serve_configured()) { host.serve=ax_web_serve; host.answer=ax_web_answer; }   /* AXIOM_DHMP_SERVE */
+#ifndef _WIN32
+    host.list_dir=list_dir;
+#endif
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;
 #endif

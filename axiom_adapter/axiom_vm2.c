@@ -467,6 +467,13 @@ static SeqObj *text_from_utf8(const unsigned char *p, size_t n) {
     }
     return s;
 }
+/* @Dir names: ordered by their UTF-8 bytes, which is code point order; a prefix comes first. */
+typedef struct { const unsigned char *p; size_t n; } DirName;
+static int dir_name_cmp(const void *a, const void *b) {
+    const DirName *x=a, *y=b; size_t m = x->n<y->n ? x->n : y->n;
+    int c = m ? memcmp(x->p,y->p,m) : 0;
+    return c ? c : (x->n>y->n) - (x->n<y->n);
+}
 static bool utf8_ok(const unsigned char *p, size_t n) {
     size_t i=0;
     while (i<n) {
@@ -2071,6 +2078,33 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(bytes,bn); free(bytes);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 86: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @Dir[path] */
+            if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            char *cpath=malloc(pn+1); int r=-1;
+            if (!cpath) { free(path); x=oom(vm); goto out; }
+            if (pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
+                r = vm->host.list_dir ? vm->host.list_dir(vm->host.context,cpath,&bytes,&bn) : -1; }
+            else r=0;                                  /* empty path or NUL inside: cannot be a folder name */
+            free(cpath); free(path);
+            if (r!=1) { free(bytes); x=fail(vm,r<0?F_DENY:F_IO); goto out; }
+            /* The host answers names each ended by a NUL (folders with a final '/'), in any order. */
+            size_t count=0; for (size_t i=0;i<bn;i++) count += bytes[i]==0;
+            if (bn && bytes[bn-1]!=0) { free(bytes); x=fail(vm,F_IO); goto out; }
+            DirName *names=malloc((count?count:1)*sizeof *names);
+            if (!names) { free(bytes); x=oom(vm); goto out; }
+            for (size_t i=0,k=0;k<count;k++) { names[k].p=bytes+i; names[k].n=strlen((const char*)bytes+i); i+=names[k].n+1; }
+            for (size_t k=0;k<count;k++)
+                if (!utf8_ok(names[k].p,names[k].n)) { free(names); free(bytes); x=fail(vm,F_PARSE); goto out; }
+            qsort(names,count,sizeof *names,dir_name_cmp);
+            SeqObj *list=seq_new(count);
+            if (!list) { free(names); free(bytes); x=oom(vm); goto out; }
+            for (size_t k=0;k<count;k++) {
+                SeqObj *t=text_from_utf8(names[k].p,names[k].n);
+                if (!t) { release(seq_val(list)); free(names); free(bytes); x=oom(vm); goto out; }
+                list->items[list->n++]=seq_val(t);
+            }
+            free(names); free(bytes);
+            SET(d,seq_val(list)); break; }
         case 55: case 56: {
             uint64_t d=rd(&pc), pr=rd(&pc), ar=0; size_t port;
             if(op==55) ar=rd(&pc);
@@ -2606,7 +2640,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_SCR: present = h->screen_begin && h->screen_read; break;
     case AX_SERVICE_IN: present = h->read_line!=NULL; break;
     case AX_SERVICE_IN_SECRET: present = h->read_secret!=NULL; break;
-    case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL; break;
+    case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL || h->list_dir!=NULL; break;
     case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
     case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
     case AX_SERVICE_NET: present = h->http!=NULL || h->tcp_open!=NULL || h->serve!=NULL; break;
