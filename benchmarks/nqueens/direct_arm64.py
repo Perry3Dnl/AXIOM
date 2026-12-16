@@ -62,7 +62,7 @@ def main(argv):
                         got = (words[1] if name == 'C' else words[0]) if words else ''
                         assert result.returncode == 0 and got == str(KNOWN[n]), (n,name,result.stdout,result.stderr)
                         samples[name].append(elapsed)
-                print(json.dumps({'workload':'nqueens','n':n,'result':KNOWN[n],'method':'single thread eight-way symmetry; explicit exact corner-tail specialization','best_ms':{k:min(v) for k,v in samples.items()},'median_ms':{k:statistics.median(v) for k,v in samples.items()},'samples_ms':samples}),flush=True)
+                print(json.dumps({'workload':'nqueens','n':n,'result':KNOWN[n],'method':'single thread eight-way symmetry; explicit corner restriction phase separation','best_ms':{k:min(v) for k,v in samples.items()},'median_ms':{k:statistics.median(v) for k,v in samples.items()},'samples_ms':samples}),flush=True)
             return
         for solver, n in [(s, n) for s in ('mirror', 'sym') for n in sizes]:
             (root / 'p.axc').write_text(source + f'\nmain = >Out enc(Dec, nq{solver}({n}))\n', encoding='utf-8')
