@@ -2408,6 +2408,7 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             if (cx==X_BUDGET && vm->budget_owner==me) cx=fail(vm,F_BUDGET);
             if (cx!=X_OK) { x=cx; goto out; }
             SET(d,result); break; }
+        case 87: case 88: x=fail(vm,F_DENY); goto out;   /* run_process, program_args: native only (docs/PROCESSES.md); the engine starts no processes */
         default: x=bad_type(vm); goto out;
         }
     }

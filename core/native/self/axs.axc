@@ -284,7 +284,9 @@ prim(c, t:N) =
   w = word(c, t);
   w == bytes("__text") ? true -> {o: 1, n: 1} | false -> (w == bytes("__istext") ? true -> {o: 2, n: 1} | false ->
   (w == bytes("__wr") ? true -> {o: 3, n: 2} | false -> (w == bytes("__readfile") ? true -> {o: 4, n: 2} | false ->
-  (w == bytes("__writefile") ? true -> {o: 5, n: 3} | false -> (w == bytes("__readline") ? true -> {o: 6, n: 0} | false -> {o: 0, n: 0})))))
+  (w == bytes("__writefile") ? true -> {o: 5, n: 3} | false -> (w == bytes("__readline") ? true -> {o: 6, n: 0} | false ->
+  (w == bytes("__args") ? true -> {o: 7, n: 0} | false -> (w == bytes("__spawn") ? true -> {o: 8, n: 2} | false ->
+  (w == bytes("__close") ? true -> {o: 9, n: 1} | false -> {o: 0, n: 0}))))))))
 callop(c, f:N, k:N) : Op =
   b = builtin(c, f); pr = prim(c, f);
   b.o > 0 and b.n == k ? true -> op(b.o, 0, 0) | false ->
@@ -605,6 +607,17 @@ rt_dirlist(p) =
   [rt_utf8dec(n) | n <- rt_msort([n | n <- ns, n != [46, 47], n != [46, 46, 47]])]
 rt_filewrite(p, v) = (pb = rt_path(p); __writefile(pb, pb ++ [46, 116, 109, 112], rt_bytes(v)))
 rt_inline() = rt_utf8dec(__readline())
+program_args() = [rt_utf8dec(a) | a <- __args()]
+rt_cstr(t) = (b = rt_utf8enc(t); need len([x | x <- b, x == 0]) == 0 !Io; b ++ [0])
+rt_fdpath(fd) = rt_utf8enc(\"/proc/self/fd/\" ++ rt_encdec(fd))
+rt_wexit(st) = st % 128 == 0 ? true -> st // 256 % 256 | false -> 0 - st % 128
+run_process(path, args, input) =
+  pb = rt_path(path);
+  r = __spawn(pb ++ [0] ++ [x | a <- args, x <- rt_cstr(a)], rt_bytes(input));
+  out = __readfile(rt_fdpath(r[1]), 0);
+  err = __readfile(rt_fdpath(r[2]), 0);
+  c = __close(r[1]) + __close(r[2]);
+  {err: rt_utf8dec(err), exit: rt_wexit(r[0]) + c, out: rt_utf8dec(out)}
 "
 rtname(id:I) =
   id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
@@ -677,6 +690,7 @@ imm64(d:N, v:I) = [movz(d, band(v, 65535), 0), movk(d, band(shr(v, 16), 65535), 
 addi(d:N, n:N, i:I) = hx("91000000") + i * 1024 + n * 32 + d
 subi(d:N, n:N, i:I) = hx("D1000000") + i * 1024 + n * 32 + d
 cmpi(n:N, i:I) = hx("F1000000") + i * 1024 + n * 32 + 31
+cmni(n:N, i:I) = hx("B1000000") + i * 1024 + n * 32 + 31
 addr(d:N, n:N, m:N) = hx("8B000000") + m * 65536 + n * 32 + d
 addl3(d:N, n:N, m:N) = hx("8B000000") + m * 65536 + 3 * 1024 + n * 32 + d
 subr(d:N, n:N, m:N) = hx("CB000000") + m * 65536 + n * 32 + d
@@ -920,6 +934,47 @@ r_relframe() =
   [lab(2401), wd(cmpr(20, 21)), jbc(10, 2402), wd(ldrr(0, 27, 20)), jtbz(0, 0, 2403), jbl(500), lab(2403), wd(addi(20, 20, 1)), jb(2401), lab(2402)] ++
   [wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
 
+# args() -> the command-line arguments after the program's name, each as a sequence of byte values,
+# read from argv (NULL-terminated) at the stack pointer the program started with.
+r_args() =
+  [lab(2700)] ++ save3() ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++ W([movr(19, 0)] ++ imm64(9, argsat()) ++ [ldr(21, 9, 0), addi(21, 21, 16)]) ++
+  [lab(2701), wd(ldr(22, 21, 0)), jcbz(22, 2709)] ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300), wd(movr(20, 0))] ++
+  [lab(2702), wd(ldrb(1, 22, 0)), jcbz(1, 2703)] ++ W([lsli(1, 1, 1), movr(0, 20)]) ++ [jbl(700)] ++ W([movr(20, 0), addi(22, 22, 1)]) ++ [jb(2702)] ++
+  [lab(2703)] ++ W([movr(1, 20), movr(0, 19)]) ++ [jbl(700)] ++ W([movr(19, 0), addi(21, 21, 8)]) ++ [jb(2701)] ++
+  [lab(2709), wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
+# close(fd): close a descriptor spawn handed over; answers 0.
+r_close() = [lab(2800)] ++ W([asri(0, 0, 1), movz(8, 57, 0), svc(), movz(0, 0, 0), ret()])
+# spawn(strings, input) -> [wait status, out fd, err fd]. strings: the path, then argv, each ended by a
+# 0 byte. The program's stdin, stdout and stderr are anonymous memory files (memfd_create), so no
+# pipe can fill up and nothing is left on disk; the prelude reads the two outputs through
+# /proc/self/fd and closes them. A path that is not executable (faccessat X_OK) is !Io before
+# anything starts. The child gets this program's environment; if execve fails it exits 127.
+# Frame (sp): 0 strings raw, 8 argv, 16 input raw, 24 input count, 32/40/48 fds, 56 wait status.
+r_spawn() =
+  [lab(2900)] ++ save3() ++ W([movr(19, 0), movr(20, 1)]) ++ [jbl(2500)] ++ W([movr(21, 0), movr(22, 1), movr(0, 19)]) ++ [jbl(500)] ++
+  W([subi(31, 31, 64), str(21, 31, 0), str(31, 31, 56), addi(0, 22, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++
+  W([str(0, 31, 8), addi(2, 0, 31), addi(3, 21, 31), movz(4, 0, 0), movr(5, 3)]) ++
+  [lab(2901), wd(cmpr(4, 22)), jbc(10, 2902)] ++ W([addr(9, 3, 4), ldrb(6, 9, 0)]) ++ [jcbnz(6, 2903)] ++
+  W([str(5, 2, 0), addi(2, 2, 8), addi(5, 9, 1)]) ++ [lab(2903), wd(addi(4, 4, 1)), jb(2901), lab(2902)] ++ W([str(31, 2, 0)]) ++
+  W([movr(0, 20)]) ++ [jbl(2500)] ++ W([str(0, 31, 16), str(1, 31, 24), movr(0, 20)]) ++ [jbl(500)] ++
+  W([addi(19, 21, 31), addr(19, 19, 22)]) ++
+  [x | k <- 0..2, x <- W([movr(0, 19), movz(1, 0, 0), movz(8, 279, 0), svc()]) ++ [jtbnz(0, 63, 100), wd(str(0, 31, 32 + 8 * k))]] ++
+  W([ldr(1, 31, 16), addi(1, 1, 31), ldr(2, 31, 24)]) ++
+  [lab(2904), jcbz(2, 2905)] ++ W([ldr(0, 31, 32), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2904), lab(2905)] ++
+  W([ldr(0, 31, 32), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W(imm64(0, 0 - 100) ++ [ldr(1, 31, 0), addi(1, 1, 31), movz(2, 1, 0), movz(3, 0, 0), movz(8, 48, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W([movz(0, 17, 0), movz(1, 0, 0), movz(2, 0, 0), movz(3, 0, 0), movz(4, 0, 0), movz(8, 220, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 2950)] ++
+  [lab(2906)] ++ W([movr(21, 0), addi(1, 31, 56), movz(2, 0, 0), movz(3, 0, 0), movz(8, 260, 0), svc()]) ++ [jtbz(0, 63, 2907)] ++
+  W([cmni(0, 4)]) ++ [jbc(0, 2908), jb(100), lab(2908), wd(movr(0, 21)), jb(2906), lab(2907)] ++
+  W([ldr(0, 31, 32), movz(8, 57, 0), svc(), movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++
+  W([movr(19, 0), ldr(1, 31, 56), ubfx(1, 1, 0, 32), lsli(1, 1, 1)]) ++ [jbl(700)] ++
+  W([ldr(1, 31, 40), lsli(1, 1, 1)]) ++ [jbl(700)] ++ W([movr(19, 0), ldr(1, 31, 48), lsli(1, 1, 1)]) ++ [jbl(700)] ++
+  W([movr(19, 0), ldr(0, 31, 0)]) ++ [jbl(400)] ++ W([ldr(0, 31, 8)]) ++ [jbl(400)] ++ W([ldr(0, 31, 16)]) ++ [jbl(400)] ++
+  W([addi(31, 31, 64), movr(0, 19)]) ++ rest3() ++ [wd(ret())] ++
+  [lab(2950)] ++ [x | k <- 0..2, x <- W([ldr(0, 31, 32 + 8 * k), movz(1, k, 0), movz(2, 0, 0), movz(8, 24, 0), svc()])] ++
+  W([ldr(0, 31, 0), addi(0, 0, 31), ldr(1, 31, 8), addi(1, 1, 31)] ++ imm64(9, argsat()) ++
+    [ldr(9, 9, 0), ldr(10, 9, 0), addi(10, 10, 2), addl3(2, 9, 10), movz(8, 221, 0), svc(), movz(0, 127, 0), movz(8, 94, 0), svc()])
+
 # Fixed places: code from 0x400200; its data in the next page boundary of the file, mapped writable;
 # memory without file bytes at 0x10000000: free lists (4 KiB), the value stack (64 MiB, the last MiB
 # kept free so a function's temporaries always fit), the heap from 0x20000000 (1 GiB).
@@ -927,16 +982,18 @@ base() = hx("400000")
 codeoff() = 512
 bss() = hx("10000000")
 evalat() = hx("10001000")
+# The stack pointer the program started with (argc, argv, envp), kept after the free lists.
+argsat() = hx("10000800")
 evalend() = hx("14001000")
 heapat() = hx("20000000")
 heapend() = hx("60000000")
 start(mainlab:I) =
-  [lab(50)] ++ W([hx("910003FA"), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
+  [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
   imm64(24, heapat()) ++ imm64(23, heapend())) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
 runtime(nf:I, tab:I) =
   exits() ++ r_alloc() ++ r_free() ++ r_release() ++ r_push() ++ r_copy() ++ r_cat() ++ r_index() ++ r_len() ++ r_slice() ++
   r_setx() ++ r_eq() ++ r_eqrel() ++ r_get(nf, tab) ++ r_textk() ++ r_istext() ++ r_pack() ++ r_wr() ++ r_readfile() ++
-  r_writefile() ++ r_readline() ++ r_divmod() ++ r_relframe()
+  r_writefile() ++ r_readline() ++ r_divmod() ++ r_relframe() ++ r_args() ++ r_close() ++ r_spawn()
 
 # ============================================================== instructions -> assembly items
 # g: {lits: data offset of each instruction's text literal, rec: per instruction the shape (RECNEW) or
@@ -994,7 +1051,8 @@ emit(g, o, i:N) =
       | _ -> []
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
-  id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | _ -> [jbl(2200)]
+  id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | 6 -> [jbl(2200)]
+     | 7 -> [jbl(2700)] | 8 -> [jbl(2900)] | _ -> [jbl(2800)]
 
 # A text literal's code points, escapes decoded (the source is UTF-8; axs decodes it like the prelude).
 escv(b:N) : N = b == 110 ? true -> 10 | false -> (b == 116 ? true -> 9 | false -> b)
@@ -1501,6 +1559,8 @@ wimage(c, ds, code, mainlab:I, ri) =
   [b as U8 | b <- m]
 webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 3]
 
+isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
+
 # ============================================================== errors
 message(m:I) =
   m ? 1 -> "unexpected character" | 2 -> "expected an expression"
@@ -1518,7 +1578,8 @@ message(m:I) =
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "(no longer used)"
     | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
-    | 31 -> "a UI entry (ui_*) takes at most 3 parameters" | _ -> "error"
+    | 31 -> "a UI entry (ui_*) takes at most 3 parameters"
+    | 32 -> "run_process and program_args are compiled for Linux executables only" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
@@ -1534,7 +1595,7 @@ compile(bs:Seq[U8], wasm:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         (wasm ? true -> webrules(c, ds) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));

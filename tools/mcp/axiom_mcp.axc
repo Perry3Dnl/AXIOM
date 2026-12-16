@@ -1,0 +1,416 @@
+# The AXIOM tool server for AI models, written in AXIOM.
+#
+# An AI client starts this program and talks JSON-RPC to it over standard input and output, one
+# JSON message per line (the Model Context Protocol, stdio transport). The tools check AXIOM source
+# with the shared checker, compile it to native code and run it, answer what can be written at a
+# position, and name modules with their pinned header lines. The writing guide and its examples
+# are resources. Build and use: tools/mcp/README.md. Capabilities used: run_process and
+# program_args (docs/PROCESSES.md), @File, @Dir, @In.line, >Out, >File.
+#
+# Arguments: the repository root (absolute), then optionally --self-check.
+# Native only: a program is compiled by core/native/arm64/bytecode_native.py, or else by axs, the
+# compiler written in AXIOM; there is no interpreter fallback.
+#
+# Written for the subset axs compiles: values are bytes (Seq[N] of byte values), and every
+# reader here checks its bounds, because a failure that reaches main ends the server.
+
+# ============================================================== bytes
+tb(t:Text) = enc(Utf8, t)
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+isws(c:N) = c == 32 or c == 10 or c == 13 or c == 9
+isdigit(c:N) = c >= 48 and c <= 57
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+# The first position of p in bs at or after i, or len(bs).
+findat(bs:Seq[N], p:Seq[N], i:N) : N =
+  until(j -> j + len(p) > len(bs) or slice(bs, j, j + len(p)) == p, j -> j + 1, i, len(bs) + 1) + 0
+contains(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and findat(bs, p, 0) + len(p) <= len(bs)
+# The lines of bs (separated by byte 10), without their ends.
+nlpos(bs:Seq[N]) = [i | i <- 0..len(bs) - 1, bs[i] == 10]
+lines(bs:Seq[N]) =
+  ends = nlpos(bs) ++ [len(bs)];
+  starts = [0] ++ [e + 1 | e <- nlpos(bs)];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+trimend(bs:Seq[N]) =
+  ks = [i + 1 | i <- 0..len(bs) - 1, not isws(bs[i])];
+  slice(bs, 0, (len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1]))
+num(v:I) = tb(enc(Dec, v))
+dv(c:N) : N = c >= 48 and c <= 57 ? true -> c - 48 | false -> 0
+digitsval(bs:Seq[N]) : N = fold(0, bs, (a, c) -> a * 10 + dv(c))
+
+# ============================================================== reading JSON
+# Positions are byte indexes into one message. A value is never built as a tree: readers find the
+# position of a member and decode only what they need.
+skipws(bs:Seq[N], i:N) : N = until(j -> j >= len(bs) or not isws(bs[j]), j -> j + 1, i, len(bs) + 1) + 0
+# After a string starting at i (a quote): the position after its closing quote.
+strend(bs:Seq[N], i:N) : N =
+  r = until(s -> s.j >= len(bs) or (not s.e and bs[s.j] == 34), s -> {j: s.j + 1, e: not s.e and bs[s.j] == 92}, {j: i + 1, e: false}, len(bs) + 1);
+  r.j + 1
+# After an object or array starting at i: depth counting that skips strings.
+boxstep(bs:Seq[N], s:{j:N, d:I, q:B, e:B}) =
+  c = bs[s.j];
+  s.q ? true -> {j: s.j + 1, d: s.d, q: not (not s.e and c == 34), e: not s.e and c == 92}
+      | false -> {j: s.j + 1, d: s.d + (c == 123 or c == 91 ? true -> 1 | false -> (c == 125 or c == 93 ? true -> 0 - 1 | false -> 0)), q: c == 34, e: false}
+boxend(bs:Seq[N], i:N) : N =
+  until(s -> s.j >= len(bs) or (s.j > i and s.d == 0), s -> boxstep(bs, s), {j: i, d: 0, q: false, e: false}, len(bs) + 1).j + 0
+scalend(bs:Seq[N], i:N) : N =
+  until(j -> j >= len(bs) or isws(bs[j]) or bs[j] == 44 or bs[j] == 125 or bs[j] == 93, j -> j + 1, i, len(bs) + 1) + 0
+skipv(bs:Seq[N], i:N) : N =
+  c = at(bs, i);
+  c == 34 ? true -> strend(bs, i) | false -> (c == 123 or c == 91 ? true -> boxend(bs, i) | false -> scalend(bs, i))
+# One member of an object: key bytes (raw, between the quotes), value start and end, next position.
+Mem = {k:Seq[N], v:N, ve:N, nx:N, ok:B}
+member(bs:Seq[N], i:N) : Mem =
+  j = skipws(bs, i);
+  at(bs, j) != 34 ? true -> {k: [], v: 0, ve: 0, nx: len(bs), ok: false} | false ->
+  (ke = strend(bs, j); c = skipws(bs, ke); v = skipws(bs, c + 1); ve = skipv(bs, v);
+   n = skipws(bs, ve);
+   {k: slice(bs, j + 1, (ke >= 1 ? true -> ke - 1 | false -> 0)), v: v, ve: ve, nx: (at(bs, n) == 44 ? true -> n + 1 | false -> len(bs)), ok: at(bs, c) == 58 and ve <= len(bs)})
+# Every member of the object at i (members past a malformed one are not read).
+members(bs:Seq[N], i:N) : Seq[Mem] =
+  j = skipws(bs, i);
+  at(bs, j) != 123 or at(bs, skipws(bs, j + 1)) == 125 ? true -> [] | false ->
+  grow(ms -> mstop(bs, ms), ms -> mnext(bs, j, ms), [] : Seq[Mem], len(bs) + 1)
+mstop(bs:Seq[N], ms:Seq[Mem]) : B = len(ms) > 0 and (not ms[len(ms) - 1].ok or ms[len(ms) - 1].nx >= len(bs))
+mnext(bs:Seq[N], j:N, ms:Seq[Mem]) : Mem = member(bs, (len(ms) < 1 ? true -> j + 1 | false -> ms[len(ms) - 1].nx))
+# The value position of key in the object at i, or -1.
+getpos(bs:Seq[N], i:N, key:Text) : I =
+  k = tb(key);
+  ms = [m | m <- members(bs, i), m.ok, m.k == k];
+  len(ms) < 1 ? true -> 0 - 1 | false -> ms[0].v
+# Follow a path of keys from the object at i.
+path(bs:Seq[N], i:N, keys:Seq[Text]) : I =
+  fold(i, keys, (p, key) -> p < 0 ? true -> p | false -> getpos(bs, p as N, key))
+hexv(c:N) : N = c >= 48 and c <= 57 ? true -> c - 48 | false -> (c >= 97 and c <= 102 ? true -> c - 87 | false -> (c >= 65 and c <= 70 ? true -> c - 55 | false -> 0))
+hex4(bs:Seq[N], i:N) : N = ((hexv(at(bs, i)) * 16 + hexv(at(bs, i + 1))) * 16 + hexv(at(bs, i + 2))) * 16 + hexv(at(bs, i + 3))
+utf8of(c:N) =
+  c < 128 ? true -> [c] | false ->
+  (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->
+   (c < 65536 ? true -> [224 + c // 4096, 128 + c // 64 % 64, 128 + c % 64] | false ->
+    [240 + c // 262144, 128 + c // 4096 % 64, 128 + c // 64 % 64, 128 + c % 64]))
+escv(c:N) : N = c == 110 ? true -> 10 | false -> (c == 116 ? true -> 9 | false -> (c == 114 ? true -> 13 | false -> (c == 98 ? true -> 8 | false -> (c == 102 ? true -> 12 | false -> c))))
+# One step of decoding a string: a plain byte, a two-byte escape or a \u escape (a surrogate pair as one).
+strstep(bs:Seq[N], s:{j:N, out:Seq[N]}) =
+  c = bs[s.j];
+  c != 92 ? true -> {j: s.j + 1, out: s.out ++ [c]} | false ->
+  (e = at(bs, s.j + 1);
+   e != 117 ? true -> {j: s.j + 2, out: s.out ++ [escv(e)]} | false ->
+   (u = hex4(bs, s.j + 2);
+    u >= 55296 and u < 56320 and at(bs, s.j + 6) == 92 and at(bs, s.j + 7) == 117 ?
+      true -> {j: s.j + 12, out: s.out ++ utf8of((65536 + (u - 55296) * 1024 + hex4(bs, s.j + 8) - 56320) as N)}
+    | false -> {j: s.j + 6, out: s.out ++ utf8of(u)}))
+# The decoded bytes of the string at i ([] when i is not a string).
+jstr(bs:Seq[N], i:I) : Seq[N] =
+  i < 0 or at(bs, i as N) != 34 ? true -> [] | false ->
+  (e = strend(bs, i as N);
+   until(s -> s.j + 1 >= e or s.j >= len(bs), s -> strstep(bs, s), {j: (i as N) + 1, out: ([] : Seq[N])}, len(bs) + 1).out)
+jnat(bs:Seq[N], i:I) : N =
+  i < 0 ? true -> 0 | false -> digitsval([c | c <- slice(bs, i as N, scalend(bs, i as N)), isdigit(c)])
+jtrue(bs:Seq[N], i:I) = i >= 0 and slice(bs, i as N, scalend(bs, i as N)) == tb("true")
+raw(bs:Seq[N], i:I) : Seq[N] = i < 0 ? true -> [] | false -> slice(bs, i as N, skipv(bs, i as N))
+
+# ============================================================== writing JSON
+hexd(v:N) : N = v < 10 ? true -> 48 + v | false -> 87 + v
+esc1(c:N) =
+  c == 34 ? true -> [92, 34] | false -> (c == 92 ? true -> [92, 92] | false -> (c == 10 ? true -> [92, 110] | false ->
+  (c == 13 ? true -> [92, 114] | false -> (c == 9 ? true -> [92, 116] | false ->
+  (c < 32 ? true -> [92, 117, 48, 48, hexd(c // 16), hexd(c % 16)] | false -> [c])))))
+q(bs:Seq[N]) = [34] ++ [x | c <- bs, x <- esc1(c)] ++ [34]
+qt(t:Text) = q(tb(t))
+fld(k:Text, v:Seq[N]) = qt(k) ++ [58] ++ v
+obj(fs:Seq[Seq[N]]) = [123] ++ commas(fs) ++ [125]
+arr(vs:Seq[Seq[N]]) = [91] ++ commas(vs) ++ [93]
+commas(vs:Seq[Seq[N]]) = fold([] : Seq[N], [k | k <- 0..len(vs) - 1], (a, k) -> a ++ (k == 0 ? true -> [] | false -> [44]) ++ vs[k])
+jb(b:B) = b ? true -> tb("true") | false -> tb("false")
+
+# ============================================================== the toolchain
+Cfg = {root:Seq[N], qemu:B}
+P = {exit:I, out:Seq[N], err:Seq[N]}
+sh(args:Seq[Text], input:Text) : P =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: tb(r.out), err: tb(r.err)}
+mkwork() = trimend(sh(["mktemp", "-d"], "").out)
+rmwork(d:Seq[N]) = sh(["rm", "-rf", txt(d)], "").exit
+rp(cfg:Cfg, rel:Text) = txt(cfg.root ++ tb(rel))
+# The program: given source text is written to work/main.axc; a path must name an existing file.
+Src = {ok:B, path:Seq[N], why:Text}
+srcof(cfg:Cfg, bs:Seq[N], args:I, work:Seq[N]) : Src =
+  s = getpos(bs, (args < 0 ? true -> 0 | false -> args as N), "source");
+  p = jstr(bs, getpos(bs, (args < 0 ? true -> 0 | false -> args as N), "path"));
+  args < 0 ? true -> {ok: false, path: [], why: "give \"source\" (the program text) or \"path\" (a .axc file)"} | false ->
+  (s >= 0 ? true -> (f = work ++ tb("/main.axc"); >File[txt(f)] txt(jstr(bs, s)); {ok: true, path: f, why: ""}) | false ->
+   (len(p) < 1 ? true -> {ok: false, path: [], why: "give \"source\" (the program text) or \"path\" (a .axc file)"} | false ->
+    (full = (at(p, 0) == 47 ? true -> p | false -> cfg.root ++ [47] ++ p);
+     sh(["test", "-f", txt(full)], "").exit == 0 ? true -> {ok: true, path: full, why: ""} | false -> {ok: false, path: [], why: "no such file: " ++ txt(p)})))
+
+# Checker messages: "PATH: line L:C: message", "PATH: warning: ...", and continuation lines.
+Msg = {w:B, line:N, col:N, text:Seq[N]}
+lcpos(rest:Seq[N]) : Msg =
+  startsw(rest, tb("line ")) ?
+    true -> (c = findat(rest, [58], 5); sp = findat(rest, tb(": "), c);
+             {w: false, line: digitsval([x | x <- slice(rest, 5, c), isdigit(x)]), col: digitsval([x | x <- slice(rest, (c + 1 < len(rest) ? true -> c + 1 | false -> len(rest)), (sp < len(rest) ? true -> sp | false -> len(rest))), isdigit(x)]),
+              text: slice(rest, (sp + 2 <= len(rest) ? true -> sp + 2 | false -> len(rest)), len(rest))})
+  | false -> {w: false, line: 0, col: 0, text: rest}
+onemsg(pre:Seq[N], l:Seq[N]) : Msg =
+  rest = slice(l, len(pre), len(l));
+  startsw(rest, tb("warning: ")) ? true -> (m = lcpos(slice(rest, 9, len(rest))); {w: true, line: m.line, col: m.col, text: m.text}) | false -> lcpos(rest)
+msgstep(pre:Seq[N], ms:Seq[Msg], l:Seq[N]) : Seq[Msg] =
+  startsw(l, pre) ? true -> ms ++ [onemsg(pre, l)] | false ->
+  (len(ms) < 1 or len(l) < 1 ? true -> ms | false ->
+   (z = ms[len(ms) - 1]; slice(ms, 0, len(ms) - 1) ++ [{w: z.w, line: z.line, col: z.col, text: z.text ++ [10] ++ l}]))
+msgs(pre:Seq[N], err:Seq[N]) : Seq[Msg] = fold([] : Seq[Msg], lines(err), (ms, l) -> msgstep(pre, ms, l))
+msgjson(m:Msg) = obj((m.line > 0 ? true -> [fld("line", num(m.line)), fld("col", num(m.col))] | false -> []) ++ [fld("message", q(m.text))])
+
+# What usually fixes a checker or native-compiler message (docs/AI_GUIDE.md section 10).
+hinttable() = [
+  {p: "has no strictly decreasing N measure", h: "Every recursive call must make the same N parameter smaller, provably: match it, e.g. `n ? 0 -> base | m -> f(m - 1)`. For loops without such a measure use until(stop, step, start, max_steps)."},
+  {p: ">Out expects Text or Bytes", h: "Turn numbers into text with enc(Dec, n) and Booleans with enc(BoolText, b)."},
+  {p: "'+' expects numbers, got Text", h: "Join text with ++, not +."},
+  {p: "'++' joins sequences, got", h: "Both sides of ++ must be the same kind of sequence: convert numbers with enc(Dec, n)."},
+  {p: "and not proven >= 0", h: "An index or count must be N. Declare the parameter N, add `need i >= 0 !Range` first, or narrow with `i as N`."},
+  {p: "does not cover all values", h: "Add a final arm `| _ -> ...` (or both true and false for a B subject)."},
+  {p: "is not within the declared", h: "The inferred result is wider than the declaration. Subtraction gives I and products of I stay I: declare parameters N, widen the declared result, or narrow with `as N`."},
+  {p: "expected '=', found 'in'", h: "AXIOM has no for/while/if/let. Use a match, a comprehension, fold, until or scan; a binding is `x = e;`."},
+  {p: "unknown name 'comment'", h: "Comments start with #."},
+  {p: "the header does not match", h: "Copy the header lines exactly as the compiler prints them; get one with axiom_interface."},
+  {p: "defined twice", h: "The name clashes with another definition or a prelude capability (sum, mean, split, join, len): rename it."},
+  {p: "names a capability", h: "A local name may not equal a definition name: rename the local."},
+  {p: "does not accept B", h: "Write Booleans with enc(BoolText, b)."},
+  {p: "unexpected character \"'\"", h: "Text uses double quotes. Single quotes hold one character (Ch): 'a'."},
+  {p: "found '.'", h: "There are no decimal literals: write 7/2 (an exact rational)."},
+  {p: "rebuilds the indexed capability even", h: "Use even(n) instead of n % 2 == 0 (and not even(n) for odd)."},
+  {p: "unknown effect @Out", h: "Output is the effect >Out; reads are @In, @File, @Rnd."},
+  {p: "not native", h: "This feature has no native realization yet (see the guide, section 9): write it with features that have one."},
+  {p: "not compiled yet", h: "axs does not compile this form yet (see the guide, section 9)."}]
+hints(text:Seq[N]) = [q(tb(e.h)) | e <- hinttable(), contains(text, tb(e.p))]
+
+Chk = {ok:B, json:Seq[N], prog:Seq[N], warns:Seq[Seq[N]]}
+check(cfg:Cfg, src:Seq[N], work:Seq[N]) : Chk =
+  prog = work ++ tb("/program.axiom");
+  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "-o", txt(prog), "--annex"], "");
+  ms = msgs(src ++ tb(": "), r.err);
+  errs = [msgjson(m) | m <- ms, not m.w];
+  warns = [msgjson(m) | m <- ms, m.w];
+  e2 = (r.exit != 0 and len(errs) < 1 ? true -> [obj([fld("message", q(trimend(r.err ++ r.out)))])] | false -> errs);
+  {ok: r.exit == 0, prog: prog, warns: warns,
+   json: obj([fld("ok", jb(r.exit == 0)), fld("errors", arr(e2)), fld("warnings", arr(warns)), fld("hints", arr(hints(r.err)))])}
+
+# Native compilation: bytecode_native first, then axs (it reads the source and output paths as lines).
+Nat = {ok:B, backend:Text, refusals:Seq[Seq[N]], text:Seq[N]}
+arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+native(cfg:Cfg, src:Seq[N], prog:Seq[N], exe:Seq[N]) : Nat =
+  b = sh(["python3", rp(cfg, "/core/native/arm64/bytecode_native.py"), txt(prog), "-o", txt(exe)], "");
+  b.exit == 0 ? true -> {ok: true, backend: "bytecode_native", refusals: [], text: []} | false ->
+  (a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), txt(src) ++ "\n" ++ txt(exe) ++ "\n");
+   r1 = obj([fld("compiler", qt("bytecode_native")), fld("message", q(trimend(b.err)))]);
+   r2 = obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))]);
+   a.exit == 0 and sh(["chmod", "+x", txt(exe)], "").exit == 0 ? true -> {ok: true, backend: "axs", refusals: [r1], text: []}
+   | false -> {ok: false, backend: "", refusals: [r1, r2], text: b.err ++ a.out})
+
+meaning(e:I) : Text =
+  e == 0 ? true -> "success" | false -> (e == 1 ? true -> "an AXIOM failure reached main unhandled (a need, !Div0, !Oob, !Range, !Parse, !Io, !Empty, !Bound or a named failure)" | false ->
+  (e == 3 ? true -> "the exact result is beyond this native realization (beyond 63/64-bit integers, or the stack or memory is full)" | false ->
+  (e == 124 ? true -> "stopped at the time limit" | false -> "stopped by the system (signal or crash)")))
+
+# axiom_run: check, compile natively, run in an empty folder under a time limit.
+Run = {json:Seq[N], exit:I, out:Seq[N], backend:Text, warned:B}
+runprog(cfg:Cfg, src:Seq[N], work:Seq[N], input:Text, secs:N) : Run =
+  c = check(cfg, src, work);
+  not c.ok ? true -> {json: tail(c.json, [fld("stage", qt("check"))]), exit: 0 - 1, out: [], backend: "", warned: false} | false ->
+  (exe = work ++ tb("/program");
+   n = native(cfg, src, c.prog, exe);
+   not n.ok ? true -> {json: obj([fld("stage", qt("native")), fld("ok", jb(false)), fld("refusals", arr(n.refusals)), fld("warnings", arr(c.warns)),
+                                 fld("hints", arr(hints(n.text) ++ [qt("The checker accepted the program; only the native realization is missing. There is no interpreter to fall back to.")]))]),
+                       exit: 0 - 1, out: [], backend: "", warned: len(c.warns) > 0} | false ->
+   (rundir = work ++ tb("/run");
+    mk = sh(["mkdir", txt(rundir)], "");
+    r = sh(["sh", "-c", "cd \"$0\" && exec \"$@\"", txt(rundir), "timeout", enc(Dec, secs)] ++ arm(cfg, [txt(exe)]), input);
+    files = @Dir[txt(rundir)];
+    {json: obj([fld("stage", qt("run")), fld("ok", jb(r.exit == 0)), fld("backend", qt(n.backend)), fld("exit", num(r.exit + mk.exit)),
+                fld("meaning", qt(meaning(r.exit))), fld("stdout", q(r.out)), fld("stderr", q(r.err)), fld("warnings", arr(c.warns))] ++
+               (len(files) < 1 ? true -> [] | false -> [fld("files_written", arr([qt(f) | f <- files]))])),
+     exit: r.exit, out: r.out, backend: n.backend, warned: len(c.warns) > 0}))
+# An object with more members at its end.
+tail(o:Seq[N], fs:Seq[Seq[N]]) = slice(o, 0, (len(o) >= 1 ? true -> len(o) - 1 | false -> 0)) ++ [x | f <- fs, x <- [44] ++ f] ++ [125]
+
+# ============================================================== tools
+T = {json:Seq[N], err:B}
+withsrc(cfg:Cfg, bs:Seq[N], args:I, k:N) : T =
+  work = mkwork();
+  s = srcof(cfg, bs, args, work);
+  out = (not s.ok ? true -> {json: obj([fld("error", qt(s.why))]), err: true} | false ->
+         (k ? 0 -> {json: check(cfg, s.path, work).json, err: false}
+            | 1 -> {json: runprog(cfg, s.path, work, txt(jstr(bs, getpos(bs, args as N, "input"))), clampsecs(jnat(bs, getpos(bs, args as N, "timeout_seconds")))).json, err: false}
+            | _ -> context(cfg, bs, args as N, s.path)));
+  rmwork(work) == 0 or true ? true -> out | false -> out
+clampsecs(n:N) : N = n == 0 ? true -> 10 | false -> (n > 120 ? true -> 120 | false -> n)
+context(cfg:Cfg, bs:Seq[N], args:N, src:Seq[N]) : T =
+  l = jnat(bs, getpos(bs, args, "line")); c = jnat(bs, getpos(bs, args, "col"));
+  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "--at=" ++ enc(Dec, l) ++ ":" ++ enc(Dec, c)], "");
+  r.exit == 2 or at(r.out, skipws(r.out, 0)) != 123 ? true -> {json: obj([fld("error", q(trimend(r.err)))]), err: true} | false ->
+  (full = jtrue(bs, getpos(bs, args, "include_catalog"));
+   keep = [m | m <- members(r.out, 0), m.ok];
+   {json: obj([qt(txt(m.k)) ++ [58] ++ (full or not (m.k == tb("builtins") or m.k == tb("app_calls") or m.k == tb("forms")) ? true -> slice(r.out, m.v, m.ve)
+                 | false -> qt("left out: call again with include_catalog true")) | m <- keep]), err: false})
+modules(cfg:Cfg) : T =
+  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), "--modules"], "");
+  {json: obj([fld("modules", arr([obj([fld("name", q(slice(l, 0, findat(l, [32], 0))))]) | l <- lines(r.out), len(l) > 0])),
+              fld("next", qt("axiom_interface with a name gives its exports and the exact header line"))]), err: false}
+okname(n:Seq[N]) = len(n) > 0 and len([c | c <- n, not ((c >= 97 and c <= 122) or isdigit(c) or c == 95 or c == 46)]) == 0
+interface(cfg:Cfg, name:Seq[N]) : T =
+  not okname(name) ? true -> {json: obj([fld("error", qt("name must be a module or namespace full name, like axiom.stats"))]), err: true} | false ->
+  (r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), "--interface", txt(name)], "");
+   r.exit == 0 ? true -> {json: obj([fld("interface", q(trimend(r.out)))]), err: false} | false -> {json: obj([fld("error", q(trimend(r.out ++ r.err)))]), err: true})
+guide(cfg:Cfg) = tb(@File[rp(cfg, "/docs/AI_GUIDE.md")])
+exnames(cfg:Cfg) = [n | n <- @Dir[rp(cfg, "/docs/ai/examples")], endsw(tb(n), tb(".axc"))]
+exsrc(cfg:Cfg, n:Text) = tb(@File[rp(cfg, "/docs/ai/examples/" ++ n)])
+stem(n:Text) = (b = tb(n); slice(b, 0, (len(b) >= 4 ? true -> len(b) - 4 | false -> 0)))
+examples(cfg:Cfg) : T =
+  {json: obj([fld("examples", arr([obj([fld("name", q(stem(n))), fld("source", q(exsrc(cfg, n)))]) | n <- exnames(cfg)])),
+              fld("format", qt("lines \"#> text\" are the expected output, \"#< text\" input lines, \"#exit N\" the exit code"))]), err: false}
+
+calltool(cfg:Cfg, bs:Seq[N], name:Seq[N], args:I) : T =
+  a = (args < 0 ? true -> 0 | false -> args as N);
+  name == tb("axiom_check") ? true -> withsrc(cfg, bs, args, 0) | false ->
+  (name == tb("axiom_run") ? true -> withsrc(cfg, bs, args, 1) | false ->
+  (name == tb("axiom_context") ? true -> withsrc(cfg, bs, args, 2) | false ->
+  (name == tb("axiom_modules") ? true -> modules(cfg) | false ->
+  (name == tb("axiom_interface") ? true -> interface(cfg, jstr(bs, getpos(bs, a, "name"))) | false ->
+  (name == tb("axiom_guide") ? true -> {json: obj([fld("guide", q(guide(cfg)))]), err: false} | false ->
+  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true}))))))
+
+srcprops() = "\"source\": {\"type\": \"string\", \"description\": \"AXIOM program text (.axc notation)\"}, \"path\": {\"type\": \"string\", \"description\": \"or: a .axc file, relative to the repository root or absolute\"}"
+toollist() = "[
+ {\"name\": \"axiom_check\", \"description\": \"Check AXIOM source with the shared checker (domains, failures, effects, linear facts, recursion measures, match coverage, module pins). Returns ok, errors with line and column, warnings, and hints for the usual fix.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ "}}},
+ {\"name\": \"axiom_run\", \"description\": \"Check, compile to native ARM64 code and run an AXIOM program. Returns stdout, stderr, the exit code and its meaning, and which native compiler built it. No interpreter fallback: a program the native compilers cannot realize is reported with their reasons. The program runs in an empty temporary folder; files it writes there are listed and then removed.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"input\": {\"type\": \"string\", \"description\": \"text given to the program as its input (lines for @In.line)\"}, \"timeout_seconds\": {\"type\": \"integer\", \"description\": \"run time limit, default 10, at most 120\"}}}},
+ {\"name\": \"axiom_context\", \"description\": \"What can be written at a position (line and col from 1): names in scope with their domains, linear facts known there, callable definitions with failures and effects, and checks the checker could not prove. Works on programs that do not compile yet.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"line\": {\"type\": \"integer\", \"minimum\": 1}, \"col\": {\"type\": \"integer\", \"minimum\": 1}, \"include_catalog\": {\"type\": \"boolean\", \"description\": \"also list every builtin, app call and form (large)\"}}, \"required\": [\"line\", \"col\"]}},
+ {\"name\": \"axiom_modules\", \"description\": \"List every module that can be used (full names such as axiom.stats).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
+ {\"name\": \"axiom_interface\", \"description\": \"Exports of a module (or a whole namespace) with their checked signatures, preconditions and the exact pinned header line to put at the top of a program, e.g. stats => axiom.stats#45fc4585c10e206f.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"description\": \"full name, e.g. axiom.stats\"}}, \"required\": [\"name\"]}},
+ {\"name\": \"axiom_guide\", \"description\": \"The compact AXIOM writing guide for models (same as resource axiom://guide).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
+ {\"name\": \"axiom_examples\", \"description\": \"Small AXIOM programs with their expected output, each checked by running it natively.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}]"
+instructions() = "Tools for writing AXIOM (EXONOMS) programs. Read the resource axiom://guide first: it is short and lists the syntax, the rules the checker enforces and the common errors with their fixes. Then write a program, call axiom_check until it passes, and axiom_run to see its output. Programs run as native code only; when a feature has no native realization yet, axiom_run says so, and the program has to be written with features that do. Use axiom_interface to get the exact pinned header line for a module."
+
+# Resources: the guide, the manual, the native gaps and every example.
+Res = {uri:Text, name:Text, file:Text, mime:Text}
+resources(cfg:Cfg) : Seq[Res] =
+  [{uri: "axiom://guide", name: "AXIOM writing guide for models", file: "/docs/AI_GUIDE.md", mime: "text/markdown"},
+   {uri: "axiom://manual", name: "AXIOM language manual (full reference)", file: "/docs/AXIOM_Language_Manual_v0_5.md", mime: "text/markdown"},
+   {uri: "axiom://native-gaps", name: "What native code does not cover yet", file: "/core/native/NATIVE_GAPS.md", mime: "text/markdown"}] ++
+  [{uri: "axiom://examples/" ++ txt(stem(n)), name: "Example " ++ txt(stem(n)), file: "/docs/ai/examples/" ++ n, mime: "text/plain"} | n <- exnames(cfg)]
+
+# ============================================================== protocol
+modern() = "\"2026-07-28\""
+versions() = "[\"2026-07-28\", \"2025-11-25\", \"2025-06-18\", \"2025-03-26\", \"2024-11-05\"]"
+known(v:Seq[N]) = v == tb("2026-07-28") or v == tb("2025-11-25") or v == tb("2025-06-18") or v == tb("2025-03-26") or v == tb("2024-11-05")
+info() = "{\"name\": \"axiom-tools\", \"version\": \"0.2.0\"}"
+cache() = ", \"ttlMs\": 60000, \"cacheScope\": \"private\""
+# A result: resultType and the server's identity are added to every one.
+done(body:Text) = "{" ++ body ++ ", \"resultType\": \"complete\", \"_meta\": {\"io.modelcontextprotocol/serverInfo\": " ++ info() ++ "}}"
+answer(id:Seq[N], result:Seq[N]) = tb("{\"jsonrpc\": \"2.0\", \"id\": ") ++ id ++ tb(", \"result\": ") ++ result ++ [125]
+failure(id:Seq[N], code:I, message:Text, data:Seq[N]) =
+  tb("{\"jsonrpc\": \"2.0\", \"id\": ") ++ (len(id) < 1 ? true -> tb("null") | false -> id) ++ tb(", \"error\": {\"code\": " ++ enc(Dec, code) ++ ", \"message\": ") ++ qt(message) ++
+  (len(data) < 1 ? true -> [] | false -> tb(", \"data\": ") ++ data) ++ [125, 125]
+# One message in, its answer out ([] for a notification).
+handle(cfg:Cfg, bs:Seq[N]) : Seq[N] =
+  s = skipws(bs, 0);
+  m = jstr(bs, getpos(bs, s, "method"));
+  idp = getpos(bs, s, "id");
+  id = raw(bs, idp);
+  pp = getpos(bs, s, "params");
+  ver = jstr(bs, path(bs, s, ["params", "_meta", "io.modelcontextprotocol/protocolVersion"]));
+  at(bs, s) != 123 or len(m) < 1 ? true -> failure(id, 0 - 32600, "Invalid Request", []) | false ->
+  (idp < 0 ? true -> [] | false ->
+  (m == tb("initialize") ? true ->
+     (asked = jstr(bs, path(bs, s, ["params", "protocolVersion"]));
+      answer(id, tb("{\"protocolVersion\": ") ++ q(known(asked) and asked != tb("2026-07-28") ? true -> asked | false -> tb("2025-11-25")) ++
+             tb(", \"capabilities\": {\"tools\": {}, \"resources\": {}}, \"serverInfo\": " ++ info() ++ ", \"instructions\": ") ++ qt(instructions()) ++ [125]))
+   | false ->
+  (m == tb("server/discover") ? true ->
+     answer(id, tb(done("\"supportedVersions\": " ++ versions() ++ ", \"capabilities\": {\"tools\": {}, \"resources\": {}}, \"instructions\": " ++ txt(qt(instructions())) ++ cache())))
+   | false ->
+  (len(ver) > 0 and not known(ver) ? true -> failure(id, 0 - 32022, "Unsupported protocol version", tb("{\"supported\": " ++ versions() ++ ", \"requested\": ") ++ q(ver) ++ [125])
+   | false -> dispatch(cfg, bs, s, m, id, pp)))))
+dispatch(cfg:Cfg, bs:Seq[N], s:N, m:Seq[N], id:Seq[N], pp:I) : Seq[N] =
+  m == tb("ping") ? true -> answer(id, tb("{}")) | false ->
+  (m == tb("tools/list") ? true -> answer(id, tb(done("\"tools\": " ++ toollist() ++ cache()))) | false ->
+  (m == tb("tools/call") ? true ->
+     (name = jstr(bs, path(bs, s, ["params", "name"]));
+      t = calltool(cfg, bs, name, path(bs, s, ["params", "arguments"]));
+      len(t.json) == 0 ? true -> failure(id, 0 - 32602, "unknown tool: " ++ txt(name), []) | false ->
+      answer(id, tb("{\"content\": [{\"type\": \"text\", \"text\": ") ++ q(t.json) ++ tb("}], \"structuredContent\": ") ++ t.json ++
+                 tb(", \"isError\": ") ++ jb(t.err) ++ tb(", \"resultType\": \"complete\", \"_meta\": {\"io.modelcontextprotocol/serverInfo\": " ++ info() ++ "}}")))
+   | false ->
+  (m == tb("resources/list") ? true ->
+     answer(id, tb("{\"resources\": ") ++ arr([obj([fld("uri", qt(r.uri)), fld("name", qt(r.name)), fld("mimeType", qt(r.mime))]) | r <- resources(cfg)]) ++
+                tb(cache() ++ ", \"resultType\": \"complete\"}"))
+   | false ->
+  (m == tb("resources/read") ? true ->
+     (uri = jstr(bs, path(bs, s, ["params", "uri"]));
+      hit = [r | r <- resources(cfg), tb(r.uri) == uri];
+      len(hit) < 1 ? true -> failure(id, 0 - 32602, "resource not found: " ++ txt(uri), []) | false ->
+      answer(id, tb("{\"contents\": [") ++ obj([fld("uri", qt(hit[0].uri)), fld("mimeType", qt(hit[0].mime)), fld("text", q(tb(@File[rp(cfg, hit[0].file)])))]) ++
+                 tb("]" ++ cache() ++ ", \"resultType\": \"complete\"}")))
+   | false -> failure(id, 0 - 32601, "method not found: " ++ txt(m), [])))))
+
+# ============================================================== serving and the self-check
+# One message per line: line breaks inside strings are escaped, so any left are layout (toollist).
+oneline(a:Seq[N]) = [c | c <- a, c != 10]
+serve(cfg:Cfg) =
+  n = until(k -> false, k -> (l = tb(@In.line); a = handle(cfg, l); len(a) < 1 ? true -> k + 1 | false -> (>Out u8s(oneline(a) ++ [10]); k + 1)), 0, 1000000000000);
+  n
+# An example's expectation: "#> " output lines, "#< " input lines, "#exit N".
+Ex = {input:Text, stdout:Seq[N], exit:I}
+expect(src:Seq[N]) : Ex =
+  ls = lines(src);
+  ex = [l | l <- ls, startsw(l, tb("#exit "))];
+  {input: txt([x | l <- ls, startsw(l, tb("#< ")), x <- slice(l, 3, len(l)) ++ [10]]),
+   stdout: [x | l <- ls, startsw(l, tb("#> ")) or l == tb("#>"), x <- slice(l, (len(l) >= 3 ? true -> 3 | false -> len(l)), len(l)) ++ [10]],
+   exit: (len(ex) < 1 ? true -> 0 | false -> digitsval(slice(ex[0], 6, len(ex[0]))))}
+onecheck(cfg:Cfg, n:Text) =
+  e = expect(exsrc(cfg, n));
+  work = mkwork();
+  r = runprog(cfg, tb(rp(cfg, "/docs/ai/examples/" ++ n)), work, e.input, 60);
+  good = r.exit == e.exit and r.out == e.stdout and not r.warned;
+  >Out (good ? true -> "PASS" | false -> "FAIL") ++ " example " ++ txt(stem(n)) ++ " (" ++ r.backend ++ ")\n" ++ (good ? true -> "" | false -> txt(r.json) ++ "\n");
+  rmwork(work) + (good ? true -> 0 | false -> 1)
+proto(cfg:Cfg, label:Text, req:Text, want:Seq[Text]) =
+  a = oneline(handle(cfg, tb(req)));
+  good = len([w | w <- want, not contains(a, tb(w))]) == 0;
+  >Out (good ? true -> "PASS" | false -> "FAIL") ++ " protocol " ++ label ++ "\n" ++ (good ? true -> "" | false -> txt(a) ++ "\n");
+  good ? true -> 0 | false -> 1
+selfcheck(cfg:Cfg) =
+  ex = fold(0, exnames(cfg), (f, n) -> f + onecheck(cfg, n));
+  m = "\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\"}";
+  p = proto(cfg, "discover lists 2026-07-28", "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"server/discover\", \"params\": {" ++ m ++ "}}", ["\"2026-07-28\"", "\"id\": 1,", "resultType"]) +
+      proto(cfg, "tools/list names every tool", "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\", \"params\": {" ++ m ++ "}}",
+            ["axiom_check", "axiom_run", "axiom_context", "axiom_modules", "axiom_interface", "axiom_guide", "axiom_examples"]) +
+      proto(cfg, "check reports the error and a hint", "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_check\", \"arguments\": {\"source\": \"main = >Out 5\\n\"}}}",
+            ["\"ok\":false", "\"line\":1", "enc(Dec, n)", "\"isError\": false"]) +
+      proto(cfg, "run prints 42 natively", "{\"jsonrpc\": \"2.0\", \"id\": \"r4\", \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out enc(Dec, 6 * 7) ++ \\\"\\\\n\\\"\\n\"}}}",
+            ["\"stdout\":\"42\\n\"", "\"exit\":0", "\"id\": \"r4\""]) +
+      proto(cfg, "interface gives the pinned header", "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_interface\", \"arguments\": {\"name\": \"axiom.stats\"}}}",
+            ["stats => axiom.stats#"]) +
+      proto(cfg, "unsupported version is refused", "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/list\", \"params\": {\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"1900-01-01\"}}}",
+            ["-32022", "\"requested\": \"1900-01-01\""]) +
+      proto(cfg, "initialize negotiates 2025-06-18", "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}}}",
+            ["\"protocolVersion\": \"2025-06-18\"", "serverInfo"]) +
+      proto(cfg, "a notification gets no answer", "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}", []) +
+      (len(handle(cfg, tb("{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}"))) == 0 ? true -> 0 | false -> 1) +
+      proto(cfg, "guide resource", "{\"jsonrpc\": \"2.0\", \"id\": 8, \"method\": \"resources/read\", \"params\": {\"uri\": \"axiom://guide\"}}", ["# Writing AXIOM"]) +
+      proto(cfg, "context names the parameter", "{\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_context\", \"arguments\": {\"source\": \"f(n:N) = n + 1\\nmain = >Out enc(Dec, f(2))\\n\", \"line\": 1, \"col\": 10}}}",
+            ["\\\"name\\\": \\\"n\\\""]) +
+      proto(cfg, "an escaped request decodes", "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out \\\"caf\\u00e9 \\ud83d\\ude00\\\\n\\\"\", \"input\": \"\"}}}",
+            ["\"stdout\":\"café 😀\\n\""]) +
+      proto(cfg, "an unknown method", "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"nope\"}", ["-32601"]) +
+      proto(cfg, "a malformed line", "[1, 2", ["-32600"]);
+  >Out enc(Dec, ex + p) ++ " failure(s)\n";
+  need ex + p == 0 !Failed;
+  0
+
+main =
+  args = program_args();
+  root = (len(args) < 1 ? true -> tb(".") | false -> tb(args[0]));
+  cfg = {root: root, qemu: trimend(sh(["uname", "-m"], "").out) != tb("aarch64")};
+  len([a | a <- args, a == "--self-check"]) > 0 ? true -> selfcheck(cfg) | false -> serve(cfg)

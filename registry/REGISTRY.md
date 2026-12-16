@@ -95,6 +95,8 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
 | 85 | APP | `ruL` | effect | provisional (claude/project-thread-ipvbil) | tested |
 | 86 | DLIST | `rr` | effect | provisional (claude/project-thread-ivxa04) | tested |
+| 87 | PROC | `rrrr` | effect | provisional (claude/project-thread-u34ydk) | implemented |
+| 88 | ARGS | `r` | effect | provisional (claude/project-thread-u34ydk) | implemented |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -169,6 +171,8 @@ User-named failures are numbered from 16.
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
 | `run_program(path, input, steps, cells)` | !Deny !Io !Range !Parse @File (runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}) |
+| `run_process(path:Text, args:Seq[Text], input:Text) : {exit:I, out:Text, err:Text}` | !Deny !Io !Parse @Proc (starts the operating-system program at path (no PATH search) with args, input as its whole stdin; waits for it; exit is its exit code, or minus the signal that ended it; out and err are its stdout and stderr; !Io when it cannot be started, !Parse when its output is not UTF-8 (docs/PROCESSES.md; native only, provisional opcode 87)) |
+| `program_args() : Seq[Text]` | !Parse @Env (the command-line arguments this program was started with, without its own name; !Parse when one is not UTF-8 (docs/PROCESSES.md; native only, provisional opcode 88)) |
 | `http(method, url, headers, body[, timeoutMs])` | !Deny !Io !Range !Parse @Net (the same as dhmp_request) |
 | `len(xs:Seq[T]) : N` |  |
 | `mbox_open(role:N, size:N, schema:Bytes, corr:N) : N` | !Deny !Range !Io @Relay |
@@ -238,6 +242,6 @@ See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, pr
 
 ## Numbering digest
 
-`9358bd62d42fb230ecb0c2251b8a99f5e726d9b6d754773e9fd8930804b6a50f`
+`aea6ad791b8b58b3af3252b086bc2ed3a91b811c9d19e1f4f799923ecb0b1515`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

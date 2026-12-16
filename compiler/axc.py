@@ -1341,6 +1341,24 @@ class Compiler:
         F = {'Deny', 'Io', 'Range', 'Parse'}; E = {'@File'}
         for a in args: F |= a.F; E |= a.E
         return R(r, ('Rec', (('out', TEXT), ('status', TEXT), ('steps', 'N'))), F, E)
+    def b_run_process(self, e, sc):
+        """run_process(path, args, input) : {exit: I, out: Text, err: Text} (docs/PROCESSES.md).
+        Starts the operating-system program at path with args and input as its whole stdin, waits
+        for it, and answers its exit code (minus the signal that ended it) and what it wrote. Native
+        only: the engine answers !Deny."""
+        self.need_args(e, 3)
+        args = [self.expr(a, sc) for a in e.args]
+        for a, t in zip(args, [TEXT, ('Seq', TEXT), TEXT]):
+            if not sub(a.t, t): self.err(e.pos, f"{e.fn} expects {show(t)}, got {show(a.t)}")
+        r = sc.code.reg(); sc.code.emit('PROC', r, *(a.reg for a in args))
+        F = {'Deny', 'Io', 'Parse'}; E = {'@Proc'}
+        for a in args: F |= a.F; E |= a.E
+        return R(r, ('Rec', (('err', TEXT), ('exit', 'I'), ('out', TEXT))), F, E)
+    def b_program_args(self, e, sc):
+        """program_args() : Seq[Text], the command-line arguments without the program's own name."""
+        self.need_args(e, 0)
+        r = sc.code.reg(); sc.code.emit('ARGS', r)
+        return R(r, ('Seq', TEXT), {'Parse'}, {'@Env'})
     def b_dhmp_request(self, e, sc):
         """dhmp_request(method, url, headers, body[, timeoutMs]) : {status: N, headers: Seq[{name, value}], body: Text}.
         One request and its answer; the host picks the carrier (DHMP when the peer advertises it, else HTTPS/HTTP)."""
