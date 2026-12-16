@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:13: @In observes .line or .secret, not .word
+#exit 1
+main = >Out @In.word

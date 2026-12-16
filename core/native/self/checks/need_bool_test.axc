@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:8: need expects a condition (B), got N
+#exit 1
+main = need 1 !Bad; >Out "x"

@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:8: '>' writes to Out or File, not Rnd
+#exit 1
+main = >Rnd "x"

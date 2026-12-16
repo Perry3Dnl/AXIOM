@@ -41,8 +41,9 @@ runner, every build script. So the checker comes first.
    (Fourier–Motzkin, integer rows), `need`, index and division proofs, recursion measures, match
    coverage, modules with pins and exports. Built by axs, run natively. Parity is measured by an AXIOM
    program on the conformance cases and every `.axc` in the repository: same accept or refuse, same
-   message. Slices: 4a parse and names, 4b domains, 4c failures and effects, 4d facts, 4e recursion
-   and matches, 4f modules and pins. When parity holds, axcheck becomes the gate in
+   message. Slices: 4a parse and names, 4b domains and facts (with value matches), 4c failures and
+   effects (signatures, failure arms), 4e recursion measures, 4f modules and pins. (4d, facts, went
+   into 4b: domains cannot be checked without them.) When parity holds, axcheck becomes the gate in
    `compile-checked.sh`, the tool server and `axiom-test`, and `axc.py` stops being called.
 2. **Bootstrap without Python.** Today `axc.py` turns `axs.axc` into engine bytecode once, and the C
    engine runs it to write `axs1`. Replaced by a checked-in or released `axs` seed executable whose
@@ -60,7 +61,8 @@ runner, every build script. So the checker comes first.
 | Slice | State | PR |
 |---|---|---|
 | inventory and plan (this file) | done | |
-| 4a: axcheck lexer, parser, header lines; parity tool; checker cases | done: same messages as axc.py on 36 checker cases and 750 fuzzed programs; 0 differ on the repository's 202 programs | |
+| 4a: axcheck lexer, parser, header lines; parity tool; checker cases | done: same messages as axc.py on 36 checker cases and 750 fuzzed programs; 0 differ on the repository's 202 programs | 227 |
+| 4b: domains of every expression, linear facts and their counterexamples, specialisation per argument domains, function values, built-ins, value matches, the definition checks before analysis | done: 93 checker cases; about 980 fuzzed programs with type and fact errors, 0 differ; on the repository's 241 programs 234 same, 0 differ. Not judged yet (accepted, `--why` says why): modules (4f), failure arms and undeclared failures or effects (4c), screen observations, app calls; recursion measures (4e) | |
 
 How to measure (no Python in either tool; `parity` starts axc.py only to compare):
 

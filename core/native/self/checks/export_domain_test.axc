@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:8: exported 'f' needs a declared domain for parameter(s) x
+#exit 1
+export f(x) : N = 1
+main = >Out "a"

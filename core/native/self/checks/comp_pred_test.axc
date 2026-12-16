@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:44: comprehension predicate must be B, got N
+#exit 1
+main = >Out enc(Dec, len([x | x <- [1, 2], x]))

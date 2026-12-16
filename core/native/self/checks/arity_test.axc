@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:22: f takes 2 argument(s), got 1
+#exit 1
+f(a, b) = a + b
+main = >Out enc(Dec, f(1))

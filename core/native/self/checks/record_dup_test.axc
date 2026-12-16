@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:12: duplicate record field
+#exit 1
+main = r = {a: 1, a: 2}; >Out enc(Dec, r.a)

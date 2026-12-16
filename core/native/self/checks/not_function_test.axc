@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:29: 'x' is not a function
+#exit 1
+main = x = 3; >Out enc(Dec, x(1))

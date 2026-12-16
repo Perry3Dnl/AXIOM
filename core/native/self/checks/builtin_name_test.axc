@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:1: 'fold' is a built-in capability
+#exit 1
+fold(x) = x
+main = >Out "a"

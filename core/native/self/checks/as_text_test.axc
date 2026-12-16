@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:18: 'as' narrows numbers, got Text as N
+#exit 1
+main = >Out ("a" as N)

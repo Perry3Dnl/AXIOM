@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:1: main takes no parameters
+#exit 1
+main(x) = >Out "a"

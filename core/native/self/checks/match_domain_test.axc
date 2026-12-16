@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:25: pattern 'a' is outside the subject's domain N
+#exit 1
+main = x = 3; >Out (x ? "a" -> "s" | _ -> "t")

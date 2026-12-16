@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:22: f: argument a must be N, got Text
+#exit 1
+f(a:N) = a + 1
+main = >Out enc(Dec, f("x"))

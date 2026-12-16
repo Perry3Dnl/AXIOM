@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:16: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs n >= 0; known: nothing about these names; not ruled out: n = -1
+#exit 1
+f(n:I) = [1, 2][n]
+main = >Out enc(Dec, f(0 - 1))
