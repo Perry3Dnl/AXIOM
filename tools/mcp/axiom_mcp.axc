@@ -244,21 +244,22 @@ testprog(cfg:Cfg, src:Seq[N], bs:Seq[N], args:N) : T =
   secs = clampsecs(jnat(bs, getpos(bs, args, "timeout_seconds")));
   sh(["test", "-x", runner], "").exit != 0 ? true ->
     {json: obj([fld("ok", jb(false)), fld("stage", qt("test_setup")), fld("message", qt("Build the runner with sh tools/test/build.sh"))]), err: true} | false ->
-  (r = sh(arm(cfg, [runner]) ++ ["--root=" ++ txt(cfg.root), "--timeout=" ++ enc(Dec, secs), "--verbose", "--machine"] ++ (wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)], "");
+  (r = sh(["timeout", "--kill-after=2s", enc(Dec, secs * 3 + 15)] ++ arm(cfg, [runner]) ++ ["--root=" ++ txt(cfg.root), "--timeout=" ++ enc(Dec, secs), "--verbose", "--machine"] ++ (wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)], "");
    ls = lines(r.out);
    first = (len(ls) > 0 ? true -> ls[0] | false -> []);
    pre = tb("AXIOM_TEST_STAGE ");
-   stage = (startsw(first, pre) ? true -> txt(slice(first, len(pre), len(first))) | false -> "runner");
+   stage = (r.exit == 124 or r.exit == 137 ? true -> "timeout" | false -> (startsw(first, pre) ? true -> txt(slice(first, len(pre), len(first))) | false -> "runner"));
    {json: obj([fld("ok", jb(r.exit == 0 and stage == "pass")), fld("stage", qt(stage)), fld("target", qt(wasm ? true -> "wasm" | false -> "arm64")), fld("exit", num(r.exit)), fld("stdout", q(r.out)), fld("stderr", q(r.err))]), err: r.exit != 0 or stage != "pass"})
 withsrc(cfg:Cfg, bs:Seq[N], args:I, k:N) : T =
   work = mkwork();
-  s = srcof(cfg, bs, args, work);
+  len(work) < 1 ? true -> {json: obj([fld("error", qt("could not create temporary workspace"))]), err: true} | false ->
+  (s = srcof(cfg, bs, args, work);
   out = (not s.ok ? true -> {json: obj([fld("error", qt(s.why))]), err: true} | false ->
          (k ? 0 -> {json: check(cfg, s.path, work).json, err: false}
             | 1 -> {json: runprog(cfg, s.path, work, txt(jstr(bs, getpos(bs, args as N, "input"))), clampsecs(jnat(bs, getpos(bs, args as N, "timeout_seconds")))).json, err: false}
             | 3 -> testprog(cfg, s.path, bs, args as N)
             | _ -> context(cfg, bs, args as N, s.path)));
-  rmwork(work) == 0 or true ? true -> out | false -> out
+  rmwork(work) == 0 ? true -> out | false -> {json: obj([fld("ok", jb(false)), fld("stage", qt("cleanup")), fld("result", out.json)]), err: true})
 clampsecs(n:N) : N = n == 0 ? true -> 10 | false -> (n > 120 ? true -> 120 | false -> n)
 context(cfg:Cfg, bs:Seq[N], args:N, src:Seq[N]) : T =
   l = jnat(bs, getpos(bs, args, "line")); c = jnat(bs, getpos(bs, args, "col"));
