@@ -14,6 +14,10 @@ user or developer can now do, and the link. Group lines by area, not by author.
   `tools/mcp/axiom_mcp.py` is an MCP tool server: an AI checks a program, runs it as native code
   (no interpreter fallback), asks what can be written at a position and gets a module's pinned
   header line ([#216](https://github.com/Perry3Dnl/AXIOM/pull/216)).
+- Processes: AXIOM programs can start other programs with `run_process(path, args, input)` and read
+  their own command-line arguments with `program_args()` (ARM64 executables from axs;
+  `docs/PROCESSES.md`). The MCP tool server is now written in AXIOM (`tools/mcp/axiom_mcp.axc`) and
+  the Python server is removed ([#219](https://github.com/Perry3Dnl/AXIOM/pull/219)).
 
 ## 2026-12-16: files and folders
 
