@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:16: expected ',', found '1'
+#exit 1
+main = enc(Dec 1)

@@ -1,0 +1,30 @@
+name: Checker written in AXIOM (axcheck)
+on:
+  pull_request:
+    paths:
+      - 'core/native/self/axcheck.axc'
+      - 'core/native/self/checks/**'
+      - 'tools/parity/**'
+      - 'tools/test/**'
+      - 'compiler/axc.py'
+      - 'compiler/axc_parse.py'
+      - '.github/workflows/checker.yml'
+permissions:
+  contents: read
+concurrency:
+  group: checker-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  axcheck:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build axiom-test and axcheck (axs compiles both)
+        run: sh tools/test/build.sh
+      - name: Checker cases (axcheck must print each case's expected message)
+        run: tools/test/build/axiom-test --checker core/native/self/checks
+      - name: Build the parity tool
+        run: sh tools/parity/build.sh
+      - name: Parity with axc.py on every program in the repository and every checker case
+        run: tools/parity/build/parity $(git ls-files '*.axc')

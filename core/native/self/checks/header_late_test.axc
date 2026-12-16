@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: header lines (alias => full.name#pin) go at the top of the file, before the first definition
+#exit 1
+main = 1
+st => axiom.stats#45fc4585c10e206f

@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:13: a pinned module identity is 12 to 64 lowercase hex digits
+#exit 1
+use "x.axc" "zz" (f)
+main = 1

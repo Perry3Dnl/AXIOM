@@ -1,0 +1,717 @@
+# axcheck: the AXIOM checker, written in AXIOM (self-hosting stage 4, docs/NO_PYTHON.md).
+#
+#   axcheck [--path=DIR]... source.axc
+#
+# It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
+# at the same line:column as compiler/axc.py, and ends with exit code 1. Warnings are printed as
+# "source: warning: ..." lines. The goal is parity with axc.py, measured by tools/parity (an AXIOM
+# program): then this replaces axc.py as the shared checker in front of every native compiler.
+#
+# Built by axs (printf 'axcheck.axc\naxcheck\n' | axs1) and run natively. Written for the subset axs
+# compiles: source text is handled as bytes (Seq[N]); messages are built as bytes and written once.
+#
+# Slice 4a (this file so far): lexer, parser to a tree, header lines, and the errors of both.
+
+# ============================================================== bytes and text
+tb(t:Text) = enc(Utf8, t)
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+at(bs:Seq[N], j:N) : N = j < len(bs) ? true -> bs[j] | false -> 0
+isdig(b:N) = b >= 48 and b <= 57
+isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+isalnum(b:N) = isdig(b) or isalpha(b)
+islowhex(b:N) = isdig(b) or (b >= 97 and b <= 102)
+isws(b:N) = b == 32 or b == 9 or b == 10 or b == 13
+mn(a:I, b:I) : I = a < b ? true -> a | false -> b
+digits(v:N) : Seq[N] = v < 10 ? true -> [48 + v] | false -> digits(v // 10) ++ [48 + v % 10]
+num(v:I) : Seq[N] = v < 0 ? true -> [45] ++ digits(0 - v) | false -> digits(v as N)
+
+# UTF-8: the length of the character that starts with byte b, and its code point.
+u8n(b:N) : N = b < 192 ? true -> 1 | false -> (b < 224 ? true -> 2 | false -> (b < 240 ? true -> 3 | false -> 4))
+cpat(bs:Seq[N], j:N) : N =
+  b = at(bs, j); n = u8n(b);
+  n ? 1 -> b | 2 -> (b % 32) * 64 + at(bs, j + 1) % 64
+    | 3 -> ((b % 16) * 64 + at(bs, j + 1) % 64) * 64 + at(bs, j + 2) % 64
+    | _ -> (((b % 8) * 64 + at(bs, j + 1) % 64) * 64 + at(bs, j + 2) % 64) * 64 + at(bs, j + 3) % 64
+
+# "line L:C" of byte offset pos: C counts characters, as axc.py does.
+lineof(bs:Seq[N], pos:N) : N = 1 + len([i | i <- 0..mn(pos, len(bs)) - 1, bs[i] == 10])
+linestart(bs:Seq[N], pos:N) : N =
+  ns = [i + 1 | i <- 0..mn(pos, len(bs)) - 1, bs[i] == 10];
+  len(ns) < 1 ? true -> 0 | false -> ns[len(ns) - 1]
+colof(bs:Seq[N], pos:N) : N = (ls = linestart(bs, pos); 1 + len([i | i <- ls..mn(pos, len(bs)) - 1, bs[i] < 128 or bs[i] >= 192]))
+where(bs:Seq[N], pos:N) : Seq[N] = tb("line ") ++ num(lineof(bs, pos)) ++ [58] ++ num(colof(bs, pos))
+
+# Python's repr of a text (the code points of bs): the quote it picks and its escapes.
+hexd(v:N) : N = v < 10 ? true -> 48 + v | false -> 87 + v
+pow16(k:N) : N = fold(1, 0..k - 1, (a, x) -> a * 16)
+hexw(v:N, n:N) : Seq[N] = [hexd(v // pow16(n - 1 - k) % 16) | k <- 0..n - 1]
+noprint(c:N) =
+  c < 32 or c == 127 or (c >= 128 and c <= 160) or c == 173 or (c >= 8192 and c <= 8207) or
+  (c >= 8232 and c <= 8239) or (c >= 8287 and c <= 8303) or c == 12288 or c == 65279 or (c >= 55296 and c <= 57343)
+reprch(c:N, q:N) : Seq[N] =
+  c == 92 ? true -> [92, 92] | false ->
+  (c == q ? true -> [92, c] | false ->
+  (c == 10 ? true -> [92, 110] | false -> (c == 13 ? true -> [92, 114] | false -> (c == 9 ? true -> [92, 116] | false ->
+  (noprint(c) ? false -> utf8(c) | true ->
+   (c < 256 ? true -> [92, 120] ++ hexw(c, 2) | false ->
+    (c < 65536 ? true -> [92, 117] ++ hexw(c, 4) | false -> [92, 85] ++ hexw(c, 8))))))))
+utf8(c:N) : Seq[N] =
+  c < 128 ? true -> [c] | false ->
+  (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->
+   (c < 65536 ? true -> [224 + c // 4096, 128 + c // 64 % 64, 128 + c % 64] | false ->
+    [240 + c // 262144, 128 + c // 4096 % 64, 128 + c // 64 % 64, 128 + c % 64]))
+cps(bs:Seq[N]) : Seq[N] = [cpat(bs, i) | i <- 0..len(bs) - 1, bs[i] < 128 or bs[i] >= 192]
+reprcps(cs:Seq[N]) : Seq[N] =
+  q = (len([c | c <- cs, c == 39]) > 0 and len([c | c <- cs, c == 34]) < 1 ? true -> 34 | false -> 39);
+  [q] ++ [b | c <- cs, b <- reprch(c, q)] ++ [q]
+repr(bs:Seq[N]) : Seq[N] = reprcps(cps(bs))
+
+# ============================================================== lexer
+# A token {k, s, e, v}: k 0 end, 1 name, 2 keyword, 3 integer, 4 text, 5 character, 6 pin, 7 symbol;
+# s..e its bytes; v a symbol's code (one byte c, two bytes a*256+b; '→' and '->' are both 11582).
+# A lexer error is a token with k 9: s is where, v says which (1 unexpected character, 2 unknown
+# escape at s, 3 a character literal holds one character).
+Tok = {k:N, s:N, e:N, v:I}
+skipline(bs:Seq[N], j:N) : N = until(i -> i >= len(bs) or at(bs, i) == 10, i -> i + 1, j, len(bs) + 1)
+namend(bs:Seq[N], j:N) : N = until(i -> not isalnum(at(bs, i)), i -> i + 1, j, len(bs) + 1)
+digend(bs:Seq[N], j:N) : N = until(i -> not isdig(at(bs, i)), i -> i + 1, j, len(bs) + 1)
+hexend(bs:Seq[N], j:N) : N = until(i -> not islowhex(at(bs, i)), i -> i + 1, j, len(bs) + 1)
+# A '#' that touches a name character before it, followed by lowercase hex digits and no other name
+# character, is a module pin; any other '#' starts a comment.
+ispin(bs:Seq[N], j:N) = j >= 1 and isalnum(at(bs, j - 1)) and islowhex(at(bs, j + 1)) and not isalnum(at(bs, hexend(bs, j + 1)))
+skipws(bs:Seq[N], j0:N) : N =
+  until(i -> not (isws(at(bs, i)) or (at(bs, i) == 35 and not ispin(bs, i))) or i >= len(bs),
+        i -> (at(bs, i) == 35 ? true -> skipline(bs, i) | false -> i + 1), j0, len(bs) + 1)
+# The end of a quoted literal that starts at j with quote q (34 text, 39 character), or 0 when it
+# does not close: a backslash escapes the next byte unless that is a line end.
+quoteend(bs:Seq[N], j:N, q:N) : N =
+  r = until(s -> s.done, s -> (b = at(bs, s.i);
+          s.i >= len(bs) ? true -> {i: 0, done: true} | false ->
+          (b == q ? true -> {i: s.i + 1, done: true} | false ->
+           (b == 92 ? true -> (at(bs, s.i + 1) == 10 or s.i + 1 >= len(bs) ? true -> {i: 0, done: true} | false -> {i: s.i + 1 + u8n(at(bs, s.i + 1)), done: false})
+            | false -> {i: s.i + u8n(b), done: false}))), {i: j + 1, done: false}, len(bs) + 2);
+  r.i
+isesc(b:N) = b == 110 or b == 116 or b == 34 or b == 39 or b == 92
+# The first bad escape inside s..e (a byte offset of its backslash), or 0.
+badesc(bs:Seq[N], s:N, e:N) : N =
+  r = until(t -> t.i >= e or t.bad > 0, t -> (at(bs, t.i) == 92 ? true -> (isesc(at(bs, t.i + 1)) ? true -> {i: t.i + 2, bad: 0} | false -> {i: t.i, bad: t.i})
+                                              | false -> {i: t.i + 1, bad: 0}), {i: s, bad: 0}, e + 1);
+  r.bad
+istwo(c:N) = c == 11582 or c == 15405 or c == 11822 or c == 12079 or c == 11051 or c == 15677 or c == 8509 or c == 15421 or c == 15933
+isone(b:N) = len([x | x <- tb("-+*/%=;(),[]{}:.?|!@<>"), x == b]) > 0
+symtok(bs:Seq[N], j:N) : Tok =
+  c = at(bs, j) * 256 + at(bs, j + 1);
+  at(bs, j) == 226 and at(bs, j + 1) == 134 and at(bs, j + 2) == 146 ? true -> {k: 7, s: j, e: j + 3, v: 11582} | false ->
+  (istwo(c) ? true -> {k: 7, s: j, e: j + 2, v: c} | false ->
+   (isone(at(bs, j)) ? true -> {k: 7, s: j, e: j + 1, v: at(bs, j)} | false -> {k: 9, s: j, e: j, v: 1}))
+iskwb(w:Seq[N]) =
+  w == tb("need") or w == tb("and") or w == tb("or") or w == tb("not") or w == tb("true") or w == tb("false") or
+  w == tb("as") or w == tb("by")
+quotetok(bs:Seq[N], j:N, q:N) : Tok =
+  e = quoteend(bs, j, q);
+  e == 0 ? true -> {k: 9, s: j, e: j, v: 1} | false ->
+  (b = badesc(bs, j + 1, e - 1);
+   b > 0 ? true -> {k: 9, s: b, e: b, v: 2} | false ->
+   (q == 34 ? true -> {k: 4, s: j, e: e, v: 0} | false ->
+    (n = len(cps(slice(bs, j + 1, e - 1)));
+     n == 1 or (n == 2 and at(bs, j + 1) == 92) ? true -> {k: 5, s: j, e: e, v: 0} | false -> {k: 9, s: j, e: j, v: 1})))
+tok(bs:Seq[N], j0:N) : Tok =
+  j = skipws(bs, j0); b = at(bs, j);
+  j >= len(bs) ? true -> {k: 0, s: len(bs), e: len(bs), v: 0} | false ->
+  (b == 35 ? true -> (e = hexend(bs, j + 1); {k: 6, s: j, e: e, v: 0}) | false ->
+  (isalpha(b) ? true -> (e = namend(bs, j); {k: (iskwb(slice(bs, j, e)) ? true -> 2 | false -> 1), s: j, e: e, v: 0}) | false ->
+   (isdig(b) ? true -> {k: 3, s: j, e: digend(bs, j), v: 0} | false ->
+    (b == 34 or b == 39 ? true -> quotetok(bs, j, b) | false -> symtok(bs, j)))))
+lastt(ts:Seq[Tok]) : Tok = (need len(ts) >= 1 !Empty; ts[len(ts) - 1])
+lex(bs:Seq[N]) : Seq[Tok] =
+  ts = grow(ts -> lastt(ts).k == 0 or lastt(ts).k == 9, ts -> tok(bs, lastt(ts).e), [{k: 8, s: 0, e: 0, v: 0}], len(bs) + 2);
+  slice(ts, 1, len(ts))
+
+# The value Python shows for a token in "found ...": a text's or character's content (unescaped), a
+# pin without '#', '→' for both arrows, 'end of file' at the end.
+unesc(bs:Seq[N]) : Seq[N] =
+  r = until(s -> s.i >= len(bs), s -> (at(bs, s.i) == 92 ? true ->
+          (c = at(bs, s.i + 1); {i: s.i + 2, out: s.out ++ [(c == 110 ? true -> 10 | false -> (c == 116 ? true -> 9 | false -> c))]})
+        | false -> {i: s.i + 1, out: s.out ++ [at(bs, s.i)]}), {i: 0, out: ([] : Seq[N])}, len(bs) + 1);
+  r.out
+tokval(bs:Seq[N], t:Tok) : Seq[N] =
+  t.k ? 0 -> tb("end of file") | 4 -> unesc(slice(bs, t.s + 1, t.e - 1)) | 5 -> unesc(slice(bs, t.s + 1, t.e - 1))
+      | 6 -> slice(bs, t.s + 1, t.e) | 7 -> (t.v == 11582 ? true -> utf8(8594) | false -> slice(bs, t.s, t.e))
+      | _ -> slice(bs, t.s, t.e)
+
+# The lexer's error, as axc.py words it, or [] when there is none.
+lexerr(bs:Seq[N], ts:Seq[Tok]) : Seq[N] =
+  t = lastt(ts);
+  t.k != 9 ? true -> ([] : Seq[N]) | false ->
+  (t.v ? 1 -> where(bs, t.s) ++ tb(": unexpected character ") ++ reprcps([cpat(bs, t.s)])
+       | 2 -> where(bs, t.s) ++ tb(": unknown escape '") ++ [92] ++ utf8(cpat(bs, t.s + 1)) ++ [39]
+       | _ -> where(bs, t.s) ++ tb(": a character literal holds one character"))
+
+# ============================================================== tree
+# The parser writes one flat list per program, a tree in preorder: a node is followed by its
+# children's subtrees in order. {k kind, p source byte, t a token, v another token or a code,
+# n the subtree's size (this node included), m the number of children}.
+# Kinds: 0 none · 1 int (t; v 1 when written after '-') · 2 text · 3 char · 4 bool (v 1 true)
+#   5 name (t; v member token of alias.member, or -1) · 6 neg · 7 not · 8 bin (v op) · 9 cmp (v op)
+#   10 and · 11 or · 12 range [lo, hi, step|none] · 13 seq · 14 comp [head, clauses] · 15 gen (t) [src]
+#   16 pred [cond] · 17 rec [recfield] · 18 recfield (t) [e] · 19 field (t) [a] · 20 index [a, i]
+#   21 as [a, type] · 22 assert [a, type] · 23 call (t fn, v member or -1) [args] · 24 enc, 25 dec
+#   (t rep) [a, type|none] · 26 obsdim (t dev, v dim) · 27 observe (t dev) [parts] · 28 write (t dev)
+#   [target|none, value] · 29 block [items] · 30 lam [lparams, items] · 31 match [subject, arms]
+#   32 arm (v pattern kind, t its token) [body] · 33 need (t failure) [cond] · 34 bind (t) [e] · 35 stmt [e]
+#   36 lparams [pname] · 37 pname (t) · 38 param (t) [type|none] · 39 fails (v 1 declared) [fname (t)]
+#   40 nametype (t, v member or -1) · 41 seqtype (t) [inner] · 42 rectype [rtfield] · 43 rtfield (t) [type]
+#   44 fname (t) · 45 effects (v 1 declared) [effect (t sym, v name)] · 46 effect · 47 params [param]
+#   50 def (t name, v 1 exported) [params, result type|none, fails, effects, items] · 51 typedef (t) [type]
+#   52 header (t alias, v pin token or -1) [parts, effects] · 53 part (t) · 54 parts [part]
+#   55 use (t path, v identity or -1) [useitem (t name, v local)] · 57 artifact (t path, v digest) · 60 program
+# Arm pattern kinds: 1 !F · 2 !_ · 3 integer · 4 -integer · 5 true · 6 false · 7 text · 8 character · 9 _ · 10 name.
+Node = {k:N, p:N, t:I, v:I, n:N, m:N}
+node(k:N, p:N, t:I, v:I, kids:Seq[Seq[Node]]) : Seq[Node] =
+  [{k: k, p: p, t: t, v: v, n: 1 + sum([len(x) | x <- kids]), m: len(kids)}] ++ [x | ks <- kids, x <- ks]
+nodem(k:N, p:N, t:I, v:I, ns:Seq[Node], m:N) : Seq[Node] = [{k: k, p: p, t: t, v: v, n: 1 + len(ns), m: m}] ++ ns
+leaf(k:N, p:N, t:I, v:I) : Seq[Node] = [{k: k, p: p, t: t, v: v, n: 1, m: 0}]
+none() : Seq[Node] = [{k: 0, p: 0, t: 0 - 1, v: 0 - 1, n: 1, m: 0}]
+# The start of every child of node i.
+kids(ns:Seq[Node], i:N) : Seq[N] =
+  m = ns[i].m;
+  m < 1 ? true -> ([] : Seq[N]) | false -> slice(scan(i + 1, 1..m - 1, (s, x) -> s + ns[s].n), 0, m)
+kid(ns:Seq[Node], i:N, j:N) : N = (ks = kids(ns, i); need j < len(ks) !Oob; ks[j])
+
+# ============================================================== parser
+# c = {bs, ts, al, nc}: source bytes, tokens, the header aliases so far, and the depth of record
+# literals (inside one, ':' separates fields; parentheses start again at 0).
+# A result {p next token, ns subtrees, m how many, e error}: e is empty or the first error, after
+# which nothing more is parsed. Every parse function takes d first, a depth allowance each nested
+# call lowers: the measure that proves the parser ends.
+C = {bs:Seq[N], ts:Seq[Tok], al:Seq[Seq[N]], nc:N}
+R = {p:N, ns:Seq[Node], m:N, e:Seq[N]}
+tk(c:C, i:N) : Tok = i < len(c.ts) ? true -> c.ts[i] | false -> lastt(c.ts)
+issym(c:C, i:N, code:I) = (t = tk(c, i); t.k == 7 and t.v == code)
+iskw(c:C, i:N, w:Text) = (t = tk(c, i); t.k == 2 and slice(c.bs, t.s, t.e) == tb(w))
+isnm(c:C, i:N) = tk(c, i).k == 1
+word(c:C, i:N) : Seq[N] = (t = tk(c, i); slice(c.bs, t.s, t.e))
+isword(c:C, i:N, w:Text) = isnm(c, i) and word(c, i) == tb(w)
+isalias(c:C, w:Seq[N]) = len([a | a <- c.al, a == w]) > 0
+ok(r:R) = len(r.e) < 1
+res(p:N, ns:Seq[Node], m:N) : R = {p: p, ns: ns, m: m, e: ([] : Seq[N])}
+errat(c:C, i:N, msg:Seq[N]) : R = {p: i, ns: ([] : Seq[Node]), m: 0, e: where(c.bs, tk(c, i).s) ++ tb(": ") ++ msg}
+found(c:C, i:N) : Seq[N] = (v = tokval(c.bs, tk(c, i)); repr(len(v) < 1 ? true -> tb("end of file") | false -> v))
+symtext(code:I) : Seq[N] = code ? 11582 -> utf8(8594) | _ -> (code < 256 ? true -> [(code as N)] | false -> [((code // 256) as N), ((code % 256) as N)])
+# take(v): the symbol (or keyword) v must come next.
+expect(c:C, i:N, code:I) : R =
+  issym(c, i, code) ? true -> res(i + 1, ([] : Seq[Node]), 0) | false ->
+  errat(c, i, tb("expected ") ++ repr(symtext(code)) ++ tb(", found ") ++ found(c, i))
+expectk(c:C, i:N, k:N, what:Text) : R =
+  tk(c, i).k == k ? true -> res(i + 1, ([] : Seq[Node]), 0) | false ->
+  errat(c, i, tb("expected ") ++ repr(tb(what)) ++ tb(", found ") ++ found(c, i))
+# Join a result after another: a's nodes, then b's (b already parsed from a.p on).
+cat(a:R, b:R) : R = ok(a) ? false -> a | true -> (ok(b) ? false -> b | true -> {p: b.p, ns: a.ns ++ b.ns, m: a.m + b.m, e: b.e})
+wrap(r:R, k:N, p:N, t:I, v:I) : R = ok(r) ? false -> r | true -> res(r.p, [{k: k, p: p, t: t, v: v, n: 1 + len(r.ns), m: r.m}] ++ r.ns, 1)
+one(r:R) : R = ok(r) ? false -> r | true -> {p: r.p, ns: r.ns, m: 1, e: r.e}
+
+# ---------------------------------------------------------- types
+tyname(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  n = expectk(c, i, 1, "name");
+  ok(n) ? false -> n | true ->
+  (q = (isalias(c, word(c, i)) and issym(c, i + 1, 46) and isnm(c, i + 2) ? true -> i + 3 | false -> i + 1);
+   mem = (q == i + 3 ? true -> i + 2 | false -> 0 - 1);
+   issym(c, q, 91) ? false -> res(q, leaf(40, tk(c, i).s, i, mem), 1) | true ->
+   (inner = type_(d - 1, c, q + 1);
+    ok(inner) ? false -> inner | true ->
+    (cl = expect(c, inner.p, 93);
+     ok(cl) ? false -> cl | true -> res(cl.p, node(41, tk(c, i).s, i, mem, [inner.ns]), 1))))
+type_(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  issym(c, i, 123) ? false -> tyname(d - 1, c, i) | true ->
+  (fs = rtfields(d - 1, c, i + 1);
+   ok(fs) ? false -> fs | true ->
+   (cl = expect(c, fs.p, 125); ok(cl) ? false -> cl | true -> res(cl.p, nodem(42, tk(c, i).s, 0 - 1, 0 - 1, fs.ns, fs.m), 1)))
+# {r,g,b:U8, x:I}: names, ':' and a type; the names before share it. After a ',' another name is
+# read only when ',' or ':' follows it; otherwise the ',' is used up and ':' must come (as axc.py).
+Nl = {j:N, ns:Seq[N], stop:B, bad:I}
+rtstep(c:C, s:Nl) : Nl =
+  issym(c, s.j, 44) ? false -> {j: s.j, ns: s.ns, stop: true, bad: 0 - 1} | true ->
+  (issym(c, s.j + 2, 44) or issym(c, s.j + 2, 58) ? false -> {j: s.j + 1, ns: s.ns, stop: true, bad: 0 - 1} | true ->
+   (isnm(c, s.j + 1) ? false -> {j: s.j + 1, ns: s.ns, stop: true, bad: s.j + 1} | true ->
+    {j: s.j + 2, ns: s.ns ++ [s.j + 1], stop: false, bad: 0 - 1}))
+rtnames(c:C, i:N) : Nl = until(s -> s.stop, s -> rtstep(c, s), {j: i + 1, ns: [i], stop: false, bad: 0 - 1}, len(c.ts) + 1)
+rtfields(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  issym(c, i, 125) ? true -> res(i, ([] : Seq[Node]), 0) | false ->
+  (n = expectk(c, i, 1, "name");
+   ok(n) ? false -> n | true ->
+   (nl = rtnames(c, i);
+    nl.bad >= 0 ? true -> expectk(c, (nl.bad as N), 1, "name") | false ->
+    (co = expect(c, nl.j, 58);
+     ok(co) ? false -> co | true ->
+     (t = type_(d - 1, c, co.p);
+      ok(t) ? false -> t | true ->
+      (fs = [x | k <- nl.ns, x <- node(43, tk(c, k).s, k, 0 - 1, [t.ns])];
+       nx = (issym(c, t.p, 44) ? true -> t.p + 1 | false -> t.p);
+       rest = rtfields(d - 1, c, nx);
+       ok(rest) ? false -> rest | true -> {p: rest.p, ns: fs ++ rest.ns, m: len(nl.ns) + rest.m, e: rest.e})))))
+
+# ---------------------------------------------------------- bodies
+# items: need cond !F · name = e · e, separated by ';'. The last must be an expression.
+body(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  r = items(d - 1, c, i);
+  ok(r) ? false -> r | true ->
+  (last = lastnode(r.ns);
+   last.k == 35 ? true -> r | false -> {p: r.p, ns: ([] : Seq[Node]), m: 0, e: where(c.bs, last.p) ++ tb(": a body must end with an expression")})
+# The top node of the last subtree in ns (the list holds whole subtrees).
+lastnode(ns:Seq[Node]) : Node =
+  st = until(j -> j >= len(ns) or j + ns[j].n >= len(ns), j -> j + ns[j].n, 0, len(ns) + 1);
+  need st < len(ns) !Empty; ns[st]
+items(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  it = item(d - 1, c, i);
+  ok(it) ? false -> it | true ->
+  (issym(c, it.p, 59) ? false -> it | true -> cat(it, items(d - 1, c, it.p + 1)))
+item(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  t = tk(c, i);
+  iskw(c, i, "need") ? true ->
+    (e = expr(d - 1, c, i + 1);
+     ok(e) ? false -> e | true ->
+     (b = expect(c, e.p, 33);
+      ok(b) ? false -> b | true ->
+      (f = expectk(c, b.p, 1, "name");
+       ok(f) ? false -> f | true -> res(f.p, node(33, t.s, b.p, 0 - 1, [e.ns]), 1))))
+  | false ->
+  (isnm(c, i) and issym(c, i + 1, 61) ? true -> wrap(expr(d - 1, c, i + 2), 34, t.s, i, 0 - 1)
+   | false -> wrap(expr(d - 1, c, i), 35, t.s, 0 - 1, 0 - 1))
+
+# ---------------------------------------------------------- expressions
+# x -> e, (a, b) -> e and () -> e: {n parameters, ps their tokens, b the body's first token}, or n = 99.
+lamnames(c:C, j:N) : Nl =
+  until(s -> s.stop, s -> (isnm(c, s.j) ? false -> {j: s.j, ns: s.ns, stop: true, bad: 0 - 1} | true ->
+                          (issym(c, s.j + 1, 44) ? true -> {j: s.j + 2, ns: s.ns ++ [s.j], stop: false, bad: 0 - 1}
+                           | false -> {j: s.j + 1, ns: s.ns ++ [s.j], stop: true, bad: 0 - 1})),
+        {j: j, ns: ([] : Seq[N]), stop: false, bad: 0 - 1}, len(c.ts) + 1)
+dupname(c:C, ps:Seq[N]) = len([1 | a <- 0..len(ps) - 1, b <- 0..len(ps) - 1, a < b, word(c, ps[a]) == word(c, ps[b])]) > 0
+lambda(d:N, c:C, i:N, ps:Seq[N], at0:N, b:N) : R =
+  need d >= 1 !Bound;
+  bd = lambody(d - 1, c, b);
+  ok(bd) ? false -> bd | true ->
+  res(bd.p, nodem(30, at0, 0 - 1, 0 - 1, node(36, at0, 0 - 1, 0 - 1, [x | p <- ps, x <- [leaf(37, tk(c, p).s, p, 0 - 1)]]) ++ bd.ns, 1 + bd.m), 1)
+lambody(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  iskw(c, i, "need") or (isnm(c, i) and issym(c, i + 1, 61)) ? true -> body(d - 1, c, i)
+  | false -> wrap(expr(d - 1, c, i), 35, tk(c, i).s, 0 - 1, 0 - 1)
+expr(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  isnm(c, i) and issym(c, i + 1, 11582) ? true -> lambda(d - 1, c, i, [i], tk(c, i).s, i + 2) | false ->
+  (ln = lamnames(c, i + 1);
+   issym(c, i, 40) and issym(c, ln.j, 41) and issym(c, ln.j + 1, 11582) ? true ->
+     (dupname(c, ln.ns) ? true -> errat(c, ln.j, tb("duplicate parameter name in lambda")) | false -> lambda(d - 1, c, i, ln.ns, tk(c, i).s, ln.j + 2))
+   | false ->
+   (e = or_(d - 1, c, i);
+    ok(e) ? false -> e | true ->
+    (issym(c, e.p, 63) ? false -> e | true ->
+     (a = arms(d - 1, c, e.p + 1);
+      ok(a) ? false -> a | true -> res(a.p, nodem(31, tk(c, e.p).s, 0 - 1, 0 - 1, e.ns ++ a.ns, 1 + a.m), 1)))))
+# After '|': is the next thing an arm (a pattern then '→')?
+armfollows(c:C, i:N) =
+  k = issym(c, i + 1, 33) ? true -> 3 | false -> (issym(c, i + 1, 45) and tk(c, i + 2).k == 3 ? true -> 3 | false -> 2);
+  issym(c, i + k, 11582)
+arms(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  a = arm(d - 1, c, i);
+  ok(a) ? false -> a | true ->
+  (issym(c, a.p, 124) and armfollows(c, a.p) ? false -> a | true -> cat(a, arms(d - 1, c, a.p + 1)))
+# {kind, token, tokens used} of the pattern at i, kind 0 when there is none.
+pat(c:C, i:N) =
+  t = tk(c, i);
+  issym(c, i, 33) ? true -> (isnm(c, i + 1) ? true -> {k: (word(c, i + 1) == tb("_") ? true -> 2 | false -> 1), t: i + 1, n: 2} | false -> {k: 0 - 1, t: i + 1, n: 1}) | false ->
+  (t.k == 3 ? true -> {k: 3, t: i, n: 1} | false ->
+  (issym(c, i, 45) and tk(c, i + 1).k == 3 ? true -> {k: 4, t: i + 1, n: 2} | false ->
+  (iskw(c, i, "true") ? true -> {k: 5, t: i, n: 1} | false -> (iskw(c, i, "false") ? true -> {k: 6, t: i, n: 1} | false ->
+  (t.k == 4 ? true -> {k: 7, t: i, n: 1} | false -> (t.k == 5 ? true -> {k: 8, t: i, n: 1} | false ->
+  (t.k == 1 ? true -> {k: (word(c, i) == tb("_") ? true -> 9 | false -> 10), t: i, n: 1} | false -> {k: 0, t: i, n: 0})))))))
+arm(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  pt = pat(c, i);
+  pt.k == 0 - 1 ? true -> expectk(c, (pt.t as N), 1, "name") | false ->
+  (pt.k == 0 ? true -> errat(c, i, tb("expected a pattern")) | false ->
+   (ar = expect(c, i + pt.n, 11582);
+    ok(ar) ? false -> ar | true ->
+    (b = exprnoarm(d - 1, c, ar.p);
+     ok(b) ? false -> b | true -> res(b.p, node(32, tk(c, i).s, pt.t, pt.k, [b.ns]), 1))))
+# An arm body: a full expression, except that a nested match needs parentheses.
+exprnoarm(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  isnm(c, i) and issym(c, i + 1, 11582) ? true -> expr(d - 1, c, i) | false -> or_(d - 1, c, i)
+binrest(d:N, c:C, a:R, k:N, w:Text) : R =
+  need d >= 1 !Bound;
+  ok(a) ? false -> a | true ->
+  (iskw(c, a.p, w) ? false -> a | true ->
+   (b = (k == 11 ? true -> and_(d - 1, c, a.p + 1) | false -> not_(d - 1, c, a.p + 1));
+    ok(b) ? false -> b | true -> binrest(d - 1, c, res(b.p, node(k, tk(c, a.p).s, 0 - 1, 0 - 1, [a.ns, b.ns]), 1), k, w)))
+or_(d:N, c:C, i:N) : R = (need d >= 1 !Bound; binrest(d - 1, c, and_(d - 1, c, i), 11, "or"))
+and_(d:N, c:C, i:N) : R = (need d >= 1 !Bound; binrest(d - 1, c, not_(d - 1, c, i), 10, "and"))
+not_(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  iskw(c, i, "not") ? true -> wrap(not_(d - 1, c, i + 1), 7, tk(c, i).s, 0 - 1, 0 - 1) | false -> cmp(d - 1, c, i)
+cmpop(c:C, i:N) : I =
+  t = tk(c, i);
+  t.k == 7 and (t.v == 15677 or t.v == 8509 or t.v == 15421 or t.v == 15933 or t.v == 60 or t.v == 62) ? true -> t.v | false -> 0
+cmp(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  a = range_(d - 1, c, i);
+  ok(a) ? false -> a | true ->
+  (o = cmpop(c, a.p);
+   o == 0 ? true -> a | false ->
+   (b = range_(d - 1, c, a.p + 1);
+    ok(b) ? false -> b | true -> res(b.p, node(9, tk(c, a.p).s, 0 - 1, o, [a.ns, b.ns]), 1)))
+range_(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  a = add(d - 1, c, i);
+  ok(a) ? false -> a | true ->
+  (issym(c, a.p, 11822) ? false -> a | true ->
+   (h = add(d - 1, c, a.p + 1);
+    ok(h) ? false -> h | true ->
+    (iskw(c, h.p, "by") ? false -> res(h.p, node(12, tk(c, a.p).s, 0 - 1, 0 - 1, [a.ns, h.ns, none()]), 1) | true ->
+     (s = add(d - 1, c, h.p + 1);
+      ok(s) ? false -> s | true -> res(s.p, node(12, tk(c, a.p).s, 0 - 1, 0 - 1, [a.ns, h.ns, s.ns]), 1)))))
+addop(c:C, i:N) : I = (t = tk(c, i); t.k == 7 and (t.v == 43 or t.v == 45 or t.v == 11051) ? true -> t.v | false -> 0)
+mulop(c:C, i:N) : I = (t = tk(c, i); t.k == 7 and (t.v == 42 or t.v == 47 or t.v == 12079 or t.v == 37) ? true -> t.v | false -> 0)
+add(d:N, c:C, i:N) : R = (need d >= 1 !Bound; addrest(d - 1, c, mul(d - 1, c, i)))
+addrest(d:N, c:C, a:R) : R =
+  need d >= 1 !Bound;
+  ok(a) ? false -> a | true ->
+  (o = addop(c, a.p);
+   o == 0 ? true -> a | false ->
+   (b = mul(d - 1, c, a.p + 1);
+    ok(b) ? false -> b | true -> addrest(d - 1, c, res(b.p, node(8, tk(c, a.p).s, 0 - 1, o, [a.ns, b.ns]), 1))))
+mul(d:N, c:C, i:N) : R = (need d >= 1 !Bound; mulrest(d - 1, c, unary(d - 1, c, i)))
+mulrest(d:N, c:C, a:R) : R =
+  need d >= 1 !Bound;
+  ok(a) ? false -> a | true ->
+  (o = mulop(c, a.p);
+   o == 0 ? true -> a | false ->
+   (b = unary(d - 1, c, a.p + 1);
+    ok(b) ? false -> b | true -> mulrest(d - 1, c, res(b.p, node(8, tk(c, a.p).s, 0 - 1, o, [a.ns, b.ns]), 1))))
+unary(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  issym(c, i, 45) ? false -> postfix(d - 1, c, primary(d - 1, c, i)) | true ->
+  (tk(c, i + 1).k == 3 ? true -> postfix(d - 1, c, res(i + 2, leaf(1, tk(c, i).s, i + 1, 1), 1))
+   | false -> wrap(unary(d - 1, c, i + 1), 6, tk(c, i).s, 0 - 1, 0 - 1))
+isupper(b:N) = b >= 65 and b <= 90
+postfix(d:N, c:C, a:R) : R =
+  need d >= 1 !Bound;
+  ok(a) ? false -> a | true ->
+  (p = a.p; s = tk(c, p).s;
+   issym(c, p, 46) and isnm(c, p + 1) ? true -> postfix(d - 1, c, res(p + 2, node(19, s, p + 1, 0 - 1, [a.ns]), 1)) | false ->
+   (issym(c, p, 91) ? true ->
+      (x = expr(d - 1, c, p + 1);
+       ok(x) ? false -> x | true -> (cl = expect(c, x.p, 93); ok(cl) ? false -> cl | true -> postfix(d - 1, c, res(cl.p, node(20, s, 0 - 1, 0 - 1, [a.ns, x.ns]), 1))))
+    | false ->
+    (iskw(c, p, "as") ? true ->
+       (t = type_(d - 1, c, p + 1); ok(t) ? false -> t | true -> postfix(d - 1, c, res(t.p, node(21, s, 0 - 1, 0 - 1, [a.ns, t.ns]), 1)))
+     | false ->
+     (issym(c, p, 58) and c.nc == 0 and isnm(c, p + 1) and (isupper(at(word(c, p + 1), 0)) or (isalias(c, word(c, p + 1)) and issym(c, p + 2, 46))) ? false -> a | true ->
+      (t = type_(d - 1, c, p + 1); ok(t) ? false -> t | true -> postfix(d - 1, c, res(t.p, node(22, s, 0 - 1, 0 - 1, [a.ns, t.ns]), 1)))))))
+withnc(c:C, nc:N) : C = {bs: c.bs, ts: c.ts, al: c.al, nc: nc}
+# ( e, e, ... ): the arguments, each a subtree.
+args(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  o = expect(c, i, 40);
+  ok(o) ? false -> o | true ->
+  (issym(c, i + 1, 41) ? true -> res(i + 2, ([] : Seq[Node]), 0) | false ->
+   (r = exprlist(d - 1, c, i + 1);
+    ok(r) ? false -> r | true -> (cl = expect(c, r.p, 41); ok(cl) ? false -> cl | true -> {p: cl.p, ns: r.ns, m: r.m, e: r.e})))
+exprlist(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  e = one(expr(d - 1, c, i));
+  ok(e) ? false -> e | true -> (issym(c, e.p, 44) ? false -> e | true -> cat(e, exprlist(d - 1, c, e.p + 1)))
+# The parts of a dotted name after token i: alias.member checks and the message for x.y(…).
+dotparts(c:C, i:N) : Seq[N] =
+  r = until(s -> not (issym(c, s.j, 46) and isnm(c, s.j + 1)), s -> {j: s.j + 2, ps: s.ps ++ [s.j + 1]}, {j: i + 1, ps: [i]}, len(c.ts) + 1);
+  r.ps
+joindot(c:C, ps:Seq[N]) : Seq[N] = [b | k <- 0..len(ps) - 1, b <- (k == 0 ? true -> ([] : Seq[N]) | false -> [46]) ++ word(c, ps[k])]
+notalias(c:C, i:N) : R =
+  ps = dotparts(c, i); n = len(ps);
+  need n >= 2 !Oob;
+  errat(c, i + 1, [39] ++ joindot(c, ps) ++ tb("(…)': only a header alias can be called with a dot, and '") ++ word(c, i) ++
+        tb("' is not one. Outside code is reached through a header line at the top of the file, e.g. '") ++ word(c, ps[n - 2]) ++
+        tb(" => ") ++ joindot(c, slice(ps, 0, n - 1)) ++ tb("#…', then written as '") ++ word(c, ps[n - 2]) ++ [46] ++ word(c, ps[n - 1]) ++
+        tb("(…)' (the compiler prints the exact line with its pin)"))
+primary(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  t = tk(c, i); s = t.s;
+  t.k == 3 ? true -> res(i + 1, leaf(1, s, i, 0), 1) | false ->
+  (t.k == 4 ? true -> res(i + 1, leaf(2, s, i, 0 - 1), 1) | false ->
+  (t.k == 5 ? true -> res(i + 1, leaf(3, s, i, 0 - 1), 1) | false ->
+  (iskw(c, i, "true") or iskw(c, i, "false") ? true -> res(i + 1, leaf(4, s, i, (iskw(c, i, "true") ? true -> 1 | false -> 0)), 1) | false ->
+  (issym(c, i, 40) ? true ->
+     (b = body(d - 1, withnc(c, 0), i + 1);
+      ok(b) ? false -> b | true ->
+      (cl = expect(c, b.p, 41);
+       ok(cl) ? false -> cl | true ->
+       (b.m == 1 ? true -> res(cl.p, slice(b.ns, 1, len(b.ns)), 1) | false -> res(cl.p, nodem(29, s, 0 - 1, 0 - 1, b.ns, b.m), 1))))
+   | false ->
+  (issym(c, i, 91) ? true -> seq(d - 1, c, i) | false ->
+  (issym(c, i, 123) ? true -> record(d - 1, c, i) | false ->
+  (issym(c, i, 64) ? true -> observe(d - 1, c, i) | false ->
+  (issym(c, i, 62) ? true -> write(d - 1, c, i) | false ->
+  (t.k == 1 ? true -> nameexpr(d - 1, c, i) | false ->
+   errat(c, i, tb("expected an expression, found ") ++ found(c, i)))))))))))
+nameexpr(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  s = tk(c, i).s; w = word(c, i);
+  isalias(c, w) and issym(c, i + 1, 46) and isnm(c, i + 2) ? true ->
+    (issym(c, i + 3, 46) and isnm(c, i + 4) and issym(c, i + 5, 40) ? true ->
+       errat(c, i + 3, [39] ++ w ++ [46] ++ word(c, i + 2) ++ [46] ++ word(c, i + 4) ++
+             tb("': a qualified name is alias.member, one dot; declare the module you mean in the header and use its alias"))
+     | false ->
+     (issym(c, i + 3, 40) ? true -> wrap(args(d - 1, c, i + 3), 23, s, i, i + 2) | false -> res(i + 3, leaf(5, s, i, i + 2), 1)))
+  | false ->
+  (issym(c, i + 1, 46) and isnm(c, i + 2) and (issym(c, i + 3, 40) or (issym(c, i + 3, 46) and isnm(c, i + 4) and issym(c, i + 5, 40))) ? true -> notalias(c, i)
+   | false ->
+   (issym(c, i + 1, 40) ? false -> res(i + 1, leaf(5, s, i, 0 - 1), 1) | true ->
+    (w == tb("enc") or w == tb("dec") ? true -> encdec(d - 1, c, i, (w == tb("enc") ? true -> 24 | false -> 25))
+     | false -> wrap(args(d - 1, c, i + 1), 23, s, i, 0 - 1))))
+encdec(d:N, c:C, i:N, k:N) : R =
+  need d >= 1 !Bound;
+  rep = expectk(c, i + 2, 1, "name");
+  ok(rep) ? false -> rep | true ->
+  (tg = (issym(c, i + 3, 91) ? true ->
+           (t = type_(d - 1, c, i + 4); ok(t) ? false -> t | true -> (cl = expect(c, t.p, 93); ok(cl) ? false -> cl | true -> res(cl.p, t.ns, 1)))
+         | false -> res(i + 3, none(), 1));
+   ok(tg) ? false -> tg | true ->
+   (cm = expect(c, tg.p, 44);
+    ok(cm) ? false -> cm | true ->
+    (a = expr(d - 1, c, cm.p);
+     ok(a) ? false -> a | true ->
+     (cl = expect(c, a.p, 41);
+      ok(cl) ? false -> cl | true -> res(cl.p, node(k, tk(c, i).s, i + 2, 0 - 1, [a.ns, tg.ns]), 1)))))
+seq(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  s = tk(c, i).s;
+  issym(c, i + 1, 93) ? true -> res(i + 2, leaf(13, s, 0 - 1, 0 - 1), 1) | false ->
+  (first = expr(d - 1, c, i + 1);
+   ok(first) ? false -> first | true ->
+   (issym(c, first.p, 124) ? true ->
+      (cs = clauses(d - 1, c, first.p + 1);
+       ok(cs) ? false -> cs | true ->
+       (cl = expect(c, cs.p, 93); ok(cl) ? false -> cl | true -> res(cl.p, nodem(14, s, 0 - 1, 0 - 1, first.ns ++ cs.ns, 1 + cs.m), 1)))
+    | false ->
+    (rest = (issym(c, first.p, 44) ? true -> exprlist(d - 1, c, first.p + 1) | false -> res(first.p, ([] : Seq[Node]), 0));
+     ok(rest) ? false -> rest | true ->
+     (cl = expect(c, rest.p, 93);
+      ok(cl) ? false -> cl | true -> res(cl.p, [{k: 13, p: s, t: 0 - 1, v: 0 - 1, n: 1 + len(first.ns) + len(rest.ns), m: 1 + rest.m}] ++ first.ns ++ rest.ns, 1)))))
+clauses(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  cl = (isnm(c, i) and issym(c, i + 1, 15405) ? true -> wrap(expr(d - 1, c, i + 2), 15, tk(c, i).s, i, 0 - 1)
+        | false -> (e = expr(d - 1, c, i); ok(e) ? false -> e | true -> wrap(e, 16, (e.ns[0]).p, 0 - 1, 0 - 1)));
+  ok(cl) ? false -> cl | true -> (issym(c, cl.p, 44) ? false -> cl | true -> cat(cl, clauses(d - 1, c, cl.p + 1)))
+record(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  fs = recfields(d - 1, withnc(c, c.nc + 1), i + 1);
+  ok(fs) ? false -> fs | true ->
+  (cl = expect(c, fs.p, 125); ok(cl) ? false -> cl | true -> res(cl.p, nodem(17, tk(c, i).s, 0 - 1, 0 - 1, fs.ns, fs.m), 1))
+recfields(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  issym(c, i, 125) ? true -> res(i, ([] : Seq[Node]), 0) | false ->
+  (n = expectk(c, i, 1, "name");
+   ok(n) ? false -> n | true ->
+   (co = expect(c, i + 1, 58);
+    ok(co) ? false -> co | true ->
+    (e = expr(d - 1, c, i + 2);
+     ok(e) ? false -> e | true ->
+     (f = res(e.p, node(18, tk(c, i).s, i, 0 - 1, [e.ns]), 1);
+      issym(c, e.p, 44) ? true -> cat(f, recfields(d - 1, c, e.p + 1)) | false ->
+      (issym(c, e.p, 125) ? true -> f | false -> errat(c, e.p, tb("expected ',' or '}' in record")))))))
+observe(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  s = tk(c, i).s;
+  dv = expectk(c, i + 1, 1, "name");
+  ok(dv) ? false -> dv | true ->
+  (issym(c, i + 2, 46) ? true -> (dm = expectk(c, i + 3, 1, "name"); ok(dm) ? false -> dm | true -> res(i + 4, leaf(26, s, i + 1, i + 3), 1))
+   | false ->
+   (o = expect(c, i + 2, 91);
+    ok(o) ? false -> o | true ->
+    (a = one(expr(d - 1, c, i + 3));
+     ok(a) ? false -> a | true ->
+     (ps = (issym(c, a.p, 44) ? true -> cat(a, one(expr(d - 1, c, a.p + 1))) | false -> a);
+      ok(ps) ? false -> ps | true ->
+      (cl = expect(c, ps.p, 93); ok(cl) ? false -> cl | true -> res(cl.p, [{k: 27, p: s, t: i + 1, v: 0 - 1, n: 1 + len(ps.ns), m: ps.m}] ++ ps.ns, 1))))))
+write(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  s = tk(c, i).s;
+  dv = expectk(c, i + 1, 1, "name");
+  ok(dv) ? false -> dv | true ->
+  (tg = (issym(c, i + 2, 91) ? true ->
+           (t = expr(d - 1, c, i + 3); ok(t) ? false -> t | true -> (cl = expect(c, t.p, 93); ok(cl) ? false -> cl | true -> res(cl.p, t.ns, 1)))
+         | false -> res(i + 2, none(), 1));
+   ok(tg) ? false -> tg | true ->
+   (v = exprnoarm(d - 1, c, tg.p);
+    ok(v) ? false -> v | true -> res(v.p, node(28, s, i + 1, 0 - 1, [tg.ns, v.ns]), 1)))
+
+# ---------------------------------------------------------- program
+# A '#' pin is allowed only at the end of a header line's module name (alias => full.name#pin).
+pinok(ts:Seq[Tok], i:N) =
+  j = until(j -> not (j >= 2 and ts[j].k == 1 and ts[j - 1].k == 7 and ts[j - 1].v == 46), j -> j - 2, (i >= 1 ? true -> i - 1 | false -> 0), i + 1);
+  j >= 2 and ts[j].k == 1 and ts[j - 1].k == 7 and ts[j - 1].v == 62 and ts[j - 2].k == 7 and ts[j - 2].v == 61
+pinerr(bs:Seq[N], ts:Seq[Tok]) : Seq[N] =
+  bad = [i | i <- 0..len(ts) - 1, ts[i].k == 6, not pinok(ts, i)];
+  len(bad) < 1 ? true -> ([] : Seq[N]) | false ->
+  (t = ts[bad[0]];
+   where(bs, t.s) ++ tb(": '") ++ slice(bs, t.s, t.e) ++ tb("' touches the name before it, so it reads as a module pin; pins belong only at the end of a header line (alias => full.name#pin). For a comment, put a space before '#'"))
+namepart(w:Seq[N]) = len(w) > 0 and at(w, 0) >= 97 and at(w, 0) <= 122 and len([b | b <- w, not ((b >= 97 and b <= 122) or isdig(b) or b == 95)]) < 1
+atheader(c:C, i:N) =
+  isnm(c, i) and issym(c, i + 1, 61) and issym(c, i + 2, 62) and tk(c, i + 2).s == tk(c, i + 1).s + 1 and isnm(c, i + 3) and issym(c, i + 4, 46)
+# Top-level state: the program so far (root children), aliases, exported and type names, and
+# whether a definition or type has been seen.
+P = {p:N, ns:Seq[Node], m:N, e:Seq[N], al:Seq[Seq[N]], ex:Seq[Seq[N]], ty:Seq[Seq[N]], mods:Seq[Seq[N]], seen:B, done:B}
+pfail(s:P, e:Seq[N]) : P = {p: s.p, ns: s.ns, m: s.m, e: e, al: s.al, ex: s.ex, ty: s.ty, mods: s.mods, seen: s.seen, done: true}
+pnext(s:P, r:R, al:Seq[Seq[N]], ex:Seq[Seq[N]], ty:Seq[Seq[N]], mods:Seq[Seq[N]], seen:B) : P =
+  ok(r) ? false -> pfail(s, r.e) | true ->
+  {p: r.p, ns: s.ns ++ r.ns, m: s.m + r.m, e: s.e, al: al, ex: ex, ty: ty, mods: mods, seen: seen, done: false}
+cctx(bs:Seq[N], ts:Seq[Tok], s:P) : C = {bs: bs, ts: ts, al: s.al, nc: 0}
+# Header: alias => full.name#pin @E ...
+hparts(c:C, i:N) : Nl =
+  until(s -> s.stop, s -> (issym(c, s.j, 46) ? false -> {j: s.j, ns: s.ns, stop: true, bad: 0 - 1} | true ->
+                          (isnm(c, s.j + 1) ? true -> {j: s.j + 2, ns: s.ns ++ [s.j + 1], stop: false, bad: 0 - 1}
+                           | false -> {j: s.j + 1, ns: s.ns, stop: true, bad: s.j + 1})), {j: i + 1, ns: [i], stop: false, bad: 0 - 1}, len(c.ts) + 1)
+heffects(c:C, i:N) : Nl =
+  until(s -> s.stop, s -> ((issym(c, s.j, 64) or issym(c, s.j, 62)) and isnm(c, s.j + 1) ? true -> {j: s.j + 2, ns: s.ns ++ [s.j], stop: false, bad: 0 - 1}
+                          | false -> {j: s.j, ns: s.ns, stop: true, bad: 0 - 1}), {j: i, ns: ([] : Seq[N]), stop: false, bad: 0 - 1}, len(c.ts) + 1)
+header(c:C, s:P) : P =
+  i = s.p; a = word(c, i);
+  s.seen ? true -> pfail(s, errat(c, i, tb("header lines (alias => full.name#pin) go at the top of the file, before the first definition")).e) | false ->
+  (not namepart(a) ? true -> pfail(s, errat(c, i, tb("a header alias is lowercase letters, digits and '_', starting with a letter; '") ++ a ++ tb("' is not")).e) | false ->
+  (isalias(c, a) ? true -> pfail(s, errat(c, i, tb("alias '") ++ a ++ tb("' is declared twice in the header")).e) | false ->
+   (hp = hparts(c, i + 3);
+    hp.bad >= 0 ? true -> pfail(s, expectk(c, (hp.bad as N), 1, "name").e) | false ->
+    (badp = [p | p <- hp.ns, not namepart(word(c, p))];
+     len(badp) > 0 ? true -> pfail(s, errat(c, badp[0], tb("each part of a module name is lowercase letters, digits and '_', starting with a letter; '") ++ word(c, badp[0]) ++ tb("' is not")).e) | false ->
+     (name = joindot(c, hp.ns);
+      len([m | m <- s.mods, m == name]) > 0 ? true -> pfail(s, errat(c, hp.ns[0], tb("module ") ++ name ++ tb(" is named twice in the header")).e) | false ->
+      (haspin = tk(c, hp.j).k == 6;
+       pt = tk(c, hp.j); plen = (pt.e - pt.s) - 1;
+       haspin and (plen < 12 or plen > 64) ? true ->
+         pfail(s, errat(c, hp.j, tb("a pin is 12 to 64 lowercase hex digits; '") ++ slice(c.bs, pt.s, pt.e) ++ tb("' has ") ++ num(plen)).e)
+       | false ->
+       (ej = (haspin ? true -> hp.j + 1 | false -> hp.j);
+        ef = heffects(c, ej);
+        parts = node(54, tk(c, i + 3).s, 0 - 1, 0 - 1, [x | p <- hp.ns, x <- [leaf(53, tk(c, p).s, p, 0 - 1)]]);
+        effs = node(45, tk(c, ej).s, 0 - 1, 1, [x | e <- ef.ns, x <- [leaf(46, tk(c, e).s, e, e + 1)]]);
+        h = node(52, tk(c, i).s, i, (haspin ? true -> hp.j | false -> 0 - 1), [parts, effs]);
+        pnext(s, res(ef.j, h, 1), s.al ++ [a], s.ex, s.ty, s.mods ++ [name], s.seen))))))))
+ishex64(w:Seq[N]) = len(w) == 64 and len([b | b <- w, not islowhex(b)]) < 1
+artifact(c:C, s:P) : P =
+  i = s.p;
+  s.seen ? true -> pfail(s, errat(c, i, tb("artifact declarations go before definitions")).e) | false ->
+  (g = expectk(c, i + 2, 4, "text");
+   ok(g) ? false -> pfail(s, g.e) | true ->
+   (not ishex64(tokval(c.bs, tk(c, i + 2))) ? true -> pfail(s, errat(c, i + 2, tb("artifact requires a full lowercase SHA-256 digest")).e) | false ->
+    pnext(s, res(i + 3, leaf(57, tk(c, i).s, i + 1, i + 2), 1), s.al, s.ex, s.ty, s.mods, s.seen)))
+# use "path" ["identity"] (name [as local], ...)
+useitems(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  n = expectk(c, i, 1, "name");
+  ok(n) ? false -> n | true ->
+  (hasas = tk(c, i + 1).k == 2 and word(c, i + 1) == tb("as");
+   l = (hasas ? true -> expectk(c, i + 2, 1, "name") | false -> res(i + 1, ([] : Seq[Node]), 0));
+   ok(l) ? false -> l | true ->
+   (it = res(l.p, leaf(56, tk(c, i).s, i, (hasas ? true -> i + 2 | false -> i)), 1);
+    issym(c, l.p, 44) ? true -> cat(it, useitems(d - 1, c, l.p + 1)) | false -> it))
+isidhex(w:Seq[N]) = len(w) >= 12 and len(w) <= 64 and len([b | b <- w, not islowhex(b)]) < 1
+use(c:C, s:P) : P =
+  i = s.p;
+  haspin = tk(c, i + 2).k == 4;
+  haspin and not isidhex(tokval(c.bs, tk(c, i + 2))) ? true -> pfail(s, errat(c, i + 2, tb("a pinned module identity is 12 to 64 lowercase hex digits")).e) | false ->
+  (j = (haspin ? true -> i + 3 | false -> i + 2);
+   o = expect(c, j, 40);
+   ok(o) ? false -> pfail(s, o.e) | true ->
+   (its = useitems(len(c.ts) + 1, c, j + 1);
+    ok(its) ? false -> pfail(s, its.e) | true ->
+    (cl = expect(c, its.p, 41);
+     ok(cl) ? false -> pfail(s, cl.e) | true ->
+     pnext(s, res(cl.p, nodem(55, tk(c, i).s, i + 1, (haspin ? true -> i + 2 | false -> 0 - 1), its.ns, its.m), 1), s.al, s.ex, s.ty, s.mods, s.seen))))
+# Parameters of a definition.
+param(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  n = expectk(c, i, 1, "name");
+  ok(n) ? false -> n | true ->
+  (issym(c, i + 1, 58) ? false -> res(i + 1, node(38, tk(c, i).s, i, 0 - 1, [none()]), 1) | true ->
+   (t = type_(d - 1, c, i + 2); ok(t) ? false -> t | true -> res(t.p, node(38, tk(c, i).s, i, 0 - 1, [t.ns]), 1)))
+params(d:N, c:C, i:N) : R =
+  need d >= 1 !Bound;
+  p = param(d - 1, c, i);
+  ok(p) ? false -> p | true -> (issym(c, p.p, 44) ? true -> cat(p, params(d - 1, c, p.p + 1)) | false -> p)
+# Declared failures !F and effects @E / >E after the parameters (and result type).
+sigmarks(c:C, i:N) : Nl =
+  until(s -> s.stop, s -> (issym(c, s.j, 33) or issym(c, s.j, 64) or issym(c, s.j, 62) ? false -> {j: s.j, ns: s.ns, stop: true, bad: 0 - 1} | true ->
+                          (isnm(c, s.j + 1) ? true -> {j: s.j + 2, ns: s.ns ++ [s.j], stop: false, bad: 0 - 1}
+                           | false -> {j: s.j, ns: s.ns, stop: true, bad: s.j + 1})), {j: i, ns: ([] : Seq[N]), stop: false, bad: 0 - 1}, len(c.ts) + 1)
+definition(c:C, s:P) : P =
+  d = 64 * len(c.ts) + 1000;
+  exp = isword(c, s.p, "export") and isnm(c, s.p + 1);
+  i = (exp ? true -> s.p + 1 | false -> s.p);
+  n = expectk(c, i, 1, "name");
+  ok(n) ? false -> pfail(s, n.e) | true ->
+  (w = word(c, i);
+   exp and len([x | x <- s.ex, x == w]) > 0 ? true -> pfail(s, errat(c, i, tb("'") ++ w ++ tb("' exported twice")).e) | false ->
+   (ex2 = (exp ? true -> s.ex ++ [w] | false -> s.ex);
+    isupper(at(w, 0)) and issym(c, i + 1, 61) ? true ->
+      (len([x | x <- s.ty, x == w]) > 0 ? true -> pfail(s, errat(c, i, tb("type '") ++ w ++ tb("' defined twice")).e) | false ->
+       (t = type_(d, c, i + 2);
+        pnext(s, wrap(t, 51, tk(c, i).s, i, (exp ? true -> 1 | false -> 0)), s.al, ex2, s.ty ++ [w], s.mods, true)))
+    | false ->
+    (ps = (issym(c, i + 1, 40) ? true ->
+             (issym(c, i + 2, 41) ? true -> res(i + 3, ([] : Seq[Node]), 0) | false ->
+              (r = params(d, c, i + 2); ok(r) ? false -> r | true -> (cl = expect(c, r.p, 41); ok(cl) ? false -> cl | true -> {p: cl.p, ns: r.ns, m: r.m, e: r.e})))
+           | false -> res(i + 1, ([] : Seq[Node]), 0));
+     ok(ps) ? false -> pfail(s, ps.e) | true ->
+     (pnames = [x.t | x <- ps.ns, x.k == 38];
+      len([1 | a <- 0..len(pnames) - 1, b <- 0..len(pnames) - 1, a < b, word(c, (pnames[a] as N)) == word(c, (pnames[b] as N))]) > 0 ?
+        true -> pfail(s, errat(c, i, tb("duplicate parameter name in definition")).e) | false ->
+      (an = (issym(c, ps.p, 58) ? true -> type_(d, c, ps.p + 1) | false -> res(ps.p, none(), 1));
+       ok(an) ? false -> pfail(s, an.e) | true ->
+       (sm = sigmarks(c, an.p);
+        sm.bad >= 0 ? true -> pfail(s, expectk(c, (sm.bad as N), 1, "name").e) | false ->
+        (fl = [x | j <- sm.ns, issym(c, j, 33), x <- [leaf(44, tk(c, j).s, j + 1, 0 - 1)]];
+         el = [x | j <- sm.ns, not issym(c, j, 33), x <- [leaf(46, tk(c, j).s, j, j + 1)]];
+         eq = expect(c, sm.j, 61);
+         ok(eq) ? false -> pfail(s, eq.e) | true ->
+         (b = body(d, c, eq.p);
+          ok(b) ? false -> pfail(s, b.e) | true ->
+          (pn = nodem(47, tk(c, i).s, 0 - 1, 0 - 1, ps.ns, ps.m);
+           fn = node(39, tk(c, i).s, 0 - 1, (len(fl) > 0 ? true -> 1 | false -> 0), fl);
+           en = node(45, tk(c, i).s, 0 - 1, (len(el) > 0 ? true -> 1 | false -> 0), el);
+           df = nodem(50, tk(c, i).s, i, (exp ? true -> 1 | false -> 0), pn ++ an.ns ++ fn ++ en ++ b.ns, 4 + b.m);
+           pnext(s, res(b.p, df, 1), s.al, ex2, s.ty, s.mods, true))))))))))
+topstep(bs:Seq[N], ts:Seq[Tok], s:P) : P =
+  c = cctx(bs, ts, s);
+  tk(c, s.p).k == 0 ? true -> {p: s.p, ns: s.ns, m: s.m, e: s.e, al: s.al, ex: s.ex, ty: s.ty, mods: s.mods, seen: s.seen, done: true} | false ->
+  (atheader(c, s.p) ? true -> header(c, s) | false ->
+  (isword(c, s.p, "artifact") and tk(c, s.p + 1).k == 4 ? true -> artifact(c, s) | false ->
+  (isword(c, s.p, "use") and tk(c, s.p + 1).k == 4 ? true -> use(c, s) | false -> definition(c, s))))
+# The program tree (root node 60), or the first lexer or parser error.
+Parsed = {ns:Seq[Node], e:Seq[N], al:Seq[Seq[N]]}
+parse(bs:Seq[N]) : Parsed =
+  ts = lex(bs);
+  le = lexerr(bs, ts);
+  len(le) > 0 ? true -> {ns: ([] : Seq[Node]), e: le, al: ([] : Seq[Seq[N]])} | false ->
+  (pe = pinerr(bs, ts);
+   len(pe) > 0 ? true -> {ns: ([] : Seq[Node]), e: pe, al: ([] : Seq[Seq[N]])} | false ->
+   (s0 = {p: 0, ns: ([] : Seq[Node]), m: 0, e: ([] : Seq[N]), al: ([] : Seq[Seq[N]]), ex: ([] : Seq[Seq[N]]), ty: ([] : Seq[Seq[N]]), mods: ([] : Seq[Seq[N]]), seen: false, done: false};
+    s = until(s -> s.done, s -> topstep(bs, ts, s), s0, len(ts) + 2);
+    {ns: nodem(60, 0, 0 - 1, 0 - 1, s.ns, s.m), e: s.e, al: s.al}))
+
+# ============================================================== main
+main =
+  av = program_args();
+  need len(av) >= 1 !Usage;
+  path = av[len(av) - 1];
+  bs = [(b as N) | b <- @Bytes[path]];
+  r = parse(bs);
+  >Out (len(r.e) < 1 ? true -> "ok " ++ enc(Dec, len(r.ns)) ++ " nodes\n" | false -> path ++ ": " ++ txt(r.e) ++ "\n");
+  need len(r.e) < 1 !Rejected;
+  0
