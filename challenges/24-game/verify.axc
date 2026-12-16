@@ -1,0 +1,61 @@
+# Independent verifier of the witnesses emitted by solve.axc.
+# Grammar: one ASCII digit, or (expression operator expression).
+# Four leaves and three binary operations imply exactly 13 bytes.
+# Signed numerator/denominator arithmetic is exact; no rounding or solver reuse.
+Node = {tag:N, num:I, den:I, digits:Seq[N]}
+
+marker(c:N) : Node = {tag:c, num:0, den:1, digits:[]}
+leaf(c:N) : Node = (d = (c - 48) as N; {tag:0, num:d, den:1, digits:[d]})
+
+combine_witness(op:N, a:Node, b:Node) : Node =
+  vals = a.digits ++ b.digits;
+  op ? 43 -> {tag:0, num:a.num*b.den+b.num*a.den, den:a.den*b.den, digits:vals}
+     | 45 -> {tag:0, num:a.num*b.den-b.num*a.den, den:a.den*b.den, digits:vals}
+     | 42 -> {tag:0, num:a.num*b.num, den:a.den*b.den, digits:vals}
+     | _ -> (need op == 47 and b.num != 0 !Parse;
+             {tag:0, num:a.num*b.den, den:a.den*b.num, digits:vals})
+
+close_witness(st:Seq[Node]) : Seq[Node] =
+  need len(st) >= 4 !Parse;
+  k = (len(st)-4) as N;
+  opening = st[k]; a = st[k+1]; op = st[k+2]; b = st[k+3];
+  need opening.tag == 40 and a.tag == 0 and b.tag == 0 !Parse;
+  slice(st,0,k) ++ [combine_witness(op.tag,a,b)]
+
+witness_step(st:Seq[Node], c:N) : Seq[Node] =
+  c == 41 ? true -> close_witness(st) | false ->
+  (c >= 48 and c <= 57 ? true -> st ++ [leaf(c)] | false ->
+   (need c == 40 or c == 43 or c == 45 or c == 42 or c == 47 !Parse;
+    st ++ [marker(c)]))
+
+multiplicities(ds:Seq[N]) : Seq[N] = [len([v | v <- ds, v == k]) | k <- 0..9]
+
+check_witness(bs:Seq[N], want:Seq[N]) =
+  need len(bs) == 13 !Parse;
+  st = fold([] : Seq[Node], bs, (acc,c) -> witness_step(acc,c));
+  need len(st) == 1 !Parse;
+  v = st[0];
+  need v.tag == 0 and v.den != 0 and v.num == 24*v.den !WrongValue;
+  need multiplicities(v.digits) == multiplicities(want) !WrongDigits;
+  >Out "PASS exact witness and digit multiset\n"
+
+# Split LF-delimited output; an optional final LF does not add a fourth line.
+# CRLF is accepted too, but CR within an expression is not.
+without_cr(bs:Seq[N]) : Seq[N] =
+  len(bs) == 0 ? true -> bs | false ->
+  (bs[(len(bs)-1) as N] == 13 ? true -> slice(bs,0,(len(bs)-1) as N) | false -> bs)
+witness_lines(bs:Seq[N]) =
+  breaks = [i | i <- 0..len(bs)-1, bs[i] == 10];
+  starts = [0] ++ [i+1 | i <- breaks];
+  ends = breaks ++ [len(bs)];
+  [without_cr(slice(bs,starts[k],ends[k])) | k <- 0..len(ends)-1, starts[k] < ends[k] or ends[k] < len(bs)]
+
+main =
+  av = program_args();
+  need len(av) == 1 !Usage;
+  ls = witness_lines(enc(Utf8,@File[av[0]]));
+  need len(ls) == 3 !Parse;
+  check_witness(ls[0],[3,3,8,8]);
+  need ls[1] == enc(Utf8,"No solution") !WrongUnsolvable;
+  check_witness(ls[2],[1,3,4,6]);
+  >Out "PASS known unsolvable case [1,1,1,1]\n"
