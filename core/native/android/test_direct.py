@@ -56,8 +56,11 @@ class Machine:
             size=(uc.reg_read(UC_ARM64_REG_X1)+0xffff)&~0xffff; at=self.mapped; self.mapped+=size+0x10000
             uc.mem_map(at,size); uc.reg_write(UC_ARM64_REG_X0,at)
         elif call==98:                     # FUTEX_WAKE_PRIVATE, no host thread in this machine model
-            assert uc.reg_read(UC_ARM64_REG_X1)==129
-            uc.reg_write(UC_ARM64_REG_X0,0)
+            if uc.reg_read(UC_ARM64_REG_X1)==128 and hasattr(self,"futex_wait"):
+                self.futex_wait()
+            else:
+                assert uc.reg_read(UC_ARM64_REG_X1)==129
+                uc.reg_write(UC_ARM64_REG_X0,0)
         elif call==124: uc.reg_write(UC_ARM64_REG_X0,0)      # sched_yield
         else: raise AssertionError("unexpected syscall "+str(call))
     def call(self,name,*args,limit=10000000):
@@ -771,6 +774,43 @@ ui_touch(x:I,y:I)=0
                     "AInputQueue_finishEvent":lambda q,e,h,*_: (defaults.append(h),pending.pop(),0)[2]})
                 plain.uc.mem_write(plain.state+8,struct.pack("<Q",0x55)); plain.call("input_callback")
                 self.assertEqual(defaults,[0])
+
+    def test_paused_worker_drains_and_wait_sequence_closes_wakeup_race(self):
+        src=("ui_init()=0\nui_frame()=native_set(9,99)\nui_touch(x:I,y:I)=0\n"
+             "ui_lifecycle(e:I)=native_set(0,e)\n")
+        for engine in (False,True):
+            with self.subTest(engine=engine):
+                m=Machine(src,engine=engine); waits=[]
+                def wait():
+                    expected=m.uc.reg_read(UC_ARM64_REG_X2); waits.append(expected)
+                    if len(waits)==1:
+                        # Independent producer: publication just before FUTEX_WAIT.
+                        # The kernel sees a changed sequence and returns EAGAIN instead of sleeping.
+                        self.assertEqual(expected,0)
+                        m.uc.mem_write(m.state+RING,struct.pack("<QQQ",4,2,0))
+                        m.uc.mem_write(m.state+HEAD,struct.pack("<Q",1))
+                        m.uc.mem_write(m.state+EVENT_WAKE,struct.pack("<Q",1))
+                        m.uc.reg_write(UC_ARM64_REG_X0,(1<<64)-11)
+                    else:
+                        self.assertEqual(expected,1)
+                        self.assertEqual(m.get(0),2)
+                        self.assertEqual(m.get(9),0)
+                        m.uc.emu_stop()
+                m.futex_wait=wait
+                m.uc.reg_write(UC_ARM64_REG_X28,m.word(GEN))
+                m.uc.reg_write(UC_ARM64_REG_SP,0x301f000)
+                m.uc.emu_start(BASE+m.c.labels["render_main"],0x4000000,count=1000000)
+                self.assertEqual(waits,[0,1])
+                self.assertEqual(m.word(HEAD),m.word(TAIL))
+
+    def test_lifecycle_acceptance_app_builds_natively(self):
+        src=(ROOT/"ui/apps/lifecycle/lifecycle.axc").read_text()
+        image=compile_source(src,engine=True)
+        self.assertTrue(image.startswith(b"\\x7fELF"))
+        import xml.etree.ElementTree as ET
+        doc=ET.fromstring(manifest(frozenset({">File"}),"nl.perry3d.axiom.lifecycle","Lifecycle",True))
+        activity=doc.find("application/activity")
+        self.assertEqual(activity.get("{http://schemas.android.com/apk/res/android}enableOnBackInvokedCallback"),"false")
 
     def test_new_entry_arities_rejected(self):
         base="ui_init()=0\nui_frame()=0\nui_touch(x:I,y:I)=0\n"

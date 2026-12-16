@@ -363,7 +363,7 @@ def platform(c,uses=frozenset()):
     c.branch(loop)
     c.mark(quit); c.mov(0,0); syscall(c,93)
     c.mark("wake_render"); global_(c,9); c.imm(10,9,EVENT_WAKE)
-    c.ld(11,10,w=True); c.imm(11,11,1); c.st(11,10,w=True)
+    c.ld(11,10,w=True); c.imm(11,11,1); c.mov(12,0xffffffff); c.op("and",11,11,12); stlr(c,11,10)
     c.reg(0,10); c.mov(1,129); c.mov(2,1); syscall(c,98); c.ret()
     # Frames follow the display: Choreographer calls back once per refresh while running.
     # x0 = frame time in ns. Slot 10 keeps the shortest frame interval in microseconds since
