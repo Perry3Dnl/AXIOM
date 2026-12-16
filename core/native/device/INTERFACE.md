@@ -231,7 +231,8 @@ GPS, permission prompts, Windows and Apple backends remain outside this first PR
 
 ## Planned
 
-- Haptics, sound out (Android AAudio), keys/back button, multi-touch.
+- Haptics, sound out (Android AAudio), Unicode/IME text entry, predictive Back, multi-touch
+  and automatic process-death restoration.
 
 ## Backends
 
