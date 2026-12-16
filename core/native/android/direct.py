@@ -69,6 +69,9 @@ def require(ok,msg):
 def align(v,n=16): return (v+n-1)//n*n
 def check_event_contracts(checked):
     """The shared checker admits platform-supplied arguments, not a second type system."""
+    # Keep main in the compiler's first function slot before checking host-called entries.
+    # Android library discovery reserves that slot for main.
+    checked.spec("main",[],0)
     for name in ("ui_lifecycle","ui_key"):
         d=checked.defs.get(name)
         if d is not None:
