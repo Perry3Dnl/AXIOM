@@ -21,6 +21,7 @@
 #   --path=DIR     another module root, for the checker and axs (repeatable)
 #   --wasm         compile to WebAssembly and run with node ROOT/web/wasm/run.mjs
 #   --timeout=S    seconds each program may run (default 60)
+#   --machine    emit a stage marker before each program report
 #   --verbose      print every program's output, not only of those that fail
 # On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
 #
@@ -49,7 +50,7 @@ alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
 indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
 
 # ============================================================== options
-Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text]}
+Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, machine:B, qemu:B, work:Text, files:Seq[Text]}
 opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
 optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
 isopt(a:Text) = startsw(tb(a), tb("--"))
@@ -84,8 +85,8 @@ wantof(src:Seq[N]) : Want =
   {input: ins, out: [x | l <- outs, x <- after(l, 3) ++ [10]], hasout: len(outs) > 0,
    exit: (len(ex) < 1 ? true -> 0 | false -> (alldigits(trimend(ex[0])) ? true -> digitsval(trimend(ex[0])) | false -> 0 - 1))}
 # A result: passed or not, the number of PASS / FAIL lines the program printed, and what to show.
-Res = {ok:B, checks:N, failed:N, show:Seq[N]}
-fail(why:Text, detail:Seq[N]) : Res = {ok: false, checks: 0, failed: 0, show: tb("  " ++ why) ++ [10] ++ indent(trimend(detail))}
+Res = {ok:B, checks:N, failed:N, show:Seq[N], stage:Text}
+fail(stage:Text, why:Text, detail:Seq[N]) : Res = {ok: false, checks: 0, failed: 0, stage: stage, show: tb("  " ++ why) ++ [10] ++ indent(trimend(detail))}
 counted(out:Seq[N], p:Text) = len([l | l <- lines(out), startsw(l, tb(p))])
 # The first line where the output differs from the expected output.
 firstdiff(got:Seq[N], want:Seq[N]) : Seq[N] =
@@ -102,8 +103,8 @@ judge(cfg:Cfg, w:Want, r:P) : Res =
   checks = counted(r.out, "PASS ") + counted(r.out, "FAIL ");
   failed = counted(r.out, "FAIL ");
   outok = not w.hasout or r.out == w.out;
-  r.exit == w.exit and outok ? true -> {ok: true, checks: checks, failed: failed, show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
-  {ok: false, checks: checks, failed: failed,
+  r.exit == w.exit and outok ? true -> {ok: true, checks: checks, failed: failed, stage: "pass", show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
+  {ok: false, checks: checks, failed: failed, stage: (r.exit == 124 ? true -> "timeout" | false -> (r.exit == 127 or r.exit == 126 ? true -> "process" | false -> (failed > 0 ? true -> "assertion" | false -> "expectation"))),
    show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
          (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
 pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
@@ -112,17 +113,18 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
   base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
   c = sh(["python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
-  c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
+  c.exit != 0 ? true -> fail("check", "the checker refused it", c.out ++ c.err) | false ->
   (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
-   a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->
+   a.exit != 0 ? true -> fail("compile", "axs did not compile it", a.out ++ a.err) | false ->
    (x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
     r = sh(["timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input));
-    x != 0 ? true -> fail("could not mark it executable", []) | false -> judge(cfg, w, r)))
+    x != 0 ? true -> fail("process", "could not mark it executable", []) | false -> judge(cfg, w, r)))
 
 # ============================================================== main
 Tally = {files:N, failed:N, checks:N}
 step(cfg:Cfg, s:Tally, src:Text) : Tally =
   r = runone(cfg, s.files, src);
+  >Out (cfg.machine ? true -> "AXIOM_TEST_STAGE " ++ r.stage ++ "\n" | false -> "");
   >Out (r.ok ? true -> "PASS " | false -> "FAIL ") ++ src ++
        (r.checks > 0 ? true -> "  (" ++ enc(Dec, r.checks) ++ " checks" ++ (r.failed > 0 ? true -> ", " ++ enc(Dec, r.failed) ++ " failed" ++ (r.ok ? true -> " as expected" | false -> "") | false -> "") ++ ")" | false -> "") ++ "\n" ++ txt(r.show);
   {files: s.files + 1, failed: s.failed + (r.ok ? true -> 0 | false -> 1), checks: s.checks + r.checks}
@@ -138,7 +140,7 @@ main =
   cfg = {root: root, axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
          paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
-         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
+         machine: len([a | a <- args, a == "--machine"]) > 0, qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
          files: [f | a <- args, not isopt(a), f <- expandpath(a)]};
   >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] PATH...\n");
   need len(cfg.files) > 0 !Usage;
