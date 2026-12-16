@@ -1,0 +1,64 @@
+name: EAM exact algebra and number theory
+on:
+  pull_request:
+    paths:
+      - 'compiler/modules/axiom/combinatorics.axc'
+      - 'compiler/modules/axiom/finite_field.axc'
+      - 'compiler/modules/axiom/toeplitz.axc'
+      - 'compiler/modules/axiom/real_roots.axc'
+      - 'compiler/modules/axiom/convolution.axc'
+      - 'core/exact/tests/combinatorics.axc'
+      - 'core/exact/tests/finite_field.axc'
+      - 'core/exact/tests/toeplitz.axc'
+      - 'core/exact/tests/real_roots.axc'
+      - '.github/workflows/eam-algebra.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public mathematical contracts
+        run: |
+          python3 compiler/axc.py --interface axiom.combinatorics
+          python3 compiler/axc.py --interface axiom.finite_field
+          python3 compiler/axc.py --interface axiom.toeplitz
+          python3 compiler/axc.py --interface axiom.real_roots
+      - name: Verify native capabilities against independent references
+        run: |
+          python3 - <<'PY'
+          import sys, subprocess, tempfile
+          from pathlib import Path
+          sys.path.insert(0,'core/native/arm64')
+          import bytecode_native
+          import axfacts
+          fixtures = {'combinatorics.axc': ('check_binomial','check_catalan','check_stirling','check_bell','check_derangements','check_multinomial','check_lucas'),
+                      'finite_field.axc': ('check_prime','check_arith','check_inverse','check_divide_power','check_sqrt','check_wide'),
+                      'toeplitz.axc': ('check_toeplitz','check_hankel','check_circulant','check_compose'),
+                      'real_roots.axc': ('check_rational','check_close','check_irrational','check_between')}
+          failures = []
+          with tempfile.TemporaryDirectory() as d:
+              root = Path(d)
+              for filename, entries in fixtures.items():
+                  source = Path('core/exact/tests') / filename
+                  body = source.read_text().replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/').rsplit('main =',1)[0]
+                  for entry in entries:
+                      try:
+                          src = root/'p.axc'
+                          code = root/'p.axiom'
+                          exe = root/'p'
+                          src.write_text(body + f'main = >Out enc(Dec,{entry}())\n')
+                          subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(code)],check=True)
+                          data = code.read_bytes()
+                          exe.write_bytes(bytecode_native.compile_program(data))
+                          exe.chmod(0o755)
+                          result = subprocess.run([str(exe)],capture_output=True,text=True,timeout=120)
+                          assert result.returncode == 0 and result.stdout.strip() == '0', (result.returncode,result.stdout,result.stderr)
+                          print('PASS', filename, entry, flush=True)
+                      except Exception as e:
+                          failures.append((entry,str(e)))
+                          print('FAIL', filename, entry, repr(e), flush=True)
+          assert not failures, failures
+          PY

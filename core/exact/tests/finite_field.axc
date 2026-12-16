@@ -1,0 +1,62 @@
+use "../../../compiler/modules/axiom/finite_field.axc" (field_prime,field_add,field_sub,field_neg,field_mul,field_inverse,field_divide,field_power,field_sqrt)
+ok(b:B) : I = b ? true -> 0 | false -> 1
+same(xs:Seq[N],ys:Seq[N]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
+# Independent reference: trial division.
+trial(n:N) : B =
+  n>=2 and fold(true,2..isqrt(n),(s,d)->s and (need d>=2 !Range; n%d!=0))
+check_prime() =
+  small=fold(0 as I,0..3000,(f,n)->f+ok(field_prime(n)==trial(n)));
+  # Carmichael numbers, strong pseudoprimes to small bases, and known primes.
+  composite=[561,1105,1729,2047,1373653,25326001,3215031751,2152302898747,3474749660383,341550071728321];
+  prime=[2147483647,1000000007,998244353,4294967291,1099511627791,2305843009213693951];
+  a=fold(small,composite,(f,n)->f+ok(not field_prime(n as N)));
+  b=fold(a,prime,(f,n)->f+ok(field_prime(n as N)));
+  b
+check_arith() =
+  fold(0 as I,[2,3,5,7,11,13,31,97],(f,p)->
+    fold(f,-40..40,(g,a)->fold(g,-6..6,(h,b)->(
+      s=field_add(a,b,p as N);
+      d=field_sub(a,b,p as N);
+      m=field_mul(a,b,p as N);
+      n=field_neg(a,p as N);
+      h+ok(s<p and (s-a-b)%p==0)+ok(d<p and (d-a+b)%p==0)+ok(m<p and (m-a*b)%p==0)+ok(n<p and (n+a)%p==0)))))
+check_inverse() =
+  # Brute force: the inverse is the unique x with a*x = 1 (mod m); none when gcd>1.
+  fold(0 as I,1..60,(f,m)->fold(f,-5..70,(g,a)->(
+    want=[x | x<-0..m-1, (a*x)%m==1%m];
+    got=field_inverse(a,m as N) ? !Div0 -> -1 | v -> v as I;
+    g+ok(len(want)==0 ? true -> got==-1 | false -> got==want[0]))))
+check_divide_power() =
+  fold(0 as I,[3,5,7,13,101],(f,p)->fold(f,1..p-1,(g,a)->fold(g,-5..5,(h,e)->(
+    inv=field_inverse(a,p as N);
+    want=e>=0 ? true -> fold(1 as I,1..e,(x,i)->(x*a)%p) | false -> fold(1 as I,1..(0-e),(x,i)->(x*inv)%p);
+    q=field_divide(e,a,p as N);
+    h+ok(field_power(a,e,p as N)==want)+ok(field_mul(q,a,p as N)==e%p)))))
+check_sqrt() =
+  ps=[2,3,5,7,11,13,17,41,73,97,113,193,257];
+  brute=fold(0 as I,ps,(f,p)->fold(f,0..p-1,(g,a)->(
+    want=[x as N | x<-0..p-1, (x*x)%p==a];
+    g+ok(same(field_sqrt(a,p as N),want)))));
+  # Large prime with s=23 in p-1 = q*2^s (Tonelli-Shanks worst shape).
+  p=998244353;
+  big=fold(brute,1..200,(f,x)->(
+    rs=field_sqrt(x*x+p*x,p);
+    f+ok(len(rs)==2 and (rs[0]*rs[0])%p==(x*x)%p and rs[0]+rs[1]==p)));
+  composite=field_sqrt(4,15) ? !Range -> 0 | _ -> 1;
+  big+composite
+check_wide() =
+  # Mersenne prime 2^61-1: products exceed int64, so the doubling path runs.
+  # 2^61 = 1 (mod p) gives exact references without wide arithmetic.
+  p=2305843009213693951;
+  a=fold(0 as I,0..60,(f,i)->fold(f,0..60,(g,j)->
+    g+ok(field_mul(shl(1,i as N),shl(1,j as N),p)==shl(1,((i+j)%61) as N))));
+  b=fold(a,1..40,(f,x)->(
+    v=x*1000000007+x*x;
+    f+ok(field_mul(v,field_inverse(v,p),p)==1)+ok(field_power(v,p-1,p)==1)+ok(field_power(v,-1,p)==field_inverse(v,p))));
+  c=fold(b,1..20,(f,x)->(
+    v=x*987654321987+5;
+    rs=field_sqrt(field_mul(v,v,p),p);
+    f+ok(len(rs)==2 and (rs[0]==v%p or rs[1]==v%p))));
+  c
+main = >Out enc(Dec,check_prime()+check_arith()+check_inverse()+check_divide_power()+check_sqrt()+check_wide())

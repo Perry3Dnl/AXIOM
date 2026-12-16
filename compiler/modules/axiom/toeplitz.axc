@@ -1,0 +1,43 @@
+# EAM Toeplitz, Hankel and circulant operators applied without building the
+# matrix. A rows x cols Toeplitz matrix has only rows+cols-1 distinct entries
+# (constant diagonals); its product with a vector is one slice of a linear
+# convolution, so axiom.convolution's exact adaptive product is reused and the
+# rows*cols dense matrix never exists.
+convolution => axiom.convolution#833790680f553aa7
+
+# T[i][j] = column[i-j] for i>=j, row[j-i] for j>i. column[0] and row[0]
+# are the same diagonal and must agree. len(xs) = len(row) = cols.
+# Diagonal d = i-j is stored at t[d+cols-1], so y[i] = sum_j t[i-j+cols-1] x[j]
+# = (t * x)[i+cols-1].
+export toeplitz_apply(column:Seq[I],row:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  rows=len(column); cols=len(row);
+  need rows>=1 and cols>=1 and len(xs)==cols !Range;
+  need column[0]==row[0] !Range;
+  t=[k<cols-1 ? true -> row[(cols-1-k) as N] | false -> column[(k-cols+1) as N] | k<-0..rows+cols-2];
+  z=convolution.integer_convolution(t,xs);
+  [z[(i+cols-1) as N] | i<-0..rows-1]
+
+# H[i][j] = h[i+j], h of length rows+cols-1 (first column, then the rest of
+# the last row). y[i] = sum_j h[i+j] x[j] = (h * reverse(x))[i+cols-1].
+export hankel_apply(h:Seq[I],rows:N,xs:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  cols=len(xs);
+  need rows>=1 and cols>=1 and len(h)==rows+cols-1 !Range;
+  r=[xs[(cols-1-j) as N] | j<-0..cols-1];
+  z=convolution.integer_convolution(h,r);
+  [z[(i+cols-1) as N] | i<-0..rows-1]
+
+# C[i][j] = c[(i-j) mod n]: the cyclic convolution, folded from the linear one.
+export circulant_apply(c:Seq[I],xs:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  n=len(c);
+  need n>=1 and len(xs)==n !Range;
+  z=convolution.integer_convolution(c,xs);
+  [z[i as N]+(i+n<=2*n-2 ? true -> z[(i+n) as N] | false -> 0) | i<-0..n-1]
+
+# Product of two lower-triangular Toeplitz matrices is lower-triangular
+# Toeplitz: its first column is the truncated convolution of the two first
+# columns. Composition stays in O(n) storage.
+export lower_toeplitz_compose(a:Seq[I],b:Seq[I]) : Seq[I] !Range !Oob !Bound =
+  n=len(a);
+  need n>=1 and len(b)==n !Range;
+  z=convolution.integer_convolution(a,b);
+  [z[i as N] | i<-0..n-1]

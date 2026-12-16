@@ -87,6 +87,44 @@ direct_product(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
     k-i>=0 and k-i<len(ys) ? true -> s+xs[i as N]*ys[(k-i) as N] | false -> s)
     | k<-0..len(xs)+len(ys)-2]
 
+# Karatsuba product of two sequences of equal length n (result 2n-1).
+# (a0 + a1 t^h)(b0 + b1 t^h) = a0b0 + ((a0+a1)(b0+b1) - a0b0 - a1b1) t^h + a1b1 t^2h
+# needs three half-size products instead of four: O(n^1.585) exact
+# multiplications for any coefficient size, with no modulus or bound.
+# Below 32 coefficients the schoolbook product is cheaper and is used.
+karatsuba_square(xs:Seq[I],ys:Seq[I],n:N) : Seq[I] !Range !Oob =
+  need len(xs)==n and len(ys)==n !Range;
+  n<=32 ? true -> direct_product(xs,ys) | false -> (
+    h=n//2;
+    u=(n-h) as N;
+    need h>=1 and u<n and h<=u !Range;
+    a0=[xs[i as N] | i<-0..h-1];
+    b0=[ys[i as N] | i<-0..h-1];
+    a1=[xs[(i+h) as N] | i<-0..u-1];
+    b1=[ys[(i+h) as N] | i<-0..u-1];
+    sa=[i<h ? true -> a0[i as N]+a1[i as N] | false -> a1[i as N] | i<-0..u-1];
+    sb=[i<h ? true -> b0[i as N]+b1[i as N] | false -> b1[i as N] | i<-0..u-1];
+    low=karatsuba_square(a0,b0,h);
+    high=karatsuba_square(a1,b1,u);
+    mid=karatsuba_square(sa,sb,u);
+    [(k<2*h-1 ? true -> low[k as N] | false -> 0)
+     +(k>=2*h and k-2*h<2*u-1 ? true -> high[(k-2*h) as N] | false -> 0)
+     +(k>=h and k-h<2*u-1 ? true -> (
+        j=(k-h) as N;
+        mid[j]-(j<2*h-1 ? true -> low[j] | false -> 0)-high[j])
+       | false -> 0)
+     | k<-0..2*n-2])
+
+# Exact signed product by Karatsuba splitting, for coefficients of any size.
+# The shorter input is padded with zeros to the longer length.
+export karatsuba_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob =
+  len(xs)==0 or len(ys)==0 ? true -> [0 as I | i<-0..-1] | false -> (
+    n=len(xs)>len(ys) ? true -> len(xs) | false -> len(ys);
+    a=[i<len(xs) ? true -> xs[i as N] | false -> 0 | i<-0..n-1];
+    b=[i<len(ys) ? true -> ys[i as N] | false -> 0 | i<-0..n-1];
+    z=karatsuba_square(a,b,n);
+    [z[k as N] | k<-0..len(xs)+len(ys)-2])
+
 # Exact signed convolution. Select a mathematically sufficient representation
 # and a conservative arithmetic crossover; no approximation or interpreter.
 export integer_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
@@ -102,7 +140,10 @@ export integer_convolution(xs:Seq[I],ys:Seq[I]) : Seq[I] !Range !Oob !Bound =
       need a>=1 and b>=1 and small>=1 !Range;
       single=a<=(p//2)//b//small;
       pair=a<=234468656333979648//b//small;
-      count>8388608 or not pair ? true -> direct_product(xs,ys) | false -> (
+      count>8388608 or not pair ? true -> (
+        # No proven modulus pair: Karatsuba for large balanced inputs.
+        small>=64 and 4*small>=m+q-small ? true -> karatsuba_convolution(xs,ys) | false -> direct_product(xs,ys))
+      | false -> (
         n=shl(1,bitlen((count-1) as N));
         need n>=1 !Range;
         factor=single ? true -> 12 | false -> 24;

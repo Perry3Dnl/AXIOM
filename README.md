@@ -132,19 +132,21 @@ Exact butterfly mathematics adds six native-tested exports in `axiom.transforms`
 
 Exact polynomial convolution adds two native-tested exports in `axiom.convolution`, with certified single-modulus reconstruction and adaptive direct/NTT selection. [Contracts and evidence](docs/EAM_CONVOLUTION.md).
 
+Exact algebra adds four native-tested modules: `axiom.combinatorics` (closed-form binomials, Catalan, Stirling, Bell, Lucas), `axiom.finite_field` (certified primality, inverses, Tonelli-Shanks square roots), `axiom.toeplitz` (Toeplitz, Hankel and circulant operators through convolution, no dense matrix) and `axiom.real_roots` (Sturm-verified real root isolation in integers only). `axiom.convolution` gains Karatsuba multiplication. [Contracts and evidence](docs/EAM_ALGEBRA.md).
+
 Variable-length mixed-radix reconstruction and certified residue arithmetic are native-tested EAM capabilities; [contracts and evidence](docs/EAM_RESIDUE_SYSTEMS.md). Compiler-wide selection and unrestricted bound propagation remain research.
 
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 356 objectives in 31 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 357 objectives in 31 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
-| Verified | 42 |
-| Implemented (not recorded as verified) | 74 |
-| In development | 8 |
-| Planned | 61 |
-| Research | 171 |
+| Verified | 44 |
+| Implemented (not recorded as verified) | 81 |
+| In development | 9 |
+| Planned | 57 |
+| Research | 166 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 108 milestones across eleven research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 

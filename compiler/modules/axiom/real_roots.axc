@@ -1,0 +1,167 @@
+# EAM verified real root isolation for integer polynomials.
+# A polynomial is its coefficient sequence, constant first: cs[i] is the
+# coefficient of x^i. Everything is exact integer arithmetic: Sturm
+# sequences by sign-preserving pseudo-remainders, signs at rational points by
+# homogeneous Horner evaluation, so each reported interval provably contains
+# the stated number of distinct real roots. No floating point, no tolerance.
+
+# Index of the highest nonzero coefficient, -1 for the zero polynomial.
+degree(cs:Seq[I]) =
+  fold(-1 as I,0..len(cs)-1,(d,i)->cs[i as N]!=0 ? true -> i | false -> d)
+
+sign(v:I) = v>0 ? true -> 1 | false -> (v<0 ? true -> -1 | false -> 0)
+
+magnitude(v:I) = (v<0 ? true -> 0-v | false -> v) as N
+
+gcd(a:N,b:N) =
+  st=until(t->t.b==0,t->(
+    m=t.b;
+    need m>=1 !Range;
+    {a:m,b:t.a%m}),{a:a,b:b},2*bitlen(a+b)+2);
+  st.a
+
+# Divide by the positive gcd of the coefficients (sign is preserved).
+primitive(cs:Seq[I]) =
+  g=fold(0 as N,0..len(cs)-1,(s,i)->gcd(s,magnitude(cs[i as N])));
+  g<=1 ? true -> own(cs) | false -> (need g>=2 !Range; [cs[i as N]//g | i<-0..len(cs)-1])
+
+# Sign-preserving pseudo-division: |lc(b)|^k a = q b + r with deg r < deg b,
+# k = deg a - deg b + 1. The positive factor keeps every sign of r equal to
+# the sign of the true remainder, as Sturm's theorem requires.
+# Result: [q coefficients (n), r coefficients (n)] flattened, n = len(a).
+pseudo_divide(a:Seq[I],b:Seq[I]) =
+  n=len(a);
+  db=degree(b);
+  need db>=0 !Range;
+  lead=b[db as N];
+  scale=magnitude(lead);
+  dir=sign(lead);
+  da=degree(a);
+  st=fold({q:[0 as I | i<-0..n-1],r:own(a)},0..da-db,(s,k)->(
+    top=da-k;
+    shift=top-db;
+    t=s.r[top as N];
+    {q:[scale*s.q[i as N]+(i==shift ? true -> dir*t | false -> 0) | i<-0..n-1],
+     r:[scale*s.r[i as N]-(i>=shift and i-shift<=db ? true -> dir*t*b[(i-shift) as N] | false -> 0) | i<-0..n-1]}));
+  [i<n ? true -> st.q[i as N] | false -> st.r[(i-n) as N] | i<-0..2*n-1]
+
+derivative(cs:Seq[I]) =
+  n=len(cs);
+  [i+1<n ? true -> (i+1)*cs[(i+1) as N] | false -> 0 | i<-0..n-1]
+
+# Square-free part p / gcd(p, p'), primitive, as a polynomial of the same
+# length. Distinct roots are unchanged; multiple roots become simple, so
+# Sturm counts hold at every endpoint.
+square_free(cs:Seq[I]) =
+  n=len(cs);
+  p=primitive(cs);
+  degree(p)<=0 ? true -> p | false -> (
+    st=until(t->degree(t.b)<0,t->(
+      qr=pseudo_divide(t.a,t.b);
+      # Step results own their sequences; nothing borrowed is returned.
+      {a:own(t.b),b:primitive([qr[(i+n) as N] | i<-0..n-1])}),
+      {a:own(p),b:primitive(derivative(p))},n+1);
+    g=st.a;
+    degree(g)<=0 ? true -> p | false -> (
+      qr=pseudo_divide(p,g);
+      primitive([qr[i as N] | i<-0..n-1])))
+
+# Sturm chain of a square-free p: p0=p, p1=p', p(k+1) = -rem(p(k-1), p(k)).
+# Stored flat: polynomial k at k*n .. k*n+n-1, at most n polynomials, unused
+# rows zero. Result [count, rows...].
+sturm_chain(p:Seq[I]) =
+  n=len(p);
+  need n>=1 !Range;
+  st=until(t->degree(t.b)<0 or t.count>=n,t->(
+    qr=pseudo_divide(t.a,t.b);
+    next=primitive([0-qr[(i+n) as N] | i<-0..n-1]);
+    k=t.count;
+    {a:own(t.b),b:next,count:k+1,
+     rows:[i//n==k ? true -> t.b[(i%n) as N] | false -> t.rows[i as N] | i<-0..n*n-1]}),
+    {a:own(p),b:primitive(derivative(p)),count:1 as N,
+     rows:[i<n ? true -> p[i as N] | false -> 0 | i<-0..n*n-1]},n+1);
+  [i==0 ? true -> st.count as I | false -> st.rows[(i-1) as N] | i<-0..n*n]
+
+# sign(q(a/d)) for d>=1, by homogeneous Horner over q's true degree m:
+# sum q_i a^i d^(m-i) has the sign of q(a/d) because d^m > 0.
+sign_at(chain:Seq[I],k:N,n:N,a:I,d:N) =
+  row=[chain[(1+k*n+i) as N] | i<-0..n-1];
+  m=degree(row);
+  st=fold({v:0 as I,pd:1 as I},0..m,(s,j)->(
+    c=row[(m-j) as N];
+    {v:s.v*a+c*s.pd,pd:j<m ? true -> s.pd*d | false -> s.pd}));
+  sign(st.v)
+
+# Sign variations of the chain at a/d, zeros skipped.
+variations(chain:Seq[I],n:N,a:I,d:N) =
+  count=chain[0] as N;
+  st=fold({last:0 as I,v:0 as N},0..count-1,(s,k)->(
+    g=sign_at(chain,k as N,n,a,d);
+    g==0 ? true -> s | false -> {last:g,v:s.last!=0 and g!=s.last ? true -> s.v+1 | false -> s.v}));
+  st.v
+
+# Variations at +infinity (dir 1) or -infinity (dir -1): signs of leading terms.
+variations_infinite(chain:Seq[I],n:N,dir:I) =
+  count=chain[0] as N;
+  st=fold({last:0 as I,v:0 as N},0..count-1,(s,k)->(
+    row=[chain[(1+k*n+i) as N] | i<-0..n-1];
+    d=degree(row);
+    g=d<0 ? true -> 0 | false -> sign(row[d as N])*(dir<0 and not even(d) ? true -> -1 | false -> 1);
+    g==0 ? true -> s | false -> {last:g,v:s.last!=0 and g!=s.last ? true -> s.v+1 | false -> s.v}));
+  st.v
+
+prepare(cs:Seq[I]) =
+  need degree(cs)>=0 !Range;
+  sturm_chain(square_free(cs))
+
+# Every entry point works on its own built copy of the coefficients.
+own(cs:Seq[I]) = [cs[i as N] | i<-0..len(cs)-1]
+
+# Number of distinct real roots. The zero polynomial fails !Range.
+export real_root_count(cs:Seq[I]) : N !Range !Oob !Bound =
+  chain=prepare(own(cs));
+  n=len(cs);
+  (variations_infinite(chain,n,-1)-variations_infinite(chain,n,1)) as N
+
+# Number of distinct real roots x with a/d < x <= b/d (Sturm's theorem).
+export root_count_between(cs:Seq[I],a:I,b:I,d:N) : N !Range !Oob !Bound =
+  need d>=1 and a<=b !Range;
+  chain=prepare(own(cs));
+  n=len(cs);
+  (variations(chain,n,a,d)-variations(chain,n,b,d)) as N
+
+# Bisection of (lo, lo+w] in units of 1/d. Returns flat triples
+# [lo, hi, count]: (lo/d, hi/d] holds exactly count distinct roots.
+# Intervals are refined to width one unit; count>1 only when distinct
+# roots lie closer together than 1/d.
+bisect(chain:Seq[I],n:N,lo:I,w:N,vlo:N,vhi:N,d:N) : Seq[I] !Range !Oob =
+  vlo<=vhi ? true -> [] | false -> (
+    w<=1 ? true -> [lo,lo+w,(vlo-vhi) as I] | false -> (
+      need w>=2 !Range;
+      h=w//2;
+      u=(w-h) as N;
+      need h>=1 and h<w and u<w !Range;
+      mid=lo+h;
+      vm=variations(chain,n,mid,d);
+      bisect(chain,n,lo,h,vlo,vm,d)++bisect(chain,n,mid,u,vm,vhi,d)))
+
+# Isolate every distinct real root to an interval of width 2^-bits.
+# Result: flat triples [lo, hi, count] meaning count distinct roots in
+# (lo/2^bits, hi/2^bits], ascending. All roots lie inside the Cauchy bound
+# 1 + max|c_i|/|c_n|, so no root is missed.
+export isolate_real_roots(ps:Seq[I],bits:N) : Seq[I] !Range !Oob !Bound =
+  cs=own(ps);
+  chain=prepare(cs);
+  n=len(cs);
+  top=degree(cs);
+  need top>=0 !Range;
+  lead=magnitude(cs[top as N]);
+  need lead>=1 !Range;
+  big=fold(0 as N,0..len(cs)-1,(s,i)->(
+    m=magnitude(cs[i as N]);
+    m>s ? true -> m | false -> s));
+  bound=1+(big+lead-1)//lead;
+  d=shl(1,bits);
+  lo=0-bound*d;
+  w=2*bound*d;
+  bisect(chain,n,lo,w,variations(chain,n,lo,d),variations(chain,n,lo+w,d),d)

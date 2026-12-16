@@ -1,4 +1,4 @@
-use "../../../compiler/modules/axiom/convolution.axc" (ntt_convolution,integer_convolution,crt_signed_pair)
+use "../../../compiler/modules/axiom/convolution.axc" (ntt_convolution,integer_convolution,crt_signed_pair,karatsuba_convolution)
 same(xs:Seq[I],ys:Seq[I]) =
   len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
 reference(xs:Seq[I],ys:Seq[I]) =
@@ -40,4 +40,18 @@ check_crt() =
   got=integer_convolution(a,b);
   wide=integer_convolution([v | v<-[1000000000]],[v | v<-[-1000000000]]);
   more+(same(got,want) and same(wide,[v | v<-[-1000000000000000000]]) ? true -> 0 | false -> 1)
-main = >Out enc(Dec,check_modular()+check_signed()+check_crt())
+check_karatsuba() =
+  # Every split shape: lengths around the 32 crossover, odd halves, unequal inputs.
+  sizes=[1,2,31,32,33,34,63,64,65,97,128,129,200];
+  shapes=fold(0 as I,sizes,(f,m)->fold(f,[1,33,65,129,200],(g,q)->(
+    xs=[(i*7+m)%23-11 | i<-0..m-1];
+    ys=[(i*3+q)%17-8 | i<-0..q-1];
+    g+(same(karatsuba_convolution(xs,ys),reference(xs,ys)) ? true -> 0 | false -> 1))));
+  empty=len(karatsuba_convolution([v | v<-[1]],[0 as I | i<-0..-1]))==0 ? true -> 0 | false -> 1;
+  # Coefficients beyond the proven CRT pair bound: integer_convolution selects
+  # Karatsuba (count small, inputs balanced) and must still be exact.
+  a=[((i*7919)%2001-1000)*100000 | i<-0..99];
+  b=[((i*104729)%2001-1000)*100000 | i<-0..119];
+  wide=same(integer_convolution(a,b),reference(a,b)) and same(karatsuba_convolution(a,b),reference(a,b)) ? true -> 0 | false -> 1;
+  shapes+empty+wide
+main = >Out enc(Dec,check_modular()+check_signed()+check_crt()+check_karatsuba())
