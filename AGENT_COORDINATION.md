@@ -224,3 +224,8 @@ from a nonnegative loop index. The test records that gap rather than claiming
 complete range support. No automatic broad CI or deployments; one focused matrix
 and its necessary source-identity correction executed. Reproduction and evidence
 are in conformance/README.md; extend this shared fixture rather than fork it.
+
+
+### 2026-12-16 — GPT: AIT-001 native MCP test integration candidate
+
+Perry explicitly requested direct implementation. Isolated branch `gpt/ait-001-mcp-test`, based on merged #221 (d9f962d4), candidate 9a9928ae. Adds inline-source `axiom_test` MCP tool delegating to the existing AXIOM runner, ARM64/Wasm selection, per-program timeout and structured exit/stdout/stderr, explicit missing-runner error. No new opcode or duplicated test semantics. Build runner separately with `sh tools/test/build.sh`. Native compilation and protocol execution not verified in this connector-only session; do not merge until shared checker, axs build and positive/negative MCP tests pass locally. Remaining: structured stage-specific runner diagnostics, process/output bounds, workspace isolation, bootstrap.003 checker parity. Coordinate with Claude before integrating overlapping work. No Actions dispatch; commits marked skip ci.
