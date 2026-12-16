@@ -408,7 +408,8 @@ def platform(c,uses=frozenset()):
     c.imm(10,19,24); stlr(c,31,10); c.st(31,19,216)
     device.on_pause(c,uses,sys.modules[__name__]); c.call("wake_render"); c.leave()
     c.mark("stop"); c.enter(); c.call("cancel_pointer"); lifecycle(7); c.leave()
-    c.mark("focus_changed"); c.enter(); c.reg(20,1); focused=c.unique(); c.branch(focused,"nonzero",20)
+    c.mark("focus_changed"); c.enter(); c.emit(0x93407c34)  # sxtw x20,w1: C int argument
+    focused=c.unique(); c.branch(focused,"nonzero",20)
     c.call("cancel_pointer"); lifecycle(4); c.leave()
     c.mark(focused); lifecycle(3); c.leave()
     c.mark("window_created"); c.enter(); global_(c); c.reg(20,1); c.reg(0,20); c.call("ANativeWindow_acquire"); c.st(20,19)

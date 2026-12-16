@@ -698,7 +698,7 @@ ui_touch(x:I,y:I)=0
              "ui_cancel()=native_set(0,native_get(0)+1)\n"
              "ui_lifecycle(e:I)=native_set(1,native_get(1)*10+e)\n")
         for engine in (False,True):
-            for callback,args in (("pause",()),("focus_changed",(0,0)),
+            for callback,args in (("pause",()),("focus_changed",(0,0xdead000000000000)),
                                   ("input_destroyed",()),("window_destroyed",())):
                 with self.subTest(engine=engine,callback=callback):
                     m=Machine(src,engine=engine)
