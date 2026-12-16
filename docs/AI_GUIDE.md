@@ -2,7 +2,8 @@
 
 Read this once before writing AXIOM (EXONOMS) code. It is short on purpose. Every rule here was
 checked against the current compiler, and every example in [ai/examples](ai/examples) is compiled
-to native code and run by `python3 tools/mcp/axiom_mcp.py --self-check`. The full reference is the
+to native code and run by the tool server's own check (`tools/mcp/build/axiom-mcp ROOT --self-check`,
+an AXIOM program). The full reference is the
 [language manual](AXIOM_Language_Manual_v0_5.md); the design rules for authors are in
 [How to Use AXIOM](How_to_Use_AXIOM_v0_1.txt) and [function contracts](FUNCTION_CONTRACTS.md).
 
@@ -106,6 +107,8 @@ Loop state with several values is a record: `{n: …, k: …}`.
   `>Out t` (write, `!Io`), `@In.line` (`!Empty !Parse`), `@File[path]` (`!Io !Deny !Parse`),
   `>File[path] t` (atomic replace), `@Dir[path]`, `@Rnd[n]` (random bytes), network via
   `dhmp_request` (`@Net`, only to allowed hosts). Never hide an effect.
+- Other programs: `run_process(path, args, input)` gives `{exit, out, err}` (`@Proc`), and
+  `program_args()` gives the command-line arguments (`@Env`). Both are native only ([PROCESSES.md](PROCESSES.md)).
 
 ## 7. Recursion
 

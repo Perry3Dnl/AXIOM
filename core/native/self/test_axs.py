@@ -318,6 +318,24 @@ def apps(work, engine_axs, native_axs, full):
               f'first different step {bad[:1]} {r.stderr[-300:]}')
 
 
+# Processes and arguments (docs/PROCESSES.md) are native only: the interpreter answers !Deny, so these
+# are checked against their expected output instead. (name, main body, exit, stdout, arguments).
+PROCESSES = [
+    ('proc-echo', 'r = run_process("/bin/echo", ["hello", "w\u00f6rld"], ""); >Out r.out ++ enc(Dec, r.exit) ++ "|" ++ r.err ++ "\n"',
+     0, 'hello w\u00f6rld\n0|\n', []),
+    ('proc-input', 'r = run_process("/bin/cat", [], "line one\nline two\n"); >Out r.out', 0, 'line one\nline two\n', []),
+    ('proc-both-streams', 'r = run_process("/bin/sh", ["-c", "echo out; echo err >&2; exit 7"], ""); >Out r.out ++ r.err ++ enc(Dec, r.exit) ++ "\n"',
+     0, 'out\nerr\n7\n', []),
+    ('proc-signal', 'r = run_process("/bin/sh", ["-c", "kill -9 $$"], ""); >Out enc(Dec, r.exit) ++ "\n"', 0, '-9\n', []),
+    ('proc-big-input', 't = fold("", 1..13, (s, i) -> s ++ s ++ "abcdefgh"); r = run_process("/bin/cat", [], t); >Out enc(Dec, len(r.out)) ++ enc(BoolText, r.out == t) ++ "\n"',
+     0, '65528true\n', []),
+    ('proc-many', 'n = fold(0, 1..300, (s, i) -> s + len(run_process("/bin/cat", [], "ab").out)); >Out enc(Dec, n) ++ "\n"', 0, '600\n', []),
+    ('proc-missing', '>Out "a\\n"; r = run_process("/nonexistent/prog", [], ""); >Out "never\\n"', 1, 'a\n', []),
+    ('proc-args', 'a = program_args(); >Out enc(Dec, len(a)) ++ fold("", a, (s, x) -> s ++ "[" ++ x ++ "]") ++ "\n"',
+     0, '3[one][two words][\u00e9]\n', ['one', 'two words', '\u00e9']),
+]
+
+
 def main():
     args = sys.argv[1:]
     host = str(ROOT / 'axiom_adapter' / 'axiom-host')
@@ -467,6 +485,21 @@ def main():
         name, body, expect = t[:3]
         stdin = t[3].encode() if len(t) > 3 else b''
         one(name, SUPPORT + FEATURES + 'main =\n  ' + body + '\n', expect, stdin)
+    for name, body, want_exit, want_out, argv in PROCESSES:
+        s = work / f'{name}.axc'
+        s.write_text('main =\n  ' + body + '\n', encoding='utf-8')
+        ok, err = axc(s, work / f'{name}.axiom')
+        check(f'{name} (checker)', ok, err.strip())
+        elf = work / f'{name}.elf'
+        built, msg = axs(native_axs or engine_axs, s, elf)
+        check(f'{name} (builds)', built, msg.strip())
+        if built:
+            elf.chmod(0o755)
+            n = subprocess.run(run + [str(elf)] + argv, capture_output=True, timeout=600, cwd=work)
+            got = n.stdout.decode('utf-8', 'replace')
+            check(name, n.returncode == want_exit and got == want_out, f'exit {n.returncode} stdout {got!r} stderr {n.stderr[-300:]!r}')
+        wbuilt, wmsg = axs(engine_axs, s, work / f'{name}.wasm')
+        check(f'{name} (refused for the web)', not wbuilt and 'Linux executables only' in wmsg, wmsg.strip())
     apps(work, engine_axs, native_axs, apps_full)
     rng = random.Random(seed)
     counts = {}

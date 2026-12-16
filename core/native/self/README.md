@@ -44,7 +44,9 @@ header. One language addition made it possible: `>File[path] bytes` writes raw b
 literals and comprehensions (generators over sequences and ranges, conditions); `++`, indexing, `len`,
 `slice`, `==` on any values; `fold`, `until`, `scan`, `grow`, `scatter` with function values written in
 place; text-literal match arms; `enc`/`dec` with Dec, Utf8 and BoolText; `@In.line`, `@File[path]`,
-`>Out`, `>File[path]` as Linux system calls. A program that uses something else is refused with a
+`>Out`, `>File[path]` as Linux system calls. Other programs: `run_process` and `program_args`
+(memfd_create, clone, execve, wait4; [PROCESSES.md](../../../docs/PROCESSES.md)), which the AXIOM tool server for AI models
+(`tools/mcp/axiom_mcp.axc`) uses. A program that uses something else is refused with a
 message and a line:column (for example a function value stored in a name).
 
 **Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,

@@ -5,6 +5,7 @@ on:
       - 'tools/mcp/**'
       - 'docs/AI_GUIDE.md'
       - 'docs/ai/**'
+      - 'core/native/self/axs.axc'
       - '.github/workflows/ai-tools.yml'
 permissions:
   contents: read
@@ -17,7 +18,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Build the engine once (bootstraps axs, the AXIOM-written compiler)
-        run: make -C axiom_adapter axiom-host
-      - name: Every guide example natively, and the MCP protocol answers
-        run: python3 tools/mcp/axiom_mcp.py --self-check
+      - name: Build the AXIOM tool server (bootstraps axs, then axs compiles the server)
+        run: sh tools/mcp/build.sh
+      - name: Every guide example natively, and the MCP protocol answers (an AXIOM program checks it)
+        run: tools/mcp/build/axiom-mcp "$PWD" --self-check
