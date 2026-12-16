@@ -1,0 +1,7 @@
+# Recursion must shrink an N value on every call (the checker proves it).
+# "n ? 0 -> ... | m -> ..." gives m != 0, so m - 1 is still N.
+fact(n:N) : N = n ? 0 -> 1 | m -> m * fact(m - 1)
+gcd(a:N, b:N) : N = b ? 0 -> a | m -> gcd(m, a % m)
+main =
+  >Out enc(Dec, fact(20)) ++ " " ++ enc(Dec, gcd(48, 18)) ++ "\n"
+#> 2432902008176640000 6

@@ -1,0 +1,8 @@
+# Definitions: name(param:Domain, ...) = body. A declared result ": T" is checked.
+# A binding "x = e;" names a value; the last expression is the result.
+square(n:N) : N = n * n
+hyp2(a:N, b:N) : N = (s = square(a); s + square(b))
+main =
+  h = hyp2(3, 4);
+  >Out enc(Dec, h) ++ "\n"
+#> 25

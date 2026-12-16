@@ -1,0 +1,7 @@
+# Loops are fold (over a list), until (repeat a step, with a step limit) and scan.
+# until(stop, step, start, max_steps) fails !Bound if max_steps is reached.
+collatz_steps(n:N) = until(s -> s.n <= 1, s -> {n: even(s.n) ? true -> s.n // 2 | false -> 3 * s.n + 1, k: s.k + 1}, {n: n, k: 0}, 1000).k
+main =
+  total = fold(0, [3, 4, 5], (acc, x) -> acc + x * 10);
+  >Out enc(Dec, total) ++ " " ++ enc(Dec, collatz_steps(27)) ++ "\n"
+#> 120 111

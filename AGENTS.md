@@ -29,6 +29,12 @@ compiler, backend, library, application and test. Read this before development.
    and communicate results. Never claim an unexecuted check or incomplete migration
    passed. Explicit user direction supersedes older documents.
 
+## Writing AXIOM
+
+Models writing AXIOM programs start with [docs/AI_GUIDE.md](docs/AI_GUIDE.md) (syntax, checker
+rules, common errors, verified examples). [tools/mcp](tools/mcp/README.md) serves the checker,
+native compile-and-run and context queries to AI clients over MCP.
+
 ## Built-in namespace
 
 New official AXIOM framework libraries and themes use `axiom.*` names. Existing bundled namespaces must be migrated with their consumers, identity pins and tests; do not silently alias them or rename external application identifiers. The standard UI theme is `axiom.theme`.

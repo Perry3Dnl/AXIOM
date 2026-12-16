@@ -1,0 +1,5 @@
+# Modules: a header line at the top names a module by its full name, pinned by hash.
+# Get the exact header with: python3 compiler/axc.py --interface axiom.stats
+stats => axiom.stats#45fc4585c10e206f
+main = >Out enc(Dec, stats.mean_of([1, 2, 3, 4])) ++ "\n"
+#> 5/2
