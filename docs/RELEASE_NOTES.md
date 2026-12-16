@@ -9,6 +9,11 @@ user or developer can now do, and the link. Group lines by area, not by author.
 
 ## 2026-12-16: AI writing tools
 
+- Testing: tests of AXIOM code are written in AXIOM. A test program names `axiom.test` and reports
+  its checks (PASS/FAIL with what it got and expected, exit 1 on a failure); the runner
+  `tools/test/axiom_test.axc`, itself AXIOM built by the self-hosted compiler, checks, compiles and
+  runs test programs as ARM64 executables or WebAssembly. The self-hosted compiler now compiles
+  module header lines ([#221](https://github.com/Perry3Dnl/AXIOM/pull/221)).
 - AI models: `docs/AI_GUIDE.md` is a compact guide to writing AXIOM (syntax, checker rules, what runs
   natively, common errors and fixes) with 15 examples that are compiled and run natively.
   `tools/mcp/axiom_mcp.py` is an MCP tool server: an AI checks a program, runs it as native code
