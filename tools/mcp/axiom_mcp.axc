@@ -237,12 +237,22 @@ tail(o:Seq[N], fs:Seq[Seq[N]]) = slice(o, 0, (len(o) >= 1 ? true -> len(o) - 1 |
 
 # ============================================================== tools
 T = {json:Seq[N], err:B}
+# Delegate expectations and assertion semantics to the native test runner.
+testprog(cfg:Cfg, src:Seq[N], bs:Seq[N], args:N) : T =
+  runner = rp(cfg, "/tools/test/build/axiom-test");
+  wasm = jtrue(bs, getpos(bs, args, "wasm"));
+  secs = clampsecs(jnat(bs, getpos(bs, args, "timeout_seconds")));
+  sh(["test", "-x", runner], "").exit != 0 ? true ->
+    {json: obj([fld("ok", jb(false)), fld("stage", qt("test_setup")), fld("message", qt("Build the runner with sh tools/test/build.sh"))]), err: true} | false ->
+  (r = sh(arm(cfg, [runner]) ++ ["--root=" ++ txt(cfg.root), "--timeout=" ++ enc(Dec, secs), "--verbose"] ++ (wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)], "");
+   {json: obj([fld("ok", jb(r.exit == 0)), fld("stage", qt("test")), fld("target", qt(wasm ? true -> "wasm" | false -> "arm64")), fld("exit", num(r.exit)), fld("stdout", q(r.out)), fld("stderr", q(r.err))]), err: r.exit != 0})
 withsrc(cfg:Cfg, bs:Seq[N], args:I, k:N) : T =
   work = mkwork();
   s = srcof(cfg, bs, args, work);
   out = (not s.ok ? true -> {json: obj([fld("error", qt(s.why))]), err: true} | false ->
          (k ? 0 -> {json: check(cfg, s.path, work).json, err: false}
             | 1 -> {json: runprog(cfg, s.path, work, txt(jstr(bs, getpos(bs, args as N, "input"))), clampsecs(jnat(bs, getpos(bs, args as N, "timeout_seconds")))).json, err: false}
+            | 3 -> testprog(cfg, s.path, bs, args as N)
             | _ -> context(cfg, bs, args as N, s.path)));
   rmwork(work) == 0 or true ? true -> out | false -> out
 clampsecs(n:N) : N = n == 0 ? true -> 10 | false -> (n > 120 ? true -> 120 | false -> n)
@@ -273,16 +283,18 @@ examples(cfg:Cfg) : T =
 
 calltool(cfg:Cfg, bs:Seq[N], name:Seq[N], args:I) : T =
   a = (args < 0 ? true -> 0 | false -> args as N);
-  name == tb("axiom_check") ? true -> withsrc(cfg, bs, args, 0) | false ->
+  name == tb("axiom_test") ? true -> (getpos(bs, a, "source") < 0 ? true -> {json: obj([fld("error", qt("axiom_test requires inline source"))]), err: true} | false -> withsrc(cfg, bs, args, 3)) | false ->
+  (name == tb("axiom_check") ? true -> withsrc(cfg, bs, args, 0) | false ->
   (name == tb("axiom_run") ? true -> withsrc(cfg, bs, args, 1) | false ->
   (name == tb("axiom_context") ? true -> withsrc(cfg, bs, args, 2) | false ->
   (name == tb("axiom_modules") ? true -> modules(cfg) | false ->
   (name == tb("axiom_interface") ? true -> interface(cfg, jstr(bs, getpos(bs, a, "name"))) | false ->
   (name == tb("axiom_guide") ? true -> {json: obj([fld("guide", q(guide(cfg)))]), err: false} | false ->
-  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true}))))))
+  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true})))))))
 
 srcprops() = "\"source\": {\"type\": \"string\", \"description\": \"AXIOM program text (.axc notation)\"}, \"path\": {\"type\": \"string\", \"description\": \"or: a .axc file, relative to the repository root or absolute\"}"
 toollist() = "[
+ {\"name\":\"axiom_test\",\"description\":\"Run one AXIOM test program through the native axiom-test runner. Supports #<, #>, #exit and axiom.test assertions. Build tools/test/build.sh first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"},\"wasm\":{\"type\":\"boolean\"},\"timeout_seconds\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":120}},\"required\":[\"source\"]}},
  {\"name\": \"axiom_check\", \"description\": \"Check AXIOM source with the shared checker (domains, failures, effects, linear facts, recursion measures, match coverage, module pins). Returns ok, errors with line and column, warnings, and hints for the usual fix.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ "}}},
  {\"name\": \"axiom_run\", \"description\": \"Check, compile to native ARM64 code and run an AXIOM program. Returns stdout, stderr, the exit code and its meaning, and which native compiler built it. No interpreter fallback: a program the native compilers cannot realize is reported with their reasons. The program runs in an empty temporary folder; files it writes there are listed and then removed.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"input\": {\"type\": \"string\", \"description\": \"text given to the program as its input (lines for @In.line)\"}, \"timeout_seconds\": {\"type\": \"integer\", \"description\": \"run time limit, default 10, at most 120\"}}}},
  {\"name\": \"axiom_context\", \"description\": \"What can be written at a position (line and col from 1): names in scope with their domains, linear facts known there, callable definitions with failures and effects, and checks the checker could not prove. Works on programs that do not compile yet.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"line\": {\"type\": \"integer\", \"minimum\": 1}, \"col\": {\"type\": \"integer\", \"minimum\": 1}, \"include_catalog\": {\"type\": \"boolean\", \"description\": \"also list every builtin, app call and form (large)\"}}, \"required\": [\"line\", \"col\"]}},
@@ -385,7 +397,7 @@ selfcheck(cfg:Cfg) =
   m = "\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\"}";
   p = proto(cfg, "discover lists 2026-07-28", "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"server/discover\", \"params\": {" ++ m ++ "}}", ["\"2026-07-28\"", "\"id\": 1,", "resultType"]) +
       proto(cfg, "tools/list names every tool", "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\", \"params\": {" ++ m ++ "}}",
-            ["axiom_check", "axiom_run", "axiom_context", "axiom_modules", "axiom_interface", "axiom_guide", "axiom_examples"]) +
+            ["axiom_test", "axiom_check", "axiom_run", "axiom_context", "axiom_modules", "axiom_interface", "axiom_guide", "axiom_examples"]) +
       proto(cfg, "check reports the error and a hint", "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_check\", \"arguments\": {\"source\": \"main = >Out 5\\n\"}}}",
             ["\"ok\":false", "\"line\":1", "enc(Dec, n)", "\"isError\": false"]) +
       proto(cfg, "run prints 42 natively", "{\"jsonrpc\": \"2.0\", \"id\": \"r4\", \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out enc(Dec, 6 * 7) ++ \\\"\\\\n\\\"\\n\"}}}",
