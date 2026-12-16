@@ -38,6 +38,12 @@ The diagram describes the architectural objective; implementation and verificati
 - **One computational meaning:** platform-specific instructions and OS interfaces belong inside the shared architecture. Applications should not duplicate logic across targets.
 - **AI-native verification:** uniform function contracts, explicit effects and failures, declared resource bounds, independently checked evidence and hash-pinned dependencies. Guarantees rest on evidence, not the author.
 
+## EXONOMS-only implementation policy
+
+**Owner decision — 16 December 2026: all new project implementation code must be written in EXONOMS (`.axc`).** This applies to the compiler, mathematical core, native backends, applications, development tools, generators, tests, verification and benchmark drivers. Do not introduce new Python, C, C++, Rust, Java, JavaScript or other implementation code, including inline code in CI, generated substitute implementations or temporary fallback paths. If a necessary capability is missing, implement it in EXONOMS or record the blocker rather than switching languages.
+
+Existing non-EXONOMS implementation is migration debt, not precedent. Replace related functionality and its callers together, prove equivalent behavior (including negative tests), then delete superseded code. Existing transitional bootstrap and external platform interfaces remain only until their verified replacement; any new unavoidable external-language implementation requires explicit owner approval. Declarative configuration, documentation, minimal build orchestration and independent comparison programs are not alternative project implementations. See [migration inventory](docs/NO_PYTHON.md) and [agent rules](AGENTS.md).
+
 ## Latest verified development — 8 December 2026
 
 | Area | Current development |

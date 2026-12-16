@@ -6,8 +6,7 @@ toolchain. This file is the inventory and the order of work. Roadmap: bootstrap.
 parity) and bootstrap.007 (removal of obsolete bootstrap dependencies), issue #168.
 
 Rules for every slice: a Python file is deleted only when AXIOM does its job, with evidence (tests
-run and passing), never by dropping the check it performed. No "Python for now" stopgaps in new
-work. Python that stays until its replacement lands is migration debt, listed here.
+run and passing), never by dropping the check it performed. No new Python or other foreign-language implementation code, including temporary stopgaps or inline CI implementation, is permitted. All new implementation and verification code is EXONOMS; any unavoidable new external-language implementation requires explicit owner approval. Existing dependencies remain migration debt until verified replacement. See the binding policy in [README](../README.md) and [AGENTS](../AGENTS.md).
 
 ## What is left (2026-12-16, main at c3e26f6)
 

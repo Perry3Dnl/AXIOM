@@ -5,6 +5,7 @@ Owner-approved identity (2026-12-08): EXONOMS is the project name; EAM is EXONOM
 Owner-adopted, effective 2026-12-08. Applies to every directory, agent, model,
 compiler, backend, library, application and test. Read this before development.
 
+0. **EXONOMS-only implementation (owner decision, 2026-12-16):** write all new implementation, compiler, core, platform, application, test, generator and benchmark-driver code in EXONOMS (`.axc`). Do not introduce new Python or any other implementation language, including inline CI code, temporary fallback implementations or generated substitutes. Existing foreign-language code is migration debt; migrate complete functions and callers, verify parity, then remove it. Missing capabilities must be implemented in EXONOMS or reported as blockers. Any new unavoidable foreign-language implementation requires explicit owner approval. Declarative configuration, documentation, minimal build orchestration and independent comparison programs are not alternative implementations.
 1. Follow [the uniform function contract](docs/FUNCTION_CONTRACTS.md). It is
    normative for new work and migration of existing definitions. Backend-specific
    syntax or reduced checking must not create another version of AXIOM semantics.
@@ -23,8 +24,7 @@ compiler, backend, library, application and test. Read this before development.
    Read `core/native/NATIVE_ONLY.md`: execution is native, without interpreted
    fallbacks. Hardware widths and ABI arities are realization constraints.
 7. Prefer AXIOM-authored assertions and existing local verification. Transitional
-   independent oracle tests remain until equivalent coverage exists. Do not add a
-   new permanent Python test runner. Do not dispatch redundant Actions.
+   independent oracle tests remain until equivalent coverage exists. Do not add new Python test code, temporary or permanent. Do not dispatch redundant Actions.
 8. Advance authorized work autonomously, verify it, integrate compatible changes
    and communicate results. Never claim an unexecuted check or incomplete migration
    passed. Explicit user direction supersedes older documents.
