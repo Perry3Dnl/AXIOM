@@ -131,7 +131,7 @@ P = {exit:I, out:Seq[N], err:Seq[N]}
 sh(args:Seq[Text], input:Text) : P =
   r = run_process("/usr/bin/env", args, input);
   {exit: r.exit, out: tb(r.out), err: tb(r.err)}
-mkwork() = trimend(sh(["mktemp", "-d"], "").out)
+mkwork() = (r = sh(["mktemp", "-d"], ""); r.exit == 0 ? true -> trimend(r.out) | false -> [])
 rmwork(d:Seq[N]) = sh(["rm", "-rf", txt(d)], "").exit
 rp(cfg:Cfg, rel:Text) = txt(cfg.root ++ tb(rel))
 # The program: given source text is written to work/main.axc; a path must name an existing file.
@@ -288,7 +288,7 @@ examples(cfg:Cfg) : T =
 
 calltool(cfg:Cfg, bs:Seq[N], name:Seq[N], args:I) : T =
   a = (args < 0 ? true -> 0 | false -> args as N);
-  name == tb("axiom_test") ? true -> (getpos(bs, a, "source") < 0 ? true -> {json: obj([fld("error", qt("axiom_test requires inline source"))]), err: true} | false -> withsrc(cfg, bs, args, 3)) | false ->
+  name == tb("axiom_test") ? true -> (getpos(bs, a, "source") < 0 or at(bs, getpos(bs, a, "source") as N) != 34 ? true -> {json: obj([fld("error", qt("axiom_test requires inline source"))]), err: true} | false -> withsrc(cfg, bs, args, 3)) | false ->
   (name == tb("axiom_check") ? true -> withsrc(cfg, bs, args, 0) | false ->
   (name == tb("axiom_run") ? true -> withsrc(cfg, bs, args, 1) | false ->
   (name == tb("axiom_context") ? true -> withsrc(cfg, bs, args, 2) | false ->
@@ -421,6 +421,7 @@ selfcheck(cfg:Cfg) =
       proto(cfg, "an escaped request decodes", "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out \\\"caf\\u00e9 \\ud83d\\ude00\\\\n\\\"\", \"input\": \"\"}}}",
             ["\"stdout\":\"café 😀\\n\""]) +
       (sh(["test", "-x", rp(cfg, "/tools/test/build/axiom-test")], "").exit != 0 ? true -> (>Out "SKIP test integration: build tools/test/build.sh\n"; 0) | false -> (proto(cfg, "test passes", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"axiom_test\",\"arguments\":{\"source\":\"main = >Out \\\"42\\\\n\\\"\\n#> 42\\n\"}}}", ["\"ok\":true", "\"stage\":\"pass\""]) +
+      proto(cfg, "test checker rejection", "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"axiom_test\",\"arguments\":{\"source\":\"main = >Out 5\\n\",\"wasm\":false}}}", ["\"ok\":false", "\"stage\":\"check\""]) +
       proto(cfg, "test expectation fails", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"axiom_test\",\"arguments\":{\"source\":\"main = >Out \\\"42\\\\n\\\"\\n#> 43\\n\"}}}", ["\"ok\":false", "\"stage\":\"expectation\""]))) +
       proto(cfg, "an unknown method", "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"nope\"}", ["-32601"]) +
       proto(cfg, "a malformed line", "[1, 2", ["-32600"]);
