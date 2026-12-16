@@ -95,6 +95,8 @@ Evidence is checked against the local suites by `tools/evidence.py` (details in 
 | 84 | RUN | `rrrrr` | effect | provisional (claude/project-thread-w6c094) | tested |
 | 85 | APP | `ruL` | effect | provisional (claude/project-thread-ipvbil) | tested |
 | 86 | DLIST | `rr` | effect | provisional (claude/project-thread-ivxa04) | tested |
+| 87 | FOP | `rurr` | effect | provisional (claude/project-thread-ivxa04) | tested |
+| 88 | BREAD | `rr` | effect | provisional (claude/project-thread-ivxa04) | tested |
 
 Operand kinds: `r` register; `c` constant index; `u` unsigned varint; `i` integer literal (zigzag varint, any length); `f` function index; `j` jump target; `L` register list; `P` list of (constant, register) pairs.
 
@@ -168,6 +170,10 @@ User-named failures are numbered from 16.
 | `even(n:I) : B` |  |
 | `fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S` |  |
 | `grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]` | !Bound (until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list) |
+| `make_dir(path:Text) : Unit` | !Io !Deny >File (makes one folder; its parent must exist; !Io when anything is already at path (docs/FILES.md, opcode 87 FOP 1)) |
+| `remove_file(path:Text) : Unit` | !Io !Deny >File (removes one file (a link itself, never its target); !Io missing or a folder (docs/FILES.md, FOP 2)) |
+| `remove_dir(path:Text) : Unit` | !Io !Deny >File (removes one empty folder; !Io missing, not a folder or not empty (docs/FILES.md, FOP 3)) |
+| `rename(from:Text, to:Text) : Unit` | !Io !Deny >File (renames or moves a file or folder in one step, replacing a file at to; !Io when it cannot (docs/FILES.md, FOP 4)) |
 | `run_program(path, input, steps, cells)` | !Deny !Io !Range !Parse @File (runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}) |
 | `http(method, url, headers, body[, timeoutMs])` | !Deny !Io !Range !Parse @Net (the same as dhmp_request) |
 | `len(xs:Seq[T]) : N` |  |
@@ -233,11 +239,12 @@ See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, pr
 | `>Out` | `>Out text:Text : Unit` | !Io >Out |
 | `@File[path]` | `@File[path:Text] : Text` | !Deny !Io !Parse @File (one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)) |
 | `>File[path]` | `>File[path:Text] text:Text : Unit` | !Io !Deny >File |
+| `@Bytes[path]` | `@Bytes[path:Text] : Bytes` | !Deny !Io @File (one atomic read of the whole file as its bytes (Seq[U8]), for binary files (docs/FILES.md); !Io missing or unreadable (provisional opcode 88)) |
 | `@Dir[path]` | `@Dir[path:Text] : Seq[Text]` | !Deny !Io !Parse @File (the names in a folder, sorted by their UTF-8 bytes, folders ending in /, without . and .. (docs/FILES.md); !Io missing or not a folder, !Parse a name that is not UTF-8 (provisional opcode 86)) |
 | `enc/dec` | `enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T` | !Parse (!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)) |
 
 ## Numbering digest
 
-`9358bd62d42fb230ecb0c2251b8a99f5e726d9b6d754773e9fd8930804b6a50f`
+`be429bb04dd694d2ba025a404d0766bdd359b6af29a600630812b2f28478027b`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

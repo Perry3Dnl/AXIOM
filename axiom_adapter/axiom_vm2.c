@@ -2078,6 +2078,20 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             SeqObj *t=text_from_utf8(bytes,bn); free(bytes);
             if (!t) { x=oom(vm); goto out; }
             SET(d,seq_val(t)); break; }
+        case 88: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @Bytes[path] */
+            if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            char *cpath=malloc(pn+1); int r=-1;
+            if (!cpath) { free(path); x=oom(vm); goto out; }
+            if (pn && !memchr(path,0,pn)) { memcpy(cpath,path,pn); cpath[pn]=0;
+                r = vm->host.read_file ? vm->host.read_file(vm->host.context,cpath,&bytes,&bn) : -1; }
+            else r=0;                                  /* empty path or NUL inside: cannot be a file name */
+            free(cpath); free(path);
+            if (r!=1) { free(bytes); x=fail(vm,r<0?F_DENY:F_IO); goto out; }
+            SeqObj *s=seq_new_kind(bn,SEQ_U8);         /* the bytes as they are, packed one per byte */
+            if (!s) { free(bytes); x=oom(vm); goto out; }
+            if (bn) memcpy(s->packed,bytes,bn);
+            s->n=bn; free(bytes);
+            SET(d,seq_val(s)); break; }
         case 86: { uint64_t d=rd(&pc), pr=rd(&pc); unsigned char *path,*bytes=NULL; size_t pn,bn=0; bool te;   /* @Dir[path] */
             if (!text_to_utf8(R(pr),&path,&pn,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
             char *cpath=malloc(pn+1); int r=-1;
@@ -2105,6 +2119,20 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             }
             free(names); free(bytes);
             SET(d,seq_val(list)); break; }
+        case 87: { uint64_t d=rd(&pc), code=rd(&pc), ar=rd(&pc), br=rd(&pc);   /* FOP: make_dir, remove_file, remove_dir, rename */
+            unsigned char *a,*b; size_t an,bn; bool te; int r=-1;
+            if (code<1 || code>4) { x=bad_type(vm); goto out; }
+            if (!text_to_utf8(R(ar),&a,&an,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (!text_to_utf8(R(br),&b,&bn,&te)) { free(a); x = te ? bad_type(vm) : oom(vm); goto out; }
+            char *ca=malloc(an+1), *cb=malloc(bn+1);
+            if (!ca || !cb) { free(ca); free(cb); free(a); free(b); x=oom(vm); goto out; }
+            if (an && bn && !memchr(a,0,an) && !memchr(b,0,bn)) {
+                memcpy(ca,a,an); ca[an]=0; memcpy(cb,b,bn); cb[bn]=0;
+                r = vm->host.file_op ? vm->host.file_op(vm->host.context,(unsigned)code,ca,cb) : -1; }
+            else r=0;                                  /* empty path or NUL inside: cannot be a name */
+            free(ca); free(cb); free(a); free(b);
+            if (r!=1) { x=fail(vm,r<0?F_DENY:F_IO); goto out; }
+            SET(d,unit()); break; }
         case 55: case 56: {
             uint64_t d=rd(&pc), pr=rd(&pc), ar=0; size_t port;
             if(op==55) ar=rd(&pc);
@@ -2640,7 +2668,7 @@ int ax_host_offers(const AxHost *h, unsigned service) {
     case AX_SERVICE_SCR: present = h->screen_begin && h->screen_read; break;
     case AX_SERVICE_IN: present = h->read_line!=NULL; break;
     case AX_SERVICE_IN_SECRET: present = h->read_secret!=NULL; break;
-    case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL || h->list_dir!=NULL; break;
+    case AX_SERVICE_FILE: present = h->write_file!=NULL || h->read_file!=NULL || h->list_dir!=NULL || h->file_op!=NULL; break;
     case AX_SERVICE_CLOCK: present = h->clock_ms!=NULL; break;
     case AX_SERVICE_RELAY: present = h->mb_open && h->mb_send && h->mb_recv; break;
     case AX_SERVICE_NET: present = h->http!=NULL || h->tcp_open!=NULL || h->serve!=NULL; break;

@@ -1,6 +1,7 @@
 # Files: the semantic contract
 
-This is the contract every target follows for `@File[path]`, `>File[path]` and `@Dir[path]`
+This is the contract every target follows for `@File[path]`, `@Bytes[path]`, `>File[path]`,
+`@Dir[path]` and the file management calls `make_dir`, `remove_file`, `remove_dir` and `rename`
 (manual §7). The
 numbered word files of UI apps (`device_file_*`) have their own contract in
 `core/native/device/INTERFACE.md`.
@@ -19,6 +20,13 @@ numbered word files of UI apps (`device_file_*`) have their own contract in
 - The bytes are decoded strictly as UTF-8, by the same rule as `dec(Utf8, …)`: overlong forms,
   surrogates, values above U+10FFFF, stray continuation bytes and cut-off sequences are `!Parse`.
   Malformed input is never repaired or partly returned.
+
+## Binary files: `@Bytes[path]`
+
+- `@Bytes[path] : Bytes` (`Seq[U8]`) is one read of the whole file, its bytes as they are: no
+  decoding, so it never fails with `!Parse`. Same path rules, same `!Io`/`!Deny` and limits as
+  `@File`. Together with `>File[path] bytes` a program can read, change and write any file format
+  (images, archives, its own formats) in AXIOM itself.
 
 ## Folders: `@Dir[path]`
 
@@ -49,15 +57,37 @@ numbered word files of UI apps (`device_file_*`) have their own contract in
   write to `path`; the rename is not followed by a flush of the folder, so after a power loss the
   folder may still show the old file (never a broken one).
 
+## Managing files and folders
+
+Each is one system call, a `>File` effect and answers `()`. `!Io` when it cannot be done,
+`!Deny` when access is refused. Path rules as above.
+
+| Call | Does | `!Io` when |
+|---|---|---|
+| `make_dir(path)` | makes one folder (mode 0755 less the umask) | anything is already at `path`, or the parent folder is missing |
+| `remove_file(path)` | removes one file; a symbolic link itself, never its target | missing, or a folder |
+| `remove_dir(path)` | removes one empty folder | missing, not a folder, or not empty |
+| `rename(from, to)` | renames or moves a file or folder in one atomic step; a file at `to` is replaced | `from` missing, `to` in a missing folder, a folder onto a non-empty folder, across file systems |
+
+There is no recursive remove: a program removes what `@Dir` lists, one name at a time, so every
+removal is visible in its own code.
+
 ## Where it is implemented
 
-| Target | Reading | Folders | Writing |
+| Target | Reading (`@File`, `@Bytes`) | Folders | Writing |
 |---|---|---|---|
 | Engine console host (`axiom_adapter/console_host.c`, `axiom_vm2.c`) | `read_file` | `list_dir` (`readdir`); the engine checks UTF-8 and sorts (opcode 86 `DLIST`) | `write_file`: `path.tmp`, `fsync`, `rename`, `remove` on failure |
 | axs, Linux ARM64 executables (`core/native/self/axs.axc`) | prelude `rt_path`, `rt_fileread`; routine `readfile` | routine `readfile` kind 1: `openat` with `O_DIRECTORY`, `getdents64`; prelude `rt_dirlist` reads the records, sorts (merge sort) and decodes | prelude `rt_path`, `rt_filewrite`; routine `writefile`: `openat`, `write`, `fsync`, `close`, `renameat`, `unlinkat` on failure |
 | axs, WebAssembly under node (`web/wasm/run.mjs`, `axiom-wasm.mjs`) | `read` | `list` (`readdirSync`), handed over as the same `linux_dirent64` records | `save`: same steps as the console host |
 
-Windows: the console host offers no folder listing yet (`@Dir` is `!Deny` there). The browser page
+Management calls: engine opcode 87 `FOP` and host `file_op` (`mkdir`, `unlink`, `rmdir`,
+`rename`; trace event `fop`, replay never touches the disk); axs ARM64 routine `fileop`
+(`mkdirat`, `unlinkat`, `unlinkat` with `AT_REMOVEDIR`, `renameat`); WebAssembly import
+`axiom.fileop` (`run.mjs`: node's `mkdirSync`, `unlinkSync`, `rmdirSync`, `renameSync`; `run.html`
+removes and renames its loaded files). `@Bytes`: engine opcode 88 `BREAD` over `read_file`; axs reads
+with the same routine as `@File` and skips the decoding.
+
+Windows: the console host offers no folder listing or management calls yet (`!Deny` there). The browser page
 `web/wasm/run.html` lists its loaded files as the one folder `.`.
 
 ## Evidence
@@ -79,6 +109,14 @@ run it also checks the folder: files that must not exist and files that must kee
 | `dir-many` | 400 names in scrambled order come back sorted |
 | `dir-missing`, `dir-of-file`, `dir-nul-path` | `!Io` |
 | `dir-bad-name` | a folder holding a name with byte 255 is `!Parse` |
+| `fs-manage` | make two folders, write, rename, list, read, remove all, make and remove again |
+| `fs-make-existing`, `fs-make-no-parent` | `!Io`; nothing is made |
+| `fs-remove-missing`, `fs-remove-folder-as-file`, `fs-remove-full-folder`, `fs-remove-file-as-folder` | `!Io`; the folder and its files stay |
+| `fs-rename-replaces` | renaming onto an existing file replaces it; the old name is gone |
+| `fs-rename-missing`, `fs-nul-path` | `!Io` |
+| `bytes-read`, `bytes-of-text` | the exact bytes, including 0 and 255; `é` is two bytes |
+| `bytes-copy` | a binary file copied byte for byte with `@Bytes` and `>File` |
+| `bytes-missing`, `bytes-of-folder` | `!Io` |
 
 Before this contract was written down, axs-built executables wrote `>File["a\0b"]` to the file
 `a`, and left `..tmp` behind after the failed write to `.`; both now match the engine.

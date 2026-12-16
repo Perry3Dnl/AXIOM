@@ -87,7 +87,9 @@
     {"code": 83, "name": "ISQRT", "operands": "rr", "group": "arithmetic", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0]},
     {"code": 84, "name": "RUN", "operands": "rrrrr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-w6c094", "defs": [0], "observes": "@File", "fails": true},
     {"code": 85, "name": "APP", "operands": "ruL", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ipvbil", "defs": [0], "fails": true},
-    {"code": 86, "name": "DLIST", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ivxa04", "defs": [0], "observes": "@File", "fails": true}
+    {"code": 86, "name": "DLIST", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ivxa04", "defs": [0], "observes": "@File", "fails": true},
+    {"code": 87, "name": "FOP", "operands": "rurr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ivxa04", "defs": [0], "emits": ">File", "fails": true},
+    {"code": 88, "name": "BREAD", "operands": "rr", "group": "effect", "status": "provisional", "evidence": "tested", "source": "claude/project-thread-ivxa04", "defs": [0], "observes": "@File", "fails": true}
   ],
   "failures": [
     {"code": 1, "name": "Div0", "status": "baseline"},
@@ -143,6 +145,10 @@
     {"name": "even", "sig": "even(n:I) : B", "fails": [], "effects": []},
     {"name": "fold", "sig": "fold(s0:S, xs:Seq[T], f:(S, T) -> S) : S", "fails": [], "effects": []},
     {"name": "grow", "sig": "grow(p:Seq[T] -> B, f:Seq[T] -> T, xs0:Seq[T], m:N) : Seq[T]", "fails": ["Bound"], "effects": [], "note": "until for lists: while not p(xs), append f(xs), at most m times; f reads the whole prefix (DP); linear: the loop owns its list"},
+    {"name": "make_dir", "sig": "make_dir(path:Text) : Unit", "fails": ["Io", "Deny"], "effects": [">File"], "note": "makes one folder; its parent must exist; !Io when anything is already at path (docs/FILES.md, opcode 87 FOP 1)"},
+    {"name": "remove_file", "sig": "remove_file(path:Text) : Unit", "fails": ["Io", "Deny"], "effects": [">File"], "note": "removes one file (a link itself, never its target); !Io missing or a folder (docs/FILES.md, FOP 2)"},
+    {"name": "remove_dir", "sig": "remove_dir(path:Text) : Unit", "fails": ["Io", "Deny"], "effects": [">File"], "note": "removes one empty folder; !Io missing, not a folder or not empty (docs/FILES.md, FOP 3)"},
+    {"name": "rename", "sig": "rename(from:Text, to:Text) : Unit", "fails": ["Io", "Deny"], "effects": [">File"], "note": "renames or moves a file or folder in one step, replacing a file at to; !Io when it cannot (docs/FILES.md, FOP 4)"},
     {"name": "run_program", "sig": "run_program(path, input, steps, cells)", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@File"], "note": "runs the AXIOM program in the file at path, isolated: input is its stdin, no other host services; {out, status, steps}"},
     {"name": "http", "sig": "http(method, url, headers, body[, timeoutMs])", "fails": ["Deny", "Io", "Range", "Parse"], "effects": ["@Net"], "note": "the same as dhmp_request"},
     {"name": "len", "sig": "len(xs:Seq[T]) : N", "fails": [], "effects": []},
@@ -173,6 +179,7 @@
     {"form": ">Out", "sig": ">Out text:Text : Unit", "fails": ["Io"], "effects": [">Out"]},
     {"form": "@File[path]", "sig": "@File[path:Text] : Text", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "one atomic read of the whole file; !Io missing or unreadable, !Parse not UTF-8 (provisional opcode 73)"},
     {"form": ">File[path]", "sig": ">File[path:Text] text:Text : Unit", "fails": ["Io", "Deny"], "effects": [">File"]},
+    {"form": "@Bytes[path]", "sig": "@Bytes[path:Text] : Bytes", "fails": ["Deny", "Io"], "effects": ["@File"], "note": "one atomic read of the whole file as its bytes (Seq[U8]), for binary files (docs/FILES.md); !Io missing or unreadable (provisional opcode 88)"},
     {"form": "@Dir[path]", "sig": "@Dir[path:Text] : Seq[Text]", "fails": ["Deny", "Io", "Parse"], "effects": ["@File"], "note": "the names in a folder, sorted by their UTF-8 bytes, folders ending in /, without . and .. (docs/FILES.md); !Io missing or not a folder, !Parse a name that is not UTF-8 (provisional opcode 86)"},
     {"form": "enc/dec", "sig": "enc(Rep, v) : Text, dec(Rep, t) with Rep one of Dec, Hex2, Utf8, BoolText; enc(Json, v) : Text; dec(Json[T], t:Text) : T", "fails": ["Parse"], "effects": [], "note": "!Parse from dec only; dec(Json[T], t) reads JSON into the domain T (record fields not in T are ignored, missing ones are !Parse; provisional opcode 77)"}
   ],

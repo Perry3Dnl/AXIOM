@@ -442,6 +442,22 @@ static int list_dir(void *context,const char *path,unsigned char **bytes,size_t 
     }
     closedir(d); *bytes=b; *length=n; return 1;
 }
+/* make_dir, remove_file, remove_dir, rename (docs/FILES.md), as the native targets do them:
+   mkdir 0755 (umask applies), unlink (never a folder, never a link's target), rmdir, rename. */
+#include <sys/stat.h>
+static int file_op(void *context,unsigned op,const char *a,const char *b) {
+    (void)context; int r;
+    errno=0;
+    switch(op) {
+    case 1: r=mkdir(a,0755); break;
+    case 2: r=unlink(a); break;
+    case 3: r=rmdir(a); break;
+    case 4: r=rename(a,b); break;
+    default: return 0;
+    }
+    if(r==0) return 1;
+    return errno==EACCES||errno==EPERM||errno==EROFS ? -1 : 0;
+}
 #endif
 /* offers(): refine "callbacks present" with side-effect-free probes. */
 static int offers(void *context,unsigned service) {
@@ -457,7 +473,7 @@ static int offers(void *context,unsigned service) {
     return 1;
 }
 static AxHost console_host(void) {
-    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    AxHost host={write_text,NULL,entropy,NULL,NULL,NULL,read_line,read_secret,write_file,clock_ms,offers,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,read_file,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     const char *net=getenv("AXIOM_LOOPBACK");
     if(net && strcmp(net,"1")==0) { host.net_send=net_send; host.net_recv=net_recv; }
     if(ax_web_configured()) {   /* AXIOM_NET: the person's allowlist for http and tcp (axiom_web.h) */
@@ -467,6 +483,7 @@ static AxHost console_host(void) {
     if(ax_web_serve_configured()) { host.serve=ax_web_serve; host.answer=ax_web_answer; }   /* AXIOM_DHMP_SERVE */
 #ifndef _WIN32
     host.list_dir=list_dir;
+    host.file_op=file_op;
 #endif
 #if defined(AX_X11) && !defined(_WIN32)
     host.screen_begin=screen_begin; host.screen_read=screen_read; host.screen_end=screen_end;

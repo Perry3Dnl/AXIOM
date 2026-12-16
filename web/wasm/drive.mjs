@@ -28,6 +28,7 @@ const { instance } = await WebAssembly.instantiate(bytes, {
     input() { return -1n; },        // no input lines or files (as axiom-wasm.mjs's noFiles)
     take() {},
     save() { return 1; },
+    fileop() { return 1; },
   },
 });
 const x = instance.exports;
