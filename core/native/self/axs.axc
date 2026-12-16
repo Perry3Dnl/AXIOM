@@ -589,8 +589,9 @@ rt_decdec(t) =
   neg ? true -> 0 - v | false -> v
 rt_bytes(v) = __istext(v) ? true -> rt_utf8enc(v) | false -> v
 rt_out(v) = __wr(1, rt_bytes(v))
-rt_fileread(p) = rt_utf8dec(__readfile(rt_utf8enc(p)))
-rt_filewrite(p, v) = (pb = rt_utf8enc(p); __writefile(pb, pb ++ [46, 116, 109, 112], rt_bytes(v)))
+rt_path(p) = (pb = rt_utf8enc(p); need len(pb) > 0 and len([b | b <- pb, b == 0]) == 0 !Io; pb)
+rt_fileread(p) = rt_utf8dec(__readfile(rt_path(p)))
+rt_filewrite(p, v) = (pb = rt_path(p); __writefile(pb, pb ++ [46, 116, 109, 112], rt_bytes(v)))
 rt_inline() = rt_utf8dec(__readline())
 "
 rtname(id:I) =
@@ -867,17 +868,20 @@ r_readfile() =
   [lab(2003), wd(cmpr(3, 22)), jbc(10, 2004)] ++ W([addr(9, 20, 3), ldrb(4, 9, 31), lsli(4, 4, 1), addl3(9, 0, 3), stur(4, 9, 31), addi(3, 3, 1)]) ++
   [jb(2003), lab(2004)] ++ W([stur(22, 0, 15), movr(21, 0), movr(0, 20)]) ++ [jbl(400), wd(movr(0, 19)), jbl(500), wd(movr(0, 21))] ++ rest3() ++ [wd(ret())]
 # writefile(path bytes, temporary path bytes, data bytes): write the temporary file, flush it, then
-# rename it over the path, so the file is never half-written.
+# rename it over the path, so the file is never half-written. On any failure after the temporary
+# file was created it is closed and removed (unlinkat), the old file stays as it was, then !Io.
 r_writefile() =
   [lab(2100)] ++ save3() ++ W([movr(19, 1), movr(20, 2), movr(21, 0)]) ++ [jbl(2500)] ++ W([movr(22, 0), movr(0, 21)]) ++ [jbl(500)] ++
   [wd(movr(0, 19)), jbl(2500), wd(movr(21, 0)), wd(movr(0, 19)), jbl(500)] ++
   [wd(movr(0, 20)), jbl(2500)] ++ W([movr(19, 0), stpre(1, 31), movr(0, 20)]) ++ [jbl(500)] ++
   W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 577, 0), movz(3, 420, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
   W([movr(20, 0), ldpost(2, 9), addi(1, 19, 31)]) ++
-  [lab(2101), jcbz(2, 2102)] ++ W([movr(0, 20), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2101), lab(2102)] ++
-  W([movr(0, 20), movz(8, 82, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 22, 31), movz(8, 38, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  [wd(movr(0, 19)), jbl(400), wd(movr(0, 21)), jbl(400), wd(movr(0, 22)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
+  [lab(2101), jcbz(2, 2102)] ++ W([movr(0, 20), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 2103)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2101), lab(2102)] ++
+  W([movr(0, 20), movz(8, 82, 0), svc()]) ++ [jtbnz(0, 63, 2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
+  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 22, 31), movz(8, 38, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
+  [wd(movr(0, 19)), jbl(400), wd(movr(0, 21)), jbl(400), wd(movr(0, 22)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())] ++
+  [lab(2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++
+  [lab(2104)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 0, 0), movz(8, 35, 0), svc()]) ++ [jb(100)]
 # readline() -> bytes of one line of standard input, without its line ending; end of input is !Empty.
 r_readline() =
   [lab(2200)] ++ save3() ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++ W([movr(19, 0), movz(20, 0, 0), subi(31, 31, 16)]) ++
