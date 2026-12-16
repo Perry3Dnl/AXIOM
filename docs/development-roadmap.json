@@ -2489,14 +2489,15 @@
         {
           "id": "files.002",
           "title": "Directory operations",
-          "status": "implemented",
+          "status": "verified",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "Folder listing @Dir[path] (sorted UTF-8 names, folders with /, !Io/!Parse) on the engine (opcode 86), axs ARM64 executables (getdents64) and WebAssembly under node, compared case by case in test_axs.py, with record/replay. Creating, renaming and removing folders, and Windows listing, remain.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/docs/FILES.md",
-            "https://github.com/Perry3Dnl/AXIOM/blob/a609f0a771395923531de983b594ae73cdf171b4/core/native/self/test_axs.py",
-            "https://github.com/Perry3Dnl/AXIOM/pull/215"
+            "Folder listing @Dir[path] and management calls make_dir, remove_file, remove_dir, rename (one system call each, >File) on the engine (opcodes 86, 87, with record/replay), axs ARM64 executables and WebAssembly under node; every success and failure case compared across the three in test_axs.py with folder checks after each run. Windows console host: not yet (!Deny).",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/core/native/self/test_axs.py",
+            "https://github.com/Perry3Dnl/AXIOM/pull/215",
+            "https://github.com/Perry3Dnl/AXIOM/pull/216"
           ]
         },
         {
@@ -2510,10 +2511,14 @@
         {
           "id": "files.004",
           "title": "Import and export",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "@Bytes[path] reads any file as its bytes on engine, ARM64 and Wasm, so formats can be imported and exported in AXIOM itself (with >File bytes); format modules (CSV first) next.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/2f1c74971ebc0f22b88bca4ff501fb3427d1edc3/docs/FILES.md",
+            "https://github.com/Perry3Dnl/AXIOM/pull/216"
+          ]
         },
         {
           "id": "files.005",
