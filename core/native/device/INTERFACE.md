@@ -205,6 +205,34 @@ numbered symlink. Directories, symlinks and special files are omitted by enumera
 reads fault and writes return 0 for such entries. Deletion unlinks the numbered
 entry itself and never follows a symlink target.
 
+## GPU scenes
+
+An app with a graphics card can hand whole scenes to it and still write every pixel's colour in
+EXONOMS. The app defines a pixel function, and axs compiles it a second time for the card:
+
+- `ui_pixel(x, y, u, v, z, face)` answers the colour of one pixel as 0xRRGGBB, or -1 for "leave it".
+  `x`, `y` are the pixel, `u`, `v`, `z` what the scene gave the polygon's corners (interpolated in
+  perspective, rounded to whole numbers), `face` the polygon's face word. It and every definition it
+  calls may use only whole numbers within 32 bits, lets, matches, calls (no recursion), `native_load`
+  and `native_get`; anything else is a compile error (33), and so is a `ui_pixel` without exactly
+  six parameters (34). A division by zero or a load outside the buffer fails, and the card shows
+  that pixel magenta.
+- `ui_gpu()`: the host calls it before `ui_init` when it can run the pixel function. An app that
+  is never told draws its frames the usual way, so the same app runs everywhere.
+- The scene: state slot 28 holds the buffer word S where the scene starts (0: no scene). Word S is
+  the number of polygons, S+1 the buffer words the scene uses (all words 0 .. used-1 are handed to
+  the card), S+2 the background colour; then per polygon its face word, its corner count n (3 or
+  more, convex) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
+
+Each frame the host clears to the background, draws the scene's polygons with a depth test (nearest
+z wins) and runs the pixel function on every covered pixel, then lays the app's own frame on top:
+pixels the app left at 0 (`native_clear(0)`) are see-through. The colours are the CPU's colours: the
+export `ui_pixel` runs the same function on the CPU, and `web/wasm/gpu-check.mjs` compares the two
+at every polygon's corners and centre.
+
+Backends: the browser (`web/wasm/gpu.mjs`, WebGL2: axs writes GLSL ES 3.00 into the module's
+custom section `axiom.glsl`). Android and Windows draw without it for now (they never call `ui_gpu`).
+
 ## Verification of the first Android interface
 
 On 2026-12-04 the original branch's 13 local tests passed independently. Review

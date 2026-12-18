@@ -1398,7 +1398,10 @@ w_setup() =
   wlg(0) ++ wgs(4) ++ wlg(1) ++ wgs(5) ++ wlg(2) ++ wgs(6)
 # An exported UI entry: its i32 arguments tagged and pushed, the definition called, its answer released.
 wentry(np:I, f:I) = [x | j <- 0..np - 1, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wcall(6)
-uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost", "ui_key", "ui_audio"]
+# ui_pixel(x, y, u, v, z, face) is exported too (i32 in, the colour out), so a host can run the
+# pixel function on the CPU and compare it with the graphics card's.
+wpixentry(f:I) = [x | j <- 0..5, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wi64(1) ++ [135, 167]
+uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost", "ui_key", "ui_audio", "ui_gpu"]
 entries(c, ds, nm:Text) = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes(nm)]
 # The runtime's function types and bodies, in index order from 2.
 wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 2, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6,
@@ -1568,7 +1571,8 @@ wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [9
             [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0],
             [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0],
             [96, 4, 127, 126, 126, 126, 1, 126], [96, 3, 127, 127, 127, 1, 126], [96, 4, 127, 127, 127, 127, 1, 127],
-            [96, 5, 127, 127, 127, 127, 127, 1, 127], [96, 4, 127, 127, 127, 127, 0]]
+            [96, 5, 127, 127, 127, 127, 127, 1, 127], [96, 4, 127, 127, 127, 127, 0],
+            [96, 6, 127, 127, 127, 127, 127, 127, 1, 127]]
 wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | 3 -> 12 | _ -> 17
 wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
 
@@ -1579,6 +1583,7 @@ wimage(c, ds, code, mainlab:I, ri) =
   fns = [i | i <- 0..len(ds) - 1, ds[i].kind == 0];
   ents = [ds[i].entry | i <- fns];
   ui = [{nm: nm, d: e} | nm <- uinames(), e <- entries(c, ds, nm)];
+  px = [e | e <- entries(c, ds, "ui_pixel"), ds[e].np == 6];
   app = len(ui) > 0;
   frame = (wdataat() + len(data) + 65535) // 65536 * 65536;
   buf = frame + (app ? true -> 16777216 | false -> 0);
@@ -1589,25 +1594,140 @@ wimage(c, ds, code, mainlab:I, ri) =
   nfn = wdefs() + len(fns);
   bodies = [wbody([1, 8, 126], b) | b <- wruntime(ri.nf, mainf, k)] ++
            [wbody([], wdef(lay.g, k, slice(code, starts[i], starts[i] + len(ds[i].code)), starts[i] as N, ents)) | i <- fns] ++
-           [wbody([0], wentry(ds[u.d].np, wdefs() + findi(fns, u.d))) | u <- ui];
+           [wbody([0], wentry(ds[u.d].np, wdefs() + findi(fns, u.d))) | u <- ui] ++
+           [wbody([0], wpixentry(wdefs() + findi(fns, e))) | e <- px];
   m = [0, 97, 115, 109, 1, 0, 0, 0] ++
       wsec(1, wvec(wtypes())) ++
       wsec(2, wvec([wname("axiom") ++ wname("exit") ++ [0, 4], wname("axiom") ++ wname("write") ++ [0, 5],
                     wname("axiom") ++ wname("clock_us") ++ [0, 9], wname("axiom") ++ wname("device") ++ [0, 13],
                     wname("axiom") ++ wname("input") ++ [0, 14], wname("axiom") ++ wname("take") ++ [0, 4],
                     wname("axiom") ++ wname("save") ++ [0, 15], wname("axiom") ++ wname("fileop") ++ [0, 16]])) ++
-      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns] ++ [wentrytype(ds[u.d].np) | u <- ui]])) ++
+      wsec(3, wvec([wuleb(t) | t <- wrtypes() ++ [0 | i <- fns] ++ [wentrytype(ds[u.d].np) | u <- ui] ++ [18 | e <- px]])) ++
       wsec(5, wvec([[0] ++ wuleb(heap // 65536 + 16)])) ++
       wsec(6, wvec([wglobal(vstack), wglobal(vstack), wglobal(heap), wglobal(0), wglobal(0), wglobal(0), wglobal(0),
                     [127, 0] ++ wi32(frame) ++ [11]])) ++
       wsec(7, wvec([wname("memory") ++ [2, 0], wname("setup") ++ [0] ++ wuleb(wfn(45)), wname("frame") ++ [3, 7]] ++
                    (mainf >= 0 ? true -> [wname("run") ++ [0] ++ wuleb(wfn(35))] | false -> []) ++
-                   [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1])) ++
+                   [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1] ++
+                   [wname("ui_pixel") ++ [0] ++ wuleb(wfn(nfn + len(ui))) | e <- px])) ++
       wsec(10, wvec(bodies)) ++
       wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])])) ++
-      wsec(0, wname("name") ++ wsec(1, wvec([wuleb(wfn(wdefs() + j)) ++ wuleb(len(word(c, ds[fns[j]].name))) ++ [b + 0 | b <- word(c, ds[fns[j]].name)] | j <- 0..len(fns) - 1])));
+      wsec(0, wname("name") ++ wsec(1, wvec([wuleb(wfn(wdefs() + j)) ++ wuleb(len(word(c, ds[fns[j]].name))) ++ [b + 0 | b <- word(c, ds[fns[j]].name)] | j <- 0..len(fns) - 1]))) ++
+      (len(glpixel(c, ds)) > 0 ? true -> wsec(0, wname("axiom.glsl") ++ gpu_src(c, ds, code)) | false -> []);
   [b as U8 | b <- m]
 webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 4]
+
+# ============================================================== GPU pixel functions (GLSL ES 3.00)
+# An app that defines ui_pixel(x, y, u, v, z, face) gets it, and every definition it calls, compiled a
+# second time for the graphics card: GLSL ES 3.00 in the module's custom section "axiom.glsl". The
+# host draws the app's faces with it (core/native/device/INTERFACE.md, "GPU scenes"); the CPU can call
+# the same definitions, so the two drawings can be compared. On the card a whole number is 32 bits:
+# constants beyond that are refused here, and the code must keep its values within that range. A
+# failure (FAIL, a failed check, division by zero, a word outside the buffer) colours the pixel magenta.
+# Allowed: whole numbers, lets, matches, comparisons, calls, ranges' loops, native_load, native_get.
+glok(o) = (o.o == 1 and o.a >= 0 - 2147483648 and o.a <= 2147483647) or
+         (o.o == 62 and (o.a == 1 or o.a == 3)) or
+         (o.o >= 2 and o.o <= 24 and o.o != 1) or o.o == 31 or o.o == 32 or o.o == 33 or o.o == 34 or o.o == 35 or
+         o.o == 36 or o.o == 50
+gldc(code, st, ds, i:N) = slice(code, st[i], st[i] + len(ds[i].code))
+glents(ds) = [df.entry | df <- ds]
+glcallees(code, st, ds, i:N) = [findi(glents(ds), o.a) | o <- gldc(code, st, ds, i), o.o == 20]
+gluniq(xs:Seq[I]) = [xs[k] | k <- 0..len(xs) - 1, findi(xs, xs[k]) == k]
+glclosure(code, st, ds, p:I) =
+  fold([p], 0..24, (s, r) -> s ++ gluniq([j | i <- s, i >= 0, j <- glcallees(code, st, ds, i as N), j >= 0, findi(s, j) < 0]))
+glpixel(c, ds) = entries(c, ds, "ui_pixel")
+gpurules(c, ds, code) =
+  st = scan(0, ds, (a, df) -> a + len(df.code));
+  px = glpixel(c, ds);
+  len(px) == 0 ? true -> [] | false -> (
+    p = px[0];
+    [op(30, ds[p].name, 34) | k <- [0], ds[p].np != 6] ++
+    [op(30, ds[i].name, 33) | i <- glclosure(code, st, ds, p), i >= 0, o <- gldc(code, st, ds, i as N), not glok(o)])
+glb(t:Text) = [b + 0 | b <- bytes(t)]
+gln(n:I) = glb(enc(Dec, n))
+glt(d:I) = glb("t") ++ gln(d)
+glv(a:I) = glb("v") ++ gln(a)
+glset(d:I, e) = glt(d) ++ glb(" = ") ++ e ++ glb(";\n")
+glcmp(a:I) = a ? 0 -> " == " | 1 -> " != " | 10 -> " >= " | 11 -> " < " | 12 -> " > " | _ -> " <= "
+glbin(d:I, f:Text) = glset(d - 2, glt(d - 2) ++ glb(f) ++ glt(d - 1))
+glcall(d:I, f, n:I) = glset(d - n, f ++ glb("(") ++ [x | j <- 0..n - 1, x <- (j > 0 ? true -> glb(", ") | false -> []) ++ glt(d - n + j)] ++ glb(")"))
+glfail() = glb("{ ax_failed = true; return 0; }\n")
+# The constant an instruction divides by, when the one before it pushes a positive constant (else 0).
+glk(dc, j:I) = j < 1 ? true -> 0 | false -> (dc[j - 1].o == 1 and dc[j - 1].a > 0 ? true -> dc[j - 1].a | false -> 0)
+# log2 of k when k is a power of two below 2^31, else -1.
+gllog(k:I) = fold(0 - 1, 0..30, (a, i) -> (pow2(i) == k ? true -> i | false -> a))
+pow2(i:I) = fold(1, 1..i, (a, j) -> 2 * a)
+# Division and remainder by a positive constant k need no zero check: by a power of two they are a
+# shift and a mask (floor division in two's complement), otherwise a floor division written out.
+gldivk(d:I, k:I) =
+  e = gllog(k);
+  e >= 0 ? true -> glset(d - 2, glt(d - 2) ++ glb(" >> ") ++ gln(e))
+         | false -> glset(d - 2, glb("(") ++ glt(d - 2) ++ glb(" - (") ++ glt(d - 2) ++ glb(" < 0 ? ") ++ gln(k - 1) ++ glb(" : 0)) / ") ++ gln(k))
+glmodk(d:I, k:I) =
+  e = gllog(k);
+  e >= 0 ? true -> glset(d - 2, glt(d - 2) ++ glb(" & ") ++ gln(k - 1))
+         | false -> glset(d - 2, glt(d - 2) ++ glb(" - ") ++ gln(k) ++ glb(" * ((") ++ glt(d - 2) ++ glb(" - (") ++ glt(d - 2) ++ glb(" < 0 ? ") ++ gln(k - 1) ++ glb(" : 0)) / ") ++ gln(k) ++ glb(")"))
+glop(o, d:I, ds, k:I) =
+  o.o ? 1 -> glset(d, gln(o.a))
+      | 2 -> glset(d, glv(o.a)) | 34 -> glset(d, glv(o.a))
+      | 3 -> glv(o.a) ++ glb(" = ") ++ glt(d - 1) ++ glb(";\n")
+      | 50 -> glb("{ int s = ") ++ glt(d - 1) ++ glb("; ") ++ glt(d - 1) ++ glb(" = ") ++ glt(d - 2) ++ glb("; ") ++ glt(d - 2) ++ glb(" = s; }\n")
+      | 5 -> glbin(d, " + ") | 6 -> glbin(d, " - ") | 7 -> glbin(d, " * ")
+      | 8 -> (k > 0 ? true -> gldivk(d, k) | false -> glset(d - 2, glb("ax_div(") ++ glt(d - 2) ++ glb(", ") ++ glt(d - 1) ++ glb(")")))
+      | 9 -> (k > 0 ? true -> glmodk(d, k) | false -> glset(d - 2, glb("ax_mod(") ++ glt(d - 2) ++ glb(", ") ++ glt(d - 1) ++ glb(")")))
+      | 10 -> glset(d - 1, glb("-") ++ glt(d - 1))
+      | 11 -> glset(d - 2, glb("int(") ++ glt(d - 2) ++ glb(glcmp(o.a)) ++ glt(d - 1) ++ glb(")"))
+      | 36 -> glset(d - 2, glb("int(") ++ glt(d - 2) ++ glb(glcmp(o.a)) ++ glt(d - 1) ++ glb(")"))
+      | 12 -> glset(d - 1, glb("1 - ") ++ glt(d - 1))
+      | 13 -> glbin(d, " & ") | 14 -> glbin(d, " | ") | 15 -> glbin(d, " ^ ") | 35 -> glbin(d, " >> ")
+      | 23 -> glb("if (") ++ glt(d - 1) ++ glb(" < 0) ") ++ glfail()
+      | 24 -> glb("if (") ++ glt(d - 1) ++ glb(" < 0 || ") ++ glt(d - 1) ++ glb(" > 255) ") ++ glfail()
+      | 32 -> glb("if (") ++ glv(o.a) ++ glb(" < 0) ") ++ glfail()
+      | 33 -> glb("if (") ++ glv(o.a) ++ glb(" < 0 || ") ++ glv(o.a) ++ glb(" > 255) ") ++ glfail()
+      | 16 -> glb("pc = ") ++ gln(o.a) ++ glb("; continue;\n")
+      | 17 -> glb("if (") ++ glt(d - 1) ++ glb(" == 0) { pc = ") ++ gln(o.a) ++ glb("; continue; }\n")
+      | 18 -> glb("if (") ++ glt(d - 1) ++ glb(" != 0) { pc = ") ++ gln(o.a) ++ glb("; continue; }\n")
+      | 20 -> glcall(d, glb("f") ++ gln(findi(glents(ds), o.a)), o.b)
+      | 62 -> glcall(d, (o.a == 3 ? true -> glb("ax_load") | false -> glb("ax_get")), o.b)
+      | 21 -> glb("return ") ++ glt(d - 1) ++ glb(";\n")
+      | 22 -> glfail()
+      | _ -> []
+glterm(o) = o.o == 16 or o.o == 21 or o.o == 22
+glproto(ds, i:I) = (df = ds[i as N]; glb("int f") ++ gln(i) ++ glb("(") ++ [x | j <- 0..df.np - 1, x <- (j > 0 ? true -> glb(", ") | false -> []) ++ glb("int ") ++ glv(j)] ++ glb(")"))
+glfn(ds, dc, i:I) =
+  labs = [o.a | o <- dc, o.o == 19];
+  dd = scan({d: 0, dead: false, ld: [0 - 1 | j <- labs]}, dc, (st, o) -> wdstep(st, o, labs));
+  maxd = fold(1, 0..len(dc) - 1, (m, j) -> (dd[j].d + wpp(dc[j]).q > m ? true -> dd[j].d + wpp(dc[j]).q | false -> m));
+  en = [o | o <- dc, o.o == 31];
+  np = len(en) > 0 ? true -> en[0].a | false -> 0;
+  ns = len(en) > 0 ? true -> en[0].b | false -> 0;
+  looped = len(labs) > 1;
+  bodyb = [x | j <- 0..len(dc) - 1, x <- (dc[j].o == 19 ? true ->
+            (looped and j > 1 ? true -> (glterm(dc[j - 1]) ? true -> [] | false -> glb("pc = ") ++ gln(dc[j].a) ++ glb("; continue;\n")) ++ glb("case ") ++ gln(dc[j].a) ++ glb(":\n")
+             | false -> (looped ? true -> glb("case ") ++ gln(dc[j].a) ++ glb(":\n") | false -> [])) | false -> glop(dc[j], dd[j].d, ds, glk(dc, j)))];
+  glproto(ds, i) ++ glb(" {\n") ++
+  [x | j <- np..ns - 1, x <- glb("int ") ++ glv(j) ++ glb(" = 0;\n")] ++
+  [x | j <- 0..maxd, x <- glb("int ") ++ glt(j) ++ glb(" = 0;\n")] ++
+  (looped ? true -> glb("int pc = ") ++ gln(labs[0]) ++ glb(";\nfor (;;) {\nswitch (pc) {\n") ++ bodyb ++ glb("}\n}\n") | false -> bodyb) ++
+  glb("return 0;\n}\n")
+gprelude() =
+  "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp isampler2D;\n" ++
+  "uniform isampler2D ax_buf;\nuniform int ax_words;\nuniform int ax_slots[32];\nuniform int ax_h;\n" ++
+  "in highp vec3 ax_uvz;\nflat in highp int ax_face;\nout vec4 ax_colour;\nbool ax_failed = false;\n" ++
+  "int ax_load(int i) { if (i < 0 || i >= ax_words) { ax_failed = true; return 0; } return texelFetch(ax_buf, ivec2(i & 1023, i >> 10), 0).r; }\n" ++
+  "int ax_get(int i) { if (i < 0 || i > 31) { ax_failed = true; return 0; } return ax_slots[i]; }\n" ++
+  "int ax_div(int a, int b) { if (b == 0) { ax_failed = true; return 0; } int q = a / b; int r = a - q * b; if (r != 0 && ((r < 0) != (b < 0))) q -= 1; return q; }\n" ++
+  "int ax_mod(int a, int b) { return a - b * ax_div(a, b); }\n"
+gpu_src(c, ds, code) =
+  st = scan(0, ds, (a, df) -> a + len(df.code));
+  p = glpixel(c, ds)[0];
+  set = [i | i <- glclosure(code, st, ds, p), i >= 0];
+  glb(gprelude()) ++ [x | i <- set, x <- glproto(ds, i) ++ glb(";\n")] ++
+  [x | i <- set, x <- glfn(ds, gldc(code, st, ds, i as N), i)] ++
+  glb("void main() {\n  int c = f") ++ gln(p) ++
+  glb("(int(gl_FragCoord.x), ax_h - 1 - int(gl_FragCoord.y), int(round(ax_uvz.x)), int(round(ax_uvz.y)), int(round(ax_uvz.z)), ax_face);\n") ++
+  glb("  if (ax_failed) c = 16711935;\n  if (c < 0) discard;\n") ++
+  glb("  ax_colour = vec4(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255), 255.0) / 255.0;\n}\n")
 
 isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
 
@@ -1742,7 +1862,9 @@ message(m:I) =
     | 29 -> "(no longer used)"
     | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
     | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
-    | 32 -> "run_process and program_args are compiled for Linux executables only" | _ -> "error"
+    | 32 -> "run_process and program_args are compiled for Linux executables only"
+    | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
+    | 34 -> "ui_pixel takes six parameters: x, y, u, v, z, face" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
@@ -1758,7 +1880,7 @@ compile(bs:Seq[U8], wasm:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));

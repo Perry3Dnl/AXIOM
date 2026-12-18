@@ -21,12 +21,12 @@
 // maps pointer events to logical pixels, as the Android and Windows platform layers do.
 import { loadAxiom } from './axiom-wasm.mjs';
 import { browserDevice, askMotionPermission } from './device.mjs';
+import { gpuHost } from './gpu.mjs';
 
 const q = new URLSearchParams(location.search);
 const W = Number(q.get('w') ?? 160), H = Number(q.get('h') ?? 128), WORDS = Number(q.get('words') ?? 0);
 const canvas = document.getElementById('screen');
 const status = document.getElementById('status');
-const ctx = canvas.getContext('2d');
 canvas.width = W; canvas.height = H;
 
 function fit() {
@@ -39,7 +39,8 @@ addEventListener('resize', fit); fit();
 
 const out = new TextDecoder();
 const name = q.get('wasm').replace(/^.*\//, '').replace(/\.wasm$/, '');
-const app = await loadAxiom(await (await fetch(q.get('wasm'))).arrayBuffer(),
+const bytes = await (await fetch(q.get('wasm'))).arrayBuffer();
+const app = await loadAxiom(bytes,
                             (fd, b) => console.log(out.decode(b)),
                             browserDevice({ app: name, scale: () => scale }));
 const x = app.exports;
@@ -56,6 +57,14 @@ function enter(name, ...args) {
 }
 
 enter('setup', W, H, WORDS);
+// GPU scenes: when the app has a pixel function (ui_pixel, compiled to GLSL by axs) and WebGL2 works,
+// ui_gpu() tells the app before ui_init; otherwise the canvas shows the app's own frame (?gpu=0 forces that).
+let gpu = null;
+if (q.get('gpu') !== '0' && x.ui_gpu) {
+  try { gpu = gpuHost(canvas, new WebAssembly.Module(bytes), W, H); } catch (e) { console.log(e.message); }
+}
+if (gpu) enter('ui_gpu');
+const ctx = gpu ? null : canvas.getContext('2d');
 enter('ui_init');
 
 // Pointer: ui_touch(x, y, phase) gets 0 down, 2 move, 1 up, 3 cancel; a two-parameter ui_touch(x, y)
@@ -126,7 +135,12 @@ function tick() {
   enter('ui_frame');
   pump();
   // The frame lives in the module's memory; re-view it each time, since memory.grow can move it.
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
+  if (gpu) {
+    const slots = Array.from(new BigInt64Array(app.memory.buffer, 6144, 32), (v) => Number(v >> 1n));
+    gpu.draw(app.memory, x.frame.value, x.frame.value + 16777216, slots);
+  } else {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
+  }
   document.body.dataset.frames = String(++frames);
   if (!stopped) requestAnimationFrame(tick);
 }
