@@ -120,12 +120,17 @@ concurrently by the Android main looper. Existing apps may omit every optional e
 | Backspace | 9 |
 | Delete | 10 |
 | Space | 11 |
+| Letters A-Z (browser host only, for now) | 65-90 |
 
 Other keys, unknown event kinds and Android ACTION_MULTIPLE remain with Android. These are
 navigation events, not Unicode text input or IME composition. Apps without `ui_key` keep
 Android's default key handling. Android's generated manifest explicitly opts out of predictive
 Back for this key-based profile (target SDK 35); predictive Back integration is still pending.
 No Android 16/target-36 custom Back compatibility is claimed.
+
+- `ui_audio(n:I,at:I)`: optional sound. The host asks for n mono samples (24000 per second,
+  -32767..32767), which the app writes to app-buffer words at..at+n-1; the host plays them. Only the
+  browser host (web/wasm/app.html) calls it so far; it passes the last n words of the buffer.
 
 Pause, focus loss, input-queue removal and surface removal cancel an active gesture before
 subsequent lifecycle notification. Later up/move events cannot activate the cancelled gesture.

@@ -1,0 +1,34 @@
+m => axiom.game.math#1abfcf65c1344e79
+# axiom.game.audio: sound for EXONOMS games, synthesized sample by sample in integers. Nothing is a
+# recording: a sound is a rule with parameters, so an AI can read it and change it.
+#
+# ambience writes n samples (24000 per second, -32767..32767) to app-buffer words at..at+n-1. Its
+# state lives in 8 app-buffer words from mem, so it runs on without clicks from call to call.
+# Levels are 0..256: wind is low rumble plus a whoosh with slow gusts, fire is random crackles over
+# a soft roar, rain is bright hiss with drops.
+export rate() : I = 24000
+export ambience(n:I, at:I, mem:I, wind:I, fire:I, rain:I) : I !Range @AppState >AppState =
+  s0 = {rng: native_load(mem), lo: native_load(mem + 1), mid: native_load(mem + 2), gust: native_load(mem + 3),
+        aim: native_load(mem + 4), env: native_load(mem + 5), hiss: native_load(mem + 6), t: native_load(mem + 7)};
+  s = fold(s0, 0..n - 1, (st, i) -> (
+    rng = (st.rng * 1103515245 + 12345) % 2147483648;
+    noise = rng // 65536 - 16384;
+    lo = st.lo + (noise - st.lo) * 3 // 256;
+    mid = st.mid + (noise - st.mid) * 26 // 256;
+    aim = st.t % 3000 == 0 ? true -> m.mix(rng) % 256 | false -> st.aim;
+    gust = st.gust + (aim - st.gust) // 64 * (st.t % 64 == 0 ? true -> 1 | false -> 0);
+    w = (lo * 5 + (mid - lo) * 2) * (96 + gust) // 256 * wind // 256;
+    pop = rng % 3000 < 4 and fire > 0;
+    env = pop ? true -> 9000 + rng % 18000 | false -> st.env * 236 // 256;
+    f = (noise * env // 16384 + lo * 2) * fire // 256;
+    hiss = st.hiss + (noise - st.hiss) * 120 // 256;
+    drop = rng % 900 < 2 ? true -> 6000 | false -> 0;
+    r = ((noise - hiss) * 3 // 4 + drop) * rain // 256;
+    v = m.clamp(w + f + r, 0 - 32767, 32767);
+    o = native_store(at + i, v);
+    {rng: rng, lo: lo, mid: mid, gust: gust, aim: aim, env: env, hiss: hiss, t: st.t + 1}
+  ));
+  a = native_store(mem, s.rng); b = native_store(mem + 1, s.lo); c = native_store(mem + 2, s.mid);
+  d = native_store(mem + 3, s.gust); e = native_store(mem + 4, s.aim); f = native_store(mem + 5, s.env);
+  g = native_store(mem + 6, s.hiss); h = native_store(mem + 7, s.t % 24000000);
+  n

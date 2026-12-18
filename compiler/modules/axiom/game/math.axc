@@ -1,0 +1,42 @@
+# axiom.game.math: integer math for the EXONOMS game engine. No floating point anywhere.
+# Angles are binary: 4096 steps per turn. Sines and cosines are scaled by 16384 (ONE).
+# Lengths in the engine are millimetres.
+export one() : I = 16384
+export turn() : I = 4096
+export imin(a:I, b:I) : I = a < b ? true -> a | false -> b
+export imax(a:I, b:I) : I = a > b ? true -> a | false -> b
+export iabs(a:I) : I = a < 0 ? true -> 0 - a | false -> a
+export clamp(v:I, lo:I, hi:I) : I = v < lo ? true -> lo | false -> (v > hi ? true -> hi | false -> v)
+# Sine of a binary angle, times 16384. Bhaskara I's rational form, exact to about 0.2%:
+# with x = a*pi/2048 on half a turn, 16x(pi-x)/(5pi^2-4x(pi-x)) = 16a(2048-a)/(5*2048^2-4a(2048-a)).
+export sin(a:I) : I =
+  w = a % 4096;
+  h = w % 2048;
+  p = h * (2048 - h);
+  d = 20971520 - 4 * p;
+  s = d ? 0 -> 0 | m -> 16384 * 16 * p // m;
+  w < 2048 ? true -> s | false -> 0 - s
+export cos(a:I) : I = sin(a + 1024)
+# Integer square root (floor), digit by digit over 30 bits; n is limited to 0..2^60-1.
+export sqrt_floor(n:I) : I =
+  m = clamp(n, 0, 1152921504606846975);
+  r = fold({r: 0, b: 536870912}, 0..29, (s, i) -> (
+    c = s.r + s.b;
+    {r: c * c <= m ? true -> c | false -> s.r, b: s.b // 2}
+  ));
+  r.r
+# Binary angle of the direction (x, z): 0 along +z, 1024 along +x. Bisection on sin and cos.
+export angle_of(x:I, z:I) : I =
+  r = fold({lo: x < 0 ? true -> 2048 | false -> 0, step: 1024}, 0..10, (s, i) -> (
+    a = s.lo + s.step;
+    # (x, z) is at or past the direction a (turning from +z towards +x) when this cross product is >= 0
+    cr = cos(a) * x - sin(a) * z;
+    {lo: cr >= 0 ? true -> a | false -> s.lo, step: s.step // 2}
+  ));
+  r.lo % 4096
+# A 31-bit Lehmer step and hashes for strokes, paper grain and shuffles. Results are 0..2147483646.
+export mix(x:I) : I = (x % 2147483647 + 1) * 48271 % 2147483647
+export hash2(a:I, b:I) : I = mix(mix(a + 7919) + b)
+export hash3(a:I, b:I, c:I) : I = mix(hash2(a, b) + c * 131)
+# Smooth 0..256 ramp of v between lo and hi.
+export ramp(v:I, lo:I, hi:I) : I = hi <= lo ? true -> (v >= hi ? true -> 256 | false -> 0) | false -> clamp((v - lo) * 256 // (hi - lo), 0, 256)
