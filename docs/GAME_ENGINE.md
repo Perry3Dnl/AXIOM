@@ -138,6 +138,19 @@ For phones (Perry asked for at least 30 frames a second there), three more steps
   most 1920x1080 (`ui_gpu(w, h)`): a phone held sideways shows about 1080 pixels across, a third of
   full 1080p's pixels. Stroke edges follow the real pixel size, so lines stay smooth.
 
+The debug panel (`web/wasm/stats.mjs`, on by default, `?stats=0` hides it) showed on Perry's phone
+(Adreno 730) that walking ran at 23.5 frames a second with 26 ms of CPU work per frame, so the CPU
+side came next (11.3 ms to 4.0 ms per walking frame in node):
+
+- **Shadow lists kept.** The box lists hang only on the boxes and the lights' places, not on the
+  camera, so gpu_scene finds them for every tile of every box face once, keyed by those values, and
+  later frames only point at them.
+- **The camera's turn once.** The view's cosines and sines are worked out once per frame
+  (`VCam`) instead of four times per corner, and a polygon wholly inside a clip plane is not rebuilt.
+- **The overlay only when it changes.** The game clears and redraws what lies on top (aim dot,
+  subtitle, note) only when that changes, and names its version in state slot 29, so the host skips
+  the 8 MB copy to the card.
+
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
 

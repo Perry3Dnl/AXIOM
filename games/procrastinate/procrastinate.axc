@@ -1,4 +1,4 @@
-gfx => axiom.game.render#0cba1bd04d84be49 @AppState >AppState >Frame
+gfx => axiom.game.render#677159e4f2f6c2a5 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -13,7 +13,8 @@ words => procrastinate.words#68503d994333e136
 # buffer (one 384 x 216 view or one band of at most 86,400 pixels), then room for sound. State slots: 0 x, 1 z,
 # 2 turn, 3 pitch, 4 held keys, 5 last frame (ms), 6 redraw, 7 drag mode, 8/9 last pointer,
 # 10/11 drag start, 12 drag distance, 13/14 stick, 15 render ms, 16 started, 17 next sharp band (stage * 100 + band), 18 graphics card (1: the scene goes
-# to the card, see gpu_draw), 19 the card's pixels across, 28 the GPU scene's word (0: none).
+# to the card, see gpu_draw), 19 the card's pixels across, 28 the GPU scene's word (0: none), 29 the overlay's
+# version (0: take it every frame), 30 the overlay's key (see overlay_key).
 fw() = 1920
 fh() = 1080
 # The view: 384 x 216 units, each zoom() screen pixels. Layout and touch work in view units.
@@ -260,12 +261,24 @@ gpu_draw() =
   lt = lighting();
   win = {x: 900, y: 1440, z: -1880, r: lt.sun * 3 // 2};
   sc = gfx.gpu_scene(fw(), fh(), tb(), gpu_at(), cam, scene(x, z, yaw), mats_now(), lt, win, sources(), [0 - 2500, 2500, 0, 2600, 0 - 2000, 2000], 15262938, focal() * 2, m.clamp(native_get(19), 1, fw()));
-  c = native_clear(0);
   s = native_set(28, sc);
-  dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
-  t = subtitle();
-  st(11) == 1 ? true -> draw_note() | false -> 0
+  ok = overlay_key();
+  ok >= 0 and ok == native_get(30) ? true -> 0 | false -> (
+    c = native_clear(0);
+    v = native_set(29, native_get(29) % 1000000 + 1);
+    k = native_set(30, ok);
+    dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
+    t = subtitle();
+    st(11) == 1 ? true -> draw_note() | false -> 0)
+# What lies on top of the scene (the aim dot, the subtitle; -1 for the note, which is always drawn
+# anew), so a frame whose overlay is the same as the last one's leaves it alone: no clearing here,
+# and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
+overlay_key() =
+  st(11) == 1 ? true -> 0 - 1 | false ->
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
+# A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
+no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
 # The host draws on the graphics card, w x h pixels for the 1920 x 1080 frame (fewer on a small
 # screen); it calls this again when that changes.
 ui_gpu(w:I, h:I) = (a = native_set(18, 1); b = native_set(19, w); native_set(6, 1))
@@ -298,7 +311,7 @@ ui_frame() =
   h = put(25, w.wind * here // 256); i = put(26, st(7) * here * near // 256); j = put(27, w.rain * here // 256);
   native_get(6) == 1 ? true -> (
     k = native_set(6, 0);
-    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); draw_death()) | _ -> draw()
+    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_death()) | _ -> draw()
   ) | false -> (native_get(17) > 0 ? true -> sharpen(native_get(17)) | false -> 0)
 # Keys: W/up walk, S/down back, A/D step aside, left/right (or Q) turn, R/F look up and down,
 # E, space or enter act, escape puts the note away.

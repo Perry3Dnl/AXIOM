@@ -85,7 +85,7 @@ export function gpuHost(canvas, module, W, H) {
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const stats = { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
-                  width: W, height: H, faces: 0, words: 0, hostMs: 0, gpuMs: timer ? 0 : -1, drawn: 0 };
+                  width: W, height: H, faces: 0, words: 0, hostMs: 0, gpuMs: timer ? 0 : -1, drawn: 0, overlays: 0 };
   const queries = [];
   function pollTimer() {
     while (queries.length > 0) {
@@ -104,7 +104,7 @@ export function gpuHost(canvas, module, W, H) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
   }
-  let words32 = new Int32Array(0), rowsMade = 0;
+  let words32 = new Int32Array(0), rowsMade = 0, overlayShown = 0;
   let verts = new Float32Array(0), faces = new Int32Array(0), vboSize = 0, nv = 0;
   const stride = 6 * 4; // x, y, u, v, z as floats, the face as an int (bit copy)
   function vertex(x, y, pu, pv, pz, f) {
@@ -203,7 +203,13 @@ export function gpuHost(canvas, module, W, H) {
     gl.useProgram(quad);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, frameTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
+    // State slot 29 > 0 is the version of what the app drew on its frame: the same version as last
+    // time means the card still holds it, so the 8 MB copy is skipped (0: copy it every time).
+    if (slots[29] <= 0 || slots[29] !== overlayShown) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
+      overlayShown = slots[29];
+      stats.overlays++;
+    }
     gl.uniform1i(u(quad, 'u_frame'), 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, qbo);
     const qa = at(quad, 'a_xy');

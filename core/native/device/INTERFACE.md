@@ -231,7 +231,10 @@ The host shows a frame only once: after showing it, it writes -1 - S to slot 28,
 slot 28 means "nothing new" and the screen keeps its picture (no work for the card, no memory
 traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the scene's polygons with a depth test (nearest
 z wins) and runs the pixel function on every covered pixel, then lays the app's own frame on top:
-pixels the app left at 0 (`native_clear(0)`) are see-through. The colours are the CPU's colours: the
+pixels the app left at 0 (`native_clear(0)`) are see-through. Copying that frame (8 MB at
+1920 x 1080) to the card costs time, so state slot 29 can name its version: when slot 29 is above 0
+and the same as at the last shown frame, the host keeps the copy the card already holds; 0 (the
+default) means copy it every time. An app that changes its frame must change slot 29 too. The colours are the CPU's colours: the
 export `ui_pixel` runs the same function on the CPU, and `web/wasm/gpu-check.mjs` compares the two
 at every polygon's corners and centre.
 
