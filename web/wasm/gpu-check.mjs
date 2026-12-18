@@ -51,7 +51,7 @@ const result = await page.evaluate(async ({ W, H, WORDS, steps }) => {
   const seen = new Map();
   let p = s + 3;
   for (let k = 0, n = word(s); k < n; k++) {
-    const face = word(p), nv = word(p + 1);
+    const face = word(p), nv = word(p + 1) % 1024; // + 1024: see-through (INTERFACE.md)
     const vs = [];
     for (let j = 0; j < nv; j++) {
       const q = p + 2 + 5 * j, iz = word(q + 2);

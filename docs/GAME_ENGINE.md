@@ -151,6 +151,15 @@ side came next (11.3 ms to 4.0 ms per walking frame in node):
   subtitle, note) only when that changes, and names its version in state slot 29, so the host skips
   the 8 MB copy to the card.
 
+With the CPU at 6-7 ms on the phone, the card set the pace (27 frames a second). Two steps for it
+(SwiftShader at 1232 x 693: 555 ms to 395 ms a frame):
+
+- **Each pixel shaded once.** The pixel function may leave pixels (the ghost), and then cards shade
+  every polygon's pixels before the depth test, hidden ones too. The host now draws the depths
+  first, then shades only the nearest polygon's pixels; see-through polygons (marked + 1024 in
+  their corner count) come last.
+- **Hatching layers that are not in cost nothing.** A layer with no opacity returns at once.
+
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
 

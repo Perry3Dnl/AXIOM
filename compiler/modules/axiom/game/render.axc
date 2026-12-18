@@ -415,7 +415,8 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            2.. per box and face (6 each) the face's tile table at, which holds per tile the
 #            list's word and length.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
-#            record's word, its vertex count and x, y (16ths of a pixel), z, u, v per vertex.
+#            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
+#            and x, y (16ths of a pixel), z, u, v per vertex.
 gpu_boxes() = 96
 gpu_faces() = 600
 gpu_lists() = 28000
@@ -462,7 +463,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
           ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + 6 * e.k + e.j) | false -> 0;
           r = wrs(fa, rec ++ (ta > 0 ? true -> [native_load(ta + 2 * i), native_load(ta + 2 * i + 1)] | false -> [0, 0]));
           nv = len(ps);
-          v = wrs(t.la, [fa, nv] ++ [x | q <- ps, iz <- [(q.iz ? 0 -> 1 | z -> z)], x <- [q.sx * 4, q.sy * 4, 67108864 // iz, q.uz // iz, q.vz // iz]]);
+          v = wrs(t.la, [fa, nv + (sf.kind == 2 ? true -> 1024 | false -> 0)] ++ [x | q <- ps, iz <- [(q.iz ? 0 -> 1 | z -> z)], x <- [q.sx * 4, q.sy * 4, 67108864 // iz, q.uz // iz, q.vz // iz]]);
           {n: t.n + 1, la: t.la + 2 + 5 * nv}
         ) | false -> t))
     ) | false -> s));
@@ -541,6 +542,9 @@ gmix(a:I, b:I, t:I) = (a * (256 - t) + b * t) // 256
 grgb(r:I, g:I, b:I) = gclamp(r, 0, 255) * 65536 + gclamp(g, 0, 255) * 256 + gclamp(b, 0, 255)
 # One hatching layer at (u, v) mm: as stroke above, in 32 bits.
 gstroke(tt:I, u:I, v:I, co:I, si:I, k:I, s:I, fr:I, alpha:I, wd:I, op:I) =
+  op == 0 ? true -> 0 | false -> gstroke_on(tt, u, v, co, si, k, s, fr, alpha, wd, op)
+# A layer that is in (op > 0); a layer not in yet costs nothing.
+gstroke_on(tt:I, u:I, v:I, co:I, si:I, k:I, s:I, fr:I, alpha:I, wd:I, op:I) =
   t = (u * co + v * si) // 64;
   al = (v * co - u * si) // 64;
   i = t // s;

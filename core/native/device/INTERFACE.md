@@ -225,12 +225,14 @@ EXONOMS. The app defines a pixel function, and axs compiles it a second time for
 - The scene: state slot 28 holds the buffer word S where the scene starts (0: no scene). Word S is
   the number of polygons, S+1 the buffer words the scene uses (all words 0 .. used-1 are handed to
   the card), S+2 the background colour; then per polygon its face word, its corner count n (3 or
-  more, convex) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
+  more, convex; + 1024 when the pixel function may leave some of its pixels, a see-through
+  polygon) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
 
 The host shows a frame only once: after showing it, it writes -1 - S to slot 28, so a negative
 slot 28 means "nothing new" and the screen keeps its picture (no work for the card, no memory
-traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the scene's polygons with a depth test (nearest
-z wins) and runs the pixel function on every covered pixel, then lays the app's own frame on top:
+traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the solid polygons' depths first
+(no pixel function), then runs the pixel function only where a solid polygon is the nearest (each
+pixel once), then the see-through polygons with a depth test (nearest z wins), then lays the app's own frame on top:
 pixels the app left at 0 (`native_clear(0)`) are see-through. Copying that frame (8 MB at
 1920 x 1080) to the card costs time, so state slot 29 can name its version: when slot 29 is above 0
 and the same as at the last shown frame, the host keeps the copy the card already holds; 0 (the
