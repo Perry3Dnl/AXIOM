@@ -95,7 +95,7 @@ graphics card. The CPU only lays out the scene: `axiom.game.render.gpu_scene` wr
 face as a polygon plus a 40-word record of its shading constants, and the game's `ui_pixel` calls
 `pixel`, which axs compiles to GLSL as well (core/native/device/INTERFACE.md, "GPU scenes"). So the
 card runs EXONOMS code, in whole numbers within 32 bits, and it gives exactly the CPU's colours
-(`node web/wasm/gpu-check.mjs games/procrastinate/procrastinate.wasm 1920 1080 130000 '<steps>'`:
+(`node web/wasm/gpu-check.mjs games/procrastinate/procrastinate.wasm 1920 1080 196608 '<steps>'`:
 564 of 564 probe pixels equal while walking, 649 of 649 standing).
 
 The card's pixel function adds what the CPU renderer could not afford per pixel:
@@ -162,6 +162,34 @@ With the CPU at 6-7 ms on the phone, the card set the pace (27 frames a second).
 
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
+
+## Outdoors, the clock and the sun
+
+Perry asked for an outside area and a day with a moving sun, so that doing things takes time and
+moves the sun.
+
+- **The clock.** A day runs from 07:00 to 23:00; each task spends minutes (as before), walking spends
+  none. The season sets sunrise, sunset and how high the sun climbs (spring 06:10-20:20, summer
+  05:20-21:40, autumn 07:00-18:50, winter 08:20-16:50). The sun rises in the east, stands in the
+  south at midday and sets in the west; dawn and dusk take 40 minutes each way. The sky goes from
+  pale to near black, and the ambient light with it, so night is dense cross-hatching lit only by
+  the stove.
+- **Outdoors.** `procrastinate.cabin.outside()`: a 30 m clearing (one ground box 3 cm below the
+  floor), the forest's edge in stands of different heights, a stepped board roof, twelve pines,
+  a woodpile, a chopping block and stepping stones from the door. The door stands open; the south
+  wall has a doorway. The validation program checks that everything outdoors stands on something,
+  that the door leads out along the stones, that the clearing goes round the cabin and that no tree
+  crowds it.
+- **Light outdoors.** A face whose middle lies outside the room's box is outdoors: it gets the sun
+  (its direction and strength, with shadows) and no stove, window or room-corner darkening; indoor
+  faces get the stove and the window, whose light now follows the sun (bright when it stands in the
+  south). Walls and trunks (boxes up to 10 m) cast the sun's shadows; small boxes cast all shadows.
+- **Keeping it fast.** One face record per face (a polygon's face word is the record + 262144 x its
+  tile), tiles of 1.5 m outdoors and none at all on a face no box can shade, boxes outside the view
+  left out before anything else, and through the doorway only what the doorway shows (`portal` in
+  gpu_scene). The shadow lists are worked out once per sun position (about 0.1 s in node when a
+  task moves the clock). Node, per frame: 3.8 ms indoors, about 8.5 ms outdoors. The app buffer
+  grew to 196,608 words (`words=196608` in the page).
 
 ## Platform additions
 

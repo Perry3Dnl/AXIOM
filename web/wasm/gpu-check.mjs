@@ -2,7 +2,8 @@
 //   node web/wasm/gpu-check.mjs app.wasm W H WORDS ['<steps as JSON>']
 // axs compiles ui_pixel (and what it calls) twice: to WebAssembly (the export ui_pixel) and to GLSL
 // (the custom section "axiom.glsl"). This program opens the app in headless Chromium (WebGL2),
-// calls setup, ui_gpu(W, H), ui_init and the steps (["frame"] · ["key", k, action] · ["wait", ms]), then
+// calls setup, ui_gpu(W, H), ui_init and the steps (["frame"] · ["key", k, action] · ["wait", ms] ·
+// ["slot", i, v] sets state slot i · ["word", i, v] sets app buffer word i), then
 // takes every visible corner and centre of the scene's polygons as a probe point, runs the GLSL at
 // those pixels (gpu.mjs probe) and ui_pixel on the CPU, and prints how many colours are equal.
 // Both work in whole numbers, so every colour must be the same; exit 1 if one differs.
@@ -42,6 +43,8 @@ const result = await page.evaluate(async ({ W, H, WORDS, steps }) => {
     if (what === 'frame') x.ui_frame();
     else if (what === 'key') x.ui_key(a, b, 0, 0);
     else if (what === 'wait') await new Promise((r) => setTimeout(r, a));
+    else if (what === 'slot') new BigInt64Array(app.memory.buffer, 6144, 32)[a] = BigInt(2 * b);
+    else if (what === 'word') new BigInt64Array(app.memory.buffer, x.frame.value + 16777216, a + 1)[a] = BigInt(2 * b);
   }
   const slots = Array.from(new BigInt64Array(app.memory.buffer, 6144, 32), (v) => Number(v >> 1n));
   const s = slots[28];

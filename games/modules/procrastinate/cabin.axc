@@ -32,7 +32,14 @@ export materials() : Seq[Mat] =
    {tone: 740, r: 126, g: 90, b: 60, kind: 0, angle: 100},       # 20 door
    {tone: 1024, r: 255, g: 255, b: 255, kind: 2, angle: 0},      # 21 ghost (where a thing goes)
    {tone: 0, r: 40, g: 38, b: 44, kind: 1, angle: 0},            # 22 ink (window bars)
-   {tone: 600, r: 120, g: 110, b: 100, kind: 0, angle: 1400}]    # 23 old books on the shelf
+   {tone: 600, r: 120, g: 110, b: 100, kind: 0, angle: 1400},    # 23 old books on the shelf
+   {tone: 560, r: 92, g: 80, b: 74, kind: 0, angle: 0},          # 24 roof shingles
+   {tone: 300, r: 60, g: 70, b: 84, kind: 0, angle: 900},        # 25 window glass from outside
+   {tone: 520, r: 96, g: 72, b: 52, kind: 0, angle: 1024},       # 26 bark
+   {tone: 480, r: 58, g: 92, b: 60, kind: 0, angle: 1300},       # 27 pine needles
+   {tone: 720, r: 128, g: 140, b: 86, kind: 0, angle: 600},      # 28 ground: grass and earth
+   {tone: 760, r: 150, g: 146, b: 138, kind: 0, angle: 200},     # 29 stone
+   {tone: 260, r: 40, g: 62, b: 46, kind: 0, angle: 1024}]       # 30 the forest's edge
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -40,7 +47,9 @@ export room() : Seq[Box] =
   [{x: 0, y: -50, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 1, ink: 0},          # floor
    {x: 0, y: 2650, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 2, ink: 0},         # ceiling
    {x: 0, y: 1300, z: 2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},      # north wall
-   {x: 0, y: 1300, z: -2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},     # south wall
+   {x: -2400, y: 1300, z: -2075, hx: 250, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},  # south wall, west of the door
+   {x: 700, y: 1300, z: -2075, hx: 1950, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},   # south wall, east of the door
+   {x: -1700, y: 2300, z: -2075, hx: 450, hy: 300, hz: 75, yaw: 0, mat: 0, ink: 0},   # over the door
    {x: -2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0},     # west wall
    {x: 2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0}] ++   # east wall
   [{x: 0, y: 2540, z: bz, hx: 2500, hy: 60, hz: 90, yaw: 0, mat: 2, ink: 10} | bz <- [-1200, 0, 1200]] ++
@@ -76,9 +85,43 @@ export room() : Seq[Box] =
    {x: 900, y: 1440, z: -1995, hx: 500, hy: 390, hz: 6, yaw: 0, mat: 18, ink: 0},
    {x: 900, y: 1440, z: -1986, hx: 16, hy: 390, hz: 6, yaw: 0, mat: 22, ink: 0},
    {x: 900, y: 1440, z: -1986, hx: 500, hy: 16, hz: 6, yaw: 0, mat: 22, ink: 0},
-   {x: -1700, y: 1000, z: -1990, hx: 450, hy: 1000, hz: 15, yaw: 0, mat: 20, ink: 10},
-   {x: -1350, y: 1000, z: -1960, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4},
+   {x: -2135, y: 1000, z: -1550, hx: 15, hy: 1000, hz: 450, yaw: 0, mat: 20, ink: 10},
+   {x: -2100, y: 1000, z: -1200, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4},
    {x: 0, y: 4, z: 300, hx: 900, hy: 4, hz: 600, yaw: 0, mat: 19, ink: 0}]
+
+# Outdoors: the clearing around the cabin, 30 m across, the forest's edge around it. The cabin's
+# door faces south; the ground lies 3 cm below the cabin's floor.
+export outside() : Seq[Box] =
+  [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0}] ++                 # the ground, 3 cm below the floor
+  # the forest's edge: dark pines all round, in stands of different heights
+  [{x: 6480 * i - 12960, y: hy, z: 15600 * sd, hx: 3240, hy: hy, hz: 600, yaw: 0, mat: 30, ink: 0}
+   | sd <- [0 - 1, 1], i <- 0..4, hy <- [2000 + (i * 7 + sd * 3 + 9) % 5 * 380]] ++
+  [{x: 15600 * sd, y: hy, z: 6000 * i - 12000, hx: 600, hy: hy, hz: 3000, yaw: 0, mat: 30, ink: 0}
+   | sd <- [0 - 1, 1], i <- 0..4, hy <- [2100 + (i * 3 + sd * 5 + 9) % 5 * 360]] ++
+  # the window seen from outside
+  [{x: 900, y: 1440, z: -2153, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 25, ink: 0},
+   {x: 900, y: 1440, z: -2160, hx: 16, hy: 390, hz: 4, yaw: 0, mat: 22, ink: 0},
+   {x: 900, y: 1440, z: -2160, hx: 500, hy: 16, hz: 4, yaw: 0, mat: 22, ink: 0}] ++
+  # the roof: boards stepped up to the ridge, overhanging the walls
+  [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10} | k <- 0..5] ++
+  [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8}] ++
+  # pines in the clearing
+  [b | t <- trees(), b <- pine(t.x, t.z, t.s)] ++
+  # the woodpile against the east wall, a chopping block, stepping stones from the door
+  [{x: 3150, y: 80 + 160 * i, z: -500, hx: 400, hy: 80, hz: 900 - 150 * i, yaw: 0, mat: 16, ink: 8} | i <- 0..3] ++
+  [{x: 4700, y: 230, z: -1900, hx: 260, hy: 230, hz: 260, yaw: 300, mat: 16, ink: 10}] ++
+  [{x: -1700 + 160 * (i % 2) - 80, y: 15, z: -2700 - 650 * i, hx: 280, hy: 15, hz: 220, yaw: 200 * i, mat: 29, ink: 6} | i <- 0..5]
+Tree = {x:I, z:I, s:I}
+size(x:I) = x < 0 ? true -> 0 - x | false -> x
+export trees() : Seq[Tree] =
+  [{x: -7000, z: 6000, s: 1100}, {x: -9800, z: 1200, s: 1000}, {x: -8200, z: -5200, s: 1200}, {x: -3600, z: -9400, s: 900},
+   {x: 4200, z: -8800, s: 1100}, {x: 8800, z: -4200, s: 1000}, {x: 9300, z: 2600, s: 1200}, {x: 6400, z: 7600, s: 900},
+   {x: 900, z: 9800, s: 1000}, {x: -11800, z: -10400, s: 1200}, {x: 11800, z: -11200, s: 1100}, {x: 11600, z: 10800, s: 1000}]
+# A pine, s in 1024ths of the usual size: a trunk and three tiers of needles, each turned a little.
+export pine(x:I, z:I, s:I) : Seq[Box] =
+  [{x: x, y: 2400 * s // 1024, z: z, hx: 170 * s // 1024, hy: 2400 * s // 1024, hz: 170 * s // 1024, yaw: size(x) % 500, mat: 26, ink: 10}] ++
+  [{x: x, y: (1900 + 1000 * k) * s // 1024, z: z, hx: (1400 - 380 * k) * s // 1024, hy: 450 * s // 1024, hz: (1400 - 380 * k) * s // 1024,
+    yaw: size(x + z + 700 * k) % 1024, mat: 27, ink: 12} | k <- 0..2]
 
 # Where things are. Books: where each lies at the start, and the three places on the shelf.
 export book_start(i:I) : Box =
@@ -95,25 +138,37 @@ export woodbox_logs(k:I) : Seq[Box] = [{x: 2150, y: 510 + i // 3 * 100, z: -250 
 export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 140, yaw: 0, mat: 21, ink: 0}
 
 # Light: the sun comes through the south window; the stove glows when it burns.
-export sun_dir() : {x:I, y:I, z:I} = {x: 256, y: 614, z: -768}
+export window_light() : {x:I, y:I, z:I} = {x: 900, y: 1440, z: -1880}
 export stove_light() : {x:I, y:I, z:I} = {x: 1700, y: 500, z: -900}
 
-# Walking: the room's inside, the player's radius, and the furniture footprints that block.
-export walk_area() : Rect = {x0: -2500, z0: -2000, x1: 2500, z1: 2000}
+# Walking: the clearing, the player's radius, and what blocks: the cabin's walls (the door is open),
+# the furniture, the trees' trunks, the woodpile and the chopping block.
+export walk_area() : Rect = {x0: -14400, z0: -14400, x1: 14400, z1: 14400}
 export body() : I = 260
 export eye() : I = 1600
 export blockers() : Seq[Rect] =
-  [{x0: -2470, z0: -350, x1: -1430, z1: 1710},   # bed
+  [{x0: -2650, z0: 2000, x1: 2650, z1: 2150},    # north wall
+   {x0: -2650, z0: -2150, x1: -2150, z1: -2000}, # south wall, west of the door
+   {x0: -1250, z0: -2150, x1: 2650, z1: -2000},  # south wall, east of the door
+   {x0: -2650, z0: -2150, x1: -2500, z1: 2150},  # west wall
+   {x0: 2500, z0: -2150, x1: 2650, z1: 2150},    # east wall
+   {x0: -2150, z0: -2000, x1: -2120, z1: -1100}, # the open door
+   {x0: -2470, z0: -350, x1: -1430, z1: 1710},   # bed
    {x0: -400, z0: -750, x1: 1000, z1: 150},      # table
    {x0: 80, z0: 280, x1: 520, z1: 720},          # chair
    {x0: 750, z0: 1660, x1: 1850, z1: 2000},      # shelf
    {x0: 1900, z0: -1150, x1: 2400, z1: -650},    # stove
-   {x0: 1850, z0: -460, x1: 2450, z1: -40}]      # woodbox
+   {x0: 1850, z0: -460, x1: 2450, z1: -40},      # woodbox
+   {x0: 2750, z0: -1400, x1: 3550, z1: 400},     # woodpile
+   {x0: 4400, z0: -2200, x1: 5000, z1: -1600}] ++ # chopping block
+  [{x0: t.x - 250, z0: t.z - 250, x1: t.x + 250, z1: t.z + 250} | t <- trees()]
 # Can the player stand at (x, z)?
 export walkable(x:I, z:I) : B =
   r = body(); wa = walk_area();
   x - r >= wa.x0 and x + r <= wa.x1 and z - r >= wa.z0 and z + r <= wa.z1 and
   len([b | b <- blockers(), x + r > b.x0 and x - r < b.x1 and z + r > b.z0 and z - r < b.z1]) < 1
+# Indoors: within the cabin's walls.
+export indoors(x:I, z:I) : B = x > -2500 and x < 2500 and z > -2000 and z < 2000
 export start() : {x:I, z:I} = {x: -1050, z: 950}
 
 # Things to act on: what (1 note, 2 shelf, 3 stove, 4 woodbox, 5 pantry, 6 table, 7 bed), where, and

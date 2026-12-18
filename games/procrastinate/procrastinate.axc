@@ -1,8 +1,8 @@
-gfx => axiom.game.render#81d59f3fc22575dd @AppState >AppState >Frame
+gfx => axiom.game.render#f914ba3cce0cc5d5 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#2038afd2da5e1b10
+cabin => procrastinate.cabin#f60b082cc6d32b27
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#68503d994333e136
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -169,15 +169,42 @@ colour_here(x:I, z:I) = fold(0, sources(), (b, s) -> (
   s.r < 1 ? true -> b | false -> (dx = x - s.x; dz = z - s.z; d = m.sqrt_floor(dx * dx + dz * dz);
     m.imax(b, m.ramp(s.r - d, 0, s.r * 3 // 10)))))
 
+# The sun. The day's clock starts at 07:00 (minute 0) and ends at 23:00; doing things moves it on,
+# walking does not. The sun rises in the east, stands highest in the south at midday and sets in the
+# west; the season sets the hours and how high it climbs: [rise, set] in minutes of the day and the
+# highest angle (4096ths of a turn).
+sun_hours(s:I) = s ? 0 -> [370, 1220, 1050] | 1 -> [320, 1300, 1250] | 2 -> [420, 1130, 850] | _ -> [500, 1010, 580]
+clock() = 420 + st(1)
+# The sun's place: its direction (1024ths, towards the sun), how high it is (1024ths, below 0 at
+# night) and the daylight (0 night .. 1024 day, with 40 minutes of dusk and dawn).
+sun_now() =
+  hs = sun_hours(season(st(0)));
+  cm = clock();
+  f = (cm - hs[0]) * 2048 // (hs[1] - hs[0]);
+  el = m.sin(m.clamp(f, 0, 2048)) * hs[2] // 16384;
+  az = 1024 + m.clamp(f, 0, 2048);
+  ce = m.cos(el);
+  dawn = m.clamp((cm - hs[0] + 40) * 1024 // 80, 0, 1024); dusk = m.clamp((hs[1] + 40 - cm) * 1024 // 80, 0, 1024);
+  {x: m.sin(az) * ce // 16384 // 16, y: m.sin(el) // 16, z: m.cos(az) * ce // 16384 // 16,
+   up: f > 0 and f < 2048, day: dawn * dusk // 1024}
 lighting() =
   w = words.weather(card(st(0)));
-  t = st(1);
-  sun = w.sun * (1200 - t) // 1200 * (winter(st(0)) ? true -> 3 | false -> 4) // 4;
-  sl = cabin.stove_light(); sd = cabin.sun_dir();
-  {ambient: w.ambient + 330 - t // 5, sx: sd.x, sy: sd.y, sz: sd.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700}
+  sn = sun_now();
+  sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
+  sl = cabin.stove_light();
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700}
+# Light through the south window: the sky's, and the sun's when it stands in the south.
+window_now() =
+  sn = sun_now(); lt = lighting(); wl = cabin.window_light();
+  {x: wl.x, y: wl.y, z: wl.z, r: sn.day * 420 // 1024 + lt.sun * m.clamp(0 - sn.z, 0, 1024) // 1024 * 3 // 2}
+# The sky: pale by day, near black at night.
+sky() =
+  d = sun_now().day;
+  sky_mix(36, 232, d) * 65536 + sky_mix(36, 229, d) * 256 + sky_mix(46, 218, d)
+sky_mix(a:I, b:I, t:I) = a + (b - a) * t // 1024
 mats_now() =
   w = words.weather(card(st(0)));
-  dim = 1024 - st(1) * 2 // 5;
+  dim = 220 + 804 * sun_now().day // 1024;
   base = cabin.materials();
   [i == 18 ? true -> {tone: 1024, r: w.r * dim // 1024, g: w.g * dim // 1024, b: w.b * dim // 1024, kind: 3, angle: 0} | false -> base[i]
    | i <- 0..len(base) - 1]
@@ -195,7 +222,7 @@ scene(x:I, z:I, yaw:I) =
   ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []);
-  cabin.room() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
+  cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ held_logs(x, z, yaw) ++ ghosts
 
@@ -259,8 +286,7 @@ gpu_draw() =
   tg = aim_g(x, z, yaw, pitch);
   cam = {x: x, y: cabin.eye(), z: z, yaw: yaw, pitch: pitch, f: focal() * fw() // vw()};
   lt = lighting();
-  win = {x: 900, y: 1440, z: -1880, r: lt.sun * 3 // 2};
-  sc = gfx.gpu_scene(fw(), fh(), tb(), gpu_at(), cam, scene(x, z, yaw), mats_now(), lt, win, sources(), [0 - 2500, 2500, 0, 2600, 0 - 2000, 2000], 15262938, focal() * 2, m.clamp(native_get(19), 1, fw()));
+  sc = gfx.gpu_scene(fw(), fh(), tb(), gpu_at(), cam, scene(x, z, yaw), mats_now(), lt, window_now(), sources(), [0 - 2500, 2500, 0, 2600, 0 - 2000, 2000], [0 - 2150, 0 - 1250, 0, 2000, 0 - 2075], sky(), focal() * 2, m.clamp(native_get(19), 1, fw()));
   s = native_set(28, sc);
   ok = overlay_key();
   ok >= 0 and ok == native_get(30) ? true -> 0 | false -> (
