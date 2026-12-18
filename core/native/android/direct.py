@@ -22,7 +22,7 @@ W,H=160,128              # logical frame size; --frame WxH changes it (W a multi
 FRAME_BYTES=W*H*4
 def set_frame(w,h):
     global W,H,FRAME_BYTES
-    require(w%4==0 and 4<=w<=1024 and 4<=h<=1024,"frame: width a multiple of 4, both 4..1024")
+    require(w%4==0 and 4<=w<=2048 and 4<=h<=2048,"frame: width a multiple of 4, both 4..2048")
     W,H,FRAME_BYTES=w,h,w*h*4
 FRAMES=3
 TOUCH_EVENTS=False

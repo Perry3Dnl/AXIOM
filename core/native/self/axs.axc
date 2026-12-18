@@ -1391,10 +1391,10 @@ w_appclear() = wi64(0) ++ wi64(0) ++ wdim(0) ++ wi64(1) ++ [134] ++ wdim(1) ++ w
 w_appms() = wclock() ++ [176] ++ wi64(1000) ++ [127] ++ wi64(1) ++ [134]
 w_appus() = wclock() ++ [176] ++ wi64(1) ++ [134]
 # setup(width, height, buffer words), called by the host before ui_init: width a multiple of 4, both
-# 4..1024 (as on Android), at most 196,608 buffer words; anything else stops with exit 1.
+# 4..2048 (as on Android), at most 196,608 buffer words; anything else stops with exit 1.
 w_setup() =
-  wif(wlg(0) ++ wi32(3) ++ [113] ++ wlg(0) ++ wi32(4) ++ [73, 114] ++ wlg(0) ++ wi32(1024) ++ [75, 114] ++
-      wlg(1) ++ wi32(4) ++ [73, 114] ++ wlg(1) ++ wi32(1024) ++ [75, 114] ++ wlg(2) ++ wi32(196608) ++ [75, 114], wexit(1)) ++
+  wif(wlg(0) ++ wi32(3) ++ [113] ++ wlg(0) ++ wi32(4) ++ [73, 114] ++ wlg(0) ++ wi32(2048) ++ [75, 114] ++
+      wlg(1) ++ wi32(4) ++ [73, 114] ++ wlg(1) ++ wi32(2048) ++ [75, 114] ++ wlg(2) ++ wi32(196608) ++ [75, 114], wexit(1)) ++
   wlg(0) ++ wgs(4) ++ wlg(1) ++ wgs(5) ++ wlg(2) ++ wgs(6)
 # An exported UI entry: its i32 arguments tagged and pushed, the definition called, its answer released.
 wentry(np:I, f:I) = [x | j <- 0..np - 1, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wcall(6)
@@ -1581,7 +1581,7 @@ wimage(c, ds, code, mainlab:I, ri) =
   ui = [{nm: nm, d: e} | nm <- uinames(), e <- entries(c, ds, nm)];
   app = len(ui) > 0;
   frame = (wdataat() + len(data) + 65535) // 65536 * 65536;
-  buf = frame + (app ? true -> 4194304 | false -> 0);
+  buf = frame + (app ? true -> 16777216 | false -> 0);
   vstack = buf + (app ? true -> 1572864 | false -> 0);
   heap = vstack + 67108864;
   k = {vlimit: heap - 1048576, depth: 10000, frame: frame, buf: buf};
@@ -1604,7 +1604,8 @@ wimage(c, ds, code, mainlab:I, ri) =
                    (mainf >= 0 ? true -> [wname("run") ++ [0] ++ wuleb(wfn(35))] | false -> []) ++
                    [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1])) ++
       wsec(10, wvec(bodies)) ++
-      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
+      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])])) ++
+      wsec(0, wname("name") ++ wsec(1, wvec([wuleb(wfn(wdefs() + j)) ++ wuleb(len(word(c, ds[fns[j]].name))) ++ [b + 0 | b <- word(c, ds[fns[j]].name)] | j <- 0..len(fns) - 1])));
   [b as U8 | b <- m]
 webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 4]
 

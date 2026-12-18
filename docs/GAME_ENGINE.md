@@ -26,8 +26,10 @@ the door and books that could start in the same place).
 
 - **`axiom.game.math`**: integer sine and cosine (binary angles, 4096 per turn, scaled by 16384),
   square root, direction angle, hashes, ramps. No floating point anywhere in the engine.
-- **`axiom.game.render`**: `render(w, h, tb, cam, boxes, mats, light, srcs)` draws a scene of boxes into
-  the frame; `make_tables(tb)` fills its tables once. Millimetres throughout.
+- **`axiom.game.render`**: `render(w, h, sc, fk, ty, th, tb, cam, boxes, mats, light, srcs)` draws a
+  scene of boxes into the frame: a w×h view whose pixels are sc×sc screen blocks, rows ty..ty+th-1
+  only (a band), with the hatching drawn for focal length fk so strokes keep their size on screen at
+  any resolution. `make_tables(tb)` fills its tables once. Millimetres throughout.
 - **`axiom.game.text`**: `draw(text, x, y, scale, colour, seed, fw, fh)` letters text pixel by pixel on a
   slightly wandering baseline (handwriting); `width(text, scale)`.
 - **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
@@ -62,8 +64,19 @@ shadow near the floor.
 
 ## Speed
 
-At 384×216 a full frame takes about 55–75 ms in V8 (node and Chromium) on the cloud test machine.
-The game draws only when something changed (moving, acting, a bloom growing). Two things made the
+The game's frame is 1920×1080. While the player moves, the scene is drawn as a 384×216 view in 5×5
+blocks (about 50–70 ms a frame in V8, node and Chromium, on the cloud test machine). As soon as
+nothing changes, it is drawn again sharper in two stages, one band of rows per frame (about 50 ms
+each): 960×540 in six bands (sharp enough after about 0.3 s), then 1920×1080 in 24 bands (about 1.5 s
+in all). Input is never held up, and any change starts over with the quick view. A band's depth
+buffer is at most 86,400 words, so the app buffer stays within the 196,608 words every target allows.
+The game draws only when something changed (moving, acting, a bloom growing).
+
+The frame limit for apps is 4..2048 pixels a side on every target (it was 1024): the WebAssembly
+memory keeps 16 MiB for the frame, and the app buffer follows it at frame + 16 MiB.
+
+axs also writes a WebAssembly name section, so browser and node profilers show EXONOMS function
+names (the render module's `stroke`, `tam`, `walk_gray` and so on) instead of numbers. Two things made the
 loops faster and are worth knowing when writing hot EXONOMS code for the web target:
 
 - axs now emits `*`, `//` and `%` inline with a fast path (products of small factors need no overflow
