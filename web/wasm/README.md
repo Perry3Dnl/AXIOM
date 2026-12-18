@@ -52,6 +52,16 @@ Chromium with a faked location and motion events, the device app showed the acce
 (0.5, 9.7, 1.2 m/s²), the gyroscope in rad/s, the window size, orientation, dpi and scale, and the
 position, and it kept its launch counter and snapshot in `localStorage`.
 
+## GPU scenes
+
+`gpu.mjs` runs an app's pixel function on the graphics card (core/native/device/INTERFACE.md, "GPU
+scenes"). When the module has the custom section `axiom.glsl` (axs writes it for apps with
+`ui_pixel`) and WebGL2 works, `app.html` calls `ui_gpu` before `ui_init`; then each frame it hands
+the buffer words to a texture, turns the scene's polygons into triangles and lets the card run the
+app's GLSL with a depth test, then draws the app's own frame over it. `app.html?gpu=0` keeps the CPU
+path. `gpu-check.mjs` runs the GLSL and the export `ui_pixel` at the same points in headless Chromium
+and checks that every colour is equal.
+
 ## The host
 
 A browser can only start WebAssembly from JavaScript. `axiom-wasm.mjs` is that part and nothing

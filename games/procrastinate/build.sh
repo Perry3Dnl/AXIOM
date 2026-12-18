@@ -13,6 +13,6 @@ mkdir -p "$out"
 python3 "$root/compiler/axc.py" "$root/games/procrastinate/procrastinate.axc" -o "$out/procrastinate.axiom" --path="$root/games/modules"
 printf -- '--path=%s\n--path=%s\n%s\n%s\n' "$root/compiler/modules" "$root/games/modules" \
   "$root/games/procrastinate/procrastinate.axc" "$out/procrastinate.wasm" | $run "$root/tools/mcp/build/axs1"
-cp "$root/web/wasm/app.html" "$root/web/wasm/axiom-wasm.mjs" "$root/web/wasm/device.mjs" "$out/"
+cp "$root/web/wasm/app.html" "$root/web/wasm/axiom-wasm.mjs" "$root/web/wasm/device.mjs" "$root/web/wasm/gpu.mjs" "$out/"
 cp "$root/games/procrastinate/play.html" "$out/"
 echo "built $out: serve it (for example python3 -m http.server -d $out) and open play.html"

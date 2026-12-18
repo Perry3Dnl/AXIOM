@@ -88,6 +88,39 @@ loops faster and are worth knowing when writing hot EXONOMS code for the web tar
 Next: structured control flow in axs's WebAssembly output (no jump table for local branches), and the
 same game as a native ARM64 / Android build.
 
+## On the graphics card
+
+Perry wanted every frame at 1920×1080, also while walking, so the browser build draws on the
+graphics card. The CPU only lays out the scene: `axiom.game.render.gpu_scene` writes every visible
+face as a polygon plus a 40-word record of its shading constants, and the game's `ui_pixel` calls
+`pixel`, which axs compiles to GLSL as well (core/native/device/INTERFACE.md, "GPU scenes"). So the
+card runs EXONOMS code, in whole numbers within 32 bits, and it gives exactly the CPU's colours
+(`node web/wasm/gpu-check.mjs games/procrastinate/procrastinate.wasm 1920 1080 130000 '<steps>'`:
+564 of 564 probe pixels equal while walking, 649 of 649 standing).
+
+The card's pixel function adds what the CPU renderer could not afford per pixel:
+
+- **Real-time shadows** from the stove and the window light: for every pixel, a segment to each
+  light is tested against the shadow boxes (furniture, the stove; walls and the floor don't cast).
+  The test is a separating-axis test in the box's own axes with no division: the segment's
+  midpoint and half length against the three box axes and three cross axes.
+- **Ambient occlusion**: how close the point is to a box (within 320 mm) and to the room's own
+  corners darkens it.
+- **Hatching follows light**: darkness (ambient, both lights, shadow, occlusion) picks the strokes
+  from the tonal art map, so shadows and corners get more and denser cross-hatching.
+- **Watercolour wash**: two scales of smooth table noise blot the paper (soft pigment pools and a
+  fine grain) and darken the rims of shadow, over the paper grain.
+
+Per-face box lists keep it cheap: the CPU finds, per face, the boxes whose bounding box meets the
+space between the face and a light it looks at, or lies within 320 mm of it; big faces (walls, the
+floor) are split into tiles of at most 700 mm, each with its own list. That took the shadow tests
+per pixel from about 46 to 8. axs's GLSL writes division and remainder by a constant power of two as
+a shift and a mask. In headless Chromium's software renderer (SwiftShader, no graphics card) a
+1080p frame takes about 2.7 s, down from 25 s; a real graphics card is orders of magnitude faster.
+
+Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
+draws its progressive CPU frames as before.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter
