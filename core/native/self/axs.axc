@@ -1604,7 +1604,8 @@ wimage(c, ds, code, mainlab:I, ri) =
                    (mainf >= 0 ? true -> [wname("run") ++ [0] ++ wuleb(wfn(35))] | false -> []) ++
                    [wname(ui[j].nm) ++ [0] ++ wuleb(wfn(nfn + j)) | j <- 0..len(ui) - 1])) ++
       wsec(10, wvec(bodies)) ++
-      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
+      wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])])) ++
+      wsec(0, wname("name") ++ wsec(1, wvec([wuleb(wfn(wdefs() + j)) ++ wuleb(len(word(c, ds[fns[j]].name))) ++ [b + 0 | b <- word(c, ds[fns[j]].name)] | j <- 0..len(fns) - 1])));
   [b as U8 | b <- m]
 webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 4]
 
