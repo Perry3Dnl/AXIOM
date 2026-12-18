@@ -118,6 +118,13 @@ per pixel from about 46 to 8. axs's GLSL writes division and remainder by a cons
 a shift and a mask. In headless Chromium's software renderer (SwiftShader, no graphics card) a
 1080p frame takes about 2.7 s, down from 25 s; a real graphics card is orders of magnitude faster.
 
+The host shows a GPU frame only when the game drew a new one (state slot 28, see INTERFACE.md):
+standing still, the card is idle and the picture stays (2 of 130 frames drawn in a test, 5 of 6
+while walking). Textures and the vertex buffer are made once and overwritten, so memory stays flat
+(the module's own memory stays at 83 MB over 600 walking frames). Perry's phone nearly ran out of
+memory with the first version, which uploaded new textures and re-ran the full 1080p shading every
+display frame.
+
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
 

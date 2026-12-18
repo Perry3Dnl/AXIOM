@@ -224,7 +224,9 @@ EXONOMS. The app defines a pixel function, and axs compiles it a second time for
   the card), S+2 the background colour; then per polygon its face word, its corner count n (3 or
   more, convex) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
 
-Each frame the host clears to the background, draws the scene's polygons with a depth test (nearest
+The host shows a frame only once: after showing it, it writes -1 - S to slot 28, so a negative
+slot 28 means "nothing new" and the screen keeps its picture (no work for the card, no memory
+traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the scene's polygons with a depth test (nearest
 z wins) and runs the pixel function on every covered pixel, then lays the app's own frame on top:
 pixels the app left at 0 (`native_clear(0)`) are see-through. The colours are the CPU's colours: the
 export `ui_pixel` runs the same function on the CPU, and `web/wasm/gpu-check.mjs` compares the two
