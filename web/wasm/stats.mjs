@@ -1,11 +1,11 @@
 // A debug panel for AXIOM apps in the browser: bold text over the top-left of the canvas, dark green
 // when a number is fine and red when it is not, refreshed four times a second. It only shows what
-// the host measured; the app is not involved. ?stats=0 hides it.
+// the host measured; the app is not involved. Hidden unless the page is opened with ?stats=1.
 //   const panel = statsPanel(canvas);  ...  panel.tick({ cpuMs, gpu, slot15, W, H })  once per display frame
 const GOOD = '#0b5d1e', BAD = '#c4100c';
 
 export function statsPanel(canvas) {
-  if (new URLSearchParams(location.search).get('stats') === '0') return { tick() {} };
+  if (new URLSearchParams(location.search).get('stats') !== '1') return { tick() {} };
   const box = document.createElement('div');
   box.style.cssText = 'position:absolute;left:8px;top:8px;z-index:5;pointer-events:none;font:700 13px/1.35 ui-monospace,Menlo,Consolas,monospace;' +
     'background:rgba(255,255,255,0.82);padding:6px 9px;border-radius:6px;white-space:pre;text-align:left';

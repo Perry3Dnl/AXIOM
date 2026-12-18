@@ -138,7 +138,7 @@ For phones (Perry asked for at least 30 frames a second there), three more steps
   most 1920x1080 (`ui_gpu(w, h)`): a phone held sideways shows about 1080 pixels across, a third of
   full 1080p's pixels. Stroke edges follow the real pixel size, so lines stay smooth.
 
-The debug panel (`web/wasm/stats.mjs`, on by default, `?stats=0` hides it) showed on Perry's phone
+The debug panel (`web/wasm/stats.mjs`, shown with `?stats=1`) showed on Perry's phone
 (Adreno 730) that walking ran at 23.5 frames a second with 26 ms of CPU work per frame, so the CPU
 side came next (11.3 ms to 4.0 ms per walking frame in node):
 
