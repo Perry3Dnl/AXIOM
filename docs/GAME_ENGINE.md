@@ -125,6 +125,19 @@ while walking). Textures and the vertex buffer are made once and overwritten, so
 memory with the first version, which uploaded new textures and re-ran the full 1080p shading every
 display frame.
 
+For phones (Perry asked for at least 30 frames a second there), three more steps:
+
+- **Structured shader code.** axs's GLSL now reads the jumps of each definition back as `if` /
+  `else`, `for (;;)` with `break`, instead of one jump table in a loop, which graphics cards'
+  compilers handle far better; a definition whose jumps don't fit keeps the table (none in the
+  game). In the software renderer that alone made a frame 1.8x faster.
+- **Cheaper shadows.** Each listed box is read once per pixel and the point is turned into its axes
+  once for both lights and the occlusion; tiles of 450 mm bring the shadow tests to about 6 per
+  pixel.
+- **The screen's own pixels.** The card draws as many pixels as the screen shows of the canvas, at
+  most 1920x1080 (`ui_gpu(w, h)`): a phone held sideways shows about 1080 pixels across, a third of
+  full 1080p's pixels. Stroke edges follow the real pixel size, so lines stay smooth.
+
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
 

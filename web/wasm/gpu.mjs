@@ -77,6 +77,18 @@ export function gpuHost(canvas, module, W, H) {
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, frameTex);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H);
+  // The card draws RW x RH pixels (the canvas's own size), W x H unless resize() says fewer: on a
+  // phone, the pixels the screen really shows. The scene's coordinates stay W x H.
+  let RW = W, RH = H, again = false;
+  function resize(w, h) {
+    RW = Math.max(4, Math.min(W, Math.round(w))); RH = Math.max(4, Math.min(H, Math.round(h)));
+    if (canvas.width !== RW || canvas.height !== RH) { canvas.width = RW; canvas.height = RH; again = true; }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, frameTex);
+    const f = RW === W && RH === H ? gl.NEAREST : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+  }
   let words32 = new Int32Array(0), rowsMade = 0;
   let verts = new Float32Array(0), faces = new Int32Array(0), vboSize = 0, nv = 0;
   const stride = 6 * 4; // x, y, u, v, z as floats, the face as an int (bit copy)
@@ -110,7 +122,7 @@ export function gpuHost(canvas, module, W, H) {
     gl.useProgram(scene);
     gl.uniform1i(u(scene, 'ax_buf'), 0);
     gl.uniform1i(u(scene, 'ax_words'), used);
-    gl.uniform1i(u(scene, 'ax_h'), H);
+    gl.uniform1i(u(scene, 'ax_h'), RH);
     gl.uniform2f(u(scene, 'ax_size'), W, H);
     gl.uniform1iv(u(scene, 'ax_slots'), Int32Array.from(slots, (v) => v | 0));
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -130,10 +142,13 @@ export function gpuHost(canvas, module, W, H) {
   // keeps its picture until the app draws again (writes slot 28 anew). Answers whether it drew.
   function draw(memory, frameAt, bufferAt) {
     const slot = new BigInt64Array(memory.buffer, slotsAt, 32);
-    const s = Number(slot[28] >> 1n);
-    if (s < 0) return false;
+    const shown = Number(slot[28] >> 1n);
+    if (shown < 0 && !again) return false;
+    const s = shown < 0 ? -1 - shown : shown;
+    again = false;
     const slots = Array.from(slot, (v) => Number(v >> 1n));
-    gl.viewport(0, 0, W, H);
+    slots[28] = s;
+    gl.viewport(0, 0, RW, RH);
     if (s > 0) {
       const head = new BigInt64Array(memory.buffer, bufferAt + 8 * s, 3);
       const n = Number(head[0] >> 1n), used = Number(head[1] >> 1n), bg = Number(head[2] >> 1n);
@@ -185,6 +200,7 @@ export function gpuHost(canvas, module, W, H) {
     const s = slots[28];
     const used = Number(new BigInt64Array(memory.buffer, bufferAt + 8 * s, 2)[1] >> 1n);
     upload(memory, bufferAt, used);
+    resize(W, H);
     gl.viewport(0, 0, W, H);
     gl.clearColor(1 / 255, 2 / 255, 3 / 255, 1); // 0x010203 marks "nothing drawn"
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -205,5 +221,5 @@ export function gpuHost(canvas, module, W, H) {
       return c === 0x010203 ? -1 : c;
     });
   }
-  return { draw, probe, gl };
+  return { draw, probe, resize, gl };
 }

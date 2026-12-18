@@ -390,7 +390,7 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 # max / min / abs.
 #
 # Layout from word at (all buffer words):
-#   at + 0   parameters (48 words): 0 tb, 1 fk, 2 cf, 3 ambient, 4..7 stove light x, y, z, power,
+#   at + 0   parameters (48 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
 #            8..11 window light x, y, z, power, 12 sources, 13..28 sources (x, y, z, r) x 4,
 #            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1
 #   at + 48  shadow boxes, 8 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), at most 96
@@ -410,16 +410,17 @@ gpu_lists() = 12000
 gpu_list_max() = 96
 # Big faces (walls, the floor) go to the card in tiles of at most this many mm, each with its own
 # box list, so a pixel of the floor only tests the boxes near its own tile.
-gpu_tile() = 700
+gpu_tile() = 450
 wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i, vals[i as N]))
 caster(b:Box, mats:Seq[Mat]) = mats[b.mat as N].kind == 0 and b.hx < 1500 and b.hy < 1500 and b.hz < 1500
-# Writes the scene at word at and answers the scene's word (for state slot 28).
-export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], bg:I, fk:I) : I !Range !Oob !Div0 @AppState >AppState =
-  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and len(room) == 6 and len(srcs) <= 4 !Range;
+# Writes the scene at word at and answers the scene's word (for state slot 28). The card draws aw
+# pixels across the w-pixel frame (fewer on a small screen), which sets how wide a real pixel is.
+export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], bg:I, fk:I, aw:I) : I !Range !Oob !Div0 @AppState >AppState =
+  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
   bx = sa + 48; fr0 = bx + 8 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); sc0 = l0 + gpu_lists();
-  p = wrs(sa, [tb, fk, cam.f, light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
+  p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
               [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 8 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16])));
@@ -529,33 +530,34 @@ gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
 gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I) =
   e = gmin(gmin(u, su - u), gmin(v, sv - v)) * 16;
   gclamp((fp * 3 // 2 + fr // 2 - e) * 256 // fr, 0, 220)
-# Does the box at b lie across the segment from p to q? 1 or 0. A separating-axis test in the box's
-# own axes, with no division: the segment's midpoint and half length (both doubled, so they stay
-# whole), tested against the box's three axes and the three cross axes. The segment leaves out
-# 1/40 at each end, so a face doesn't shadow itself and a light inside a box still shines.
-gcross(b:I, px:I, py:I, pz:I, qx:I, qy:I, qz:I) =
-  co = gld(b + 6); si = gld(b + 7);
-  dx = px - gld(b); dz = pz - gld(b + 2); ex = qx - px; ez = qz - pz;
-  lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
-  vx = (ex * co - ez * si) // 1024; vz = (ex * si + ez * co) // 1024; vy = qy - py;
+# Does a box (half sizes hx, hy, hz) lie across a segment? The segment's start l and step v are in
+# the box's own axes. 1 or 0. A separating-axis test with no division: the segment's midpoint and
+# half length (both doubled, so they stay whole) against the box's three axes and the three cross
+# axes. The segment leaves out 1/40 at each end, so a face doesn't shadow itself and a light inside
+# a box still shines.
+gsep(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
   mx = 2 * lx + vx; my = 2 * ly + vy; mz = 2 * lz + vz;
   sx = vx * 39 // 40; sy = vy * 39 // 40; sz = vz * 39 // 40;
   ax = gabs(sx); ay = gabs(sy); az = gabs(sz);
-  hx = 2 * gld(b + 3); hy = 2 * gld(b + 4); hz = 2 * gld(b + 5);
   sep = grelu(gabs(mx) - hx - ax) + grelu(gabs(my) - hy - ay) + grelu(gabs(mz) - hz - az) +
         grelu(gabs(my * sz - mz * sy) - hy * az - hz * ay) +
         grelu(gabs(mz * sx - mx * sz) - hz * ax - hx * az) +
         grelu(gabs(mx * sy - my * sx) - hx * ay - hy * ax);
   1 - gmin(sep, 1)
-# How close box j is to the point (0..256 within 320 mm, nothing inside it).
-gnear(b:I, px:I, py:I, pz:I) =
-  co = gld(b + 6); si = gld(b + 7);
+# One box of the face's list (its words at b, entry e) for the point p: ao (0..255 within 320 mm,
+# nothing inside it) + 1024 * (blocks the stove at s) + 2048 * (blocks the window at w). The box's
+# words are read once and the point is turned into its axes once.
+gbox(b:I, e:I, px:I, py:I, pz:I, sx:I, sy:I, sz:I, wx:I, wy:I, wz:I) =
+  co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5);
   dx = px - gld(b); dz = pz - gld(b + 2);
-  lx = gabs((dx * co - dz * si) // 1024) - gld(b + 3);
-  lz = gabs((dx * si + dz * co) // 1024) - gld(b + 5);
-  ly = gabs(py - gld(b + 1)) - gld(b + 4);
-  d = gmax(gmax(lx, ly), lz);
-  grelu(320 - gmax(d, 0)) * (1 - gmin(grelu(0 - d), 1)) * 4 // 5
+  lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
+  s1 = e // 128 % 2 == 1 ? true -> (ex = sx - px; ez = sz - pz;
+          gsep(lx, ly, lz, (ex * co - ez * si) // 1024, sy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
+  s2 = e // 256 % 2 == 1 ? true -> (ex = wx - px; ez = wz - pz;
+          gsep(lx, ly, lz, (ex * co - ez * si) // 1024, wy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
+  d = gmax(gmax(gabs(lx) - hx, gabs(ly) - hy), gabs(lz) - hz);
+  ao = e // 512 == 1 ? true -> grelu(320 - gmax(d, 0)) * (1 - gmin(grelu(0 - d), 1)) * 4 // 5 | false -> 0;
+  ao + 1024 * s1 + 2048 * s2
 # Shadows and ambient occlusion in one pass over the face's box list: answers
 # ao (0..1023) + 1024 * (stove blocked) + 2048 * (window blocked).
 glight_pass(pa:I, fa:I, px:I, py:I, pz:I) =
@@ -563,12 +565,9 @@ glight_pass(pa:I, fa:I, px:I, py:I, pz:I) =
   sx = gld(pa + 4); sy = gld(pa + 5); sz = gld(pa + 6); wx = gld(pa + 8); wy = gld(pa + 9); wz = gld(pa + 10);
   fold(0, 0..nb - 1, (acc, i) -> (
     e = gld(la + i);
-    b = ba + 8 * (e % 128);
-    s1 = e // 128 % 2 == 1 ? true -> gcross(b, px, py, pz, sx, sy, sz) | false -> 0;
-    s2 = e // 256 % 2 == 1 ? true -> gcross(b, px, py, pz, wx, wy, wz) | false -> 0;
-    ao = e // 512 == 1 ? true -> gnear(b, px, py, pz) | false -> 0;
+    r = gbox(ba + 8 * (e % 128), e, px, py, pz, sx, sy, sz, wx, wy, wz);
     a0 = acc % 1024; f1 = acc // 1024 % 2; f2 = acc // 2048;
-    gmin(a0 + ao, 1023) + 1024 * gmax(f1, s1) + 2048 * gmax(f2, s2)))
+    gmin(a0 + r % 1024, 1023) + 1024 * gmax(f1, r // 1024 % 2) + 2048 * gmax(f2, r // 2048)))
 # The room's own corners: near a wall, the floor or the ceiling that this face is not on.
 groom_ao(pa:I, px:I, py:I, pz:I, nx:I, ny:I, nz:I) =
   side = (1 - gmin(gabs(nx) // 512, 1)) * (grelu(260 - (px - gld(pa + 31))) + grelu(260 - (gld(pa + 32) - px))) +

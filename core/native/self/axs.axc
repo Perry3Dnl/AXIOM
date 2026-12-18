@@ -1694,6 +1694,59 @@ glop(o, d:I, ds, k:I) =
       | _ -> []
 glterm(o) = o.o == 16 or o.o == 21 or o.o == 22
 glproto(ds, i:I) = (df = ds[i as N]; glb("int f") ++ gln(i) ++ glb("(") ++ [x | j <- 0..df.np - 1, x <- (j > 0 ? true -> glb(", ") | false -> []) ++ glb("int ") ++ glv(j)] ++ glb(")"))
+# Structured GLSL: the jumps of a definition read back as if / else, loops, break and continue, which
+# graphics cards' compilers handle far better than a jump table. g holds the code (dc), the stack
+# depths (dd), ds and the labels with their positions. gsq writes instructions j .. hi - 1: brk and
+# cnt are the labels that end and restart the loop around them, fin the label the region falls out
+# to (-1: none). ok 0 means a jump that doesn't fit; then the definition keeps the jump table.
+GlOut = {ok:I, b:Seq[I]}
+glno() : GlOut = (e = [] : Seq[I]; {ok: 0, b: e})
+glyes(b:Seq[I]) : GlOut = {ok: 1, b: b}
+glthen(b:Seq[I], r:GlOut) : GlOut = r.ok == 1 ? true -> glyes(b ++ r.b) | false -> glno()
+# Nothing in j .. hi - 1 can be reached: no label there is a jump's target.
+gldead(g, j:I, hi:I) = len([k | k <- j..hi - 1, g.dc[k as N].o == 19, findi(g.refs, g.dc[k as N].a) >= 0]) == 0
+glpos(g, a:I) = (i = findi(g.labs, a); i < 0 ? true -> 0 - 1 | false -> g.lpos[i as N])
+glback(g, j:I, hi:I, a:I) = (ks = [k | k <- j + 1..hi - 1, g.dc[k as N].o == 16, g.dc[k as N].a == a]; len(ks) == 0 ? true -> 0 - 1 | false -> ks[len(ks) - 1])
+gltaken(o, d:I) = glb("(") ++ glt(d - 1) ++ (o.o == 17 ? true -> glb(" == 0)") | false -> glb(" != 0)"))
+gsq(fu:N, g, j:I, hi:I, brk:I, cnt:I, fin:I) : GlOut =
+  fu ? 0 -> glno() | f1 -> (
+  j >= hi ? true -> glyes([]) | false -> (
+    o = g.dc[j as N]; d = g.dd[j as N].d;
+    o.o == 19 ? true -> gsqlab(f1 - 1, g, j, hi, brk, cnt, fin, o) | false -> (
+    o.o == 17 or o.o == 18 ? true -> gsqif(f1 - 1, g, j, hi, brk, cnt, fin, o, d) | false -> (
+    o.o == 16 ? true -> (
+      o.a == brk ? true -> glthen(glb("break;\n"), gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin)) | false -> (
+      o.a == cnt ? true -> glthen(glb("continue;\n"), gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin)) | false -> (
+      o.a == fin and gldead(g, j + 1, hi) ? true -> glyes([]) | false -> glno())))
+    | false -> glthen(glop(o, d, g.ds, glk(g.dc, j)), gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin))))))
+# A label a backward jump goes to starts a loop; it ends at the label right after that jump.
+gsqlab(fu:N, g, j:I, hi:I, brk:I, cnt:I, fin:I, o) : GlOut =
+  fu ? 0 -> glno() | f1 -> (
+  k = glback(g, j, hi, o.a);
+  k < 0 ? true -> gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin) | false -> (
+    k + 1 >= hi ? true -> glno() | false -> (
+      x = g.dc[(k + 1) as N];
+      x.o != 19 ? true -> glno() | false -> (
+        lbody = gsq(f1 - 1, g, j + 1, k, x.a, o.a, 0 - 1);
+        lbody.ok == 1 ? true -> glthen(glb("for (;;) {\n") ++ lbody.b ++ glb("}\n"), gsq(f1 - 1, g, k + 1, hi, brk, cnt, fin)) | false -> glno()))))
+gsqif(fu:N, g, j:I, hi:I, brk:I, cnt:I, fin:I, o, d:I) : GlOut =
+  fu ? 0 -> glno() | f1 -> (
+  tkn = gltaken(o, d); qlab = o.a;
+  qlab == brk ? true -> glthen(glb("if ") ++ tkn ++ glb(" break;\n"), gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin)) | false -> (
+  qlab == cnt ? true -> glthen(glb("if ") ++ tkn ++ glb(" continue;\n"), gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin)) | false -> (
+  qlab == fin ? true -> (r = gsq(f1 - 1, g, j + 1, hi, brk, cnt, fin); glthen([], {ok: r.ok, b: glb("if (!") ++ tkn ++ glb(") {\n") ++ r.b ++ glb("}\n")})) | false -> (
+  pl = glpos(g, qlab);
+  pl <= j or pl >= hi ? true -> glno() | false -> (
+    p = g.dc[(pl - 1) as N];
+    pe = p.o == 16 ? true -> glpos(g, p.a) | false -> 0 - 1;
+    ifelse = p.o == 16 and p.a != qlab and p.a != brk and p.a != cnt and pe > pl and (pe < hi or p.a == fin);
+    ifelse ? true -> (
+      ee = pe < hi ? true -> pe | false -> hi;
+      th = gsq(f1 - 1, g, j + 1, pl - 1, brk, cnt, p.a); el = gsq(f1 - 1, g, pl + 1, ee, brk, cnt, p.a);
+      th.ok == 1 and el.ok == 1 ? true -> glthen(glb("if (!") ++ tkn ++ glb(") {\n") ++ th.b ++ glb("} else {\n") ++ el.b ++ glb("}\n"), gsq(f1 - 1, g, ee, hi, brk, cnt, fin)) | false -> glno()
+    ) | false -> (
+      th = gsq(f1 - 1, g, j + 1, pl, brk, cnt, qlab);
+      th.ok == 1 ? true -> glthen(glb("if (!") ++ tkn ++ glb(") {\n") ++ th.b ++ glb("}\n"), gsq(f1 - 1, g, pl, hi, brk, cnt, fin)) | false -> glno()))))))
 glfn(ds, dc, i:I) =
   labs = [o.a | o <- dc, o.o == 19];
   dd = scan({d: 0, dead: false, ld: [0 - 1 | j <- labs]}, dc, (st, o) -> wdstep(st, o, labs));
@@ -1705,10 +1758,11 @@ glfn(ds, dc, i:I) =
   bodyb = [x | j <- 0..len(dc) - 1, x <- (dc[j].o == 19 ? true ->
             (looped and j > 1 ? true -> (glterm(dc[j - 1]) ? true -> [] | false -> glb("pc = ") ++ gln(dc[j].a) ++ glb("; continue;\n")) ++ glb("case ") ++ gln(dc[j].a) ++ glb(":\n")
              | false -> (looped ? true -> glb("case ") ++ gln(dc[j].a) ++ glb(":\n") | false -> [])) | false -> glop(dc[j], dd[j].d, ds, glk(dc, j)))];
+  st = looped ? true -> gsq((4 * len(dc) + 8) as N, {dc: dc, dd: dd, ds: ds, labs: labs, lpos: [j | j <- 0..len(dc) - 1, dc[j].o == 19], refs: [o.a | o <- dc, o.o == 16 or o.o == 17 or o.o == 18]}, 0, len(dc), 0 - 1, 0 - 1, 0 - 1) | false -> glno();
   glproto(ds, i) ++ glb(" {\n") ++
   [x | j <- np..ns - 1, x <- glb("int ") ++ glv(j) ++ glb(" = 0;\n")] ++
   [x | j <- 0..maxd, x <- glb("int ") ++ glt(j) ++ glb(" = 0;\n")] ++
-  (looped ? true -> glb("int pc = ") ++ gln(labs[0]) ++ glb(";\nfor (;;) {\nswitch (pc) {\n") ++ bodyb ++ glb("}\n}\n") | false -> bodyb) ++
+  (looped ? true -> (st.ok == 1 ? true -> st.b | false -> glb("int pc = ") ++ gln(labs[0]) ++ glb(";\nfor (;;) {\nswitch (pc) {\n") ++ bodyb ++ glb("}\n}\n")) | false -> bodyb) ++
   glb("return 0;\n}\n")
 gprelude() =
   "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp isampler2D;\n" ++

@@ -217,8 +217,11 @@ EXONOMS. The app defines a pixel function, and axs compiles it a second time for
   and `native_get`; anything else is a compile error (33), and so is a `ui_pixel` without exactly
   six parameters (34). A division by zero or a load outside the buffer fails, and the card shows
   that pixel magenta.
-- `ui_gpu()`: the host calls it before `ui_init` when it can run the pixel function. An app that
-  is never told draws its frames the usual way, so the same app runs everywhere.
+- `ui_gpu(w, h)`: the host calls it before `ui_init` when it can run the pixel function, and again
+  when the size changes. The card draws w x h pixels (at most the frame's W x H: on a small screen,
+  the pixels the screen really shows) for the W x H frame; the scene's coordinates stay W x H and
+  `x`, `y` are the card's pixels. An app that is never told draws its frames the usual way, so the
+  same app runs everywhere.
 - The scene: state slot 28 holds the buffer word S where the scene starts (0: no scene). Word S is
   the number of polygons, S+1 the buffer words the scene uses (all words 0 .. used-1 are handed to
   the card), S+2 the background colour; then per polygon its face word, its corner count n (3 or

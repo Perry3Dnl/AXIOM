@@ -57,14 +57,25 @@ function enter(name, ...args) {
 }
 
 enter('setup', W, H, WORDS);
-// GPU scenes: when the app has a pixel function (ui_pixel, compiled to GLSL by axs) and WebGL2 works,
-// ui_gpu() tells the app before ui_init; otherwise the canvas shows the app's own frame (?gpu=0 forces that).
+// GPU scenes: when the app has a pixel function (ui_pixel, compiled to GLSL by axs) and WebGL2 works, the card draws the scene (ui_gpu(w, h), see fitGpu); otherwise the canvas shows the app's own frame (?gpu=0 forces that).
 let gpu = null;
 if (q.get('gpu') !== '0' && x.ui_gpu) {
   try { gpu = gpuHost(canvas, new WebAssembly.Module(bytes), W, H); } catch (e) { console.log(e.message); }
 }
-if (gpu) enter('ui_gpu');
 const ctx = gpu ? null : canvas.getContext('2d');
+// The card draws as many pixels as the screen shows of the canvas, at most W x H, and the app hears
+// the size through ui_gpu(w, h) (before ui_init, and again when it changes).
+let gpuW = 0, gpuH = 0;
+function fitGpu() {
+  if (!gpu) return;
+  const r = canvas.getBoundingClientRect(), k = Math.min(1, Math.min(r.width, innerWidth) * devicePixelRatio / W);
+  const w = Math.max(4, Math.round(W * k)), h = Math.max(4, Math.round(H * k));
+  if (w === gpuW && h === gpuH) return;
+  gpuW = w; gpuH = h;
+  gpu.resize(w, h);
+  enter('ui_gpu', w, h);
+}
+addEventListener('resize', fitGpu); fitGpu();
 enter('ui_init');
 
 // Pointer: ui_touch(x, y, phase) gets 0 down, 2 move, 1 up, 3 cancel; a two-parameter ui_touch(x, y)
