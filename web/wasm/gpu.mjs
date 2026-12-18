@@ -50,8 +50,8 @@ function link(gl, vs, fs) {
 }
 
 // gpuHost(canvas, module, W, H) returns null when there is no pixel function or no WebGL2; then the
-// page shows the app's frame the usual way. Otherwise draw(memory, frameAt, bufferAt, slots) shows
-// one frame: the scene named by state slot 28 (0: none), then the app's frame over it.
+// page shows the app's frame the usual way. Otherwise draw(memory, frameAt, bufferAt) shows the
+// app's newest frame: the scene named by state slot 28 (0: none), then the app's frame over it.
 export function gpuHost(canvas, module, W, H) {
   const sec = WebAssembly.Module.customSections(module, 'axiom.glsl');
   if (sec.length === 0) return null;
@@ -72,23 +72,41 @@ export function gpuHost(canvas, module, W, H) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
-  let words32 = new Int32Array(0), verts = new Float32Array(0), faces = new Int32Array(0);
+  // Memory stays flat from frame to frame: textures and the vertex buffer are made once (or grow),
+  // and every later frame only overwrites them.
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, frameTex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H);
+  let words32 = new Int32Array(0), rowsMade = 0;
+  let verts = new Float32Array(0), faces = new Int32Array(0), vboSize = 0, nv = 0;
   const stride = 6 * 4; // x, y, u, v, z as floats, the face as an int (bit copy)
+  function vertex(x, y, pu, pv, pz, f) {
+    if ((nv + 1) * 6 > verts.length) {
+      const more = new Float32Array(Math.max(6144, verts.length * 2));
+      more.set(verts); verts = more; faces = new Int32Array(verts.buffer);
+    }
+    const i = nv * 6;
+    verts[i] = x; verts[i + 1] = y; verts[i + 2] = pu; verts[i + 3] = pv; verts[i + 4] = pz; faces[i + 5] = f;
+    nv++;
+  }
 
   // Buffer words 0 .. used-1 to the texture as 32-bit integers, 1024 a row.
   function upload(memory, bufferAt, used) {
     const rows = Math.max(1, Math.ceil(used / 1024));
-    if (words32.length !== rows * 1024) words32 = new Int32Array(rows * 1024);
+    if (words32.length < rows * 1024) words32 = new Int32Array(rows * 1024);
     // A word holds 2v in 64 bits; its low 32 bits of v are (low >>> 1) | (high << 31).
     const halves = new Int32Array(memory.buffer, bufferAt, 2 * used);
     for (let i = 0; i < used; i++) words32[i] = (halves[2 * i] >>> 1) | (halves[2 * i + 1] << 31);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, bufTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32I, 1024, rows, 0, gl.RED_INTEGER, gl.INT, words32);
+    if (rows > rowsMade) {
+      rowsMade = Math.max(rows, 2 * rowsMade);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32I, 1024, rowsMade, 0, gl.RED_INTEGER, gl.INT, null);
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, rows, gl.RED_INTEGER, gl.INT, words32, 0);
   }
-  function triangles(tris, used, slots) {
-    if (verts.length < tris.length * 6) { verts = new Float32Array(tris.length * 6); faces = new Int32Array(verts.buffer); }
-    tris.forEach((v, i) => { verts.set(v.slice(0, 5), i * 6); faces[i * 6 + 5] = v[5]; });
+  // Draws the nv vertices collected with vertex() as triangles, running the app's pixel function.
+  function triangles(used, slots) {
     gl.useProgram(scene);
     gl.uniform1i(u(scene, 'ax_buf'), 0);
     gl.uniform1i(u(scene, 'ax_words'), used);
@@ -96,35 +114,41 @@ export function gpuHost(canvas, module, W, H) {
     gl.uniform2f(u(scene, 'ax_size'), W, H);
     gl.uniform1iv(u(scene, 'ax_slots'), Int32Array.from(slots, (v) => v | 0));
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, verts.subarray(0, tris.length * 6), gl.STREAM_DRAW);
+    if (verts.byteLength > vboSize) { vboSize = verts.byteLength; gl.bufferData(gl.ARRAY_BUFFER, vboSize, gl.DYNAMIC_DRAW); }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts, 0, nv * 6);
     const axy = at(scene, 'a_xy'), auvz = at(scene, 'a_uvz'), aface = at(scene, 'a_face');
     gl.enableVertexAttribArray(axy); gl.vertexAttribPointer(axy, 2, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(auvz); gl.vertexAttribPointer(auvz, 3, gl.FLOAT, false, stride, 8);
     gl.enableVertexAttribArray(aface); gl.vertexAttribIPointer(aface, 1, gl.INT, stride, 20);
-    gl.drawArrays(gl.TRIANGLES, 0, tris.length);
+    gl.drawArrays(gl.TRIANGLES, 0, nv);
     gl.disableVertexAttribArray(axy); gl.disableVertexAttribArray(auvz); gl.disableVertexAttribArray(aface);
   }
+  const slotsAt = 6144; // the 32 state slots, tagged words, as axs lays them out
 
-  function draw(memory, frameAt, bufferAt, slots) {
+  // Shows the app's newest frame: only when the app drew since the last one. State slot 28 >= 0
+  // names a frame not shown yet; once shown, the host writes -1 - slot 28 there, and the canvas
+  // keeps its picture until the app draws again (writes slot 28 anew). Answers whether it drew.
+  function draw(memory, frameAt, bufferAt) {
+    const slot = new BigInt64Array(memory.buffer, slotsAt, 32);
+    const s = Number(slot[28] >> 1n);
+    if (s < 0) return false;
+    const slots = Array.from(slot, (v) => Number(v >> 1n));
     gl.viewport(0, 0, W, H);
-    const s = slots[28];
     if (s > 0) {
       const head = new BigInt64Array(memory.buffer, bufferAt + 8 * s, 3);
       const n = Number(head[0] >> 1n), used = Number(head[1] >> 1n), bg = Number(head[2] >> 1n);
       upload(memory, bufferAt, used);
-      // Faces: [face word, vertex count, then x, y (16ths of a pixel), z, u, v per vertex].
-      const tris = [];
+      // Faces: [face word, vertex count, then x, y (16ths of a pixel), z, u, v per vertex], as fans.
+      nv = 0;
       let p = s + 3;
-      const w = (i) => words32[i];
+      const w = words32;
       for (let k = 0; k < n; k++) {
-        const face = w(p), nv = w(p + 1);
-        const vs = [];
-        for (let j = 0; j < nv; j++) {
-          const q = p + 2 + 5 * j;
-          vs.push([w(q) / 16, w(q + 1) / 16, w(q + 3), w(q + 4), w(q + 2), face]);
+        const face = w[p], cn = w[p + 1];
+        const c = (j) => p + 2 + 5 * j;
+        for (let j = 1; j + 1 < cn; j++) {
+          for (const q of [c(0), c(j), c(j + 1)]) vertex(w[q] / 16, w[q + 1] / 16, w[q + 3], w[q + 4], w[q + 2], face);
         }
-        for (let j = 1; j + 1 < nv; j++) tris.push(vs[0], vs[j], vs[j + 1]);
-        p += 2 + 5 * nv;
+        p += 2 + 5 * cn;
       }
       gl.clearColor(((bg >> 16) & 255) / 255, ((bg >> 8) & 255) / 255, (bg & 255) / 255, 1);
       gl.clearDepth(1);
@@ -132,7 +156,10 @@ export function gpuHost(canvas, module, W, H) {
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.disable(gl.BLEND);
-      triangles(tris, used, slots);
+      triangles(used, slots);
+    } else {
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
     }
     // The app's own frame on top (transparent where it drew nothing).
     gl.disable(gl.DEPTH_TEST);
@@ -141,13 +168,15 @@ export function gpuHost(canvas, module, W, H) {
     gl.useProgram(quad);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, frameTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
     gl.uniform1i(u(quad, 'u_frame'), 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, qbo);
     const qa = at(quad, 'a_xy');
     gl.enableVertexAttribArray(qa); gl.vertexAttribPointer(qa, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.disableVertexAttribArray(qa);
+    slot[28] = BigInt(2 * (-1 - s));
+    return true;
   }
   // probe runs the card's pixel function at given points, [x, y, u, v, z, face] each (distinct
   // pixels), with the scene's buffer words, and answers the colours (-1 where it drew nothing), so a
@@ -163,11 +192,11 @@ export function gpuHost(canvas, module, W, H) {
     gl.disable(gl.BLEND);
     // One small triangle around each pixel's centre (and no other), with the same u, v, z, face at
     // its corners.
-    const tris = [];
+    nv = 0;
     for (const [x, y, pu, pv, pz, f] of points) {
-      tris.push([x + 0.2, y + 0.2, pu, pv, pz, f], [x + 0.9, y + 0.2, pu, pv, pz, f], [x + 0.2, y + 0.9, pu, pv, pz, f]);
+      vertex(x + 0.2, y + 0.2, pu, pv, pz, f); vertex(x + 0.9, y + 0.2, pu, pv, pz, f); vertex(x + 0.2, y + 0.9, pu, pv, pz, f);
     }
-    triangles(tris, used, slots);
+    triangles(used, slots);
     const px = new Uint8Array(W * H * 4);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return points.map(([x, y]) => {

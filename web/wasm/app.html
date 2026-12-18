@@ -136,8 +136,7 @@ function tick() {
   pump();
   // The frame lives in the module's memory; re-view it each time, since memory.grow can move it.
   if (gpu) {
-    const slots = Array.from(new BigInt64Array(app.memory.buffer, 6144, 32), (v) => Number(v >> 1n));
-    gpu.draw(app.memory, x.frame.value, x.frame.value + 16777216, slots);
+    gpu.draw(app.memory, x.frame.value, x.frame.value + 16777216);
   } else {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
   }
