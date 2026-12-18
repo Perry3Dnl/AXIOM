@@ -1,0 +1,128 @@
+# procrastinate.cabin: the cabin of the vertical slice, as data. Millimetres; the floor's centre is
+# the origin, y is up, +z is north. Boxes are {centre, half sizes, turn (4096 per turn), material, ink}:
+# ink is the outline thickness in mm (0: no outline). Written by AI; the validation program
+# (games/procrastinate/validate.axc) checks bounds, overlaps, walkability and sightlines.
+Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I}
+Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
+Rect = {x0:I, z0:I, x1:I, z1:I}
+
+# Materials: tone is how much light the surface keeps (0..1024) in the gray world, r g b its colour
+# once restored, kind 0 hatched, 1 ink, 2 ghost, 3 glowing (no strokes), angle turns its strokes.
+export materials() : Seq[Mat] =
+  [{tone: 880, r: 178, g: 152, b: 120, kind: 0, angle: 0},       # 0 wall planks
+   {tone: 760, r: 150, g: 112, b: 80, kind: 0, angle: 300},      # 1 floor boards
+   {tone: 600, r: 112, g: 82, b: 60, kind: 0, angle: 500},       # 2 ceiling and beams
+   {tone: 700, r: 140, g: 98, b: 66, kind: 0, angle: 200},       # 3 bed frame
+   {tone: 960, r: 226, g: 218, b: 196, kind: 0, angle: 800},     # 4 mattress, linen
+   {tone: 720, r: 156, g: 58, b: 52, kind: 0, angle: 1100},      # 5 wool blanket
+   {tone: 980, r: 238, g: 232, b: 216, kind: 0, angle: 900},     # 6 pillow
+   {tone: 800, r: 170, g: 126, b: 86, kind: 0, angle: 250},      # 7 table wood
+   {tone: 1024, r: 248, g: 242, b: 224, kind: 3, angle: 0},      # 8 the note's paper
+   {tone: 720, r: 132, g: 94, b: 62, kind: 0, angle: 150},       # 9 shelf wood
+   {tone: 680, r: 168, g: 54, b: 44, kind: 0, angle: 1300},      # 10 red book
+   {tone: 680, r: 62, g: 114, b: 72, kind: 0, angle: 1500},      # 11 green book
+   {tone: 680, r: 56, g: 84, b: 136, kind: 0, angle: 1700},      # 12 blue book
+   {tone: 420, r: 60, g: 58, b: 62, kind: 0, angle: 600},        # 13 cast-iron stove
+   {tone: 1024, r: 255, g: 150, b: 56, kind: 3, angle: 0},       # 14 fire
+   {tone: 160, r: 34, g: 30, b: 30, kind: 0, angle: 700},        # 15 cold firebox
+   {tone: 740, r: 152, g: 112, b: 74, kind: 0, angle: 1000},     # 16 firewood
+   {tone: 860, r: 206, g: 102, b: 48, kind: 0, angle: 400},      # 17 tin of beans
+   {tone: 1024, r: 214, g: 228, b: 240, kind: 3, angle: 0},      # 18 window light
+   {tone: 700, r: 142, g: 62, b: 52, kind: 0, angle: 1200},      # 19 rug
+   {tone: 740, r: 126, g: 90, b: 60, kind: 0, angle: 100},       # 20 door
+   {tone: 1024, r: 255, g: 255, b: 255, kind: 2, angle: 0},      # 21 ghost (where a thing goes)
+   {tone: 0, r: 40, g: 38, b: 44, kind: 1, angle: 0},            # 22 ink (window bars)
+   {tone: 600, r: 120, g: 110, b: 100, kind: 0, angle: 1400}]    # 23 old books on the shelf
+export ghost() : I = 21
+
+# The room and everything in it that never moves.
+export room() : Seq[Box] =
+  [{x: 0, y: -50, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 1, ink: 0},          # floor
+   {x: 0, y: 2650, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 2, ink: 0},         # ceiling
+   {x: 0, y: 1300, z: 2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},      # north wall
+   {x: 0, y: 1300, z: -2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},     # south wall
+   {x: -2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0},     # west wall
+   {x: 2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0}] ++   # east wall
+  [{x: 0, y: 2540, z: bz, hx: 2500, hy: 60, hz: 90, yaw: 0, mat: 2, ink: 10} | bz <- [-1200, 0, 1200]] ++
+  # bed against the west wall, head to the north
+  [{x: -1950, y: 200, z: 650, hx: 520, hy: 200, hz: 1000, yaw: 0, mat: 3, ink: 14},
+   {x: -1950, y: 460, z: 650, hx: 490, hy: 60, hz: 970, yaw: 0, mat: 4, ink: 10},
+   {x: -1950, y: 532, z: 420, hx: 505, hy: 12, hz: 740, yaw: 0, mat: 5, ink: 10},
+   {x: -1950, y: 565, z: 1440, hx: 320, hy: 45, hz: 150, yaw: 0, mat: 6, ink: 10},
+   {x: -1950, y: 600, z: 1680, hx: 520, hy: 600, hz: 30, yaw: 0, mat: 3, ink: 14}] ++
+  # table and chair in the middle
+  [{x: 300, y: 740, z: -300, hx: 700, hy: 25, hz: 450, yaw: 0, mat: 7, ink: 12}] ++
+  [{x: 300 + lx, y: 357, z: -300 + lz, hx: 35, hy: 357, hz: 35, yaw: 0, mat: 7, ink: 8} | lx <- [-640, 640], lz <- [-390, 390]] ++
+  [{x: 300, y: 440, z: 500, hx: 220, hy: 20, hz: 220, yaw: 0, mat: 7, ink: 10},
+   {x: 300, y: 820, z: 700, hx: 220, hy: 360, hz: 20, yaw: 0, mat: 7, ink: 10}] ++
+  [{x: 300 + lx, y: 210, z: 500 + lz, hx: 22, hy: 210, hz: 22, yaw: 0, mat: 7, ink: 6} | lx <- [-190, 190], lz <- [-190, 190]] ++
+  # bookshelf against the north wall; the empty middle shelf is where the three books go
+  [{x: 770, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12},
+   {x: 1830, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12},
+   {x: 1300, y: 900, z: 1990, hx: 550, hy: 900, hz: 10, yaw: 0, mat: 9, ink: 0}] ++
+  [{x: 1300, y: sy, z: 1830, hx: 510, hy: 15, hz: 160, yaw: 0, mat: 9, ink: 8} | sy <- [20, 450, 900, 1350, 1785]] ++
+  [{x: 830 + 64 * i, y: 465 + 115 + i % 3 * 10, z: 1840, hx: 26, hy: 115 + i % 3 * 10, hz: 105, yaw: 0, mat: 23, ink: 6} | i <- 0..9] ++
+  [{x: 1300 + 70 * i, y: 1365 + 105, z: 1840, hx: 28, hy: 105, hz: 100, yaw: 0, mat: 23, ink: 6} | i <- 0..6] ++
+  # stove on the east wall, with its pipe, and the woodbox beside it
+  [{x: 2150, y: 400, z: -900, hx: 250, hy: 400, hz: 250, yaw: 0, mat: 13, ink: 14},
+   {x: 2150, y: 1700, z: -900, hx: 70, hy: 900, hz: 70, yaw: 0, mat: 13, ink: 10},
+   {x: 2150, y: 230, z: -250, hx: 300, hy: 230, hz: 210, yaw: 0, mat: 16, ink: 12}] ++
+  # pantry shelf on the south wall
+  [{x: -500, y: 1150, z: -1850, hx: 450, hy: 18, hz: 150, yaw: 0, mat: 9, ink: 8},
+   {x: -880, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6},
+   {x: -120, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6}] ++
+  # window on the south wall, door, rug
+  [{x: 900, y: 1035, z: -1950, hx: 560, hy: 18, hz: 60, yaw: 0, mat: 9, ink: 8},
+   {x: 900, y: 1440, z: -1995, hx: 500, hy: 390, hz: 6, yaw: 0, mat: 18, ink: 0},
+   {x: 900, y: 1440, z: -1986, hx: 16, hy: 390, hz: 6, yaw: 0, mat: 22, ink: 0},
+   {x: 900, y: 1440, z: -1986, hx: 500, hy: 16, hz: 6, yaw: 0, mat: 22, ink: 0},
+   {x: -1700, y: 1000, z: -1990, hx: 450, hy: 1000, hz: 15, yaw: 0, mat: 20, ink: 10},
+   {x: -1350, y: 1000, z: -1960, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4},
+   {x: 0, y: 4, z: 300, hx: 900, hy: 4, hz: 600, yaw: 0, mat: 19, ink: 0}]
+
+# Where things are. Books: where each lies at the start, and the three places on the shelf.
+export book_start(i:I) : Box =
+  i ? 0 -> {x: -1250, y: 22, z: 1250, hx: 100, hy: 22, hz: 140, yaw: 300, mat: 10, ink: 6} |
+      1 -> {x: 300, y: 482, z: 500, hx: 100, hy: 22, hz: 140, yaw: 900, mat: 11, ink: 6} |
+      _ -> {x: 1100, y: 22, z: 650, hx: 100, hy: 22, hz: 140, yaw: 2000, mat: 12, ink: 6}
+export book_slot(i:I, slot:I) : Box = {x: 960 + 90 * slot, y: 915 + 125, z: 1835, hx: 32, hy: 125, hz: 105, yaw: 0, mat: 10 + i, ink: 6}
+export note_box() : Box = {x: 520, y: 768, z: -260, hx: 110, hy: 3, hz: 150, yaw: 200, mat: 8, ink: 4}
+export tin_box() : Box = {x: -500, y: 1248, z: -1850, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6}
+export tin_on_table() : Box = {x: 100, y: 845, z: -150, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6}
+export fire_box(lit:B) : Box = {x: 1897, y: 380, z: -900, hx: 6, hy: 140, hz: 160, yaw: 0, mat: lit ? true -> 14 | false -> 15, ink: 0}
+# Logs in the woodbox (k of at most 9 shown).
+export woodbox_logs(k:I) : Seq[Box] = [{x: 2150, y: 510 + i // 3 * 100, z: -250 + (i % 3 - 1) * 120, hx: 270, hy: 48, hz: 48, yaw: 0, mat: 16, ink: 6} | i <- 0..k - 1, i < 9]
+export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 140, yaw: 0, mat: 21, ink: 0}
+
+# Light: the sun comes through the south window; the stove glows when it burns.
+export sun_dir() : {x:I, y:I, z:I} = {x: 256, y: 614, z: -768}
+export stove_light() : {x:I, y:I, z:I} = {x: 1700, y: 500, z: -900}
+
+# Walking: the room's inside, the player's radius, and the furniture footprints that block.
+export walk_area() : Rect = {x0: -2500, z0: -2000, x1: 2500, z1: 2000}
+export body() : I = 260
+export eye() : I = 1600
+export blockers() : Seq[Rect] =
+  [{x0: -2470, z0: -350, x1: -1430, z1: 1710},   # bed
+   {x0: -400, z0: -750, x1: 1000, z1: 150},      # table
+   {x0: 80, z0: 280, x1: 520, z1: 720},          # chair
+   {x0: 750, z0: 1660, x1: 1850, z1: 2000},      # shelf
+   {x0: 1900, z0: -1150, x1: 2400, z1: -650},    # stove
+   {x0: 1850, z0: -460, x1: 2450, z1: -40}]      # woodbox
+# Can the player stand at (x, z)?
+export walkable(x:I, z:I) : B =
+  r = body(); wa = walk_area();
+  x - r >= wa.x0 and x + r <= wa.x1 and z - r >= wa.z0 and z + r <= wa.z1 and
+  len([b | b <- blockers(), x + r > b.x0 and x - r < b.x1 and z + r > b.z0 and z - r < b.z1]) < 1
+export start() : {x:I, z:I} = {x: -1050, z: 950}
+
+# Things to act on: what (1 note, 2 shelf, 3 stove, 4 woodbox, 5 pantry, 6 table, 7 bed), where, and
+# how close to the line of sight they count (mm). Books and the tin are added by the game.
+export spots() : Seq[{what:I, x:I, y:I, z:I, r:I}] =
+  [{what: 1, x: 520, y: 770, z: -260, r: 240},
+   {what: 2, x: 1050, y: 1040, z: 1800, r: 420},
+   {what: 3, x: 1900, y: 420, z: -900, r: 420},
+   {what: 4, x: 2150, y: 470, z: -250, r: 380},
+   {what: 6, x: 0, y: 760, z: -300, r: 520},
+   {what: 7, x: -1950, y: 520, z: 650, r: 800}]
+export reach() : I = 1900

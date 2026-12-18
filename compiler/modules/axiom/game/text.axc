@@ -1,0 +1,110 @@
+m => axiom.game.math#1abfcf65c1344e79
+# axiom.game.text: hand-lettered text for EXONOMS games, drawn pixel by pixel into the frame.
+# A 5x7 font (bit r*5+c is row r, column c), ASCII 32..126. Letters sit on a slightly wandering
+# baseline (seeded per text), so notes and spoken lines look written, not typeset.
+glyph(c:I) : I =
+  c ?
+    33 -> 4299296900 |
+    34 -> 330 |
+    35 -> 11788430314 |
+    37 -> 27718197619 |
+    38 -> 23946401062 |
+    39 -> 2180 |
+    40 -> 8726317192 |
+    41 -> 2290360450 |
+    42 -> 720353952 |
+    43 -> 139432064 |
+    44 -> 2287992832 |
+    45 -> 1015808 |
+    46 -> 6643777536 |
+    47 -> 1143087376 |
+    48 -> 15623448110 |
+    49 -> 15170932932 |
+    50 -> 33357578798 |
+    51 -> 16660251151 |
+    52 -> 8891181448 |
+    53 -> 16660268095 |
+    54 -> 15621129262 |
+    55 -> 2216829471 |
+    56 -> 15621113390 |
+    57 -> 15587034670 |
+    58 -> 207624384 |
+    60 -> 8726284424 |
+    61 -> 32537600 |
+    62 -> 2290622594 |
+    63 -> 4299440686 |
+    65 -> 18842895918 |
+    66 -> 16694887983 |
+    67 -> 15603893806 |
+    68 -> 16694953519 |
+    69 -> 33321092159 |
+    70 -> 1108837439 |
+    71 -> 32801457710 |
+    72 -> 18842895921 |
+    73 -> 15170932878 |
+    74 -> 6753100060 |
+    75 -> 18560947505 |
+    76 -> 33320633377 |
+    77 -> 18842572657 |
+    78 -> 18850958897 |
+    79 -> 15621211694 |
+    80 -> 1108854319 |
+    81 -> 23946905134 |
+    82 -> 18561353263 |
+    83 -> 16660235326 |
+    84 -> 4433514655 |
+    85 -> 15621211697 |
+    86 -> 4648912433 |
+    87 -> 11464787505 |
+    88 -> 18834663985 |
+    89 -> 4433521201 |
+    90 -> 33321787935 |
+    91 -> 15101659214 |
+    93 -> 15309480206 |
+    95 -> 33285996544 |
+    97 -> 32814675968 |
+    98 -> 16695014433 |
+    99 -> 15603906560 |
+    100 -> 32801348112 |
+    101 -> 15099017216 |
+    102 -> 2216921676 |
+    103 -> 15601289152 |
+    104 -> 18842498081 |
+    105 -> 15170934788 |
+    106 -> 6753103880 |
+    107 -> 9834767393 |
+    108 -> 15170932870 |
+    109 -> 18846755840 |
+    110 -> 18842498048 |
+    111 -> 15621208064 |
+    112 -> 1123597312 |
+    113 -> 17749039104 |
+    114 -> 1108980736 |
+    115 -> 16657725440 |
+    116 -> 13491051586 |
+    117 -> 24479581184 |
+    118 -> 4648911872 |
+    119 -> 11464655872 |
+    120 -> 18593694720 |
+    121 -> 15601288192 |
+    122 -> 33357593600 |
+    _ -> 0
+# Pixel width of a text at a scale (6 pixels per letter, 5 drawn and 1 gap, times the scale).
+export width(t:Text, scale:I) : I = len(enc(Utf8, t)) * 6 * scale
+# Draw t with its top-left corner at (x, y); seed varies the handwriting. Returns the width.
+# Letters, and pixels of letters, outside the frame are skipped.
+export draw(t:Text, x:I, y:I, scale:I, colour:I, seed:I, fw:I, fh:I) : I !Range >Frame =
+  bs = enc(Utf8, t);
+  n = len(bs);
+  done = fold(0, 0..n - 1, (acc, i) -> (
+    g = glyph(bs[i] + 0);
+    lift = m.hash2(seed, i) % 3 - 1;
+    gx = x + i * 6 * scale;
+    gy = y + lift * scale // 2 + (i % 7 == 3 ? true -> scale // 2 | false -> 0);
+    g < 1 ? true -> acc | false -> fold({g: g, a: acc}, 0..34, (st, b) -> (
+      px = gx + b % 5 * scale; py = gy + b // 5 * scale;
+      drawn = not even(st.g) and px >= 0 and py >= 0 and px + scale <= fw and py + scale <= fh ? true -> (f = native_fill(px, py, scale, scale, colour); 1) | false -> 0;
+      {g: st.g // 2, a: st.a + drawn}
+    )).a
+  ));
+  n * 6 * scale

@@ -1,0 +1,83 @@
+# The EXONOMS game engine
+
+**Status: first version (2026-12-18), built for the Procrastinate vertical slice
+([games/procrastinate](../games/procrastinate/README.md)). Runs in browsers as WebAssembly written by axs.**
+
+## No editor: games are written by AI, as checked text
+
+There is no editor for people. A person plays the result and says in words what should change; an AI
+model writes everything else from a design document. So every kind of asset is text that the
+compiler checks and an AI can read, compare and change:
+
+| Asset | Form | Where |
+|---|---|---|
+| Objects and scenes | records: boxes with centre, half sizes, turn, material, outline | `games/modules/<game>/*.axc` |
+| Textures | rules: a material is tone, colour, stroke angle and kind; hatching and paint are computed | `axiom.game.render` |
+| Sound | synthesis rules with levels (wind, fire, rain), sample by sample | `axiom.game.audio` |
+| Text and dialogue | lists of lines, a font defined as bits | `axiom.game.text`, the game's words module |
+| Rules and calendar | ordinary EXONOMS functions | the game |
+| Level checks | an EXONOMS test program in place of an editor's eye | the game's `*_test.axc` |
+
+No bitmaps, recordings or meshes from tools. A wrong field or type is a compile error; a misplaced
+object is a failed validation check (the first run found floating ceiling beams, a door handle inside
+the door and books that could start in the same place).
+
+## Modules
+
+- **`axiom.game.math`**: integer sine and cosine (binary angles, 4096 per turn, scaled by 16384),
+  square root, direction angle, hashes, ramps. No floating point anywhere in the engine.
+- **`axiom.game.render`**: `render(w, h, tb, cam, boxes, mats, light, srcs)` draws a scene of boxes into
+  the frame; `make_tables(tb)` fills its tables once. Millimetres throughout.
+- **`axiom.game.text`**: `draw(text, x, y, scale, colour, seed, fw, fh)` letters text pixel by pixel on a
+  slightly wandering baseline (handwriting); `width(text, scale)`.
+- **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
+
+## How the renderer works
+
+Every pixel is computed in EXONOMS. A frame takes two passes over a depth buffer kept in the app
+buffer (one word per pixel: inverse depth × 4096 + face number):
+
+1. **Depth.** Each box gives its faces towards the camera (and, for outlined boxes, its grown faces
+   turned away: the inverted hull). Faces are clipped against the near plane and a guard band,
+   projected, and rasterised in scanline spans. Inverse depth and u/z, v/z are planes on the screen,
+   kept as exact integer numerators.
+2. **Shading.** Each face walks its spans again and shades only the pixels it won, so every pixel is
+   shaded once. Per-face values are named once; each kind of face (hatched gray, coloured, glowing,
+   ink, ghost) has its own pixel loop.
+
+**Hatching in object space.** Strokes are computed from the face's own (u, v) millimetres, so they
+stay on the geometry while the camera moves (no "shower door"). Darkness picks up to four layers of
+strokes at different angles (a tonal art map). Stroke spacing is a base of 20 mm times a power of two,
+chosen from the pixel's size on screen: a coarser level keeps every other line of the finer one, and
+lines only the finer level has fade out, so walking never makes lines pop. Lines wobble and break into
+segments by seeded tables; faces also ink their own edges.
+
+**Gray to colour.** Every bloom source (a point and a radius) colours what lies inside it: full colour
+within 70% of the radius, fading over the rest, with a brushy edge. Inside, light falls in soft bands,
+paint strokes follow the face's hatching direction and ink is lighter. A face no source can reach
+takes the gray-only loop.
+
+**Light.** Ambient plus a directional sun per face, a point light by distance (the stove), and contact
+shadow near the floor.
+
+## Speed
+
+At 384×216 a full frame takes about 55–75 ms in V8 (node and Chromium) on the cloud test machine.
+The game draws only when something changed (moving, acting, a bloom growing). Two things made the
+loops faster and are worth knowing when writing hot EXONOMS code for the web target:
+
+- axs now emits `*`, `//` and `%` inline with a fast path (products of small factors need no overflow
+  check; division by a positive divisor is a corrected truncating division). The checked routine is
+  still called for everything else, so results are unchanged.
+- Every branch in axs's WebAssembly goes through the function's jump table, so the pixel loops write
+  `max(x, 0)` as `x * (1 + x // 2^40)` and look things up in tables instead of matching.
+
+Next: structured control flow in axs's WebAssembly output (no jump table for local branches), and the
+same game as a native ARM64 / Android build.
+
+## Platform additions
+
+- `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter
+  entries); the browser host sends the shared key identities plus letters A–Z as 65–90.
+- `ui_audio(n, at)`: optional entry; the host asks for n samples at app-buffer words at..at+n-1 and
+  plays them. Only the browser host (`web/wasm/app.html`) calls it so far.

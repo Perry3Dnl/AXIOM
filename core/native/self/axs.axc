@@ -1398,7 +1398,7 @@ w_setup() =
   wlg(0) ++ wgs(4) ++ wlg(1) ++ wgs(5) ++ wlg(2) ++ wgs(6)
 # An exported UI entry: its i32 arguments tagged and pushed, the definition called, its answer released.
 wentry(np:I, f:I) = [x | j <- 0..np - 1, x <- wlg(j) ++ [172] ++ wi64(1) ++ [134] ++ wcall(27)] ++ wcall(f) ++ wcall(6)
-uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost"]
+uinames() = ["ui_init", "ui_frame", "ui_touch", "ui_move", "ui_cancel", "ui_lost", "ui_key", "ui_audio"]
 entries(c, ds, nm:Text) = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes(nm)]
 # The runtime's function types and bodies, in index order from 2.
 wrtypes() = [6, 6, 2, 7, 7, 1, 2, 2, 2, 2, 1, 3, 3, 2, 2, 2, 1, 1, 2, 2, 3, 0, 2, 2, 2, 7, 0, 2, 2, 2, 2, 2, 2, 6,
@@ -1469,6 +1469,25 @@ waddsub(d:I, add:B) =
   wif((add ? true -> wlg(wt(d - 2)) ++ wlg(0) ++ [133] ++ wlg(wt(d - 1)) ++ wlg(0) ++ [133, 131]
            | false -> wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ [133] ++ wlg(wt(d - 2)) ++ wlg(0) ++ [133, 131]) ++ wi64(0) ++ [83], wbeyond()) ++
   wlg(0) ++ wls(wt(d - 2))
+# Fast paths for *, // and %, inline. A product of a factor within 2^30 and a tagged factor within
+# 2^32 cannot leave 63 bits, so it needs no check; anything else calls the checked runtime routine.
+# Euclidean // and % by a positive divisor are a truncating division corrected by the remainder's sign.
+wmulf(d:I) =
+  wlg(wt(d - 2)) ++ wi64(1) ++ [135] ++ wls(0) ++
+  wife(wlg(0) ++ wi64(1073741824) ++ [124] ++ wi64(2147483648) ++ [84] ++
+       wlg(wt(d - 1)) ++ wi64(4294967296) ++ [124] ++ wi64(8589934592) ++ [84, 113],
+       wlg(0) ++ wlg(wt(d - 1)) ++ [126] ++ wls(wt(d - 2)),
+       wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ wcall(31) ++ wls(wt(d - 2)))
+wdivf(d:I) =
+  wife(wlg(wt(d - 1)) ++ wi64(0) ++ [85],
+       wlg(wt(d - 2)) ++ wi64(1) ++ [135] ++ wls(0) ++ wlg(wt(d - 1)) ++ wi64(1) ++ [135] ++ wls(1) ++
+       wlg(0) ++ wlg(1) ++ [127] ++ wlg(0) ++ wlg(1) ++ [129] ++ wi64(0) ++ [83, 173, 125] ++ wi64(1) ++ [134] ++ wls(wt(d - 2)),
+       wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ wcall(32) ++ wls(wt(d - 2)))
+wmodf(d:I) =
+  wife(wlg(wt(d - 1)) ++ wi64(0) ++ [85],
+       wlg(wt(d - 2)) ++ wi64(1) ++ [135] ++ wlg(wt(d - 1)) ++ wi64(1) ++ [135] ++ wls(1) ++ wlg(1) ++ [129] ++ wls(0) ++
+       wlg(0) ++ wlg(1) ++ wi64(0) ++ wlg(0) ++ wi64(0) ++ [83, 27, 124] ++ wi64(1) ++ [134] ++ wls(wt(d - 2)),
+       wlg(wt(d - 2)) ++ wlg(wt(d - 1)) ++ wcall(33) ++ wls(wt(d - 2)))
 # One instruction of a definition. Locals: 0 1 2 scratch, 3 the record being built, 4 pc, 5 the caller's
 # frame, 6..9 scratch, 10.. the value stack. d: the stack depth before it; dl: how many blocks lie
 # between this instruction and the loop.
@@ -1481,9 +1500,9 @@ wop(g, k, o, i:N, d:I, dl:I, labs:Seq[I], ents:Seq[I]) =
       | 50 -> wlg(wt(d - 1)) ++ wls(0) ++ wlg(wt(d - 2)) ++ wls(wt(d - 1)) ++ wlg(0) ++ wls(wt(d - 2))
       | 5 -> waddsub(d, true)
       | 6 -> waddsub(d, false)
-      | 7 -> wbin(d, wcall(31))
-      | 8 -> wbin(d, wcall(32))
-      | 9 -> wbin(d, wcall(33))
+      | 7 -> wmulf(d)
+      | 8 -> wdivf(d)
+      | 9 -> wmodf(d)
       | 10 -> wi64(0) ++ wlg(wt(d - 1)) ++ wcall(30) ++ wls(wt(d - 1))
       | 11 -> wbin(d, [wcmp(o.a), 173] ++ wi64(1) ++ [134])
       | 12 -> wlg(wt(d - 1)) ++ wi64(2) ++ [133] ++ wls(wt(d - 1))
@@ -1549,8 +1568,8 @@ wtypes() = [[96, 0, 1, 126], [96, 1, 126, 1, 126], [96, 2, 126, 126, 1, 126], [9
             [96, 1, 127, 0], [96, 3, 127, 127, 127, 0], [96, 0, 0], [96, 1, 126, 0],
             [96, 5, 126, 126, 126, 126, 126, 1, 126], [96, 0, 1, 124], [96, 1, 127, 0], [96, 2, 127, 127, 0], [96, 3, 127, 127, 127, 0],
             [96, 4, 127, 126, 126, 126, 1, 126], [96, 3, 127, 127, 127, 1, 126], [96, 4, 127, 127, 127, 127, 1, 127],
-            [96, 5, 127, 127, 127, 127, 127, 1, 127]]
-wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | _ -> 12
+            [96, 5, 127, 127, 127, 127, 127, 1, 127], [96, 4, 127, 127, 127, 127, 0]]
+wentrytype(np:I) = np ? 0 -> 6 | 1 -> 10 | 2 -> 11 | 3 -> 12 | _ -> 17
 wglobal(v:I) = [127, 1] ++ wi32(v) ++ [11]
 
 wimage(c, ds, code, mainlab:I, ri) =
@@ -1587,7 +1606,7 @@ wimage(c, ds, code, mainlab:I, ri) =
       wsec(10, wvec(bodies)) ++
       wsec(11, wvec([[0] ++ wi32(wdataat()) ++ [11] ++ wvec([[b] | b <- data])]));
   [b as U8 | b <- m]
-webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 3]
+webrules(c, ds) = [op(30, ds[e].name, 31) | nm <- uinames(), e <- entries(c, ds, nm), ds[e].np > 4]
 
 isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
 
@@ -1721,7 +1740,7 @@ message(m:I) =
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "(no longer used)"
     | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
-    | 31 -> "a UI entry (ui_*) takes at most 3 parameters"
+    | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
     | 32 -> "run_process and program_args are compiled for Linux executables only" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];

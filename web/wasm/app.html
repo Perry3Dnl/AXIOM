@@ -85,9 +85,46 @@ canvas.addEventListener('pointercancel', (e) => {
   if (phased) enter('ui_touch', ...at(e), 3); else enter('ui_cancel');
 });
 
+// Keys: ui_key(key, action, repeat, modifiers) with core/native/device/INTERFACE.md's identities
+// (enter 2, escape 3, arrows 4-7, tab 8, backspace 9, delete 10, space 11) and letters A-Z as 65-90.
+const KEYS = { Enter: 2, Escape: 3, ArrowLeft: 4, ArrowRight: 5, ArrowUp: 6, ArrowDown: 7, Tab: 8, Backspace: 9, Delete: 10, ' ': 11 };
+function keyId(e) {
+  if (e.key in KEYS) return KEYS[e.key];
+  return /^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) : 0;
+}
+const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+if (x.ui_key) {
+  addEventListener('keydown', (e) => { const k = keyId(e); if (!k) return; e.preventDefault(); startSound(); enter('ui_key', k, 0, e.repeat ? 1 : 0, mods(e)); });
+  addEventListener('keyup', (e) => { const k = keyId(e); if (!k) return; e.preventDefault(); enter('ui_key', k, 1, 0, mods(e)); });
+  addEventListener('blur', () => { for (const k of new Set(Object.values(KEYS).concat([...Array(26)].map((_, i) => 65 + i)))) enter('ui_key', k, 2, 0, 0); });
+}
+// Sound: ui_audio(n, at) writes n samples (24000 per second, -32767..32767) to app-buffer words
+// at..at+n-1, the last n words of the buffer. The page only copies them to the speakers.
+let audio = null, playAt = 0;
+function startSound() {
+  if (audio || !x.ui_audio || WORDS < 4096) return;
+  audio = new AudioContext({ sampleRate: 24000 });
+  playAt = audio.currentTime + 0.05;
+}
+canvas.addEventListener('pointerdown', startSound);
+function pump() {
+  if (!audio || stopped) return;
+  if (playAt < audio.currentTime) playAt = audio.currentTime + 0.02;
+  const n = Math.min(4096, Math.ceil((audio.currentTime + 0.12 - playAt) * 24000));
+  if (n < 256) return;
+  enter('ui_audio', n, WORDS - n);
+  if (stopped) return;
+  const words = new BigInt64Array(app.memory.buffer, x.frame.value + 4194304 + 8 * (WORDS - n), n);
+  const buf = audio.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = Number(words[i] >> 1n) / 32768;
+  const src = audio.createBufferSource(); src.buffer = buf; src.connect(audio.destination); src.start(playAt);
+  playAt += n / 24000;
+}
+
 let frames = 0;
 function tick() {
   enter('ui_frame');
+  pump();
   // The frame lives in the module's memory; re-view it each time, since memory.grow can move it.
   ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
   document.body.dataset.frames = String(++frames);

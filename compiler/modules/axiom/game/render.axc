@@ -1,0 +1,370 @@
+m => axiom.game.math#1abfcf65c1344e79
+# axiom.game.render: the EXONOMS game engine's renderer. Every pixel is decided here, in integers.
+#
+# A scene is a list of boxes (centre, half sizes, a turn about the vertical axis, a material) in
+# millimetres. Drawing takes two passes over a depth buffer that lives in the app buffer:
+#   1. every visible face is clipped, projected and rasterised; each pixel keeps the nearest face
+#      as one word: (4096 * inverse depth) + face number.
+#   2. every pixel is shaded exactly once from its face's planes: object-space hatching, ink edges,
+#      inverted-hull outlines and the colour bloom.
+# Hatching is sampled in each face's own (u, v) millimetres, so strokes stay fixed to the geometry
+# when the camera moves. Stroke spacing follows a tonal art map: spacings are the base spacing
+# times a power of two, a coarser level keeps every other line of the finer one, and lines that
+# only the finer level has fade out, so nothing pops while walking.
+
+Cam = {x:I, y:I, z:I, yaw:I, pitch:I, f:I}
+Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I}
+Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
+Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
+Src = {x:I, y:I, z:I, r:I}
+Vtx = {x:I, y:I, z:I, u:I, v:I}
+SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:I, ux:I, uy:I, uz:I, vx:I, vy:I, vz:I, ny:I, su:I, sv:I, mat:I, ang:I, hull:I, kind:I, light:I, c0:I, s0:I, c1:I, s1:I, c2:I, s2:I, c3:I, s3:I}
+
+# Material kinds: 0 hatched surface, 1 ink (always charcoal), 2 ghost (white, see-through),
+# 3 glowing (no strokes: window light, fire, paper you can read).
+
+# ------------------------------------------------------------------------------ faces of boxes
+# A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
+face(o:Seq[I], u:Seq[I], v:Seq[I], n:Seq[I], su:I, sv:I, mat:I, ang:I, hull:I) =
+  {ox: o[0], oy: o[1], oz: o[2], ux: u[0], uy: u[1], uz: u[2], vx: v[0], vy: v[1], vz: v[2],
+   nx: n[0], ny: n[1], nz: n[2], su: su, sv: sv, mat: mat, ang: ang, hull: hull}
+neg(a:Seq[I]) = [0 - a[0], 0 - a[1], 0 - a[2]]
+at(c:Seq[I], a:Seq[I], k:I) = [c[0] + k * a[0] // 1024, c[1] + k * a[1] // 1024, c[2] + k * a[2] // 1024]
+# Origin of the face with normal n (half size hn) and axes u, v (half sizes hu, hv).
+corner(c:Seq[I], n:Seq[I], hn:I, u:Seq[I], hu:I, v:Seq[I], hv:I) = at(at(at(c, n, hn), u, 0 - hu), v, 0 - hv)
+# The six faces of a box grown by e millimetres. hull = 1 keeps the faces turned away from the
+# camera (the inverted hull that draws the outline), hull = 0 the faces turned towards it.
+box_faces(b:Box, cam:Cam, e:I, hull:I) =
+  c = [b.x, b.y, b.z];
+  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
+  ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
+  hx = b.hx + e; hy = b.hy + e; hz = b.hz + e;
+  all = [face(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull),
+         face(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull),
+         face(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull),
+         face(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull),
+         face(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull),
+         face(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull)];
+  [f | f <- all, facing(f, cam) == (hull == 0)]
+facing(f, cam:Cam) = (cam.x - f.ox) * f.nx + (cam.y - f.oy) * f.ny + (cam.z - f.oz) * f.nz > 0
+
+# ------------------------------------------------------------------------------ view and clipping
+# View space: x right, y up, z forward, millimetres. A vertex also carries its face (u, v).
+view(cam:Cam, wx:I, wy:I, wz:I, u:I, v:I) =
+  cy = m.cos(cam.yaw); sy = m.sin(cam.yaw); cp = m.cos(cam.pitch); sp = m.sin(cam.pitch);
+  dx = wx - cam.x; dy = wy - cam.y; dz = wz - cam.z;
+  x1 = (dx * cy - dz * sy) // 16384; z1 = (dx * sy + dz * cy) // 16384;
+  {x: x1, y: (dy * cp - z1 * sp) // 16384, z: (dy * sp + z1 * cp) // 16384, u: u, v: v}
+near() = 40
+# Signed distance of a vertex to clip plane k: near, left, right, top, bottom (guard band of 64
+# subpixels). F is the focal length in subpixels (4 per pixel); gw and gh are half the screen plus guard.
+plane(k:I, p, ff:I, gw:I, gh:I) =
+  k ? 0 -> p.z - near() | 1 -> p.x * ff + gw * p.z | 2 -> gw * p.z - p.x * ff | 3 -> gh * p.z - p.y * ff | _ -> p.y * ff + gh * p.z
+lerpv(a, b, da:I, db:I) =
+  den = da - db;
+  den ? 0 -> a | dd -> {x: a.x + (b.x - a.x) * da // dd, y: a.y + (b.y - a.y) * da // dd, z: a.z + (b.z - a.z) * da // dd,
+                        u: a.u + (b.u - a.u) * da // dd, v: a.v + (b.v - a.v) * da // dd}
+clip1(ps, k:I, ff:I, gw:I, gh:I) =
+  n = len(ps);
+  fold([] : Seq[Vtx], 0..n - 1, (acc, i) -> (
+    a = ps[i]; b = ps[(i + 1) % n];
+    da = plane(k, a, ff, gw, gh); db = plane(k, b, ff, gw, gh);
+    keep = da >= 0 ? true -> acc ++ [a] | false -> acc;
+    (da >= 0) != (db >= 0) ? true -> keep ++ [lerpv(a, b, da, db)] | false -> keep
+  ))
+clipall(ps, ff:I, gw:I, gh:I) = fold(ps, 0..4, (acc, k) -> (len(acc) < 3 ? true -> acc | false -> clip1(acc, k, ff, gw, gh)))
+
+# ------------------------------------------------------------------------------ projection and planes
+# Projected vertex: X, Y in subpixels, iz = 2^26 / z, and u*iz, v*iz (all linear on the screen).
+project(p, w:I, h:I, ff:I) =
+  z = p.z ? 0 -> 1 | zz -> zz;
+  iz = 67108864 // z;
+  {sx: w * 2 + p.x * ff // z, sy: h * 2 - p.y * ff // z, iz: iz, uz: p.u * iz, vz: p.v * iz}
+area2(a, b, c) = (b.sx - a.sx) * (c.sy - a.sy) - (c.sx - a.sx) * (b.sy - a.sy)
+# The numerators of a screen-linear attribute: value * D = C + P * X + Q * Y.
+# sg = -1 turns a clockwise triangle's numerators into those for D = |area|.
+plane_of(a, b, c, va:I, vb:I, vc:I, d0:I, sg:I) =
+  pn = (vb - va) * (c.sy - a.sy) - (vc - va) * (b.sy - a.sy);
+  qn = (b.sx - a.sx) * (vc - va) - (c.sx - a.sx) * (vb - va);
+  {c: (va * d0 - pn * a.sx - qn * a.sy) * sg, p: pn * sg, q: qn * sg}
+# Screen face: the three planes, its depth-buffer number and what pass 2 needs to shade it.
+screen_face(f, ps, best:I, mats:Seq[Mat], light:Light) =
+  a = ps[0]; b = ps[best as N]; c = ps[(best + 1) as N];
+  d0 = area2(a, b, c);
+  sg = d0 < 0 ? true -> 0 - 1 | false -> 1;
+  d = d0 * sg;
+  pz = plane_of(a, b, c, a.iz, b.iz, c.iz, d0, sg);
+  pu = plane_of(a, b, c, a.uz, b.uz, c.uz, d0, sg);
+  pv = plane_of(a, b, c, a.vz, b.vz, c.vz, d0, sg);
+  lam = m.imax(0, f.nx * light.sx + f.ny * light.sy + f.nz * light.sz) // 1024;
+  ang = f.ang + mats[f.mat as N].angle;
+  {c0: m.cos(ang) // 16, s0: m.sin(ang) // 16, c1: m.cos(ang + 1450) // 16, s1: m.sin(ang + 1450) // 16,
+   c2: m.cos(ang + 700) // 16, s2: m.sin(ang + 700) // 16, c3: m.cos(ang + 2900) // 16, s3: m.sin(ang + 2900) // 16,
+   d: d, cz: pz.c, pz: pz.p, qz: pz.q, cu: pu.c, pu: pu.p, qu: pu.q, cv: pv.c, pv: pv.p, qv: pv.q,
+   ox: f.ox, oy: f.oy, oz: f.oz, ux: f.ux, uy: f.uy, uz: f.uz, vx: f.vx, vy: f.vy, vz: f.vz, ny: f.ny,
+   su: f.su, sv: f.sv, mat: f.mat, ang: ang, hull: f.hull,
+   kind: f.hull == 1 ? true -> 1 | false -> mats[f.mat as N].kind,
+   light: m.clamp(light.ambient + light.sun * lam // 1024, 0, 1200)}
+# The fan triangle (0, k, k+1) with the largest area, so the planes are well conditioned.
+best_tri(ps) = fold({k: 1, a: 0}, 1..len(ps) - 2, (s, k) -> (
+  a = m.iabs(area2(ps[0], ps[k], ps[k + 1]));
+  a > s.a ? true -> {k: k, a: a} | false -> s)).k
+
+# ------------------------------------------------------------------------------ pass 1: depth
+# The pixel rows a convex screen polygon covers: {y, x0, x1} with pixel centres inside, on screen.
+spans(ps, w:I, h:I) =
+  n = len(ps);
+  ymin = fold(ps[0].sy, ps, (a, p) -> m.imin(a, p.sy));
+  ymax = fold(ps[0].sy, ps, (a, p) -> m.imax(a, p.sy));
+  y0 = m.imax(0, (ymin + 1) // 4); y1 = m.imin(h - 1, (ymax - 3) // 4);
+  [{y: py, x0: m.imax(0, (xl + 1) // 4), x1: m.imin(w - 1, (xr - 3) // 4)}
+   | py <- y0..y1, yc <- [4 * py + 2],
+     hits <- [[a.sx + (b.sx - a.sx) * (yc - a.sy) // (b.sy - a.sy)
+               | i <- 0..n - 1, a <- [ps[i]], b <- [ps[(i + 1) % n]], a.sy != b.sy,
+                 m.imin(a.sy, b.sy) <= yc, yc < m.imax(a.sy, b.sy)]],
+     len(hits) >= 2,
+     xl <- [fold(hits[0], hits, (q, x) -> m.imin(q, x))], xr <- [fold(hits[0], hits, (q, x) -> m.imax(q, x))]]
+# Pass 1: keep the nearest face per pixel. A ghost face only takes every other pixel (see-through).
+raster(sp, sf:SF, id:I, w:I, zb:I) =
+  ghost = sf.kind == 2;
+  sd = sf.d ? 0 -> 1 | dd -> dd;
+  cz = sf.cz; pz = sf.pz; qz = sf.qz;
+  fold(0, sp, (acc, r) -> (
+    yc = 4 * r.y + 2;
+    rowz = cz + qz * yc;
+    row = zb + r.y * w;
+    fold(acc, r.x0..r.x1, (c, px) -> (
+      skip = ghost and not even(px + r.y);
+      skip ? true -> c | false -> (
+        word = (rowz + pz * (4 * px + 2)) // sd * 4096 + id;
+        word > native_load(row + px) ? true -> (s = native_store(row + px, word); c + 1) | false -> c
+      )
+    ))
+  ))
+
+# ------------------------------------------------------------------------------ pass 2: shading
+# The pixel loops avoid branches: in the WebAssembly output every branch is a trip through a jump
+# table, so max(x, 0) is written x * (1 + x // 2^40), which is x or 0 for any |x| < 2^40.
+#
+# The renderer's tables (table_words() app-buffer words, the depth buffer follows them):
+#   tb + 0      4096 random words (strokes, paper grain, the bloom's brushy edge)
+#   tb + 4096   4096 wobble offsets, a sine of amplitude 18/16 mm
+#   tb + 8192   8192 spacing levels: for a target spacing t, the s with s <= t < 2s, s = 20 * 2^k
+#   tb + 16384  4 x 1025 layer opacities by darkness (0..256), then 1025 active-layer counts
+export table_words() : I = 21512
+export make_tables(tb:I) : I !Range >AppState =
+  a = fold(12345, 0..4095, (x, i) -> (y = m.mix(x); s = native_store(tb + i, y % 1048576); y));
+  b = fold(0, 0..4095, (acc, i) -> native_store(tb + 4096 + i, m.sin(i) * 18 // 16384));
+  c = fold(0, 0..8191, (acc, t) -> native_store(tb + 8192 + t, level(t)));
+  d = fold(0, 0..4099, (acc, i) -> native_store(tb + 16384 + i, m.ramp(i % 1025, layer_lo(i // 1025), layer_lo(i // 1025) + 180)));
+  e = fold(0, 0..1024, (acc, dk) -> native_store(tb + 20484 + dk, len([k | k <- 0..3, dk > layer_lo(k)])));
+  21512
+# Hatching layers of the tonal art map: the darkness where each layer starts to come in (over 180).
+layer_lo(k:I) = k ? 0 -> 60 | 1 -> 290 | 2 -> 510 | _ -> 730
+level(target:I) =
+  target < 320 ? true -> (target < 80 ? true -> (target < 40 ? true -> 20 | false -> 40) | false -> (target < 160 ? true -> 80 | false -> 160))
+               | false -> (target < 1280 ? true -> (target < 640 ? true -> 320 | false -> 640) | false -> (target < 2560 ? true -> 1280 | false -> (target < 5120 ? true -> 2560 | false -> 5120)))
+# Ink (0..256) of layer k at (u, v) mm, direction (co, si)/1024, opacity op. s is the stroke spacing
+# and fp the pixel size, in sixteenths of a mm; alpha fades the lines only the finer level has.
+stroke(tb:I, u:I, v:I, co:I, si:I, k:I, s:I, fp:I, alpha:I, wd:I, op:I) =
+  t = (u * co + v * si) // 64;
+  al = (v * co - u * si) // 64;
+  i = t // s;
+  hh = native_load(tb + (i * s // 40 + 1013 * k) % 4096);
+  jit = hh % (s // 4 + 1) - s // 8;
+  wob = native_load(tb + 4096 + (al + hh) % 4096);
+  dd = t - i * s - s // 2 - jit + wob;
+  dist = dd * (1 + 2 * (dd // 1099511627776));
+  c0 = (wd // 2 + fp // 2 - dist) * 256 // fp;
+  c1 = 256 - c0 * (1 + c0 // 1099511627776);
+  cov = 256 - c1 * (1 + c1 // 1099511627776);
+  odd = cov - i % 2 * cov * (256 - alpha) // 256;
+  g = native_load(tb + (hh + (al + hh % 2400) // 2400) % 4096) % 7;
+  odd * ((g + 6) // 7) * (176 + hh % 80) // 256 * op // 256
+# All layers at darkness d (0..1024): the tonal art map's ink (0..256) at one pixel.
+tam(tb:I, u:I, v:I, d:I, fp:I, c0:I, s0:I, c1:I, s1:I, c2:I, s2:I, c3:I, s3:I) =
+  t0 = fp * 6;
+  target = t0 - (t0 - 8191) * (1 + (t0 - 8191) // 1099511627776);
+  s = native_load(tb + 8192 + target);
+  a0 = (2 * s - target) * 256 // s;
+  alpha = a0 - (a0 - 256) * (1 + (a0 - 256) // 1099511627776);
+  wd = fp * (210 + 3 * (d - 860) * (1 + (d - 860) // 1099511627776)) // 256;
+  ink = native_load(tb + 20484 + d) ?
+    0 -> 0 |
+    1 -> stroke(tb, u, v, c0, s0, 0, s, fp, alpha, wd, native_load(tb + 16384 + d)) |
+    2 -> stroke(tb, u, v, c0, s0, 0, s, fp, alpha, wd, native_load(tb + 16384 + d)) +
+         stroke(tb, u, v, c1, s1, 1, s, fp, alpha, wd, native_load(tb + 17409 + d)) |
+    3 -> stroke(tb, u, v, c0, s0, 0, s, fp, alpha, wd, native_load(tb + 16384 + d)) +
+         stroke(tb, u, v, c1, s1, 1, s, fp, alpha, wd, native_load(tb + 17409 + d)) +
+         stroke(tb, u, v, c2, s2, 2, s, fp, alpha, wd, native_load(tb + 18434 + d)) |
+    _ -> stroke(tb, u, v, c0, s0, 0, s, fp, alpha, wd, native_load(tb + 16384 + d)) +
+         stroke(tb, u, v, c1, s1, 1, s, fp, alpha, wd, native_load(tb + 17409 + d)) +
+         stroke(tb, u, v, c2, s2, 2, s, fp, alpha, wd, native_load(tb + 18434 + d)) +
+         stroke(tb, u, v, c3, s3, 3, s, fp, alpha, wd, native_load(tb + 19459 + d));
+  ink - (ink - 256) * (1 + (ink - 256) // 1099511627776)
+# Colour bloom: 256 inside every claimed radius, fading to 0 over its last 30%, with a brushy edge.
+influence(tb:I, srcs:Seq[Src], wx:I, wy:I, wz:I) =
+  fold(0, srcs, (best, s) -> (
+    s.r < 1 ? true -> best | false -> (
+      dx = wx - s.x; dy = wy - s.y; dz = wz - s.z;
+      far = dx > s.r or dx < 0 - s.r or dz > s.r or dz < 0 - s.r;
+      far ? true -> best | false -> (
+        # brushy edge: dabs 30 mm wide and 160 mm long, leaning across the room
+        nz = native_load(tb + ((wx + wz) // 30 * 31 + (wx - wz + wy) // 160 * 17) % 4096) % 240 - 120;
+        q = dx * dx + dy * dy + dz * dz + 2 * s.r * nz;
+        inner = s.r * 7 // 10;
+        lo = inner * inner; hi = s.r * s.r;
+        v = q <= lo ? true -> 256 | false -> (q >= hi ? true -> 0 | false -> (hi - q) * 256 // (hi - lo));
+        v > best ? true -> v | false -> best
+      )
+    )
+  ))
+mixc(a:I, b:I, t:I) = (a * (256 - t) + b * t) // 256
+rgba(r:I, g:I, b:I) = 4278190080 + m.clamp(b, 0, 255) * 65536 + m.clamp(g, 0, 255) * 256 + m.clamp(r, 0, 255)
+# Pass 2 for one face: walk its spans again and shade the pixels where it is the nearest face. All
+# per-face values are named once here, and each kind of face has its own pixel loop, so the loops
+# do arithmetic and almost no lookups or branches. Bloom sources that cannot reach the face's
+# bounding box are left out first; a face no source reaches takes the gray-only loop.
+reaches(s:Src, sf:SF) =
+  ax = sf.su * sf.ux // 1024; az = sf.su * sf.uz // 1024; bx = sf.sv * sf.vx // 1024; bz = sf.sv * sf.vz // 1024;
+  x0 = sf.ox + m.imin(0, ax) + m.imin(0, bx); x1 = sf.ox + m.imax(0, ax) + m.imax(0, bx);
+  z0 = sf.oz + m.imin(0, az) + m.imin(0, bz); z1 = sf.oz + m.imax(0, az) + m.imax(0, bz);
+  s.r > 0 and s.x >= x0 - s.r and s.x <= x1 + s.r and s.z >= z0 - s.r and s.z <= z1 + s.r
+# Ink of the face's own edges (0..220): u, v within 1.5 pixels of the face's border.
+edge_ink(u:I, v:I, su:I, sv:I, fp:I) =
+  e0 = u - (2 * u - su) * (1 + (2 * u - su) // 1099511627776);
+  e1 = v - (2 * v - sv) * (1 + (2 * v - sv) // 1099511627776);
+  e = (e0 - (e0 - e1) * (1 + (e0 - e1) // 1099511627776)) * 16;
+  g0 = (fp * 3 // 2 - e) * 256 // fp;
+  g1 = 220 - g0 * (1 + g0 // 1099511627776);
+  220 - g1 * (1 + g1 // 1099511627776)
+gray_rgba(pg:I, gray:I) =
+  k = 256 - gray;
+  4278190080 + ((pg - 10) * k + 56 * gray) // 256 * 65536 + ((pg - 3) * k + 49 * gray) // 256 * 256 + (pg * k + 50 * gray) // 256
+# Light and darkness at a surface point: sun and ambient per face (base), the point light by
+# distance, contact shadow near the floor on walls and sides (walls = 1). Returns lt * 2048 + d.
+dark(wx:I, wy:I, wz:I, base:I, tone:I, walls:I, light:Light) =
+  ldx = wx - light.px; ldy = wy - light.py; ldz = wz - light.pz;
+  pl = light.pw * 1000000 // (ldx * ldx + ldy * ldy + ldz * ldz + 1000000);
+  h = 360 - wy * (1 + wy // 1099511627776);
+  ao = walls * h * (1 + h // 1099511627776) * 220 // 360;
+  lt = base + pl - ao * base // 1024;
+  d0 = 1024 - tone * lt // 1024;
+  d1 = 1024 - d0 * (1 + d0 // 1099511627776);
+  lt * 2048 + 1024 - d1 * (1 + d1 // 1099511627776)
+# Pixel loops, one per kind of face. Each walks the face's spans and shades the pixels where the
+# depth buffer holds this face.
+walk_flat(sp:Seq[{y:I, x0:I, x1:I}], id:I, w:I, zb:I, col:I) =
+  fold(0, sp, (acc, r) -> (row = zb + r.y * w; fold(acc, r.x0..r.x1, (cnt, px) -> (
+    native_load(row + px) % 4096 != id ? true -> cnt | false -> (fl = native_fill(px, r.y, 1, 1, col); cnt + 1)))))
+walk_glow(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mt:Mat, close:Seq[Src], w:I, zb:I) =
+  cz = sf.cz; pz = sf.pz; qz = sf.qz; cu = sf.cu; pu = sf.pu; qu = sf.qu; cv = sf.cv; pv = sf.pv; qv = sf.qv;
+  ox = sf.ox; oy = sf.oy; oz = sf.oz; ux = sf.ux; uy = sf.uy; uz = sf.uz; vx = sf.vx; vy = sf.vy; vz = sf.vz;
+  cr0 = mt.r; cg0 = mt.g; cb0 = mt.b; ns = len(close);
+  fold(0, sp, (acc, r) -> (
+    py = r.y; yc = 4 * py + 2; rz = cz + qz * yc; ru = cu + qu * yc; rv = cv + qv * yc; row = zb + py * w;
+    fold(acc, r.x0..r.x1, (cnt, px) -> (
+      native_load(row + px) % 4096 != id ? true -> cnt | false -> (
+        xc = 4 * px + 2; iz = rz + pz * xc; u = (ru + pu * xc) // iz; v = (rv + pv * xc) // iz;
+        pg = 232 + native_load(tb + (px * 31 + py * 57) % 4096) % 9;
+        inf = ns < 1 ? true -> 0 | false -> influence(tb, close, ox + (u * ux + v * vx) // 1024, oy + (u * uy + v * vy) // 1024, oz + (u * uz + v * vz) // 1024);
+        fl = native_fill(px, py, 1, 1, rgba(mixc(pg + 10, cr0, inf), mixc(pg + 8, cg0, inf), mixc(pg + 2, cb0, inf)));
+        cnt + 1)))))
+walk_gray(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mt:Mat, light:Light, w:I, zb:I, fk:I) =
+  cz = sf.cz; pz = sf.pz; qz = sf.qz; cu = sf.cu; pu = sf.pu; qu = sf.qu; cv = sf.cv; pv = sf.pv; qv = sf.qv;
+  ox = sf.ox; oy = sf.oy; oz = sf.oz; ux = sf.ux; uy = sf.uy; uz = sf.uz; vx = sf.vx; vy = sf.vy; vz = sf.vz;
+  dd = sf.d; su = sf.su; sv = sf.sv; base = sf.light; tone = mt.tone; walls = sf.ny > 512 ? true -> 0 | false -> 1;
+  c0 = sf.c0; s0 = sf.s0; c1 = sf.c1; s1 = sf.s1; c2 = sf.c2; s2 = sf.s2; c3 = sf.c3; s3 = sf.s3;
+  fold(0, sp, (acc, r) -> (
+    py = r.y; yc = 4 * py + 2; rz = cz + qz * yc; ru = cu + qu * yc; rv = cv + qv * yc; row = zb + py * w;
+    fold(acc, r.x0..r.x1, (cnt, px) -> (
+      native_load(row + px) % 4096 != id ? true -> cnt | false -> (
+        xc = 4 * px + 2; iz = rz + pz * xc; u = (ru + pu * xc) // iz; v = (rv + pv * xc) // iz;
+        pg = 232 + native_load(tb + (px * 31 + py * 57) % 4096) % 9;
+        fp0 = 67108864 * dd // iz * 16 // fk - 1;
+        fp = 1 + fp0 * (1 + fp0 // 1099511627776);
+        lit = dark(ox + (u * ux + v * vx) // 1024, oy + (u * uy + v * vy) // 1024, oz + (u * uz + v * vz) // 1024, base, tone, walls, light);
+        h0 = tam(tb, u, v, lit % 2048, fp, c0, s0, c1, s1, c2, s2, c3, s3);
+        edge = edge_ink(u, v, su, sv, fp);
+        fl = native_fill(px, py, 1, 1, gray_rgba(pg, edge + (h0 - edge) * (1 + (h0 - edge) // 1099511627776)));
+        cnt + 1)))))
+walk_colour(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mt:Mat, light:Light, close:Seq[Src], w:I, zb:I, fk:I) =
+  cz = sf.cz; pz = sf.pz; qz = sf.qz; cu = sf.cu; pu = sf.pu; qu = sf.qu; cv = sf.cv; pv = sf.pv; qv = sf.qv;
+  ox = sf.ox; oy = sf.oy; oz = sf.oz; ux = sf.ux; uy = sf.uy; uz = sf.uz; vx = sf.vx; vy = sf.vy; vz = sf.vz;
+  dd = sf.d; su = sf.su; sv = sf.sv; base = sf.light; tone = mt.tone; walls = sf.ny > 512 ? true -> 0 | false -> 1;
+  c0 = sf.c0; s0 = sf.s0; c1 = sf.c1; s1 = sf.s1; c2 = sf.c2; s2 = sf.s2; c3 = sf.c3; s3 = sf.s3;
+  cr0 = mt.r; cg0 = mt.g; cb0 = mt.b; mat = sf.mat;
+  fold(0, sp, (acc, r) -> (
+    py = r.y; yc = 4 * py + 2; rz = cz + qz * yc; ru = cu + qu * yc; rv = cv + qv * yc; row = zb + py * w;
+    fold(acc, r.x0..r.x1, (cnt, px) -> (
+      native_load(row + px) % 4096 != id ? true -> cnt | false -> (
+        xc = 4 * px + 2; iz = rz + pz * xc; u = (ru + pu * xc) // iz; v = (rv + pv * xc) // iz;
+        pg = 232 + native_load(tb + (px * 31 + py * 57) % 4096) % 9;
+        fp0 = 67108864 * dd // iz * 16 // fk - 1;
+        fp = 1 + fp0 * (1 + fp0 // 1099511627776);
+        wx = ox + (u * ux + v * vx) // 1024; wy = oy + (u * uy + v * vy) // 1024; wz = oz + (u * uz + v * vz) // 1024;
+        lit = dark(wx, wy, wz, base, tone, walls, light);
+        h0 = tam(tb, u, v, lit % 2048, fp, c0, s0, c1, s1, c2, s2, c3, s3);
+        edge = edge_ink(u, v, su, sv, fp);
+        gray = edge + (h0 - edge) * (1 + (h0 - edge) // 1099511627776);
+        inf = influence(tb, close, wx, wy, wz);
+        col = inf < 1 ? true -> gray_rgba(pg, gray) | false -> (
+          # painterly colour inside the bloom: light in soft bands, brush texture, lighter ink
+          # paint strokes 22 mm wide and 260 mm long, laid along the face's first hatching direction
+          brush = native_load(tb + ((u * c0 + v * s0) // 22528 * 31 + (v * c0 - u * s0) // 266240 * 17 + mat * 7) % 4096) % 110 - 55;
+          l2 = lit // 2048 + brush;
+          l3 = (l2 + l2 // 170 * 170) // 2;
+          hk = h0 * 150 // 256 - edge * 3 // 4;
+          inkm = edge * 3 // 4 + hk * (1 + hk // 1099511627776);
+          cr = mixc(cr0 * l3 // 1024, 72, inkm); cg = mixc(cg0 * l3 // 1024, 54, inkm); cb = mixc(cb0 * l3 // 1024, 44, inkm);
+          rgba(mixc(mixc(pg, 50, gray), cr, inf), mixc(mixc(pg - 3, 49, gray), cg, inf), mixc(mixc(pg - 10, 56, gray), cb, inf)));
+        fl = native_fill(px, py, 1, 1, col);
+        cnt + 1)))))
+shade_face(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mats:Seq[Mat], light:Light, srcs:Seq[Src], w:I, zb:I, f:I) =
+  close = [s | s <- srcs, reaches(s, sf)];
+  mt = mats[sf.mat as N];
+  fk = f ? 0 -> 1 | q -> q;
+  sf.kind ?
+    1 -> walk_flat(sp, id, w, zb, 4281608744) |
+    2 -> walk_flat(sp, id, w, zb, 4294375162) |
+    3 -> walk_glow(tb, sp, sf, id, mt, close, w, zb) |
+    _ -> (len(close) < 1 ? true -> walk_gray(tb, sp, sf, id, mt, light, w, zb, fk) | false -> walk_colour(tb, sp, sf, id, mt, light, close, w, zb, fk))
+
+# ------------------------------------------------------------------------------ the frame
+prepare(f, cam:Cam, w:I, h:I, ff:I, mats:Seq[Mat], light:Light) =
+  vs = [view(cam, f.ox, f.oy, f.oz, 0, 0),
+        view(cam, f.ox + f.su * f.ux // 1024, f.oy + f.su * f.uy // 1024, f.oz + f.su * f.uz // 1024, f.su, 0),
+        view(cam, f.ox + (f.su * f.ux + f.sv * f.vx) // 1024, f.oy + (f.su * f.uy + f.sv * f.vy) // 1024,
+             f.oz + (f.su * f.uz + f.sv * f.vz) // 1024, f.su, f.sv),
+        view(cam, f.ox + f.sv * f.vx // 1024, f.oy + f.sv * f.vy // 1024, f.oz + f.sv * f.vz // 1024, 0, f.sv)];
+  cl = clipall(vs, ff, w * 2 + 64, h * 2 + 64);
+  ps = [project(p, w, h, ff) | p <- cl];
+  len(ps) < 3 ? true -> {ok: false, ps: ps, sf: dummy()} | false -> (
+    best = best_tri(ps);
+    sf = screen_face(f, ps, best, mats, light);
+    {ok: sf.d > 0, ps: ps, sf: sf}
+  )
+dummy() = {d: 0, cz: 0, pz: 0, qz: 0, cu: 0, pu: 0, qu: 0, cv: 0, pv: 0, qv: 0, ox: 0, oy: 0, oz: 0,
+           ux: 0, uy: 0, uz: 0, vx: 0, vy: 0, vz: 0, ny: 0, su: 0, sv: 0, mat: 0, ang: 0, hull: 0, kind: 0, light: 0,
+           c0: 0, s0: 0, c1: 0, s1: 0, c2: 0, s2: 0, c3: 0, s3: 0}
+
+# Draw the scene into a w x h frame. tb is the first app-buffer word of the renderer's tables
+# (make_tables), followed by the depth buffer (w*h words). Returns the number of faces drawn.
+export render(w:I, h:I, tb:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, srcs:Seq[Src]) : I !Range !Oob !Div0 >Frame @AppState >AppState =
+  need w >= 1 and h >= 1 and w <= 1024 and h <= 1024 !Range;
+  zb = tb + table_words();
+  cleared = fold(0, 0..w * h - 1, (a, i) -> native_store(zb + i, 0));
+  ff = cam.f * 4;
+  faces = [f | b <- boxes, f <- box_faces(b, cam, 0, 0)] ++ [f | b <- boxes, b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
+  none = [] : Seq[{sp:Seq[{y:I, x0:I, x1:I}], sf:SF}];
+  drawn = fold({fs: none, n: 0}, faces, (s, f) -> (
+    pr = prepare(f, cam, w, h, ff, mats, light);
+    pr.ok and s.n < 4094 ? true -> (
+      sp = spans(pr.ps, w, h);
+      r = raster(sp, pr.sf, s.n + 1, w, zb);
+      {fs: s.fs ++ [{sp: sp, sf: pr.sf}], n: s.n + 1}
+    ) | false -> s
+  ));
+  bg = native_clear(rgba(232, 228, 218));
+  shaded = fold(0, 0..drawn.n - 1, (a, k) -> (e = drawn.fs[k as N]; a + shade_face(tb, e.sp, e.sf, k + 1, mats, light, srcs, w, zb, cam.f)));
+  drawn.n

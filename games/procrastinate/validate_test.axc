@@ -1,0 +1,83 @@
+t => axiom.test#fffa9012b3381fdb >Out
+cabin => procrastinate.cabin#2038afd2da5e1b10
+days => procrastinate.days#8591ece49c67a719
+words => procrastinate.words#68503d994333e136
+# The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
+# words are checked here, in EXONOMS, every time anything changes.
+
+# Every box lies within the cabin's shell (walls, floor and roof included).
+inside_shell(b) = b.x - b.hx >= 0 - 2650 and b.x + b.hx <= 2650 and b.z - b.hz >= 0 - 2150 and b.z + b.hz <= 2150 and
+                  b.y - b.hy >= 0 - 100 and b.y + b.hy <= 2700
+# A box rests on something: its bottom is the floor, or the top of a box beneath it (within 3 mm).
+rests(b, all) = (bottom = b.y - b.hy;
+  bottom >= 0 - 3 and bottom <= 3 or
+  len([s | s <- all, s.y + s.hy >= bottom - 3, s.y + s.hy <= bottom + 3,
+           s.x - s.hx < b.x + b.hx, s.x + s.hx > b.x - b.hx, s.z - s.hz < b.z + b.hz, s.z + s.hz > b.z - b.hz]) > 0)
+# Or it hangs on a wall or from the roof: one of its faces lies against another box (within 3 mm).
+near(a:I, b:I) = a - b <= 3 and b - a <= 3
+span(a0:I, a1:I, b0:I, b1:I) = a0 < b1 and b0 < a1
+against(b, s) =
+  sx = span(b.x - b.hx, b.x + b.hx, s.x - s.hx, s.x + s.hx);
+  sy = span(b.y - b.hy, b.y + b.hy, s.y - s.hy, s.y + s.hy);
+  sz = span(b.z - b.hz, b.z + b.hz, s.z - s.hz, s.z + s.hz);
+  sy and sz and (near(b.x - b.hx, s.x + s.hx) or near(b.x + b.hx, s.x - s.hx)) or
+  sx and sz and near(b.y + b.hy, s.y - s.hy) or
+  sx and sy and (near(b.z - b.hz, s.z + s.hz) or near(b.z + b.hz, s.z - s.hz))
+# (written as a match: axs miscompiles `a or len([comprehension]) > 0` today, see the PR)
+held(b, all) = rests(b, all) ? true -> true | false -> len([s | s <- all, against(b, s)]) > 0
+# Walkable cells on a 100 mm grid, and those reached by walking from the start (flood fill).
+grid() = [{x: x, z: z} | i <- 0..48, j <- 0..38, x <- [100 * i - 2400], z <- [100 * j - 1900], cabin.walkable(x, z)]
+reached(cells) =
+  st = cabin.start();
+  first = [c | c <- cells, c.x == (st.x + 2450) // 100 * 100 - 2400, c.z == (st.z + 1950) // 100 * 100 - 1900];
+  until(s -> len(s.edge) < 1, s -> (
+    nxt = [c | c <- cells, not member(c, s.seen), len([e | e <- s.edge, (c.x - e.x) * (c.x - e.x) + (c.z - e.z) * (c.z - e.z) == 10000]) > 0];
+    {seen: s.seen ++ nxt, edge: nxt}), {seen: first, edge: first}, 4000).seen
+member(c, cs) = len([d | d <- cs, d.x == c.x, d.z == c.z]) > 0
+# A thing can be acted on: some reached cell is within reach of it.
+reachable(cells, x:I, y:I, z:I) =
+  ey = cabin.eye(); r = cabin.reach();
+  len([c | c <- cells, (c.x - x) * (c.x - x) + (ey - y) * (ey - y) + (c.z - z) * (c.z - z) <= r * r]) > 0
+# Sightline: no box but the ones named stands between two points (sampled every 25 mm).
+blocked(a, b, all) =
+  dx = b.x - a.x; dy = b.y - a.y; dz = b.z - a.z;
+  n = 200;
+  len([k | k <- 1..n - 1, px <- [a.x + dx * k // n], py <- [a.y + dy * k // n], pz <- [a.z + dz * k // n],
+           len([s | s <- all, px > s.x - s.hx, px < s.x + s.hx, py > s.y - s.hy, py < s.y + s.hy, pz > s.z - s.hz, pz < s.z + s.hz]) > 0]) > 0
+furniture() = [b | b <- cabin.room(), b.hx < 2400, b.hz < 2000]
+items() = [cabin.book_start(i) | i <- 0..2] ++ [cabin.note_box(), cabin.tin_box()]
+deck(seed:I, year:I, s:I) = [days.card(seed, year * 16 + s * 4 + j + 1) | j <- 0..3]
+distinct4(xs:Seq[I]) = len([i | i <- 0..3, j <- 0..3, i < j, xs[i] == xs[j]]) < 1
+lines_ok(cat:I) =
+  len([k | k <- 0..9, len(words.full(cat, k)) < 1 or len(words.full(cat, k)) > 58]) +
+  len([k | k <- 0..19, len(words.short(cat, k)) < 1 or len(words.short(cat, k)) > 58])
+main =
+  cells = grid();
+  walk = reached(cells);
+  room = cabin.room();
+  st = cabin.start();
+  note = cabin.note_box();
+  eye = {x: st.x, y: cabin.eye(), z: st.z};
+  # (each report is bound to a name: axs mishandles `report(...); report(...)` in sequence today)
+  r1 = t.report("procrastinate cabin", [
+    t.eq_int("every box inside the shell", len([b | b <- room ++ items(), not inside_shell(b)]), 0),
+    t.eq_int("no furniture floats (it stands, hangs on a wall or from the roof)", len([b | b <- furniture(), not held(b, room)]), 0),
+    t.eq_int("every item rests on something", len([b | b <- items(), not rests(b, room)]), 0),
+    t.eq_int("shelf places rest on the shelf", len([i | i <- 0..2, s <- 0..2, not rests(cabin.book_slot(i, s), room)]), 0),
+    t.is_true("the start is walkable", cabin.walkable(st.x, st.z)),
+    t.eq_int("all walkable floor is one connected room", len(walk), len(cells)),
+    t.eq_int("every spot can be reached", len([s | s <- cabin.spots(), not reachable(walk, s.x, s.y, s.z)]), 0),
+    t.eq_int("every item can be reached", len([b | b <- items(), not reachable(walk, b.x, b.y, b.z)]), 0),
+    t.is_false("the note can be seen from the bed", blocked(eye, {x: note.x, y: note.y + note.hy + 10, z: note.z}, furniture())),
+    t.eq_int("items do not lie inside furniture", len([b | b <- items(), f <- furniture(),
+      b.x > f.x - f.hx, b.x < f.x + f.hx, b.z > f.z - f.hz, b.z < f.z + f.hz, b.y > f.y - f.hy, b.y < f.y + f.hy]), 0)]);
+  r2 = t.report("procrastinate calendar", [
+    t.eq_int("day 1 is mild and clear", days.card(7, 1), 2),
+    t.eq_int("decks hold their season's cards", len([c | seed <- [1, 99, 12345], y <- 0..2, s <- 0..3, c <- deck(seed, y, s), c // 4 != s]), 0),
+    t.eq_int("every year deals each card once", len([1 | seed <- [1, 99, 12345], y <- 1..2, s <- 0..3, not distinct4(deck(seed, y, s))]), 0),
+    t.is_true("seeds change the order", deck(1, 1, 2) != deck(99, 1, 2) or deck(1, 1, 3) != deck(99, 1, 3)),
+    t.eq_int("books start in three different places", len([1 | seed <- 1..12, i <- 0..2, j <- 0..2, i < j, days.book_place(seed, i) == days.book_place(seed, j)]), 0),
+    t.eq_ints("seasons", [days.season(d) | d <- [1, 4, 5, 9, 13, 16, 17]], [0, 0, 1, 2, 3, 3, 0])]);
+  t.report("procrastinate words", [
+    t.eq_int("every line exists and fits the screen", sum([lines_ok(c) | c <- 0..words.categories() - 1]), 0),
+    t.eq_int("weather stays in range", len([c | c <- 0..15, w <- [words.weather(c)], w.wind > 256 or w.rain > 256 or w.sun < 0]), 0)])

@@ -1,0 +1,99 @@
+# procrastinate.words: everything the game says, as data. Written by AI from the design document;
+# change the text here, nothing else needs to move.
+#
+# Self-talk: each category has 10 full lines and 20 short ones. A game hears them in an order the
+# seed decides (full lines first), each one only once per save, then only "uhm...".
+export categories() : I = 10
+# 0 a thing that does not go there   1 hands full            2 a book back on the shelf
+# 3 the stove lit                     4 dinner eaten           5 the day is used up
+# 6 no firewood                       7 waking up              8 picking something up
+# 9 going to bed with things undone
+export full(cat:I, k:I) : Text !Oob =
+  need k >= 0 !Oob;
+  lines = cat ?
+    0 -> ["That doesn't go there.", "No. Not there.", "I keep putting things in the wrong place.",
+          "Wrong spot. Of course it is.", "It won't sit right there.", "That's not where it lives.",
+          "Somewhere else. Think.", "I'm just moving things around now.", "Not there, not today.",
+          "My hands know better than me."] |
+    1 -> ["My hands are full.", "I can't carry any more.", "Put something down first.",
+          "Three logs is all I can hold.", "Arms first, then ambitions.", "One thing at a time.",
+          "I'd drop all of it.", "I need a free hand.", "That's too much at once.", "Not with my arms like this."] |
+    2 -> ["There. Where it belongs.", "One less thing on the floor.", "It looks better already.",
+          "I remember reading this one.", "The shelf feels less empty.", "Back where it was.",
+          "Small things count too.", "That corner is warmer now.", "Somebody loved this book.", "Good. Next."] |
+    3 -> ["There's the fire.", "Warm. Finally.", "The room wakes up a little.", "I can hear it crackle.",
+          "That'll hold the cold back.", "Light, at last.", "The stove sounds like company.",
+          "I should have done that earlier.", "Fire first, then everything else.", "It caught."] |
+    4 -> ["That was enough.", "Food. I forgot I was hungry.", "Warm beans. Fine.", "I can keep going now.",
+          "One thing I didn't put off.", "Better than nothing.", "Eating alone is still eating.",
+          "My hands stopped shaking.", "That counts as dinner.", "Done. Plate's empty."] |
+    5 -> ["The day's gone.", "No time left for that.", "It's too late now.", "Tomorrow, then.",
+          "I can barely keep my eyes open.", "Where did the hours go?", "Not tonight.",
+          "Bed. That's the only thing left.", "I'm out of day.", "I should sleep."] |
+    6 -> ["There's no wood in my hands.", "The stove needs wood first.", "Nothing to burn.",
+          "I need logs from the box.", "Cold stove, empty hands.", "Wood. Then fire.",
+          "It won't light on air.", "The woodbox is by the wall.", "Get the logs first.", "No wood, no fire."] |
+    7 -> ["Another morning.", "The note's waiting.", "Okay. Get up.", "It's quiet again.",
+          "Let's see what's left.", "Same cabin, same list.", "I slept. Sort of.", "Up. Slowly.",
+          "One more day.", "The light looks different today."] |
+    8 -> ["I'll take that.", "Pocket.", "This goes somewhere.", "Got it.", "That was on the floor all along.",
+          "I'll find it a place.", "Picked up.", "This shouldn't be here.", "Into my coat.", "Okay, that one."] |
+    _ -> ["It'll still be there tomorrow.", "I'll do it later. I always say that.", "Not today.",
+          "Tomorrow's problem.", "I left things undone.", "The list will be longer.", "Sleep first.",
+          "I'm leaving it.", "It can wait. Can it?", "Another day, then."];
+  lines[k as N]
+export short(cat:I, k:I) : Text !Oob =
+  need k >= 0 !Oob;
+  lines = cat ?
+    0 -> ["Nope.", "Not there.", "No.", "Hm, no.", "Wrong.", "Nah.", "Not that.", "Elsewhere.", "Nope, no.", "Wrong place.",
+          "Uh-uh.", "No fit.", "Not here.", "Never mind.", "Mm. No.", "Doesn't go.", "Nope again.", "Not it.", "Off.", "Hm."] |
+    1 -> ["Full.", "Can't.", "Hands.", "Too much.", "No room.", "Arms full.", "Later.", "Put down.", "Full up.", "Can't hold it.",
+          "Ugh.", "Heavy.", "Nope.", "One sec.", "No hands.", "Hold on.", "Too many.", "Wait.", "Hm.", "Full."] |
+    2 -> ["There.", "Good.", "Back.", "One more.", "Shelved.", "Okay.", "Better.", "Neat.", "Fine.", "Done.",
+          "Home.", "Right.", "Mm.", "In.", "Yes.", "Next.", "Sits right.", "Better now.", "Okay, good.", "That's it."] |
+    3 -> ["Warm.", "Fire.", "Lit.", "Good.", "There.", "Crackle.", "Ahh.", "Better.", "Heat.", "Finally.",
+          "Glow.", "Okay.", "Mm.", "Warmth.", "Lit up.", "Nice.", "Caught.", "Burning.", "Good fire.", "Yes."] |
+    4 -> ["Full.", "Done.", "Ate.", "Okay.", "Good.", "Enough.", "Fed.", "Mm.", "Fine.", "Better.",
+          "Dinner.", "Phew.", "Ok.", "Food.", "Right.", "Gone.", "That's it.", "Good enough.", "Yes.", "Done eating."] |
+    5 -> ["Late.", "Tired.", "No time.", "Bed.", "Too late.", "Later.", "Sleep.", "Enough.", "Not now.", "Done.",
+          "Tomorrow.", "Yawn.", "Can't.", "Gone.", "Night.", "Over.", "Ugh.", "Bed time.", "Stop.", "No."] |
+    6 -> ["No wood.", "Logs.", "Empty.", "Need wood.", "Nothing.", "Hm.", "Wood first.", "Cold.", "Nope.", "Box.",
+          "Logs, logs.", "No fuel.", "Bare.", "Empty hands.", "Wood?", "None.", "Not yet.", "First wood.", "Ugh.", "No."] |
+    7 -> ["Morning.", "Up.", "Again.", "Okay.", "Hm.", "Day.", "Light.", "Up we go.", "Quiet.", "Morning again.",
+          "Go.", "Mm.", "Yeah.", "Up, up.", "Fine.", "Begin.", "Hey.", "So.", "Right.", "Day again."] |
+    8 -> ["Got it.", "Mine.", "Okay.", "Pocket.", "Take.", "Hm.", "This.", "Yes.", "Grab.", "In.",
+          "Found.", "Got.", "One.", "Mm.", "Sure.", "Taken.", "Up.", "Here.", "Okay then.", "Picked."] |
+    _ -> ["Later.", "Tomorrow.", "Skip.", "Leave it.", "Not now.", "Hm.", "Eh.", "Fine.", "Sleep.", "Bed.",
+          "Ugh.", "Some day.", "Not today.", "Next time.", "It waits.", "Mm.", "Okay.", "Whatever.", "Night.", "Later, then."];
+  lines[k as N]
+
+# Weather: four cards per season, shuffled per run (see the game). Name, sun, ambient light, wind and
+# rain (0..256), and the window's colour.
+export season_name(s:I) : Text = s ? 0 -> "Spring" | 1 -> "Summer" | 2 -> "Fall" | _ -> "Winter"
+export weather_name(card:I) : Text =
+  card ?
+    0 -> "early thaw, mud" | 1 -> "heavy spring rain" | 2 -> "mild and clear" | 3 -> "misty, quiet morning" |
+    4 -> "clear bright sun" | 5 -> "heavy heat" | 6 -> "light rain" | 7 -> "overcast, breezy" |
+    8 -> "crisp and dry" | 9 -> "storm, heavy wind" | 10 -> "fog" | 11 -> "steady autumn rain" |
+    12 -> "calm pale snow" | 13 -> "blizzard" | 14 -> "hard freeze" | _ -> "bright winter sun"
+export weather(card:I) : {sun:I, ambient:I, wind:I, rain:I, r:I, g:I, b:I} =
+  card ?
+    0 -> {sun: 420, ambient: 400, wind: 90, rain: 0, r: 200, g: 210, b: 214} |
+    1 -> {sun: 220, ambient: 380, wind: 120, rain: 230, r: 170, g: 184, b: 196} |
+    2 -> {sun: 560, ambient: 420, wind: 60, rain: 0, r: 214, g: 228, b: 240} |
+    3 -> {sun: 300, ambient: 430, wind: 30, rain: 0, r: 220, g: 222, b: 224} |
+    4 -> {sun: 700, ambient: 420, wind: 50, rain: 0, r: 232, g: 236, b: 240} |
+    5 -> {sun: 760, ambient: 440, wind: 20, rain: 0, r: 240, g: 230, b: 200} |
+    6 -> {sun: 360, ambient: 400, wind: 70, rain: 130, r: 190, g: 204, b: 214} |
+    7 -> {sun: 320, ambient: 410, wind: 150, rain: 0, r: 196, g: 200, b: 206} |
+    8 -> {sun: 600, ambient: 400, wind: 110, rain: 0, r: 230, g: 214, b: 180} |
+    9 -> {sun: 200, ambient: 360, wind: 256, rain: 90, r: 150, g: 156, b: 166} |
+    10 -> {sun: 260, ambient: 430, wind: 20, rain: 0, r: 214, g: 214, b: 210} |
+    11 -> {sun: 240, ambient: 380, wind: 90, rain: 200, r: 176, g: 180, b: 186} |
+    12 -> {sun: 380, ambient: 440, wind: 40, rain: 0, r: 236, g: 238, b: 242} |
+    13 -> {sun: 160, ambient: 360, wind: 256, rain: 0, r: 210, g: 214, b: 222} |
+    14 -> {sun: 520, ambient: 380, wind: 60, rain: 0, r: 220, g: 230, b: 240} |
+    _ -> {sun: 680, ambient: 420, wind: 40, rain: 0, r: 244, g: 244, b: 236}
+
+# The opening and endings.
+export death_line(cause:I) : Text = cause ? 1 -> "I didn't eat. The night was too long." | _ -> "The fire went out. It was so cold."

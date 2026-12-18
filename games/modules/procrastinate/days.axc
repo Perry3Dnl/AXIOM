@@ -1,0 +1,19 @@
+m => axiom.game.math#1abfcf65c1344e79
+# procrastinate.days: the calendar. A year is 16 days, 4 per season (spring, summer, fall, winter).
+# Every season has a deck of four weather cards (procrastinate.words.weather); each year deals them
+# in an order the run's seed decides, so every year has the same balanced weather, in a new order.
+# Day 1 of the first year is always card 2, mild and clear, to learn the rhythm on.
+export season(day:I) : I = (day - 1) % 16 // 4
+export winter(day:I) : B = season(day) == 3
+# The j-th entry (0..3) of permutation p (0..23) of 0, 1, 2, 3.
+export perm4(p:I, j:I) : I !Oob =
+  l0 = [0, 1, 2, 3]; x0 = l0[(p // 6 % 4) as N];
+  l1 = [v | v <- l0, v != x0]; x1 = l1[(p // 2 % 3) as N];
+  l2 = [v | v <- l1, v != x1]; x2 = l2[(p % 2) as N];
+  l3 = [v | v <- l2, v != x2];
+  [x0, x1, x2, l3[0]][(j % 4) as N]
+export card(seed:I, day:I) : I !Oob =
+  d = day - 1;
+  day == 1 ? true -> 2 | false -> season(day) * 4 + perm4(m.hash2(seed, d // 16 * 4 + season(day)) % 24, d % 4)
+# Where book i lies at the start of a run: the seed rearranges the three places.
+export book_place(seed:I, i:I) : I !Oob = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][(seed % 6) as N][(i % 3) as N]
