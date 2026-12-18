@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:10: powmod's exponent must be N (not proven >= 0), got I
+#>   needs k >= 0; known: nothing about these names; not ruled out: k = -1
+#exit 1
+f(k:I) = powmod(2, k, 7)
+main = >Out enc(Dec, f(1))

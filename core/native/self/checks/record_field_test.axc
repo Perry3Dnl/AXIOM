@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:35: record {a:N} has no field 'b'
+#exit 1
+main = r = {a: 1}; >Out enc(Dec, r.b)

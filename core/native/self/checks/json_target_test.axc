@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:12: dec(Json, …) needs the domain to read into: dec(Json[{name: Text, n: N}], text)
+#exit 1
+main = r = dec(Json, "{}"); >Out "x"

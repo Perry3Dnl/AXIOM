@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:10: bitlen's argument must be N (not proven >= 0), got I
+#>   needs k >= 0; known: nothing about these names; not ruled out: k = -1
+#exit 1
+f(k:I) = bitlen(k)
+main = >Out enc(Dec, f(1))

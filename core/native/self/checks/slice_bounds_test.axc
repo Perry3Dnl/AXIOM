@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:13: slice bounds are integers, got Text
+#exit 1
+main = >Out slice("abc", "a", 2)

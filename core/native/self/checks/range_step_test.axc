@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:27: range step must be proven > 0 (manual 3)
+#>   needs 0 <= -1; known: nothing about these names
+#exit 1
+main = >Out enc(Dec, len(0..10 by 0))

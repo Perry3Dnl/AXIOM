@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:30: indexing needs a sequence, got N
+#exit 1
+main = x = 5; >Out enc(Dec, x[0])

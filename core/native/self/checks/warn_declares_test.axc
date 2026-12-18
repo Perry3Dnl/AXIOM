@@ -1,0 +1,4 @@
+# checker case: axcheck must accept this program with axc.py's warnings
+#> warning: line 3:1: f declares !Bad but cannot produce it (allowed: the signature may be wider than the body)
+f(x:N) : N !Bad = x + 1
+main = >Out enc(Dec, f(1))

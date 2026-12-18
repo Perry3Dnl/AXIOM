@@ -8,6 +8,8 @@ on:
       - 'tools/test/**'
       - 'compiler/axc.py'
       - 'compiler/axc_parse.py'
+      - 'compiler/axc_modules.py'
+      - 'compiler/axc_registry.py'
       - '.github/workflows/checker.yml'
 permissions:
   contents: read
