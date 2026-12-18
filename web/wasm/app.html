@@ -22,6 +22,7 @@
 import { loadAxiom } from './axiom-wasm.mjs';
 import { browserDevice, askMotionPermission } from './device.mjs';
 import { gpuHost } from './gpu.mjs';
+import { statsPanel } from './stats.mjs';
 
 const q = new URLSearchParams(location.search);
 const W = Number(q.get('w') ?? 160), H = Number(q.get('h') ?? 128), WORDS = Number(q.get('words') ?? 0);
@@ -142,8 +143,11 @@ function pump() {
 }
 
 let frames = 0;
+const panel = statsPanel(canvas);
 function tick() {
+  const c0 = performance.now();
   enter('ui_frame');
+  const cpuMs = performance.now() - c0;
   pump();
   // The frame lives in the module's memory; re-view it each time, since memory.grow can move it.
   if (gpu) {
@@ -152,6 +156,7 @@ function tick() {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
   }
   document.body.dataset.frames = String(++frames);
+  panel.tick({ cpuMs, gpu: gpu ? gpu.stats : null, slot15: Number(new BigInt64Array(app.memory.buffer, 6144 + 8 * 15, 1)[0] >> 1n), W, H });
   if (!stopped) requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);

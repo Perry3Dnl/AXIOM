@@ -80,6 +80,21 @@ export function gpuHost(canvas, module, W, H) {
   // The card draws RW x RH pixels (the canvas's own size), W x H unless resize() says fewer: on a
   // phone, the pixels the screen really shows. The scene's coordinates stay W x H.
   let RW = W, RH = H, again = false;
+  // Numbers for a debug panel: the graphics chip, the size drawn, the last scene, how long the host
+  // took to hand a frame over (ms) and how long the card took (ms, where the browser can time it).
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const stats = { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+                  width: W, height: H, faces: 0, words: 0, hostMs: 0, gpuMs: timer ? 0 : -1, drawn: 0 };
+  const queries = [];
+  function pollTimer() {
+    while (queries.length > 0) {
+      const q = queries[0];
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+      if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) stats.gpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(q); queries.shift();
+    }
+  }
   function resize(w, h) {
     RW = Math.max(4, Math.min(W, Math.round(w))); RH = Math.max(4, Math.min(H, Math.round(h)));
     if (canvas.width !== RW || canvas.height !== RH) { canvas.width = RW; canvas.height = RH; again = true; }
@@ -142,8 +157,12 @@ export function gpuHost(canvas, module, W, H) {
   // keeps its picture until the app draws again (writes slot 28 anew). Answers whether it drew.
   function draw(memory, frameAt, bufferAt) {
     const slot = new BigInt64Array(memory.buffer, slotsAt, 32);
+    if (timer) pollTimer();
     const shown = Number(slot[28] >> 1n);
     if (shown < 0 && !again) return false;
+    const t0 = performance.now();
+    const q = timer && queries.length < 4 ? gl.createQuery() : null;
+    if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
     const s = shown < 0 ? -1 - shown : shown;
     again = false;
     const slots = Array.from(slot, (v) => Number(v >> 1n));
@@ -152,6 +171,7 @@ export function gpuHost(canvas, module, W, H) {
     if (s > 0) {
       const head = new BigInt64Array(memory.buffer, bufferAt + 8 * s, 3);
       const n = Number(head[0] >> 1n), used = Number(head[1] >> 1n), bg = Number(head[2] >> 1n);
+      stats.faces = n; stats.words = used;
       upload(memory, bufferAt, used);
       // Faces: [face word, vertex count, then x, y (16ths of a pixel), z, u, v per vertex], as fans.
       nv = 0;
@@ -190,7 +210,9 @@ export function gpuHost(canvas, module, W, H) {
     gl.enableVertexAttribArray(qa); gl.vertexAttribPointer(qa, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.disableVertexAttribArray(qa);
+    if (q) { gl.endQuery(timer.TIME_ELAPSED_EXT); queries.push(q); }
     slot[28] = BigInt(2 * (-1 - s));
+    stats.hostMs = performance.now() - t0; stats.drawn++; stats.width = RW; stats.height = RH;
     return true;
   }
   // probe runs the card's pixel function at given points, [x, y, u, v, z, face] each (distinct
@@ -221,5 +243,5 @@ export function gpuHost(canvas, module, W, H) {
       return c === 0x010203 ? -1 : c;
     });
   }
-  return { draw, probe, resize, gl };
+  return { draw, probe, resize, gl, stats };
 }
