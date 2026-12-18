@@ -217,18 +217,26 @@ EXONOMS. The app defines a pixel function, and axs compiles it a second time for
   and `native_get`; anything else is a compile error (33), and so is a `ui_pixel` without exactly
   six parameters (34). A division by zero or a load outside the buffer fails, and the card shows
   that pixel magenta.
-- `ui_gpu()`: the host calls it before `ui_init` when it can run the pixel function. An app that
-  is never told draws its frames the usual way, so the same app runs everywhere.
+- `ui_gpu(w, h)`: the host calls it before `ui_init` when it can run the pixel function, and again
+  when the size changes. The card draws w x h pixels (at most the frame's W x H: on a small screen,
+  the pixels the screen really shows) for the W x H frame; the scene's coordinates stay W x H and
+  `x`, `y` are the card's pixels. An app that is never told draws its frames the usual way, so the
+  same app runs everywhere.
 - The scene: state slot 28 holds the buffer word S where the scene starts (0: no scene). Word S is
   the number of polygons, S+1 the buffer words the scene uses (all words 0 .. used-1 are handed to
   the card), S+2 the background colour; then per polygon its face word, its corner count n (3 or
-  more, convex) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
+  more, convex; + 1024 when the pixel function may leave some of its pixels, a see-through
+  polygon) and per corner x, y in 16ths of a pixel, z (mm, > 40), u, v.
 
 The host shows a frame only once: after showing it, it writes -1 - S to slot 28, so a negative
 slot 28 means "nothing new" and the screen keeps its picture (no work for the card, no memory
-traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the scene's polygons with a depth test (nearest
-z wins) and runs the pixel function on every covered pixel, then lays the app's own frame on top:
-pixels the app left at 0 (`native_clear(0)`) are see-through. The colours are the CPU's colours: the
+traffic) until the app draws again and writes slot 28 anew. Each frame it shows, the host clears to the background, draws the solid polygons' depths first
+(no pixel function), then runs the pixel function only where a solid polygon is the nearest (each
+pixel once), then the see-through polygons with a depth test (nearest z wins), then lays the app's own frame on top:
+pixels the app left at 0 (`native_clear(0)`) are see-through. Copying that frame (8 MB at
+1920 x 1080) to the card costs time, so state slot 29 can name its version: when slot 29 is above 0
+and the same as at the last shown frame, the host keeps the copy the card already holds; 0 (the
+default) means copy it every time. An app that changes its frame must change slot 29 too. The colours are the CPU's colours: the
 export `ui_pixel` runs the same function on the CPU, and `web/wasm/gpu-check.mjs` compares the two
 at every polygon's corners and centre.
 

@@ -125,6 +125,41 @@ while walking). Textures and the vertex buffer are made once and overwritten, so
 memory with the first version, which uploaded new textures and re-ran the full 1080p shading every
 display frame.
 
+For phones (Perry asked for at least 30 frames a second there), three more steps:
+
+- **Structured shader code.** axs's GLSL now reads the jumps of each definition back as `if` /
+  `else`, `for (;;)` with `break`, instead of one jump table in a loop, which graphics cards'
+  compilers handle far better; a definition whose jumps don't fit keeps the table (none in the
+  game). In the software renderer that alone made a frame 1.8x faster.
+- **Cheaper shadows.** Each listed box is read once per pixel and the point is turned into its axes
+  once for both lights and the occlusion; tiles of 450 mm bring the shadow tests to about 6 per
+  pixel.
+- **The screen's own pixels.** The card draws as many pixels as the screen shows of the canvas, at
+  most 1920x1080 (`ui_gpu(w, h)`): a phone held sideways shows about 1080 pixels across, a third of
+  full 1080p's pixels. Stroke edges follow the real pixel size, so lines stay smooth.
+
+The debug panel (`web/wasm/stats.mjs`, shown with `?stats=1`) showed on Perry's phone
+(Adreno 730) that walking ran at 23.5 frames a second with 26 ms of CPU work per frame, so the CPU
+side came next (11.3 ms to 4.0 ms per walking frame in node):
+
+- **Shadow lists kept.** The box lists hang only on the boxes and the lights' places, not on the
+  camera, so gpu_scene finds them for every tile of every box face once, keyed by those values, and
+  later frames only point at them.
+- **The camera's turn once.** The view's cosines and sines are worked out once per frame
+  (`VCam`) instead of four times per corner, and a polygon wholly inside a clip plane is not rebuilt.
+- **The overlay only when it changes.** The game clears and redraws what lies on top (aim dot,
+  subtitle, note) only when that changes, and names its version in state slot 29, so the host skips
+  the 8 MB copy to the card.
+
+With the CPU at 6-7 ms on the phone, the card set the pace (27 frames a second). Two steps for it
+(SwiftShader at 1232 x 693: 555 ms to 395 ms a frame):
+
+- **Each pixel shaded once.** The pixel function may leave pixels (the ghost), and then cards shade
+  every polygon's pixels before the depth test, hidden ones too. The host now draws the depths
+  first, then shades only the nearest polygon's pixels; see-through polygons (marked + 1024 in
+  their corner count) come last.
+- **Hatching layers that are not in cost nothing.** A layer with no opacity returns at once.
+
 Without WebGL2 the page (`web/wasm/app.html`, `?gpu=0` forces it) never calls `ui_gpu` and the game
 draws its progressive CPU frames as before.
 

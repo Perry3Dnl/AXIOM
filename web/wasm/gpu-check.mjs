@@ -2,7 +2,7 @@
 //   node web/wasm/gpu-check.mjs app.wasm W H WORDS ['<steps as JSON>']
 // axs compiles ui_pixel (and what it calls) twice: to WebAssembly (the export ui_pixel) and to GLSL
 // (the custom section "axiom.glsl"). This program opens the app in headless Chromium (WebGL2),
-// calls setup, ui_gpu, ui_init and the steps (["frame"] · ["key", k, action] · ["wait", ms]), then
+// calls setup, ui_gpu(W, H), ui_init and the steps (["frame"] · ["key", k, action] · ["wait", ms]), then
 // takes every visible corner and centre of the scene's polygons as a probe point, runs the GLSL at
 // those pixels (gpu.mjs probe) and ui_pixel on the CPU, and prints how many colours are equal.
 // Both work in whole numbers, so every colour must be the same; exit 1 if one differs.
@@ -37,7 +37,7 @@ const result = await page.evaluate(async ({ W, H, WORDS, steps }) => {
   const x = app.exports;
   const g = gpuHost(c, new WebAssembly.Module(bytes), W, H);
   if (!g) return { error: 'no pixel function or no WebGL2' };
-  x.setup(W, H, WORDS); x.ui_gpu(); x.ui_init();
+  x.setup(W, H, WORDS); x.ui_gpu(W, H); x.ui_init();
   for (const [what, a, b] of steps) {
     if (what === 'frame') x.ui_frame();
     else if (what === 'key') x.ui_key(a, b, 0, 0);
@@ -51,7 +51,7 @@ const result = await page.evaluate(async ({ W, H, WORDS, steps }) => {
   const seen = new Map();
   let p = s + 3;
   for (let k = 0, n = word(s); k < n; k++) {
-    const face = word(p), nv = word(p + 1);
+    const face = word(p), nv = word(p + 1) % 1024; // + 1024: see-through (INTERFACE.md)
     const vs = [];
     for (let j = 0; j < nv; j++) {
       const q = p + 2 + 5 * j, iz = word(q + 2);

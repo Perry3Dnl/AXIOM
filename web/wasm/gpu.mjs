@@ -15,6 +15,7 @@ in int a_face;
 uniform vec2 ax_size;
 out highp vec3 ax_uvz;
 flat out highp int ax_face;
+invariant gl_Position;
 void main() {
   float z = a_uvz.z, n = 40.0, f = 400000.0;
   vec2 ndc = vec2(a_xy.x / ax_size.x * 2.0 - 1.0, 1.0 - a_xy.y / ax_size.y * 2.0);
@@ -22,6 +23,11 @@ void main() {
   ax_uvz = a_uvz;
   ax_face = a_face;
 }`;
+// The depth pass: the same vertex stage (invariant, so the depths match exactly), no colour.
+const DEPTH_F = `#version 300 es
+precision mediump float;
+out vec4 colour;
+void main() { colour = vec4(0.0); }`;
 const QUAD_V = `#version 300 es
 in vec2 a_xy;
 out vec2 v_uv;
@@ -59,6 +65,7 @@ export function gpuHost(canvas, module, W, H) {
   if (!gl) return null;
   const scene = link(gl, VERTEX, new TextDecoder().decode(sec[0]));
   const quad = link(gl, QUAD_V, QUAD_F);
+  const depth = link(gl, VERTEX, DEPTH_F);
   const at = (p, n) => gl.getAttribLocation(p, n);
   const u = (p, n) => gl.getUniformLocation(p, n);
   const vbo = gl.createBuffer(), qbo = gl.createBuffer();
@@ -77,7 +84,34 @@ export function gpuHost(canvas, module, W, H) {
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, frameTex);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H);
-  let words32 = new Int32Array(0), rowsMade = 0;
+  // The card draws RW x RH pixels (the canvas's own size), W x H unless resize() says fewer: on a
+  // phone, the pixels the screen really shows. The scene's coordinates stay W x H.
+  let RW = W, RH = H, again = false;
+  // Numbers for a debug panel: the graphics chip, the size drawn, the last scene, how long the host
+  // took to hand a frame over (ms) and how long the card took (ms, where the browser can time it).
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const stats = { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+                  width: W, height: H, faces: 0, words: 0, hostMs: 0, gpuMs: timer ? 0 : -1, drawn: 0, overlays: 0 };
+  const queries = [];
+  function pollTimer() {
+    while (queries.length > 0) {
+      const q = queries[0];
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+      if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) stats.gpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+      gl.deleteQuery(q); queries.shift();
+    }
+  }
+  function resize(w, h) {
+    RW = Math.max(4, Math.min(W, Math.round(w))); RH = Math.max(4, Math.min(H, Math.round(h)));
+    if (canvas.width !== RW || canvas.height !== RH) { canvas.width = RW; canvas.height = RH; again = true; }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, frameTex);
+    const f = RW === W && RH === H ? gl.NEAREST : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+  }
+  let words32 = new Int32Array(0), rowsMade = 0, overlayShown = 0;
   let verts = new Float32Array(0), faces = new Int32Array(0), vboSize = 0, nv = 0;
   const stride = 6 * 4; // x, y, u, v, z as floats, the face as an int (bit copy)
   function vertex(x, y, pu, pv, pz, f) {
@@ -106,22 +140,58 @@ export function gpuHost(canvas, module, W, H) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, rows, gl.RED_INTEGER, gl.INT, words32, 0);
   }
   // Draws the nv vertices collected with vertex() as triangles, running the app's pixel function.
-  function triangles(used, slots) {
-    gl.useProgram(scene);
+  // Draws vertices from .. from + count - 1 with program p (the scene's or the depth pass's).
+  function tris(p, from, count) {
+    const axy = at(p, 'a_xy'), auvz = at(p, 'a_uvz'), aface = at(p, 'a_face');
+    gl.enableVertexAttribArray(axy); gl.vertexAttribPointer(axy, 2, gl.FLOAT, false, stride, 0);
+    if (auvz >= 0) { gl.enableVertexAttribArray(auvz); gl.vertexAttribPointer(auvz, 3, gl.FLOAT, false, stride, 8); }
+    if (aface >= 0) { gl.enableVertexAttribArray(aface); gl.vertexAttribIPointer(aface, 1, gl.INT, stride, 20); }
+    gl.drawArrays(gl.TRIANGLES, from, count);
+    gl.disableVertexAttribArray(axy);
+    if (auvz >= 0) gl.disableVertexAttribArray(auvz);
+    if (aface >= 0) gl.disableVertexAttribArray(aface);
+  }
+  function uniforms(p, used, slots) {
+    gl.useProgram(p);
+    gl.uniform2f(u(p, 'ax_size'), W, H);
+    if (p !== scene) return;
     gl.uniform1i(u(scene, 'ax_buf'), 0);
     gl.uniform1i(u(scene, 'ax_words'), used);
-    gl.uniform1i(u(scene, 'ax_h'), H);
-    gl.uniform2f(u(scene, 'ax_size'), W, H);
+    gl.uniform1i(u(scene, 'ax_h'), RH);
     gl.uniform1iv(u(scene, 'ax_slots'), Int32Array.from(slots, (v) => v | 0));
+  }
+  function sendVerts() {
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     if (verts.byteLength > vboSize) { vboSize = verts.byteLength; gl.bufferData(gl.ARRAY_BUFFER, vboSize, gl.DYNAMIC_DRAW); }
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts, 0, nv * 6);
-    const axy = at(scene, 'a_xy'), auvz = at(scene, 'a_uvz'), aface = at(scene, 'a_face');
-    gl.enableVertexAttribArray(axy); gl.vertexAttribPointer(axy, 2, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(auvz); gl.vertexAttribPointer(auvz, 3, gl.FLOAT, false, stride, 8);
-    gl.enableVertexAttribArray(aface); gl.vertexAttribIPointer(aface, 1, gl.INT, stride, 20);
-    gl.drawArrays(gl.TRIANGLES, 0, nv);
-    gl.disableVertexAttribArray(axy); gl.disableVertexAttribArray(auvz); gl.disableVertexAttribArray(aface);
+  }
+  // All vertices with the scene's program, no depth test (the probe).
+  function triangles(used, slots) {
+    sendVerts();
+    uniforms(scene, used, slots);
+    tris(scene, 0, nv);
+  }
+  // A frame: first the depths of the solid polygons (vertices 0 .. solid - 1), with no pixel
+  // function, then the pixel function only where a polygon is the nearest (each pixel once: the
+  // pixel function may leave pixels, so the card cannot skip hidden ones by itself), then the
+  // see-through polygons over them.
+  function frame(used, slots, solid) {
+    sendVerts();
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(false, false, false, false);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    uniforms(depth, used, slots);
+    tris(depth, 0, solid);
+    gl.colorMask(true, true, true, true);
+    gl.depthMask(false);
+    gl.depthFunc(gl.LEQUAL);
+    uniforms(scene, used, slots);
+    tris(scene, 0, solid);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    if (nv > solid) tris(scene, solid, nv - solid);
   }
   const slotsAt = 6144; // the 32 state slots, tagged words, as axs lays them out
 
@@ -130,33 +200,46 @@ export function gpuHost(canvas, module, W, H) {
   // keeps its picture until the app draws again (writes slot 28 anew). Answers whether it drew.
   function draw(memory, frameAt, bufferAt) {
     const slot = new BigInt64Array(memory.buffer, slotsAt, 32);
-    const s = Number(slot[28] >> 1n);
-    if (s < 0) return false;
+    if (timer) pollTimer();
+    const shown = Number(slot[28] >> 1n);
+    if (shown < 0 && !again) return false;
+    const t0 = performance.now();
+    const q = timer && queries.length < 4 ? gl.createQuery() : null;
+    if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
+    const s = shown < 0 ? -1 - shown : shown;
+    again = false;
     const slots = Array.from(slot, (v) => Number(v >> 1n));
-    gl.viewport(0, 0, W, H);
+    slots[28] = s;
+    gl.viewport(0, 0, RW, RH);
     if (s > 0) {
       const head = new BigInt64Array(memory.buffer, bufferAt + 8 * s, 3);
       const n = Number(head[0] >> 1n), used = Number(head[1] >> 1n), bg = Number(head[2] >> 1n);
+      stats.faces = n; stats.words = used;
       upload(memory, bufferAt, used);
-      // Faces: [face word, vertex count, then x, y (16ths of a pixel), z, u, v per vertex], as fans.
+      // Faces: [face word, vertex count (+ 1024: see-through), then x, y (16ths of a pixel), z, u,
+      // v per vertex], as fans; the solid ones first.
       nv = 0;
-      let p = s + 3;
+      let solid = 0;
       const w = words32;
-      for (let k = 0; k < n; k++) {
-        const face = w[p], cn = w[p + 1];
-        const c = (j) => p + 2 + 5 * j;
-        for (let j = 1; j + 1 < cn; j++) {
-          for (const q of [c(0), c(j), c(j + 1)]) vertex(w[q] / 16, w[q + 1] / 16, w[q + 3], w[q + 4], w[q + 2], face);
+      for (const see of [0, 1]) {
+        let p = s + 3;
+        for (let k = 0; k < n; k++) {
+          const face = w[p], cn = w[p + 1] & 1023;
+          if ((w[p + 1] >= 1024 ? 1 : 0) === see) {
+            const c = (j) => p + 2 + 5 * j;
+            for (let j = 1; j + 1 < cn; j++) {
+              for (const q of [c(0), c(j), c(j + 1)]) vertex(w[q] / 16, w[q + 1] / 16, w[q + 3], w[q + 4], w[q + 2], face);
+            }
+          }
+          p += 2 + 5 * cn;
         }
-        p += 2 + 5 * cn;
+        if (see === 0) solid = nv;
       }
       gl.clearColor(((bg >> 16) & 255) / 255, ((bg >> 8) & 255) / 255, (bg & 255) / 255, 1);
       gl.clearDepth(1);
+      gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LESS);
-      gl.disable(gl.BLEND);
-      triangles(used, slots);
+      frame(used, slots, solid);
     } else {
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -168,14 +251,22 @@ export function gpuHost(canvas, module, W, H) {
     gl.useProgram(quad);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, frameTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
+    // State slot 29 > 0 is the version of what the app drew on its frame: the same version as last
+    // time means the card still holds it, so the 8 MB copy is skipped (0: copy it every time).
+    if (slots[29] <= 0 || slots[29] !== overlayShown) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory.buffer, frameAt, W * H * 4));
+      overlayShown = slots[29];
+      stats.overlays++;
+    }
     gl.uniform1i(u(quad, 'u_frame'), 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, qbo);
     const qa = at(quad, 'a_xy');
     gl.enableVertexAttribArray(qa); gl.vertexAttribPointer(qa, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.disableVertexAttribArray(qa);
+    if (q) { gl.endQuery(timer.TIME_ELAPSED_EXT); queries.push(q); }
     slot[28] = BigInt(2 * (-1 - s));
+    stats.hostMs = performance.now() - t0; stats.drawn++; stats.width = RW; stats.height = RH;
     return true;
   }
   // probe runs the card's pixel function at given points, [x, y, u, v, z, face] each (distinct
@@ -185,6 +276,7 @@ export function gpuHost(canvas, module, W, H) {
     const s = slots[28];
     const used = Number(new BigInt64Array(memory.buffer, bufferAt + 8 * s, 2)[1] >> 1n);
     upload(memory, bufferAt, used);
+    resize(W, H);
     gl.viewport(0, 0, W, H);
     gl.clearColor(1 / 255, 2 / 255, 3 / 255, 1); // 0x010203 marks "nothing drawn"
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -205,5 +297,5 @@ export function gpuHost(canvas, module, W, H) {
       return c === 0x010203 ? -1 : c;
     });
   }
-  return { draw, probe, gl };
+  return { draw, probe, resize, gl, stats };
 }
