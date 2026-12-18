@@ -64,13 +64,16 @@ shadow near the floor.
 
 ## Speed
 
-The game's frame is 768×432. While the player moves, the scene is drawn as a 384×216 view in 2×2
+The game's frame is 1920×1080. While the player moves, the scene is drawn as a 384×216 view in 5×5
 blocks (about 50–70 ms a frame in V8, node and Chromium, on the cloud test machine). As soon as
-nothing changes, it is drawn again sharp, one 768×108 band per frame (about 50 ms each), so the
-sharp picture arrives within four frames and never stalls the game; any change starts over with the
-quick view. The depth buffer only ever holds one view or one band, so the app buffer stays within
-the 196,608 words every target allows. The game draws only when something changed (moving, acting,
-a bloom growing).
+nothing changes, it is drawn again sharper in two stages, one band of rows per frame (about 50 ms
+each): 960×540 in six bands (sharp enough after about 0.3 s), then 1920×1080 in 24 bands (about 1.5 s
+in all). Input is never held up, and any change starts over with the quick view. A band's depth
+buffer is at most 86,400 words, so the app buffer stays within the 196,608 words every target allows.
+The game draws only when something changed (moving, acting, a bloom growing).
+
+The frame limit for apps is 4..2048 pixels a side on every target (it was 1024): the WebAssembly
+memory keeps 16 MiB for the frame, and the app buffer follows it at frame + 16 MiB.
 
 axs also writes a WebAssembly name section, so browser and node profilers show EXONOMS function
 names (the render module's `stroke`, `tam`, `walk_gray` and so on) instead of numbers. Two things made the

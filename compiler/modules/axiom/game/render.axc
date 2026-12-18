@@ -359,7 +359,7 @@ dummy() = {d: 0, cz: 0, pz: 0, qz: 0, cu: 0, pu: 0, qu: 0, cv: 0, pv: 0, qv: 0, 
 # smoother lines. tb is the first app-buffer word of the renderer's tables (make_tables), followed
 # by the depth buffer (w * th words). Returns the number of faces drawn.
 export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, srcs:Seq[Src]) : I !Range !Oob !Div0 >Frame @AppState >AppState =
-  need w >= 1 and h >= 1 and w <= 1024 and h <= 1024 and sc >= 1 and sc <= 8 and fk >= 1 !Range;
+  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and sc >= 1 and sc <= 8 and fk >= 1 !Range;
   need ty >= 0 and th >= 1 and ty + th <= h !Range;
   zb = tb + table_words();
   zt = zb - ty * w;

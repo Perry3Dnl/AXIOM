@@ -1,4 +1,4 @@
-gfx => axiom.game.render#0bdadfa8647008c4 @AppState >AppState >Frame
+gfx => axiom.game.render#50b3209e20625f65 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -9,20 +9,23 @@ words => procrastinate.words#68503d994333e136
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
 #
-# Frame 768 x 432. App buffer: words 0..511 game state, 512.. the renderer's tables, then the depth
-# buffer (one 384 x 216 view or one 768 x 108 band), then room for sound. State slots: 0 x, 1 z,
+# Frame 1920 x 1080. App buffer: words 0..511 game state, 512.. the renderer's tables, then the depth
+# buffer (one 384 x 216 view or one band of at most 86,400 pixels), then room for sound. State slots: 0 x, 1 z,
 # 2 turn, 3 pitch, 4 held keys, 5 last frame (ms), 6 redraw, 7 drag mode, 8/9 last pointer,
-# 10/11 drag start, 12 drag distance, 13/14 stick, 15 render ms, 16 started, 17 next sharp band.
-fw() = 768
-fh() = 432
+# 10/11 drag start, 12 drag distance, 13/14 stick, 15 render ms, 16 started, 17 next sharp band (stage * 100 + band).
+fw() = 1920
+fh() = 1080
 # The view: 384 x 216 units, each zoom() screen pixels. Layout and touch work in view units.
 vw() = 384
 vh() = 216
-zoom() = 2
-# Moving, the scene is drawn with zoom() x zoom() blocks; once still, the full frame is drawn again in
-# tiles() bands of tile_rows() pixel rows, one band per app frame (slot 17: next band, 0 done).
-tiles() = 4
-tile_rows() = 108
+zoom() = 5
+# Moving, the scene is drawn with zoom() x zoom() blocks. Once still, it is drawn again sharper in
+# two stages, one band of rows per app frame: stage 1 with 2 x 2 blocks (960 x 540, 6 bands of 90
+# rows), stage 2 every pixel (1920 x 1080, 24 bands of 45 rows). A band's depth buffer is 86,400
+# words. Slot 17 holds the next band as stage * 100 + band, 0 when the frame is sharp.
+stage_sc(stage:I) = stage == 1 ? true -> 2 | false -> 1
+band_rows(stage:I) = stage == 1 ? true -> 90 | false -> 45
+bands(stage:I) = fh() // stage_sc(stage) // band_rows(stage)
 tx(t:Text, x:I, y:I, scale:I, colour:I, seed:I) = txt.draw(t, x * zoom(), y * zoom(), scale * zoom(), colour, seed, fw(), fh())
 box2(x:I, y:I, w:I, h:I, colour:I) = native_fill(x * zoom(), y * zoom(), w * zoom(), h * zoom(), colour)
 tb() = 512
@@ -203,7 +206,7 @@ subtitle() =
   st(15) < 1 ? true -> 0 | false -> (
     t = spoken(st(13), st(14));
     x = (vw() - txt.width(t, 1)) // 2;
-    h = fold(0, [[0 - 1, 0], [1, 0], [0, 0 - 1], [0, 1]], (a, o) -> txt.draw(t, x * zoom() + o[0], 196 * zoom() + o[1], zoom(), paper_col(), 7, fw(), fh()));
+    h = fold(0, [[0 - 1, 0], [1, 0], [0, 0 - 1], [0, 1]], (a, o) -> txt.draw(t, x * zoom() + o[0] * 2, 196 * zoom() + o[1] * 2, zoom(), paper_col(), 7, fw(), fh()));
     tx(t, x, 196, 1, ink_col(), 7))
 clock_text(mins:I) = (h = 7 + mins // 60; mm = mins % 60; enc(Dec, h) ++ ":" ++ (mm < 10 ? true -> "0" | false -> "") ++ enc(Dec, mm))
 check(done:B) = done ? true -> "[x] " | false -> "[ ] "
@@ -240,18 +243,19 @@ scene_at(w:I, h:I, sc:I, ty:I, th:I) =
   tg = aim_g(x, z, yaw, pitch);
   cam = {x: x, y: cabin.eye(), z: z, yaw: yaw, pitch: pitch, f: focal() * fw() // vw() // sc};
   faces = gfx.render(w, h, sc, focal(), ty, th, tb(), cam, scene(x, z, yaw), mats_now(), lighting(), sources());
-  dot = st(23) > 0 ? true -> native_fill(fw() // 2 - 2, fh() // 2 - 2, 4, 4, 4285098345) | false -> 0;
+  dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
   s = subtitle();
   st(11) == 1 ? true -> draw_note() | false -> 0
 draw() =
   t0 = native_us();
   a = scene_at(vw(), vh(), zoom(), 0, vh());
-  b = native_set(17, 1);
+  b = native_set(17, 101);
   native_set(15, (native_us() - t0) // 1000)
-sharpen(k:I) =
+sharpen(code:I) =
   t0 = native_us();
-  a = scene_at(fw(), fh(), 1, (k - 1) * tile_rows(), tile_rows());
-  b = native_set(17, k < tiles() ? true -> k + 1 | false -> 0);
+  stage = code // 100; k = code % 100; sc = stage_sc(stage); rows = band_rows(stage);
+  a = scene_at(fw() // sc, fh() // sc, sc, (k - 1) * rows, rows);
+  b = native_set(17, k < bands(stage) ? true -> code + 1 | false -> (stage < 2 ? true -> 201 | false -> 0));
   native_set(15, (native_us() - t0) // 1000)
 
 # ------------------------------------------------------------------------------ entries

@@ -114,7 +114,7 @@ function pump() {
   if (n < 256) return;
   enter('ui_audio', n, WORDS - n);
   if (stopped) return;
-  const words = new BigInt64Array(app.memory.buffer, x.frame.value + 4194304 + 8 * (WORDS - n), n);
+  const words = new BigInt64Array(app.memory.buffer, x.frame.value + 16777216 + 8 * (WORDS - n), n);
   const buf = audio.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
   for (let i = 0; i < n; i++) ch[i] = Number(words[i] >> 1n) / 32768;
   const src = audio.createBufferSource(); src.buffer = buf; src.connect(audio.destination); src.start(playAt);
