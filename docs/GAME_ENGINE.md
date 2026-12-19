@@ -183,7 +183,7 @@ moves the sun.
 - **Light outdoors.** A face whose middle lies outside the room's box is outdoors: it gets the sun
   (its direction and strength, with shadows) and no stove, window or room-corner darkening; indoor
   faces get the stove and the window, whose light now follows the sun (bright when it stands in the
-  south). Walls and trunks (boxes up to 10 m) cast the sun's shadows; small boxes cast all shadows.
+  south). The sun's shadows come from the sun shadow map (see below); small boxes cast all shadows.
 - **Keeping it fast.** One face record per face (a polygon's face word is the record + 262144 x its
   tile), tiles of 1.5 m outdoors and none at all on a face no box can shade, boxes outside the view
   left out before anything else, and through the doorway only what the doorway shows (`portal` in
@@ -232,6 +232,106 @@ box's half sizes still bound the whole cylinder.
   by arithmetic. A box that lies wholly on the other side of the walls is now dropped before its
   faces are made, unless the doorway shows it (`through`). Node, per frame: about 2.4 ms indoors
   (3.0 before) and about 8.9 ms outdoors (8.5).
+
+## Cone shadows and varied trees
+
+Perry asked for richer shadows and trees that are not all the same.
+
+- **Tapered round shapes.** `round` now also holds a taper: `+ 16 × taper` narrows the top end by
+  taper/64 of its radius, and 64 makes a cone to a point. A tapered side is a trapezoid face (a
+  `poly` inside its rectangle), leaning by the apothem so the sides meet at the tip. It reaches a
+  hair past its neighbours, so no crack shows. Arc 4 (8 sides) and arc 5 (6 sides) are cheaper
+  whole shapes for crowns and far trees. A cone has no top end.
+- **True shadows for round shapes.** The GPU box table has 10 words per box: the shape and the
+  material kind follow the turn. For a round box, `gcyl` cuts the light's segment to the slab of
+  the shape's length, then tests the point nearest the axis against the radius at that height.
+  This needs no square roots and no sampling, so round trunks cast round shadows and cones cast
+  cone shadows.
+- **Foliage.** Material kind 4 is hatched like kind 0, but its shadow lets light through in flecks,
+  which the place where the ray meets the crown decides. Kind 5 is far scenery: it casts no shadow
+  and takes none.
+- **Trees.** `procrastinate.cabin.tree(t)` gives each tree a kind from where it stands:
+  - a spruce: tall and narrow, with five overlapping cones to near the ground;
+  - a pine: a long red-brown trunk and a flat, uneven crown high up;
+  - a young fir: short and dense.
+  Each tier varies in width, turn and offset. There are now 18 trees, and the forest's edge is two
+  rows of spruces of different heights, which replace the flat walls.
+- **Cost.** In node: 3.2 ms per frame indoors, about 4.5 ms looking at the trees, and about 12.5 ms
+  looking at the cabin from outside, where the tiles of its walls dominate. The shadow lists are
+  built again when the sun moves, which now takes about 0.2 s. SwiftShader draws a view full of
+  trees in 346 ms against 308 ms before.
+
+## The sun shadow map
+
+Perry saw shadows cut off and flicker at their ends, and asked for a dynamic shadow map with soft
+edges. Nothing is baked: the map is drawn again from the current sun and the current objects.
+
+- **Why they were cut.** The sun's shadow test followed the light only 10 m from each point, so a
+  long morning or evening shadow stopped short, and a tree's shadow could end in a hard line.
+- **The map.** `sun_map` (render.axc) looks along the sun from far away. Its square covers every
+  caster (walls, trunks, crowns, logs) seen from the sun, plus a margin, in 320 x 320 texels
+  (about 10 cm each near the cabin). Each texel holds how far towards the sun the nearest blocker
+  lies, in 1024 steps between the nearest and furthest caster, three texels to a buffer word
+  (34,150 words). Each caster's own shape fills it: boxes by their slabs, round shapes by the
+  nearest point to the axis, cones by their taper, crowns with holes like their flecks.
+- **When it is drawn.** With the shadow lists, whenever the sun or the objects change (a task moves
+  the clock, a log is moved). That takes about 0.3 s in node; every other frame reuses it.
+- **Soft edges.** `gsunlit` reads the map on the GPU: 5 taps find how far away the blocker is, then
+  9 taps on a circle whose size grows with that distance give the share of sun. A shadow is sharp
+  at a trunk's foot and fades out towards its end, as a real sun's does, and the hatching turns the
+  share into fewer strokes instead of a hard step.
+- **Exact.** The map is whole numbers like everything else, so the GPU and the CPU draw the same
+  colours (gpu-check: equal at every probe, morning, afternoon, indoors, at the chopping block).
+- **Cost.** In node: about 3.4 ms indoors, 7 ms looking at the trees and 12-14 ms looking at the
+  cabin from outside. SwiftShader draws the tree view in 438 ms against 346 ms before.
+- **Shadows are hatching, not grey.** (Perry, 12-19.) The wash and the colour see the light as if
+  no sun shadow fell; only the hatching sees the shadow. In the sun's shadow the sky's light is
+  weaker too (up to almost two thirds, as strong as the sun is), so shadows show as dense
+  crosshatching even on a weak-sun day. The forest's edge (kind 5) now casts into the map as well.
+- **Trees, second pass.** Every tier is a cone to a point, and each is narrower than the one below
+  where they meet (`shrink`), so each tier's skirt shows like a branch layer. The pines' crowns
+  are narrow and pointed instead of flat, which read as mushrooms.
+
+## Animation
+
+Perry asked for things to move to where an action leaves them instead of jumping there: the tree
+falls, the split pieces fly off the block.
+
+- **The rule.** An action still sets its end state at once (the game's rules never wait). For a
+  moment after it, the game draws what the action moved on its way there: state words 68 (what
+  moves), 69 (since, ms) and 70 (its detail). While something moves, every frame is drawn.
+- **Leaning boxes.** `round` takes `+ 2048 x tilt`: after its yaw, the box's up axis leans towards
+  its own x axis by tilt (4096ths of a turn). `axes(b)` gives the three axes, and faces, bounds and
+  the sun map's ray tests all use them. A leaning box is never a shadow-list caster.
+- **Moving boxes.** `gpu_scene` takes them apart from the still ones (`movers`). They are drawn
+  like the rest but change neither the box lists nor the map's key, so the shadow map is not
+  built again while they move. `move_stamp` draws them into the sun's map on top: it keeps the
+  words they cover (at most `undo_words()`), puts them back on the next frame and draws them at
+  their new places. A felled tree lying on the ground stays a moving box, so it costs nothing to
+  rebuild either.
+- **The moves.**
+  - The tree falls about its foot in 2.3 s: slowly at first, faster and faster, with a small
+    bounce where it lands on its branches (`fall_angle`, `leant`).
+  - The trunk falls apart into rounds that drop.
+  - The piece in your arms swings onto the block.
+  - A split round's two halves (or a half's two quarters) start as the piece and fly to where
+    they land, turning over in the air.
+- **Cost.** In node, about 2 ms more per frame while something moves; nothing while it lies still.
+- **Contact, so nothing floats.** (Perry: "the tree should not float, check collisions
+  accurately".) `axiom.game.render` has an exact contact test for shapes: `touch(a, b)` (bounds
+  first, then points on each surface (`surface`) tested inside the other (`holds_point`)), with
+  `bounds` and `lowest`. Boxes, cylinders, cones and leaning shapes all work.
+  - When a tree is felled, the game predicts its fall before it plays it (`rest_angle`): it leans
+    the tree about the hinge on top of the stump in steps of 1/64 turn, then halves the step down
+    to 1/1024, until the tree touches the ground or anything standing near (other trees, stumps,
+    the cabin, the forest's edge). Past a quarter turn the butt stays on the stump and the top
+    goes on down, so a pine with a high crown lies sloping to the ground instead of floating.
+  - Of a cone of branches only its stiff core (two fifths of its width) stops things, as the
+    outer branches bend.
+  - The woodcutter fells the tree the way it leans (its `fall`) unless something is in the way
+    before it lies down; then they pick the way with the most room (`aim_fall`; state word 72).
+    The rounds lie along that way.
+  - The prediction takes 15-60 ms in node, once, when the tree is felled.
 
 ## Platform additions
 

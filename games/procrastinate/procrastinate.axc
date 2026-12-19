@@ -1,8 +1,8 @@
-gfx => axiom.game.render#eb9dc71fba5df139 @AppState >AppState >Frame
+gfx => axiom.game.render#37474d69309bc51e @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#f9a8c4e834ca5466
+cabin => procrastinate.cabin#199dd2b717708be6
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#6bde90e56a290e48
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -43,7 +43,9 @@ focal() = 230
 # 36..48 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
 # up + 1 (0 none), 62 its trunk (1 lying, 2 cut into rounds), 63 rounds left there, 64 in the arms
 # (0 nothing, 1 a round, 2 a half), 65 on the chopping block (same), 66 halves and 67 quarters
-# lying beside the block.
+# lying beside the block; animation: 68 what moves (0 nothing, 1 the pine falls, 2 the trunk falls
+# apart into rounds, 3 a piece goes onto the block, 4 a piece splits), 69 since (ms), 70 its detail;
+# 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall).
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -106,11 +108,11 @@ do(what:I, b:I) =
 # Fell a pine (40 minutes); one at a time: the last one has to be cut up and carried off first.
 fell(k:I) =
   st(61) > 0 ? true -> say(12) | false -> (fits(40) ? false -> say(5) | true -> (
-    a = spend(40); c = put(60, st(60) + pow2(k)); d = put(61, k + 1); e = put(62, 1); say(10)))
+    a = spend(40); c = put(60, st(60) + pow2(k)); d = put(61, k + 1); e = put(62, 1); af = aim_fall(k); r = put(71, af // 8); r2 = put(72, af % 8); g = start(1, 0); say(10)))
 pow2(k:I) = fold(1, 0..k, (a, i) -> i < k ? true -> a * 2 | false -> a)
 felled(k:I) = st(60) // pow2(k) % 2 == 1
 # Cut the trunk into four rounds (30 minutes).
-buck() = fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(62, 2); d = put(63, 4); say(11))
+buck() = fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(62, 2); d = put(63, 4); g = start(2, 0); say(11))
 arms_full() = st(5) > 0 or st(64) > 0
 # Pick up a round (3 minutes); the last one taken clears the place.
 take_round() =
@@ -122,9 +124,10 @@ take_round() =
 # a round into two halves, a half into two quarters.
 at_block() =
   st(64) > 0 ? true -> (st(65) > 0 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
-      a = spend(2); c = put(65, st(64)); d = put(64, 0); native_set(6, 1)))) | false -> (
+      a = spend(2); c = put(65, st(64)); d = put(64, 0); g = start(3, 0); native_set(6, 1)))) | false -> (
     st(65) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (
-      a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2); d = put(65, 0); say(11)))
+      a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2);
+      g = start(4, st(65) + 16 * (st(65) == 1 ? true -> st(66) | false -> st(67))); d = put(65, 0); say(11)))
     | false -> say(12))
 take_half() =
   arms_full() ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(66, st(66) - 1); d = put(64, 2); say(8)))
@@ -153,8 +156,8 @@ spots_now() =
   [{what: 8 + 0 * i, x: b.x, y: b.y, z: b.z, r: 260} | i <- 0..2, book_loc(i) == 0, b <- [cabin.book_start(book_place(i))]] ++
   (st(9) == 0 ? true -> [{what: 5, x: cabin.tin_box().x, y: cabin.tin_box().y, z: cabin.tin_box().z, r: 220}] | false -> []) ++
   [{what: 9, x: t.x, y: 1300, z: t.z, r: 600} | k <- 0..len(cabin.trees()) - 1, t <- [cabin.trees()[k as N]], not felled(k)] ++
-  (st(61) > 0 ? true -> (t = cabin.trees()[(st(61) - 1) as N];
-     st(62) == 1 ? true -> [(b = cabin.trunk(t); {what: 10, x: b.x, y: b.y, z: b.z, r: 1000})]
+  (st(61) > 0 ? true -> (t = cut_tree();
+     st(62) == 1 ? true -> [(b = leant(st(61) - 1, st(72), st(71))[0]; {what: 10, x: b.x, y: b.y, z: b.z, r: 1000})]
      | false -> (st(63) > 0 ? true -> [(b = cabin.round_at(t, st(63) - 1); {what: 11, x: b.x, y: b.y, z: b.z, r: 450})] | false -> []))
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
@@ -260,17 +263,113 @@ held_logs(x:I, z:I, yaw:I) =
     hx: 200, hy: 90, hz: 90, yaw: yaw + 1024 + 120 * i, mat: 16, ink: 6, round: 11} | i <- 0..st(5) - 1]
 # A round or a half carried in front of you.
 held_piece(x:I, z:I, yaw:I) =
-  ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw); p = st(64);
+  p = st(64);
   n = p > 0 ? true -> 1 | false -> 0;
-  [{x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p} | i <- 0..n - 1]
+  [held_box(x, z, yaw, p) | i <- 0..n - 1]
+held_box(x:I, z:I, yaw:I, p:I) =
+  ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
+  {x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p}
 # The pines (standing, or a stump), the one being cut up, the chopping block's pieces.
 woodlot() =
   ts = cabin.trees();
-  [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.pine(t.x, t.z, t.s))] ++
-  (st(61) > 0 ? true -> (t = ts[(st(61) - 1) as N];
-     st(62) == 1 ? true -> [cabin.trunk(t)] | false -> [cabin.round_at(t, i) | i <- 0..st(63) - 1]) | false -> []) ++
-  (st(65) > 0 ? true -> [cabin.on_block(st(65))] | false -> []) ++
-  [cabin.half_at(k) | k <- 0..m.imin(st(66), 8) - 1] ++ [cabin.quarter_at(k) | k <- 0..m.imin(st(67), 16) - 1]
+  [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.tree(t))] ++
+  (st(61) > 0 and st(62) == 2 and not moving(2) ? true -> (t = cut_tree(); [cabin.round_at(t, i) | i <- 0..st(63) - 1]) | false -> []) ++
+  (st(65) > 0 and not moving(3) ? true -> [cabin.on_block(st(65))] | false -> []) ++
+  [cabin.half_at(k) | k <- 0..m.imin(st(66) - flying(1), 8) - 1] ++ [cabin.quarter_at(k) | k <- 0..m.imin(st(67) - flying(2), 16) - 1]
+# ------------------------------------------------------------------------------ animation
+# Things do not jump to where an action leaves them: they move there. The action sets the end
+# state at once (as before); for a moment after it, the things it moved are drawn on their way,
+# as moving boxes (the renderer draws their shadows into the sun's map on top of the still ones).
+now_ms() = native_us() // 1000
+start(kind:I, detail:I) = (a = put(68, kind); b = put(69, now_ms()); put(70, detail))
+lasts(kind:I) = kind ? 1 -> 2300 | 2 -> 700 | 3 -> 450 | _ -> 750
+# How far along the animation is (0..1024), and whether this one is on its way.
+anim_at() = m.clamp((now_ms() - st(69)) * 1024 // lasts(st(68)), 0, 1024)
+moving(kind:I) = st(68) == kind and now_ms() - st(69) < lasts(kind)
+# Pieces from the split still in the air: halves (1) or quarters (2), while the count is the one
+# the split left.
+flying(piece:I) = moving(4) and st(70) % 16 == piece and st(70) // 16 == (piece == 1 ? true -> st(66) | false -> st(67)) ? true -> 2 | false -> 0
+# Eases in and out (0..1024).
+smooth(p:I) = p * p // 1024 * (3072 - 2 * p) // 1024
+mix(a:I, b:I, p:I) = a + (b - a) * p // 1024
+hop(h:I, p:I) = 4 * h * p // 1024 * (1024 - p) // 1024
+# A tree leant over by ang (4096ths) about a pivot slid along its fall and lifted: each box keeps
+# its place in the tree and leans with it.
+leant(k:I, dir:I, ang:I) =
+  t = cabin.trees()[k as N];
+  fx = cabin.fall_dx(dir); fz = cabin.fall_dz(dir);
+  fy = fx ? 1 -> 0 | _ -> (fx == 0 - 1 ? true -> 2048 | false -> (fz == 1 ? true -> 3072 | false -> 1024));
+  c = m.cos(ang); sn = m.sin(ang);
+  bs = cabin.tree(t);
+  # the hinge: the cut's front edge, on top of the stump
+  hr = bs[0].hx; hy = 300;
+  [(f = (b.x - t.x) * fx + (b.z - t.z) * fz - hr; q = (b.z - t.z) * fx - (b.x - t.x) * fz; yr = b.y - hy;
+    f2 = (f * c + yr * sn) // 16384; y2 = (yr * c - f * sn) // 16384;
+    {x: t.x + (hr + f2) * fx - q * fz, y: hy + y2, z: t.z + (hr + f2) * fz + q * fx, hx: b.hx, hy: b.hy, hz: b.hz, yaw: fy,
+     mat: b.mat, ink: b.ink, round: b.round % 2048 + 2048 * ((ang % 4096 + 4096) % 4096)})
+   | b <- bs]
+# The felled pine as it is drawn and cut up: where it stands, falling the way it was felled.
+cut_tree() = (t = cabin.trees()[(st(61) - 1) as N]; {x: t.x, z: t.z, s: t.s, fall: st(72)})
+# How the tree is felled: the way it is meant to fall (its fall) when that is clear, else the way
+# with the most room, as a woodcutter would choose. Answers the way + 8 * where it rests.
+aim_fall(k:I) =
+  t = cabin.trees()[k as N];
+  cand = near_things(k);
+  r0 = rest_angle(k, t.fall, cand);
+  r0 >= 900 ? true -> t.fall + 8 * r0 | false -> (
+    fold(t.fall + 8 * r0, [d | d <- 0..3, d != t.fall], (best, d) -> (r = rest_angle(k, d, cand); r > best // 8 ? true -> d + 8 * r | false -> best)))
+# What a falling tree could meet: what stands within its reach (not its own stump, not the ground,
+# which is tested on its own), with its bounds.
+near_things(k:I) =
+  t = cabin.trees()[k as N];
+  ts = cabin.trees();
+  reach = 8500;
+  [{b: stiff(b0), bb: gfx.bounds(stiff(b0))} | b0 <- cabin.room() ++ cabin.outside() ++ [o | j <- 0..len(ts) - 1, j != k, tj <- [ts[j as N]], o <- (felled(j) ? true -> [cabin.stump(tj)] | false -> cabin.tree(tj))],
+          b0.hx < 10000, m.iabs(b0.x - t.x) < reach + b0.hx + b0.hz, m.iabs(b0.z - t.z) < reach + b0.hx + b0.hz]
+# What of a shape stops things: all of a box, a log or a trunk; of a cone of branches only its
+# stiff core (two fifths of its width), as the outer branches give way and bend.
+stiff(b:{x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}) =
+  b.round % 2048 // 16 >= 64 ? true -> {x: b.x, y: b.y, z: b.z, hx: b.hx * 2 // 5, hy: b.hy, hz: b.hz * 2 // 5, yaw: b.yaw, mat: b.mat, ink: b.ink, round: b.round} | false -> b
+# Where the tree felled towards dir comes to rest (4096ths of a turn from standing): the first lean
+# at which it touches the ground or anything near, found in steps of 64 and then halved down to 4,
+# so it never floats.
+# Things its crown already touches while it stands do not stop it.
+rest_angle(k:I, dir:I, cand:Seq[{b:{x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}, bb:Seq[I]}]) =
+  up = [stiff(b) | b <- leant(k, dir, 0)];
+  clear = [c | c <- cand, fold(true, up, (ok, a) -> ok and not gfx.touch(a, c.b))];
+  # (past a quarter turn the butt stays on the stump and the top goes on down to the ground)
+  first = fold(1536, 0..23, (f, i) -> f < 1536 ? true -> f | false -> (blocked(k, dir, 64 * i + 64, clear) ? true -> 64 * i + 64 | false -> 1536));
+  fold(first, 0..3, (hi, r) -> (mid = hi - (r ? 0 -> 32 | 1 -> 16 | 2 -> 8 | _ -> 4); blocked(k, dir, mid, clear) ? true -> mid | false -> hi))
+# Whether the tree leant by ang meets the ground or one of the things in its way (only those whose
+# bounds meet the tree's are looked at closely).
+blocked(k:I, dir:I, ang:I, others:Seq[{b:{x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}, bb:Seq[I]}]) =
+  bs = [stiff(b) | b <- leant(k, dir, ang)];
+  ub = fold([999999999, 0 - 999999999, 999999999, 0 - 999999999, 999999999, 0 - 999999999], bs, (u, a) -> (q = gfx.bounds(a);
+         [m.imin(u[0], q[0]), m.imax(u[1], q[1]), m.imin(u[2], q[2]), m.imax(u[3], q[3]), m.imin(u[4], q[4]), m.imax(u[5], q[5])]));
+  hot = [o.b | o <- others, o.bb[0] <= ub[1] and ub[0] <= o.bb[1] and o.bb[2] <= ub[3] and ub[2] <= o.bb[3] and o.bb[4] <= ub[5] and ub[4] <= o.bb[5]];
+  fold(false, bs, (h, a) -> h or gfx.lowest(a) < 0 - 30 or fold(false, hot, (h2, b) -> h2 or gfx.touch(a, b)))
+# The fall: slow at first, faster and faster, to where it rests, with a small bounce there.
+fall_angle(p:I, rest:I) = p < 820 ? true -> rest * p // 820 * p // 820 | false -> rest - 60 * m.sin((p - 820) * 2048 // 204) // 16384
+# Everything that moves this frame, and the felled pine lying where it fell.
+movers(x:I, z:I, yaw:I) =
+  ts = cabin.trees();
+  p = anim_at();
+  (st(61) > 0 and st(62) == 1 ? true -> (
+     moving(1) ? true -> leant(st(61) - 1, st(72), fall_angle(p, st(71))) | false -> leant(st(61) - 1, st(72), st(71))) | false -> []) ++
+  (st(61) > 0 and st(62) == 2 and moving(2) ? true -> (t = cut_tree();
+     [(b = cabin.round_at(t, i); q = m.clamp(p * 3 // 2 - 120 * i, 0, 1024);
+       {x: b.x, y: b.y + 200 * (1024 - q) // 1024 * (1024 - q) // 1024 + hop(60, q), z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: b.mat, ink: b.ink, round: b.round})
+      | i <- 0..st(63) - 1]) | false -> []) ++
+  (st(65) > 0 and moving(3) ? true -> (e = cabin.on_block(st(65)); hp = held_box(x, z, yaw, st(65)); q = smooth(p);
+     [{x: mix(hp.x, e.x, q), y: mix(hp.y, e.y, q) + hop(250, q), z: mix(hp.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(hp.yaw, e.yaw, q), mat: e.mat, ink: e.ink, round: e.round}])
+   | false -> []) ++
+  (flying(st(70) % 16) > 0 ? true -> (
+     pc = st(70) % 16; n = st(70) // 16; o = cabin.on_block(pc); q = smooth(p);
+     [(e = pc == 1 ? true -> cabin.half_at(k) | false -> cabin.quarter_at(k);
+       y0 = pc == 1 ? true -> o.yaw + 2048 * (k - n + 2) | false -> o.yaw + 1024 * (n - 1 - k);
+       {x: mix(o.x, e.x, q), y: mix(o.y, e.y, q) + hop(450, q), z: mix(o.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(y0, e.yaw, q),
+        mat: e.mat, ink: e.ink, round: e.round + 2048 * ((3072 + 1024 * q // 1024) % 4096)})
+      | k <- n - 2..n - 1]) | false -> [])
 scene(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
@@ -330,7 +429,7 @@ scene_at(w:I, h:I, sc:I, ty:I, th:I) =
   x = native_get(0); z = native_get(1); yaw = native_get(2); pitch = native_get(3);
   tg = aim_g(x, z, yaw, pitch);
   cam = {x: x, y: cabin.eye(), z: z, yaw: yaw, pitch: pitch, f: focal() * fw() // vw() // sc};
-  faces = gfx.render(w, h, sc, focal(), ty, th, tb(), cam, scene(x, z, yaw), mats_now(), lighting(), sources());
+  faces = gfx.render(w, h, sc, focal(), ty, th, tb(), cam, scene(x, z, yaw) ++ movers(x, z, yaw), mats_now(), lighting(), sources());
   dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
   s = subtitle();
   st(11) == 1 ? true -> draw_note() | false -> 0
@@ -345,7 +444,7 @@ gpu_draw() =
   tg = aim_g(x, z, yaw, pitch);
   cam = {x: x, y: cabin.eye(), z: z, yaw: yaw, pitch: pitch, f: focal() * fw() // vw()};
   lt = lighting();
-  sc = gfx.gpu_scene(fw(), fh(), tb(), gpu_at(), cam, scene(x, z, yaw), mats_now(), lt, window_now(), sources(), [0 - 2500, 2500, 0, 2600, 0 - 2000, 2000], [0 - 2150, 0 - 1250, 0, 2000, 0 - 2075], sky(), focal() * 2, m.clamp(native_get(19), 1, fw()));
+  sc = gfx.gpu_scene(fw(), fh(), tb(), gpu_at(), cam, scene(x, z, yaw), mats_now(), lt, window_now(), sources(), [0 - 2500, 2500, 0, 2600, 0 - 2000, 2000], [0 - 2150, 0 - 1250, 0, 2000, 0 - 2075], sky(), focal() * 2, m.clamp(native_get(19), 1, fw()), movers(x, z, yaw));
   s = native_set(28, sc);
   ok = overlay_key();
   ok >= 0 and ok == native_get(30) ? true -> 0 | false -> (
@@ -387,6 +486,7 @@ ui_frame() =
   ov = st(11);
   b = ov == 0 ? true -> movement(dt) | false -> 0;
   c = bloom_step(dt) > 0 ? true -> native_set(6, 1) | false -> 0;
+  mv = st(68) > 0 ? true -> (q = native_set(6, 1); now - st(69) >= lasts(st(68)) ? true -> put(68, 0) | false -> 0) | false -> 0;
   d = st(15) > 0 and now - st(15) > 3500 ? true -> (e = put(15, 0); native_set(6, 1)) | false -> 0;
   f = ov == 2 and now - st(12) > 4000 ? true -> (g = put(11, 0); native_set(6, 1)) | false -> 0;
   here = colour_here(native_get(0), native_get(1));

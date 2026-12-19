@@ -36,10 +36,13 @@ export materials() : Seq[Mat] =
    {tone: 560, r: 92, g: 80, b: 74, kind: 0, angle: 0},          # 24 roof shingles
    {tone: 300, r: 60, g: 70, b: 84, kind: 0, angle: 900},        # 25 window glass from outside
    {tone: 520, r: 96, g: 72, b: 52, kind: 0, angle: 1024},       # 26 bark
-   {tone: 480, r: 58, g: 92, b: 60, kind: 0, angle: 1300},       # 27 pine needles
+   {tone: 480, r: 58, g: 92, b: 60, kind: 4, angle: 1300},       # 27 spruce needles (foliage: light comes through)
    {tone: 720, r: 128, g: 140, b: 86, kind: 0, angle: 600},      # 28 ground: grass and earth
    {tone: 760, r: 150, g: 146, b: 138, kind: 0, angle: 200},     # 29 stone
-   {tone: 260, r: 40, g: 62, b: 46, kind: 0, angle: 1024}]       # 30 the forest's edge
+   {tone: 260, r: 40, g: 62, b: 46, kind: 5, angle: 1024},       # 30 the forest's edge (kind 5: casts no shadow)
+   {tone: 380, r: 42, g: 74, b: 52, kind: 4, angle: 1500},       # 31 fir needles, dark
+   {tone: 560, r: 92, g: 116, b: 64, kind: 4, angle: 1100},      # 32 pine needles, light
+   {tone: 600, r: 128, g: 80, b: 54, kind: 0, angle: 1024}]      # 33 pine bark, red-brown
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -93,11 +96,13 @@ export room() : Seq[Box] =
 # door faces south; the ground lies 3 cm below the cabin's floor.
 export outside() : Seq[Box] =
   [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0, round: 0}] ++                 # the ground, 3 cm below the floor
-  # the forest's edge: dark pines all round, in stands of different heights
-  [{x: 6480 * i - 12960, y: hy, z: 15600 * sd, hx: 3240, hy: hy, hz: 600, yaw: 0, mat: 30, ink: 0, round: 0}
-   | sd <- [0 - 1, 1], i <- 0..4, hy <- [2000 + (i * 7 + sd * 3 + 9) % 5 * 380]] ++
-  [{x: 15600 * sd, y: hy, z: 6000 * i - 12000, hx: 600, hy: hy, hz: 3000, yaw: 0, mat: 30, ink: 0, round: 0}
-   | sd <- [0 - 1, 1], i <- 0..4, hy <- [2100 + (i * 3 + sd * 5 + 9) % 5 * 360]] ++
+  # the forest's edge: two rows of dark spruces all round, each its own height and width
+  [{x: side < 2 ? true -> a | false -> b2, y: hy, z: side < 2 ? true -> b2 | false -> a, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
+   | side <- 0..3, row <- 0..1, i <- 0..9,
+     hv <- [(side * 389 + row * 211 + i * 157) * 7 % 1000],
+     a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
+     b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
+     r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]] ++
   # the window seen from outside
   [{x: 900, y: 1440, z: -2153, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 25, ink: 0, round: 0},
    {x: 900, y: 1440, z: -2160, hx: 16, hy: 390, hz: 4, yaw: 0, mat: 22, ink: 0, round: 0},
@@ -109,25 +114,46 @@ export outside() : Seq[Box] =
   [{x: 3150, y: 110 + 220 * i, z: -500 + 230 * j - 115 * (3 - i), hx: 400, hy: 110, hz: 110, yaw: 0, mat: 16, ink: 8, round: 9} | i <- 0..2, j <- 0..3 - i] ++
   [{x: 4700, y: 230, z: -1900, hx: 260, hy: 230, hz: 260, yaw: 300, mat: 16, ink: 10, round: 1}] ++
   [{x: -1700 + 160 * (i % 2) - 80, y: 15, z: -2700 - 650 * i, hx: 280, hy: 15, hz: 220, yaw: 200 * i, mat: 29, ink: 6, round: 0} | i <- 0..5]
-# A pine: where it stands, its size (1024ths of the usual) and the way it falls when cut (0 east,
-# 1 west, 2 north, 3 south: always away from the cabin). The game draws the standing ones.
+# A tree: where it stands, its size (1024ths of the usual) and the way it falls when cut (0 east,
+# 1 west, 2 north, 3 south: always away from the cabin). The game draws the standing ones; its
+# kind (spruce, pine or young fir) and the rest of its looks follow from where it stands.
 Tree = {x:I, z:I, s:I, fall:I}
 size(x:I) = x < 0 ? true -> 0 - x | false -> x
 export trees() : Seq[Tree] =
   [{x: -7000, z: 6000, s: 1100, fall: 1}, {x: -9800, z: 1200, s: 1000, fall: 2}, {x: -8200, z: -5200, s: 1200, fall: 3}, {x: -3600, z: -9400, s: 900, fall: 1},
    {x: 4200, z: -8800, s: 1100, fall: 0}, {x: 8800, z: -4200, s: 1000, fall: 3}, {x: 9300, z: 2600, s: 1200, fall: 2}, {x: 6400, z: 7600, s: 900, fall: 0},
-   {x: 900, z: 9800, s: 1000, fall: 1}, {x: -11800, z: -10400, s: 1200, fall: 2}, {x: 11800, z: -11200, s: 1100, fall: 2}, {x: 11600, z: 10800, s: 1000, fall: 3}]
-# A pine, s in 1024ths of the usual size: a trunk and three tiers of needles, each turned a little.
-export pine(x:I, z:I, s:I) : Seq[Box] =
-  [{x: x, y: 2400 * s // 1024, z: z, hx: 170 * s // 1024, hy: 2400 * s // 1024, hz: 170 * s // 1024, yaw: size(x) % 500, mat: 26, ink: 10, round: 1}] ++
-  [{x: x, y: (1900 + 1000 * k) * s // 1024, z: z, hx: (1400 - 380 * k) * s // 1024, hy: 450 * s // 1024, hz: (1400 - 380 * k) * s // 1024,
-    yaw: size(x + z + 700 * k) % 1024, mat: 27, ink: 12, round: 0} | k <- 0..2]
+   {x: 900, z: 9800, s: 1000, fall: 1}, {x: -11800, z: -10400, s: 1200, fall: 2}, {x: 11800, z: -11200, s: 1100, fall: 2}, {x: 11600, z: 10800, s: 1000, fall: 3},
+   {x: -5600, z: -11800, s: 950, fall: 1}, {x: 7600, z: -10200, s: 1150, fall: 0}, {x: -12000, z: 5400, s: 1050, fall: 2}, {x: 12600, z: -2600, s: 900, fall: 3},
+   {x: -3800, z: 12000, s: 1000, fall: 1}, {x: 4400, z: 12400, s: 1100, fall: 0}]
+# A tree's looks, from where it stands: its kind (0 spruce, 1 pine, 2 young fir) and a number that
+# varies the rest (each tier's width and turn).
+export kind_of(t:Tree) : I = (size(t.x * 7 + t.z * 13) // 100) % 3
+look(t:Tree, k:I) : I = (size(t.x * 31 + t.z * 17 + k * 977) // 10) % 1000
+# A standing tree: a round trunk that narrows a little, and tiers of needles as cones to a point
+# that overlap, each a little different, so the outline is jagged like real branches. Spruces are
+# tall and narrow with six tiers to near the ground, pines have a long bare red trunk and a narrow
+# pointed crown up high, young firs are short and dense.
+export tree(t:Tree) : Seq[Box] =
+  kd = kind_of(t); s = t.s * (kd == 2 ? true -> 760 | false -> 1024) // 1024;
+  th = (kd ? 0 -> 4800 | 1 -> 6000 | _ -> 3400) * s // 1024;
+  tr = (kd ? 0 -> 170 | 1 -> 200 | _ -> 150) * s // 1024;
+  tiers = kd ? 0 -> 6 | 1 -> 4 | _ -> 4;
+  th2 = kd == 2 ? true -> th * 3 // 4 | false -> th;
+  [{x: t.x, y: th2 // 2, z: t.z, hx: tr, hy: th2 // 2, hz: tr, yaw: size(t.x) % 500, mat: kd == 1 ? true -> 33 | false -> 26, ink: 10, round: 1 + 16 * 20}] ++
+  [{x: t.x + (look(t, k) % 7 - 3) * (kd == 1 ? true -> 40 | false -> 12), y: y0, z: t.z + (look(t, k) // 7 % 7 - 3) * (kd == 1 ? true -> 40 | false -> 12), hx: r, hy: hh, hz: r, yaw: look(t, k) * 4,
+    mat: kd ? 0 -> 27 | 1 -> 32 | _ -> 31, ink: k == 0 ? true -> 10 | false -> 0, round: 4 + 16 * 64}
+   | k <- 0..tiers - 1,
+     r <- [(kd ? 0 -> 1650 | 1 -> 1150 | _ -> 1400) * s // 1024 * shrink(k) // 1024 * (900 + look(t, k) % 200) // 1000],
+     hh <- [(kd ? 0 -> 1000 | 1 -> 760 | _ -> 820) * s // 1024],
+     y0 <- [(kd ? 0 -> 650 + 520 * k | 1 -> 3700 + 440 * k | _ -> 380 + 430 * k) * s // 1024 + hh]]
+# Each tier is narrower than the one below where they meet, so every tier's skirt shows.
+shrink(k:I) : I = k ? 0 -> 1024 | 1 -> 740 | 2 -> 540 | 3 -> 390 | 4 -> 285 | _ -> 205
 
 # Woodcutting. A felled pine leaves a stump; its trunk lies on the ground the way it fell, until it
 # is cut into four rounds lying in a row where it lay. A round on the chopping block splits into two
 # halves, a half into two quarters: only quarters fit in the stove.
-fall_dx(f:I) = f ? 0 -> 1 | 1 -> 0 - 1 | _ -> 0
-fall_dz(f:I) = f ? 2 -> 1 | 3 -> 0 - 1 | _ -> 0
+export fall_dx(f:I) : I = f ? 0 -> 1 | 1 -> 0 - 1 | _ -> 0
+export fall_dz(f:I) : I = f ? 2 -> 1 | 3 -> 0 - 1 | _ -> 0
 export stump(t:Tree) : Box = {x: t.x, y: 150, z: t.z, hx: 200 * t.s // 1024, hy: 150, hz: 200 * t.s // 1024, yaw: size(t.x) % 500, mat: 26, ink: 10, round: 1}
 export trunk(t:Tree) : Box =
   l = 2300 * t.s // 1024; r = 170 * t.s // 1024; d = l + 300;
