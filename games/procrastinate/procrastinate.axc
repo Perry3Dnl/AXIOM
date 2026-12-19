@@ -602,10 +602,15 @@ touch_pad(on:B) =
 hoop(cx:I, cy:I, r:I, th:I, col:I) =
   ri = r - th;
   fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy);
-    m.iabs(dy) >= ri ? true -> native_fill(cx - ox, cy + dy, 2 * ox + 1, 1, col) | false -> (
+    m.iabs(dy) >= ri ? true -> clipfill(cx - ox, cy + dy, 2 * ox + 1, 1, col) | false -> (
       ix = m.sqrt_floor(ri * ri - dy * dy);
-      a = native_fill(cx - ox, cy + dy, ox - ix, 1, col); native_fill(cx + ix + 1, cy + dy, ox - ix, 1, col))))
-disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); native_fill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
+      a = clipfill(cx - ox, cy + dy, ox - ix, 1, col); clipfill(cx + ix + 1, cy + dy, ox - ix, 1, col))))
+# The frame refuses a rectangle that does not fit, and a thumb can start near the edge:
+# clip every control rectangle to the frame.
+clipfill(x:I, y:I, w:I, h:I, col:I) =
+  x0 = m.imax(x, 0); y0 = m.imax(y, 0); x1 = m.imin(x + w, fw()); y1 = m.imin(y + h, fh());
+  x1 > x0 and y1 > y0 ? true -> native_fill(x0, y0, x1 - x0, y1 - y0, col) | false -> 0
+disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); clipfill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
 
 # ------------------------------------------------------------------------------ entries
 ui_init() =
