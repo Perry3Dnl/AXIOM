@@ -2,9 +2,9 @@ gfx => axiom.game.render#f914ba3cce0cc5d5 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#f60b082cc6d32b27
+cabin => procrastinate.cabin#14ba895251d8a0e1
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#68503d994333e136
+words => procrastinate.words#6bde90e56a290e48
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -40,7 +40,10 @@ focal() = 230
 # 12 overlay since (ms), 13/14 spoken line (category, number), 15 spoken since (ms, 0 none),
 # 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table), 22 days the books waited,
 # 23 target (what), 24 target book, 25..27 wind/fire/rain sound levels, 28..35 sound state,
-# 36..45 lines heard per category.
+# 36..48 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
+# up + 1 (0 none), 62 its trunk (1 lying, 2 cut into rounds), 63 rounds left there, 64 in the arms
+# (0 nothing, 1 a round, 2 a half), 65 on the chopping block (same), 66 halves and 67 quarters
+# lying beside the block.
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -53,7 +56,7 @@ book_place(i:I) = days.book_place(st(16), i)
 
 new_game(seed:I) =
   a = fold(0, 0..511, (z, i) -> put(i, 0));
-  b = put(0, 1); c = put(8, 9); d = put(16, seed % 2147483647 + 1);
+  b = put(0, 1); c = put(8, 6); d = put(16, seed % 2147483647 + 1);
   e = native_set(0, cabin.start().x); f = native_set(1, cabin.start().z);
   g = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); h = native_set(3, 3940);
   k = put(11, 2); l = put(12, native_us() // 1000);
@@ -85,17 +88,50 @@ do(what:I, b:I) =
     1 -> (a = put(11, 1); native_set(6, 1)) |
     2 -> (k = pocket_book(); k < 0 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (
            a = spend(10); c = put(2 + k, 2 + shelved()); say(2)))) |
-    3 -> (st(5) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(6, st(6) + st(5)); d = put(5, 0); native_set(6, 1)))
+    3 -> (st(64) > 0 ? true -> say(12) | false -> (st(5) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(6, st(6) + st(5)); d = put(5, 0); native_set(6, 1)))
            | false -> (st(6) > 0 and st(7) == 0 ? true -> (fits(15) ? false -> say(5) | true -> (a = spend(15); c = put(7, 1); say(3)))
-           | false -> (st(7) == 1 ? true -> say(0) | false -> say(6)))) |
-    4 -> (st(5) >= 3 ? true -> say(1) | false -> (st(8) < 1 ? true -> say(6) | false -> (fits(3) ? false -> say(5) | true -> (
-           a = spend(3); c = put(5, st(5) + 1); d = put(8, st(8) - 1); native_set(6, 1))))) |
+           | false -> (st(7) == 1 ? true -> say(0) | false -> say(6))))) |
+    4 -> (st(64) > 0 ? true -> say(12) | false -> (st(5) > 0 ? true -> (fits(1) ? false -> say(5) | true -> (
+           a = spend(1); c = put(8, m.imin(st(8) + st(5), 12)); d = put(5, 0); native_set(6, 1)))
+         | false -> (st(8) < 1 ? true -> say(6) | false -> (fits(3) ? false -> say(5) | true -> (
+           a = spend(3); c = put(5, 1); d = put(8, st(8) - 1); native_set(6, 1)))))) |
     5 -> (st(9) == 0 ? true -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(9, 1); say(8))) | false -> say(0)) |
     6 -> (st(9) == 1 and st(10) == 0 ? true -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(9, 2); d = put(10, 1); say(4)))
            | false -> say(0)) |
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
+    9 -> fell(b) | 10 -> buck() | 11 -> take_round() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# ------------------------------------------------------------------------------ woodcutting
+# Fell a pine (40 minutes); one at a time: the last one has to be cut up and carried off first.
+fell(k:I) =
+  st(61) > 0 ? true -> say(12) | false -> (fits(40) ? false -> say(5) | true -> (
+    a = spend(40); c = put(60, st(60) + pow2(k)); d = put(61, k + 1); e = put(62, 1); say(10)))
+pow2(k:I) = fold(1, 0..k, (a, i) -> i < k ? true -> a * 2 | false -> a)
+felled(k:I) = st(60) // pow2(k) % 2 == 1
+# Cut the trunk into four rounds (30 minutes).
+buck() = fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(62, 2); d = put(63, 4); say(11))
+arms_full() = st(5) > 0 or st(64) > 0
+# Pick up a round (3 minutes); the last one taken clears the place.
+take_round() =
+  arms_full() ? true -> say(1) | false -> (fits(3) ? false -> say(5) | true -> (
+    a = spend(3); c = put(63, st(63) - 1); d = put(64, 1);
+    e = st(63) == 0 ? true -> (f = put(61, 0); put(62, 0)) | false -> 0;
+    say(8)))
+# At the chopping block: put down what you carry (2 minutes), or split what lies on it (5 minutes):
+# a round into two halves, a half into two quarters.
+at_block() =
+  st(64) > 0 ? true -> (st(65) > 0 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
+      a = spend(2); c = put(65, st(64)); d = put(64, 0); native_set(6, 1)))) | false -> (
+    st(65) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (
+      a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2); d = put(65, 0); say(11)))
+    | false -> say(12))
+take_half() =
+  arms_full() ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(66, st(66) - 1); d = put(64, 2); say(8)))
+# Quarters: as many as the arms hold (three), 2 minutes.
+take_quarters() =
+  n = m.imin(st(67), 3 - st(5));
+  st(64) > 0 or n < 1 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(5, st(5) + n); d = put(67, st(67) - n); say(8)))
 # Going to bed ends the day. No dinner, or no fire in winter, and the night is the last one.
 sleep() =
   day = st(0);
@@ -105,7 +141,6 @@ sleep() =
       a = put(0, day + 1); b = put(1, 0); c = put(7, 0); d = put(6, 0); e = put(10, 0);
       f = put(9, st(9) == 2 ? true -> 0 | false -> st(9));
       g = put(22, st(22) + late);
-      h = put(8, st(8) + (st(8) < 3 ? true -> 3 | false -> 0));
       i = native_set(0, cabin.start().x); j = native_set(1, cabin.start().z);
       k = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); l = native_set(3, 3940);
       n = put(11, 2); o = put(12, native_us() // 1000);
@@ -116,7 +151,16 @@ sleep() =
 spots_now() =
   cabin.spots() ++
   [{what: 8 + 0 * i, x: b.x, y: b.y, z: b.z, r: 260} | i <- 0..2, book_loc(i) == 0, b <- [cabin.book_start(book_place(i))]] ++
-  (st(9) == 0 ? true -> [{what: 5, x: cabin.tin_box().x, y: cabin.tin_box().y, z: cabin.tin_box().z, r: 220}] | false -> [])
+  (st(9) == 0 ? true -> [{what: 5, x: cabin.tin_box().x, y: cabin.tin_box().y, z: cabin.tin_box().z, r: 220}] | false -> []) ++
+  [{what: 9, x: t.x, y: 1300, z: t.z, r: 600} | k <- 0..len(cabin.trees()) - 1, t <- [cabin.trees()[k as N]], not felled(k)] ++
+  (st(61) > 0 ? true -> (t = cabin.trees()[(st(61) - 1) as N];
+     st(62) == 1 ? true -> [(b = cabin.trunk(t); {what: 10, x: b.x, y: b.y, z: b.z, r: 1000})]
+     | false -> (st(63) > 0 ? true -> [(b = cabin.round_at(t, st(63) - 1); {what: 11, x: b.x, y: b.y, z: b.z, r: 450})] | false -> []))
+   | false -> []) ++
+  [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
+  (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
+  (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
+tree_at(x:I, z:I) = fold(0, 0..len(cabin.trees()) - 1, (a, k) -> (t = cabin.trees()[k as N]; t.x == x and t.z == z ? true -> k | false -> a))
 book_at(x:I, z:I) = fold(0, 0..2, (a, i) -> (b = cabin.book_start(book_place(i)); book_loc(i) == 0 and b.x == x and b.z == z ? true -> i | false -> a))
 aim_g(px:I, pz:I, yaw:I, pitch:I) =
   ey = cabin.eye();
@@ -128,7 +172,7 @@ aim_g(px:I, pz:I, yaw:I, pitch:I) =
     perp2 = d2 - along * along;
     along > 0 and along < cabin.reach() and perp2 <= s.r * s.r and along + 2 * s.r < b.along ? true -> {what: s.what, along: along + 2 * s.r, x: s.x, z: s.z} | false -> b));
   a = put(23, best.what);
-  put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> 0)
+  put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> (best.what == 9 ? true -> tree_at(best.x, best.z) | false -> 0))
 
 # ------------------------------------------------------------------------------ moving
 free(x:I, z:I) = cabin.walkable(x, z)
@@ -214,6 +258,19 @@ held_logs(x:I, z:I, yaw:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
   [{x: x + (si * 420 + co * 170) // 16384, y: ey - 430 + 100 * i, z: z + (co * 420 - si * 170) // 16384,
     hx: 200, hy: 45, hz: 45, yaw: yaw + 1024 + 120 * i, mat: 16, ink: 6} | i <- 0..st(5) - 1]
+# A round or a half carried in front of you.
+held_piece(x:I, z:I, yaw:I) =
+  ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw); p = st(64);
+  n = p > 0 ? true -> 1 | false -> 0;
+  [{x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: p == 1 ? true -> 170 | false -> 85, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8} | i <- 0..n - 1]
+# The pines (standing, or a stump), the one being cut up, the chopping block's pieces.
+woodlot() =
+  ts = cabin.trees();
+  [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.pine(t.x, t.z, t.s))] ++
+  (st(61) > 0 ? true -> (t = ts[(st(61) - 1) as N];
+     st(62) == 1 ? true -> [cabin.trunk(t)] | false -> [cabin.round_at(t, i) | i <- 0..st(63) - 1]) | false -> []) ++
+  (st(65) > 0 ? true -> [cabin.on_block(st(65))] | false -> []) ++
+  [cabin.half_at(k) | k <- 0..m.imin(st(66), 8) - 1] ++ [cabin.quarter_at(k) | k <- 0..m.imin(st(67), 16) - 1]
 scene(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
@@ -221,10 +278,11 @@ scene(x:I, z:I, yaw:I) =
   pb = pocket_book();
   ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
+           (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []);
   cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
-  cabin.woodbox_logs(st(8)) ++ held_logs(x, z, yaw) ++ ghosts
+  cabin.woodbox_logs(st(8)) ++ held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++ woodlot() ++ ghosts
 
 # ------------------------------------------------------------------------------ drawing
 ink_col() = 4281610290
@@ -247,6 +305,7 @@ note_lines() =
    ""] ++
   [check(st(10) == 1) ++ "eat dinner"] ++
   [check(st(7) == 1) ++ (winter(day) ? true -> "keep the fire going" | false -> "light the stove")] ++
+  (st(8) < 4 ? true -> [check(false) ++ "split firewood"] | false -> []) ++
   (n < 3 or late > 0 ? true -> [check(n == 3) ++ "put the books back" ++ (late > 0 ? true -> " (" ++ enc(Dec, late + 1) ++ " days)" | false -> "")] | false -> []) ++
   ["", "then sleep."]
 draw_note() =

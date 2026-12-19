@@ -191,6 +191,28 @@ moves the sun.
   task moves the clock). Node, per frame: 3.8 ms indoors, about 8.5 ms outdoors. The app buffer
   grew to 196,608 words (`words=196608` in the page).
 
+## Woodcutting
+
+Perry asked for firewood as a chain of actions, not as tasks on the note: fell a tree, cut it into
+logs, and split each log on the chopping block twice. Only the quarter pieces fit in the stove.
+
+- **Felling** (40 minutes). Each of the twelve pines can be felled once. It falls a set way and
+  leaves a stump; its trunk lies on the ground. Only one trunk lies at a time: cut it up and carry
+  it off before felling the next.
+- **Cutting into rounds** (30 minutes). The trunk becomes four rounds lying in a row where it lay.
+  Picking one up takes 3 minutes, and the arms hold one round or one half at a time.
+- **Splitting** at the chopping block. Putting the piece on the block takes 2 minutes, and a split
+  takes 5. A round splits into two halves and a half into two quarters, which fall beside the
+  block. Carry a half back to the block to split it again.
+- **Firewood.** Quarters are picked up three at a time. They go into the stove, or into the
+  woodbox (it holds 12). The stove and the woodbox refuse rounds and halves. The woodbox starts
+  with 6 pieces and is no longer refilled overnight, so wood has to be made.
+- The game draws the pines, stumps, trunk, rounds and pieces itself (`woodlot()`; they change
+  with play), from `procrastinate.cabin` positions (`stump`, `trunk`, `round_at`, `on_block`,
+  `half_at`, `quarter_at`). The state lives in app words 60-67. The validation program checks that
+  no tree falls onto the cabin, and that every tree, round, the block and both wood piles can be
+  walked up to.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

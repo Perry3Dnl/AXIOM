@@ -1,7 +1,7 @@
 t => axiom.test#fffa9012b3381fdb >Out
-cabin => procrastinate.cabin#f60b082cc6d32b27
+cabin => procrastinate.cabin#14ba895251d8a0e1
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#68503d994333e136
+words => procrastinate.words#6bde90e56a290e48
 # The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
 # words are checked here, in EXONOMS, every time anything changes.
 
@@ -52,6 +52,12 @@ standing() = [b | b <- cabin.outside(), b.mat != 28, b.mat != 27]
 path_south(x0:I, z0:I, z1:I) = len([k | k <- 0..(z0 - z1) // 100, not cabin.walkable(x0, z0 - 100 * k)]) < 1
 # A tree too close to the cabin (within 1.5 m of its walls).
 crowds(tr) = tr.x > 0 - 4150 and tr.x < 4150 and tr.z > 0 - 3650 and tr.z < 3650
+# Somewhere within 700 mm of (x, z) can be stood on.
+near_walk(x:I, z:I) = len([1 | a <- 0..14, b <- 0..14, cabin.walkable(x + 100 * a - 700, z + 100 * b - 700)]) > 0
+# A felled trunk that would land on the cabin (or its 1 m margin).
+on_cabin(tr) = b = cabin.trunk(tr); b.x + b.hx > 0 - 3650 and b.x - b.hx < 3650 and b.z + b.hz > 0 - 3150 and b.z - b.hz < 3150
+wood_spots() = [{x: tr.x, z: tr.z} | tr <- cabin.trees()] ++ [{x: r.x, z: r.z} | tr <- cabin.trees(), i <- 0..3, r <- [cabin.round_at(tr, i)]] ++
+  [{x: p.x, z: p.z} | p <- [cabin.block(), cabin.halves_spot(), cabin.quarters_spot()]]
 items() = [cabin.book_start(i) | i <- 0..2] ++ [cabin.note_box(), cabin.tin_box()]
 deck(seed:I, year:I, s:I) = [days.card(seed, year * 16 + s * 4 + j + 1) | j <- 0..3]
 distinct4(xs:Seq[I]) = len([i | i <- 0..3, j <- 0..3, i < j, xs[i] == xs[j]]) < 1
@@ -90,6 +96,8 @@ main =
     t.is_true("the door leads out and down the stepping stones", path_south(0 - 1700, 0 - 1500, 0 - 9000)),
     t.is_true("the clearing goes round the cabin", path_south(0 - 4000, 4000, 0 - 4000) and path_south(4000, 4000, 0 - 4000)),
     t.eq_int("no tree crowds the cabin", len([tr | tr <- cabin.trees(), crowds(tr)]), 0),
+    t.eq_int("no tree falls onto the cabin", len([tr | tr <- cabin.trees(), on_cabin(tr)]), 0),
+    t.eq_int("every tree, round, the block and the wood piles can be walked up to", len([w | w <- wood_spots(), not near_walk(w.x, w.z)]), 0),
     t.is_false("indoors is indoors", cabin.indoors(0 - 1700, 0 - 2600)),
     t.is_true("and the room is indoors", cabin.indoors(st.x, st.z))]);
   t.report("procrastinate words", [
