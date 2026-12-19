@@ -1,8 +1,8 @@
-gfx => axiom.game.render#eb9dc71fba5df139 @AppState >AppState >Frame
+gfx => axiom.game.render#9b7ba599d2c97f85 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#f9a8c4e834ca5466
+cabin => procrastinate.cabin#82e5c84e01ccabbc
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#6bde90e56a290e48
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -266,7 +266,7 @@ held_piece(x:I, z:I, yaw:I) =
 # The pines (standing, or a stump), the one being cut up, the chopping block's pieces.
 woodlot() =
   ts = cabin.trees();
-  [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.pine(t.x, t.z, t.s))] ++
+  [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.tree(t))] ++
   (st(61) > 0 ? true -> (t = ts[(st(61) - 1) as N];
      st(62) == 1 ? true -> [cabin.trunk(t)] | false -> [cabin.round_at(t, i) | i <- 0..st(63) - 1]) | false -> []) ++
   (st(65) > 0 ? true -> [cabin.on_block(st(65))] | false -> []) ++

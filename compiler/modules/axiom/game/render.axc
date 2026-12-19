@@ -15,8 +15,10 @@ m => axiom.game.math#1abfcf65c1344e79
 Cam = {x:I, y:I, z:I, yaw:I, pitch:I, f:I}
 # The camera's place and turn as cosines and sines (16384ths), worked out once per frame.
 VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
-# round: 0 a box; otherwise arc + 8 * axis, arc 1 a whole cylinder, 2 a half, 3 a quarter, axis 0
-# standing (along y), 1 lying along the box's own x. The box's half sizes bound the whole cylinder.
+# round: 0 a box; otherwise arc + 8 * axis + 16 * taper. arc 1 a whole cylinder (12 sides), 2 a
+# half, 3 a quarter, 4 a whole one with 8 sides, 5 with 6 (cheaper, for crowns and far trees); axis 0 standing (along
+# y), 1 lying along the box's own x; taper narrows the top end by taper 64ths of its radius (64 a
+# cone to a point). The box's half sizes bound the whole cylinder.
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
@@ -28,12 +30,14 @@ Vtx = {x:I, y:I, z:I, u:I, v:I}
 SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:I, ux:I, uy:I, uz:I, vx:I, vy:I, vz:I, ny:I, su:I, sv:I, mat:I, ang:I, hull:I, kind:I, light:I, c0:I, s0:I, c1:I, s1:I, c2:I, s2:I, c3:I, s3:I}
 
 # Material kinds: 0 hatched surface, 1 ink (always charcoal), 2 ghost (white, see-through),
-# 3 glowing (no strokes: window light, fire, paper you can read).
+# 3 glowing (no strokes: window light, fire, paper you can read), 4 foliage (hatched; its shadow
+# lets light through in flecks), 5 hatched but casts no shadow and takes none (far scenery).
 
 # ------------------------------------------------------------------------------ faces of boxes
 # A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
 # A face is a rectangle, or the polygon poly (u, v pairs in mm) inside it. ed says where its ink
-# edges are: 0 all four sides, 1 only across u (the ends of a log's side), 2 none.
+# edges are: 0 all four sides, 1 only across u (the ends of a log's side), 2 none, 3 only at u = 0
+# (a cone's side, which has no top end).
 face(o:Seq[I], u:Seq[I], v:Seq[I], n:Seq[I], su:I, sv:I, mat:I, ang:I, hull:I) =
   rect = [] : Seq[I];
   facep(o, u, v, n, su, sv, mat, ang, hull, rect, 0)
@@ -49,7 +53,7 @@ corner(c:Seq[I], n:Seq[I], hn:I, u:Seq[I], hu:I, v:Seq[I], hv:I) = at(at(at(c, n
 box_faces(b:Box, cam:Cam, e:I, hull:I) = [f | f <- all_faces(b, e, hull), facing(f, cam) == (hull == 0)]
 # Every face of a box or a round box (6 or up to 15), the camera aside.
 all_faces(b:Box, e:I, hull:I) = b.round == 0 ? true -> box_faces6(b, e, hull) | false -> round_faces(b, e, hull)
-nfaces(b:Box) = b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | _ -> 7
+nfaces(b:Box) = (b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | 3 -> 7 | 4 -> 10 | _ -> 8) - (b.round % 8 > 0 and b.round // 16 >= 64 ? true -> 1 | false -> 0)
 # All six faces of a box, the camera aside.
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
@@ -70,29 +74,47 @@ round_faces(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
   co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
   ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
-  lying = b.round // 8 == 1;
+  lying = b.round // 8 % 2 == 1;
   ax = lying ? true -> ex | false -> ey; pa = lying ? true -> ez | false -> ex; qa = lying ? true -> ey | false -> ez;
   h = (lying ? true -> b.hx | false -> b.hy) + e;
   rp = (lying ? true -> b.hz | false -> b.hx) + e; rq = (lying ? true -> b.hy | false -> b.hz) + e;
+  tp = m.clamp(b.round // 16, 0, 64);
+  rp1 = rp * (64 - tp) // 64; rq1 = rq * (64 - tp) // 64;
   arc = b.round % 8;
-  span = arc ? 1 -> 4096 | 2 -> 2048 | _ -> 1024;
-  n = arc ? 1 -> 12 | 2 -> 6 | _ -> 3;
+  span = arc ? 2 -> 2048 | 3 -> 1024 | _ -> 4096;
+  n = arc ? 1 -> 12 | 4 -> 8 | 5 -> 6 | 2 -> 6 | _ -> 3;
+  whole = arc == 1 or arc >= 4;
   arcp = [rim_pt(c, pa, qa, rp, rq, span * i // n) | i <- 0..n];
+  top = [at(rim_pt(c, pa, qa, rp1, rq1, span * i // n), ax, h) | i <- 0..n];
   rect = [] : Seq[I];
-  # the curved side: segment i from angle t0 to t1, along v (the circle's direction at its middle)
-  sides = [facep(at(arcp[i as N], ax, 0 - h), ax, v, nr, 2 * h, m.imax(1, dot3(sub3(arcp[(i + 1) as N], arcp[i as N]), v) // 1024), b.mat, 683, hull, rect, 1)
+  # the curved side: segment i from angle t0 to t1, along v (the circle's direction at its middle);
+  # a tapered side leans in, so it runs along its slant (u) and is a trapezoid inside its rectangle
+  # (measured at the middle of each side, the apothem: a side's middle lies inside the rim)
+  da = (rp - rp1) * m.cos(span // (2 * n)) // 16384;
+  sl = m.imax(1, m.sqrt_floor(4 * h * h + da * da));
+  sides = [(l0 = m.imax(1, dot3(sub3(arcp[(i + 1) as N], arcp[i as N]), v) // 1024); l1 = l0 * (64 - tp) // 64;
+            # (the trapezoid reaches a little past its neighbours, so no crack shows between them)
+            gp = l0 // 40 + 4;
+            tp == 0 ? true -> facep(at(arcp[i as N], ax, 0 - h), ax, v, nr, 2 * h, l0, b.mat, 683, hull, rect, 1) | false ->
+            facep(at(arcp[i as N], ax, 0 - h), [(ax[k as N] * 2 * h - nr[k as N] * da) // sl | k <- 0..2], v,
+                  [(nr[k as N] * 2 * h + ax[k as N] * da) // sl | k <- 0..2], sl, l0, b.mat, 683, hull,
+                  [0, 0 - gp, 0, l0 + gp, sl, (l0 + l1) // 2 + gp, sl, (l0 - l1) // 2 - gp], tp == 64 ? true -> 3 | false -> 1))
            | i <- 0..n - 1, tm <- [span * (2 * i + 1) // (2 * n)],
              v <- [add3(scale3(pa, 0 - m.sin(tm)), scale3(qa, m.cos(tm)))], nr <- [add3(scale3(pa, m.cos(tm)), scale3(qa, m.sin(tm)))]];
   # a half's flat face across the middle; a quarter's two, from the rim to the middle and back
-  flats = arc ? 1 -> [] : Seq[{p:Seq[I], v:Seq[I], n:Seq[I], l:I}] |
-                2 -> [{p: arcp[n as N], v: pa, n: neg(qa), l: 2 * rp}] |
-                _ -> [{p: arcp[n as N], v: neg(qa), n: neg(pa), l: rq}, {p: c, v: pa, n: neg(qa), l: rp}];
+  flats = arc ? 2 -> [{p: arcp[n as N], v: pa, n: neg(qa), l: 2 * rp}] |
+                3 -> [{p: arcp[n as N], v: neg(qa), n: neg(pa), l: rq}, {p: c, v: pa, n: neg(qa), l: rp}] |
+                _ -> [] : Seq[{p:Seq[I], v:Seq[I], n:Seq[I], l:I}];
   flat = [facep(at(fl.p, ax, 0 - h), ax, fl.v, fl.n, 2 * h, fl.l, b.mat, 683, hull, rect, 0) | fl <- flats];
-  ring = arc ? 1 -> [arcp[i as N] | i <- 0..n - 1] | 2 -> arcp | _ -> arcp ++ [c];
+  ring = whole ? true -> [arcp[i as N] | i <- 0..n - 1] | false -> (arc == 2 ? true -> arcp | false -> arcp ++ [c]);
+  tring = whole ? true -> [top[i as N] | i <- 0..n - 1] | false -> ring;
   o = at(at(c, pa, 0 - rp), qa, 0 - rq);
   poly = [x | p <- ring, x <- [dot3(sub3(p, o), pa) // 1024, dot3(sub3(p, o), qa) // 1024]];
-  ends = [facep(at(o, ax, 0 - h), pa, qa, neg(ax), 2 * rp, 2 * rq, b.mat, 1365, hull, poly, 2),
-          facep(at(o, ax, h), pa, qa, ax, 2 * rp, 2 * rq, b.mat, 1365, hull, poly, 2)];
+  tpoly = [x | p <- tring, x <- [dot3(sub3(p, o), pa) // 1024, dot3(sub3(p, o), qa) // 1024]];
+  # a cone to a point has no top end
+  ends = [facep(at(o, ax, 0 - h), pa, qa, neg(ax), 2 * rp, 2 * rq, b.mat, 1365, hull, poly, 2)] ++
+         (tp >= 64 ? true -> [] : Seq[{ox:I, oy:I, oz:I, ux:I, uy:I, uz:I, vx:I, vy:I, vz:I, nx:I, ny:I, nz:I, su:I, sv:I, mat:I, ang:I, hull:I, poly:Seq[I], ed:I}] | false ->
+          [facep(at(o, ax, h), pa, qa, ax, 2 * rp, 2 * rq, b.mat, 1365, hull, tpoly, 2)]);
   sides ++ flat ++ ends
 # The point at angle t (4096ths of a turn) on the rim round c.
 rim_pt(c:Seq[I], pa:Seq[I], qa:Seq[I], rp:I, rq:I, t:I) = at(at(c, pa, rp * m.cos(t) // 16384), qa, rq * m.sin(t) // 16384)
@@ -453,12 +475,13 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            8..11 window light x, y, z, power, 12 sources, 13..28 sources (x, y, z, r) x 4,
 #            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1, 37..39 the sun's reach
 #            (a vector towards the sun, 0 at night)
-#   at + 48  shadow boxes, 8 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), at most 240
-#   then     face records, 40 words each, at most 1000: 0 parameters at, 1 kind, 2 material,
+#   at + 48  shadow boxes, 10 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), round (as in Box),
+#            material kind (4: foliage, whose shadow lets light through in flecks), at most 240
+#   then     face records, 40 words each, at most 1400: 0 parameters at, 1 kind, 2 material,
 #            3 tone, 4..6 r, g, b, 7 face light (ambient), 8 walls, 9..16 hatching directions, 17 su, 18 sv,
 #            19..27 origin and axes U, V, 28..30 normal, 31 own shadow box (-1 none),
 #            32 the face's tile table at (0: none), 33 its tiles, 34 sunlight on it (outdoors),
-#            35 indoors (1/0), 36 ink edges (0 all, 1 across u only, 2 none). A polygon of the scene is one tile of a face: its face word is the
+#            35 indoors (1/0), 36 ink edges (0 all, 1 across u only, 2 none, 3 at u = 0 only). A polygon of the scene is one tile of a face: its face word is the
 #            record's word + 262144 * the tile.
 #   then     box lists, 60000 words in all: per tile of every face of every box the shadow boxes
 #            that can matter to it, as box + 256 (can block the stove) + 512 (can block the window)
@@ -473,7 +496,7 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
 #            and x, y (16ths of a pixel), z, u, v per vertex.
 gpu_boxes() = 240
-gpu_faces() = 1000
+gpu_faces() = 1400
 gpu_lists() = 60000
 gpu_list_max() = 96
 # The scene's polygons end before word at + gpu_span() (the app buffer holds 196,608 words; sound uses its last ones).
@@ -486,7 +509,7 @@ gpu_tile() = 450
 wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i, vals[i as N]))
 # Boxes that cast shadows: hatched ones up to 10 m across. Small ones (under 3 m) shade everything;
 # big ones (walls, trunks) only cast the sun's shadows outdoors.
-caster(b:Box, mats:Seq[Mat]) = mats[b.mat as N].kind == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
+caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4) and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
 small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
 # How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
 sun_reach() = 10
@@ -508,12 +531,12 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) == 5 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
-  bx = sa + 48; fr0 = bx + 8 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); sc0 = l0 + gpu_lists();
+  bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); sc0 = l0 + gpu_lists();
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
               [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
-        wrs(bx + 8 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16])));
+        wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
   ff = cam.f * 4; vc = vcam(cam);
   bbs = [box_aabb(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
   smalls = [small(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
@@ -538,7 +561,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
       f = e.f; sf = pr.sf; mt = mats[sf.mat as N];
       me = e.k < 0 ? true -> 0 - 1 | false -> own[e.k as N];
       sunlit = out_f ? true -> light.sun * m.imax(0, f.nx * light.sx + f.ny * light.sy + f.nz * light.sz) // 1048576 | false -> 0;
-      ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + fbase[e.k as N] + e.j) | false -> 0;
+      ta = (sf.kind == 0 or sf.kind == 4) and e.k >= 0 ? true -> native_load(l0 + 2 + fbase[e.k as N] + e.j) | false -> 0;
       nu = ta > 0 ? true -> native_load(ta) | false -> 1;
       nw = ta > 0 ? true -> native_load(ta + 1) | false -> 1;
       fa = fr0 + 40 * s.n;
@@ -703,8 +726,8 @@ gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
 gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I, ed:I) =
   e = gedist(u, v, su, sv, ed) * 16;
   gclamp((fp * 3 // 2 + fr // 2 - e) * 256 // fr, 0, 220)
-# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none).
-gedist(u:I, v:I, su:I, sv:I, ed:I) = gmin(gmin(u, su - u) + 65536 * (ed // 2), gmin(v, sv - v) + 65536 * gmin(ed, 1))
+# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none, 3 only at u = 0).
+gedist(u:I, v:I, su:I, sv:I, ed:I) = gmin(gmin(u + 65536 * (ed % 3 // 2), su - u + 65536 * (ed // 2)), gmin(v, sv - v) + 65536 * gmin(ed, 1))
 # Does a box (half sizes hx, hy, hz) lie across a segment? The segment's start l and step v are in
 # the box's own axes. 1 or 0. A separating-axis test with no division: the segment's midpoint and
 # half length (both doubled, so they stay whole) against the box's three axes and the three cross
@@ -719,18 +742,37 @@ gsep(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
         grelu(gabs(mz * sx - mx * sz) - hz * ax - hx * az) +
         grelu(gabs(mx * sy - my * sx) - hx * ay - hy * ax);
   1 - gmin(sep, 1)
+# Does the box (or round box rd) lie across the segment from l along v (in its own axes)? 1 or 0.
+gblock(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I, rd:I, lf:I) =
+  rd == 0 ? true -> gsep(lx, ly, lz, vx, vy, vz, 2 * hx, 2 * hy, 2 * hz) | false -> (
+    rd // 8 % 2 == 1 ? true -> gcyl(lx, ly, lz, vx, vy, vz, hx, hz, rd // 16, lf) | false -> gcyl(ly, lx, lz, vy, vx, vz, hy, hx, rd // 16, lf))
+# A round box across a segment: a along its axis (half length ha), b and c across it (radius r,
+# narrowing by tp 64ths towards +a). The segment (l + t v, t from 1/40 to 39/40, in 1024ths) is cut
+# to the slab |a| <= ha; within it the point nearest the axis decides. Foliage (lf = 1) lets light
+# through in flecks, by where on the crown the ray meets it.
+gcyl(la:I, lb:I, lc:I, va:I, vb:I, vc:I, ha:I, r:I, tp:I, lf:I) =
+  d = va ? 0 -> 1 | q -> q;
+  tlo = (0 - ha - la) * 1024 // d; thi = (ha - la) * 1024 // d;
+  lo = gmax(26, gmin(tlo, thi)); hi = gmin(998, gmax(tlo, thi));
+  dd = (vb * vb + vc * vc) // 1024 + 1;
+  tc = gclamp(0 - (lb * vb + lc * vc) // dd, lo, hi);
+  qa = la + va * tc // 1024; qb = gmin(gabs(lb + vb * tc // 1024), r + 1); qc = gmin(gabs(lc + vc * tc // 1024), r + 1);
+  rr = r - r * tp // 64 * gclamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
+  fleck = lf * ((gabs(qa) // 150 * 7 + qb // 150 * 13 + qc // 150 * 5) % 7 // 5);
+  inside = lo <= hi ? true -> (qb * qb + qc * qc <= rr * rr ? true -> 1 | false -> 0) | false -> 0;
+  inside * (1 - fleck)
 # One box of the face's list (its words at b, entry e) for the point p: ao (0..255 within 320 mm,
 # nothing inside it) + 1024 * (blocks the stove at s) + 2048 * (blocks the window at w). The box's
 # words are read once and the point is turned into its axes once.
 gbox(b:I, e:I, px:I, py:I, pz:I, sx:I, sy:I, sz:I, wx:I, wy:I, wz:I, ux:I, uy:I, uz:I) =
-  co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5);
+  co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5); rd = gld(b + 8); lf = gld(b + 9) // 4;
   dx = px - gld(b); dz = pz - gld(b + 2);
   lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
   s1 = e // 256 % 2 == 1 ? true -> (ex = sx - px; ez = sz - pz;
-          gsep(lx, ly, lz, (ex * co - ez * si) // 1024, sy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
+          gblock(lx, ly, lz, (ex * co - ez * si) // 1024, sy - py, (ex * si + ez * co) // 1024, hx, hy, hz, rd, lf)) | false -> 0;
   s2 = e // 512 % 2 == 1 ? true -> (ex = wx - px; ez = wz - pz;
-          gsep(lx, ly, lz, (ex * co - ez * si) // 1024, wy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
-  s3 = e // 2048 == 1 ? true -> gsep(lx, ly, lz, (ux * co - uz * si) // 1024, uy, (ux * si + uz * co) // 1024, 2 * hx, 2 * hy, 2 * hz) | false -> 0;
+          gblock(lx, ly, lz, (ex * co - ez * si) // 1024, wy - py, (ex * si + ez * co) // 1024, hx, hy, hz, rd, lf)) | false -> 0;
+  s3 = e // 2048 == 1 ? true -> gblock(lx, ly, lz, (ux * co - uz * si) // 1024, uy, (ux * si + uz * co) // 1024, hx, hy, hz, rd, lf) | false -> 0;
   d = gmax(gmax(gabs(lx) - hx, gabs(ly) - hy), gabs(lz) - hz);
   ao = e // 1024 % 2 == 1 ? true -> grelu(320 - gmax(d, 0)) * (1 - gmin(grelu(0 - d), 1)) * 4 // 5 | false -> 0;
   ao + 1024 * s1 + 2048 * s2 + 4096 * s3
@@ -743,7 +785,7 @@ glight_pass(pa:I, fa:I, tl:I, px:I, py:I, pz:I) =
   ux = gld(pa + 37); uy = gld(pa + 38); uz = gld(pa + 39);
   fold(0, 0..nb - 1, (acc, i) -> (
     e = gld(la + i);
-    r = gbox(ba + 8 * (e % 256), e, px, py, pz, sx, sy, sz, wx, wy, wz, ux, uy, uz);
+    r = gbox(ba + 10 * (e % 256), e, px, py, pz, sx, sy, sz, wx, wy, wz, ux, uy, uz);
     a0 = acc % 1024; f1 = acc // 1024 % 2; f2 = acc // 2048 % 2; f3 = acc // 4096;
     gmin(a0 + r % 1024, 1023) + 1024 * gmax(f1, r // 1024 % 2) + 2048 * gmax(f2, r // 2048 % 2) + 4096 * gmax(f3, r // 4096)))
 # The room's own corners: near a wall, the floor or the ceiling that this face is not on.

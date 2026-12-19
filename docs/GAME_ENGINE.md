@@ -233,6 +233,34 @@ box's half sizes still bound the whole cylinder.
   faces are made, unless the doorway shows it (`through`). Node, per frame: about 2.4 ms indoors
   (3.0 before) and about 8.9 ms outdoors (8.5).
 
+## Cone shadows and varied trees
+
+Perry asked for richer shadows and trees that are not all the same.
+
+- **Tapered round shapes.** `round` now also holds a taper: `+ 16 × taper` narrows the top end by
+  taper/64 of its radius, and 64 makes a cone to a point. A tapered side is a trapezoid face (a
+  `poly` inside its rectangle), leaning by the apothem so the sides meet at the tip. It reaches a
+  hair past its neighbours, so no crack shows. Arc 4 (8 sides) and arc 5 (6 sides) are cheaper
+  whole shapes for crowns and far trees. A cone has no top end.
+- **True shadows for round shapes.** The GPU box table has 10 words per box: the shape and the
+  material kind follow the turn. For a round box, `gcyl` cuts the light's segment to the slab of
+  the shape's length, then tests the point nearest the axis against the radius at that height.
+  This needs no square roots and no sampling, so round trunks cast round shadows and cones cast
+  cone shadows.
+- **Foliage.** Material kind 4 is hatched like kind 0, but its shadow lets light through in flecks,
+  which the place where the ray meets the crown decides. Kind 5 is far scenery: it casts no shadow
+  and takes none.
+- **Trees.** `procrastinate.cabin.tree(t)` gives each tree a kind from where it stands:
+  - a spruce: tall and narrow, with five overlapping cones to near the ground;
+  - a pine: a long red-brown trunk and a flat, uneven crown high up;
+  - a young fir: short and dense.
+  Each tier varies in width, turn and offset. There are now 18 trees, and the forest's edge is two
+  rows of spruces of different heights, which replace the flat walls.
+- **Cost.** In node: 3.2 ms per frame indoors, about 4.5 ms looking at the trees, and about 12.5 ms
+  looking at the cabin from outside, where the tiles of its walls dominate. The shadow lists are
+  built again when the sun moves, which now takes about 0.2 s. SwiftShader draws a view full of
+  trees in 346 ms against 308 ms before.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

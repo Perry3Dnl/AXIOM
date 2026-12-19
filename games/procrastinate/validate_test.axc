@@ -1,5 +1,5 @@
 t => axiom.test#fffa9012b3381fdb >Out
-cabin => procrastinate.cabin#f9a8c4e834ca5466
+cabin => procrastinate.cabin#82e5c84e01ccabbc
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#6bde90e56a290e48
 # The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
@@ -47,7 +47,7 @@ blocked(a, b, all) =
 furniture() = [b | b <- cabin.room(), b.hx < 2400, b.hz < 2000]
 # Outdoors: what must stand on the ground or on something (not the ground itself, not the pines'
 # needles, which hang on their trunks).
-standing() = [b | b <- cabin.outside(), b.mat != 28, b.mat != 27]
+standing() = [b | b <- cabin.outside(), b.mat != 28, b.mat != 27, b.mat != 31, b.mat != 32]
 # Points every 100 mm from (x0, z) to (x0, z1) going south, all walkable.
 path_south(x0:I, z0:I, z1:I) = len([k | k <- 0..(z0 - z1) // 100, not cabin.walkable(x0, z0 - 100 * k)]) < 1
 # A tree too close to the cabin (within 1.5 m of its walls).
