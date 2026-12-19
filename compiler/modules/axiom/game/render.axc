@@ -515,6 +515,8 @@ gpu_tile() = 450
 wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i, vals[i as N]))
 # Boxes that cast shadows: hatched ones up to 10 m across. Small ones (under 3 m) shade everything;
 # big ones (walls, trunks) only cast the sun's shadows outdoors.
+# What the sun's shadow map holds: the casters, and far scenery too (which casts but takes none).
+map_caster(b:Box, mats:Seq[Mat]) = caster(b, mats) or (mats[b.mat as N].kind == 5 and b.hx <= 5000 and b.hy <= 8000 and b.hz <= 5000)
 caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4) and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
 small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
 # How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
@@ -552,7 +554,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ sv ++ room, (hk, x) -> mixk(hk, x));
   fresh = native_load(l0) != key + 1;
   lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
-  smap = fresh ? true -> sun_map(m0, [boxes[c as N] | c <- casters], mats, light) | false -> 0;
+  smap = fresh ? true -> sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light) | false -> 0;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
   pq = [view(vc, portal[0], portal[2], portal[4], 0, 0), view(vc, portal[1], portal[2], portal[4], 0, 0),
@@ -950,9 +952,17 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900);
   stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
   window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
-  sun = gld(fa + 34) * gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8) // 1024 * (1024 - ao // 2) // 1024;
-  lit = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + sun;
+  sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
+  sun = gld(fa + 34) * sl // 1024 * (1024 - ao // 2) // 1024;
+  # in the sun's shadow the sky's light is weaker too (up to almost two thirds, as strong as the sun is), so
+  # shadows show even on a grey day
+  skyc = (1024 - sl) * gmin(gld(fa + 34) * 3, 640) // 1024;
+  lit = gld(fa + 7) * (1024 - ao) // 1024 * (1024 - skyc) // 1024 + stove + window + sun;
   d = gclamp(1024 - gld(fa + 3) * lit // 1024, 0, 1024);
+  # the wash and the colour see the light as if no sun shadow fell: a shadow is drawn only by denser
+  # hatching, never by a grey tint (Perry's rule)
+  litw = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * (1024 - ao // 2) // 1024;
+  dw = gclamp(1024 - gld(fa + 3) * litw // 1024, 0, 1024);
   fp = gmax(z * 16 // gld(pa + 1), 1); fr = gmax(z * 16 // gld(pa + 2), 1);
   h0 = gtam(tt, u, v, d, fp, fr, fa);
   ed = gld(fa + 36);
@@ -962,10 +972,10 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   blot = gwash(tt, u, v, 260, gld(fa + 2) * 97) - 128;
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
   rim = grelu(40 - gedist(u, v, gld(fa + 17), gld(fa + 18), ed)) * 2;
-  wash = gclamp(d * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
+  wash = gclamp(dw * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
   gr = gmix(pg, 70, wash * 160 // 400); gg = gmix(pg - 3, 68, wash * 160 // 400); gb2 = gmix(pg - 10, 72, wash * 160 // 400);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
-    l2 = gclamp(lit + blot + fine // 2 - rim * 2, 120, 1400);
+    l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);
     l3 = (l2 + l2 // 170 * 170) // 2;
     cr = gld(fa + 4) * l3 // 1024; cg = gld(fa + 5) * l3 // 1024; cb = gld(fa + 6) * l3 // 1024;
     inkc = ink * 150 // 256;

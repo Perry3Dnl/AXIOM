@@ -129,23 +129,25 @@ export trees() : Seq[Tree] =
 # varies the rest (each tier's width and turn).
 export kind_of(t:Tree) : I = (size(t.x * 7 + t.z * 13) // 100) % 3
 look(t:Tree, k:I) : I = (size(t.x * 31 + t.z * 17 + k * 977) // 10) % 1000
-# A standing tree: a round trunk that narrows a little, and tiers of needles as cones that narrow
-# to their tops, each a little different. Spruces are tall and narrow with five tiers to the
-# ground, pines have a long bare red trunk and a flat crown up high, young firs are short and dense.
+# A standing tree: a round trunk that narrows a little, and tiers of needles as cones to a point
+# that overlap, each a little different, so the outline is jagged like real branches. Spruces are
+# tall and narrow with six tiers to near the ground, pines have a long bare red trunk and a narrow
+# pointed crown up high, young firs are short and dense.
 export tree(t:Tree) : Seq[Box] =
   kd = kind_of(t); s = t.s * (kd == 2 ? true -> 760 | false -> 1024) // 1024;
   th = (kd ? 0 -> 4800 | 1 -> 6000 | _ -> 3400) * s // 1024;
   tr = (kd ? 0 -> 170 | 1 -> 200 | _ -> 150) * s // 1024;
-  tiers = kd ? 0 -> 5 | 1 -> 4 | _ -> 4;
+  tiers = kd ? 0 -> 6 | 1 -> 4 | _ -> 4;
   th2 = kd == 2 ? true -> th * 3 // 4 | false -> th;
   [{x: t.x, y: th2 // 2, z: t.z, hx: tr, hy: th2 // 2, hz: tr, yaw: size(t.x) % 500, mat: kd == 1 ? true -> 33 | false -> 26, ink: 10, round: 1 + 16 * 20}] ++
-  [{x: t.x + (look(t, k) % 7 - 3) * (kd == 1 ? true -> 80 | false -> 12), y: y0, z: t.z + (look(t, k) // 7 % 7 - 3) * (kd == 1 ? true -> 80 | false -> 12), hx: r, hy: hh, hz: r, yaw: look(t, k) * 4,
-    mat: kd ? 0 -> 27 | 1 -> 32 | _ -> 31, ink: k == 0 ? true -> 10 | false -> 0, round: 4 + 16 * (k == tiers - 1 ? true -> 64 | false -> tap)}
+  [{x: t.x + (look(t, k) % 7 - 3) * (kd == 1 ? true -> 40 | false -> 12), y: y0, z: t.z + (look(t, k) // 7 % 7 - 3) * (kd == 1 ? true -> 40 | false -> 12), hx: r, hy: hh, hz: r, yaw: look(t, k) * 4,
+    mat: kd ? 0 -> 27 | 1 -> 32 | _ -> 31, ink: k == 0 ? true -> 10 | false -> 0, round: 4 + 16 * 64}
    | k <- 0..tiers - 1,
-     r <- [(kd ? 0 -> 1500 - 260 * k | 1 -> (k ? 0 -> 1500 | 1 -> 1700 | 2 -> 1350 | _ -> 850) | _ -> 1350 - 260 * k) * s // 1024 * (900 + look(t, k) % 200) // 1000],
-     hh <- [(kd ? 0 -> 900 - 60 * k | 1 -> 520 | _ -> 720 - 40 * k) * s // 1024],
-     y0 <- [(kd ? 0 -> 900 + 760 * k | 1 -> 4000 + 620 * k | _ -> 420 + 560 * k) * s // 1024 + hh],
-     tap <- [kd ? 0 -> 50 | 1 -> 34 | _ -> 52]]
+     r <- [(kd ? 0 -> 1650 | 1 -> 1150 | _ -> 1400) * s // 1024 * shrink(k) // 1024 * (900 + look(t, k) % 200) // 1000],
+     hh <- [(kd ? 0 -> 1000 | 1 -> 760 | _ -> 820) * s // 1024],
+     y0 <- [(kd ? 0 -> 650 + 520 * k | 1 -> 3700 + 440 * k | _ -> 380 + 430 * k) * s // 1024 + hh]]
+# Each tier is narrower than the one below where they meet, so every tier's skirt shows.
+shrink(k:I) : I = k ? 0 -> 1024 | 1 -> 740 | 2 -> 540 | 3 -> 390 | 4 -> 285 | _ -> 205
 
 # Woodcutting. A felled pine leaves a stump; its trunk lies on the ground the way it fell, until it
 # is cut into four rounds lying in a row where it lay. A round on the chopping block splits into two

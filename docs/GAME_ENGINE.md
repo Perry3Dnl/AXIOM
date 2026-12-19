@@ -284,6 +284,13 @@ edges. Nothing is baked: the map is drawn again from the current sun and the cur
   colours (gpu-check: equal at every probe, morning, afternoon, indoors, at the chopping block).
 - **Cost.** In node: about 3.4 ms indoors, 7 ms looking at the trees and 12-14 ms looking at the
   cabin from outside. SwiftShader draws the tree view in 438 ms against 346 ms before.
+- **Shadows are hatching, not grey.** (Perry, 12-19.) The wash and the colour see the light as if
+  no sun shadow fell; only the hatching sees the shadow. In the sun's shadow the sky's light is
+  weaker too (up to almost two thirds, as strong as the sun is), so shadows show as dense
+  crosshatching even on a weak-sun day. The forest's edge (kind 5) now casts into the map as well.
+- **Trees, second pass.** Every tier is a cone to a point, and each is narrower than the one below
+  where they meet (`shrink`), so each tier's skirt shows like a branch layer. The pines' crowns
+  are narrow and pointed instead of flat, which read as mushrooms.
 
 ## Platform additions
 

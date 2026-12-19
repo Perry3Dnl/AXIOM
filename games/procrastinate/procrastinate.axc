@@ -1,8 +1,8 @@
-gfx => axiom.game.render#22a104f7a6ee61f4 @AppState >AppState >Frame
+gfx => axiom.game.render#32a2cccf8a297221 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#82e5c84e01ccabbc
+cabin => procrastinate.cabin#c5f59ca2c60432cf
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#6bde90e56a290e48
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
