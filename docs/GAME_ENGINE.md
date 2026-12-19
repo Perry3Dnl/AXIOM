@@ -213,6 +213,26 @@ logs, and split each log on the chopping block twice. Only the quarter pieces fi
   no tree falls onto the cabin, and that every tree, round, the block and both wood piles can be
   walked up to.
 
+## Round shapes
+
+Perry asked why the trees weren't round. Boxes were the only shape, so a box can now be round
+instead: its `round` field is arc + 8 × axis. The arc is 1 for a whole cylinder, 2 for a half and
+3 for a quarter. The axis is 0 for standing (along y) and 1 for lying along the box's own x. The
+box's half sizes still bound the whole cylinder.
+
+- **Faces.** `round_faces` draws the curved side as 12 faces a turn (6 for a half, 3 for a
+  quarter), plus the flat faces of a split piece. The two ends are polygons: a face can now carry
+  `poly`, its corners in (u, v), and an end is never cut into tiles.
+- **Ink.** The curved side inks only its ends (face record word 36: 0 all edges, 1 across u only,
+  2 none), so it reads round and not faceted. The outline is the inverted hull, as for a box.
+- **Shadows** use the round box's bounding box.
+- **In the game:** pine trunks, stumps, the felled trunk, the rounds, halves and quarters, the
+  chopping block, the woodpile and the woodbox's pieces.
+- **Speed.** Round faces need no square roots, and the face table's per-box starts are worked out
+  by arithmetic. A box that lies wholly on the other side of the walls is now dropped before its
+  faces are made, unless the doorway shows it (`through`). Node, per frame: about 2.4 ms indoors
+  (3.0 before) and about 8.9 ms outdoors (8.5).
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

@@ -1,8 +1,8 @@
-gfx => axiom.game.render#f914ba3cce0cc5d5 @AppState >AppState >Frame
+gfx => axiom.game.render#eb9dc71fba5df139 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#14ba895251d8a0e1
+cabin => procrastinate.cabin#f9a8c4e834ca5466
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#6bde90e56a290e48
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -257,12 +257,12 @@ mats_now() =
 held_logs(x:I, z:I, yaw:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
   [{x: x + (si * 420 + co * 170) // 16384, y: ey - 430 + 100 * i, z: z + (co * 420 - si * 170) // 16384,
-    hx: 200, hy: 45, hz: 45, yaw: yaw + 1024 + 120 * i, mat: 16, ink: 6} | i <- 0..st(5) - 1]
+    hx: 200, hy: 90, hz: 90, yaw: yaw + 1024 + 120 * i, mat: 16, ink: 6, round: 11} | i <- 0..st(5) - 1]
 # A round or a half carried in front of you.
 held_piece(x:I, z:I, yaw:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw); p = st(64);
   n = p > 0 ? true -> 1 | false -> 0;
-  [{x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: p == 1 ? true -> 170 | false -> 85, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8} | i <- 0..n - 1]
+  [{x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p} | i <- 0..n - 1]
 # The pines (standing, or a stump), the one being cut up, the chopping block's pieces.
 woodlot() =
   ts = cabin.trees();
@@ -276,10 +276,10 @@ scene(x:I, z:I, yaw:I) =
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
                                   | false -> (book_loc(i) >= 2 ? true -> [cabin.book_slot(i, book_loc(i) - 2)] | false -> []))];
   pb = pocket_book();
-  ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []) ++
+  ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
-           (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0})] | false -> []) ++
-           (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0})] | false -> []);
+           (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
+           (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
   cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++ woodlot() ++ ghosts

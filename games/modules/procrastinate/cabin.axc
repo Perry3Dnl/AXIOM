@@ -2,7 +2,7 @@
 # the origin, y is up, +z is north. Boxes are {centre, half sizes, turn (4096 per turn), material, ink}:
 # ink is the outline thickness in mm (0: no outline). Written by AI; the validation program
 # (games/procrastinate/validate.axc) checks bounds, overlaps, walkability and sightlines.
-Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I}
+Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Rect = {x0:I, z0:I, x1:I, z1:I}
 
@@ -44,71 +44,71 @@ export ghost() : I = 21
 
 # The room and everything in it that never moves.
 export room() : Seq[Box] =
-  [{x: 0, y: -50, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 1, ink: 0},          # floor
-   {x: 0, y: 2650, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 2, ink: 0},         # ceiling
-   {x: 0, y: 1300, z: 2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},      # north wall
-   {x: -2400, y: 1300, z: -2075, hx: 250, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},  # south wall, west of the door
-   {x: 700, y: 1300, z: -2075, hx: 1950, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0},   # south wall, east of the door
-   {x: -1700, y: 2300, z: -2075, hx: 450, hy: 300, hz: 75, yaw: 0, mat: 0, ink: 0},   # over the door
-   {x: -2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0},     # west wall
-   {x: 2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0}] ++   # east wall
-  [{x: 0, y: 2540, z: bz, hx: 2500, hy: 60, hz: 90, yaw: 0, mat: 2, ink: 10} | bz <- [-1200, 0, 1200]] ++
+  [{x: 0, y: -50, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 1, ink: 0, round: 0},          # floor
+   {x: 0, y: 2650, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 2, ink: 0, round: 0},         # ceiling
+   {x: 0, y: 1300, z: 2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},      # north wall
+   {x: -2400, y: 1300, z: -2075, hx: 250, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},  # south wall, west of the door
+   {x: 700, y: 1300, z: -2075, hx: 1950, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},   # south wall, east of the door
+   {x: -1700, y: 2300, z: -2075, hx: 450, hy: 300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},   # over the door
+   {x: -2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0, round: 0},     # west wall
+   {x: 2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0, round: 0}] ++   # east wall
+  [{x: 0, y: 2540, z: bz, hx: 2500, hy: 60, hz: 90, yaw: 0, mat: 2, ink: 10, round: 0} | bz <- [-1200, 0, 1200]] ++
   # bed against the west wall, head to the north
-  [{x: -1950, y: 200, z: 650, hx: 520, hy: 200, hz: 1000, yaw: 0, mat: 3, ink: 14},
-   {x: -1950, y: 460, z: 650, hx: 490, hy: 60, hz: 970, yaw: 0, mat: 4, ink: 10},
-   {x: -1950, y: 532, z: 420, hx: 505, hy: 12, hz: 740, yaw: 0, mat: 5, ink: 10},
-   {x: -1950, y: 565, z: 1440, hx: 320, hy: 45, hz: 150, yaw: 0, mat: 6, ink: 10},
-   {x: -1950, y: 600, z: 1680, hx: 520, hy: 600, hz: 30, yaw: 0, mat: 3, ink: 14}] ++
+  [{x: -1950, y: 200, z: 650, hx: 520, hy: 200, hz: 1000, yaw: 0, mat: 3, ink: 14, round: 0},
+   {x: -1950, y: 460, z: 650, hx: 490, hy: 60, hz: 970, yaw: 0, mat: 4, ink: 10, round: 0},
+   {x: -1950, y: 532, z: 420, hx: 505, hy: 12, hz: 740, yaw: 0, mat: 5, ink: 10, round: 0},
+   {x: -1950, y: 565, z: 1440, hx: 320, hy: 45, hz: 150, yaw: 0, mat: 6, ink: 10, round: 0},
+   {x: -1950, y: 600, z: 1680, hx: 520, hy: 600, hz: 30, yaw: 0, mat: 3, ink: 14, round: 0}] ++
   # table and chair in the middle
-  [{x: 300, y: 740, z: -300, hx: 700, hy: 25, hz: 450, yaw: 0, mat: 7, ink: 12}] ++
-  [{x: 300 + lx, y: 357, z: -300 + lz, hx: 35, hy: 357, hz: 35, yaw: 0, mat: 7, ink: 8} | lx <- [-640, 640], lz <- [-390, 390]] ++
-  [{x: 300, y: 440, z: 500, hx: 220, hy: 20, hz: 220, yaw: 0, mat: 7, ink: 10},
-   {x: 300, y: 820, z: 700, hx: 220, hy: 360, hz: 20, yaw: 0, mat: 7, ink: 10}] ++
-  [{x: 300 + lx, y: 210, z: 500 + lz, hx: 22, hy: 210, hz: 22, yaw: 0, mat: 7, ink: 6} | lx <- [-190, 190], lz <- [-190, 190]] ++
+  [{x: 300, y: 740, z: -300, hx: 700, hy: 25, hz: 450, yaw: 0, mat: 7, ink: 12, round: 0}] ++
+  [{x: 300 + lx, y: 357, z: -300 + lz, hx: 35, hy: 357, hz: 35, yaw: 0, mat: 7, ink: 8, round: 0} | lx <- [-640, 640], lz <- [-390, 390]] ++
+  [{x: 300, y: 440, z: 500, hx: 220, hy: 20, hz: 220, yaw: 0, mat: 7, ink: 10, round: 0},
+   {x: 300, y: 820, z: 700, hx: 220, hy: 360, hz: 20, yaw: 0, mat: 7, ink: 10, round: 0}] ++
+  [{x: 300 + lx, y: 210, z: 500 + lz, hx: 22, hy: 210, hz: 22, yaw: 0, mat: 7, ink: 6, round: 0} | lx <- [-190, 190], lz <- [-190, 190]] ++
   # bookshelf against the north wall; the empty middle shelf is where the three books go
-  [{x: 770, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12},
-   {x: 1830, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12},
-   {x: 1300, y: 900, z: 1990, hx: 550, hy: 900, hz: 10, yaw: 0, mat: 9, ink: 0}] ++
-  [{x: 1300, y: sy, z: 1830, hx: 510, hy: 15, hz: 160, yaw: 0, mat: 9, ink: 8} | sy <- [20, 450, 900, 1350, 1785]] ++
-  [{x: 830 + 64 * i, y: 465 + 115 + i % 3 * 10, z: 1840, hx: 26, hy: 115 + i % 3 * 10, hz: 105, yaw: 0, mat: 23, ink: 6} | i <- 0..9] ++
-  [{x: 1300 + 70 * i, y: 1365 + 105, z: 1840, hx: 28, hy: 105, hz: 100, yaw: 0, mat: 23, ink: 6} | i <- 0..6] ++
+  [{x: 770, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12, round: 0},
+   {x: 1830, y: 900, z: 1830, hx: 20, hy: 900, hz: 170, yaw: 0, mat: 9, ink: 12, round: 0},
+   {x: 1300, y: 900, z: 1990, hx: 550, hy: 900, hz: 10, yaw: 0, mat: 9, ink: 0, round: 0}] ++
+  [{x: 1300, y: sy, z: 1830, hx: 510, hy: 15, hz: 160, yaw: 0, mat: 9, ink: 8, round: 0} | sy <- [20, 450, 900, 1350, 1785]] ++
+  [{x: 830 + 64 * i, y: 465 + 115 + i % 3 * 10, z: 1840, hx: 26, hy: 115 + i % 3 * 10, hz: 105, yaw: 0, mat: 23, ink: 6, round: 0} | i <- 0..9] ++
+  [{x: 1300 + 70 * i, y: 1365 + 105, z: 1840, hx: 28, hy: 105, hz: 100, yaw: 0, mat: 23, ink: 6, round: 0} | i <- 0..6] ++
   # stove on the east wall, with its pipe, and the woodbox beside it
-  [{x: 2150, y: 400, z: -900, hx: 250, hy: 400, hz: 250, yaw: 0, mat: 13, ink: 14},
-   {x: 2150, y: 1700, z: -900, hx: 70, hy: 900, hz: 70, yaw: 0, mat: 13, ink: 10},
-   {x: 2150, y: 230, z: -250, hx: 300, hy: 230, hz: 210, yaw: 0, mat: 16, ink: 12}] ++
+  [{x: 2150, y: 400, z: -900, hx: 250, hy: 400, hz: 250, yaw: 0, mat: 13, ink: 14, round: 0},
+   {x: 2150, y: 1700, z: -900, hx: 70, hy: 900, hz: 70, yaw: 0, mat: 13, ink: 10, round: 0},
+   {x: 2150, y: 230, z: -250, hx: 300, hy: 230, hz: 210, yaw: 0, mat: 16, ink: 12, round: 0}] ++
   # pantry shelf on the south wall
-  [{x: -500, y: 1150, z: -1850, hx: 450, hy: 18, hz: 150, yaw: 0, mat: 9, ink: 8},
-   {x: -880, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6},
-   {x: -120, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6}] ++
+  [{x: -500, y: 1150, z: -1850, hx: 450, hy: 18, hz: 150, yaw: 0, mat: 9, ink: 8, round: 0},
+   {x: -880, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6, round: 0},
+   {x: -120, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6, round: 0}] ++
   # window on the south wall, door, rug
-  [{x: 900, y: 1035, z: -1950, hx: 560, hy: 18, hz: 60, yaw: 0, mat: 9, ink: 8},
-   {x: 900, y: 1440, z: -1995, hx: 500, hy: 390, hz: 6, yaw: 0, mat: 18, ink: 0},
-   {x: 900, y: 1440, z: -1986, hx: 16, hy: 390, hz: 6, yaw: 0, mat: 22, ink: 0},
-   {x: 900, y: 1440, z: -1986, hx: 500, hy: 16, hz: 6, yaw: 0, mat: 22, ink: 0},
-   {x: -2135, y: 1000, z: -1550, hx: 15, hy: 1000, hz: 450, yaw: 0, mat: 20, ink: 10},
-   {x: -2100, y: 1000, z: -1200, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4},
-   {x: 0, y: 4, z: 300, hx: 900, hy: 4, hz: 600, yaw: 0, mat: 19, ink: 0}]
+  [{x: 900, y: 1035, z: -1950, hx: 560, hy: 18, hz: 60, yaw: 0, mat: 9, ink: 8, round: 0},
+   {x: 900, y: 1440, z: -1995, hx: 500, hy: 390, hz: 6, yaw: 0, mat: 18, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -1986, hx: 16, hy: 390, hz: 6, yaw: 0, mat: 22, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -1986, hx: 500, hy: 16, hz: 6, yaw: 0, mat: 22, ink: 0, round: 0},
+   {x: -2135, y: 1000, z: -1550, hx: 15, hy: 1000, hz: 450, yaw: 0, mat: 20, ink: 10, round: 0},
+   {x: -2100, y: 1000, z: -1200, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4, round: 0},
+   {x: 0, y: 4, z: 300, hx: 900, hy: 4, hz: 600, yaw: 0, mat: 19, ink: 0, round: 0}]
 
 # Outdoors: the clearing around the cabin, 30 m across, the forest's edge around it. The cabin's
 # door faces south; the ground lies 3 cm below the cabin's floor.
 export outside() : Seq[Box] =
-  [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0}] ++                 # the ground, 3 cm below the floor
+  [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0, round: 0}] ++                 # the ground, 3 cm below the floor
   # the forest's edge: dark pines all round, in stands of different heights
-  [{x: 6480 * i - 12960, y: hy, z: 15600 * sd, hx: 3240, hy: hy, hz: 600, yaw: 0, mat: 30, ink: 0}
+  [{x: 6480 * i - 12960, y: hy, z: 15600 * sd, hx: 3240, hy: hy, hz: 600, yaw: 0, mat: 30, ink: 0, round: 0}
    | sd <- [0 - 1, 1], i <- 0..4, hy <- [2000 + (i * 7 + sd * 3 + 9) % 5 * 380]] ++
-  [{x: 15600 * sd, y: hy, z: 6000 * i - 12000, hx: 600, hy: hy, hz: 3000, yaw: 0, mat: 30, ink: 0}
+  [{x: 15600 * sd, y: hy, z: 6000 * i - 12000, hx: 600, hy: hy, hz: 3000, yaw: 0, mat: 30, ink: 0, round: 0}
    | sd <- [0 - 1, 1], i <- 0..4, hy <- [2100 + (i * 3 + sd * 5 + 9) % 5 * 360]] ++
   # the window seen from outside
-  [{x: 900, y: 1440, z: -2153, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 25, ink: 0},
-   {x: 900, y: 1440, z: -2160, hx: 16, hy: 390, hz: 4, yaw: 0, mat: 22, ink: 0},
-   {x: 900, y: 1440, z: -2160, hx: 500, hy: 16, hz: 4, yaw: 0, mat: 22, ink: 0}] ++
+  [{x: 900, y: 1440, z: -2153, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 25, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -2160, hx: 16, hy: 390, hz: 4, yaw: 0, mat: 22, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -2160, hx: 500, hy: 16, hz: 4, yaw: 0, mat: 22, ink: 0, round: 0}] ++
   # the roof: boards stepped up to the ridge, overhanging the walls
-  [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10} | k <- 0..5] ++
-  [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8}] ++
+  [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10, round: 0} | k <- 0..5] ++
+  [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8, round: 0}] ++
   # the woodpile against the east wall, a chopping block, stepping stones from the door
-  [{x: 3150, y: 80 + 160 * i, z: -500, hx: 400, hy: 80, hz: 900 - 150 * i, yaw: 0, mat: 16, ink: 8} | i <- 0..3] ++
-  [{x: 4700, y: 230, z: -1900, hx: 260, hy: 230, hz: 260, yaw: 300, mat: 16, ink: 10}] ++
-  [{x: -1700 + 160 * (i % 2) - 80, y: 15, z: -2700 - 650 * i, hx: 280, hy: 15, hz: 220, yaw: 200 * i, mat: 29, ink: 6} | i <- 0..5]
+  [{x: 3150, y: 110 + 220 * i, z: -500 + 230 * j - 115 * (3 - i), hx: 400, hy: 110, hz: 110, yaw: 0, mat: 16, ink: 8, round: 9} | i <- 0..2, j <- 0..3 - i] ++
+  [{x: 4700, y: 230, z: -1900, hx: 260, hy: 230, hz: 260, yaw: 300, mat: 16, ink: 10, round: 1}] ++
+  [{x: -1700 + 160 * (i % 2) - 80, y: 15, z: -2700 - 650 * i, hx: 280, hy: 15, hz: 220, yaw: 200 * i, mat: 29, ink: 6, round: 0} | i <- 0..5]
 # A pine: where it stands, its size (1024ths of the usual) and the way it falls when cut (0 east,
 # 1 west, 2 north, 3 south: always away from the cabin). The game draws the standing ones.
 Tree = {x:I, z:I, s:I, fall:I}
@@ -119,45 +119,45 @@ export trees() : Seq[Tree] =
    {x: 900, z: 9800, s: 1000, fall: 1}, {x: -11800, z: -10400, s: 1200, fall: 2}, {x: 11800, z: -11200, s: 1100, fall: 2}, {x: 11600, z: 10800, s: 1000, fall: 3}]
 # A pine, s in 1024ths of the usual size: a trunk and three tiers of needles, each turned a little.
 export pine(x:I, z:I, s:I) : Seq[Box] =
-  [{x: x, y: 2400 * s // 1024, z: z, hx: 170 * s // 1024, hy: 2400 * s // 1024, hz: 170 * s // 1024, yaw: size(x) % 500, mat: 26, ink: 10}] ++
+  [{x: x, y: 2400 * s // 1024, z: z, hx: 170 * s // 1024, hy: 2400 * s // 1024, hz: 170 * s // 1024, yaw: size(x) % 500, mat: 26, ink: 10, round: 1}] ++
   [{x: x, y: (1900 + 1000 * k) * s // 1024, z: z, hx: (1400 - 380 * k) * s // 1024, hy: 450 * s // 1024, hz: (1400 - 380 * k) * s // 1024,
-    yaw: size(x + z + 700 * k) % 1024, mat: 27, ink: 12} | k <- 0..2]
+    yaw: size(x + z + 700 * k) % 1024, mat: 27, ink: 12, round: 0} | k <- 0..2]
 
 # Woodcutting. A felled pine leaves a stump; its trunk lies on the ground the way it fell, until it
 # is cut into four rounds lying in a row where it lay. A round on the chopping block splits into two
 # halves, a half into two quarters: only quarters fit in the stove.
 fall_dx(f:I) = f ? 0 -> 1 | 1 -> 0 - 1 | _ -> 0
 fall_dz(f:I) = f ? 2 -> 1 | 3 -> 0 - 1 | _ -> 0
-export stump(t:Tree) : Box = {x: t.x, y: 150, z: t.z, hx: 200 * t.s // 1024, hy: 150, hz: 200 * t.s // 1024, yaw: size(t.x) % 500, mat: 26, ink: 10}
+export stump(t:Tree) : Box = {x: t.x, y: 150, z: t.z, hx: 200 * t.s // 1024, hy: 150, hz: 200 * t.s // 1024, yaw: size(t.x) % 500, mat: 26, ink: 10, round: 1}
 export trunk(t:Tree) : Box =
   l = 2300 * t.s // 1024; r = 170 * t.s // 1024; d = l + 300;
   {x: t.x + fall_dx(t.fall) * d, y: r, z: t.z + fall_dz(t.fall) * d,
-   hx: fall_dx(t.fall) == 0 ? true -> r | false -> l, hy: r, hz: fall_dz(t.fall) == 0 ? true -> r | false -> l, yaw: 0, mat: 26, ink: 10}
+   hx: l, hy: r, hz: r, yaw: fall_dx(t.fall) == 0 ? true -> 1024 | false -> 0, mat: 26, ink: 10, round: 9}
 export round_at(t:Tree, i:I) : Box =
   d = 700 + 650 * i;
-  {x: t.x + fall_dx(t.fall) * d, y: 200, z: t.z + fall_dz(t.fall) * d, hx: 170, hy: 200, hz: 170, yaw: 150 * i, mat: 16, ink: 8}
+  {x: t.x + fall_dx(t.fall) * d, y: 170, z: t.z + fall_dz(t.fall) * d, hx: 200, hy: 170, hz: 170, yaw: (fall_dx(t.fall) == 0 ? true -> 1024 | false -> 0) + 60 * i - 90, mat: 16, ink: 8, round: 9}
 export block() : {x:I, y:I, z:I} = {x: 4700, y: 460, z: -1900}
 # A piece on the block: 1 a round, 2 a half.
-export on_block(piece:I) : Box = {x: 4700, y: 660, z: -1900, hx: piece == 1 ? true -> 170 | false -> 85, hy: 200, hz: 170, yaw: 300, mat: 16, ink: 8}
+export on_block(piece:I) : Box = {x: 4700, y: 660, z: -1900, hx: 170, hy: 200, hz: 170, yaw: 300, mat: 16, ink: 8, round: piece}
 # Halves and quarters that fell beside the block (the k-th of each).
-export half_at(k:I) : Box = {x: 5300 + 220 * (k % 4), y: 85, z: -1700 - 420 * (k // 4), hx: 200, hy: 85, hz: 170, yaw: 900 + 80 * k, mat: 16, ink: 8}
-export quarter_at(k:I) : Box = {x: 4300 - 200 * (k % 4), y: 85 + 170 * (k // 8), z: -2500 - 220 * (k // 4 % 2), hx: 200, hy: 85, hz: 85, yaw: 1024 + 60 * k, mat: 16, ink: 6}
+export half_at(k:I) : Box = {x: 5300 + 220 * (k % 4), y: 0, z: -1700 - 420 * (k // 4), hx: 200, hy: 170, hz: 170, yaw: 900 + 80 * k, mat: 16, ink: 8, round: 10}
+export quarter_at(k:I) : Box = {x: 4400 - 210 * (k % 4), y: 170 * (k // 8), z: -2450 - 450 * (k // 4 % 2), hx: 200, hy: 170, hz: 170, yaw: 1024 + 40 * (k % 3) - 40, mat: 16, ink: 6, round: 11}
 export halves_spot() : {x:I, y:I, z:I} = {x: 5600, y: 100, z: -1900}
 export quarters_spot() : {x:I, y:I, z:I} = {x: 4000, y: 120, z: -2600}
 
 # Where things are. Books: where each lies at the start, and the three places on the shelf.
 export book_start(i:I) : Box =
-  i ? 0 -> {x: -1250, y: 22, z: 1250, hx: 100, hy: 22, hz: 140, yaw: 300, mat: 10, ink: 6} |
-      1 -> {x: 300, y: 482, z: 500, hx: 100, hy: 22, hz: 140, yaw: 900, mat: 11, ink: 6} |
-      _ -> {x: 1100, y: 22, z: 650, hx: 100, hy: 22, hz: 140, yaw: 2000, mat: 12, ink: 6}
-export book_slot(i:I, slot:I) : Box = {x: 960 + 90 * slot, y: 915 + 125, z: 1835, hx: 32, hy: 125, hz: 105, yaw: 0, mat: 10 + i, ink: 6}
-export note_box() : Box = {x: 520, y: 768, z: -260, hx: 110, hy: 3, hz: 150, yaw: 200, mat: 8, ink: 4}
-export tin_box() : Box = {x: -500, y: 1248, z: -1850, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6}
-export tin_on_table() : Box = {x: 100, y: 845, z: -150, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6}
-export fire_box(lit:B) : Box = {x: 1897, y: 380, z: -900, hx: 6, hy: 140, hz: 160, yaw: 0, mat: lit ? true -> 14 | false -> 15, ink: 0}
+  i ? 0 -> {x: -1250, y: 22, z: 1250, hx: 100, hy: 22, hz: 140, yaw: 300, mat: 10, ink: 6, round: 0} |
+      1 -> {x: 300, y: 482, z: 500, hx: 100, hy: 22, hz: 140, yaw: 900, mat: 11, ink: 6, round: 0} |
+      _ -> {x: 1100, y: 22, z: 650, hx: 100, hy: 22, hz: 140, yaw: 2000, mat: 12, ink: 6, round: 0}
+export book_slot(i:I, slot:I) : Box = {x: 960 + 90 * slot, y: 915 + 125, z: 1835, hx: 32, hy: 125, hz: 105, yaw: 0, mat: 10 + i, ink: 6, round: 0}
+export note_box() : Box = {x: 520, y: 768, z: -260, hx: 110, hy: 3, hz: 150, yaw: 200, mat: 8, ink: 4, round: 0}
+export tin_box() : Box = {x: -500, y: 1248, z: -1850, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6, round: 0}
+export tin_on_table() : Box = {x: 100, y: 845, z: -150, hx: 55, hy: 80, hz: 55, yaw: 0, mat: 17, ink: 6, round: 0}
+export fire_box(lit:B) : Box = {x: 1897, y: 380, z: -900, hx: 6, hy: 140, hz: 160, yaw: 0, mat: lit ? true -> 14 | false -> 15, ink: 0, round: 0}
 # Logs in the woodbox (k of at most 9 shown).
-export woodbox_logs(k:I) : Seq[Box] = [{x: 2150, y: 510 + i // 3 * 100, z: -250 + (i % 3 - 1) * 120, hx: 270, hy: 48, hz: 48, yaw: 0, mat: 16, ink: 6} | i <- 0..k - 1, i < 9]
-export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 140, yaw: 0, mat: 21, ink: 0}
+export woodbox_logs(k:I) : Seq[Box] = [{x: 2150, y: 510 + i // 3 * 100, z: -250 + (i % 3 - 1) * 120, hx: 230, hy: 90, hz: 90, yaw: 0, mat: 16, ink: 6, round: 11} | i <- 0..k - 1, i < 9]
+export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 140, yaw: 0, mat: 21, ink: 0, round: 0}
 
 # Light: the sun comes through the south window; the stove glows when it burns.
 export window_light() : {x:I, y:I, z:I} = {x: 900, y: 1440, z: -1880}

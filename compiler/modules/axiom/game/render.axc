@@ -2,7 +2,7 @@ m => axiom.game.math#1abfcf65c1344e79
 # axiom.game.render: the EXONOMS game engine's renderer. Every pixel is decided here, in integers.
 #
 # A scene is a list of boxes (centre, half sizes, a turn about the vertical axis, a material) in
-# millimetres. Drawing takes two passes over a depth buffer that lives in the app buffer:
+# millimetres. A box can be round instead (see round_faces): a log, a trunk, a split piece. Drawing takes two passes over a depth buffer that lives in the app buffer:
 #   1. every visible face is clipped, projected and rasterised; each pixel keeps the nearest face
 #      as one word: (4096 * inverse depth) + face number.
 #   2. every pixel is shaded exactly once from its face's planes: object-space hatching, ink edges,
@@ -15,7 +15,9 @@ m => axiom.game.math#1abfcf65c1344e79
 Cam = {x:I, y:I, z:I, yaw:I, pitch:I, f:I}
 # The camera's place and turn as cosines and sines (16384ths), worked out once per frame.
 VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
-Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I}
+# round: 0 a box; otherwise arc + 8 * axis, arc 1 a whole cylinder, 2 a half, 3 a quarter, axis 0
+# standing (along y), 1 lying along the box's own x. The box's half sizes bound the whole cylinder.
+Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
 Src = {x:I, y:I, z:I, r:I}
@@ -30,16 +32,24 @@ SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:
 
 # ------------------------------------------------------------------------------ faces of boxes
 # A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
+# A face is a rectangle, or the polygon poly (u, v pairs in mm) inside it. ed says where its ink
+# edges are: 0 all four sides, 1 only across u (the ends of a log's side), 2 none.
 face(o:Seq[I], u:Seq[I], v:Seq[I], n:Seq[I], su:I, sv:I, mat:I, ang:I, hull:I) =
+  rect = [] : Seq[I];
+  facep(o, u, v, n, su, sv, mat, ang, hull, rect, 0)
+facep(o:Seq[I], u:Seq[I], v:Seq[I], n:Seq[I], su:I, sv:I, mat:I, ang:I, hull:I, poly:Seq[I], ed:I) =
   {ox: o[0], oy: o[1], oz: o[2], ux: u[0], uy: u[1], uz: u[2], vx: v[0], vy: v[1], vz: v[2],
-   nx: n[0], ny: n[1], nz: n[2], su: su, sv: sv, mat: mat, ang: ang, hull: hull}
+   nx: n[0], ny: n[1], nz: n[2], su: su, sv: sv, mat: mat, ang: ang, hull: hull, poly: poly, ed: ed}
 neg(a:Seq[I]) = [0 - a[0], 0 - a[1], 0 - a[2]]
 at(c:Seq[I], a:Seq[I], k:I) = [c[0] + k * a[0] // 1024, c[1] + k * a[1] // 1024, c[2] + k * a[2] // 1024]
 # Origin of the face with normal n (half size hn) and axes u, v (half sizes hu, hv).
 corner(c:Seq[I], n:Seq[I], hn:I, u:Seq[I], hu:I, v:Seq[I], hv:I) = at(at(at(c, n, hn), u, 0 - hu), v, 0 - hv)
 # The six faces of a box grown by e millimetres. hull = 1 keeps the faces turned away from the
 # camera (the inverted hull that draws the outline), hull = 0 the faces turned towards it.
-box_faces(b:Box, cam:Cam, e:I, hull:I) = [f | f <- box_faces6(b, e, hull), facing(f, cam) == (hull == 0)]
+box_faces(b:Box, cam:Cam, e:I, hull:I) = [f | f <- all_faces(b, e, hull), facing(f, cam) == (hull == 0)]
+# Every face of a box or a round box (6 or up to 15), the camera aside.
+all_faces(b:Box, e:I, hull:I) = b.round == 0 ? true -> box_faces6(b, e, hull) | false -> round_faces(b, e, hull)
+nfaces(b:Box) = b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | _ -> 7
 # All six faces of a box, the camera aside.
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
@@ -53,6 +63,44 @@ box_faces6(b:Box, e:I, hull:I) =
          face(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull),
          face(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull)];
   all
+# A round box: its curved side as a prism of 12 faces a turn (6 for a half, 3 for a quarter), the
+# flat faces a split piece has, and its two ends as polygons. Side faces ink only their ends, so
+# the log reads round; the outline comes from the inverted hull as for a box.
+round_faces(b:Box, e:I, hull:I) =
+  c = [b.x, b.y, b.z];
+  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
+  ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
+  lying = b.round // 8 == 1;
+  ax = lying ? true -> ex | false -> ey; pa = lying ? true -> ez | false -> ex; qa = lying ? true -> ey | false -> ez;
+  h = (lying ? true -> b.hx | false -> b.hy) + e;
+  rp = (lying ? true -> b.hz | false -> b.hx) + e; rq = (lying ? true -> b.hy | false -> b.hz) + e;
+  arc = b.round % 8;
+  span = arc ? 1 -> 4096 | 2 -> 2048 | _ -> 1024;
+  n = arc ? 1 -> 12 | 2 -> 6 | _ -> 3;
+  arcp = [rim_pt(c, pa, qa, rp, rq, span * i // n) | i <- 0..n];
+  rect = [] : Seq[I];
+  # the curved side: segment i from angle t0 to t1, along v (the circle's direction at its middle)
+  sides = [facep(at(arcp[i as N], ax, 0 - h), ax, v, nr, 2 * h, m.imax(1, dot3(sub3(arcp[(i + 1) as N], arcp[i as N]), v) // 1024), b.mat, 683, hull, rect, 1)
+           | i <- 0..n - 1, tm <- [span * (2 * i + 1) // (2 * n)],
+             v <- [add3(scale3(pa, 0 - m.sin(tm)), scale3(qa, m.cos(tm)))], nr <- [add3(scale3(pa, m.cos(tm)), scale3(qa, m.sin(tm)))]];
+  # a half's flat face across the middle; a quarter's two, from the rim to the middle and back
+  flats = arc ? 1 -> [] : Seq[{p:Seq[I], v:Seq[I], n:Seq[I], l:I}] |
+                2 -> [{p: arcp[n as N], v: pa, n: neg(qa), l: 2 * rp}] |
+                _ -> [{p: arcp[n as N], v: neg(qa), n: neg(pa), l: rq}, {p: c, v: pa, n: neg(qa), l: rp}];
+  flat = [facep(at(fl.p, ax, 0 - h), ax, fl.v, fl.n, 2 * h, fl.l, b.mat, 683, hull, rect, 0) | fl <- flats];
+  ring = arc ? 1 -> [arcp[i as N] | i <- 0..n - 1] | 2 -> arcp | _ -> arcp ++ [c];
+  o = at(at(c, pa, 0 - rp), qa, 0 - rq);
+  poly = [x | p <- ring, x <- [dot3(sub3(p, o), pa) // 1024, dot3(sub3(p, o), qa) // 1024]];
+  ends = [facep(at(o, ax, 0 - h), pa, qa, neg(ax), 2 * rp, 2 * rq, b.mat, 1365, hull, poly, 2),
+          facep(at(o, ax, h), pa, qa, ax, 2 * rp, 2 * rq, b.mat, 1365, hull, poly, 2)];
+  sides ++ flat ++ ends
+# The point at angle t (4096ths of a turn) on the rim round c.
+rim_pt(c:Seq[I], pa:Seq[I], qa:Seq[I], rp:I, rq:I, t:I) = at(at(c, pa, rp * m.cos(t) // 16384), qa, rq * m.sin(t) // 16384)
+add3(a:Seq[I], b:Seq[I]) = [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+# A unit vector (1024ths) times a sine or cosine (16384ths), in 1024ths.
+scale3(a:Seq[I], k:I) = [a[0] * k // 16384, a[1] * k // 16384, a[2] * k // 16384]
+sub3(a:Seq[I], b:Seq[I]) = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+dot3(a:Seq[I], b:Seq[I]) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 facing(f, cam:Cam) = (cam.x - f.ox) * f.nx + (cam.y - f.oy) * f.ny + (cam.z - f.oz) * f.nz > 0
 
 # ------------------------------------------------------------------------------ view and clipping
@@ -346,7 +394,7 @@ shade_face(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mats:Seq[Mat], light:Li
 
 # ------------------------------------------------------------------------------ the frame
 prepare(f, vc:VCam, w:I, h:I, ff:I, mats:Seq[Mat], light:Light) =
-  vs = [view(vc, f.ox, f.oy, f.oz, 0, 0),
+  vs = len(f.poly) > 0 ? true -> [pview(f, vc, f.poly[(2 * i) as N], f.poly[(2 * i + 1) as N]) | i <- 0..len(f.poly) // 2 - 1] | false -> [view(vc, f.ox, f.oy, f.oz, 0, 0),
         view(vc, f.ox + f.su * f.ux // 1024, f.oy + f.su * f.uy // 1024, f.oz + f.su * f.uz // 1024, f.su, 0),
         view(vc, f.ox + (f.su * f.ux + f.sv * f.vx) // 1024, f.oy + (f.su * f.uy + f.sv * f.vy) // 1024,
              f.oz + (f.su * f.uz + f.sv * f.vz) // 1024, f.su, f.sv),
@@ -410,7 +458,7 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            3 tone, 4..6 r, g, b, 7 face light (ambient), 8 walls, 9..16 hatching directions, 17 su, 18 sv,
 #            19..27 origin and axes U, V, 28..30 normal, 31 own shadow box (-1 none),
 #            32 the face's tile table at (0: none), 33 its tiles, 34 sunlight on it (outdoors),
-#            35 indoors (1/0). A polygon of the scene is one tile of a face: its face word is the
+#            35 indoors (1/0), 36 ink edges (0 all, 1 across u only, 2 none). A polygon of the scene is one tile of a face: its face word is the
 #            record's word + 262144 * the tile.
 #   then     box lists, 60000 words in all: per tile of every face of every box the shadow boxes
 #            that can matter to it, as box + 256 (can block the stove) + 512 (can block the window)
@@ -419,7 +467,7 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            Indoor faces get the stove and the window, outdoor faces the sun. They hang only on the
 #            boxes and the lights' places, not on the camera, so they are kept from frame to frame and
 #            found again only when those change: word 0 their key + 1, 1 the first free word,
-#            2.. per box and face (6 each) the face's tile table at, which holds the tiles across
+#            2.. per box and face (6 for a box, more for a round one) the face's tile table at, which holds the tiles across
 #            and down (1 x 1 when no box can shade the face), then per tile the list's word and length.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
 #            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
@@ -471,16 +519,17 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   smalls = [small(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
   stove = [light.px, light.py, light.pz]; wl = [win.x, win.y, win.z];
   own = [findc(casters, k, nb) | k <- 0..len(boxes) - 1];
+  fbase = face_bases(boxes);
   key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ sv ++ room, (hk, x) -> mixk(hk, x));
-  lists = native_load(l0) == key + 1 ? true -> 0 | false -> cache_lists(l0, l0 + gpu_lists(), key, boxes, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room});
+  lists = native_load(l0) == key + 1 ? true -> 0 | false -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room});
   gw = w * 2 + 64; gh = h * 2 + 64;
-  vis = [in_view(vc, b, ff, gw, gh) | b <- boxes];
-  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(boxes) - 1, vis[k as N], fs <- [box_faces6(boxes[k as N], 0, 0)], j <- 0..5, facing(fs[j as N], cam)] ++
-          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(boxes) - 1, vis[k as N], b <- [boxes[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
   pq = [view(vc, portal[0], portal[2], portal[4], 0, 0), view(vc, portal[1], portal[2], portal[4], 0, 0),
         view(vc, portal[1], portal[3], portal[4], 0, 0), view(vc, portal[0], portal[3], portal[4], 0, 0)];
   pbox = sbox([project(q, w, h, ff) | q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
+  vis = [in_view(vc, b, ff, gw, gh) and through(vc, b, cam_in, room, pbox, w, h, ff) | b <- boxes];
+  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(boxes) - 1, vis[k as N], fs <- [all_faces(boxes[k as N], 0, 0)], j <- 0..len(fs) - 1, facing(fs[j as N], cam)] ++
+          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(boxes) - 1, vis[k as N], b <- [boxes[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
   out = fold({n: 0, np: 0, la: sc0 + 3}, faces, (s, e) -> (
     pr = prepare(e.f, vc, w, h, ff, mats, light);
     out_f = outdoors(e.f, room);
@@ -489,13 +538,13 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
       f = e.f; sf = pr.sf; mt = mats[sf.mat as N];
       me = e.k < 0 ? true -> 0 - 1 | false -> own[e.k as N];
       sunlit = out_f ? true -> light.sun * m.imax(0, f.nx * light.sx + f.ny * light.sy + f.nz * light.sz) // 1048576 | false -> 0;
-      ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + 6 * e.k + e.j) | false -> 0;
+      ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + fbase[e.k as N] + e.j) | false -> 0;
       nu = ta > 0 ? true -> native_load(ta) | false -> 1;
       nw = ta > 0 ? true -> native_load(ta + 1) | false -> 1;
       fa = fr0 + 40 * s.n;
       r = wrs(fa, [sa, sf.kind, sf.mat, mt.tone, mt.r, mt.g, mt.b, m.clamp(light.ambient, 0, 1200), (sf.ny > 512 ? true -> 0 | false -> 1),
              sf.c0, sf.s0, sf.c1, sf.s1, sf.c2, sf.s2, sf.c3, sf.s3, sf.su, sf.sv,
-             sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me, ta, nu * nw, sunlit, out_f ? true -> 0 | false -> 1]);
+             sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me, ta, nu * nw, sunlit, out_f ? true -> 0 | false -> 1, f.ed]);
       t1 = fold({n: s.n + 1, np: s.np, la: s.la}, 0..nu * nw - 1, (t, i) -> (
         u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
         ps = nu * nw == 1 ? true -> pr.ps | false -> part(f, u0, u1, v0, v1, vc, w, h, ff);
@@ -517,20 +566,22 @@ gpu_key(boxes:Seq[Box]) = fold(1, boxes, (h, b) -> mixk(mixk(mixk(mixk(mixk(mixk
 mixk(h:I, v:I) = (h * 7919 + (v % 1000003 + 1000003) % 1000003) % 999999937
 # Finds the box lists of every tile of every face of every box into words c0 .. cend - 1 (see the
 # layout above); a list that no longer fits is left empty. Answers the first free word.
-cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
-  t0 = c0 + 2 + 6 * len(boxes);
+cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
+  t0 = c0 + 2 + fbase[len(boxes) as N];
   need t0 <= cend !Range;
   nxt = fold(t0, 0..len(boxes) - 1, (cur, k) -> (
-    fs = box_faces6(boxes[k as N], 0, 0);
-    fold(cur, 0..5, (a, j) -> (
+    fs = all_faces(boxes[k as N], 0, 0);
+    fold(cur, 0..len(fs) - 1, (a, j) -> (
       f = fs[j as N];
       ins = not outdoors(f, ls.room);
       me = own[k as N];
       cand = [e % 256 | e <- face_boxes(face_aabb(f, 0, f.su, 0, f.sv), f, bbs, smalls, [j | j <- 0..len(bbs) - 1, j != me], ls, ins, len(bbs))];
       # a face that no box can shade needs no tiles
-      nu = len(cand) < 1 ? true -> 1 | false -> tiles_u(f, ins); nw = len(cand) < 1 ? true -> 1 | false -> tiles_v(f, ins);
+      # nor does a polygon (a log's end), whose tiles would reach past it
+      whole = len(cand) < 1 or len(f.poly) > 0;
+      nu = whole ? true -> 1 | false -> tiles_u(f, ins); nw = whole ? true -> 1 | false -> tiles_v(f, ins);
       room = a + 2 + 2 * nu * nw <= cend;
-      tw = native_store(c0 + 2 + 6 * k + j, room ? true -> a | false -> 0);
+      tw = native_store(c0 + 2 + fbase[k as N] + j, room ? true -> a | false -> 0);
       room ? true -> fold(a + 2 + 2 * nu * nw, 0..nu * nw - 1, (b, i) -> (
         u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
         lst = len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max());
@@ -541,6 +592,17 @@ cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], bbs:Seq[Seq[I]], smalls:Seq[B],
         b + ln)) | false -> a))));
   hd = wrs(c0, [key + 1, nxt]);
   nxt
+# Where each box's faces start in the per-face table (and, last, how many faces there are).
+face_bases(boxes:Seq[Box]) = fold([0], boxes, (acc, b) -> acc ++ [acc[(len(acc) - 1) as N] + nfaces(b)])
+# A box wholly on the other side of the room's walls from the camera is seen only through the
+# doorway: its screen box has to meet the doorway's (pbox). A box partly behind the camera stays.
+through(vc:VCam, b:Box, cam_in:B, room:Seq[I], pbox:Seq[I], w:I, h:I, ff:I) =
+  a = box_aabb(b);
+  apart = a[1] < room[0] or a[0] > room[1] or a[3] < room[2] or a[2] > room[3] or a[5] < room[4] or a[4] > room[5];
+  within = a[0] > room[0] and a[1] < room[1] and a[2] > room[2] and a[3] < room[3] and a[4] > room[4] and a[5] < room[5];
+  other = cam_in ? true -> apart | false -> within;
+  not other or (vs = [view(vc, x, y, z, 0, 0) | x <- [a[0], a[1]], y <- [a[2], a[3]], z <- [a[4], a[5]]];
+                len([q | q <- vs, q.z < near()]) > 0 or meets2(sbox([project(q, w, h, ff) | q <- vs]), pbox))
 # Can box b be in view? Its centre in view space against the five clip planes, with a radius that
 # takes in the whole box (and its outline).
 in_view(vc:VCam, b:Box, ff:I, gw:I, gh:I) =
@@ -638,9 +700,11 @@ gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
         gstroke(tt, u, v, gld(fa + 15), gld(fa + 16), 3, s, fr, alpha, wd, gld(tt + 19459 + d));
   gmin(ink, 256)
 # Ink of the face's own edges (0..220).
-gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I) =
-  e = gmin(gmin(u, su - u), gmin(v, sv - v)) * 16;
+gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I, ed:I) =
+  e = gedist(u, v, su, sv, ed) * 16;
   gclamp((fp * 3 // 2 + fr // 2 - e) * 256 // fr, 0, 220)
+# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none).
+gedist(u:I, v:I, su:I, sv:I, ed:I) = gmin(gmin(u, su - u) + 65536 * (ed // 2), gmin(v, sv - v) + 65536 * gmin(ed, 1))
 # Does a box (half sizes hx, hy, hz) lie across a segment? The segment's start l and step v are in
 # the box's own axes. 1 or 0. A separating-axis test with no division: the segment's midpoint and
 # half length (both doubled, so they stay whole) against the box's three axes and the three cross
@@ -738,12 +802,13 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   d = gclamp(1024 - gld(fa + 3) * lit // 1024, 0, 1024);
   fp = gmax(z * 16 // gld(pa + 1), 1); fr = gmax(z * 16 // gld(pa + 2), 1);
   h0 = gtam(tt, u, v, d, fp, fr, fa);
-  edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr);
+  ed = gld(fa + 36);
+  edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
   ink = gmax(h0, edge);
   # watercolour: a wash that pools in blotches and darkens towards the face's edges
   blot = gwash(tt, u, v, 260, gld(fa + 2) * 97) - 128;
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
-  rim = grelu(40 - gmin(gmin(u, gld(fa + 17) - u), gmin(v, gld(fa + 18) - v))) * 2;
+  rim = grelu(40 - gedist(u, v, gld(fa + 17), gld(fa + 18), ed)) * 2;
   wash = gclamp(d * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
   gr = gmix(pg, 70, wash * 160 // 400); gg = gmix(pg - 3, 68, wash * 160 // 400); gb2 = gmix(pg - 10, 72, wash * 160 // 400);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
