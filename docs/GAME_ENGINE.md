@@ -360,7 +360,13 @@ overlay, as part of `hud()` in `procrastinate.axc`; the host page adds nothing.
   - Dragging anywhere else looks around.
   - A tap anywhere acts on what the crosshair points at. A ring and dot bottom right mark the
     act button; they turn orange when there is something to act on.
-- The overlay key includes the touch slots, so the controls redraw only while a thumb moves.
+- The overlay key includes the touch slots, so the controls redraw only while a thumb moves, and
+  the knob moves in steps of 40 frame pixels so a drag sends the overlay to the card a few times,
+  not on every finger move.
+- What you carry is held low at the waist, below the crosshair. It and the cut ring follow the view,
+  so they are drawn as movers: in the scene they changed the shadow lists' key every frame, which
+  rebuilt the lists and the sun map each frame (about 300 ms on the CPU, the drop in frame rate
+  Perry saw while carrying).
 
 ## Platform additions
 

@@ -295,16 +295,16 @@ mats_now() =
 # ------------------------------------------------------------------------------ the scene
 held_logs(x:I, z:I, yaw:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
-  [{x: x + (si * 420 + co * 170) // 16384, y: ey - 430 + 100 * i, z: z + (co * 420 - si * 170) // 16384,
+  [{x: x + (si * 360 + co * 170) // 16384, y: ey - 900 + 100 * i, z: z + (co * 360 - si * 170) // 16384,
     hx: 200, hy: 90, hz: 90, yaw: yaw + 1024 + 120 * i, mat: 16, ink: 6, round: 11} | i <- 0..st(5) - 1]
-# A round or a half carried in front of you.
+# A round or a half carried low in front of you, at the waist: below the crosshair, out of the way.
 held_piece(x:I, z:I, yaw:I) =
   p = st(64);
   n = p > 0 ? true -> 1 | false -> 0;
   [held_box(x, z, yaw, p) | i <- 0..n - 1]
 held_box(x:I, z:I, yaw:I, p:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
-  {x: x + si * 520 // 16384, y: ey - 820, z: z + co * 520 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p}
+  {x: x + si * 420 // 16384, y: ey - 980, z: z + co * 420 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p}
 # The pines (standing, or a stump), the one being cut up, the chopping block's pieces.
 woodlot() =
   ts = cabin.trees();
@@ -455,10 +455,14 @@ cut_mark() =
   ax = trunk_axis(); sc = aimed_s(); r = rad(sc) + 25; fl = st(62) == 2;
   {x: ax[0] + ax[3] * sc // 1024, y: fl ? true -> rad(sc) | false -> ax[1] + ax[4] * sc // 1024, z: ax[2] + ax[5] * sc // 1024,
    hx: r, hy: 14, hz: r, yaw: fall_yaw(st(72)), mat: cabin.ghost(), ink: 0, round: 1 + 2048 * (fl ? true -> 1024 | false -> st(71))}
-# Everything that moves this frame, and the felled pine lying where it fell.
+# Everything that moves this frame, and the felled pine lying where it fell. What you carry and
+# the cut ring follow the view, so they are movers too: in the scene they would change the shadow
+# lists' key every frame and rebuild them (300 ms a frame on the CPU).
 movers(x:I, z:I, yaw:I) =
   ts = cabin.trees();
   p = anim_at();
+  held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++
+  (st(23) == 10 and st(61) > 0 ? true -> [cut_mark()] | false -> []) ++
   (st(61) > 0 and st(62) == 1 ? true -> (
      moving(1) ? true -> leant(st(61) - 1, st(72), fall_angle(p, st(71))) | false -> leant(st(61) - 1, st(72), st(71))) | false -> []) ++
   (st(61) > 0 and st(62) == 2 ? true -> lying_cut() | false -> []) ++
@@ -479,16 +483,17 @@ scene(x:I, z:I, yaw:I) =
   pb = pocket_book();
   ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
-           (st(23) == 10 and st(61) > 0 ? true -> [cut_mark()] | false -> []) ++
            (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
   cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
-  cabin.woodbox_logs(st(8)) ++ held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++ woodlot() ++ ghosts
+  cabin.woodbox_logs(st(8)) ++ woodlot() ++ ghosts
 
 # ------------------------------------------------------------------------------ drawing
 ink_col() = 4281610290
 paper_col() = 4292929772
+# Orange for "you can act on this" (the frame stores colours as 0xAABBGGRR).
+act_col() = 4280971480
 centre(t:Text, y:I, scale:I, colour:I, seed:I) = tx(t, (vw() - txt.width(t, scale)) // 2, y, scale, colour, seed)
 # A spoken line at the bottom, with a paper halo so it reads on any background.
 subtitle() =
@@ -562,7 +567,7 @@ gpu_draw() =
 # and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
 overlay_key() =
   st(11) == 1 ? true -> 0 - 1 | false ->
-  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), native_get(20), native_get(7), native_get(10), native_get(11), native_get(13), native_get(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), native_get(20), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
 # A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
 no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
@@ -583,7 +588,7 @@ sharpen(code:I) =
 # thumb came down on the left (a faint one waits bottom left), and the act button bottom right.
 hud() =
   cx = fw() // 2; cy = fh() // 2; on = st(23) > 0;
-  ln = on ? true -> 26 | false -> 16; gp = 7; col = on ? true -> 4290798138 | false -> ink_col();
+  ln = on ? true -> 26 | false -> 16; gp = 7; col = on ? true -> act_col() | false -> ink_col();
   arms = [[cx - gp - ln, cy - 2, ln, 4], [cx + gp, cy - 2, ln, 4], [cx - 2, cy - gp - ln, 4, ln], [cx - 2, cy + gp, 4, ln]];
   o = fold(0, arms, (z, r) -> native_fill(r[0] - 2, r[1] - 2, r[2] + 4, r[3] + 4, 2967529708));
   i = fold(0, arms, (z, r) -> native_fill(r[0], r[1], r[2], r[3], col));
@@ -591,13 +596,16 @@ hud() =
 touch_pad(on:B) =
   stick = native_get(7) == 2;
   px0 = stick ? true -> native_get(10) * zoom() | false -> 260; py0 = stick ? true -> native_get(11) * zoom() | false -> fh() - 260;
-  kx = native_get(13) * zoom(); ky = native_get(14) * zoom();
+  kx = knob(13) * zoom(); ky = knob(14) * zoom();
   kd = m.imax(1, m.sqrt_floor(kx * kx + ky * ky)); kc = m.imin(kd, 200);
   a = hoop(px0, py0, 200, 6, stick ? true -> 2285121586 | false -> 1714696242);
   b = stick ? true -> disc(px0 + kx * kc // kd, py0 + ky * kc // kd, 70, 2285121586) | false -> 0;
   ax = fw() - 240; ay = fh() - 240;
-  c = hoop(ax, ay, 110, 6, on ? true -> 4290798138 | false -> 2285121586);
-  disc(ax, ay, 40, on ? true -> 4290798138 | false -> 2285121586)
+  c = hoop(ax, ay, 110, 6, on ? true -> act_col() | false -> 2285121586);
+  disc(ax, ay, 40, on ? true -> act_col() | false -> 2285121586)
+# The stick's knob moves in steps of 8 view pixels (40 on the frame), clamped to the ring: each
+# step redraws the overlay and sends it to the card again (8 MB), so not on every finger move.
+knob(i:I) = m.clamp(native_get(i), 0 - 40, 40) // 8 * 8
 # A ring (th thick) and a disc of radius r round cx, cy, a row at a time.
 hoop(cx:I, cy:I, r:I, th:I, col:I) =
   ri = r - th;
