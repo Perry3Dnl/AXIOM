@@ -18,7 +18,9 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # round: 0 a box; otherwise arc + 8 * axis + 16 * taper. arc 1 a whole cylinder (12 sides), 2 a
 # half, 3 a quarter, 4 a whole one with 8 sides, 5 with 6 (cheaper, for crowns and far trees); axis 0 standing (along
 # y), 1 lying along the box's own x; taper narrows the top end by taper 64ths of its radius (64 a
-# cone to a point). The box's half sizes bound the whole cylinder.
+# cone to a point). The box's half sizes bound the whole cylinder. Any box can also lean:
+# + 2048 * tilt (4096ths of a turn) leans its up axis towards its own x axis after its yaw, as a
+# falling tree does (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
@@ -52,13 +54,24 @@ corner(c:Seq[I], n:Seq[I], hn:I, u:Seq[I], hu:I, v:Seq[I], hv:I) = at(at(at(c, n
 # camera (the inverted hull that draws the outline), hull = 0 the faces turned towards it.
 box_faces(b:Box, cam:Cam, e:I, hull:I) = [f | f <- all_faces(b, e, hull), facing(f, cam) == (hull == 0)]
 # Every face of a box or a round box (6 or up to 15), the camera aside.
-all_faces(b:Box, e:I, hull:I) = b.round == 0 ? true -> box_faces6(b, e, hull) | false -> round_faces(b, e, hull)
-nfaces(b:Box) = (b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | 3 -> 7 | 4 -> 10 | _ -> 8) - (b.round % 8 > 0 and b.round // 16 >= 64 ? true -> 1 | false -> 0)
+all_faces(b:Box, e:I, hull:I) = shape(b) == 0 ? true -> box_faces6(b, e, hull) | false -> round_faces(b, e, hull)
+nfaces(b:Box) = (b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | 3 -> 7 | 4 -> 10 | _ -> 8) - (b.round % 8 > 0 and shape(b) // 16 >= 64 ? true -> 1 | false -> 0)
+# The box's shape without its lean, and its lean.
+shape(b:Box) = b.round % 2048
+tilt(b:Box) = b.round // 2048
+# The box's own axes x, y, z (1024ths): turned by its yaw about the vertical, then its y leaned
+# towards its x by its tilt.
+axes(b:Box) =
+  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
+  ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
+  tl = tilt(b);
+  tl == 0 ? true -> [ex, ey, ez] | false -> (
+    tc = m.cos(tl) // 16; ts = m.sin(tl) // 16;
+    [[(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2], [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2], ez])
 # All six faces of a box, the camera aside.
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
-  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
-  ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
+  xs = axes(b); ex = xs[0]; ey = xs[1]; ez = xs[2];
   hx = b.hx + e; hy = b.hy + e; hz = b.hz + e;
   all = [face(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull),
          face(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull),
@@ -72,13 +85,12 @@ box_faces6(b:Box, e:I, hull:I) =
 # the log reads round; the outline comes from the inverted hull as for a box.
 round_faces(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
-  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
-  ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
-  lying = b.round // 8 % 2 == 1;
+  xs = axes(b); ex = xs[0]; ey = xs[1]; ez = xs[2];
+  lying = shape(b) // 8 % 2 == 1;
   ax = lying ? true -> ex | false -> ey; pa = lying ? true -> ez | false -> ex; qa = lying ? true -> ey | false -> ez;
   h = (lying ? true -> b.hx | false -> b.hy) + e;
   rp = (lying ? true -> b.hz | false -> b.hx) + e; rq = (lying ? true -> b.hy | false -> b.hz) + e;
-  tp = m.clamp(b.round // 16, 0, 64);
+  tp = m.clamp(shape(b) // 16, 0, 64);
   rp1 = rp * (64 - tp) // 64; rq1 = rq * (64 - tp) // 64;
   arc = b.round % 8;
   span = arc ? 2 -> 2048 | 3 -> 1024 | _ -> 4096;
@@ -494,6 +506,8 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            and down (1 x 1 when no box can shade the face), then per tile the list's word and length.
 #   then     the sun's shadow map (sun_map): a 16-word head, then map_n() x map_n() texels, each the
 #            depth towards the sun of the nearest thing between it and the sun (see sun_map).
+#   then     undo_words() words for moving boxes (move_stamp): their key + 1, the texel rows and
+#            columns they drew over, from word 8 the map's words there as they were.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
 #            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
 #            and x, y (16ths of a pixel), z, u, v per vertex.
@@ -505,6 +519,8 @@ gpu_lists() = 40000
 map_n() = 320
 map_words() = 16 + (map_n() * map_n() + 2) // 3
 gpu_list_max() = 96
+# Words after the map that keep what moving boxes drew over, so the next frame can put it back.
+undo_words() = 4000
 # The scene's polygons end before word at + gpu_span() (the app buffer holds 196,608 words; sound uses its last ones).
 gpu_span() = 170000
 # A polygon's face word: the face record's word + tile() * its tile on the face.
@@ -517,7 +533,7 @@ wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i
 # big ones (walls, trunks) only cast the sun's shadows outdoors.
 # What the sun's shadow map holds: the casters, and far scenery too (which casts but takes none).
 map_caster(b:Box, mats:Seq[Mat]) = caster(b, mats) or (mats[b.mat as N].kind == 5 and b.hx <= 5000 and b.hy <= 8000 and b.hz <= 5000)
-caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4) and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
+caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4) and tilt(b) == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
 small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
 # How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
 sun_reach() = 10
@@ -535,11 +551,11 @@ tiles_v(f, ins:B) = (f.sv + face_tile(f, ins) - 1) // face_tile(f, ins)
 # The room's only opening is the portal [x0, x1, y0, y1, z] (a doorway in a wall across z): from
 # inside, the outdoors is seen only through it, and from outside the room's inside, so a face on the
 # other side whose picture misses the portal's picture is left out.
-export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], portal:Seq[I], bg:I, fk:I, aw:I) : I !Range !Oob !Div0 @AppState >AppState =
+export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], portal:Seq[I], bg:I, fk:I, aw:I, movers:Seq[Box]) : I !Range !Oob !Div0 @AppState >AppState =
   need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) == 5 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
-  bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words();
+  bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
               [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0]);
@@ -555,23 +571,27 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   fresh = native_load(l0) != key + 1;
   lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
   smap = fresh ? true -> sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light) | false -> 0;
+  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, fresh);
+  nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
   pq = [view(vc, portal[0], portal[2], portal[4], 0, 0), view(vc, portal[1], portal[2], portal[4], 0, 0),
         view(vc, portal[1], portal[3], portal[4], 0, 0), view(vc, portal[0], portal[3], portal[4], 0, 0)];
   pbox = sbox([project(q, w, h, ff) | q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
-  vis = [in_view(vc, b, ff, gw, gh) and through(vc, b, cam_in, room, pbox, w, h, ff) | b <- boxes];
-  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(boxes) - 1, vis[k as N], fs <- [all_faces(boxes[k as N], 0, 0)], j <- 0..len(fs) - 1, facing(fs[j as N], cam)] ++
-          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(boxes) - 1, vis[k as N], b <- [boxes[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
+  vis = [in_view(vc, b, ff, gw, gh) and through(vc, b, cam_in, room, pbox, w, h, ff) | b <- allb];
+  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(allb) - 1, vis[k as N], fs <- [all_faces(allb[k as N], 0, 0)], j <- 0..len(fs) - 1, facing(fs[j as N], cam)] ++
+          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(allb) - 1, vis[k as N], b <- [allb[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
   out = fold({n: 0, np: 0, la: sc0 + 3}, faces, (s, e) -> (
     pr = prepare(e.f, vc, w, h, ff, mats, light);
     out_f = outdoors(e.f, room);
     seen = cam_in != out_f or meets2(sbox(pr.ps), pbox);
     pr.ok and seen and s.n < gpu_faces() ? true -> (
       f = e.f; sf = pr.sf; mt = mats[sf.mat as N];
-      me = e.k < 0 ? true -> 0 - 1 | false -> own[e.k as N];
+      # (a moving box has no box lists: it is lit by the sun's map alone)
+      still = e.k >= 0 and e.k < nst;
+      me = still ? true -> own[e.k as N] | false -> 0 - 1;
       sunlit = out_f ? true -> light.sun * m.imax(0, f.nx * light.sx + f.ny * light.sy + f.nz * light.sz) // 1048576 | false -> 0;
-      ta = (sf.kind == 0 or sf.kind == 4) and e.k >= 0 ? true -> native_load(l0 + 2 + fbase[e.k as N] + e.j) | false -> 0;
+      ta = (sf.kind == 0 or sf.kind == 4) and still ? true -> native_load(l0 + 2 + fbase[e.k as N] + e.j) | false -> 0;
       nu = ta > 0 ? true -> native_load(ta) | false -> 1;
       nw = ta > 0 ? true -> native_load(ta + 1) | false -> 1;
       fa = fr0 + 40 * s.n;
@@ -627,38 +647,76 @@ map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[
   aa = [(dot3(c, e1) // 1024 - a0) // step | c <- cn]; bq = [(dot3(c, e2) // 1024 - b0) // step | c <- cn];
   i0 = m.imax(0, fold(n, aa, (q, v) -> m.imin(q, v))); i1 = m.imin(n - 1, fold(0 - 1, aa, (q, v) -> m.imax(q, v)));
   j0 = m.imax(0, fold(n, bq, (q, v) -> m.imin(q, v))); j1 = m.imin(n - 1, fold(0 - 1, bq, (q, v) -> m.imax(q, v)));
-  co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
-  vx = (sv[0] * co - sv[2] * si) // 1024; vz = (sv[0] * si + sv[2] * co) // 1024; vy = sv[1];
+  xs = axes(b);
+  vx = dot3(sv, xs[0]) // 1024; vy = dot3(sv, xs[1]) // 1024; vz = dot3(sv, xs[2]) // 1024;
   wi = i1 - i0 + 1;
   fold(0, 0..m.imax(0, wi * (j1 - j0 + 1)) - 1, (acc, q) -> (
     i = i0 + q % wi; j = j0 + q // wi;
     ca = a0 + i * step + step // 2; cb = b0 + j * step + step // 2;
-    dx = (ca * e1[0] + cb * e2[0]) // 1024 - b.x; dy = (ca * e1[1] + cb * e2[1]) // 1024 - b.y; dz = (ca * e1[2] + cb * e2[2]) // 1024 - b.z;
-    lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024;
-    occ = map_hit(lx, dy, lz, vx, vy, vz, b);
+    dd = [(ca * e1[0] + cb * e2[0]) // 1024 - b.x, (ca * e1[1] + cb * e2[1]) // 1024 - b.y, (ca * e1[2] + cb * e2[2]) // 1024 - b.z];
+    occ = map_hit(dot3(dd, xs[0]) // 1024, dot3(dd, xs[1]) // 1024, dot3(dd, xs[2]) // 1024, vx, vy, vz, b);
     hole = leafy and (i * 7 + j * 13 + k * 5) % 7 >= 5;
     # the ray's t is its depth less the texel's own (the plane through the origin has depth 0)
     code = m.clamp((occ - d0) // ds + 1, 1, 1023);
     t = j * n + i; wa = t0 + t // 3; sh = (t % 3) ? 0 -> 1 | 1 -> 1024 | _ -> 1048576;
     w = native_load(wa); old = w // sh % 1024;
     occ > 0 - 536870912 and code > old and not hole ? true -> (ws = native_store(wa, w + (code - old) * sh); acc + 1) | false -> acc))
+# Moving boxes (a falling tree, flying pieces) are drawn into the map on top of the still ones,
+# without building it again: the words they cover are kept first and put back before they are
+# drawn at their next places, and nothing happens while they stand still. A map built afresh
+# (fresh) has none of them in it. When their texels need more words than undo_words(), they cast
+# no shadow on that frame.
+move_stamp(m0:I, mv:Seq[Box], mats:Seq[Mat], fresh:B) =
+  u0 = m0 + map_words();
+  mk = fold(gpu_key(mv), mv, (h, b) -> mixk(h, b.round));
+  native_load(u0) == mk + 1 and not fresh ? true -> 0 | false -> (
+    back = fresh ? true -> 0 | false -> map_rows(m0, u0, false);
+    n = native_load(m0); a0 = native_load(m0 + 1); b0 = native_load(m0 + 2); step = native_load(m0 + 3);
+    e1 = [native_load(m0 + 4), native_load(m0 + 5), native_load(m0 + 6)];
+    e2 = [native_load(m0 + 7), native_load(m0 + 8), native_load(m0 + 9)];
+    sv = [native_load(m0 + 10), native_load(m0 + 11), native_load(m0 + 12)];
+    rs = [tex_box(n, a0, b0, step, e1, e2, b) | b <- mv];
+    i0 = fold(n, rs, (q, r) -> m.imin(q, r[0])); i1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[1]));
+    j0 = fold(n, rs, (q, r) -> m.imin(q, r[2])); j1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[3]));
+    nw = (j1 - j0 + 1) * ((i1 - i0) // 3 + 2);
+    ok = native_load(m0 + 13) == 1 and len(mv) > 0 and i0 <= i1 and j0 <= j1 and nw <= undo_words() - 8;
+    hd = wrs(u0, [mk + 1, ok ? true -> j0 | false -> 0, ok ? true -> j1 | false -> 0 - 1, i0, i1]);
+    ok ? true -> (
+      kept = map_rows(m0, u0, true);
+      fold(0, 0..len(mv) - 1, (acc, k) -> acc + map_box(m0 + 16, n, a0, b0, step, native_load(m0 + 14), native_load(m0 + 15), e1, e2, sv,
+                                                       mv[k as N], mats[mv[k as N].mat as N].kind == 4, 100 + k))) | false -> 0)
+# Keeps (keep) or puts back the map's words in the rows and columns move_stamp's head at u0 names.
+map_rows(m0:I, u0:I, keep:B) =
+  n = native_load(m0); j0 = native_load(u0 + 1); j1 = native_load(u0 + 2); i0 = native_load(u0 + 3); i1 = native_load(u0 + 4);
+  fold(u0 + 8, j0..j1, (q, j) -> (
+    w0 = (j * n + i0) // 3; w1 = (j * n + i1) // 3;
+    fold(q, w0..w1, (q2, wd) -> (
+      c = keep ? true -> native_store(q2, native_load(m0 + 16 + wd)) | false -> native_store(m0 + 16 + wd, native_load(q2));
+      q2 + 1))))
+# The texels [i0, i1, j0, j1] a box's shadow can cover in the map (clamped to it; empty: i0 > i1).
+tex_box(n:I, a0:I, b0:I, step:I, e1:Seq[I], e2:Seq[I], b:Box) =
+  bb = box_aabb(b);
+  cn = [[x, y, z] | x <- [bb[0], bb[1]], y <- [bb[2], bb[3]], z <- [bb[4], bb[5]]];
+  aa = [(dot3(c, e1) // 1024 - a0) // step | c <- cn]; bq = [(dot3(c, e2) // 1024 - b0) // step | c <- cn];
+  [m.imax(0, fold(n, aa, (q, v) -> m.imin(q, v))), m.imin(n - 1, fold(0 - 1, aa, (q, v) -> m.imax(q, v))),
+   m.imax(0, fold(n, bq, (q, v) -> m.imin(q, v))), m.imin(n - 1, fold(0 - 1, bq, (q, v) -> m.imax(q, v)))]
 # Where the ray l + t v (t in mm, v in 1024ths) leaves the box on its way to the sun: its t, or
 # -2^29 when it misses. A round box: the ray cut to the slab along its axis, then the point nearest
 # the axis decides, and the sun-facing side lies about a radius further on.
 map_hit(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, b:Box) =
   none = 0 - 536870912;
-  b.round == 0 ? true -> (
+  shape(b) == 0 ? true -> (
     sa = slab(lx, vx, b.hx); sb = slab(ly, vy, b.hy); sc = slab(lz, vz, b.hz);
     lo = m.imax(sa[0], m.imax(sb[0], sc[0])); hi = m.imin(sa[1], m.imin(sb[1], sc[1]));
     lo <= hi ? true -> hi | false -> none) | false -> (
-    lying = b.round // 8 % 2 == 1;
+    lying = shape(b) // 8 % 2 == 1;
     la = lying ? true -> lx | false -> ly; va = lying ? true -> vx | false -> vy; ha = lying ? true -> b.hx | false -> b.hy;
     lb = lying ? true -> ly | false -> lx; vb = lying ? true -> vy | false -> vx; r = lying ? true -> b.hz | false -> b.hx;
     sl = slab(la, va, ha);
     dd = vb * vb + vz * vz;
     tc = m.clamp(dd < 1 ? true -> sl[0] | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, sl[0], sl[1]);
     qa = la + va * tc // 1024; qb = lb + vb * tc // 1024; qc = lz + vz * tc // 1024;
-    rr = r - r * m.clamp(b.round // 16, 0, 64) // 64 * m.clamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
+    rr = r - r * m.clamp(shape(b) // 16, 0, 64) // 64 * m.clamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
     sl[0] <= sl[1] and qb * qb + qc * qc <= rr * rr ? true -> m.imin(sl[1], tc + rr) | false -> none)
 # The t range in which l + t v lies within -h..h (t in mm, v in 1024ths).
 slab(l:I, v:I, h:I) =
@@ -721,9 +779,9 @@ sbox(ps) = fold([999999999, 0 - 999999999, 999999999, 0 - 999999999], ps, (b, q)
 meets2(a:Seq[I], b:Seq[I]) = a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
 # World bounding boxes [x0, x1, y0, y1, z0, z1] of a box (turned about y) and of a face.
 box_aabb(b:Box) =
-  co = m.iabs(m.cos(b.yaw) // 16); si = m.iabs(m.sin(b.yaw) // 16);
-  rx = (co * b.hx + si * b.hz) // 1024 + 1; rz = (si * b.hx + co * b.hz) // 1024 + 1;
-  [b.x - rx, b.x + rx, b.y - b.hy, b.y + b.hy, b.z - rz, b.z + rz]
+  xs = axes(b);
+  r = [(m.iabs(xs[0][k as N]) * b.hx + m.iabs(xs[1][k as N]) * b.hy + m.iabs(xs[2][k as N]) * b.hz) // 1024 + 1 | k <- 0..2];
+  [b.x - r[0], b.x + r[0], b.y - r[1], b.y + r[1], b.z - r[2], b.z + r[2]]
 face_aabb(f, u0:I, u1:I, v0:I, v1:I) =
   xs = [f.ox + (f.ux * u0 + f.vx * v0) // 1024, f.ox + (f.ux * u1 + f.vx * v0) // 1024, f.ox + (f.ux * u0 + f.vx * v1) // 1024, f.ox + (f.ux * u1 + f.vx * v1) // 1024];
   ys = [f.oy + (f.uy * u0 + f.vy * v0) // 1024, f.oy + (f.uy * u1 + f.vy * v0) // 1024, f.oy + (f.uy * u0 + f.vy * v1) // 1024, f.oy + (f.uy * u1 + f.vy * v1) // 1024];

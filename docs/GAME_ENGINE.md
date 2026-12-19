@@ -292,6 +292,32 @@ edges. Nothing is baked: the map is drawn again from the current sun and the cur
   where they meet (`shrink`), so each tier's skirt shows like a branch layer. The pines' crowns
   are narrow and pointed instead of flat, which read as mushrooms.
 
+## Animation
+
+Perry asked for things to move to where an action leaves them instead of jumping there: the tree
+falls, the split pieces fly off the block.
+
+- **The rule.** An action still sets its end state at once (the game's rules never wait). For a
+  moment after it, the game draws what the action moved on its way there: state words 68 (what
+  moves), 69 (since, ms) and 70 (its detail). While something moves, every frame is drawn.
+- **Leaning boxes.** `round` takes `+ 2048 x tilt`: after its yaw, the box's up axis leans towards
+  its own x axis by tilt (4096ths of a turn). `axes(b)` gives the three axes, and faces, bounds and
+  the sun map's ray tests all use them. A leaning box is never a shadow-list caster.
+- **Moving boxes.** `gpu_scene` takes them apart from the still ones (`movers`). They are drawn
+  like the rest but change neither the box lists nor the map's key, so the shadow map is not
+  built again while they move. `move_stamp` draws them into the sun's map on top: it keeps the
+  words they cover (at most `undo_words()`), puts them back on the next frame and draws them at
+  their new places. A felled tree lying on the ground stays a moving box, so it costs nothing to
+  rebuild either.
+- **The moves.**
+  - The tree falls about its foot in 2.3 s: slowly at first, faster and faster, with a small
+    bounce where it lands on its branches (`fall_angle`, `leant`).
+  - The trunk falls apart into rounds that drop.
+  - The piece in your arms swings onto the block.
+  - A split round's two halves (or a half's two quarters) start as the piece and fly to where
+    they land, turning over in the air.
+- **Cost.** In node, about 2 ms more per frame while something moves; nothing while it lies still.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

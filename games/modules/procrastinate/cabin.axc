@@ -152,8 +152,8 @@ shrink(k:I) : I = k ? 0 -> 1024 | 1 -> 740 | 2 -> 540 | 3 -> 390 | 4 -> 285 | _ 
 # Woodcutting. A felled pine leaves a stump; its trunk lies on the ground the way it fell, until it
 # is cut into four rounds lying in a row where it lay. A round on the chopping block splits into two
 # halves, a half into two quarters: only quarters fit in the stove.
-fall_dx(f:I) = f ? 0 -> 1 | 1 -> 0 - 1 | _ -> 0
-fall_dz(f:I) = f ? 2 -> 1 | 3 -> 0 - 1 | _ -> 0
+export fall_dx(f:I) : I = f ? 0 -> 1 | 1 -> 0 - 1 | _ -> 0
+export fall_dz(f:I) : I = f ? 2 -> 1 | 3 -> 0 - 1 | _ -> 0
 export stump(t:Tree) : Box = {x: t.x, y: 150, z: t.z, hx: 200 * t.s // 1024, hy: 150, hz: 200 * t.s // 1024, yaw: size(t.x) % 500, mat: 26, ink: 10, round: 1}
 export trunk(t:Tree) : Box =
   l = 2300 * t.s // 1024; r = 170 * t.s // 1024; d = l + 300;
