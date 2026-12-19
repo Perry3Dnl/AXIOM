@@ -183,7 +183,7 @@ moves the sun.
 - **Light outdoors.** A face whose middle lies outside the room's box is outdoors: it gets the sun
   (its direction and strength, with shadows) and no stove, window or room-corner darkening; indoor
   faces get the stove and the window, whose light now follows the sun (bright when it stands in the
-  south). Walls and trunks (boxes up to 10 m) cast the sun's shadows; small boxes cast all shadows.
+  south). The sun's shadows come from the sun shadow map (see below); small boxes cast all shadows.
 - **Keeping it fast.** One face record per face (a polygon's face word is the record + 262144 x its
   tile), tiles of 1.5 m outdoors and none at all on a face no box can shade, boxes outside the view
   left out before anything else, and through the doorway only what the doorway shows (`portal` in
@@ -260,6 +260,30 @@ Perry asked for richer shadows and trees that are not all the same.
   looking at the cabin from outside, where the tiles of its walls dominate. The shadow lists are
   built again when the sun moves, which now takes about 0.2 s. SwiftShader draws a view full of
   trees in 346 ms against 308 ms before.
+
+## The sun shadow map
+
+Perry saw shadows cut off and flicker at their ends, and asked for a dynamic shadow map with soft
+edges. Nothing is baked: the map is drawn again from the current sun and the current objects.
+
+- **Why they were cut.** The sun's shadow test followed the light only 10 m from each point, so a
+  long morning or evening shadow stopped short, and a tree's shadow could end in a hard line.
+- **The map.** `sun_map` (render.axc) looks along the sun from far away. Its square covers every
+  caster (walls, trunks, crowns, logs) seen from the sun, plus a margin, in 320 x 320 texels
+  (about 10 cm each near the cabin). Each texel holds how far towards the sun the nearest blocker
+  lies, in 1024 steps between the nearest and furthest caster, three texels to a buffer word
+  (34,150 words). Each caster's own shape fills it: boxes by their slabs, round shapes by the
+  nearest point to the axis, cones by their taper, crowns with holes like their flecks.
+- **When it is drawn.** With the shadow lists, whenever the sun or the objects change (a task moves
+  the clock, a log is moved). That takes about 0.3 s in node; every other frame reuses it.
+- **Soft edges.** `gsunlit` reads the map on the GPU: 5 taps find how far away the blocker is, then
+  9 taps on a circle whose size grows with that distance give the share of sun. A shadow is sharp
+  at a trunk's foot and fades out towards its end, as a real sun's does, and the hatching turns the
+  share into fewer strokes instead of a hard step.
+- **Exact.** The map is whole numbers like everything else, so the GPU and the CPU draw the same
+  colours (gpu-check: equal at every probe, morning, afternoon, indoors, at the chopping block).
+- **Cost.** In node: about 3.4 ms indoors, 7 ms looking at the trees and 12-14 ms looking at the
+  cabin from outside. SwiftShader draws the tree view in 438 ms against 346 ms before.
 
 ## Platform additions
 
