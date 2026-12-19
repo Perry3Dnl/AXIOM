@@ -19,6 +19,9 @@ Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
 Src = {x:I, y:I, z:I, r:I}
+# Where the lights are, for the shadow lists: stove, window, the sun's reach (a vector, 0 at night)
+# and the room's box [x0, x1, y0, y1, z0, z1].
+Lights = {stove:Seq[I], wl:Seq[I], sv:Seq[I], room:Seq[I]}
 Vtx = {x:I, y:I, z:I, u:I, v:I}
 SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:I, ux:I, uy:I, uz:I, vx:I, vy:I, vz:I, ny:I, su:I, sv:I, mat:I, ang:I, hull:I, kind:I, light:I, c0:I, s0:I, c1:I, s1:I, c2:I, s2:I, c3:I, s3:I}
 
@@ -400,74 +403,113 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 # Layout from word at (all buffer words):
 #   at + 0   parameters (48 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
 #            8..11 window light x, y, z, power, 12 sources, 13..28 sources (x, y, z, r) x 4,
-#            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1
-#   at + 48  shadow boxes, 8 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), at most 96
-#   at + 816 face records, 40 words each, at most 600: 0 parameters at, 1 kind, 2 material,
-#            3 tone, 4..6 r, g, b, 7 face light, 8 walls, 9..16 hatching directions, 17 su, 18 sv,
+#            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1, 37..39 the sun's reach
+#            (a vector towards the sun, 0 at night)
+#   at + 48  shadow boxes, 8 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), at most 240
+#   then     face records, 40 words each, at most 1000: 0 parameters at, 1 kind, 2 material,
+#            3 tone, 4..6 r, g, b, 7 face light (ambient), 8 walls, 9..16 hatching directions, 17 su, 18 sv,
 #            19..27 origin and axes U, V, 28..30 normal, 31 own shadow box (-1 none),
-#            32 the face's box list at, 33 its length
-#   then     box lists, 28000 words in all: per tile of every face of every box the shadow boxes
-#            that can matter to it, as box + 128 (can block the stove) + 256 (can block the window)
-#            + 512 (close enough to darken its corners). The CPU finds them with bounding boxes, so a
-#            pixel tests a handful of boxes instead of all of them. They hang only on the boxes and
-#            the two lights' places, not on the camera, so they are kept from frame to frame and
+#            32 the face's tile table at (0: none), 33 its tiles, 34 sunlight on it (outdoors),
+#            35 indoors (1/0). A polygon of the scene is one tile of a face: its face word is the
+#            record's word + 262144 * the tile.
+#   then     box lists, 60000 words in all: per tile of every face of every box the shadow boxes
+#            that can matter to it, as box + 256 (can block the stove) + 512 (can block the window)
+#            + 1024 (close enough to darken its corners) + 2048 (can block the sun). The CPU finds
+#            them with bounding boxes, so a pixel tests a handful of boxes instead of all of them.
+#            Indoor faces get the stove and the window, outdoor faces the sun. They hang only on the
+#            boxes and the lights' places, not on the camera, so they are kept from frame to frame and
 #            found again only when those change: word 0 their key + 1, 1 the first free word,
-#            2.. per box and face (6 each) the face's tile table at, which holds per tile the
-#            list's word and length.
+#            2.. per box and face (6 each) the face's tile table at, which holds the tiles across
+#            and down (1 x 1 when no box can shade the face), then per tile the list's word and length.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
 #            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
 #            and x, y (16ths of a pixel), z, u, v per vertex.
-gpu_boxes() = 96
-gpu_faces() = 600
-gpu_lists() = 28000
+gpu_boxes() = 240
+gpu_faces() = 1000
+gpu_lists() = 60000
 gpu_list_max() = 96
+# The scene's polygons end before word at + gpu_span() (the app buffer holds 196,608 words; sound uses its last ones).
+gpu_span() = 170000
+# A polygon's face word: the face record's word + tile() * its tile on the face.
+tile() = 262144
 # Big faces (walls, the floor) go to the card in tiles of at most this many mm, each with its own
 # box list, so a pixel of the floor only tests the boxes near its own tile.
 gpu_tile() = 450
 wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i, vals[i as N]))
-caster(b:Box, mats:Seq[Mat]) = mats[b.mat as N].kind == 0 and b.hx < 1500 and b.hy < 1500 and b.hz < 1500
+# Boxes that cast shadows: hatched ones up to 10 m across. Small ones (under 3 m) shade everything;
+# big ones (walls, trunks) only cast the sun's shadows outdoors.
+caster(b:Box, mats:Seq[Mat]) = mats[b.mat as N].kind == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
+small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
+# How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
+sun_reach() = 10
+# A face is outdoors when its middle lies outside the room's box (grown by 20 mm).
+outdoors(f, room:Seq[I]) =
+  cx = f.ox + (f.ux * f.su + f.vx * f.sv) // 2048; cy = f.oy + (f.uy * f.su + f.vy * f.sv) // 2048; cz = f.oz + (f.uz * f.su + f.vz * f.sv) // 2048;
+  cx < room[0] - 20 or cx > room[1] + 20 or cy < room[2] - 20 or cy > room[3] + 20 or cz < room[4] - 20 or cz > room[5] + 20
+# Tiles: at most gpu_tile() mm indoors, 1.5 m outdoors (only the sun shades there), or an eighth
+# of a big face (the ground), so a face has at most 64.
+face_tile(f, ins:B) = m.imax(ins ? true -> gpu_tile() | false -> 1500, m.imax(f.su, f.sv) // 8)
+tiles_u(f, ins:B) = (f.su + face_tile(f, ins) - 1) // face_tile(f, ins)
+tiles_v(f, ins:B) = (f.sv + face_tile(f, ins) - 1) // face_tile(f, ins)
 # Writes the scene at word at and answers the scene's word (for state slot 28). The card draws aw
 # pixels across the w-pixel frame (fewer on a small screen), which sets how wide a real pixel is.
-export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], bg:I, fk:I, aw:I) : I !Range !Oob !Div0 @AppState >AppState =
-  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(srcs) <= 4 !Range;
+# The room's only opening is the portal [x0, x1, y0, y1, z] (a doorway in a wall across z): from
+# inside, the outdoors is seen only through it, and from outside the room's inside, so a face on the
+# other side whose picture misses the portal's picture is left out.
+export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], portal:Seq[I], bg:I, fk:I, aw:I) : I !Range !Oob !Div0 @AppState >AppState =
+  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) == 5 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
   bx = sa + 48; fr0 = bx + 8 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); sc0 = l0 + gpu_lists();
+  sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
-              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room);
+              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 8 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16])));
   ff = cam.f * 4; vc = vcam(cam);
   bbs = [box_aabb(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
+  smalls = [small(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
   stove = [light.px, light.py, light.pz]; wl = [win.x, win.y, win.z];
   own = [findc(casters, k, nb) | k <- 0..len(boxes) - 1];
-  key = fold(gpu_key(boxes), casters ++ stove ++ wl, (hk, x) -> mixk(hk, x));
-  lists = native_load(l0) == key + 1 ? true -> 0 | false -> cache_lists(l0, l0 + gpu_lists(), key, boxes, bbs, own, stove, wl);
-  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(boxes) - 1, fs <- [box_faces6(boxes[k as N], 0, 0)], j <- 0..5, facing(fs[j as N], cam)] ++
-          [{f: f, k: 0 - 1, j: 0} | b <- boxes, b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
-  out = fold({n: 0, la: sc0 + 3}, faces, (s, e) -> (
+  key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ sv ++ room, (hk, x) -> mixk(hk, x));
+  lists = native_load(l0) == key + 1 ? true -> 0 | false -> cache_lists(l0, l0 + gpu_lists(), key, boxes, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room});
+  gw = w * 2 + 64; gh = h * 2 + 64;
+  vis = [in_view(vc, b, ff, gw, gh) | b <- boxes];
+  faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(boxes) - 1, vis[k as N], fs <- [box_faces6(boxes[k as N], 0, 0)], j <- 0..5, facing(fs[j as N], cam)] ++
+          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(boxes) - 1, vis[k as N], b <- [boxes[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
+  cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
+  pq = [view(vc, portal[0], portal[2], portal[4], 0, 0), view(vc, portal[1], portal[2], portal[4], 0, 0),
+        view(vc, portal[1], portal[3], portal[4], 0, 0), view(vc, portal[0], portal[3], portal[4], 0, 0)];
+  pbox = sbox([project(q, w, h, ff) | q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
+  out = fold({n: 0, np: 0, la: sc0 + 3}, faces, (s, e) -> (
     pr = prepare(e.f, vc, w, h, ff, mats, light);
-    pr.ok ? true -> (
+    out_f = outdoors(e.f, room);
+    seen = cam_in != out_f or meets2(sbox(pr.ps), pbox);
+    pr.ok and seen and s.n < gpu_faces() ? true -> (
       f = e.f; sf = pr.sf; mt = mats[sf.mat as N];
       me = e.k < 0 ? true -> 0 - 1 | false -> own[e.k as N];
-      rec = [sa, sf.kind, sf.mat, mt.tone, mt.r, mt.g, mt.b, sf.light, (sf.ny > 512 ? true -> 0 | false -> 1),
+      sunlit = out_f ? true -> light.sun * m.imax(0, f.nx * light.sx + f.ny * light.sy + f.nz * light.sz) // 1048576 | false -> 0;
+      ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + 6 * e.k + e.j) | false -> 0;
+      nu = ta > 0 ? true -> native_load(ta) | false -> 1;
+      nw = ta > 0 ? true -> native_load(ta + 1) | false -> 1;
+      fa = fr0 + 40 * s.n;
+      r = wrs(fa, [sa, sf.kind, sf.mat, mt.tone, mt.r, mt.g, mt.b, m.clamp(light.ambient, 0, 1200), (sf.ny > 512 ? true -> 0 | false -> 1),
              sf.c0, sf.s0, sf.c1, sf.s1, sf.c2, sf.s2, sf.c3, sf.s3, sf.su, sf.sv,
-             sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me];
-      nu = sf.kind == 0 ? true -> (f.su + gpu_tile() - 1) // gpu_tile() | false -> 1;
-      nw = sf.kind == 0 ? true -> (f.sv + gpu_tile() - 1) // gpu_tile() | false -> 1;
-      fold(s, 0..nu * nw - 1, (t, i) -> (
+             sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me, ta, nu * nw, sunlit, out_f ? true -> 0 | false -> 1]);
+      t1 = fold({n: s.n + 1, np: s.np, la: s.la}, 0..nu * nw - 1, (t, i) -> (
         u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
         ps = nu * nw == 1 ? true -> pr.ps | false -> part(f, u0, u1, v0, v1, vc, w, h, ff);
-        len(ps) >= 3 and t.n < gpu_faces() ? true -> (
-          fa = fr0 + 40 * t.n;
-          ta = sf.kind == 0 and e.k >= 0 ? true -> native_load(l0 + 2 + 6 * e.k + e.j) | false -> 0;
-          r = wrs(fa, rec ++ (ta > 0 ? true -> [native_load(ta + 2 * i), native_load(ta + 2 * i + 1)] | false -> [0, 0]));
-          nv = len(ps);
-          v = wrs(t.la, [fa, nv + (sf.kind == 2 ? true -> 1024 | false -> 0)] ++ [x | q <- ps, iz <- [(q.iz ? 0 -> 1 | z -> z)], x <- [q.sx * 4, q.sy * 4, 67108864 // iz, q.uz // iz, q.vz // iz]]);
-          {n: t.n + 1, la: t.la + 2 + 5 * nv}
-        ) | false -> t))
+        nv = len(ps);
+        nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() and (cam_in != out_f or nu * nw == 1 or meets2(sbox(ps), pbox)) ? true -> (
+          h0 = native_store(t.la, fa + tile() * i); h1 = native_store(t.la + 1, nv + (sf.kind == 2 ? true -> 1024 | false -> 0));
+          v = fold(t.la + 2, ps, (at2, q) -> (iz = q.iz ? 0 -> 1 | z -> z;
+                a1 = native_store(at2, q.sx * 4); a2 = native_store(at2 + 1, q.sy * 4); a3 = native_store(at2 + 2, 67108864 // iz);
+                a4 = native_store(at2 + 3, q.uz // iz); a5 = native_store(at2 + 4, q.vz // iz); at2 + 5));
+          {n: t.n, np: t.np + 1, la: t.la + 2 + 5 * nv}
+        ) | false -> t));
+      t1
     ) | false -> s));
-  hd = wrs(sc0, [out.n, out.la, bg]);
+  hd = wrs(sc0, [out.np, out.la, bg]);
   sc0
 # The box lists' key: the boxes' places and sizes (with the casters and the lights' places mixed
 # in by the caller), as a whole number below 999999937.
@@ -475,25 +517,40 @@ gpu_key(boxes:Seq[Box]) = fold(1, boxes, (h, b) -> mixk(mixk(mixk(mixk(mixk(mixk
 mixk(h:I, v:I) = (h * 7919 + (v % 1000003 + 1000003) % 1000003) % 999999937
 # Finds the box lists of every tile of every face of every box into words c0 .. cend - 1 (see the
 # layout above); a list that no longer fits is left empty. Answers the first free word.
-cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], bbs:Seq[Seq[I]], own:Seq[I], stove:Seq[I], wl:Seq[I]) =
+cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
   t0 = c0 + 2 + 6 * len(boxes);
   need t0 <= cend !Range;
   nxt = fold(t0, 0..len(boxes) - 1, (cur, k) -> (
     fs = box_faces6(boxes[k as N], 0, 0);
     fold(cur, 0..5, (a, j) -> (
       f = fs[j as N];
-      nu = (f.su + gpu_tile() - 1) // gpu_tile(); nw = (f.sv + gpu_tile() - 1) // gpu_tile();
-      room = a + 2 * nu * nw <= cend;
+      ins = not outdoors(f, ls.room);
+      me = own[k as N];
+      cand = [e % 256 | e <- face_boxes(face_aabb(f, 0, f.su, 0, f.sv), f, bbs, smalls, [j | j <- 0..len(bbs) - 1, j != me], ls, ins, len(bbs))];
+      # a face that no box can shade needs no tiles
+      nu = len(cand) < 1 ? true -> 1 | false -> tiles_u(f, ins); nw = len(cand) < 1 ? true -> 1 | false -> tiles_v(f, ins);
+      room = a + 2 + 2 * nu * nw <= cend;
       tw = native_store(c0 + 2 + 6 * k + j, room ? true -> a | false -> 0);
-      room ? true -> fold(a + 2 * nu * nw, 0..nu * nw - 1, (b, i) -> (
+      room ? true -> fold(a + 2 + 2 * nu * nw, 0..nu * nw - 1, (b, i) -> (
         u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
-        lst = face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, own[k as N], stove, wl);
+        lst = len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max());
         ln = m.imin(len(lst), cend - b);
         lw = wrs(b, [lst[q as N] | q <- 0..ln - 1]);
-        e = wrs(a + 2 * i, [b, ln]);
+        e = wrs(a, [nu, nw]);
+        e2 = wrs(a + 2 + 2 * i, [b, ln]);
         b + ln)) | false -> a))));
   hd = wrs(c0, [key + 1, nxt]);
   nxt
+# Can box b be in view? Its centre in view space against the five clip planes, with a radius that
+# takes in the whole box (and its outline).
+in_view(vc:VCam, b:Box, ff:I, gw:I, gh:I) =
+  c = view(vc, b.x, b.y, b.z, 0, 0);
+  r = b.hx + b.hy + b.hz + 40;
+  c.z + r >= near() and c.x * ff + gw * c.z + r * (ff + gw) >= 0 and gw * c.z - c.x * ff + r * (ff + gw) >= 0 and
+  gh * c.z - c.y * ff + r * (ff + gh) >= 0 and c.y * ff + gh * c.z + r * (ff + gh) >= 0
+# The screen box [x0, x1, y0, y1] of projected points (empty: x0 > x1), and whether two meet.
+sbox(ps) = fold([999999999, 0 - 999999999, 999999999, 0 - 999999999], ps, (b, q) -> [m.imin(b[0], q.sx), m.imax(b[1], q.sx), m.imin(b[2], q.sy), m.imax(b[3], q.sy)])
+meets2(a:Seq[I], b:Seq[I]) = a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
 # World bounding boxes [x0, x1, y0, y1, z0, z1] of a box (turned about y) and of a face.
 box_aabb(b:Box) =
   co = m.iabs(m.cos(b.yaw) // 16); si = m.iabs(m.sin(b.yaw) // 16);
@@ -520,15 +577,28 @@ meets(a:Seq[I], b:Seq[I], pad:I) =
 lit_side(f, p:Seq[I]) = (p[0] - f.ox) * f.nx + (p[1] - f.oy) * f.ny + (p[2] - f.oz) * f.nz > 0
 # The shadow boxes that can matter to the part fb (a bounding box) of face f: between it and a light
 # the face looks at, or near it.
-face_boxes(fb:Seq[I], f, bbs:Seq[Seq[I]], me:I, stove:Seq[I], wl:Seq[I]) =
-  ts = lit_side(f, stove) ? true -> reach(fb, stove) | false -> [1, 0, 1, 0, 1, 0];
-  tw = lit_side(f, wl) ? true -> reach(fb, wl) | false -> [1, 0, 1, 0, 1, 0];
-  all = [j + (meets(ts, bbs[j as N], 0) ? true -> 128 | false -> 0) + (meets(tw, bbs[j as N], 0) ? true -> 256 | false -> 0) +
-         (meets(fb, bbs[j as N], 320) ? true -> 512 | false -> 0) | j <- 0..len(bbs) - 1, j != me];
-  some = [e | e <- all, e >= 128];
-  [some[i as N] | i <- 0..m.imin(len(some), gpu_list_max()) - 1]
+face_boxes(fb:Seq[I], f, bbs:Seq[Seq[I]], smalls:Seq[B], cand:Seq[I], ls:Lights, ins:B, cap:I) =
+  none = [1, 0, 1, 0, 1, 0];
+  ts = ins and lit_side(f, ls.stove) ? true -> reach(fb, ls.stove) | false -> none;
+  tw = ins and lit_side(f, ls.wl) ? true -> reach(fb, ls.wl) | false -> none;
+  sv = ls.sv;
+  sunny = not ins and f.nx * sv[0] + f.ny * sv[1] + f.nz * sv[2] > 0;
+  tsun = sunny ? true -> sweep(fb, sv) | false -> none;
+  all = [j + (sm and meets(ts, bb, 0) ? true -> 256 | false -> 0) + (sm and meets(tw, bb, 0) ? true -> 512 | false -> 0) +
+         (sm and meets(fb, bb, 320) ? true -> 1024 | false -> 0) + (meets(tsun, bb, 0) ? true -> 2048 | false -> 0)
+         | j <- cand, bb <- [bbs[j as N]], sm <- [smalls[j as N]]];
+  some = [e | e <- all, e >= 256];
+  [some[i as N] | i <- 0..m.imin(len(some), cap) - 1]
+# A box swept along vector v.
+sweep(a:Seq[I], v:Seq[I]) =
+  [a[0] + m.imin(0, v[0]), a[1] + m.imax(0, v[0]), a[2] + m.imin(0, v[1]), a[3] + m.imax(0, v[1]), a[4] + m.imin(0, v[2]), a[5] + m.imax(0, v[2])]
 findc(cs:Seq[I], k:I, nb:I) = (i = findk(cs, k); i < nb ? true -> i | false -> 0 - 1)
-findk(cs:Seq[I], k:I) = fold(len(cs), 0..len(cs) - 1, (a, i) -> (a == len(cs) and cs[i as N] == k ? true -> i | false -> a))
+# Where k stands in the ascending list cs (len(cs) when it is not there): a binary search.
+findk(cs:Seq[I], k:I) =
+  n = len(cs);
+  r = fold({lo: 0, hi: n}, 0..10, (b, i) -> (b.lo >= b.hi ? true -> b | false -> (mid = (b.lo + b.hi) // 2;
+        cs[mid as N] < k ? true -> {lo: mid + 1, hi: b.hi} | false -> {lo: b.lo, hi: mid})));
+  r.lo < n and cs[r.lo as N] == k ? true -> r.lo | false -> n
 
 # -------------------------------------------------- the pixel function (GPU subset: whole numbers only)
 gld(i:I) = native_load(i)
@@ -588,27 +658,30 @@ gsep(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
 # One box of the face's list (its words at b, entry e) for the point p: ao (0..255 within 320 mm,
 # nothing inside it) + 1024 * (blocks the stove at s) + 2048 * (blocks the window at w). The box's
 # words are read once and the point is turned into its axes once.
-gbox(b:I, e:I, px:I, py:I, pz:I, sx:I, sy:I, sz:I, wx:I, wy:I, wz:I) =
+gbox(b:I, e:I, px:I, py:I, pz:I, sx:I, sy:I, sz:I, wx:I, wy:I, wz:I, ux:I, uy:I, uz:I) =
   co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5);
   dx = px - gld(b); dz = pz - gld(b + 2);
   lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
-  s1 = e // 128 % 2 == 1 ? true -> (ex = sx - px; ez = sz - pz;
+  s1 = e // 256 % 2 == 1 ? true -> (ex = sx - px; ez = sz - pz;
           gsep(lx, ly, lz, (ex * co - ez * si) // 1024, sy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
-  s2 = e // 256 % 2 == 1 ? true -> (ex = wx - px; ez = wz - pz;
+  s2 = e // 512 % 2 == 1 ? true -> (ex = wx - px; ez = wz - pz;
           gsep(lx, ly, lz, (ex * co - ez * si) // 1024, wy - py, (ex * si + ez * co) // 1024, 2 * hx, 2 * hy, 2 * hz)) | false -> 0;
+  s3 = e // 2048 == 1 ? true -> gsep(lx, ly, lz, (ux * co - uz * si) // 1024, uy, (ux * si + uz * co) // 1024, 2 * hx, 2 * hy, 2 * hz) | false -> 0;
   d = gmax(gmax(gabs(lx) - hx, gabs(ly) - hy), gabs(lz) - hz);
-  ao = e // 512 == 1 ? true -> grelu(320 - gmax(d, 0)) * (1 - gmin(grelu(0 - d), 1)) * 4 // 5 | false -> 0;
-  ao + 1024 * s1 + 2048 * s2
+  ao = e // 1024 % 2 == 1 ? true -> grelu(320 - gmax(d, 0)) * (1 - gmin(grelu(0 - d), 1)) * 4 // 5 | false -> 0;
+  ao + 1024 * s1 + 2048 * s2 + 4096 * s3
 # Shadows and ambient occlusion in one pass over the face's box list: answers
-# ao (0..1023) + 1024 * (stove blocked) + 2048 * (window blocked).
-glight_pass(pa:I, fa:I, px:I, py:I, pz:I) =
-  nb = gld(fa + 33); la = gld(fa + 32); ba = gld(pa + 30);
+# ao (0..1023) + 1024 * (stove blocked) + 2048 * (window blocked) + 4096 * (sun blocked).
+glight_pass(pa:I, fa:I, tl:I, px:I, py:I, pz:I) =
+  ta = gld(fa + 32);
+  nb = gld(ta + 3 + 2 * tl) * gmin(ta, 1); la = gld(ta + 2 + 2 * tl); ba = gld(pa + 30);
   sx = gld(pa + 4); sy = gld(pa + 5); sz = gld(pa + 6); wx = gld(pa + 8); wy = gld(pa + 9); wz = gld(pa + 10);
+  ux = gld(pa + 37); uy = gld(pa + 38); uz = gld(pa + 39);
   fold(0, 0..nb - 1, (acc, i) -> (
     e = gld(la + i);
-    r = gbox(ba + 8 * (e % 128), e, px, py, pz, sx, sy, sz, wx, wy, wz);
-    a0 = acc % 1024; f1 = acc // 1024 % 2; f2 = acc // 2048;
-    gmin(a0 + r % 1024, 1023) + 1024 * gmax(f1, r // 1024 % 2) + 2048 * gmax(f2, r // 2048)))
+    r = gbox(ba + 8 * (e % 256), e, px, py, pz, sx, sy, sz, wx, wy, wz, ux, uy, uz);
+    a0 = acc % 1024; f1 = acc // 1024 % 2; f2 = acc // 2048 % 2; f3 = acc // 4096;
+    gmin(a0 + r % 1024, 1023) + 1024 * gmax(f1, r // 1024 % 2) + 2048 * gmax(f2, r // 2048 % 2) + 4096 * gmax(f3, r // 4096)))
 # The room's own corners: near a wall, the floor or the ceiling that this face is not on.
 groom_ao(pa:I, px:I, py:I, pz:I, nx:I, ny:I, nz:I) =
   side = (1 - gmin(gabs(nx) // 512, 1)) * (grelu(260 - (px - gld(pa + 31))) + grelu(260 - (gld(pa + 32) - px))) +
@@ -638,10 +711,11 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
   h01 = gld(tt + (ia * 31 + (ib + 1) * 57 + salt) % 4096) % 256; h11 = gld(tt + ((ia + 1) * 31 + (ib + 1) * 57 + salt) % 4096) % 256;
   gmix(gmix(h00, h10, fa), gmix(h01, h11, fa), fb)
 # The colour of one pixel (0xRRGGBB, or -1: leave it, for the see-through ghost).
-export pixel(x:I, y:I, u:I, v:I, z:I, fa:I) : I !Range !Div0 @AppState =
+export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
+  fa = fw % tile(); tl = fw // tile();
   kind = gld(fa + 1);
-  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | _ -> shade(x, y, u, v, z, fa, kind)
-shade(x:I, y:I, u:I, v:I, z:I, fa:I, kind:I) =
+  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+shade(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, kind:I) =
   pa = gld(fa); tt = gld(pa);
   wx = gld(fa + 19) + (u * gld(fa + 22) + v * gld(fa + 25)) // 1024;
   wy = gld(fa + 20) + (u * gld(fa + 23) + v * gld(fa + 26)) // 1024;
@@ -649,16 +723,18 @@ shade(x:I, y:I, u:I, v:I, z:I, fa:I, kind:I) =
   pg = 236 + gld(tt + (x * 31 + y * 57) % 4096) % 7 - gld(tt + (x // 3 * 13 + y // 3 * 29) % 4096) % 5;
   inf = gbloom_all(tt, pa, wx, wy, wz);
   kind == 3 ? true -> grgb(gmix(pg + 10, gld(fa + 4), inf), gmix(pg + 8, gld(fa + 5), inf), gmix(pg + 2, gld(fa + 6), inf)) | false ->
-  shade_lit(x, y, u, v, z, fa, pa, tt, wx, wy, wz, pg, inf)
-shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:I, inf:I) =
+  shade_lit(x, y, u, v, z, fa, tl, pa, tt, wx, wy, wz, pg, inf)
+shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:I, inf:I) =
   nx = gld(fa + 28); ny = gld(fa + 29); nz = gld(fa + 30);
   # lift the point off its face a little, so its own surface doesn't shadow it
   px = wx + nx // 64; py = wy + ny // 64; pz = wz + nz // 64;
-  pass = glight_pass(pa, fa, px, py, pz);
-  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz), 900);
-  stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2);
-  window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048);
-  lit = gld(fa + 7) * (1024 - ao) // 1024 + stove + window;
+  pass = glight_pass(pa, fa, tl, px, py, pz);
+  ins = gld(fa + 35);
+  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900);
+  stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
+  window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
+  sun = gld(fa + 34) * (1 - pass // 4096) * (1024 - ao // 2) // 1024;
+  lit = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + sun;
   d = gclamp(1024 - gld(fa + 3) * lit // 1024, 0, 1024);
   fp = gmax(z * 16 // gld(pa + 1), 1); fr = gmax(z * 16 // gld(pa + 2), 1);
   h0 = gtam(tt, u, v, d, fp, fr, fa);

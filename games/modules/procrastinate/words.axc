@@ -3,11 +3,12 @@
 #
 # Self-talk: each category has 10 full lines and 20 short ones. A game hears them in an order the
 # seed decides (full lines first), each one only once per save, then only "uhm...".
-export categories() : I = 10
+export categories() : I = 13
 # 0 a thing that does not go there   1 hands full            2 a book back on the shelf
 # 3 the stove lit                     4 dinner eaten           5 the day is used up
 # 6 no firewood                       7 waking up              8 picking something up
-# 9 going to bed with things undone
+# 9 going to bed with things undone   10 a tree comes down     11 wood cut or split
+# 12 the wood needs more work first
 export full(cat:I, k:I) : Text !Oob =
   need k >= 0 !Oob;
   lines = cat ?
@@ -38,9 +39,18 @@ export full(cat:I, k:I) : Text !Oob =
           "One more day.", "The light looks different today."] |
     8 -> ["I'll take that.", "Pocket.", "This goes somewhere.", "Got it.", "That was on the floor all along.",
           "I'll find it a place.", "Picked up.", "This shouldn't be here.", "Into my coat.", "Okay, that one."] |
-    _ -> ["It'll still be there tomorrow.", "I'll do it later. I always say that.", "Not today.",
+    9 -> ["It'll still be there tomorrow.", "I'll do it later. I always say that.", "Not today.",
           "Tomorrow's problem.", "I left things undone.", "The list will be longer.", "Sleep first.",
-          "I'm leaving it.", "It can wait. Can it?", "Another day, then."];
+          "I'm leaving it.", "It can wait. Can it?", "Another day, then."] |
+    10 -> ["Timber.", "It's down. That took a while.", "The whole forest heard that.", "My shoulders will feel that tomorrow.",
+           "Sorry, tree.", "Down it goes.", "That's a lot of firewood lying there.", "The clearing got a bit bigger.",
+           "Now it has to be cut up.", "Well, that's one way to spend an hour."] |
+    11 -> ["Clean cut.", "That split nicely.", "Smaller. Getting there.", "The grain gave way.", "One more piece.",
+           "That sound is satisfying.", "Wood, in pieces.", "Each cut makes it easier.", "My hands remember how.",
+           "That'll burn."] |
+    _ -> ["It needs more work first.", "Too big for that.", "Split it first.", "That won't fit in the stove.",
+          "One thing at a time.", "Finish the one that's lying there.", "Smaller pieces first.", "Not like this.",
+          "The block's taken.", "Halve it, then halve it again."];
   lines[k as N]
 export short(cat:I, k:I) : Text !Oob =
   need k >= 0 !Oob;
@@ -63,8 +73,14 @@ export short(cat:I, k:I) : Text !Oob =
           "Go.", "Mm.", "Yeah.", "Up, up.", "Fine.", "Begin.", "Hey.", "So.", "Right.", "Day again."] |
     8 -> ["Got it.", "Mine.", "Okay.", "Pocket.", "Take.", "Hm.", "This.", "Yes.", "Grab.", "In.",
           "Found.", "Got.", "One.", "Mm.", "Sure.", "Taken.", "Up.", "Here.", "Okay then.", "Picked."] |
-    _ -> ["Later.", "Tomorrow.", "Skip.", "Leave it.", "Not now.", "Hm.", "Eh.", "Fine.", "Sleep.", "Bed.",
-          "Ugh.", "Some day.", "Not today.", "Next time.", "It waits.", "Mm.", "Okay.", "Whatever.", "Night.", "Later, then."];
+    9 -> ["Later.", "Tomorrow.", "Skip.", "Leave it.", "Not now.", "Hm.", "Eh.", "Fine.", "Sleep.", "Bed.",
+          "Ugh.", "Some day.", "Not today.", "Next time.", "It waits.", "Mm.", "Okay.", "Whatever.", "Night.", "Later, then."] |
+    10 -> ["Timber.", "Down.", "Crash.", "There.", "Fallen.", "Whoa.", "Done.", "Big one.", "Ouch, arms.", "Down it went.",
+           "Phew.", "Heavy.", "Okay.", "Felled.", "Gone.", "Thud.", "Hm.", "Big.", "That's down.", "Yes."] |
+    11 -> ["Chop.", "Split.", "Clean.", "Thunk.", "Good.", "Halved.", "There.", "Crack.", "Nice.", "Again.",
+           "Okay.", "Cut.", "Mm.", "Smaller.", "Yes.", "Hah.", "Clean split.", "Got it.", "Two.", "Next."] |
+    _ -> ["Too big.", "Split it.", "Not yet.", "Smaller.", "No.", "Hm.", "First split.", "Too long.", "Won't fit.", "Taken.",
+          "Halve it.", "Later.", "Nope.", "Big still.", "Wait.", "Block's full.", "Cut first.", "Not that.", "Uh.", "No fit."];
   lines[k as N]
 
 # Weather: four cards per season, shuffled per run (see the game). Name, sun, ambient light, wind and
