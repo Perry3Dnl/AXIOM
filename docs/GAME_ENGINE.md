@@ -332,6 +332,18 @@ falls, the split pieces fly off the block.
     before it lies down; then they pick the way with the most room (`aim_fall`; state word 72).
     The rounds lie along that way.
   - The prediction takes 15-60 ms in node, once, when the tree is felled.
+- **Branches on the ground.** A cone of branches that would go into the ground is squashed flat
+  against it, down to its stiff core (`squash`): round shapes may have an oval section (the two
+  radii of `round_faces`), and the sun map and the contact test follow the oval.
+- **Cutting where you aim.** (Perry: "cut only a section at a time, wherever I click".) Aiming at
+  the lying trunk shows a thin ring where the cut would go: the point of the trunk's axis nearest
+  the line of sight (`aimed_s`). Acting cuts there (10 minutes); the first cut drops the trunk flat
+  on the ground beyond the stump. State: word 74 the number of cuts (at most 8), 75.. their places
+  (mm from the butt, in order), 83 the sections already carried off (a bit each).
+  - A section of 70 cm or less can be carried to the block as a round (3 minutes); a longer one
+    needs another cut.
+  - The top keeps its branches. Once the rest is carried off and the top has 1.5 m of trunk or
+    less, it can be dragged away (15 minutes), which finishes the tree.
 
 ## Platform additions
 

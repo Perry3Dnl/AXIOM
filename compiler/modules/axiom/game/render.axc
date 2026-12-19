@@ -159,7 +159,8 @@ export holds_point(p:Seq[I], b:Box) : B !Oob !Div0 =
   shape(b) == 0 ? true -> m.iabs(lx) <= b.hx and m.iabs(ly) <= b.hy and m.iabs(lz) <= b.hz | false -> (
     lying = shape(b) // 8 % 2 == 1;
     la = lying ? true -> lx | false -> ly; ha = lying ? true -> b.hx | false -> b.hy;
-    lb = lying ? true -> ly | false -> lx; r = lying ? true -> b.hz | false -> b.hx;
+    rb = lying ? true -> b.hy | false -> b.hx; r = b.hz;
+    lb = (lying ? true -> ly | false -> lx) * r // rb;
     rr = r - r * m.clamp(shape(b) // 16, 0, 64) // 64 * m.clamp(la + ha, 0, 2 * ha) // (2 * ha + 1);
     m.iabs(la) <= ha and lb * lb + lz * lz <= rr * rr)
 # Points on the surface of a shape, in the world.
@@ -169,10 +170,10 @@ export surface(b:Box) : Seq[Seq[I]] !Oob !Div0 =
   | false -> (
     lying = shape(b) // 8 % 2 == 1;
     ax = lying ? true -> xs[0] | false -> xs[1]; pa = lying ? true -> xs[2] | false -> xs[0]; qa = lying ? true -> xs[1] | false -> xs[2];
-    h = lying ? true -> b.hx | false -> b.hy; r = lying ? true -> b.hz | false -> b.hx;
+    h = lying ? true -> b.hx | false -> b.hy; rp = lying ? true -> b.hz | false -> b.hx; rq = lying ? true -> b.hy | false -> b.hz;
     tp = m.clamp(shape(b) // 16, 0, 64);
     [at(c, ax, 0 - h), at(c, ax, h)] ++
-    [at(rim_pt(c, pa, qa, rk, rk, 512 * i), ax, hk) | lv <- 0..2, hk <- [(lv - 1) * h], rk <- [r - r * tp // 64 * lv // 2], i <- 0..7])
+    [at(rim_pt(c, pa, qa, rp - rp * tp // 64 * lv // 2, rq - rq * tp // 64 * lv // 2, 512 * i), ax, (lv - 1) * h) | lv <- 0..2, i <- 0..7])
 
 # ------------------------------------------------------------------------------ view and clipping
 # View space: x right, y up, z forward, millimetres. A vertex also carries its face (u, v).
@@ -748,7 +749,9 @@ map_hit(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, b:Box) =
     lo <= hi ? true -> hi | false -> none) | false -> (
     lying = shape(b) // 8 % 2 == 1;
     la = lying ? true -> lx | false -> ly; va = lying ? true -> vx | false -> vy; ha = lying ? true -> b.hx | false -> b.hy;
-    lb = lying ? true -> ly | false -> lx; vb = lying ? true -> vy | false -> vx; r = lying ? true -> b.hz | false -> b.hx;
+    # (an oval section, as squashed branches have, is made round by stretching across it)
+    rb = lying ? true -> b.hy | false -> b.hx; r = b.hz;
+    lb = (lying ? true -> ly | false -> lx) * r // rb; vb = (lying ? true -> vy | false -> vx) * r // rb;
     sl = slab(la, va, ha);
     dd = vb * vb + vz * vz;
     tc = m.clamp(dd < 1 ? true -> sl[0] | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, sl[0], sl[1]);
