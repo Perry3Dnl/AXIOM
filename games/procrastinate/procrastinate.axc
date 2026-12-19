@@ -533,7 +533,7 @@ scene_at(w:I, h:I, sc:I, ty:I, th:I) =
   tg = aim_g(x, z, yaw, pitch);
   cam = {x: x, y: cabin.eye(), z: z, yaw: yaw, pitch: pitch, f: focal() * fw() // vw() // sc};
   faces = gfx.render(w, h, sc, focal(), ty, th, tb(), cam, scene(x, z, yaw) ++ movers(x, z, yaw), mats_now(), lighting(), sources());
-  dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
+  hd = hud();
   s = subtitle();
   st(11) == 1 ? true -> draw_note() | false -> 0
 draw() =
@@ -554,7 +554,7 @@ gpu_draw() =
     c = native_clear(0);
     v = native_set(29, native_get(29) % 1000000 + 1);
     k = native_set(30, ok);
-    dot = st(23) > 0 ? true -> native_fill(fw() // 2 - zoom(), fh() // 2 - zoom(), 2 * zoom(), 2 * zoom(), 4285098345) | false -> 0;
+    hd = hud();
     t = subtitle();
     st(11) == 1 ? true -> draw_note() | false -> 0)
 # What lies on top of the scene (the aim dot, the subtitle; -1 for the note, which is always drawn
@@ -562,7 +562,7 @@ gpu_draw() =
 # and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
 overlay_key() =
   st(11) == 1 ? true -> 0 - 1 | false ->
-  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), native_get(20), native_get(7), native_get(10), native_get(11), native_get(13), native_get(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
 # A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
 no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
@@ -576,6 +576,36 @@ sharpen(code:I) =
   a = scene_at(fw() // sc, fh() // sc, sc, (k - 1) * rows, rows);
   b = native_set(17, k < bands(stage) ? true -> code + 1 | false -> (stage < 2 ? true -> 201 | false -> 0));
   native_set(15, (native_us() - t0) // 1000)
+
+# ------------------------------------------------------------------------------ crosshair and touch
+# On top of the scene: a crosshair in the middle (longer and orange when it rests on something you
+# can use), and once the screen has been touched, the phone's controls: the walk stick where the
+# thumb came down on the left (a faint one waits bottom left), and the act button bottom right.
+hud() =
+  cx = fw() // 2; cy = fh() // 2; on = st(23) > 0;
+  ln = on ? true -> 26 | false -> 16; gp = 7; col = on ? true -> 4290798138 | false -> ink_col();
+  arms = [[cx - gp - ln, cy - 2, ln, 4], [cx + gp, cy - 2, ln, 4], [cx - 2, cy - gp - ln, 4, ln], [cx - 2, cy + gp, 4, ln]];
+  o = fold(0, arms, (z, r) -> native_fill(r[0] - 2, r[1] - 2, r[2] + 4, r[3] + 4, 2967529708));
+  i = fold(0, arms, (z, r) -> native_fill(r[0], r[1], r[2], r[3], col));
+  native_get(20) == 1 ? true -> touch_pad(on) | false -> 0
+touch_pad(on:B) =
+  stick = native_get(7) == 2;
+  px0 = stick ? true -> native_get(10) * zoom() | false -> 260; py0 = stick ? true -> native_get(11) * zoom() | false -> fh() - 260;
+  kx = native_get(13) * zoom(); ky = native_get(14) * zoom();
+  kd = m.imax(1, m.sqrt_floor(kx * kx + ky * ky)); kc = m.imin(kd, 200);
+  a = hoop(px0, py0, 200, 6, stick ? true -> 2285121586 | false -> 1714696242);
+  b = stick ? true -> disc(px0 + kx * kc // kd, py0 + ky * kc // kd, 70, 2285121586) | false -> 0;
+  ax = fw() - 240; ay = fh() - 240;
+  c = hoop(ax, ay, 110, 6, on ? true -> 4290798138 | false -> 2285121586);
+  disc(ax, ay, 40, on ? true -> 4290798138 | false -> 2285121586)
+# A ring (th thick) and a disc of radius r round cx, cy, a row at a time.
+hoop(cx:I, cy:I, r:I, th:I, col:I) =
+  ri = r - th;
+  fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy);
+    m.iabs(dy) >= ri ? true -> native_fill(cx - ox, cy + dy, 2 * ox + 1, 1, col) | false -> (
+      ix = m.sqrt_floor(ri * ri - dy * dy);
+      a = native_fill(cx - ox, cy + dy, ox - ix, 1, col); native_fill(cx + ix + 1, cy + dy, ox - ix, 1, col))))
+disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); native_fill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
 
 # ------------------------------------------------------------------------------ entries
 ui_init() =
@@ -616,7 +646,7 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
 ui_touch(px:I, py:I, phase:I) = touch(px // zoom(), py // zoom(), phase)
 touch(x:I, y:I, phase:I) =
   phase ?
-    0 -> (a = native_set(7, x < vw() // 3 ? true -> 2 | false -> 1); b = native_set(8, x); c = native_set(9, y);
+    0 -> (s0 = native_set(20, 1); s1 = native_set(6, 1); a = native_set(7, x < vw() // 3 ? true -> 2 | false -> 1); b = native_set(8, x); c = native_set(9, y);
           d = native_set(10, x); e = native_set(11, y); native_set(12, 0)) |
     2 -> (dx = x - native_get(8); dy = y - native_get(9);
           a = native_set(8, x); b = native_set(9, y); c = native_set(12, native_get(12) + m.iabs(dx) + m.iabs(dy));
@@ -624,8 +654,8 @@ touch(x:I, y:I, phase:I) =
             e = native_set(2, (native_get(2) + dx * 7) % 4096);
             f = native_set(3, pitch_clamp(native_get(3) - dy * 7));
             native_set(6, 1))
-          | false -> (native_get(7) == 2 ? true -> (g = native_set(13, x - native_get(10)); native_set(14, y - native_get(11))) | false -> 0)) |
-    1 -> (tap = native_get(12) < 6;
+          | false -> (native_get(7) == 2 ? true -> (g = native_set(13, x - native_get(10)); h = native_set(14, y - native_get(11)); native_set(6, 1)) | false -> 0)) |
+    1 -> (tap = native_get(12) < 6; u = native_set(6, 1);
           a = native_set(7, 0); b = native_set(13, 0); c = native_set(14, 0);
           tap ? true -> act() | false -> 0) |
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))

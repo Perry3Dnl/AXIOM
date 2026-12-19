@@ -147,8 +147,8 @@ side came next (11.3 ms to 4.0 ms per walking frame in node):
   later frames only point at them.
 - **The camera's turn once.** The view's cosines and sines are worked out once per frame
   (`VCam`) instead of four times per corner, and a polygon wholly inside a clip plane is not rebuilt.
-- **The overlay only when it changes.** The game clears and redraws what lies on top (aim dot,
-  subtitle, note) only when that changes, and names its version in state slot 29, so the host skips
+- **The overlay only when it changes.** The game clears and redraws what lies on top (crosshair,
+  touch controls, subtitle, note) only when that changes, and names its version in state slot 29, so the host skips
   the 8 MB copy to the card.
 
 With the CPU at 6-7 ms on the phone, the card set the pace (27 frames a second). Two steps for it
@@ -344,6 +344,23 @@ falls, the split pieces fly off the block.
     needs another cut.
   - The top keeps its branches. Once the rest is carried off and the top has 1.5 m of trunk or
     less, it can be dragged away (15 minutes), which finishes the tree.
+
+## Crosshair and phone controls
+
+(Perry: "add controls for a phone too and a crosshair".) The game draws both itself, in the
+overlay, as part of `hud()` in `procrastinate.axc`; the host page adds nothing.
+
+- **Crosshair.** Four short ink strokes with a gap in the middle of the screen, on a paper-coloured
+  halo so they read on dark hatching and on the bright window alike. When the line of sight is on
+  something you can use, the strokes grow longer and turn orange.
+- **Phone controls.** They appear after the first touch (state slot 20), so a mouse and keyboard
+  player never sees them.
+  - The left third of the screen is a move stick: the ring appears where the thumb goes down and a
+    knob follows the thumb (up to the ring's edge). At rest a faint ring sits bottom left as a hint.
+  - Dragging anywhere else looks around.
+  - A tap anywhere acts on what the crosshair points at. A ring and dot bottom right mark the
+    act button; they turn orange when there is something to act on.
+- The overlay key includes the touch slots, so the controls redraw only while a thumb moves.
 
 ## Platform additions
 
