@@ -137,6 +137,43 @@ sub3(a:Seq[I], b:Seq[I]) = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 dot3(a:Seq[I], b:Seq[I]) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 facing(f, cam:Cam) = (cam.x - f.ox) * f.nx + (cam.y - f.oy) * f.ny + (cam.z - f.oz) * f.nz > 0
 
+# ------------------------------------------------------------------------------ contact
+# Whether two shapes touch: boxes, round boxes (cylinders, cones, a lean included). Each shape
+# gives points on its surface (corners and face middles for a box; rings of 8 at its two ends and
+# its middle, and the ends of its axis, for a round one), and a point of either inside the other
+# is contact. Exact in whole numbers; a thin thing passing between the points of a big one is the
+# only miss, so the rings are dense enough for logs, trunks and crowns.
+export touch(a:Box, b:Box) : B !Oob !Div0 =
+  p = box_aabb(a); q = box_aabb(b);
+  p[0] <= q[1] and q[0] <= p[1] and p[2] <= q[3] and q[2] <= p[3] and p[4] <= q[5] and q[4] <= p[5] and
+  fold(false, surface(a), (hit, p) -> hit or holds_point(p, b)) or fold(false, surface(b), (hit, p) -> hit or holds_point(p, a))
+# Whether point p lies within box b.
+# The box a shape fits in: [x0, x1, y0, y1, z0, z1].
+export bounds(b:Box) : Seq[I] !Oob = box_aabb(b)
+# The lowest point of a shape (mm).
+export lowest(b:Box) : I !Oob !Div0 = fold(999999999, surface(b), (lo, p) -> m.imin(lo, p[1]))
+export holds_point(p:Seq[I], b:Box) : B !Oob !Div0 =
+  xs = axes(b);
+  d = [p[0] - b.x, p[1] - b.y, p[2] - b.z];
+  lx = dot3(d, xs[0]) // 1024; ly = dot3(d, xs[1]) // 1024; lz = dot3(d, xs[2]) // 1024;
+  shape(b) == 0 ? true -> m.iabs(lx) <= b.hx and m.iabs(ly) <= b.hy and m.iabs(lz) <= b.hz | false -> (
+    lying = shape(b) // 8 % 2 == 1;
+    la = lying ? true -> lx | false -> ly; ha = lying ? true -> b.hx | false -> b.hy;
+    lb = lying ? true -> ly | false -> lx; r = lying ? true -> b.hz | false -> b.hx;
+    rr = r - r * m.clamp(shape(b) // 16, 0, 64) // 64 * m.clamp(la + ha, 0, 2 * ha) // (2 * ha + 1);
+    m.iabs(la) <= ha and lb * lb + lz * lz <= rr * rr)
+# Points on the surface of a shape, in the world.
+export surface(b:Box) : Seq[Seq[I]] !Oob !Div0 =
+  xs = axes(b); c = [b.x, b.y, b.z];
+  shape(b) == 0 ? true -> [at(at(at(c, xs[0], sx * b.hx), xs[1], sy * b.hy), xs[2], sz * b.hz) | sx <- 0 - 1..1, sy <- 0 - 1..1, sz <- 0 - 1..1, sx * sx + sy * sy + sz * sz > 0]
+  | false -> (
+    lying = shape(b) // 8 % 2 == 1;
+    ax = lying ? true -> xs[0] | false -> xs[1]; pa = lying ? true -> xs[2] | false -> xs[0]; qa = lying ? true -> xs[1] | false -> xs[2];
+    h = lying ? true -> b.hx | false -> b.hy; r = lying ? true -> b.hz | false -> b.hx;
+    tp = m.clamp(shape(b) // 16, 0, 64);
+    [at(c, ax, 0 - h), at(c, ax, h)] ++
+    [at(rim_pt(c, pa, qa, rk, rk, 512 * i), ax, hk) | lv <- 0..2, hk <- [(lv - 1) * h], rk <- [r - r * tp // 64 * lv // 2], i <- 0..7])
+
 # ------------------------------------------------------------------------------ view and clipping
 # View space: x right, y up, z forward, millimetres. A vertex also carries its face (u, v).
 vcam(cam:Cam) : VCam = {x: cam.x, y: cam.y, z: cam.z, cy: m.cos(cam.yaw), sy: m.sin(cam.yaw), cp: m.cos(cam.pitch), sp: m.sin(cam.pitch)}

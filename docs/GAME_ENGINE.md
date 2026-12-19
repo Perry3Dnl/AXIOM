@@ -317,6 +317,21 @@ falls, the split pieces fly off the block.
   - A split round's two halves (or a half's two quarters) start as the piece and fly to where
     they land, turning over in the air.
 - **Cost.** In node, about 2 ms more per frame while something moves; nothing while it lies still.
+- **Contact, so nothing floats.** (Perry: "the tree should not float, check collisions
+  accurately".) `axiom.game.render` has an exact contact test for shapes: `touch(a, b)` (bounds
+  first, then points on each surface (`surface`) tested inside the other (`holds_point`)), with
+  `bounds` and `lowest`. Boxes, cylinders, cones and leaning shapes all work.
+  - When a tree is felled, the game predicts its fall before it plays it (`rest_angle`): it leans
+    the tree about the hinge on top of the stump in steps of 1/64 turn, then halves the step down
+    to 1/1024, until the tree touches the ground or anything standing near (other trees, stumps,
+    the cabin, the forest's edge). Past a quarter turn the butt stays on the stump and the top
+    goes on down, so a pine with a high crown lies sloping to the ground instead of floating.
+  - Of a cone of branches only its stiff core (two fifths of its width) stops things, as the
+    outer branches bend.
+  - The woodcutter fells the tree the way it leans (its `fall`) unless something is in the way
+    before it lies down; then they pick the way with the most room (`aim_fall`; state word 72).
+    The rounds lie along that way.
+  - The prediction takes 15-60 ms in node, once, when the tree is felled.
 
 ## Platform additions
 
