@@ -2,9 +2,9 @@ gfx => axiom.game.render#862665dc4e7a6e96 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#6ec7c57c2f52c77b
+cabin => procrastinate.cabin#3f12d807fd789312
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#b0abefd5fea5f745
+words => procrastinate.words#73a3627739f55474
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -40,14 +40,14 @@ focal() = 230
 # 12 overlay since (ms), 13/14 spoken line (category, number), 15 spoken since (ms, 0 none),
 # 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table, garden), 22 days the books waited,
 # 23 target (what), 24 target book, 25..27 wind/fire/rain sound levels, 28..35 sound state,
-# 36..52 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
+# 36..53 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
 # up + 1 (0 none), 62 its trunk (1 lying, 2 cut into rounds), 63 rounds left there, 64 in the arms
 # (0 nothing, 1 a round, 2 a half), 65 on the chopping block (same), 66 halves and 67 quarters
 # lying beside the block; animation: 68 what moves (0 nothing, 1 the pine falls, 2 the trunk falls
 # apart into rounds, 3 a piece goes onto the block, 4 a piece splits), 69 since (ms), 70 its detail;
 # 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall);
-# 73..83 cutting the felled trunk (see cut_here); the garden: 53 seeds in the pocket, 84..87 the
-# plots (0 unworked, 1 dug, 100 + d: sown on day d), 88 cabbages harvested.
+# 73..83 cutting the felled trunk (see cut_here); the garden: 84..87 the plots (0 unworked, 1 dug,
+# 100 + d: sown on day d), 88 cabbages harvested, 89 seeds in the pocket.
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -109,20 +109,25 @@ do(what:I, b:I) =
     _ -> 0
 # ------------------------------------------------------------------------------ the garden
 # A plot is dug (30 minutes), sown (5 minutes, a seed from the sack) and grows on its own: a stage a
-# night, ripe on the fourth morning, when it is harvested (10 minutes) and can be sown again.
+# night, ripe on the fourth morning, when it is harvested (10 minutes) and can be sown again. Not in
+# winter (Perry): whatever still stands in the garden when winter comes dies on its first day (and
+# stays dead), and a seed sown in winter dies on its fourth day instead of ripening. A dead plant is only good for clearing
+# away (5 minutes).
 plot_v(i:I) = st(84 + i)
 grown(i:I) = (v = plot_v(i); v < 100 ? true -> 0 - 1 | false -> m.imin(4, st(0) - (v - 100)))
 take_seeds() =
-  st(53) >= 4 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(53, 4); say(8)))
+  st(89) >= 4 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(89, 4); say(8)))
 tend(i:I) =
   v = plot_v(i);
   v == 0 ? true -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(84 + i, 1); say(13)))) | false -> (
-  v == 1 ? true -> (st(53) < 1 ? true -> say(15) | false -> (fits(5) ? false -> say(5) | true -> (
-                      a = spend(5); c = put(84 + i, 100 + st(0)); d = put(53, st(53) - 1); say(13)))) | false -> (
+  v == 1 ? true -> (st(89) < 1 ? true -> say(15) | false -> (fits(5) ? false -> say(5) | true -> (
+                      a = spend(5); c = put(84 + i, 100 + st(0)); d = put(89, st(89) - 1); say(13)))) | false -> (
+  dead(i) ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(84 + i, 1); say(17))) | false -> (
   grown(i) < 4 ? true -> say(16) | false -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(10) ? false -> say(5) | true -> (
-                      a = spend(10); c = put(84 + i, 1); d = put(88, st(88) + 1); say(14))))))
+                      a = spend(10); c = put(84 + i, 1); d = put(88, st(88) + 1); say(14)))))))
+dead(i:I) = plot_v(i) >= 100 and (sd = plot_v(i) - 100; winter(sd) ? true -> st(0) - sd >= 4 | false -> st(0) - sd >= (12 - (sd - 1) % 16 + 16) % 16)
 garden_now() =
-  cabin.garden() ++ [b | i <- 0..cabin.plots() - 1, v <- [plot_v(i)], v > 0, b <- cabin.dug(i) ++ (v >= 100 ? true -> cabin.plant(i, grown(i)) | false -> [])]
+  cabin.garden() ++ [b | i <- 0..cabin.plots() - 1, v <- [plot_v(i)], v > 0, b <- cabin.dug(i) ++ (v >= 100 ? true -> (dead(i) ? true -> cabin.dead_plant(i) | false -> cabin.plant(i, grown(i))) | false -> [])]
 plot_at(x:I, z:I) = fold(0, 0..cabin.plots() - 1, (a, i) -> (p = cabin.plot(i); p.x == x and p.z == z ? true -> i | false -> a))
 # ------------------------------------------------------------------------------ woodcutting
 # Fell a pine (40 minutes); one at a time: the last one has to be cut up and carried off first.
@@ -264,7 +269,7 @@ pitch_clamp(p:I) = (q = (p + 2048) % 4096 - 2048; m.clamp(q, 0 - 700, 700) % 409
 # dinner, the garden as its plants grow (and once anything was harvested there).
 bloom_goal(k:I) =
   k ? 0 -> (n = shelved(); n < 1 ? true -> 0 | false -> 500 + 450 * n) | 1 -> st(7) * 1700 | 2 -> st(10) * 1100 |
-      _ -> (g = fold(0, 0..cabin.plots() - 1, (a, i) -> a + m.imax(grown(i), 0)) + (st(88) > 0 ? true -> 3 | false -> 0);
+      _ -> (g = fold(0, 0..cabin.plots() - 1, (a, i) -> a + (dead(i) ? true -> 0 | false -> m.imax(grown(i), 0))) + (st(88) > 0 ? true -> 3 | false -> 0);
             g < 1 ? true -> 0 | false -> m.imin(700 + 220 * g, 3000))
 bloom_step(dt:I) = fold(0, 0..3, (ch, k) -> (
   cur = st(18 + k); goal = bloom_goal(k);

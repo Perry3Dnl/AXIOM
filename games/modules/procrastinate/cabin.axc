@@ -48,7 +48,8 @@ export materials() : Seq[Mat] =
    {tone: 820, r: 186, g: 160, b: 112, kind: 0, angle: 300},     # 36 the seed sack's burlap
    {tone: 640, r: 74, g: 138, b: 62, kind: 0, angle: 1200},      # 37 leaves
    {tone: 820, r: 150, g: 196, b: 110, kind: 0, angle: 500},     # 38 a cabbage's head
-   {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300}]       # 39 dug soil
+   {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300},       # 39 dug soil
+   {tone: 520, r: 120, g: 98, b: 66, kind: 0, angle: 1900}]      # 40 a frozen, dead plant
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -156,6 +157,11 @@ export plant(i:I, stage:I) : Seq[Box] =
    | j <- 0..n - 1, k <- [(j * 3 + i) % 8], d <- [ln * 7 // 8 + hd // 3 - 25 * (j // 8)]] ++
   (hd > 0 ? true -> [{x: p.x, y: y0 + 10 + hd * 5 // 10, z: p.z, hx: hd, hy: hd * 5 // 10, hz: hd, yaw: 200 * i, mat: 38, ink: 6, round: 1 + 16 * 10},
                      {x: p.x, y: y0 + 10 + hd * 13 // 10, z: p.z, hx: hd * 9 // 10, hy: hd * 3 // 10, hz: hd * 9 // 10, yaw: 200 * i + 170, mat: 38, ink: 6, round: 1 + 16 * 36}] | false -> [])
+# A plant that froze in winter: last stage but one, gone brown, its leaves fallen flat, the head
+# sunk in.
+export dead_plant(i:I) : Seq[Box] =
+  [{x: b.x, y: b.mat == 38 ? true -> b.y - 50 | false -> 238 + (b.y - 232) // 4, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw + 60, mat: 40, ink: b.ink,
+    round: b.mat == 38 ? true -> b.round | false -> b.round % 2048 + 2048 * ((4096 - 90) % 4096)} | b <- plant(i, 3)]
 # Eight ways round, an eighth of a turn apart (k = 0 north, 2 east): east part (the north part of
 # way k is the east part of way k + 2).
 leaf_dx(k:I) : I = k ? 0 -> 0 | 1 -> 707 | 2 -> 1000 | 3 -> 707 | 4 -> 0 | 5 -> 0 - 707 | 6 -> 0 - 1000 | _ -> 0 - 707

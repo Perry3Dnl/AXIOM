@@ -3,13 +3,13 @@
 #
 # Self-talk: each category has 10 full lines and 20 short ones. A game hears them in an order the
 # seed decides (full lines first), each one only once per save, then only "uhm...".
-export categories() : I = 17
+export categories() : I = 18
 # 0 a thing that does not go there   1 hands full            2 a book back on the shelf
 # 3 the stove lit                     4 dinner eaten           5 the day is used up
 # 6 no firewood                       7 waking up              8 picking something up
 # 9 going to bed with things undone   10 a tree comes down     11 wood cut or split
 # 12 the wood needs more work first   13 digging or sowing      14 a harvest
-# 15 no seeds                         16 not ripe yet
+# 15 no seeds                         16 not ripe yet          17 a plant dead of the cold
 export full(cat:I, k:I) : Text !Oob =
   need k >= 0 !Oob;
   lines = cat ?
@@ -61,6 +61,9 @@ export full(cat:I, k:I) : Text !Oob =
     15 -> ["I've no seeds on me.", "Seeds first. The sack's right there.", "Nothing to plant.", "My pockets are empty.",
            "I'd plant something if I had something.", "The sack. Get the sack.", "Hands in the dirt, nothing in the hands.",
            "No seeds, no garden.", "I keep forgetting the seeds.", "Planting air again."] |
+    17 -> ["The frost got it.", "Winter wins this one.", "Should've planted earlier. Typical.", "Brown and soft. Poor thing.",
+           "It never had a chance in this cold.", "I'll clear it. Spring, then.", "Too late in the year for cabbages.",
+           "That's what waiting gets you.", "Dead. Like my plans.", "Back to the soil with you."] |
     _ -> ["It isn't ready yet.", "Give it a few more days.", "Still growing.", "Patience. Not my thing.",
           "It grows when I'm not looking.", "Not yet. Tomorrow, maybe.", "Watching won't make it faster.",
           "It needs more nights.", "Too small to pick.", "Leave it be for now."];
@@ -100,6 +103,8 @@ export short(cat:I, k:I) : Text !Oob =
            "Grown.", "Picked.", "Green.", "Good.", "Food.", "There.", "Look.", "Okay.", "Another.", "Huh."] |
     15 -> ["No seeds.", "Empty.", "Sack.", "Seeds?", "Nothing.", "Hm.", "Pockets.", "None left.", "Oops.", "Get seeds.",
            "Nope.", "Out.", "Forgot.", "Empty hands.", "Uh.", "Sack first.", "Again.", "No.", "Seeds.", "Hmm."] |
+    17 -> ["Frozen.", "Dead.", "Too cold.", "Oh.", "Brown.", "Gone.", "Winter.", "Pity.", "Cleared.", "Hm.",
+           "Next spring.", "Rotten.", "Ugh.", "Frost.", "Too late.", "Shame.", "Out.", "Bye.", "Mm.", "Oh well."] |
     _ -> ["Not yet.", "Wait.", "Soon.", "Small.", "Growing.", "Later.", "Hm.", "Nope.", "Patience.", "Tomorrow.",
           "Little.", "Days.", "Green still.", "Eh.", "Not ripe.", "More nights.", "Easy.", "Shh.", "Mm.", "Leave it."];
   lines[k as N]

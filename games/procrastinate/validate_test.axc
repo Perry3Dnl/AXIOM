@@ -1,7 +1,7 @@
 t => axiom.test#fffa9012b3381fdb >Out
-cabin => procrastinate.cabin#6ec7c57c2f52c77b
+cabin => procrastinate.cabin#3f12d807fd789312
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#b0abefd5fea5f745
+words => procrastinate.words#73a3627739f55474
 # The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
 # words are checked here, in EXONOMS, every time anything changes.
 

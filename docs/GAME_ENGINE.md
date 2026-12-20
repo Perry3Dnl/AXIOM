@@ -401,10 +401,15 @@ row, and a sack of seeds at its east end (`cabin.garden`, `plot`, `dug`, `plant`
   sprout on d + 1, then more and larger leaves leaning up round a head that swells, and a ripe
   cabbage on the fourth morning (d + 4). Leaves are flat oval discs (round boxes with two radii)
   tilted up; the head is two stacked round frustums.
+- **Winter.** (Perry: seasons are four days; "in winter on the 4th day they are dead", "but also on
+  the first day".) Whatever stands in the garden when winter comes dies on winter's first day and
+  stays dead; a seed sown in winter dies on its fourth day instead of ripening. A dead plant is
+  brown, its leaves fallen flat and its head sunk in (`cabin.dead_plant`); clearing it takes 5
+  minutes (word category 17) and leaves the plot dug.
 - **Colour.** The garden is the fourth bloom source: it takes colour as its plants grow (and keeps
   some once anything was harvested there).
-- State: word 53 seeds in the pocket, 84..87 the plots (0 unworked, 1 dug, 100 + d sown on day d),
-  88 cabbages harvested. The validation checks the bed and sack stand on the ground, every plot
+- State: words 84..87 the plots (0 unworked, 1 dug, 100 + d sown on day d), 88 cabbages harvested,
+  89 seeds in the pocket. The validation checks the bed and sack stand on the ground, every plot
   and the sack can be reached, the clearing still goes round, and a plant has more parts each day.
 
 ## Platform additions
