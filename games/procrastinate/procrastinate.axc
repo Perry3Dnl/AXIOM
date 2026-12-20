@@ -1,4 +1,4 @@
-gfx => axiom.game.render#3ea757d100b095ea @AppState >AppState >Frame
+gfx => axiom.game.render#9e4000e80d59bc78 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -84,6 +84,7 @@ fits(mins:I) = st(1) + mins <= 960
 spend(mins:I) = put(1, st(1) + mins)
 act() =
   st(11) ? 1 -> (a = put(11, 0); native_set(6, 1)) |
+           4 -> (a = put(11, 0); native_set(6, 1)) |
            2 -> (a = put(11, 0); native_set(6, 1)) |
            3 -> new_game(native_us()) |
            _ -> do(st(23), st(24))
@@ -691,6 +692,121 @@ clipfill(x:I, y:I, w:I, h:I, col:I) =
   x1 > x0 and y1 > y0 ? true -> native_fill(x0, y0, x1 - x0, y1 - y0, col) | false -> 0
 disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); clipfill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
 
+# ------------------------------------------------------------------------------ performance tests (key B)
+# Every action and every engine method, timed in the game itself (wherever it runs: the browser, a
+# phone, node in CI). Key B (or ?bench=1 in the page) saves the game, runs each case from a fixed
+# state (setup untimed, then the timed body; one untimed warm-up run first), puts the game back and
+# shows the table; the same lines go to the output, ending "bench: P passed, F failed". A case fails
+# when its mean is over its budget, or when an action was refused (it measured the wrong path).
+# Results: word 199 the number of cases, 200 + 3 * c: mean us, budget us, 1 if refused.
+bench_cases() = 52
+# Views: x, z, turn, pitch (indoors, wide outdoors, trees, garden, chopping block, pond, door).
+view_of(k:I) = k ? 0 -> [500, 900, 1700, 3896] | 1 -> [0 - 5200, 0 - 8200, 350, 4000] | 2 -> [2000, 0 - 5500, 1300, 3946] | 3 -> [0 - 4200, 0 - 2400, 2048, 3700] |
+                   4 -> [3500, 0 - 3500, 3496, 3800] | 5 -> [3400, 600, 600, 3700] | _ -> [0, 0, 2500, 3600]
+set_view(k:I) = (v = view_of(k); a = native_set(0, v[0]); b = native_set(1, v[1]); c = native_set(2, v[2]); native_set(3, v[3]))
+# A fresh game on day `day`, standing at view k, nothing on screen.
+bench_base(day:I, k:I) =
+  a = fold(0, 0..198, (z, i) -> put(i, 0));
+  b = put(0, day); c = put(8, 6); d = put(16, 12345);
+  set_view(k)
+# What each case is called, how often it runs and its budget (mean us, node on a desktop; a phone
+# is about 3 to 4 times slower, and a frame there has 33 ms at 30 fps). The budgets hold today's
+# times with room for noise, so a change that makes something slower fails here; the first frame
+# after an action that moves a box is still far over a phone's frame (all shadow lists are found
+# again), see docs/GAME_ENGINE.md "Performance tests".
+case_name(c:I) : Text =
+  c ? 1 -> "method: cabin room boxes" | 2 -> "method: outside boxes" | 3 -> "method: whole scene, spring" | 4 -> "method: whole scene, winter snow" |
+      5 -> "method: materials of the season" | 6 -> "method: light and sun" | 7 -> "method: aim (what is in front)" | 8 -> "method: movers" |
+      9 -> "method: walk one step" | 10 -> "method: bloom step" | 11 -> "method: colour here" | 12 -> "method: crosshair and bar" |
+      13 -> "method: the note" | 14 -> "method: the day's card" | 15 -> "method: sound, 1024 samples" | 16 -> "method: one line of letters" |
+      17 -> "method: renderer tables" | 18 -> "method: GPU scene, sun moved" | 19 -> "method: GPU scene, same view" | 20 -> "method: CPU picture 384x216" |
+      21 -> "frame: indoors, turning" | 22 -> "frame: outdoors, spring" | 23 -> "frame: trees, summer" | 24 -> "frame: garden, summer" |
+      25 -> "frame: pond, fall" | 26 -> "frame: outdoors, fall leaves" | 27 -> "frame: outdoors, winter" | 28 -> "frame: trees, winter" |
+      29 -> "frame: a tree falling" | 30 -> "frame: carrying a round" |
+      31 -> "action: read the note" | 32 -> "action: take a book" | 33 -> "action: shelve a book" | 34 -> "action: take the tin" |
+      35 -> "action: tin on the table" | 36 -> "action: log from the woodbox" | 37 -> "action: logs into the stove" | 38 -> "action: light the stove" |
+      39 -> "action: sweep the leaves" | 40 -> "action: go to bed" | 41 -> "action: take seeds" | 42 -> "action: dig a plot" |
+      43 -> "action: sow" | 44 -> "action: harvest" | 45 -> "action: fell a tree" | 46 -> "action: cut the trunk" |
+      47 -> "action: pick up a section" | 48 -> "action: drag the crown away" | 49 -> "action: round onto the block" | 50 -> "action: split a round" |
+      51 -> "action: take a half" | _ -> "action: take quarters"
+case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
+case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
+  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> 300000)))
+method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
+# Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
+case_view(c:I) = c ? 3 -> 1 | 4 -> 1 | 8 -> 2 | 22 -> 1 | 23 -> 2 | 24 -> 3 | 25 -> 5 | 26 -> 1 | 27 -> 1 | 28 -> 2 | 29 -> 2 | 30 -> 4 | 39 -> 6 |
+  41 -> 3 | 42 -> 3 | 43 -> 3 | 44 -> 3 | 45 -> 2 | 46 -> 2 | 47 -> 2 | 48 -> 2 | 49 -> 4 | 50 -> 4 | 51 -> 4 | 52 -> 4 | _ -> 0
+case_day(c:I) = c ? 4 -> 13 | 23 -> 5 | 24 -> 5 | 25 -> 9 | 26 -> 11 | 27 -> 13 | 28 -> 13 | 39 -> 11 | 44 -> 5 | _ -> 1
+run_case(c:I, phase:I, i:I) =
+  phase == 0 ? true -> (a = bench_base(case_day(c), case_view(c)); b = case_setup(c, i); c > 30 ? true -> gpu_draw() | false -> 0) | false -> case_body(c, i)
+case_setup(c:I, i:I) =
+  c ? 18 -> put(1, 60 + 7 * i) |
+      21 -> native_set(2, 1700 + 8 * i) | 22 -> native_set(2, 350 + 8 * i) | 23 -> native_set(2, 1300 + 8 * i) | 24 -> native_set(2, 2048 + 8 * i) |
+      25 -> native_set(2, 600 + 8 * i) | 26 -> native_set(2, 350 + 8 * i) | 27 -> native_set(2, 350 + 8 * i) | 28 -> native_set(2, 1300 + 8 * i) |
+      29 -> (a = fell(0); put(69, now_ms() - 600 - 150 * i)) |
+      30 -> (a = put(64, 1); native_set(2, 3496 + 8 * i)) |
+      33 -> put(2, 1) | 35 -> put(9, 1) | 37 -> put(5, 2) | 38 -> put(6, 2) | 39 -> put(90, 2) | 40 -> put(10, 1) |
+      43 -> (a = put(84, 1); put(89, 4)) | 44 -> put(84, 101) |
+      46 -> (a = fell(0); b = put(68, 0); aim_at_trunk()) |
+      47 -> (a = fell(0); b = put(68, 0); d = put(62, 2); e = put(74, 1); put(75, 500)) |
+      48 -> (a = fell(0); b = put(68, 0); d = put(62, 2); e = put(74, 1); f = put(75, trunk_len() - 1400); put(83, 1)) |
+      49 -> put(64, 1) | 50 -> put(65, 1) | 51 -> put(66, 2) | 52 -> put(67, 2) |
+      _ -> 0
+# Stand 1.2 m beside the felled trunk's middle, looking at it.
+aim_at_trunk() =
+  ax = trunk_axis(); ln = trunk_len();
+  mx = ax[0] + ax[3] * ln // 2048; mz = ax[2] + ax[5] * ln // 2048;
+  px = mx - 1200 * ax[5] // 1024; pz = mz + 1200 * ax[3] // 1024;
+  a = native_set(0, px); b = native_set(1, pz);
+  d = native_set(2, m.angle_of(mx - px, mz - pz)); native_set(3, 3600)
+case_body(c:I, i:I) =
+  x = native_get(0); z = native_get(1); yaw = native_get(2);
+  c < 21 ? true -> (method(c, x, z, yaw) >= 0 - 999999999 ? true -> 1 | false -> 0) | false -> (
+    c < 31 ? true -> (f = gpu_draw(); 1) | false -> (
+      m0 = st(1); d0 = st(0); n0 = st(11);
+      a = do(action_what(c), 0);
+      f = gpu_draw();
+      st(1) > m0 or st(0) > d0 or st(11) != n0 ? true -> 1 | false -> 0))
+action_what(c:I) = c ? 31 -> 1 | 32 -> 8 | 33 -> 2 | 34 -> 5 | 35 -> 6 | 36 -> 4 | 37 -> 3 | 38 -> 3 | 39 -> 18 | 40 -> 7 |
+  41 -> 16 | 42 -> 17 | 43 -> 17 | 44 -> 17 | 45 -> 9 | 46 -> 10 | 47 -> 11 | 48 -> 15 | 49 -> 12 | 50 -> 12 | 51 -> 13 | _ -> 14
+method(c:I, x:I, z:I, yaw:I) =
+  c ? 1 -> len(cabin.room()) | 2 -> len(cabin.outside()) | 3 -> len(scene(x, z, yaw)) | 4 -> len(scene(x, z, yaw)) |
+      5 -> len(mats_now()) | 6 -> lighting().sun | 7 -> aim_g(x, z, yaw, native_get(3)) | 8 -> len(movers(x, z, yaw)) |
+      9 -> walk(256, 0, 16) | 10 -> bloom_step(16) | 11 -> colour_here(x, z) | 12 -> hud() |
+      13 -> draw_note() | 14 -> draw_card() | 15 -> ui_audio(1024, 196608 - 1024) | 16 -> txt.draw("sweep the leaves by the door", 40, 40, 3, ink_col(), 7, fw(), fh()) |
+      17 -> gfx.make_tables(tb()) | 18 -> gpu_draw() | 19 -> gpu_draw() | _ -> scene_at(vw(), vh(), zoom(), 0, vh())
+# The mean time of case c (us) and whether every run did its work.
+measure(c:I) =
+  w = run_case(c, 0, 0); w2 = run_case(c, 1, 0);
+  r = case_reps(c);
+  t = fold({us: 0, ok: 1}, 1..r, (acc, i) -> (s = run_case(c, 0, i); t0 = native_us(); b = run_case(c, 1, i); t1 = native_us(); {us: acc.us + t1 - t0, ok: acc.ok * b}));
+  {us: t.us // r, ok: t.ok}
+ms_text(us:I) = enc(Dec, us // 1000) ++ "." ++ enc(Dec, us % 1000 // 100) ++ (us < 1000 ? true -> enc(Dec, us % 100 // 10) | false -> "") ++ " ms"
+bench_ok(c:I) = st(200 + 3 * c) <= st(201 + 3 * c) and st(202 + 3 * c) == 0
+bench_line(c:I) =
+  (bench_ok(c) ? true -> "PASS " | false -> "FAIL ") ++ case_name(c) ++ ": " ++ ms_text(st(200 + 3 * c)) ++ " (budget " ++ ms_text(st(201 + 3 * c)) ++ ")" ++
+  (st(202 + 3 * c) == 1 ? true -> ", refused" | false -> "")
+bench() =
+  saved = [st(i) | i <- 0..198]; sv = [native_get(i) | i <- 0..3];
+  res = [measure(c) | c <- 1..bench_cases()];
+  a = fold(0, 0..198, (z, i) -> put(i, saved[i as N]));
+  b = fold(0, 0..3, (z, i) -> native_set(i, sv[i as N]));
+  d = put(199, bench_cases());
+  e = fold(0, 1..bench_cases(), (z, c) -> (r = res[(c - 1) as N]; u = put(200 + 3 * c, r.us); v = put(201 + 3 * c, case_budget(c)); put(202 + 3 * c, 1 - r.ok)));
+  failed = len([c | c <- 1..bench_cases(), not bench_ok(c)]);
+  >Out fold("", 1..bench_cases(), (t, c) -> t ++ bench_line(c) ++ "\n") ++ "bench: " ++ enc(Dec, bench_cases() - failed) ++ " passed, " ++ enc(Dec, failed) ++ " failed\n";
+  f = put(11, 4);
+  native_set(6, 1)
+# The table on screen (state 11 = 4): green within budget, red over it; a tap or E closes it.
+draw_bench() =
+  bg = native_clear(paper_col());
+  n = st(199);
+  failed = len([c | c <- 1..n, not bench_ok(c)]);
+  h = txt.draw("Performance: " ++ enc(Dec, n - failed) ++ " of " ++ enc(Dec, n) ++ " within budget (tap to close)", 40, 24, 4, failed > 0 ? true -> 4280163016 | false -> 4280839680, 3, fw(), fh());
+  fold(0, 1..n, (z, c) -> (col = (c - 1) // 26; row = (c - 1) % 26;
+    t = case_name(c) ++ "  " ++ ms_text(st(200 + 3 * c)) ++ " / " ++ ms_text(st(201 + 3 * c)) ++ (st(202 + 3 * c) == 1 ? true -> " refused" | false -> "");
+    txt.draw(t, 40 + 940 * col, 90 + 37 * row, 3, bench_ok(c) ? true -> 4280839680 | false -> 4280163016, 1, fw(), fh())))
+
 # ------------------------------------------------------------------------------ entries
 ui_init() =
   a = gfx.make_tables(tb());
@@ -713,7 +829,7 @@ ui_frame() =
   h = put(25, w.wind * here // 256); i = put(26, st(7) * here * near // 256); j = put(27, w.rain * here // 256);
   native_get(6) == 1 ? true -> (
     k = native_set(6, 0);
-    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_death()) | _ -> draw()
+    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_death()) | 4 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_bench()) | _ -> draw()
   ) | false -> (native_get(17) > 0 ? true -> sharpen(native_get(17)) | false -> 0)
 # Keys: W/up walk, S/down back, A/D step aside, left/right (or Q) turn, R/F look up and down,
 # E, space or enter act, escape puts the note away.
@@ -724,8 +840,8 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
   keys = native_get(4);
   action == 0 ? true -> (
     held = b > 0 and bit(keys, b) == 0 ? true -> native_set(4, keys + b) | false -> 0;
-    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (
-    (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and st(11) == 1 ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0))
+    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
+    (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and (st(11) == 1 or st(11) == 4) ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)))
   ) | false -> (b > 0 and bit(keys, b) == 1 ? true -> native_set(4, keys - b) | false -> 0)
 # Pointer: drag on the left third to walk (a stick), elsewhere to look; a tap acts.
 ui_touch(px:I, py:I, phase:I) = touch(px // zoom(), py // zoom(), phase)

@@ -1,0 +1,26 @@
+name: Procrastinate (checks and performance)
+on:
+  pull_request:
+    paths:
+      - 'games/**'
+      - 'compiler/modules/axiom/game/**'
+      - 'web/wasm/axiom-wasm.mjs'
+      - 'web/wasm/bench.mjs'
+      - '.github/workflows/procrastinate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: procrastinate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  game:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the game (bootstraps axs, then axs writes procrastinate.wasm)
+        run: sh games/procrastinate/build.sh
+      - name: The cabin, words and calendar checks (written in EXONOMS)
+        run: tools/mcp/build/axiom-test --path=games/modules games/procrastinate
+      - name: Performance tests (the game times every action and engine method itself)
+        run: node web/wasm/bench.mjs games/procrastinate/build/procrastinate.wasm

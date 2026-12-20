@@ -546,15 +546,16 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            record's word + 262144 * the tile.
 #   then     box lists, 60000 words in all: per tile of every face of every box the shadow boxes
 #            that can matter to it, as box + 256 (can block the stove) + 512 (can block the window)
-#            + 1024 (close enough to darken its corners) + 2048 (can block the sun). The CPU finds
+#            + 1024 (close enough to darken its corners); 2048 (the sun) is unused now that the sun's shadows come from the map. The CPU finds
 #            them with bounding boxes, so a pixel tests a handful of boxes instead of all of them.
 #            Indoor faces get the stove and the window, outdoor faces the sun. They hang only on the
-#            boxes and the lights' places, not on the camera, so they are kept from frame to frame and
+#            boxes and the lamps' places, not on the camera or the sun, so they are kept from frame to frame and
 #            found again only when those change: word 0 their key + 1, 1 the first free word,
 #            2.. per box and face (6 for a box, more for a round one) the face's tile table at, which holds the tiles across
 #            and down (1 x 1 when no box can shade the face), then per tile the list's word and length.
 #   then     the sun's shadow map (sun_map): a 16-word head, then map_n() x map_n() texels, each the
-#            depth towards the sun of the nearest thing between it and the sun (see sun_map).
+#            depth towards the sun of the nearest thing between it and the sun (see sun_map), then
+#            its key + 1 (the box lists' key with the sun mixed in).
 #   then     undo_words() words for moving boxes (move_stamp): their key + 1, the texel rows and
 #            columns they drew over, from word 8 the map's words there as they were.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
@@ -566,7 +567,7 @@ gpu_lists() = 40000
 # The sun's shadow map: map_n() x map_n() texels after the box lists, three to a word (10 bits
 # each), and a 16-word head.
 map_n() = 320
-map_words() = 16 + (map_n() * map_n() + 2) // 3
+map_words() = 17 + (map_n() * map_n() + 2) // 3
 gpu_list_max() = 96
 # Words after the map that keep what moving boxes drew over, so the next frame can put it back.
 undo_words() = 4000
@@ -617,11 +618,16 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   stove = [light.px, light.py, light.pz]; wl = [win.x, win.y, win.z];
   own = [findc(casters, k, nb) | k <- 0..len(boxes) - 1];
   fbase = face_bases(boxes);
-  key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ sv ++ room, (hk, x) -> mixk(hk, x));
+  # the box lists hang on the boxes and the lamps, not on the sun: when only the sun moves (every
+  # action spends minutes) the map is drawn again and the lists are kept
+  key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ room, (hk, x) -> mixk(hk, x));
   fresh = native_load(l0) != key + 1;
   lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
-  smap = fresh ? true -> sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light) | false -> 0;
-  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, fresh);
+  mkey = fold(key, sv ++ [light.sx, light.sy, light.sz, light.sun > 0 ? true -> 1 | false -> 0], (hk, x) -> mixk(hk, x));
+  mk_at = m0 + map_words() - 1;
+  mfresh = fresh or native_load(mk_at) != mkey + 1;
+  smap = mfresh ? true -> (sm = sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light); native_store(mk_at, mkey + 1)) | false -> 0;
+  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, mfresh);
   nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
@@ -663,7 +669,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   sc0
 # ------------------------------------------------------------------------------ the sun's shadow map
 # Drawn from the sun as it stands and the boxes as they stand, again whenever either changes (with
-# the box lists, under the same key): nothing is baked. The map looks down the sun's rays onto a
+# its own key, the box lists' key with the sun mixed in): nothing is baked. The map looks down the sun's rays onto a
 # plane across them (axes e1, e2); each texel holds the depth towards the sun (mm along s) of the
 # side facing the sun of the nearest thing it sees, or nothing (-2^29). A point is in shadow when
 # something lies further towards the sun than the point itself. Head: n, a0, b0, step (mm), e1, e2,
@@ -698,11 +704,14 @@ map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[
   xs = axes(b);
   vx = dot3(sv, xs[0]) // 1024; vy = dot3(sv, xs[1]) // 1024; vz = dot3(sv, xs[2]) // 1024;
   wi = i1 - i0 + 1;
+  # (per texel only whole numbers, no lists)
+  x0 = xs[0][0]; x1 = xs[0][1]; x2 = xs[0][2]; y0 = xs[1][0]; y1 = xs[1][1]; y2 = xs[1][2]; z0 = xs[2][0]; z1 = xs[2][1]; z2 = xs[2][2];
+  f0 = e1[0]; f1 = e1[1]; f2 = e1[2]; g0 = e2[0]; g1 = e2[1]; g2 = e2[2];
   fold(0, 0..m.imax(0, wi * (j1 - j0 + 1)) - 1, (acc, q) -> (
     i = i0 + q % wi; j = j0 + q // wi;
     ca = a0 + i * step + step // 2; cb = b0 + j * step + step // 2;
-    dd = [(ca * e1[0] + cb * e2[0]) // 1024 - b.x, (ca * e1[1] + cb * e2[1]) // 1024 - b.y, (ca * e1[2] + cb * e2[2]) // 1024 - b.z];
-    occ = map_hit(dot3(dd, xs[0]) // 1024, dot3(dd, xs[1]) // 1024, dot3(dd, xs[2]) // 1024, vx, vy, vz, b);
+    dx0 = (ca * f0 + cb * g0) // 1024 - b.x; dx1 = (ca * f1 + cb * g1) // 1024 - b.y; dx2 = (ca * f2 + cb * g2) // 1024 - b.z;
+    occ = map_hit((dx0 * x0 + dx1 * x1 + dx2 * x2) // 1024, (dx0 * y0 + dx1 * y1 + dx2 * y2) // 1024, (dx0 * z0 + dx1 * z1 + dx2 * z2) // 1024, vx, vy, vz, b);
     # foliage lets light through 2 texels in 7, bare branches 5 in 7
     hole = (i * 7 + j * 13 + k * 5) % 7 + opn >= 7;
     # the ray's t is its depth less the texel's own (the plane through the origin has depth 0)
@@ -755,25 +764,30 @@ tex_box(n:I, a0:I, b0:I, step:I, e1:Seq[I], e2:Seq[I], b:Box) =
 map_hit(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, b:Box) =
   none = 0 - 536870912;
   shape(b) == 0 ? true -> (
-    sa = slab(lx, vx, b.hx); sb = slab(ly, vy, b.hy); sc = slab(lz, vz, b.hz);
-    lo = m.imax(sa[0], m.imax(sb[0], sc[0])); hi = m.imin(sa[1], m.imin(sb[1], sc[1]));
+    lo = m.imax(slab_lo(lx, vx, b.hx), m.imax(slab_lo(ly, vy, b.hy), slab_lo(lz, vz, b.hz)));
+    hi = m.imin(slab_hi(lx, vx, b.hx), m.imin(slab_hi(ly, vy, b.hy), slab_hi(lz, vz, b.hz)));
     lo <= hi ? true -> hi | false -> none) | false -> (
     lying = shape(b) // 8 % 2 == 1;
     la = lying ? true -> lx | false -> ly; va = lying ? true -> vx | false -> vy; ha = lying ? true -> b.hx | false -> b.hy;
     # (an oval section, as squashed branches have, is made round by stretching across it)
     rb = lying ? true -> b.hy | false -> b.hx; r = b.hz;
     lb = (lying ? true -> ly | false -> lx) * r // rb; vb = (lying ? true -> vy | false -> vx) * r // rb;
-    sl = slab(la, va, ha);
+    s0 = slab_lo(la, va, ha); s1 = slab_hi(la, va, ha);
     dd = vb * vb + vz * vz;
-    tc = m.clamp(dd < 1 ? true -> sl[0] | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, sl[0], sl[1]);
+    tc = m.clamp(dd < 1 ? true -> s0 | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, s0, s1);
     qa = la + va * tc // 1024; qb = lb + vb * tc // 1024; qc = lz + vz * tc // 1024;
     rr = r - r * m.clamp(shape(b) // 16, 0, 64) // 64 * m.clamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
-    sl[0] <= sl[1] and qb * qb + qc * qc <= rr * rr ? true -> m.imin(sl[1], tc + rr) | false -> none)
+    s0 <= s1 and qb * qb + qc * qc <= rr * rr ? true -> m.imin(s1, tc + rr) | false -> none)
 # The t range in which l + t v lies within -h..h (t in mm, v in 1024ths).
 slab(l:I, v:I, h:I) =
   v == 0 ? true -> (m.iabs(l) <= h ? true -> [0 - 536870912, 536870912] | false -> [1, 0]) | false -> (
     t1 = (0 - h - l) * 1024 // v; t2 = (h - l) * 1024 // v;
     [m.imin(t1, t2), m.imax(t1, t2)])
+# The two ends of slab's range, without making a list (the shadow map asks for them per texel).
+slab_lo(l:I, v:I, h:I) =
+  v == 0 ? true -> (m.iabs(l) <= h ? true -> 0 - 536870912 | false -> 1) | false -> m.imin((0 - h - l) * 1024 // v, (h - l) * 1024 // v)
+slab_hi(l:I, v:I, h:I) =
+  v == 0 ? true -> (m.iabs(l) <= h ? true -> 536870912 | false -> 0) | false -> m.imax((0 - h - l) * 1024 // v, (h - l) * 1024 // v)
 
 # The box lists' key: the boxes' places and sizes (with the casters and the lights' places mixed
 # in by the caller), as a whole number below 999999937.
@@ -784,13 +798,24 @@ mixk(h:I, v:I) = (h * 7919 + (v % 1000003 + 1000003) % 1000003) % 999999937
 cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
   t0 = c0 + 2 + fbase[len(boxes) as N];
   need t0 <= cend !Range;
+  # only small boxes are ever listed; outdoors only those near a face, so they are put in strips
+  # 2 m wide along x by their middles, and a face looks only in the strips its reach can touch
+  pool = [j | j <- 0..len(bbs) - 1, smalls[j as N]];
+  mids = [(bbs[j as N][0] + bbs[j as N][1]) // 2 | j <- 0..len(bbs) - 1];
+  sx0 = fold(999999999, pool, (q, j) -> m.imin(q, mids[j as N]));
+  ns = m.imax(1, (fold(0 - 999999999, pool, (q, j) -> m.imax(q, mids[j as N])) - sx0) // 2000 + 1);
+  strips = [[j | j <- pool, (mids[j as N] - sx0) // 2000 == q] | q <- 0..ns - 1];
+  hw = fold(0, pool, (q, j) -> m.imax(q, (bbs[j as N][1] - bbs[j as N][0]) // 2)) + 330;
   nxt = fold(t0, 0..len(boxes) - 1, (cur, k) -> (
     fs = all_faces(boxes[k as N], 0, 0);
     fold(cur, 0..len(fs) - 1, (a, j) -> (
       f = fs[j as N];
       ins = not outdoors(f, ls.room);
       me = own[k as N];
-      cand = [e % 256 | e <- face_boxes(face_aabb(f, 0, f.su, 0, f.sv), f, bbs, smalls, [j | j <- 0..len(bbs) - 1, j != me], ls, ins, len(bbs))];
+      fa = face_aabb(f, 0, f.su, 0, f.sv);
+      q0 = m.clamp((fa[0] - hw - sx0) // 2000, 0, ns - 1); q1 = m.clamp((fa[1] + hw - sx0) // 2000, 0, ns - 1);
+      look = ins ? true -> [j | j <- pool, j != me] | false -> [j | q <- q0..q1, j <- strips[q as N], j != me];
+      cand = [e % 256 | e <- face_boxes(fa, f, bbs, smalls, look, ls, ins, len(bbs))];
       # a face that no box can shade needs no tiles
       # nor does a polygon (a log's end), whose tiles would reach past it
       whole = len(cand) < 1 or len(f.poly) > 0;
@@ -862,14 +887,12 @@ face_boxes(fb:Seq[I], f, bbs:Seq[Seq[I]], smalls:Seq[B], cand:Seq[I], ls:Lights,
   none = [999999999, 999999999, 999999999, 999999999, 999999999, 999999999];
   ts = ins and lit_side(f, ls.stove) ? true -> reach(fb, ls.stove) | false -> none;
   tw = ins and lit_side(f, ls.wl) ? true -> reach(fb, ls.wl) | false -> none;
-  sv = ls.sv;
-  sunny = not ins and f.nx * sv[0] + f.ny * sv[1] + f.nz * sv[2] > 0;
-  # (the sun's shadows come from the shadow map now, not from the lists)
-  tsun = none;
-  all = [j + (sm and meets(ts, bb, 0) ? true -> 256 | false -> 0) + (sm and meets(tw, bb, 0) ? true -> 512 | false -> 0) +
-         (sm and meets(fb, bb, 320) ? true -> 1024 | false -> 0) + (meets(tsun, bb, 0) ? true -> 2048 | false -> 0)
-         | j <- cand, bb <- [bbs[j as N]], sm <- [smalls[j as N]]];
-  some = [e | e <- all, e >= 256];
+  # (the sun's shadows come from the shadow map now, not from the lists; only small boxes are
+  # listed.) One cheap test first: outdoors only boxes near the face count, so most boxes are
+  # passed over after a compare or two.
+  close = [j | j <- cand, smalls[j as N], bb <- [bbs[j as N]], meets(fb, bb, 320) or (ins and (meets(ts, bb, 0) or meets(tw, bb, 0)))];
+  some = [j + (meets(ts, bb, 0) ? true -> 256 | false -> 0) + (meets(tw, bb, 0) ? true -> 512 | false -> 0) + (meets(fb, bb, 320) ? true -> 1024 | false -> 0)
+          | j <- close, bb <- [bbs[j as N]]];
   [some[i as N] | i <- 0..m.imin(len(some), cap) - 1]
 # A box swept along vector v.
 sweep(a:Seq[I], v:Seq[I]) =

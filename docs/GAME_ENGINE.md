@@ -482,6 +482,40 @@ seen far off crowd past the pixels and shimmer in rings.
   branches with buds (a green material on kind 7 draws grey bud dots), the forest's edge too; from the
   third day young light leaves.
 
+## Performance tests
+
+The game times itself, in EXONOMS (`bench()` in `procrastinate.axc`), wherever it runs. Key B, or
+`?bench=1` on the page (for a phone), saves the game, runs 52 cases and puts the game back, then
+shows the table (green within budget, red over it; a tap closes it). The same lines go to the
+output, ending `bench: P passed, F failed`.
+
+- **Engine methods** (20): the cabin's boxes, the whole scene (spring, and winter with its snow
+  caps), the season's materials, the light, aiming, movers, a step of walking, bloom, the overlay,
+  the note, the day's card, 1024 samples of sound, letters, the renderer's tables, the GPU scene
+  when the sun has moved and when nothing has, and a whole CPU picture.
+- **Frames** (10): turning in each place (indoors, outdoors, among the trees, the garden, the pond)
+  across the seasons, while a tree falls and while carrying a round.
+- **Actions** (22): every action, from a fixed state that lets it happen: the action and the first
+  frame after it. An action that is refused fails the case, since it would time the wrong path.
+
+Each case is set up untimed, run once untimed, then run 1 to 20 times and averaged
+(`native_us`). Results stay in state words 199.. (count; then per case mean us, budget us,
+refused). Budgets are in microseconds on node on a desktop (a phone is about 3 to 4 times
+slower); they hold today's times with room for noise, so a change that makes something slower fails.
+CI (`.github/workflows/procrastinate.yml`) builds the game and runs the checks and
+`node web/wasm/bench.mjs procrastinate.wasm`: that host only presses B and passes the output and the
+verdict on.
+
+What the first run found, and what changed: the first frame after any action spent 230 to 490 ms
+finding every face's shadow lists again, because the lists' key held the sun (every action spends
+minutes, so the sun moves) and any moved box. The lists no longer hang on the sun (its shadows come
+from the map): the map has its own key and is drawn again alone (sun moved: 348 ms to about 65 ms);
+outdoor faces look for their boxes only in 2 m strips along x near them, and the map works per texel
+in whole numbers without lists (a moved box: about 240 ms to about 110 ms). The lists and the map are
+word for word what they were. Still open: an action that moves a box finds all lists again (about
+110 ms on node, a stall of a few hundred ms on a phone); keeping boxes' list entries by a stable
+id would let it find only the faces near the moved box.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter
