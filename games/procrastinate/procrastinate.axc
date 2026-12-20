@@ -2,9 +2,9 @@ gfx => axiom.game.render#862665dc4e7a6e96 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#ef3c0850b2441fb5
+cabin => procrastinate.cabin#6ec7c57c2f52c77b
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#6bde90e56a290e48
+words => procrastinate.words#b0abefd5fea5f745
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -38,14 +38,16 @@ focal() = 230
 # 5 logs in hands, 6 logs in the stove, 7 fire lit, 8 logs in the woodbox, 9 food (0 pantry,
 # 1 pocket, 2 eaten), 10 ate today, 11 overlay (0 none, 1 note, 2 morning card, 3 death),
 # 12 overlay since (ms), 13/14 spoken line (category, number), 15 spoken since (ms, 0 none),
-# 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table), 22 days the books waited,
+# 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table, garden), 22 days the books waited,
 # 23 target (what), 24 target book, 25..27 wind/fire/rain sound levels, 28..35 sound state,
-# 36..48 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
+# 36..52 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
 # up + 1 (0 none), 62 its trunk (1 lying, 2 cut into rounds), 63 rounds left there, 64 in the arms
 # (0 nothing, 1 a round, 2 a half), 65 on the chopping block (same), 66 halves and 67 quarters
 # lying beside the block; animation: 68 what moves (0 nothing, 1 the pine falls, 2 the trunk falls
 # apart into rounds, 3 a piece goes onto the block, 4 a piece splits), 69 since (ms), 70 its detail;
-# 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall).
+# 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall);
+# 73..83 cutting the felled trunk (see cut_here); the garden: 53 seeds in the pocket, 84..87 the
+# plots (0 unworked, 1 dug, 100 + d: sown on day d), 88 cabbages harvested.
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -102,8 +104,26 @@ do(what:I, b:I) =
            | false -> say(0)) |
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
+    16 -> take_seeds() | 17 -> tend(b) |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# ------------------------------------------------------------------------------ the garden
+# A plot is dug (30 minutes), sown (5 minutes, a seed from the sack) and grows on its own: a stage a
+# night, ripe on the fourth morning, when it is harvested (10 minutes) and can be sown again.
+plot_v(i:I) = st(84 + i)
+grown(i:I) = (v = plot_v(i); v < 100 ? true -> 0 - 1 | false -> m.imin(4, st(0) - (v - 100)))
+take_seeds() =
+  st(53) >= 4 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(53, 4); say(8)))
+tend(i:I) =
+  v = plot_v(i);
+  v == 0 ? true -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(84 + i, 1); say(13)))) | false -> (
+  v == 1 ? true -> (st(53) < 1 ? true -> say(15) | false -> (fits(5) ? false -> say(5) | true -> (
+                      a = spend(5); c = put(84 + i, 100 + st(0)); d = put(53, st(53) - 1); say(13)))) | false -> (
+  grown(i) < 4 ? true -> say(16) | false -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(10) ? false -> say(5) | true -> (
+                      a = spend(10); c = put(84 + i, 1); d = put(88, st(88) + 1); say(14))))))
+garden_now() =
+  cabin.garden() ++ [b | i <- 0..cabin.plots() - 1, v <- [plot_v(i)], v > 0, b <- cabin.dug(i) ++ (v >= 100 ? true -> cabin.plant(i, grown(i)) | false -> [])]
+plot_at(x:I, z:I) = fold(0, 0..cabin.plots() - 1, (a, i) -> (p = cabin.plot(i); p.x == x and p.z == z ? true -> i | false -> a))
 # ------------------------------------------------------------------------------ woodcutting
 # Fell a pine (40 minutes); one at a time: the last one has to be cut up and carried off first.
 fell(k:I) =
@@ -191,6 +211,8 @@ spots_now() =
                               mid <- [(sec_lo(i) + sec_hi(i)) // 2]] | false -> []))
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
+  [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
+  [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
   (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
   (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
 tree_at(x:I, z:I) = fold(0, 0..len(cabin.trees()) - 1, (a, k) -> (t = cabin.trees()[k as N]; t.x == x and t.z == z ? true -> k | false -> a))
@@ -206,7 +228,7 @@ aim_g(px:I, pz:I, yaw:I, pitch:I) =
     along > 0 and along < cabin.reach() and perp2 <= s.r * s.r and along + 2 * s.r < b.along ? true -> {what: s.what, along: along + 2 * s.r, x: s.x, z: s.z} | false -> b));
   a = put(23, best.what);
   put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> (best.what == 9 ? true -> tree_at(best.x, best.z) | false -> (
-    best.what == 11 ? true -> section_at(best.x, best.z) | false -> 0)))
+    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> 0))))
 # The section whose middle is at x, z.
 section_at(x:I, z:I) =
   ax = trunk_axis();
@@ -238,15 +260,18 @@ movement(dt:I) =
 pitch_clamp(p:I) = (q = (p + 2048) % 4096 - 2048; m.clamp(q, 0 - 700, 700) % 4096)
 
 # ------------------------------------------------------------------------------ colour and light
-# Bloom targets: the shelf glows with every book back, the stove while it burns, the table after dinner.
+# Bloom targets: the shelf glows with every book back, the stove while it burns, the table after
+# dinner, the garden as its plants grow (and once anything was harvested there).
 bloom_goal(k:I) =
-  k ? 0 -> (n = shelved(); n < 1 ? true -> 0 | false -> 500 + 450 * n) | 1 -> st(7) * 1700 | _ -> st(10) * 1100
-bloom_step(dt:I) = fold(0, 0..2, (ch, k) -> (
+  k ? 0 -> (n = shelved(); n < 1 ? true -> 0 | false -> 500 + 450 * n) | 1 -> st(7) * 1700 | 2 -> st(10) * 1100 |
+      _ -> (g = fold(0, 0..cabin.plots() - 1, (a, i) -> a + m.imax(grown(i), 0)) + (st(88) > 0 ? true -> 3 | false -> 0);
+            g < 1 ? true -> 0 | false -> m.imin(700 + 220 * g, 3000))
+bloom_step(dt:I) = fold(0, 0..3, (ch, k) -> (
   cur = st(18 + k); goal = bloom_goal(k);
   nxt = cur < goal ? true -> m.imin(goal, cur + 2 * dt) | false -> m.imax(goal, cur - 2 * dt);
   nxt != cur ? true -> (a = put(18 + k, nxt); 1) | false -> ch))
 sources() =
-  [{x: 1300, y: 1040, z: 1800, r: st(18)}, {x: 1950, y: 420, z: -900, r: st(19)}, {x: 300, y: 770, z: -300, r: st(20)}]
+  [{x: 1300, y: 1040, z: 1800, r: st(18)}, {x: 1950, y: 420, z: -900, r: st(19)}, {x: 300, y: 770, z: -300, r: st(20)}, {x: -4200, y: 300, z: -3800, r: st(21)}]
 # How coloured the place where you stand is (0..256): sound lives only there.
 colour_here(x:I, z:I) = fold(0, sources(), (b, s) -> (
   s.r < 1 ? true -> b | false -> (dx = x - s.x; dz = z - s.z; d = m.sqrt_floor(dx * dx + dz * dz);
@@ -487,7 +512,7 @@ scene(x:I, z:I, yaw:I) =
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
   cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
-  cabin.woodbox_logs(st(8)) ++ woodlot() ++ ghosts
+  cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 
 # ------------------------------------------------------------------------------ drawing
 ink_col() = 4281610290

@@ -43,7 +43,12 @@ export materials() : Seq[Mat] =
    {tone: 380, r: 42, g: 74, b: 52, kind: 4, angle: 1500},       # 31 fir needles, dark
    {tone: 560, r: 92, g: 116, b: 64, kind: 4, angle: 1100},      # 32 pine needles, light
    {tone: 600, r: 128, g: 80, b: 54, kind: 0, angle: 1024},      # 33 pine bark, red-brown
-   {tone: 1024, r: 220, g: 230, b: 238, kind: 6, angle: 0}]      # 34 window glass (see-through)
+   {tone: 1024, r: 220, g: 230, b: 238, kind: 6, angle: 0},      # 34 window glass (see-through)
+   {tone: 560, r: 112, g: 86, b: 62, kind: 0, angle: 1700},      # 35 the garden bed's soil, unworked
+   {tone: 820, r: 186, g: 160, b: 112, kind: 0, angle: 300},     # 36 the seed sack's burlap
+   {tone: 640, r: 74, g: 138, b: 62, kind: 0, angle: 1200},      # 37 leaves
+   {tone: 820, r: 150, g: 196, b: 110, kind: 0, angle: 500},     # 38 a cabbage's head
+   {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300}]       # 39 dug soil
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -116,6 +121,45 @@ export outside() : Seq[Box] =
   [{x: 3150, y: 110 + 220 * i, z: -500 + 230 * j - 115 * (3 - i), hx: 400, hy: 110, hz: 110, yaw: 0, mat: 16, ink: 8, round: 9} | i <- 0..2, j <- 0..3 - i] ++
   [{x: 4700, y: 230, z: -1900, hx: 260, hy: 230, hz: 260, yaw: 300, mat: 16, ink: 10, round: 1}] ++
   [{x: -1700 + 160 * (i % 2) - 80, y: 15, z: -2700 - 650 * i, hx: 280, hy: 15, hz: 220, yaw: 200 * i, mat: 29, ink: 6, round: 0} | i <- 0..5]
+# The garden, west of the stepping stones: a raised bed (boards round a soil bed 2.8 x 0.8 m, its
+# top 19 cm above the ground) with four plots in a row, and a sack of seeds at its east end.
+export plots() : I = 4
+export plot(i:I) : {x:I, z:I} = {x: -5250 + 700 * i, z: -3800}
+export garden() : Seq[Box] =
+  [{x: -4200, y: 80, z: -3800, hx: 1400, hy: 110, hz: 400, yaw: 0, mat: 35, ink: 0, round: 0},     # the soil
+   {x: -4200, y: 95, z: -4230, hx: 1460, hy: 125, hz: 30, yaw: 0, mat: 9, ink: 6, round: 0},      # boards: south
+   {x: -4200, y: 95, z: -3370, hx: 1460, hy: 125, hz: 30, yaw: 0, mat: 9, ink: 6, round: 0},      # north
+   {x: -5630, y: 95, z: -3800, hx: 30, hy: 125, hz: 400, yaw: 0, mat: 9, ink: 6, round: 0},       # west
+   {x: -2770, y: 95, z: -3800, hx: 30, hy: 125, hz: 400, yaw: 0, mat: 9, ink: 6, round: 0},       # east
+   {x: -2450, y: 200, z: -3550, hx: 170, hy: 230, hz: 150, yaw: 300, mat: 36, ink: 8, round: 1 + 16 * 14},   # the seed sack
+   {x: -2450, y: 460, z: -3550, hx: 60, hy: 30, hz: 55, yaw: 300, mat: 36, ink: 6, round: 1}]               # its tied neck
+export sack() : {x:I, y:I, z:I} = {x: -2450, y: 260, z: -3550}
+# A dug plot: a mound of dark turned soil, with a furrow down its middle.
+export dug(i:I) : Seq[Box] =
+  p = plot(i);
+  [{x: p.x - 150, y: 205, z: p.z, hx: 130, hy: 22, hz: 330, yaw: 0, mat: 39, ink: 4, round: 0},
+   {x: p.x + 150, y: 205, z: p.z, hx: 130, hy: 22, hz: 330, yaw: 0, mat: 39, ink: 4, round: 0}]
+# A plant in plot i, stage 0 (a seed just sown: a little heap of soil) to 4 (a cabbage, ripe after
+# four days): flat oval leaves round its middle, more and larger each day, and from the third day a
+# head that swells.
+export plant(i:I, stage:I) : Seq[Box] =
+  p = plot(i); y0 = 232;
+  n = stage ? 0 -> 0 | 1 -> 2 | 2 -> 4 | 3 -> 6 | _ -> 9;
+  ln = stage ? 1 -> 60 | 2 -> 110 | 3 -> 150 | _ -> 185;
+  hd = stage ? 3 -> 95 | 4 -> 165 | _ -> 0;
+  # leaves lean up from the middle (more as the plant grows), so the plant cups round its head
+  up = stage ? 1 -> 120 | 2 -> 220 | 3 -> 330 | _ -> 420;
+  (stage == 0 ? true -> [{x: p.x, y: y0 + 6, z: p.z, hx: 60, hy: 12, hz: 60, yaw: 0, mat: 39, ink: 3, round: 1 + 16 * 40}] | false -> []) ++
+  (stage >= 1 and stage <= 2 ? true -> [{x: p.x, y: y0 + 10 + 10 * stage, z: p.z, hx: 14, hy: 10 + 10 * stage, hz: 14, yaw: 0, mat: 37, ink: 3, round: 1}] | false -> []) ++
+  [{x: p.x + leaf_dx(k) * d // 1000, y: y0 + 4 + ln * up // 2600 + 10 * (j % 3), z: p.z + leaf_dx((k + 2) % 8) * d // 1000,
+    hx: ln, hy: 6, hz: ln * 9 // 16, yaw: (512 * k + 3072 + 90 * (j // 8)) % 4096, mat: 37, ink: 4, round: 1 + 2048 * (4096 - up)}
+   | j <- 0..n - 1, k <- [(j * 3 + i) % 8], d <- [ln * 7 // 8 + hd // 3 - 25 * (j // 8)]] ++
+  (hd > 0 ? true -> [{x: p.x, y: y0 + 10 + hd * 5 // 10, z: p.z, hx: hd, hy: hd * 5 // 10, hz: hd, yaw: 200 * i, mat: 38, ink: 6, round: 1 + 16 * 10},
+                     {x: p.x, y: y0 + 10 + hd * 13 // 10, z: p.z, hx: hd * 9 // 10, hy: hd * 3 // 10, hz: hd * 9 // 10, yaw: 200 * i + 170, mat: 38, ink: 6, round: 1 + 16 * 36}] | false -> [])
+# Eight ways round, an eighth of a turn apart (k = 0 north, 2 east): east part (the north part of
+# way k is the east part of way k + 2).
+leaf_dx(k:I) : I = k ? 0 -> 0 | 1 -> 707 | 2 -> 1000 | 3 -> 707 | 4 -> 0 | 5 -> 0 - 707 | 6 -> 0 - 1000 | _ -> 0 - 707
+
 # A tree: where it stands, its size (1024ths of the usual) and the way it falls when cut (0 east,
 # 1 west, 2 north, 3 south: always away from the cabin). The game draws the standing ones; its
 # kind (spruce, pine or young fir) and the rest of its looks follow from where it stands.
@@ -210,7 +254,9 @@ export blockers() : Seq[Rect] =
    {x0: 1900, z0: -1150, x1: 2400, z1: -650},    # stove
    {x0: 1850, z0: -460, x1: 2450, z1: -40},      # woodbox
    {x0: 2750, z0: -1400, x1: 3550, z1: 400},     # woodpile
-   {x0: 4400, z0: -2200, x1: 5000, z1: -1600}] ++ # chopping block
+   {x0: 4400, z0: -2200, x1: 5000, z1: -1600},   # chopping block
+   {x0: -5660, z0: -4260, x1: -2740, z1: -3340}, # the garden bed
+   {x0: -2620, z0: -3700, x1: -2280, z1: -3400}] ++ # the seed sack
   [{x0: t.x - 250, z0: t.z - 250, x1: t.x + 250, z1: t.z + 250} | t <- trees()]
 # Can the player stand at (x, z)?
 export walkable(x:I, z:I) : B =

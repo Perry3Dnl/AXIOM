@@ -387,6 +387,26 @@ through it; from outside, the room.
   Looking at the cabin from outside costs about 14 ms a frame in node (11.5 before), the room now
   showing through the window.
 
+## The garden
+
+(Perry: "we need a garden and seed planting and growing, it takes 4 days to grow a plant".) West of
+the stepping stones stands a raised bed (boards round a soil bed 2.8 x 0.8 m) with four plots in a
+row, and a sack of seeds at its east end (`cabin.garden`, `plot`, `dug`, `plant`).
+
+- **Actions.** Take seeds from the sack (2 minutes; four fit in the pocket). Aim at a plot: dig it
+  (30 minutes, hands empty), sow a seed (5 minutes), and once it is ripe harvest it (10 minutes);
+  the plot stays dug and can be sown again. Lines for digging and sowing, a harvest, no seeds and
+  "not ripe yet" (word categories 13 to 16).
+- **Growing.** A plant grows a stage each night: sown on day d it is a heap of soil that day, a
+  sprout on d + 1, then more and larger leaves leaning up round a head that swells, and a ripe
+  cabbage on the fourth morning (d + 4). Leaves are flat oval discs (round boxes with two radii)
+  tilted up; the head is two stacked round frustums.
+- **Colour.** The garden is the fourth bloom source: it takes colour as its plants grow (and keeps
+  some once anything was harvested there).
+- State: word 53 seeds in the pocket, 84..87 the plots (0 unworked, 1 dug, 100 + d sown on day d),
+  88 cabbages harvested. The validation checks the bed and sack stand on the ground, every plot
+  and the sack can be reached, the clearing still goes round, and a plant has more parts each day.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

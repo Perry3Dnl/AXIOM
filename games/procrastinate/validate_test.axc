@@ -1,7 +1,7 @@
 t => axiom.test#fffa9012b3381fdb >Out
-cabin => procrastinate.cabin#ef3c0850b2441fb5
+cabin => procrastinate.cabin#6ec7c57c2f52c77b
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#6bde90e56a290e48
+words => procrastinate.words#b0abefd5fea5f745
 # The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
 # words are checked here, in EXONOMS, every time anything changes.
 
@@ -94,7 +94,11 @@ main =
   r3 = t.report("procrastinate outdoors", [
     t.eq_int("everything outdoors stands on the ground or on something", len([b | b <- standing(), not held(b, cabin.room() ++ cabin.outside())]), 0),
     t.is_true("the door leads out and down the stepping stones", path_south(0 - 1700, 0 - 1500, 0 - 9000)),
-    t.is_true("the clearing goes round the cabin", path_south(0 - 4000, 4000, 0 - 4000) and path_south(4000, 4000, 0 - 4000)),
+    t.is_true("the clearing goes round the cabin (and the garden)", path_south(0 - 6500, 4000, 0 - 4000) and path_south(4000, 4000, 0 - 4000)),
+    t.eq_int("the garden bed and the seed sack stand on the ground", len([b | b <- cabin.garden(), not held(b, cabin.outside() ++ cabin.garden())]), 0),
+    t.eq_int("every plot can be reached from the path north of the bed", len([i | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)], not cabin.walkable(p.x, p.z + 900)]), 0),
+    t.is_true("and so can the seed sack", cabin.walkable(cabin.sack().x + 600, cabin.sack().z)),
+    t.eq_int("a plant grows: more of it each day", len([s | s <- 0..3, len(cabin.plant(0, s + 1)) <= len(cabin.plant(0, s))]), 0),
     t.eq_int("no tree crowds the cabin", len([tr | tr <- cabin.trees(), crowds(tr)]), 0),
     t.eq_int("no tree falls onto the cabin", len([tr | tr <- cabin.trees(), on_cabin(tr)]), 0),
     t.eq_int("every tree, round, the block and the wood piles can be walked up to", len([w | w <- wood_spots(), not near_walk(w.x, w.z)]), 0),
