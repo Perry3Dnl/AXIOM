@@ -412,6 +412,28 @@ row, and a sack of seeds at its east end (`cabin.garden`, `plot`, `dug`, `plant`
   89 seeds in the pocket. The validation checks the bed and sack stand on the ground, every plot
   and the sack can be reached, the clearing still goes round, and a plant has more parts each day.
 
+## Seasons
+
+A season is four days: `season(day) = (day - 1) % 16 // 4`, 0 spring, 1 summer, 2 fall, 3
+winter. The game starts on day 1, spring. Every look that changes with the season is chosen in
+`mats_now` from the current day, so nothing is stored per season.
+
+- **Debug bar.** The season names sit at the top centre on a paper strip; the current one is
+  orange. A tap on a name (or the keys 1 to 4) jumps to the first day of that season in the
+  current year (`set_season`). The tap is caught before it acts on the world.
+- **Bare trees.** In fall and winter the needle materials become material kind 7, bare
+  branches: a see-through net of twigs (`twigs(u, v)`), without the hull outline. It still
+  casts, but lets 5 of 7 shadow flecks through (`open_of`), so the ground under a bare tree is
+  only lightly hatched. The forest edge becomes kind 8: the same twigs, casting nothing.
+- **Ground.** Green in spring and summer, brown in fall, snow white in winter.
+- **Snow.** `render.snow_caps(boxes, mats, depth, mat, roof)` puts a layer of snow (9 cm) only
+  on surfaces that face up and are open to the sky: on top of every level box (a slab 12 mm
+  wider than the top), on standing round boxes (the top end, narrowed as the shape tapers) and
+  along the top of lying logs (a ridge). Tilted boxes, see-through or glowing materials, and
+  everything under the roof footprint (`cabin.roof()`) get none. The caps are ordinary boxes in
+  the scene, so they cast shadows, are lit by the sun and are cut by the shadow map like
+  everything else.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

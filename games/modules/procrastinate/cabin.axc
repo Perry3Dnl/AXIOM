@@ -7,7 +7,7 @@ Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Rect = {x0:I, z0:I, x1:I, z1:I}
 
 # Materials: tone is how much light the surface keeps (0..1024) in the gray world, r g b its colour
-# once restored, kind 0 hatched, 1 ink, 2 ghost, 3 glowing (no strokes), 6 glass, angle turns its strokes.
+# once restored, kind 0 hatched, 1 ink, 2 ghost, 3 glowing (no strokes), 6 glass, 7 bare branches, angle turns its strokes.
 export materials() : Seq[Mat] =
   [{tone: 880, r: 178, g: 152, b: 120, kind: 0, angle: 0},       # 0 wall planks
    {tone: 760, r: 150, g: 112, b: 80, kind: 0, angle: 300},      # 1 floor boards
@@ -49,7 +49,9 @@ export materials() : Seq[Mat] =
    {tone: 640, r: 74, g: 138, b: 62, kind: 0, angle: 1200},      # 37 leaves
    {tone: 820, r: 150, g: 196, b: 110, kind: 0, angle: 500},     # 38 a cabbage's head
    {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300},       # 39 dug soil
-   {tone: 520, r: 120, g: 98, b: 66, kind: 0, angle: 1900}]      # 40 a frozen, dead plant
+   {tone: 520, r: 120, g: 98, b: 66, kind: 0, angle: 1900},      # 40 a frozen, dead plant
+   {tone: 500, r: 70, g: 58, b: 50, kind: 7, angle: 0},          # 41 bare branches (fall and winter crowns)
+   {tone: 1000, r: 240, g: 243, b: 248, kind: 0, angle: 2600}]   # 42 snow
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -134,6 +136,8 @@ export garden() : Seq[Box] =
    {x: -2770, y: 95, z: -3800, hx: 30, hy: 125, hz: 400, yaw: 0, mat: 9, ink: 6, round: 0},       # east
    {x: -2450, y: 200, z: -3550, hx: 170, hy: 230, hz: 150, yaw: 300, mat: 36, ink: 8, round: 1 + 16 * 14},   # the seed sack
    {x: -2450, y: 460, z: -3550, hx: 60, hy: 30, hz: 55, yaw: 300, mat: 36, ink: 6, round: 1}]               # its tied neck
+# The cabin's roof, where no snow falls below it: [x0, x1, z0, z1, height of the eaves].
+export roof() : Seq[I] = [0 - 2900, 2900, 0 - 2500, 2500, 2700]
 export sack() : {x:I, y:I, z:I} = {x: -2450, y: 260, z: -3550}
 # A dug plot: a mound of dark turned soil, with a furrow down its middle.
 export dug(i:I) : Seq[Box] =
