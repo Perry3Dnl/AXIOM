@@ -72,14 +72,15 @@ axes(b:Box) =
   tl == 0 ? true -> [ex, ey, ez] | false -> (
     tc = m.cos(tl) // 16; ts = m.sin(tl) // 16;
     [[(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2], [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2], ez])
-# All six faces of a box, the camera aside.
+# All six faces of a box, the camera aside. A box with ink below 0 has no ink edges on its top, so
+# boxes laid side by side read as one surface (the snow on the ground).
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
   xs = axes(b); ex = xs[0]; ey = xs[1]; ez = xs[2];
   hx = b.hx + e; hy = b.hy + e; hz = b.hz + e;
   all = [face(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull),
          face(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull),
-         face(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull),
+         facep(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull, [] : Seq[I], b.ink < 0 ? true -> 2 | false -> 0),
          face(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull),
          face(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull),
          face(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull)];
@@ -855,7 +856,8 @@ lit_side(f, p:Seq[I]) = (p[0] - f.ox) * f.nx + (p[1] - f.oy) * f.ny + (p[2] - f.
 # The shadow boxes that can matter to the part fb (a bounding box) of face f: between it and a light
 # the face looks at, or near it.
 face_boxes(fb:Seq[I], f, bbs:Seq[Seq[I]], smalls:Seq[B], cand:Seq[I], ls:Lights, ins:B, cap:I) =
-  none = [1, 0, 1, 0, 1, 0];
+  # (no light: a box no box meets, far out of the world)
+  none = [999999999, 999999999, 999999999, 999999999, 999999999, 999999999];
   ts = ins and lit_side(f, ls.stove) ? true -> reach(fb, ls.stove) | false -> none;
   tw = ins and lit_side(f, ls.wl) ? true -> reach(fb, ls.wl) | false -> none;
   sv = ls.sv;

@@ -138,6 +138,14 @@ export garden() : Seq[Box] =
    {x: -2450, y: 460, z: -3550, hx: 60, hy: 30, hz: 55, yaw: 300, mat: 36, ink: 6, round: 1}]               # its tied neck
 # The cabin's roof, where no snow falls below it: [x0, x1, z0, z1, height of the eaves].
 export roof() : Seq[I] = [0 - 2900, 2900, 0 - 2500, 2500, 2700]
+# Winter's snow on the ground: a layer dp deep over the whole ground (top 3 cm below the floor),
+# in four slabs around the cabin's walls, so none lies inside; ink -1: no seams between them.
+export snow_ground(dp:I) : Seq[Box] =
+  y = 0 - 30 + dp // 2; h = dp // 2;
+  [{x: -8825, y: y, z: 0, hx: 6175, hy: h, hz: 15000, yaw: 0, mat: 42, ink: 0 - 1, round: 0},
+   {x: 8825, y: y, z: 0, hx: 6175, hy: h, hz: 15000, yaw: 0, mat: 42, ink: 0 - 1, round: 0},
+   {x: 0, y: y, z: -8575, hx: 2650, hy: h, hz: 6425, yaw: 0, mat: 42, ink: 0 - 1, round: 0},
+   {x: 0, y: y, z: 8575, hx: 2650, hy: h, hz: 6425, yaw: 0, mat: 42, ink: 0 - 1, round: 0}]
 export sack() : {x:I, y:I, z:I} = {x: -2450, y: 260, z: -3550}
 # A dug plot: a mound of dark turned soil, with a furrow down its middle.
 export dug(i:I) : Seq[Box] =

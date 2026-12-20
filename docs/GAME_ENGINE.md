@@ -426,10 +426,13 @@ winter. The game starts on day 1, spring. Every look that changes with the seaso
   casts, but lets 5 of 7 shadow flecks through (`open_of`), so the ground under a bare tree is
   only lightly hatched. The forest edge becomes kind 8: the same twigs, casting nothing.
 - **Ground.** Green in spring and summer, brown in fall, snow white in winter.
-- **Snow.** `render.snow_caps(boxes, mats, depth, mat, roof)` puts a layer of snow (9 cm) only
+- **Snow.** Winter snow is 12 cm deep (`snow_depth()`). On the ground it is four slabs round the
+  cabin's walls (`cabin.snow_ground`), with ink -1 so they read as one surface (a box with ink
+  below 0 has no ink edges on its top). Low things such as the stepping stones sink into it.
+  `render.snow_caps(boxes, mats, depth, mat, roof)` (given the season's materials) puts a layer only
   on surfaces that face up and are open to the sky: on top of every level box (a slab 12 mm
   wider than the top), on standing round boxes (the top end, narrowed as the shape tapers) and
-  along the top of lying logs (a ridge). Tilted boxes, see-through or glowing materials, and
+  along the top of lying logs (a ridge). Tilted boxes, see-through, bare or glowing materials, and
   everything under the roof footprint (`cabin.roof()`) get none. The caps are ordinary boxes in
   the scene, so they cast shadows, are lit by the sun and are cut by the shadow map like
   everything else.

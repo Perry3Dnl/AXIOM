@@ -1,8 +1,8 @@
-gfx => axiom.game.render#238de9448c708236 @AppState >AppState >Frame
+gfx => axiom.game.render#409e72dc6f4b9bc2 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#e61f3ef0aedbe415
+cabin => procrastinate.cabin#6635e2ec659dd5da
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#73a3627739f55474
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -519,9 +519,11 @@ movers(x:I, z:I, yaw:I) =
       | k <- n - 2..n - 1]) | false -> [])
 # In winter a thick layer of snow lies on everything that faces up under the open sky (the render
 # module finds those faces: tops of boxes, of standing round things, the crown of lying ones).
+# Winter snow, 12 cm deep on the ground and on every open surface facing up.
+snow_depth() = 120
 scene(x:I, z:I, yaw:I) =
   bs = scene_base(x, z, yaw);
-  winter(st(0)) ? true -> bs ++ gfx.snow_caps(bs, cabin.materials(), 90, 42, cabin.roof()) | false -> bs
+  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps(bs, mats_now(), snow_depth(), 42, cabin.roof()) | false -> bs
 scene_base(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
