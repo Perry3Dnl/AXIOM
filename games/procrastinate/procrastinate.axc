@@ -1,4 +1,4 @@
-gfx => axiom.game.render#11ebcfaee6adef3f @AppState >AppState >Frame
+gfx => axiom.game.render#0045d90c64cb198f @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -305,7 +305,7 @@ lighting() =
   sn = sun_now();
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
   sl = cabin.stove_light();
-  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700}
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 window_now() =
   sn = sun_now(); lt = lighting(); wl = cabin.window_light();

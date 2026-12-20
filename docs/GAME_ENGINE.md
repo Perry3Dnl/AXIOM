@@ -428,7 +428,7 @@ winter. The game starts on day 1, spring. Every look that changes with the seaso
 - **Ground.** Green in spring and summer, brown in fall, snow white in winter.
 - **Snow.** Winter snow is 12 cm deep (`snow_depth()`). On the ground it is four slabs round the
   cabin's walls (`cabin.snow_ground`), with ink -1 so they read as one surface (a box with ink
-  below 0 has no ink edges on its top). Low things such as the stepping stones sink into it.
+  below 0 has no ink edges). Low things such as the stepping stones sink into it.
   Snow is brighter than the paper (tone 1600): a material with tone over 1024 is drawn on its own
   colour (cool white) with a blue watercolour wash laid in world x and z (broad wet-in-wet pools,
   blotches, grain, pigment at the edges), so it reads as snow; open snow takes almost no
@@ -441,6 +441,25 @@ winter. The game starts on day 1, spring. Every look that changes with the seaso
   everything under the roof footprint (`cabin.roof()`) get none. The caps are ordinary boxes in
   the scene, so they cast shadows, are lit by the sun and are cut by the shadow map like
   everything else.
+
+### Snow meeting things, and the winter light
+
+- **Drifts and frost.** The scene's word 41 is the snow's top (`Light.snow`, none when it is very
+  low). Outdoors, any face that is not snow is painted as snow below a drift line that swells
+  and dips along the ground (`lump`) with a ragged top (`rag`), and above it frost creeps up in
+  patches that thin out over 26 cm. Its hatching is cut to a quarter there.
+- **Winter light.** When there is snow, outdoor faces that are not snow take their tone at 3/4:
+  the eye is set for the bright snow, so the cabin and the trees read darker against it.
+- **Soft snow.** Snow boxes have no ink at all (ink -1 on the ground, -2 on things); snow on
+  things (ink -2, ink-edge mode 5) shades softly towards its edges instead, so it reads rounded.
+  Snow takes a quarter of the box-list occlusion and its shadow hatching a quarter lighter.
+
+### Strokes at a low angle
+
+`gtam` spaces strokes by the pixel's footprint. Seen at a low angle a pixel covers more of the
+face along the view, so the footprint is grown by (1 + 1/cos)/2 of the view angle (cos from the
+face normal and the camera, scene words 42..44; at least 1/6): without it the strokes on ground
+seen far off crowd past the pixels and shimmer in rings.
 
 ## Platform additions
 

@@ -139,7 +139,7 @@ export garden() : Seq[Box] =
 # The cabin's roof, where no snow falls below it: [x0, x1, z0, z1, height of the eaves].
 export roof() : Seq[I] = [0 - 2900, 2900, 0 - 2500, 2500, 2700]
 # Winter's snow on the ground: a layer dp deep over the whole ground (top 3 cm below the floor),
-# in four slabs around the cabin's walls, so none lies inside; ink -1: no seams between them.
+# in four slabs around the cabin's walls, so none lies inside; ink -1: no ink, so no seams between them.
 export snow_ground(dp:I) : Seq[Box] =
   y = 0 - 30 + dp // 2; h = dp // 2;
   [{x: -8825, y: y, z: 0, hx: 6175, hy: h, hz: 15000, yaw: 0, mat: 42, ink: 0 - 1, round: 0},

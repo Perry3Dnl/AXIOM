@@ -23,7 +23,7 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # falling tree does (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
-Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
+Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I}
 Src = {x:I, y:I, z:I, r:I}
 # Where the lights are, for the shadow lists: stove, window, the sun's reach (a vector, 0 at night)
 # and the room's box [x0, x1, y0, y1, z0, z1].
@@ -72,18 +72,20 @@ axes(b:Box) =
   tl == 0 ? true -> [ex, ey, ez] | false -> (
     tc = m.cos(tl) // 16; ts = m.sin(tl) // 16;
     [[(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2], [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2], ez])
-# All six faces of a box, the camera aside. A box with ink below 0 has no ink edges on its top, so
-# boxes laid side by side read as one surface (the snow on the ground).
+# All six faces of a box, the camera aside. A box with ink -1 has no ink edges at all, so boxes
+# laid side by side read as one surface (the snow on the ground); ink -2 has none either, but a
+# soft shaded rim instead (ed 5: snow on things).
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
   xs = axes(b); ex = xs[0]; ey = xs[1]; ez = xs[2];
   hx = b.hx + e; hy = b.hy + e; hz = b.hz + e;
-  all = [face(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull),
-         face(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull),
-         facep(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull, [] : Seq[I], b.ink < 0 ? true -> 2 | false -> 0),
-         face(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull),
-         face(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull),
-         face(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull)];
+  ne = [] : Seq[I]; ed = b.ink == 0 - 1 ? true -> 2 | false -> (b.ink < 0 - 1 ? true -> 5 | false -> 0);
+  all = [facep(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull, ne, ed),
+         facep(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull, ne, ed),
+         facep(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull, ne, ed),
+         facep(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull, ne, ed),
+         facep(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull, ne, ed),
+         facep(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull, ne, ed)];
   all
 # A round box: its curved side as a prism of 12 faces a turn (6 for a half, 3 for a quarter), the
 # flat faces a split piece has, and its two ends as polygons. Side faces ink only their ends, so
@@ -606,7 +608,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
-              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0]);
+              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z]);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
   ff = cam.f * 4; vc = vcam(cam);
@@ -908,7 +910,9 @@ gstroke_on(tt:I, u:I, v:I, co:I, si:I, k:I, s:I, fr:I, alpha:I, wd:I, op:I) =
   odd * ((g + 6) // 7) * (176 + hh % 80) // 256 * op // 256
 # The tonal art map at darkness d (0..1024): all four layers; a layer not in yet has opacity 0.
 gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
-  target = gmin(fp * 6, 8191);
+  # (spaced by the larger of the pixel's two footprints: on ground seen at a low angle the strokes
+  # would otherwise crowd closer than the pixels and shimmer in rings)
+  target = gmin(gmax(fp, fr * 3 // 2) * 6, 8191);
   s = gld(tt + 8192 + target);
   alpha = gmin((2 * s - target) * 256 // s, 256);
   wd = fp * (210 + 3 * grelu(d - 860)) // 256;
@@ -921,7 +925,8 @@ gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
 gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I, ed:I) =
   e = gedist(u, v, su, sv, ed) * 16;
   gclamp((fp * 3 // 2 + fr // 2 - e) * 256 // fr, 0, 220)
-# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none, 3 only at u = 0).
+# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none, 3 only at u = 0, 5 none:
+# snow with a soft rim).
 gedist(u:I, v:I, su:I, sv:I, ed:I) = gmin(gmin(u + 65536 * (ed % 3 // 2), su - u + 65536 * (ed // 2)), gmin(v, sv - v) + 65536 * gmin(ed, 1))
 # Does a box (half sizes hx, hy, hz) lie across a segment? The segment's start l and step v are in
 # the box's own axes. 1 or 0. A separating-axis test with no division: the segment's midpoint and
@@ -958,9 +963,12 @@ holds_snow(b:Box, kind:I, roof:Seq[I]) =
   (kind == 0 or kind == 4 or kind == 5) and tilt(b) == 0 and not under and b.hx <= 5000 and b.hz <= 5000 and shape(b) // 16 < 64
 snow_on(b:Box, dp:I, mt:I) : Seq[Box] =
   sh = shape(b); tp = sh // 16;
-  sh % 8 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx + 12, hy: dp // 2, hz: b.hz + 12, yaw: b.yaw, mat: mt, ink: 4, round: 0}] | false -> (
-  sh // 8 % 2 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx * (64 - tp) // 64 + 8, hy: dp // 2, hz: b.hz * (64 - tp) // 64 + 8, yaw: b.yaw, mat: mt, ink: 4, round: sh % 8}]
-  | false -> [{x: b.x, y: b.y + b.hy * 7 // 8 + dp // 2, z: b.z, hx: b.hx, hy: dp // 2, hz: b.hz * 9 // 16, yaw: b.yaw, mat: mt, ink: 4, round: 0}])
+  # a level top: a slab a little wider than the top; a standing round: its own shape, narrowed as
+  # it tapers; a lying round: a ridge along its top. Snow has no ink (ink -1: no ink edges, no
+  # outline): it is drawn by its wash alone, so its edges read soft
+  sh % 8 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx + 12, hy: dp // 2, hz: b.hz + 12, yaw: b.yaw, mat: mt, ink: 0 - 2, round: 0}] | false -> (
+  sh // 8 % 2 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx * (64 - tp) // 64 + 8, hy: dp // 2, hz: b.hz * (64 - tp) // 64 + 8, yaw: b.yaw, mat: mt, ink: 0 - 1, round: sh % 8}]
+  | false -> [{x: b.x, y: b.y + b.hy * 7 // 8 + dp // 2, z: b.z, hx: b.hx, hy: dp // 2, hz: b.hz * 9 // 16, yaw: b.yaw, mat: mt, ink: 0 - 2, round: 0}])
 # How much light a caster of this kind lets through, in sevenths (foliage 2, bare branches 5).
 open_of(kind:I) = kind ? 4 -> 2 | 7 -> 5 | _ -> 0
 # A round box across a segment: a along its axis (half length ha), b and c across it (radius r,
@@ -1094,7 +1102,8 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   px = wx + nx // 64; py = wy + ny // 64; pz = wz + nz // 64;
   pass = glight_pass(pa, fa, tl, px, py, pz);
   ins = gld(fa + 35);
-  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900);
+  # (snow, tone over 1024, takes a quarter of the occlusion: it would hatch its own edges dark)
+  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900) // (1 + 3 * gmin(grelu(gld(fa + 3) - 1024), 1));
   stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
   window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
   sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
@@ -1103,16 +1112,27 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # shadows show even on a grey day
   skyc = (1024 - sl) * gmin(gld(fa + 34) * 3, 640) // 1024;
   lit = gld(fa + 7) * (1024 - ao) // 1024 * (1024 - skyc) // 1024 + stove + window + sun;
-  d = gclamp(1024 - gld(fa + 3) * lit // 1024, 0, 1024);
+  # out in the snow the eye is set for the bright snow, so everything else outdoors reads darker
+  # (tone x 3/4): the cabin and the trees stand out against it
+  sy = gld(pa + 41); sn = gmin(grelu(gld(fa + 3) - 1024), 1); won = (1 - ins) * gmin(grelu(sy + 100000), 1);
+  tn = gld(fa + 3) * (1024 - 256 * won * (1 - sn)) // 1024;
+  d = gclamp(1024 - tn * lit // 1024, 0, 1024);
   # the wash and the colour see the light as if no sun shadow fell: a shadow is drawn only by denser
   # hatching, never by a grey tint (Perry's rule)
   litw = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * (1024 - ao // 2) // 1024;
-  dw = gclamp(1024 - gld(fa + 3) * litw // 1024, 0, 1024);
+  dw = gclamp(1024 - tn * litw // 1024, 0, 1024);
   fp = gmax(z * 16 // gld(pa + 1), 1); fr = gmax(z * 16 // gld(pa + 2), 1);
-  h0 = gtam(tt, u, v, d, fp, fr, fa);
+  # seen at a low angle a pixel covers more of the face along the view, so the strokes are spaced
+  # (and smoothed) for that larger footprint: else they crowd past the pixels and shimmer in rings
+  vx = wx - gld(pa + 42); vy = wy - gld(pa + 43); vz = wz - gld(pa + 44);
+  ax = gabs(vx); ay = gabs(vy); az = gabs(vz); mx = gmax(ax, gmax(ay, az));
+  vl = gmax(mx * 3 // 4 + (ax + ay + az) // 4, 1);
+  cosv = gmax(gabs(nx * vx + ny * vy + nz * vz) // vl, 170);
+  gz = 512 + 524288 // cosv;
+  h0 = gtam(tt, u, v, d, gmin(fp * gz // 1024, 1365), fr * gz // 1024, fa);
   ed = gld(fa + 36);
   edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
-  ink = gmax(h0, edge);
+  ink0 = gmax(h0, edge);
   # watercolour: a wash that pools in blotches and darkens towards the face's edges
   blot = gwash(tt, u, v, 260, gld(fa + 2) * 97) - 128;
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
@@ -1120,7 +1140,6 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   wash = gclamp(dw * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
   # a material brighter than the paper (tone over 1024: snow) is drawn on its own colour, with a
   # cool blue-grey wash in place of the grey one
-  sn = gmin(grelu(gld(fa + 3) - 1024), 1);
   # on snow the wash is a real watercolour: broad wet-in-wet pools (big), blotches, a granular grain
   # and pigment gathered at the edges, in blue
   # (laid in the world's x and z, not the face's own u and v, so snow on side-by-side boxes is one wash)
@@ -1128,10 +1147,28 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   big = gwash(tt, qa, qb, 1400, 7) - 128;
   sblot = gwash(tt, qa, qb, 260, 911) - 128;
   sfine = gwash(tt, qa + qb // 2, qb - qa // 3 + 1048576, 70, 511) - 128;
-  swash = gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3, 0, 400);
-  w0 = (wash * 160 * (1 - sn) + swash * 250 * sn) // 400;
-  gr = gmix(pg + (gld(fa + 4) - 240) * sn, 70 + 60 * sn, w0); gg = gmix(pg - 3 + (gld(fa + 5) - 237) * sn, 68 + 80 * sn, w0);
-  gb2 = gmix(pg - 10 + (gld(fa + 6) - 230) * sn, 72 + 118 * sn, w0);
+  # (snow on things, ed 5, shades softly towards its edges, so it reads rounded, like a pillow)
+  srim = ed == 5 ? true -> grelu(110 - gedist(u, v, gld(fa + 17), gld(fa + 18), 0)) | false -> 0;
+  swash = gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3 + srim * 3 // 2, 0, 400);
+  # snow piled against whatever stands in it (outdoors, when there is snow: word 41 of the scene is
+  # the snow's top), in lumps along the ground with a ragged top, and frost specks creeping above it
+  # (word 41 of the scene is the snow's top, when there is snow) in a drift along the ground whose
+  # height swells and dips, with a soft ragged top, and frost in patches just above it
+  on = (1 - sn) * won;
+  qh = wx + wz + 1048576; hgt = wy - sy;
+  lump = gwash(tt, qh, 1048576, 900, 41); rag = gwash(tt, qh, wy + 1048576, 90, 77);
+  top = 20 + lump * 300 // 255 + (rag - 128) * 3 // 8;
+  drift = gclamp((top - hgt) * 256 // 40, 0, 256);
+  speck = gwash(tt, qh, wy + 1048576, 45, 123);
+  fr0 = gclamp(256 - (hgt - top) * 256 // 260, 0, 256);
+  frost = gclamp((fr0 - speck * 3 // 2) * 3, 0, 170);
+  s = gmax(sn * 256, gmax(drift, frost) * on);
+  sr = sn * gld(fa + 4) + (1 - sn) * 246; sg = sn * gld(fa + 5) + (1 - sn) * 250; sb = sn * gld(fa + 6) + (1 - sn) * 255;
+  w1 = wash * 160 // 400; w2 = swash * 250 // 400;
+  gr = gmix(gmix(pg, 70, w1), gmix(pg + sr - 240, 130, w2), s); gg = gmix(gmix(pg - 3, 68, w1), gmix(pg - 3 + sg - 237, 148, w2), s);
+  gb2 = gmix(gmix(pg - 10, 72, w1), gmix(pg - 10 + sb - 230, 190, w2), s);
+  # (snow takes its shadows' hatching a little softer, so they read calm)
+  ink = gmix(ink0 * (4 - sn) // 4, ink0 // 4, gmax(drift, frost) * on);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
     l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);
     l3 = (l2 + l2 // 170 * 170) // 2;
