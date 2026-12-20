@@ -1118,7 +1118,12 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
   rim = grelu(40 - gedist(u, v, gld(fa + 17), gld(fa + 18), ed)) * 2;
   wash = gclamp(dw * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
-  gr = gmix(pg, 70, wash * 160 // 400); gg = gmix(pg - 3, 68, wash * 160 // 400); gb2 = gmix(pg - 10, 72, wash * 160 // 400);
+  # a material brighter than the paper (tone over 1024: snow) is drawn on its own colour, with a
+  # cool blue-grey wash in place of the grey one
+  sn = gmin(grelu(gld(fa + 3) - 1024), 1);
+  w0 = wash * (160 + 60 * sn) // 400;
+  gr = gmix(pg + (gld(fa + 4) - 240) * sn, 70 + 60 * sn, w0); gg = gmix(pg - 3 + (gld(fa + 5) - 237) * sn, 68 + 80 * sn, w0);
+  gb2 = gmix(pg - 10 + (gld(fa + 6) - 230) * sn, 72 + 118 * sn, w0);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
     l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);
     l3 = (l2 + l2 // 170 * 170) // 2;

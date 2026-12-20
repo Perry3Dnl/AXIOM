@@ -51,7 +51,7 @@ export materials() : Seq[Mat] =
    {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300},       # 39 dug soil
    {tone: 520, r: 120, g: 98, b: 66, kind: 0, angle: 1900},      # 40 a frozen, dead plant
    {tone: 500, r: 70, g: 58, b: 50, kind: 7, angle: 0},          # 41 bare branches (fall and winter crowns)
-   {tone: 1600, r: 240, g: 243, b: 248, kind: 0, angle: 2600}]   # 42 snow
+   {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600}]   # 42 snow (brighter than paper)
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
