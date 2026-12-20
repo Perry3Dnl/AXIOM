@@ -191,7 +191,11 @@ export function gpuHost(canvas, module, W, H) {
     tris(scene, 0, solid);
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
+    // See-through polygons blend: a colour 0xTTRRGGBB has opacity (255 - 2T)/255 (glass).
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     if (nv > solid) tris(scene, solid, nv - solid);
+    gl.disable(gl.BLEND);
   }
   const slotsAt = 6144; // the 32 state slots, tagged words, as axs lays them out
 
@@ -277,6 +281,13 @@ export function gpuHost(canvas, module, W, H) {
     const used = Number(new BigInt64Array(memory.buffer, bufferAt + 8 * s, 2)[1] >> 1n);
     upload(memory, bufferAt, used);
     resize(W, H);
+    // Into a buffer of its own, which keeps the alpha (the canvas has none): a transparent colour
+    // 0xTTRRGGBB comes back whole.
+    const rb = gl.createRenderbuffer(), fb = gl.createFramebuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, W, H);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
     gl.viewport(0, 0, W, H);
     gl.clearColor(1 / 255, 2 / 255, 3 / 255, 1); // 0x010203 marks "nothing drawn"
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -291,10 +302,12 @@ export function gpuHost(canvas, module, W, H) {
     triangles(used, slots);
     const px = new Uint8Array(W * H * 4);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb);
     return points.map(([x, y]) => {
       const i = 4 * ((H - 1 - y) * W + x);
       const c = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
-      return c === 0x010203 ? -1 : c;
+      return c === 0x010203 ? -1 : c + ((255 - px[i + 3]) >> 1) * 16777216;
     });
   }
   return { draw, probe, resize, gl, stats };

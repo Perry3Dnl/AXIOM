@@ -368,6 +368,25 @@ overlay, as part of `hud()` in `procrastinate.axc`; the host page adds nothing.
   rebuilt the lists and the sun map each frame (about 300 ms on the CPU, the drop in frame rate
   Perry saw while carrying).
 
+## Glass
+
+(Perry: "make the window work like a real window: support for transparent textures".) The window
+is a hole in the south wall (the wall is four boxes round the opening) with a pane of glass in it,
+its cross bars running through the wall's depth. From inside you see the clearing and the trees
+through it; from outside, the room.
+
+- **Transparent colours.** A pixel function may answer 0xTTRRGGBB on a see-through polygon: T from
+  1 to 127 is its transparency, opacity (255 - 2T)/255; T = 0 is opaque, -1 still leaves the pixel.
+  axs writes the alpha into the GLSL, and `gpu.mjs` blends the see-through polygons over the solid
+  ones (drawn after them, with the depth test). `gpu-check` reads the probe back with its alpha.
+- **Material kind 6, glass** (`axiom.game.render`): a faint cool tint (opacity 14%) and pairs of
+  thin diagonal glints (69%), the way an ink drawing shows a pane. It casts no shadow. The CPU path
+  draws it as a sparse screen of pixels.
+- **Portals.** `gpu_scene` takes any number of openings, five numbers each; the outdoors is culled
+  against the screen box round all of them, so it shows through the window as well as the door.
+  Looking at the cabin from outside costs about 14 ms a frame in node (11.5 before), the room now
+  showing through the window.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

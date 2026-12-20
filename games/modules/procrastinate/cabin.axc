@@ -7,7 +7,7 @@ Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Rect = {x0:I, z0:I, x1:I, z1:I}
 
 # Materials: tone is how much light the surface keeps (0..1024) in the gray world, r g b its colour
-# once restored, kind 0 hatched, 1 ink, 2 ghost, 3 glowing (no strokes), angle turns its strokes.
+# once restored, kind 0 hatched, 1 ink, 2 ghost, 3 glowing (no strokes), 6 glass, angle turns its strokes.
 export materials() : Seq[Mat] =
   [{tone: 880, r: 178, g: 152, b: 120, kind: 0, angle: 0},       # 0 wall planks
    {tone: 760, r: 150, g: 112, b: 80, kind: 0, angle: 300},      # 1 floor boards
@@ -27,14 +27,14 @@ export materials() : Seq[Mat] =
    {tone: 160, r: 34, g: 30, b: 30, kind: 0, angle: 700},        # 15 cold firebox
    {tone: 740, r: 152, g: 112, b: 74, kind: 0, angle: 1000},     # 16 firewood
    {tone: 860, r: 206, g: 102, b: 48, kind: 0, angle: 400},      # 17 tin of beans
-   {tone: 1024, r: 214, g: 228, b: 240, kind: 3, angle: 0},      # 18 window light
+   {tone: 1024, r: 214, g: 228, b: 240, kind: 3, angle: 0},      # 18 window light (unused since the glass)
    {tone: 700, r: 142, g: 62, b: 52, kind: 0, angle: 1200},      # 19 rug
    {tone: 740, r: 126, g: 90, b: 60, kind: 0, angle: 100},       # 20 door
    {tone: 1024, r: 255, g: 255, b: 255, kind: 2, angle: 0},      # 21 ghost (where a thing goes)
    {tone: 0, r: 40, g: 38, b: 44, kind: 1, angle: 0},            # 22 ink (window bars)
    {tone: 600, r: 120, g: 110, b: 100, kind: 0, angle: 1400},    # 23 old books on the shelf
    {tone: 560, r: 92, g: 80, b: 74, kind: 0, angle: 0},          # 24 roof shingles
-   {tone: 300, r: 60, g: 70, b: 84, kind: 0, angle: 900},        # 25 window glass from outside
+   {tone: 300, r: 60, g: 70, b: 84, kind: 0, angle: 900},        # 25 (unused since the glass)
    {tone: 520, r: 96, g: 72, b: 52, kind: 0, angle: 1024},       # 26 bark
    {tone: 480, r: 58, g: 92, b: 60, kind: 4, angle: 1300},       # 27 spruce needles (foliage: light comes through)
    {tone: 720, r: 128, g: 140, b: 86, kind: 0, angle: 600},      # 28 ground: grass and earth
@@ -42,7 +42,8 @@ export materials() : Seq[Mat] =
    {tone: 260, r: 40, g: 62, b: 46, kind: 5, angle: 1024},       # 30 the forest's edge (kind 5: casts no shadow)
    {tone: 380, r: 42, g: 74, b: 52, kind: 4, angle: 1500},       # 31 fir needles, dark
    {tone: 560, r: 92, g: 116, b: 64, kind: 4, angle: 1100},      # 32 pine needles, light
-   {tone: 600, r: 128, g: 80, b: 54, kind: 0, angle: 1024}]      # 33 pine bark, red-brown
+   {tone: 600, r: 128, g: 80, b: 54, kind: 0, angle: 1024},      # 33 pine bark, red-brown
+   {tone: 1024, r: 220, g: 230, b: 238, kind: 6, angle: 0}]      # 34 window glass (see-through)
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -51,7 +52,11 @@ export room() : Seq[Box] =
    {x: 0, y: 2650, z: 0, hx: 2650, hy: 50, hz: 2150, yaw: 0, mat: 2, ink: 0, round: 0},         # ceiling
    {x: 0, y: 1300, z: 2075, hx: 2650, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},      # north wall
    {x: -2400, y: 1300, z: -2075, hx: 250, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},  # south wall, west of the door
-   {x: 700, y: 1300, z: -2075, hx: 1950, hy: 1300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},   # south wall, east of the door
+   # south wall, east of the door, round the window's opening (x 400..1400, y 1050..1830)
+   {x: 700, y: 525, z: -2075, hx: 1950, hy: 525, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},     # below the window
+   {x: 700, y: 2215, z: -2075, hx: 1950, hy: 385, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},    # above it
+   {x: -425, y: 1440, z: -2075, hx: 825, hy: 390, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},    # west of it
+   {x: 2025, y: 1440, z: -2075, hx: 625, hy: 390, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},    # east of it
    {x: -1700, y: 2300, z: -2075, hx: 450, hy: 300, hz: 75, yaw: 0, mat: 0, ink: 0, round: 0},   # over the door
    {x: -2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0, round: 0},     # west wall
    {x: 2575, y: 1300, z: 0, hx: 75, hy: 1300, hz: 2150, yaw: 0, mat: 0, ink: 0, round: 0}] ++   # east wall
@@ -85,9 +90,10 @@ export room() : Seq[Box] =
    {x: -120, y: 1060, z: -1960, hx: 20, hy: 90, hz: 40, yaw: 0, mat: 9, ink: 6, round: 0}] ++
   # window on the south wall, door, rug
   [{x: 900, y: 1035, z: -1950, hx: 560, hy: 18, hz: 60, yaw: 0, mat: 9, ink: 8, round: 0},
-   {x: 900, y: 1440, z: -1995, hx: 500, hy: 390, hz: 6, yaw: 0, mat: 18, ink: 0, round: 0},
-   {x: 900, y: 1440, z: -1986, hx: 16, hy: 390, hz: 6, yaw: 0, mat: 22, ink: 0, round: 0},
-   {x: 900, y: 1440, z: -1986, hx: 500, hy: 16, hz: 6, yaw: 0, mat: 22, ink: 0, round: 0},
+   # the window: a pane of glass in the middle of the wall, its cross bars through the wall's depth
+   {x: 900, y: 1440, z: -2075, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 34, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -2075, hx: 16, hy: 390, hz: 75, yaw: 0, mat: 22, ink: 0, round: 0},
+   {x: 900, y: 1440, z: -2075, hx: 500, hy: 16, hz: 75, yaw: 0, mat: 22, ink: 0, round: 0},
    {x: -2135, y: 1000, z: -1550, hx: 15, hy: 1000, hz: 450, yaw: 0, mat: 20, ink: 10, round: 0},
    {x: -2100, y: 1000, z: -1200, hx: 20, hy: 60, hz: 15, yaw: 0, mat: 13, ink: 4, round: 0},
    {x: 0, y: 4, z: 300, hx: 900, hy: 4, hz: 600, yaw: 0, mat: 19, ink: 0, round: 0}]
@@ -103,10 +109,6 @@ export outside() : Seq[Box] =
      a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
      b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
      r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]] ++
-  # the window seen from outside
-  [{x: 900, y: 1440, z: -2153, hx: 500, hy: 390, hz: 3, yaw: 0, mat: 25, ink: 0, round: 0},
-   {x: 900, y: 1440, z: -2160, hx: 16, hy: 390, hz: 4, yaw: 0, mat: 22, ink: 0, round: 0},
-   {x: 900, y: 1440, z: -2160, hx: 500, hy: 16, hz: 4, yaw: 0, mat: 22, ink: 0, round: 0}] ++
   # the roof: boards stepped up to the ridge, overhanging the walls
   [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10, round: 0} | k <- 0..5] ++
   [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8, round: 0}] ++

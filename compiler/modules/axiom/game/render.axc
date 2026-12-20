@@ -33,7 +33,9 @@ SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:
 
 # Material kinds: 0 hatched surface, 1 ink (always charcoal), 2 ghost (white, see-through),
 # 3 glowing (no strokes: window light, fire, paper you can read), 4 foliage (hatched; its shadow
-# lets light through in flecks), 5 hatched but casts no shadow and takes none (far scenery).
+# lets light through in flecks), 5 hatched but casts no shadow and takes none (far scenery),
+# 6 glass (transparent: what lies behind shows through, with a faint tint and a few glints; casts
+# no shadow, so the sun shines through it).
 
 # ------------------------------------------------------------------------------ faces of boxes
 # A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
@@ -258,7 +260,7 @@ spans(ps, w:I, ty:I, th:I) =
      xl <- [fold(hits[0], hits, (q, x) -> m.imin(q, x))], xr <- [fold(hits[0], hits, (q, x) -> m.imax(q, x))]]
 # Pass 1: keep the nearest face per pixel. A ghost face only takes every other pixel (see-through).
 raster(sp, sf:SF, id:I, w:I, zb:I) =
-  ghost = sf.kind == 2;
+  ghost = sf.kind == 2; pane = sf.kind == 6;
   sd = sf.d ? 0 -> 1 | dd -> dd;
   cz = sf.cz; pz = sf.pz; qz = sf.qz;
   fold(0, sp, (acc, r) -> (
@@ -266,7 +268,8 @@ raster(sp, sf:SF, id:I, w:I, zb:I) =
     rowz = cz + qz * yc;
     row = zb + r.y * w;
     fold(acc, r.x0..r.x1, (c, px) -> (
-      skip = ghost and not even(px + r.y);
+      # (on the CPU glass is drawn as a sparse screen of pixels; the card blends it)
+      skip = (ghost and not even(px + r.y)) or (pane and (px + 2 * r.y) % 4 != 0);
       skip ? true -> c | false -> (
         word = (rowz + pz * (4 * px + 2)) // sd * 4096 + id;
         word > native_load(row + px) ? true -> (s = native_store(row + px, word); c + 1) | false -> c
@@ -461,6 +464,7 @@ shade_face(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mats:Seq[Mat], light:Li
   sf.kind ?
     1 -> walk_flat(sp, id, w, zb, 4281608744, sc) |
     2 -> walk_flat(sp, id, w, zb, 4294375162, sc) |
+    6 -> walk_flat(sp, id, w, zb, 4293978852, sc) |
     3 -> walk_glow(tb, sp, sf, id, mt, close, w, zb, sc) |
     _ -> (len(close) < 1 ? true -> walk_gray(tb, sp, sf, id, mt, light, w, zb, fk, cf, sc) | false -> walk_colour(tb, sp, sf, id, mt, light, close, w, zb, fk, cf, sc))
 
@@ -586,11 +590,12 @@ tiles_u(f, ins:B) = (f.su + face_tile(f, ins) - 1) // face_tile(f, ins)
 tiles_v(f, ins:B) = (f.sv + face_tile(f, ins) - 1) // face_tile(f, ins)
 # Writes the scene at word at and answers the scene's word (for state slot 28). The card draws aw
 # pixels across the w-pixel frame (fewer on a small screen), which sets how wide a real pixel is.
-# The room's only opening is the portal [x0, x1, y0, y1, z] (a doorway in a wall across z): from
-# inside, the outdoors is seen only through it, and from outside the room's inside, so a face on the
-# other side whose picture misses the portal's picture is left out.
+# The room's openings are the portals, five numbers each: [x0, x1, y0, y1, z] (a doorway or a
+# window in a wall across z). From inside, the outdoors is seen only through them, and from outside
+# the room's inside, so a face on the other side whose picture misses the portals' picture (the
+# screen box round all of them) is left out.
 export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], light:Light, win:Src, srcs:Seq[Src], room:Seq[I], portal:Seq[I], bg:I, fk:I, aw:I, movers:Seq[Box]) : I !Range !Oob !Div0 @AppState >AppState =
-  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) == 5 and len(srcs) <= 4 !Range;
+  need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) >= 5 and len(portal) % 5 == 0 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
   bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
@@ -613,9 +618,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
-  pq = [view(vc, portal[0], portal[2], portal[4], 0, 0), view(vc, portal[1], portal[2], portal[4], 0, 0),
-        view(vc, portal[1], portal[3], portal[4], 0, 0), view(vc, portal[0], portal[3], portal[4], 0, 0)];
-  pbox = sbox([project(q, w, h, ff) | q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
+  pbox = sbox([project(q, w, h, ff) | k <- 0..len(portal) // 5 - 1, pq <- [portal_quad(vc, portal, 5 * k)], q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
   vis = [in_view(vc, b, ff, gw, gh) and through(vc, b, cam_in, room, pbox, w, h, ff) | b <- allb];
   faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(allb) - 1, vis[k as N], fs <- [all_faces(allb[k as N], 0, 0)], j <- 0..len(fs) - 1, facing(fs[j as N], cam)] ++
           [{f: f, k: 0 - 1, j: 0} | k <- 0..len(allb) - 1, vis[k as N], b <- [allb[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
@@ -641,7 +644,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
         ps = nu * nw == 1 ? true -> pr.ps | false -> part(f, u0, u1, v0, v1, vc, w, h, ff);
         nv = len(ps);
         nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() and (cam_in != out_f or nu * nw == 1 or meets2(sbox(ps), pbox)) ? true -> (
-          h0 = native_store(t.la, fa + tile() * i); h1 = native_store(t.la + 1, nv + (sf.kind == 2 ? true -> 1024 | false -> 0));
+          h0 = native_store(t.la, fa + tile() * i); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind == 6 ? true -> 1024 | false -> 0));
           v = fold(t.la + 2, ps, (at2, q) -> (iz = q.iz ? 0 -> 1 | z -> z;
                 a1 = native_store(at2, q.sx * 4); a2 = native_store(at2 + 1, q.sy * 4); a3 = native_store(at2 + 2, 67108864 // iz);
                 a4 = native_store(at2 + 3, q.uz // iz); a5 = native_store(at2 + 4, q.vz // iz); at2 + 5));
@@ -798,8 +801,11 @@ cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], fbase:Seq[I], bbs:Seq[Seq[I]], 
   nxt
 # Where each box's faces start in the per-face table (and, last, how many faces there are).
 face_bases(boxes:Seq[Box]) = fold([0], boxes, (acc, b) -> acc ++ [acc[(len(acc) - 1) as N] + nfaces(b)])
+portal_quad(vc:VCam, pt:Seq[I], b:I) =
+  x0 = pt[b as N]; x1 = pt[(b + 1) as N]; y0 = pt[(b + 2) as N]; y1 = pt[(b + 3) as N]; zp = pt[(b + 4) as N];
+  [view(vc, x0, y0, zp, 0, 0), view(vc, x1, y0, zp, 0, 0), view(vc, x1, y1, zp, 0, 0), view(vc, x0, y1, zp, 0, 0)]
 # A box wholly on the other side of the room's walls from the camera is seen only through the
-# doorway: its screen box has to meet the doorway's (pbox). A box partly behind the camera stays.
+# doorways and windows: its screen box has to meet theirs (pbox). A box partly behind the camera stays.
 through(vc:VCam, b:Box, cam_in:B, room:Seq[I], pbox:Seq[I], w:I, h:I, ff:I) =
   a = box_aabb(b);
   apart = a[1] < room[0] or a[0] > room[1] or a[3] < room[2] or a[2] > room[3] or a[5] < room[4] or a[4] > room[5];
@@ -1031,7 +1037,14 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
 export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
   fa = fw % tile(); tl = fw // tile();
   kind = gld(fa + 1);
-  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+# Glass: a faint cool tint (opacity 14%) over what lies behind, and pairs of thin diagonal glints
+# (opacity 69%) the way an ink drawing shows a pane. The top byte is the transparency T: opacity
+# (255 - 2T)/255.
+glass(u:I, v:I) =
+  g = (u + v + 4096) % 700;
+  streak = g < 12 ? true -> 1 | false -> (g < 34 ? true -> 0 | false -> (g < 40 ? true -> 1 | false -> 0));
+  streak ? 1 -> 40 * 16777216 + 16053752 | _ -> 110 * 16777216 + 14213866
 shade(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, kind:I) =
   pa = gld(fa); tt = gld(pa);
   wx = gld(fa + 19) + (u * gld(fa + 22) + v * gld(fa + 25)) // 1024;
