@@ -430,7 +430,8 @@ winter. The game starts on day 1, spring. Every look that changes with the seaso
   cabin's walls (`cabin.snow_ground`), with ink -1 so they read as one surface (a box with ink
   below 0 has no ink edges on its top). Low things such as the stepping stones sink into it.
   Snow is brighter than the paper (tone 1600): a material with tone over 1024 is drawn on its own
-  colour (cool white) with a blue-grey wash, so it reads as snow; open snow takes almost no
+  colour (cool white) with a blue watercolour wash laid in world x and z (broad wet-in-wet pools,
+  blotches, grain, pigment at the edges), so it reads as snow; open snow takes almost no
   hatching and shadows on it stand
   out; low winter sun alone would otherwise hatch the whole field and make it shimmer.
   `render.snow_caps(boxes, mats, depth, mat, roof)` (given the season's materials) puts a layer only

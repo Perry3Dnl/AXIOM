@@ -1121,7 +1121,15 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # a material brighter than the paper (tone over 1024: snow) is drawn on its own colour, with a
   # cool blue-grey wash in place of the grey one
   sn = gmin(grelu(gld(fa + 3) - 1024), 1);
-  w0 = wash * (160 + 60 * sn) // 400;
+  # on snow the wash is a real watercolour: broad wet-in-wet pools (big), blotches, a granular grain
+  # and pigment gathered at the edges, in blue
+  # (laid in the world's x and z, not the face's own u and v, so snow on side-by-side boxes is one wash)
+  qa = wx + wy // 2 + 1048576; qb = wz - wy // 3 + 1048576;
+  big = gwash(tt, qa, qb, 1400, 7) - 128;
+  sblot = gwash(tt, qa, qb, 260, 911) - 128;
+  sfine = gwash(tt, qa + qb // 2, qb - qa // 3 + 1048576, 70, 511) - 128;
+  swash = gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3, 0, 400);
+  w0 = (wash * 160 * (1 - sn) + swash * 250 * sn) // 400;
   gr = gmix(pg + (gld(fa + 4) - 240) * sn, 70 + 60 * sn, w0); gg = gmix(pg - 3 + (gld(fa + 5) - 237) * sn, 68 + 80 * sn, w0);
   gb2 = gmix(pg - 10 + (gld(fa + 6) - 230) * sn, 72 + 118 * sn, w0);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
