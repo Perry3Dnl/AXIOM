@@ -51,7 +51,10 @@ export materials() : Seq[Mat] =
    {tone: 380, r: 70, g: 50, b: 38, kind: 0, angle: 2300},       # 39 dug soil
    {tone: 520, r: 120, g: 98, b: 66, kind: 0, angle: 1900},      # 40 a frozen, dead plant
    {tone: 500, r: 70, g: 58, b: 50, kind: 7, angle: 0},          # 41 bare branches (fall and winter crowns)
-   {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600}]   # 42 snow (brighter than paper)
+   {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600},    # 42 snow (brighter than paper)
+   {tone: 360, r: 84, g: 70, b: 54, kind: 0, angle: 1700},       # 43 the pond's mud
+   {tone: 1300, r: 92, g: 128, b: 156, kind: 0, angle: 0},       # 44 pond water (drawn on its own colour)
+   {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000}]   # 45 ice
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -138,6 +141,20 @@ export garden() : Seq[Box] =
    {x: -2450, y: 460, z: -3550, hx: 60, hy: 30, hz: 55, yaw: 300, mat: 36, ink: 6, round: 1}]               # its tied neck
 # The cabin's roof, where no snow falls below it: [x0, x1, z0, z1, height of the eaves].
 export roof() : Seq[I] = [0 - 2900, 2900, 0 - 2500, 2500, 2700]
+# The pond, north-east of the cabin: a round bed of mud with a ring of stones, and water over it
+# out to radius r (full in spring, low in summer: the mud shows round the edge).
+export pond_at() : {x:I, z:I} = {x: 6200, z: 3200}
+export pond(r:I) : Seq[Box] =
+  p = pond_at();
+  [{x: p.x, y: -27, z: p.z, hx: 1700, hy: 3, hz: 1700, yaw: 0, mat: 43, ink: 0, round: 1},
+   {x: p.x, y: -20, z: p.z, hx: r, hy: 3, hz: r, yaw: 0, mat: 44, ink: 0, round: 1}] ++
+  [{x: p.x + 1820 * c // 1024, y: 10 + k % 3 * 12, z: p.z + 1820 * sn // 1024, hx: 170 + k * 37 % 90, hy: 40 + k % 3 * 12, hz: 130 + k * 53 % 70, yaw: k * 600, mat: 29, ink: 6, round: 0}
+   | k <- 0..8, c <- [(k ? 0 -> 1024 | 1 -> 784 | 2 -> 178 | 3 -> 0 - 512 | 4 -> 0 - 962 | 5 -> 0 - 887 | 6 -> 0 - 178 | 7 -> 512 | _ -> 962)],
+     sn <- [(k ? 0 -> 0 | 1 -> 658 | 2 -> 1008 | 3 -> 887 | 4 -> 350 | 5 -> 0 - 512 | 6 -> 0 - 1008 | 7 -> 0 - 887 | _ -> 0 - 350)]]
+# In winter the pond is frozen: ice level with the snow, so it shows as a flat glassy disc.
+export pond_ice(top:I) : Seq[Box] =
+  p = pond_at();
+  [{x: p.x, y: top - 4, z: p.z, hx: 1550, hy: 4, hz: 1550, yaw: 0, mat: 45, ink: 0 - 1, round: 1}]
 # Winter's snow on the ground: a layer dp deep over the whole ground (top 3 cm below the floor),
 # in four slabs around the cabin's walls, so none lies inside; ink -1: no ink, so no seams between them.
 export snow_ground(dp:I) : Seq[Box] =
@@ -274,7 +291,8 @@ export blockers() : Seq[Rect] =
    {x0: 2750, z0: -1400, x1: 3550, z1: 400},     # woodpile
    {x0: 4400, z0: -2200, x1: 5000, z1: -1600},   # chopping block
    {x0: -5660, z0: -4260, x1: -2740, z1: -3340}, # the garden bed
-   {x0: -2620, z0: -3700, x1: -2280, z1: -3400}] ++ # the seed sack
+   {x0: -2620, z0: -3700, x1: -2280, z1: -3400}, # the seed sack
+   {x0: 4800, z0: 1800, x1: 7600, z1: 4600}] ++  # the pond
   [{x0: t.x - 250, z0: t.z - 250, x1: t.x + 250, z1: t.z + 250} | t <- trees()]
 # Can the player stand at (x, z)?
 export walkable(x:I, z:I) : B =

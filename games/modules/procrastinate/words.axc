@@ -3,7 +3,7 @@
 #
 # Self-talk: each category has 10 full lines and 20 short ones. A game hears them in an order the
 # seed decides (full lines first), each one only once per save, then only "uhm...".
-export categories() : I = 18
+export categories() : I = 19
 # 0 a thing that does not go there   1 hands full            2 a book back on the shelf
 # 3 the stove lit                     4 dinner eaten           5 the day is used up
 # 6 no firewood                       7 waking up              8 picking something up
@@ -64,6 +64,9 @@ export full(cat:I, k:I) : Text !Oob =
     17 -> ["The frost got it.", "Winter wins this one.", "Should've planted earlier. Typical.", "Brown and soft. Poor thing.",
            "It never had a chance in this cold.", "I'll clear it. Spring, then.", "Too late in the year for cabbages.",
            "That's what waiting gets you.", "Dead. Like my plans.", "Back to the soil with you."] |
+    18 -> ["Leaves everywhere. Not anymore.", "The wind keeps bringing them in.", "Swept. For today.",
+           "Outside is trying to move in.", "A small, tidy victory.", "They'll be back tomorrow.",
+           "The floor is a floor again.", "Out you go, leaves.", "Sweeping is almost relaxing.", "Fall, inside my cabin."] |
     _ -> ["It isn't ready yet.", "Give it a few more days.", "Still growing.", "Patience. Not my thing.",
           "It grows when I'm not looking.", "Not yet. Tomorrow, maybe.", "Watching won't make it faster.",
           "It needs more nights.", "Too small to pick.", "Leave it be for now."];
@@ -105,6 +108,8 @@ export short(cat:I, k:I) : Text !Oob =
            "Nope.", "Out.", "Forgot.", "Empty hands.", "Uh.", "Sack first.", "Again.", "No.", "Seeds.", "Hmm."] |
     17 -> ["Frozen.", "Dead.", "Too cold.", "Oh.", "Brown.", "Gone.", "Winter.", "Pity.", "Cleared.", "Hm.",
            "Next spring.", "Rotten.", "Ugh.", "Frost.", "Too late.", "Shame.", "Out.", "Bye.", "Mm.", "Oh well."] |
+    18 -> ["Swept.", "Out.", "Tidy.", "Leaves.", "Gone.", "Clean.", "There.", "Shoo.", "Done.", "Better.",
+           "Swish.", "Okay.", "Floor.", "Neat.", "Hm.", "Away.", "Good.", "Fresh.", "Out you go.", "Clear."] |
     _ -> ["Not yet.", "Wait.", "Soon.", "Small.", "Growing.", "Later.", "Hm.", "Nope.", "Patience.", "Tomorrow.",
           "Little.", "Days.", "Green still.", "Eh.", "Not ripe.", "More nights.", "Easy.", "Shh.", "Mm.", "Leave it."];
   lines[k as N]

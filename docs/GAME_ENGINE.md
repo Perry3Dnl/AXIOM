@@ -461,6 +461,23 @@ face along the view, so the footprint is grown by (1 + 1/cos)/2 of the view angl
 face normal and the camera, scene words 42..44; at least 1/6): without it the strokes on ground
 seen far off crowd past the pixels and shimmer in rings.
 
+### Fall leaves, the pond and spring
+
+- **Fallen leaves** are drawn, not modelled: `gleaf` puts a pointed leaf (orange, red-brown or
+  yellow, with its rim and middle vein in ink) in some of the 17 cm cells of two offset grids, on
+  any face that looks up. Scene word 45 (`Light.leaves`) says how many outdoors (fall: 140, then
+  30 more each day); word 46 (`Light.leaves_in`) indoors, on the floor only, thickest by the door
+  and gone 2.6 m in. Indoors it is state word 90 times 80: each fall night the wind blows leaves in
+  under the door (word 90 up to 3), and sweeping them (action 18, by the door, 10 minutes) clears
+  them. Self-talk category 18.
+- **The pond** (`cabin.pond(r)`, north-east of the cabin): a round bed of mud, water over it out to
+  radius r and a ring of stones. Full in spring (1.56 m), low in summer (0.95 m, the mud shows),
+  between in fall; in winter `cabin.pond_ice` lays ice level with the snow. Water is a blue
+  material on its own colour (tone over 1024), and such a surface shows wandering ripple lines.
+- **Spring**: the trees come back into leaf. The first two days of spring the crowns are bare
+  branches with buds (a green material on kind 7 draws bud dots), the forest's edge too; from the
+  third day young light leaves.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

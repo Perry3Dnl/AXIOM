@@ -1,10 +1,10 @@
-gfx => axiom.game.render#0045d90c64cb198f @AppState >AppState >Frame
+gfx => axiom.game.render#ba4bb08f49eb01f0 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#ebcbbdda6df39d9a
+cabin => procrastinate.cabin#23f5e1f0c88db9b9
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#73a3627739f55474
+words => procrastinate.words#3e14a8d9c49c5cf4
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -104,9 +104,11 @@ do(what:I, b:I) =
            | false -> say(0)) |
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
-    16 -> take_seeds() | 17 -> tend(b) |
+    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# Sweeping the leaves that blew in: 10 minutes, whatever lies there.
+sweep() = st(90) < 1 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (a = spend(10); c = put(90, 0); say(18)))
 # ------------------------------------------------------------------------------ the garden
 # A plot is dug (30 minutes), sown (5 minutes, a seed from the sack) and grows on its own: a stage a
 # night, ripe on the fourth morning, when it is harvested (10 minutes) and can be sown again. Not in
@@ -194,6 +196,8 @@ sleep() =
       a = put(0, day + 1); b = put(1, 0); c = put(7, 0); d = put(6, 0); e = put(10, 0);
       f = put(9, st(9) == 2 ? true -> 0 | false -> st(9));
       g = put(22, st(22) + late);
+      # in fall the wind blows leaves in under the door each night (up to three nights' worth)
+      h = put(90, season(day + 1) == 2 ? true -> m.imin(st(90) + 1, 3) | false -> st(90));
       i = native_set(0, cabin.start().x); j = native_set(1, cabin.start().z);
       k = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); l = native_set(3, 3940);
       n = put(11, 2); o = put(12, native_us() // 1000);
@@ -217,6 +221,7 @@ spots_now() =
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
   [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
+  (st(90) > 0 ? true -> [{what: 18, x: 0 - 1600, y: 200, z: 0 - 1400, r: 700}] | false -> []) ++
   [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
   (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
   (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
@@ -305,7 +310,8 @@ lighting() =
   sn = sun_now();
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
   sl = cabin.stove_light();
-  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000}
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
+   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 window_now() =
   sn = sun_now(); lt = lighting(); wl = cabin.window_light();
@@ -319,19 +325,21 @@ mats_now() =
   w = words.weather(card(st(0)));
   dim = 220 + 804 * sun_now().day // 1024;
   base = cabin.materials(); sn = season(st(0));
-  [i == 18 ? true -> {tone: 1024, r: w.r * dim // 1024, g: w.g * dim // 1024, b: w.b * dim // 1024, kind: 3, angle: 0} | false -> in_season(i, base[i], sn, base)
+  [i == 18 ? true -> {tone: 1024, r: w.r * dim // 1024, g: w.g * dim // 1024, b: w.b * dim // 1024, kind: 3, angle: 0} | false -> in_season(i, base[i], sn, (st(0) - 1) % 4 < 2, base)
    | i <- 0..len(base) - 1]
 # The seasons change the world's materials (Perry): spring's needles and grass are fresh and light,
-# summer is as written, in fall and winter the trees stand bare (their crowns become a net of
+# summer is as written (spring's first two days the branches only bud), in fall and winter the trees stand bare (their crowns become a net of
 # branches, the forest's edge too), the clearing turns brown in fall and lies under snow in winter.
-in_season(i:I, b:{tone:I, r:I, g:I, b:I, kind:I, angle:I}, sn:I, base:Seq[{tone:I, r:I, g:I, b:I, kind:I, angle:I}]) : {tone:I, r:I, g:I, b:I, kind:I, angle:I} !Oob =
+in_season(i:I, b:{tone:I, r:I, g:I, b:I, kind:I, angle:I}, sn:I, early:B, base:Seq[{tone:I, r:I, g:I, b:I, kind:I, angle:I}]) : {tone:I, r:I, g:I, b:I, kind:I, angle:I} !Oob =
   needles = i == 27 or i == 31 or i == 32;
   needles and sn >= 2 ? true -> base[41] | false -> (
-  needles and sn == 0 ? true -> {tone: b.tone + 110, r: b.r + 34, g: b.g + 42, b: b.b + 6, kind: b.kind, angle: b.angle} | false -> (
+  # spring: the leaves grow back, buds on the bare branches for the first two days, then young light leaves
+  needles and sn == 0 and early ? true -> {tone: 520, r: 104, g: 164, b: 70, kind: 7, angle: 0} | false -> (
+  needles and sn == 0 ? true -> {tone: b.tone + 140, r: b.r + 44, g: b.g + 56, b: b.b + 6, kind: b.kind, angle: b.angle} | false -> (
   i == 28 ? true -> (sn ? 0 -> {tone: 760, r: 118, g: 156, b: 78, kind: 0, angle: b.angle} | 2 -> {tone: 660, r: 156, g: 124, b: 72, kind: 0, angle: b.angle} |
                           3 -> {tone: 990, r: 236, g: 240, b: 246, kind: 0, angle: 2600} | _ -> b) | false -> (
-  i == 30 ? true -> (sn >= 2 ? true -> {tone: 500, r: 70, g: 58, b: 50, kind: 8, angle: 0} | false -> b)
-  | false -> b)))
+  i == 30 ? true -> (sn >= 2 ? true -> {tone: 500, r: 70, g: 58, b: 50, kind: 8, angle: 0} | false -> (sn == 0 and early ? true -> {tone: 500, r: 104, g: 164, b: 70, kind: 8, angle: 0} | false -> b))
+  | false -> b))))
 
 # ------------------------------------------------------------------------------ the scene
 held_logs(x:I, z:I, yaw:I) =
@@ -519,11 +527,13 @@ movers(x:I, z:I, yaw:I) =
       | k <- n - 2..n - 1]) | false -> [])
 # In winter a thick layer of snow lies on everything that faces up under the open sky (the render
 # module finds those faces: tops of boxes, of standing round things, the crown of lying ones).
+# The pond's water: full in spring, low in summer (the mud shows), between in fall; frozen in winter.
+pond_r() = season(st(0)) ? 0 -> 1560 | 1 -> 950 | 2 -> 1250 | _ -> 1450
 # Winter snow, 12 cm deep on the ground and on every open surface facing up.
 snow_depth() = 120
 scene(x:I, z:I, yaw:I) =
   bs = scene_base(x, z, yaw);
-  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps(bs, mats_now(), snow_depth(), 42, cabin.roof()) | false -> bs
+  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs
 scene_base(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
@@ -533,7 +543,7 @@ scene_base(x:I, z:I, yaw:I) =
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
            (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
-  cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
+  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 
