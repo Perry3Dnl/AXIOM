@@ -1064,7 +1064,7 @@ gbloom(tt:I, s:I, wx:I, wy:I, wz:I) =
 gbloom_all(tt:I, pa:I, wx:I, wy:I, wz:I) =
   n = gld(pa + 12);
   fold(0, 0..n - 1, (b, j) -> gmax(b, gbloom(tt, pa + 13 + 4 * j, wx, wy, wz)))
-# A fallen leaf at (x, z) where amt/256 of the places have one: 0 none, else its colour 1..3 + 8 *
+# A fallen leaf at (x, z) where amt/256 of the places have one: 0 none, else its grey shade 1..3 + 8 *
 # ink (1 its middle vein, 2 its rim). Two layers of cells, the second offset by half a cell, so
 # leaves overlap.
 gleaf(tt:I, x:I, z:I, amt:I) =
@@ -1102,10 +1102,10 @@ export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
 # is left (-1), so the sky and whatever stands behind show through.
 twigs(u:I, v:I, fa:I) =
   a = (u * 2 + v + 65536) % 380; b = (v - u * 2 + 65536) % 530; c = (u * 5 + v * 3 + 65536) % 170;
-  # a green material on bare branches is buds and new leaves breaking out (spring): small dots of it
+  # a green material on bare branches is buds and new leaves breaking out (spring): small grey dots
   # where the twigs cross, sparse, so the net still shows
   bud = gld(fa + 5) > gld(fa + 4) + 30 and (u * 3 + v * 7 + 65536) % 97 < 22 and (v * 5 - u + 65536) % 83 < 24;
-  a < 16 ? true -> 4076592 | false -> (b < 11 ? true -> 4076592 | false -> (bud ? true -> grgb(gld(fa + 4), gld(fa + 5), gld(fa + 6)) | false -> (c < 5 ? true -> 5129290 | false -> 0 - 1)))
+  a < 16 ? true -> 4076592 | false -> (b < 11 ? true -> 4076592 | false -> (bud ? true -> 7368816 | false -> (c < 5 ? true -> 5129290 | false -> 0 - 1)))
 glass(u:I, v:I) =
   g = (u + v + 4096) % 700;
   streak = g < 12 ? true -> 1 | false -> (g < 34 ? true -> 0 | false -> (g < 40 ? true -> 1 | false -> 0));
@@ -1161,10 +1161,10 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
   rim = grelu(40 - gedist(u, v, gld(fa + 17), gld(fa + 18), ed)) * 2;
   wash = gclamp(dw * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
-  # a material brighter than the paper (tone over 1024: snow) is drawn on its own colour, with a
-  # cool blue-grey wash in place of the grey one
+  # a material brighter than the paper (tone over 1024: snow, water, ice) is drawn on its own
+  # lightness, with a stronger watercolour wash in place of the usual one
   # on snow the wash is a real watercolour: broad wet-in-wet pools (big), blotches, a granular grain
-  # and pigment gathered at the edges, in blue
+  # and pigment gathered at the edges, in grey
   # (laid in the world's x and z, not the face's own u and v, so snow on side-by-side boxes is one wash)
   qa = wx + wy // 2 + 1048576; qb = wz - wy // 3 + 1048576;
   big = gwash(tt, qa, qb, 1400, 7) - 128;
@@ -1185,25 +1185,28 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   fr0 = gclamp(256 - (hgt - top) * 256 // 260, 0, 256);
   frost = gclamp((fr0 - speck * 3 // 2) * 3, 0, 170);
   s = gmax(sn * 256, gmax(drift, frost) * on);
-  sr = sn * gld(fa + 4) + (1 - sn) * 246; sg = sn * gld(fa + 5) + (1 - sn) * 250; sb = sn * gld(fa + 6) + (1 - sn) * 255;
+  # (in grey, like everything else: a material on its own colour is drawn as its lightness, snow
+  # paper white, water a mid grey; its colour shows only where the colour blooms)
+  sl0 = sn * (gld(fa + 4) * 3 + gld(fa + 5) * 6 + gld(fa + 6)) // 10 + (1 - sn) * 252;
   w1 = wash * 160 // 400; w2 = swash * 250 // 400;
-  gr0 = gmix(gmix(pg, 70, w1), gmix(pg + sr - 240, 130, w2), s); gg0 = gmix(gmix(pg - 3, 68, w1), gmix(pg - 3 + sg - 237, 148, w2), s);
-  gb0 = gmix(gmix(pg - 10, 72, w1), gmix(pg - 10 + sb - 230, 190, w2), s);
+  gr0 = gmix(gmix(pg, 70, w1), gmix(pg + sl0 - 240, 116, w2), s); gg0 = gmix(gmix(pg - 3, 68, w1), gmix(pg + sl0 - 240, 115, w2), s);
+  gb0 = gmix(gmix(pg - 10, 72, w1), gmix(pg + sl0 - 240, 118, w2), s);
   # (snow takes its shadows' hatching a little softer, so they read calm)
   ink1 = gmix(ink0 * (4 - sn) // 4, ink0 // 4, gmax(drift, frost) * on);
   # fallen leaves on what faces up: outdoors as many as scene word 45 says, indoors (word 46) on the
   # floor only, thickest by the door and thinning over 2.6 m
   la = ins == 0 ? true -> gld(pa + 45) | false -> (wy < 60 ? true -> gld(pa + 46) * grelu(2600 - gabs(wx + 1700) - gabs(wz + 2000)) // 2600 | false -> 0);
   lf = ny > 900 and sn == 0 and la > 0 ? true -> gleaf(tt, wx, wz, la) | false -> 0;
-  # water (a blue material on its own colour) shows ripples: thin light lines across the view that
+  # water (a material bluer than it is red, drawn on its own lightness in grey) shows ripples: thin light lines across the view that
   # wander, broken into dashes
   wat = sn * gmin(grelu(gld(fa + 6) - gld(fa + 4) - 40), 1) * (ny > 900 ? true -> 1 | false -> 0);
   rp = (wz + (gwash(tt, wx + 1048576, wz + 1048576, 600, 55) - 128) * 2 + 1048576) % 230;
   glint = wat * (rp < 7 and gwash(tt, wx * 3 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
   lh = lf % 8; li = lf // 8;
-  lr = lh ? 1 -> 200 | 2 -> 164 | _ -> 204; lgc = lh ? 1 -> 112 | 2 -> 72 | _ -> 160; lb = lh ? 1 -> 52 | 2 -> 48 | _ -> 68;
-  lo = gmin(lh, 1) * 210;
-  gr = gmix(gmix(gr0, 236, glint), lr + blot // 6, lo); gg = gmix(gmix(gg0, 242, glint), lgc + blot // 6, lo); gb2 = gmix(gmix(gb0, 248, glint), lb + blot // 8, lo);
+  # (leaves in greys: three shades, from the paper's to a darker one)
+  lgy = pg - 18 - 26 * (lh - 1) + blot // 6;
+  lo = gmin(lh, 1) * 220;
+  gr = gmix(gmix(gr0, 246, glint), lgy, lo); gg = gmix(gmix(gg0, 246, glint), lgy - 2, lo); gb2 = gmix(gmix(gb0, 246, glint), lgy - 6, lo);
   ink = gmax(ink1 * (256 - lo // 3) // 256, li ? 2 -> 170 | 1 -> 100 | _ -> 0);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
     l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);

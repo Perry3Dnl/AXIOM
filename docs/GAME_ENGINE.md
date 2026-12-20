@@ -425,12 +425,13 @@ winter. The game starts on day 1, spring. Every look that changes with the seaso
   branches: a see-through net of twigs (`twigs(u, v)`), without the hull outline. It still
   casts, but lets 5 of 7 shadow flecks through (`open_of`), so the ground under a bare tree is
   only lightly hatched. The forest edge becomes kind 8: the same twigs, casting nothing.
-- **Ground.** Green in spring and summer, brown in fall, snow white in winter.
+- **Ground.** Its material (green in spring and summer, brown in fall) only shows through bloom;
+  in winter it is under snow.
 - **Snow.** Winter snow is 12 cm deep (`snow_depth()`). On the ground it is four slabs round the
   cabin's walls (`cabin.snow_ground`), with ink -1 so they read as one surface (a box with ink
   below 0 has no ink edges). Low things such as the stepping stones sink into it.
   Snow is brighter than the paper (tone 1600): a material with tone over 1024 is drawn on its own
-  colour (cool white) with a blue watercolour wash laid in world x and z (broad wet-in-wet pools,
+  lightness (white) with a grey watercolour wash laid in world x and z (broad wet-in-wet pools,
   blotches, grain, pigment at the edges), so it reads as snow; open snow takes almost no
   hatching and shadows on it stand
   out; low winter sun alone would otherwise hatch the whole field and make it shimmer.
@@ -463,8 +464,8 @@ seen far off crowd past the pixels and shimmer in rings.
 
 ### Fall leaves, the pond and spring
 
-- **Fallen leaves** are drawn, not modelled: `gleaf` puts a pointed leaf (orange, red-brown or
-  yellow, with its rim and middle vein in ink) in some of the 17 cm cells of two offset grids, on
+- **Fallen leaves** are drawn, not modelled: `gleaf` puts a pointed leaf (one of three greys,
+  with its rim and middle vein in ink) in some of the 17 cm cells of two offset grids, on
   any face that looks up. Scene word 45 (`Light.leaves`) says how many outdoors (fall: 140, then
   30 more each day); word 46 (`Light.leaves_in`) indoors, on the floor only, thickest by the door
   and gone 2.6 m in. Indoors it is state word 90 times 80: each fall night the wind blows leaves in
@@ -472,10 +473,13 @@ seen far off crowd past the pixels and shimmer in rings.
   them. Self-talk category 18.
 - **The pond** (`cabin.pond(r)`, north-east of the cabin): a round bed of mud, water over it out to
   radius r and a ring of stones. Full in spring (1.56 m), low in summer (0.95 m, the mud shows),
-  between in fall; in winter `cabin.pond_ice` lays ice level with the snow. Water is a blue
-  material on its own colour (tone over 1024), and such a surface shows wandering ripple lines.
+  between in fall; in winter `cabin.pond_ice` lays ice level with the snow. Water is a material
+  over tone 1024 whose colour is bluer than red: it is drawn on its own lightness in grey and shows
+  wandering ripple lines.
+- **No colour.** (Perry, 12-20.) Like the rest of the game, snow, ice, water, leaves and buds are
+  white and grey on the paper. A material's colour only shows through bloom.
 - **Spring**: the trees come back into leaf. The first two days of spring the crowns are bare
-  branches with buds (a green material on kind 7 draws bud dots), the forest's edge too; from the
+  branches with buds (a green material on kind 7 draws grey bud dots), the forest's edge too; from the
   third day young light leaves.
 
 ## Platform additions
