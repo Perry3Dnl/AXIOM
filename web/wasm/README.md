@@ -58,7 +58,8 @@ position, and it kept its launch counter and snapshot in `localStorage`.
 scenes"). When the module has the custom section `axiom.glsl` (axs writes it for apps with
 `ui_pixel`) and WebGL2 works, `app.html` calls `ui_gpu` before `ui_init`; then each frame it hands
 the buffer words to a texture, turns the scene's polygons into triangles and lets the card run the
-app's GLSL with a depth test, then draws the app's own frame over it. `app.html?gpu=0` keeps the CPU
+app's GLSL with a depth test (see-through polygons last, blended: a colour 0xTTRRGGBB has opacity
+(255 - 2T)/255), then draws the app's own frame over it. `app.html?gpu=0` keeps the CPU
 path. `gpu-check.mjs` runs the GLSL and the export `ui_pixel` at the same points in headless Chromium
 and checks that every colour is equal.
 

@@ -211,6 +211,8 @@ An app with a graphics card can hand whole scenes to it and still write every pi
 EXONOMS. The app defines a pixel function, and axs compiles it a second time for the card:
 
 - `ui_pixel(x, y, u, v, z, face)` answers the colour of one pixel as 0xRRGGBB, or -1 for "leave it".
+  A see-through polygon may also answer 0xTTRRGGBB with T from 1 to 127: a transparent colour,
+  laid over what is behind it with opacity (255 - 2T)/255 (glass, smoke). T = 0 is opaque.
   `x`, `y` are the pixel, `u`, `v`, `z` what the scene gave the polygon's corners (interpolated in
   perspective, rounded to whole numbers), `face` the polygon's face word. It and every definition it
   calls may use only whole numbers within 32 bits, lets, matches, calls (no recursion), `native_load`

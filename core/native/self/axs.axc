@@ -1781,7 +1781,7 @@ gpu_src(c, ds, code) =
   glb("void main() {\n  int c = f") ++ gln(p) ++
   glb("(int(gl_FragCoord.x), ax_h - 1 - int(gl_FragCoord.y), int(round(ax_uvz.x)), int(round(ax_uvz.y)), int(round(ax_uvz.z)), ax_face);\n") ++
   glb("  if (ax_failed) c = 16711935;\n  if (c < 0) discard;\n") ++
-  glb("  ax_colour = vec4(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255), 255.0) / 255.0;\n}\n")
+  glb("  ax_colour = vec4(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255), float(255 - 2 * ((c >> 24) & 127))) / 255.0;\n}\n")
 
 isproc(w:Seq[U8]) = w == bytes("run_process") or w == bytes("program_args")
 
