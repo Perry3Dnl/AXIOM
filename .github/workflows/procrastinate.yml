@@ -20,7 +20,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the game (bootstraps axs, then axs writes procrastinate.wasm)
         run: sh games/procrastinate/build.sh
+      - name: Build the test runner
+        run: sh tools/test/build.sh
       - name: The cabin, words and calendar checks (written in EXONOMS)
-        run: tools/mcp/build/axiom-test --path=games/modules games/procrastinate
+        run: tools/test/build/axiom-test --path=games/modules games/procrastinate
       - name: Performance tests (the game times every action and engine method itself)
         run: node web/wasm/bench.mjs games/procrastinate/build/procrastinate.wasm
