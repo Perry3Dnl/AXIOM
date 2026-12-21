@@ -54,7 +54,9 @@ export materials() : Seq[Mat] =
    {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600},    # 42 snow (brighter than paper)
    {tone: 360, r: 84, g: 70, b: 54, kind: 0, angle: 1700},       # 43 the pond's mud
    {tone: 1300, r: 92, g: 128, b: 156, kind: 9, angle: 0},       # 44 pond water (kind 9: see-through by its depth)
-   {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000}]   # 45 ice
+   {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000},   # 45 ice
+   {tone: 560, r: 150, g: 118, b: 62, kind: 0, angle: 900},      # 46 the lamp's brass
+   {tone: 1024, r: 255, g: 210, b: 130, kind: 10, angle: 0}]     # 47 the lamp's flame (moves, as fire does)
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -269,6 +271,16 @@ export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 
 # Light: the sun comes through the south window; the stove glows when it burns.
 export window_light() : {x:I, y:I, z:I} = {x: 900, y: 1440, z: -1880}
 export stove_light() : {x:I, y:I, z:I} = {x: 1700, y: 500, z: -900}
+# The oil lamp on the table: a brass foot, a glass chimney and, when it is lit, a flame inside; its
+# light comes from just above the flame.
+export lamp_at() : {x:I, y:I, z:I} = {x: 860, y: 765, z: -560}
+export lamp(lit:B) : Seq[Box] =
+  p = lamp_at();
+  [{x: p.x, y: p.y + 30, z: p.z, hx: 70, hy: 30, hz: 70, yaw: 0, mat: 46, ink: 6, round: 1},
+   {x: p.x, y: p.y + 85, z: p.z, hx: 22, hy: 25, hz: 22, yaw: 0, mat: 46, ink: 4, round: 1},
+   {x: p.x, y: p.y + 190, z: p.z, hx: 48, hy: 80, hz: 48, yaw: 0, mat: 34, ink: 0, round: 1}] ++
+  (lit ? true -> [{x: p.x, y: p.y + 160, z: p.z, hx: 12, hy: 40, hz: 12, yaw: 0, mat: 47, ink: 0, round: 4 + 16 * 40}] | false -> [])
+export lamp_light() : {x:I, y:I, z:I} = {x: 860, y: 1010, z: -560}
 
 # Walking: the clearing, the player's radius, and what blocks: the cabin's walls (the door is open),
 # the furniture, the trees' trunks, the woodpile and the chopping block.

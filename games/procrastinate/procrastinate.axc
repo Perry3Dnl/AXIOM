@@ -1,8 +1,8 @@
-gfx => axiom.game.render#8e1727a9385bb06c @AppState >AppState >Frame
+gfx => axiom.game.render#dc666faafe92dcf2 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#6bde4dbc43118366
+cabin => procrastinate.cabin#3f743d6e4c893f29
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -105,9 +105,12 @@ do(what:I, b:I) =
            | false -> say(0)) |
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
-    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() |
+    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() | 19 -> lamp() |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# The oil lamp on the table: a minute to light it or blow it out. Lit, it lights the room at night
+# (in place of the window's light, see window_now) and casts shadows as the stove does.
+lamp() = fits(1) ? false -> say(5) | true -> (a = spend(1); b = put(96, 1 - st(96)); native_set(6, 1))
 # Sweeping the leaves that blew in: 10 minutes, whatever lies there.
 sweep() = st(90) < 1 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (a = spend(10); c = put(90, 0); say(18)))
 # ------------------------------------------------------------------------------ the garden
@@ -221,6 +224,7 @@ spots_now() =
                               mid <- [(sec_lo(i) + sec_hi(i)) // 2]] | false -> []))
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
+  [(p = cabin.lamp_at(); {what: 19, x: p.x, y: p.y + 150, z: p.z, r: 170})] ++
   [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
   (st(90) > 0 ? true -> [{what: 18, x: 0 - 1600, y: 200, z: 0 - 1400, r: 700}] | false -> []) ++
   [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
@@ -306,12 +310,28 @@ sun_now() =
   dawn = m.clamp((cm - hs[0] + 40) * 1024 // 80, 0, 1024); dusk = m.clamp((hs[1] + 40 - cm) * 1024 // 80, 0, 1024);
   {x: m.sin(az) * ce // 16384 // 16, y: m.sin(el) // 16, z: m.cos(az) * ce // 16384 // 16,
    up: f > 0 and f < 2048, day: dawn * dusk // 1024}
+# The moon: up from sunset, across the south, with a phase that waxes and wanes over a season's
+# 4 days (full on the third night); it lights the night and casts its own shadows through the same
+# map as the sun (as crosshatch, like every shadow), weaker and only on a clear night.
+moon_now() =
+  hs = sun_hours(season(st(0)));
+  cm = clock();
+  f = m.clamp((cm - hs[1]) * 2048 // 600, 0, 2048);
+  el = m.sin(m.clamp(f + 300, 0, 2048)) * 700 // 16384;
+  az = 1024 + m.clamp(f + 300, 0, 2048);
+  ce = m.cos(el);
+  phase = (st(0) - 1) % 4 ? 0 -> 90 | 1 -> 180 | 2 -> 256 | _ -> 160;
+  {x: m.sin(az) * ce // 16384 // 16, y: m.sin(el) // 16, z: m.cos(az) * ce // 16384 // 16, light: phase}
 lighting() =
   w = words.weather(card(st(0)));
-  sn = sun_now();
+  sn = sun_now(); mn = moon_now();
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
+  # (by night the moon takes the sun's place: its light grows as the dusk goes, clouds hide it)
+  night = 1024 - sn.day;
+  moon = sn.up ? true -> 0 | false -> mn.light * w.sun // 700 * night // 1024 * m.clamp(mn.y * 4, 0, 1024) // 1024;
+  lx = sn.up ? true -> sn.x | false -> mn.x; ly = sn.up ? true -> sn.y | false -> mn.y; lz = sn.up ? true -> sn.z | false -> mn.z;
   sl = cabin.stove_light();
-  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: lx, sy: ly, sz: lz, sun: sun + moon // 2, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
    leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80,
    # (debug colour view in bit 0, state slot 26; god rays in bit 1) and the pond: its middle, the
    # bed's radius, the water's (none under winter's ice), 1.1 m deep in the middle when full
@@ -322,9 +342,11 @@ lighting() =
    rain: winter(st(0)) ? true -> 0 | false -> w.rain, snowfall: card(st(0)) ? 12 -> 150 | 13 -> 256 | _ -> 0,
    wind: w.wind >= 70 ? true -> w.wind | false -> 0, fog: card(st(0)) ? 3 -> 110 | 10 -> 230 | 13 -> 150 | _ -> 0}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
+# With the lamp lit the room's second light is the lamp's (by night the window gives nothing).
 window_now() =
-  sn = sun_now(); lt = lighting(); wl = cabin.window_light();
-  {x: wl.x, y: wl.y, z: wl.z, r: sn.day * 420 // 1024 + lt.sun * m.clamp(0 - sn.z, 0, 1024) // 1024 * 3 // 2}
+  sn = sun_now(); lt = lighting(); wl = cabin.window_light(); lp = cabin.lamp_light();
+  st(96) == 1 ? true -> {x: lp.x, y: lp.y, z: lp.z, r: 1500} | false ->
+  {x: wl.x, y: wl.y, z: wl.z, r: sn.day * 420 // 1024 + (sn.up ? true -> lt.sun | false -> 0) * m.clamp(0 - sn.z, 0, 1024) // 1024 * 3 // 2}
 # The sky: pale by day, near black at night.
 sky() =
   d = sun_now().day;
@@ -552,7 +574,7 @@ scene_base(x:I, z:I, yaw:I) =
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
            (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
-  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
+  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++ cabin.lamp(st(96) == 1) ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 

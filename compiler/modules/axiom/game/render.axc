@@ -1518,7 +1518,29 @@ gsky(x:I, y:I, fa:I) =
   ky = gld(pa + 54); sy = gld(pa + 55); kp = gld(pa + 56); sp = gld(pa + 57);
   dy = (cy * kp + cz * sp) // 16384; z1 = (cz * kp - cy * sp) // 16384;
   dx = (cx * ky + z1 * sy) // 16384; dz = (z1 * ky - cx * sy) // 16384;
-  gld(pa + 47) % 2 == 1 ? true -> gld(pa + 63) | false -> gpaint(gld(pa + 63), gweather(tt, pa, dx, dy, dz, 100000000))
+  bg = gld(pa + 63);
+  gld(pa + 47) % 2 == 1 ? true -> bg | false -> gpaint(gnight(tt, pa, bg, dx, dy, dz), gweather(tt, pa, dx, dy, dz, 100000000))
+# The night sky: stars, fixed to the sky (cells of the direction's turn and height), and the moon's
+# disc where its light comes from (scene words 37..39), as the sky darkens.
+gnight(tt:I, pa:I, bg:I, dx:I, dy:I, dz:I) =
+  lum = (bg // 65536 % 256 + bg // 256 % 256 + bg % 256) // 3;
+  nt = gclamp((120 - lum) * 3, 0, 256);
+  ax = gabs(dx); az = gabs(dz); hl = gmax(gmax(ax, az) + gmin(ax, az) * 424 // 1024, 1);
+  el = gclamp(dy * 1024 // hl, 0 - 4096, 4096);
+  da = gdiamond(dx, dz);
+  ci = da // 10; cj = (el + 4096) // 10;
+  h = gld(tt + (ci * 31 + cj * 57 + 7) % 4096);
+  star = el > 30 and h % 256 < 6 and da % 10 == h // 256 % 6 + 2 and (el + 4096) % 10 == h // 4096 % 6 + 2;
+  sx = gld(pa + 37) // 80; sy = gld(pa + 38) // 80; sz = gld(pa + 39) // 80;
+  qx = dx // 16; qy = dy // 16; qz = dz // 16;
+  cx = qy * sz - qz * sy; cy = qz * sx - qx * sz; cz = qx * sy - qy * sx;
+  dt = qx * sx + qy * sy + qz * sz;
+  pr = (qx * qx + qy * qy + qz * qz) * (sx * sx + sy * sy + sz * sz);
+  cr = cx * cx + cy * cy + cz * cz;
+  moon = dt > 0 and cr < pr // 1300 ? true -> (cr < pr // 1800 ? true -> 2 | false -> 1) | false -> 0;
+  v = moon == 2 ? true -> 236 | false -> (moon == 1 ? true -> 120 | false -> (star ? true -> 200 + h // 65536 % 56 | false -> 0));
+  o = v > 0 ? true -> nt | false -> 0;
+  grgb(gmix(bg // 65536 % 256, v, o), gmix(bg // 256 % 256, v, o), gmix(bg % 256, v + 4, o))
 # Rain or snow in front of a point hd mm away (horizontally) along (dx, dy, dz): ink + 1024 * white.
 gweather(tt:I, pa:I, dx:I, dy:I, dz:I, hd:I) =
   rain = gld(pa + 60); snow = gld(pa + 61); wind = gld(pa + 62);
