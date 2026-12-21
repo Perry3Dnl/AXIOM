@@ -23,7 +23,7 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # falling tree does (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
-Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I, fx:I, pond_x:I, pond_z:I, pond_bed:I, pond_r:I, pond_deep:I, pond_y:I}
+Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I, fx:I, pond_x:I, pond_z:I, pond_bed:I, pond_r:I, pond_deep:I, pond_y:I, rain:I, snowfall:I, wind:I, fog:I}
 Src = {x:I, y:I, z:I, r:I}
 # Where the lights are, for the shadow lists: stove, window, the sun's reach (a vector, 0 at night)
 # and the room's box [x0, x1, y0, y1, z0, z1].
@@ -612,10 +612,11 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) >= 5 and len(portal) % 5 == 0 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
-  bx = sa + 64; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
+  bx = sa + 80; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
+  vc0 = vcam(cam);
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
-              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in, light.fx, light.pond_x, light.pond_z, m.imax(light.pond_bed, 1), light.pond_r, light.pond_deep, light.pond_y]);
+              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in, light.fx, light.pond_x, light.pond_z, m.imax(light.pond_bed, 1), light.pond_r, light.pond_deep, light.pond_y, vc0.cy, vc0.sy, vc0.cp, vc0.sp, aw // 2, aw * h // w // 2, light.rain, light.snowfall, light.wind, bg, light.fog]);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
   ff = cam.f * 4; vc = vcam(cam);
@@ -676,8 +677,16 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
     ) | false -> s));
   # (the background word's bit 24 tells the host the picture moves by itself, fire or water in
   # view: it draws the scene again with the clock, state slot 27, and nothing new from the CPU)
-  anim = fold(0, 0..out.n - 1, (a, i) -> (kd = native_load(fr0 + 40 * i + 1); kd == 10 or kd == 9 ? true -> 1 | false -> a));
-  hd = wrs(sc0, [out.np, out.la, bg + 16777216 * anim]);
+  # the sky: one face behind everything, over the whole screen (kind 11), so weather falls in
+  # front of it too; it is drawn only where nothing else is
+  hsky = out.n < gpu_faces() and out.la + 22 <= sa + gpu_span();
+  fs = fr0 + 40 * out.n;
+  k1 = hsky ? true -> (z1 = wrs(fs, [sa, 11] ++ [0 | j <- 2..39]);
+         wrs(out.la, [fs, 4, 0, 0, 390000, 0, 0, w * 16, 0, 390000, 0, 0, w * 16, h * 16, 390000, 0, 0, 0, h * 16, 390000, 0, 0])) | false -> 0;
+  nf = out.n + (hsky ? true -> 1 | false -> 0);
+  weather = light.rain > 0 or light.snowfall > 0 or light.wind > 0;
+  anim = fold(weather ? true -> 1 | false -> 0, 0..nf - 1, (a, i) -> (kd = native_load(fr0 + 40 * i + 1); kd == 10 or kd == 9 ? true -> 1 | false -> a));
+  hd = wrs(sc0, [out.np + (hsky ? true -> 1 | false -> 0), out.la + (hsky ? true -> 22 | false -> 0), bg + 16777216 * anim]);
   sc0
 # ------------------------------------------------------------------------------ the sun's shadow map
 # Drawn from the sun as it stands and the boxes as they stand, again whenever either changes (with
@@ -1244,7 +1253,7 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
 export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
   fa = fw % tile(); tl = tile_of(fa, u, v);
   kind = gld(fa + 1);
-  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | 9 -> water(x, y, u, v, z, fa, tl) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | 9 -> water(x, y, u, v, z, fa, tl) | 11 -> gsky(x, y, fa) | _ -> shade(x, y, u, v, z, fa, tl, kind)
 # The tile of the face's box lists that holds (u, v): tile i spans u from (i % nu) * su // nu to
 # (i % nu + 1) * su // nu, and the same down v (see cache_lists).
 tile_of(fa:I, u:I, v:I) =
@@ -1258,7 +1267,8 @@ tile_of(fa:I, u:I, v:I) =
 # (255 - 2T)/255.
 # Bare branches: two crossing sets of slanting strokes and a finer set of twigs, in ink; the rest
 # is left (-1), so the sky and whatever stands behind show through.
-twigs(u:I, v:I, fa:I) =
+twigs(u0:I, v:I, fa:I) =
+  u = u0 + gsway(gld(fa), gld(fa + 19) + gld(fa + 21));
   a = (u * 2 + v + 65536) % 380; b = (v - u * 2 + 65536) % 530; c = (u * 5 + v * 3 + 65536) % 170;
   # a green material on bare branches is buds and new leaves breaking out (spring): small grey dots
   # where the twigs cross, sparse, so the net still shows
@@ -1407,7 +1417,8 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   vl = gmax(mx * 3 // 4 + (ax + ay + az) // 4, 1);
   cosv = gmax(gabs(nx * vx + ny * vy + nz * vz) // vl, 170);
   gz = 512 + 524288 // cosv;
-  h0 = gtam(tt, u, v, d, gmin(fp * gz // 1024, 1365), fr * gz // 1024, fa);
+  sw = gld(fa + 1) == 4 ? true -> gsway(pa, wx + wz) | false -> 0;
+  h0 = gtam(tt, u + sw, v, d, gmin(fp * gz // 1024, 1365), fr * gz // 1024, fa);
   ed = gld(fa + 36);
   edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
   # light without ink: the sun's shafts through the air (god rays) and the caustics on a sunlit
@@ -1463,17 +1474,102 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # (the ripples travel and their dashes drift, by the clock)
   ck = gclock();
   rp = (wz + (gwash(tt, wx + ck // 90 + 1048576, wz + 1048576, 600, 55) - 128) * 2 + ck // 40 + 1048576) % 230;
-  glint = wat * (rp < 7 and gwash(tt, wx * 3 + ck // 25 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
+  rings = gld(pa + 60) > 0 ? true -> gring(tt, wx, wz) | false -> 0;
+  glint = wat * gmax(rings, rp < 7 and gwash(tt, wx * 3 + ck // 25 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
   lh = lf % 8; li = lf // 8;
   # (leaves in greys: three shades, from the paper's to a darker one)
   lgy = pg - 18 - 26 * (lh - 1) + blot // 6;
   lo = gmin(lh, 1) * 220;
   gr = gmix(gmix(gr0, 246, glint), lgy, lo); gg = gmix(gmix(gg0, 246, glint), lgy - 2, lo); gb2 = gmix(gmix(gb0, 246, glint), lgy - 6, lo);
   ink = gmax(ink1 * (256 - lo // 3) // 256, li ? 2 -> 170 | 1 -> 100 | _ -> 0);
-  inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
+  c0 = inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
     l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);
     l3 = (l2 + l2 // 170 * 170) // 2;
     cr = gld(fa + 4) * l3 // 1024; cg = gld(fa + 5) * l3 // 1024; cb = gld(fa + 6) * l3 // 1024;
     inkc = ink * 150 // 256;
     pr = gmix(gmix(pg, cr, 200), 72, inkc); pgc = gmix(gmix(pg - 3, cg, 200), 54, inkc); pb = gmix(gmix(pg - 10, cb, 200), 44, inkc);
-    grgb(gmix(gmix(gr, 50, ink), pr, inf), gmix(gmix(gg, 49, ink), pgc, inf), gmix(gmix(gb2, 56, ink), pb, inf)))
+    grgb(gmix(gmix(gr, 50, ink), pr, inf), gmix(gmix(gg, 49, ink), pgc, inf), gmix(gmix(gb2, 56, ink), pb, inf)));
+  # the air between the eye and the point: fog, and rain or snow falling in front of it
+  gair(c0, pa, tt, wx, wy, wz)
+# ------------------------------------------------------------------------------ weather in the air
+# Rain and snow are not things the CPU keeps: the pixel looks through five thin rings of falling
+# drops round the eye (at 1.3, 2.3, 3.8, 6.2 and 10 m) in front of whatever it shows, each a grid of
+# cells laid round the ring and up it that slides down with the clock (rain 7 m/s, snow 1 m/s,
+# blown along by the wind), with a drop in some cells (as many as the weather card says). A ring
+# that lies behind the surface, under the cabin's roof or below the ground shows nothing. Rain is a
+# thin slanting ink streak, a flake a white dot with a grey rim. Fog fades the strokes towards the
+# sky's colour with distance. Scene words 60 rain, 61 snow, 62 wind, 63 the sky, 64 fog.
+gair(c:I, pa:I, tt:I, wx:I, wy:I, wz:I) =
+  dx = wx - gld(pa + 42); dy = wy - gld(pa + 43); dz = wz - gld(pa + 44);
+  ax = gabs(dx); az = gabs(dz); hd = gmax(ax, az) + gmin(ax, az) * 424 // 1024;
+  f = gmin((hd + gabs(dy) // 2) // 160 * gld(pa + 64) // 256, 220);
+  sk = gld(pa + 63);
+  cf = grgb(gmix(c // 65536 % 256, sk // 65536 % 256, f), gmix(c // 256 % 256, sk // 256 % 256, f), gmix(c % 256, sk % 256, f));
+  gpaint(cf, gweather(tt, pa, dx, dy, dz, hd))
+# Ink (0..256) and white (0..256, times 1024) laid over a colour.
+gpaint(c:I, w:I) =
+  ink = w % 1024; wh = w // 1024;
+  grgb(gmix(gmix(c // 65536 % 256, 64, ink), 250, wh), gmix(gmix(c // 256 % 256, 62, ink), 251, wh), gmix(gmix(c % 256, 66, ink), 252, wh))
+# The sky (kind 11): its colour and the weather in front of it, along the pixel's own direction
+# (the camera's turn in scene words 54..57, the card's half size in 58, 59).
+gsky(x:I, y:I, fa:I) =
+  pa = gld(fa); tt = gld(pa);
+  cx = x - gld(pa + 58); cy = gld(pa + 59) - y; cz = gld(pa + 2);
+  ky = gld(pa + 54); sy = gld(pa + 55); kp = gld(pa + 56); sp = gld(pa + 57);
+  dy = (cy * kp + cz * sp) // 16384; z1 = (cz * kp - cy * sp) // 16384;
+  dx = (cx * ky + z1 * sy) // 16384; dz = (z1 * ky - cx * sy) // 16384;
+  gld(pa + 47) % 2 == 1 ? true -> gld(pa + 63) | false -> gpaint(gld(pa + 63), gweather(tt, pa, dx, dy, dz, 100000000))
+# Rain or snow in front of a point hd mm away (horizontally) along (dx, dy, dz): ink + 1024 * white.
+gweather(tt:I, pa:I, dx:I, dy:I, dz:I, hd:I) =
+  rain = gld(pa + 60); snow = gld(pa + 61); wind = gld(pa + 62);
+  ax = gabs(dx); az = gabs(dz); hl = gmax(gmax(ax, az) + gmin(ax, az) * 424 // 1024, 1);
+  da = gdiamond(dx, dz); t = gclock();
+  rain + snow == 0 ? true -> 0 | false -> fold(0, 0..4, (acc, k) -> gmaxw(acc, glayer(tt, pa, k, dx, dy, dz, hl, hd, da, t, rain, snow, wind)))
+gmaxw(a:I, b:I) = gmax(a % 1024, b % 1024) + 1024 * gmax(a // 1024, b // 1024)
+# A direction's turn round the up axis without trigonometry, 0..4096 (4096: a whole turn; even in
+# steps of the sum of |dx| and |dz|, so a little uneven, which falling drops never show).
+gdiamond(dx:I, dz:I) =
+  ax = gabs(dx); az = gabs(dz); q = ax * 1024 // gmax(ax + az, 1);
+  dz >= 0 ? true -> (dx >= 0 ? true -> q | false -> 4096 - q) | false -> (dx >= 0 ? true -> 2048 - q | false -> 2048 + q)
+glayer(tt:I, pa:I, k:I, dx:I, dy:I, dz:I, hl:I, hd:I, da:I, t:I, rain:I, snow:I, wind:I) =
+  d = k ? 0 -> 1300 | 1 -> 2300 | 2 -> 3800 | 3 -> 6200 | _ -> 10000;
+  cf = gmax(gld(pa + 2), 1);
+  px = gld(pa + 42) + dx * d // hl; py = gld(pa + 43) + dy * d // hl; pz = gld(pa + 44) + dz * d // hl;
+  under = px > gld(pa + 31) - 400 and px < gld(pa + 32) + 400 and pz > gld(pa + 35) - 500 and pz < gld(pa + 36) + 500 and py < gld(pa + 34) + 200;
+  open = hl > 40 and d < hd and not under and py > 0 - 60 and py < 9000;
+  # (cells round the ring: a whole number of them, so the ring closes without a seam)
+  cw = snow > 0 ? true -> 190 | false -> 170;
+  n = gmax(d * 6283 // 1000 // cw, 1);
+  drift = snow > 0 ? true -> t * wind // 256 * 3 | false -> 0;
+  arc = (da * n * cw // 4096 + drift) % (n * cw);
+  i = arc // cw; fx = arc % cw;
+  ch = snow > 0 ? true -> 190 | false -> 1000;
+  yy = py + t * (snow > 0 ? true -> 1 | false -> 7) + 16777216;
+  j = yy // ch; fy = yy % ch;
+  h = gld(tt + (i * 31 + j * 57 + k * 1013) % 4096);
+  here = h % 256 < (snow > 0 ? true -> snow * 3 // 8 | false -> rain * 2 // 3);
+  hx = h // 256 % (cw - 40) + 20;
+  # rain: a streak 24 cm long leaning with the wind, about a pixel and a half wide
+  wdt = d * 3 // (cf * 2) + 1;
+  lean = fy * wind // 900;
+  streak = fy < 360 + 60 * k and gabs(fx - hx - lean) <= wdt;
+  rink = 130 - 16 * k;
+  # snow: a flake that sways as it falls
+  tw = (t // 9 + h // 8) % 512; wob = (gabs(tw - 256) - 128) * 30 // 128;
+  hy = h // 65536 % (ch - 40) + 20;
+  qx = fx - hx - wob; qy = fy - hy; q = qx * qx + qy * qy;
+  r = 7 + d * 2 // cf;
+  flake = q < r * r ? true -> (q * 2 < r * r ? true -> 256 * 1024 | false -> 110) | false -> 0;
+  open and here ? true -> (snow > 0 ? true -> flake | false -> (streak ? true -> rink | false -> 0)) | false -> 0
+# Wind in the trees: the strokes of a crown slide to and fro with gusts (mm, scene word 62).
+gsway(pa:I, s:I) =
+  t = gclock();
+  (gwash(gld(pa), t // 2 + s + 1048576, 1048576, 900, 17) - 128) * gld(pa + 62) // 192
+# Rain on water: rings that spread from where drops fall, in cells of 30 cm (0..150).
+gring(tt:I, x:I, z:I) =
+  ia = (x + 1048576) // 300; ib = (z + 1048576) // 300;
+  h = gld(tt + (ia * 31 + ib * 57 + 999) % 4096);
+  cx = ia * 300 + 60 + h % 180 - 1048576; cz = ib * 300 + 60 + h // 256 % 180 - 1048576;
+  ph = (gclock() + h) % 900; r = ph // 6;
+  ax = gabs(x - cx); az = gabs(z - cz); dist = gmax(ax, az) + gmin(ax, az) * 424 // 1024;
+  gabs(dist - r) < 5 and ph < 700 ? true -> 150 * (700 - ph) // 700 | false -> 0

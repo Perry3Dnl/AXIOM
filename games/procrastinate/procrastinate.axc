@@ -1,4 +1,4 @@
-gfx => axiom.game.render#5162457ef3b7db59 @AppState >AppState >Frame
+gfx => axiom.game.render#8e1727a9385bb06c @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -316,7 +316,11 @@ lighting() =
    # (debug colour view in bit 0, state slot 26; god rays in bit 1) and the pond: its middle, the
    # bed's radius, the water's (none under winter's ice), 1.1 m deep in the middle when full
    fx: native_get(26) % 2 + 2, pond_x: cabin.pond_at().x, pond_z: cabin.pond_at().z, pond_bed: 1700,
-   pond_r: winter(st(0)) ? true -> 0 | false -> pond_r(), pond_deep: 1100, pond_y: 0 - 17}
+   pond_r: winter(st(0)) ? true -> 0 | false -> pond_r(), pond_deep: 1100, pond_y: 0 - 17,
+   # the weather in the air: the card's rain (snow in winter: calm snow, a blizzard), wind that
+   # moves the crowns (a breeze or more), fog
+   rain: winter(st(0)) ? true -> 0 | false -> w.rain, snowfall: card(st(0)) ? 12 -> 150 | 13 -> 256 | _ -> 0,
+   wind: w.wind >= 70 ? true -> w.wind | false -> 0, fog: card(st(0)) ? 3 -> 110 | 10 -> 230 | 13 -> 150 | _ -> 0}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 window_now() =
   sn = sun_now(); lt = lighting(); wl = cabin.window_light();
