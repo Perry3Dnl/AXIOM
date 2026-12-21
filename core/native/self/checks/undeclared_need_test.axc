@@ -1,0 +1,8 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 7:1: f can fail with !Big, which its signature does not declare (declared: !Bad; inferred: !Big)
+#>   !Big: `need x < 10 !Big` at line 7:30 is not proven
+#>     needs x <= 9; known: n >= 0, x >= 0, 2*n == x; not ruled out: n = 5, x = 10
+#>   fix: add !Big to the signature, handle the failure inside, or prove the check
+#exit 1
+f(n:N) : N !Bad = x = n * 2; need x < 10 !Big; x
+main = >Out enc(Dec, f(1))

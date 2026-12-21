@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:28: unreachable arm: the subject cannot fail !Oob (its failures: ['!Parse'])
+#exit 1
+main = x = dec(Dec, "3") ? !Oob -> 0 | v -> v; >Out enc(Dec, x)
