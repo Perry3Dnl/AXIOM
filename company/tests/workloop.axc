@@ -58,7 +58,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
    ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
    refused("a queued item cannot start", early, "the item is queued, not ready, in progress or awaiting verification"),
-   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v3 after reading company/rules/v2"),
+   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v3 after reading company/rules/v3"),
    ok("a contribution starts", c1, "C-0001\n"),
    ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
    ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, blocked, deferred or waiting on dependencies\n"),
