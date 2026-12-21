@@ -3,9 +3,8 @@
 ## Tests written in AXIOM: axiom.test and axiom-test
 
 AXIOM code is tested by AXIOM code, compiled to native code. Nothing in the framework or its runner
-is Python or C; the one Python step left is the shared checker (`compiler/axc.py`, AGENTS.md rule 3),
-which the runner calls before compiling, until axs checks programs itself (stage 4 of
-`core/native/self/README.md`).
+is Python or C. The shared checker (AGENTS.md rule 3) the runner calls before compiling is axcheck,
+the checker written in AXIOM (`core/native/self/axcheck.axc`, stage 4 of `core/native/self/README.md`).
 
 A test is an ordinary program. It names the module `axiom.test`, lists checks and reports them:
 

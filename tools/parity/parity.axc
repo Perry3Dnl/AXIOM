@@ -6,12 +6,13 @@
 # Every PATH is a program (.axc) or a folder (every .axc in it and below it). For each program both
 # checkers run, and the program counts as
 #   same     both accept it, or both refuse it with the same first line;
-#   ahead    axc.py refuses it for a rule axcheck does not check yet (axcheck accepts it);
+#   ahead    axcheck refuses it as "not checked by axcheck yet" (a rule it does not judge yet);
 #   differ   anything else: axcheck refuses what axc.py accepts, or refuses with other words.
 # Each differ is printed with both messages. The exit code is 1 (!Differ) when one differs.
 # This tool is transitional: it starts axc.py, and goes away with it once axcheck has parity.
 
 tb(t:Text) = enc(Utf8, t)
+contains(h:Seq[N], n:Seq[N]) = len(n) <= len(h) and len([k | k <- 0..len(h) - len(n), slice(h, k, k + len(n)) == n]) > 0
 u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
 txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
 startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
@@ -52,9 +53,9 @@ Tally = {same:N, ahead:N, differ:N}
 step(cfg:Cfg, t:Tally, src:Text) : Tally =
   a = pyverdict(cfg, src); b = axverdict(cfg, src);
   same = a.ok == b.ok and (a.ok or a.msg == b.msg);
-  ahead = not same and b.ok and not a.ok;
+  ahead = not same and contains(b.msg, tb("not checked by axcheck yet"));
   >Out (same ? true -> "" | false ->
-        (ahead ? true -> (cfg.ahead ? true -> "AHEAD  " ++ txt(a.msg) ++ "\n" | false -> "") | false ->
+        (ahead ? true -> (cfg.ahead ? true -> "NOT JUDGED " ++ src ++ "\n" | false -> "") | false ->
          "DIFFER " ++ src ++ "\n  axc.py:  " ++ (a.ok ? true -> "accepts" | false -> txt(a.msg)) ++
          "\n  axcheck: " ++ (b.ok ? true -> "accepts" | false -> txt(b.msg)) ++ "\n"));
   {same: t.same + (same ? true -> 1 | false -> 0), ahead: t.ahead + (ahead ? true -> 1 | false -> 0),

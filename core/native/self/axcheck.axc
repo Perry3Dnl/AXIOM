@@ -1,6 +1,6 @@
 # axcheck: the AXIOM checker, written in AXIOM (self-hosting stage 4, docs/NO_PYTHON.md).
 #
-#   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--why] source.axc
+#   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc
 #
 # It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
 # at the same line:column as compiler/axc.py, and ends with exit code 1. Warnings are printed as
@@ -27,8 +27,9 @@
 #       region) and app calls (registry app_calls).
 # Module roots: each --path=DIR, then --modules=DIR or else the first compiler/modules folder at or
 # above the program. --cwd=DIR (absolute) lets messages show roots as absolute paths, as axc.py does.
-# Where a program uses a rule not done yet (artifact declarations),
-# axcheck stops without judging it and accepts it; --why prints why ("not checked yet: ...").
+# Where a program uses a rule not done yet (artifact declarations), axcheck refuses it with
+# "source: not checked by axcheck yet: ..." and exit code 1: as the gate it never accepts what it has
+# not judged.
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
 
@@ -2732,7 +2733,7 @@ loadm(d:N, ls:LS, path:Seq[N], src:Seq[N], root:B, chain:Seq[Seq[N]], full:Seq[N
     s = {label: lbl, path: path, bs: src, ts: lex(src), ns: r.ns, rw: ([] : Seq[Seq[N]])};
     ls1 = {srcs: ls.srcs ++ [s], mods: ls.mods, bp: ls.bp, disps: ls.disps, err: ls.err, skip: ls.skip, home: ls.home, cwd: ls.cwd, roots: ls.roots, shown: ls.shown, pre: ls.pre};
     pc = spc(s); top = kidsof(pc, 0);
-    len([1 | i <- top, nd(pc, i).k == 57]) > 0 ? true -> lfail(lsskip(ls1, "artifacts (slice 4f)"), 0) | false ->
+    len([1 | i <- top, nd(pc, i).k == 57]) > 0 ? true -> lfail(lsskip(ls1, "artifact declarations (axc.py refuses a symbolic link on an artifact's path, and the runtime cannot tell a link from a file yet)"), 0) | false ->
     (st0 = {ls: ls1, vis: ([] : Seq[VI]), tal: ([] : Seq[VI]), hm: ([] : Seq[HM]), dep: ([] : Seq[DI]), skp: ([] : Seq[N])};
      st1 = fold(st0, [i | i <- top, nd(pc, i).k == 55], (st, u) -> (lsdone(st.ls) ? true -> st | false -> douse(d - 1, st, s, pc, path, chain, u)));
      st2 = fold(st1, [i | i <- top, nd(pc, i).k == 52], (st, h) -> (lsdone(st.ls) ? true -> st | false -> dohdr(d - 1, st, s, pc, path, chain, h)));
@@ -2966,7 +2967,6 @@ main =
   av = program_args();
   need len(av) >= 1 !Usage;
   path = av[len(av) - 1];
-  why = len([a | a <- av, a == "--why"]) > 0;
   bs = [(b as N) | b <- @Bytes[path]];
   cwd = opt(av, "--cwd=");
   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
@@ -2978,13 +2978,13 @@ main =
          pre: [x.name | x <- spc(pre).defs]};
   lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
   len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
-  (len(lr.ls.skip) > 0 ? true -> (>Out (why ? true -> "not checked yet: " ++ txt(lr.ls.skip) ++ "\n" | false -> ""); 0) | false ->
+  (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
    (pc = link(lr.ls, pre);
     g = analyse(pc);
     len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
-    (>Out (why and len(g.skip) > 0 ? true -> "not checked yet: " ++ txt(g.skip) ++ "\n" | false -> "") ++
-          (len(g.skip) > 0 ? true -> "" | false -> txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]));
-     0)))
+    (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
+     (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
+      0))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))

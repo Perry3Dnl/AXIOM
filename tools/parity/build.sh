@@ -14,8 +14,9 @@ printf '%s\n%s\n' "$root/core/native/self/axs.axc" "$out/axs1" | "$root/axiom_ad
 chmod +x "$out/axs1"
 for p in core/native/self/axcheck tools/parity/parity; do
   n=$(basename "$p")
-  python3 "$root/compiler/axc.py" "$root/$p.axc" -o "$out/$n.axiom"
   printf '%s\n%s\n' "$root/$p.axc" "$out/$n" | $run "$out/axs1" >/dev/null
   chmod +x "$out/$n"
+  # The shared checker: axcheck, built first, checks itself and the parity tool.
+  $run "$out/axcheck" "$root/$p.axc"
 done
 echo "built $out/parity and $out/axcheck"
