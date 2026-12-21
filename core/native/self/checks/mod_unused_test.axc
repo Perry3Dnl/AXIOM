@@ -1,0 +1,9 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 7:1: the header does not match the modules it names:
+#>   line 8: 'text => axiom.text' is not used; remove the line
+#> Replace the header with:
+#> stats => axiom.stats#45fc4585c10e206f
+#exit 1
+stats => axiom.stats#45fc4585c10e206f
+text => axiom.text#947c1553f9400ebd
+main = >Out enc(Dec, stats.summarize([1, 2]).count)

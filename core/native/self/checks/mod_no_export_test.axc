@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:22: axiom.stats has no export 'summarise'. Did you mean: summarize, Summary? Its exports: Summary, mean_of, parse_numbers, summarize
+#exit 1
+stats => axiom.stats#45fc4585c10e206f
+main = >Out enc(Dec, stats.summarise([1, 2]).count)

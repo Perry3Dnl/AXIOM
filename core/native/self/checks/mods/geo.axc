@@ -1,0 +1,4 @@
+# A module for the checker cases that use `use "mods/geo.axc"` (not a case itself).
+export area(w:N, h:N) : N = side(w) * h
+export Pt = {x:N, y:N}
+side(w:N) = w

@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: 'area' is both defined here and imported from mods/geo.axc
+#exit 1
+use "mods/geo.axc" (area)
+area(x:N) = x
+main = >Out enc(Dec, area(1))
