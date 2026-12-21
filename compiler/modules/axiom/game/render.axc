@@ -619,6 +619,12 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
               [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in, light.fx, light.pond_x, light.pond_z, m.imax(light.pond_bed, 1), light.pond_r, light.pond_deep, light.pond_y, vc0.cy, vc0.sy, vc0.cp, vc0.sp, aw // 2, aw * h // w // 2, light.rain, light.snowfall, light.wind, bg, light.fog]);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
+  # (what the pond can mirror: up to 28 shadow boxes within 9 m of it, words 65 .. 79)
+  # (nearest first: within 3 m, then 6 m, then 9 m; nothing lower than the water)
+  near_pond = [j | ring <- 1..3, j <- 0..nb - 1, light.pond_r > 0, b <- [boxes[casters[j as N] as N]], b.y + b.hy > light.pond_y,
+                   pd <- [m.imax(m.iabs(b.x - light.pond_x), m.iabs(b.z - light.pond_z))], pd < 3000 * ring, pd >= 3000 * (ring - 1)];
+  nr = m.imin(len(near_pond), 28);
+  rf = wrs(sa + 65, [nr] ++ [(2 * k < nr ? true -> near_pond[(2 * k) as N] | false -> 0) + 256 * (2 * k + 1 < nr ? true -> near_pond[(2 * k + 1) as N] | false -> 0) | k <- 0..13]);
   ff = cam.f * 4; vc = vcam(cam);
   bbs = [box_aabb(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
   smalls = [small(boxes[casters[j as N] as N]) | j <- 0..nb - 1];
@@ -1335,11 +1341,41 @@ water(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I) =
   wx = gld(fa + 19) + (u * gld(fa + 22) + v * gld(fa + 25)) // 1024;
   wz = gld(fa + 21) + (u * gld(fa + 24) + v * gld(fa + 27)) // 1024;
   dp = gmin(gdepth(pa, wx, wz), dd);
-  c = shade(x, y, u, v, z, fa, tl, 9);
+  c0 = shade(x, y, u, v, z, fa, tl, 9);
   cau = gcaustic(gld(pa), wx, wz) * gmin(gld(fa + 34), 1) * grelu(256 - dp * 200 // dd) // 256;
-  op = (40 + dp * 170 // dd) * (256 - cau * 3 // 4) // 256; k = 256 - dp * 60 // dd;
+  k = 256 - dp * 60 // dd;
+  c = grgb(c0 // 65536 % 256 * k // 256, c0 // 256 % 256 * k // 256, c0 % 256 * k // 256);
+  # the mirror: the sky (and the night's stars and moon) or, where the mirrored sight line meets
+  # something near the pond, its dark shape in wavering vertical strokes; more of it the lower the
+  # eye looks across the water (Fresnel), and then the water shows less of its bed
+  wy = gld(fa + 20) + (u * gld(fa + 23) + v * gld(fa + 26)) // 1024;
+  vx = wx - gld(pa + 42); vy = wy - gld(pa + 43); vz = wz - gld(pa + 44);
+  ax = gabs(vx); az = gabs(vz); hl = gmax(gmax(ax, az) + gmin(ax, az) * 424 // 1024, 1);
+  fr = gclamp(330 - gabs(vy) * 300 // hl, 70, 235);
+  ck = gclock(); tt = gld(pa);
+  wob = (gwash(tt, wx + 1048576, wz + ck // 30 + 1048576, 160, 61) - 128) * 3;
+  rx = vx * 12000 // hl + wob; ry = 0 - vy * 12000 // hl; rz = vz * 12000 // hl;
+  hit = gmirror(pa, wx, wy + 5, wz, rx, ry, rz);
+  sk = gnight(tt, pa, gld(pa + 63), rx, ry, rz);
+  sp = (wx + wz + wob // 2 + 1048576) % 46 < 23 ? true -> 60 | false -> 0;
+  ob = 150 - sp;
+  rr = hit > 0 ? true -> grgb(gmix(sk // 65536 % 256, 70, ob), gmix(sk // 256 % 256, 68, ob), gmix(sk % 256, 74, ob)) | false -> sk;
+  cm = grgb(gmix(c // 65536 % 256, rr // 65536 % 256, fr), gmix(c // 256 % 256, rr // 256 % 256, fr), gmix(c % 256, rr % 256, fr));
+  op = gmax((40 + dp * 170 // dd) * (256 - cau * 3 // 4) // 256, fr * 15 // 16);
   t = (255 - op) // 2;
-  t * 16777216 + grgb(c // 65536 % 256 * k // 256, c // 256 % 256 * k // 256, c % 256 * k // 256)
+  t * 16777216 + cm
+# Does the segment from (px, py, pz) along (rx, ry, rz) meet any of the boxes the pond mirrors
+# (scene words 65 .. 79)? 1 or 0.
+gmirror(pa:I, px:I, py:I, pz:I, rx:I, ry:I, rz:I) =
+  n = gld(pa + 65); ba = gld(pa + 30);
+  fold(0, 0..27, (acc, i) -> (
+    j = gld(pa + 66 + i // 2) // (i % 2 == 0 ? true -> 1 | false -> 256) % 256;
+    b = ba + 10 * j;
+    co = gld(b + 6); si = gld(b + 7);
+    dx = px - gld(b); dz = pz - gld(b + 2);
+    lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
+    hb = i < n ? true -> gblock(lx, ly, lz, (rx * co - rz * si) // 1024, ry, (rx * si + rz * co) // 1024, gld(b + 3), gld(b + 4), gld(b + 5), gld(b + 8), 0) | false -> 0;
+    gmax(acc, hb)))
 # God rays as negative hatching: how much sunlit air lies between the eye and the point (0..256),
 # found by stepping along the sight line (at most 8 m) through the sun's shadow map. Indoors the
 # room is dark and only the window lets the sun in, so every lit step counts; outdoors the air is lit
