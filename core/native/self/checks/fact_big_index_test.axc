@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:155: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs 90000*y + z >= 70000*x; known: x >= 0, y >= 0, z >= 0, 300000*x + 700000*y <= 9000000000, 654321*x + 111111*y >= 123456*z, len(xs) >= 0, len(xs) == 3; not ruled out: len(xs) = 3, x = 1, y = 0, z = 0
+#exit 1
+f(x:N, y:N, z:N) : N !Big !Small = (need x * 300000 + y * 700000 <= 9000000000 !Big; need z * 123456 <= x * 654321 + y * 111111 !Small; xs = [1, 2, 3]; xs[z - x * 70000 + y * 90000])
+main = >Out enc(Dec, f(3, 1, 1))
