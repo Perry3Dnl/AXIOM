@@ -1,0 +1,8 @@
+# Company control: read by the launch gate (exco next). Draft settings (design v0.4, section 13).
+# The owner sets the budget with: exco budget --left=N --by=owner
+paused: no
+pause_reason:
+max_workers: 2
+budget_left: 0
+budget_unit: cents
+lease_minutes: 120

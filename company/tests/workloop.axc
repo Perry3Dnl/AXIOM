@@ -1,0 +1,95 @@
+# The company work loop end to end: this program drives the built exco on a fresh copy of the
+# company folder and checks each answer and the records it leaves (design v0.4 sections 3 to 11).
+# Arguments: the company folder, the exco executable, a scratch folder (emptied first), and
+# optionally "qemu" when exco must run under qemu-aarch64. company/build.sh runs it.
+t => axiom.test#fffa9012b3381fdb >Out
+
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text]) : P = run_process("/usr/bin/env", args, "")
+Cfg = {src:Text, exe:Seq[Text], root:Text}
+x(cfg:Cfg, args:Seq[Text]) : P = sh(cfg.exe ++ args ++ ["--root=" ++ cfg.root, "--now=2026-12-21T12:00Z"])
+at(cfg:Cfg, now:Text, args:Seq[Text]) : P = sh(cfg.exe ++ args ++ ["--root=" ++ cfg.root, "--now=" ++ now])
+file(cfg:Cfg, rel:Text) : Text = @File[cfg.root ++ "/" ++ rel]
+ok(name:Text, r:P, want:Text) : t.Check = t.eq_text(name, r.out, want)
+refused(name:Text, r:P, want:Text) : t.Check = t.eq_text(name, enc(Dec, r.exit) ++ " " ++ r.out, "1 exco: refused: " ++ want ++ "\n")
+
+scenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Matrix algorithms", "--outcome=AXIOM picks matrix algorithms itself"]);
+  w1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Discovery", "--intent=find what exists", "--accept=gaps listed", "--cost=100"]);
+  w2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Candidates", "--intent=compare", "--accept=bench table", "--accept=valid math", "--depends=W-0001", "--cost=300"]);
+  bad = x(cfg, ["item", "--by=claude", "--objective=O-0009", "--title=x", "--intent=y", "--accept=z"]);
+  g1 = x(cfg, ["next"]);
+  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v1"]);
+  stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v1"]);
+  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v1"]);
+  g2 = x(cfg, ["next"]);
+  noev = x(cfg, ["complete", "C-0001", "--by=gpt", "--reflection=no suggestion"]);
+  done = x(cfg, ["complete", "C-0001", "--by=gpt", "--evidence=1: gaps in notes", "--reflection=no suggestion", "--spent=80"]);
+  td1 = at(cfg, "2026-12-21T15:00Z", ["tidy"]);
+  td2 = at(cfg, "2026-12-21T15:00Z", ["tidy"]);
+  cl = x(cfg, ["close", "O-0001", "--by=owner", "--evidence=all done"]);
+  pz = x(cfg, ["pause", "--by=gpt", "--reason=x"]);
+  po = x(cfg, ["pause", "--by=owner", "--reason=checking costs"]);
+  g3 = x(cfg, ["next"]);
+  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v1"]);
+  re = x(cfg, ["resume", "--by=owner"]);
+  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v1"]);
+  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v1"]);
+  bl = x(cfg, ["block", "C-0003", "--by=gpt", "--reason=needs GPU host"]);
+  ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=host ready"]);
+  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v1"]);
+  half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
+  full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
+  vf = x(cfg, ["verify", "W-0002", "--by=gpt", "--result=pass", "--evidence=re-ran the table"]);
+  cl2 = x(cfg, ["close", "O-0001", "--by=owner", "--evidence=automatic selection shown"]);
+  s1 = x(cfg, ["suggest", "--by=claude", "--title=Compact summaries", "--problem=history reads cost context", "--approach=summaries linked to evidence"]);
+  sd = x(cfg, ["decide", "S-0001", "--by=claude", "--state=accepted"]);
+  so = x(cfg, ["decide", "S-0001", "--by=owner", "--state=approved_for_experiment", "--note=one month"]);
+  ch = x(cfg, ["challenge", "W-0001", "--by=claude", "--claim=misses the GPU", "--alternative=include core/gpu", "--measure=GPU paths listed"]);
+  [ok("the owner sets the budget", b, "budget_left: 500\n"), ok("objective", o, "O-0001\n"), ok("first item", w1, "W-0001\n"), ok("second item", w2, "W-0002\n"),
+   refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
+   ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
+   refused("a queued item cannot start", early, "the item is queued, not ready, in progress or awaiting verification"),
+   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v1 after reading company/rules/v1"),
+   ok("a contribution starts", c1, "C-0001\n"),
+   ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
+   ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, blocked, deferred or waiting on dependencies\n"),
+   refused("completion without evidence", noev, "no evidence for acceptance condition 1 of W-0001 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
+   ok("completion with evidence verifies the item", done, "W-0001 is verified\n"),
+   ok("housekeeping marks the silent session stale", td1, "stale contributions: 1 C-0002\n"),
+   ok("housekeeping is idempotent", td2, "stale contributions: 0\n"),
+   refused("an objective with open items stays open", cl, "not done: W-0002 ready"),
+   refused("only the owner pauses", pz, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
+   ok("the owner pauses", po, "paused\n"),
+   ok("a paused company launches nothing", g3, "launch: no\nreason: paused: checking costs\n"),
+   refused("a paused company starts nothing", st, "the company is paused: checking costs"),
+   ok("resume", re, "running\n"),
+   ok("the dependency is verified, so the item starts", c3, "C-0003\n"),
+   refused("the budget is reserved", money, "not enough budget: the item needs 300, available 120"),
+   ok("block", bl, "W-0002 is blocked\n"),
+   ok("unblock", ub, "W-0002 is open again\n"),
+   ok("restart after unblock", c4, "C-0004\n"),
+   refused("evidence for every condition", half, "no evidence for acceptance condition 1 of W-0002 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
+   ok("an uncertain completion asks for a check", full, "W-0002 awaits verification\n"),
+   ok("an independent check passes", vf, "W-0002 is verified\n"),
+   ok("the objective closes", cl2, "O-0001 is complete\n"),
+   ok("a suggestion", s1, "S-0001\n"),
+   refused("models do not accept suggestions", sd, "only the owner approves, accepts or rejects (--by=owner)"),
+   ok("the owner approves an experiment", so, "S-0001 is approved_for_experiment\n"),
+   ok("a challenge becomes a work item", ch, "W-0003\n"),
+   t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
+   t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 20),
+   t.is_true("the stale session keeps its record", contains(file(cfg, "records/contributions/C-0002.txt"), "state: stale"))]
+contains(a:Text, p:Text) = (bs = enc(Utf8, a); q = enc(Utf8, p); len([i | i <- 0..len(bs) - 1, slice(bs, i, i + len(q)) == q]) > 0)
+
+main =
+  args = program_args();
+  need len(args) >= 3 !Usage;
+  cfg = {src: args[0], exe: (len(args) > 3 and args[3] == "qemu" ? true -> ["qemu-aarch64", args[1]] | false -> [args[1]]), root: args[2]};
+  clean = sh(["rm", "-rf", "--", cfg.root]);
+  copy = sh(["cp", "-r", "--", cfg.src, cfg.root]);
+  wipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", cfg.root]);
+  need clean.exit == 0 and copy.exit == 0 and wipe.exit == 0 !Io;
+  t.report("company work loop", scenario(cfg))

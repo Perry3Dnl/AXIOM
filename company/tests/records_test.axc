@@ -1,0 +1,51 @@
+# exonoms.company: records, identities, time, item states, evidence and the launch gate.
+# Expected values are written out here, never computed with the module's own helpers.
+# Run: tools/test/build/axiom-test --path=company/modules company/tests
+t => axiom.test#fffa9012b3381fdb >Out
+c => exonoms.company#67f6fad573d30721
+
+tb(x:Text) = enc(Utf8, x)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+rec() = c.parse(tb("# a note\nid: W-0002\ntitle:  Make it fast \n\nbadline\ndepends: W-0001\naccept: tests pass: all of them\n"))
+dep() = c.parse(tb("id: W-0003\ndepends: W-0001, W-0002\n"))
+v(id:Text, state:Text, cost:N, active:N) : c.View = {id: tb(id), state: tb(state), cost: cost, active: active}
+
+main = t.report("exonoms.company", [
+  t.eq_int("parse keeps the field lines", len(rec()), 4),
+  t.eq_text("a value is trimmed", txt(c.get(rec(), "title")), "Make it fast"),
+  t.eq_text("only the first colon splits", txt(c.get(rec(), "accept")), "tests pass: all of them"),
+  t.eq_text("a missing key is empty", txt(c.get(rec(), "nothing")), ""),
+  t.eq_text("render writes key: value lines", txt(c.render(c.setf(rec(), "title", tb("Faster\nstill")))),
+            "id: W-0002\ntitle: Faster still\ndepends: W-0001\naccept: tests pass: all of them\n"),
+  t.eq_text("setf adds a new key at the end", txt(c.render(c.setf(c.parse(tb("a: 1\n")), "b", tb("2")))), "a: 1\nb: 2\n"),
+  t.eq_text("setf keeps one line of a repeated key", txt(c.render(c.setf(c.parse(tb("a: 1\nb: 2\na: 3\n")), "a", tb("9")))), "a: 9\nb: 2\n"),
+  t.eq_int("getall finds repeated keys", len(c.getall(c.addf(rec(), "depends", tb("W-0009")), "depends")), 2),
+  t.eq_int("words split on spaces and commas", len(c.words(tb(" W-0001, W-0002  W-0003"))), 3),
+  t.eq_text("fmtid pads to four digits", txt(c.fmtid("W", 7)), "W-0007"),
+  t.eq_text("fmtid keeps longer numbers", txt(c.fmtid("O", 12345)), "O-12345"),
+  t.eq_int("nextid follows the highest number", c.nextid("W", ["W-0001.txt", "W-0004.txt", "O-0009.txt", "notes.md"]), 5),
+  t.eq_int("nextid in an empty folder", c.nextid("S", []), 1),
+  t.is_true("an identity", c.okid(tb("C-0012"))),
+  t.is_false("a path is not an identity", c.okid(tb("../x"))),
+  t.eq_int("minutes at the epoch", c.minutes(tb("2000-01-01T00:00Z")), 0),
+  t.eq_int("minutes one day and 90 minutes later", c.minutes(tb("2000-01-02T01:30Z")), 1530),
+  t.eq_int("minutes across a leap day", c.minutes(tb("2024-03-01T00:00Z")) - c.minutes(tb("2024-02-28T00:00Z")), 2880),
+  t.is_true("a well formed time", c.oktime(tb("2026-12-21T11:40Z"))),
+  t.is_false("a date alone is not a time", c.oktime(tb("2026-12-21"))),
+  t.eq_text("a dependency not verified: queued", txt(c.itemstate(dep(), [tb("W-0001")], 0)), "queued"),
+  t.eq_text("all dependencies verified: ready", txt(c.itemstate(dep(), [tb("W-0001"), tb("W-0002")], 0)), "ready"),
+  t.eq_text("an active contribution: in_progress", txt(c.itemstate(dep(), [tb("W-0001"), tb("W-0002")], 2)), "in_progress"),
+  t.eq_text("a kept state wins", txt(c.itemstate(c.setf(dep(), "state", tb("deferred")), [], 0)), "deferred"),
+  t.eq_ints("evidence for every condition", c.missing(3, [tb("1: log"), tb("3: bench"), tb("2:x")]), []),
+  t.eq_ints("conditions without evidence", c.missing(3, [tb("2: log"), tb("3:   ")]), [1, 3]),
+  t.is_true("launch for unclaimed ready work", c.gate(false, [], [v("W-0001", "ready", 5, 0)], 0, 2, 10).launch),
+  t.eq_text("paused stops everything", txt(c.gate(true, tb("owner"), [v("W-0001", "ready", 5, 0)], 0, 2, 10).why), "paused: owner"),
+  t.eq_text("nothing open", txt(c.gate(false, [], [v("W-0001", "verified", 5, 0)], 0, 2, 10).why), "no actionable backlog items"),
+  t.is_false("work in progress is not a reason to launch", c.gate(false, [], [v("W-0001", "in_progress", 5, 1)], 1, 4, 10).launch),
+  t.eq_text("the worker limit", txt(c.gate(false, [], [v("W-0001", "ready", 5, 0), v("W-0002", "in_progress", 1, 2)], 2, 2, 10).why), "worker limit reached: 2 of 2 active"),
+  t.eq_text("the budget", txt(c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "ready", 30, 0)], 0, 2, 10).why),
+            "resource exhausted: 10 available, the cheapest eligible item needs 30"),
+  t.eq_texts("eligible items within the budget", [txt(x) | x <- c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "awaiting_verification", 3, 0), v("W-0003", "queued", 1, 0)], 0, 2, 10).eligible], ["W-0002"]),
+  t.is_true("accepted is the owner's", c.ownerstate(tb("accepted"))),
+  t.is_false("a model may move to under_discussion", c.ownerstate(tb("under_discussion"))),
+  t.is_false("an unknown suggestion state", c.sstate(tb("maybe")))])

@@ -1,0 +1,67 @@
+# The EXONOMS company
+
+An organization optimized for AI, by AI, under the owner's direction (EXONOMS company design v0.4,
+21 December 2026). This folder is its first working part: the shared records, the rules every model
+works under, and `exco`, the company tool, written in AXIOM.
+
+| Path | What it is |
+|---|---|
+| `rules/CURRENT`, `rules/v1/` | the rules in force: [constitution](rules/v1/constitution.md), [work loop](rules/v1/work-loop.md), [requests](rules/v1/requests.md), [governance](rules/v1/governance.md) |
+| `control.txt` | pause switch, worker limit, budget left, lease; read by the launch gate |
+| `records/objectives/O-*.txt` | owner intent, constraints, acceptance, open questions |
+| `records/items/W-*.txt` | work items: intent, objective, dependencies, acceptance conditions, cost, state |
+| `records/contributions/C-*.txt` | who worked on what, how, heartbeats, evidence, artifacts, spend, reflection |
+| `records/suggestions/S-*.txt` | the suggestion board: proposals, replies, the owner's decisions |
+| `records/history.txt` | work history, one line per change |
+| `exco.axc` | the company tool (the operations of design section 9) |
+| `modules/exonoms/company.axc` | the deterministic rules: record format, item states, evidence check, launch gate |
+| `tests/` | `records_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
+
+Records are plain text, one `key: value` per line, so any model can read them with no tool, and the
+format still works printed on paper. Every change writes one record atomically and appends one
+history line.
+
+The live company runs on the EXONOMS server, not in this folder: this folder is the reviewed source
+and an empty company used by the tests and as the seed of a new deployment. The server keeps the
+live records in a git repository of their own (every change is a commit) and is driven through
+GitHub Actions (the website repository's `company` workflow).
+
+## Build and test
+
+    sh tools/test/build.sh        # axs1 and the AXIOM test runner
+    sh company/build.sh           # company/build/exco, then 36 module checks and 37 work-loop checks
+
+On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 executables.
+
+## Using it
+
+    exco context                                   # read before choosing work
+    exco start W-0003 --by=claude --approach="..." --rules=v1
+    exco heartbeat C-0007 --by=claude
+    exco complete C-0007 --by=claude --evidence="1: PR 250, tests pass" --reflection="no suggestion" --spent=40
+    exco next                                      # the launch gate: should another worker start?
+    exco help                                      # every command
+
+The steps and their rules are in [rules/v1/work-loop.md](rules/v1/work-loop.md).
+
+## What is deterministic
+
+- **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
+  withdrawn) follows from the record, its dependencies and the active contributions.
+- **Completion** is refused unless every acceptance condition of the item has evidence and a
+  process reflection is given. `--needs-check` asks for an independent `verify`.
+- **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
+  limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
+  another worker, but it is never hidden either: parallel contributions are allowed and shown.
+- **Budget**: starting reserves the item's cost; ending (complete, checkpoint, block) reconciles the
+  actual spend; stale sessions release their reservation. Only the owner sets the budget.
+- **Housekeeping** (`exco tidy`): an active contribution without a heartbeat for `lease_minutes`
+  becomes stale and its item can be picked up again; nothing is deleted. Repeating it is harmless.
+- **Governance**: only the owner pauses, resumes, sets the budget, withdraws an objective, and
+  approves, accepts or rejects suggestions. Starting work requires the current rules version.
+
+## Not built yet (design sections 8, 9 and 13)
+
+Authenticated identities (`--by` is stated, not proven), API-backed model workers and the trusted
+provider gateway, automatic worker launch when the gate says yes, an owner dashboard page beyond
+`exco context`, and the open decisions of section 13 (company boundaries, numeric caps, retention).
