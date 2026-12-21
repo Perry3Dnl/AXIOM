@@ -1,0 +1,461 @@
+# exco: the EXONOMS company tool, written in AXIOM.
+#
+# Every model (and the owner) works through these commands on the shared records in company/
+# (company/README.md). It is the draft interface of the company design v0.4, section 9, without a
+# server: objectives and work items, the work context, contributions (start, heartbeat, checkpoint,
+# block, complete), verification and challenges, the deterministic launch gate (section 11),
+# housekeeping of stale sessions, pause and resume, and the suggestion board (section 6). Every
+# change is one record file written atomically plus one line of work history.
+#
+# Usage: exco COMMAND [ID] [--key=value ...]      (exco help lists the commands)
+# Common options: --root=DIR (the company folder, default ./company), --by=WHO (the model or
+# "owner"), --now=YYYY-MM-DDTHH:MMZ (default: the system clock, read through /usr/bin/date).
+#
+# Capabilities used: program_args, run_process (only to read the clock), @File, @Dir, >File, >Out.
+# Written for the subset axs compiles: text is handled as bytes (Seq[N]) where it is taken apart.
+# Identity (--by) is what the caller states: this is a convention until the company service
+# authenticates workers (design section 8). The records and their history show who did what.
+
+c => exonoms.company#67f6fad573d30721
+
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
+yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+
+# ============================================================== arguments
+Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
+isopt(a:Seq[N]) = startsw(a, tb("--"))
+# Every value of --key=... (a bare --key counts as "yes").
+opt(cfg:Cfg, key:Text) : Seq[Seq[N]] =
+  p = tb("--" ++ key ++ "=");
+  [slice(o, len(p), len(o)) | o <- cfg.opts, startsw(o, p)] ++ [tb("yes") | o <- cfg.opts, o == tb("--" ++ key)]
+one(cfg:Cfg, key:Text) : Seq[N] = vs = opt(cfg, key); len(vs) < 1 ? true -> [] | false -> c.oneline(vs[0])
+id1(cfg:Cfg) : Seq[N] = len(cfg.pos) < 1 ? true -> [] | false -> cfg.pos[0]
+numopt(cfg:Cfg, key:Text, dflt:N) : N = v = one(cfg, key); len(v) < 1 ? true -> dflt | false -> c.digits(v)
+alldigits(bs:Seq[N]) = len(bs) > 0 and len([x | x <- bs, x < 48 or x > 57]) == 0
+
+# ============================================================== files
+path(cfg:Cfg, rel:Text) : Text = cfg.root ++ "/" ++ rel
+Kind = {dir:Text, prefix:Text, name:Text}
+objectives() : Kind = {dir: "records/objectives", prefix: "O", name: "objective"}
+items() : Kind = {dir: "records/items", prefix: "W", name: "work item"}
+contribs() : Kind = {dir: "records/contributions", prefix: "C", name: "contribution"}
+suggestions() : Kind = {dir: "records/suggestions", prefix: "S", name: "suggestion"}
+kindof(id:Seq[N]) : Kind =
+  startsw(id, tb("O-")) ? true -> objectives() | false -> (startsw(id, tb("W-")) ? true -> items() | false ->
+  (startsw(id, tb("C-")) ? true -> contribs() | false -> suggestions()))
+recfiles(cfg:Cfg, k:Kind) : Seq[Text] = [n | n <- @Dir[path(cfg, k.dir)], startsw(tb(n), tb(k.prefix ++ "-")), endsw(tb(n), tb(".txt"))]
+recpath(cfg:Cfg, k:Kind, id:Seq[N]) : Text = path(cfg, k.dir ++ "/" ++ txt(id) ++ ".txt")
+exists(cfg:Cfg, id:Seq[N]) : B =
+  c.okid(id) and (startsw(id, tb("O-")) or startsw(id, tb("W-")) or startsw(id, tb("C-")) or startsw(id, tb("S-"))) and
+  len([n | n <- @Dir[path(cfg, kindof(id).dir)], tb(n) == id ++ tb(".txt")]) > 0
+load(cfg:Cfg, id:Seq[N]) : Seq[c.Field] = c.parse(tb(@File[recpath(cfg, kindof(id), id)]))
+loadall(cfg:Cfg, k:Kind) : Seq[Seq[c.Field]] = [c.parse(tb(@File[path(cfg, k.dir ++ "/" ++ n)])) | n <- recfiles(cfg, k)]
+save(cfg:Cfg, fs:Seq[c.Field]) = id = c.get(fs, "id"); >File[recpath(cfg, kindof(id), id)] txt(c.render(fs))
+newid(cfg:Cfg, k:Kind) : Seq[N] = c.fmtid(k.prefix, c.nextid(k.prefix, recfiles(cfg, k)))
+control(cfg:Cfg) : Seq[c.Field] = c.parse(tb(@File[path(cfg, "control.txt")]))
+rulesnow(cfg:Cfg) : Seq[N] = c.trim(tb(@File[path(cfg, "rules/CURRENT")]))
+# Work history: one line per change, appended (the whole file is replaced atomically).
+record(cfg:Cfg, what:Seq[N], id:Seq[N], note:Seq[N]) =
+  h = @File[path(cfg, "records/history.txt")];
+  >File[path(cfg, "records/history.txt")] h ++ txt(cfg.now ++ [32] ++ (len(cfg.who) < 1 ? true -> tb("-") | false -> cfg.who) ++ [32] ++ what ++ [32] ++ id ++ (len(note) < 1 ? true -> [] | false -> tb(" | ") ++ c.oneline(note)) ++ [10])
+
+# ============================================================== the company's state
+St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field]}
+state(cfg:Cfg) : St = {items: loadall(cfg, items()), cons: loadall(cfg, contribs()), ctl: control(cfg)}
+active(st:St) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "state") == tb("active")]
+activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] = [k | k <- active(st), c.get(k, "item") == id]
+verifiedids(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "state") == tb("verified")]
+istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i, verifiedids(st), len(activeon(st, c.get(i, "id"))))
+costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
+reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
+available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
+paused(st:St) : B = yes(c.get(st.ctl, "paused"))
+views(st:St) : Seq[c.View] = [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- st.items]
+gate(st:St) : c.Gate =
+  c.gate(paused(st), c.get(st.ctl, "pause_reason"), views(st), len(active(st)), c.digits(c.get(st.ctl, "max_workers")), available(st))
+# Spending is reconciled against the budget when a contribution ends.
+spend(cfg:Cfg, st:St, spent:N) =
+  >File[path(cfg, "control.txt")] txt(c.render(c.setf(st.ctl, "budget_left", c.num(c.digits(c.get(st.ctl, "budget_left")) - spent))))
+
+# ============================================================== answers
+say(t:Seq[N]) = >Out txt(t) ++ "\n"
+# A refusal names every reason, then ends the program with !Refused (exit code 1); nothing was written.
+refuse(why:Seq[Seq[N]]) =
+  >Out fold("", why, (a, w) -> a ++ "exco: refused: " ++ txt(w) ++ "\n");
+  need len(why) == 0 !Refused;
+  >Out ""
+reasons(cs:Seq[{ok:B, why:Text}]) : Seq[Seq[N]] = [tb(x.why) | x <- cs, not x.ok]
+chk(ok:B, why:Text) = {ok: ok, why: why}
+needby(cfg:Cfg) = chk(len(cfg.who) > 0, "say who you are with --by=MODEL (or --by=owner)")
+needowner(cfg:Cfg) = chk(cfg.who == tb("owner"), "only the owner may do this (--by=owner); models propose it on the suggestion board")
+
+# ============================================================== commands
+# objective --title= --outcome= [--constraint=]... [--accept=]... [--question=]...
+cmd_objective(cfg:Cfg) =
+  why = reasons([needby(cfg), chk(len(one(cfg, "title")) > 0, "an objective needs --title="),
+                 chk(len(one(cfg, "outcome")) > 0, "an objective needs --outcome= (the desired result, in the owner's words)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (id = newid(cfg, objectives());
+   fs = [{k: tb("id"), v: id}, {k: tb("title"), v: one(cfg, "title")}, {k: tb("outcome"), v: one(cfg, "outcome")},
+         {k: tb("state"), v: tb("open")}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
+        [{k: tb("constraint"), v: c.oneline(x)} | x <- opt(cfg, "constraint")] ++
+        [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
+        [{k: tb("question"), v: c.oneline(x)} | x <- opt(cfg, "question")];
+   save(cfg, fs);
+   record(cfg, tb("objective"), id, one(cfg, "title"));
+   say(id))
+
+# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]...
+cmd_item(cfg:Cfg) =
+  o = one(cfg, "objective");
+  deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
+  why = reasons([needby(cfg), chk(startsw(o, tb("O-")) and exists(cfg, o), "--objective= must name an existing objective (O-NNNN)"),
+                 chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
+                 chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
+                 chk(len(opt(cfg, "accept")) > 0, "a work item needs at least one --accept= condition (what must be demonstrably true)"),
+                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"),
+                 chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (open = c.get(load(cfg, o), "state") == tb("open");
+   len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
+   (id = newid(cfg, items());
+    fs = [{k: tb("id"), v: id}, {k: tb("objective"), v: o}, {k: tb("title"), v: one(cfg, "title")}, {k: tb("intent"), v: one(cfg, "intent")},
+          {k: tb("cost"), v: c.num(numopt(cfg, "cost", 1))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
+         [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
+         [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
+         [{k: tb("depends"), v: d} | d <- deps] ++
+         [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")];
+    save(cfg, fs);
+    record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title"));
+    say(id)))
+
+# context [ID]: what a model reads before choosing work (design section 4, step 1).
+cmd_context(cfg:Cfg) =
+  len(cfg.pos) > 0 ? true -> detail(cfg, id1(cfg)) | false -> overview(cfg)
+line(st:St, i:Seq[c.Field]) : Seq[N] =
+  id = c.get(i, "id");
+  id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
+  [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
+  [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
+  [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d]
+overview(cfg:Cfg) =
+  st = state(cfg);
+  g = gate(st);
+  hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
+  last = numopt(cfg, "last", 10);
+  ss = loadall(cfg, suggestions());
+  os = loadall(cfg, objectives());
+  say(tb("rules: ") ++ rulesnow(cfg) ++ tb(" (company/rules/") ++ rulesnow(cfg) ++ tb("; read them before choosing work)")) ;
+  say(tb("company: ") ++ (paused(st) ? true -> tb("PAUSED: ") ++ c.get(st.ctl, "pause_reason") | false -> tb("running")) ++
+      tb(", workers active ") ++ c.num(len(active(st))) ++ tb(" of ") ++ c.get(st.ctl, "max_workers") ++
+      tb(", budget available ") ++ c.num(available(st)) ++ tb(" of ") ++ c.get(st.ctl, "budget_left") ++ [32] ++ c.get(st.ctl, "budget_unit"));
+  say(tb("launch gate: ") ++ (g.launch ? true -> tb("yes, ") | false -> tb("no, ")) ++ g.why);
+  say(tb("\nopen objectives:"));
+  >Out fold("", [o | o <- os, c.get(o, "state") == tb("open")], (a, o) -> a ++ "  " ++ txt(c.get(o, "id") ++ [32] ++ c.get(o, "title")) ++ "\n");
+  say(tb("\nopen work items:"));
+  >Out fold("", [i | i <- st.items, c.open(istate(st, i))], (a, i) -> a ++ "  " ++ txt(line(st, i)) ++ "\n");
+  say(tb("\nsuggestions under discussion:"));
+  >Out fold("", [s | s <- ss, c.get(s, "state") == tb("open") or c.get(s, "state") == tb("under_discussion") or c.get(s, "state") == tb("approved_for_experiment")],
+            (a, s) -> a ++ "  " ++ txt(c.get(s, "id") ++ [32] ++ c.get(s, "state") ++ [32] ++ c.get(s, "title") ++ tb(" (") ++ c.num(len(c.getall(s, "reply"))) ++ tb(" replies)")) ++ "\n");
+  say(tb("\nrecent history:"));
+  >Out fold("", slice(hist, (len(hist) > last ? true -> len(hist) - last | false -> 0), len(hist)), (a, h) -> a ++ "  " ++ txt(h) ++ "\n")
+detail(cfg:Cfg, id:Seq[N]) =
+  not exists(cfg, id) ? true -> refuse([tb("no record ") ++ id]) | false ->
+  (st = state(cfg);
+   r = load(cfg, id);
+   >Out txt(c.render(r));
+   startsw(id, tb("W-")) ? true ->
+     (say(tb("computed state: ") ++ istate(st, r));
+      >Out fold("", [k | k <- st.cons, c.get(k, "item") == id], (a, k) -> a ++ "contribution " ++ txt(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(": ") ++ c.get(k, "approach")) ++ "\n"))
+   | false ->
+   (startsw(id, tb("O-")) ? true ->
+      >Out fold("", [i | i <- st.items, c.get(i, "objective") == id], (a, i) -> a ++ "item " ++ txt(line(st, i)) ++ "\n")
+    | false -> >Out ""))
+
+# start W-.. --approach= --session= --rules=vN: register a contribution (design section 4, step 2).
+cmd_start(cfg:Cfg) =
+  id = id1(cfg);
+  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "start names an existing work item (W-NNNN)"),
+                 chk(len(one(cfg, "approach")) > 0, "say how you will work with --approach= (others see it)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (st = state(cfg);
+   i = load(cfg, id);
+   s = istate(st, i);
+   why2 = reasons([chk(not paused(st), "the company is paused: " ++ txt(c.get(st.ctl, "pause_reason"))),
+                   chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
+                   chk(c.workable(s), "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
+                   chk(costof(i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(costof(i))) ++ ", available " ++ txt(c.num(available(st))))]);
+   len(why2) > 0 ? true -> refuse(why2) | false ->
+   (k = newid(cfg, contribs());
+    others = activeon(st, id);
+    save(cfg, [{k: tb("id"), v: k}, {k: tb("item"), v: id}, {k: tb("by"), v: cfg.who}, {k: tb("session"), v: one(cfg, "session")},
+               {k: tb("approach"), v: one(cfg, "approach")}, {k: tb("rules"), v: rulesnow(cfg)}, {k: tb("state"), v: tb("active")},
+               {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(costof(i))}]);
+    record(cfg, tb("start"), k, id ++ tb(" ") ++ one(cfg, "approach"));
+    say(k);
+    >Out fold("", others, (a, o) -> a ++ "note: " ++ txt(c.get(o, "id") ++ tb(" by ") ++ c.get(o, "by") ++ tb(" is also working on ") ++ id ++ tb(": ") ++ c.get(o, "approach")) ++ "\n")))
+
+# The checks every change to a running contribution shares.
+activecon(cfg:Cfg) : Seq[Seq[N]] =
+  k = id1(cfg);
+  reasons([needby(cfg), chk(startsw(k, tb("C-")) and exists(cfg, k), "name an existing contribution (C-NNNN)")])
+isactive(cfg:Cfg, k:Seq[N]) = c.get(load(cfg, k), "state") == tb("active")
+ended(cfg:Cfg, k:Seq[c.Field], what:Text) : Seq[c.Field] =
+  c.setf(c.setf(c.setf(k, "state", tb(what)), "ended", cfg.now), "spent", c.num(numopt(cfg, "spent", 0)))
+
+# heartbeat C-..: the session is alive (a lease; housekeeping marks silent sessions stale).
+cmd_heartbeat(cfg:Cfg) =
+  why = activecon(cfg);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (not isactive(cfg, id1(cfg)) ? true -> refuse([tb("the contribution is not active")]) | false ->
+   (save(cfg, c.setf(load(cfg, id1(cfg)), "heartbeat", cfg.now)); say(tb("ok"))))
+
+# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N]: the session ends, the work stays.
+cmd_checkpoint(cfg:Cfg) =
+  why = activecon(cfg);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (not isactive(cfg, id1(cfg)) ? true -> refuse([tb("the contribution is not active")]) | false ->
+   (len(one(cfg, "note")) < 1 ? true -> refuse([tb("a checkpoint needs --note= (the useful progress, without a completion percentage)")]) | false ->
+    (st = state(cfg);
+     k = load(cfg, id1(cfg));
+     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}],
+                    [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("remaining"), v: c.oneline(r)} | r <- opt(cfg, "remaining")],
+                    (fs, f) -> fs ++ [f]));
+     spend(cfg, st, numopt(cfg, "spent", 0));
+     record(cfg, tb("checkpoint"), id1(cfg), c.get(k, "item") ++ tb(" ") ++ one(cfg, "note"));
+     say(tb("checkpointed; ") ++ c.get(k, "item") ++ tb(" is open for the next worker")))))
+
+# block C-.. --reason= [--spent=N]: the work cannot go on until something changes.
+cmd_block(cfg:Cfg) =
+  why = activecon(cfg);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (not isactive(cfg, id1(cfg)) or len(one(cfg, "reason")) < 1 ? true -> refuse([tb("block an active contribution with --reason=")]) | false ->
+   (st = state(cfg);
+    k = load(cfg, id1(cfg));
+    w = c.get(k, "item");
+    save(cfg, ended(cfg, k, "blocked") ++ [{k: tb("reason"), v: one(cfg, "reason")}]);
+    save(cfg, c.setf(c.setf(load(cfg, w), "state", tb("blocked")), "blocked_reason", one(cfg, "reason")));
+    spend(cfg, st, numopt(cfg, "spent", 0));
+    record(cfg, tb("block"), id1(cfg), w ++ tb(" ") ++ one(cfg, "reason"));
+    say(w ++ tb(" is blocked"))))
+
+# unblock W-.. --note=
+cmd_unblock(cfg:Cfg) =
+  id = id1(cfg);
+  not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("unblock an existing work item, with --by=")]) | false ->
+  (i = load(cfg, id);
+   c.get(i, "state") != tb("blocked") ? true -> refuse([tb("the item is not blocked")]) | false ->
+   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
+    record(cfg, tb("unblock"), id, one(cfg, "note"));
+    say(id ++ tb(" is open again"))))
+
+# complete C-.. --evidence=N:... (one per acceptance condition) --reflection= [--spent=N] [--artifact=]... [--needs-check]
+cmd_complete(cfg:Cfg) =
+  why = activecon(cfg);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (k = load(cfg, id1(cfg));
+   w = c.get(k, "item");
+   i = load(cfg, w);
+   n = len(c.getall(i, "accept"));
+   ev = opt(cfg, "evidence");
+   miss = c.missing(n, ev);
+   why2 = reasons([chk(c.get(k, "state") == tb("active"), "the contribution is not active"),
+                   chk(len(miss) == 0, "no evidence for acceptance condition " ++ fold("", miss, (a, m) -> a ++ (len(a) > 0 ? true -> ", " | false -> "") ++ enc(Dec, m)) ++
+                                       " of " ++ txt(w) ++ " (give --evidence=N:what shows it; a submission without evidence is not proof)"),
+                   chk(len(one(cfg, "reflection")) > 0, "add --reflection= on the process (\"no suggestion\" is enough)")]);
+   len(why2) > 0 ? true -> refuse(why2) | false ->
+   (st = state(cfg);
+    check = len(one(cfg, "needs-check")) > 0;
+    save(cfg, ended(cfg, k, "completed") ++ [{k: tb("evidence"), v: c.oneline(e)} | e <- ev] ++
+              [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("reflection"), v: one(cfg, "reflection")}]);
+    save(cfg, c.setf(c.setf(i, "state", tb(check ? true -> "awaiting_verification" | false -> "verified")), "verified_by", id1(cfg)));
+    spend(cfg, st, numopt(cfg, "spent", 0));
+    record(cfg, tb("complete"), id1(cfg), w ++ (check ? true -> tb(" awaiting an independent check") | false -> tb(" verified")));
+    say(w ++ (check ? true -> tb(" awaits verification") | false -> tb(" is verified")))))
+
+# verify W-.. --result=pass|fail --evidence=: an independent check of a completion that asked for one.
+cmd_verify(cfg:Cfg) =
+  id = id1(cfg);
+  r = one(cfg, "result");
+  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "verify names an existing work item"),
+                 chk(r == tb("pass") or r == tb("fail"), "--result= is pass or fail"), chk(len(one(cfg, "evidence")) > 0, "a check needs --evidence=")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (i = load(cfg, id);
+   c.get(i, "state") != tb("awaiting_verification") ? true -> refuse([tb("the item is not awaiting verification")]) | false ->
+   (save(cfg, (r == tb("pass") ? true -> c.setf(i, "state", tb("verified")) | false -> [f | f <- i, f.k != tb("state")]) ++
+              [{k: tb("check"), v: cfg.now ++ [32] ++ cfg.who ++ [32] ++ r ++ tb(": ") ++ one(cfg, "evidence")}]);
+    record(cfg, tb("verify"), id, r ++ tb(" ") ++ one(cfg, "evidence"));
+    say(id ++ (r == tb("pass") ? true -> tb(" is verified") | false -> tb(" is open again: the check failed")))))
+
+# challenge W-.. --claim= --alternative= --measure= [--cost=N]: disagreement becomes work (design section 10).
+cmd_challenge(cfg:Cfg) =
+  id = id1(cfg);
+  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "challenge names an existing work item"),
+                 chk(len(one(cfg, "claim")) > 0, "--claim= is the contested claim"),
+                 chk(len(one(cfg, "alternative")) > 0, "--alternative= is the concrete alternative or concern"),
+                 chk(len(one(cfg, "measure")) > 0, "--measure= is how the evidence will decide")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (i = load(cfg, id);
+   n = newid(cfg, items());
+   save(cfg, [{k: tb("id"), v: n}, {k: tb("objective"), v: c.get(i, "objective")}, {k: tb("title"), v: tb("Challenge ") ++ id ++ tb(": ") ++ one(cfg, "claim")},
+              {k: tb("intent"), v: tb("Settle by evidence whether ") ++ id ++ tb(" or the alternative is stronger: ") ++ one(cfg, "alternative")},
+              {k: tb("challenges"), v: id}, {k: tb("cost"), v: c.num(numopt(cfg, "cost", 1))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who},
+              {k: tb("accept"), v: one(cfg, "measure")},
+              {k: tb("accept"), v: tb("the outcome is recorded: original kept, alternative adopted, combined, neither adequate (new work), or deferred")}]);
+   record(cfg, tb("challenge"), n, id ++ tb(" ") ++ one(cfg, "claim"));
+   say(n))
+
+# defer W-.. --reason= | withdraw W-..|O-.. --reason=
+cmd_setstate(cfg:Cfg, what:Text) =
+  id = id1(cfg);
+  isobj = startsw(id, tb("O-"));
+  why = reasons([needby(cfg), chk((startsw(id, tb("W-")) or (isobj and what == "withdrawn")) and exists(cfg, id), "name an existing work item (or, to withdraw, an objective)"),
+                 chk(len(one(cfg, "reason")) > 0, "give --reason="),
+                 chk(not isobj or cfg.who == tb("owner"), "only the owner withdraws an objective (--by=owner)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (save(cfg, c.setf(c.setf(load(cfg, id), "state", tb(what)), "state_reason", one(cfg, "reason")));
+   record(cfg, tb(what), id, one(cfg, "reason"));
+   say(id ++ tb(" is ") ++ tb(what)))
+cmd_reopen(cfg:Cfg) =
+  id = id1(cfg);
+  not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("reopen an existing work item, with --by=")]) | false ->
+  (i = load(cfg, id);
+   c.get(i, "state") != tb("deferred") ? true -> refuse([tb("only a deferred item is reopened")]) | false ->
+   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("state_reason")]); record(cfg, tb("reopen"), id, one(cfg, "note")); say(id ++ tb(" is open again"))))
+
+# close O-.. --evidence=: an objective closes only when every one of its items is verified (or withdrawn).
+cmd_close(cfg:Cfg) =
+  id = id1(cfg);
+  why = reasons([needby(cfg), chk(startsw(id, tb("O-")) and exists(cfg, id), "close names an existing objective"),
+                 chk(len(one(cfg, "evidence")) > 0, "--evidence= shows the complete requested outcome, integration included")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (st = state(cfg);
+   mine = [i | i <- st.items, c.get(i, "objective") == id];
+   left = [c.get(i, "id") ++ [32] ++ istate(st, i) | i <- mine, c.open(istate(st, i))];
+   why2 = reasons([chk(c.get(load(cfg, id), "state") == tb("open"), "the objective is not open"), chk(len(mine) > 0, "the objective has no work items")]) ++
+          [tb("not done: ") ++ l | l <- left];
+   len(why2) > 0 ? true -> refuse(why2) | false ->
+   (save(cfg, c.setf(c.setf(load(cfg, id), "state", tb("complete")), "evidence", one(cfg, "evidence")));
+    record(cfg, tb("close"), id, one(cfg, "evidence"));
+    say(id ++ tb(" is complete"))))
+
+# next: the launch gate (design section 11). Deterministic, no model call. Prints launch: yes|no.
+cmd_next(cfg:Cfg) =
+  g = gate(state(cfg));
+  say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
+  say(tb("reason: ") ++ g.why);
+  >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n")
+
+# tidy: housekeeping without a model (design section 11). An active contribution whose last
+# heartbeat is older than the lease becomes stale: its reservation is released and its item can be
+# picked up again; its records stay. Repeating it changes nothing more.
+cmd_tidy(cfg:Cfg) =
+  st = state(cfg);
+  lease = c.digits(c.get(st.ctl, "lease_minutes"));
+  stale = [k | k <- active(st), c.minutes(cfg.now) - c.minutes(c.get(k, "heartbeat")) > lease];
+  done = fold(0, stale, (u, k) -> (save(cfg, c.setf(c.setf(k, "state", tb("stale")), "ended", cfg.now)); record(cfg, tb("stale"), c.get(k, "id"), c.get(k, "item") ++ tb(" no heartbeat since ") ++ c.get(k, "heartbeat")); u + 1));
+  say(tb("stale contributions: ") ++ c.num(done) ++ [x | k <- stale, x <- [32] ++ c.get(k, "id")])
+
+# pause --reason= / resume: the owner's emergency stop for new launches and starts.
+cmd_pause(cfg:Cfg, on:B) =
+  why = reasons([needowner(cfg), chk(not on or len(one(cfg, "reason")) > 0, "give --reason=")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (ctl = control(cfg);
+   >File[path(cfg, "control.txt")] txt(c.render(c.setf(c.setf(ctl, "paused", tb(on ? true -> "yes" | false -> "no")), "pause_reason", (on ? true -> one(cfg, "reason") | false -> []))));
+   record(cfg, tb(on ? true -> "pause" | false -> "resume"), tb("company"), one(cfg, "reason"));
+   say(tb(on ? true -> "paused" | false -> "running")))
+
+# budget --left=N: the owner sets the budget left (in budget_unit); models cannot raise it.
+cmd_budget(cfg:Cfg) =
+  why = reasons([needowner(cfg), chk(alldigits(one(cfg, "left")), "--left= is a whole number of budget units")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (>File[path(cfg, "control.txt")] txt(c.render(c.setf(control(cfg), "budget_left", one(cfg, "left"))));
+   record(cfg, tb("budget"), tb("company"), one(cfg, "left"));
+   say(tb("budget_left: ") ++ one(cfg, "left")))
+
+# suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]
+cmd_suggest(cfg:Cfg) =
+  why = reasons([needby(cfg), chk(len(one(cfg, "title")) > 0, "--title="), chk(len(one(cfg, "problem")) > 0, "--problem= (the problem or opportunity)"),
+                 chk(len(one(cfg, "approach")) > 0, "--approach= (the proposed approach)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (id = newid(cfg, suggestions());
+   save(cfg, [{k: tb("id"), v: id}, {k: tb("title"), v: one(cfg, "title")}, {k: tb("state"), v: tb("open")}, {k: tb("by"), v: cfg.who}, {k: tb("created"), v: cfg.now}] ++
+             [{k: tb(f), v: one(cfg, f)} | f <- ["problem", "approach", "evidence", "benefit", "cost", "risk"], len(one(cfg, f)) > 0]);
+   record(cfg, tb("suggest"), id, one(cfg, "title"));
+   say(id))
+# reply S-.. --text=
+cmd_reply(cfg:Cfg) =
+  id = id1(cfg);
+  why = reasons([needby(cfg), chk(startsw(id, tb("S-")) and exists(cfg, id), "reply names an existing suggestion"), chk(len(one(cfg, "text")) > 0, "--text=")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (save(cfg, c.addf(load(cfg, id), "reply", cfg.now ++ [32] ++ cfg.who ++ tb(": ") ++ one(cfg, "text")));
+   record(cfg, tb("reply"), id, one(cfg, "text"));
+   say(tb("ok")))
+# decide S-.. --state= [--note=]: accepted, rejected and approved_for_experiment are the owner's.
+cmd_decide(cfg:Cfg) =
+  id = id1(cfg);
+  s = one(cfg, "state");
+  why = reasons([needby(cfg), chk(startsw(id, tb("S-")) and exists(cfg, id), "decide names an existing suggestion"),
+                 chk(c.sstate(s), "--state= is open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
+                 chk(not c.ownerstate(s) or cfg.who == tb("owner"), "only the owner approves, accepts or rejects (--by=owner)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (save(cfg, c.addf(c.setf(load(cfg, id), "state", s), "decision", cfg.now ++ [32] ++ cfg.who ++ [32] ++ s ++ (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> [])));
+   record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
+   say(id ++ tb(" is ") ++ s))
+
+cmd_rules(cfg:Cfg) =
+  v = rulesnow(cfg);
+  say(tb("current rules: ") ++ v);
+  >Out fold("", @Dir[path(cfg, "rules/" ++ txt(v))], (a, n) -> a ++ "  " ++ cfg.root ++ "/rules/" ++ txt(v) ++ "/" ++ n ++ "\n")
+cmd_history(cfg:Cfg) =
+  hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
+  last = numopt(cfg, "last", 20);
+  >Out fold("", slice(hist, (len(hist) > last ? true -> len(hist) - last | false -> 0), len(hist)), (a, h) -> a ++ txt(h) ++ "\n")
+
+usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --root=DIR --by=WHO --now=YYYY-MM-DDTHH:MMZ\n" ++
+  "  rules                         the current rules version and its files\n" ++
+  "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
+  "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
+  "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=]\n" ++
+  "  start W- --approach= --rules=vN [--session=]\n" ++
+  "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N]\n" ++
+  "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
+  "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
+  "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
+  "  defer W- --reason=   reopen W-   withdraw W-|O- --reason=   close O- --evidence=\n" ++
+  "  tidy                          mark contributions without a recent heartbeat stale\n" ++
+  "  pause --reason= | resume | budget --left=N   owner only\n" ++
+  "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
+  "  reply S- --text=    decide S- --state= [--note=]    history [--last=N]\n"
+
+dispatch(cfg:Cfg) =
+  x = txt(cfg.cmd);
+  x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
+    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg)
+    | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
+    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
+    | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
+    | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
+    | "rules" -> cmd_rules(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
+
+# The time: --now, or the system clock read through /usr/bin/date (a visible @Proc effect).
+clock() : Seq[N] = c.trim(tb(run_process("/usr/bin/date", ["-u", "+%Y-%m-%dT%H:%MZ"], "").out))
+
+main =
+  args = [tb(a) | a <- program_args()];
+  pos = [a | a <- args, not isopt(a)];
+  opts = [a | a <- args, isopt(a)];
+  base = {root: "company", who: ([] : Seq[N]), now: ([] : Seq[N]), cmd: (len(pos) < 1 ? true -> tb("help") | false -> pos[0]),
+          pos: slice(pos, (len(pos) < 1 ? true -> 0 | false -> 1), len(pos)), opts: opts};
+  r = one(base, "root");
+  given = one(base, "now");
+  now = (len(given) > 0 ? true -> given | false -> clock());
+  cfg = {root: (len(r) < 1 ? true -> "company" | false -> txt(r)), who: one(base, "by"), now: now, cmd: base.cmd, pos: base.pos, opts: opts};
+  need c.oktime(now) !BadTime;
+  need len(cfg.who) < 1 or c.okid(cfg.who) !BadName;
+  dispatch(cfg)
