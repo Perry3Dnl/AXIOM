@@ -487,7 +487,12 @@ dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
      el("p", "", esc(c.get(o, "outcome"))) ++
      [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))] ++
      el("ul", "", [x | i <- st.items, c.get(i, "objective") == id, x <- dashitem(st, i)]) ++
-     (c.get(o, "state") == tb("open") ? true -> form("withdraw", id, field("reason", "reason"), "Withdraw objective") | false -> []))
+     (c.get(o, "state") == tb("open") ? true ->
+       el("details", "objective-form", el("summary", "", ht("Add work item")) ++
+         form("item", id, field("title", "Work item title") ++ area("intent", "Work and intended result") ++
+           area("accept", "Acceptance evidence (one condition per line)") ++ field("cost", "Maximum session cost (cents)") ++
+           field("depends", "Dependencies (optional work item IDs)"), "Create work item")) ++
+       form("withdraw", id, field("reason", "reason"), "Withdraw objective") | false -> []))
 dashsug(s:Seq[c.Field]) : Seq[N] =
   id = c.get(s, "id");
   el("li", "", badge(c.get(s, "state")) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(s, "title")) ++ ht(" <small>by ") ++ esc(c.get(s, "by")) ++ ht("</small>") ++
