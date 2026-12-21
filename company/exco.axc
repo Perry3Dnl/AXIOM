@@ -70,6 +70,9 @@ active(st:St) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "state") == tb("
 activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] = [k | k <- active(st), c.get(k, "item") == id]
 verifiedids(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "state") == tb("verified")]
 istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i, verifiedids(st), len(activeon(st, c.get(i, "id"))))
+# The most one work item may cost (control.txt item_cap; rules v2: 1000 cents, 10 USD).
+itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
+capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
 costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
@@ -117,7 +120,7 @@ cmd_item(cfg:Cfg) =
                  chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
                  chk(len(opt(cfg, "accept")) > 0, "a work item needs at least one --accept= condition (what must be demonstrably true)"),
-                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"),
+                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg),
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -188,6 +191,7 @@ cmd_start(cfg:Cfg) =
    why2 = reasons([chk(not paused(st), "the company is paused: " ++ txt(c.get(st.ctl, "pause_reason"))),
                    chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
                    chk(c.workable(s), "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
+                   chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
                    chk(costof(i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(costof(i))) ++ ", available " ++ txt(c.num(available(st))))]);
    len(why2) > 0 ? true -> refuse(why2) | false ->
    (k = newid(cfg, contribs());
@@ -286,10 +290,13 @@ cmd_verify(cfg:Cfg) =
   len(why) > 0 ? true -> refuse(why) | false ->
   (i = load(cfg, id);
    c.get(i, "state") != tb("awaiting_verification") ? true -> refuse([tb("the item is not awaiting verification")]) | false ->
+   (k = c.get(i, "verified_by");
+    author = (startsw(k, tb("C-")) and exists(cfg, k) ? true -> c.get(load(cfg, k), "by") | false -> ([] : Seq[N]));
+    author == cfg.who ? true -> refuse([tb("an independent check: ") ++ cfg.who ++ tb(" completed this work and cannot verify it")]) | false ->
    (save(cfg, (r == tb("pass") ? true -> c.setf(i, "state", tb("verified")) | false -> [f | f <- i, f.k != tb("state")]) ++
               [{k: tb("check"), v: cfg.now ++ [32] ++ cfg.who ++ [32] ++ r ++ tb(": ") ++ one(cfg, "evidence")}]);
     record(cfg, tb("verify"), id, r ++ tb(" ") ++ one(cfg, "evidence"));
-    say(id ++ (r == tb("pass") ? true -> tb(" is verified") | false -> tb(" is open again: the check failed")))))
+    say(id ++ (r == tb("pass") ? true -> tb(" is verified") | false -> tb(" is open again: the check failed"))))))
 
 # challenge W-.. --claim= --alternative= --measure= [--cost=N]: disagreement becomes work (design section 10).
 cmd_challenge(cfg:Cfg) =
@@ -297,7 +304,7 @@ cmd_challenge(cfg:Cfg) =
   why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "challenge names an existing work item"),
                  chk(len(one(cfg, "claim")) > 0, "--claim= is the contested claim"),
                  chk(len(one(cfg, "alternative")) > 0, "--alternative= is the concrete alternative or concern"),
-                 chk(len(one(cfg, "measure")) > 0, "--measure= is how the evidence will decide")]);
+                 chk(len(one(cfg, "measure")) > 0, "--measure= is how the evidence will decide"), capchk(cfg)]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (i = load(cfg, id);
    n = newid(cfg, items());

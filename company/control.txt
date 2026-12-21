@@ -4,5 +4,6 @@ paused: no
 pause_reason:
 max_workers: 2
 budget_left: 0
-budget_unit: cents
+budget_unit: USD cents
+item_cap: 1000
 lease_minutes: 120

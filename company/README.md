@@ -6,7 +6,7 @@ works under, and `exco`, the company tool, written in AXIOM.
 
 | Path | What it is |
 |---|---|
-| `rules/CURRENT`, `rules/v1/` | the rules in force: [constitution](rules/v1/constitution.md), [work loop](rules/v1/work-loop.md), [requests](rules/v1/requests.md), [governance](rules/v1/governance.md) |
+| `rules/CURRENT`, `rules/v2/` | the rules in force: [constitution](rules/v2/constitution.md), [work loop](rules/v2/work-loop.md), [requests](rules/v2/requests.md), [governance](rules/v2/governance.md), [the owner's decisions](rules/v2/decisions.md); v1 is kept as history |
 | `control.txt` | pause switch, worker limit, budget left, lease; read by the launch gate |
 | `records/objectives/O-*.txt` | owner intent, constraints, acceptance, open questions |
 | `records/items/W-*.txt` | work items: intent, objective, dependencies, acceptance conditions, cost, state |
@@ -29,30 +29,31 @@ GitHub Actions (the website repository's `company` workflow).
 ## Build and test
 
     sh tools/test/build.sh        # axs1 and the AXIOM test runner
-    sh company/build.sh           # company/build/exco, then 36 module checks and 37 work-loop checks
+    sh company/build.sh           # company/build/exco, then 36 module checks and 41 work-loop checks
 
 On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 executables.
 
 ## Using it
 
     exco context                                   # read before choosing work
-    exco start W-0003 --by=claude --approach="..." --rules=v1
+    exco start W-0003 --by=claude --approach="..." --rules=v2
     exco heartbeat C-0007 --by=claude
     exco complete C-0007 --by=claude --evidence="1: PR 250, tests pass" --reflection="no suggestion" --spent=40
     exco next                                      # the launch gate: should another worker start?
     exco help                                      # every command
 
-The steps and their rules are in [rules/v1/work-loop.md](rules/v1/work-loop.md).
+The steps and their rules are in [rules/v2/work-loop.md](rules/v2/work-loop.md).
 
 ## What is deterministic
 
 - **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
   withdrawn) follows from the record, its dependencies and the active contributions.
 - **Completion** is refused unless every acceptance condition of the item has evidence and a
-  process reflection is given. `--needs-check` asks for an independent `verify`.
+  process reflection is given. `--needs-check` asks for an independent `verify`, which the author of the work cannot do.
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
   another worker, but it is never hidden either: parallel contributions are allowed and shown.
+- **Item cap**: an item may cost at most `item_cap` (rules v2: 1000 USD cents); larger work is split.
 - **Budget**: starting reserves the item's cost; ending (complete, checkpoint, block) reconciles the
   actual spend; stale sessions release their reservation. Only the owner sets the budget.
 - **Housekeeping** (`exco tidy`): an active contribution without a heartbeat for `lease_minutes`
