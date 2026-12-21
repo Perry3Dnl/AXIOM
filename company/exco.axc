@@ -199,7 +199,7 @@ cmd_start(cfg:Cfg) =
    (k = newid(cfg, contribs());
     others = activeon(st, id);
     save(cfg, [{k: tb("id"), v: k}, {k: tb("item"), v: id}, {k: tb("by"), v: cfg.who}, {k: tb("session"), v: one(cfg, "session")},
-               {k: tb("approach"), v: one(cfg, "approach")}, {k: tb("rules"), v: rulesnow(cfg)}, {k: tb("state"), v: tb("active")},
+               {k: tb("approach"), v: one(cfg, "approach")}, {k: tb("model"), v: one(cfg, "model")}, {k: tb("rules"), v: rulesnow(cfg)}, {k: tb("state"), v: tb("active")},
                {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(costof(i))}]);
     record(cfg, tb("start"), k, id ++ tb(" ") ++ one(cfg, "approach"));
     say(k);
@@ -440,6 +440,13 @@ form(cmd:Text, id:Seq[N], fields:Seq[N], button:Text) : Seq[N] =
 field(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <input name=\"" ++ name ++ "\" maxlength=\"2000\"></label>")
 area(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <textarea name=\"" ++ name ++ "\" maxlength=\"4000\" rows=\"3\"></textarea></label>")
 badge(s:Seq[N]) : Seq[N] = ht("<span class=\"s ") ++ esc(s) ++ ht("\">") ++ esc(s) ++ ht("</span>")
+metric(label:Text, value:Seq[N], detail:Seq[N]) : Seq[N] = el("div", "metric", el("small", "", ht(label)) ++ el("strong", "", esc(value)) ++ el("small", "", esc(detail)))
+workerrow(k:Seq[c.Field]) : Seq[N] =
+  el("article", "worker", badge(c.get(k, "state")) ++ el("h3", "", esc(c.get(k, "by"))) ++
+    el("div", "workerdata", el("div", "", ht("Model: ") ++ esc(len(c.get(k, "model")) > 0 ? true -> c.get(k, "model") | false -> tb("not reported"))) ++
+    el("div", "", ht("Work: ") ++ esc(c.get(k, "item")) ++ ht(" / ") ++ esc(c.get(k, "id"))) ++
+    el("div", "", ht("Started: ") ++ esc(c.get(k, "started"))) ++ el("div", "", ht("Heartbeat: ") ++ esc(c.get(k, "heartbeat"))) ++
+    el("div", "", ht("Reserved: ") ++ esc(c.get(k, "reserved")) ++ ht(" cents")) ++ el("div", "", esc(c.get(k, "approach")))))
 spent(st:St) : N = fold(0, st.cons, (a, k) -> a + c.digits(c.get(k, "spent")))
 dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
@@ -474,22 +481,26 @@ cmd_dashboard(cfg:Cfg) =
   hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
   >Out txt(
     ht("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>EXONOMS company</title><style>" ++
-      "body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:960px;padding:16px;color:#1d2433;background:#f6f7f9}h1{margin:.2em 0}h2{margin-top:1.6em;border-bottom:1px solid #d6dae2}" ++
-      "section.obj{background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:8px 14px;margin:10px 0}ul{padding-left:18px}li{margin:8px 0}.con,.acc,.warn,.q{font-size:13px;color:#4a5468;margin-left:8px}.warn{color:#a33}" ++
-      ".s{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;background:#e4e7ed}.ready,.open{background:#dfeedd}.in_progress,.under_discussion{background:#fff0c9}.blocked,.rejected{background:#f8d7d7}.verified,.complete,.accepted{background:#cfe3f7}" ++
-      "form{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 8px 4px 0}input,textarea,select{font:inherit;padding:3px 6px}textarea{width:100%}button{font:inherit;padding:3px 10px;cursor:pointer}" ++
-      ".bar{background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:10px 14px}pre{white-space:pre-wrap;font-size:12px;background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:10px}" ++
+      "body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1280px;padding:24px;color:#17233a;background:#eef2f7}h1{font-size:30px;letter-spacing:-.7px;margin:0 0 16px}h2{font-size:20px;margin-top:24px}h3{margin:8px 0}a{color:#2456ac}" ++
+      "section.obj,.bar,.metric,.worker{background:#fff;border:1px solid #dce3ed;border-radius:12px;padding:16px;box-shadow:0 2px 6px #17233a08}section.obj{margin:12px 0}ul{padding-left:20px}li{margin:8px 0}.con,.acc,.warn,.q{font-size:13px;color:#53617a;margin-left:8px}.warn{color:#a33}" ++
+      ".s{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:12px;background:#e4e7ed}.ready,.open,.active{color:#17643e;background:#dcf4e7}.in_progress,.under_discussion{background:#fff0c9}.blocked,.rejected,.stale{background:#f8d7d7}.verified,.complete,.accepted{background:#dce9ff}" ++
+      "form{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 8px 6px 0}label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}input,textarea,select{font:inherit;padding:8px;border:1px solid #cbd5e1;border-radius:6px;max-width:100%;box-sizing:border-box}textarea{width:100%}button{font:inherit;font-weight:600;padding:8px 13px;border:0;border-radius:7px;background:#244d91;color:white;cursor:pointer}button:hover{background:#183c78}" ++
+      ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:12px 0}.metric small{display:block;color:#53617a}.metric strong{display:block;font-size:24px;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere;font-size:15px}.workerdata{font-size:13px;color:#53617a;overflow-wrap:anywhere}.empty{color:#53617a;padding:14px;background:white;border-radius:10px}.bar{overflow-wrap:anywhere;margin:12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#fff;border:1px solid #dce3ed;border-radius:10px;padding:12px}@media(max-width:600px){body{padding:12px}form{align-items:flex-start}label{max-width:100%}}" ++
       "</style></head><body><h1>EXONOMS company</h1>") ++
+    el("div", "grid",
+       metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
+       metric("Active contributions", c.num(len(active(st))), workerlabel(st)) ++
+       metric("Budget remaining (cents)", c.get(st.ctl, "budget_left"), c.num(available(st)) ++ tb(" available · ") ++ c.num(reserved(st)) ++ tb(" reserved")) ++
+       metric("Spent (cents)", c.num(spent(st)), tb("Recorded total")) ) ++
     el("div", "bar",
-       el("div", "", ht("<b>") ++ (paused(st) ? true -> ht("PAUSED</b>: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> ht("Running</b>")) ++
-                     ht(" · rules ") ++ esc(rulesnow(cfg)) ++ ht(" · workers ") ++ c.num(len(active(st))) ++ ht(" of ") ++ esc(workerlabel(st)) ++
-                     ht(" · budget left ") ++ esc(c.get(st.ctl, "budget_left")) ++ ht(" (") ++ c.num(available(st)) ++ ht(" not reserved) ") ++ esc(c.get(st.ctl, "budget_unit")) ++
-                     ht(" · spent so far ") ++ c.num(spent(st)) ++ ht(" · updated ") ++ esc(cfg.now)) ++
+       el("div", "", ht("Snapshot: ") ++ esc(cfg.now) ++ (paused(st) ? true -> ht(" · Pause reason: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> [])) ++
        el("div", "", ht("Launch gate: <b>") ++ ht(g.launch ? true -> "yes" | false -> "no") ++ ht("</b>, ") ++ esc(g.why)) ++
        (paused(st) ? true -> form("resume", [], [], "Resume") | false -> form("pause", [], field("reason", "reason"), "Pause the company")) ++
        form("budget", [], field("left", "budget left"), "Set budget") ++
        form("capacity", [], field("max", "worker ceiling (0 = automatic)"), "Set worker ceiling") ++
        form("run", [], [], "Check and run now")) ++
+    el("h2", "", ht("Active workers and contributions")) ++
+    (len(active(st)) == 0 ? true -> el("p", "empty", ht("No registered active contributions. Check the scheduler and launch status above.")) | false -> el("div", "grid", [x | k <- active(st), x <- workerrow(k)])) ++
     el("h2", "", ht("New objective")) ++
     form("objective", [], field("title", "title") ++ area("outcome", "outcome, in your words") ++ area("accept", "what shows it is done (optional)") ++ area("constraint", "constraints (optional)"), "Create objective") ++
     el("h2", "", ht("Objectives")) ++ [x | o <- os, x <- dashobj(st, o)] ++
@@ -513,7 +524,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=]\n" ++
-  "  start W- --approach= --rules=vN [--session=]\n" ++
+  "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++

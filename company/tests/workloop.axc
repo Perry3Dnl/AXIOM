@@ -23,8 +23,9 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   g1 = x(cfg, ["next"]);
   early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v3"]);
   stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
-  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v3"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v3", "--model=gpt-test"]);
   c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v3"]);
+  active_db = x(cfg, ["dashboard"]);
   g2 = x(cfg, ["next"]);
   noev = x(cfg, ["complete", "C-0001", "--by=gpt", "--reflection=no suggestion"]);
   done = x(cfg, ["complete", "C-0001", "--by=gpt", "--evidence=1: gaps in notes", "--reflection=no suggestion", "--spent=80"]);
@@ -89,6 +90,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
    refused("models cannot change worker capacity", capbad, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
    ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
+   t.is_true("dashboard shows active model, worker, start and heartbeat", contains(active_db.out, "gpt-test") and contains(active_db.out, "Heartbeat: ") and contains(active_db.out, "Started: ") and contains(active_db.out, "C-0001")),
    t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
    t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 21),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
