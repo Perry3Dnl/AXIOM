@@ -407,6 +407,78 @@ cmd_decide(cfg:Cfg) =
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
    say(id ++ tb(" is ") ++ s))
 
+# ============================================================== the owner dashboard
+# dashboard: one HTML page of the whole company (design section 7), with no script. The forms post
+# owner commands to /company/action; the web server checks the owner's login and queues them, and
+# the server runs them as exco commands --by=owner. The page itself changes nothing.
+esc(bs:Seq[N]) : Seq[N] =
+  [x | b <- bs, x <- (b == 38 ? true -> tb("&amp;") | false -> (b == 60 ? true -> tb("&lt;") | false -> (b == 62 ? true -> tb("&gt;") | false ->
+                      (b == 34 ? true -> tb("&quot;") | false -> (b == 39 ? true -> tb("&#39;") | false -> [b])))))]
+ht(t:Text) : Seq[N] = tb(t)
+el(tag:Text, cls:Text, body:Seq[N]) : Seq[N] = ht("<" ++ tag ++ (len(cls) > 0 ? true -> " class=\"" ++ cls ++ "\"" | false -> "") ++ ">") ++ body ++ ht("</" ++ tag ++ ">")
+form(cmd:Text, id:Seq[N], fields:Seq[N], button:Text) : Seq[N] =
+  ht("<form method=\"post\" action=\"/company/action\"><input type=\"hidden\" name=\"cmd\" value=\"" ++ cmd ++ "\">") ++
+  (len(id) > 0 ? true -> ht("<input type=\"hidden\" name=\"id\" value=\"") ++ esc(id) ++ ht("\">") | false -> []) ++
+  fields ++ ht("<button>" ++ button ++ "</button></form>")
+field(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <input name=\"" ++ name ++ "\" maxlength=\"2000\"></label>")
+area(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <textarea name=\"" ++ name ++ "\" maxlength=\"4000\" rows=\"3\"></textarea></label>")
+badge(s:Seq[N]) : Seq[N] = ht("<span class=\"s ") ++ esc(s) ++ ht("\">") ++ esc(s) ++ ht("</span>")
+spent(st:St) : N = fold(0, st.cons, (a, k) -> a + c.digits(c.get(k, "spent")))
+dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
+  id = c.get(i, "id");
+  s = istate(st, i);
+  el("li", "", badge(s) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <small>cost ") ++ c.num(costof(i)) ++ ht("</small>") ++
+     [x | k <- st.cons, c.get(k, "item") == id, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))] ++
+     [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
+     [x | a <- c.getall(i, "accept"), x <- el("div", "acc", ht("accept: ") ++ esc(a))] ++
+     (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
+     (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []))
+dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
+  id = c.get(o, "id");
+  el("section", "obj", el("h3", "", esc(id) ++ ht(" ") ++ esc(c.get(o, "title")) ++ ht(" ") ++ badge(c.get(o, "state"))) ++
+     el("p", "", esc(c.get(o, "outcome"))) ++
+     [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))] ++
+     el("ul", "", [x | i <- st.items, c.get(i, "objective") == id, x <- dashitem(st, i)]) ++
+     (c.get(o, "state") == tb("open") ? true -> form("withdraw", id, field("reason", "reason"), "Withdraw objective") | false -> []))
+dashsug(s:Seq[c.Field]) : Seq[N] =
+  id = c.get(s, "id");
+  el("li", "", badge(c.get(s, "state")) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(s, "title")) ++ ht(" <small>by ") ++ esc(c.get(s, "by")) ++ ht("</small>") ++
+     el("div", "acc", ht("problem: ") ++ esc(c.get(s, "problem"))) ++ el("div", "acc", ht("approach: ") ++ esc(c.get(s, "approach"))) ++
+     [x | f <- ["evidence", "benefit", "cost", "risk"], len(c.get(s, f)) > 0, x <- el("div", "acc", ht(f ++ ": ") ++ esc(c.get(s, f)))] ++
+     [x | r <- c.getall(s, "reply"), x <- el("div", "con", esc(r))] ++
+     [x | r <- c.getall(s, "decision"), x <- el("div", "con", ht("decision: ") ++ esc(r))] ++
+     form("reply", id, field("text", "reply"), "Reply") ++
+     form("decide", id, ht("<select name=\"state\"><option>approved_for_experiment</option><option>accepted</option><option>rejected</option><option>under_discussion</option><option>superseded</option></select>") ++ field("note", "note"), "Decide"))
+cmd_dashboard(cfg:Cfg) =
+  st = state(cfg);
+  g = gate(st);
+  os = loadall(cfg, objectives());
+  ss = loadall(cfg, suggestions());
+  hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
+  >Out txt(
+    ht("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>EXONOMS company</title><style>" ++
+      "body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:960px;padding:16px;color:#1d2433;background:#f6f7f9}h1{margin:.2em 0}h2{margin-top:1.6em;border-bottom:1px solid #d6dae2}" ++
+      "section.obj{background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:8px 14px;margin:10px 0}ul{padding-left:18px}li{margin:8px 0}.con,.acc,.warn,.q{font-size:13px;color:#4a5468;margin-left:8px}.warn{color:#a33}" ++
+      ".s{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;background:#e4e7ed}.ready,.open{background:#dfeedd}.in_progress,.under_discussion{background:#fff0c9}.blocked,.rejected{background:#f8d7d7}.verified,.complete,.accepted{background:#cfe3f7}" ++
+      "form{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 8px 4px 0}input,textarea,select{font:inherit;padding:3px 6px}textarea{width:100%}button{font:inherit;padding:3px 10px;cursor:pointer}" ++
+      ".bar{background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:10px 14px}pre{white-space:pre-wrap;font-size:12px;background:#fff;border:1px solid #d6dae2;border-radius:8px;padding:10px}" ++
+      "</style></head><body><h1>EXONOMS company</h1>") ++
+    el("div", "bar",
+       el("div", "", ht("<b>") ++ (paused(st) ? true -> ht("PAUSED</b>: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> ht("Running</b>")) ++
+                     ht(" · rules ") ++ esc(rulesnow(cfg)) ++ ht(" · workers ") ++ c.num(len(active(st))) ++ ht(" of ") ++ esc(c.get(st.ctl, "max_workers")) ++
+                     ht(" · budget left ") ++ esc(c.get(st.ctl, "budget_left")) ++ ht(" (") ++ c.num(available(st)) ++ ht(" not reserved) ") ++ esc(c.get(st.ctl, "budget_unit")) ++
+                     ht(" · spent so far ") ++ c.num(spent(st)) ++ ht(" · updated ") ++ esc(cfg.now)) ++
+       el("div", "", ht("Launch gate: <b>") ++ ht(g.launch ? true -> "yes" | false -> "no") ++ ht("</b>, ") ++ esc(g.why)) ++
+       (paused(st) ? true -> form("resume", [], [], "Resume") | false -> form("pause", [], field("reason", "reason"), "Pause the company")) ++
+       form("budget", [], field("left", "budget left"), "Set budget")) ++
+    el("h2", "", ht("New objective")) ++
+    form("objective", [], field("title", "title") ++ area("outcome", "outcome, in your words") ++ area("accept", "what shows it is done (optional)") ++ area("constraint", "constraints (optional)"), "Create objective") ++
+    el("h2", "", ht("Objectives")) ++ [x | o <- os, x <- dashobj(st, o)] ++
+    el("h2", "", ht("Suggestion board")) ++ el("ul", "", [x | s <- ss, x <- dashsug(s)]) ++
+    el("h2", "", ht("Recent history")) ++
+    el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]]) ++
+    ht("</body></html>\n"))
+
 cmd_rules(cfg:Cfg) =
   v = rulesnow(cfg);
   say(tb("current rules: ") ++ v);
@@ -431,7 +503,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
-  "  reply S- --text=    decide S- --state= [--note=]    history [--last=N]\n"
+  "  reply S- --text=    decide S- --state= [--note=]    history [--last=N]    dashboard (HTML)\n"
 
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
@@ -441,7 +513,7 @@ dispatch(cfg:Cfg) =
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
-    | "rules" -> cmd_rules(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
+    | "rules" -> cmd_rules(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
 
 # The time: --now, or the system clock read through /usr/bin/date (a visible @Proc effect).
 clock() : Seq[N] = c.trim(tb(run_process("/usr/bin/date", ["-u", "+%Y-%m-%dT%H:%MZ"], "").out))
