@@ -23,7 +23,7 @@ export materials() : Seq[Mat] =
    {tone: 680, r: 62, g: 114, b: 72, kind: 0, angle: 1500},      # 11 green book
    {tone: 680, r: 56, g: 84, b: 136, kind: 0, angle: 1700},      # 12 blue book
    {tone: 420, r: 60, g: 58, b: 62, kind: 0, angle: 600},        # 13 cast-iron stove
-   {tone: 1024, r: 255, g: 150, b: 56, kind: 3, angle: 0},       # 14 fire
+   {tone: 1024, r: 255, g: 150, b: 56, kind: 10, angle: 0},      # 14 fire (kind 10: flames that move)
    {tone: 160, r: 34, g: 30, b: 30, kind: 0, angle: 700},        # 15 cold firebox
    {tone: 740, r: 152, g: 112, b: 74, kind: 0, angle: 1000},     # 16 firewood
    {tone: 860, r: 206, g: 102, b: 48, kind: 0, angle: 400},      # 17 tin of beans
@@ -53,7 +53,7 @@ export materials() : Seq[Mat] =
    {tone: 500, r: 70, g: 58, b: 50, kind: 7, angle: 0},          # 41 bare branches (fall and winter crowns)
    {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600},    # 42 snow (brighter than paper)
    {tone: 360, r: 84, g: 70, b: 54, kind: 0, angle: 1700},       # 43 the pond's mud
-   {tone: 1300, r: 92, g: 128, b: 156, kind: 0, angle: 0},       # 44 pond water (drawn on its own colour)
+   {tone: 1300, r: 92, g: 128, b: 156, kind: 9, angle: 0},       # 44 pond water (kind 9: see-through by its depth)
    {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000}]   # 45 ice
 export ghost() : I = 21
 

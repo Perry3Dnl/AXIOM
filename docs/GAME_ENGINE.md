@@ -482,6 +482,46 @@ seen far off crowd past the pixels and shimmer in rings.
   branches with buds (a green material on kind 7 draws grey bud dots), the forest's edge too; from the
   third day young light leaves.
 
+## Light without ink, water and things that move (12-21)
+
+Perry asked for god rays as "negative hatching", water depth and caustics, more animated textures
+and a debug switch that shows everything in colour.
+
+- **God rays** (`grays` in `render.axc`). The pixel steps along its sight line, 10 steps over at
+  most 8 m from the eye, and looks each step up in the sun's shadow map (one tap). Lit air between
+  the eye and the surface takes hatching strokes away: a shaft is a band with fewer strokes, fixed
+  in the world because it comes from the map, never a lighter tint. Indoors every lit step counts
+  (the room is dark and only the window and the door let the sun in); outdoors only lit steps on a
+  line that also passes through shadow count (shafts under the crowns), else open sunny ground
+  would lose its strokes everywhere. Nothing is stored: it follows the sun and the boxes as they
+  are. Scene word 47 bit 1 turns it on (the game always does).
+- **Water depth.** Material kind 9 is water: see-through, more so where it is shallow. The pond's
+  depth is a bowl worked out in the pixel (`gdepth`): scene words 48..53 hold its middle, the bed's
+  radius R (1.7 m), the water's radius r (by season), the depth D in the middle when full (1.1 m)
+  and the water's height; depth = D (r^2 - d^2) / R^2, so low water is shallower everywhere. The
+  water's opacity goes from about 15% at the rim to 80% in the middle, and the bed under water
+  takes more hatching the deeper it lies. Under winter's ice there is no water (r = 0). The bed's
+  geometry is still flat: the depth is in the shading.
+- **Caustics** (`gcaustic`): a net of bright lines where two slowly drifting noise fields meet. On
+  a sunlit bed under water they take strokes away (negative hatching, weaker the deeper), and the
+  water above is clearer along them, so the lines show through.
+- **Things that move by themselves**: fire is now material kind 10 (`fire`: glowing as kind 3,
+  with flame tongues rising through it and dark gaps), the stove's light flickers (`gflick`, all
+  surfaces it lights), the pond's ripples travel and their glints drift, and the caustics move.
+  They read the clock `gclock()`: state slot 27, ms within the hour. **No new CPU frames are
+  needed:** when a scene has fire or water in view, `gpu_scene` sets bit 24 of its background
+  word, and the host (`gpu.mjs`) draws the same scene again about 30 times a second, writing the
+  clock into slot 27 first. The CPU only builds a frame when something changes, as before.
+  `setClock(f)` on the host fixes the clock (for checks).
+- **Colour debug view.** "Colour" after the seasons in the top bar (or key 5) toggles state slot
+  26, which the game passes as scene word 47 bit 0: every face is drawn in its material's colour,
+  lit by the same lights and shadows, with no hatching, wash, bloom, rays or other effects
+  (`shade_flat`). For debugging only; the game's look stays grey on paper.
+
+Checked: gpu-check equal (CPU against the card) indoors with the window shaft, at the pond with a
+clock, at the burning stove, in the colour view and the default view; the 30 checks and the 52
+performance cases pass.
+
 ## Performance tests
 
 The game times itself, in EXONOMS (`bench()` in `procrastinate.axc`), wherever it runs. Key B, or

@@ -1,8 +1,8 @@
-gfx => axiom.game.render#f393fe500753b62f @AppState >AppState >Frame
+gfx => axiom.game.render#5162457ef3b7db59 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#23f5e1f0c88db9b9
+cabin => procrastinate.cabin#6bde4dbc43118366
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -312,7 +312,11 @@ lighting() =
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
   sl = cabin.stove_light();
   {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
-   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80}
+   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80,
+   # (debug colour view in bit 0, state slot 26; god rays in bit 1) and the pond: its middle, the
+   # bed's radius, the water's (none under winter's ice), 1.1 m deep in the middle when full
+   fx: native_get(26) % 2 + 2, pond_x: cabin.pond_at().x, pond_z: cabin.pond_at().z, pond_bed: 1700,
+   pond_r: winter(st(0)) ? true -> 0 | false -> pond_r(), pond_deep: 1100, pond_y: 0 - 17}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 window_now() =
   sn = sun_now(); lt = lighting(); wl = cabin.window_light();
@@ -626,7 +630,7 @@ gpu_draw() =
 # and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
 overlay_key() =
   st(11) == 1 ? true -> 0 - 1 | false ->
-  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), st(0), native_get(20), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), st(0), native_get(20), native_get(26), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
 # A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
 no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
@@ -655,12 +659,17 @@ hud() =
   native_get(20) == 1 ? true -> touch_pad(on) | false -> 0
 # For trying things out (Perry): the four seasons along the top, the current one in orange; a tap on
 # one (or the keys 1 to 4) jumps to its first day in this year.
-bar_x(sn:I) = 114 + fold(0, 0..sn - 1, (a, k) -> a + txt.width(words.season_name(k), 1) + 8)
+# After them a fifth switch, "colour": everything in its own colour with no hatching or effects
+# (for debugging only; state slot 26, key 5).
+bar_name(k:I) : Text = k < 4 ? true -> words.season_name(k) | false -> "Colour"
+bar_x(sn:I) = 114 + fold(0, 0..sn - 1, (a, k) -> a + txt.width(bar_name(k), 1) + 8 + (k == 3 ? true -> 16 | false -> 0))
 season_bar() =
   cur = season(st(0));
-  bg = clipfill(bar_x(0) * zoom() - 18, 2 * zoom(), (bar_x(3) + txt.width(words.season_name(3), 1) - bar_x(0)) * zoom() + 36, 12 * zoom(), 2967529708);
-  fold(0, 0..3, (a, sn) -> tx(words.season_name(sn), bar_x(sn), 4, 1, sn == cur ? true -> act_col() | false -> ink_col(), 3))
-bar_hit(x:I, y:I) = y > 16 ? true -> 0 - 1 | false -> fold(0 - 1, 0..3, (a, sn) -> x >= bar_x(sn) - 3 and x < bar_x(sn) + txt.width(words.season_name(sn), 1) + 3 ? true -> sn | false -> a)
+  bg = clipfill(bar_x(0) * zoom() - 18, 2 * zoom(), (bar_x(4) + txt.width(bar_name(4), 1) - bar_x(0)) * zoom() + 36, 12 * zoom(), 2967529708);
+  fold(0, 0..4, (a, sn) -> tx(bar_name(sn), bar_x(sn), 4, 1, sn == cur or (sn == 4 and native_get(26) == 1) ? true -> act_col() | false -> ink_col(), 3))
+bar_hit(x:I, y:I) = y > 16 ? true -> 0 - 1 | false -> fold(0 - 1, 0..4, (a, sn) -> x >= bar_x(sn) - 3 and x < bar_x(sn) + txt.width(bar_name(sn), 1) + 3 ? true -> sn | false -> a)
+toggle_colour() = (a = native_set(26, 1 - native_get(26) % 2); native_set(6, 1))
+bar_pick(sb:I) = sb == 4 ? true -> toggle_colour() | false -> set_season(sb)
 set_season(sn:I) =
   y = (st(0) - 1) // 16;
   a = put(0, y * 16 + sn * 4 + 1);
@@ -840,7 +849,7 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
   keys = native_get(4);
   action == 0 ? true -> (
     held = b > 0 and bit(keys, b) == 0 ? true -> native_set(4, keys + b) | false -> 0;
-    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
+    k >= 49 and k <= 53 and repeat == 0 ? true -> bar_pick(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
     (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and (st(11) == 1 or st(11) == 4) ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)))
   ) | false -> (b > 0 and bit(keys, b) == 1 ? true -> native_set(4, keys - b) | false -> 0)
 # Pointer: drag on the left third to walk (a stick), elsewhere to look; a tap acts.
@@ -859,7 +868,7 @@ touch(x:I, y:I, phase:I) =
     1 -> (tap = native_get(12) < 6; u = native_set(6, 1);
           a = native_set(7, 0); b = native_set(13, 0); c = native_set(14, 0);
           sb = bar_hit(native_get(8), native_get(9));
-          tap ? true -> (sb >= 0 ? true -> set_season(sb) | false -> act()) | false -> 0) |
+          tap ? true -> (sb >= 0 ? true -> bar_pick(sb) | false -> act()) | false -> 0) |
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))
 # Sound: the host asks for n samples at app-buffer word at.
 ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))

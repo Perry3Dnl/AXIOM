@@ -23,7 +23,7 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # falling tree does (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
-Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I}
+Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I, fx:I, pond_x:I, pond_z:I, pond_bed:I, pond_r:I, pond_deep:I, pond_y:I}
 Src = {x:I, y:I, z:I, r:I}
 # Where the lights are, for the shadow lists: stove, window, the sun's reach (a vector, 0 at night)
 # and the room's box [x0, x1, y0, y1, z0, z1].
@@ -37,7 +37,8 @@ SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:
 # 6 glass (transparent: what lies behind shows through, with a faint tint and a few glints; casts
 # no shadow, so the sun shines through it), 7 bare branches (a see-through net of ink twigs over
 # the shape, no outline; its shadow lets most of the light through), 8 bare branches that cast no
-# shadow (far scenery, as 5 is to 0).
+# shadow (far scenery, as 5 is to 0), 9 water (see-through by its depth, casts no shadow, see
+# water), 10 fire (glowing as 3, with flames that move by the clock, see fire).
 
 # ------------------------------------------------------------------------------ faces of boxes
 # A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
@@ -265,7 +266,7 @@ spans(ps, w:I, ty:I, th:I) =
      xl <- [fold(hits[0], hits, (q, x) -> m.imin(q, x))], xr <- [fold(hits[0], hits, (q, x) -> m.imax(q, x))]]
 # Pass 1: keep the nearest face per pixel. A ghost face only takes every other pixel (see-through).
 raster(sp, sf:SF, id:I, w:I, zb:I) =
-  ghost = sf.kind == 2; pane = sf.kind == 6; bare = sf.kind >= 7;
+  ghost = sf.kind == 2; pane = sf.kind == 6; bare = sf.kind == 7 or sf.kind == 8;
   sd = sf.d ? 0 -> 1 | dd -> dd;
   cz = sf.cz; pz = sf.pz; qz = sf.qz;
   fold(0, sp, (acc, r) -> (
@@ -473,6 +474,7 @@ shade_face(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mats:Seq[Mat], light:Li
     7 -> walk_flat(sp, id, w, zb, 4281349182, sc) |
     8 -> walk_flat(sp, id, w, zb, 4281349182, sc) |
     3 -> walk_glow(tb, sp, sf, id, mt, close, w, zb, sc) |
+    10 -> walk_glow(tb, sp, sf, id, mt, close, w, zb, sc) |
     _ -> (len(close) < 1 ? true -> walk_gray(tb, sp, sf, id, mt, light, w, zb, fk, cf, sc) | false -> walk_colour(tb, sp, sf, id, mt, light, close, w, zb, fk, cf, sc))
 
 # ------------------------------------------------------------------------------ the frame
@@ -532,11 +534,14 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 # max / min / abs.
 #
 # Layout from word at (all buffer words):
-#   at + 0   parameters (48 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
+#   at + 0   parameters (64 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
 #            8..11 window light x, y, z, power, 12 sources, 13..28 sources (x, y, z, r) x 4,
 #            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1, 37..39 the sun's reach
-#            (a vector towards the sun, 0 at night), 40 the sun's shadow map at
-#   at + 48  shadow boxes, 10 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), round (as in Box),
+#            (a vector towards the sun, 0 at night), 40 the sun's shadow map at, 41 the snow's top,
+#            42..44 the eye, 45, 46 fallen leaves outdoors, indoors, 47 effects (bit 0 the colour
+#            debug view, bit 1 god rays), 48..53 the pond: middle x, z, the bed's radius, the
+#            water's radius (0: none), its depth in the middle when full, the water's height
+#   at + 64  shadow boxes, 10 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), round (as in Box),
 #            material kind (4: foliage, whose shadow lets light through in flecks), at most 240
 #   then     face records, 40 words each, at most 1400: 0 parameters at, 1 kind, 2 material,
 #            3 tone, 4..6 r, g, b, 7 face light (ambient), 8 walls, 9..16 hatching directions, 17 su, 18 sv,
@@ -558,7 +563,8 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            its key + 1 (the box lists' key with the sun mixed in).
 #   then     undo_words() words for moving boxes (move_stamp): their key + 1, the texel rows and
 #            columns they drew over, from word 8 the map's words there as they were.
-#   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
+#   then     the scene (INTERFACE.md): faces, buffer words used, background (+ 2^24 when fire or
+#            water is in view: the host draws it again by the clock), then per face its
 #            record's word, its vertex count (+ 1024 for the see-through ghost, which leaves pixels)
 #            and x, y (16ths of a pixel), z, u, v per vertex.
 gpu_boxes() = 240
@@ -606,10 +612,10 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   need w >= 1 and h >= 1 and w <= 2048 and h <= 2048 and aw >= 1 and aw <= w and len(room) == 6 and len(portal) >= 5 and len(portal) % 5 == 0 and len(srcs) <= 4 !Range;
   casters = [k | k <- 0..len(boxes) - 1, caster(boxes[k as N], mats)];
   nb = m.imin(len(casters), gpu_boxes());
-  bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
+  bx = sa + 64; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
-              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in]);
+              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in, light.fx, light.pond_x, light.pond_z, m.imax(light.pond_bed, 1), light.pond_r, light.pond_deep, light.pond_y]);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
   ff = cam.f * 4; vc = vcam(cam);
@@ -660,7 +666,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
         ps = pr.ps;
         nv = len(ps);
         nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() ? true -> (
-          h0 = native_store(t.la, fa); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind >= 6 ? true -> 1024 | false -> 0));
+          h0 = native_store(t.la, fa); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or (sf.kind >= 6 and sf.kind <= 9) ? true -> 1024 | false -> 0));
           v = fold(t.la + 2, ps, (at2, q) -> (iz = q.iz ? 0 -> 1 | z -> z;
                 a1 = native_store(at2, q.sx * 4); a2 = native_store(at2 + 1, q.sy * 4); a3 = native_store(at2 + 2, 67108864 // iz);
                 a4 = native_store(at2 + 3, q.uz // iz); a5 = native_store(at2 + 4, q.vz // iz); at2 + 5));
@@ -668,7 +674,10 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
         ) | false -> t));
       t1
     ) | false -> s));
-  hd = wrs(sc0, [out.np, out.la, bg]);
+  # (the background word's bit 24 tells the host the picture moves by itself, fire or water in
+  # view: it draws the scene again with the clock, state slot 27, and nothing new from the CPU)
+  anim = fold(0, 0..out.n - 1, (a, i) -> (kd = native_load(fr0 + 40 * i + 1); kd == 10 or kd == 9 ? true -> 1 | false -> a));
+  hd = wrs(sc0, [out.np, out.la, bg + 16777216 * anim]);
   sc0
 # ------------------------------------------------------------------------------ the sun's shadow map
 # Drawn from the sun as it stands and the boxes as they stand, again whenever either changes (with
@@ -1235,7 +1244,7 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
 export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
   fa = fw % tile(); tl = tile_of(fa, u, v);
   kind = gld(fa + 1);
-  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | 9 -> water(x, y, u, v, z, fa, tl) | _ -> shade(x, y, u, v, z, fa, tl, kind)
 # The tile of the face's box lists that holds (u, v): tile i spans u from (i % nu) * su // nu to
 # (i % nu + 1) * su // nu, and the same down v (see cache_lists).
 tile_of(fa:I, u:I, v:I) =
@@ -1266,8 +1275,101 @@ shade(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, kind:I) =
   wz = gld(fa + 21) + (u * gld(fa + 24) + v * gld(fa + 27)) // 1024;
   pg = 236 + gld(tt + (x * 31 + y * 57) % 4096) % 7 - gld(tt + (x // 3 * 13 + y // 3 * 29) % 4096) % 5;
   inf = gbloom_all(tt, pa, wx, wy, wz);
-  kind == 3 ? true -> grgb(gmix(pg + 10, gld(fa + 4), inf), gmix(pg + 8, gld(fa + 5), inf), gmix(pg + 2, gld(fa + 6), inf)) | false ->
-  shade_lit(x, y, u, v, z, fa, tl, pa, tt, wx, wy, wz, pg, inf)
+  glow = kind == 3 or kind == 10;
+  gld(pa + 47) % 2 == 1 ? true -> (glow ? true -> grgb(gld(fa + 4), gld(fa + 5), gld(fa + 6)) | false -> shade_flat(fa, tl, pa, wx, wy, wz)) | false -> (
+  kind == 3 ? true -> grgb(gmix(pg + 10, gld(fa + 4), inf), gmix(pg + 8, gld(fa + 5), inf), gmix(pg + 2, gld(fa + 6), inf)) | false -> (
+  kind == 10 ? true -> fire(tt, wx, wy, wz, fa, pg, inf) | false ->
+  shade_lit(x, y, u, v, z, fa, tl, pa, tt, wx, wy, wz, pg, inf)))
+# ------------------------------------------------------------------------------ things that move by themselves
+# The clock (ms, within an hour) for what moves without the CPU drawing anew: flames, ripples,
+# caustics. The host writes it to state slot 27 just before the card draws, and draws the same
+# scene again with a later clock while fire or water is in view (bit 24 of the scene's background).
+gclock() = native_get(27) % 3600000
+# The stove's flicker (200..256): two slow waves of the noise table over time, the same everywhere.
+gflick(tt:I) =
+  t = gclock();
+  a = gwash(tt, t + 1048576, 1048576, 170, 71); b = gwash(tt, t + 1048576, 2097152, 61, 13);
+  200 + (a * 3 + b) * 56 // 1020
+# Fire (kind 10): glowing like kind 3, with flame tongues rising through it (two noise fields
+# moving up at different speeds) and dark gaps between them, as an ink sketch of flames.
+fire(tt:I, wx:I, wy:I, wz:I, fa:I, pg:I, inf:I) =
+  t = gclock();
+  f1 = gwash(tt, (wx + wz) * 2 + 1048576, wy - t // 3 + 1048576, 70, 31);
+  f2 = gwash(tt, (wx - wz) * 2 + 1048576, wy - t // 2 + 1048576, 38, 57);
+  tongue = gclamp((f1 + f2 // 2 - 170) * 3, 0, 256) * inf // 256;
+  gap = gclamp((95 - f1) * 3, 0, 190);
+  r = gmix(gmix(gmix(pg + 10, gld(fa + 4), inf), 255, tongue), 52, gap);
+  g = gmix(gmix(gmix(pg + 8, gld(fa + 5), inf), 214, tongue), 46, gap);
+  b = gmix(gmix(gmix(pg + 2, gld(fa + 6), inf), 140, tongue), 44, gap);
+  grgb(r, g, b)
+# How deep the pond is under (x, z), mm: a bowl (scene words 48..53: its middle x, z, the bed's
+# radius R, the water's radius r, the depth D at the middle when full) whose water stands as high
+# as its radius says, so low water is shallower everywhere: D (r^2 - d^2) / R^2, 0 outside.
+gdepth(pa:I, x:I, z:I) =
+  dx = gclamp(x - gld(pa + 48), 0 - 8000, 8000); dz = gclamp(z - gld(pa + 49), 0 - 8000, 8000);
+  bed = gld(pa + 50); r = gld(pa + 51);
+  q = (dx * dx + dz * dz) // 64; rr = r * r // 64; bb = gmax(bed * bed // 64 // 1024, 1);
+  grelu(rr - q) // bb * gld(pa + 52) // 1024
+# Caustics: the sun's light gathered by the moving water's surface into a net of bright lines on the
+# bed (0..256), where two slowly drifting noise fields meet.
+gcaustic(tt:I, x:I, z:I) =
+  t = gclock();
+  n1 = gwash(tt, x + t // 23 + 1048576, z + t // 61 + 1048576, 230, 13);
+  n2 = gwash(tt, x - t // 47 + 1048576, z - t // 29 + 1048576, 190, 29);
+  gclamp(256 - gabs(n1 - n2) * 9, 0, 256)
+# Water (kind 9): drawn as any surface (its ripples), but see-through by how deep it is there: the
+# shallows show the bed, the deep middle hardly; deeper water is a little darker. Along the
+# caustics (in the sun) it is clearer still, so the bed's stroke-free lines show through it.
+water(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I) =
+  pa = gld(fa); dd = gmax(gld(pa + 52), 1);
+  wx = gld(fa + 19) + (u * gld(fa + 22) + v * gld(fa + 25)) // 1024;
+  wz = gld(fa + 21) + (u * gld(fa + 24) + v * gld(fa + 27)) // 1024;
+  dp = gmin(gdepth(pa, wx, wz), dd);
+  c = shade(x, y, u, v, z, fa, tl, 9);
+  cau = gcaustic(gld(pa), wx, wz) * gmin(gld(fa + 34), 1) * grelu(256 - dp * 200 // dd) // 256;
+  op = (40 + dp * 170 // dd) * (256 - cau * 3 // 4) // 256; k = 256 - dp * 60 // dd;
+  t = (255 - op) // 2;
+  t * 16777216 + grgb(c // 65536 % 256 * k // 256, c // 256 % 256 * k // 256, c % 256 * k // 256)
+# God rays as negative hatching: how much sunlit air lies between the eye and the point (0..256),
+# found by stepping along the sight line (at most 8 m) through the sun's shadow map. Indoors the
+# room is dark and only the window lets the sun in, so every lit step counts; outdoors the air is lit
+# almost everywhere, so only shafts count: lit steps along a line that also passes through shadow
+# (under the trees). Nothing is stored: it follows the sun and the boxes as they are now.
+grays(pa:I, wx:I, wy:I, wz:I, ins:I) =
+  m0 = gld(pa + 40); on = gld(m0 + 13) * (gld(pa + 47) // 2 % 2);
+  n = gld(m0); step = gmax(gld(m0 + 3), 1);
+  cx = gld(pa + 42); cy = gld(pa + 43); cz = gld(pa + 44);
+  dx = wx - cx; dy = wy - cy; dz = wz - cz;
+  ax = gabs(dx); ay = gabs(dy); az = gabs(dz); mx = gmax(ax, gmax(ay, az));
+  ln = gmax(mx * 3 // 4 + (ax + ay + az) // 4, 1);
+  f = gmin(8000 * 1024 // ln, 1024);
+  ex = cx + dx * f // 1024; ey = cy + dy * f // 1024; ez = cz + dz * f // 1024;
+  a0 = gmapa(m0, cx, cy, cz, 4); a1 = gmapa(m0, ex, ey, ez, 4);
+  b0 = gmapa(m0, cx, cy, cz, 7); b1 = gmapa(m0, ex, ey, ez, 7);
+  d0 = gmapa(m0, cx, cy, cz, 10) + step // 2 + 30 - gld(m0 + 14); d1 = gmapa(m0, ex, ey, ez, 10) + step // 2 + 30 - gld(m0 + 14);
+  lit = fold(0, 0..9, (a, k) -> (
+    fi = (a0 * 20 + (a1 - a0) * (2 * k + 1)) // 20 - gld(m0 + 1); fj = (b0 * 20 + (b1 - b0) * (2 * k + 1)) // 20 - gld(m0 + 2);
+    pd = (d0 * 20 + (d1 - d0) * (2 * k + 1)) // 20;
+    a + 1 - gmin(gmap(m0, n, fi * 16 // step, fj * 16 // step, pd), 1)));
+  far = gmin(ln * f // 1024, 6000);
+  indoor = lit * 256 // 10 * far // 6000;
+  outdoor = lit * 256 // 10 * gmin(10 - lit, 3) // 6;
+  on * (ins == 1 ? true -> indoor | false -> outdoor)
+# A point's place along one of the map's axes (e1 at word 4, e2 at 7, the sun's direction at 10).
+gmapa(m0:I, x:I, y:I, z:I, w:I) = (x * gld(m0 + w) + y * gld(m0 + w + 1) + z * gld(m0 + w + 2)) // 1024
+# Everything in its own colour, lit (the sun's shadow too) but with no hatching, wash or effects:
+# the debug view (scene word 47 bit 0).
+shade_flat(fa:I, tl:I, pa:I, wx:I, wy:I, wz:I) =
+  nx = gld(fa + 28); ny = gld(fa + 29); nz = gld(fa + 30);
+  px = wx + nx // 64; py = wy + ny // 64; pz = wz + nz // 64;
+  pass = glight_pass(pa, fa, tl, px, py, pz);
+  ins = gld(fa + 35);
+  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900);
+  stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
+  window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
+  sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
+  lit = gmin(gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * sl // 1024, 1400);
+  grgb(gmin(gld(fa + 4) * lit // 1024, 255), gmin(gld(fa + 5) * lit // 1024, 255), gmin(gld(fa + 6) * lit // 1024, 255))
 shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:I, inf:I) =
   nx = gld(fa + 28); ny = gld(fa + 29); nz = gld(fa + 30);
   # lift the point off its face a little, so its own surface doesn't shadow it
@@ -1276,7 +1378,7 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   ins = gld(fa + 35);
   # (snow, tone over 1024, takes a quarter of the occlusion: it would hatch its own edges dark)
   ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900) // (1 + 3 * gmin(grelu(gld(fa + 3) - 1024), 1));
-  stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
+  stove = gpoint(gld(pa + 7) * gflick(tt) // 256, nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
   window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
   sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
   sun = gld(fa + 34) * sl // 1024 * (1024 - ao // 2) // 1024;
@@ -1288,7 +1390,11 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # (tone x 3/4): the cabin and the trees stand out against it
   sy = gld(pa + 41); sn = gmin(grelu(gld(fa + 3) - 1024), 1); won = (1 - ins) * gmin(grelu(sy + 100000), 1);
   tn = gld(fa + 3) * (1024 - 256 * won * (1 - sn)) // 1024;
-  d = gclamp(1024 - tn * lit // 1024, 0, 1024);
+  # under the pond's water (scene words 48..53) the bed takes more hatching the deeper it lies
+  sn0 = gmin(grelu(gld(fa + 3) - 1024), 1);
+  dep = (1 - sn0) * (ny > 900 ? true -> 1 | false -> 0) * (wy < gld(pa + 53) ? true -> 1 | false -> 0) * gdepth(pa, wx, wz);
+  dd = gmax(gld(pa + 52), 1);
+  d = gclamp(1024 - tn * lit // 1024 + dep * 260 // dd, 0, 1024);
   # the wash and the colour see the light as if no sun shadow fell: a shadow is drawn only by denser
   # hatching, never by a grey tint (Perry's rule)
   litw = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * (1024 - ao // 2) // 1024;
@@ -1304,7 +1410,12 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   h0 = gtam(tt, u, v, d, gmin(fp * gz // 1024, 1365), fr * gz // 1024, fa);
   ed = gld(fa + 36);
   edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
-  ink0 = gmax(h0, edge);
+  # light without ink: the sun's shafts through the air (god rays) and the caustics on a sunlit
+  # pond bed take strokes away (negative hatching), fixed in the world, never a lighter tint
+  shaft = gmin(grays(pa, wx, wy, wz, ins) * 3 // 2, 220);
+  cau = gmin(dep, 1) * gcaustic(tt, wx, wz) * grelu(256 - dep * 200 // dd) // 256 * sl // 1024 * gmin(gld(fa + 34), 1);
+  ng = gmax(shaft, cau * 15 // 16);
+  ink0 = gmax(h0 * (256 - ng) // 256, edge * (256 - ng // 3) // 256);
   # watercolour: a wash that pools in blotches and darkens towards the face's edges
   blot = gwash(tt, u, v, 260, gld(fa + 2) * 97) - 128;
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
@@ -1349,8 +1460,10 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # water (a material bluer than it is red, drawn on its own lightness in grey) shows ripples: thin light lines across the view that
   # wander, broken into dashes
   wat = sn * gmin(grelu(gld(fa + 6) - gld(fa + 4) - 40), 1) * (ny > 900 ? true -> 1 | false -> 0);
-  rp = (wz + (gwash(tt, wx + 1048576, wz + 1048576, 600, 55) - 128) * 2 + 1048576) % 230;
-  glint = wat * (rp < 7 and gwash(tt, wx * 3 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
+  # (the ripples travel and their dashes drift, by the clock)
+  ck = gclock();
+  rp = (wz + (gwash(tt, wx + ck // 90 + 1048576, wz + 1048576, 600, 55) - 128) * 2 + ck // 40 + 1048576) % 230;
+  glint = wat * (rp < 7 and gwash(tt, wx * 3 + ck // 25 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
   lh = lf % 8; li = lf // 8;
   # (leaves in greys: three shades, from the paper's to a darker one)
   lgy = pg - 18 - 26 * (lh - 1) + blot // 6;
