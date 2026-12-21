@@ -1,0 +1,4 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:22: native_get takes 1 argument(s)
+#exit 1
+main = >Out enc(Dec, native_get(1, 2))
