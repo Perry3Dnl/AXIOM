@@ -470,29 +470,46 @@ workerrow(k:Seq[c.Field]) : Seq[N] =
     el("div", "", ht("Started: ") ++ esc(c.get(k, "started"))) ++ el("div", "", ht("Heartbeat: ") ++ esc(c.get(k, "heartbeat"))) ++
     el("div", "", ht("Reserved: ") ++ esc(c.get(k, "reserved")) ++ ht(" cents")) ++ el("div", "", esc(c.get(k, "approach")))))
 spent(st:St) : N = fold(0, st.cons, (a, k) -> a + c.digits(c.get(k, "spent")))
+# Compact summaries keep the record history accessible without filling a phone screen.
+meter(n:N, total:N, label:Text) : Seq[N] =
+  ht("<progress class=\"work-progress\" aria-label=\"" ++ label ++ "\" value=\"") ++ c.num(n) ++ ht("\" max=\"") ++ c.num(total > 0 ? true -> total | false -> 1) ++ ht("\"></progress>")
 dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
   s = istate(st, i);
-  el("li", "", badge(s) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <small>cost ") ++ c.num(costof(i)) ++ ht("</small>") ++
-     [x | k <- st.cons, c.get(k, "item") == id, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))] ++
+  ks = [k | k <- st.cons, c.get(k, "item") == id];
+  n = len(c.getall(i, "accept"));
+  checked = s == tb("verified") ? true -> n | false -> 0;
+  el("li", "workitem", el("details", "work-detail", el("summary", "work-summary",
+     el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title"))) ++ badge(s) ++
+     el("span", "work-meter", meter(checked, n, "Verified acceptance conditions") ++ el("small", "", c.num(checked) ++ tb("/") ++ c.num(n) ++ tb(" verified"))) ) ++
+     el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
+     [x | r <- c.getall(i, "state_reason"), x <- el("div", "warn", esc(r))] ++
+     [x | r <- c.getall(i, "scope"), x <- el("div", "acc", esc(r))] ++
      [x | a <- c.getall(i, "accept"), x <- el("div", "acc", ht("accept: ") ++ esc(a))] ++
+     el("details", "con-history", el("summary", "", tb("Contribution history (") ++ c.num(len(ks)) ++ tb(")")) ++
+       [x | k <- ks, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))]) ++
      (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
      (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []) ++
      (s == tb("awaiting_verification") ? true -> form("verify", id, ht("<select name=\"result\"><option>pass</option><option>fail</option></select>") ++ field("evidence", "what you checked"), "Record check") | false -> []) ++
-     (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> []))
+     (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> [])))
 dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
   id = c.get(o, "id");
+  mine = [i | i <- st.items, c.get(i, "objective") == id];
+  n = len(mine);
+  done = len([i | i <- mine, istate(st, i) == tb("verified")]);
+  blocked = len([i | i <- mine, istate(st, i) == tb("blocked")]);
   el("section", "obj", el("h3", "", esc(id) ++ ht(" ") ++ esc(c.get(o, "title")) ++ ht(" ") ++ badge(c.get(o, "state"))) ++
-     el("p", "", esc(c.get(o, "outcome"))) ++
-     [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))] ++
-     el("ul", "", [x | i <- st.items, c.get(i, "objective") == id, x <- dashitem(st, i)]) ++
+     el("div", "objective-progress", meter(done, n, "Verified work items") ++ el("small", "", c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" verified · ") ++ c.num(blocked) ++ tb(" blocked"))) ++
+     el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
+       [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))]) ++
+     el("ul", "worklist", [x | i <- mine, x <- dashitem(st, i)]) ++
      (c.get(o, "state") == tb("open") ? true ->
        el("details", "objective-form", el("summary", "", ht("Add work item")) ++
          form("item", id, field("title", "Work item title") ++ area("intent", "Work and intended result") ++
            area("accept", "Acceptance evidence (one condition per line)") ++ field("cost", "Maximum session cost (cents)") ++
            field("depends", "Dependencies (optional work item IDs)"), "Create work item")) ++
-       form("withdraw", id, field("reason", "reason"), "Withdraw objective") | false -> []))
+       el("details", "objective-form", el("summary", "", ht("Objective controls")) ++ form("withdraw", id, field("reason", "reason"), "Withdraw objective")) | false -> []))
 dashsug(s:Seq[c.Field]) : Seq[N] =
   id = c.get(s, "id");
   el("li", "", badge(c.get(s, "state")) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(s, "title")) ++ ht(" <small>by ") ++ esc(c.get(s, "by")) ++ ht("</small>") ++
@@ -565,6 +582,7 @@ cmd_dashboard(cfg:Cfg) =
       ".s{display:inline-block;font-size:12px;font-weight:650;padding:3px 9px;border-radius:20px;background:#e4e7ed}.ready,.open,.active{color:#17643e;background:#dcf4e7}.in_progress,.under_discussion,.awaiting_verification{background:#fff0c9}.blocked,.rejected,.stale{background:#f8d7d7}.verified,.complete,.accepted{background:#dce9ff}" ++
       "form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}label{display:flex;flex-direction:column;gap:5px;font-weight:550;min-width:0}input,textarea,select{font:inherit;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;background:#fff;color:inherit}textarea{width:100%;resize:vertical}button{font:inherit;font-weight:650;padding:9px 14px;border:0;border-radius:7px;background:#244d91;color:white;cursor:pointer}button:hover{background:#183c78}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #568ee7;outline-offset:2px}" ++
       ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.added{color:#315da9}.done{color:#13836a}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{width:100%;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-added{stroke:#315da9}.line-done{stroke:#13836a}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
+      ".worklist{list-style:none;padding:0;margin:12px 0}.workitem{margin:0;border-top:1px solid #e4e9f1;padding:9px 0}.work-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;overflow-wrap:anywhere}.work-summary .s{justify-self:end}.work-summary::marker{font-size:0}.work-title{font-weight:550}.work-meter,.objective-progress{display:flex;align-items:center;gap:10px;min-width:0}.work-meter{grid-column:1/-1}.work-progress{flex:1;min-width:40px;height:7px;accent-color:#17836a;border:0;border-radius:9px;overflow:hidden}.work-progress::-webkit-progress-bar{background:#e5eaf0;border-radius:9px}.work-progress::-webkit-progress-value{background:#17836a;border-radius:9px}.work-progress::-moz-progress-bar{background:#17836a;border-radius:9px}.work-meter small,.objective-progress small{font-size:11px;color:#60708a;white-space:nowrap}.objective-progress{margin:10px 0}.objective-description,.objective-form,.con-history{margin-top:10px;font-size:13px}.work-detail[open]{padding-bottom:8px}@media(max-width:600px){section.obj{padding:14px}.work-summary{gap:4px 6px}.work-summary .s{font-size:11px;padding:2px 6px}}" ++
       "</style></head><body><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     ht("<!--owner-message-->") ++
     el("div", "grid",
