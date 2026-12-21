@@ -45,6 +45,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
   full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
   self = x(cfg, ["verify", "W-0002", "--by=claude", "--result=pass", "--evidence=my own table"]);
+  pending_db = x(cfg, ["dashboard"]);
   vf = x(cfg, ["verify", "W-0002", "--by=gpt", "--result=pass", "--evidence=re-ran the table"]);
   cl2 = x(cfg, ["close", "O-0001", "--by=owner", "--evidence=automatic selection shown"]);
   s1 = x(cfg, ["suggest", "--by=claude", "--title=Compact summaries", "--problem=history reads cost context", "--approach=summaries linked to evidence"]);
@@ -91,6 +92,9 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("models cannot change worker capacity", capbad, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
    ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
    t.is_true("dashboard shows active model, worker, start and heartbeat", contains(active_db.out, "gpt-test") and contains(active_db.out, "Heartbeat: ") and contains(active_db.out, "Started: ") and contains(active_db.out, "C-0001")),
+   t.is_true("dashboard charts actual recorded items and unique successful verifications", contains(db.out, "data-total=\"3\" data-verified=\"2\"") and contains(db.out, "line-done")),
+   t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
+   t.is_true("dashboard counts models separately", contains(active_db.out, "gpt-test</span><strong>1</strong>") and contains(active_db.out, "Model not reported</span><strong>1</strong>")),
    t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
    t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 21),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
