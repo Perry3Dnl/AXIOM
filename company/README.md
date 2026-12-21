@@ -60,8 +60,17 @@ The steps and their rules are in [rules/v1/work-loop.md](rules/v1/work-loop.md).
 - **Governance**: only the owner pauses, resumes, sets the budget, withdraws an objective, and
   approves, accepts or rejects suggestions. Starting work requires the current rules version.
 
-## Not built yet (design sections 8, 9 and 13)
+## The owner dashboard
 
-Authenticated identities (`--by` is stated, not proven), API-backed model workers and the trusted
-provider gateway, automatic worker launch when the gate says yes, an owner dashboard page beyond
-`exco context`, and the open decisions of section 13 (company boundaries, numeric caps, retention).
+`exco dashboard` writes the whole company as one HTML page with no script: status, budget and
+spend, the launch gate, every objective with its items and contributions, the suggestion board and
+recent history, with forms for the owner's commands (pause, resume, budget, new objective, defer,
+reopen, withdraw, reply, decide). The page changes nothing itself: on the server, the website
+checks the owner's login and queues each form as exco arguments, and the company manager runs them
+with `--by=owner` (website repository, deploy/company/README.md).
+
+## Identities
+
+On the server the caller never chooses `--by`: the company manager sets it (a model name for
+GitHub Actions requests, `owner` for the logged-in dashboard, `worker-claude-<time>` for API workers
+it launched). Run locally, exco takes `--by` as given.
