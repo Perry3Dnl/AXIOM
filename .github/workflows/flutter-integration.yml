@@ -1,0 +1,40 @@
+name: Optional Flutter integration probe
+on:
+  pull_request:
+    paths:
+      - 'integrations/flutter/**'
+      - '.github/workflows/flutter-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flutter-integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  flutter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native execution verification dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Compile checked EXONOMS source to standalone ARM64
+        run: |
+          python3 compiler/axc.py integrations/flutter/calculate.axc -o "$RUNNER_TEMP/probe.axiom"
+          python3 core/native/arm64/bytecode_native.py "$RUNNER_TEMP/probe.axiom" -o "$RUNNER_TEMP/probe.elf"
+          readelf -h "$RUNNER_TEMP/probe.elf"
+          test "$(qemu-aarch64 "$RUNNER_TEMP/probe.elf")" = 42
+          printf '#!/bin/sh\nexec qemu-aarch64 "%s/probe.elf"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/exonoms-probe"
+          chmod +x "$RUNNER_TEMP/exonoms-probe"
+          echo "EXONOMS_PROBE=$RUNNER_TEMP/exonoms-probe" >> "$GITHUB_ENV"
+      - name: Install pinned real Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.32.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Verify Flutter dependency and run actual widget test
+        working-directory: integrations/flutter
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze
+          flutter test --reporter expanded
