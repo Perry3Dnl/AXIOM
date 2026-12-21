@@ -15,7 +15,7 @@ refused(name:Text, r:P, want:Text) : t.Check = t.eq_text(name, enc(Dec, r.exit) 
 
 scenario(cfg:Cfg) : Seq[t.Check] =
   b = x(cfg, ["budget", "--by=owner", "--left=500"]);
-  o = x(cfg, ["objective", "--by=owner", "--title=Matrix algorithms", "--outcome=AXIOM picks matrix algorithms itself"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Matrix algorithms", "--outcome=AXIOM picks matrix algorithms itself <script>"]);
   w1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Discovery", "--intent=find what exists", "--accept=gaps listed", "--cost=100"]);
   w2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Candidates", "--intent=compare", "--accept=bench table", "--accept=valid math", "--depends=W-0001", "--cost=300"]);
   bad = x(cfg, ["item", "--by=claude", "--objective=O-0009", "--title=x", "--intent=y", "--accept=z"]);
@@ -48,6 +48,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   sd = x(cfg, ["decide", "S-0001", "--by=claude", "--state=accepted"]);
   so = x(cfg, ["decide", "S-0001", "--by=owner", "--state=approved_for_experiment", "--note=one month"]);
   ch = x(cfg, ["challenge", "W-0001", "--by=claude", "--claim=misses the GPU", "--alternative=include core/gpu", "--measure=GPU paths listed"]);
+  db = x(cfg, ["dashboard"]);
   [ok("the owner sets the budget", b, "budget_left: 500\n"), ok("objective", o, "O-0001\n"), ok("first item", w1, "W-0001\n"), ok("second item", w2, "W-0002\n"),
    refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
    ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
@@ -81,6 +82,8 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("a challenge becomes a work item", ch, "W-0003\n"),
    t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
    t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 20),
+   t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
+   t.is_true("the dashboard escapes record text", contains(db.out, "AXIOM picks matrix algorithms itself") and not contains(db.out, "<script")),
    t.is_true("the stale session keeps its record", contains(file(cfg, "records/contributions/C-0002.txt"), "state: stale"))]
 contains(a:Text, p:Text) = (bs = enc(Utf8, a); q = enc(Utf8, p); len([i | i <- 0..len(bs) - 1, slice(bs, i, i + len(q)) == q]) > 0)
 
