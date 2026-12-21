@@ -116,15 +116,17 @@ evtext(e:Seq[N]) : Seq[N] = c = findat(e, 58, 0); slice(e, (c + 1 <= len(e) ? tr
 
 # ============================================================== the launch gate
 # Design section 11: the deterministic manager decides whether to start a model, with no model call.
-# A worker is launched only for an open item nobody is working on; items in progress are shown,
-# never hidden, but they are not a reason to start another worker.
+# A worker is launched only for a ready item nobody is working on. Items in progress are shown,
+# never hidden, but they are not a reason to start another worker. Nor is an item awaiting
+# verification: its check is made by another model or the owner, and a worker launched for it
+# would only complete the same work again.
 export gate(paused:B, pausewhy:Seq[N], items:Seq[View], workers:N, maxworkers:N, available:I) : Gate =
   live = [v | v <- items, open(v.state)];
-  fresh = [v | v <- items, (v.state == tb("ready") or v.state == tb("awaiting_verification")) and v.active == 0];
+  fresh = [v | v <- items, v.state == tb("ready") and v.active == 0];
   fits = [v | v <- fresh, v.cost <= available];
   paused ? true -> {launch: false, why: tb("paused: ") ++ pausewhy, eligible: []} | false ->
   (len(live) < 1 ? true -> {launch: false, why: tb("no actionable backlog items"), eligible: []} | false ->
-  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, blocked, deferred or waiting on dependencies"), eligible: []} | false ->
+  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies"), eligible: []} | false ->
   (workers >= maxworkers ? true -> {launch: false, why: tb("worker limit reached: ") ++ num(workers) ++ tb(" of ") ++ num(maxworkers) ++ tb(" active"), eligible: []} | false ->
   (len(fits) < 1 ? true -> {launch: false, why: tb("resource exhausted: ") ++ num(available) ++ tb(" available, the cheapest eligible item needs ") ++ num(cheapest(fresh)), eligible: []} | false ->
    {launch: true, why: tb("eligible work and resources"), eligible: [v.id | v <- fits]}))))

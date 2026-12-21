@@ -16,7 +16,7 @@
 # Identity (--by) is what the caller states: this is a convention until the company service
 # authenticates workers (design section 8). The records and their history show who did what.
 
-c => exonoms.company#67f6fad573d30721
+c => exonoms.company#1b6c1b18d9d27576
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -74,6 +74,20 @@ istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i, verifiedids(st), len(act
 itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
 capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
 costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
+# The model behind an identity: worker-openai-1797... is openai, gpt (GitHub Actions) is openai too,
+# claude and worker-claude-... are claude. An independent check comes from another model or the owner.
+family(who:Seq[N]) : Seq[N] =
+  w = startsw(who, tb("worker-")) ? true -> slice(who, 7, len(who)) | false -> who;
+  ds = [j | j <- 0..len(w) - 1, w[j] == 45];
+  f = len(ds) < 1 ? true -> w | false -> slice(w, 0, ds[0]);
+  f == tb("gpt") ? true -> tb("openai") | false -> f
+# Worker sessions on an item that ended without a result (checkpointed or stale) since it was last unblocked.
+since(i:Seq[c.Field]) : I = u = c.get(i, "unblocked"); len(u) < 16 ? true -> 0 | false -> c.minutes(u)
+fruitless(st:St, i:Seq[c.Field]) : N =
+  len([k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-")),
+           c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), c.minutes(c.get(k, "started")) >= since(i)])
+# After this many fruitless worker sessions the item is blocked for a look, not relaunched forever.
+streak() : N = 3
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
@@ -233,7 +247,15 @@ cmd_checkpoint(cfg:Cfg) =
                     (fs, f) -> fs ++ [f]));
      spend(cfg, st, numopt(cfg, "spent", 0));
      record(cfg, tb("checkpoint"), id1(cfg), c.get(k, "item") ++ tb(" ") ++ one(cfg, "note"));
-     say(tb("checkpointed; ") ++ c.get(k, "item") ++ tb(" is open for the next worker")))))
+     w = c.get(k, "item");
+     i = load(cfg, w);
+     n = fruitless(state(cfg), i);
+     n >= streak() and c.get(i, "state") != tb("blocked") ?
+       true -> (why = c.num(n) ++ tb(" worker sessions ended without a result; a model or the owner looks at the item (unblock to retry)");
+                save(cfg, c.setf(c.setf(i, "state", tb("blocked")), "blocked_reason", why));
+                record(cfg, tb("block"), w, why);
+                say(tb("checkpointed; ") ++ w ++ tb(" is blocked: ") ++ why))
+     | false -> say(tb("checkpointed; ") ++ w ++ tb(" is open for the next worker")))))
 
 # block C-.. --reason= [--spent=N]: the work cannot go on until something changes.
 cmd_block(cfg:Cfg) =
@@ -294,7 +316,7 @@ cmd_verify(cfg:Cfg) =
    c.get(i, "state") != tb("awaiting_verification") ? true -> refuse([tb("the item is not awaiting verification")]) | false ->
    (k = c.get(i, "verified_by");
     author = (startsw(k, tb("C-")) and exists(cfg, k) ? true -> c.get(load(cfg, k), "by") | false -> ([] : Seq[N]));
-    author == cfg.who ? true -> refuse([tb("an independent check: ") ++ cfg.who ++ tb(" completed this work and cannot verify it")]) | false ->
+    cfg.who != tb("owner") and family(author) == family(cfg.who) ? true -> refuse([tb("an independent check: ") ++ author ++ tb(" completed this work, so it is checked by another model or the owner, not by ") ++ cfg.who]) | false ->
    (save(cfg, (r == tb("pass") ? true -> c.setf(i, "state", tb("verified")) | false -> [f | f <- i, f.k != tb("state")]) ++
               [{k: tb("check"), v: cfg.now ++ [32] ++ cfg.who ++ [32] ++ r ++ tb(": ") ++ one(cfg, "evidence")}]);
     record(cfg, tb("verify"), id, r ++ tb(" ") ++ one(cfg, "evidence"));
@@ -456,7 +478,9 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
      [x | a <- c.getall(i, "accept"), x <- el("div", "acc", ht("accept: ") ++ esc(a))] ++
      (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
-     (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []))
+     (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []) ++
+     (s == tb("awaiting_verification") ? true -> form("verify", id, ht("<select name=\"result\"><option>pass</option><option>fail</option></select>") ++ field("evidence", "what you checked"), "Record check") | false -> []) ++
+     (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> []))
 dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
   id = c.get(o, "id");
   el("section", "obj", el("h3", "", esc(id) ++ ht(" ") ++ esc(c.get(o, "title")) ++ ht(" ") ++ badge(c.get(o, "state"))) ++

@@ -1,4 +1,4 @@
-# Governance, rules v2 (design v0.4, sections 6 and 11)
+# Governance, rules v3 (design v0.4, sections 6 and 11)
 
 - Models act autonomously within these rules. They may propose changes, but cannot silently
   rewrite the rules, raise the budget, expand their authority or change fundamental objectives.

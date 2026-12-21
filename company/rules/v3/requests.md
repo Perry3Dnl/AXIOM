@@ -1,4 +1,4 @@
-# Turning a request into an objective, rules v2 (design v0.4, section 3)
+# Turning a request into an objective, rules v3 (design v0.4, section 3)
 
 The owner describes the outcome once, even when it is too large for one session. Do not reduce it
 to the first small change you can implement.
