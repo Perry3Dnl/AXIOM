@@ -106,6 +106,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("dashboard charts actual recorded items and unique successful verifications", contains(db.out, "data-total=\"3\" data-verified=\"2\"") and contains(db.out, "line-done")),
    t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
    t.is_true("dashboard counts models separately", contains(active_db.out, "gpt-test</span><strong>1</strong>") and contains(active_db.out, "Model not reported</span><strong>1</strong>")),
+   t.is_true("open objective offers a scoped work item form", contains(active_db.out, "Create work item") and contains(active_db.out, "name=\"cmd\" value=\"item\"") and contains(active_db.out, "Maximum session cost (cents)")),
    t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
    t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 30),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
