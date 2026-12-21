@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:1: module file not found: mods/nope.axc
+#exit 1
+use "mods/nope.axc" (area)
+main = >Out "x"

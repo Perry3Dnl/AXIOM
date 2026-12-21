@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:27: 'area' is already imported from mods/geo.axc; use 'as' to give one a different name
+#exit 1
+use "mods/geo.axc" (area, area)
+main = >Out "x"

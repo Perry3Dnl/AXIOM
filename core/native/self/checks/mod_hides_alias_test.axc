@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: in 'f': local name 'stats' hides the header alias 'stats' (for axiom.stats); choose another name
+#exit 1
+stats => axiom.stats#45fc4585c10e206f
+f(stats:N) = stats + 1
+main = >Out enc(Dec, f(1) + stats.summarize([1]).count)

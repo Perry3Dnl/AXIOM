@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: in 'f': local name 'area' hides the definition 'area'; choose another name
+#exit 1
+use "mods/geo.axc" (area)
+f(area:N) = area + 1
+main = >Out enc(Dec, f(1))

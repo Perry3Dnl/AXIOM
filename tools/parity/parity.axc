@@ -38,7 +38,7 @@ expandpath(p:Text) : Seq[Text] =
   q = (endsw(tb(p), [47]) and len(tb(p)) > 1 ? true -> txt(slice(tb(p), 0, len(tb(p)) - 1)) | false -> p);
   isdir(q) ? true -> found(32, q) | false -> [p]
 
-Cfg = {root:Text, axcheck:Text, qemu:B, work:Text, ahead:B}
+Cfg = {root:Text, axcheck:Text, qemu:B, work:Text, ahead:B, cwd:Text}
 arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
 # A checker's verdict: accepted, or the first line it printed (the error).
 V = {ok:B, msg:Seq[N]}
@@ -46,7 +46,7 @@ pyverdict(cfg:Cfg, src:Text) : V =
   r = sh(["python3", cfg.root ++ "/compiler/axc.py", src, "-o", cfg.work ++ "/p.axiom"], "");
   {ok: r.exit == 0, msg: trimend(firstline(r.err ++ r.out))}
 axverdict(cfg:Cfg, src:Text) : V =
-  r = sh(arm(cfg, [cfg.axcheck, src]), "");
+  r = sh(arm(cfg, [cfg.axcheck, "--cwd=" ++ cfg.cwd, src]), "");
   {ok: r.exit == 0, msg: trimend(firstline(r.out ++ r.err))}
 Tally = {same:N, ahead:N, differ:N}
 step(cfg:Cfg, t:Tally, src:Text) : Tally =
@@ -65,9 +65,10 @@ main =
   root = optone(av, "--root=", ".");
   uname = sh(["uname", "-m"], "");
   mk = sh(["mktemp", "-d"], "");
+  wd = sh(["pwd"], "");
   need mk.exit == 0 !Io;
   cfg = {root: root, axcheck: optone(av, "--axcheck=", root ++ "/tools/parity/build/axcheck"),
-         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)), ahead: len([a | a <- av, a == "--show-ahead"]) > 0};
+         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)), ahead: len([a | a <- av, a == "--show-ahead"]) > 0, cwd: txt(trimend(wd.out))};
   files = [f | a <- av, not isopt(a), f <- expandpath(a)];
   >Out (len(files) > 0 ? true -> "" | false -> "usage: parity [--root=DIR] [--axcheck=PATH] [--show-ahead] PATH...\n");
   need len(files) > 0 !Usage;

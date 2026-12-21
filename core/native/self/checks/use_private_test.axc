@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:21: mods/geo.axc does not export 'side' (it is private to that module)
+#exit 1
+use "mods/geo.axc" (side)
+main = >Out enc(Dec, side(2))

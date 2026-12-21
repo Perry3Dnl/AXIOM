@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:22: 'lo' is private to axiom.stats; only exported names can be used from another module
+#exit 1
+stats => axiom.stats#45fc4585c10e206f
+main = >Out enc(Dec, stats.lo(1, 2))
