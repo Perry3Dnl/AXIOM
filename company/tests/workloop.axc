@@ -21,10 +21,10 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   big = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Huge", "--intent=all of it", "--accept=done", "--cost=5000"]);
   bad = x(cfg, ["item", "--by=claude", "--objective=O-0009", "--title=x", "--intent=y", "--accept=z"]);
   g1 = x(cfg, ["next"]);
-  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v2"]);
+  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v3"]);
   stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
-  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v2"]);
-  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v2"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v3"]);
+  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v3"]);
   g2 = x(cfg, ["next"]);
   noev = x(cfg, ["complete", "C-0001", "--by=gpt", "--reflection=no suggestion"]);
   done = x(cfg, ["complete", "C-0001", "--by=gpt", "--evidence=1: gaps in notes", "--reflection=no suggestion", "--spent=80"]);
@@ -34,13 +34,13 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   pz = x(cfg, ["pause", "--by=gpt", "--reason=x"]);
   po = x(cfg, ["pause", "--by=owner", "--reason=checking costs"]);
   g3 = x(cfg, ["next"]);
-  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v2"]);
+  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v3"]);
   re = x(cfg, ["resume", "--by=owner"]);
-  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v2"]);
-  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v2"]);
+  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v3"]);
+  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v3"]);
   bl = x(cfg, ["block", "C-0003", "--by=gpt", "--reason=needs GPU host"]);
   ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=host ready"]);
-  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v2"]);
+  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v3"]);
   half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
   full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
   self = x(cfg, ["verify", "W-0002", "--by=claude", "--result=pass", "--evidence=my own table"]);
@@ -50,13 +50,15 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   sd = x(cfg, ["decide", "S-0001", "--by=claude", "--state=accepted"]);
   so = x(cfg, ["decide", "S-0001", "--by=owner", "--state=approved_for_experiment", "--note=one month"]);
   ch = x(cfg, ["challenge", "W-0001", "--by=claude", "--claim=misses the GPU", "--alternative=include core/gpu", "--measure=GPU paths listed"]);
+  capbad = x(cfg, ["capacity", "--by=claude", "--max=5"]);
+  cap = x(cfg, ["capacity", "--by=owner", "--max=0"]);
   db = x(cfg, ["dashboard"]);
   [ok("the owner sets the budget", b, "budget_left: 500\n"), ok("objective", o, "O-0001\n"), ok("first item", w1, "W-0001\n"), ok("second item", w2, "W-0002\n"),
    refused("an item above the cap is refused", big, "--cost= is above the item cap of 1000 (control.txt item_cap): split the work"),
    refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
    ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
    refused("a queued item cannot start", early, "the item is queued, not ready, in progress or awaiting verification"),
-   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v2 after reading company/rules/v2"),
+   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v3 after reading company/rules/v2"),
    ok("a contribution starts", c1, "C-0001\n"),
    ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
    ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, blocked, deferred or waiting on dependencies\n"),
@@ -85,7 +87,10 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("the owner approves an experiment", so, "S-0001 is approved_for_experiment\n"),
    ok("a challenge becomes a work item", ch, "W-0003\n"),
    t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
-   t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 20),
+   refused("models cannot change worker capacity", capbad, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
+   ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
+   t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
+   t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 21),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
    t.is_true("the dashboard escapes record text", contains(db.out, "AXIOM picks matrix algorithms itself") and not contains(db.out, "<script")),
    t.is_true("the stale session keeps its record", contains(file(cfg, "records/contributions/C-0002.txt"), "state: stale"))]

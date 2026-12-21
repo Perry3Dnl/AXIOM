@@ -78,8 +78,10 @@ reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reser
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
 views(st:St) : Seq[c.View] = [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- st.items]
+workerlimit(st:St) : N = c.digits(c.get(st.ctl, "max_workers"))
+workerlabel(st:St) : Seq[N] = workerlimit(st) == 0 ? true -> tb("auto (host resources)") | false -> c.num(workerlimit(st))
 gate(st:St) : c.Gate =
-  c.gate(paused(st), c.get(st.ctl, "pause_reason"), views(st), len(active(st)), c.digits(c.get(st.ctl, "max_workers")), available(st))
+  c.gate(paused(st), c.get(st.ctl, "pause_reason"), views(st), len(active(st)), (workerlimit(st) == 0 ? true -> len(active(st)) + len(st.items) + 1 | false -> workerlimit(st)), available(st))
 # Spending is reconciled against the budget when a contribution ends.
 spend(cfg:Cfg, st:St, spent:N) =
   >File[path(cfg, "control.txt")] txt(c.render(c.setf(st.ctl, "budget_left", c.num(c.digits(c.get(st.ctl, "budget_left")) - spent))))
@@ -154,7 +156,7 @@ overview(cfg:Cfg) =
   os = loadall(cfg, objectives());
   say(tb("rules: ") ++ rulesnow(cfg) ++ tb(" (company/rules/") ++ rulesnow(cfg) ++ tb("; read them before choosing work)")) ;
   say(tb("company: ") ++ (paused(st) ? true -> tb("PAUSED: ") ++ c.get(st.ctl, "pause_reason") | false -> tb("running")) ++
-      tb(", workers active ") ++ c.num(len(active(st))) ++ tb(" of ") ++ c.get(st.ctl, "max_workers") ++
+      tb(", workers active ") ++ c.num(len(active(st))) ++ tb(" of ") ++ workerlabel(st) ++
       tb(", budget available ") ++ c.num(available(st)) ++ tb(" of ") ++ c.get(st.ctl, "budget_left") ++ [32] ++ c.get(st.ctl, "budget_unit"));
   say(tb("launch gate: ") ++ (g.launch ? true -> tb("yes, ") | false -> tb("no, ")) ++ g.why);
   say(tb("\nopen objectives:"));
@@ -384,6 +386,14 @@ cmd_budget(cfg:Cfg) =
    record(cfg, tb("budget"), tb("company"), one(cfg, "left"));
    say(tb("budget_left: ") ++ one(cfg, "left")))
 
+# capacity --max=N: zero selects automatic host-resource capacity; positive values impose an owner ceiling.
+cmd_capacity(cfg:Cfg) =
+  why = reasons([needowner(cfg), chk(alldigits(one(cfg, "max")), "--max= is a whole number; zero means automatic")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (>File[path(cfg, "control.txt")] txt(c.render(c.setf(control(cfg), "max_workers", one(cfg, "max"))));
+   record(cfg, tb("capacity"), tb("company"), one(cfg, "max"));
+   say(tb("max_workers: ") ++ one(cfg, "max")))
+
 # suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]
 cmd_suggest(cfg:Cfg) =
   why = reasons([needby(cfg), chk(len(one(cfg, "title")) > 0, "--title="), chk(len(one(cfg, "problem")) > 0, "--problem= (the problem or opportunity)"),
@@ -472,12 +482,14 @@ cmd_dashboard(cfg:Cfg) =
       "</style></head><body><h1>EXONOMS company</h1>") ++
     el("div", "bar",
        el("div", "", ht("<b>") ++ (paused(st) ? true -> ht("PAUSED</b>: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> ht("Running</b>")) ++
-                     ht(" · rules ") ++ esc(rulesnow(cfg)) ++ ht(" · workers ") ++ c.num(len(active(st))) ++ ht(" of ") ++ esc(c.get(st.ctl, "max_workers")) ++
+                     ht(" · rules ") ++ esc(rulesnow(cfg)) ++ ht(" · workers ") ++ c.num(len(active(st))) ++ ht(" of ") ++ esc(workerlabel(st)) ++
                      ht(" · budget left ") ++ esc(c.get(st.ctl, "budget_left")) ++ ht(" (") ++ c.num(available(st)) ++ ht(" not reserved) ") ++ esc(c.get(st.ctl, "budget_unit")) ++
                      ht(" · spent so far ") ++ c.num(spent(st)) ++ ht(" · updated ") ++ esc(cfg.now)) ++
        el("div", "", ht("Launch gate: <b>") ++ ht(g.launch ? true -> "yes" | false -> "no") ++ ht("</b>, ") ++ esc(g.why)) ++
        (paused(st) ? true -> form("resume", [], [], "Resume") | false -> form("pause", [], field("reason", "reason"), "Pause the company")) ++
-       form("budget", [], field("left", "budget left"), "Set budget")) ++
+       form("budget", [], field("left", "budget left"), "Set budget") ++
+       form("capacity", [], field("max", "worker ceiling (0 = automatic)"), "Set worker ceiling") ++
+       form("run", [], [], "Check and run now")) ++
     el("h2", "", ht("New objective")) ++
     form("objective", [], field("title", "title") ++ area("outcome", "outcome, in your words") ++ area("accept", "what shows it is done (optional)") ++ area("constraint", "constraints (optional)"), "Create objective") ++
     el("h2", "", ht("Objectives")) ++ [x | o <- os, x <- dashobj(st, o)] ++
@@ -508,7 +520,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
   "  defer W- --reason=   reopen W-   withdraw W-|O- --reason=   close O- --evidence=\n" ++
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
-  "  pause --reason= | resume | budget --left=N   owner only\n" ++
+  "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
   "  reply S- --text=    decide S- --state= [--note=]    history [--last=N]    dashboard (HTML)\n"
 
@@ -518,7 +530,7 @@ dispatch(cfg:Cfg) =
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
-    | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
+    | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
     | "rules" -> cmd_rules(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
 
