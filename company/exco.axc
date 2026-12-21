@@ -290,10 +290,13 @@ cmd_verify(cfg:Cfg) =
   len(why) > 0 ? true -> refuse(why) | false ->
   (i = load(cfg, id);
    c.get(i, "state") != tb("awaiting_verification") ? true -> refuse([tb("the item is not awaiting verification")]) | false ->
+   (k = c.get(i, "verified_by");
+    author = (startsw(k, tb("C-")) and exists(cfg, k) ? true -> c.get(load(cfg, k), "by") | false -> ([] : Seq[N]));
+    author == cfg.who ? true -> refuse([tb("an independent check: ") ++ cfg.who ++ tb(" completed this work and cannot verify it")]) | false ->
    (save(cfg, (r == tb("pass") ? true -> c.setf(i, "state", tb("verified")) | false -> [f | f <- i, f.k != tb("state")]) ++
               [{k: tb("check"), v: cfg.now ++ [32] ++ cfg.who ++ [32] ++ r ++ tb(": ") ++ one(cfg, "evidence")}]);
     record(cfg, tb("verify"), id, r ++ tb(" ") ++ one(cfg, "evidence"));
-    say(id ++ (r == tb("pass") ? true -> tb(" is verified") | false -> tb(" is open again: the check failed")))))
+    say(id ++ (r == tb("pass") ? true -> tb(" is verified") | false -> tb(" is open again: the check failed"))))))
 
 # challenge W-.. --claim= --alternative= --measure= [--cost=N]: disagreement becomes work (design section 10).
 cmd_challenge(cfg:Cfg) =

@@ -29,7 +29,7 @@ GitHub Actions (the website repository's `company` workflow).
 ## Build and test
 
     sh tools/test/build.sh        # axs1 and the AXIOM test runner
-    sh company/build.sh           # company/build/exco, then 36 module checks and 40 work-loop checks
+    sh company/build.sh           # company/build/exco, then 36 module checks and 41 work-loop checks
 
 On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 executables.
 
@@ -49,7 +49,7 @@ The steps and their rules are in [rules/v2/work-loop.md](rules/v2/work-loop.md).
 - **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
   withdrawn) follows from the record, its dependencies and the active contributions.
 - **Completion** is refused unless every acceptance condition of the item has evidence and a
-  process reflection is given. `--needs-check` asks for an independent `verify`.
+  process reflection is given. `--needs-check` asks for an independent `verify`, which the author of the work cannot do.
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
   another worker, but it is never hidden either: parallel contributions are allowed and shown.

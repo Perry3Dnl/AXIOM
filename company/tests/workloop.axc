@@ -43,6 +43,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v2"]);
   half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
   full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
+  self = x(cfg, ["verify", "W-0002", "--by=claude", "--result=pass", "--evidence=my own table"]);
   vf = x(cfg, ["verify", "W-0002", "--by=gpt", "--result=pass", "--evidence=re-ran the table"]);
   cl2 = x(cfg, ["close", "O-0001", "--by=owner", "--evidence=automatic selection shown"]);
   s1 = x(cfg, ["suggest", "--by=claude", "--title=Compact summaries", "--problem=history reads cost context", "--approach=summaries linked to evidence"]);
@@ -76,6 +77,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("restart after unblock", c4, "C-0004\n"),
    refused("evidence for every condition", half, "no evidence for acceptance condition 1 of W-0002 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
    ok("an uncertain completion asks for a check", full, "W-0002 awaits verification\n"),
+   refused("the author cannot verify its own work", self, "an independent check: claude completed this work and cannot verify it"),
    ok("an independent check passes", vf, "W-0002 is verified\n"),
    ok("the objective closes", cl2, "O-0001 is complete\n"),
    ok("a suggestion", s1, "S-0001\n"),
