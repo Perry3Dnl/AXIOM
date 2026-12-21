@@ -23,7 +23,7 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # falling tree does (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
-Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I}
+Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I}
 Src = {x:I, y:I, z:I, r:I}
 # Where the lights are, for the shadow lists: stove, window, the sun's reach (a vector, 0 at night)
 # and the room's box [x0, x1, y0, y1, z0, z1].
@@ -35,7 +35,9 @@ SF = {d:I, cz:I, pz:I, qz:I, cu:I, pu:I, qu:I, cv:I, pv:I, qv:I, ox:I, oy:I, oz:
 # 3 glowing (no strokes: window light, fire, paper you can read), 4 foliage (hatched; its shadow
 # lets light through in flecks), 5 hatched but casts no shadow and takes none (far scenery),
 # 6 glass (transparent: what lies behind shows through, with a faint tint and a few glints; casts
-# no shadow, so the sun shines through it).
+# no shadow, so the sun shines through it), 7 bare branches (a see-through net of ink twigs over
+# the shape, no outline; its shadow lets most of the light through), 8 bare branches that cast no
+# shadow (far scenery, as 5 is to 0).
 
 # ------------------------------------------------------------------------------ faces of boxes
 # A face: world origin, unit axes U and V (times 1024), normal N (times 1024), size in mm.
@@ -70,17 +72,20 @@ axes(b:Box) =
   tl == 0 ? true -> [ex, ey, ez] | false -> (
     tc = m.cos(tl) // 16; ts = m.sin(tl) // 16;
     [[(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2], [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2], ez])
-# All six faces of a box, the camera aside.
+# All six faces of a box, the camera aside. A box with ink -1 has no ink edges at all, so boxes
+# laid side by side read as one surface (the snow on the ground); ink -2 has none either, but a
+# soft shaded rim instead (ed 5: snow on things).
 box_faces6(b:Box, e:I, hull:I) =
   c = [b.x, b.y, b.z];
   xs = axes(b); ex = xs[0]; ey = xs[1]; ez = xs[2];
   hx = b.hx + e; hy = b.hy + e; hz = b.hz + e;
-  all = [face(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull),
-         face(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull),
-         face(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull),
-         face(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull),
-         face(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull),
-         face(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull)];
+  ne = [] : Seq[I]; ed = b.ink == 0 - 1 ? true -> 2 | false -> (b.ink < 0 - 1 ? true -> 5 | false -> 0);
+  all = [facep(corner(c, ex, hx, ez, hz, ey, hy), ez, ey, ex, 2 * hz, 2 * hy, b.mat, 0, hull, ne, ed),
+         facep(corner(c, neg(ex), hx, ez, hz, ey, hy), ez, ey, neg(ex), 2 * hz, 2 * hy, b.mat, 0, hull, ne, ed),
+         facep(corner(c, ey, hy, ex, hx, ez, hz), ex, ez, ey, 2 * hx, 2 * hz, b.mat, 1365, hull, ne, ed),
+         facep(corner(c, neg(ey), hy, ex, hx, ez, hz), ex, ez, neg(ey), 2 * hx, 2 * hz, b.mat, 1365, hull, ne, ed),
+         facep(corner(c, ez, hz, ex, hx, ey, hy), ex, ey, ez, 2 * hx, 2 * hy, b.mat, 683, hull, ne, ed),
+         facep(corner(c, neg(ez), hz, ex, hx, ey, hy), ex, ey, neg(ez), 2 * hx, 2 * hy, b.mat, 683, hull, ne, ed)];
   all
 # A round box: its curved side as a prism of 12 faces a turn (6 for a half, 3 for a quarter), the
 # flat faces a split piece has, and its two ends as polygons. Side faces ink only their ends, so
@@ -260,7 +265,7 @@ spans(ps, w:I, ty:I, th:I) =
      xl <- [fold(hits[0], hits, (q, x) -> m.imin(q, x))], xr <- [fold(hits[0], hits, (q, x) -> m.imax(q, x))]]
 # Pass 1: keep the nearest face per pixel. A ghost face only takes every other pixel (see-through).
 raster(sp, sf:SF, id:I, w:I, zb:I) =
-  ghost = sf.kind == 2; pane = sf.kind == 6;
+  ghost = sf.kind == 2; pane = sf.kind == 6; bare = sf.kind >= 7;
   sd = sf.d ? 0 -> 1 | dd -> dd;
   cz = sf.cz; pz = sf.pz; qz = sf.qz;
   fold(0, sp, (acc, r) -> (
@@ -269,7 +274,7 @@ raster(sp, sf:SF, id:I, w:I, zb:I) =
     row = zb + r.y * w;
     fold(acc, r.x0..r.x1, (c, px) -> (
       # (on the CPU glass is drawn as a sparse screen of pixels; the card blends it)
-      skip = (ghost and not even(px + r.y)) or (pane and (px + 2 * r.y) % 4 != 0);
+      skip = (ghost and not even(px + r.y)) or (pane and (px + 2 * r.y) % 4 != 0) or (bare and (px + 3 * r.y) % 5 != 0);
       skip ? true -> c | false -> (
         word = (rowz + pz * (4 * px + 2)) // sd * 4096 + id;
         word > native_load(row + px) ? true -> (s = native_store(row + px, word); c + 1) | false -> c
@@ -465,6 +470,8 @@ shade_face(tb:I, sp:Seq[{y:I, x0:I, x1:I}], sf:SF, id:I, mats:Seq[Mat], light:Li
     1 -> walk_flat(sp, id, w, zb, 4281608744, sc) |
     2 -> walk_flat(sp, id, w, zb, 4294375162, sc) |
     6 -> walk_flat(sp, id, w, zb, 4293978852, sc) |
+    7 -> walk_flat(sp, id, w, zb, 4281349182, sc) |
+    8 -> walk_flat(sp, id, w, zb, 4281349182, sc) |
     3 -> walk_glow(tb, sp, sf, id, mt, close, w, zb, sc) |
     _ -> (len(close) < 1 ? true -> walk_gray(tb, sp, sf, id, mt, light, w, zb, fk, cf, sc) | false -> walk_colour(tb, sp, sf, id, mt, light, close, w, zb, fk, cf, sc))
 
@@ -500,7 +507,7 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
   zt = zb - ty * w;
   cleared = fold(0, 0..w * th - 1, (a, i) -> native_store(zb + i, 0));
   ff = cam.f * 4; vc = vcam(cam);
-  faces = [f | b <- boxes, f <- box_faces(b, cam, 0, 0)] ++ [f | b <- boxes, b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
+  faces = [f | b <- boxes, f <- box_faces(b, cam, 0, 0)] ++ [f | b <- boxes, b.ink > 0, mats[b.mat as N].kind < 7, f <- box_faces(b, cam, b.ink, 1)];
   none = [] : Seq[{sp:Seq[{y:I, x0:I, x1:I}], sf:SF}];
   drawn = fold({fs: none, n: 0}, faces, (s, f) -> (
     pr = prepare(f, vc, w, h, ff, mats, light);
@@ -539,15 +546,16 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 #            record's word + 262144 * the tile.
 #   then     box lists, 60000 words in all: per tile of every face of every box the shadow boxes
 #            that can matter to it, as box + 256 (can block the stove) + 512 (can block the window)
-#            + 1024 (close enough to darken its corners) + 2048 (can block the sun). The CPU finds
+#            + 1024 (close enough to darken its corners); 2048 (the sun) is unused now that the sun's shadows come from the map. The CPU finds
 #            them with bounding boxes, so a pixel tests a handful of boxes instead of all of them.
 #            Indoor faces get the stove and the window, outdoor faces the sun. They hang only on the
-#            boxes and the lights' places, not on the camera, so they are kept from frame to frame and
+#            boxes and the lamps' places, not on the camera or the sun, so they are kept from frame to frame and
 #            found again only when those change: word 0 their key + 1, 1 the first free word,
 #            2.. per box and face (6 for a box, more for a round one) the face's tile table at, which holds the tiles across
 #            and down (1 x 1 when no box can shade the face), then per tile the list's word and length.
 #   then     the sun's shadow map (sun_map): a 16-word head, then map_n() x map_n() texels, each the
-#            depth towards the sun of the nearest thing between it and the sun (see sun_map).
+#            depth towards the sun of the nearest thing between it and the sun (see sun_map), then
+#            its key + 1 (the box lists' key with the sun mixed in).
 #   then     undo_words() words for moving boxes (move_stamp): their key + 1, the texel rows and
 #            columns they drew over, from word 8 the map's words there as they were.
 #   then     the scene (INTERFACE.md): faces, buffer words used, background, then per face its
@@ -559,7 +567,7 @@ gpu_lists() = 40000
 # The sun's shadow map: map_n() x map_n() texels after the box lists, three to a word (10 bits
 # each), and a 16-word head.
 map_n() = 320
-map_words() = 16 + (map_n() * map_n() + 2) // 3
+map_words() = 17 + (map_n() * map_n() + 2) // 3
 gpu_list_max() = 96
 # Words after the map that keep what moving boxes drew over, so the next frame can put it back.
 undo_words() = 4000
@@ -575,7 +583,7 @@ wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i
 # big ones (walls, trunks) only cast the sun's shadows outdoors.
 # What the sun's shadow map holds: the casters, and far scenery too (which casts but takes none).
 map_caster(b:Box, mats:Seq[Mat]) = caster(b, mats) or (mats[b.mat as N].kind == 5 and b.hx <= 5000 and b.hy <= 8000 and b.hz <= 5000)
-caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4) and tilt(b) == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
+caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4 or mats[b.mat as N].kind == 7) and tilt(b) == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
 small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
 # How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
 sun_reach() = 10
@@ -601,7 +609,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   bx = sa + 48; fr0 = bx + 10 * gpu_boxes(); l0 = fr0 + 40 * gpu_faces(); m0 = l0 + gpu_lists(); sc0 = m0 + map_words() + undo_words();
   sv = light.sun > 0 ? true -> [light.sx * sun_reach(), light.sy * sun_reach(), light.sz * sun_reach()] | false -> [0, 0, 0];
   p = wrs(sa, [tb, fk, m.imax(cam.f * aw // w, 1), light.ambient, light.px, light.py, light.pz, light.pw, win.x, win.y, win.z, win.r, len(srcs)] ++
-              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0]);
+              [x | s <- srcs, x <- [s.x, s.y, s.z, s.r]] ++ [0 | j <- 1..16 - 4 * len(srcs)] ++ [nb, bx] ++ room ++ sv ++ [m0, light.snow, cam.x, cam.y, cam.z, light.leaves, light.leaves_in]);
   q = fold(0, 0..nb - 1, (a, j) -> (b = boxes[casters[j as N] as N];
         wrs(bx + 10 * j, [b.x, b.y, b.z, b.hx, b.hy, b.hz, m.cos(b.yaw) // 16, m.sin(b.yaw) // 16, b.round, mats[b.mat as N].kind])));
   ff = cam.f * 4; vc = vcam(cam);
@@ -610,18 +618,26 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   stove = [light.px, light.py, light.pz]; wl = [win.x, win.y, win.z];
   own = [findc(casters, k, nb) | k <- 0..len(boxes) - 1];
   fbase = face_bases(boxes);
-  key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ sv ++ room, (hk, x) -> mixk(hk, x));
+  # the box lists hang on the boxes and the lamps, not on the sun: when only the sun moves (every
+  # action spends minutes) the map is drawn again and the lists are kept
+  key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ room, (hk, x) -> mixk(hk, x));
+  lkey = fold(1, stove ++ wl ++ room, (hk, x) -> mixk(hk, x));
   fresh = native_load(l0) != key + 1;
-  lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
-  smap = fresh ? true -> sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light) | false -> 0;
-  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, fresh);
+  lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, lkey, boxes, casters, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
+  mkey = fold(key, sv ++ [light.sx, light.sy, light.sz, light.sun > 0 ? true -> 1 | false -> 0], (hk, x) -> mixk(hk, x));
+  mk_at = m0 + map_words() - 1;
+  mfresh = fresh or native_load(mk_at) != mkey + 1;
+  mcs = mfresh ? true -> [b | b <- boxes, map_caster(b, mats)] | false -> [];
+  mpart = mfresh ? true -> (native_load(mk_at) > 0 ? true -> map_update(m0, mcs, mats, light) | false -> false) | false -> false;
+  smap = mfresh ? true -> (sm = mpart ? true -> 0 | false -> (whole = sun_map(m0, mcs, mats, light); map_keep(m0, mcs, mats)); native_store(mk_at, mkey + 1)) | false -> 0;
+  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, mfresh);
   nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
   pbox = sbox([project(q, w, h, ff) | k <- 0..len(portal) // 5 - 1, pq <- [portal_quad(vc, portal, 5 * k)], q <- clipall(pq, ff, w * 2 + 64, h * 2 + 64)]);
   vis = [in_view(vc, b, ff, gw, gh) and through(vc, b, cam_in, room, pbox, w, h, ff) | b <- allb];
   faces = [{f: fs[j as N], k: k, j: j} | k <- 0..len(allb) - 1, vis[k as N], fs <- [all_faces(allb[k as N], 0, 0)], j <- 0..len(fs) - 1, facing(fs[j as N], cam)] ++
-          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(allb) - 1, vis[k as N], b <- [allb[k as N]], b.ink > 0, f <- box_faces(b, cam, b.ink, 1)];
+          [{f: f, k: 0 - 1, j: 0} | k <- 0..len(allb) - 1, vis[k as N], b <- [allb[k as N]], b.ink > 0, mats[b.mat as N].kind < 7, f <- box_faces(b, cam, b.ink, 1)];
   out = fold({n: 0, np: 0, la: sc0 + 3}, faces, (s, e) -> (
     pr = prepare(e.f, vc, w, h, ff, mats, light);
     out_f = outdoors(e.f, room);
@@ -639,12 +655,12 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
       r = wrs(fa, [sa, sf.kind, sf.mat, mt.tone, mt.r, mt.g, mt.b, m.clamp(light.ambient, 0, 1200), (sf.ny > 512 ? true -> 0 | false -> 1),
              sf.c0, sf.s0, sf.c1, sf.s1, sf.c2, sf.s2, sf.c3, sf.s3, sf.su, sf.sv,
              sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me, ta, nu * nw, sunlit, out_f ? true -> 0 | false -> 1, f.ed]);
-      t1 = fold({n: s.n + 1, np: s.np, la: s.la}, 0..nu * nw - 1, (t, i) -> (
-        u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
-        ps = nu * nw == 1 ? true -> pr.ps | false -> part(f, u0, u1, v0, v1, vc, w, h, ff);
+      # one polygon a face: the pixel finds its tile from u and v (tile_of)
+      t1 = fold({n: s.n + 1, np: s.np, la: s.la}, [0], (t, i) -> (
+        ps = pr.ps;
         nv = len(ps);
-        nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() and (cam_in != out_f or nu * nw == 1 or meets2(sbox(ps), pbox)) ? true -> (
-          h0 = native_store(t.la, fa + tile() * i); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind == 6 ? true -> 1024 | false -> 0));
+        nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() ? true -> (
+          h0 = native_store(t.la, fa); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind >= 6 ? true -> 1024 | false -> 0));
           v = fold(t.la + 2, ps, (at2, q) -> (iz = q.iz ? 0 -> 1 | z -> z;
                 a1 = native_store(at2, q.sx * 4); a2 = native_store(at2 + 1, q.sy * 4); a3 = native_store(at2 + 2, 67108864 // iz);
                 a4 = native_store(at2 + 3, q.uz // iz); a5 = native_store(at2 + 4, q.vz // iz); at2 + 5));
@@ -656,12 +672,18 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   sc0
 # ------------------------------------------------------------------------------ the sun's shadow map
 # Drawn from the sun as it stands and the boxes as they stand, again whenever either changes (with
-# the box lists, under the same key): nothing is baked. The map looks down the sun's rays onto a
+# its own key, the box lists' key with the sun mixed in): nothing is baked. The map looks down the sun's rays onto a
 # plane across them (axes e1, e2); each texel holds the depth towards the sun (mm along s) of the
 # side facing the sun of the nearest thing it sees, or nothing (-2^29). A point is in shadow when
 # something lies further towards the sun than the point itself. Head: n, a0, b0, step (mm), e1, e2,
 # s (1024ths), on (1 when the sun is up).
 sun_map(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
+  n = map_n();
+  hd = wrs(m0, map_frame(cs, light));
+  cl = fold(0, 0..(n * n + 2) // 3 - 1, (z, i) -> native_store(m0 + 16 + i, 0));
+  map_draw(m0, cs, mats, [0, n - 1, 0, n - 1])
+# The map's head for these casters and this sun: n, a0, b0, step, e1, e2, s, on, d0, ds.
+map_frame(cs:Seq[Box], light:Light) =
   n = map_n();
   sx = light.sx; sy = light.sy; sz = light.sz;
   hl = m.sqrt_floor(sx * sx + sz * sz);
@@ -677,26 +699,78 @@ sun_map(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
   step = m.imax(a1 - a0, b1 - b0) // n + 1;
   ds = (d1 - d0) // 1020 + 1;
   on = light.sun > 0 and sy > 0 and len(cs) > 0;
-  hd = wrs(m0, [n, a0, b0, step] ++ e1 ++ e2 ++ sv ++ [on ? true -> 1 | false -> 0, d0, ds]);
-  cl = fold(0, 0..(n * n + 2) // 3 - 1, (z, i) -> native_store(m0 + 16 + i, 0));
-  on ? true -> fold(0, 0..len(cs) - 1, (acc, k) -> acc + map_box(m0 + 16, n, a0, b0, step, d0, ds, e1, e2, sv, cs[k as N], mats[cs[k as N].mat as N].kind == 4, k)) | false -> 0
+  [n, a0, b0, step] ++ e1 ++ e2 ++ sv ++ [on ? true -> 1 | false -> 0, d0, ds]
+# Draws the casters into the map within the texels clip [i0, i1, j0, j1] (the map's head is written).
+map_draw(m0:I, cs:Seq[Box], mats:Seq[Mat], clip:Seq[I]) =
+  n = native_load(m0); a0 = native_load(m0 + 1); b0 = native_load(m0 + 2); step = native_load(m0 + 3);
+  e1 = [native_load(m0 + 4), native_load(m0 + 5), native_load(m0 + 6)];
+  e2 = [native_load(m0 + 7), native_load(m0 + 8), native_load(m0 + 9)];
+  sv = [native_load(m0 + 10), native_load(m0 + 11), native_load(m0 + 12)];
+  native_load(m0 + 13) == 1 ? true -> fold(0, cs, (acc, b) -> acc + map_box(m0 + 16, n, a0, b0, step, native_load(m0 + 14), native_load(m0 + 15), e1, e2, sv, b, open_of(mats[b.mat as N].kind), clip)) | false -> 0
+# Where a box's leaves let light through in the map: 0..6 from its place.
+map_seed(b:Box) = ((b.x // 7 + b.z // 11 + b.y // 13) % 7 + 7) % 7
+# The map again only where something changed, when the sun and the map's frame are the same: the
+# casters that came, went or moved (found by their identities, kept after the undo words with the
+# texels each covered); their texels are cleared and every caster over them is drawn again there.
+# Moving boxes are taken out of the map first and stamped again after. Answers false when the whole
+# map has to be drawn (another sun, another frame, or more than 60 changes).
+map_ids() = 1536
+# After a whole map: the casters' identities and texels, for map_update next time.
+map_keep(m0:I, cs:Seq[Box], mats:Seq[Mat]) =
+  n = map_n(); it = m0 + map_words() + undo_words() - map_ids();
+  fa1 = native_load(m0 + 1); fb0 = native_load(m0 + 2); stp = native_load(m0 + 3);
+  e1 = [native_load(m0 + 4), native_load(m0 + 5), native_load(m0 + 6)]; e2 = [native_load(m0 + 7), native_load(m0 + 8), native_load(m0 + 9)];
+  2 + 2 * len(cs) <= map_ids() ? true -> wrs(it, [7777, len(cs)] ++ [x | b <- cs, x <- [mixk(box_id(b), mats[b.mat as N].kind), pack_rect(tex_box(n, fa1, fb0, stp, e1, e2, b))]]) | false -> native_store(it, 0)
+map_update(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
+  n = map_n();
+  u0 = m0 + map_words(); it = u0 + undo_words() - map_ids();
+  fr = map_frame(cs, light);
+  same = fold(true, 0..15, (h, i) -> h and native_load(m0 + i) == fr[i as N]);
+  ids = [mixk(box_id(b), mats[b.mat as N].kind) | b <- cs];
+  rects = [tex_box(n, fr[1], fr[2], fr[3], [fr[4], fr[5], fr[6]], [fr[7], fr[8], fr[9]], b) | b <- cs];
+  nco = native_load(it + 1);
+  valid = same and native_load(it) == 7777 and nco >= 0 and 2 + 2 * nco <= map_ids();
+  oc = valid ? true -> [native_load(it + 2 + 2 * o) | o <- 0..nco - 1] | false -> [];
+  cm = match_ids(ids, oc);
+  gone = [unpack_rect(native_load(it + 3 + 2 * o)) | o <- 0..nco - 1, len([1 | c <- cm, c == o]) < 1];
+  came = [rects[k as N] | k <- 0..len(cs) - 1, cm[k as N] < 0];
+  dirty = [r | r <- gone ++ came, r[0] <= r[1], r[2] <= r[3]];
+  ok = valid and len(gone) + len(came) <= 60;
+  done = ok ? true -> (
+    # moving boxes out first (their words put back), so the next stamp starts from still boxes
+    back = native_load(u0) > 0 and native_load(u0 + 1) <= native_load(u0 + 2) ? true -> map_rows(m0, u0, false) | false -> 0;
+    z = native_store(u0, 0);
+    fold(0, dirty, (acc, r) -> (
+      cl = fold(0, r[2]..r[3], (q, j) -> fold(q, r[0]..r[1], (q2, i) -> (t = j * n + i; wa = m0 + 16 + t // 3; sh = (t % 3) ? 0 -> 1 | 1 -> 1024 | _ -> 1048576;
+             w = native_load(wa); native_store(wa, w - w // sh % 1024 * sh))));
+      acc + map_draw(m0, [cs[k as N] | k <- 0..len(cs) - 1, rk <- [rects[k as N]], rk[0] <= r[1], r[0] <= rk[1], rk[2] <= r[3], r[2] <= rk[3]], mats, r)))) | false -> 0;
+  keep = 2 + 2 * len(cs) <= map_ids() ? true -> wrs(it, [7777, len(cs)] ++ [x | k <- 0..len(cs) - 1, x <- [ids[k as N], pack_rect(rects[k as N])]]) | false -> native_store(it, 0);
+  ok
+pack_rect(r:Seq[I]) = r[0] + 1 + 1024 * (r[1] + 1) + 1048576 * (r[2] + 1) + 1073741824 * (r[3] + 1)
+unpack_rect(p:I) = [p % 1024 - 1, p // 1024 % 1024 - 1, p // 1048576 % 1024 - 1, p // 1073741824 - 1]
 # Draws one box (or round box) into the map: every texel its shadow can cover. A texel keeps the
 # depth nearest the sun, in steps of ds from d0, as 1..1023 (0: nothing), three to a word.
-map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[I], b:Box, leafy:B, k:I) =
+map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[I], b:Box, opn:I, clip:Seq[I]) =
   bb = box_aabb(b);
   cn = [[x, y, z] | x <- [bb[0], bb[1]], y <- [bb[2], bb[3]], z <- [bb[4], bb[5]]];
   aa = [(dot3(c, e1) // 1024 - a0) // step | c <- cn]; bq = [(dot3(c, e2) // 1024 - b0) // step | c <- cn];
-  i0 = m.imax(0, fold(n, aa, (q, v) -> m.imin(q, v))); i1 = m.imin(n - 1, fold(0 - 1, aa, (q, v) -> m.imax(q, v)));
-  j0 = m.imax(0, fold(n, bq, (q, v) -> m.imin(q, v))); j1 = m.imin(n - 1, fold(0 - 1, bq, (q, v) -> m.imax(q, v)));
+  i0 = m.imax(clip[0], fold(n, aa, (q, v) -> m.imin(q, v))); i1 = m.imin(clip[1], fold(0 - 1, aa, (q, v) -> m.imax(q, v)));
+  j0 = m.imax(clip[2], fold(n, bq, (q, v) -> m.imin(q, v))); j1 = m.imin(clip[3], fold(0 - 1, bq, (q, v) -> m.imax(q, v)));
+  k = map_seed(b);
   xs = axes(b);
   vx = dot3(sv, xs[0]) // 1024; vy = dot3(sv, xs[1]) // 1024; vz = dot3(sv, xs[2]) // 1024;
   wi = i1 - i0 + 1;
+  # (per texel only whole numbers, no lists)
+  x0 = xs[0][0]; x1 = xs[0][1]; x2 = xs[0][2]; y0 = xs[1][0]; y1 = xs[1][1]; y2 = xs[1][2]; z0 = xs[2][0]; z1 = xs[2][1]; z2 = xs[2][2];
+  f0 = e1[0]; f1 = e1[1]; f2 = e1[2]; g0 = e2[0]; g1 = e2[1]; g2 = e2[2];
   fold(0, 0..m.imax(0, wi * (j1 - j0 + 1)) - 1, (acc, q) -> (
     i = i0 + q % wi; j = j0 + q // wi;
     ca = a0 + i * step + step // 2; cb = b0 + j * step + step // 2;
-    dd = [(ca * e1[0] + cb * e2[0]) // 1024 - b.x, (ca * e1[1] + cb * e2[1]) // 1024 - b.y, (ca * e1[2] + cb * e2[2]) // 1024 - b.z];
-    occ = map_hit(dot3(dd, xs[0]) // 1024, dot3(dd, xs[1]) // 1024, dot3(dd, xs[2]) // 1024, vx, vy, vz, b);
-    hole = leafy and (i * 7 + j * 13 + k * 5) % 7 >= 5;
+    dx0 = (ca * f0 + cb * g0) // 1024 - b.x; dx1 = (ca * f1 + cb * g1) // 1024 - b.y; dx2 = (ca * f2 + cb * g2) // 1024 - b.z;
+    occ = map_hit((dx0 * x0 + dx1 * x1 + dx2 * x2) // 1024, (dx0 * y0 + dx1 * y1 + dx2 * y2) // 1024, (dx0 * z0 + dx1 * z1 + dx2 * z2) // 1024, vx, vy, vz, b);
+    # foliage lets light through 2 texels in 7, bare branches 5 in 7 (where, set by the box's place,
+    # so a box keeps its pattern whatever comes and goes around it)
+    hole = (i * 7 + j * 13 + k * 5) % 7 + opn >= 7;
     # the ray's t is its depth less the texel's own (the plane through the origin has depth 0)
     code = m.clamp((occ - d0) // ds + 1, 1, 1023);
     t = j * n + i; wa = t0 + t // 3; sh = (t % 3) ? 0 -> 1 | 1 -> 1024 | _ -> 1048576;
@@ -720,12 +794,12 @@ move_stamp(m0:I, mv:Seq[Box], mats:Seq[Mat], fresh:B) =
     i0 = fold(n, rs, (q, r) -> m.imin(q, r[0])); i1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[1]));
     j0 = fold(n, rs, (q, r) -> m.imin(q, r[2])); j1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[3]));
     nw = (j1 - j0 + 1) * ((i1 - i0) // 3 + 2);
-    ok = native_load(m0 + 13) == 1 and len(mv) > 0 and i0 <= i1 and j0 <= j1 and nw <= undo_words() - 8;
+    ok = native_load(m0 + 13) == 1 and len(mv) > 0 and i0 <= i1 and j0 <= j1 and nw <= undo_words() - map_ids() - 8;
     hd = wrs(u0, [mk + 1, ok ? true -> j0 | false -> 0, ok ? true -> j1 | false -> 0 - 1, i0, i1]);
     ok ? true -> (
       kept = map_rows(m0, u0, true);
       fold(0, 0..len(mv) - 1, (acc, k) -> acc + map_box(m0 + 16, n, a0, b0, step, native_load(m0 + 14), native_load(m0 + 15), e1, e2, sv,
-                                                       mv[k as N], mats[mv[k as N].mat as N].kind == 4, 100 + k))) | false -> 0)
+                                                       mv[k as N], open_of(mats[mv[k as N].mat as N].kind), [0, n - 1, 0, n - 1]))) | false -> 0)
 # Keeps (keep) or puts back the map's words in the rows and columns move_stamp's head at u0 names.
 map_rows(m0:I, u0:I, keep:B) =
   n = native_load(m0); j0 = native_load(u0 + 1); j1 = native_load(u0 + 2); i0 = native_load(u0 + 3); i1 = native_load(u0 + 4);
@@ -747,25 +821,30 @@ tex_box(n:I, a0:I, b0:I, step:I, e1:Seq[I], e2:Seq[I], b:Box) =
 map_hit(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, b:Box) =
   none = 0 - 536870912;
   shape(b) == 0 ? true -> (
-    sa = slab(lx, vx, b.hx); sb = slab(ly, vy, b.hy); sc = slab(lz, vz, b.hz);
-    lo = m.imax(sa[0], m.imax(sb[0], sc[0])); hi = m.imin(sa[1], m.imin(sb[1], sc[1]));
+    lo = m.imax(slab_lo(lx, vx, b.hx), m.imax(slab_lo(ly, vy, b.hy), slab_lo(lz, vz, b.hz)));
+    hi = m.imin(slab_hi(lx, vx, b.hx), m.imin(slab_hi(ly, vy, b.hy), slab_hi(lz, vz, b.hz)));
     lo <= hi ? true -> hi | false -> none) | false -> (
     lying = shape(b) // 8 % 2 == 1;
     la = lying ? true -> lx | false -> ly; va = lying ? true -> vx | false -> vy; ha = lying ? true -> b.hx | false -> b.hy;
     # (an oval section, as squashed branches have, is made round by stretching across it)
     rb = lying ? true -> b.hy | false -> b.hx; r = b.hz;
     lb = (lying ? true -> ly | false -> lx) * r // rb; vb = (lying ? true -> vy | false -> vx) * r // rb;
-    sl = slab(la, va, ha);
+    s0 = slab_lo(la, va, ha); s1 = slab_hi(la, va, ha);
     dd = vb * vb + vz * vz;
-    tc = m.clamp(dd < 1 ? true -> sl[0] | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, sl[0], sl[1]);
+    tc = m.clamp(dd < 1 ? true -> s0 | false -> 0 - (lb * vb + lz * vz) * 1024 // dd, s0, s1);
     qa = la + va * tc // 1024; qb = lb + vb * tc // 1024; qc = lz + vz * tc // 1024;
     rr = r - r * m.clamp(shape(b) // 16, 0, 64) // 64 * m.clamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
-    sl[0] <= sl[1] and qb * qb + qc * qc <= rr * rr ? true -> m.imin(sl[1], tc + rr) | false -> none)
+    s0 <= s1 and qb * qb + qc * qc <= rr * rr ? true -> m.imin(s1, tc + rr) | false -> none)
 # The t range in which l + t v lies within -h..h (t in mm, v in 1024ths).
 slab(l:I, v:I, h:I) =
   v == 0 ? true -> (m.iabs(l) <= h ? true -> [0 - 536870912, 536870912] | false -> [1, 0]) | false -> (
     t1 = (0 - h - l) * 1024 // v; t2 = (h - l) * 1024 // v;
     [m.imin(t1, t2), m.imax(t1, t2)])
+# The two ends of slab's range, without making a list (the shadow map asks for them per texel).
+slab_lo(l:I, v:I, h:I) =
+  v == 0 ? true -> (m.iabs(l) <= h ? true -> 0 - 536870912 | false -> 1) | false -> m.imin((0 - h - l) * 1024 // v, (h - l) * 1024 // v)
+slab_hi(l:I, v:I, h:I) =
+  v == 0 ? true -> (m.iabs(l) <= h ? true -> 536870912 | false -> 0) | false -> m.imax((0 - h - l) * 1024 // v, (h - l) * 1024 // v)
 
 # The box lists' key: the boxes' places and sizes (with the casters and the lights' places mixed
 # in by the caller), as a whole number below 999999937.
@@ -773,32 +852,104 @@ gpu_key(boxes:Seq[Box]) = fold(1, boxes, (h, b) -> mixk(mixk(mixk(mixk(mixk(mixk
 mixk(h:I, v:I) = (h * 7919 + (v % 1000003 + 1000003) % 1000003) % 999999937
 # Finds the box lists of every tile of every face of every box into words c0 .. cend - 1 (see the
 # layout above); a list that no longer fits is left empty. Answers the first free word.
-cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
+#
+# Only where something changed: after the lists the cache keeps who was there (each box's identity,
+# its place and size, and its number of faces; each caster's identity and bounding box). A box that
+# is still there keeps its faces' lists from last time (with the casters' new numbers) unless a
+# caster that moved, came or went lies near the face, or between it and a lamp. When the lamps or
+# the room change, two casters are the same, or more than 60 casters changed (a new season), all
+# lists are found again. The lists come out the same as finding them all.
+cache_lists(c0:I, cend:I, key:I, lkey:I, boxes:Seq[Box], casters:Seq[I], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
   t0 = c0 + 2 + fbase[len(boxes) as N];
   need t0 <= cend !Range;
-  nxt = fold(t0, 0..len(boxes) - 1, (cur, k) -> (
-    fs = all_faces(boxes[k as N], 0, 0);
-    fold(cur, 0..len(fs) - 1, (a, j) -> (
-      f = fs[j as N];
-      ins = not outdoors(f, ls.room);
-      me = own[k as N];
-      cand = [e % 256 | e <- face_boxes(face_aabb(f, 0, f.su, 0, f.sv), f, bbs, smalls, [j | j <- 0..len(bbs) - 1, j != me], ls, ins, len(bbs))];
-      # a face that no box can shade needs no tiles
-      # nor does a polygon (a log's end), whose tiles would reach past it
-      whole = len(cand) < 1 or len(f.poly) > 0;
-      nu = whole ? true -> 1 | false -> tiles_u(f, ins); nw = whole ? true -> 1 | false -> tiles_v(f, ins);
-      room = a + 2 + 2 * nu * nw <= cend;
-      tw = native_store(c0 + 2 + fbase[k as N] + j, room ? true -> a | false -> 0);
-      room ? true -> fold(a + 2 + 2 * nu * nw, 0..nu * nw - 1, (b, i) -> (
-        u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
-        lst = len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max());
-        ln = m.imin(len(lst), cend - b);
-        lw = wrs(b, [lst[q as N] | q <- 0..ln - 1]);
-        e = wrs(a, [nu, nw]);
-        e2 = wrs(a + 2 + 2 * i, [b, ln]);
-        b + ln)) | false -> a))));
+  nb = len(bbs);
+  # only small boxes are ever listed; outdoors only those near a face, so they are put in strips
+  # 2 m wide along x by their middles, and a face looks only in the strips its reach can touch
+  pool = [j | j <- 0..nb - 1, smalls[j as N]];
+  mids = [(bbs[j as N][0] + bbs[j as N][1]) // 2 | j <- 0..nb - 1];
+  sx0 = fold(999999999, pool, (q, j) -> m.imin(q, mids[j as N]));
+  ns = m.imax(1, (fold(0 - 999999999, pool, (q, j) -> m.imax(q, mids[j as N])) - sx0) // 2000 + 1);
+  strips = [[j | j <- pool, (mids[j as N] - sx0) // 2000 == q] | q <- 0..ns - 1];
+  hw = fold(0, pool, (q, j) -> m.imax(q, (bbs[j as N][1] - bbs[j as N][0]) // 2)) + 330;
+  bh = [box_id(b) | b <- boxes];
+  ch = [bh[casters[j as N] as N] | j <- 0..nb - 1];
+  # what the cache held last time
+  idt = native_load(c0 + 1);
+  v0 = native_load(c0) > 0 and idt > t0 - 1 and idt + 4 <= cend;
+  v1 = v0 and native_load(idt) == 7777 and native_load(idt + 1) == lkey;
+  nbo = v1 ? true -> native_load(idt + 2) | false -> 0;
+  v2 = v1 and nbo >= 0 and idt + 4 + 2 * nbo <= cend;
+  cb = idt + 4 + 2 * nbo;
+  nco = v2 ? true -> native_load(cb - 1) | false -> 0;
+  v3 = v2 and nco >= 0 and nco <= 256 and cb + 7 * nco <= cend;
+  dups = v3 ? true -> len([1 | p <- 0..nb - 1, q <- p + 1..nb - 1, ch[p as N] == ch[q as N]]) | false -> 0;
+  ob = v3 ? true -> [native_load(idt + 3 + 2 * i) | i <- 0..nbo - 1] | false -> [];
+  onf = v3 ? true -> [native_load(idt + 4 + 2 * i) | i <- 0..nbo - 1] | false -> [];
+  ofb = fold([0], onf, (acc, n) -> acc ++ [acc[(len(acc) - 1) as N] + n]);
+  oc = v3 ? true -> [native_load(cb + 7 * o) | o <- 0..nco - 1] | false -> [];
+  cm = match_ids(ch, oc);
+  rm = [fold(0 - 1, 0..nb - 1, (q, j) -> q < 0 and cm[j as N] == o ? true -> j | false -> q) | o <- 0..nco - 1];
+  dirty = [[native_load(cb + 7 * o + 1 + t) | t <- 0..5] | o <- 0..nco - 1, rm[o as N] < 0] ++ [bbs[j as N] | j <- 0..nb - 1, cm[j as N] < 0];
+  use = v3 and dups == 0 and len(dirty) <= 60;
+  bm = use ? true -> match_ids(bh, ob) | false -> [0 - 1 | k <- 0..len(boxes) - 1];
+  # every face's tiles and lists, first all in memory (old lists are read before any is written over)
+  plan = [face_plan(c0, f, k, j, bm[k as N] >= 0 and j < onf[bm[k as N] as N] ? true -> native_load(c0 + 2 + ofb[bm[k as N] as N] + j) | false -> 0,
+                    rm, dirty, bbs, smalls, pool, strips, sx0, ns, hw, own[k as N], ls)
+          | k <- 0..len(boxes) - 1, fs <- [all_faces(boxes[k as N], 0, 0)], j <- 0..len(fs) - 1, f <- [fs[j as N]]];
+  nxt = fold(t0, 0..len(plan) - 1, (a, g) -> (
+    d = plan[g as N]; nu = d[0]; nw = d[1];
+    room = a + 2 + 2 * nu * nw <= cend;
+    tw = native_store(c0 + 2 + g, room ? true -> a | false -> 0);
+    room ? true -> (
+      e = wrs(a, [nu, nw]);
+      fold({b: a + 2 + 2 * nu * nw, p: 2}, 0..nu * nw - 1, (st, i) -> (
+        ln0 = d[st.p as N]; ln = m.imin(ln0, cend - st.b);
+        lw = wrs(st.b, [d[(st.p + 1 + q) as N] | q <- 0..ln - 1]);
+        e2 = wrs(a + 2 + 2 * i, [st.b, ln]);
+        {b: st.b + ln, p: st.p + 1 + ln0})).b) | false -> a));
+  # who is here now, for next time
+  size = 4 + 2 * len(boxes) + 7 * nb;
+  ids = nxt + size <= cend ? true -> wrs(nxt, [7777, lkey, len(boxes)] ++ [x | k <- 0..len(boxes) - 1, x <- [bh[k as N], nfaces(boxes[k as N])]] ++ [nb] ++
+                                              [x | j <- 0..nb - 1, x <- [ch[j as N]] ++ bbs[j as N]])
+         | false -> (nxt < cend ? true -> native_store(nxt, 0) | false -> 0);
   hd = wrs(c0, [key + 1, nxt]);
   nxt
+# A box's identity: its place, size, turn and shape.
+box_id(b:Box) = mixk(mixk(mixk(mixk(mixk(mixk(mixk(mixk(1, b.x), b.y), b.z), b.hx), b.hy), b.hz), b.yaw), b.round)
+# For each new identity, the old one it is (-1: new). Most stay in order, so the place one past the
+# last match is tried first.
+match_ids(nw:Seq[I], od:Seq[I]) =
+  no = len(od);
+  e0 = [0 - 1];
+  r = fold({out: e0, d: 0}, 0..len(nw) - 1, (st, k) -> (
+    g = k + st.d;
+    hit = g >= 0 and g < no and (g < 0 or g >= no ? true -> false | false -> od[g as N] == nw[k as N]);
+    i = hit ? true -> g | false -> fold(0 - 1, 0..no - 1, (q, t) -> q < 0 and od[t as N] == nw[k as N] ? true -> t | false -> q);
+    {out: st.out ++ [i], d: i >= 0 ? true -> i - k | false -> st.d}));
+  [r.out[(q + 1) as N] | q <- 0..len(nw) - 1]
+# One face's tiles and lists as [nu, nw, then per tile its length and entries]: last time's (old
+# table at ot, its casters renumbered by rm) when no changed caster is near, else found afresh.
+face_plan(c0:I, f, k:I, j:I, ot:I, rm:Seq[I], dirty:Seq[Seq[I]], bbs:Seq[Seq[I]], smalls:Seq[B], pool:Seq[I], strips:Seq[Seq[I]], sx0:I, ns:I, hw:I, me:I, ls:Lights) =
+  ins = not outdoors(f, ls.room);
+  fa = face_aabb(f, 0, f.su, 0, f.sv);
+  touched = fold(false, dirty, (h, dd) -> h or meets(fa, dd, 320) or (ins and (meets(reach(fa, ls.stove), dd, 0) or meets(reach(fa, ls.wl), dd, 0))));
+  ot > 0 and not touched ? true -> old_plan(ot, rm) | false -> (
+    q0 = m.clamp((fa[0] - hw - sx0) // 2000, 0, ns - 1); q1 = m.clamp((fa[1] + hw - sx0) // 2000, 0, ns - 1);
+    look = ins ? true -> [q | q <- pool, q != me] | false -> [q | s <- q0..q1, q <- strips[s as N], q != me];
+    cand = [e % 256 | e <- face_boxes(fa, f, bbs, smalls, look, ls, ins, len(bbs))];
+    # a face that no box can shade needs no tiles
+    # nor does a polygon (a log's end), whose tiles would reach past it
+    whole = len(cand) < 1 or len(f.poly) > 0;
+    nu = whole ? true -> 1 | false -> tiles_u(f, ins); nw = whole ? true -> 1 | false -> tiles_v(f, ins);
+    [nu, nw] ++ [x | i <- 0..nu * nw - 1,
+                     u0 <- [i % nu * f.su // nu], u1 <- [(i % nu + 1) * f.su // nu], v0 <- [i // nu * f.sv // nw], v1 <- [(i // nu + 1) * f.sv // nw],
+                     lst <- [len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max())],
+                     x <- [len(lst)] ++ lst])
+old_plan(ot:I, rm:Seq[I]) =
+  nu = native_load(ot); nw = native_load(ot + 1);
+  [nu, nw] ++ [x | i <- 0..nu * nw - 1, b <- [native_load(ot + 2 + 2 * i)], ln <- [native_load(ot + 3 + 2 * i)],
+                   lst <- [[r + e - e % 256 | q <- 0..ln - 1, e <- [native_load(b + q)], r <- [rm[(e % 256) as N]], r >= 0]],
+                   x <- [len(lst)] ++ lst]
 # Where each box's faces start in the per-face table (and, last, how many faces there are).
 face_bases(boxes:Seq[Box]) = fold([0], boxes, (acc, b) -> acc ++ [acc[(len(acc) - 1) as N] + nfaces(b)])
 portal_quad(vc:VCam, pt:Seq[I], b:I) =
@@ -850,17 +1001,16 @@ lit_side(f, p:Seq[I]) = (p[0] - f.ox) * f.nx + (p[1] - f.oy) * f.ny + (p[2] - f.
 # The shadow boxes that can matter to the part fb (a bounding box) of face f: between it and a light
 # the face looks at, or near it.
 face_boxes(fb:Seq[I], f, bbs:Seq[Seq[I]], smalls:Seq[B], cand:Seq[I], ls:Lights, ins:B, cap:I) =
-  none = [1, 0, 1, 0, 1, 0];
+  # (no light: a box no box meets, far out of the world)
+  none = [999999999, 999999999, 999999999, 999999999, 999999999, 999999999];
   ts = ins and lit_side(f, ls.stove) ? true -> reach(fb, ls.stove) | false -> none;
   tw = ins and lit_side(f, ls.wl) ? true -> reach(fb, ls.wl) | false -> none;
-  sv = ls.sv;
-  sunny = not ins and f.nx * sv[0] + f.ny * sv[1] + f.nz * sv[2] > 0;
-  # (the sun's shadows come from the shadow map now, not from the lists)
-  tsun = none;
-  all = [j + (sm and meets(ts, bb, 0) ? true -> 256 | false -> 0) + (sm and meets(tw, bb, 0) ? true -> 512 | false -> 0) +
-         (sm and meets(fb, bb, 320) ? true -> 1024 | false -> 0) + (meets(tsun, bb, 0) ? true -> 2048 | false -> 0)
-         | j <- cand, bb <- [bbs[j as N]], sm <- [smalls[j as N]]];
-  some = [e | e <- all, e >= 256];
+  # (the sun's shadows come from the shadow map now, not from the lists; only small boxes are
+  # listed.) One cheap test first: outdoors only boxes near the face count, so most boxes are
+  # passed over after a compare or two.
+  close = [j | j <- cand, smalls[j as N], bb <- [bbs[j as N]], meets(fb, bb, 320) or (ins and (meets(ts, bb, 0) or meets(tw, bb, 0)))];
+  some = [j + (meets(ts, bb, 0) ? true -> 256 | false -> 0) + (meets(tw, bb, 0) ? true -> 512 | false -> 0) + (meets(fb, bb, 320) ? true -> 1024 | false -> 0)
+          | j <- close, bb <- [bbs[j as N]]];
   [some[i as N] | i <- 0..m.imin(len(some), cap) - 1]
 # A box swept along vector v.
 sweep(a:Seq[I], v:Seq[I]) =
@@ -901,7 +1051,9 @@ gstroke_on(tt:I, u:I, v:I, co:I, si:I, k:I, s:I, fr:I, alpha:I, wd:I, op:I) =
   odd * ((g + 6) // 7) * (176 + hh % 80) // 256 * op // 256
 # The tonal art map at darkness d (0..1024): all four layers; a layer not in yet has opacity 0.
 gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
-  target = gmin(fp * 6, 8191);
+  # (spaced by the larger of the pixel's two footprints: on ground seen at a low angle the strokes
+  # would otherwise crowd closer than the pixels and shimmer in rings)
+  target = gmin(gmax(fp, fr * 3 // 2) * 6, 8191);
   s = gld(tt + 8192 + target);
   alpha = gmin((2 * s - target) * 256 // s, 256);
   wd = fp * (210 + 3 * grelu(d - 860)) // 256;
@@ -914,7 +1066,8 @@ gtam(tt:I, u:I, v:I, d:I, fp:I, fr:I, fa:I) =
 gedge(u:I, v:I, su:I, sv:I, fp:I, fr:I, ed:I) =
   e = gedist(u, v, su, sv, ed) * 16;
   gclamp((fp * 3 // 2 + fr // 2 - e) * 256 // fr, 0, 220)
-# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none, 3 only at u = 0).
+# How far (u, v) lies from the face's inked edges (ed: 0 all, 1 across u only, 2 none, 3 only at u = 0, 5 none:
+# snow with a soft rim).
 gedist(u:I, v:I, su:I, sv:I, ed:I) = gmin(gmin(u + 65536 * (ed % 3 // 2), su - u + 65536 * (ed // 2)), gmin(v, sv - v) + 65536 * gmin(ed, 1))
 # Does a box (half sizes hx, hy, hz) lie across a segment? The segment's start l and step v are in
 # the box's own axes. 1 or 0. A separating-axis test with no division: the segment's midpoint and
@@ -934,10 +1087,35 @@ gsep(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
 gblock(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I, rd:I, lf:I) =
   rd == 0 ? true -> gsep(lx, ly, lz, vx, vy, vz, 2 * hx, 2 * hy, 2 * hz) | false -> (
     rd // 8 % 2 == 1 ? true -> gcyl(lx, ly, lz, vx, vy, vz, hx, hz, rd // 16, lf) | false -> gcyl(ly, lx, lz, vy, vx, vz, hy, hx, rd // 16, lf))
+# ------------------------------------------------------------------------------ snow
+# Snow lies where it would settle: on whatever faces up and stands under open sky. For each box the
+# up-facing part of its shape gets a layer dp mm thick (material mt) laid on top: a flat box's top,
+# a standing round box's top disc (narrowed by its taper; a cone holds none), a lying round box's
+# crown as a ridge along it. Leaning boxes shed it, and so do see-through, ink and glowing
+# materials. Nothing settles under the roof [x0, x1, z0, z1, y] (a box whose top lies within that
+# footprint and below y), and nothing on boxes larger than 10 m (the ground takes its snow as a
+# material). Drawn from the boxes as they stand, again whenever they change: nothing is baked.
+export snow_caps(boxes:Seq[Box], mats:Seq[Mat], dp:I, mt:I, roof:Seq[I]) : Seq[Box] !Oob !Range =
+  need len(roof) == 5 !Oob;
+  [c | b <- boxes, b.mat >= 0, b.mat < len(mats), holds_snow(b, mats[b.mat as N].kind, roof), c <- snow_on(b, dp, mt)]
+holds_snow(b:Box, kind:I, roof:Seq[I]) =
+  top = b.y + b.hy;
+  under = b.x > roof[0] and b.x < roof[1] and b.z > roof[2] and b.z < roof[3] and top < roof[4];
+  (kind == 0 or kind == 4 or kind == 5) and tilt(b) == 0 and not under and b.hx <= 5000 and b.hz <= 5000 and shape(b) // 16 < 64
+snow_on(b:Box, dp:I, mt:I) : Seq[Box] =
+  sh = shape(b); tp = sh // 16;
+  # a level top: a slab a little wider than the top; a standing round: its own shape, narrowed as
+  # it tapers; a lying round: a ridge along its top. Snow has no ink (ink -1: no ink edges, no
+  # outline): it is drawn by its wash alone, so its edges read soft
+  sh % 8 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx + 12, hy: dp // 2, hz: b.hz + 12, yaw: b.yaw, mat: mt, ink: 0 - 2, round: 0}] | false -> (
+  sh // 8 % 2 == 0 ? true -> [{x: b.x, y: b.y + b.hy + dp // 2, z: b.z, hx: b.hx * (64 - tp) // 64 + 8, hy: dp // 2, hz: b.hz * (64 - tp) // 64 + 8, yaw: b.yaw, mat: mt, ink: 0 - 1, round: sh % 8}]
+  | false -> [{x: b.x, y: b.y + b.hy * 7 // 8 + dp // 2, z: b.z, hx: b.hx, hy: dp // 2, hz: b.hz * 9 // 16, yaw: b.yaw, mat: mt, ink: 0 - 2, round: 0}])
+# How much light a caster of this kind lets through, in sevenths (foliage 2, bare branches 5).
+open_of(kind:I) = kind ? 4 -> 2 | 7 -> 5 | _ -> 0
 # A round box across a segment: a along its axis (half length ha), b and c across it (radius r,
 # narrowing by tp 64ths towards +a). The segment (l + t v, t from 1/40 to 39/40, in 1024ths) is cut
-# to the slab |a| <= ha; within it the point nearest the axis decides. Foliage (lf = 1) lets light
-# through in flecks, by where on the crown the ray meets it.
+# to the slab |a| <= ha; within it the point nearest the axis decides. Foliage and bare branches let
+# light through in flecks (lf sevenths: 2 and 5), by where on the crown the ray meets it.
 gcyl(la:I, lb:I, lc:I, va:I, vb:I, vc:I, ha:I, r:I, tp:I, lf:I) =
   d = va ? 0 -> 1 | q -> q;
   tlo = (0 - ha - la) * 1024 // d; thi = (ha - la) * 1024 // d;
@@ -946,7 +1124,7 @@ gcyl(la:I, lb:I, lc:I, va:I, vb:I, vc:I, ha:I, r:I, tp:I, lf:I) =
   tc = gclamp(0 - (lb * vb + lc * vc) // dd, lo, hi);
   qa = la + va * tc // 1024; qb = gmin(gabs(lb + vb * tc // 1024), r + 1); qc = gmin(gabs(lc + vc * tc // 1024), r + 1);
   rr = r - r * tp // 64 * gclamp(qa + ha, 0, 2 * ha) // (2 * ha + 1);
-  fleck = lf * ((gabs(qa) // 150 * 7 + qb // 150 * 13 + qc // 150 * 5) % 7 // 5);
+  fleck = ((gabs(qa) // 150 * 7 + qb // 150 * 13 + qc // 150 * 5) % 7 + lf) // 7;
   inside = lo <= hi ? true -> (qb * qb + qc * qc <= rr * rr ? true -> 1 | false -> 0) | false -> 0;
   inside * (1 - fleck)
 # How much sun reaches the point (0..1024), from the shadow map: blocked where something lies
@@ -982,7 +1160,7 @@ gmap(m0:I, n:I, fi:I, fj:I, pd:I) =
 # nothing inside it) + 1024 * (blocks the stove at s) + 2048 * (blocks the window at w). The box's
 # words are read once and the point is turned into its axes once.
 gbox(b:I, e:I, px:I, py:I, pz:I, sx:I, sy:I, sz:I, wx:I, wy:I, wz:I, ux:I, uy:I, uz:I) =
-  co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5); rd = gld(b + 8); lf = gld(b + 9) // 4;
+  co = gld(b + 6); si = gld(b + 7); hx = gld(b + 3); hy = gld(b + 4); hz = gld(b + 5); rd = gld(b + 8); lf = gld(b + 9) // 4 * (gld(b + 9) - 2);
   dx = px - gld(b); dz = pz - gld(b + 2);
   lx = (dx * co - dz * si) // 1024; lz = (dx * si + dz * co) // 1024; ly = py - gld(b + 1);
   s1 = e // 256 % 2 == 1 ? true -> (ex = sx - px; ez = sz - pz;
@@ -1027,6 +1205,26 @@ gbloom(tt:I, s:I, wx:I, wy:I, wz:I) =
 gbloom_all(tt:I, pa:I, wx:I, wy:I, wz:I) =
   n = gld(pa + 12);
   fold(0, 0..n - 1, (b, j) -> gmax(b, gbloom(tt, pa + 13 + 4 * j, wx, wy, wz)))
+# A fallen leaf at (x, z) where amt/256 of the places have one: 0 none, else its grey shade 1..3 + 8 *
+# ink (1 its middle vein, 2 its rim). Two layers of cells, the second offset by half a cell, so
+# leaves overlap.
+gleaf(tt:I, x:I, z:I, amt:I) =
+  a = gleaf1(tt, x, z, amt, 3);
+  a > 0 ? true -> a | false -> gleaf1(tt, x + 85, z + 85, amt, 1777)
+gleaf1(tt:I, x:I, z:I, amt:I, salt:I) =
+  ax = x + 1048576; az = z + 1048576; ia = ax // 170; ib = az // 170;
+  h = gld(tt + (ia * 31 + ib * 57 + salt) % 4096) % 256;
+  h2 = gld(tt + (ia * 57 + ib * 31 + salt * 3 + 7) % 4096) % 256;
+  h3 = gld(tt + (ia * 13 + ib * 101 + salt + 2111) % 4096) % 256;
+  dx = ax - ia * 170 - 85 - (h2 % 41 - 20); dz = az - ib * 170 - 85 - (h3 % 41 - 20);
+  k = h3 // 32;
+  co = k ? 0 -> 1024 | 1 -> 946 | 2 -> 724 | 3 -> 392 | 4 -> 0 | 5 -> 0 - 392 | 6 -> 0 - 724 | _ -> 0 - 946;
+  si = k ? 0 -> 0 | 1 -> 392 | 2 -> 724 | 3 -> 946 | 4 -> 1024 | 5 -> 946 | 6 -> 724 | _ -> 392;
+  lx = (dx * co + dz * si) // 1024; lz = (dz * co - dx * si) // 1024;
+  la = 50 + h2 % 25; lb = la * 2 // 5;
+  # (a leaf's outline: as wide as lb in the middle, to a point at both ends)
+  q = 1024 - lx * lx * 1024 // (la * la); w = gabs(lz) * 1024;
+  h < amt and q > 0 and w < lb * q ? true -> h2 % 3 + 1 + 8 * (w * 10 > lb * q * 7 or q < 140 ? true -> 2 | false -> (gabs(lz) < 4 ? true -> 1 | false -> 0)) | false -> 0
 # Soft watercolour noise: the table's values in a grid of cells c mm wide, mixed smoothly (0..255).
 gwash(tt:I, a:I, b:I, c:I, salt:I) =
   ia = a // c; ib = b // c; fa = (a - ia * c) * 256 // c; fb = (b - ib * c) * 256 // c;
@@ -1035,12 +1233,28 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
   gmix(gmix(h00, h10, fa), gmix(h01, h11, fa), fb)
 # The colour of one pixel (0xRRGGBB, or -1: leave it, for the see-through ghost).
 export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
-  fa = fw % tile(); tl = fw // tile();
+  fa = fw % tile(); tl = tile_of(fa, u, v);
   kind = gld(fa + 1);
-  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+  kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+# The tile of the face's box lists that holds (u, v): tile i spans u from (i % nu) * su // nu to
+# (i % nu + 1) * su // nu, and the same down v (see cache_lists).
+tile_of(fa:I, u:I, v:I) =
+  ta = gld(fa + 32); su = gmax(gld(fa + 17), 1); sv = gmax(gld(fa + 18), 1);
+  nu = ta > 0 ? true -> gld(ta) | false -> 1; nw = ta > 0 ? true -> gld(ta + 1) | false -> 1;
+  cu = gmin(gmax((gmax(u, 0) * nu + nu + su - 1) // su - 1, 0), nu - 1);
+  cv = gmin(gmax((gmax(v, 0) * nw + nw + sv - 1) // sv - 1, 0), nw - 1);
+  cu + nu * cv
 # Glass: a faint cool tint (opacity 14%) over what lies behind, and pairs of thin diagonal glints
 # (opacity 69%) the way an ink drawing shows a pane. The top byte is the transparency T: opacity
 # (255 - 2T)/255.
+# Bare branches: two crossing sets of slanting strokes and a finer set of twigs, in ink; the rest
+# is left (-1), so the sky and whatever stands behind show through.
+twigs(u:I, v:I, fa:I) =
+  a = (u * 2 + v + 65536) % 380; b = (v - u * 2 + 65536) % 530; c = (u * 5 + v * 3 + 65536) % 170;
+  # a green material on bare branches is buds and new leaves breaking out (spring): small grey dots
+  # where the twigs cross, sparse, so the net still shows
+  bud = gld(fa + 5) > gld(fa + 4) + 30 and (u * 3 + v * 7 + 65536) % 97 < 22 and (v * 5 - u + 65536) % 83 < 24;
+  a < 16 ? true -> 4076592 | false -> (b < 11 ? true -> 4076592 | false -> (bud ? true -> 7368816 | false -> (c < 5 ? true -> 5129290 | false -> 0 - 1)))
 glass(u:I, v:I) =
   g = (u + v + 4096) % 700;
   streak = g < 12 ? true -> 1 | false -> (g < 34 ? true -> 0 | false -> (g < 40 ? true -> 1 | false -> 0));
@@ -1060,7 +1274,8 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   px = wx + nx // 64; py = wy + ny // 64; pz = wz + nz // 64;
   pass = glight_pass(pa, fa, tl, px, py, pz);
   ins = gld(fa + 35);
-  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900);
+  # (snow, tone over 1024, takes a quarter of the occlusion: it would hatch its own edges dark)
+  ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900) // (1 + 3 * gmin(grelu(gld(fa + 3) - 1024), 1));
   stove = gpoint(gld(pa + 7), nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
   window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
   sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
@@ -1069,22 +1284,79 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # shadows show even on a grey day
   skyc = (1024 - sl) * gmin(gld(fa + 34) * 3, 640) // 1024;
   lit = gld(fa + 7) * (1024 - ao) // 1024 * (1024 - skyc) // 1024 + stove + window + sun;
-  d = gclamp(1024 - gld(fa + 3) * lit // 1024, 0, 1024);
+  # out in the snow the eye is set for the bright snow, so everything else outdoors reads darker
+  # (tone x 3/4): the cabin and the trees stand out against it
+  sy = gld(pa + 41); sn = gmin(grelu(gld(fa + 3) - 1024), 1); won = (1 - ins) * gmin(grelu(sy + 100000), 1);
+  tn = gld(fa + 3) * (1024 - 256 * won * (1 - sn)) // 1024;
+  d = gclamp(1024 - tn * lit // 1024, 0, 1024);
   # the wash and the colour see the light as if no sun shadow fell: a shadow is drawn only by denser
   # hatching, never by a grey tint (Perry's rule)
   litw = gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * (1024 - ao // 2) // 1024;
-  dw = gclamp(1024 - gld(fa + 3) * litw // 1024, 0, 1024);
+  dw = gclamp(1024 - tn * litw // 1024, 0, 1024);
   fp = gmax(z * 16 // gld(pa + 1), 1); fr = gmax(z * 16 // gld(pa + 2), 1);
-  h0 = gtam(tt, u, v, d, fp, fr, fa);
+  # seen at a low angle a pixel covers more of the face along the view, so the strokes are spaced
+  # (and smoothed) for that larger footprint: else they crowd past the pixels and shimmer in rings
+  vx = wx - gld(pa + 42); vy = wy - gld(pa + 43); vz = wz - gld(pa + 44);
+  ax = gabs(vx); ay = gabs(vy); az = gabs(vz); mx = gmax(ax, gmax(ay, az));
+  vl = gmax(mx * 3 // 4 + (ax + ay + az) // 4, 1);
+  cosv = gmax(gabs(nx * vx + ny * vy + nz * vz) // vl, 170);
+  gz = 512 + 524288 // cosv;
+  h0 = gtam(tt, u, v, d, gmin(fp * gz // 1024, 1365), fr * gz // 1024, fa);
   ed = gld(fa + 36);
   edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
-  ink = gmax(h0, edge);
+  ink0 = gmax(h0, edge);
   # watercolour: a wash that pools in blotches and darkens towards the face's edges
   blot = gwash(tt, u, v, 260, gld(fa + 2) * 97) - 128;
   fine = gwash(tt, u + v // 2, v - u // 3, 70, 511) - 128;
   rim = grelu(40 - gedist(u, v, gld(fa + 17), gld(fa + 18), ed)) * 2;
   wash = gclamp(dw * 3 // 8 + blot // 4 + fine // 8 + rim, 0, 400);
-  gr = gmix(pg, 70, wash * 160 // 400); gg = gmix(pg - 3, 68, wash * 160 // 400); gb2 = gmix(pg - 10, 72, wash * 160 // 400);
+  # a material brighter than the paper (tone over 1024: snow, water, ice) is drawn on its own
+  # lightness, with a stronger watercolour wash in place of the usual one
+  # on snow the wash is a real watercolour: broad wet-in-wet pools (big), blotches, a granular grain
+  # and pigment gathered at the edges, in grey
+  # (laid in the world's x and z, not the face's own u and v, so snow on side-by-side boxes is one wash)
+  qa = wx + wy // 2 + 1048576; qb = wz - wy // 3 + 1048576;
+  big = gwash(tt, qa, qb, 1400, 7) - 128;
+  sblot = gwash(tt, qa, qb, 260, 911) - 128;
+  sfine = gwash(tt, qa + qb // 2, qb - qa // 3 + 1048576, 70, 511) - 128;
+  # (snow on things, ed 5, shades softly towards its edges, so it reads rounded, like a pillow)
+  srim = ed == 5 ? true -> grelu(110 - gedist(u, v, gld(fa + 17), gld(fa + 18), 0)) | false -> 0;
+  swash = gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3 + srim * 3 // 2, 0, 400);
+  # snow piled against whatever stands in it, outdoors
+  # (word 41 of the scene is the snow's top, when there is snow) in a drift along the ground whose
+  # height swells and dips, with a soft ragged top, and frost in patches just above it
+  on = (1 - sn) * won;
+  qh = wx + wz + 1048576; hgt = wy - sy;
+  lump = gwash(tt, qh, 1048576, 900, 41); rag = gwash(tt, qh, wy + 1048576, 90, 77);
+  top = 20 + lump * 300 // 255 + (rag - 128) * 3 // 8;
+  drift = gclamp((top - hgt) * 256 // 40, 0, 256);
+  speck = gwash(tt, qh, wy + 1048576, 45, 123);
+  fr0 = gclamp(256 - (hgt - top) * 256 // 260, 0, 256);
+  frost = gclamp((fr0 - speck * 3 // 2) * 3, 0, 170);
+  s = gmax(sn * 256, gmax(drift, frost) * on);
+  # (in grey, like everything else: a material on its own colour is drawn as its lightness, snow
+  # paper white, water a mid grey; its colour shows only where the colour blooms)
+  sl0 = sn * (gld(fa + 4) * 3 + gld(fa + 5) * 6 + gld(fa + 6)) // 10 + (1 - sn) * 252;
+  w1 = wash * 160 // 400; w2 = swash * 250 // 400;
+  gr0 = gmix(gmix(pg, 70, w1), gmix(pg + sl0 - 240, 116, w2), s); gg0 = gmix(gmix(pg - 3, 68, w1), gmix(pg + sl0 - 240, 115, w2), s);
+  gb0 = gmix(gmix(pg - 10, 72, w1), gmix(pg + sl0 - 240, 118, w2), s);
+  # (snow takes its shadows' hatching a little softer, so they read calm)
+  ink1 = gmix(ink0 * (4 - sn) // 4, ink0 // 4, gmax(drift, frost) * on);
+  # fallen leaves on what faces up: outdoors as many as scene word 45 says, indoors (word 46) on the
+  # floor only, thickest by the door and thinning over 2.6 m
+  la = ins == 0 ? true -> gld(pa + 45) | false -> (wy < 60 ? true -> gld(pa + 46) * grelu(2600 - gabs(wx + 1700) - gabs(wz + 2000)) // 2600 | false -> 0);
+  lf = ny > 900 and sn == 0 and la > 0 ? true -> gleaf(tt, wx, wz, la) | false -> 0;
+  # water (a material bluer than it is red, drawn on its own lightness in grey) shows ripples: thin light lines across the view that
+  # wander, broken into dashes
+  wat = sn * gmin(grelu(gld(fa + 6) - gld(fa + 4) - 40), 1) * (ny > 900 ? true -> 1 | false -> 0);
+  rp = (wz + (gwash(tt, wx + 1048576, wz + 1048576, 600, 55) - 128) * 2 + 1048576) % 230;
+  glint = wat * (rp < 7 and gwash(tt, wx * 3 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
+  lh = lf % 8; li = lf // 8;
+  # (leaves in greys: three shades, from the paper's to a darker one)
+  lgy = pg - 18 - 26 * (lh - 1) + blot // 6;
+  lo = gmin(lh, 1) * 220;
+  gr = gmix(gmix(gr0, 246, glint), lgy, lo); gg = gmix(gmix(gg0, 246, glint), lgy - 2, lo); gb2 = gmix(gmix(gb0, 246, glint), lgy - 6, lo);
+  ink = gmax(ink1 * (256 - lo // 3) // 256, li ? 2 -> 170 | 1 -> 100 | _ -> 0);
   inf < 1 ? true -> grgb(gmix(gr, 50, ink), gmix(gg, 49, ink), gmix(gb2, 56, ink)) | false -> (
     l2 = gclamp(litw + blot + fine // 2 - rim * 2, 120, 1400);
     l3 = (l2 + l2 // 170 * 170) // 2;

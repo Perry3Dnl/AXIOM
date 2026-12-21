@@ -387,6 +387,155 @@ through it; from outside, the room.
   Looking at the cabin from outside costs about 14 ms a frame in node (11.5 before), the room now
   showing through the window.
 
+## The garden
+
+(Perry: "we need a garden and seed planting and growing, it takes 4 days to grow a plant".) West of
+the stepping stones stands a raised bed (boards round a soil bed 2.8 x 0.8 m) with four plots in a
+row, and a sack of seeds at its east end (`cabin.garden`, `plot`, `dug`, `plant`).
+
+- **Actions.** Take seeds from the sack (2 minutes; four fit in the pocket). Aim at a plot: dig it
+  (30 minutes, hands empty), sow a seed (5 minutes), and once it is ripe harvest it (10 minutes);
+  the plot stays dug and can be sown again. Lines for digging and sowing, a harvest, no seeds and
+  "not ripe yet" (word categories 13 to 16).
+- **Growing.** A plant grows a stage each night: sown on day d it is a heap of soil that day, a
+  sprout on d + 1, then more and larger leaves leaning up round a head that swells, and a ripe
+  cabbage on the fourth morning (d + 4). Leaves are flat oval discs (round boxes with two radii)
+  tilted up; the head is two stacked round frustums.
+- **Winter.** (Perry: seasons are four days; "in winter on the 4th day they are dead", "but also on
+  the first day".) Whatever stands in the garden when winter comes dies on winter's first day and
+  stays dead; a seed sown in winter dies on its fourth day instead of ripening. A dead plant is
+  brown, its leaves fallen flat and its head sunk in (`cabin.dead_plant`); clearing it takes 5
+  minutes (word category 17) and leaves the plot dug.
+- **Colour.** The garden is the fourth bloom source: it takes colour as its plants grow (and keeps
+  some once anything was harvested there).
+- State: words 84..87 the plots (0 unworked, 1 dug, 100 + d sown on day d), 88 cabbages harvested,
+  89 seeds in the pocket. The validation checks the bed and sack stand on the ground, every plot
+  and the sack can be reached, the clearing still goes round, and a plant has more parts each day.
+
+## Seasons
+
+A season is four days: `season(day) = (day - 1) % 16 // 4`, 0 spring, 1 summer, 2 fall, 3
+winter. The game starts on day 1, spring. Every look that changes with the season is chosen in
+`mats_now` from the current day, so nothing is stored per season.
+
+- **Debug bar.** The season names sit at the top centre on a paper strip; the current one is
+  orange. A tap on a name (or the keys 1 to 4) jumps to the first day of that season in the
+  current year (`set_season`). The tap is caught before it acts on the world.
+- **Bare trees.** In fall and winter the needle materials become material kind 7, bare
+  branches: a see-through net of twigs (`twigs(u, v)`), without the hull outline. It still
+  casts, but lets 5 of 7 shadow flecks through (`open_of`), so the ground under a bare tree is
+  only lightly hatched. The forest edge becomes kind 8: the same twigs, casting nothing.
+- **Ground.** Its material (green in spring and summer, brown in fall) only shows through bloom;
+  in winter it is under snow.
+- **Snow.** Winter snow is 12 cm deep (`snow_depth()`). On the ground it is four slabs round the
+  cabin's walls (`cabin.snow_ground`), with ink -1 so they read as one surface (a box with ink
+  below 0 has no ink edges). Low things such as the stepping stones sink into it.
+  Snow is brighter than the paper (tone 1600): a material with tone over 1024 is drawn on its own
+  lightness (white) with a grey watercolour wash laid in world x and z (broad wet-in-wet pools,
+  blotches, grain, pigment at the edges), so it reads as snow; open snow takes almost no
+  hatching and shadows on it stand
+  out; low winter sun alone would otherwise hatch the whole field and make it shimmer.
+  `render.snow_caps(boxes, mats, depth, mat, roof)` (given the season's materials) puts a layer only
+  on surfaces that face up and are open to the sky: on top of every level box (a slab 12 mm
+  wider than the top), on standing round boxes (the top end, narrowed as the shape tapers) and
+  along the top of lying logs (a ridge). Tilted boxes, see-through, bare or glowing materials, and
+  everything under the roof footprint (`cabin.roof()`) get none. The caps are ordinary boxes in
+  the scene, so they cast shadows, are lit by the sun and are cut by the shadow map like
+  everything else.
+
+### Snow meeting things, and the winter light
+
+- **Drifts and frost.** The scene's word 41 is the snow's top (`Light.snow`, none when it is very
+  low). Outdoors, any face that is not snow is painted as snow below a drift line that swells
+  and dips along the ground (`lump`) with a ragged top (`rag`), and above it frost creeps up in
+  patches that thin out over 26 cm. Its hatching is cut to a quarter there.
+- **Winter light.** When there is snow, outdoor faces that are not snow take their tone at 3/4:
+  the eye is set for the bright snow, so the cabin and the trees read darker against it.
+- **Soft snow.** Snow boxes have no ink at all (ink -1 on the ground, -2 on things); snow on
+  things (ink -2, ink-edge mode 5) shades softly towards its edges instead, so it reads rounded.
+  Snow takes a quarter of the box-list occlusion and its shadow hatching a quarter lighter.
+
+### Strokes at a low angle
+
+`gtam` spaces strokes by the pixel's footprint. Seen at a low angle a pixel covers more of the
+face along the view, so the footprint is grown by (1 + 1/cos)/2 of the view angle (cos from the
+face normal and the camera, scene words 42..44; at least 1/6): without it the strokes on ground
+seen far off crowd past the pixels and shimmer in rings.
+
+### Fall leaves, the pond and spring
+
+- **Fallen leaves** are drawn, not modelled: `gleaf` puts a pointed leaf (one of three greys,
+  with its rim and middle vein in ink) in some of the 17 cm cells of two offset grids, on
+  any face that looks up. Scene word 45 (`Light.leaves`) says how many outdoors (fall: 140, then
+  30 more each day); word 46 (`Light.leaves_in`) indoors, on the floor only, thickest by the door
+  and gone 2.6 m in. Indoors it is state word 90 times 80: each fall night the wind blows leaves in
+  under the door (word 90 up to 3), and sweeping them (action 18, by the door, 10 minutes) clears
+  them. Self-talk category 18.
+- **The pond** (`cabin.pond(r)`, north-east of the cabin): a round bed of mud, water over it out to
+  radius r and a ring of stones. Full in spring (1.56 m), low in summer (0.95 m, the mud shows),
+  between in fall; in winter `cabin.pond_ice` lays ice level with the snow. Water is a material
+  over tone 1024 whose colour is bluer than red: it is drawn on its own lightness in grey and shows
+  wandering ripple lines.
+- **No colour.** (Perry, 12-20.) Like the rest of the game, snow, ice, water, leaves and buds are
+  white and grey on the paper. A material's colour only shows through bloom.
+- **Spring**: the trees come back into leaf. The first two days of spring the crowns are bare
+  branches with buds (a green material on kind 7 draws grey bud dots), the forest's edge too; from the
+  third day young light leaves.
+
+## Performance tests
+
+The game times itself, in EXONOMS (`bench()` in `procrastinate.axc`), wherever it runs. Key B, or
+`?bench=1` on the page (for a phone), saves the game, runs 52 cases and puts the game back, then
+shows the table (green within budget, red over it; a tap closes it). The same lines go to the
+output, ending `bench: P passed, F failed`.
+
+- **Engine methods** (20): the cabin's boxes, the whole scene (spring, and winter with its snow
+  caps), the season's materials, the light, aiming, movers, a step of walking, bloom, the overlay,
+  the note, the day's card, 1024 samples of sound, letters, the renderer's tables, the GPU scene
+  when the sun has moved and when nothing has, and a whole CPU picture.
+- **Frames** (10): turning in each place (indoors, outdoors, among the trees, the garden, the pond)
+  across the seasons, while a tree falls and while carrying a round.
+- **Actions** (22): every action, from a fixed state that lets it happen: the action and the first
+  frame after it. An action that is refused fails the case, since it would time the wrong path.
+
+Each case is set up untimed, run once untimed, then run 1 to 20 times and averaged
+(`native_us`). Results stay in state words 199.. (count; then per case mean us, budget us,
+refused). Budgets are in microseconds on node on a desktop (a phone is about 3 to 4 times
+slower); they hold today's times with room for noise, so a change that makes something slower fails.
+CI (`.github/workflows/procrastinate.yml`) builds the game and runs the checks and
+`node web/wasm/bench.mjs procrastinate.wasm`: that host only presses B and passes the output and the
+verdict on.
+
+What the first run found, and what changed: the first frame after any action spent 230 to 490 ms
+finding every face's shadow lists again, because the lists' key held the sun (every action spends
+minutes, so the sun moves) and any moved box. The lists no longer hang on the sun (its shadows come
+from the map): the map has its own key and is drawn again alone (sun moved: 348 ms to about 65 ms);
+outdoor faces look for their boxes only in 2 m strips along x near them, and the map works per texel
+in whole numbers without lists (a moved box: about 240 ms to about 110 ms). The lists and the map are
+word for word what they were.
+
+**Only near what moved** (Perry, 12-21). After the lists the cache keeps who was there: each box's
+identity (place, size, turn, shape) and number of faces, each caster's identity and bounding box.
+On a change the boxes are matched by identity (most stay in order); a face of a box that is still
+there keeps its lists from last time, with the casters renumbered, unless a caster that came, went
+or moved lies within 32 cm of it or between it and a lamp. The shadow map does the same: after the
+undo words it keeps each map caster's identity and the texels it covers; when the sun and the map's
+frame are unchanged, only the texels a changed caster covered or covers are cleared and every caster
+over them drawn again there (moving boxes are taken out first and stamped again after). Leaves let
+light through the map by a pattern set by the box's place (`map_seed`), not by its place in the
+list, so a tree's pattern no longer changes when something else comes or goes. Lamps or room
+changed, two casters alike, or more than 60 changes (a new season): everything again. Checked word
+for word against a full rebuild (taking a book, the woodbox, the tin, felling, digging, while a tree
+falls). A moved box: about 130 ms to about 30 ms on node. What an action still costs is the sun:
+an action spends minutes, the sun moves, and the whole map is drawn again (about 45 ms on node).
+
+
+**One polygon a face** (12-21). A face whose box lists are split into tiles used to go to the card
+as one polygon per tile, and looking across the clearing in winter filled the scene's 33,401 words:
+about 200 far faces were left out. Now every face is one polygon and the pixel finds its tile from
+u and v (`tile_of`, the same half-open spans as `cache_lists`). The widest winter view needs about
+28,700 words (1,200 faces), and frames got faster (winter outdoors 23 to 18 ms on node).
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

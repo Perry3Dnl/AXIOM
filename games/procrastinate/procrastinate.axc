@@ -1,10 +1,10 @@
-gfx => axiom.game.render#862665dc4e7a6e96 @AppState >AppState >Frame
+gfx => axiom.game.render#f393fe500753b62f @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#ef3c0850b2441fb5
+cabin => procrastinate.cabin#23f5e1f0c88db9b9
 days => procrastinate.days#8591ece49c67a719
-words => procrastinate.words#6bde90e56a290e48
+words => procrastinate.words#3e14a8d9c49c5cf4
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -38,14 +38,16 @@ focal() = 230
 # 5 logs in hands, 6 logs in the stove, 7 fire lit, 8 logs in the woodbox, 9 food (0 pantry,
 # 1 pocket, 2 eaten), 10 ate today, 11 overlay (0 none, 1 note, 2 morning card, 3 death),
 # 12 overlay since (ms), 13/14 spoken line (category, number), 15 spoken since (ms, 0 none),
-# 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table), 22 days the books waited,
+# 16 seed, 17 death cause, 18..21 bloom radii (shelf, stove, table, garden), 22 days the books waited,
 # 23 target (what), 24 target book, 25..27 wind/fire/rain sound levels, 28..35 sound state,
-# 36..48 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
+# 36..53 lines heard per category; woodcutting: 60 felled pines (a bit each), 61 the pine being cut
 # up + 1 (0 none), 62 its trunk (1 lying, 2 cut into rounds), 63 rounds left there, 64 in the arms
 # (0 nothing, 1 a round, 2 a half), 65 on the chopping block (same), 66 halves and 67 quarters
 # lying beside the block; animation: 68 what moves (0 nothing, 1 the pine falls, 2 the trunk falls
 # apart into rounds, 3 a piece goes onto the block, 4 a piece splits), 69 since (ms), 70 its detail;
-# 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall).
+# 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall);
+# 73..83 cutting the felled trunk (see cut_here); the garden: 84..87 the plots (0 unworked, 1 dug,
+# 100 + d: sown on day d), 88 cabbages harvested, 89 seeds in the pocket.
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -82,6 +84,7 @@ fits(mins:I) = st(1) + mins <= 960
 spend(mins:I) = put(1, st(1) + mins)
 act() =
   st(11) ? 1 -> (a = put(11, 0); native_set(6, 1)) |
+           4 -> (a = put(11, 0); native_set(6, 1)) |
            2 -> (a = put(11, 0); native_set(6, 1)) |
            3 -> new_game(native_us()) |
            _ -> do(st(23), st(24))
@@ -102,8 +105,33 @@ do(what:I, b:I) =
            | false -> say(0)) |
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
+    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# Sweeping the leaves that blew in: 10 minutes, whatever lies there.
+sweep() = st(90) < 1 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (a = spend(10); c = put(90, 0); say(18)))
+# ------------------------------------------------------------------------------ the garden
+# A plot is dug (30 minutes), sown (5 minutes, a seed from the sack) and grows on its own: a stage a
+# night, ripe on the fourth morning, when it is harvested (10 minutes) and can be sown again. Not in
+# winter (Perry): whatever still stands in the garden when winter comes dies on its first day (and
+# stays dead), and a seed sown in winter dies on its fourth day instead of ripening. A dead plant is only good for clearing
+# away (5 minutes).
+plot_v(i:I) = st(84 + i)
+grown(i:I) = (v = plot_v(i); v < 100 ? true -> 0 - 1 | false -> m.imin(4, st(0) - (v - 100)))
+take_seeds() =
+  st(89) >= 4 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(89, 4); say(8)))
+tend(i:I) =
+  v = plot_v(i);
+  v == 0 ? true -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(84 + i, 1); say(13)))) | false -> (
+  v == 1 ? true -> (st(89) < 1 ? true -> say(15) | false -> (fits(5) ? false -> say(5) | true -> (
+                      a = spend(5); c = put(84 + i, 100 + st(0)); d = put(89, st(89) - 1); say(13)))) | false -> (
+  dead(i) ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(84 + i, 1); say(17))) | false -> (
+  grown(i) < 4 ? true -> say(16) | false -> (arms_full() or st(64) > 0 ? true -> say(1) | false -> (fits(10) ? false -> say(5) | true -> (
+                      a = spend(10); c = put(84 + i, 1); d = put(88, st(88) + 1); say(14)))))))
+dead(i:I) = plot_v(i) >= 100 and (sd = plot_v(i) - 100; winter(sd) ? true -> st(0) - sd >= 4 | false -> st(0) - sd >= (12 - (sd - 1) % 16 + 16) % 16)
+garden_now() =
+  cabin.garden() ++ [b | i <- 0..cabin.plots() - 1, v <- [plot_v(i)], v > 0, b <- cabin.dug(i) ++ (v >= 100 ? true -> (dead(i) ? true -> cabin.dead_plant(i) | false -> cabin.plant(i, grown(i))) | false -> [])]
+plot_at(x:I, z:I) = fold(0, 0..cabin.plots() - 1, (a, i) -> (p = cabin.plot(i); p.x == x and p.z == z ? true -> i | false -> a))
 # ------------------------------------------------------------------------------ woodcutting
 # Fell a pine (40 minutes); one at a time: the last one has to be cut up and carried off first.
 fell(k:I) =
@@ -169,6 +197,8 @@ sleep() =
       a = put(0, day + 1); b = put(1, 0); c = put(7, 0); d = put(6, 0); e = put(10, 0);
       f = put(9, st(9) == 2 ? true -> 0 | false -> st(9));
       g = put(22, st(22) + late);
+      # in fall the wind blows leaves in under the door each night (up to three nights' worth)
+      h = put(90, season(day + 1) == 2 ? true -> m.imin(st(90) + 1, 3) | false -> st(90));
       i = native_set(0, cabin.start().x); j = native_set(1, cabin.start().z);
       k = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); l = native_set(3, 3940);
       n = put(11, 2); o = put(12, native_us() // 1000);
@@ -191,6 +221,9 @@ spots_now() =
                               mid <- [(sec_lo(i) + sec_hi(i)) // 2]] | false -> []))
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
+  [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
+  (st(90) > 0 ? true -> [{what: 18, x: 0 - 1600, y: 200, z: 0 - 1400, r: 700}] | false -> []) ++
+  [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
   (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
   (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
 tree_at(x:I, z:I) = fold(0, 0..len(cabin.trees()) - 1, (a, k) -> (t = cabin.trees()[k as N]; t.x == x and t.z == z ? true -> k | false -> a))
@@ -206,7 +239,7 @@ aim_g(px:I, pz:I, yaw:I, pitch:I) =
     along > 0 and along < cabin.reach() and perp2 <= s.r * s.r and along + 2 * s.r < b.along ? true -> {what: s.what, along: along + 2 * s.r, x: s.x, z: s.z} | false -> b));
   a = put(23, best.what);
   put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> (best.what == 9 ? true -> tree_at(best.x, best.z) | false -> (
-    best.what == 11 ? true -> section_at(best.x, best.z) | false -> 0)))
+    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> 0))))
 # The section whose middle is at x, z.
 section_at(x:I, z:I) =
   ax = trunk_axis();
@@ -238,15 +271,18 @@ movement(dt:I) =
 pitch_clamp(p:I) = (q = (p + 2048) % 4096 - 2048; m.clamp(q, 0 - 700, 700) % 4096)
 
 # ------------------------------------------------------------------------------ colour and light
-# Bloom targets: the shelf glows with every book back, the stove while it burns, the table after dinner.
+# Bloom targets: the shelf glows with every book back, the stove while it burns, the table after
+# dinner, the garden as its plants grow (and once anything was harvested there).
 bloom_goal(k:I) =
-  k ? 0 -> (n = shelved(); n < 1 ? true -> 0 | false -> 500 + 450 * n) | 1 -> st(7) * 1700 | _ -> st(10) * 1100
-bloom_step(dt:I) = fold(0, 0..2, (ch, k) -> (
+  k ? 0 -> (n = shelved(); n < 1 ? true -> 0 | false -> 500 + 450 * n) | 1 -> st(7) * 1700 | 2 -> st(10) * 1100 |
+      _ -> (g = fold(0, 0..cabin.plots() - 1, (a, i) -> a + (dead(i) ? true -> 0 | false -> m.imax(grown(i), 0))) + (st(88) > 0 ? true -> 3 | false -> 0);
+            g < 1 ? true -> 0 | false -> m.imin(700 + 220 * g, 3000))
+bloom_step(dt:I) = fold(0, 0..3, (ch, k) -> (
   cur = st(18 + k); goal = bloom_goal(k);
   nxt = cur < goal ? true -> m.imin(goal, cur + 2 * dt) | false -> m.imax(goal, cur - 2 * dt);
   nxt != cur ? true -> (a = put(18 + k, nxt); 1) | false -> ch))
 sources() =
-  [{x: 1300, y: 1040, z: 1800, r: st(18)}, {x: 1950, y: 420, z: -900, r: st(19)}, {x: 300, y: 770, z: -300, r: st(20)}]
+  [{x: 1300, y: 1040, z: 1800, r: st(18)}, {x: 1950, y: 420, z: -900, r: st(19)}, {x: 300, y: 770, z: -300, r: st(20)}, {x: -4200, y: 300, z: -3800, r: st(21)}]
 # How coloured the place where you stand is (0..256): sound lives only there.
 colour_here(x:I, z:I) = fold(0, sources(), (b, s) -> (
   s.r < 1 ? true -> b | false -> (dx = x - s.x; dz = z - s.z; d = m.sqrt_floor(dx * dx + dz * dz);
@@ -275,7 +311,8 @@ lighting() =
   sn = sun_now();
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
   sl = cabin.stove_light();
-  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700}
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
+   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 window_now() =
   sn = sun_now(); lt = lighting(); wl = cabin.window_light();
@@ -288,9 +325,22 @@ sky_mix(a:I, b:I, t:I) = a + (b - a) * t // 1024
 mats_now() =
   w = words.weather(card(st(0)));
   dim = 220 + 804 * sun_now().day // 1024;
-  base = cabin.materials();
-  [i == 18 ? true -> {tone: 1024, r: w.r * dim // 1024, g: w.g * dim // 1024, b: w.b * dim // 1024, kind: 3, angle: 0} | false -> base[i]
+  base = cabin.materials(); sn = season(st(0));
+  [i == 18 ? true -> {tone: 1024, r: w.r * dim // 1024, g: w.g * dim // 1024, b: w.b * dim // 1024, kind: 3, angle: 0} | false -> in_season(i, base[i], sn, (st(0) - 1) % 4 < 2, base)
    | i <- 0..len(base) - 1]
+# The seasons change the world's materials (Perry): spring's needles and grass are fresh and light,
+# summer is as written (spring's first two days the branches only bud), in fall and winter the trees stand bare (their crowns become a net of
+# branches, the forest's edge too), the clearing turns brown in fall and lies under snow in winter.
+in_season(i:I, b:{tone:I, r:I, g:I, b:I, kind:I, angle:I}, sn:I, early:B, base:Seq[{tone:I, r:I, g:I, b:I, kind:I, angle:I}]) : {tone:I, r:I, g:I, b:I, kind:I, angle:I} !Oob =
+  needles = i == 27 or i == 31 or i == 32;
+  needles and sn >= 2 ? true -> base[41] | false -> (
+  # spring: the leaves grow back, buds on the bare branches for the first two days, then young light leaves
+  needles and sn == 0 and early ? true -> {tone: 520, r: 104, g: 164, b: 70, kind: 7, angle: 0} | false -> (
+  needles and sn == 0 ? true -> {tone: b.tone + 140, r: b.r + 44, g: b.g + 56, b: b.b + 6, kind: b.kind, angle: b.angle} | false -> (
+  i == 28 ? true -> (sn ? 0 -> {tone: 760, r: 118, g: 156, b: 78, kind: 0, angle: b.angle} | 2 -> {tone: 660, r: 156, g: 124, b: 72, kind: 0, angle: b.angle} |
+                          3 -> {tone: 990, r: 236, g: 240, b: 246, kind: 0, angle: 2600} | _ -> b) | false -> (
+  i == 30 ? true -> (sn >= 2 ? true -> {tone: 500, r: 70, g: 58, b: 50, kind: 8, angle: 0} | false -> (sn == 0 and early ? true -> {tone: 500, r: 104, g: 164, b: 70, kind: 8, angle: 0} | false -> b))
+  | false -> b))))
 
 # ------------------------------------------------------------------------------ the scene
 held_logs(x:I, z:I, yaw:I) =
@@ -476,7 +526,16 @@ movers(x:I, z:I, yaw:I) =
        {x: mix(o.x, e.x, q), y: mix(o.y, e.y, q) + hop(450, q), z: mix(o.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(y0, e.yaw, q),
         mat: e.mat, ink: e.ink, round: e.round + 2048 * ((3072 + 1024 * q // 1024) % 4096)})
       | k <- n - 2..n - 1]) | false -> [])
+# In winter a thick layer of snow lies on everything that faces up under the open sky (the render
+# module finds those faces: tops of boxes, of standing round things, the crown of lying ones).
+# The pond's water: full in spring, low in summer (the mud shows), between in fall; frozen in winter.
+pond_r() = season(st(0)) ? 0 -> 1560 | 1 -> 950 | 2 -> 1250 | _ -> 1450
+# Winter snow, 12 cm deep on the ground and on every open surface facing up.
+snow_depth() = 120
 scene(x:I, z:I, yaw:I) =
+  bs = scene_base(x, z, yaw);
+  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs
+scene_base(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
                                   | false -> (book_loc(i) >= 2 ? true -> [cabin.book_slot(i, book_loc(i) - 2)] | false -> []))];
@@ -485,9 +544,9 @@ scene(x:I, z:I, yaw:I) =
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
            (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
-  cabin.room() ++ cabin.outside() ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
+  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
-  cabin.woodbox_logs(st(8)) ++ woodlot() ++ ghosts
+  cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 
 # ------------------------------------------------------------------------------ drawing
 ink_col() = 4281610290
@@ -567,7 +626,7 @@ gpu_draw() =
 # and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
 overlay_key() =
   st(11) == 1 ? true -> 0 - 1 | false ->
-  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), native_get(20), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), st(0), native_get(20), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
 # A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
 no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
@@ -592,7 +651,20 @@ hud() =
   arms = [[cx - gp - ln, cy - 2, ln, 4], [cx + gp, cy - 2, ln, 4], [cx - 2, cy - gp - ln, 4, ln], [cx - 2, cy + gp, 4, ln]];
   o = fold(0, arms, (z, r) -> native_fill(r[0] - 2, r[1] - 2, r[2] + 4, r[3] + 4, 2967529708));
   i = fold(0, arms, (z, r) -> native_fill(r[0], r[1], r[2], r[3], col));
+  sb = season_bar();
   native_get(20) == 1 ? true -> touch_pad(on) | false -> 0
+# For trying things out (Perry): the four seasons along the top, the current one in orange; a tap on
+# one (or the keys 1 to 4) jumps to its first day in this year.
+bar_x(sn:I) = 114 + fold(0, 0..sn - 1, (a, k) -> a + txt.width(words.season_name(k), 1) + 8)
+season_bar() =
+  cur = season(st(0));
+  bg = clipfill(bar_x(0) * zoom() - 18, 2 * zoom(), (bar_x(3) + txt.width(words.season_name(3), 1) - bar_x(0)) * zoom() + 36, 12 * zoom(), 2967529708);
+  fold(0, 0..3, (a, sn) -> tx(words.season_name(sn), bar_x(sn), 4, 1, sn == cur ? true -> act_col() | false -> ink_col(), 3))
+bar_hit(x:I, y:I) = y > 16 ? true -> 0 - 1 | false -> fold(0 - 1, 0..3, (a, sn) -> x >= bar_x(sn) - 3 and x < bar_x(sn) + txt.width(words.season_name(sn), 1) + 3 ? true -> sn | false -> a)
+set_season(sn:I) =
+  y = (st(0) - 1) // 16;
+  a = put(0, y * 16 + sn * 4 + 1);
+  native_set(6, 1)
 touch_pad(on:B) =
   stick = native_get(7) == 2;
   px0 = stick ? true -> native_get(10) * zoom() | false -> 260; py0 = stick ? true -> native_get(11) * zoom() | false -> fh() - 260;
@@ -620,6 +692,121 @@ clipfill(x:I, y:I, w:I, h:I, col:I) =
   x1 > x0 and y1 > y0 ? true -> native_fill(x0, y0, x1 - x0, y1 - y0, col) | false -> 0
 disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); clipfill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
 
+# ------------------------------------------------------------------------------ performance tests (key B)
+# Every action and every engine method, timed in the game itself (wherever it runs: the browser, a
+# phone, node in CI). Key B (or ?bench=1 in the page) saves the game, runs each case from a fixed
+# state (setup untimed, then the timed body; one untimed warm-up run first), puts the game back and
+# shows the table; the same lines go to the output, ending "bench: P passed, F failed". A case fails
+# when its mean is over its budget, or when an action was refused (it measured the wrong path).
+# Results: word 199 the number of cases, 200 + 3 * c: mean us, budget us, 1 if refused.
+bench_cases() = 52
+# Views: x, z, turn, pitch (indoors, wide outdoors, trees, garden, chopping block, pond, door).
+view_of(k:I) = k ? 0 -> [500, 900, 1700, 3896] | 1 -> [0 - 5200, 0 - 8200, 350, 4000] | 2 -> [2000, 0 - 5500, 1300, 3946] | 3 -> [0 - 4200, 0 - 2400, 2048, 3700] |
+                   4 -> [3500, 0 - 3500, 3496, 3800] | 5 -> [3400, 600, 600, 3700] | _ -> [0, 0, 2500, 3600]
+set_view(k:I) = (v = view_of(k); a = native_set(0, v[0]); b = native_set(1, v[1]); c = native_set(2, v[2]); native_set(3, v[3]))
+# A fresh game on day `day`, standing at view k, nothing on screen.
+bench_base(day:I, k:I) =
+  a = fold(0, 0..198, (z, i) -> put(i, 0));
+  b = put(0, day); c = put(8, 6); d = put(16, 12345);
+  set_view(k)
+# What each case is called, how often it runs and its budget (mean us, node on a desktop; a phone
+# is about 3 to 4 times slower, and a frame there has 33 ms at 30 fps). The budgets hold today's
+# times with room for noise, so a change that makes something slower fails here; the first frame
+# after an action that moves a box is still far over a phone's frame (all shadow lists are found
+# again), see docs/GAME_ENGINE.md "Performance tests".
+case_name(c:I) : Text =
+  c ? 1 -> "method: cabin room boxes" | 2 -> "method: outside boxes" | 3 -> "method: whole scene, spring" | 4 -> "method: whole scene, winter snow" |
+      5 -> "method: materials of the season" | 6 -> "method: light and sun" | 7 -> "method: aim (what is in front)" | 8 -> "method: movers" |
+      9 -> "method: walk one step" | 10 -> "method: bloom step" | 11 -> "method: colour here" | 12 -> "method: crosshair and bar" |
+      13 -> "method: the note" | 14 -> "method: the day's card" | 15 -> "method: sound, 1024 samples" | 16 -> "method: one line of letters" |
+      17 -> "method: renderer tables" | 18 -> "method: GPU scene, sun moved" | 19 -> "method: GPU scene, same view" | 20 -> "method: CPU picture 384x216" |
+      21 -> "frame: indoors, turning" | 22 -> "frame: outdoors, spring" | 23 -> "frame: trees, summer" | 24 -> "frame: garden, summer" |
+      25 -> "frame: pond, fall" | 26 -> "frame: outdoors, fall leaves" | 27 -> "frame: outdoors, winter" | 28 -> "frame: trees, winter" |
+      29 -> "frame: a tree falling" | 30 -> "frame: carrying a round" |
+      31 -> "action: read the note" | 32 -> "action: take a book" | 33 -> "action: shelve a book" | 34 -> "action: take the tin" |
+      35 -> "action: tin on the table" | 36 -> "action: log from the woodbox" | 37 -> "action: logs into the stove" | 38 -> "action: light the stove" |
+      39 -> "action: sweep the leaves" | 40 -> "action: go to bed" | 41 -> "action: take seeds" | 42 -> "action: dig a plot" |
+      43 -> "action: sow" | 44 -> "action: harvest" | 45 -> "action: fell a tree" | 46 -> "action: cut the trunk" |
+      47 -> "action: pick up a section" | 48 -> "action: drag the crown away" | 49 -> "action: round onto the block" | 50 -> "action: split a round" |
+      51 -> "action: take a half" | _ -> "action: take quarters"
+case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
+case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
+  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> 150000))))
+method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
+# Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
+case_view(c:I) = c ? 3 -> 1 | 4 -> 1 | 8 -> 2 | 22 -> 1 | 23 -> 2 | 24 -> 3 | 25 -> 5 | 26 -> 1 | 27 -> 1 | 28 -> 2 | 29 -> 2 | 30 -> 4 | 39 -> 6 |
+  41 -> 3 | 42 -> 3 | 43 -> 3 | 44 -> 3 | 45 -> 2 | 46 -> 2 | 47 -> 2 | 48 -> 2 | 49 -> 4 | 50 -> 4 | 51 -> 4 | 52 -> 4 | _ -> 0
+case_day(c:I) = c ? 4 -> 13 | 23 -> 5 | 24 -> 5 | 25 -> 9 | 26 -> 11 | 27 -> 13 | 28 -> 13 | 39 -> 11 | 44 -> 5 | _ -> 1
+run_case(c:I, phase:I, i:I) =
+  phase == 0 ? true -> (a = bench_base(case_day(c), case_view(c)); b = case_setup(c, i); c > 30 ? true -> gpu_draw() | false -> 0) | false -> case_body(c, i)
+case_setup(c:I, i:I) =
+  c ? 18 -> put(1, 60 + 7 * i) |
+      21 -> native_set(2, 1700 + 8 * i) | 22 -> native_set(2, 350 + 8 * i) | 23 -> native_set(2, 1300 + 8 * i) | 24 -> native_set(2, 2048 + 8 * i) |
+      25 -> native_set(2, 600 + 8 * i) | 26 -> native_set(2, 350 + 8 * i) | 27 -> native_set(2, 350 + 8 * i) | 28 -> native_set(2, 1300 + 8 * i) |
+      29 -> (a = fell(0); put(69, now_ms() - 600 - 150 * i)) |
+      30 -> (a = put(64, 1); native_set(2, 3496 + 8 * i)) |
+      33 -> put(2, 1) | 35 -> put(9, 1) | 37 -> put(5, 2) | 38 -> put(6, 2) | 39 -> put(90, 2) | 40 -> put(10, 1) |
+      43 -> (a = put(84, 1); put(89, 4)) | 44 -> put(84, 101) |
+      46 -> (a = fell(0); b = put(68, 0); aim_at_trunk()) |
+      47 -> (a = fell(0); b = put(68, 0); d = put(62, 2); e = put(74, 1); put(75, 500)) |
+      48 -> (a = fell(0); b = put(68, 0); d = put(62, 2); e = put(74, 1); f = put(75, trunk_len() - 1400); put(83, 1)) |
+      49 -> put(64, 1) | 50 -> put(65, 1) | 51 -> put(66, 2) | 52 -> put(67, 2) |
+      _ -> 0
+# Stand 1.2 m beside the felled trunk's middle, looking at it.
+aim_at_trunk() =
+  ax = trunk_axis(); ln = trunk_len();
+  mx = ax[0] + ax[3] * ln // 2048; mz = ax[2] + ax[5] * ln // 2048;
+  px = mx - 1200 * ax[5] // 1024; pz = mz + 1200 * ax[3] // 1024;
+  a = native_set(0, px); b = native_set(1, pz);
+  d = native_set(2, m.angle_of(mx - px, mz - pz)); native_set(3, 3600)
+case_body(c:I, i:I) =
+  x = native_get(0); z = native_get(1); yaw = native_get(2);
+  c < 21 ? true -> (method(c, x, z, yaw) >= 0 - 999999999 ? true -> 1 | false -> 0) | false -> (
+    c < 31 ? true -> (f = gpu_draw(); 1) | false -> (
+      m0 = st(1); d0 = st(0); n0 = st(11);
+      a = do(action_what(c), 0);
+      f = gpu_draw();
+      st(1) > m0 or st(0) > d0 or st(11) != n0 ? true -> 1 | false -> 0))
+action_what(c:I) = c ? 31 -> 1 | 32 -> 8 | 33 -> 2 | 34 -> 5 | 35 -> 6 | 36 -> 4 | 37 -> 3 | 38 -> 3 | 39 -> 18 | 40 -> 7 |
+  41 -> 16 | 42 -> 17 | 43 -> 17 | 44 -> 17 | 45 -> 9 | 46 -> 10 | 47 -> 11 | 48 -> 15 | 49 -> 12 | 50 -> 12 | 51 -> 13 | _ -> 14
+method(c:I, x:I, z:I, yaw:I) =
+  c ? 1 -> len(cabin.room()) | 2 -> len(cabin.outside()) | 3 -> len(scene(x, z, yaw)) | 4 -> len(scene(x, z, yaw)) |
+      5 -> len(mats_now()) | 6 -> lighting().sun | 7 -> aim_g(x, z, yaw, native_get(3)) | 8 -> len(movers(x, z, yaw)) |
+      9 -> walk(256, 0, 16) | 10 -> bloom_step(16) | 11 -> colour_here(x, z) | 12 -> hud() |
+      13 -> draw_note() | 14 -> draw_card() | 15 -> ui_audio(1024, 196608 - 1024) | 16 -> txt.draw("sweep the leaves by the door", 40, 40, 3, ink_col(), 7, fw(), fh()) |
+      17 -> gfx.make_tables(tb()) | 18 -> gpu_draw() | 19 -> gpu_draw() | _ -> scene_at(vw(), vh(), zoom(), 0, vh())
+# The mean time of case c (us) and whether every run did its work.
+measure(c:I) =
+  w = run_case(c, 0, 0); w2 = run_case(c, 1, 0);
+  r = case_reps(c);
+  t = fold({us: 0, ok: 1}, 1..r, (acc, i) -> (s = run_case(c, 0, i); t0 = native_us(); b = run_case(c, 1, i); t1 = native_us(); {us: acc.us + t1 - t0, ok: acc.ok * b}));
+  {us: t.us // r, ok: t.ok}
+ms_text(us:I) = enc(Dec, us // 1000) ++ "." ++ enc(Dec, us % 1000 // 100) ++ (us < 1000 ? true -> enc(Dec, us % 100 // 10) | false -> "") ++ " ms"
+bench_ok(c:I) = st(200 + 3 * c) <= st(201 + 3 * c) and st(202 + 3 * c) == 0
+bench_line(c:I) =
+  (bench_ok(c) ? true -> "PASS " | false -> "FAIL ") ++ case_name(c) ++ ": " ++ ms_text(st(200 + 3 * c)) ++ " (budget " ++ ms_text(st(201 + 3 * c)) ++ ")" ++
+  (st(202 + 3 * c) == 1 ? true -> ", refused" | false -> "")
+bench() =
+  saved = [st(i) | i <- 0..198]; sv = [native_get(i) | i <- 0..3];
+  res = [measure(c) | c <- 1..bench_cases()];
+  a = fold(0, 0..198, (z, i) -> put(i, saved[i as N]));
+  b = fold(0, 0..3, (z, i) -> native_set(i, sv[i as N]));
+  d = put(199, bench_cases());
+  e = fold(0, 1..bench_cases(), (z, c) -> (r = res[(c - 1) as N]; u = put(200 + 3 * c, r.us); v = put(201 + 3 * c, case_budget(c)); put(202 + 3 * c, 1 - r.ok)));
+  failed = len([c | c <- 1..bench_cases(), not bench_ok(c)]);
+  >Out fold("", 1..bench_cases(), (t, c) -> t ++ bench_line(c) ++ "\n") ++ "bench: " ++ enc(Dec, bench_cases() - failed) ++ " passed, " ++ enc(Dec, failed) ++ " failed\n";
+  f = put(11, 4);
+  native_set(6, 1)
+# The table on screen (state 11 = 4): green within budget, red over it; a tap or E closes it.
+draw_bench() =
+  bg = native_clear(paper_col());
+  n = st(199);
+  failed = len([c | c <- 1..n, not bench_ok(c)]);
+  h = txt.draw("Performance: " ++ enc(Dec, n - failed) ++ " of " ++ enc(Dec, n) ++ " within budget (tap to close)", 40, 24, 4, failed > 0 ? true -> 4280163016 | false -> 4280839680, 3, fw(), fh());
+  fold(0, 1..n, (z, c) -> (col = (c - 1) // 26; row = (c - 1) % 26;
+    t = case_name(c) ++ "  " ++ ms_text(st(200 + 3 * c)) ++ " / " ++ ms_text(st(201 + 3 * c)) ++ (st(202 + 3 * c) == 1 ? true -> " refused" | false -> "");
+    txt.draw(t, 40 + 940 * col, 90 + 37 * row, 3, bench_ok(c) ? true -> 4280839680 | false -> 4280163016, 1, fw(), fh())))
+
 # ------------------------------------------------------------------------------ entries
 ui_init() =
   a = gfx.make_tables(tb());
@@ -642,7 +829,7 @@ ui_frame() =
   h = put(25, w.wind * here // 256); i = put(26, st(7) * here * near // 256); j = put(27, w.rain * here // 256);
   native_get(6) == 1 ? true -> (
     k = native_set(6, 0);
-    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_death()) | _ -> draw()
+    st(11) ? 2 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_card()) | 3 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_death()) | 4 -> (z = native_set(17, 0); y = native_set(28, 0); o = no_overlay(); draw_bench()) | _ -> draw()
   ) | false -> (native_get(17) > 0 ? true -> sharpen(native_get(17)) | false -> 0)
 # Keys: W/up walk, S/down back, A/D step aside, left/right (or Q) turn, R/F look up and down,
 # E, space or enter act, escape puts the note away.
@@ -653,7 +840,8 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
   keys = native_get(4);
   action == 0 ? true -> (
     held = b > 0 and bit(keys, b) == 0 ? true -> native_set(4, keys + b) | false -> 0;
-    (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and st(11) == 1 ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)
+    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
+    (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and (st(11) == 1 or st(11) == 4) ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)))
   ) | false -> (b > 0 and bit(keys, b) == 1 ? true -> native_set(4, keys - b) | false -> 0)
 # Pointer: drag on the left third to walk (a stick), elsewhere to look; a tap acts.
 ui_touch(px:I, py:I, phase:I) = touch(px // zoom(), py // zoom(), phase)
@@ -670,7 +858,8 @@ touch(x:I, y:I, phase:I) =
           | false -> (native_get(7) == 2 ? true -> (g = native_set(13, x - native_get(10)); h = native_set(14, y - native_get(11)); native_set(6, 1)) | false -> 0)) |
     1 -> (tap = native_get(12) < 6; u = native_set(6, 1);
           a = native_set(7, 0); b = native_set(13, 0); c = native_set(14, 0);
-          tap ? true -> act() | false -> 0) |
+          sb = bar_hit(native_get(8), native_get(9));
+          tap ? true -> (sb >= 0 ? true -> set_season(sb) | false -> act()) | false -> 0) |
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))
 # Sound: the host asks for n samples at app-buffer word at.
 ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))

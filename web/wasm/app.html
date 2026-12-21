@@ -78,6 +78,9 @@ function fitGpu() {
 }
 addEventListener('resize', fitGpu); fitGpu();
 enter('ui_init');
+// ?bench=1 presses key B once the app has started: an app that has performance tests runs them
+// (Procrastinate shows the table; a tap closes it). For a phone, which has no B key.
+if (q.get('bench') === '1' && x.ui_key) setTimeout(() => { enter('ui_key', 66, 0, 0, 0); enter('ui_key', 66, 1, 0, 0); }, 500);
 
 // Pointer: ui_touch(x, y, phase) gets 0 down, 2 move, 1 up, 3 cancel; a two-parameter ui_touch(x, y)
 // gets the up, with ui_move(x, y, gesture) and ui_cancel() when the app has them.

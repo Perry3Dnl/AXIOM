@@ -3,12 +3,13 @@
 #
 # Self-talk: each category has 10 full lines and 20 short ones. A game hears them in an order the
 # seed decides (full lines first), each one only once per save, then only "uhm...".
-export categories() : I = 13
+export categories() : I = 19
 # 0 a thing that does not go there   1 hands full            2 a book back on the shelf
 # 3 the stove lit                     4 dinner eaten           5 the day is used up
 # 6 no firewood                       7 waking up              8 picking something up
 # 9 going to bed with things undone   10 a tree comes down     11 wood cut or split
-# 12 the wood needs more work first
+# 12 the wood needs more work first   13 digging or sowing      14 a harvest
+# 15 no seeds                         16 not ripe yet          17 a plant dead of the cold
 export full(cat:I, k:I) : Text !Oob =
   need k >= 0 !Oob;
   lines = cat ?
@@ -48,9 +49,27 @@ export full(cat:I, k:I) : Text !Oob =
     11 -> ["Clean cut.", "That split nicely.", "Smaller. Getting there.", "The grain gave way.", "One more piece.",
            "That sound is satisfying.", "Wood, in pieces.", "Each cut makes it easier.", "My hands remember how.",
            "That'll burn."] |
-    _ -> ["It needs more work first.", "Too big for that.", "Split it first.", "That won't fit in the stove.",
+    12 -> ["It needs more work first.", "Too big for that.", "Split it first.", "That won't fit in the stove.",
           "One thing at a time.", "Finish the one that's lying there.", "Smaller pieces first.", "Not like this.",
-          "The block's taken.", "Halve it, then halve it again."];
+          "The block's taken.", "Halve it, then halve it again."] |
+    13 -> ["Dirt under my nails. Good.", "Something might grow here.", "The soil smells like rain.", "In you go, little seed.",
+           "Four days. I can wait four days. Probably.", "My back says that's enough digging.", "A row, straight-ish.",
+           "Planting things is a promise to come back.", "The worms seem busy too.", "Now it's up to the weather."] |
+    14 -> ["A whole cabbage. I grew that.", "Four days well spent, for once.", "It actually worked.", "Heavier than it looks.",
+           "Something finished. Look at that.", "The garden gave something back.", "That's dinner, sort of.",
+           "I didn't forget about it. Mostly.", "Green and round and mine.", "One more thing done."] |
+    15 -> ["I've no seeds on me.", "Seeds first. The sack's right there.", "Nothing to plant.", "My pockets are empty.",
+           "I'd plant something if I had something.", "The sack. Get the sack.", "Hands in the dirt, nothing in the hands.",
+           "No seeds, no garden.", "I keep forgetting the seeds.", "Planting air again."] |
+    17 -> ["The frost got it.", "Winter wins this one.", "Should've planted earlier. Typical.", "Brown and soft. Poor thing.",
+           "It never had a chance in this cold.", "I'll clear it. Spring, then.", "Too late in the year for cabbages.",
+           "That's what waiting gets you.", "Dead. Like my plans.", "Back to the soil with you."] |
+    18 -> ["Leaves everywhere. Not anymore.", "The wind keeps bringing them in.", "Swept. For today.",
+           "Outside is trying to move in.", "A small, tidy victory.", "They'll be back tomorrow.",
+           "The floor is a floor again.", "Out you go, leaves.", "Sweeping is almost relaxing.", "Fall, inside my cabin."] |
+    _ -> ["It isn't ready yet.", "Give it a few more days.", "Still growing.", "Patience. Not my thing.",
+          "It grows when I'm not looking.", "Not yet. Tomorrow, maybe.", "Watching won't make it faster.",
+          "It needs more nights.", "Too small to pick.", "Leave it be for now."];
   lines[k as N]
 export short(cat:I, k:I) : Text !Oob =
   need k >= 0 !Oob;
@@ -79,8 +98,20 @@ export short(cat:I, k:I) : Text !Oob =
            "Phew.", "Heavy.", "Okay.", "Felled.", "Gone.", "Thud.", "Hm.", "Big.", "That's down.", "Yes."] |
     11 -> ["Chop.", "Split.", "Clean.", "Thunk.", "Good.", "Halved.", "There.", "Crack.", "Nice.", "Again.",
            "Okay.", "Cut.", "Mm.", "Smaller.", "Yes.", "Hah.", "Clean split.", "Got it.", "Two.", "Next."] |
-    _ -> ["Too big.", "Split it.", "Not yet.", "Smaller.", "No.", "Hm.", "First split.", "Too long.", "Won't fit.", "Taken.",
-          "Halve it.", "Later.", "Nope.", "Big still.", "Wait.", "Block's full.", "Cut first.", "Not that.", "Uh.", "No fit."];
+    12 -> ["Too big.", "Split it.", "Not yet.", "Smaller.", "No.", "Hm.", "First split.", "Too long.", "Won't fit.", "Taken.",
+          "Halve it.", "Later.", "Nope.", "Big still.", "Wait.", "Block's full.", "Cut first.", "Not that.", "Uh.", "No fit."] |
+    13 -> ["Dug.", "Sown.", "In.", "There.", "Grow.", "Dirt.", "Okay.", "Done.", "Row.", "Mm.",
+           "Planted.", "Soil.", "Good.", "Next.", "Phew.", "Back.", "Hm.", "Ready.", "Grow, please.", "Down you go."] |
+    14 -> ["Cabbage!", "Ripe.", "Got one.", "Nice.", "Harvest.", "Ha.", "Mine.", "Heavy.", "Done.", "Yes.",
+           "Grown.", "Picked.", "Green.", "Good.", "Food.", "There.", "Look.", "Okay.", "Another.", "Huh."] |
+    15 -> ["No seeds.", "Empty.", "Sack.", "Seeds?", "Nothing.", "Hm.", "Pockets.", "None left.", "Oops.", "Get seeds.",
+           "Nope.", "Out.", "Forgot.", "Empty hands.", "Uh.", "Sack first.", "Again.", "No.", "Seeds.", "Hmm."] |
+    17 -> ["Frozen.", "Dead.", "Too cold.", "Oh.", "Brown.", "Gone.", "Winter.", "Pity.", "Cleared.", "Hm.",
+           "Next spring.", "Rotten.", "Ugh.", "Frost.", "Too late.", "Shame.", "Out.", "Bye.", "Mm.", "Oh well."] |
+    18 -> ["Swept.", "Out.", "Tidy.", "Leaves.", "Gone.", "Clean.", "There.", "Shoo.", "Done.", "Better.",
+           "Swish.", "Okay.", "Floor.", "Neat.", "Hm.", "Away.", "Good.", "Fresh.", "Out you go.", "Clear."] |
+    _ -> ["Not yet.", "Wait.", "Soon.", "Small.", "Growing.", "Later.", "Hm.", "Nope.", "Patience.", "Tomorrow.",
+          "Little.", "Days.", "Green still.", "Eh.", "Not ripe.", "More nights.", "Easy.", "Shh.", "Mm.", "Leave it."];
   lines[k as N]
 
 # Weather: four cards per season, shuffled per run (see the game). Name, sun, ambient light, wind and
