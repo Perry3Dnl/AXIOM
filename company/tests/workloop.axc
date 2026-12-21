@@ -109,6 +109,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("open objective offers a scoped work item form", contains(active_db.out, "Create work item") and contains(active_db.out, "name=\"cmd\" value=\"item\"") and contains(active_db.out, "Maximum session cost (cents)")),
    t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
    t.eq_int("the history has one line per change", len([c | c <- enc(Utf8, file(cfg, "records/history.txt")), c == 10]), 30),
+   t.is_true("compact work details preserve contribution history and verified progress", contains(db.out, "<details class=\"work-detail\">") and contains(db.out, "Contribution history (") and contains(db.out, "aria-label=\"Verified work items\"") and contains(db.out, "aria-label=\"Verified acceptance conditions\"")),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
    t.is_true("the dashboard escapes record text", contains(db.out, "AXIOM picks matrix algorithms itself") and not contains(db.out, "<script")),
    refused("a worker of the same model cannot check it", fam, "an independent check: claude completed this work, so it is checked by another model or the owner, not by worker-claude-1797"),
