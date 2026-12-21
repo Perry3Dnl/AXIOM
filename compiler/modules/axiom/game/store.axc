@@ -1,0 +1,24 @@
+log => axiom.game.log#3703ea4ab0737b8a
+# axiom.game.store: an action log (axiom.game.log) kept in a numbered device file of words
+# (core/native/device/INTERFACE.md: localStorage in a browser, the app's private folder on Android).
+# The log is written as it grows: an entry at a time, then its count, so a save cut off half way
+# still loads every whole entry. Each writing call answers 1 when every word was written (0: no
+# storage, or full).
+# Starts the log over: the old file goes, the head is written with no entries.
+export start(f:I, head_ws:Seq[I]) : I >File !Oob !Range =
+  d = device_file_delete(f);
+  fold(1, 0..len(head_ws) - 1, (ok, i) -> ok * device_file_write(f, i, head_ws[i as N]))
+# Adds entry k (counting from 0) and then counts it, so it is there only once it is whole.
+export append(f:I, k:I, e:{seq:I, player:I, what:I, arg:I}) : I >File !Oob !Range =
+  at = log.head_words() + log.entry_words() * k;
+  ws = log.words_of(e);
+  ok = fold(1, 0..log.entry_words() - 1, (o, i) -> o * device_file_write(f, at + i, ws[i as N]));
+  ok == 1 ? true -> device_file_write(f, 5, k + 1) | false -> 0
+# The game's own head words (8..15), for example where the player stands.
+export keep_own(f:I, own:Seq[I]) : I >File !Oob !Range =
+  fold(1, 0..m_min(len(own), log.game_words()) - 1, (ok, i) -> ok * device_file_write(f, 8 + i, own[i as N]))
+m_min(a:I, b:I) = a < b ? true -> a | false -> b
+# The whole file as words; no words when it is missing.
+export read(f:I) : Seq[I] @File !Range =
+  n = device_file_size(f);
+  [device_file_read(f, i) | i <- 0..n - 1]

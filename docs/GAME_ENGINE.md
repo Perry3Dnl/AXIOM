@@ -33,6 +33,8 @@ the door and books that could start in the same place).
 - **`axiom.game.text`**: `draw(text, x, y, scale, colour, seed, fw, fh)` letters text pixel by pixel on a
   slightly wandering baseline (handwriting); `width(text, scale)`.
 - **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
+- **`axiom.game.log`** and **`axiom.game.store`**: saves as action logs (the seed and what was done,
+  replayed on loading, with world hashes to catch drift), kept in a device file. See "Saves".
 
 ## How the renderer works
 
@@ -485,7 +487,7 @@ seen far off crowd past the pixels and shimmer in rings.
 ## Performance tests
 
 The game times itself, in EXONOMS (`bench()` in `procrastinate.axc`), wherever it runs. Key B, or
-`?bench=1` on the page (for a phone), saves the game, runs 52 cases and puts the game back, then
+`?bench=1` on the page (for a phone), saves the game, runs 55 cases and puts the game back, then
 shows the table (green within budget, red over it; a tap closes it). The same lines go to the
 output, ending `bench: P passed, F failed`.
 
@@ -497,6 +499,9 @@ output, ending `bench: P passed, F failed`.
   across the seasons, while a tree falls and while carrying a round.
 - **Actions** (22): every action, from a fixed state that lets it happen: the action and the first
   frame after it. An action that is refused fails the case, since it would time the wrong path.
+- **Saves** (3, see "Saves" below): a scripted game of 38 actions played and logged; replayed from
+  the save's words, every check matching and the world the one played; one action changed, caught
+  at the first check after it. A case whose check does not hold shows as refused.
 
 Each case is set up untimed, run once untimed, then run 1 to 20 times and averaged
 (`native_us`). Results stay in state words 199.. (count; then per case mean us, budget us,
@@ -536,9 +541,66 @@ about 200 far faces were left out. Now every face is one polygon and the pixel f
 u and v (`tile_of`, the same half-open spans as `cache_lists`). The widest winter view needs about
 28,700 words (1,200 faces), and frames got faster (winter outdoors 23 to 18 ms on node).
 
+## Saves
+
+A save is **the seed and the list of what the player did**, not the world. Every rule in the engine
+and the game is whole-number math on a seeded calendar, so the same actions from the same seed always
+give exactly the same world. Loading starts the world from the seed and does every action again, in
+order (replay). The same entries are what co-op players will send each other over DHMP later (see
+"Towards co-op" below), so a save file and a network message are one format.
+
+**Modules.** `axiom.game.log` is the format, with no effects (so it is tested natively,
+`games/procrastinate/log_test.axc`); `axiom.game.store` keeps a log in a numbered device file
+(`device_file_*`, core/native/device/INTERFACE.md: localStorage in a browser, the app's private folder
+on Android).
+
+| Words | What |
+|---|---|
+| head, 16 | 0 magic `EXLG`, 1 format (1), 2 the game, 3 its rules version, 4 the seed, 5 entries, 6 players, 7 a check after every this many actions, 8..15 the game's own words |
+| entry, 4 | seq (the action's number, from 1), player, what, arg |
+
+An action is `what >= 1` with its argument; `what 0` is a **check**: its arg is the world's hash
+after the first seq actions. The hash (`hash_words`) runs two 31-bit lanes with different primes and
+multipliers, below 2^62, so it never goes past 63 bits whatever the words are. The file is written
+as the game goes, an entry at a time and its count (word 5) last, so a save cut off half way through
+an entry still loads every whole one before it.
+
+**In Procrastinate** (`procrastinate.axc`, "saves"): every action the player takes is logged by
+`perform(what, arg)`: the thing acted on and its number (a book, a tree, a plot, a season from the
+bar), and for a cut the place along the trunk in mm, so a replay needs neither the view nor the aim.
+Reading the note and walking are not actions (the clock moves only with actions). After every 8th
+action the log holds a check. The world's hash covers the world's state words (day, minutes, books,
+fire, food, woodcutting, garden, leaves, the lines already heard), not what only the screen, the
+sound or the animations use, and not the bloom radii, which grow with frame time. The save head's own
+words keep where the player stands, so a game comes back where it was left, with the day's card.
+A new game (and a death) starts a new save. Loading 1,000 actions takes about 10 ms on node; logging
+an action costs well under a millisecond in EXONOMS (most of the 3.5 ms at 1,000 actions is the
+browser host writing the localStorage entry again).
+
+**Drift.** When a check does not match on loading (a rule changed since the save was made), the game
+says so on the output (`save: the world after action N is not the one saved`), keeps state word 94 =
+N + 1 and goes on with the world the replay made. The rules version in the head lets a later version
+translate old logs. A change to the rules should raise `rules()`.
+
+**Tested** by the three save cases of the performance tests (key B, CI), `log_test.axc` (the format
+and the hash) and, by hand in node with a stand-in localStorage: play (seeds, digging, sowing,
+felling, an aimed cut, season jumps), load in a second instance (every world word and the view the
+same), and a changed entry in the stored file caught at the next check.
+
+### Towards co-op (not built yet)
+
+Lockstep over DHMP: each machine runs the same world and only actions travel, a few words each. An
+entry already names its player and its place in the shared order. What is left: agreeing the order
+(each action gets the next seq from one host, or turns by time slots), sending entries and checks as
+DHMP messages, and what to do with a check that does not match (stop at the last good check and send
+the world's state words, a few hundred words, to the one who drifted). Design questions for Perry:
+whether players share one clock and day, and what happens when two people take the same log.
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter
   entries); the browser host sends the shared key identities plus letters A–Z as 65–90.
+- The browser's device files (`web/wasm/device.mjs`) keep a file decoded once it was read, so reading
+  a file word by word (a save loading) decodes it once instead of once per word.
 - `ui_audio(n, at)`: optional entry; the host asks for n samples at app-buffer words at..at+n-1 and
   plays them. Only the browser host (`web/wasm/app.html`) calls it so far.

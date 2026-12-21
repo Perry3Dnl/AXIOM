@@ -1,0 +1,74 @@
+# axiom.game.log: a game kept as what was done in it. The engine's worlds are whole-number math
+# with seeded randomness, so the same actions from the same start always give exactly the same
+# world. A save is therefore the seed and the list of actions, not the world: loading starts a new
+# world from the seed and does the actions again (replay). Every few actions the log also holds a
+# check, the world's hash at that point, so a replay that comes out different (drift, for example
+# after a rule changed) is caught at the first check that does not match.
+#
+# The same entries are what co-op players will send each other over DHMP in lockstep: each machine
+# runs the world itself and only the actions travel, a few words each, with the checks catching any
+# machine that went its own way. That is why an entry names its player and its place in the shared
+# order (seq), although a game for one has only player 0.
+#
+# A log as words (a save file, or a message of several entries):
+#   head, head_words() words: 0 magic, 1 format, 2 the game, 3 its rules version, 4 the seed,
+#         5 entries, 6 players, 7 a check after every this many actions, 8..15 the game's own words
+#         (for example where the player stood; never needed to rebuild the world)
+#   then  entry_words() words per entry: seq (the action's number, from 1), player, what, arg.
+#         An action is what >= 1 with its argument (the game decides what they mean: a thing's
+#         number, a place along a trunk); what 0 is a check, its arg the world's hash after the
+#         first seq actions.
+# The file is written an entry at a time and the count (word 5) last, so a save cut off in the
+# middle of an entry still loads every entry before it.
+
+Entry = {seq:I, player:I, what:I, arg:I}
+
+export magic() : I = 1163414599
+export format() : I = 1
+export head_words() : I = 16
+export entry_words() : I = 4
+export game_words() : I = 8
+export check() : I = 0
+
+# ------------------------------------------------------------------------------ entries
+export action(seq:I, player:I, what:I, arg:I) : Entry = {seq: seq, player: player, what: what, arg: arg}
+export check_of(seq:I, h:I) : Entry = {seq: seq, player: 0, what: 0, arg: h}
+export is_check(e:Entry) : B = e.what == 0
+export words_of(e:Entry) : Seq[I] = [e.seq, e.player, e.what, e.arg]
+# Whether a check is due after action n (checks every `every` actions; 0: never).
+export check_due(n:I, every:I) : B = every > 0 and n > 0 and n % every == 0
+
+# ------------------------------------------------------------------------------ logs as words
+# The head for a game: its own words are padded with 0 (or cut) to game_words().
+export head(game:I, rules:I, seed:I, n:I, players:I, every:I, own:Seq[I]) : Seq[I] !Oob =
+  [magic(), format(), game, rules, seed, n, players, every] ++
+  [i < len(own) ? true -> own[i as N] | false -> 0 | i <- 0..game_words() - 1]
+export to_words(game:I, rules:I, seed:I, players:I, every:I, own:Seq[I], es:Seq[Entry]) : Seq[I] !Oob =
+  head(game, rules, seed, len(es), players, every, own) ++ [w | e <- es, w <- words_of(e)]
+# Whether ws holds a whole log of this game (its head, and at least the entries the head counts).
+export valid(ws:Seq[I], game:I) : B !Oob =
+  len(ws) >= head_words() ? true -> (ws[0] == magic() and ws[1] == format() and ws[2] == game and ws[5] >= 0 and
+                                     len(ws) >= head_words() + entry_words() * ws[5]) | false -> false
+export rules_of(ws:Seq[I]) : I !Oob = ws[3]
+export seed_of(ws:Seq[I]) : I !Oob = ws[4]
+export count_of(ws:Seq[I]) : I !Oob = ws[5]
+export every_of(ws:Seq[I]) : I !Oob = ws[7]
+export own_of(ws:Seq[I]) : Seq[I] !Oob = [ws[(8 + i) as N] | i <- 0..game_words() - 1]
+export entry_at(ws:Seq[I], k:I) : Entry !Oob !Range =
+  at = head_words() + entry_words() * k;
+  {seq: ws[at as N], player: ws[(at + 1) as N], what: ws[(at + 2) as N], arg: ws[(at + 3) as N]}
+export entries(ws:Seq[I]) : Seq[Entry] !Oob !Range = [entry_at(ws, k) | k <- 0..ws[5] - 1]
+# The actions alone, and the number of the last one (0: none).
+export actions(es:Seq[Entry]) : Seq[Entry] = [e | e <- es, not is_check(e)]
+export last_seq(es:Seq[Entry]) : I = fold(0, es, (s, e) -> e.seq > s ? true -> e.seq | false -> s)
+
+# ------------------------------------------------------------------------------ the world's hash
+# Two 31-bit lanes (mod 2^31 - 1 and mod 2^31 - 19, different multipliers), so the hash stays below
+# 2^62 and two worlds that differ in any word agree only by chance (about 1 in 2^62). Negative and
+# large words are taken modulo each lane's prime first, so nothing goes beyond 63 bits.
+export hash_start() : I = 17 * 2147483648 + 31
+export hash_mix(h:I, x:I) : I =
+  a = h // 2147483648 % 2147483647; b = h % 2147483648 % 2147483629;
+  x1 = (x % 2147483647 + 2147483647) % 2147483647; x2 = (x % 2147483629 + 2147483629) % 2147483629;
+  (a * 48271 % 2147483647 + x1) % 2147483647 * 2147483648 + (b * 69621 % 2147483629 + (x2 * 7 + 3) % 2147483629) % 2147483629
+export hash_words(xs:Seq[I]) : I = fold(hash_mix(hash_start(), len(xs)), xs, (h, x) -> hash_mix(h, x))

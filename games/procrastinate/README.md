@@ -33,7 +33,11 @@ Click or press a key once so the browser allows sound.
 - Self-talk: 10 categories, each with 10 full lines and 20 short ones in a seeded order, each heard
   once, then "uhm...".
 
-Not yet: the bridge, the town, the frozen river, save and load, the per-season looks.
+- Saves: the game keeps itself as it goes (every action), and comes back where it was left when the
+  page opens again. A save is the seed and the list of actions, replayed on loading
+  ([docs](../../docs/GAME_ENGINE.md#saves)).
+
+Not yet: the bridge, the town, the frozen river, co-op.
 
 ## Files
 
@@ -41,4 +45,5 @@ Not yet: the bridge, the town, the frozen river, save and load, the per-season l
 - `../modules/procrastinate/cabin.axc`: the room, materials, items, blockers, spots to act on.
 - `../modules/procrastinate/words.axc`: the note, self-talk and weather.
 - `../modules/procrastinate/days.axc`: seasons, weather decks, starting places.
+- `log_test.axc`: checks of the save format (`axiom.game.log`).
 - `validate_test.axc`: the validation program (run with `tools/test/build/axiom-test --path=$PWD/games/modules games/procrastinate`).
