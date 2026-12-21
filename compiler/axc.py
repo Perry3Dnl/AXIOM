@@ -616,8 +616,8 @@ class Compiler:
                 r = self.expr(it.expr, sc)
                 F |= r.F; E |= r.E
                 b = Bind(r.t, r.reg, self.fresh(), r.fn)
+                self.bind_facts(sc, b, it.expr)     # facts about the value, read before the name is (re)bound
                 sc.env[it.name] = b
-                self.bind_facts(sc, b, it.expr)
             else:
                 r = self.expr(it.expr, sc)
                 F |= r.F; E |= r.E

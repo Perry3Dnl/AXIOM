@@ -1426,14 +1426,13 @@ bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
                (x = ex(d - 1, pc, st.g, st.s, e);
                 g1 = fresh(x.g);
                 b = {n: w, t: x.r.t, atom: vnew(g1), fn: x.r.fn, nr: x.r.nr};
-                s2 = bind(x.s, b);
-                s3 = withfacts(s2, bindfacts(pc, s2, b, e));
+                s3 = bind(withfacts(x.s, bindfacts(pc, x.s, b, e)), b);
                 {g: put(g1, s3), s: s3, r: st.r, F: setu(st.F, x.r.F), E: setu(st.E, x.r.E), k: st.k + 1}))
     | false ->
     (x = ex(d - 1, pc, st.g, st.s, kidat(pc, it, 0));
      {g: x.g, s: x.s, r: x.r, F: setu(st.F, x.r.F), E: setu(st.E, x.r.E), k: st.k + 1})))
-# axc.py's bind_facts. The name is already bound to b here (as there), so a rebinding such as
-# x = x + 1 states a fact about the new x alone.
+# axc.py's bind_facts: facts about the value of e, read in the scope before b's name is (re)bound,
+# so x = x + 1 relates the new x to the old one.
 bindfacts(pc:Pc, s:Sc, b:Bind, e:N) : Facts =
   a = latom(b.atom);
   f1 = (isint(b.t) ? false -> s.facts | true ->
