@@ -512,9 +512,23 @@ minutes, so the sun moves) and any moved box. The lists no longer hang on the su
 from the map): the map has its own key and is drawn again alone (sun moved: 348 ms to about 65 ms);
 outdoor faces look for their boxes only in 2 m strips along x near them, and the map works per texel
 in whole numbers without lists (a moved box: about 240 ms to about 110 ms). The lists and the map are
-word for word what they were. Still open: an action that moves a box finds all lists again (about
-110 ms on node, a stall of a few hundred ms on a phone); keeping boxes' list entries by a stable
-id would let it find only the faces near the moved box.
+word for word what they were.
+
+**Only near what moved** (Perry, 12-21). After the lists the cache keeps who was there: each box's
+identity (place, size, turn, shape) and number of faces, each caster's identity and bounding box.
+On a change the boxes are matched by identity (most stay in order); a face of a box that is still
+there keeps its lists from last time, with the casters renumbered, unless a caster that came, went
+or moved lies within 32 cm of it or between it and a lamp. The shadow map does the same: after the
+undo words it keeps each map caster's identity and the texels it covers; when the sun and the map's
+frame are unchanged, only the texels a changed caster covered or covers are cleared and every caster
+over them drawn again there (moving boxes are taken out first and stamped again after). Leaves let
+light through the map by a pattern set by the box's place (`map_seed`), not by its place in the
+list, so a tree's pattern no longer changes when something else comes or goes. Lamps or room
+changed, two casters alike, or more than 60 changes (a new season): everything again. Checked word
+for word against a full rebuild (taking a book, the woodbox, the tin, felling, digging, while a tree
+falls). A moved box: about 130 ms to about 30 ms on node. What an action still costs is the sun:
+an action spends minutes, the sun moves, and the whole map is drawn again (about 45 ms on node).
+
 
 ## Platform additions
 

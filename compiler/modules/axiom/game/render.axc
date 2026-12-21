@@ -621,12 +621,15 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   # the box lists hang on the boxes and the lamps, not on the sun: when only the sun moves (every
   # action spends minutes) the map is drawn again and the lists are kept
   key = fold(gpu_key(boxes), casters ++ stove ++ wl ++ room, (hk, x) -> mixk(hk, x));
+  lkey = fold(1, stove ++ wl ++ room, (hk, x) -> mixk(hk, x));
   fresh = native_load(l0) != key + 1;
-  lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, boxes, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
+  lists = fresh ? true -> cache_lists(l0, l0 + gpu_lists(), key, lkey, boxes, casters, fbase, bbs, smalls, own, {stove: stove, wl: wl, sv: sv, room: room}) | false -> 0;
   mkey = fold(key, sv ++ [light.sx, light.sy, light.sz, light.sun > 0 ? true -> 1 | false -> 0], (hk, x) -> mixk(hk, x));
   mk_at = m0 + map_words() - 1;
   mfresh = fresh or native_load(mk_at) != mkey + 1;
-  smap = mfresh ? true -> (sm = sun_map(m0, [b | b <- boxes, map_caster(b, mats)], mats, light); native_store(mk_at, mkey + 1)) | false -> 0;
+  mcs = mfresh ? true -> [b | b <- boxes, map_caster(b, mats)] | false -> [];
+  mpart = mfresh ? true -> (native_load(mk_at) > 0 ? true -> map_update(m0, mcs, mats, light) | false -> false) | false -> false;
+  smap = mfresh ? true -> (sm = mpart ? true -> 0 | false -> (whole = sun_map(m0, mcs, mats, light); map_keep(m0, mcs, mats)); native_store(mk_at, mkey + 1)) | false -> 0;
   mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, mfresh);
   nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
@@ -676,6 +679,12 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
 # s (1024ths), on (1 when the sun is up).
 sun_map(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
   n = map_n();
+  hd = wrs(m0, map_frame(cs, light));
+  cl = fold(0, 0..(n * n + 2) // 3 - 1, (z, i) -> native_store(m0 + 16 + i, 0));
+  map_draw(m0, cs, mats, [0, n - 1, 0, n - 1])
+# The map's head for these casters and this sun: n, a0, b0, step, e1, e2, s, on, d0, ds.
+map_frame(cs:Seq[Box], light:Light) =
+  n = map_n();
   sx = light.sx; sy = light.sy; sz = light.sz;
   hl = m.sqrt_floor(sx * sx + sz * sz);
   e1 = hl < 64 ? true -> [1024, 0, 0] | false -> [sz * 1024 // hl, 0, 0 - sx * 1024 // hl];
@@ -690,17 +699,64 @@ sun_map(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
   step = m.imax(a1 - a0, b1 - b0) // n + 1;
   ds = (d1 - d0) // 1020 + 1;
   on = light.sun > 0 and sy > 0 and len(cs) > 0;
-  hd = wrs(m0, [n, a0, b0, step] ++ e1 ++ e2 ++ sv ++ [on ? true -> 1 | false -> 0, d0, ds]);
-  cl = fold(0, 0..(n * n + 2) // 3 - 1, (z, i) -> native_store(m0 + 16 + i, 0));
-  on ? true -> fold(0, 0..len(cs) - 1, (acc, k) -> acc + map_box(m0 + 16, n, a0, b0, step, d0, ds, e1, e2, sv, cs[k as N], open_of(mats[cs[k as N].mat as N].kind), k)) | false -> 0
+  [n, a0, b0, step] ++ e1 ++ e2 ++ sv ++ [on ? true -> 1 | false -> 0, d0, ds]
+# Draws the casters into the map within the texels clip [i0, i1, j0, j1] (the map's head is written).
+map_draw(m0:I, cs:Seq[Box], mats:Seq[Mat], clip:Seq[I]) =
+  n = native_load(m0); a0 = native_load(m0 + 1); b0 = native_load(m0 + 2); step = native_load(m0 + 3);
+  e1 = [native_load(m0 + 4), native_load(m0 + 5), native_load(m0 + 6)];
+  e2 = [native_load(m0 + 7), native_load(m0 + 8), native_load(m0 + 9)];
+  sv = [native_load(m0 + 10), native_load(m0 + 11), native_load(m0 + 12)];
+  native_load(m0 + 13) == 1 ? true -> fold(0, cs, (acc, b) -> acc + map_box(m0 + 16, n, a0, b0, step, native_load(m0 + 14), native_load(m0 + 15), e1, e2, sv, b, open_of(mats[b.mat as N].kind), clip)) | false -> 0
+# Where a box's leaves let light through in the map: 0..6 from its place.
+map_seed(b:Box) = ((b.x // 7 + b.z // 11 + b.y // 13) % 7 + 7) % 7
+# The map again only where something changed, when the sun and the map's frame are the same: the
+# casters that came, went or moved (found by their identities, kept after the undo words with the
+# texels each covered); their texels are cleared and every caster over them is drawn again there.
+# Moving boxes are taken out of the map first and stamped again after. Answers false when the whole
+# map has to be drawn (another sun, another frame, or more than 60 changes).
+map_ids() = 1536
+# After a whole map: the casters' identities and texels, for map_update next time.
+map_keep(m0:I, cs:Seq[Box], mats:Seq[Mat]) =
+  n = map_n(); it = m0 + map_words() + undo_words() - map_ids();
+  fa1 = native_load(m0 + 1); fb0 = native_load(m0 + 2); stp = native_load(m0 + 3);
+  e1 = [native_load(m0 + 4), native_load(m0 + 5), native_load(m0 + 6)]; e2 = [native_load(m0 + 7), native_load(m0 + 8), native_load(m0 + 9)];
+  2 + 2 * len(cs) <= map_ids() ? true -> wrs(it, [7777, len(cs)] ++ [x | b <- cs, x <- [mixk(box_id(b), mats[b.mat as N].kind), pack_rect(tex_box(n, fa1, fb0, stp, e1, e2, b))]]) | false -> native_store(it, 0)
+map_update(m0:I, cs:Seq[Box], mats:Seq[Mat], light:Light) =
+  n = map_n();
+  u0 = m0 + map_words(); it = u0 + undo_words() - map_ids();
+  fr = map_frame(cs, light);
+  same = fold(true, 0..15, (h, i) -> h and native_load(m0 + i) == fr[i as N]);
+  ids = [mixk(box_id(b), mats[b.mat as N].kind) | b <- cs];
+  rects = [tex_box(n, fr[1], fr[2], fr[3], [fr[4], fr[5], fr[6]], [fr[7], fr[8], fr[9]], b) | b <- cs];
+  nco = native_load(it + 1);
+  valid = same and native_load(it) == 7777 and nco >= 0 and 2 + 2 * nco <= map_ids();
+  oc = valid ? true -> [native_load(it + 2 + 2 * o) | o <- 0..nco - 1] | false -> [];
+  cm = match_ids(ids, oc);
+  gone = [unpack_rect(native_load(it + 3 + 2 * o)) | o <- 0..nco - 1, len([1 | c <- cm, c == o]) < 1];
+  came = [rects[k as N] | k <- 0..len(cs) - 1, cm[k as N] < 0];
+  dirty = [r | r <- gone ++ came, r[0] <= r[1], r[2] <= r[3]];
+  ok = valid and len(gone) + len(came) <= 60;
+  done = ok ? true -> (
+    # moving boxes out first (their words put back), so the next stamp starts from still boxes
+    back = native_load(u0) > 0 and native_load(u0 + 1) <= native_load(u0 + 2) ? true -> map_rows(m0, u0, false) | false -> 0;
+    z = native_store(u0, 0);
+    fold(0, dirty, (acc, r) -> (
+      cl = fold(0, r[2]..r[3], (q, j) -> fold(q, r[0]..r[1], (q2, i) -> (t = j * n + i; wa = m0 + 16 + t // 3; sh = (t % 3) ? 0 -> 1 | 1 -> 1024 | _ -> 1048576;
+             w = native_load(wa); native_store(wa, w - w // sh % 1024 * sh))));
+      acc + map_draw(m0, [cs[k as N] | k <- 0..len(cs) - 1, rk <- [rects[k as N]], rk[0] <= r[1], r[0] <= rk[1], rk[2] <= r[3], r[2] <= rk[3]], mats, r)))) | false -> 0;
+  keep = 2 + 2 * len(cs) <= map_ids() ? true -> wrs(it, [7777, len(cs)] ++ [x | k <- 0..len(cs) - 1, x <- [ids[k as N], pack_rect(rects[k as N])]]) | false -> native_store(it, 0);
+  ok
+pack_rect(r:Seq[I]) = r[0] + 1 + 1024 * (r[1] + 1) + 1048576 * (r[2] + 1) + 1073741824 * (r[3] + 1)
+unpack_rect(p:I) = [p % 1024 - 1, p // 1024 % 1024 - 1, p // 1048576 % 1024 - 1, p // 1073741824 - 1]
 # Draws one box (or round box) into the map: every texel its shadow can cover. A texel keeps the
 # depth nearest the sun, in steps of ds from d0, as 1..1023 (0: nothing), three to a word.
-map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[I], b:Box, opn:I, k:I) =
+map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[I], b:Box, opn:I, clip:Seq[I]) =
   bb = box_aabb(b);
   cn = [[x, y, z] | x <- [bb[0], bb[1]], y <- [bb[2], bb[3]], z <- [bb[4], bb[5]]];
   aa = [(dot3(c, e1) // 1024 - a0) // step | c <- cn]; bq = [(dot3(c, e2) // 1024 - b0) // step | c <- cn];
-  i0 = m.imax(0, fold(n, aa, (q, v) -> m.imin(q, v))); i1 = m.imin(n - 1, fold(0 - 1, aa, (q, v) -> m.imax(q, v)));
-  j0 = m.imax(0, fold(n, bq, (q, v) -> m.imin(q, v))); j1 = m.imin(n - 1, fold(0 - 1, bq, (q, v) -> m.imax(q, v)));
+  i0 = m.imax(clip[0], fold(n, aa, (q, v) -> m.imin(q, v))); i1 = m.imin(clip[1], fold(0 - 1, aa, (q, v) -> m.imax(q, v)));
+  j0 = m.imax(clip[2], fold(n, bq, (q, v) -> m.imin(q, v))); j1 = m.imin(clip[3], fold(0 - 1, bq, (q, v) -> m.imax(q, v)));
+  k = map_seed(b);
   xs = axes(b);
   vx = dot3(sv, xs[0]) // 1024; vy = dot3(sv, xs[1]) // 1024; vz = dot3(sv, xs[2]) // 1024;
   wi = i1 - i0 + 1;
@@ -712,7 +768,8 @@ map_box(t0:I, n:I, a0:I, b0:I, step:I, d0:I, ds:I, e1:Seq[I], e2:Seq[I], sv:Seq[
     ca = a0 + i * step + step // 2; cb = b0 + j * step + step // 2;
     dx0 = (ca * f0 + cb * g0) // 1024 - b.x; dx1 = (ca * f1 + cb * g1) // 1024 - b.y; dx2 = (ca * f2 + cb * g2) // 1024 - b.z;
     occ = map_hit((dx0 * x0 + dx1 * x1 + dx2 * x2) // 1024, (dx0 * y0 + dx1 * y1 + dx2 * y2) // 1024, (dx0 * z0 + dx1 * z1 + dx2 * z2) // 1024, vx, vy, vz, b);
-    # foliage lets light through 2 texels in 7, bare branches 5 in 7
+    # foliage lets light through 2 texels in 7, bare branches 5 in 7 (where, set by the box's place,
+    # so a box keeps its pattern whatever comes and goes around it)
     hole = (i * 7 + j * 13 + k * 5) % 7 + opn >= 7;
     # the ray's t is its depth less the texel's own (the plane through the origin has depth 0)
     code = m.clamp((occ - d0) // ds + 1, 1, 1023);
@@ -737,12 +794,12 @@ move_stamp(m0:I, mv:Seq[Box], mats:Seq[Mat], fresh:B) =
     i0 = fold(n, rs, (q, r) -> m.imin(q, r[0])); i1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[1]));
     j0 = fold(n, rs, (q, r) -> m.imin(q, r[2])); j1 = fold(0 - 1, rs, (q, r) -> m.imax(q, r[3]));
     nw = (j1 - j0 + 1) * ((i1 - i0) // 3 + 2);
-    ok = native_load(m0 + 13) == 1 and len(mv) > 0 and i0 <= i1 and j0 <= j1 and nw <= undo_words() - 8;
+    ok = native_load(m0 + 13) == 1 and len(mv) > 0 and i0 <= i1 and j0 <= j1 and nw <= undo_words() - map_ids() - 8;
     hd = wrs(u0, [mk + 1, ok ? true -> j0 | false -> 0, ok ? true -> j1 | false -> 0 - 1, i0, i1]);
     ok ? true -> (
       kept = map_rows(m0, u0, true);
       fold(0, 0..len(mv) - 1, (acc, k) -> acc + map_box(m0 + 16, n, a0, b0, step, native_load(m0 + 14), native_load(m0 + 15), e1, e2, sv,
-                                                       mv[k as N], open_of(mats[mv[k as N].mat as N].kind), 100 + k))) | false -> 0)
+                                                       mv[k as N], open_of(mats[mv[k as N].mat as N].kind), [0, n - 1, 0, n - 1]))) | false -> 0)
 # Keeps (keep) or puts back the map's words in the rows and columns move_stamp's head at u0 names.
 map_rows(m0:I, u0:I, keep:B) =
   n = native_load(m0); j0 = native_load(u0 + 1); j1 = native_load(u0 + 2); i0 = native_load(u0 + 3); i1 = native_load(u0 + 4);
@@ -795,43 +852,104 @@ gpu_key(boxes:Seq[Box]) = fold(1, boxes, (h, b) -> mixk(mixk(mixk(mixk(mixk(mixk
 mixk(h:I, v:I) = (h * 7919 + (v % 1000003 + 1000003) % 1000003) % 999999937
 # Finds the box lists of every tile of every face of every box into words c0 .. cend - 1 (see the
 # layout above); a list that no longer fits is left empty. Answers the first free word.
-cache_lists(c0:I, cend:I, key:I, boxes:Seq[Box], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
+#
+# Only where something changed: after the lists the cache keeps who was there (each box's identity,
+# its place and size, and its number of faces; each caster's identity and bounding box). A box that
+# is still there keeps its faces' lists from last time (with the casters' new numbers) unless a
+# caster that moved, came or went lies near the face, or between it and a lamp. When the lamps or
+# the room change, two casters are the same, or more than 60 casters changed (a new season), all
+# lists are found again. The lists come out the same as finding them all.
+cache_lists(c0:I, cend:I, key:I, lkey:I, boxes:Seq[Box], casters:Seq[I], fbase:Seq[I], bbs:Seq[Seq[I]], smalls:Seq[B], own:Seq[I], ls:Lights) =
   t0 = c0 + 2 + fbase[len(boxes) as N];
   need t0 <= cend !Range;
+  nb = len(bbs);
   # only small boxes are ever listed; outdoors only those near a face, so they are put in strips
   # 2 m wide along x by their middles, and a face looks only in the strips its reach can touch
-  pool = [j | j <- 0..len(bbs) - 1, smalls[j as N]];
-  mids = [(bbs[j as N][0] + bbs[j as N][1]) // 2 | j <- 0..len(bbs) - 1];
+  pool = [j | j <- 0..nb - 1, smalls[j as N]];
+  mids = [(bbs[j as N][0] + bbs[j as N][1]) // 2 | j <- 0..nb - 1];
   sx0 = fold(999999999, pool, (q, j) -> m.imin(q, mids[j as N]));
   ns = m.imax(1, (fold(0 - 999999999, pool, (q, j) -> m.imax(q, mids[j as N])) - sx0) // 2000 + 1);
   strips = [[j | j <- pool, (mids[j as N] - sx0) // 2000 == q] | q <- 0..ns - 1];
   hw = fold(0, pool, (q, j) -> m.imax(q, (bbs[j as N][1] - bbs[j as N][0]) // 2)) + 330;
-  nxt = fold(t0, 0..len(boxes) - 1, (cur, k) -> (
-    fs = all_faces(boxes[k as N], 0, 0);
-    fold(cur, 0..len(fs) - 1, (a, j) -> (
-      f = fs[j as N];
-      ins = not outdoors(f, ls.room);
-      me = own[k as N];
-      fa = face_aabb(f, 0, f.su, 0, f.sv);
-      q0 = m.clamp((fa[0] - hw - sx0) // 2000, 0, ns - 1); q1 = m.clamp((fa[1] + hw - sx0) // 2000, 0, ns - 1);
-      look = ins ? true -> [j | j <- pool, j != me] | false -> [j | q <- q0..q1, j <- strips[q as N], j != me];
-      cand = [e % 256 | e <- face_boxes(fa, f, bbs, smalls, look, ls, ins, len(bbs))];
-      # a face that no box can shade needs no tiles
-      # nor does a polygon (a log's end), whose tiles would reach past it
-      whole = len(cand) < 1 or len(f.poly) > 0;
-      nu = whole ? true -> 1 | false -> tiles_u(f, ins); nw = whole ? true -> 1 | false -> tiles_v(f, ins);
-      room = a + 2 + 2 * nu * nw <= cend;
-      tw = native_store(c0 + 2 + fbase[k as N] + j, room ? true -> a | false -> 0);
-      room ? true -> fold(a + 2 + 2 * nu * nw, 0..nu * nw - 1, (b, i) -> (
-        u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
-        lst = len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max());
-        ln = m.imin(len(lst), cend - b);
-        lw = wrs(b, [lst[q as N] | q <- 0..ln - 1]);
-        e = wrs(a, [nu, nw]);
-        e2 = wrs(a + 2 + 2 * i, [b, ln]);
-        b + ln)) | false -> a))));
+  bh = [box_id(b) | b <- boxes];
+  ch = [bh[casters[j as N] as N] | j <- 0..nb - 1];
+  # what the cache held last time
+  idt = native_load(c0 + 1);
+  v0 = native_load(c0) > 0 and idt > t0 - 1 and idt + 4 <= cend;
+  v1 = v0 and native_load(idt) == 7777 and native_load(idt + 1) == lkey;
+  nbo = v1 ? true -> native_load(idt + 2) | false -> 0;
+  v2 = v1 and nbo >= 0 and idt + 4 + 2 * nbo <= cend;
+  cb = idt + 4 + 2 * nbo;
+  nco = v2 ? true -> native_load(cb - 1) | false -> 0;
+  v3 = v2 and nco >= 0 and nco <= 256 and cb + 7 * nco <= cend;
+  dups = v3 ? true -> len([1 | p <- 0..nb - 1, q <- p + 1..nb - 1, ch[p as N] == ch[q as N]]) | false -> 0;
+  ob = v3 ? true -> [native_load(idt + 3 + 2 * i) | i <- 0..nbo - 1] | false -> [];
+  onf = v3 ? true -> [native_load(idt + 4 + 2 * i) | i <- 0..nbo - 1] | false -> [];
+  ofb = fold([0], onf, (acc, n) -> acc ++ [acc[(len(acc) - 1) as N] + n]);
+  oc = v3 ? true -> [native_load(cb + 7 * o) | o <- 0..nco - 1] | false -> [];
+  cm = match_ids(ch, oc);
+  rm = [fold(0 - 1, 0..nb - 1, (q, j) -> q < 0 and cm[j as N] == o ? true -> j | false -> q) | o <- 0..nco - 1];
+  dirty = [[native_load(cb + 7 * o + 1 + t) | t <- 0..5] | o <- 0..nco - 1, rm[o as N] < 0] ++ [bbs[j as N] | j <- 0..nb - 1, cm[j as N] < 0];
+  use = v3 and dups == 0 and len(dirty) <= 60;
+  bm = use ? true -> match_ids(bh, ob) | false -> [0 - 1 | k <- 0..len(boxes) - 1];
+  # every face's tiles and lists, first all in memory (old lists are read before any is written over)
+  plan = [face_plan(c0, f, k, j, bm[k as N] >= 0 and j < onf[bm[k as N] as N] ? true -> native_load(c0 + 2 + ofb[bm[k as N] as N] + j) | false -> 0,
+                    rm, dirty, bbs, smalls, pool, strips, sx0, ns, hw, own[k as N], ls)
+          | k <- 0..len(boxes) - 1, fs <- [all_faces(boxes[k as N], 0, 0)], j <- 0..len(fs) - 1, f <- [fs[j as N]]];
+  nxt = fold(t0, 0..len(plan) - 1, (a, g) -> (
+    d = plan[g as N]; nu = d[0]; nw = d[1];
+    room = a + 2 + 2 * nu * nw <= cend;
+    tw = native_store(c0 + 2 + g, room ? true -> a | false -> 0);
+    room ? true -> (
+      e = wrs(a, [nu, nw]);
+      fold({b: a + 2 + 2 * nu * nw, p: 2}, 0..nu * nw - 1, (st, i) -> (
+        ln0 = d[st.p as N]; ln = m.imin(ln0, cend - st.b);
+        lw = wrs(st.b, [d[(st.p + 1 + q) as N] | q <- 0..ln - 1]);
+        e2 = wrs(a + 2 + 2 * i, [st.b, ln]);
+        {b: st.b + ln, p: st.p + 1 + ln0})).b) | false -> a));
+  # who is here now, for next time
+  size = 4 + 2 * len(boxes) + 7 * nb;
+  ids = nxt + size <= cend ? true -> wrs(nxt, [7777, lkey, len(boxes)] ++ [x | k <- 0..len(boxes) - 1, x <- [bh[k as N], nfaces(boxes[k as N])]] ++ [nb] ++
+                                              [x | j <- 0..nb - 1, x <- [ch[j as N]] ++ bbs[j as N]])
+         | false -> (nxt < cend ? true -> native_store(nxt, 0) | false -> 0);
   hd = wrs(c0, [key + 1, nxt]);
   nxt
+# A box's identity: its place, size, turn and shape.
+box_id(b:Box) = mixk(mixk(mixk(mixk(mixk(mixk(mixk(mixk(1, b.x), b.y), b.z), b.hx), b.hy), b.hz), b.yaw), b.round)
+# For each new identity, the old one it is (-1: new). Most stay in order, so the place one past the
+# last match is tried first.
+match_ids(nw:Seq[I], od:Seq[I]) =
+  no = len(od);
+  e0 = [0 - 1];
+  r = fold({out: e0, d: 0}, 0..len(nw) - 1, (st, k) -> (
+    g = k + st.d;
+    hit = g >= 0 and g < no and (g < 0 or g >= no ? true -> false | false -> od[g as N] == nw[k as N]);
+    i = hit ? true -> g | false -> fold(0 - 1, 0..no - 1, (q, t) -> q < 0 and od[t as N] == nw[k as N] ? true -> t | false -> q);
+    {out: st.out ++ [i], d: i >= 0 ? true -> i - k | false -> st.d}));
+  [r.out[(q + 1) as N] | q <- 0..len(nw) - 1]
+# One face's tiles and lists as [nu, nw, then per tile its length and entries]: last time's (old
+# table at ot, its casters renumbered by rm) when no changed caster is near, else found afresh.
+face_plan(c0:I, f, k:I, j:I, ot:I, rm:Seq[I], dirty:Seq[Seq[I]], bbs:Seq[Seq[I]], smalls:Seq[B], pool:Seq[I], strips:Seq[Seq[I]], sx0:I, ns:I, hw:I, me:I, ls:Lights) =
+  ins = not outdoors(f, ls.room);
+  fa = face_aabb(f, 0, f.su, 0, f.sv);
+  touched = fold(false, dirty, (h, dd) -> h or meets(fa, dd, 320) or (ins and (meets(reach(fa, ls.stove), dd, 0) or meets(reach(fa, ls.wl), dd, 0))));
+  ot > 0 and not touched ? true -> old_plan(ot, rm) | false -> (
+    q0 = m.clamp((fa[0] - hw - sx0) // 2000, 0, ns - 1); q1 = m.clamp((fa[1] + hw - sx0) // 2000, 0, ns - 1);
+    look = ins ? true -> [q | q <- pool, q != me] | false -> [q | s <- q0..q1, q <- strips[s as N], q != me];
+    cand = [e % 256 | e <- face_boxes(fa, f, bbs, smalls, look, ls, ins, len(bbs))];
+    # a face that no box can shade needs no tiles
+    # nor does a polygon (a log's end), whose tiles would reach past it
+    whole = len(cand) < 1 or len(f.poly) > 0;
+    nu = whole ? true -> 1 | false -> tiles_u(f, ins); nw = whole ? true -> 1 | false -> tiles_v(f, ins);
+    [nu, nw] ++ [x | i <- 0..nu * nw - 1,
+                     u0 <- [i % nu * f.su // nu], u1 <- [(i % nu + 1) * f.su // nu], v0 <- [i // nu * f.sv // nw], v1 <- [(i // nu + 1) * f.sv // nw],
+                     lst <- [len(cand) < 1 ? true -> [] : Seq[I] | false -> face_boxes(face_aabb(f, u0, u1, v0, v1), f, bbs, smalls, cand, ls, ins, gpu_list_max())],
+                     x <- [len(lst)] ++ lst])
+old_plan(ot:I, rm:Seq[I]) =
+  nu = native_load(ot); nw = native_load(ot + 1);
+  [nu, nw] ++ [x | i <- 0..nu * nw - 1, b <- [native_load(ot + 2 + 2 * i)], ln <- [native_load(ot + 3 + 2 * i)],
+                   lst <- [[r + e - e % 256 | q <- 0..ln - 1, e <- [native_load(b + q)], r <- [rm[(e % 256) as N]], r >= 0]],
+                   x <- [len(lst)] ++ lst]
 # Where each box's faces start in the per-face table (and, last, how many faces there are).
 face_bases(boxes:Seq[Box]) = fold([0], boxes, (acc, b) -> acc ++ [acc[(len(acc) - 1) as N] + nfaces(b)])
 portal_quad(vc:VCam, pt:Seq[I], b:I) =

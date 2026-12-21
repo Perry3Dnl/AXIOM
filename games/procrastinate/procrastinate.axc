@@ -1,4 +1,4 @@
-gfx => axiom.game.render#9e4000e80d59bc78 @AppState >AppState >Frame
+gfx => axiom.game.render#4ae9058585840509 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -731,7 +731,7 @@ case_name(c:I) : Text =
       51 -> "action: take a half" | _ -> "action: take quarters"
 case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
 case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
-  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> 300000)))
+  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> 150000))))
 method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
 # Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
 case_view(c:I) = c ? 3 -> 1 | 4 -> 1 | 8 -> 2 | 22 -> 1 | 23 -> 2 | 24 -> 3 | 25 -> 5 | 26 -> 1 | 27 -> 1 | 28 -> 2 | 29 -> 2 | 30 -> 4 | 39 -> 6 |
