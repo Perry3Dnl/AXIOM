@@ -6,8 +6,8 @@ works under, and `exco`, the company tool, written in AXIOM.
 
 | Path | What it is |
 |---|---|
-| `rules/CURRENT`, `rules/v2/` | the rules in force: [constitution](rules/v2/constitution.md), [work loop](rules/v2/work-loop.md), [requests](rules/v2/requests.md), [governance](rules/v2/governance.md), [the owner's decisions](rules/v2/decisions.md); v1 is kept as history |
-| `control.txt` | pause switch, worker limit, budget left, lease; read by the launch gate |
+| `rules/CURRENT`, `rules/v3/` | the rules in force: [constitution](rules/v3/constitution.md), [work loop](rules/v3/work-loop.md), [requests](rules/v3/requests.md), [governance](rules/v3/governance.md), [the owner's decisions](rules/v3/decisions.md); v1 and v2 are kept as history |
+| `control.txt` | pause switch, optional worker ceiling (0 = automatic), budget left, lease; read by the launch gate |
 | `records/objectives/O-*.txt` | owner intent, constraints, acceptance, open questions |
 | `records/items/W-*.txt` | work items: intent, objective, dependencies, acceptance conditions, cost, state |
 | `records/contributions/C-*.txt` | who worked on what, how, heartbeats, evidence, artifacts, spend, reflection |
@@ -36,13 +36,13 @@ On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 execut
 ## Using it
 
     exco context                                   # read before choosing work
-    exco start W-0003 --by=claude --approach="..." --rules=v2
+    exco start W-0003 --by=claude --approach="..." --rules=v3
     exco heartbeat C-0007 --by=claude
     exco complete C-0007 --by=claude --evidence="1: PR 250, tests pass" --reflection="no suggestion" --spent=40
     exco next                                      # the launch gate: should another worker start?
     exco help                                      # every command
 
-The steps and their rules are in [rules/v2/work-loop.md](rules/v2/work-loop.md).
+The steps and their rules are in [rules/v3/work-loop.md](rules/v3/work-loop.md).
 
 ## What is deterministic
 
@@ -53,7 +53,7 @@ The steps and their rules are in [rules/v2/work-loop.md](rules/v2/work-loop.md).
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
   another worker, but it is never hidden either: parallel contributions are allowed and shown.
-- **Item cap**: an item may cost at most `item_cap` (rules v2: 1000 USD cents); larger work is split.
+- **Item cap**: an item may cost at most `item_cap` (rules v3: 1000 USD cents); larger work is split.
 - **Budget**: starting reserves the item's cost; ending (complete, checkpoint, block) reconciles the
   actual spend; stale sessions release their reservation. Only the owner sets the budget.
 - **Housekeeping** (`exco tidy`): an active contribution without a heartbeat for `lease_minutes`
@@ -75,3 +75,7 @@ with `--by=owner` (website repository, deploy/company/README.md).
 On the server the caller never chooses `--by`: the company manager sets it (a model name for
 GitHub Actions requests, `owner` for the logged-in dashboard, `worker-claude-<time>` for API workers
 it launched). Run locally, exco takes `--by` as given.
+
+### Scheduler capacity
+
+The owner can select automatic host-resource capacity with `exco capacity --max=0 --by=owner`, or a positive safety ceiling with the same command. The owner dashboard provides both this control and **Check and run now**, which queues the server's ordinary scheduler check; it does not bypass pause, budget, or hardware checks. The host manager counts all live workers and checks CPU, RAM, storage, and gateway readiness before starting more work. The native launch gate checks eligible work and reservations; its affirmative result alone does not guarantee hardware or provider availability.
