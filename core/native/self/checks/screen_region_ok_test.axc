@@ -1,0 +1,3 @@
+# checker case: axcheck must accept this program with axc.py's silence
+rg(s:Scr) : Seq[Rgb] @Scr !Deny = @s[0..s.w-1, 0..s.h-1]
+main = >Out enc(Dec, len(rg(scr0)))

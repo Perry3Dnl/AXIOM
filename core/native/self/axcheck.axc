@@ -23,9 +23,11 @@
 #   4f  modules: header lines (alias => full.name#pin @E) and `use "path"`, resolved under the module
 #       roots, loaded once each, checked in axc_modules.py's order, identified by SHA-256 over their
 #       tokens, and linked into one program (internal names display.name).
+#   4g  screen observations @s[…] (s.w and s.h inside the selection, the bounds proof, the extent of a
+#       region) and app calls (registry app_calls).
 # Module roots: each --path=DIR, then --modules=DIR or else the first compiler/modules folder at or
 # above the program. --cwd=DIR (absolute) lets messages show roots as absolute paths, as axc.py does.
-# Where a program uses a rule not done yet (artifact declarations, screen observations, app calls),
+# Where a program uses a rule not done yet (artifact declarations),
 # axcheck stops without judging it and accepts it; --why prints why ("not checked yet: ...").
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
@@ -1012,11 +1014,15 @@ nofv() : Fv = {k: 0, node: 0, sid: 0, name: ([] : Seq[N])}
 Bind = {n:Seq[N], t:Ty, atom:Seq[N], fn:Fv, nr:B}
 # A scope: sid its identity (axc.py's Scope object), code the function body it compiles into, home the
 # names of the scope a lambda was defined in (for messages).
-Sc = {sid:N, env:Seq[Bind], facts:Facts, owner:Seq[N], code:N, home:Seq[Bind]}
+# dims: inside a screen selection @s[…], the device name s and the snapshot its s.w and s.h belong to.
+Dm = {dev:Seq[N], snap:Seq[N]}
+Sc = {sid:N, env:Seq[Bind], facts:Facts, owner:Seq[N], code:N, home:Seq[Bind], dims:Seq[Dm]}
+nodims() : Seq[Dm] = ([] : Seq[Dm])
 lookup(s:Sc, n:Seq[N]) : Seq[Bind] = (h = [b | b <- s.env, b.n == n]; len(h) < 1 ? true -> ([] : Seq[Bind]) | false -> [h[len(h) - 1]])
-bind(s:Sc, b:Bind) : Sc = {sid: s.sid, env: s.env ++ [b], facts: s.facts, owner: s.owner, code: s.code, home: s.home}
-withfacts(s:Sc, f:Facts) : Sc = {sid: s.sid, env: s.env, facts: f, owner: s.owner, code: s.code, home: s.home}
-withsid(s:Sc, sid:N) : Sc = {sid: sid, env: s.env, facts: s.facts, owner: s.owner, code: s.code, home: s.home}
+bind(s:Sc, b:Bind) : Sc = {sid: s.sid, env: s.env ++ [b], facts: s.facts, owner: s.owner, code: s.code, home: s.home, dims: s.dims}
+withfacts(s:Sc, f:Facts) : Sc = {sid: s.sid, env: s.env, facts: f, owner: s.owner, code: s.code, home: s.home, dims: s.dims}
+withsid(s:Sc, sid:N) : Sc = {sid: sid, env: s.env, facts: s.facts, owner: s.owner, code: s.code, home: s.home, dims: s.dims}
+withdims(s:Sc, ds:Seq[Dm]) : Sc = {sid: s.sid, env: s.env, facts: s.facts, owner: s.owner, code: s.code, home: s.home, dims: ds}
 Rx = {t:Ty, F:Seq[Seq[N]], E:Seq[Seq[N]], fn:Fv, nr:B}
 rx(t:Ty, F:Seq[Seq[N]], E:Seq[Seq[N]]) : Rx = {t: t, F: F, E: E, fn: nofv(), nr: false}
 nofail() : Seq[Seq[N]] = ([] : Seq[Seq[N]])
@@ -1108,7 +1114,12 @@ lin(d:N, pc:Pc, s:Sc, i:N) : OL =
       | 6 -> (a = lin(d - 1, pc, s, kidat(pc, i, 0)); a.ok ? true -> yes(lneg(a.l)) | false -> a)
       | 8 -> linbin(d - 1, pc, s, i)
       | 23 -> lincall(d - 1, pc, s, i)
+      | 19 -> (w = tword(pc, n.t); isdim(pc, s, i) ? true -> yes(latom(tb("('dim', ") ++ s.dims[0].snap ++ tb(", '") ++ w ++ tb("')"))) | false -> nol())
       | _ -> nol()
+# Field node i is s.w or s.h of the device whose selection this is.
+isdim(pc:Pc, s:Sc, i:N) =
+  ka = kidat(pc, i, 0); w = tword(pc, nd(pc, i).t);
+  len(s.dims) > 0 and nd(pc, ka).k == 5 and nd(pc, ka).v < 0 and nname(pc, ka) == s.dims[0].dev and (w == tb("w") or w == tb("h"))
 single(l:Lin) : Seq[N] = len(l.c) == 1 and l.k == 0 and l.c[0].v == 1 ? true -> l.c[0].a | false -> ([] : Seq[N])
 linbin(d:N, pc:Pc, s:Sc, i:N) : OL =
   need d >= 1 !Bound;
@@ -1161,6 +1172,12 @@ extent(d:N, pc:Pc, s:Sc, i:N) : OL =
                (f == tb("sample") and len(as2) == 2 ? true -> lin(d - 1, pc, s, as2[1]) | false ->
                 (f == tb("shuffle") and len(as2) == 1 ? true -> extent(d - 1, pc, s, as2[0]) | false ->
                  (f == tb("sort") and len(as2) == 2 ? true -> extent(d - 1, pc, s, as2[1]) | false -> nol()))))
+      | 27 -> (ps = kidsof(pc, i);
+               len(ps) != 2 ? true -> nol() | false ->
+               (pr = withdims(s, [{dev: tword(pc, n.t), snap: tb("'probe'")}]);
+                xs = extent(d - 1, pc, pr, ps[0]); ys = extent(d - 1, pc, pr, ps[1]);
+                not xs.ok or not ys.ok ? true -> nol() | false ->
+                (len(xs.l.c) < 1 ? true -> yes(lscale(ys.l, xs.l.k)) | false -> (len(ys.l.c) < 1 ? true -> yes(lscale(xs.l, ys.l.k)) | false -> nol()))))
       | _ -> nol()
 GN = {ge:Seq[Lin], ne:Seq[Lin]}
 nogn() : GN = {ge: ([] : Seq[Lin]), ne: ([] : Seq[Lin])}
@@ -1393,12 +1410,13 @@ xrec(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
 xfield(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); f = tword(pc, n.t); ka = kidat(pc, i, 0);
-  a = ex(d - 1, pc, g, s, ka);
+  isdim(pc, s, i) ? true -> xr(g, s, rx(tb("N"), nofail(), nofail())) | false ->
+  (a = ex(d - 1, pc, g, s, ka);
   fx(a) ? true -> a | false ->
   (isdev(a.r.t) ? true -> xfail(pc, a, n.p, tb("device dimensions are observations: write @") ++ (nd(pc, ka).k == 5 ? true -> nname(pc, ka) | false -> tb("s")) ++ [46] ++ f ++ tb(", or use them inside @…[…]")) | false ->
    (not isrec(a.r.t) ? true -> xfail(pc, a, n.p, tb("'.") ++ f ++ tb("' needs a record, got ") ++ sh(a.r.t)) | false ->
     (not hasfield(a.r.t, f) ? true -> xfail(pc, a, n.p, tb("record ") ++ sh(a.r.t) ++ tb(" has no field '") ++ f ++ tb("'")) | false ->
-     xr(a.g, a.s, rx(fieldty(a.r.t, f), a.r.F, a.r.E)))))
+     xr(a.g, a.s, rx(fieldty(a.r.t, f), a.r.F, a.r.E))))))
 xindex(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); ka = kidat(pc, i, 0); ki = kidat(pc, i, 1);
@@ -1579,7 +1597,7 @@ thunk(d:N, pc:Pc, g:G, s:Sc, e:N) : X =
   caps = [b | w <- fwitems(64, pc, [e], ([] : Seq[Seq[N]]), ([] : Seq[Seq[N]])), b <- [x | x <- lb, x.n == w], not b.nr];
   g1 = newsid(newcode(g));
   env0 = [b | b <- lb, b.nr or len([1 | c <- caps, c.n == b.n]) > 0];
-  s0 = {sid: g1.nsid, env: env0, facts: s.facts, owner: s.owner, code: g1.ncode, home: s.home ++ s.env};
+  s0 = {sid: g1.nsid, env: env0, facts: s.facts, owner: s.owner, code: g1.ncode, home: s.home ++ s.env, dims: nodims()};
   b = ex(d - 1, pc, g1, s0, e);
   xr(droporig(b.g, g1.ncode), s, rx(b.r.t, b.r.F, b.r.E))
 marm(d:N, pc:Pc, st:MS, s:Sc, subj:N, t:Ty, a:N) : MS =
@@ -1675,7 +1693,7 @@ lifted(d:N, pc:Pc, g:G, s:Sc, fv:Fv, ts:Seq[Ty], rgs:Seq[Rg], check:B) : GR =
     len(ps) != len(ts) ? true -> {g: gerr(pc, g, lp, tb("function value takes ") ++ num(len(ps)) ++ tb(" argument(s), used with ") ++ num(len(ts))), r: unit()} | false ->
     (g1 = newsid(newcode(g));
      env0 = [b | b <- lastbinds(home.env), b.nr or len([1 | c <- caps, c.n == b.n]) > 0];
-     s0 = {sid: g1.nsid, env: env0, facts: home.facts, owner: (check ? true -> s.owner | false -> home.owner), code: g1.ncode, home: home.home ++ home.env};
+     s0 = {sid: g1.nsid, env: env0, facts: home.facts, owner: (check ? true -> s.owner | false -> home.owner), code: g1.ncode, home: home.home ++ home.env, dims: home.dims};
      st = fold({g: g1, s: s0}, 0..len(ps) - 1, (st, j) ->
        (g2 = fresh(st.g); atm = vnew(g2); a = latom(atm); t = ts[j];
         f1 = (isint(t) ? true -> domainfacts(st.s.facts, t, a) | false -> st.s.facts);
@@ -1683,8 +1701,9 @@ lifted(d:N, pc:Pc, g:G, s:Sc, fv:Fv, ts:Seq[Ty], rgs:Seq[Rg], check:B) : GR =
         f2 = (rg.has and isint(t) ? true -> (fa = (rg.lo.ok ? true -> addge(f1, lsub(a, rg.lo.l)) | false -> f1); rg.hi.ok ? true -> addge(fa, lsub(rg.hi.l, a)) | false -> fa) | false -> f1);
         t2 = (rg.has and t == tb("I") and ge0(f2, a) ? true -> tb("N") | false -> t);
         {g: g2, s: bind(withfacts(st.s, f2), {n: tword(pc, nd(pc, ps[j]).t), t: t2, atom: atm, fn: nofv(), nr: false})}));
-     b = abody(d - 1, pc, st.g, st.s, lbody(pc, lam), 0);
-     {g: droporig(b.g, g1.ncode), r: rx(b.r.t, b.r.F, b.r.E)})))
+     len(home.dims) > 0 ? true -> {g: gerr(pc, st.g, lp, tb("function values inside an observation selection are not supported")), r: unit()} | false ->
+     (b = abody(d - 1, pc, st.g, st.s, lbody(pc, lam), 0);
+      {g: droporig(b.g, g1.ncode), r: rx(b.r.t, b.r.F, b.r.E)}))))
 fnarg(d:N, pc:Pc, g:G, s:Sc, e:N) : X =
   need d >= 1 !Bound;
   a = ex(d - 1, pc, g, s, e);
@@ -1710,7 +1729,7 @@ xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                 c = (b[0].fn.k == 3 ? true -> callparam(d - 1, pc, xs.g, xs.s, b[0].fn.name, ts, n.p) | false -> lifted(d - 1, pc, xs.g, xs.s, b[0].fn, ts, ([] : Seq[Rg]), true));
                 xr(c.g, xs.s, rx(c.r.t, setu(c.r.F, argF(xs)), setu(c.r.E, argE(xs)))))))
    | false ->
-   (not isdef(pc, f) and inlist(appcalls(), f) ? true -> xskip(xr(g, s, unit()), "app calls") | false ->
+   (not isdef(pc, f) and inlist(appcalls(), f) ? true -> bapp(d - 1, pc, g, s, i, f) | false ->
    (not isdef(pc, f) ? true -> xfail(pc, xr(g, s, unit()), n.p, tb("unknown capability '") ++ f ++ tb("' (not in the capability index)")) | false ->
     (xs = exs(d - 1, pc, g, s, as2);
      halted(xs.g) ? true -> xr(xs.g, xs.s, unit()) | false ->
@@ -1817,7 +1836,7 @@ specpass(d:N, pc:Pc, st:SP, df:Def, k:N, pts:Seq[Ty]) : SP =
 gendef(d:N, pc:Pc, g:G, df:Def, pts:Seq[Ty], k:N) : G =
   need d >= 1 !Bound;
   g1 = newsid(newcode(droporig(g, g.specs[k].code)));
-  s0 = {sid: g1.nsid, env: ([] : Seq[Bind]), facts: nofacts(), owner: df.name, code: g1.ncode, home: ([] : Seq[Bind])};
+  s0 = {sid: g1.nsid, env: ([] : Seq[Bind]), facts: nofacts(), owner: df.name, code: g1.ncode, home: ([] : Seq[Bind]), dims: nodims()};
   s1 = fold(s0, 0..len(pts) - 1, (s, j) ->
     (t = pts[j]; a = patom(df.name, j);
      fv = (isfn(t) and len(t) > 2 ? true -> {k: 3, node: 0, sid: 0, name: slice(t, 2, len(t))} | false -> nofv());
@@ -1980,6 +1999,23 @@ bnet(d:N, pc:Pc, g:G, s:Sc, i:N, f:Seq[N]) : X =
    (okk = sb(xs.rs[0].t, tb("N")) and (not send or xs.rs[1].t == text());
     x = xr(xs.g, xs.s, rx((send ? true -> tb("B") | false -> text()), setu(tys((send ? true -> ["Deny", "Io", "Range"] | false -> ["Deny", "Io", "Range", "Parse"])), argF(xs)), setu(tys(["@Net"]), argE(xs))));
     okk ? true -> x | false -> badx(pc, x, i, (send ? true -> tb("net_send needs (N, Text)") | false -> tb("net_recv needs N")))))
+# An app call (registry app_calls): integer arguments, an integer answer, the call's effect and !Range.
+appar() : Seq[N] = [1, 2, 1, 2, 5, 1, 0, 0, 0, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 3, 1, 1, 1]
+appef() : Seq[Seq[N]] = [tb(w) | w <- ["@AppState", ">AppState", "@AppState", ">AppState", ">Frame", ">Frame", "@Frame", "@Clock", "@Clock",
+  "@Sensor", "@Sensor", "@Sensor", "@Screen", "@File", "@Place", "@Screen", "@File", "@File", "@File", ">File", ">File", "@Place", "@Place"]]
+bapp(d:N, pc:Pc, g:G, s:Sc, i:N, f:Seq[N]) : X =
+  need d >= 1 !Bound;
+  ws = appcalls(); k = [j | j <- 0..len(ws) - 1, ws[j] == f];
+  need len(k) >= 1 !Bound;
+  ar = appar(); ef = appef(); c = k[0];
+  need c < len(ar) and c < len(ef) !Bound;
+  g1 = needargs(pc, g, i, f, ar[c]);
+  halted(g1) ? true -> xr(g1, s, unit()) | false ->
+  (xs = exs(d - 1, pc, g1, s, kidsof(pc, i));
+   halted(xs.g) ? true -> xr(xs.g, xs.s, unit()) | false ->
+   (rs = xs.rs; bad = [j | j <- 0..len(rs) - 1, len(rs[j].t) > 0 and not isint(rs[j].t)];
+    x = xr(xs.g, xs.s, rx(tb("I"), setu(tys(["Range"]), argF(xs)), setu([ef[c]], argE(xs))));
+    len(bad) > 0 ? true -> badx(pc, x, i, f ++ tb(": argument ") ++ num(bad[0] + 1) ++ tb(" must be an integer, got ") ++ sh(rs[bad[0]].t)) | false -> x))
 blen(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   g1 = needargs(pc, g, i, tb("len"), 1);
@@ -2373,7 +2409,52 @@ xobserve(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                 (not sb(c.r.t, tb("N")) ? true -> xfail(pc, c, n.p, tb("@Rnd[n] needs n : N, got ") ++ sh(c.r.t)) | false ->
                  xr(c.g, c.s, rx(tb("[U8]"), setu(c.r.F, tys(["Deny"])), setu(c.r.E, tys(["@Rnd"])))))))
     | false ->
-    (dv.kind != tb("Scr") ? true -> xfail(pc, base, n.p, tb("cannot observe ") ++ dv.kind) | false -> xskip(base, "screen observations"))))
+    (dv.kind != tb("Scr") ? true -> xfail(pc, base, n.p, tb("cannot observe ") ++ dv.kind) | false -> xscreen(d - 1, pc, g, s, i))))
+rgb() : Ty = tb("{b:U8,g:U8,r:U8}")
+# axc.py's in_bounds: lo >= 0 and hi <= mx are proven in scope s.
+inbounds(pc:Pc, s:Sc, lo:N, hi:N, mx:Lin) =
+  a = lin(64, pc, s, lo); b = lin(64, pc, s, hi);
+  a.ok and b.ok and ge0(s.facts, a.l) and ge0(s.facts, lsub(mx, b.l))
+# A screen observation @s[sel]: a region (two ranges), a position (x, y) or flat indices, read from one
+# snapshot whose s.w and s.h are known inside the selection; !Oob unless the selection is proven inside.
+xscreen(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
+  need d >= 1 !Bound;
+  n = nd(pc, i); ps = kidsof(pc, i);
+  need len(ps) >= 1 !Bound;
+  g1 = fresh(g); snap = tb("('snap', ") ++ num(g1.uniq) ++ tb(")");
+  c = child(g1, s);
+  W = latom(tb("('dim', ") ++ snap ++ tb(", 'w')")); H = latom(tb("('dim', ") ++ snap ++ tb(", 'h')"));
+  WH = latom(tb("('mul', ('dim', ") ++ snap ++ tb(", 'h'), ('dim', ") ++ snap ++ tb(", 'w'))"));
+  inner = withfacts(withdims(c.s, [{dev: tword(pc, n.t), snap: snap}]), addge(addge(addge(c.s.facts, W), H), WH));
+  xs = exs(d - 1, pc, c.g, inner, ps);
+  halted(xs.g) ? true -> xr(xs.g, s, unit()) | false ->
+  (rs = xs.rs;
+   F = setu(argF(xs), tys(["Deny"])); E = setu(argE(xs), tys(["@Scr"]));
+   len(ps) == 2 ?
+     true -> (sq0 = isseq(rs[0].t); sq1 = isseq(rs[1].t);
+              sq0 and sq1 ?
+                true -> (k0 = ps[0]; k1 = ps[1];
+                         not (nd(pc, k0).k == 12 and nd(pc, kidat(pc, k0, 2)).k == 0 and nd(pc, k1).k == 12 and nd(pc, kidat(pc, k1, 2)).k == 0) ?
+                           true -> xfail(pc, xr(xs.g, s, unit()), n.p, tb("a region selection is two ranges a..b, c..d")) | false ->
+                         (bs2 = exs(d - 1, pc, xs.g, inner, [kidat(pc, k0, 0), kidat(pc, k0, 1), kidat(pc, k1, 0), kidat(pc, k1, 1)]);
+                          halted(bs2.g) ? true -> xr(bs2.g, s, unit()) | false ->
+                          (pv = inbounds(pc, inner, kidat(pc, k0, 0), kidat(pc, k0, 1), lplus(W, 0 - 1)) and inbounds(pc, inner, kidat(pc, k1, 0), kidat(pc, k1, 1), lplus(H, 0 - 1));
+                           xr(bs2.g, s, rx(seqof(rgb()), (pv ? true -> F | false -> setu(F, tys(["Oob"]))), E)))))
+              | false ->
+              (not sq0 and not sq1 and isint(rs[0].t) and isint(rs[1].t) ?
+                 true -> (pv = inbounds(pc, inner, ps[0], ps[0], lplus(W, 0 - 1)) and inbounds(pc, inner, ps[1], ps[1], lplus(H, 0 - 1));
+                          xr(xs.g, s, rx(rgb(), (pv ? true -> F | false -> setu(F, tys(["Oob"]))), E)))
+               | false -> xfail(pc, xr(xs.g, s, unit()), n.p, tb("a selection is a region (two ranges), a position (x, y), or one index sequence"))))
+   | false ->
+   (t0 = rs[0].t; k0 = ps[0];
+    isseq(t0) and isint(elem(t0)) ?
+      true -> (pv = nd(pc, k0).k == 12 and inbounds(pc, inner, kidat(pc, k0, 0), kidat(pc, k0, 1), lplus(WH, 0 - 1));
+               xr(xs.g, s, rx(seqof(rgb()), (pv ? true -> F | false -> setu(F, tys(["Oob"]))), E)))
+    | false ->
+    (isint(t0) ?
+       true -> (pv = inbounds(pc, inner, k0, k0, lplus(WH, 0 - 1));
+                xr(xs.g, s, rx(rgb(), (pv ? true -> F | false -> setu(F, tys(["Oob"]))), E)))
+     | false -> xfail(pc, xr(xs.g, s, unit()), n.p, tb("a flat selection is a sequence of indices")))))
 
 # ---------------------------------------------------------- the program as axc.py's Compiler sees it
 # axc.py's prelude, parsed after the program (positions from plen on are shown as "prelude").
