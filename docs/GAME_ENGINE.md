@@ -530,6 +530,12 @@ falls). A moved box: about 130 ms to about 30 ms on node. What an action still c
 an action spends minutes, the sun moves, and the whole map is drawn again (about 45 ms on node).
 
 
+**One polygon a face** (12-21). A face whose box lists are split into tiles used to go to the card
+as one polygon per tile, and looking across the clearing in winter filled the scene's 33,401 words:
+about 200 far faces were left out. Now every face is one polygon and the pixel finds its tile from
+u and v (`tile_of`, the same half-open spans as `cache_lists`). The widest winter view needs about
+28,700 words (1,200 faces), and frames got faster (winter outdoors 23 to 18 ms on node).
+
 ## Platform additions
 
 - `ui_key(key, action, repeat, modifiers)` now also works on the web target (axs allows four-parameter

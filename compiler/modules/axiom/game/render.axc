@@ -655,12 +655,12 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
       r = wrs(fa, [sa, sf.kind, sf.mat, mt.tone, mt.r, mt.g, mt.b, m.clamp(light.ambient, 0, 1200), (sf.ny > 512 ? true -> 0 | false -> 1),
              sf.c0, sf.s0, sf.c1, sf.s1, sf.c2, sf.s2, sf.c3, sf.s3, sf.su, sf.sv,
              sf.ox, sf.oy, sf.oz, sf.ux, sf.uy, sf.uz, sf.vx, sf.vy, sf.vz, f.nx, f.ny, f.nz, me, ta, nu * nw, sunlit, out_f ? true -> 0 | false -> 1, f.ed]);
-      t1 = fold({n: s.n + 1, np: s.np, la: s.la}, 0..nu * nw - 1, (t, i) -> (
-        u0 = i % nu * f.su // nu; u1 = (i % nu + 1) * f.su // nu; v0 = i // nu * f.sv // nw; v1 = (i // nu + 1) * f.sv // nw;
-        ps = nu * nw == 1 ? true -> pr.ps | false -> part(f, u0, u1, v0, v1, vc, w, h, ff);
+      # one polygon a face: the pixel finds its tile from u and v (tile_of)
+      t1 = fold({n: s.n + 1, np: s.np, la: s.la}, [0], (t, i) -> (
+        ps = pr.ps;
         nv = len(ps);
-        nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() and (cam_in != out_f or nu * nw == 1 or meets2(sbox(ps), pbox)) ? true -> (
-          h0 = native_store(t.la, fa + tile() * i); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind >= 6 ? true -> 1024 | false -> 0));
+        nv >= 3 and t.la + 2 + 5 * nv <= sa + gpu_span() ? true -> (
+          h0 = native_store(t.la, fa); h1 = native_store(t.la + 1, nv + (sf.kind == 2 or sf.kind >= 6 ? true -> 1024 | false -> 0));
           v = fold(t.la + 2, ps, (at2, q) -> (iz = q.iz ? 0 -> 1 | z -> z;
                 a1 = native_store(at2, q.sx * 4); a2 = native_store(at2 + 1, q.sy * 4); a3 = native_store(at2 + 2, 67108864 // iz);
                 a4 = native_store(at2 + 3, q.uz // iz); a5 = native_store(at2 + 4, q.vz // iz); at2 + 5));
@@ -1233,9 +1233,17 @@ gwash(tt:I, a:I, b:I, c:I, salt:I) =
   gmix(gmix(h00, h10, fa), gmix(h01, h11, fa), fb)
 # The colour of one pixel (0xRRGGBB, or -1: leave it, for the see-through ghost).
 export pixel(x:I, y:I, u:I, v:I, z:I, fw:I) : I !Range !Div0 @AppState =
-  fa = fw % tile(); tl = fw // tile();
+  fa = fw % tile(); tl = tile_of(fa, u, v);
   kind = gld(fa + 1);
   kind ? 1 -> 3418664 | 2 -> ((x + y) % 2 == 0 ? true -> 16185082 | false -> 0 - 1) | 6 -> glass(u, v) | 7 -> twigs(u, v, fa) | 8 -> twigs(u, v, fa) | _ -> shade(x, y, u, v, z, fa, tl, kind)
+# The tile of the face's box lists that holds (u, v): tile i spans u from (i % nu) * su // nu to
+# (i % nu + 1) * su // nu, and the same down v (see cache_lists).
+tile_of(fa:I, u:I, v:I) =
+  ta = gld(fa + 32); su = gmax(gld(fa + 17), 1); sv = gmax(gld(fa + 18), 1);
+  nu = ta > 0 ? true -> gld(ta) | false -> 1; nw = ta > 0 ? true -> gld(ta + 1) | false -> 1;
+  cu = gmin(gmax((gmax(u, 0) * nu + nu + su - 1) // su - 1, 0), nu - 1);
+  cv = gmin(gmax((gmax(v, 0) * nw + nw + sv - 1) // sv - 1, 0), nw - 1);
+  cu + nu * cv
 # Glass: a faint cool tint (opacity 14%) over what lies behind, and pairs of thin diagonal glints
 # (opacity 69%) the way an ink drawing shows a pane. The top byte is the transparency T: opacity
 # (255 - 2T)/255.

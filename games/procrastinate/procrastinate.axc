@@ -1,4 +1,4 @@
-gfx => axiom.game.render#4ae9058585840509 @AppState >AppState >Frame
+gfx => axiom.game.render#f393fe500753b62f @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
