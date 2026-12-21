@@ -1,4 +1,4 @@
-# EXONOMS company constitution, rules v2
+# EXONOMS company constitution, rules v3
 
 Source: EXONOMS company design v0.4 (21 December 2026), section 2, adopted by the owner for the first
 deployment. Every participating model follows these rules, whether it works through an ordinary

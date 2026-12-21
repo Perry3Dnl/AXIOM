@@ -2,7 +2,7 @@
 # Expected values are written out here, never computed with the module's own helpers.
 # Run: tools/test/build/axiom-test --path=company/modules company/tests
 t => axiom.test#fffa9012b3381fdb >Out
-c => exonoms.company#67f6fad573d30721
+c => exonoms.company#1b6c1b18d9d27576
 
 tb(x:Text) = enc(Utf8, x)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -45,7 +45,8 @@ main = t.report("exonoms.company", [
   t.eq_text("the worker limit", txt(c.gate(false, [], [v("W-0001", "ready", 5, 0), v("W-0002", "in_progress", 1, 2)], 2, 2, 10).why), "worker limit reached: 2 of 2 active"),
   t.eq_text("the budget", txt(c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "ready", 30, 0)], 0, 2, 10).why),
             "resource exhausted: 10 available, the cheapest eligible item needs 30"),
-  t.eq_texts("eligible items within the budget", [txt(x) | x <- c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "awaiting_verification", 3, 0), v("W-0003", "queued", 1, 0)], 0, 2, 10).eligible], ["W-0002"]),
+  t.eq_texts("eligible items within the budget", [txt(x) | x <- c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "ready", 3, 0), v("W-0003", "queued", 1, 0), v("W-0004", "awaiting_verification", 1, 0)], 0, 2, 10).eligible], ["W-0002"]),
+  t.is_false("an item awaiting its check is not a reason to launch", c.gate(false, [], [v("W-0001", "awaiting_verification", 5, 0)], 0, 2, 10).launch),
   t.is_true("accepted is the owner's", c.ownerstate(tb("accepted"))),
   t.is_false("a model may move to under_discussion", c.ownerstate(tb("under_discussion"))),
   t.is_false("an unknown suggestion state", c.sstate(tb("maybe")))])

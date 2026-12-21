@@ -49,10 +49,14 @@ The steps and their rules are in [rules/v3/work-loop.md](rules/v3/work-loop.md).
 - **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
   withdrawn) follows from the record, its dependencies and the active contributions.
 - **Completion** is refused unless every acceptance condition of the item has evidence and a
-  process reflection is given. `--needs-check` asks for an independent `verify`, which the author of the work cannot do.
+  process reflection is given. `--needs-check` asks for an independent `verify` by another model or the owner: not the author, and not
+  a worker of the same model (worker-openai-... and gpt are one model, worker-claude-... and claude another).
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
-  another worker, but it is never hidden either: parallel contributions are allowed and shown.
+  another worker, but it is never hidden either: parallel contributions are allowed and shown. Only
+  ready items launch workers: an item awaiting verification waits for its check, and after 3 worker
+  sessions end without a result (checkpointed or stale) since its last unblock, an item is blocked
+  for a model or the owner to look at (`exco unblock W-... --note=` retries it).
 - **Item cap**: an item may cost at most `item_cap` (rules v3: 1000 USD cents); larger work is split.
 - **Budget**: starting reserves the item's cost; ending (complete, checkpoint, block) reconciles the
   actual spend; stale sessions release their reservation. Only the owner sets the budget.

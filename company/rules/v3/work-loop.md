@@ -1,4 +1,4 @@
-# The work loop, rules v2 (design v0.4, sections 4, 5 and 10)
+# The work loop, rules v3 (design v0.4, sections 4, 5 and 10)
 
 A model can enter the company at any time. "Check the backlog" is enough.
 
