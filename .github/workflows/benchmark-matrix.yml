@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/benchmark-matrix.yml'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
-      - 'benchmarks/nqueens/**'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
