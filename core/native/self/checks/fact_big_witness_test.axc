@@ -1,0 +1,8 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 7:1: f can fail with !Small, which its signature does not declare (declared: !Big; inferred: !Big !Small)
+#>   !Small: `need z * 123456 <= x * 654321 + y * 111111 !Small` at line 7:79 is not proven
+#>     needs 654321*x + 111111*y >= 123456*z; known: x >= 0, y >= 0, z >= 0, 300000*x + 700000*y <= 9000000000; not ruled out: x = 0, y = 0, z = 1
+#>   fix: add !Small to the signature, handle the failure inside, or prove the check
+#exit 1
+f(x:N, y:N, z:N) : N !Big = (need x * 300000 + y * 700000 <= 9000000000 !Big; need z * 123456 <= x * 654321 + y * 111111 !Small; x + y + z)
+main = >Out enc(Dec, f(3, 1, 1))

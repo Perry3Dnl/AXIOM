@@ -4,7 +4,7 @@
 #
 # Every PATH is a test program (.axc) or a folder; a folder means every file ending in _test.axc in
 # it and below it. For each program the runner
-#   1. checks it with the shared checker (compiler/axc.py: AGENTS.md rule 3, until axs checks itself),
+#   1. checks it with the shared checker, axcheck (written in AXIOM, core/native/self/axcheck.axc),
 #   2. compiles it with axs, the AXIOM compiler written in AXIOM, to a native Linux ARM64 executable
 #      (or a WebAssembly module with --wasm),
 #   3. runs it under a time limit with the input from its "#< " lines, and
@@ -25,7 +25,8 @@
 #   --checker      the programs are checker cases: run axcheck (the checker written in AXIOM) on each
 #                  instead of compiling it, and judge what it prints ("#> " lines, without the leading
 #                  "path: ") and its exit code ("#exit 1" for a program it must refuse)
-#   --axcheck=PATH the axcheck executable (default ROOT/tools/test/build/axcheck)
+#   --axcheck=PATH the axcheck executable, the checker of every program (default
+#                  ROOT/tools/test/build/axcheck)
 # On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
 #
 # Written for the subset axs compiles: text is handled as bytes (Seq[N]).
@@ -121,7 +122,7 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
   cfg.checker ? true -> checkone(cfg, w, src) | false ->
   (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
-  c = sh(["python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
+  c = sh(arm(cfg, [cfg.axcheck] ++ pathopts(cfg) ++ [src]), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
   (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
    a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->

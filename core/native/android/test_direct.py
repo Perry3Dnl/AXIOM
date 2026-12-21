@@ -162,6 +162,7 @@ ui_touch(x:I,y:I)=0
 
     def test_selfhost_entry_uses_shared_semantic_gate(self):
         import tempfile,subprocess,os
+        if not os.access(ROOT/'tools/test/build/axcheck',os.X_OK): self.skipTest('axcheck is not built (sh tools/test/build.sh)')
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)
             source=path/'program.axc'; output=path/'program'; calls=path/'calls'

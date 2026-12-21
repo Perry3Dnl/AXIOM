@@ -1,6 +1,6 @@
 # axcheck: the AXIOM checker, written in AXIOM (self-hosting stage 4, docs/NO_PYTHON.md).
 #
-#   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--why] source.axc
+#   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc
 #
 # It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
 # at the same line:column as compiler/axc.py, and ends with exit code 1. Warnings are printed as
@@ -27,8 +27,9 @@
 #       region) and app calls (registry app_calls).
 # Module roots: each --path=DIR, then --modules=DIR or else the first compiler/modules folder at or
 # above the program. --cwd=DIR (absolute) lets messages show roots as absolute paths, as axc.py does.
-# Where a program uses a rule not done yet (artifact declarations),
-# axcheck stops without judging it and accepts it; --why prints why ("not checked yet: ...").
+# Where a program uses a rule not done yet (artifact declarations), axcheck refuses it with
+# "source: not checked by axcheck yet: ..." and exit code 1: as the gate it never accepts what it has
+# not judged.
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
 
@@ -43,6 +44,7 @@ isalnum(b:N) = isdig(b) or isalpha(b)
 islowhex(b:N) = isdig(b) or (b >= 97 and b <= 102)
 isws(b:N) = b == 32 or b == 9 or b == 10 or b == 13
 mn(a:I, b:I) : I = a < b ? true -> a | false -> b
+mx(a:I, b:I) : I = a < b ? true -> b | false -> a
 digits(v:N) : Seq[N] = v < 10 ? true -> [48 + v] | false -> digits(v // 10) ++ [48 + v % 10]
 num(v:I) : Seq[N] = v < 0 ? true -> [45] ++ digits(0 - v) | false -> digits(v as N)
 
@@ -774,13 +776,18 @@ eliminate(rows:Seq[Lin], a:Seq[N]) : Seq[Lin] =
   [r | r <- rows, coef(r, a) == 0] ++ [lnorm(ladd(lscale(p, 0 - coef(q, a)), lscale(q, coef(p, a)))) | p <- ps, q <- ns]
 FM = {rows:Seq[Lin], st:N, n:N}
 # st: 0 going on, 1 infeasible, 2 gave up or feasible.
+# st 3: numbers grew past what 63-bit arithmetic holds safely; zinfeasible starts again with exact
+# big numbers (axc.py's are Python integers).
 fmstep(s:FM) : FM =
   s.n >= 40 ? true -> {rows: s.rows, st: 2, n: s.n} | false ->
+  (big(s.rows) ? true -> {rows: s.rows, st: 3, n: s.n} | false ->
   (len([1 | r <- s.rows, len(r.c) < 1, r.k < 0]) > 0 ? true -> {rows: s.rows, st: 1, n: s.n} | false ->
   (len(atomsof(s.rows)) < 1 ? true -> {rows: s.rows, st: 2, n: s.n} | false ->
    (rest = eliminate(s.rows, pickatom(s.rows));
-    len(rest) > 600 ? true -> {rows: s.rows, st: 2, n: s.n} | false -> {rows: rest, st: 0, n: s.n + 1})))
-infeasible(cons:Seq[Lin]) = until(s -> s.st != 0, s -> fmstep(s), {rows: [lnorm(l) | l <- cons], st: 0, n: 0}, 42).st == 1
+    len(rest) > 600 ? true -> {rows: s.rows, st: 2, n: s.n} | false -> {rows: rest, st: 0, n: s.n + 1}))))
+infeasible(cons:Seq[Lin]) =
+  r = until(s -> s.st != 0, s -> fmstep(s), {rows: [lnorm(l) | l <- cons], st: 0, n: 0}, 42);
+  r.st == 3 ? true -> zinfeasible(cons) | false -> r.st == 1
 
 # axc.py's integer_witness: integer values for the atoms that satisfy every (l >= 0), or none
 # (ok false): eliminate as above, then back-substitute the integer nearest 0 in each atom's interval.
@@ -789,11 +796,12 @@ Stage = {a:Seq[N], rows:Seq[Lin]}
 W = {rows:Seq[Lin], st:N, n:N, stages:Seq[Stage]}
 wstep(s:W) : W =
   s.n >= 40 ? true -> {rows: s.rows, st: 2, n: s.n, stages: s.stages} | false ->
+  (big(s.rows) ? true -> {rows: s.rows, st: 3, n: s.n, stages: s.stages} | false ->
   (len([1 | r <- s.rows, len(r.c) < 1, r.k < 0]) > 0 ? true -> {rows: s.rows, st: 2, n: s.n, stages: s.stages} | false ->
    (len(atomsof(s.rows)) < 1 ? true -> {rows: s.rows, st: 1, n: s.n, stages: s.stages} | false ->
     (a = pickatom(s.rows); rest = eliminate(s.rows, a);
      len(rest) > 600 ? true -> {rows: s.rows, st: 2, n: s.n, stages: s.stages} | false ->
-     {rows: rest, st: 0, n: s.n + 1, stages: s.stages ++ [{a: a, rows: s.rows}]})))
+     {rows: rest, st: 0, n: s.n + 1, stages: s.stages ++ [{a: a, rows: s.rows}]}))))
 valof(val:Seq[Val], a:Seq[N]) : I = (h = [x.v | x <- val, x.a == a]; len(h) < 1 ? true -> 0 | false -> h[0])
 # ceil(p / q) and floor(p / q) for q > 0.
 fdiv(p:I, q:I) : I = (need q >= 1 !Div0; p // q)
@@ -817,9 +825,134 @@ backsub(stages:Seq[Stage]) : Wit =
        {ok: true, val: w.val ++ [{a: st.a, v: x}]}))))
 witness(cons:Seq[Lin]) : Wit =
   s = until(s -> s.st != 0, s -> wstep(s), {rows: cons, st: 0, n: 0, stages: ([] : Seq[Stage])}, 43);
-  s.st != 1 ? true -> {ok: false, val: ([] : Seq[Val])} | false ->
+  s.st == 3 ? true -> zwitness(cons) | false ->
+  (s.st != 1 ? true -> {ok: false, val: ([] : Seq[Val])} | false ->
   (w = backsub(s.stages);
-   w.ok and len([1 | l <- cons, l.k + sum([t.v * valof(w.val, t.a) | t <- l.c]) < 0]) < 1 ? true -> w | false -> {ok: false, val: ([] : Seq[Val])})
+   w.ok and len([1 | l <- cons, l.k + sum([t.v * valof(w.val, t.a) | t <- l.c]) < 0]) < 1 ? true -> w | false -> {ok: false, val: ([] : Seq[Val])}))
+
+# Rows whose numbers reach 2^28: one more elimination could pass 63 bits (a product of two plus a
+# sum), and back-substitution multiplies coefficients by values of the same size.
+big(rows:Seq[Lin]) = len([1 | r <- rows, absv(r.k) >= 268435456]) + len([1 | r <- rows, t <- r.c, absv(t.v) >= 268435456]) > 0
+
+# ---------------------------------------------------------- exact big integers for the rare large rows
+# Z: sign s (-1, 0, 1) and magnitude m, little-endian limbs below 2^24 with no zero limb on top.
+Z = {s:I, m:Seq[N]}
+zb() : N = 16777216
+zero() : Z = {s: 0, m: ([] : Seq[N])}
+mtrim(m:Seq[N]) : Seq[N] = (h = [j | j <- 0..len(m) - 1, m[j] != 0]; len(h) < 1 ? true -> ([] : Seq[N]) | false -> slice(m, 0, h[len(h) - 1] + 1))
+mofn(v:N) : Seq[N] = mtrim([v % zb(), (v // zb()) % zb(), v // (zb() * zb())])
+zofi(v:I) : Z = v == 0 ? true -> zero() | false -> (v < 0 ? true -> {s: 0 - 1, m: mofn(absv(v))} | false -> {s: 1, m: mofn(absv(v))})
+mat(m:Seq[N], j:N) : N = j < len(m) ? true -> m[j] | false -> 0
+# Carry a list of limb sums (each below 2^62) into limbs.
+mcarry(xs:Seq[N]) : Seq[N] =
+  r = fold({c: 0, out: ([] : Seq[N])}, xs, (st, x) -> (t = st.c + x; {c: t // zb(), out: st.out ++ [t % zb()]}));
+  t2 = until(st -> st.c == 0, st -> {c: st.c // zb(), out: st.out ++ [st.c % zb()]}, r, 8);
+  mtrim(t2.out)
+madd(a:Seq[N], b:Seq[N]) : Seq[N] = mcarry([mat(a, j) + mat(b, j) | j <- 0..mx(len(a), len(b)) - 1])
+mcmp(a:Seq[N], b:Seq[N]) : I =
+  len(a) != len(b) ? true -> (len(a) < len(b) ? true -> 0 - 1 | false -> 1) | false ->
+  (d = [j | j <- 0..len(a) - 1, a[len(a) - 1 - j] != b[len(a) - 1 - j]];
+   len(d) < 1 ? true -> 0 | false -> (k = (len(a) - 1 - d[0]) as N; a[k] < b[k] ? true -> 0 - 1 | false -> 1))
+# a - b for a >= b.
+msub(a:Seq[N], b:Seq[N]) : Seq[N] =
+  r = fold({br: 0, out: ([] : Seq[N])}, 0..len(a) - 1, (st, j) ->
+        (x = a[j]; y = mat(b, j) + st.br; x >= y ? true -> {br: 0, out: st.out ++ [((x - y) as N)]} | false -> {br: 1, out: st.out ++ [((x + zb() - y) as N)]}));
+  mtrim([(v as N) | v <- r.out])
+mmul(a:Seq[N], b:Seq[N]) : Seq[N] =
+  len(a) < 1 or len(b) < 1 ? true -> ([] : Seq[N]) | false ->
+  mcarry([sum([a[i] * b[k - i] | i <- 0..len(a) - 1, k >= i, k - i < len(b)]) | k <- 0..len(a) + len(b) - 2])
+zneg(x:Z) : Z = {s: 0 - x.s, m: x.m}
+zadd(x:Z, y:Z) : Z =
+  x.s == 0 ? true -> y | false -> (y.s == 0 ? true -> x | false ->
+  (x.s == y.s ? true -> {s: x.s, m: madd(x.m, y.m)} | false ->
+   (c = mcmp(x.m, y.m); c == 0 ? true -> zero() | false -> (c > 0 ? true -> {s: x.s, m: msub(x.m, y.m)} | false -> {s: y.s, m: msub(y.m, x.m)}))))
+zmul(x:Z, y:Z) : Z = x.s == 0 or y.s == 0 ? true -> zero() | false -> {s: x.s * y.s, m: mmul(x.m, y.m)}
+zlt(x:Z, y:Z) = zadd(x, zneg(y)).s < 0
+# The bits of m, most significant first.
+mbits(m:Seq[N]) : Seq[N] = [band(shr(m[len(m) - 1 - j], 23 - b), 1) | j <- 0..len(m) - 1, b <- 0..23]
+# floor(a / b) of magnitudes, b not zero: binary long division.
+mdiv(a:Seq[N], b:Seq[N]) : Seq[N] =
+  r = fold({r: ([] : Seq[N]), q: ([] : Seq[N])}, mbits(a), (st, bit) ->
+        (r2 = madd(madd(st.r, st.r), (bit == 1 ? true -> [1] | false -> ([] : Seq[N])));
+         mcmp(r2, b) >= 0 ? true -> {r: msub(r2, b), q: st.q ++ [1]} | false -> {r: r2, q: st.q ++ [0]}));
+  qs = r.q; n = len(qs);
+  mtrim([sum([qs[n - 1 - (24 * j + b)] * pw2(b) | b <- 0..23, 24 * j + b < n]) | j <- 0..(n + 23) // 24 - 1])
+pw2(b:N) : N = fold(1, 1..b, (a, x) -> a * 2)
+# floor(p / q) for q > 0, and ceil.
+zfdiv(p:Z, q:Z) : Z =
+  p.s >= 0 ? true -> (d = mdiv(p.m, q.m); len(d) < 1 ? true -> zero() | false -> {s: 1, m: d})
+  | false -> (d = mdiv(madd(p.m, msub(q.m, [1])), q.m); len(d) < 1 ? true -> zero() | false -> {s: 0 - 1, m: d})
+zcdiv(p:Z, q:Z) : Z = zneg(zfdiv(zneg(p), q))
+# A Z that fits 62 bits as I, or ok false.
+ZI = {ok:B, v:I}
+ztoi(x:Z) : ZI =
+  len(x.m) > 2 ? true -> {ok: false, v: 0} | false ->
+  (v = mat(x.m, 0) + mat(x.m, 1) * zb(); {ok: true, v: (x.s < 0 ? true -> 0 - v | false -> v)})
+
+# Linear forms with Z numbers, and Fourier-Motzkin and the witness over them, as above (no gcd: axc.py
+# divides nothing, and dividing would change no answer).
+ZTm = {a:Seq[N], v:Z}
+ZL = {c:Seq[ZTm], k:Z}
+zlof(l:Lin) : ZL = {c: [{a: t.a, v: zofi(t.v)} | t <- l.c], k: zofi(l.k)}
+zcoef(x:ZL, a:Seq[N]) : Z = (h = [t.v | t <- x.c, t.a == a]; len(h) < 1 ? true -> zero() | false -> h[0])
+zlscale(x:ZL, f:Z) : ZL = {c: [{a: t.a, v: zmul(t.v, f)} | t <- x.c], k: zmul(x.k, f)}
+zmerge(x:Seq[ZTm], y:Seq[ZTm]) : Seq[ZTm] =
+  r = until(s -> s.i >= len(x) and s.j >= len(y),
+            s -> (s.j >= len(y) or (s.i < len(x) and lexlt(x[s.i].a, y[s.j].a)) ? true -> {i: s.i + 1, j: s.j, out: s.out ++ [x[s.i]]}
+                  | false -> (s.i >= len(x) or lexlt(y[s.j].a, x[s.i].a) ? true -> {i: s.i, j: s.j + 1, out: s.out ++ [y[s.j]]}
+                  | false -> (v = zadd(x[s.i].v, y[s.j].v); {i: s.i + 1, j: s.j + 1, out: s.out ++ (v.s == 0 ? true -> ([] : Seq[ZTm]) | false -> [{a: x[s.i].a, v: v}])}))),
+            {i: 0, j: 0, out: ([] : Seq[ZTm])}, len(x) + len(y) + 1);
+  r.out
+zladd(x:ZL, y:ZL) : ZL = {c: zmerge(x.c, y.c), k: zadd(x.k, y.k)}
+zatoms(rows:Seq[ZL]) : Seq[Seq[N]] =
+  al = [t.a | r <- rows, t <- r.c];
+  [al[i] | i <- 0..len(al) - 1, len([j | j <- 0..i - 1, al[j] == al[i]]) < 1]
+zinrows(rows:Seq[ZL], a:Seq[N]) : N = len([1 | r <- rows, zcoef(r, a).s != 0])
+zpick(rows:Seq[ZL]) : Seq[N] =
+  xs = zatoms(rows);
+  need len(xs) >= 1 !Empty;
+  b = fold({a: xs[0], n: zinrows(rows, xs[0])}, xs, (s, a) -> (n = zinrows(rows, a); n < s.n or (n == s.n and lexlt(a, s.a)) ? true -> {a: a, n: n} | false -> s));
+  b.a
+zelim(rows:Seq[ZL], a:Seq[N]) : Seq[ZL] =
+  ps = [r | r <- rows, zcoef(r, a).s > 0]; ns = [r | r <- rows, zcoef(r, a).s < 0];
+  [r | r <- rows, zcoef(r, a).s == 0] ++ [zladd(zlscale(p, zneg(zcoef(q, a))), zlscale(q, zcoef(p, a))) | p <- ps, q <- ns]
+ZFM = {rows:Seq[ZL], st:N, n:N, stages:Seq[ZSt]}
+ZSt = {a:Seq[N], rows:Seq[ZL]}
+# w: the witness's order of tests (no atoms means done), else fm_certificate's.
+zstep(s:ZFM, w:B) : ZFM =
+  s.n >= 40 ? true -> {rows: s.rows, st: 2, n: s.n, stages: s.stages} | false ->
+  (len([1 | r <- s.rows, len(r.c) < 1, r.k.s < 0]) > 0 ? true -> {rows: s.rows, st: (w ? true -> 2 | false -> 1), n: s.n, stages: s.stages} | false ->
+   (len(zatoms(s.rows)) < 1 ? true -> {rows: s.rows, st: (w ? true -> 1 | false -> 2), n: s.n, stages: s.stages} | false ->
+    (a = zpick(s.rows); rest = zelim(s.rows, a);
+     len(rest) > 600 ? true -> {rows: s.rows, st: 2, n: s.n, stages: s.stages} | false ->
+     {rows: rest, st: 0, n: s.n + 1, stages: s.stages ++ [{a: a, rows: s.rows}]})))
+zinfeasible(cons:Seq[Lin]) = until(s -> s.st != 0, s -> zstep(s, false), {rows: [zlof(l) | l <- cons], st: 0, n: 0, stages: ([] : Seq[ZSt])}, 42).st == 1
+ZV = {a:Seq[N], v:Z}
+zvalof(val:Seq[ZV], a:Seq[N]) : Z = (h = [x.v | x <- val, x.a == a]; len(h) < 1 ? true -> zero() | false -> h[0])
+zrest(r:ZL, val:Seq[ZV], skip:Seq[N]) : Z = fold(r.k, [t | t <- r.c, t.a != skip], (acc, t) -> zadd(acc, zmul(t.v, zvalof(val, t.a))))
+ZB = {haslo:B, lo:Z, hashi:B, hi:Z}
+zbounds(st:ZSt, val:Seq[ZV]) : ZB =
+  fold({haslo: false, lo: zero(), hashi: false, hi: zero()}, st.rows, (b, r) ->
+    (v = zcoef(r, st.a);
+     v.s == 0 ? true -> b | false ->
+     (rr = zrest(r, val, st.a);
+      v.s > 0 ? true -> (x = zcdiv(zneg(rr), v); {haslo: true, lo: (b.haslo and zlt(x, b.lo) ? true -> b.lo | false -> x), hashi: b.hashi, hi: b.hi})
+      | false -> (x = zfdiv(rr, zneg(v)); {haslo: b.haslo, lo: b.lo, hashi: true, hi: (b.hashi and zlt(b.hi, x) ? true -> b.hi | false -> x)}))))
+ZW = {ok:B, val:Seq[ZV]}
+zwitness(cons:Seq[Lin]) : Wit =
+  s = until(s -> s.st != 0, s -> zstep(s, true), {rows: [zlof(l) | l <- cons], st: 0, n: 0, stages: ([] : Seq[ZSt])}, 43);
+  s.st != 1 ? true -> {ok: false, val: ([] : Seq[Val])} | false ->
+  (sg = s.stages;
+   w = fold({ok: true, val: ([] : Seq[ZV])}, [sg[len(sg) - 1 - j] | j <- 0..len(sg) - 1], (w, st) ->
+         (w.ok ? false -> w | true ->
+          (b = zbounds(st, w.val);
+           b.haslo and b.hashi and zlt(b.hi, b.lo) ? true -> {ok: false, val: w.val} | false ->
+           (x0 = (b.haslo and b.lo.s > 0 ? true -> b.lo | false -> zero());
+            x = (b.hashi and zlt(b.hi, x0) ? true -> b.hi | false -> x0);
+            {ok: true, val: w.val ++ [{a: st.a, v: x}]}))));
+   good = w.ok and len([1 | l <- cons, zrest(zlof(l), w.val, ([] : Seq[N])).s < 0]) < 1;
+   is = [ztoi(x.v) | x <- w.val];
+   good and len([1 | x <- is, not x.ok]) < 1 ? true -> {ok: true, val: [{a: w.val[j].a, v: is[j].v} | j <- 0..len(is) - 1]} | false -> {ok: false, val: ([] : Seq[Val])})
 
 # "a + 2*b >= c + 3" for the fact l rel 0, as axc.py's fact_text (rel 1 '>=', 2 '==', 3 '!=', 4 '<='),
 # or [] when an atom has no name. names: atom -> the name a reader knows it by.
@@ -2732,7 +2865,7 @@ loadm(d:N, ls:LS, path:Seq[N], src:Seq[N], root:B, chain:Seq[Seq[N]], full:Seq[N
     s = {label: lbl, path: path, bs: src, ts: lex(src), ns: r.ns, rw: ([] : Seq[Seq[N]])};
     ls1 = {srcs: ls.srcs ++ [s], mods: ls.mods, bp: ls.bp, disps: ls.disps, err: ls.err, skip: ls.skip, home: ls.home, cwd: ls.cwd, roots: ls.roots, shown: ls.shown, pre: ls.pre};
     pc = spc(s); top = kidsof(pc, 0);
-    len([1 | i <- top, nd(pc, i).k == 57]) > 0 ? true -> lfail(lsskip(ls1, "artifacts (slice 4f)"), 0) | false ->
+    len([1 | i <- top, nd(pc, i).k == 57]) > 0 ? true -> lfail(lsskip(ls1, "artifact declarations (axc.py refuses a symbolic link on an artifact's path, and the runtime cannot tell a link from a file yet)"), 0) | false ->
     (st0 = {ls: ls1, vis: ([] : Seq[VI]), tal: ([] : Seq[VI]), hm: ([] : Seq[HM]), dep: ([] : Seq[DI]), skp: ([] : Seq[N])};
      st1 = fold(st0, [i | i <- top, nd(pc, i).k == 55], (st, u) -> (lsdone(st.ls) ? true -> st | false -> douse(d - 1, st, s, pc, path, chain, u)));
      st2 = fold(st1, [i | i <- top, nd(pc, i).k == 52], (st, h) -> (lsdone(st.ls) ? true -> st | false -> dohdr(d - 1, st, s, pc, path, chain, h)));
@@ -2966,7 +3099,6 @@ main =
   av = program_args();
   need len(av) >= 1 !Usage;
   path = av[len(av) - 1];
-  why = len([a | a <- av, a == "--why"]) > 0;
   bs = [(b as N) | b <- @Bytes[path]];
   cwd = opt(av, "--cwd=");
   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
@@ -2978,13 +3110,13 @@ main =
          pre: [x.name | x <- spc(pre).defs]};
   lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
   len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
-  (len(lr.ls.skip) > 0 ? true -> (>Out (why ? true -> "not checked yet: " ++ txt(lr.ls.skip) ++ "\n" | false -> ""); 0) | false ->
+  (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
    (pc = link(lr.ls, pre);
     g = analyse(pc);
     len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
-    (>Out (why and len(g.skip) > 0 ? true -> "not checked yet: " ++ txt(g.skip) ++ "\n" | false -> "") ++
-          (len(g.skip) > 0 ? true -> "" | false -> txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]));
-     0)))
+    (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
+     (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
+      0))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))
