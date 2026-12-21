@@ -15,10 +15,13 @@
 #   4b  the analysis of axc.py's Compiler: domains of every expression, linear facts (Fourier-Motzkin,
 #       with the integer counterexamples axc.py prints), specialisation of definitions per argument
 #       domains, function values (lambdas, their defining scope and captures), the built-ins, and the
-#       definition checks before analysis (names, prelude, type aliases, exported signatures, main).
-# Where a program uses a rule of a later slice (modules and pins 4f, match failure arms and undeclared
-# failures or effects 4c, screen observations, app calls), axcheck stops without judging it and
-# accepts it; --why prints why ("not checked yet: ..."). Recursion measures (4e) are not checked yet.
+#       definition checks before analysis (names, prelude, type aliases, exported signatures, main);
+#   4c  failures and effects: signatures that do not declare what the body can fail with or do, with
+#       the place each one comes from (origin lines), and match arms for failures (!F, !_);
+#   4e  recursion measures: the recursion groups of the call graph (Tarjan) and, per group, a
+#       parameter every call in it makes strictly smaller.
+# Where a program uses a rule of a later slice (modules and pins 4f, screen observations, app calls),
+# axcheck stops without judging it and accepts it; --why prints why ("not checked yet: ...").
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
 
@@ -959,7 +962,8 @@ sb(a:Ty, b:Ty) = sub(64, a, b)
 # The program as axc.py's Compiler sees it. Positions at or after plen are the prelude's.
 Def = {name:Seq[N], i:N, ps:Seq[N], ann:I, body:Seq[N], fails:Seq[Seq[N]], hasf:B, effs:Seq[Seq[N]], hase:B, export:B, user:B, pos:N}
 TyDef = {n:Seq[N], i:N}
-Pc = {bs:Seq[N], ts:Seq[Tok], ns:Seq[Node], plen:N, defs:Seq[Def], tys:Seq[TyDef]}
+# rg: for each definition, its recursion group (sorted names), [] when it does not recurse.
+Pc = {bs:Seq[N], ts:Seq[Tok], ns:Seq[Node], plen:N, defs:Seq[Def], tys:Seq[TyDef], rg:Seq[Seq[Seq[N]]]}
 nd(pc:Pc, i:N) : Node = (need i < len(pc.ns) !Oob; pc.ns[i])
 kidsof(pc:Pc, i:N) : Seq[N] = kids(pc.ns, i)
 kidat(pc:Pc, i:N, j:N) : N = kid(pc.ns, i, j)
@@ -1020,30 +1024,51 @@ sameset(xs:Seq[Seq[N]], ys:Seq[Seq[N]]) = sorts(xs) == sorts(ys)
 
 # Specialisations: one per (definition, argument domains), as axc.py's Spec.
 Pre = {f:Seq[N], ge:Seq[Lin], ne:Seq[Lin]}
-Spec = {name:Seq[N], ts:Seq[Ty], res:Ty, F:Seq[Seq[N]], Fall:Seq[Seq[N]], E:Seq[Seq[N]], pre:Seq[Pre], done:B, busy:B, sealed:B}
+Spec = {name:Seq[N], ts:Seq[Ty], res:Ty, F:Seq[Seq[N]], Fall:Seq[Seq[N]], E:Seq[Seq[N]], pre:Seq[Pre], done:B, busy:B, sealed:B, code:N}
 KF = {key:Seq[N], fv:Fv}
 KT = {key:Seq[N], ts:Seq[Ty]}
 # The whole state: err is the first error, skip says why axcheck stopped without judging (a rule of
 # a later slice), warns the warnings, uniq axc.py's counter of fresh atoms, live the scopes lambdas
 # were defined in (their current state), fnv axc.py's fnvals and dem its demand.
-G = {specs:Seq[Spec], uniq:N, warns:Seq[Seq[N]], err:Seq[N], skip:Seq[N], live:Seq[Sc], nsid:N, ncode:N, fnv:Seq[KF], dem:Seq[KT]}
+G = {specs:Seq[Spec], uniq:N, warns:Seq[Seq[N]], err:Seq[N], skip:Seq[N], live:Seq[Sc], nsid:N, ncode:N, fnv:Seq[KF], dem:Seq[KT], orig:Seq[Org], rc:Seq[RCall]}
 halted(g:G) = len(g.err) > 0 or len(g.skip) > 0
 X = {g:G, s:Sc, r:Rx}
-seterr(g:G, e:Seq[N]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: e, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
+seterr(g:G, e:Seq[N]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: e, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
 gerr(pc:Pc, g:G, pos:I, msg:Seq[N]) : G = halted(g) ? true -> g | false -> seterr(g, wherep(pc, pos) ++ tb(": ") ++ msg)
 gerr0(g:G, msg:Seq[N]) : G = halted(g) ? true -> g | false -> seterr(g, msg)
 gskip(g:G, why:Text) : G =
-  halted(g) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: tb(why), live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
+  halted(g) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: tb(why), live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
 gwarn(pc:Pc, g:G, pos:I, msg:Seq[N]) : G =
   w = wherep(pc, pos) ++ tb(": ") ++ msg;
-  inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
-fresh(g:G) : G = {specs: g.specs, uniq: g.uniq + 1, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
-newsid(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid + 1, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
-newcode(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode + 1, fnv: g.fnv, dem: g.dem}
-withspecs(g:G, sp:Seq[Spec]) : G = {specs: sp, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
-withlive(g:G, lv:Seq[Sc]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: lv, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem}
-withfnv(g:G, f:Seq[KF]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: f, dem: g.dem}
-withdem(g:G, dm:Seq[KT]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: dm}
+  inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+fresh(g:G) : G = {specs: g.specs, uniq: g.uniq + 1, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+newsid(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid + 1, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+newcode(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode + 1, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+withspecs(g:G, sp:Seq[Spec]) : G = {specs: sp, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+withlive(g:G, lv:Seq[Sc]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: lv, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+withfnv(g:G, f:Seq[KF]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: f, dem: g.dem, orig: g.orig, rc: g.rc}
+withdem(g:G, dm:Seq[KT]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: dm, orig: g.orig, rc: g.rc}
+withorig(g:G, o:Seq[Org]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: o, rc: g.rc}
+withrc(g:G, r:Seq[RCall]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: r}
+# Where a failure (f) or an effect first arises in a function body, for messages (axc.py's
+# FnCode.origins): kind 0 an expression, 1 a call to fn, 2 a need that is not proven (its text, whether
+# it is a precondition, and the facts, names and goals that explain it).
+Org = {code:N, f:B, name:Seq[N], kind:N, pos:N, fn:Seq[N], text:Seq[N], pre:B, facts:Facts, names:Seq[Name], ge:Seq[Lin], ne:Seq[Lin]}
+# A call inside a recursion group (axc.py's recursive_calls): its caller, the arguments as linear
+# forms, and the facts known at the call.
+RCall = {own:Seq[N], grp:Seq[Seq[N]], key:I, args:Seq[OL], facts:Facts, pos:N}
+hasorig(g:G, code:N, f:B, name:Seq[N]) = len([1 | o <- g.orig, o.code == code, o.f == f, o.name == name]) > 0
+addorig(g:G, o:Org) : G = hasorig(g, o.code, o.f, o.name) ? true -> g | false -> withorig(g, g.orig ++ [o])
+droporig(g:G, code:N) : G = withorig(g, [o | o <- g.orig, o.code != code])
+orgat(code:N, f:B, name:Seq[N], kind:N, pos:N, fn:Seq[N]) : Org =
+  {code: code, f: f, name: name, kind: kind, pos: pos, fn: fn, text: ([] : Seq[N]), pre: false, facts: nofacts(), names: ([] : Seq[Name]), ge: ([] : Seq[Lin]), ne: ([] : Seq[Lin])}
+# The failures and effects of expression i, each recorded where it first arises in its body.
+exorig(pc:Pc, g:G, code:N, i:N, r:Rx) : G =
+  n = nd(pc, i);
+  kind = (n.k == 23 ? true -> 1 | false -> 0);
+  fn = (n.k == 23 ? true -> tword(pc, n.t) | false -> ([] : Seq[N]));
+  g1 = fold(g, r.F, (g, w) -> addorig(g, orgat(code, true, w, kind, n.p, fn)));
+  fold(g1, r.E, (g, w) -> addorig(g, orgat(code, false, w, kind, n.p, fn)))
 # The newest atom ('v', uniq) after fresh.
 vnew(g:G) : Seq[N] = vatom(g.uniq)
 # A child scope (axc.py's sc.child()): the same names and facts, its own identity.
@@ -1196,7 +1221,11 @@ fx(x:X) = halted(x.g)
 intneg(pc:Pc, i:N) = nd(pc, i).v == 1 and len([c | c <- tword(pc, nd(pc, i).t), c != 48]) > 0
 opname(op:I) : Seq[N] = op ? 43 -> tb("+") | 45 -> tb("-") | 42 -> tb("*") | 47 -> tb("/") | 12079 -> tb("//") | 37 -> tb("%") | 11051 -> tb("++")
   | 15677 -> tb("==") | 8509 -> tb("!=") | 15421 -> tb("<=") | 15933 -> tb(">=") | 60 -> tb("<") | _ -> tb(">")
-ex(d:N, pc:Pc, g:G, s:Sc, i:N) : X = (need d >= 1 !Bound; x = exk(d - 1, pc, g, s, i); {g: put(x.g, x.s), s: x.s, r: x.r})
+ex(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
+  need d >= 1 !Bound;
+  x = exk(d - 1, pc, g, s, i);
+  g1 = (halted(x.g) or len(x.r.F) + len(x.r.E) < 1 ? true -> x.g | false -> exorig(pc, x.g, x.s.code, i, x.r));
+  {g: put(g1, x.s), s: x.s, r: x.r}
 exk(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i);
@@ -1418,7 +1447,8 @@ bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
               proven = not halted(g1) and condtrue(64, pc, x.s, c);
               F = setu(setu(st.F, x.r.F), (proven or st.k < lead ? true -> nofail() | false -> [tword(pc, n.t)]));
               s2 = (halted(g1) ? true -> x.s | false -> withfacts(x.s, addgn(x.s.facts, condfacts(64, pc, x.s, c, true))));
-              {g: put(g1, s2), s: s2, r: st.r, F: F, E: setu(st.E, x.r.E), k: st.k + 1})
+              g2 = (halted(g1) or proven or hasorig(g1, x.s.code, true, tword(pc, n.t)) ? true -> g1 | false -> addorig(g1, needorg(pc, x.s, it, c, st.k < lead)));
+              {g: put(g2, s2), s: s2, r: st.r, F: F, E: setu(st.E, x.r.E), k: st.k + 1})
    | false ->
    (n.k == 34 ?
       true -> (w = tword(pc, n.t); e = kidat(pc, it, 0);
@@ -1431,6 +1461,12 @@ bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
     | false ->
     (x = ex(d - 1, pc, st.g, st.s, kidat(pc, it, 0));
      {g: x.g, s: x.s, r: x.r, F: setu(st.F, x.r.F), E: setu(st.E, x.r.E), k: st.k + 1})))
+# The origin of a need that is not proven: its text and what is known where it stands.
+needorg(pc:Pc, s:Sc, it:N, c:N, pre:B) : Org =
+  n = nd(pc, it); gn = condfacts(64, pc, s, c, true);
+  {code: s.code, f: true, name: tword(pc, n.t), kind: 2, pos: n.p, fn: ([] : Seq[N]),
+   text: (n.p < pc.plen ? true -> slice(pc.bs, n.p, pc.ts[(n.t as N)].e) | false -> ([] : Seq[N])),
+   pre: pre, facts: s.facts, names: scopenames(s), ge: gn.ge, ne: gn.ne}
 # axc.py's bind_facts: facts about the value of e, read in the scope before b's name is (re)bound,
 # so x = x + 1 relates the new x to the old one.
 bindfacts(pc:Pc, s:Sc, b:Bind, e:N) : Facts =
@@ -1504,12 +1540,40 @@ MS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, seen:Seq[Seq[N]], cover:B}
 xmatch(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); ks = kidsof(pc, i); subj = ks[0]; arl = slice(ks, 1, len(ks));
-  len([a | a <- arl, nd(pc, a).v == 1 or nd(pc, a).v == 2]) > 0 ? true -> xskip(xr(g, s, unit()), "failure arms (slice 4c)") | false ->
-  (x = ex(d - 1, pc, g, s, subj);
-   fx(x) ? true -> x | false ->
-   (st = fold({g: x.g, F: x.r.F, E: x.r.E, rt: ([] : Seq[N]), seen: nofail(), cover: false}, arl, (st, a) -> marm(d - 1, pc, st, x.s, subj, x.r.t, a));
+  fas = [a | a <- arl, nd(pc, a).v == 1 or nd(pc, a).v == 2];
+  x = (len(fas) > 0 ? true -> thunk(d - 1, pc, g, s, subj) | false -> ex(d - 1, pc, g, s, subj));
+  fx(x) ? true -> x | false ->
+  (fs = fold({g: x.g, F: x.r.F, E: x.r.E, rt: ([] : Seq[N]), h: nofail(), all: false}, fas, (st, a) -> farm(d - 1, pc, st, x.s, x.r.F, a));
+   (st = fold({g: fs.g, F: setminus(fs.F, fs.h), E: fs.E, rt: fs.rt, seen: nofail(), cover: false}, [a | a <- arl, nd(pc, a).v >= 3], (st, a) -> marm(d - 1, pc, st, x.s, subj, x.r.t, a));
     g2 = (st.cover or halted(st.g) ? true -> st.g | false -> gerr(pc, st.g, n.p, tb("match does not cover all values of ") ++ sh(x.r.t) ++ tb(": add a variable or '_' arm")));
     xr(g2, x.s, rx(st.rt, st.F, st.E))))
+# Failure arms (axc.py's x_match, first loop): !F handles the subject's failure F, !_ every failure;
+# arms after !_ are not looked at.
+FS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, h:Seq[Seq[N]], all:B}
+farm(d:N, pc:Pc, st:FS, s:Sc, subjF:Seq[Seq[N]], a:N) : FS =
+  need d >= 1 !Bound;
+  an = nd(pc, a); bd = kidat(pc, a, 0); w = tword(pc, an.t);
+  halted(st.g) or st.all ? true -> st | false ->
+  (an.v == 1 and not inlist(subjF, w) ?
+     true -> {g: gerr(pc, st.g, an.p, tb("unreachable arm: the subject cannot fail !") ++ w ++ tb(" (its failures: ") ++ pylist([[33] ++ f | f <- sorts(subjF)]) ++ tb(")")),
+              F: st.F, E: st.E, rt: st.rt, h: st.h, all: st.all}
+   | false ->
+     (ch = child(st.g, s); r = ex(d - 1, pc, ch.g, ch.s, bd);
+      {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), h: setu(st.h, (an.v == 2 ? true -> subjF | false -> [w])), all: an.v == 2}))
+# Python's repr of a sorted list of names, 'none' when empty.
+pylist(xs:Seq[Seq[N]]) : Seq[N] =
+  len(xs) < 1 ? true -> tb("none") | false -> [91] ++ [b | j <- 0..len(xs) - 1, b <- (j == 0 ? true -> ([] : Seq[N]) | false -> tb(", ")) ++ [39] ++ xs[j] ++ [39]] ++ [93]
+# axc.py's lift_thunk and call_lifted(thunk): the subject of a match with failure arms, analysed as a
+# function of no parameters, so its failures reach the arms.
+thunk(d:N, pc:Pc, g:G, s:Sc, e:N) : X =
+  need d >= 1 !Bound;
+  lb = lastbinds(s.env);
+  caps = [b | w <- fwitems(64, pc, [e], ([] : Seq[Seq[N]]), ([] : Seq[Seq[N]])), b <- [x | x <- lb, x.n == w], not b.nr];
+  g1 = newsid(newcode(g));
+  env0 = [b | b <- lb, b.nr or len([1 | c <- caps, c.n == b.n]) > 0];
+  s0 = {sid: g1.nsid, env: env0, facts: s.facts, owner: s.owner, code: g1.ncode, home: s.home ++ s.env};
+  b = ex(d - 1, pc, g1, s0, e);
+  xr(droporig(b.g, g1.ncode), s, rx(b.r.t, b.r.F, b.r.E))
 marm(d:N, pc:Pc, st:MS, s:Sc, subj:N, t:Ty, a:N) : MS =
   need d >= 1 !Bound;
   an = nd(pc, a); bd = kidat(pc, a, 0);
@@ -1612,7 +1676,7 @@ lifted(d:N, pc:Pc, g:G, s:Sc, fv:Fv, ts:Seq[Ty], rgs:Seq[Rg], check:B) : GR =
         t2 = (rg.has and t == tb("I") and ge0(f2, a) ? true -> tb("N") | false -> t);
         {g: g2, s: bind(withfacts(st.s, f2), {n: tword(pc, nd(pc, ps[j]).t), t: t2, atom: atm, fn: nofv(), nr: false})}));
      b = abody(d - 1, pc, st.g, st.s, lbody(pc, lam), 0);
-     {g: b.g, r: rx(b.r.t, b.r.F, b.r.E)})))
+     {g: droporig(b.g, g1.ncode), r: rx(b.r.t, b.r.F, b.r.E)})))
 fnarg(d:N, pc:Pc, g:G, s:Sc, e:N) : X =
   need d >= 1 !Bound;
   a = ex(d - 1, pc, g, s, e);
@@ -1653,7 +1717,27 @@ xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                r.fn.k != 1 or len([1 | x <- g4.dem, x.key == slice(tk2.ts[j], 2, len(tk2.ts[j]))]) < 1 or liveof(g4, r.fn.sid).code == xs.s.code ? true -> g4 | false ->
                gerr(pc, g4, nd(pc, r.fn.node).p, tb("a function value must be passed on in the function that defines it"))));
        F = fold(setu(argF(xs), sp.sp.F), sp.sp.pre, (F, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> F | false -> setu(F, [p.f])));
-       xr(g3, xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+       xr(recall(pc, g3, xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+# A call within the caller's recursion group, kept for the measure check (axc.py's recursive_calls).
+grpof(pc:Pc, w:Seq[N]) : Seq[Seq[N]] = (k = findef(pc, w); k < 0 ? true -> ([] : Seq[Seq[N]]) | false -> pc.rg[(k as N)])
+recall(pc:Pc, g:G, s:Sc, f:Seq[N], as2:Seq[N], pos:N) : G =
+  grp = grpof(pc, s.owner);
+  len(grp) < 1 or not inlist(grp, f) ? true -> g | false ->
+  withrc(g, g.rc ++ [{own: s.owner, grp: grp, key: findef(pc, grp[0]), args: [lin(64, pc, s, a) | a <- as2], facts: s.facts, pos: pos}])
+# axc.py's check_measures: every recursion group needs one parameter position that every call in the
+# group passes a value N that is strictly smaller than the caller's own parameter there.
+checkmeasures(pc:Pc, g:G) : G =
+  keys = fold(([] : Seq[I]), g.rc, (ks, c) -> (hasI(ks, c.key) ? true -> ks | false -> ks ++ [c.key]));
+  fold(g, keys, (g, key) ->
+    (halted(g) ? true -> g | false ->
+     (cs = [c | c <- g.rc, c.key == key]; grp = cs[0].grp;
+      np = fold(1000000, grp, (m, w) -> (k = len(getdef(pc, w).ps); k < m ? true -> k | false -> m));
+      fnd = fold(false, 0..np - 1, (fd, p) -> fd or fold(true, cs, (okk, c) -> okk and measok(c, p)));
+      fnd ? true -> g | false ->
+      gerr(pc, g, cs[0].pos, tb("recursion through ") ++ joinc(grp) ++ tb(" has no strictly decreasing N measure (manual 8): use until")))))
+hasI(xs:Seq[I], x:I) = len([1 | y <- xs, y == x]) > 0
+measok(c:RCall, p:N) =
+  p < len(c.args) and c.args[p].ok and ge0(c.facts, c.args[p].l) and ge0(c.facts, lplus(lsub(latom(patom(c.own, p)), c.args[p].l), 0 - 1))
 callparam(d:N, pc:Pc, g:G, s:Sc, key:Seq[N], ts:Seq[Ty], pos:N) : GR =
   need d >= 1 !Bound;
   c = lifted(d - 1, pc, g, s, fvof(g, key), ts, ([] : Seq[Rg]), false);
@@ -1697,7 +1781,7 @@ spec(d:N, pc:Pc, g:G, name:Seq[N], ats:Seq[Ty], pos:N) : SpR =
     (k0 = findspec(pt.g, name, pt.ts);
      rr = (k0 >= 0 or df.ann < 0 ? true -> tyok([] : Seq[N]) | false -> ta(pc, (df.ann as N)));
      not rr.ok ? true -> {g: gerr(pc, pt.g, df.pos, rr.e), sp: nospec(), pts: pt.ts} | false ->
-     (g1 = (k0 >= 0 ? true -> pt.g | false -> withspecs(pt.g, pt.g.specs ++ [{name: name, ts: pt.ts, res: rr.t, F: nofail(), Fall: nofail(), E: nofail(), pre: ([] : Seq[Pre]), done: false, busy: false, sealed: false}]));
+     (g1 = (k0 >= 0 ? true -> pt.g | false -> withspecs(pt.g, pt.g.specs ++ [{name: name, ts: pt.ts, res: rr.t, F: nofail(), Fall: nofail(), E: nofail(), pre: ([] : Seq[Pre]), done: false, busy: false, sealed: false, code: 0}]));
       k = (k0 >= 0 ? true -> (k0 as N) | false -> ((len(g1.specs) - 1) as N));
       sp = g1.specs[k];
       sp.done or sp.busy ? true -> {g: g1, sp: sp, pts: pt.ts} | false ->
@@ -1707,11 +1791,11 @@ spec(d:N, pc:Pc, g:G, name:Seq[N], ats:Seq[Ty], pos:N) : SpR =
        (not it.stable ? true -> {g: gerr(pc, it.g, df.pos, name ++ tb(": result domain does not stabilize; annotate it")), sp: it.g.specs[k], pts: pt.ts} | false ->
         (s3 = it.g.specs[k];
          g4 = setspec(it.g, k, done(busy(s3, false)));
-         g5 = checksig(pc, g4, df, k);
+         g5 = droporig(checksig(pc, g4, df, k), s3.code);
          {g: g5, sp: g5.specs[k], pts: pt.ts})))))))
-nospec() : Spec = {name: ([] : Seq[N]), ts: ([] : Seq[Ty]), res: ([] : Seq[N]), F: nofail(), Fall: nofail(), E: nofail(), pre: ([] : Seq[Pre]), done: true, busy: false, sealed: false}
-busy(sp:Spec, b:B) : Spec = {name: sp.name, ts: sp.ts, res: sp.res, F: sp.F, Fall: sp.Fall, E: sp.E, pre: sp.pre, done: sp.done, busy: b, sealed: sp.sealed}
-done(sp:Spec) : Spec = {name: sp.name, ts: sp.ts, res: sp.res, F: sp.F, Fall: sp.Fall, E: sp.E, pre: sp.pre, done: true, busy: sp.busy, sealed: sp.sealed}
+nospec() : Spec = {name: ([] : Seq[N]), ts: ([] : Seq[Ty]), res: ([] : Seq[N]), F: nofail(), Fall: nofail(), E: nofail(), pre: ([] : Seq[Pre]), done: true, busy: false, sealed: false, code: 0}
+busy(sp:Spec, b:B) : Spec = {name: sp.name, ts: sp.ts, res: sp.res, F: sp.F, Fall: sp.Fall, E: sp.E, pre: sp.pre, done: sp.done, busy: b, sealed: sp.sealed, code: sp.code}
+done(sp:Spec) : Spec = {name: sp.name, ts: sp.ts, res: sp.res, F: sp.F, Fall: sp.Fall, E: sp.E, pre: sp.pre, done: true, busy: sp.busy, sealed: sp.sealed, code: sp.code}
 samelins(xs:Seq[Lin], ys:Seq[Lin]) = len(xs) == len(ys) and len([j | j <- 0..len(xs) - 1, not lsame(xs[j], ys[j])]) < 1
 samepre(xs:Seq[Pre], ys:Seq[Pre]) = len(xs) == len(ys) and len([j | j <- 0..len(xs) - 1, xs[j].f != ys[j].f or not samelins(xs[j].ge, ys[j].ge) or not samelins(xs[j].ne, ys[j].ne)]) < 1
 samesum(a:Spec, b:Spec) = a.res == b.res and sameset(a.F, b.F) and sameset(a.E, b.E) and samepre(a.pre, b.pre)
@@ -1724,7 +1808,7 @@ specpass(d:N, pc:Pc, st:SP, df:Def, k:N, pts:Seq[Ty]) : SP =
 # axc.py's gen_def: analyse the body of df for parameter domains pts; record the summary in spec k.
 gendef(d:N, pc:Pc, g:G, df:Def, pts:Seq[Ty], k:N) : G =
   need d >= 1 !Bound;
-  g1 = newsid(newcode(g));
+  g1 = newsid(newcode(droporig(g, g.specs[k].code)));
   s0 = {sid: g1.nsid, env: ([] : Seq[Bind]), facts: nofacts(), owner: df.name, code: g1.ncode, home: ([] : Seq[Bind])};
   s1 = fold(s0, 0..len(pts) - 1, (s, j) ->
     (t = pts[j]; a = patom(df.name, j);
@@ -1735,7 +1819,7 @@ gendef(d:N, pc:Pc, g:G, df:Def, pts:Seq[Ty], k:N) : G =
   pre = [(c = condfacts(64, pc, s1, kidat(pc, df.body[j], 0), true); {f: tword(pc, nd(pc, df.body[j]).t), ge: c.ge, ne: c.ne}) | j <- 0..lead - 1];
   b = abody(d - 1, pc, g1, s1, df.body, lead);
   sp = b.g.specs[k];
-  setspec(b.g, k, {name: sp.name, ts: sp.ts, res: b.r.t, F: b.r.F, Fall: setu(b.F, [p.f | p <- pre]), E: b.r.E, pre: pre, done: sp.done, busy: sp.busy, sealed: sp.sealed})
+  setspec(b.g, k, {name: sp.name, ts: sp.ts, res: b.r.t, F: b.r.F, Fall: setu(b.F, [p.f | p <- pre]), E: b.r.E, pre: pre, done: sp.done, busy: sp.busy, sealed: sp.sealed, code: g1.ncode})
 leadneed(pc:Pc, it:N, names:Seq[Seq[N]]) = nd(pc, it).k == 33 and onlyparams(pc, kidat(pc, it, 0), names)
 onlyparams(pc:Pc, i:N, names:Seq[Seq[N]]) =
   len([j | j <- i..i + nd(pc, i).n - 1, n <- [nd(pc, j)],
@@ -1752,12 +1836,48 @@ checksig(pc:Pc, g:G, df:Def, k:N) : G =
      (label = (df.export ? true -> tb("exported ") | false -> ([] : Seq[N])) ++ df.name;
       undecl = (df.export or df.hasf ? true -> sorts(setminus(sp.Fall, df.fails)) | false -> nofail());
       eff = (df.export or df.hase ? true -> sorts(setminus(sp.E, df.effs)) | false -> nofail());
-      len(undecl) > 0 or len(eff) > 0 ? true -> gskip(g, "undeclared failures or effects (slice 4c)") | false ->
+      len(undecl) > 0 ? true ->
+        gerr(pc, g, df.pos, label ++ tb(" can fail with ") ++ bangs(undecl) ++ tb(", which its signature does not declare (declared: ") ++
+             orn(bangs(sorts(df.fails))) ++ tb("; inferred: ") ++ bangs(sorts(sp.Fall)) ++ tb(")") ++
+             [b | f <- undecl, b <- orgline(pc, g, sp.code, true, f)] ++
+             tb("\n  fix: add ") ++ bangs(undecl) ++ tb(" to the signature, handle the failure inside, or prove the check")) | false ->
+      (len(eff) > 0 ? true ->
+        gerr(pc, g, df.pos, label ++ tb(" has effect(s) ") ++ joinsp(eff) ++ tb(", which its signature does not declare (declared: ") ++
+             orn(joinsp(sorts(df.effs))) ++ tb("; inferred: ") ++ joinsp(sorts(sp.E)) ++ tb(")") ++
+             [b | x <- eff, b <- orgline(pc, g, sp.code, false, x)] ++
+             tb("\n  fix: add ") ++ joinsp(eff) ++ tb(" to the signature, or remove the use")) | false ->
       (extra = [tb("!") ++ f | f <- sorts(setminus(df.fails, sp.Fall))] ++ sorts(setminus(df.effs, sp.E));
        g1 = (len(extra) > 0 ? true -> gwarn(pc, g, df.pos, label ++ tb(" declares ") ++ joinsp(extra) ++ tb(" but cannot produce it (allowed: the signature may be wider than the body)")) | false -> g);
        not df.export or sp.sealed ? true -> g1 | false ->
        (pren = [p.f | p <- sp.pre];
-        setspec(g1, k, {name: sp.name, ts: sp.ts, res: want.t, F: setminus(df.fails, setminus(pren, sp.F)), Fall: df.fails, E: df.effs, pre: sp.pre, done: sp.done, busy: sp.busy, sealed: true})))))))
+        setspec(g1, k, {name: sp.name, ts: sp.ts, res: want.t, F: setminus(df.fails, setminus(pren, sp.F)), Fall: df.fails, E: df.effs, pre: sp.pre, done: sp.done, busy: sp.busy, sealed: true, code: sp.code}))))))))
+bangs(xs:Seq[Seq[N]]) : Seq[N] = joinsp([[33] ++ x | x <- xs])
+orn(xs:Seq[N]) : Seq[N] = len(xs) > 0 ? true -> xs | false -> tb("none")
+# axc.py's origin_lines: where failure or effect w of a body (code) first arises.
+orgline(pc:Pc, g:G, code:N, f:B, w:Seq[N]) : Seq[N] =
+  label = (f ? true -> [33] ++ w | false -> w);
+  h = [o | o <- g.orig, o.code == code, o.f == f, o.name == w];
+  len(h) < 1 ? true -> tb("\n  ") ++ label ++ tb(": from a precondition (a leading need on the parameters)") | false ->
+  (o = h[0]; wh = wherep(pc, o.pos);
+   o.kind == 2 ?
+     true -> tb("\n  ") ++ label ++ tb(": `") ++ strip(o.text) ++ tb("` at ") ++ wh ++
+             (o.pre ? true -> tb(" is a precondition: a caller that cannot prove it gets ") ++ label
+              | false -> tb(" is not proven") ++ [b | x <- explain(o.facts, o.names, o.ge, 1) ++ explain(o.facts, o.names, o.ne, 3), b <- tb("\n    ") ++ x])
+   | false -> tb("\n  ") ++ label ++ tb(": from ") ++ (o.kind == 1 and len(o.fn) > 0 ? true -> tb("a call to ") ++ o.fn | false -> snippet(pc, o.pos)) ++ tb(" at ") ++ wh)
+# axc.py's snippet: the first line of the 60 characters at pos, stripped.
+snippet(pc:Pc, pos:N) : Seq[N] =
+  pos >= pc.plen ? true -> tb("the prelude") | false ->
+  (hi = (pos + 240 < pc.plen ? true -> pos + 240 | false -> pc.plen);
+   st = [j | j <- pos..hi - 1, pc.bs[j] < 128 or pc.bs[j] >= 192];
+   en = (len(st) > 60 ? true -> st[60] | false -> hi);
+   ln = until(e -> e >= en or pc.bs[e] == 10, e -> e + 1, pos, 241);
+   t = strip(slice(pc.bs, pos, ln));
+   len(t) > 0 ? true -> [96] ++ t ++ [96] | false -> tb("here"))
+isspace(c:N) = c == 32 or (c >= 9 and c <= 13)
+strip(xs:Seq[N]) : Seq[N] =
+  a = len([1 | j <- 0..len(xs) - 1, len([1 | k <- 0..j, not isspace(xs[k])]) < 1]);
+  b = len([1 | j <- 0..len(xs) - 1, len([1 | k <- j..len(xs) - 1, not isspace(xs[k])]) < 1]);
+  a >= len(xs) ? true -> ([] : Seq[N]) | false -> slice(xs, a, len(xs) - b)
 joinsp(xs:Seq[Seq[N]]) : Seq[N] = [b | j <- 0..len(xs) - 1, b <- (j == 0 ? true -> ([] : Seq[N]) | false -> [32]) ++ xs[j]]
 
 # ---------------------------------------------------------- built-in capabilities
@@ -2261,10 +2381,35 @@ defof(pc0:Pc, i:N) : Def =
    effs: [tword(pc0, nd(pc0, e).t) ++ tword(pc0, nd(pc0, e).v) | e <- kidsof(pc0, ef)], hase: nd(pc0, ef).v == 1,
    export: n.v == 1, user: n.p < pc0.plen, pos: n.p}
 progof(bs:Seq[N], plen:N, ts:Seq[Tok], ns:Seq[Node]) : Pc =
-  pc0 = {bs: bs, ts: ts, ns: ns, plen: plen, defs: ([] : Seq[Def]), tys: ([] : Seq[TyDef])};
+  pc0 = {bs: bs, ts: ts, ns: ns, plen: plen, defs: ([] : Seq[Def]), tys: ([] : Seq[TyDef]), rg: ([] : Seq[Seq[Seq[N]]])};
   top = kidsof(pc0, 0);
-  {bs: bs, ts: ts, ns: ns, plen: plen, defs: [defof(pc0, i) | i <- top, nd(pc0, i).k == 50],
-   tys: [{n: tword(pc0, nd(pc0, i).t), i: i} | i <- top, nd(pc0, i).k == 51]}
+  ds = [defof(pc0, i) | i <- top, nd(pc0, i).k == 50];
+  adj = [callees(pc0, ds, x) | x <- ds];
+  t = fold({idx: [0 - 1 | x <- ds], low: [0 - 1 | x <- ds], st: ([] : Seq[N]), on: [false | x <- ds], n: 0, comp: [([] : Seq[N]) | x <- ds]}, 0..len(ds) - 1,
+           (t, v) -> (t.idx[v] >= 0 ? true -> t | false -> visit(len(ds) + 1, adj, t, v)));
+  {bs: bs, ts: ts, ns: ns, plen: plen, defs: ds,
+   tys: [{n: tword(pc0, nd(pc0, i).t), i: i} | i <- top, nd(pc0, i).k == 51],
+   rg: [sorts([ds[j].name | j <- c]) | c <- t.comp]}
+# The definitions a body names (axc.py's sccs: calls and names of definitions, anywhere in the body).
+callees(pc0:Pc, ds:Seq[Def], df:Def) : Seq[N] =
+  ws = setof([nname(pc0, j) | b <- df.body, j <- b..b + nd(pc0, b).n - 1, nd(pc0, j).v < 0, nd(pc0, j).k == 5 or nd(pc0, j).k == 23]);
+  [h[0] | w <- ws, h <- [[j | j <- 0..len(ds) - 1, ds[j].name == w]], len(h) > 0]
+# Tarjan's strongly connected components over the call graph; comp[v] is v's group when it recurses.
+TJ = {idx:Seq[I], low:Seq[I], st:Seq[N], on:Seq[B], n:N, comp:Seq[Seq[N]]}
+seti(xs:Seq[I], k:N, v:I) : Seq[I] = [(j == k ? true -> v | false -> xs[j]) | j <- 0..len(xs) - 1]
+setlow(t:TJ, v:N, x:I) : TJ = {idx: t.idx, low: (x < t.low[v] ? true -> seti(t.low, v, x) | false -> t.low), st: t.st, on: t.on, n: t.n, comp: t.comp}
+visit(d:N, adj:Seq[Seq[N]], t:TJ, v:N) : TJ =
+  need d >= 1 !Bound;
+  t1 = {idx: seti(t.idx, v, t.n), low: seti(t.low, v, t.n), st: t.st ++ [v], on: [(j == v ? true -> true | false -> t.on[j]) | j <- 0..len(t.on) - 1], n: t.n + 1, comp: t.comp};
+  t2 = fold(t1, adj[v], (t, w) ->
+         (t.idx[w] < 0 ? true -> (t3 = visit(d - 1, adj, t, w); setlow(t3, v, t3.low[w])) | false ->
+          (t.on[w] ? true -> setlow(t, v, t.idx[w]) | false -> t)));
+  t2.low[v] != t2.idx[v] ? true -> t2 | false ->
+  (h = [j | j <- 0..len(t2.st) - 1, t2.st[j] == v]; need len(h) >= 1 !Oob; k = h[0];
+   grp = slice(t2.st, k, len(t2.st));
+   rec = len(grp) > 1 or len([1 | w <- adj[v], w == v]) > 0;
+   {idx: t2.idx, low: t2.low, st: slice(t2.st, 0, k), on: [(len([1 | w <- grp, w == j]) > 0 ? true -> false | false -> t2.on[j]) | j <- 0..len(t2.on) - 1], n: t2.n,
+    comp: [(rec and len([1 | w <- grp, w == j]) > 0 ? true -> grp | false -> t2.comp[j]) | j <- 0..len(t2.comp) - 1]})
 # A type alias defined in terms of itself: the name that repeats, or [].
 cyc(d:N, pc:Pc, i:N, seen:Seq[Seq[N]]) : Seq[N] =
   need d >= 1 !Bound;
@@ -2293,7 +2438,7 @@ prepass(pc:Pc, g:G) : G =
 sortdefs(ds:Seq[Def]) : Seq[Def] =
   rk = [len([j | j <- 0..len(ds) - 1, lexlt(ds[j].name, ds[i].name)]) | i <- 0..len(ds) - 1];
   [ds[k] | r <- 0..len(ds) - 1, k <- 0..len(ds) - 1, rk[k] == r]
-gzero() : G = {specs: ([] : Seq[Spec]), uniq: 0, warns: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]), live: ([] : Seq[Sc]), nsid: 0, ncode: 0, fnv: ([] : Seq[KF]), dem: ([] : Seq[KT])}
+gzero() : G = {specs: ([] : Seq[Spec]), uniq: 0, warns: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]), live: ([] : Seq[Sc]), nsid: 0, ncode: 0, fnv: ([] : Seq[KF]), dem: ([] : Seq[KT]), orig: ([] : Seq[Org]), rc: ([] : Seq[RCall])}
 # axc.py's compile(): main, then every other fully annotated definition, sorted by name.
 analyse(pc:Pc) : G =
   g1 = prepass(pc, gzero());
@@ -2303,11 +2448,12 @@ analyse(pc:Pc) : G =
   (len(mains) < 1 ? true -> gerr0(g1, tb("no 'main' definition")) | false ->
    (len(mains[0].ps) > 0 ? true -> gerr(pc, g1, mains[0].pos, tb("main takes no parameters")) | false ->
     (g2 = spec(1000000, pc, g1, tb("main"), ([] : Seq[Ty]), 0).g;
-     fold(g2, sortdefs([x | x <- udefs, x.name != tb("main"), len([1 | p <- x.ps, nd(pc, pann(pc, p)).k == 0]) < 1]), (g, x) ->
+     g3 = fold(g2, sortdefs([x | x <- udefs, x.name != tb("main"), len([1 | p <- x.ps, nd(pc, pann(pc, p)).k == 0]) < 1]), (g, x) ->
        (halted(g) ? true -> g | false ->
         (pt = fold({g: g, ts: ([] : Seq[Ty])}, x.ps, (st, p) ->
                 (halted(st.g) ? true -> st | false -> (tr = ta(pc, pann(pc, p)); tr.ok ? true -> {g: st.g, ts: st.ts ++ [tr.t]} | false -> {g: gerr(pc, st.g, nd(pc, p).p, tr.e), ts: st.ts})));
-         halted(pt.g) ? true -> pt.g | false -> spec(1000000, pc, pt.g, x.name, pt.ts, x.pos).g))))))
+         halted(pt.g) ? true -> pt.g | false -> spec(1000000, pc, pt.g, x.name, pt.ts, x.pos).g)));
+     halted(g3) ? true -> g3 | false -> checkmeasures(pc, g3))))
 # Programs this slice does not judge yet: modules (headers, use, artifacts, alias.member names).
 modular(ns:Seq[Node]) = len([1 | n <- ns, n.k == 52 or n.k == 55 or n.k == 57]) > 0
 

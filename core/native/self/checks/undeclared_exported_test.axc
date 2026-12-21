@@ -1,0 +1,7 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 6:8: exported f can fail with !Io, which its signature does not declare (declared: none; inferred: !Io)
+#>   !Io: from `>Out "hi"; n` at line 6:21
+#>   fix: add !Io to the signature, handle the failure inside, or prove the check
+#exit 1
+export f(n:N) : N = >Out "hi"; n
+main = >Out enc(Dec, f(1))

@@ -62,7 +62,8 @@ runner, every build script. So the checker comes first.
 |---|---|---|
 | inventory and plan (this file) | done | |
 | 4a: axcheck lexer, parser, header lines; parity tool; checker cases | done: same messages as axc.py on 36 checker cases and 750 fuzzed programs; 0 differ on the repository's 202 programs | 227 |
-| 4b: domains of every expression, linear facts and their counterexamples, specialisation per argument domains, function values, built-ins, value matches, the definition checks before analysis | done: 93 checker cases; about 980 fuzzed programs with type and fact errors, 0 differ; on the repository's 241 programs 234 same, 0 differ. Not judged yet (accepted, `--why` says why): modules (4f), failure arms and undeclared failures or effects (4c), screen observations, app calls; recursion measures (4e) | |
+| 4b: domains of every expression, linear facts and their counterexamples, specialisation per argument domains, function values, built-ins, value matches, the definition checks before analysis | done: 93 checker cases; about 980 fuzzed programs with type and fact errors, 0 differ; on the repository's 241 programs 234 same, 0 differ. Not judged yet (accepted, `--why` says why): modules (4f), failure arms and undeclared failures or effects (4c), screen observations, app calls; recursion measures (4e) | 230 |
+| 4c + 4e: signatures that do not declare a failure or effect the body has (with origin lines: the need, call or expression it comes from, and the facts that leave a need unproven), match arms for failures (!F, !_), recursion groups (Tarjan) and their strictly decreasing measure | done: 109 checker cases; about 650 fuzzed programs (also mutating failure names, signatures and measures), 0 differ; on the repository's 308 programs 295 same, 0 differ. Not judged yet: modules (4f), screen observations, app calls | |
 
 How to measure (no Python in either tool; `parity` starts axc.py only to compare):
 
