@@ -59,11 +59,11 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   o2 = x(cfg, ["objective", "--by=owner", "--title=Loops", "--outcome=no endless relaunch"]);
   w5 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Hard", "--intent=workers cannot finish it", "--accept=done", "--cost=10"]);
   k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v4"]);
-  p1 = x(cfg, ["checkpoint", "C-0005", "--by=worker-openai-1", "--note=part"]);
-  k2 = x(cfg, ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v4"]);
-  p2 = x(cfg, ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part"]);
-  k3 = x(cfg, ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
-  p3 = x(cfg, ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part"]);
+  p1 = x(cfg, ["checkpoint", "C-0005", "--by=worker-openai-1", "--note=part", "--progress=yes"]);
+  k2 = at(cfg, "2026-12-21T12:02Z", ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v4"]);
+  p2 = at(cfg, "2026-12-21T12:02Z", ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part"]);
+  k3 = at(cfg, "2026-12-21T12:05Z", ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
+  p3 = at(cfg, "2026-12-21T12:05Z", ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part"]);
   g4 = x(cfg, ["next"]);
   db2 = x(cfg, ["dashboard"]);
   [ok("the owner sets the budget", b, "budget_left: 500\n"), ok("objective", o, "O-0001\n"), ok("first item", w1, "W-0001\n"), ok("second item", w2, "W-0002\n"),
@@ -96,7 +96,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("an independent check passes", vf, "W-0002 is verified\n"),
    ok("the objective closes", cl2, "O-0001 is complete\n"),
    ok("a suggestion", s1, "S-0001\n"),
-   refused("models do not accept suggestions on their own", sd, "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+   refused("models do not accept suggestions on their own", sd, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    ok("the owner approves an experiment", so, "S-0001 is approved_for_experiment\n"),
    ok("a challenge becomes a work item", ch, "W-0003\n"),
    t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
@@ -122,9 +122,10 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the dashboard escapes record text", contains(db.out, "AXIOM picks matrix algorithms itself") and not contains(db.out, "<script")),
    refused("an unassigned same-model worker cannot check it", fam, "an independent check: claude completed this work, so it is checked by another model, a distinct active verification session, or the owner, not by worker-claude-1797"),
    ok("a second objective", o2, "O-0002\n"), ok("an item workers cannot finish", w5, "W-0004\n"),
-   ok("a worker session ends without a result", p1, "checkpointed; W-0004 is open for the next worker\n"),
-   ok("a second one", p2, "checkpointed; W-0004 is open for the next worker\n"),
-   ok("the third fruitless session blocks the item", p3, "checkpointed; W-0004 is blocked: 3 worker sessions ended without a result; a model or the owner looks at the item (unblock to retry)\n"),
+   ok("a worker session saves measurable progress", p1, "checkpointed; W-0004 is open for the next worker\n"),
+   t.is_true("the progress is recorded", contains(file(cfg, "records/contributions/C-0005.txt"), "progress: yes\n")),
+   ok("one session without progress", p2, "checkpointed; W-0004 is open for the next worker\n"),
+   ok("the second in a row without progress blocks the item", p3, "checkpointed; W-0004 is blocked: 2 worker sessions in a row ended without measurable progress; another model or the owner looks at the item (unblock to retry)\n"),
    t.is_true("the blocked item is not relaunched", not contains(g4.out, "W-0004")),
    t.is_true("the owner can unblock it on the dashboard", contains(db2.out, "name=\"cmd\" value=\"unblock\"") and contains(db2.out, "value=\"W-0004\"")),
    t.is_true("the owner can record a check on the dashboard", contains(pending_db.out, "value=\"verify\"")),
@@ -241,7 +242,7 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   ctx = x(cfg, ["context", "W-0001"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
-   refused("workers never decide", dw, "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+   refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    ok("accepting at the owner's request adds a linked work item", da, "S-0001 is accepted, work item W-0004\n"),
    t.is_true("the item links back and the decision says whose it is", contains(file(cfg, "records/items/W-0004.txt"), "scope: suggestion:S-0001\n") and contains(file(cfg, "records/suggestions/S-0001.txt"), "claude at the owner's request (owner chat 12-22) accepted") and contains(file(cfg, "records/suggestions/S-0001.txt"), "item: W-0004\n")),
    ok("work already done adds no item", dd, "S-0002 is accepted\n"),
@@ -254,6 +255,37 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    ok("the first part is verified", v1, "W-0002 is verified\n"),
    t.is_true("once the parts are verified or withdrawn the original is ready", contains(g2.out, "eligible: W-0001")),
    t.is_true("context names the parts", contains(ctx.out, "W-0001"))]
+
+# Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
+# suggestions, never from its own model family.
+judgescenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Run", "--outcome=runs"]);
+  up = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Upkeep", "--intent=look after the company", "--accept=report", "--cost=10", "--recur=5"]);
+  big = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Long work", "--intent=x", "--accept=y", "--cost=50"]);
+  sa = x(cfg, ["suggest", "--by=worker-openai-1", "--title=From openai", "--problem=p", "--approach=a"]);
+  sb = x(cfg, ["suggest", "--by=worker-cursor-1", "--title=From cursor", "--problem=p", "--approach=a"]);
+  sc = x(cfg, ["suggest", "--by=gemini", "--title=Duplicate", "--problem=p", "--approach=a"]);
+  other = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted"]);
+  k = x(cfg, ["start", "W-0001", "--by=worker-openai-2", "--approach=upkeep", "--rules=v4"]);
+  own = x(cfg, ["decide", "S-0001", "--by=worker-openai-2", "--state=accepted"]);
+  exp = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=approved_for_experiment"]);
+  bare = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=rejected"]);
+  acc = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted", "--cost=20"]);
+  dup = x(cfg, ["decide", "S-0003", "--by=worker-openai-2", "--state=superseded", "--note=same as S-0002"]);
+  kb = x(cfg, ["start", "W-0002", "--by=worker-claude-3", "--approach=long", "--rules=v4"]);
+  pbig = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=50", "--part-of=W-0002"]);
+  psmall = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=20", "--part-of=W-0002"]);
+  [ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
+   refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
+   refused("the upkeep worker does not judge its own family's suggestion", own, "a worker does not judge a suggestion from its own model family"),
+   refused("an experiment stays the owner's", exp, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
+   refused("declining needs a reason", bare, "declining needs --note= (a reason the author can answer)"),
+   ok("the upkeep worker accepts with a linked task", acc, "S-0002 is accepted, work item W-0003\n"),
+   ok("and merges a duplicate", dup, "S-0003 is superseded\n"),
+   t.is_true("the decision says it came from the upkeep task", contains(file(cfg, "records/suggestions/S-0002.txt"), "worker-openai-2 on the recurring upkeep task accepted")),
+   refused("a part a worker leaves is smaller", pbig, "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+   ok("a smaller part is added", psmall, "W-0004\n")]
 
 main =
   args = program_args();
@@ -275,6 +307,11 @@ main =
   pcopy = sh(["cp", "-r", "--", pcfg.src, pcfg.root]);
   pwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", pcfg.root]);
   need pclean.exit == 0 and pcopy.exit == 0 and pwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg))
+  jcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-judge"};
+  jclean = sh(["rm", "-rf", "--", jcfg.root]);
+  jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
+  jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
+  need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg))
 
 

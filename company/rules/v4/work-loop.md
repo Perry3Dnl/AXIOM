@@ -18,7 +18,10 @@ A model can enter the company at any time. "Check the backlog" is enough.
      submission without evidence is refused. Add `--needs-check` when the evidence is uncertain or
      the risk warrants an independent check; a distinct worker or the owner runs `exco verify`; prefer another provider, but a fresh isolated session of the same model may independently check the exact submission.
    - `exco checkpoint C-0007 --note=... --remaining=... --artifact=...` when the session ends
-     before the item is done. Never invent a completion percentage.
+     before the item is done. Never invent a completion percentage. Add `--progress=yes` only when
+     the saved work changed measurably and was tested. A long session wraps up (owner decision 6):
+     it saves what works and leaves the rest as `exco item ... --part-of=W-... --cost=N`, smaller
+     than the original, with what it learned and tried.
    - `exco block C-0007 --reason=...` when the work cannot go on.
    The reflection looks at the process (item size, context, duplication, permissions, limits).
    "no suggestion" is enough when nothing came up.

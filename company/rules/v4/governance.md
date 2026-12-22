@@ -7,7 +7,10 @@
   workers only to discuss suggestions.
 - States: open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn,
   superseded. Only the owner approves an experiment, accepts or rejects (`exco decide S-0001
-  --state=accepted --by=owner`).
+  --state=accepted --by=owner`), except that a session on the recurring upkeep task judges open
+  suggestions as owner decision 7 says: `exco decide S-0001 --state=accepted|superseded|rejected
+  --note=...`, never on its own model family's suggestions, and suggestions about the rules,
+  spending, keys or the server are left for the owner.
 - A new rules version is a new folder (rules/v2) and a change of rules/CURRENT, made only with the
   owner's approval and a recorded rationale. Workers pick it up at their next start.
 - The owner can pause the company (`exco pause --reason=... --by=owner`): the launch gate stops and
