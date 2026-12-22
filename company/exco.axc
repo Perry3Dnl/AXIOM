@@ -510,6 +510,8 @@ form(cmd:Text, id:Seq[N], fields:Seq[N], button:Text) : Seq[N] =
 field(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <input name=\"" ++ name ++ "\" maxlength=\"2000\"></label>")
 area(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <textarea name=\"" ++ name ++ "\" maxlength=\"4000\" rows=\"3\"></textarea></label>")
 badge(s:Seq[N]) : Seq[N] = ht("<span class=\"s ") ++ esc(s) ++ ht("\">") ++ esc(s) ++ ht("</span>")
+# A backlog block tinted in the light shade of its line in the progress chart.
+cmetric(key:Text, label:Text, value:Seq[N]) : Seq[N] = el("div", "metric m-" ++ key, el("small", "", ht("<i class=\"swatch\"></i>" ++ label)) ++ el("strong", "", esc(value)))
 metric(label:Text, value:Seq[N], detail:Seq[N]) : Seq[N] = el("div", "metric", el("small", "", ht(label)) ++ el("strong", "", esc(value)) ++ el("small", "", esc(detail)))
 workerrow(k:Seq[c.Field]) : Seq[N] =
   el("article", "worker", badge(c.get(k, "state")) ++ el("h3", "", esc(c.get(k, "by"))) ++
@@ -573,65 +575,73 @@ dashsug(s:Seq[c.Field]) : Seq[N] =
       [x | r <- c.getall(s, "decision"), x <- el("div", "con", ht("decision: ") ++ esc(r))] ++
       form("reply", id, field("text", "reply"), "Reply") ++
       form("decide", id, ht("<select name=\"state\"><option>approved_for_experiment</option><option>accepted</option><option>rejected</option><option>under_discussion</option><option>superseded</option></select>") ++ field("note", "note"), "Decide"))))
-# Historical counts are from recorded creation times and first successful verification events.
-# Cumulative verified counts never double-count a work item, even if it is checked again.
-ProgressEvent = {id:Seq[N], at:Seq[N]}
-verification(w:Seq[Seq[N]]) : Seq[ProgressEvent] =
-  len(w) < 6 ? true -> [] | false ->
-  (not c.oktime(w[0]) or w[4] != tb("|") ? true -> [] | false ->
-   (w[2] == tb("verify") and w[5] == tb("pass") ? true -> [{id:w[3], at:w[0]}] | false ->
-    (len(w) < 7 ? true -> [] | false ->
-     (w[2] == tb("complete") and w[6] == tb("verified") ? true -> [{id:w[5], at:w[0]}] | false -> []))))
+# Each item's status over time, rebuilt from the history: complete (verified or awaiting a check),
+# verify pass or fail, defer, withdraw and reopen. 1 open, 2 awaiting verification, 3 verified,
+# 4 deferred or withdrawn. Lines end on the current statuses, the numbers in the blocks above.
+StateEvent = {id:Seq[N], m:I, s:N}
 unique(xs:Seq[Seq[N]]) : Seq[Seq[N]] = fold(([] : Seq[Seq[N]]), xs, (a, v) -> (member(a, v) ? true -> a | false -> a ++ [v]))
-firsttime(now:Seq[N], events:Seq[ProgressEvent]) : Seq[N] =
-  fold(now, events, (a, e) -> (c.minutes(e.at) < c.minutes(a) ? true -> e.at | false -> a))
-# 25 equal time intervals, with the final point at the snapshot. No forecasts or fabricated samples.
-series(events:Seq[ProgressEvent], start:Seq[N], now:Seq[N], top:N) : Seq[N] =
-  low = c.minutes(start);
-  high = c.minutes(now);
-  fold(([] : Seq[N]), 0..24, (a, n) ->
-    count = len(unique([e.id | e <- events, c.minutes(e.at) * 24 <= low * 24 + (high - low) * n]));
-    a ++ c.num(n * 10) ++ [44] ++ c.num(top - count) ++ [32])
+ItemLine = {m:I, evs:Seq[StateEvent]}
+stateevent(w:Seq[Seq[N]]) : Seq[StateEvent] =
+  len(w) < 4 ? true -> [] | false ->
+  (not c.oktime(w[0]) ? true -> [] | false ->
+   (w[2] == tb("deferred") or w[2] == tb("withdrawn") ? true -> [{id:w[3], m:c.minutes(w[0]), s:4}] | false ->
+    (w[2] == tb("reopen") ? true -> [{id:w[3], m:c.minutes(w[0]), s:1}] | false ->
+     (len(w) < 6 ? true -> [] | false ->
+      (w[4] != tb("|") ? true -> [] | false ->
+       (w[2] == tb("verify") ? true -> [{id:w[3], m:c.minutes(w[0]), s:(w[5] == tb("pass") ? true -> 3 | false -> 1)}] | false ->
+        (w[2] == tb("complete") and len(w) > 6 ? true -> [{id:w[5], m:c.minutes(w[0]), s:(w[6] == tb("verified") ? true -> 3 | false -> 2)}] | false -> [])))))))
+stateat(evs:Seq[StateEvent], t:I) : N = fold(1, evs, (a, e) -> (e.m * 24 <= t ? true -> e.s | false -> a))
+# 25 equal time intervals; the last point is the snapshot itself. No forecasts or fabricated samples.
+points(vals:Seq[N], top:N) : Seq[N] = fold(([] : Seq[N]), 0..24, (a, n) -> a ++ c.num(n * 10) ++ [44] ++ c.num(top - (n < len(vals) ? true -> vals[n] | false -> 0)) ++ [32])
+samples(lines:Seq[ItemLine], low:I, high:I, s:N, last:N) : Seq[N] =
+  [(n == 24 ? true -> last | false ->
+    (t = low * 24 + (high - low) * n;
+     len([l | l <- lines, l.m * 24 <= t, s == 0 or stateat(l.evs, t) == s]))) | n <- 0..24]
 progress(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
-  created = [{id:c.get(i, "id"), at:c.get(i, "created")} | i <- st.items, c.oktime(c.get(i, "created"))];
-  done = [e | h <- hist, e <- verification(c.words(h)), c.okid(e.id), startsw(e.id, tb("W-")), c.minutes(e.at) <= c.minutes(now)];
-  first = firsttime(now, created ++ done);
-  verified = len(unique([e.id | e <- done]));
-  top = (len(st.items) > verified ? true -> len(st.items) | false -> verified) + 1;
+  evs = [e | h <- hist, e <- stateevent(c.words(h)), startsw(e.id, tb("W-")), e.m <= c.minutes(now)];
+  lines = [{m:c.minutes(c.get(i, "created")), evs:[e | e <- evs, e.id == c.get(i, "id")]} | i <- st.items, c.oktime(c.get(i, "created"))];
+  low = fold(c.minutes(now), lines, (a, l) -> (l.m < a ? true -> l.m | false -> a));
+  high = c.minutes(now);
+  first = fold(now, st.items, (a, i) -> (c.oktime(c.get(i, "created")) and c.minutes(c.get(i, "created")) == low ? true -> c.get(i, "created") | false -> a));
+  checking = len([i | i <- st.items, istate(st, i) == tb("awaiting_verification")]);
+  shelved = len([i | i <- st.items, istate(st, i) == tb("deferred") or istate(st, i) == tb("withdrawn")]);
+  verified = len([i | i <- st.items, istate(st, i) == tb("verified")]);
+  todo = len([i | i <- st.items, istate(st, i) != tb("verified") and istate(st, i) != tb("awaiting_verification") and istate(st, i) != tb("deferred") and istate(st, i) != tb("withdrawn")]);
+  top = len(st.items) + 1;
   el("section", "panel progress", el("h2", "", ht("Backlog progress")) ++
-    el("div", "legend", el("span", "added", ht("Items recorded · ") ++ c.num(len(created))) ++ el("span", "done", ht("Ever verified · ") ++ c.num(verified))) ++
-    ht("<div class=\"chart\" data-total=\"") ++ c.num(len(created)) ++ ht("\" data-verified=\"") ++ c.num(verified) ++ ht("\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Cumulative backlog records and verified work by time\" viewBox=\"0 0 240 ") ++ c.num(top) ++
-    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" y1=\"0\" x2=\"240\" y2=\"0\" class=\"guide\"/><line x1=\"0\" y1=\"") ++ c.num(top) ++ ht("\" x2=\"240\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/><polyline class=\"line-added\" points=\"") ++ series(created, first, now, top) ++ ht("\"/><polyline class=\"line-done\" points=\"") ++ series(done, first, now, top) ++ ht("\"/></svg></div>") ++
+    ht("<div class=\"chart\" data-total=\"") ++ c.num(len(st.items)) ++ ht("\" data-verified=\"") ++ c.num(verified) ++ ht("\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Work items by status over time\" viewBox=\"0 0 240 ") ++ c.num(top) ++
+    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" y1=\"0\" x2=\"240\" y2=\"0\" class=\"guide\"/><line x1=\"0\" y1=\"") ++ c.num(top) ++ ht("\" x2=\"240\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
+    ht("<polyline class=\"line-total\" points=\"") ++ points(samples(lines, low, high, 0, len(st.items)), top) ++
+    ht("\"/><polyline class=\"line-open\" points=\"") ++ points(samples(lines, low, high, 1, todo), top) ++
+    ht("\"/><polyline class=\"line-shelved\" points=\"") ++ points(samples(lines, low, high, 4, shelved), top) ++
+    ht("\"/><polyline class=\"line-checking\" points=\"") ++ points(samples(lines, low, high, 2, checking), top) ++
+    ht("\"/><polyline class=\"line-verified\" points=\"") ++ points(samples(lines, low, high, 3, verified), top) ++ ht("\"/></svg></div>") ++
     el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
-    el("p", "muted", ht("Cumulative recorded work and successful verification, sampled across the displayed UTC time range. Items verified more than once count once. Current statuses are shown separately.")) ++
-    (len(created) < len(st.items) ? true -> el("p", "muted", ht("Some older items have no creation timestamp and are excluded from the historical line.")) | false -> []))
-# Resource history uses measured, ended contributions and creation timestamps, not forecasts.
-# Costs are ceilings per session; a task may require multiple attempts, including failed ones.
+    el("p", "muted", ht("Each line is the block of the same colour above, sampled across the displayed UTC time range from the recorded history; the right end is the current count. Blocked items count as open work.")) ++
+    (len(lines) < len(st.items) ? true -> el("p", "muted", ht("Some older items have no creation timestamp; they appear only at the current point.")) | false -> []))
+# Estimates against what work really took. An item's estimate is its cost; what it took is every
+# ended session on it (failed attempts included), counted once it is finished (completed, verified
+# or awaiting its check). Lines are running averages over the items finished by each moment.
 EffObs = {at:I, amount:I}
 EffPoint = {x:N, y:I}
 effavg(xs:Seq[EffObs]) : I = len(xs) == 0 ? true -> 0 | false -> fold(0, xs, (a, v) -> a + v.amount) // len(xs)
 effsum(xs:Seq[EffObs]) : I = fold(0, xs, (a, v) -> a + v.amount)
-effbefore(xs:Seq[EffObs], low:I, high:I, n:N) : Seq[EffObs] =
-  [v | v <- xs, v.at * 24 <= low * 24 + (high - low) * n]
 effpoints(xs:Seq[EffObs], low:I, high:I) : Seq[EffPoint] =
-  [p | n <- 0..24, p <- (vs = effbefore(xs, low, high, n); len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
+  [p | n <- 0..24, p <- (vs = [v | v <- xs, v.at * 24 <= low * 24 + (high - low) * n]; len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
 effline(ps:Seq[EffPoint], top:I, cls:Text) : Seq[N] =
   len(ps) < 1 ? true -> [] | false ->
-  ht("<polyline class=\"") ++ ht(cls) ++ ht("\" points=\"") ++
-    [b | p <- ps, b <- c.num(p.x) ++ [44] ++ c.num(top - p.y) ++ [32]] ++ ht("\"/>") ++
-    ht("<circle cx=\"") ++ c.num(ps[len(ps) - 1].x) ++ ht("\" cy=\"") ++ c.num(top - ps[len(ps) - 1].y) ++ ht("\" r=\"1\" fill=\"currentColor\"/>")
-effchart(title:Text, units:Text, first:Text, a:Seq[EffObs], second:Text, b:Seq[EffObs], third:Text, d:Seq[EffObs], low:I, high:I) : Seq[N] =
+  ht("<polyline class=\"") ++ ht(cls) ++ ht("\" points=\"") ++ [b | p <- ps, b <- c.num(p.x) ++ [44] ++ c.num(top - p.y) ++ [32]] ++ ht("\"/>")
+efflegend(cls:Text, label:Text, xs:Seq[EffObs], units:Text) : Seq[N] =
+  len(label) == 0 ? true -> [] | false ->
+  el("span", "eff-key " ++ cls, ht("<i class=\"swatch\"></i>" ++ label ++ ": ") ++ (len(xs) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(xs)) ++ ht(" " ++ units)))
+effchart(title:Text, units:Text, la:Text, a:Seq[EffObs], lb:Text, b:Seq[EffObs], lc:Text, d:Seq[EffObs], low:I, high:I) : Seq[N] =
   pa = effpoints(a, low, high); pb = effpoints(b, low, high); pd = effpoints(d, low, high);
   top = fold(1, pa ++ pb ++ pd, (m, p) -> p.y > m ? true -> p.y | false -> m);
-  bottom = fold(0, pa ++ pb ++ pd, (m, p) -> p.y < m ? true -> p.y | false -> m);
   el("div", "panel progress", el("h3", "", ht(title)) ++
-    el("div", "legend",
-      el("span", "added", ht(first) ++ ht(": ") ++ (len(a) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(a)) ++ ht(" " ++ units))) ++
-      (len(second) == 0 ? true -> [] | false -> el("span", "done", ht(second) ++ ht(": ") ++ (len(b) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(b)) ++ ht(" " ++ units)))) ++
-      (len(third) == 0 ? true -> [] | false -> el("span", "eff-third", ht(third) ++ ht(": ") ++ (len(d) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(d)) ++ ht(" " ++ units)))) ) ++
+    el("div", "legend", efflegend("eff-a", la, a, units) ++ efflegend("eff-b", lb, b, units) ++ efflegend("eff-c", lc, d, units)) ++
     (len(pa ++ pb ++ pd) == 0 ? true -> el("p", "muted", ht("No recorded observations yet.")) | false ->
-      ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>") ++ c.num(bottom) ++ ht("</span></div><svg role=\"img\" aria-label=\"") ++ ht(title) ++ ht("\" viewBox=\"0 0 240 ") ++ c.num(top - bottom) ++ ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"240\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
-      effline(pa, top, "line-added") ++ effline(pb, top, "line-done") ++ effline(pd, top, "line-third") ++ ht("</svg></div>")))
+      ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"") ++ ht(title) ++ ht("\" viewBox=\"0 0 240 ") ++ c.num(top) ++ ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"240\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
+      effline(pa, top, "line-eff-a") ++ effline(pb, top, "line-eff-b") ++ effline(pd, top, "line-eff-c") ++ ht("</svg></div>")))
 effvalid(k:Seq[c.Field], now:Seq[N]) : B =
   c.oktime(c.get(k, "started")) and c.oktime(c.get(k, "ended")) and
   c.minutes(c.get(k, "ended")) >= c.minutes(c.get(k, "started")) and c.minutes(c.get(k, "ended")) <= c.minutes(now)
@@ -641,40 +651,50 @@ effduration(ks:Seq[Seq[c.Field]]) : Seq[EffObs] =
   [{at:c.minutes(c.get(k, "ended")), amount:c.minutes(c.get(k, "ended")) - c.minutes(c.get(k, "started"))} | k <- ks]
 effknown(xs:Seq[EffObs], total:N) : Seq[N] =
   (len(xs) == 0 ? true -> ht("not recorded") | false -> c.num(effsum(xs))) ++ ht(" (") ++ c.num(len(xs)) ++ ht("/") ++ c.num(total) ++ ht(" sessions)")
-effrow(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[N] =
+# One finished item: when it finished, its estimate and what its sessions recorded.
+Finished = {at:I, est:I, spent:I, mins:I, tokens:I, reported:B}
+finished(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[Finished] =
+  own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
+  done = [k | k <- own, c.get(k, "state") == tb("completed")];
+  len(done) == 0 ? true -> [] | false ->
+  (toks = efffield(own, "reported_tokens");
+   [{at:fold(c.minutes(c.get(done[0], "ended")), done, (a, k) -> (c.minutes(c.get(k, "ended")) > a ? true -> c.minutes(c.get(k, "ended")) | false -> a)),
+     est:costof(i), spent:effsum(efffield(own, "spent")), mins:effsum(effduration(own)), tokens:effsum(toks), reported:len(toks) > 0}])
+effrow(st:St, i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[N] =
   own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
   money = efffield(own, "spent"); tokens = efffield(own, "reported_tokens");
-  el("tr", "", el("td", "", esc(c.get(i, "id")) ++ ht(" ") ++ esc(c.get(i, "title"))) ++ el("td", "", esc(c.get(i, "state"))) ++
+  el("tr", "", el("td", "", esc(c.get(i, "id")) ++ ht(" ") ++ esc(c.get(i, "title"))) ++ el("td", "", esc(istate(st, i))) ++
     el("td", "", c.num(costof(i))) ++ el("td", "", c.num(len(own))) ++ el("td", "", effknown(money, len(own))) ++
     el("td", "", c.num(effsum(effduration(own)))) ++ el("td", "", effknown(tokens, len(own))))
-efficiency(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
+efficiency(st:St, now:Seq[N]) : Seq[N] =
   endedks = [k | k <- st.cons, effvalid(k, now)];
-  known = [k | k <- endedks, alldigits(c.get(k, "spent")), alldigits(c.get(k, "reserved"))];
-  planned = [{at:c.minutes(c.get(i, "created")), amount:costof(i)} | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) <= c.minutes(now), alldigits(c.get(i, "cost"))];
-  caps = efffield(known, "reserved"); money = efffield(known, "spent");
-  gap = [{at:c.minutes(c.get(k, "ended")), amount:c.digits(c.get(k, "reserved")) - c.digits(c.get(k, "spent"))} | k <- known];
-  minutes = effduration(endedks); tokens = efffield(endedks, "reported_tokens");
-  done = [e | h <- hist, e <- verification(c.words(h)), c.okid(e.id), startsw(e.id, tb("W-")), c.minutes(e.at) <= c.minutes(now)];
+  fs = [f | i <- st.items, f <- finished(i, endedks)];
+  planned = [{at:c.minutes(c.get(i, "created")), amount:costof(i)} | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) <= c.minutes(now)];
+  est = [{at:f.at, amount:f.est} | f <- fs];
+  real = [{at:f.at, amount:f.spent} | f <- fs];
+  # The difference counts both ways: an item that cost more than its estimate widens the gap too.
+  gap = [{at:f.at, amount:(f.est > f.spent ? true -> f.est - f.spent | false -> f.spent - f.est)} | f <- fs];
+  over = len([f | f <- fs, f.spent > f.est]);
+  mins = [{at:f.at, amount:f.mins} | f <- fs];
+  toks = [{at:f.at, amount:f.tokens} | f <- fs, f.reported];
   high = c.minutes(now);
-  low = fold(high, planned ++ minutes, (a, v) -> v.at < a ? true -> v.at | false -> a);
-  first = firsttime(now, [{id:c.get(i, "id"), at:c.get(i, "created")} | i <- st.items, c.oktime(c.get(i, "created"))] ++ [{id:c.get(k, "id"), at:c.get(k, "ended")} | k <- endedks]);
-  el("section", "panel progress", el("h2", "", ht("Learning and resource efficiency")) ++
-    el("div", "grid", metric("Average new item ceiling", (len(planned) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(planned)) ++ ht(" cents")), c.num(len(planned)) ++ ht(" recorded items")) ++
-      metric("Cost per verified item", (len(unique([e.id | e <- done])) == 0 ? true -> ht("not yet") | false -> c.num(effsum(money) // len(unique([e.id | e <- done]))) ++ ht(" cents")), ht("All recorded session spending, including unsuccessful work")) ++
-      metric("Token data coverage", c.num(len(tokens)) ++ ht("/") ++ c.num(len(endedks)), ht("Ended sessions with reported tokens"))) ++
-    el("details", "", el("summary", "", ht("Efficiency trends and work history")) ++
-      el("p", "muted", ht("Cumulative averages across real UTC timestamps. The cost ceiling is a reservation, not a time or token forecast. The signed gap compares the same ended sessions: positive means less spent than reserved, negative means overrun. Smaller gaps can indicate better calibration, not necessarily smarter or cheaper work. Averages are whole cents. Spend is recorded company debit, not necessarily provider billing. Different tasks and models are not directly comparable.")) ++
-      el("div", "grid", effchart("Cost per session / new item", "cents", "New item ceiling", planned, "Actual session debit", money, "Matching session ceiling", caps, low, high) ++
-        effchart("Cost gap (reserved minus recorded)", "cents", "Average gap", gap, "", [], "", [], low, high) ++
-        effchart("Elapsed worker time per ended session", "min", "Average elapsed", minutes, "", [], "", [], low, high) ++
-        effchart("Reported tokens per measured session", "tokens", "Average reported", tokens, "", [], "", [], low, high)) ++
+  low = fold(high, planned ++ est, (a, v) -> v.at < a ? true -> v.at | false -> a);
+  first = fold(now, st.items, (a, i) -> (c.oktime(c.get(i, "created")) and c.minutes(c.get(i, "created")) == low ? true -> c.get(i, "created") | false -> a));
+  el("section", "panel progress", el("h2", "", ht("Estimates and real cost")) ++
+    el("div", "grid", metric("Finished items", c.num(len(fs)), tb("completed, verified or awaiting a check")) ++
+      metric("Average estimate gap", (len(fs) == 0 ? true -> tb("not yet") | false -> c.num(effavg(gap)) ++ tb(" cents")), c.num(over) ++ tb(" of ") ++ c.num(len(fs)) ++ tb(" items cost more than estimated")) ++
+      metric("Token data coverage", c.num(len(toks)) ++ tb("/") ++ c.num(len(fs)), tb("Finished items with provider-reported tokens"))) ++
+    el("details", "", el("summary", "", ht("Trends and work history")) ++
+      el("div", "grid",
+        effchart("Estimate against real cost per finished item", "cents", "Estimated", est, "Real", real, "Difference", gap, low, high) ++
+        effchart("Estimate of new items", "cents", "Average estimate", planned, "", [], "", [], low, high) ++
+        effchart("Worker time per finished item", "min", "Average time", mins, "", [], "", [], low, high) ++
+        effchart("Tokens per finished item", "tokens", "Average tokens", toks, "", [], "", [], low, high)) ++
       el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
-      el("p", "muted", ht("Time includes interruptions and idle time; parallel sessions are summed in the table. Token counts are provider-reported generation usage, potentially partial; unavailable counts are omitted, not zero. Historical token counts are not reconstructed.")) ++
-      el("h3", "", ht("Recorded work-item history")) ++
-      el("p", "muted", ht("The table includes every ended attempt directly on each item, not active work or linked checker tasks. Unknown spending and token counts show coverage. Verification work appears in its own row.")) ++
-      el("div", "table-wrap", ht("<table><thead><tr><th>Work item</th><th>State</th><th>Ceiling (cents/session)</th><th>Ended attempts</th><th>Recorded cents</th><th>Worker min</th><th>Reported tokens</th></tr></thead><tbody>") ++
-        [x | i <- st.items, x <- effrow(i, endedks)] ++ ht("</tbody></table>"))))
-
+      el("p", "muted", ht("Each line is a running average over the items finished up to that moment (UTC). Real cost is every recorded session on the item, failed attempts included. Difference is how far real cost was from the estimate either way, so a falling line means estimates are getting closer. Time is wall-clock per session, summed. Tokens are what providers reported; items without reports are left out, not counted as zero.")) ++
+      el("h3", "", ht("Work-item history")) ++
+      el("div", "table-wrap", ht("<table><thead><tr><th>Work item</th><th>State</th><th>Estimate (cents)</th><th>Ended attempts</th><th>Recorded cents</th><th>Worker min</th><th>Reported tokens</th></tr></thead><tbody>") ++
+        [x | i <- st.items, x <- effrow(st, i, endedks)] ++ ht("</tbody></table>"))))
 modelname(k:Seq[c.Field]) : Seq[N] =
   len(c.get(k, "model")) > 0 ? true -> c.get(k, "model") | false -> tb("Model not reported")
 providername(k:Seq[c.Field]) : Seq[N] =
@@ -705,13 +725,13 @@ cmd_dashboard(cfg:Cfg) =
       "*{box-sizing:border-box}body{font:14px/1.55 system-ui,sans-serif;margin:0 auto;max-width:1360px;padding:26px;color:#17233a;background:#f1f4f8}h1{font-size:30px;letter-spacing:-1px;margin:0}h2{font-size:19px;letter-spacing:-.3px;margin:0 0 14px}h3{font-size:15px;margin:10px 0}p{margin:8px 0}a{color:#2456ac}header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:18px}nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav a{font-weight:600;text-decoration:none}.muted,.metric small,.workerdata{color:#60708a}.panel,section.obj,.bar,.metric,.worker{background:#fff;border:1px solid #dfe5ee;border-radius:12px;padding:18px;box-shadow:0 2px 6px #17233a06}.panel,.bar,section.obj{margin:16px 0}.bar{overflow-wrap:anywhere}ul{padding-left:20px}li{margin:10px 0}.con,.acc,.warn,.q{font-size:13px;color:#53617a;margin:5px 0 5px 8px;overflow-wrap:anywhere}.warn{color:#a33}" ++
       ".s{display:inline-block;font-size:12px;font-weight:650;padding:3px 9px;border-radius:20px;background:#e4e7ed}.ready,.open,.active{color:#17643e;background:#dcf4e7}.in_progress,.under_discussion,.awaiting_verification{background:#fff0c9}.blocked,.rejected,.stale{background:#f8d7d7}.verified,.complete,.accepted{background:#dce9ff}" ++
       "form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}label{display:flex;flex-direction:column;gap:5px;font-weight:550;min-width:0}input,textarea,select{font:inherit;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;background:#fff;color:inherit}textarea{width:100%;resize:vertical}button{font:inherit;font-weight:650;padding:9px 14px;border:0;border-radius:7px;background:#244d91;color:white;cursor:pointer}button:hover{background:#183c78}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #568ee7;outline-offset:2px}" ++
-      ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.added{color:#315da9}.done{color:#13836a}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{width:100%;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-added{stroke:#315da9}.line-done{stroke:#13836a}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
+      ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{width:100%;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-total{stroke:#315da9}.line-verified{stroke:#13836a}.line-checking{stroke:#c58a00}.line-open{stroke:#7b4fc4}.line-shelved{stroke:#8792a6}.swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}.m-total .swatch{background:#315da9}.m-verified .swatch{background:#13836a}.m-checking .swatch{background:#c58a00}.m-open .swatch{background:#7b4fc4}.m-shelved .swatch{background:#8792a6}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
       ".worklist{list-style:none;padding:0;margin:12px 0}.workitem{margin:0;border-top:1px solid #e4e9f1;padding:9px 0}.work-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;overflow-wrap:anywhere}.work-summary .s{justify-self:end}.work-summary::marker{font-size:0}.work-title{font-weight:550}.work-meter,.objective-progress{display:flex;align-items:center;gap:10px;min-width:0}.work-meter{grid-column:1/-1}.work-progress{flex:1;min-width:40px;height:7px;accent-color:#17836a;border:0;border-radius:9px;overflow:hidden}.work-progress::-webkit-progress-bar{background:#e5eaf0;border-radius:9px}.work-progress::-webkit-progress-value{background:#17836a;border-radius:9px}.work-progress::-moz-progress-bar{background:#17836a;border-radius:9px}.work-meter small,.objective-progress small{font-size:11px;color:#60708a;white-space:nowrap}.objective-progress{margin:10px 0}.objective-description,.objective-form,.con-history{margin-top:10px;font-size:13px}.work-detail[open]{padding-bottom:8px}@media(max-width:600px){section.obj{padding:14px}.work-summary{gap:4px 6px}.work-summary .s{font-size:11px;padding:2px 6px}}" ++
-      ".dashboard{max-width:1480px;padding:18px 22px;background:#eef2f6;line-height:1.4}.dashboard header{margin-bottom:10px;align-items:center}.dashboard header p{margin:2px 0;font-size:12px}.dashboard h1{font-size:26px}.dashboard h2{font-size:17px;margin:0 0 8px}.dashboard h3{margin:8px 0}.dashboard nav form{margin:0}.dashboard button{padding:7px 11px}.dashboard .panel,.dashboard .bar,.dashboard .obj,.dashboard .metric,.dashboard .worker{padding:12px 14px;border-radius:10px;box-shadow:none}.dashboard .panel,.dashboard .bar,.dashboard .obj{margin:8px 0}.dashboard .grid{gap:8px;margin:6px 0}.dashboard .metric strong{font-size:23px;margin:2px 0}.dashboard .metric small{font-size:11px;line-height:1.35}.dashboard .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 8px}.dashboard .backlog-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0 0 10px}.dashboard .backlog-metrics .metric{padding:5px 7px;background:#f4f7fa;border:0;border-radius:6px}.dashboard .backlog-metrics .metric strong{font-size:18px}.dashboard .backlog-metrics .metric small:last-child{display:none}.dashboard .overview-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .overview-grid>*{min-width:0}.dashboard .overview-grid .panel{margin:0 0 8px}.dashboard .chart{height:143px}.dashboard .legend{margin-bottom:8px;gap:12px;font-size:12px}.dashboard .dates{margin:4px 0 4px 24px}.dashboard .progress p{margin:5px 0;font-size:11px}.dashboard .provider-stack .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .provider-stack .metric{padding:7px 8px;background:#f5f7fa}" ++
+      ".dashboard{max-width:1480px;padding:18px 22px;background:#eef2f6;line-height:1.4}.dashboard header{margin-bottom:10px;align-items:center}.dashboard header p{margin:2px 0;font-size:12px}.dashboard h1{font-size:26px}.dashboard h2{font-size:17px;margin:0 0 8px}.dashboard h3{margin:8px 0}.dashboard nav form{margin:0}.dashboard button{padding:7px 11px}.dashboard .panel,.dashboard .bar,.dashboard .obj,.dashboard .metric,.dashboard .worker{padding:12px 14px;border-radius:10px;box-shadow:none}.dashboard .panel,.dashboard .bar,.dashboard .obj{margin:8px 0}.dashboard .grid{gap:8px;margin:6px 0}.dashboard .metric strong{font-size:23px;margin:2px 0}.dashboard .metric small{font-size:11px;line-height:1.35}.dashboard .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 8px}.dashboard .backlog-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0 0 10px}.dashboard .backlog-metrics .metric{padding:5px 7px;background:#f4f7fa;border:0;border-radius:6px}.dashboard .backlog-metrics .metric strong{font-size:18px}.dashboard .backlog-metrics .m-total{background:#e6edf9;border-left:3px solid #315da9}.dashboard .backlog-metrics .m-verified{background:#def3ec;border-left:3px solid #13836a}.dashboard .backlog-metrics .m-checking{background:#fbf0d4;border-left:3px solid #c58a00}.dashboard .backlog-metrics .m-open{background:#eee6f9;border-left:3px solid #7b4fc4}.dashboard .backlog-metrics .m-shelved{background:#eceef2;border-left:3px solid #8792a6}.dashboard .backlog-metrics .metric small:last-child{display:none}.dashboard .overview-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .overview-grid>*{min-width:0}.dashboard .overview-grid .panel{margin:0 0 8px}.dashboard .chart{height:143px}.dashboard .legend{margin-bottom:8px;gap:12px;font-size:12px}.dashboard .dates{margin:4px 0 4px 24px}.dashboard .progress p{margin:5px 0;font-size:11px}.dashboard .provider-stack .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .provider-stack .metric{padding:7px 8px;background:#f5f7fa}" ++
       ".dashboard .provider-counts .metric small:last-child{display:none}.dashboard .model-count{padding:4px 0;font-size:12px}.dashboard .provider-stack .bar{margin:0 0 8px}.dashboard .workspaces{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .workspaces>*{min-width:0}.dashboard .workspaces>.panel{margin:0}.dashboard .worklist,.dashboard .suggestion-list{list-style:none;padding:0;margin:6px 0}.dashboard .suggestion{margin:0;border-top:1px solid #e4e9f1;padding:8px 0}.dashboard .obj{padding:8px 0;border:0;border-top:1px solid #e4e9f1;border-radius:0;margin:0}.dashboard .summary-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-width:0}.dashboard .summary-line .s{flex:none;max-width:48%;overflow-wrap:anywhere;white-space:normal}.dashboard .work-title{overflow-wrap:anywhere;min-width:0}.dashboard .objective-summary,.dashboard .suggestion-summary,.dashboard .work-summary{list-style:none;position:relative;padding-left:17px;cursor:pointer}.dashboard .objective-summary::-webkit-details-marker,.dashboard .suggestion-summary::-webkit-details-marker,.dashboard .work-summary::-webkit-details-marker{display:none}.dashboard .objective-summary:before,.dashboard .suggestion-summary:before,.dashboard .work-summary:before{content:'›';font-size:20px;line-height:1;position:absolute;left:1px;top:0;color:#52637c}.dashboard details[open]>.objective-summary:before,.dashboard details[open]>.suggestion-summary:before,.dashboard details[open]>.work-summary:before{transform:rotate(90deg)}.dashboard .objective-progress{margin:5px 0 0}.dashboard .suggestion-summary small{display:block;font-size:11px;overflow-wrap:anywhere;margin-top:3px}.dashboard .disclosure-body{padding:8px 0 2px 16px}" ++
       ".dashboard details[open]>summary{margin-bottom:6px}.dashboard details:not([open])>summary{margin-bottom:0}.dashboard summary:focus-visible{outline:2px solid #568ee7;outline-offset:3px;border-radius:4px}.dashboard .workitem{padding:7px 0}.dashboard .statusline{margin:4px 0 8px;font-size:12px}.dashboard .control-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}.dashboard .control-row form{margin:0}.dashboard .utility-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}.dashboard .utility-grid .panel,.dashboard .utility-grid .bar{margin:0}.dashboard .utility-grid details[open]{grid-column:1/-1}.dashboard .activity-top{margin:4px 0 7px}.dashboard .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:260px;overflow-y:auto;overscroll-behavior:contain}.dashboard .activity-worker{padding:8px;border-radius:7px}.dashboard .activity-head{gap:4px}.dashboard .activity-head strong{font-size:12px}.dashboard .activity-head small,.dashboard .activity-phase{font-size:11px}.dashboard .activity-phase{padding:2px 5px}.dashboard .activity-track{margin:7px 0;gap:3px}.dashboard .activity-step span{height:5px}.dashboard .activity-step small{display:none}.dashboard .activity-meta{gap:5px 9px;margin-bottom:2px;font-size:11px}.dashboard .activity-id{font-size:10px}.dashboard .activity-note{font-size:10px;margin:5px 0 0}.dashboard #company-live-title{margin:0}.dashboard .empty{padding:8px;margin:4px 0}@media(max-width:850px){.dashboard{padding:12px}.dashboard .overview-grid,.dashboard .workspaces{grid-template-columns:minmax(0,1fr)}.dashboard .activity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}" ++
       "@media(max-width:560px){.dashboard{padding:10px}.dashboard h1{font-size:23px}.dashboard nav{gap:7px}.dashboard .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .backlog-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .metric strong{font-size:20px}.dashboard .activity-grid{grid-template-columns:minmax(0,1fr);max-height:230px}.dashboard .provider-stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:minmax(0,1fr)}.dashboard .panel,.dashboard .bar{padding:10px}.dashboard .summary-line .s{font-size:10px;padding:3px 6px}.dashboard .objective-progress small{font-size:10px}.dashboard .chart{height:120px}.dashboard .control-row{align-items:flex-start}}" ++
-      ".eff-third{color:#935d1e}.line-third{stroke:#935d1e}.dashboard .progress>.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}" ++
+      ".line-eff-a{stroke:#315da9}.line-eff-b{stroke:#13836a}.line-eff-c{stroke:#c58a00}.eff-a .swatch{background:#315da9}.eff-b .swatch{background:#13836a}.eff-c .swatch{background:#c58a00}.dashboard .progress .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}.dashboard .progress .grid>.panel{min-width:0;overflow:hidden;margin:0}" ++
       "</style></head><body class=\"dashboard\"><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     el("div", "grid overview-metrics",
        metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
@@ -726,14 +746,14 @@ cmd_dashboard(cfg:Cfg) =
     el("div", "overview-grid",
       el("div", "",
         el("div", "backlog-metrics",
-          metric("Total work items", c.num(len(st.items)), []) ++
-          metric("Verified", c.num(verified), []) ++
-          metric("Awaiting verification", c.num(checking), []) ++
-          metric("Open work", c.num(todo), []) ++
-          metric("Deferred or withdrawn", c.num(len(st.items) - verified - checking - todo), [])) ++
+          cmetric("total", "Total work items", c.num(len(st.items))) ++
+          cmetric("verified", "Verified", c.num(verified)) ++
+          cmetric("checking", "Awaiting verification", c.num(checking)) ++
+          cmetric("open", "Open work", c.num(todo)) ++
+          cmetric("shelved", "Deferred or withdrawn", c.num(len([i | i <- st.items, istate(st, i) == tb("deferred") or istate(st, i) == tb("withdrawn")])))) ++
         progress(st, hist, cfg.now)) ++
       el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
-    efficiency(st, hist, cfg.now) ++
+    efficiency(st, cfg.now) ++
     el("div", "workspaces",
       el("section", "panel", el("h2", "", ht("Objectives · ") ++ c.num(len(os))) ++
         (len(os) == 0 ? true -> el("p", "muted", ht("No objectives recorded.")) | false -> [x | o <- os, x <- dashobj(st, o)]) ++
