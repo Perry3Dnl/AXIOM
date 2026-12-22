@@ -78,6 +78,7 @@ istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i ++ [{k: tb("depends"), v:
 itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
 capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
 costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
+reserveof(cfg:Cfg, i:Seq[c.Field]) : N = r = one(cfg, "reserve"); len(r) > 0 and alldigits(r) and c.digits(r) >= 1 and c.digits(r) <= costof(i) ? true -> c.digits(r) | false -> costof(i)
 # The model behind an identity: worker-openai-1797... is openai, gpt (GitHub Actions) is openai too,
 # claude and worker-claude-... are claude. Prefer another model; a distinct active verification session may also check.
 family(who:Seq[N]) : Seq[N] =
@@ -213,7 +214,9 @@ detail(cfg:Cfg, id:Seq[N]) =
       >Out fold("", [i | i <- st.items, c.get(i, "objective") == id], (a, i) -> a ++ "item " ++ txt(line(st, i)) ++ "\n")
     | false -> >Out ""))
 
-# start W-.. --approach= --session= --rules=vN: register a contribution (design section 4, step 2).
+# start W-.. --approach= --session= --rules=vN [--reserve=N]: register a contribution (design section 4, step 2).
+# --reserve sets aside less than the item's estimate (1 up to the estimate), for a session whose
+# spend the server caps at that amount; without it the whole estimate is set aside.
 cmd_start(cfg:Cfg) =
   id = id1(cfg);
   why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "start names an existing work item (W-NNNN)"),
@@ -226,13 +229,14 @@ cmd_start(cfg:Cfg) =
                    chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
                    chk(c.workable(s), "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
                    chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
-                   chk(costof(i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(costof(i))) ++ ", available " ++ txt(c.num(available(st))))]);
+                   chk(len(one(cfg, "reserve")) < 1 or (alldigits(one(cfg, "reserve")) and c.digits(one(cfg, "reserve")) >= 1 and c.digits(one(cfg, "reserve")) <= costof(i)), "--reserve= is a whole number from 1 up to the item's estimate"),
+                   chk(reserveof(cfg, i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(reserveof(cfg, i))) ++ ", available " ++ txt(c.num(available(st))))]);
    len(why2) > 0 ? true -> refuse(why2) | false ->
    (k = newid(cfg, contribs());
     others = activeon(st, id);
     save(cfg, [{k: tb("id"), v: k}, {k: tb("item"), v: id}, {k: tb("by"), v: cfg.who}, {k: tb("session"), v: one(cfg, "session")},
                {k: tb("approach"), v: one(cfg, "approach")}, {k: tb("model"), v: one(cfg, "model")}, {k: tb("rules"), v: rulesnow(cfg)}, {k: tb("state"), v: tb("active")},
-               {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(costof(i))}]);
+               {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(reserveof(cfg, i))}]);
     record(cfg, tb("start"), k, id ++ tb(" ") ++ one(cfg, "approach"));
     say(k);
     >Out fold("", others, (a, o) -> a ++ "note: " ++ txt(c.get(o, "id") ++ tb(" by ") ++ c.get(o, "by") ++ tb(" is also working on ") ++ id ++ tb(": ") ++ c.get(o, "approach")) ++ "\n")))
