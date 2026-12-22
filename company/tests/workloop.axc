@@ -21,10 +21,10 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   big = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Huge", "--intent=all of it", "--accept=done", "--cost=5000"]);
   bad = x(cfg, ["item", "--by=claude", "--objective=O-0009", "--title=x", "--intent=y", "--accept=z"]);
   g1 = x(cfg, ["next"]);
-  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v3"]);
+  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v4"]);
   stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
-  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v3", "--model=gpt-test"]);
-  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v3"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v4", "--model=gpt-test"]);
+  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v4"]);
   active_db = x(cfg, ["dashboard"]);
   g2 = x(cfg, ["next"]);
   noev = x(cfg, ["complete", "C-0001", "--by=gpt", "--reflection=no suggestion"]);
@@ -35,13 +35,13 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   pz = x(cfg, ["pause", "--by=gpt", "--reason=x"]);
   po = x(cfg, ["pause", "--by=owner", "--reason=checking costs"]);
   g3 = x(cfg, ["next"]);
-  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v3"]);
+  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v4"]);
   re = x(cfg, ["resume", "--by=owner"]);
-  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v3"]);
-  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v3"]);
+  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v4"]);
+  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v4"]);
   bl = x(cfg, ["block", "C-0003", "--by=gpt", "--reason=needs GPU host"]);
   ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=host ready"]);
-  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v3"]);
+  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v4"]);
   half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
   full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
   self = x(cfg, ["verify", "W-0002", "--by=claude", "--result=pass", "--evidence=my own table"]);
@@ -58,11 +58,11 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   db = x(cfg, ["dashboard"]);
   o2 = x(cfg, ["objective", "--by=owner", "--title=Loops", "--outcome=no endless relaunch"]);
   w5 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Hard", "--intent=workers cannot finish it", "--accept=done", "--cost=10"]);
-  k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v3"]);
+  k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v4"]);
   p1 = x(cfg, ["checkpoint", "C-0005", "--by=worker-openai-1", "--note=part"]);
-  k2 = x(cfg, ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v3"]);
+  k2 = x(cfg, ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v4"]);
   p2 = x(cfg, ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part"]);
-  k3 = x(cfg, ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v3"]);
+  k3 = x(cfg, ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
   p3 = x(cfg, ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part"]);
   g4 = x(cfg, ["next"]);
   db2 = x(cfg, ["dashboard"]);
@@ -71,7 +71,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
    ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
    refused("a queued item cannot start", early, "the item is queued, not ready, in progress or awaiting verification"),
-   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v3 after reading company/rules/v3"),
+   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v4 after reading company/rules/v4"),
    ok("a contribution starts", c1, "C-0001\n"),
    ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
    ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies\n"),
@@ -92,7 +92,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("restart after unblock", c4, "C-0004\n"),
    refused("evidence for every condition", half, "no evidence for acceptance condition 1 of W-0002 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
    ok("an uncertain completion asks for a check", full, "W-0002 awaits verification\n"),
-   refused("the author cannot verify its own work", self, "an independent check: claude completed this work, so it is checked by another model or the owner, not by claude"),
+   refused("the author cannot verify its own work", self, "an independent check: claude completed this work, so it is checked by another model, a distinct active verification session, or the owner, not by claude"),
    ok("an independent check passes", vf, "W-0002 is verified\n"),
    ok("the objective closes", cl2, "O-0001 is complete\n"),
    ok("a suggestion", s1, "S-0001\n"),
@@ -112,7 +112,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("compact work details preserve contribution history and verified progress", contains(db.out, "<details class=\"work-detail\">") and contains(db.out, "Contribution history (") and contains(db.out, "aria-label=\"Verified work items\"") and contains(db.out, "aria-label=\"Verified acceptance conditions\"")),
    t.is_true("the dashboard shows the objective", contains(db.out, "<b>W-0002</b> Candidates") and contains(db.out, "</html>")),
    t.is_true("the dashboard escapes record text", contains(db.out, "AXIOM picks matrix algorithms itself") and not contains(db.out, "<script")),
-   refused("a worker of the same model cannot check it", fam, "an independent check: claude completed this work, so it is checked by another model or the owner, not by worker-claude-1797"),
+   refused("an unassigned same-model worker cannot check it", fam, "an independent check: claude completed this work, so it is checked by another model, a distinct active verification session, or the owner, not by worker-claude-1797"),
    ok("a second objective", o2, "O-0002\n"), ok("an item workers cannot finish", w5, "W-0004\n"),
    ok("a worker session ends without a result", p1, "checkpointed; W-0004 is open for the next worker\n"),
    ok("a second one", p2, "checkpointed; W-0004 is open for the next worker\n"),
@@ -121,6 +121,22 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the owner can unblock it on the dashboard", contains(db2.out, "name=\"cmd\" value=\"unblock\"") and contains(db2.out, "value=\"W-0004\"")),
    t.is_true("the owner can record a check on the dashboard", contains(pending_db.out, "value=\"verify\"")),
    t.is_true("the stale session keeps its record", contains(file(cfg, "records/contributions/C-0002.txt"), "state: stale"))]
+freshscenario(cfg:Cfg) : Seq[t.Check] =
+  w = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Fresh review", "--intent=check", "--accept=evidence", "--cost=10"]);
+  a = x(cfg, ["start", "W-0005", "--by=worker-openai-100", "--approach=author", "--rules=v4"]);
+  d = x(cfg, ["complete", "C-0008", "--by=worker-openai-100", "--evidence=1: result", "--reflection=review", "--needs-check"]);
+  u = x(cfg, ["verify", "W-0005", "--by=worker-openai-101", "--result=pass", "--evidence=unassigned"]);
+  w2 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Exact check", "--intent=review", "--accept=evidence", "--scope=verification-for:W-0005:C-0008", "--cost=10"]);
+  a2 = x(cfg, ["start", "W-0006", "--by=worker-openai-100", "--approach=self", "--rules=v4"]);
+  self = x(cfg, ["verify", "W-0005", "--by=worker-openai-100", "--result=pass", "--evidence=self"]);
+  p = x(cfg, ["checkpoint", "C-0009", "--by=worker-openai-100", "--note=handoff"]);
+  a3 = x(cfg, ["start", "W-0006", "--by=worker-openai-101", "--approach=independent", "--rules=v4"]);
+  v = x(cfg, ["verify", "W-0005", "--by=worker-openai-101", "--result=pass", "--evidence=independent rerun"]);
+  [ok("fresh review parent", w, "W-0005\n"), ok("author starts", a, "C-0008\n"), ok("awaiting check", d, "W-0005 awaits verification\n"),
+   t.is_true("unassigned session refused", u.exit != 0), ok("linked checker", w2, "W-0006\n"), ok("self starts review", a2, "C-0009\n"),
+   t.is_true("same identity refused even if assigned", self.exit != 0), t.is_true("handoff succeeds", p.exit == 0),
+   ok("new session starts", a3, "C-0010\n"), ok("new same-model session independently verifies", v, "W-0005 is verified\n")]
+
 contains(a:Text, p:Text) = (bs = enc(Utf8, a); q = enc(Utf8, p); len([i | i <- 0..len(bs) - 1, slice(bs, i, i + len(q)) == q]) > 0)
 
 main =
@@ -131,4 +147,7 @@ main =
   copy = sh(["cp", "-r", "--", cfg.src, cfg.root]);
   wipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", cfg.root]);
   need clean.exit == 0 and copy.exit == 0 and wipe.exit == 0 !Io;
-  t.report("company work loop", scenario(cfg))
+  checks = scenario(cfg);
+  fresh = freshscenario(cfg);
+  t.report("company work loop", checks ++ fresh)
+
