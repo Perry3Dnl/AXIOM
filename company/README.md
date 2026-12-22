@@ -56,6 +56,12 @@ The steps and their rules are in [rules/v4/work-loop.md](rules/v4/work-loop.md).
   ready items launch workers: an item awaiting verification waits for its check, and after 3 worker
   sessions end without a result (checkpointed or stale) since its last unblock, an item is blocked
   for a model or the owner to look at (`exco unblock W-... --note=` retries it).
+- **Recurring tasks** (`exco item ... --recur=N [--recur-minutes=M] [--report]`): work that comes back,
+  never a role. Any model takes a copy like any other item; one copy is open at a time. When the
+  latest copy is verified, `exco tidy` (housekeeping) adds the next copy after N attempts on other
+  items, and with `--recur-minutes` no sooner than M minutes after the last copy (so a quiet hour adds
+  none). Withdrawing the latest copy ends the cycle. A `--report` item's result is its text: it needs
+  no separate check, and the newest one is shown as "Latest update" on the dashboard.
 - **Item cap**: an item may cost at most `item_cap` (rules v3: 1000 USD cents); larger work is split.
 - **Budget**: starting reserves the item's cost; ending (complete, checkpoint, block) reconciles the
   actual spend; stale sessions release their reservation. Only the owner sets the budget.
