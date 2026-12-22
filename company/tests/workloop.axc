@@ -214,7 +214,9 @@ recurscenario(cfg:Cfg) : Seq[t.Check] =
    ok("after an hour with activity it comes back", ht2, "stale contributions: 0\nrecurring tasks added: 1 W-0005\n"),
    ok("another model takes the next summary", hs2, "C-0006\n"), ok("and reports", hc2, "W-0005 is verified\n"),
    ok("an hour without activity adds no summary", ht3, "stale contributions: 1 C-0003\nrecurring tasks added: 0\n"),
-   t.is_true("the dashboard shows the latest update, escaped", contains(hdb.out, "Latest update") and contains(hdb.out, "Quiet hour: one retry on W-0001.") and not contains(hdb.out, "Two items moved")),
+   t.is_true("the dashboard shows the latest update, escaped", contains(hdb.out, "Latest update") and contains(hdb.out, "Quiet hour: one retry on W-0001.") and not contains(hdb.out, "<b>forward")),
+   t.is_true("the update history lists every update, newest first, in the viewer's time", contains(hdb.out, "Update history · 2") and contains(hdb.out, "Two items moved &lt;b&gt;forward") and contains(hdb.out, "<time datetime=\"2026-12-21T13:08Z\">")),
+   t.is_true("the dashboard says when the next update is due", contains(hdb.out, "Next update: due at <time datetime=\"") and contains(hdb.out, "data-add=\"60\"")),
    t.is_true("the copy keeps the task and its cycle", contains(file(cfg, "records/items/W-0003.txt"), "recurs: W-0002\n") and contains(file(cfg, "records/items/W-0003.txt"), "title: Review the company\n") and not contains(file(cfg, "records/items/W-0003.txt"), "state: verified"))]
 
 # Splitting: parts made with --part-of= hold the original back until they are verified.
@@ -276,6 +278,12 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   kb = x(cfg, ["start", "W-0002", "--by=worker-claude-3", "--approach=long", "--rules=v4"]);
   pbig = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=50", "--part-of=W-0002"]);
   psmall = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=20", "--part-of=W-0002"]);
+  rep = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Hourly update", "--intent=summary", "--accept=summary", "--cost=5", "--recur=1", "--recur-minutes=60", "--report"]);
+  gq = x(cfg, ["next"]);
+  r1 = x(cfg, ["start", "W-0005", "--by=worker-gemini-7", "--approach=write", "--rules=v4"]);
+  q1 = x(cfg, ["checkpoint", "C-0003", "--by=worker-gemini-7", "--note=provider error"]);
+  r2 = x(cfg, ["start", "W-0005", "--by=worker-cursor-8", "--approach=write", "--rules=v4"]);
+  q2 = x(cfg, ["checkpoint", "C-0004", "--by=worker-cursor-8", "--note=cut short"]);
   [ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
    refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    refused("the upkeep worker does not judge its own family's suggestion", own, "a worker does not judge a suggestion from its own model family"),
@@ -285,7 +293,9 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("and merges a duplicate", dup, "S-0003 is superseded\n"),
    t.is_true("the decision says it came from the upkeep task", contains(file(cfg, "records/suggestions/S-0002.txt"), "worker-openai-2 on the recurring upkeep task accepted")),
    refused("a part a worker leaves is smaller", pbig, "a part a worker leaves is smaller than the original: --cost= below its estimate"),
-   ok("a smaller part is added", psmall, "W-0004\n")]
+   ok("a smaller part is added", psmall, "W-0004\n"),
+   t.is_true("a due update is the first eligible item", contains(gq.out, "eligible: W-0005\neligible:")),
+   ok("an update that was not written is never blocked", q2, "checkpointed; W-0005 is open for the next worker\n")]
 
 main =
   args = program_args();
