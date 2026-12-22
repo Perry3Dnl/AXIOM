@@ -285,6 +285,10 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   q1 = x(cfg, ["checkpoint", "C-0003", "--by=worker-gemini-7", "--note=provider error"]);
   r2 = x(cfg, ["start", "W-0005", "--by=worker-cursor-8", "--approach=write", "--rules=v4"]);
   q2 = x(cfg, ["checkpoint", "C-0004", "--by=worker-cursor-8", "--note=cut short"]);
+  pw = x(cfg, ["priority", "W-0004", "--by=worker-cursor-8", "--level=high"]);
+  pbad = x(cfg, ["priority", "W-0004", "--by=owner", "--level=urgent"]);
+  pr = x(cfg, ["priority", "W-0004", "--by=owner", "--level=high"]);
+  gp = x(cfg, ["next"]);
   [ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
    refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    refused("the upkeep worker does not judge its own family's suggestion", own, "a worker does not judge a suggestion from its own model family"),
@@ -296,7 +300,11 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    refused("a part a worker leaves is smaller", pbig, "a part a worker leaves is smaller than the original: --cost= below its estimate"),
    ok("a smaller part is added", psmall, "W-0004\n"),
    t.is_true("a due update is the first eligible item", contains(gq.out, "eligible: W-0005\neligible:")),
-   ok("an update that was not written is never blocked", q2, "checkpointed; W-0005 is open for the next worker\n")]
+   ok("an update that was not written is never blocked", q2, "checkpointed; W-0005 is open for the next worker\n"),
+   refused("only the owner sets priority", pw, "only the owner sets priority (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+   refused("priority is high, normal or low", pbad, "--level= is high, normal or low"),
+   ok("the owner sets priority", pr, "W-0004 priority high\n"),
+   t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
 main =
   args = program_args();
