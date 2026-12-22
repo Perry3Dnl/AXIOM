@@ -81,11 +81,15 @@ family(who:Seq[N]) : Seq[N] =
   ds = [j | j <- 0..len(w) - 1, w[j] == 45];
   f = len(ds) < 1 ? true -> w | false -> slice(w, 0, ds[0]);
   f == tb("gpt") ? true -> tb("openai") | false -> f
-# Worker sessions on an item that ended without a result (checkpointed or stale) since it was last unblocked.
+# Worker sessions on an item that ended without a result (checkpointed or stale) since it was last
+# unblocked, leaving out sessions the provider refused.
 since(i:Seq[c.Field]) : I = u = c.get(i, "unblocked"); len(u) < 16 ? true -> 0 | false -> c.minutes(u)
 fruitless(st:St, i:Seq[c.Field]) : N =
   len([k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-")),
-           c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), c.minutes(c.get(k, "started")) >= since(i)])
+           c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), len(c.get(k, "unavailable")) == 0, c.minutes(c.get(k, "started")) >= since(i)])
+# A session the provider refused (no credits, rate limit, key or configuration) says nothing about
+# the item: the host driver marks its checkpoint --unavailable=REASON and it does not count above.
+outage(w:Seq[N]) : B = member([tb("credits"), tb("rate_limit"), tb("authentication"), tb("configuration"), tb("transient")], w)
 # After this many fruitless worker sessions the item is blocked for a look, not relaunched forever.
 streak() : N = 3
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
@@ -242,7 +246,7 @@ cmd_heartbeat(cfg:Cfg) =
   (not isactive(cfg, id1(cfg)) ? true -> refuse([tb("the contribution is not active")]) | false ->
    (save(cfg, c.setf(load(cfg, id1(cfg)), "heartbeat", cfg.now)); say(tb("ok"))))
 
-# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N]: the session ends, the work stays.
+# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N] [--unavailable=REASON]: the session ends, the work stays.
 cmd_checkpoint(cfg:Cfg) =
   why = activecon(cfg);
   len(why) > 0 ? true -> refuse(why) | false ->
@@ -250,7 +254,7 @@ cmd_checkpoint(cfg:Cfg) =
    (len(one(cfg, "note")) < 1 ? true -> refuse([tb("a checkpoint needs --note= (the useful progress, without a completion percentage)")]) | false ->
     (st = state(cfg);
      k = load(cfg, id1(cfg));
-     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}],
+     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}] ++ (outage(one(cfg, "unavailable")) ? true -> [{k: tb("unavailable"), v: one(cfg, "unavailable")}] | false -> []),
                     [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("remaining"), v: c.oneline(r)} | r <- opt(cfg, "remaining")],
                     (fs, f) -> fs ++ [f]));
      spend(cfg, st, numopt(cfg, "spent", 0));
@@ -801,7 +805,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
-  "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N]\n" ++
+  "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
   "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
