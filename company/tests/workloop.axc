@@ -172,7 +172,31 @@ recurscenario(cfg:Cfg) : Seq[t.Check] =
   hc2 = at(cfg, "2026-12-21T13:08Z", ["complete", "C-0006", "--by=worker-claude-9", "--evidence=1: Quiet hour: one retry on W-0001.", "--reflection=no suggestion", "--needs-check"]);
   ht3 = at(cfg, "2026-12-21T14:30Z", ["tidy"]);
   hdb = x(cfg, ["dashboard"]);
-  [ok("recurring: budget", b, "budget_left: 500\n"), ok("recurring: objective", o, "O-0001\n"), ok("recurring: other work", other, "W-0001\n"),
+  ow = at(cfg, "2026-12-21T14:31Z", ["item", "--by=owner", "--objective=O-0001", "--title=Outage item", "--intent=x", "--accept=y", "--cost=5"]);
+  os1 = at(cfg, "2026-12-21T14:32Z", ["start", "W-0006", "--by=worker-openai-21", "--approach=a", "--rules=v4"]);
+  oc1 = at(cfg, "2026-12-21T14:33Z", ["checkpoint", "C-0007", "--by=worker-openai-21", "--note=OpenAI unavailable (credits)", "--unavailable=credits"]);
+  os2 = at(cfg, "2026-12-21T14:34Z", ["start", "W-0006", "--by=worker-cursor-22", "--approach=a", "--rules=v4"]);
+  oc2 = at(cfg, "2026-12-21T14:35Z", ["checkpoint", "C-0008", "--by=worker-cursor-22", "--note=Cursor unavailable (rate_limit)", "--unavailable=rate_limit"]);
+  os3 = at(cfg, "2026-12-21T14:36Z", ["start", "W-0006", "--by=worker-openai-23", "--approach=a", "--rules=v4"]);
+  oc3 = at(cfg, "2026-12-21T14:37Z", ["checkpoint", "C-0009", "--by=worker-openai-23", "--note=OpenAI unavailable (credits)", "--unavailable=credits"]);
+  os4 = at(cfg, "2026-12-21T14:38Z", ["start", "W-0006", "--by=worker-openai-24", "--approach=a", "--rules=v4"]);
+  oc4 = at(cfg, "2026-12-21T14:39Z", ["checkpoint", "C-0010", "--by=worker-openai-24", "--note=part", "--unavailable=nonsense"]);
+  [ok("an item hit by provider outages", ow, "W-0006
+"), ok("outage session 1", os1, "C-0007
+"),
+   ok("a provider refusal does not count against the item", oc1, "checkpointed; W-0006 is open for the next worker
+"),
+   ok("outage session 2", os2, "C-0008
+"), ok("nor a rate limit", oc2, "checkpointed; W-0006 is open for the next worker
+"),
+   ok("outage session 3", os3, "C-0009
+"), ok("three outages leave it open", oc3, "checkpointed; W-0006 is open for the next worker
+"),
+   ok("session 4", os4, "C-0010
+"), ok("an unknown reason counts as an ordinary checkpoint", oc4, "checkpointed; W-0006 is open for the next worker
+"),
+   t.is_true("the outage reason is kept on the session", contains(file(cfg, "records/contributions/C-0007.txt"), "unavailable: credits\n") and not contains(file(cfg, "records/contributions/C-0010.txt"), "unavailable:")),
+   ok("recurring: budget", b, "budget_left: 500\n"), ok("recurring: objective", o, "O-0001\n"), ok("recurring: other work", other, "W-0001\n"),
    refused("a recurring task needs a positive count", rbad, "--recur= is how many other tasks are attempted before the task comes back (1 or more)"),
    ok("a recurring task is ordinary work", rw, "W-0002\n"), ok("any model takes it", rs, "C-0001\n"),
    ok("and completes it", rc, "W-0002 is verified\n"),
