@@ -616,7 +616,7 @@ effbefore(xs:Seq[EffObs], low:I, high:I, n:N) : Seq[EffObs] =
 effpoints(xs:Seq[EffObs], low:I, high:I) : Seq[EffPoint] =
   [p | n <- 0..24, p <- (vs = effbefore(xs, low, high, n); len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
 effline(ps:Seq[EffPoint], top:I, cls:Text) : Seq[N] =
-  len(ps) == 0 ? true -> [] | false ->
+  len(ps) < 1 ? true -> [] | false ->
   ht("<polyline class=\"") ++ ht(cls) ++ ht("\" points=\"") ++
     [b | p <- ps, b <- c.num(p.x) ++ [44] ++ c.num(top - p.y) ++ [32]] ++ ht("\"/>") ++
     ht("<circle cx=\"") ++ c.num(ps[len(ps) - 1].x) ++ ht("\" cy=\"") ++ c.num(top - ps[len(ps) - 1].y) ++ ht("\" r=\"1\" fill=\"currentColor\"/>")
