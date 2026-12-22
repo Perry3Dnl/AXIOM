@@ -231,7 +231,9 @@ activecon(cfg:Cfg) : Seq[Seq[N]] =
   reasons([needby(cfg), chk(startsw(k, tb("C-")) and exists(cfg, k), "name an existing contribution (C-NNNN)")])
 isactive(cfg:Cfg, k:Seq[N]) = c.get(load(cfg, k), "state") == tb("active")
 ended(cfg:Cfg, k:Seq[c.Field], what:Text) : Seq[c.Field] =
-  c.setf(c.setf(c.setf(k, "state", tb(what)), "ended", cfg.now), "spent", c.num(numopt(cfg, "spent", 0)))
+  base = c.setf(c.setf(c.setf(k, "state", tb(what)), "ended", cfg.now), "spent", c.num(numopt(cfg, "spent", 0)));
+  tokens = one(cfg, "reported-tokens");
+  alldigits(tokens) ? true -> c.setf(base, "reported_tokens", c.num(c.digits(tokens))) | false -> base
 
 # heartbeat C-..: the session is alive (a lease; housekeeping marks silent sessions stale).
 cmd_heartbeat(cfg:Cfg) =
@@ -603,6 +605,73 @@ progress(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
     el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
     el("p", "muted", ht("Cumulative recorded work and successful verification, sampled across the displayed UTC time range. Items verified more than once count once. Current statuses are shown separately.")) ++
     (len(created) < len(st.items) ? true -> el("p", "muted", ht("Some older items have no creation timestamp and are excluded from the historical line.")) | false -> []))
+# Resource history uses measured, ended contributions and creation timestamps, not forecasts.
+# Costs are ceilings per session; a task may require multiple attempts, including failed ones.
+EffObs = {at:I, amount:I}
+EffPoint = {x:N, y:I}
+effavg(xs:Seq[EffObs]) : I = len(xs) == 0 ? true -> 0 | false -> fold(0, xs, (a, v) -> a + v.amount) // len(xs)
+effsum(xs:Seq[EffObs]) : I = fold(0, xs, (a, v) -> a + v.amount)
+effbefore(xs:Seq[EffObs], low:I, high:I, n:N) : Seq[EffObs] =
+  [v | v <- xs, v.at * 24 <= low * 24 + (high - low) * n]
+effpoints(xs:Seq[EffObs], low:I, high:I) : Seq[EffPoint] =
+  [p | n <- 0..24, p <- (vs = effbefore(xs, low, high, n); len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
+effline(ps:Seq[EffPoint], top:I, cls:Text) : Seq[N] =
+  len(ps) == 0 ? true -> [] | false ->
+  ht("<polyline class=\"") ++ ht(cls) ++ ht("\" points=\"") ++
+    [b | p <- ps, b <- c.num(p.x) ++ [44] ++ c.num(top - p.y) ++ [32]] ++ ht("\"/>") ++
+    ht("<circle cx=\"") ++ c.num(ps[len(ps) - 1].x) ++ ht("\" cy=\"") ++ c.num(top - ps[len(ps) - 1].y) ++ ht("\" r=\"1\" fill=\"currentColor\"/>")
+effchart(title:Text, units:Text, first:Text, a:Seq[EffObs], second:Text, b:Seq[EffObs], third:Text, d:Seq[EffObs], low:I, high:I) : Seq[N] =
+  pa = effpoints(a, low, high); pb = effpoints(b, low, high); pd = effpoints(d, low, high);
+  top = fold(1, pa ++ pb ++ pd, (m, p) -> p.y > m ? true -> p.y | false -> m);
+  el("div", "panel progress", el("h3", "", ht(title)) ++
+    el("div", "legend",
+      el("span", "added", ht(first) ++ ht(": ") ++ (len(a) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(a)) ++ ht(" " ++ units))) ++
+      (len(second) == 0 ? true -> [] | false -> el("span", "done", ht(second) ++ ht(": ") ++ (len(b) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(b)) ++ ht(" " ++ units)))) ++
+      (len(third) == 0 ? true -> [] | false -> el("span", "eff-third", ht(third) ++ ht(": ") ++ (len(d) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(d)) ++ ht(" " ++ units)))) ) ++
+    (len(pa ++ pb ++ pd) == 0 ? true -> el("p", "muted", ht("No recorded observations yet.")) | false ->
+      ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"") ++ ht(title) ++ ht("\" viewBox=\"0 0 240 ") ++ c.num(top) ++ ht("\" preserveAspectRatio=\"none\">") ++
+      effline(pa, top, "line-added") ++ effline(pb, top, "line-done") ++ effline(pd, top, "line-third") ++ ht("</svg></div>")))
+effvalid(k:Seq[c.Field], now:Seq[N]) : B =
+  c.oktime(c.get(k, "started")) and c.oktime(c.get(k, "ended")) and
+  c.minutes(c.get(k, "ended")) >= c.minutes(c.get(k, "started")) and c.minutes(c.get(k, "ended")) <= c.minutes(now)
+efffield(ks:Seq[Seq[c.Field]], key:Text) : Seq[EffObs] =
+  [{at:c.minutes(c.get(k, "ended")), amount:c.digits(c.get(k, key))} | k <- ks, alldigits(c.get(k, key))]
+effduration(ks:Seq[Seq[c.Field]]) : Seq[EffObs] =
+  [{at:c.minutes(c.get(k, "ended")), amount:c.minutes(c.get(k, "ended")) - c.minutes(c.get(k, "started"))} | k <- ks]
+effknown(xs:Seq[EffObs], total:N) : Seq[N] =
+  (len(xs) == 0 ? true -> ht("not recorded") | false -> c.num(effsum(xs))) ++ ht(" (") ++ c.num(len(xs)) ++ ht("/") ++ c.num(total) ++ ht(" sessions)")
+effrow(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[N] =
+  own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
+  money = efffield(own, "spent"); tokens = efffield(own, "reported_tokens");
+  el("tr", "", el("td", "", esc(c.get(i, "id")) ++ ht(" ") ++ esc(c.get(i, "title"))) ++ el("td", "", esc(c.get(i, "state"))) ++
+    el("td", "", c.num(costof(i))) ++ el("td", "", c.num(len(own))) ++ el("td", "", effknown(money, len(own))) ++
+    el("td", "", c.num(effsum(effduration(own)))) ++ el("td", "", effknown(tokens, len(own))))
+efficiency(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
+  endedks = [k | k <- st.cons, effvalid(k, now)];
+  known = [k | k <- endedks, alldigits(c.get(k, "spent")), alldigits(c.get(k, "reserved"))];
+  planned = [{at:c.minutes(c.get(i, "created")), amount:costof(i)} | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) <= c.minutes(now), alldigits(c.get(i, "cost"))];
+  caps = efffield(known, "reserved"); money = efffield(known, "spent");
+  minutes = effduration(endedks); tokens = efffield(endedks, "reported_tokens");
+  done = [e | h <- hist, e <- verification(c.words(h)), c.okid(e.id), startsw(e.id, tb("W-")), c.minutes(e.at) <= c.minutes(now)];
+  high = c.minutes(now);
+  low = fold(high, planned ++ minutes, (a, v) -> v.at < a ? true -> v.at | false -> a);
+  first = firsttime(now, [{id:c.get(i, "id"), at:c.get(i, "created")} | i <- st.items, c.oktime(c.get(i, "created"))] ++ [{id:c.get(k, "id"), at:c.get(k, "ended")} | k <- endedks]);
+  el("section", "panel progress", el("h2", "", ht("Learning and resource efficiency")) ++
+    el("div", "grid", metric("Average new item ceiling", (len(planned) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(planned)) ++ ht(" cents")), c.num(len(planned)) ++ ht(" recorded items")) ++
+      metric("Cost per verified item", (len(unique([e.id | e <- done])) == 0 ? true -> ht("not yet") | false -> c.num(effsum(money) // len(unique([e.id | e <- done]))) ++ ht(" cents")), ht("All recorded session spending, including unsuccessful work")) ++
+      metric("Token data coverage", c.num(len(tokens)) ++ ht("/") ++ c.num(len(endedks)), ht("Ended sessions with reported tokens"))) ++
+    el("details", "", el("summary", "", ht("Efficiency trends and work history")) ++
+      el("p", "muted", ht("Cumulative averages across real UTC timestamps. The cost ceiling is a reservation, not a time or token forecast. Spend is recorded company debit, not necessarily provider billing. Different tasks and models are not directly comparable.")) ++
+      el("div", "grid", effchart("Cost per session / new item", "cents", "New item ceiling", planned, "Actual session debit", money, "Matching session ceiling", caps, low, high) ++
+        effchart("Elapsed worker time per ended session", "min", "Average elapsed", minutes, "", [], "", [], low, high) ++
+        effchart("Reported tokens per measured session", "tokens", "Average reported", tokens, "", [], "", [], low, high)) ++
+      el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
+      el("p", "muted", ht("Time includes interruptions and idle time; parallel sessions are summed in the table. Token counts are provider-reported generation usage, potentially partial; unavailable counts are omitted, not zero. Historical token counts are not reconstructed.")) ++
+      el("h3", "", ht("Recorded work-item history")) ++
+      el("p", "muted", ht("The table includes every ended attempt directly on each item, not active work or linked checker tasks. Unknown spending and token counts show coverage. Verification work appears in its own row.")) ++
+      el("div", "table-wrap", ht("<table><thead><tr><th>Work item</th><th>State</th><th>Ceiling (cents/session)</th><th>Ended attempts</th><th>Recorded cents</th><th>Worker min</th><th>Reported tokens</th></tr></thead><tbody>") ++
+        [x | i <- st.items, x <- effrow(i, endedks)] ++ ht("</tbody></table>"))))
+
 modelname(k:Seq[c.Field]) : Seq[N] =
   len(c.get(k, "model")) > 0 ? true -> c.get(k, "model") | false -> tb("Model not reported")
 providername(k:Seq[c.Field]) : Seq[N] =
@@ -639,6 +708,7 @@ cmd_dashboard(cfg:Cfg) =
       ".dashboard .provider-counts .metric small:last-child{display:none}.dashboard .model-count{padding:4px 0;font-size:12px}.dashboard .provider-stack .bar{margin:0 0 8px}.dashboard .workspaces{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .workspaces>*{min-width:0}.dashboard .workspaces>.panel{margin:0}.dashboard .worklist,.dashboard .suggestion-list{list-style:none;padding:0;margin:6px 0}.dashboard .suggestion{margin:0;border-top:1px solid #e4e9f1;padding:8px 0}.dashboard .obj{padding:8px 0;border:0;border-top:1px solid #e4e9f1;border-radius:0;margin:0}.dashboard .summary-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-width:0}.dashboard .summary-line .s{flex:none;max-width:48%;overflow-wrap:anywhere;white-space:normal}.dashboard .work-title{overflow-wrap:anywhere;min-width:0}.dashboard .objective-summary,.dashboard .suggestion-summary,.dashboard .work-summary{list-style:none;position:relative;padding-left:17px;cursor:pointer}.dashboard .objective-summary::-webkit-details-marker,.dashboard .suggestion-summary::-webkit-details-marker,.dashboard .work-summary::-webkit-details-marker{display:none}.dashboard .objective-summary:before,.dashboard .suggestion-summary:before,.dashboard .work-summary:before{content:'›';font-size:20px;line-height:1;position:absolute;left:1px;top:0;color:#52637c}.dashboard details[open]>.objective-summary:before,.dashboard details[open]>.suggestion-summary:before,.dashboard details[open]>.work-summary:before{transform:rotate(90deg)}.dashboard .objective-progress{margin:5px 0 0}.dashboard .suggestion-summary small{display:block;font-size:11px;overflow-wrap:anywhere;margin-top:3px}.dashboard .disclosure-body{padding:8px 0 2px 16px}" ++
       ".dashboard details[open]>summary{margin-bottom:6px}.dashboard details:not([open])>summary{margin-bottom:0}.dashboard summary:focus-visible{outline:2px solid #568ee7;outline-offset:3px;border-radius:4px}.dashboard .workitem{padding:7px 0}.dashboard .statusline{margin:4px 0 8px;font-size:12px}.dashboard .control-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}.dashboard .control-row form{margin:0}.dashboard .utility-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}.dashboard .utility-grid .panel,.dashboard .utility-grid .bar{margin:0}.dashboard .utility-grid details[open]{grid-column:1/-1}.dashboard .activity-top{margin:4px 0 7px}.dashboard .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:260px;overflow-y:auto;overscroll-behavior:contain}.dashboard .activity-worker{padding:8px;border-radius:7px}.dashboard .activity-head{gap:4px}.dashboard .activity-head strong{font-size:12px}.dashboard .activity-head small,.dashboard .activity-phase{font-size:11px}.dashboard .activity-phase{padding:2px 5px}.dashboard .activity-track{margin:7px 0;gap:3px}.dashboard .activity-step span{height:5px}.dashboard .activity-step small{display:none}.dashboard .activity-meta{gap:5px 9px;margin-bottom:2px;font-size:11px}.dashboard .activity-id{font-size:10px}.dashboard .activity-note{font-size:10px;margin:5px 0 0}.dashboard #company-live-title{margin:0}.dashboard .empty{padding:8px;margin:4px 0}@media(max-width:850px){.dashboard{padding:12px}.dashboard .overview-grid,.dashboard .workspaces{grid-template-columns:minmax(0,1fr)}.dashboard .activity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}" ++
       "@media(max-width:560px){.dashboard{padding:10px}.dashboard h1{font-size:23px}.dashboard nav{gap:7px}.dashboard .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .backlog-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .metric strong{font-size:20px}.dashboard .activity-grid{grid-template-columns:minmax(0,1fr);max-height:230px}.dashboard .provider-stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:minmax(0,1fr)}.dashboard .panel,.dashboard .bar{padding:10px}.dashboard .summary-line .s{font-size:10px;padding:3px 6px}.dashboard .objective-progress small{font-size:10px}.dashboard .chart{height:120px}.dashboard .control-row{align-items:flex-start}}" ++
+      ".eff-third{color:#935d1e}.line-third{stroke:#935d1e}.dashboard .progress>.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}" ++
       "</style></head><body class=\"dashboard\"><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     el("div", "grid overview-metrics",
        metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
@@ -660,6 +730,7 @@ cmd_dashboard(cfg:Cfg) =
           metric("Deferred or withdrawn", c.num(len(st.items) - verified - checking - todo), [])) ++
         progress(st, hist, cfg.now)) ++
       el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
+    efficiency(st, hist, cfg.now) ++
     el("div", "workspaces",
       el("section", "panel", el("h2", "", ht("Objectives · ") ++ c.num(len(os))) ++
         (len(os) == 0 ? true -> el("p", "muted", ht("No objectives recorded.")) | false -> [x | o <- os, x <- dashobj(st, o)]) ++
