@@ -623,13 +623,14 @@ effline(ps:Seq[EffPoint], top:I, cls:Text) : Seq[N] =
 effchart(title:Text, units:Text, first:Text, a:Seq[EffObs], second:Text, b:Seq[EffObs], third:Text, d:Seq[EffObs], low:I, high:I) : Seq[N] =
   pa = effpoints(a, low, high); pb = effpoints(b, low, high); pd = effpoints(d, low, high);
   top = fold(1, pa ++ pb ++ pd, (m, p) -> p.y > m ? true -> p.y | false -> m);
+  bottom = fold(0, pa ++ pb ++ pd, (m, p) -> p.y < m ? true -> p.y | false -> m);
   el("div", "panel progress", el("h3", "", ht(title)) ++
     el("div", "legend",
       el("span", "added", ht(first) ++ ht(": ") ++ (len(a) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(a)) ++ ht(" " ++ units))) ++
       (len(second) == 0 ? true -> [] | false -> el("span", "done", ht(second) ++ ht(": ") ++ (len(b) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(b)) ++ ht(" " ++ units)))) ++
       (len(third) == 0 ? true -> [] | false -> el("span", "eff-third", ht(third) ++ ht(": ") ++ (len(d) == 0 ? true -> ht("not recorded") | false -> c.num(effavg(d)) ++ ht(" " ++ units)))) ) ++
     (len(pa ++ pb ++ pd) == 0 ? true -> el("p", "muted", ht("No recorded observations yet.")) | false ->
-      ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"") ++ ht(title) ++ ht("\" viewBox=\"0 0 240 ") ++ c.num(top) ++ ht("\" preserveAspectRatio=\"none\">") ++
+      ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>") ++ c.num(bottom) ++ ht("</span></div><svg role=\"img\" aria-label=\"") ++ ht(title) ++ ht("\" viewBox=\"0 0 240 ") ++ c.num(top - bottom) ++ ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"240\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
       effline(pa, top, "line-added") ++ effline(pb, top, "line-done") ++ effline(pd, top, "line-third") ++ ht("</svg></div>")))
 effvalid(k:Seq[c.Field], now:Seq[N]) : B =
   c.oktime(c.get(k, "started")) and c.oktime(c.get(k, "ended")) and
@@ -651,6 +652,7 @@ efficiency(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
   known = [k | k <- endedks, alldigits(c.get(k, "spent")), alldigits(c.get(k, "reserved"))];
   planned = [{at:c.minutes(c.get(i, "created")), amount:costof(i)} | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) <= c.minutes(now), alldigits(c.get(i, "cost"))];
   caps = efffield(known, "reserved"); money = efffield(known, "spent");
+  gap = [{at:c.minutes(c.get(k, "ended")), amount:c.digits(c.get(k, "reserved")) - c.digits(c.get(k, "spent"))} | k <- known];
   minutes = effduration(endedks); tokens = efffield(endedks, "reported_tokens");
   done = [e | h <- hist, e <- verification(c.words(h)), c.okid(e.id), startsw(e.id, tb("W-")), c.minutes(e.at) <= c.minutes(now)];
   high = c.minutes(now);
@@ -661,8 +663,9 @@ efficiency(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
       metric("Cost per verified item", (len(unique([e.id | e <- done])) == 0 ? true -> ht("not yet") | false -> c.num(effsum(money) // len(unique([e.id | e <- done]))) ++ ht(" cents")), ht("All recorded session spending, including unsuccessful work")) ++
       metric("Token data coverage", c.num(len(tokens)) ++ ht("/") ++ c.num(len(endedks)), ht("Ended sessions with reported tokens"))) ++
     el("details", "", el("summary", "", ht("Efficiency trends and work history")) ++
-      el("p", "muted", ht("Cumulative averages across real UTC timestamps. The cost ceiling is a reservation, not a time or token forecast. Spend is recorded company debit, not necessarily provider billing. Different tasks and models are not directly comparable.")) ++
+      el("p", "muted", ht("Cumulative averages across real UTC timestamps. The cost ceiling is a reservation, not a time or token forecast. The signed gap compares the same ended sessions: positive means less spent than reserved, negative means overrun. Smaller gaps can indicate better calibration, not necessarily smarter or cheaper work. Averages are whole cents. Spend is recorded company debit, not necessarily provider billing. Different tasks and models are not directly comparable.")) ++
       el("div", "grid", effchart("Cost per session / new item", "cents", "New item ceiling", planned, "Actual session debit", money, "Matching session ceiling", caps, low, high) ++
+        effchart("Cost gap (reserved minus recorded)", "cents", "Average gap", gap, "", [], "", [], low, high) ++
         effchart("Elapsed worker time per ended session", "min", "Average elapsed", minutes, "", [], "", [], low, high) ++
         effchart("Reported tokens per measured session", "tokens", "Average reported", tokens, "", [], "", [], low, high)) ++
       el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
