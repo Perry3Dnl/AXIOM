@@ -19,4 +19,15 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
    uncertain or the risk warrants it.
 5. **Rule changes.** A new rules version needs the owner's approval, recorded on the suggestion
    board (`exco decide S-... --state=accepted --by=owner`) or in the owner's own words.
-
+6. **Wrapping up long sessions.** Owner approved 2026-12-22: When a session reaches about twice the
+   usual length of finished sessions of its kind (now about 15 minutes, measured again over time),
+   it stops starting new work. If one more step finishes the task, it may take that step. Otherwise
+   it saves what works with its test results, and leaves the rest as a new, smaller task linked to
+   the original, with what it learned and tried. Wrapping up is not a failure. Unfinished work is
+   never recorded as done, and the original waits for its parts. If two sessions in a row on a task
+   make no measurable progress, the task goes to a different model or to review.
+7. **Judging suggestions.** Owner approved 2026-12-22: The recurring upkeep task also judges the
+   open suggestions. Whichever model picks it up accepts good ones with a linked task, merges
+   duplicates, or declines with a reason the author can answer. It never judges its own
+   suggestions. Anything about the company rules, spending, or access to keys or the server is left
+   for the owner.

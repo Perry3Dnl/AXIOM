@@ -90,14 +90,20 @@ family(who:Seq[N]) : Seq[N] =
 # Worker sessions on an item that ended without a result (checkpointed or stale) since it was last
 # unblocked, leaving out sessions the provider refused.
 since(i:Seq[c.Field]) : I = u = c.get(i, "unblocked"); len(u) < 16 ? true -> 0 | false -> c.minutes(u)
+# A session that checkpointed with measurable progress (--progress=yes: its saved work changed and
+# was tested) is not fruitless, and the count starts again after it: "in a row".
+wsessions(st:St, i:Seq[c.Field]) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-"))]
+lastprogress(st:St, i:Seq[c.Field]) : I = fold(0 - 1, [c.minutes(c.get(k, "started")) | k <- wsessions(st, i), c.get(k, "progress") == tb("yes")], (m, x) -> x > m ? true -> x | false -> m)
 fruitless(st:St, i:Seq[c.Field]) : N =
-  len([k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-")),
-           c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), len(c.get(k, "unavailable")) == 0, c.minutes(c.get(k, "started")) >= since(i)])
+  p = lastprogress(st, i);
+  len([k | k <- wsessions(st, i), c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), len(c.get(k, "unavailable")) == 0,
+           c.get(k, "progress") != tb("yes"), c.minutes(c.get(k, "started")) >= since(i), c.minutes(c.get(k, "started")) > p])
 # A session the provider refused (no credits, rate limit, key or configuration) says nothing about
 # the item: the host driver marks its checkpoint --unavailable=REASON and it does not count above.
 outage(w:Seq[N]) : B = member([tb("credits"), tb("rate_limit"), tb("authentication"), tb("configuration"), tb("transient")], w)
-# After this many fruitless worker sessions the item is blocked for a look, not relaunched forever.
-streak() : N = 3
+# After this many worker sessions in a row without measurable progress the item is blocked, so
+# another model or the owner looks at it (owner decision 6, 2026-12-22), not relaunched forever.
+streak() : N = 2
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
@@ -138,6 +144,10 @@ cmd_objective(cfg:Cfg) =
    record(cfg, tb("objective"), id, one(cfg, "title"));
    say(id))
 
+# A part a worker leaves (wrapping up a long session, owner decision 6) is smaller than the original.
+smaller(cfg:Cfg) : B =
+  p = one(cfg, "part-of");
+  startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
 # item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
@@ -150,7 +160,8 @@ cmd_item(cfg:Cfg) =
                  chk(len(one(cfg, "recur")) < 1 or (alldigits(one(cfg, "recur")) and c.digits(one(cfg, "recur")) >= 1), "--recur= is how many other tasks are attempted before the task comes back (1 or more)"),
                  chk(len(one(cfg, "recur-minutes")) < 1 or alldigits(one(cfg, "recur-minutes")), "--recur-minutes= is a whole number of minutes"),
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
-                 chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)")]);
+                 chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
+                 chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
@@ -263,7 +274,8 @@ cmd_heartbeat(cfg:Cfg) =
   (not isactive(cfg, id1(cfg)) ? true -> refuse([tb("the contribution is not active")]) | false ->
    (save(cfg, c.setf(load(cfg, id1(cfg)), "heartbeat", cfg.now)); say(tb("ok"))))
 
-# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N] [--unavailable=REASON]: the session ends, the work stays.
+# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N] [--unavailable=REASON] [--progress=yes]: the session
+# ends, the work stays. --progress=yes: the saved work changed measurably (the host checks the patch).
 cmd_checkpoint(cfg:Cfg) =
   why = activecon(cfg);
   len(why) > 0 ? true -> refuse(why) | false ->
@@ -271,7 +283,7 @@ cmd_checkpoint(cfg:Cfg) =
    (len(one(cfg, "note")) < 1 ? true -> refuse([tb("a checkpoint needs --note= (the useful progress, without a completion percentage)")]) | false ->
     (st = state(cfg);
      k = load(cfg, id1(cfg));
-     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}] ++ (outage(one(cfg, "unavailable")) ? true -> [{k: tb("unavailable"), v: one(cfg, "unavailable")}] | false -> []),
+     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}] ++ (one(cfg, "progress") == tb("yes") ? true -> [{k: tb("progress"), v: tb("yes")}] | false -> []) ++ (outage(one(cfg, "unavailable")) ? true -> [{k: tb("unavailable"), v: one(cfg, "unavailable")}] | false -> []),
                     [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("remaining"), v: c.oneline(r)} | r <- opt(cfg, "remaining")],
                     (fs, f) -> fs ++ [f]));
      spend(cfg, st, numopt(cfg, "spent", 0));
@@ -280,7 +292,7 @@ cmd_checkpoint(cfg:Cfg) =
      i = load(cfg, w);
      n = fruitless(state(cfg), i);
      n >= streak() and c.get(i, "state") != tb("blocked") ?
-       true -> (why = c.num(n) ++ tb(" worker sessions ended without a result; a model or the owner looks at the item (unblock to retry)");
+       true -> (why = c.num(n) ++ tb(" worker sessions in a row ended without measurable progress; another model or the owner looks at the item (unblock to retry)");
                 save(cfg, c.setf(c.setf(i, "state", tb("blocked")), "blocked_reason", why));
                 record(cfg, tb("block"), w, why);
                 say(tb("checkpointed; ") ++ w ++ tb(" is blocked: ") ++ why))
@@ -506,24 +518,37 @@ cmd_reply(cfg:Cfg) =
 # decide S-.. --state= [--note=]: accepted, rejected and approved_for_experiment are the owner's.
 # The owner may hand such decisions to a model for one request: --owner-request=WHERE (where the
 # owner asked, for example a message reference) records the decision as the model's, made at the
-# owner's request. Workers never decide. Accepting leads to work: unless --done=WHERE names where it
+# owner's request. A worker decides only in a session on the recurring upkeep task, and never on a
+# suggestion from its own model family (owner decision 7, 2026-12-22); declining needs --note= (a
+# reason the author can answer) and an experiment stays the owner's. Accepting leads to work: unless --done=WHERE names where it
 # was already done, accepting adds a work item that links back to the suggestion (--objective=O-..,
 # default O-0001; --cost=N, default 100), and the suggestion names that item.
+# The worker has an active session on a recurring task (the upkeep copy that judges suggestions).
+upkeep(cfg:Cfg) : B =
+  st = state(cfg);
+  rids = [c.get(j, "id") | j <- st.items, len(c.get(j, "recurs")) > 0, len(c.get(j, "report")) < 1];
+  len([k | k <- active(st), c.get(k, "by") == cfg.who, member(rids, c.get(k, "item"))]) > 0
 cmd_decide(cfg:Cfg) =
   id = id1(cfg);
   s = one(cfg, "state");
   req = one(cfg, "owner-request");
   obj = (len(one(cfg, "objective")) > 0 ? true -> one(cfg, "objective") | false -> tb("O-0001"));
   makes = s == tb("accepted") and len(one(cfg, "done")) < 1;
-  why = reasons([needby(cfg), chk(startsw(id, tb("S-")) and exists(cfg, id), "decide names an existing suggestion"),
+  wk = startsw(cfg.who, tb("worker-"));
+  up = wk and upkeep(cfg);
+  sid = startsw(id, tb("S-")) and exists(cfg, id);
+  why = reasons([needby(cfg), chk(sid, "decide names an existing suggestion"),
                  chk(c.sstate(s), "--state= is open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
-                 chk(not c.ownerstate(s) or cfg.who == tb("owner") or (len(req) > 0 and not startsw(cfg.who, tb("worker-"))), "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+                 chk(not c.ownerstate(s) or cfg.who == tb("owner") or (len(req) > 0 and not wk) or (up and s != tb("approved_for_experiment")), "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
+                 chk(not up or (sid ? true -> family(c.get(load(cfg, id), "by")) != family(cfg.who) | false -> true), "a worker does not judge a suggestion from its own model family"),
+                 chk(not up or s != tb("rejected") or len(one(cfg, "note")) > 0, "declining needs --note= (a reason the author can answer)"),
                  chk(not makes or (startsw(obj, tb("O-")) and exists(cfg, obj)), "--objective= must name an existing objective for the work item"),
                  chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg)]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (r = load(cfg, id);
    wid = (makes ? true -> newid(cfg, items()) | false -> ([] : Seq[N]));
-   who = (len(req) > 0 and cfg.who != tb("owner") ? true -> cfg.who ++ tb(" at the owner's request (") ++ req ++ tb(")") | false -> cfg.who);
+   who = (len(req) > 0 and cfg.who != tb("owner") and not wk ? true -> cfg.who ++ tb(" at the owner's request (") ++ req ++ tb(")") | false ->
+          (up ? true -> cfg.who ++ tb(" on the recurring upkeep task") | false -> cfg.who));
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
           (len(one(cfg, "done")) > 0 ? true -> tb(" (already done: ") ++ one(cfg, "done") ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
