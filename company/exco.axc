@@ -75,7 +75,7 @@ itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true ->
 capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
 costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
 # The model behind an identity: worker-openai-1797... is openai, gpt (GitHub Actions) is openai too,
-# claude and worker-claude-... are claude. An independent check comes from another model or the owner.
+# claude and worker-claude-... are claude. Prefer another model; a distinct active verification session may also check.
 family(who:Seq[N]) : Seq[N] =
   w = startsw(who, tb("worker-")) ? true -> slice(who, 7, len(who)) | false -> who;
   ds = [j | j <- 0..len(w) - 1, w[j] == 45];
@@ -305,6 +305,14 @@ cmd_complete(cfg:Cfg) =
     record(cfg, tb("complete"), id1(cfg), w ++ (check ? true -> tb(" awaiting an independent check") | false -> tb(" verified")));
     say(w ++ (check ? true -> tb(" awaits verification") | false -> tb(" is verified")))))
 
+# A same-family check must be a distinct worker actively assigned the exact submission.
+freshcheck(cfg:Cfg, id:Seq[N], k:Seq[N], author:Seq[N]) : B =
+  st = state(cfg);
+  link = tb("verification-for:") ++ id ++ [58] ++ k;
+  checks = [c.get(i, "id") | i <- st.items, member(c.getall(i, "scope"), link)];
+  cfg.who != author and startsw(cfg.who, tb("worker-")) and
+    len([q | q <- active(st), c.get(q, "by") == cfg.who, member(checks, c.get(q, "item"))]) > 0
+
 # verify W-.. --result=pass|fail --evidence=: an independent check of a completion that asked for one.
 cmd_verify(cfg:Cfg) =
   id = id1(cfg);
@@ -316,7 +324,7 @@ cmd_verify(cfg:Cfg) =
    c.get(i, "state") != tb("awaiting_verification") ? true -> refuse([tb("the item is not awaiting verification")]) | false ->
    (k = c.get(i, "verified_by");
     author = (startsw(k, tb("C-")) and exists(cfg, k) ? true -> c.get(load(cfg, k), "by") | false -> ([] : Seq[N]));
-    cfg.who != tb("owner") and family(author) == family(cfg.who) ? true -> refuse([tb("an independent check: ") ++ author ++ tb(" completed this work, so it is checked by another model or the owner, not by ") ++ cfg.who]) | false ->
+    cfg.who != tb("owner") and family(author) == family(cfg.who) and not freshcheck(cfg, id, k, author) ? true -> refuse([tb("an independent check: ") ++ author ++ tb(" completed this work, so it is checked by another model, a distinct active verification session, or the owner, not by ") ++ cfg.who]) | false ->
    (save(cfg, (r == tb("pass") ? true -> c.setf(i, "state", tb("verified")) | false -> [f | f <- i, f.k != tb("state")]) ++
               [{k: tb("check"), v: cfg.now ++ [32] ++ cfg.who ++ [32] ++ r ++ tb(": ") ++ one(cfg, "evidence")}]);
     record(cfg, tb("verify"), id, r ++ tb(" ") ++ one(cfg, "evidence"));
@@ -668,3 +676,4 @@ main =
   need c.oktime(now) !BadTime;
   need len(cfg.who) < 1 or c.okid(cfg.who) !BadName;
   dispatch(cfg)
+

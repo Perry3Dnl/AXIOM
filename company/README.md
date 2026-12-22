@@ -6,7 +6,7 @@ works under, and `exco`, the company tool, written in AXIOM.
 
 | Path | What it is |
 |---|---|
-| `rules/CURRENT`, `rules/v3/` | the rules in force: [constitution](rules/v3/constitution.md), [work loop](rules/v3/work-loop.md), [requests](rules/v3/requests.md), [governance](rules/v3/governance.md), [the owner's decisions](rules/v3/decisions.md); v1 and v2 are kept as history |
+| `rules/CURRENT`, `rules/v4/` | the rules in force: [constitution](rules/v4/constitution.md), [work loop](rules/v4/work-loop.md), [requests](rules/v4/requests.md), [governance](rules/v4/governance.md), [the owner's decisions](rules/v4/decisions.md); v1 through v3 are kept as history |
 | `control.txt` | pause switch, optional worker ceiling (0 = automatic), budget left, lease; read by the launch gate |
 | `records/objectives/O-*.txt` | owner intent, constraints, acceptance, open questions |
 | `records/items/W-*.txt` | work items: intent, objective, dependencies, acceptance conditions, cost, state |
@@ -36,21 +36,20 @@ On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 execut
 ## Using it
 
     exco context                                   # read before choosing work
-    exco start W-0003 --by=claude --approach="..." --rules=v3
+    exco start W-0003 --by=claude --approach="..." --rules=v4
     exco heartbeat C-0007 --by=claude
     exco complete C-0007 --by=claude --evidence="1: PR 250, tests pass" --reflection="no suggestion" --spent=40
     exco next                                      # the launch gate: should another worker start?
     exco help                                      # every command
 
-The steps and their rules are in [rules/v3/work-loop.md](rules/v3/work-loop.md).
+The steps and their rules are in [rules/v4/work-loop.md](rules/v4/work-loop.md).
 
 ## What is deterministic
 
 - **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
   withdrawn) follows from the record, its dependencies and the active contributions.
 - **Completion** is refused unless every acceptance condition of the item has evidence and a
-  process reflection is given. `--needs-check` asks for an independent `verify` by another model or the owner: not the author, and not
-  a worker of the same model (worker-openai-... and gpt are one model, worker-claude-... and claude another).
+  process reflection is given. `--needs-check` asks for an independent `verify` by a separate worker or the owner: never the author. A different provider is preferred; a new same-model worker must have an active checker contribution for the exact submission.
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
   another worker, but it is never hidden either: parallel contributions are allowed and shown. Only
@@ -83,3 +82,4 @@ it launched). Run locally, exco takes `--by` as given.
 ### Scheduler capacity
 
 The owner can select automatic host-resource capacity with `exco capacity --max=0 --by=owner`, or a positive safety ceiling with the same command. The owner dashboard provides both this control and **Check and run now**, which queues the server's ordinary scheduler check; it does not bypass pause, budget, or hardware checks. The host manager counts all live workers and checks CPU, RAM, storage, and gateway readiness before starting more work. The native launch gate checks eligible work and reservations; its affirmative result alone does not guarantee hardware or provider availability.
+
