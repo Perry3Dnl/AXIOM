@@ -229,6 +229,8 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   da = x(cfg, ["decide", "S-0001", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22", "--objective=O-0001", "--cost=20"]);
   sg2 = x(cfg, ["suggest", "--by=gpt", "--title=Done already", "--problem=p", "--approach=a"]);
   dd = x(cfg, ["decide", "S-0002", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22", "--done=site PR 103"]);
+  sg3 = x(cfg, ["suggest", "--by=gpt", "--title=Still open", "--problem=p", "--approach=a"]);
+  sdb = x(cfg, ["dashboard"]);
   g1 = x(cfg, ["next"]);
   rbad = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=11"]);
   s1 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=3"]);
@@ -243,6 +245,8 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    ok("accepting at the owner's request adds a linked work item", da, "S-0001 is accepted, work item W-0004\n"),
    t.is_true("the item links back and the decision says whose it is", contains(file(cfg, "records/items/W-0004.txt"), "scope: suggestion:S-0001\n") and contains(file(cfg, "records/suggestions/S-0001.txt"), "claude at the owner's request (owner chat 12-22) accepted") and contains(file(cfg, "records/suggestions/S-0001.txt"), "item: W-0004\n")),
    ok("work already done adds no item", dd, "S-0002 is accepted\n"),
+   t.is_true("the board lists open suggestions; handled ones are one click away", contains(sdb.out, "Suggestion board · 1 open") and contains(sdb.out, "Show handled (2)") and contains(sdb.out, "S-0003 Still open")),
+   t.is_true("a work item names the suggestion it came from", contains(sdb.out, "from suggestion S-0001")),
    refused("a reservation stays within the estimate", rbad, "--reserve= is a whole number from 1 up to the item's estimate"),
    t.is_true("a session sets aside only its reservation", contains(file(cfg, "records/contributions/C-0001.txt"), "reserved: 3\n")),
    t.is_true("the split item waits for its parts", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "eligible: W-0001") and not contains(g1.out, "eligible: W-0003")),
