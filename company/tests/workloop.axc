@@ -23,7 +23,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   g1 = x(cfg, ["next"]);
   early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v4"]);
   stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
-  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v4", "--model=gpt-test"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v4", "--model=gpt-test", "--predicted=40", "--predicted-basis=measured: test"]);
   c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v4"]);
   active_db = x(cfg, ["dashboard"]);
   g2 = x(cfg, ["next"]);
@@ -104,6 +104,8 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
    t.is_true("dashboard shows active model, worker, start and heartbeat", contains(active_db.out, "gpt-test") and contains(active_db.out, "Heartbeat: ") and contains(active_db.out, "Started: ") and contains(active_db.out, "C-0001")),
    t.is_true("estimates are charted against real cost with provider tokens", contains(db.out, "Estimates and real cost") and contains(db.out, "Average tokens: 12345 tokens") and contains(db.out, "12345 (1/1 sessions)") and contains(db.out, "line-eff-c")),
+   t.is_true("estimates are compared over paid items, with the ratio and capped sessions", contains(db.out, "Estimates against real cost") and contains(db.out, " paid items (0 Cursor-only items left out)") and contains(db.out, " ran out of budget")),
+   t.is_true("start-time predictions are compared with real cost per session", contains(db.out, "Predictions against real cost") and contains(db.out, "0.5x") and contains(db.out, "over 1 sessions (0 rough guesses") and contains(file(cfg, "records/contributions/C-0001.txt"), "predicted: 40\npredicted_basis: measured: test\n")),
    t.is_true("missing token observations are not fabricated", contains(active_db.out, "No recorded observations yet.") and contains(db.out, "not recorded (0/")),
    t.is_true("dashboard charts a coloured line per status block, ending on current counts", contains(db.out, "data-total=\"3\" data-verified=\"2\"") and contains(db.out, "line-verified") and contains(db.out, "line-checking") and contains(db.out, "m-open")),
    t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
