@@ -103,7 +103,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("models cannot change worker capacity", capbad, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
    ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
    t.is_true("dashboard shows active model, worker, start and heartbeat", contains(active_db.out, "gpt-test") and contains(active_db.out, "Heartbeat: ") and contains(active_db.out, "Started: ") and contains(active_db.out, "C-0001")),
-   t.is_true("dashboard charts actual recorded items and unique successful verifications", contains(db.out, "data-total=\"3\" data-verified=\"2\"") and contains(db.out, "line-done")),
+   t.is_true("dashboard charts a coloured line per status block, ending on current counts", contains(db.out, "data-total=\"3\" data-verified=\"2\"") and contains(db.out, "line-verified") and contains(db.out, "line-checking") and contains(db.out, "m-open")),
    t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
    t.is_true("dashboard counts models separately", contains(active_db.out, "gpt-test</span><strong>1</strong>") and contains(active_db.out, "Model not reported</span><strong>1</strong>")),
    t.is_true("open objective offers a scoped work item form", contains(active_db.out, "Create work item") and contains(active_db.out, "name=\"cmd\" value=\"item\"") and contains(active_db.out, "Maximum session cost (cents)")),
