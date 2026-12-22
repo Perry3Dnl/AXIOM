@@ -65,11 +65,16 @@ record(cfg:Cfg, what:Seq[N], id:Seq[N], note:Seq[N]) =
   >File[path(cfg, "records/history.txt")] h ++ txt(cfg.now ++ [32] ++ (len(cfg.who) < 1 ? true -> tb("-") | false -> cfg.who) ++ [32] ++ what ++ [32] ++ id ++ (len(note) < 1 ? true -> [] | false -> tb(" | ") ++ c.oneline(note)) ++ [10])
 
 # ============================================================== the company's state
-St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field]}
-state(cfg:Cfg) : St = {items: loadall(cfg, items()), cons: loadall(cfg, contribs()), ctl: control(cfg)}
-active(st:St) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "state") == tb("active")]
+# The verified ids and the active sessions are worked out once per load (owner 12-22: with hundreds of
+# records, working them out again for every item made the dashboard and context take minutes).
+St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]]}
+state(cfg:Cfg) : St =
+  its = loadall(cfg, items());
+  cs = loadall(cfg, contribs());
+  {items: its, cons: cs, ctl: control(cfg), ver: [c.get(i, "id") | i <- its, c.get(i, "state") == tb("verified")], act: [k | k <- cs, c.get(k, "state") == tb("active")]}
+active(st:St) : Seq[Seq[c.Field]] = st.act
 activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] = [k | k <- active(st), c.get(k, "item") == id]
-verifiedids(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "state") == tb("verified")]
+verifiedids(st:St) : Seq[Seq[N]] = st.ver
 # A work item split into parts (items made with --part-of=) waits for its parts like for its
 # dependencies: it becomes ready again, for the integration that is left, once every part that was
 # not withdrawn is verified.
@@ -89,7 +94,8 @@ family(who:Seq[N]) : Seq[N] =
   f == tb("gpt") ? true -> tb("openai") | false -> f
 # Worker sessions on an item that ended without a result (checkpointed or stale) since it was last
 # unblocked, leaving out sessions the provider refused.
-since(i:Seq[c.Field]) : I = u = c.get(i, "unblocked"); len(u) < 16 ? true -> 0 | false -> c.minutes(u)
+# The latest unblock counts (an item unblocked twice starts counting again from the second time).
+since(i:Seq[c.Field]) : I = us = c.getall(i, "unblocked"); len(us) < 1 ? true -> 0 | false -> (u = us[len(us) - 1]; len(u) < 16 ? true -> 0 | false -> c.minutes(u))
 # A session that checkpointed with measurable progress (--progress=yes: its saved work changed and
 # was tested) is not fruitless, and the count starts again after it: "in a row".
 wsessions(st:St, i:Seq[c.Field]) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-"))]
@@ -445,7 +451,9 @@ cmd_tidy(cfg:Cfg) =
   say(tb("stale contributions: ") ++ c.num(done) ++ [x | k <- stale, x <- [32] ++ c.get(k, "id")]);
   st2 = state(cfg);
   back = [n | r <- recurring(st2), n <- again(cfg, st2, r)];
-  say(tb("recurring tasks added: ") ++ c.num(len(back)) ++ [x | n <- back, x <- [32] ++ n])
+  say(tb("recurring tasks added: ") ++ c.num(len(back)) ++ [x | n <- back, x <- [32] ++ n]);
+  made = sugbacklog(cfg);
+  len(made) == 0 ? true -> 0 | false -> (say(tb("accepted suggestions turned into work: ") ++ c.num(len(made)) ++ [x | n <- made, x <- [32] ++ n]); 0)
 
 # ============================================================== recurring tasks
 # A recurring task is ordinary work any model may pick up, never a role. One copy is open at a time.
@@ -555,18 +563,30 @@ cmd_decide(cfg:Cfg) =
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
           (len(one(cfg, "done")) > 0 ? true -> tb(" (already done: ") ++ one(cfg, "done") ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
-   (makes ? true ->
-     (save(cfg, [{k: tb("id"), v: wid}, {k: tb("objective"), v: obj}, {k: tb("title"), v: tb("Suggestion ") ++ id ++ tb(": ") ++ c.get(r, "title")},
-                 {k: tb("intent"), v: c.oneline(c.get(r, "approach") ++ tb(" (Problem: ") ++ c.get(r, "problem") ++ tb(")"))},
-                 {k: tb("cost"), v: c.num(numopt(cfg, "cost", 100))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who},
-                 {k: tb("scope"), v: tb("suggestion:") ++ id},
-                 {k: tb("accept"), v: tb("the problem described in ") ++ id ++ tb(" no longer occurs, shown with evidence (a test, a measurement or a record)")}]);
-      record(cfg, tb("item"), wid, obj ++ tb(" Suggestion ") ++ id))
-    | false -> 0);
+   (makes ? true -> sugitem(cfg, r, id, wid, obj, c.num(numopt(cfg, "cost", 100)), cfg.who) | false -> 0);
    dec = c.addf(c.setf(r, "state", s), "decision", cfg.now ++ [32] ++ who ++ [32] ++ s ++ note);
    save(cfg, (makes ? true -> c.addf(dec, "item", wid) | false -> dec));
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
    say(id ++ tb(" is ") ++ s ++ (makes ? true -> tb(", work item ") ++ wid | false -> [])))
+
+# The work item an accepted suggestion becomes (by decide, or by tidy for one accepted without one).
+sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N], who:Seq[N]) : N =
+  save(cfg, [{k: tb("id"), v: wid}, {k: tb("objective"), v: obj}, {k: tb("title"), v: tb("Suggestion ") ++ id ++ tb(": ") ++ c.get(r, "title")},
+             {k: tb("intent"), v: c.oneline(c.get(r, "approach") ++ tb(" (Problem: ") ++ c.get(r, "problem") ++ tb(")"))},
+             {k: tb("cost"), v: cost}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: who},
+             {k: tb("scope"), v: tb("suggestion:") ++ id},
+             {k: tb("accept"), v: tb("the problem described in ") ++ id ++ tb(" no longer occurs, shown with evidence (a test, a measurement or a record)")}]);
+  record(cfg, tb("item"), wid, obj ++ tb(" Suggestion ") ++ id);
+  0
+# Owner 12-22: an accepted suggestion becomes work the workers pick up, and leaves the board. One
+# accepted before that rule, with no work item and not marked done, gets its item here.
+sugbacklog(cfg:Cfg) : Seq[Seq[N]] =
+  ss = [s | s <- loadall(cfg, suggestions()), c.get(s, "state") == tb("accepted"), not handled(s)];
+  fold(([] : Seq[Seq[N]]), ss, (made, s) -> (wid = newid(cfg, items());
+                                               sugitem(cfg, s, c.get(s, "id"), wid, tb("O-0001"), tb("100"), tb("manager"));
+                                               save(cfg, c.addf(s, "item", wid));
+                                               record(cfg, tb("decide"), c.get(s, "id"), tb("accepted, work item ") ++ wid);
+                                               made ++ [wid]))
 
 # ============================================================== the owner dashboard
 # dashboard: one HTML page of the whole company (design section 7), with no script. The forms post
