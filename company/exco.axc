@@ -137,6 +137,8 @@ cmd_item(cfg:Cfg) =
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
                  chk(len(opt(cfg, "accept")) > 0, "a work item needs at least one --accept= condition (what must be demonstrably true)"),
                  chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg),
+                 chk(len(one(cfg, "recur")) < 1 or (alldigits(one(cfg, "recur")) and c.digits(one(cfg, "recur")) >= 1), "--recur= is how many other tasks are attempted before the task comes back (1 or more)"),
+                 chk(len(one(cfg, "recur-minutes")) < 1 or alldigits(one(cfg, "recur-minutes")), "--recur-minutes= is a whole number of minutes"),
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -147,9 +149,13 @@ cmd_item(cfg:Cfg) =
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
-         [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")];
+         [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
+         (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false ->
+           [{k: tb("recur_every"), v: c.num(len(one(cfg, "recur")) < 1 ? true -> 1 | false -> c.digits(one(cfg, "recur")))}, {k: tb("recurs"), v: id}] ++
+           (len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> [{k: tb("recur_minutes"), v: c.num(c.digits(one(cfg, "recur-minutes")))}])) ++
+         (len(one(cfg, "report")) < 1 ? true -> [] | false -> [{k: tb("report"), v: tb("yes")}]);
     save(cfg, fs);
-    record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title"));
+    record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
     say(id)))
 
 # context [ID]: what a model reads before choosing work (design section 4, step 1).
@@ -297,7 +303,8 @@ cmd_complete(cfg:Cfg) =
                    chk(len(one(cfg, "reflection")) > 0, "add --reflection= on the process (\"no suggestion\" is enough)")]);
    len(why2) > 0 ? true -> refuse(why2) | false ->
    (st = state(cfg);
-    check = len(one(cfg, "needs-check")) > 0;
+    # A report item's result is its text, shown to the owner; there is no change to check.
+    check = len(one(cfg, "needs-check")) > 0 and c.get(i, "report") != tb("yes");
     save(cfg, ended(cfg, k, "completed") ++ [{k: tb("evidence"), v: c.oneline(e)} | e <- ev] ++
               [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("reflection"), v: one(cfg, "reflection")}]);
     save(cfg, c.setf(c.setf(i, "state", tb(check ? true -> "awaiting_verification" | false -> "verified")), "verified_by", id1(cfg)));
@@ -397,7 +404,38 @@ cmd_tidy(cfg:Cfg) =
   lease = c.digits(c.get(st.ctl, "lease_minutes"));
   stale = [k | k <- active(st), c.minutes(cfg.now) - c.minutes(c.get(k, "heartbeat")) > lease];
   done = fold(0, stale, (u, k) -> (save(cfg, c.setf(c.setf(k, "state", tb("stale")), "ended", cfg.now)); record(cfg, tb("stale"), c.get(k, "id"), c.get(k, "item") ++ tb(" no heartbeat since ") ++ c.get(k, "heartbeat")); u + 1));
-  say(tb("stale contributions: ") ++ c.num(done) ++ [x | k <- stale, x <- [32] ++ c.get(k, "id")])
+  say(tb("stale contributions: ") ++ c.num(done) ++ [x | k <- stale, x <- [32] ++ c.get(k, "id")]);
+  st2 = state(cfg);
+  back = [n | r <- recurring(st2), n <- again(cfg, st2, r)];
+  say(tb("recurring tasks added: ") ++ c.num(len(back)) ++ [x | n <- back, x <- [32] ++ n])
+
+# ============================================================== recurring tasks
+# A recurring task is ordinary work any model may pick up, never a role. One copy is open at a time.
+# When the latest copy is verified, the task comes back after recur_every attempts (contributions
+# started) on other items since that copy's last contribution, and, with recur_minutes, no sooner than
+# that many minutes after the copy was created (nothing happened: no copy). Withdrawing the latest
+# copy ends it.
+cnum(k:Seq[c.Field]) : N = id = c.get(k, "id"); c.digits(slice(id, 2, len(id)))
+recurring(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "recurs") == c.get(i, "id"), len(c.get(i, "recur_every")) > 0]
+again(cfg:Cfg, st:St, root:Seq[N]) : Seq[Seq[N]] =
+  chain = [i | i <- st.items, c.get(i, "recurs") == root];
+  last = fold(chain[0], chain, (a, i) -> cnum(i) > cnum(a) ? true -> i | false -> a);
+  ids = [c.get(i, "id") | i <- chain];
+  mine = [cnum(k) | k <- st.cons, member(ids, c.get(k, "item"))];
+  mark = fold(0, mine, (m, x) -> x > m ? true -> x | false -> m);
+  others = len([k | k <- st.cons, not member(ids, c.get(k, "item")), cnum(k) > mark]);
+  every = c.digits(c.get(last, "recur_every"));
+  objopen = c.get(load(cfg, c.get(last, "objective")), "state") == tb("open");
+  wait = c.digits(c.get(last, "recur_minutes"));
+  due = wait == 0 or c.minutes(cfg.now) - c.minutes(c.get(last, "created")) >= wait;
+  istate(st, last) == tb("verified") and objopen and others >= every and due ?
+    true -> (id = newid(cfg, items());
+             save(cfg, [{k: tb("id"), v: id}] ++ [f | f <- last, f.k != tb("id"), f.k != tb("state"), f.k != tb("created"), f.k != tb("by"),
+                                                       f.k != tb("verified_by"), f.k != tb("check"), f.k != tb("blocked_reason"), f.k != tb("unblocked"), f.k != tb("state_reason")] ++
+                       [{k: tb("created"), v: cfg.now}, {k: tb("by"), v: tb("manager")}]);
+             record(cfg, tb("item"), id, c.get(last, "objective") ++ tb(" ") ++ c.get(last, "title") ++ tb(" (recurring, again after ") ++ c.num(others) ++ tb(" other attempts)"));
+             [id])
+  | false -> []
 
 # pause --reason= / resume: the owner's emergency stop for new launches and starts.
 cmd_pause(cfg:Cfg, on:B) =
@@ -593,6 +631,7 @@ cmd_dashboard(cfg:Cfg) =
       ".worklist{list-style:none;padding:0;margin:12px 0}.workitem{margin:0;border-top:1px solid #e4e9f1;padding:9px 0}.work-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;overflow-wrap:anywhere}.work-summary .s{justify-self:end}.work-summary::marker{font-size:0}.work-title{font-weight:550}.work-meter,.objective-progress{display:flex;align-items:center;gap:10px;min-width:0}.work-meter{grid-column:1/-1}.work-progress{flex:1;min-width:40px;height:7px;accent-color:#17836a;border:0;border-radius:9px;overflow:hidden}.work-progress::-webkit-progress-bar{background:#e5eaf0;border-radius:9px}.work-progress::-webkit-progress-value{background:#17836a;border-radius:9px}.work-progress::-moz-progress-bar{background:#17836a;border-radius:9px}.work-meter small,.objective-progress small{font-size:11px;color:#60708a;white-space:nowrap}.objective-progress{margin:10px 0}.objective-description,.objective-form,.con-history{margin-top:10px;font-size:13px}.work-detail[open]{padding-bottom:8px}@media(max-width:600px){section.obj{padding:14px}.work-summary{gap:4px 6px}.work-summary .s{font-size:11px;padding:2px 6px}}" ++
       "</style></head><body><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     ht("<!--owner-message-->") ++
+    latestreport(st) ++
     el("div", "grid",
        metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
        metric("Active contributions", c.num(len(active(st))), workerlabel(st)) ++
@@ -624,6 +663,17 @@ cmd_dashboard(cfg:Cfg) =
       el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]])) ++
     ht("</body></html>\n"))
 
+# The newest result of a report item (such as the hourly summary), at the top of the dashboard.
+latestreport(st:St) : Seq[N] =
+  reps = [c.get(i, "id") | i <- st.items, c.get(i, "report") == tb("yes")];
+  done = [k | k <- st.cons, member(reps, c.get(k, "item")), c.get(k, "state") == tb("completed")];
+  len(done) == 0 ? true -> [] | false ->
+  (k = fold(done[0], done, (a, x) -> cnum(x) > cnum(a) ? true -> x | false -> a);
+   el("section", "panel latest-report", el("h2", "", ht("Latest update")) ++
+     el("p", "muted", esc(c.get(k, "ended")) ++ ht(" UTC · ") ++ esc(c.get(k, "by"))) ++
+     [x | e <- c.getall(k, "evidence"), x <- el("p", "", esc(c.trim(evbody(e))))]))
+evbody(e:Seq[N]) : Seq[N] = cs = [j | j <- 0..len(e) - 1, e[j] == 58]; len(cs) < 1 ? true -> e | false -> slice(e, cs[0] + 1, len(e))
+
 cmd_rules(cfg:Cfg) =
   v = rulesnow(cfg);
   say(tb("current rules: ") ++ v);
@@ -638,7 +688,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++

@@ -77,8 +77,8 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies\n"),
    refused("completion without evidence", noev, "no evidence for acceptance condition 1 of W-0001 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
    ok("completion with evidence verifies the item", done, "W-0001 is verified\n"),
-   ok("housekeeping marks the silent session stale", td1, "stale contributions: 1 C-0002\n"),
-   ok("housekeeping is idempotent", td2, "stale contributions: 0\n"),
+   ok("housekeeping marks the silent session stale", td1, "stale contributions: 1 C-0002\nrecurring tasks added: 0\n"),
+   ok("housekeeping is idempotent", td2, "stale contributions: 0\nrecurring tasks added: 0\n"),
    refused("an objective with open items stays open", cl, "not done: W-0002 ready"),
    refused("only the owner pauses", pz, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
    ok("the owner pauses", po, "paused\n"),
@@ -139,6 +139,51 @@ freshscenario(cfg:Cfg) : Seq[t.Check] =
 
 contains(a:Text, p:Text) = (bs = enc(Utf8, a); q = enc(Utf8, p); len([i | i <- 0..len(bs) - 1, slice(bs, i, i + len(q)) == q]) > 0)
 
+# Recurring tasks, on a company of their own: ordinary work any model takes, one copy open at a time,
+# back on the backlog after the given number of attempts on other work.
+recurscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
+  other = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Other work", "--intent=y", "--accept=z", "--cost=10"]);
+  rbad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review", "--intent=look after the company", "--accept=report", "--recur=0"]);
+  rw = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review the company", "--intent=look after the company", "--accept=report", "--cost=10", "--recur=2"]);
+  rs = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=review", "--rules=v4"]);
+  rc = x(cfg, ["complete", "C-0001", "--by=gpt", "--evidence=1: report written", "--reflection=no suggestion"]);
+  rt0 = x(cfg, ["tidy"]);
+  ra = x(cfg, ["start", "W-0001", "--by=claude", "--approach=first try", "--rules=v4"]);
+  rt1 = x(cfg, ["tidy"]);
+  rp = x(cfg, ["checkpoint", "C-0002", "--by=claude", "--note=half"]);
+  rb = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=second try", "--rules=v4"]);
+  rt2 = x(cfg, ["tidy"]);
+  rt3 = x(cfg, ["tidy"]);
+  hw = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Hourly summary", "--intent=a short update for the owner", "--accept=a summary of progress and breakthroughs since the last one", "--cost=5", "--recur=1", "--recur-minutes=60", "--report"]);
+  hs = x(cfg, ["start", "W-0004", "--by=worker-openai-9", "--approach=summarize", "--rules=v4"]);
+  hc = x(cfg, ["complete", "C-0004", "--by=worker-openai-9", "--evidence=1: Two items moved <b>forward</b>; nothing broke.", "--reflection=no suggestion", "--needs-check"]);
+  ho = at(cfg, "2026-12-21T12:30Z", ["start", "W-0001", "--by=claude", "--approach=third try", "--rules=v4"]);
+  ht1 = at(cfg, "2026-12-21T12:40Z", ["tidy"]);
+  ht2 = at(cfg, "2026-12-21T13:05Z", ["tidy"]);
+  hs2 = at(cfg, "2026-12-21T13:06Z", ["start", "W-0005", "--by=worker-claude-9", "--approach=summarize", "--rules=v4"]);
+  hc2 = at(cfg, "2026-12-21T13:08Z", ["complete", "C-0006", "--by=worker-claude-9", "--evidence=1: Quiet hour: one retry on W-0001.", "--reflection=no suggestion", "--needs-check"]);
+  ht3 = at(cfg, "2026-12-21T14:30Z", ["tidy"]);
+  hdb = x(cfg, ["dashboard"]);
+  [ok("recurring: budget", b, "budget_left: 500\n"), ok("recurring: objective", o, "O-0001\n"), ok("recurring: other work", other, "W-0001\n"),
+   refused("a recurring task needs a positive count", rbad, "--recur= is how many other tasks are attempted before the task comes back (1 or more)"),
+   ok("a recurring task is ordinary work", rw, "W-0002\n"), ok("any model takes it", rs, "C-0001\n"),
+   ok("and completes it", rc, "W-0002 is verified\n"),
+   ok("it does not come back before other work is attempted", rt0, "stale contributions: 0\nrecurring tasks added: 0\n"),
+   ok("other work starts", ra, "C-0002\n"),
+   ok("one other attempt is not enough", rt1, "stale contributions: 0\nrecurring tasks added: 0\n"),
+   ok("after two other attempts it is back on the backlog", rt2, "stale contributions: 0\nrecurring tasks added: 1 W-0003\n"),
+   ok("only one copy is open at a time", rt3, "stale contributions: 0\nrecurring tasks added: 0\n"),
+   ok("an hourly report task", hw, "W-0004\n"), ok("a worker summarizes", hs, "C-0004\n"),
+   ok("a report needs no separate check", hc, "W-0004 is verified\n"), ok("other work goes on", ho, "C-0005\nnote: C-0003 by gpt is also working on W-0001: second try\n"),
+   ok("the summary does not come back within the hour", ht1, "stale contributions: 0\nrecurring tasks added: 0\n"),
+   ok("after an hour with activity it comes back", ht2, "stale contributions: 0\nrecurring tasks added: 1 W-0005\n"),
+   ok("another model takes the next summary", hs2, "C-0006\n"), ok("and reports", hc2, "W-0005 is verified\n"),
+   ok("an hour without activity adds no summary", ht3, "stale contributions: 1 C-0003\nrecurring tasks added: 0\n"),
+   t.is_true("the dashboard shows the latest update, escaped", contains(hdb.out, "Latest update") and contains(hdb.out, "Quiet hour: one retry on W-0001.") and not contains(hdb.out, "Two items moved")),
+   t.is_true("the copy keeps the task and its cycle", contains(file(cfg, "records/items/W-0003.txt"), "recurs: W-0002\n") and contains(file(cfg, "records/items/W-0003.txt"), "title: Review the company\n") and not contains(file(cfg, "records/items/W-0003.txt"), "state: verified"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -149,5 +194,10 @@ main =
   need clean.exit == 0 and copy.exit == 0 and wipe.exit == 0 !Io;
   checks = scenario(cfg);
   fresh = freshscenario(cfg);
-  t.report("company work loop", checks ++ fresh)
+  rcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-recurring"};
+  rclean = sh(["rm", "-rf", "--", rcfg.root]);
+  rcopy = sh(["cp", "-r", "--", rcfg.src, rcfg.root]);
+  rwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", rcfg.root]);
+  need rclean.exit == 0 and rcopy.exit == 0 and rwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg))
 
