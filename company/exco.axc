@@ -23,6 +23,7 @@ txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
 startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
 endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
+within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
 
 # ============================================================== arguments
@@ -580,7 +581,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
      el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
      [x | r <- c.getall(i, "state_reason"), x <- el("div", "warn", esc(r))] ++
-     [x | r <- c.getall(i, "scope"), x <- el("div", "acc", esc(r))] ++
+     [x | r <- c.getall(i, "scope"), x <- el("div", "acc", (startsw(r, tb("suggestion:")) ? true -> ht("from suggestion ") ++ esc(slice(r, 11, len(r))) | false -> esc(r)))] ++
      [x | a <- c.getall(i, "accept"), x <- el("div", "acc", ht("accept: ") ++ esc(a))] ++
      el("details", "con-history", el("summary", "", tb("Contribution history (") ++ c.num(len(ks)) ++ tb(")")) ++
        [x | k <- ks, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))]) ++
@@ -608,6 +609,14 @@ dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
              field("depends", "Dependencies (optional work item IDs)"), "Create work item")) ++
          el("details", "objective-form", el("summary", "", ht("Objective controls")) ++ form("withdraw", id, field("reason", "reason"), "Withdraw objective")) | false -> [])))
 
+# A suggestion is handled once nothing more is asked of anyone on it: rejected, superseded (merged
+# into another) or withdrawn, or accepted with its work item recorded or with where it was already
+# done. Accepted without either stays open on the board, so nothing leaves it untracked. The board
+# lists the open ones; the handled ones stay one click away (nothing is removed from the records).
+handled(s:Seq[c.Field]) : B =
+  st = c.get(s, "state");
+  st == tb("rejected") or st == tb("superseded") or st == tb("withdrawn") or
+    (st == tb("accepted") and (len(c.getall(s, "item")) > 0 or len([d | d <- c.getall(s, "decision"), within(d, tb("(already done: "))]) > 0))
 dashsug(s:Seq[c.Field]) : Seq[N] =
   id = c.get(s, "id");
   el("li", "suggestion", el("details", "suggestion-detail", el("summary", "suggestion-summary",
@@ -789,6 +798,8 @@ cmd_dashboard(cfg:Cfg) =
   g = gate(st);
   os = loadall(cfg, objectives());
   ss = loadall(cfg, suggestions());
+  sopen = [s | s <- ss, not handled(s)];
+  sdone = [s | s <- ss, handled(s)];
   hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
   verified = len(verifiedids(st));
   checking = len([i | i <- st.items, istate(st, i) == tb("awaiting_verification")]);
@@ -832,8 +843,10 @@ cmd_dashboard(cfg:Cfg) =
         (len(os) == 0 ? true -> el("p", "muted", ht("No objectives recorded.")) | false -> [x | o <- os, x <- dashobj(st, o)]) ++
         el("details", "objective-form", el("summary", "", ht("New objective")) ++
           form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective"))) ++
-      el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(ss))) ++
-        (len(ss) == 0 ? true -> el("p", "muted", ht("No suggestions recorded yet.")) | false -> el("ul", "suggestion-list", [x | s <- ss, x <- dashsug(s)])))) ++
+      el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(sopen)) ++ ht(" open")) ++
+        (len(sopen) == 0 ? true -> el("p", "muted", ht("No open suggestions.")) | false -> el("ul", "suggestion-list", [x | s <- sopen, x <- dashsug(s)])) ++
+        (len(sdone) == 0 ? true -> [] | false -> el("details", "handled", el("summary", "", ht("Show handled (") ++ c.num(len(sdone)) ++ ht(")")) ++
+          el("ul", "suggestion-list", [x | s <- sdone, x <- dashsug(s)]))))) ++
     el("div", "utility-grid",
       el("details", "panel", el("summary", "", ht("Company controls")) ++
         el("div", "controls",
