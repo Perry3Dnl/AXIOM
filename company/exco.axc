@@ -107,7 +107,9 @@ streak() : N = 2
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
-views(st:St) : Seq[c.View] = [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- st.items]
+# Report items (the hourly update) come first: when one is due it is the first eligible item.
+views(st:St) : Seq[c.View] =
+  [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- [j | j <- st.items, c.get(j, "report") == tb("yes")] ++ [j | j <- st.items, c.get(j, "report") != tb("yes")]]
 workerlimit(st:St) : N = c.digits(c.get(st.ctl, "max_workers"))
 workerlabel(st:St) : Seq[N] = workerlimit(st) == 0 ? true -> tb("auto (host resources)") | false -> c.num(workerlimit(st))
 gate(st:St) : c.Gate =
@@ -291,7 +293,8 @@ cmd_checkpoint(cfg:Cfg) =
      w = c.get(k, "item");
      i = load(cfg, w);
      n = fruitless(state(cfg), i);
-     n >= streak() and c.get(i, "state") != tb("blocked") ?
+     # A report (the hourly update) is short and is never blocked: another worker writes it.
+     n >= streak() and c.get(i, "state") != tb("blocked") and c.get(i, "report") != tb("yes") ?
        true -> (why = c.num(n) ++ tb(" worker sessions in a row ended without measurable progress; another model or the owner looks at the item (unblock to retry)");
                 save(cfg, c.setf(c.setf(i, "state", tb("blocked")), "blocked_reason", why));
                 record(cfg, tb("block"), w, why);
@@ -860,7 +863,7 @@ cmd_dashboard(cfg:Cfg) =
           cmetric("checking", "Awaiting verification", c.num(checking)) ++
           cmetric("open", "Open work", c.num(todo)) ++
           cmetric("shelved", "Deferred or withdrawn", c.num(len([i | i <- st.items, istate(st, i) == tb("deferred") or istate(st, i) == tb("withdrawn")])))) ++
-        progress(st, hist, cfg.now)) ++
+        progress(st, hist, cfg.now) ++ updatehistory(st)) ++
       el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
     efficiency(st, cfg.now) ++
     el("div", "workspaces",
@@ -889,11 +892,37 @@ cmd_dashboard(cfg:Cfg) =
 latestreport(st:St) : Seq[N] =
   reps = [c.get(i, "id") | i <- st.items, c.get(i, "report") == tb("yes")];
   done = [k | k <- st.cons, member(reps, c.get(k, "item")), c.get(k, "state") == tb("completed")];
+  len(reps) == 0 ? true -> [] | false ->
+  el("section", "panel latest-report", el("h2", "", ht("Latest update")) ++
+    (len(done) == 0 ? true -> el("p", "muted", ht("No update written yet.")) | false ->
+     (k = fold(done[0], done, (a, x) -> cnum(x) > cnum(a) ? true -> x | false -> a);
+      el("p", "muted", when(c.get(k, "ended")) ++ ht(" · ") ++ esc(c.get(k, "by"))) ++
+      [x | e <- c.getall(k, "evidence"), x <- el("p", "", esc(c.trim(evbody(e))))])) ++
+    [x | r <- recurring(st), member(reps, r), x <- nextreport(st, r)])
+# A time for the viewer's own time zone: the page script shows it in local time (UTC without it).
+when(t:Seq[N]) : Seq[N] = ht("<time datetime=\"") ++ esc(t) ++ ht("\">") ++ esc(t) ++ ht(" UTC</time>")
+# When the next update comes: a written copy comes back recur_minutes after it was made, if
+# something happened in the company; an unwritten copy older than that is late.
+nextreport(st:St, root:Seq[N]) : Seq[N] =
+  chain = [i | i <- st.items, c.get(i, "recurs") == root];
+  last = fold(chain[0], chain, (a, i) -> cnum(i) > cnum(a) ? true -> i | false -> a);
+  wait = c.digits(c.get(last, "recur_minutes"));
+  made = c.get(last, "created");
+  istate(st, last) == tb("verified") ?
+    true -> el("p", "next-report", ht("Next update: due at <time datetime=\"") ++ esc(made) ++ ht("\" data-add=\"") ++ c.num(wait) ++ ht("\">") ++ c.num(wait) ++ ht(" minutes after ") ++ esc(made) ++ ht(" UTC</time>, when something happened in the company."))
+  | false -> el("p", "next-report pending", ht("Next update (") ++ esc(c.get(last, "id")) ++ ht(", ") ++ esc(istate(st, last)) ++ ht(") was due at <time datetime=\"") ++ esc(made) ++ ht("\">") ++ esc(made) ++ ht(" UTC</time> and is not written yet."))
+# The history of the updates (owner 12-22): newest first, a few lines each.
+updatehistory(st:St) : Seq[N] =
+  reps = [c.get(i, "id") | i <- st.items, c.get(i, "report") == tb("yes")];
+  done = [k | k <- st.cons, member(reps, c.get(k, "item")), c.get(k, "state") == tb("completed")];
   len(done) == 0 ? true -> [] | false ->
-  (k = fold(done[0], done, (a, x) -> cnum(x) > cnum(a) ? true -> x | false -> a);
-   el("section", "panel latest-report", el("h2", "", ht("Latest update")) ++
-     el("p", "muted", esc(c.get(k, "ended")) ++ ht(" UTC · ") ++ esc(c.get(k, "by"))) ++
-     [x | e <- c.getall(k, "evidence"), x <- el("p", "", esc(c.trim(evbody(e))))]))
+  (ord = sortby(done);
+   el("section", "panel update-history", el("h2", "", ht("Update history · ") ++ c.num(len(done))) ++
+     [x | k <- slice(ord, 0, (len(ord) > 12 ? true -> 12 | false -> len(ord))),
+          x <- el("article", "update", el("p", "muted", when(c.get(k, "ended")) ++ ht(" · ") ++ esc(c.get(k, "by"))) ++
+                                       [y | e <- c.getall(k, "evidence"), y <- el("p", "", esc(c.trim(evbody(e))))])]))
+# Newest first (the records load in id order).
+sortby(ks:Seq[Seq[c.Field]]) : Seq[Seq[c.Field]] = [ks[len(ks) - 1 - j] | j <- 0..len(ks) - 1]
 evbody(e:Seq[N]) : Seq[N] = cs = [j | j <- 0..len(e) - 1, e[j] == 58]; len(cs) < 1 ? true -> e | false -> slice(e, cs[0] + 1, len(e))
 
 cmd_rules(cfg:Cfg) =
