@@ -499,16 +499,41 @@ cmd_reply(cfg:Cfg) =
    record(cfg, tb("reply"), id, one(cfg, "text"));
    say(tb("ok")))
 # decide S-.. --state= [--note=]: accepted, rejected and approved_for_experiment are the owner's.
+# The owner may hand such decisions to a model for one request: --owner-request=WHERE (where the
+# owner asked, for example a message reference) records the decision as the model's, made at the
+# owner's request. Workers never decide. Accepting leads to work: unless --done=WHERE names where it
+# was already done, accepting adds a work item that links back to the suggestion (--objective=O-..,
+# default O-0001; --cost=N, default 100), and the suggestion names that item.
 cmd_decide(cfg:Cfg) =
   id = id1(cfg);
   s = one(cfg, "state");
+  req = one(cfg, "owner-request");
+  obj = (len(one(cfg, "objective")) > 0 ? true -> one(cfg, "objective") | false -> tb("O-0001"));
+  makes = s == tb("accepted") and len(one(cfg, "done")) < 1;
   why = reasons([needby(cfg), chk(startsw(id, tb("S-")) and exists(cfg, id), "decide names an existing suggestion"),
                  chk(c.sstate(s), "--state= is open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
-                 chk(not c.ownerstate(s) or cfg.who == tb("owner"), "only the owner approves, accepts or rejects (--by=owner)")]);
+                 chk(not c.ownerstate(s) or cfg.who == tb("owner") or (len(req) > 0 and not startsw(cfg.who, tb("worker-"))), "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+                 chk(not makes or (startsw(obj, tb("O-")) and exists(cfg, obj)), "--objective= must name an existing objective for the work item"),
+                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg)]);
   len(why) > 0 ? true -> refuse(why) | false ->
-  (save(cfg, c.addf(c.setf(load(cfg, id), "state", s), "decision", cfg.now ++ [32] ++ cfg.who ++ [32] ++ s ++ (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> [])));
+  (r = load(cfg, id);
+   wid = (makes ? true -> newid(cfg, items()) | false -> ([] : Seq[N]));
+   who = (len(req) > 0 and cfg.who != tb("owner") ? true -> cfg.who ++ tb(" at the owner's request (") ++ req ++ tb(")") | false -> cfg.who);
+   note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
+          (len(one(cfg, "done")) > 0 ? true -> tb(" (already done: ") ++ one(cfg, "done") ++ tb(")") | false -> []) ++
+          (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
+   (makes ? true ->
+     (save(cfg, [{k: tb("id"), v: wid}, {k: tb("objective"), v: obj}, {k: tb("title"), v: tb("Suggestion ") ++ id ++ tb(": ") ++ c.get(r, "title")},
+                 {k: tb("intent"), v: c.oneline(c.get(r, "approach") ++ tb(" (Problem: ") ++ c.get(r, "problem") ++ tb(")"))},
+                 {k: tb("cost"), v: c.num(numopt(cfg, "cost", 100))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who},
+                 {k: tb("scope"), v: tb("suggestion:") ++ id},
+                 {k: tb("accept"), v: tb("the problem described in ") ++ id ++ tb(" no longer occurs, shown with evidence (a test, a measurement or a record)")}]);
+      record(cfg, tb("item"), wid, obj ++ tb(" Suggestion ") ++ id))
+    | false -> 0);
+   dec = c.addf(c.setf(r, "state", s), "decision", cfg.now ++ [32] ++ who ++ [32] ++ s ++ note);
+   save(cfg, (makes ? true -> c.addf(dec, "item", wid) | false -> dec));
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
-   say(id ++ tb(" is ") ++ s))
+   say(id ++ tb(" is ") ++ s ++ (makes ? true -> tb(", work item ") ++ wid | false -> [])))
 
 # ============================================================== the owner dashboard
 # dashboard: one HTML page of the whole company (design section 7), with no script. The forms post

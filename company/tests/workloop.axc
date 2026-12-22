@@ -96,7 +96,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    ok("an independent check passes", vf, "W-0002 is verified\n"),
    ok("the objective closes", cl2, "O-0001 is complete\n"),
    ok("a suggestion", s1, "S-0001\n"),
-   refused("models do not accept suggestions", sd, "only the owner approves, accepts or rejects (--by=owner)"),
+   refused("models do not accept suggestions on their own", sd, "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
    ok("the owner approves an experiment", so, "S-0001 is approved_for_experiment\n"),
    ok("a challenge becomes a work item", ch, "W-0003\n"),
    t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
@@ -222,6 +222,11 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   bad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Part", "--intent=x", "--accept=y", "--part-of=W-0099"]);
   p1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Shared types", "--intent=types first", "--accept=types tested", "--cost=10", "--part-of=W-0001"]);
   p2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Writer", "--intent=on the types", "--accept=writer tested", "--cost=10", "--part-of=W-0001", "--depends=W-0002"]);
+  sg = x(cfg, ["suggest", "--by=worker-cursor-123456789", "--title=Tools are slow", "--problem=builds take long", "--approach=build once"]);
+  dw = x(cfg, ["decide", "S-0001", "--by=worker-cursor-123456789", "--state=accepted", "--owner-request=chat"]);
+  da = x(cfg, ["decide", "S-0001", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22", "--objective=O-0001", "--cost=20"]);
+  sg2 = x(cfg, ["suggest", "--by=gpt", "--title=Done already", "--problem=p", "--approach=a"]);
+  dd = x(cfg, ["decide", "S-0002", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22", "--done=site PR 103"]);
   g1 = x(cfg, ["next"]);
   rbad = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=11"]);
   s1 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=3"]);
@@ -232,6 +237,10 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   ctx = x(cfg, ["context", "W-0001"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
+   refused("workers never decide", dw, "only the owner approves, accepts or rejects (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
+   ok("accepting at the owner's request adds a linked work item", da, "S-0001 is accepted, work item W-0004\n"),
+   t.is_true("the item links back and the decision says whose it is", contains(file(cfg, "records/items/W-0004.txt"), "scope: suggestion:S-0001\n") and contains(file(cfg, "records/suggestions/S-0001.txt"), "claude at the owner's request (owner chat 12-22) accepted") and contains(file(cfg, "records/suggestions/S-0001.txt"), "item: W-0004\n")),
+   ok("work already done adds no item", dd, "S-0002 is accepted\n"),
    refused("a reservation stays within the estimate", rbad, "--reserve= is a whole number from 1 up to the item's estimate"),
    t.is_true("a session sets aside only its reservation", contains(file(cfg, "records/contributions/C-0001.txt"), "reserved: 3\n")),
    t.is_true("the split item waits for its parts", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "eligible: W-0001") and not contains(g1.out, "eligible: W-0003")),
