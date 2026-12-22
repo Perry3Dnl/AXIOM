@@ -236,7 +236,11 @@ cmd_start(cfg:Cfg) =
     others = activeon(st, id);
     save(cfg, [{k: tb("id"), v: k}, {k: tb("item"), v: id}, {k: tb("by"), v: cfg.who}, {k: tb("session"), v: one(cfg, "session")},
                {k: tb("approach"), v: one(cfg, "approach")}, {k: tb("model"), v: one(cfg, "model")}, {k: tb("rules"), v: rulesnow(cfg)}, {k: tb("state"), v: tb("active")},
-               {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(reserveof(cfg, i))}]);
+               {k: tb("started"), v: cfg.now}, {k: tb("heartbeat"), v: cfg.now}, {k: tb("reserved"), v: c.num(reserveof(cfg, i))}] ++
+              # The host's cost prediction for this task on this model, made at start (the model is known
+              # only then), kept next to the real cost so predictions can be checked and improve.
+              (alldigits(one(cfg, "predicted")) and len(one(cfg, "predicted")) > 0 and len(one(cfg, "predicted")) <= 6 ?
+                 true -> [{k: tb("predicted"), v: one(cfg, "predicted")}, {k: tb("predicted_basis"), v: c.oneline(one(cfg, "predicted-basis"))}] | false -> []));
     record(cfg, tb("start"), k, id ++ tb(" ") ++ one(cfg, "approach"));
     say(k);
     >Out fold("", others, (a, o) -> a ++ "note: " ++ txt(c.get(o, "id") ++ tb(" by ") ++ c.get(o, "by") ++ tb(" is also working on ") ++ id ++ tb(": ") ++ c.get(o, "approach")) ++ "\n")))
@@ -707,6 +711,12 @@ finished(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[Finished] =
      paid:len([k | k <- own, not startsw(c.get(k, "by"), tb("worker-cursor-"))]) > 0,
      capped:len([k | k <- own, alldigits(c.get(k, "spent")), alldigits(c.get(k, "reserved")), c.digits(c.get(k, "reserved")) > 0,
                      c.digits(c.get(k, "spent")) >= c.digits(c.get(k, "reserved"))]) > 0}])
+# Sessions with a start-time prediction for their own model (Cursor records no cost, so it is left out).
+predicted(ks:Seq[Seq[c.Field]]) : Seq[Seq[c.Field]] =
+  [k | k <- ks, alldigits(c.get(k, "predicted")), alldigits(c.get(k, "spent")), not startsw(c.get(k, "by"), tb("worker-cursor-"))]
+predratio(ks:Seq[Seq[c.Field]]) : Seq[N] =
+  e = fold(0, ks, (a, k) -> a + c.digits(c.get(k, "predicted"))); r = fold(0, ks, (a, k) -> a + c.digits(c.get(k, "spent")));
+  r == 0 ? true -> tb("not yet") | false -> (t = (e * 10 + r // 2) // r; c.num(t // 10) ++ tb(".") ++ c.num(t - (t // 10) * 10) ++ tb("x"))
 # How many times the estimates are the real cost, with one decimal: "6.3x" (sum over paid items).
 effratio(ps:Seq[Finished]) : Seq[N] =
   e = fold(0, ps, (a, f) -> a + f.est); r = fold(0, ps, (a, f) -> a + f.spent);
@@ -729,6 +739,11 @@ efficiency(st:St, now:Seq[N]) : Seq[N] =
   gap = [{at:f.at, amount:(f.est > f.spent ? true -> f.est - f.spent | false -> f.spent - f.est)} | f <- ps];
   over = len([f | f <- ps, f.spent > f.est]);
   capped = len([f | f <- ps, f.capped]);
+  pk = predicted(endedks);
+  rough = len([k | k <- pk, startsw(c.get(k, "predicted_basis"), tb("rough"))]);
+  ppred = [{at:c.minutes(c.get(k, "ended")), amount:c.digits(c.get(k, "predicted"))} | k <- pk];
+  preal = [{at:c.minutes(c.get(k, "ended")), amount:c.digits(c.get(k, "spent"))} | k <- pk];
+  pgap = [{at:c.minutes(c.get(k, "ended")), amount:(c.digits(c.get(k, "predicted")) > c.digits(c.get(k, "spent")) ? true -> c.digits(c.get(k, "predicted")) - c.digits(c.get(k, "spent")) | false -> c.digits(c.get(k, "spent")) - c.digits(c.get(k, "predicted")))} | k <- pk];
   mins = [{at:f.at, amount:f.mins} | f <- fs];
   toks = [{at:f.at, amount:f.tokens} | f <- fs, f.reported];
   high = c.minutes(now);
@@ -739,10 +754,12 @@ efficiency(st:St, now:Seq[N]) : Seq[N] =
       metric("Estimates against real cost", effratio(ps), tb("estimate divided by real cost over ") ++ c.num(len(ps)) ++ tb(" paid items (") ++ c.num(len(fs) - len(ps)) ++ tb(" Cursor-only items left out); 1.0x is exact")) ++
       metric("Average estimate gap", (len(ps) == 0 ? true -> tb("not yet") | false -> c.num(effavg(gap)) ++ tb(" cents")),
              c.num(over) ++ tb(" of ") ++ c.num(len(ps)) ++ tb(" paid items cost more than estimated; ") ++ c.num(capped) ++ tb(" ran out of budget (a session spent its whole cap, so it could not cost more)")) ++
+      metric("Predictions against real cost", predratio(pk), tb("per session, for the model that ran it: prediction divided by real cost over ") ++ c.num(len(pk)) ++ tb(" sessions (") ++ c.num(rough) ++ tb(" rough guesses for models with little history)")) ++
       metric("Token data coverage", c.num(len(toks)) ++ tb("/") ++ c.num(len(fs)), tb("Finished items with provider-reported tokens"))) ++
     el("details", "", el("summary", "", ht("Trends and work history")) ++
       el("div", "grid",
         effchart("Estimate against real cost per finished item", "cents", "Estimated", est, "Real", real, "Difference", gap, low, high) ++
+        effchart("Prediction against real cost per session", "cents", "Predicted", ppred, "Real", preal, "Difference", pgap, low, high) ++
         effchart("Estimate of new items", "cents", "Average estimate", planned, "", [], "", [], low, high) ++
         effchart("Worker time per finished item", "min", "Average time", mins, "", [], "", [], low, high) ++
         effchart("Tokens per finished item", "tokens", "Average tokens", toks, "", [], "", [], low, high)) ++
