@@ -545,26 +545,32 @@ dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
   n = len(mine);
   done = len([i | i <- mine, istate(st, i) == tb("verified")]);
   blocked = len([i | i <- mine, istate(st, i) == tb("blocked")]);
-  el("section", "obj", el("h3", "", esc(id) ++ ht(" ") ++ esc(c.get(o, "title")) ++ ht(" ") ++ badge(c.get(o, "state"))) ++
-     el("div", "objective-progress", meter(done, n, "Verified work items") ++ el("small", "", c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" verified · ") ++ c.num(blocked) ++ tb(" blocked"))) ++
-     el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
-       [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))]) ++
-     el("ul", "worklist", [x | i <- mine, x <- dashitem(st, i)]) ++
-     (c.get(o, "state") == tb("open") ? true ->
-       el("details", "objective-form", el("summary", "", ht("Add work item")) ++
-         form("item", id, field("title", "Work item title") ++ area("intent", "Work and intended result") ++
-           area("accept", "Acceptance evidence (one condition per line)") ++ field("cost", "Maximum session cost (cents)") ++
-           field("depends", "Dependencies (optional work item IDs)"), "Create work item")) ++
-       el("details", "objective-form", el("summary", "", ht("Objective controls")) ++ form("withdraw", id, field("reason", "reason"), "Withdraw objective")) | false -> []))
+  el("details", "obj", el("summary", "objective-summary",
+     el("span", "summary-line", el("span", "work-title", esc(id) ++ ht(" ") ++ esc(c.get(o, "title"))) ++ badge(c.get(o, "state"))) ++
+     el("span", "objective-progress", meter(done, n, "Verified work items") ++ el("small", "", c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" verified · ") ++ c.num(blocked) ++ tb(" blocked")))) ++
+     el("div", "disclosure-body",
+       el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
+         [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))]) ++
+       el("ul", "worklist", [x | i <- mine, x <- dashitem(st, i)]) ++
+       (c.get(o, "state") == tb("open") ? true ->
+         el("details", "objective-form", el("summary", "", ht("Add work item")) ++
+           form("item", id, field("title", "Work item title") ++ area("intent", "Work and intended result") ++
+             area("accept", "Acceptance evidence (one condition per line)") ++ field("cost", "Maximum session cost (cents)") ++
+             field("depends", "Dependencies (optional work item IDs)"), "Create work item")) ++
+         el("details", "objective-form", el("summary", "", ht("Objective controls")) ++ form("withdraw", id, field("reason", "reason"), "Withdraw objective")) | false -> [])))
+
 dashsug(s:Seq[c.Field]) : Seq[N] =
   id = c.get(s, "id");
-  el("li", "", badge(c.get(s, "state")) ++ ht(" <b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(s, "title")) ++ ht(" <small>by ") ++ esc(c.get(s, "by")) ++ ht("</small>") ++
-     el("div", "acc", ht("problem: ") ++ esc(c.get(s, "problem"))) ++ el("div", "acc", ht("approach: ") ++ esc(c.get(s, "approach"))) ++
-     [x | f <- ["evidence", "benefit", "cost", "risk"], len(c.get(s, f)) > 0, x <- el("div", "acc", ht(f ++ ": ") ++ esc(c.get(s, f)))] ++
-     [x | r <- c.getall(s, "reply"), x <- el("div", "con", esc(r))] ++
-     [x | r <- c.getall(s, "decision"), x <- el("div", "con", ht("decision: ") ++ esc(r))] ++
-     form("reply", id, field("text", "reply"), "Reply") ++
-     form("decide", id, ht("<select name=\"state\"><option>approved_for_experiment</option><option>accepted</option><option>rejected</option><option>under_discussion</option><option>superseded</option></select>") ++ field("note", "note"), "Decide"))
+  el("li", "suggestion", el("details", "suggestion-detail", el("summary", "suggestion-summary",
+    el("span", "summary-line", el("span", "work-title", esc(id) ++ ht(" ") ++ esc(c.get(s, "title"))) ++ badge(c.get(s, "state"))) ++
+    el("small", "muted", ht("by ") ++ esc(c.get(s, "by")) ++ tb(" · ") ++ c.num(len(c.getall(s, "reply"))) ++ tb(" replies"))) ++
+    el("div", "disclosure-body",
+      el("div", "acc", ht("problem: ") ++ esc(c.get(s, "problem"))) ++ el("div", "acc", ht("approach: ") ++ esc(c.get(s, "approach"))) ++
+      [x | f <- ["evidence", "benefit", "cost", "risk"], len(c.get(s, f)) > 0, x <- el("div", "acc", ht(f ++ ": ") ++ esc(c.get(s, f)))] ++
+      [x | r <- c.getall(s, "reply"), x <- el("div", "con", esc(r))] ++
+      [x | r <- c.getall(s, "decision"), x <- el("div", "con", ht("decision: ") ++ esc(r))] ++
+      form("reply", id, field("text", "reply"), "Reply") ++
+      form("decide", id, ht("<select name=\"state\"><option>approved_for_experiment</option><option>accepted</option><option>rejected</option><option>under_discussion</option><option>superseded</option></select>") ++ field("note", "note"), "Decide"))))
 # Historical counts are from recorded creation times and first successful verification events.
 # Cumulative verified counts never double-count a work item, even if it is checked again.
 ProgressEvent = {id:Seq[N], at:Seq[N]}
@@ -629,38 +635,49 @@ cmd_dashboard(cfg:Cfg) =
       "form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}label{display:flex;flex-direction:column;gap:5px;font-weight:550;min-width:0}input,textarea,select{font:inherit;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;background:#fff;color:inherit}textarea{width:100%;resize:vertical}button{font:inherit;font-weight:650;padding:9px 14px;border:0;border-radius:7px;background:#244d91;color:white;cursor:pointer}button:hover{background:#183c78}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #568ee7;outline-offset:2px}" ++
       ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.added{color:#315da9}.done{color:#13836a}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{width:100%;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-added{stroke:#315da9}.line-done{stroke:#13836a}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
       ".worklist{list-style:none;padding:0;margin:12px 0}.workitem{margin:0;border-top:1px solid #e4e9f1;padding:9px 0}.work-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;overflow-wrap:anywhere}.work-summary .s{justify-self:end}.work-summary::marker{font-size:0}.work-title{font-weight:550}.work-meter,.objective-progress{display:flex;align-items:center;gap:10px;min-width:0}.work-meter{grid-column:1/-1}.work-progress{flex:1;min-width:40px;height:7px;accent-color:#17836a;border:0;border-radius:9px;overflow:hidden}.work-progress::-webkit-progress-bar{background:#e5eaf0;border-radius:9px}.work-progress::-webkit-progress-value{background:#17836a;border-radius:9px}.work-progress::-moz-progress-bar{background:#17836a;border-radius:9px}.work-meter small,.objective-progress small{font-size:11px;color:#60708a;white-space:nowrap}.objective-progress{margin:10px 0}.objective-description,.objective-form,.con-history{margin-top:10px;font-size:13px}.work-detail[open]{padding-bottom:8px}@media(max-width:600px){section.obj{padding:14px}.work-summary{gap:4px 6px}.work-summary .s{font-size:11px;padding:2px 6px}}" ++
-      "</style></head><body><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
-    ht("<!--owner-message-->") ++
-    latestreport(st) ++
-    el("div", "grid",
+      ".dashboard{max-width:1480px;padding:18px 22px;background:#eef2f6;line-height:1.4}.dashboard header{margin-bottom:10px;align-items:center}.dashboard header p{margin:2px 0;font-size:12px}.dashboard h1{font-size:26px}.dashboard h2{font-size:17px;margin:0 0 8px}.dashboard h3{margin:8px 0}.dashboard nav form{margin:0}.dashboard button{padding:7px 11px}.dashboard .panel,.dashboard .bar,.dashboard .obj,.dashboard .metric,.dashboard .worker{padding:12px 14px;border-radius:10px;box-shadow:none}.dashboard .panel,.dashboard .bar,.dashboard .obj{margin:8px 0}.dashboard .grid{gap:8px;margin:6px 0}.dashboard .metric strong{font-size:23px;margin:2px 0}.dashboard .metric small{font-size:11px;line-height:1.35}.dashboard .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 8px}.dashboard .backlog-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0 0 10px}.dashboard .backlog-metrics .metric{padding:5px 7px;background:#f4f7fa;border:0;border-radius:6px}.dashboard .backlog-metrics .metric strong{font-size:18px}.dashboard .backlog-metrics .metric small:last-child{display:none}.dashboard .overview-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .overview-grid>*{min-width:0}.dashboard .overview-grid .panel{margin:0 0 8px}.dashboard .chart{height:143px}.dashboard .legend{margin-bottom:8px;gap:12px;font-size:12px}.dashboard .dates{margin:4px 0 4px 24px}.dashboard .progress p{margin:5px 0;font-size:11px}.dashboard .provider-stack .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .provider-stack .metric{padding:7px 8px;background:#f5f7fa}" ++
+      ".dashboard .provider-counts .metric small:last-child{display:none}.dashboard .model-count{padding:4px 0;font-size:12px}.dashboard .provider-stack .bar{margin:0 0 8px}.dashboard .workspaces{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .workspaces>*{min-width:0}.dashboard .workspaces>.panel{margin:0}.dashboard .worklist,.dashboard .suggestion-list{list-style:none;padding:0;margin:6px 0}.dashboard .suggestion{margin:0;border-top:1px solid #e4e9f1;padding:8px 0}.dashboard .obj{padding:8px 0;border:0;border-top:1px solid #e4e9f1;border-radius:0;margin:0}.dashboard .summary-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-width:0}.dashboard .summary-line .s{flex:none;max-width:48%;overflow-wrap:anywhere;white-space:normal}.dashboard .work-title{overflow-wrap:anywhere;min-width:0}.dashboard .objective-summary,.dashboard .suggestion-summary,.dashboard .work-summary{list-style:none;position:relative;padding-left:17px;cursor:pointer}.dashboard .objective-summary::-webkit-details-marker,.dashboard .suggestion-summary::-webkit-details-marker,.dashboard .work-summary::-webkit-details-marker{display:none}.dashboard .objective-summary:before,.dashboard .suggestion-summary:before,.dashboard .work-summary:before{content:'›';font-size:20px;line-height:1;position:absolute;left:1px;top:0;color:#52637c}.dashboard details[open]>.objective-summary:before,.dashboard details[open]>.suggestion-summary:before,.dashboard details[open]>.work-summary:before{transform:rotate(90deg)}.dashboard .objective-progress{margin:5px 0 0}.dashboard .suggestion-summary small{display:block;font-size:11px;overflow-wrap:anywhere;margin-top:3px}.dashboard .disclosure-body{padding:8px 0 2px 16px}" ++
+      ".dashboard details[open]>summary{margin-bottom:6px}.dashboard details:not([open])>summary{margin-bottom:0}.dashboard summary:focus-visible{outline:2px solid #568ee7;outline-offset:3px;border-radius:4px}.dashboard .workitem{padding:7px 0}.dashboard .statusline{margin:4px 0 8px;font-size:12px}.dashboard .control-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}.dashboard .control-row form{margin:0}.dashboard .utility-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}.dashboard .utility-grid .panel,.dashboard .utility-grid .bar{margin:0}.dashboard .utility-grid details[open]{grid-column:1/-1}.dashboard .activity-top{margin:4px 0 7px}.dashboard .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:260px;overflow-y:auto;overscroll-behavior:contain}.dashboard .activity-worker{padding:8px;border-radius:7px}.dashboard .activity-head{gap:4px}.dashboard .activity-head strong{font-size:12px}.dashboard .activity-head small,.dashboard .activity-phase{font-size:11px}.dashboard .activity-phase{padding:2px 5px}.dashboard .activity-track{margin:7px 0;gap:3px}.dashboard .activity-step span{height:5px}.dashboard .activity-step small{display:none}.dashboard .activity-meta{gap:5px 9px;margin-bottom:2px;font-size:11px}.dashboard .activity-id{font-size:10px}.dashboard .activity-note{font-size:10px;margin:5px 0 0}.dashboard #company-live-title{margin:0}.dashboard .empty{padding:8px;margin:4px 0}@media(max-width:850px){.dashboard{padding:12px}.dashboard .overview-grid,.dashboard .workspaces{grid-template-columns:minmax(0,1fr)}.dashboard .activity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}" ++
+      "@media(max-width:560px){.dashboard{padding:10px}.dashboard h1{font-size:23px}.dashboard nav{gap:7px}.dashboard .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .backlog-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .metric strong{font-size:20px}.dashboard .activity-grid{grid-template-columns:minmax(0,1fr);max-height:230px}.dashboard .provider-stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:minmax(0,1fr)}.dashboard .panel,.dashboard .bar{padding:10px}.dashboard .summary-line .s{font-size:10px;padding:3px 6px}.dashboard .objective-progress small{font-size:10px}.dashboard .chart{height:120px}.dashboard .control-row{align-items:flex-start}}" ++
+      "</style></head><body class=\"dashboard\"><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
+    el("div", "grid overview-metrics",
        metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
        metric("Active contributions", c.num(len(active(st))), workerlabel(st)) ++
        metric("Budget remaining (cents)", c.get(st.ctl, "budget_left"), c.num(available(st)) ++ tb(" available · ") ++ c.num(reserved(st)) ++ tb(" reserved")) ++
        metric("Spent (cents)", c.num(spent(st)), tb("Recorded total"))) ++
-    el("div", "grid",
-       metric("Total work items", c.num(len(st.items)), tb("All recorded backlog items")) ++
-       metric("Verified", c.num(verified), tb("Completed with evidence")) ++
-       metric("Awaiting verification", c.num(checking), tb("Independent check pending")) ++
-       metric("Open work", c.num(todo), tb("Includes active and blocked work")) ++
-       metric("Deferred or withdrawn", c.num(len(st.items) - verified - checking - todo), tb("Not currently open"))) ++
-    progress(st, hist, cfg.now) ++
-    modelactivity(st) ++ ht("<!--provider-status-->") ++
-    el("section", "panel", el("h2", "", ht("Active workers and contributions")) ++
-      (len(active(st)) == 0 ? true -> el("p", "empty", ht("No registered active contributions. Check provider and scheduler status.")) | false -> el("div", "grid", [x | k <- active(st), x <- workerrow(k)]))) ++
-    el("section", "panel", el("h2", "", ht("Company controls")) ++
-       el("div", "statusline", ht("Launch gate: <b>") ++ ht(g.launch ? true -> "yes" | false -> "no") ++ ht("</b> · ") ++ esc(g.why) ++ (paused(st) ? true -> ht(" · Pause reason: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> [])) ++
-       el("div", "controls",
-         (paused(st) ? true -> form("resume", [], el("span", "muted", ht("Resume automated scheduling")), "Resume") | false -> form("pause", [], field("reason", "Pause reason"), "Pause the company")) ++
-         form("budget", [], field("left", "Budget remaining (cents)"), "Set budget") ++
-         form("capacity", [], field("max", "Worker ceiling (0 = automatic)"), "Set worker ceiling") ++
-         form("run", [], el("span", "muted", ht("Request an immediate scheduler check")), "Check and run now"))) ++
-    ht("<!--scheduler-status-->") ++
-    el("section", "panel objective-form", el("h2", "", ht("New objective")) ++
-      form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective")) ++
-    el("h2", "", ht("Objectives")) ++ [x | o <- os, x <- dashobj(st, o)] ++
-    el("section", "panel", el("h2", "", ht("Suggestion board")) ++ (len(ss) == 0 ? true -> el("p", "muted", ht("No suggestions recorded yet.")) | false -> el("ul", "", [x | s <- ss, x <- dashsug(s)]))) ++
-    el("details", "panel", el("summary", "", ht("Recent history")) ++
-      el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]])) ++
+    ht("<!--owner-message-->") ++
+    latestreport(st) ++
+    el("section", "panel control-row",
+      el("div", "statusline", ht("Launch gate: <b>") ++ ht(g.launch ? true -> "yes" | false -> "no") ++ ht("</b> · ") ++ esc(g.why) ++ (paused(st) ? true -> ht(" · Pause reason: ") ++ esc(c.get(st.ctl, "pause_reason")) | false -> [])) ++
+      form("run", [], [], "Check and run now")) ++
+    el("div", "overview-grid",
+      el("div", "",
+        el("div", "backlog-metrics",
+          metric("Total work items", c.num(len(st.items)), []) ++
+          metric("Verified", c.num(verified), []) ++
+          metric("Awaiting verification", c.num(checking), []) ++
+          metric("Open work", c.num(todo), []) ++
+          metric("Deferred or withdrawn", c.num(len(st.items) - verified - checking - todo), [])) ++
+        progress(st, hist, cfg.now)) ++
+      el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
+    el("div", "workspaces",
+      el("section", "panel", el("h2", "", ht("Objectives · ") ++ c.num(len(os))) ++
+        (len(os) == 0 ? true -> el("p", "muted", ht("No objectives recorded.")) | false -> [x | o <- os, x <- dashobj(st, o)]) ++
+        el("details", "objective-form", el("summary", "", ht("New objective")) ++
+          form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective"))) ++
+      el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(ss))) ++
+        (len(ss) == 0 ? true -> el("p", "muted", ht("No suggestions recorded yet.")) | false -> el("ul", "suggestion-list", [x | s <- ss, x <- dashsug(s)])))) ++
+    el("div", "utility-grid",
+      el("details", "panel", el("summary", "", ht("Company controls")) ++
+        el("div", "controls",
+          (paused(st) ? true -> form("resume", [], el("span", "muted", ht("Resume automated scheduling")), "Resume") | false -> form("pause", [], field("reason", "Pause reason"), "Pause the company")) ++
+          form("budget", [], field("left", "Budget remaining (cents)"), "Set budget") ++
+          form("capacity", [], field("max", "Worker ceiling (0 = automatic)"), "Set worker ceiling"))) ++
+      el("details", "panel", el("summary", "", ht("Registered worker details · ") ++ c.num(len(active(st)))) ++
+        (len(active(st)) == 0 ? true -> el("p", "empty", ht("No registered active contributions. Check provider and scheduler status.")) | false -> el("div", "grid", [x | k <- active(st), x <- workerrow(k)]))) ++
+      ht("<!--scheduler-status-->") ++
+      el("details", "panel", el("summary", "", ht("Recent history")) ++
+        el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]]))) ++
     ht("</body></html>\n"))
 
 # The newest result of a report item (such as the hourly summary), at the top of the dashboard.
@@ -726,4 +743,5 @@ main =
   need c.oktime(now) !BadTime;
   need len(cfg.who) < 1 or c.okid(cfg.who) !BadName;
   dispatch(cfg)
+
 
