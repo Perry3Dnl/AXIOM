@@ -586,6 +586,33 @@ area(name:Text, label:Text) : Seq[N] = ht("<label>" ++ label ++ " <textarea name
 badge(s:Seq[N]) : Seq[N] = ht("<span class=\"s ") ++ esc(s) ++ ht("\">") ++ esc(s) ++ ht("</span>")
 # A backlog block tinted in the light shade of its line in the progress chart.
 cmetric(key:Text, label:Text, value:Seq[N]) : Seq[N] = el("div", "metric m-" ++ key, el("small", "", ht("<i class=\"swatch\"></i>" ++ label)) ++ el("strong", "", esc(value)))
+# The top cards (owner 12-22): a line icon, the figure, and a small chart of the last 12 hours
+# from the records (hour h covers the minutes after hourfrom(h) up to hourfrom(h + 1)); a card
+# without history has no chart.
+icon(name:Text) : Seq[N] =
+  ht("<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"" ++
+     (name == "cube" ? true -> "M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" | false ->
+      (name == "layers" ? true -> "M12 3 22 8 12 13 2 8zM2 12l10 5 10-5M2 16l10 5 10-5" | false ->
+       (name == "coins" ? true -> "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" | false ->
+        "M3 6h18v12H3zM3 10h18M7 15h4"))) ++ "\"/></svg>")
+hourfrom(now:Seq[N], h:N) : I = c.minutes(now) - (12 - h) * 60
+activein(st:St, a:I, b:I) : N =
+  len([k | k <- st.cons, len(c.get(k, "started")) >= 16, c.minutes(c.get(k, "started")) <= b, len(c.get(k, "ended")) < 16 or c.minutes(c.get(k, "ended")) > a])
+spentin(st:St, a:I, b:I) : N =
+  fold(0, [k | k <- st.cons, len(c.get(k, "ended")) >= 16, c.minutes(c.get(k, "ended")) > a, c.minutes(c.get(k, "ended")) <= b], (s, k) -> s + c.digits(c.get(k, "spent")))
+bars(vals:Seq[N], what:Text) : Seq[N] =
+  m = fold(0, vals, (a, v) -> v > a ? true -> v | false -> a);
+  m == 0 ? true -> [] | false ->
+  ht("<svg class=\"spark\" viewBox=\"0 0 96 32\" role=\"img\" aria-label=\"" ++ what ++ " per hour, last 12 hours\"><title>" ++ what ++ " per hour, last 12 hours</title>") ++
+  [x | i <- 0..len(vals) - 1, x <- (hgt = (vals[i] == 0 ? true -> 1 | false -> 3 + vals[i] * 29 // m);
+                                   ht("<rect x=\"") ++ c.num(i * 8) ++ ht("\" y=\"") ++ c.num(32 - hgt) ++ ht("\" width=\"6\" height=\"") ++ c.num(hgt) ++ ht("\" rx=\"1\"/>"))] ++
+  ht("</svg>")
+ring(part:N, whole:N, what:Text) : Seq[N] =
+  whole == 0 ? true -> [] | false ->
+  ht("<svg class=\"ring\" viewBox=\"0 0 36 36\" role=\"img\" aria-label=\"" ++ what ++ "\"><title>" ++ what ++ "</title><circle class=\"ring-bg\" cx=\"18\" cy=\"18\" r=\"15.9\"/><circle class=\"ring-fg\" cx=\"18\" cy=\"18\" r=\"15.9\" pathLength=\"100\" stroke-dasharray=\"") ++
+  c.num(part * 100 // whole) ++ ht(" 100\"/></svg>")
+topcard(name:Text, label:Text, value:Seq[N], detail:Seq[N], chart:Seq[N]) : Seq[N] =
+  el("div", "metric top", icon(name) ++ el("div", "top-text", el("small", "", ht(label)) ++ el("strong", "", esc(value)) ++ el("small", "", esc(detail))) ++ chart)
 metric(label:Text, value:Seq[N], detail:Seq[N]) : Seq[N] = el("div", "metric", el("small", "", ht(label)) ++ el("strong", "", esc(value)) ++ el("small", "", esc(detail)))
 workerrow(k:Seq[c.Field]) : Seq[N] =
   el("article", "worker", badge(c.get(k, "state")) ++ el("h3", "", esc(c.get(k, "by"))) ++
@@ -846,10 +873,11 @@ cmd_dashboard(cfg:Cfg) =
       ".line-eff-a{stroke:#315da9}.line-eff-b{stroke:#13836a}.line-eff-c{stroke:#c58a00}.eff-a .swatch{background:#315da9}.eff-b .swatch{background:#13836a}.eff-c .swatch{background:#c58a00}.dashboard .progress .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}.dashboard .progress .grid>.panel{min-width:0;overflow:hidden;margin:0}" ++
       "</style></head><body class=\"dashboard\"><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     el("div", "grid overview-metrics",
-       metric("Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg)) ++
-       metric("Active contributions", c.num(len(active(st))), workerlabel(st)) ++
-       metric("Budget remaining (cents)", c.get(st.ctl, "budget_left"), c.num(available(st)) ++ tb(" available · ") ++ c.num(reserved(st)) ++ tb(" reserved")) ++
-       metric("Spent (cents)", c.num(spent(st)), tb("Recorded total"))) ++
+       topcard("cube", "Company", (paused(st) ? true -> tb("Paused") | false -> tb("Running")), tb("Rules ") ++ rulesnow(cfg), []) ++
+       topcard("layers", "Active contributions", c.num(len(active(st))), workerlabel(st), bars([activein(st, hourfrom(cfg.now, h), hourfrom(cfg.now, h + 1)) | h <- 0..11], "Active sessions")) ++
+       topcard("coins", "Budget remaining (cents)", c.get(st.ctl, "budget_left"), c.num(available(st)) ++ tb(" available · ") ++ c.num(reserved(st)) ++ tb(" reserved"),
+               ring(c.digits(c.get(st.ctl, "budget_left")), c.digits(c.get(st.ctl, "budget_left")) + spent(st), "Budget remaining as a share of budget plus spending")) ++
+       topcard("card", "Spent (cents)", c.num(spent(st)), tb("Recorded total"), bars([spentin(st, hourfrom(cfg.now, h), hourfrom(cfg.now, h + 1)) | h <- 0..11], "Cents spent"))) ++
     ht("<!--owner-message-->") ++
     latestreport(st) ++
     el("section", "panel control-row",
