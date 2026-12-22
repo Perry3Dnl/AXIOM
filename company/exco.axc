@@ -69,7 +69,11 @@ state(cfg:Cfg) : St = {items: loadall(cfg, items()), cons: loadall(cfg, contribs
 active(st:St) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "state") == tb("active")]
 activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] = [k | k <- active(st), c.get(k, "item") == id]
 verifiedids(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "state") == tb("verified")]
-istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i, verifiedids(st), len(activeon(st, c.get(i, "id"))))
+# A work item split into parts (items made with --part-of=) waits for its parts like for its
+# dependencies: it becomes ready again, for the integration that is left, once every part that was
+# not withdrawn is verified.
+parts(st:St, id:Seq[N]) : Seq[Seq[N]] = [c.get(p, "id") | p <- st.items, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
+istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i ++ [{k: tb("depends"), v: p} | p <- parts(st, c.get(i, "id"))], verifiedids(st), len(activeon(st, c.get(i, "id"))))
 # The most one work item may cost (control.txt item_cap; rules v2: 1000 cents, 10 USD).
 itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
 capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
@@ -132,7 +136,7 @@ cmd_objective(cfg:Cfg) =
    record(cfg, tb("objective"), id, one(cfg, "title"));
    say(id))
 
-# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]...
+# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
@@ -143,7 +147,8 @@ cmd_item(cfg:Cfg) =
                  chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg),
                  chk(len(one(cfg, "recur")) < 1 or (alldigits(one(cfg, "recur")) and c.digits(one(cfg, "recur")) >= 1), "--recur= is how many other tasks are attempted before the task comes back (1 or more)"),
                  chk(len(one(cfg, "recur-minutes")) < 1 or alldigits(one(cfg, "recur-minutes")), "--recur-minutes= is a whole number of minutes"),
-                 chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item")]);
+                 chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
+                 chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
@@ -153,6 +158,7 @@ cmd_item(cfg:Cfg) =
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
+         (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
          [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
          (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false ->
            [{k: tb("recur_every"), v: c.num(len(one(cfg, "recur")) < 1 ? true -> 1 | false -> c.digits(one(cfg, "recur")))}, {k: tb("recurs"), v: id}] ++
@@ -170,7 +176,9 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
-  [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d]
+  [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
+  [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
+  [x | p <- c.getall(i, "part_of"), x <- tb("\n    part of: ") ++ p]
 overview(cfg:Cfg) =
   st = state(cfg);
   g = gate(st);
