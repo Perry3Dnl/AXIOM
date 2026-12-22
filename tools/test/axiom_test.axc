@@ -54,7 +54,7 @@ alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
 indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
 
 # ============================================================== options
-Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text}
+Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text, cwd:Text}
 opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
 optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
 isopt(a:Text) = startsw(tb(a), tb("--"))
@@ -112,6 +112,8 @@ judge(cfg:Cfg, w:Want, r:P) : Res =
    show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
          (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
 pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
+# axcheck also gets the current folder, so a root given twice (absolute and relative) counts once.
+checkopts(cfg:Cfg) = pathopts(cfg) ++ (len(cfg.cwd) > 0 ? true -> ["--cwd=" ++ cfg.cwd] | false -> ([] : Seq[Text]))
 # A checker case: axcheck's lines, each without the leading "src: ", judged like a program's output.
 unprefix(l:Seq[N], p:Seq[N]) : Seq[N] = startsw(l, p) ? true -> after(l, len(p)) | false -> l
 checkone(cfg:Cfg, w:Want, src:Text) : Res =
@@ -122,7 +124,7 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
   cfg.checker ? true -> checkone(cfg, w, src) | false ->
   (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
-  c = sh(arm(cfg, [cfg.axcheck] ++ pathopts(cfg) ++ [src]), "");
+  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ [src]), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
   (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
    a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->
@@ -144,6 +146,7 @@ main =
   uname = sh(["uname", "-m"], "");
   mk = sh(["mktemp", "-d"], "");
   need mk.exit == 0 !Io;
+  here = sh(["pwd"], "");
   secs = optone(args, "--timeout=", "60");
   need alldigits(tb(secs)) !Usage;
   cfg = {root: root, axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
@@ -151,7 +154,8 @@ main =
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
          qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
          files: [f | a <- args, not isopt(a), f <- expandpath(a)], checker: len([a | a <- args, a == "--checker"]) > 0,
-         axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck")};
+         axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck"),
+         cwd: (here.exit == 0 ? true -> txt(trimend(here.out)) | false -> "")};
   >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] [--checker] [--axcheck=PATH] PATH...\n");
   need len(cfg.files) > 0 !Usage;
   s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));

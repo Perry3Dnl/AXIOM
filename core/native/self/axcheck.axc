@@ -3102,7 +3102,9 @@ main =
   bs = [(b as N) | b <- @Bytes[path]];
   cwd = opt(av, "--cwd=");
   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
-  roots = setof([normp(r) | r <- given]);
+  # With --cwd, roots are compared as absolute folders, so the same folder given as
+  # /repo/compiler/modules and compiler/modules (run from /repo) is one root, not two.
+  roots = setof([(len(cwd) > 0 ? true -> absp(cwd, r) | false -> normp(r)) | r <- given]);
   pr = parse(tb(prelude()));
   pre = {label: ([] : Seq[N]), path: ([] : Seq[N]), bs: tb(prelude()), ts: lex(tb(prelude())), ns: pr.ns, rw: ([] : Seq[Seq[N]])};
   ls0 = {srcs: ([] : Seq[Src]), mods: ([] : Seq[Md]), bp: ([] : Seq[PM]), disps: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]),

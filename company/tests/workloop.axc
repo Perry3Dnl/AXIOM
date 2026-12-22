@@ -214,6 +214,29 @@ recurscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the dashboard shows the latest update, escaped", contains(hdb.out, "Latest update") and contains(hdb.out, "Quiet hour: one retry on W-0001.") and not contains(hdb.out, "Two items moved")),
    t.is_true("the copy keeps the task and its cycle", contains(file(cfg, "records/items/W-0003.txt"), "recurs: W-0002\n") and contains(file(cfg, "records/items/W-0003.txt"), "title: Review the company\n") and not contains(file(cfg, "records/items/W-0003.txt"), "state: verified"))]
 
+# Splitting: parts made with --part-of= hold the original back until they are verified.
+partscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Port", "--outcome=ported"]);
+  big = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port everything", "--intent=all files", "--accept=ported", "--cost=100"]);
+  bad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Part", "--intent=x", "--accept=y", "--part-of=W-0099"]);
+  p1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Shared types", "--intent=types first", "--accept=types tested", "--cost=10", "--part-of=W-0001"]);
+  p2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Writer", "--intent=on the types", "--accept=writer tested", "--cost=10", "--part-of=W-0001", "--depends=W-0002"]);
+  g1 = x(cfg, ["next"]);
+  s1 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4"]);
+  c1 = x(cfg, ["complete", "C-0001", "--by=claude", "--evidence=1: tests pass", "--reflection=none", "--needs-check"]);
+  v1 = x(cfg, ["verify", "W-0002", "--by=gpt", "--result=pass", "--evidence=ran them"]);
+  wd = x(cfg, ["withdraw", "W-0003", "--by=claude", "--reason=not needed after all"]);
+  g2 = x(cfg, ["next"]);
+  ctx = x(cfg, ["context", "W-0001"]);
+  [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
+   ok("parts are items", p2, "W-0003\n"),
+   t.is_true("the split item waits for its parts", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "eligible: W-0001") and not contains(g1.out, "eligible: W-0003")),
+   t.is_true("the part records what it is part of", contains(file(cfg, "records/items/W-0003.txt"), "part_of: W-0001\n")),
+   ok("the first part is verified", v1, "W-0002 is verified\n"),
+   t.is_true("once the parts are verified or withdrawn the original is ready", contains(g2.out, "eligible: W-0001")),
+   t.is_true("context names the parts", contains(ctx.out, "W-0001"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -229,6 +252,11 @@ main =
   rcopy = sh(["cp", "-r", "--", rcfg.src, rcfg.root]);
   rwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", rcfg.root]);
   need rclean.exit == 0 and rcopy.exit == 0 and rwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg))
+  pcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-parts"};
+  pclean = sh(["rm", "-rf", "--", pcfg.root]);
+  pcopy = sh(["cp", "-r", "--", pcfg.src, pcfg.root]);
+  pwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", pcfg.root]);
+  need pclean.exit == 0 and pcopy.exit == 0 and pwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg))
 
 
