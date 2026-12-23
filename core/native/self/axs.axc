@@ -217,7 +217,7 @@ cmpcond(c, p:N) : I =
 cmp(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   a = add(d - 1, c, sc, p, l);
-  issym(c, a.p, 11822) ? true -> badr(c, a, 22) | false ->
+  issym(c, a.p, 11822) ? true -> rangeseq(d - 1, c, sc, a) | false ->
   (issym(c, a.p, 15677) or issym(c, a.p, 8509) ? true ->
      (b = add(d - 1, c, sc, a.p + 1, a.l); res(b.p, b.l, a.code ++ b.code ++ [op(36, (issym(c, a.p, 8509) ? true -> 1 | false -> 0), 0)])) | false ->
    (cc = cmpcond(c, a.p);
@@ -280,7 +280,8 @@ builtin(c, t:N) =
   w = word(c, t);
   w == bytes("band") ? true -> {o: 13, n: 2} | false -> (w == bytes("bor") ? true -> {o: 14, n: 2} | false ->
   (w == bytes("xor") ? true -> {o: 15, n: 2} | false -> (w == bytes("shr") ? true -> {o: 35, n: 2} | false ->
-  (w == bytes("len") ? true -> {o: 44, n: 1} | false -> (w == bytes("slice") ? true -> {o: 46, n: 3} | false -> {o: 0, n: 0})))))
+  (w == bytes("shl") ? true -> {o: 51, n: 2} | false -> (w == bytes("bitlen") ? true -> {o: 52, n: 1} | false ->
+  (w == bytes("len") ? true -> {o: 44, n: 1} | false -> (w == bytes("slice") ? true -> {o: 46, n: 3} | false -> {o: 0, n: 0})))))))
 # Machine routines reachable from AXIOM (the prelude uses them): id, arguments.
 prim(c, t:N) =
   w = word(c, t);
@@ -369,6 +370,22 @@ seqloop(xs:N, i:N, x:N, l:N, bd) =
 rangeloop(x:N, hi:N, l:N, bd) =
   [op(19, l, 0), op(2, x, 0), op(2, hi, 0), op(11, 13, 0), op(17, l + 2, 0)] ++ bd ++
   [op(19, l + 1, 0), op(2, x, 0), op(1, 1, 0), op(5, 0, 0), op(3, x, 0), op(16, l, 0), op(19, l + 2, 0)]
+# A range lo..hi by step as an actual sequence value, built in hidden slot a from x to hi by st;
+# labels l, l + 1, l + 2; leaves the sequence on the stack.
+stepseq(a:N, x:N, hi:N, st:N, l:N) =
+  [op(42, 0, 0), op(3, a, 0), op(19, l, 0), op(2, x, 0), op(2, hi, 0), op(11, 13, 0), op(17, l + 2, 0),
+   op(34, a, 0), op(2, x, 0), op(47, 0, 0), op(3, a, 0), op(19, l + 1, 0), op(2, x, 0), op(2, st, 0),
+   op(5, 0, 0), op(3, x, 0), op(16, l, 0), op(19, l + 2, 0), op(2, a, 0)]
+# Expression-position range: lo is a.code (the add parsed before ..); hidden slots k, k + 1, k + 2, k + 3.
+rangeseq(d:N, c, sc, a) : R =
+  need d >= 1 !Bound;
+  k = len(sc);
+  q = a.p;
+  sc2 = sc ++ [q, q, q, q];
+  hi = add(d - 1, c, sc2, a.p + 1, a.l);
+  stp = iskw(c, hi.p, "by") ? true -> add(d - 1, c, sc2, hi.p + 1, hi.l) | false -> res(hi.p, hi.l, [op(1, 1, 0)]);
+  res(stp.p, stp.l + 3, a.code ++ [op(3, k + 1, 0)] ++ hi.code ++ [op(3, k + 2, 0)] ++
+      stp.code ++ [op(3, k + 3, 0)] ++ stepseq(k, k + 1, k + 2, k + 3, stp.l))
 # Source code then the loop: slots h1, h2 hidden, x the element.
 loopover(src, h1:N, h2:N, x:N, l:N, bd) =
   src.rng ? true -> src.r.code ++ [op(3, h1, 0), op(3, x, 0)] ++ rangeloop(x, h1, l, bd) | false ->
@@ -724,6 +741,7 @@ lslv(d:N, n:N, m:N) = hx("9AC02000") + m * 65536 + n * 32 + d
 asrv(d:N, n:N, m:N) = hx("9AC02800") + m * 65536 + n * 32 + d
 clz(d:N, n:N) = hx("DAC01000") + n * 32 + d
 mulr(d:N, n:N, m:N) = hx("9B007C00") + m * 65536 + n * 32 + d
+udiv(d:N, n:N, m:N) = hx("9AC00800") + m * 65536 + n * 32 + d
 csel(d:N, n:N, m:N, cc:I) = hx("9A800000") + m * 65536 + cc * 4096 + n * 32 + d
 cset(d:N, cc:I) = hx("9A9F07E0") + xor(cc, 1) * 4096 + d
 stpre(a:N, b:N) = hx("A9800000") + 126 * 32768 + b * 1024 + 31 * 32 + a      # stp a, b, [sp, #-16]!
@@ -1019,6 +1037,15 @@ runtime(nf:I, tab:I) =
 # position (RECSET), fid: per instruction the field id (GET)}.
 plab(l:I) = 100000 + l
 
+# native_ms (appid 8) and native_us (appid 9): CLOCK_MONOTONIC timespec in a 16-byte slot on sp.
+clockop(ap:I) =
+  ap == 8 or ap == 9 ? false -> [] | true ->
+  (scale = ap == 8 ? true -> 1000 | false -> 1000000;
+   unit = ap == 8 ? true -> 1000000 | false -> 1000;
+   W([subi(31, 31, 16), movz(0, 1, 0), addi(1, 31, 0), movz(8, 113, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+   W([ldr(1, 31, 0), ldr(2, 31, 8)]) ++ W(imm64(3, scale)) ++ W([mulr(0, 1, 3)]) ++
+   W(imm64(4, unit)) ++ W([udiv(2, 2, 4), addr(0, 0, 2), lsli(0, 0, 1), addi(31, 31, 16), push(0)]))
+
 # LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
 # Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
 # Other references, including aliases in other slots, still count toward CAT's uniqueness check.
@@ -1046,6 +1073,8 @@ emit(g, o, i:N) =
       | 13 -> W([pop(1), pop(0), andr(0, 0, 1), push(0)])
       | 14 -> W([pop(1), pop(0), orrr(0, 0, 1), push(0)])
       | 15 -> W([pop(1), pop(0), eorr(0, 0, 1), push(0)])
+      | 51 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), lslv(0, 0, 1), lsli(0, 0, 1), push(0)])
+      | 52 -> W([pop(0), asri(0, 0, 1), clz(1, 0), movz(2, 64, 0), subr(0, 2, 1), lsli(0, 0, 1), push(0)])
       | 35 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), asrv(0, 0, 1), lsli(0, 0, 1), push(0)])
       | 23 -> W([ldur(0, 28, 0 - 8), cmpi(0, 0)]) ++ [jbc(11, 100)]
       | 24 -> W([ldur(0, 28, 0 - 8), cmpi(0, 510)]) ++ [jbc(8, 100)]
@@ -1077,6 +1106,7 @@ emit(g, o, i:N) =
       | 48 -> W([pop(1), pop(0), pop(2)]) ++ [jbl(1300), wd(push(0))]
       | 49 -> W([ldr(0, 27, 8 * o.a), ldr(1, 27, 8 * o.b), asri(1, 1, 1), addl3(9, 0, 1), ldur(0, 9, 31)] ++ retain(0) ++ [push(0)])
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
+      | 62 -> clockop(o.a)
       | _ -> []
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
@@ -1442,7 +1472,7 @@ wpp(o) =
       | 20 -> {p: o.b, q: 1} | 42 -> {p: o.b, q: 1} | 60 -> {p: o.b, q: 1} | 62 -> {p: o.b, q: 1}
       | 5 -> {p: 2, q: 1} | 6 -> {p: 2, q: 1} | 7 -> {p: 2, q: 1} | 8 -> {p: 2, q: 1} | 9 -> {p: 2, q: 1} | 11 -> {p: 2, q: 1}
       | 13 -> {p: 2, q: 1} | 14 -> {p: 2, q: 1} | 15 -> {p: 2, q: 1} | 35 -> {p: 2, q: 1} | 36 -> {p: 2, q: 1} | 43 -> {p: 2, q: 1}
-      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1}
+      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1} | 51 -> {p: 2, q: 1} | 52 -> {p: 1, q: 1}
       | _ -> {p: 0, q: 0}
 # Depth before each instruction: after a jump, return or failure the next label's depth is the one
 # its first jump recorded (ld, per label of the definition); otherwise it falls through.
@@ -1924,7 +1954,7 @@ message(m:I) =
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "(no longer used)"
-    | 30 -> "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)"
+    | 30 -> "app call not supported on this target: only native_ms and native_us compile natively on Linux; other app calls are compiled for WebAssembly only (.wasm output)"
     | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
     | 32 -> "run_process and program_args are compiled for Linux executables only"
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
@@ -1944,7 +1974,8 @@ compile(bs:Seq[U8], wasm:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 8, o.a != 9]) ++
+         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
