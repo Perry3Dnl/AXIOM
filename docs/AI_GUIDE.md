@@ -162,6 +162,43 @@ been measured. Measured by W-0232 with `axcheck`, `axs1` and `bytecode_native` o
 | `@File`, `>File` | works (W-0232 probe) | refused: `uses FWRITE` |
 | `budget`, `enc(Json, …)`, lists of text | unverified | unverified |
 
+### Network, relay and environment built-ins (not native in `axs`)
+
+`axs` does not lower these built-ins yet. `axcheck` accepts checked programs that call them, so a
+program can pass the checker and still fail its `axs1` build (measured on this commit: each bare
+name is refused as `unknown definition`, and the common failure-arm form
+`mbox_send(...) ? s -> … | !Pending -> …` is refused earlier by the parser as
+`expected a pattern`, like every failure arm in the table above):
+
+| Built-in | Effect | `axs1` | How tests run it today |
+|---|---|---|---|
+| `dhmp_open`, `dhmp_close`, `dhmp_answer`, `dhmp_connect`, `dhmp_recv`, `dhmp_request`, `dhmp_send`, `dhmp_serve` | `@Net` | not native: `unknown definition` | legacy `.axiom` under `axiom_adapter/axiom-host` (`test_dhmp_programs.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`, `test_internet.py`, `test_dhmp_native.py`) |
+| `http` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_internet.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`) |
+| `net_send`, `net_recv` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` with `AXIOM_LOOPBACK=1` (`test_network.py`) |
+| `offers` | `@Env` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_offers.py`, `test_internet.py`, `test_settle.py`, `test_file_read.py`) |
+| `mbox_open`, `mbox_send`, `mbox_recv` | `@Relay` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_remote_compute.py`, `test_relay_programs.py`) |
+
+The test files named above are in `compiler/tests/`. Until one of these calls gets a native
+realization, an `axs`-compiled AXIOM test drives the host through `run_process` (which `axs` does
+lower) on a `.axiom` program built by the legacy compiler `compiler/axc.py`:
+
+```text
+make -C axiom_adapter axiom-host
+python3 compiler/axc.py prog.axc -o prog.axiom
+```
+
+```text
+main =
+  r = run_process("axiom_adapter/axiom-host", ["prog.axiom"], "");
+  >Out "exit=" ++ enc(Dec, r.exit) ++ " out=" ++ r.out ++ " err=[" ++ r.err ++ "]\n"
+```
+
+`run_process` takes the host path, its argument list and the standard input text, and answers
+`{err:[Ch], exit:I, out:[Ch]}`. Compile the driver with
+`printf 'drive.axc\nOUT\n' | tools/test/build/axs1`, `chmod +x OUT`, then `qemu-aarch64 OUT`.
+Measured on this commit: a probe program printing `offers("Out")` and `offers("Net")` ran under the
+host as `Out=true Net=false`, and the `axs1` driver printed `host exit=0 out=Out=true Net=false`.
+
 To check an `axs` row, run its test:
 `tools/test/build/axiom-test compiler/tests/axiom/native_axs_test.axc`.
 
