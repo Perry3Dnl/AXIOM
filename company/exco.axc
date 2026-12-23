@@ -823,37 +823,45 @@ progress(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
 # not the real work"): counts per hour, not running totals. Sessions started on real work and on
 # management work, sessions that finished their item (real / management), items verified, and new
 # work items. A check counts with what it checks.
-ActLine = {cls:Text, label:Text, ts:Seq[I]}
-# Owner 12-23 13:37: one point every 10 minutes, over the last 6 hours (36 points). The windows end
-# at the moment of the render, so the last point is a whole 10 minutes, never a part.
-hourcounts(ts:Seq[I], now:I) : Seq[I] = [len([t | t <- ts, t > now - 360 + 10 * n, t <= now - 360 + 10 * (n + 1)]) | n <- 0..35]
-actline(a:ActLine, now:I, top:I) : Seq[N] =
-  cs = hourcounts(a.ts, now);
-  ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ [b | n <- 0..35, b <- c.num(n * 10 + 5) ++ [44] ++ c.num(top - cs[n]) ++ [32]] ++ ht("\"/>")
-actkey(a:ActLine, now:I) : Seq[N] =
-  el("span", "act-key " ++ a.cls, ht("<i class=\"swatch\"></i>" ++ a.label ++ ": ") ++ c.num(len([t | t <- a.ts, t > now - 1440, t <= now])))
+# Owner 12-23 14:27: shares instead of counts ("% of sessions on real work"). Three lines on a 0 to
+# 100% axis, a point every 10 minutes over the last 6 hours; each point covers the hour before it
+# (10 minutes hold too few sessions), and there is no point where the hour had none. Every share
+# counts events of one kind in the same hour against all of that kind, so it never passes 100%.
+PctLine = {cls:Text, label:Text, num:Seq[I], den:Seq[I]}
+inhour(ts:Seq[I], e:I) : I = len([t | t <- ts, t > e - 60, t <= e])
+pctat(a:PctLine, now:I, n:I) : I = e = now - 360 + 10 * (n + 1); d = inhour(a.den, e); d < 1 ? true -> 0 - 1 | false -> inhour(a.num, e) * 100 // d
+pctxy(n:I, p:I) : Seq[N] = c.num(n * 10 + 5) ++ [44] ++ c.num(100 - p) ++ [32]
+# One short line between each two neighbouring points that both exist, so an hour without sessions
+# leaves a gap; a point alone is a dot.
+pctline(a:PctLine, now:I) : Seq[N] =
+  ps = [pctat(a, now, n) | n <- 0..35];
+  [b | n <- 0..34, ps[n] >= 0 and ps[n + 1] >= 0, b <- ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ pctxy(n, ps[n]) ++ pctxy(n + 1, ps[n + 1]) ++ ht("\"/>")] ++
+  [b | n <- 0..35, ps[n] >= 0 and (n < 1 or ps[n - 1] < 0) and (n > 34 or ps[n + 1] < 0), b <- ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ pctxy(n, ps[n]) ++ pctxy(n, ps[n]) ++ ht("\"/>")]
+pctkey(a:PctLine, now:I) : Seq[N] =
+  x = len([t | t <- a.num, t > now - 1440, t <= now]);
+  d = len([t | t <- a.den, t > now - 1440, t <= now]);
+  el("span", "act-key " ++ a.cls, ht("<i class=\"swatch\"></i>" ++ a.label ++ ": ") ++ c.num(x) ++ ht(" of ") ++ c.num(d) ++ (d < 1 ? true -> [] | false -> ht(" (") ++ c.num(x * 100 // d) ++ ht("%)")))
 activity(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
   t = c.minutes(now);
   ms = [c.get(i, "id") | i <- st.items, mgmt(st, i)];
-  ks = [k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) == 0, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440];
+  ws = [k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) == 0];
+  ks = [k | k <- ws, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440];
+  es = [k | k <- ws, c.get(k, "state") != tb("active"), c.oktime(c.get(k, "ended")), c.minutes(c.get(k, "ended")) > t - 1440];
   outs = len([k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) > 0, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440]);
   ds = [k | k <- st.cons, c.get(k, "state") == tb("completed"), c.oktime(c.get(k, "ended")), c.minutes(c.get(k, "ended")) > t - 1440];
   vs = [e.m | h <- hist, e <- stateevent(c.words(h)), startsw(e.id, tb("W-")), e.s == 3, e.m > t - 1440];
-  lines = [{cls:"act-real", label:"Sessions on real work", ts:[c.minutes(c.get(k, "started")) | k <- ks, not member(ms, c.get(k, "item"))]},
-           {cls:"act-mgmt", label:"Sessions on management", ts:[c.minutes(c.get(k, "started")) | k <- ks, member(ms, c.get(k, "item"))]},
-           {cls:"act-done", label:"Real work finished", ts:[c.minutes(c.get(k, "ended")) | k <- ds, not member(ms, c.get(k, "item"))]},
-           {cls:"act-mdone", label:"Management finished", ts:[c.minutes(c.get(k, "ended")) | k <- ds, member(ms, c.get(k, "item"))]},
-           {cls:"act-verified", label:"Verified", ts:vs},
-           {cls:"act-new", label:"New work items", ts:[c.minutes(c.get(i, "created")) | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) > t - 1440]}];
-  top = fold(1, lines, (m, a) -> fold(m, hourcounts(a.ts, t), (x, v) -> v > x ? true -> v | false -> x));
-  el("section", "panel progress activity", el("h2", "", ht("Activity per 10 minutes")) ++
-    el("div", "legend", [b | a <- lines, b <- actkey(a, t)]) ++
-    ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Activity per 10 minutes over the last 6 hours\" viewBox=\"0 0 360 ") ++ c.num(top) ++
-    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"360\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
-    [b | a <- lines, b <- actline(a, t, top)] ++ ht("</svg></div>") ++
+  nw = len([i | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) > t - 1440]);
+  rdone = [c.minutes(c.get(k, "ended")) | k <- ds, not member(ms, c.get(k, "item"))];
+  lines = [{cls:"act-real", label:"Sessions on real work", num:[c.minutes(c.get(k, "started")) | k <- ks, not member(ms, c.get(k, "item"))], den:[c.minutes(c.get(k, "started")) | k <- ks]},
+           {cls:"act-done", label:"Real sessions that finished their task", num:[c.minutes(c.get(k, "ended")) | k <- es, not member(ms, c.get(k, "item")), c.get(k, "state") == tb("completed")], den:[c.minutes(c.get(k, "ended")) | k <- es, not member(ms, c.get(k, "item"))]},
+           {cls:"act-mdone", label:"Finished tasks that were real work", num:rdone, den:[c.minutes(c.get(k, "ended")) | k <- ds]}];
+  el("section", "panel progress activity", el("h2", "", ht("Activity: share of real work")) ++
+    el("div", "legend", [b | a <- lines, b <- pctkey(a, t)]) ++
+    ht("<div class=\"chart\"><div class=\"axis\"><span>100%</span><span>0%</span></div><svg role=\"img\" aria-label=\"Shares of real work over the last 6 hours\" viewBox=\"0 0 360 100\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"360\" y1=\"50\" y2=\"50\" class=\"guide\"/><line x1=\"0\" x2=\"360\" y1=\"100\" y2=\"100\" class=\"guide\"/>") ++
+    [b | a <- lines, b <- pctline(a, t)] ++ ht("</svg></div>") ++
     el("div", "dates", el("span", "", ht("6 hours ago")) ++ el("span", "", ht("now (") ++ esc(now) ++ ht(")"))) ++
-    el("p", "muted", c.num(outs) ++ ht(" more sessions in the last 24 hours ended at once because their provider had no credit or hit a limit; they are left out of the lines.")) ++
-    el("p", "muted", ht("Each point is 10 minutes, counted back from when this page was made; the lines show the last 6 hours and the numbers in the legend are the last 24 hours. Finished means a session completed its item (it then waits for or passed its independent check). Management work: updates, upkeep, suggestions, company tools and reviews of blocked work; a check counts with what it checks.")))
+    el("p", "muted", ht("Last 24 hours: ") ++ c.num(len(vs)) ++ ht(" items verified, ") ++ c.num(nw) ++ ht(" new work items. ") ++ c.num(outs) ++ ht(" more sessions ended at once because their provider had no credit or hit a limit; they are left out.")) ++
+    el("p", "muted", ht("A point every 10 minutes; each point covers the hour before it, and there is no point where that hour had no sessions. Sessions on real work: of the sessions started in that hour. Real sessions that finished their task: of the real-work sessions that ended in that hour. Finished tasks that were real work: of the sessions that completed their item in that hour. The legend counts the last 24 hours. Management work: updates, upkeep, suggestions, company tools and reviews of blocked work; a check counts with what it checks.")))
 # Estimates against what work really took. An item's estimate is its cost; what it took is every
 # ended session on it (failed attempts included), counted once it is finished (completed, verified
 # or awaiting its check). Lines are running averages over the items finished by each moment.
