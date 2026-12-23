@@ -361,6 +361,61 @@ scorescenario(cfg:Cfg) : Seq[t.Check] =
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">openai</span><div class=\"score-bar\" style=\"width:100%\"><span class=\"score-fill\" style=\"width:50%\"></span></div><span class=\"score-count\">1 finished of 2 started</span></div>") and
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">claude</span><div class=\"score-bar\" style=\"width:50%\"><span class=\"score-fill\" style=\"width:0%\"></span></div><span class=\"score-count\">0 finished of 1 started</span></div>"))]
 
+# Bundle preflight (W-0473): an item's --requires= must be satisfied by the bundle before a worker
+# is reserved; start refuses naming every missing requirement and where it was expected, and next
+# holds the missing-input items out of the gate while present-input items stay eligible.
+inputsscenario(cfg:Cfg) : Seq[t.Check] =
+  dir = cfg.root ++ "-bundle";
+  com1 = "0123456789abcdef0123456789abcdef01234567";
+  com2 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  h1 = "8cbc2996da088866a0d12d3c6d5a953553233e5165ef0382475e9bb8a1c8e7ab";
+  h2 = "62969414621f7f9fd35458b09f1ebb46af493f1420b1b00d39ff968979e60b57";
+  rmold = sh(["rm", "-rf", "--", dir]);
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Inputs", "--outcome=workers get their inputs checked first"]);
+  w1 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Snapshot", "--intent=needs the host snapshot", "--accept=done", "--cost=10", "--requires=source:host-manager:" ++ com1]);
+  w2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Artifact", "--intent=needs a verified patch", "--accept=done", "--cost=10", "--requires=artifact:C-0009:" ++ h1]);
+  w3 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Path", "--intent=needs a project file", "--accept=done", "--cost=10", "--requires=path:docs/x.axc"]);
+  w4 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Plain", "--intent=needs nothing", "--accept=done", "--cost=10"]);
+  w5 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Two missing", "--intent=names each one", "--accept=done", "--cost=10", "--requires=source:host-manager:" ++ com2, "--requires=path:docs/never.axc"]);
+  w6 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Context only", "--intent=declares a context", "--accept=done", "--cost=10", "--requires=context:gpu-host"]);
+  g1 = x(cfg, ["next", "--inputs=" ++ dir]);
+  s1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v4", "--inputs=" ++ dir]);
+  s5 = x(cfg, ["start", "W-0005", "--by=gpt", "--approach=two missing", "--rules=v4", "--inputs=" ++ dir]);
+  ctl = file(cfg, "control.txt");
+  hstart = file(cfg, "records/history.txt");
+  clean = sh(["sh", "-c", "ls -A \"$0\"/records/contributions", cfg.root]);
+  mk = sh(["sh", "-c", "mkdir -p \"$0\" && printf 'w-0473 fixture patch' > \"$0\"/host-" ++ com1 ++ ".tar.gz && mkdir -p \"$0\"/docs && printf 'fixture' > \"$0\"/docs/x.axc", dir]);
+  s1b = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v4", "--inputs=" ++ dir]);
+  s3 = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=path work", "--rules=v4", "--inputs=" ++ dir]);
+  pbad = sh(["sh", "-c", "printf 'wrong content' > \"$0\"/required-C-0009.patch", dir]);
+  s2 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v4", "--inputs=" ++ dir]);
+  pgood = sh(["sh", "-c", "printf 'w-0473 fixture patch' > \"$0\"/required-C-0009.patch", dir]);
+  s2b = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v4", "--inputs=" ++ dir]);
+  g2 = x(cfg, ["next", "--inputs=" ++ dir]);
+  [ok("inputs: budget", b, "budget_left: 500\n"),
+   ok("inputs: objective", o, "O-0001\n"),
+   ok("inputs: snapshot item", w1, "W-0001\n"),
+   ok("inputs: artifact item", w2, "W-0002\n"),
+   ok("inputs: path item", w3, "W-0003\n"),
+   ok("inputs: plain item", w4, "W-0004\n"),
+   ok("inputs: two-requirement item", w5, "W-0005\n"),
+   ok("inputs: context item", w6, "W-0006\n"),
+   t.is_true("next holds out the missing snapshot item with its expected path", contains(g1.out, "not eligible (missing inputs): W-0001 requires source:host-manager:" ++ com1 ++ ": missing " ++ dir ++ "/host-" ++ com1 ++ ".tar.gz")),
+   t.is_true("next holds out the missing artifact item", contains(g1.out, "not eligible (missing inputs): W-0002 requires artifact:C-0009:" ++ h1 ++ ": missing " ++ dir ++ "/required-C-0009.patch")),
+   t.is_true("next holds out the missing path item", contains(g1.out, "not eligible (missing inputs): W-0003 requires path:docs/x.axc: missing " ++ dir ++ "/docs/x.axc")),
+   t.is_true("next launches plain and context-only items while inputs are missing", contains(g1.out, "eligible: W-0004") and contains(g1.out, "eligible: W-0006")),
+   refused("start refuses the missing snapshot before reserving anything", s1, "requires source:host-manager:" ++ com1 ++ ": missing " ++ dir ++ "/host-" ++ com1 ++ ".tar.gz"),
+   refused("start names every missing requirement of one item", s5, "requires source:host-manager:" ++ com2 ++ ": missing " ++ dir ++ "/host-" ++ com2 ++ ".tar.gz\nexco: refused: requires path:docs/never.axc: missing " ++ dir ++ "/docs/never.axc"),
+   t.is_true("a refused start writes no contribution and reserves nothing", clean.exit == 0 and not contains(clean.out, "C-") and contains(ctl, "budget_left: 500") and not contains(hstart, " start ")),
+   refused("start refuses an artifact patch with a different hash", s2, "requires artifact:C-0009:" ++ h1 ++ ": " ++ dir ++ "/required-C-0009.patch has sha256 " ++ h2 ++ ", expected " ++ h1),
+   ok("start succeeds once the snapshot is in the bundle", s1b, "C-0001\n"),
+   ok("start succeeds once the required path exists", s3, "C-0002\n"),
+   ok("start succeeds once the artifact patch matches", s2b, "C-0003\n"),
+   t.is_true("next keeps present-input items eligible after the starts", contains(g2.out, "eligible: W-0004") and contains(g2.out, "eligible: W-0006")),
+   t.is_true("next lists no started or supplied item as missing inputs", not contains(g2.out, "not eligible (missing inputs): W-0001") and not contains(g2.out, "not eligible (missing inputs): W-0002") and not contains(g2.out, "not eligible (missing inputs): W-0003")),
+   t.is_true("next still lists the never-supplied inputs", contains(g2.out, "not eligible (missing inputs): W-0005 requires source:host-manager:" ++ com2 ++ ": missing " ++ dir ++ "/host-" ++ com2 ++ ".tar.gz; requires path:docs/never.axc: missing " ++ dir ++ "/docs/never.axc"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -369,6 +424,11 @@ main =
   copy = sh(["cp", "-r", "--", cfg.src, cfg.root]);
   wipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", cfg.root]);
   need clean.exit == 0 and copy.exit == 0 and wipe.exit == 0 !Io;
+  icfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-inputs"};
+  iclean = sh(["rm", "-rf", "--", icfg.root]);
+  icopy = sh(["cp", "-r", "--", icfg.src, icfg.root]);
+  iwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", icfg.root]);
+  need iclean.exit == 0 and icopy.exit == 0 and iwipe.exit == 0 !Io;
   checks = scenario(cfg);
   fresh = freshscenario(cfg);
   rcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-recurring"};
@@ -391,6 +451,6 @@ main =
   scopy = sh(["cp", "-r", "--", scfg.src, scfg.root]);
   swr = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", scfg.root]);
   need sclean.exit == 0 and scopy.exit == 0 and swr.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ inputsscenario(icfg))
 
 
