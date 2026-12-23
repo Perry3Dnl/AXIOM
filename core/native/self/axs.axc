@@ -130,14 +130,20 @@ slotof(c, sc, t:N) : I =
   w = word(c, t);
   hits = [i | i <- 0..len(sc) - 1, word(c, sc[i]) == w];
   len(hits) == 0 ? true -> 0 - 1 | false -> lastt(hits)
-# A function value written in place: {n parameters, ps their name tokens, b first body token}, n = 99: none.
+# A function value: written in place {n parameters, ps their name tokens, b first body token}; a bare
+# name is {n: -1, ps: [name token], b: p + 1} and is called by name where a loop expects a function
+# value; n = 99: none.
 lam(c, p:N) =
   isvar(c, p) and issym(c, p + 1, 11582) ? true -> {n: 1, ps: [p], b: p + 2} | false ->
   (issym(c, p, 40) and issym(c, p + 1, 41) and issym(c, p + 2, 11582) ? true -> {n: 0, ps: [], b: p + 3} | false ->
    (issym(c, p, 40) and isvar(c, p + 1) and issym(c, p + 2, 41) and issym(c, p + 3, 11582) ? true -> {n: 1, ps: [p + 1], b: p + 4} | false ->
     (issym(c, p, 40) and isvar(c, p + 1) and issym(c, p + 2, 44) and isvar(c, p + 3) and issym(c, p + 4, 41) and issym(c, p + 5, 11582) ? true ->
-       {n: 2, ps: [p + 1, p + 3], b: p + 6} | false -> {n: 99, ps: [], b: p})))
-islam(c, p:N) = lam(c, p).n != 99
+       {n: 2, ps: [p + 1, p + 3], b: p + 6} | false ->
+     (isvar(c, p) ? true -> {n: 0 - 1, ps: [p], b: p + 1} | false -> {n: 99, ps: [], b: p}))))
+islam(c, p:N) = (v = lam(c, p); v.n >= 0 and v.n != 99)
+# The loop code for a named function value: load its argument slots in parameter order, then call the
+# definition by its name token with that arity. resolve binds the name, so a definition may come later.
+ncall(f, slots:Seq[N]) : Seq[Op] = [op(2, s, 0) | s <- slots] ++ [op(20, f.ps[0], len(slots))]
 big() = 4611686018427387903
 # Minus a literal's value (see numval): -1 stands for 2^62; -2 (beyond) is refused by the caller.
 negval(v:I) : I = v ? -1 -> 0 - big() - 1 | -2 -> 0 | _ -> 0 - v
@@ -424,58 +430,62 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
   (src = source(d - 1, c, sc, s0.p + 1, s0.l);
    issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
    (f = lam(c, src.r.p + 1);
-    f.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
-    (sl = b0 + k; sc2 = sc ++ (isscan ? true -> [ph] | false -> []) ++ [f.ps[0], ph, ph, f.ps[1]];
-     b = lambody(d - 1, c, sc2, f.b, src.r.l + 3);
-     issym(c, b.p, 41) ? false -> badr(c, b, 7) | true ->
-     (ac = (isscan ? true -> [op(34, b0, 0), op(2, sl, 0), op(47, 0, 0), op(3, b0, 0)] | false -> []);
-      st = (src.rng ? true -> [op(3, sl + 1, 0), op(3, sl + 3, 0)] | false -> [op(3, sl + 1, 0)]);
-      lp = (src.rng ? true -> rangeloop(sl + 3, sl + 1, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac) | false ->
-                              seqloop(sl + 1, sl + 2, sl + 3, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac));
-      init = (isscan ? true -> [op(42, 0, 0), op(3, b0, 0)] | false -> []);
-      # init after s0 and the source: a comprehension in either uses the slots from b0 too.
-      res(b.p + 1, b.l, s0.code ++ src.r.code ++ init ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
-                         [op(34, (isscan ? true -> b0 | false -> sl), 0)])))))
+    sl = b0 + k;
+    b = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 3, ncall(f, [sl, sl + 3])) | false ->
+         (f.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
+          lambody(d - 1, c, sc ++ (isscan ? true -> [ph] | false -> []) ++ [f.ps[0], ph, ph, f.ps[1]], f.b, src.r.l + 3)));
+    issym(c, b.p, 41) ? false -> badr(c, b, 7) | true ->
+    (ac = (isscan ? true -> [op(34, b0, 0), op(2, sl, 0), op(47, 0, 0), op(3, b0, 0)] | false -> []);
+     st = (src.rng ? true -> [op(3, sl + 1, 0), op(3, sl + 3, 0)] | false -> [op(3, sl + 1, 0)]);
+     lp = (src.rng ? true -> rangeloop(sl + 3, sl + 1, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac) | false ->
+                             seqloop(sl + 1, sl + 2, sl + 3, src.r.l, b.code ++ [op(3, sl, 0)] ++ ac));
+     init = (isscan ? true -> [op(42, 0, 0), op(3, b0, 0)] | false -> []);
+     # init after s0 and the source: a comprehension in either uses the slots from b0 too.
+     res(b.p + 1, b.l, s0.code ++ src.r.code ++ init ++ st ++ [op(3, sl, 0)] ++ ac ++ lp ++
+                        [op(34, (isscan ? true -> b0 | false -> sl), 0)]))))
 # until(p, step, s0, m): slots M, K, S. grow(p, f, xs0, m): slots M, K, ACC.
 untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
   need d >= 1 !Bound;
   ph = p + 1; m = len(sc); kk = m + 1; s = m + 2;
   pf = lam(c, p + 2);
-  pf.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
-  (pb = lambody(d - 1, c, sc ++ [ph, ph, pf.ps[0]], pf.b, l + 3);
-   issym(c, pb.p, 44) ? false -> badr(c, pb, 26) | true ->
-   (sf = lam(c, pb.p + 1);
-    sf.n != 1 ? true -> bad(c, pb.p + 1, pb.l, 27) | false ->
-    (sb = lambody(d - 1, c, sc ++ [ph, ph, sf.ps[0]], sf.b, pb.l);
-     issym(c, sb.p, 44) ? false -> badr(c, sb, 26) | true ->
-     (s0 = expr(d - 1, c, sc, sb.p + 1, sb.l);
-      issym(c, s0.p, 44) ? false -> badr(c, s0, 26) | true ->
-      (mm = expr(d - 1, c, sc, s0.p + 1, s0.l);
-       issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
-       (step = (isgrow ? true -> sb.code ++ [op(34, s, 0), op(50, 0, 0), op(47, 0, 0), op(3, s, 0)] | false -> sb.code ++ [op(3, s, 0)]);
-        res(mm.p + 1, mm.l, s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0), op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
-          pb.code ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++ step ++
-          [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 3, 0),
-           op(19, l + 2, 0), op(34, s, 0)])))))))
+  pb = (pf.n == 0 - 1 ? true -> res(pf.b, l + 3, ncall(pf, [s])) | false ->
+        (pf.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
+         lambody(d - 1, c, sc ++ [ph, ph, pf.ps[0]], pf.b, l + 3)));
+  issym(c, pb.p, 44) ? false -> badr(c, pb, 26) | true ->
+  (sf = lam(c, pb.p + 1);
+   sb = (sf.n == 0 - 1 ? true -> res(sf.b, pb.l, ncall(sf, [s])) | false ->
+         (sf.n != 1 ? true -> bad(c, pb.p + 1, pb.l, 27) | false ->
+          lambody(d - 1, c, sc ++ [ph, ph, sf.ps[0]], sf.b, pb.l)));
+   issym(c, sb.p, 44) ? false -> badr(c, sb, 26) | true ->
+   (s0 = expr(d - 1, c, sc, sb.p + 1, sb.l);
+    issym(c, s0.p, 44) ? false -> badr(c, s0, 26) | true ->
+    (mm = expr(d - 1, c, sc, s0.p + 1, s0.l);
+     issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
+     (step = (isgrow ? true -> sb.code ++ [op(34, s, 0), op(50, 0, 0), op(47, 0, 0), op(3, s, 0)] | false -> sb.code ++ [op(3, s, 0)]);
+      res(mm.p + 1, mm.l, s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0), op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
+        pb.code ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++ step ++
+        [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 3, 0),
+         op(19, l + 2, 0), op(34, s, 0)])))))
 # sort(key, src): slots XS/HI, KEYS, I, X (the lambda's parameter), IT (range items). The keys are
 # built by the inlined lambda and the stable ordering runs in the prelude's rt_sortby (CALLRT 12).
 sort_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   ph = p + 1; b0 = len(sc);
   f = lam(c, p + 2);
-  f.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
-  (b = lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[0], ph], f.b, l);
-   issym(c, b.p, 44) ? false -> badr(c, b, 26) | true ->
-   (src = source(d - 1, c, sc, b.p + 1, b.l);
-    issym(c, src.r.p, 41) ? false -> badr(c, src.r, 7) | true ->
-    (ks = b0 + 1; x = b0 + 3; it = b0 + 4;
-     ak = [op(34, ks, 0)] ++ b.code ++ [op(47, 0, 0), op(3, ks, 0)];
-     bd = (src.rng ? true -> ak ++ [op(34, it, 0), op(2, x, 0), op(47, 0, 0), op(3, it, 0)] | false -> ak);
-     init = (src.rng ? true -> [op(42, 0, 0), op(3, ks, 0), op(42, 0, 0), op(3, it, 0)] | false -> [op(42, 0, 0), op(3, ks, 0)]);
-     st = (src.rng ? true -> [op(3, b0, 0), op(3, x, 0)] | false -> [op(3, b0, 0)]);
-     lp = (src.rng ? true -> rangeloop(x, b0, src.r.l, bd) | false -> seqloop(b0, b0 + 2, x, src.r.l, bd));
-     cl = (src.rng ? true -> [op(34, ks, 0), op(34, it, 0), op(61, 12, 2)] | false -> [op(34, ks, 0), op(34, b0, 0), op(61, 12, 2)]);
-     res(src.r.p + 1, src.r.l + 3, src.r.code ++ init ++ st ++ lp ++ cl))))
+  b = (f.n == 0 - 1 ? true -> res(f.b, l, ncall(f, [b0 + 3])) | false ->
+       (f.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
+        lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[0], ph], f.b, l)));
+  issym(c, b.p, 44) ? false -> badr(c, b, 26) | true ->
+  (src = source(d - 1, c, sc, b.p + 1, b.l);
+   issym(c, src.r.p, 41) ? false -> badr(c, src.r, 7) | true ->
+   (ks = b0 + 1; x = b0 + 3; it = b0 + 4;
+    ak = [op(34, ks, 0)] ++ b.code ++ [op(47, 0, 0), op(3, ks, 0)];
+    bd = (src.rng ? true -> ak ++ [op(34, it, 0), op(2, x, 0), op(47, 0, 0), op(3, it, 0)] | false -> ak);
+    init = (src.rng ? true -> [op(42, 0, 0), op(3, ks, 0), op(42, 0, 0), op(3, it, 0)] | false -> [op(42, 0, 0), op(3, ks, 0)]);
+    st = (src.rng ? true -> [op(3, b0, 0), op(3, x, 0)] | false -> [op(3, b0, 0)]);
+    lp = (src.rng ? true -> rangeloop(x, b0, src.r.l, bd) | false -> seqloop(b0, b0 + 2, x, src.r.l, bd));
+    cl = (src.rng ? true -> [op(34, ks, 0), op(34, it, 0), op(61, 12, 2)] | false -> [op(34, ks, 0), op(34, b0, 0), op(61, 12, 2)]);
+    res(src.r.p + 1, src.r.l + 3, src.r.code ++ init ++ st ++ lp ++ cl)))
 # scatter(t0, src, (t, x) -> g, (v, x) -> f): slots T, H1, H2, X, IS, J, II, V.
 scatter_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -485,19 +495,21 @@ scatter_(d:N, c, sc, p:N, l:N) : R =
   (src = source(d - 1, c, sc, t0.p + 1, t0.l);
    issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
    (g = lam(c, src.r.p + 1);
-    g.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
-    (gb = lambody(d - 1, c, sc ++ [g.ps[0], ph, ph, g.ps[1]], g.b, src.r.l + 6);
-     issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
-     (f = lam(c, gb.p + 1);
-      f.n != 2 ? true -> bad(c, gb.p + 1, gb.l, 27) | false ->
-      (fb = lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[1], ph, ph, ph, f.ps[0]], f.b, gb.l);
-       issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
-       (inner = [op(2, t, 0), op(2, t + 6, 0), op(43, 0, 0), op(3, t + 7, 0)] ++
-                fb.code ++ [op(34, t, 0), op(2, t + 6, 0), op(48, 0, 0), op(3, t, 0)];
-        bdy = gb.code ++ [op(3, t + 4, 0)] ++ seqloop(t + 4, t + 5, t + 6, src.r.l + 3, inner);
-        st = (src.rng ? true -> [op(3, t + 1, 0), op(3, t + 3, 0)] | false -> [op(3, t + 1, 0)]);
-        lp = (src.rng ? true -> rangeloop(t + 3, t + 1, src.r.l, bdy) | false -> seqloop(t + 1, t + 2, t + 3, src.r.l, bdy));
-        res(fb.p + 1, fb.l, t0.code ++ src.r.code ++ st ++ [op(3, t, 0)] ++ lp ++ [op(34, t, 0)])))))))
+    gb = (g.n == 0 - 1 ? true -> res(g.b, src.r.l + 6, ncall(g, [t, t + 3])) | false ->
+          (g.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
+           lambody(d - 1, c, sc ++ [g.ps[0], ph, ph, g.ps[1]], g.b, src.r.l + 6)));
+    issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
+    (f = lam(c, gb.p + 1);
+     fb = (f.n == 0 - 1 ? true -> res(f.b, gb.l, ncall(f, [t + 7, t + 3])) | false ->
+           (f.n != 2 ? true -> bad(c, gb.p + 1, gb.l, 27) | false ->
+            lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[1], ph, ph, ph, f.ps[0]], f.b, gb.l)));
+     issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
+     (inner = [op(2, t, 0), op(2, t + 6, 0), op(43, 0, 0), op(3, t + 7, 0)] ++
+              fb.code ++ [op(34, t, 0), op(2, t + 6, 0), op(48, 0, 0), op(3, t, 0)];
+      bdy = gb.code ++ [op(3, t + 4, 0)] ++ seqloop(t + 4, t + 5, t + 6, src.r.l + 3, inner);
+      st = (src.rng ? true -> [op(3, t + 1, 0), op(3, t + 3, 0)] | false -> [op(3, t + 1, 0)]);
+      lp = (src.rng ? true -> rangeloop(t + 3, t + 1, src.r.l, bdy) | false -> seqloop(t + 1, t + 2, t + 3, src.r.l, bdy));
+      res(fb.p + 1, fb.l, t0.code ++ src.r.code ++ st ++ [op(3, t, 0)] ++ lp ++ [op(34, t, 0)])))))
 
 # enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText: calls of prelude definitions.
 encdec(d:N, c, sc, p:N, l:N) : R =
