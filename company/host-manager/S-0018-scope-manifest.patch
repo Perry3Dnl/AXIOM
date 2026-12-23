@@ -1,0 +1,166 @@
+diff --git a/.github/workflows/company.yml b/.github/workflows/company.yml
+index da07fb9..76a21e5 100644
+--- a/.github/workflows/company.yml
++++ b/.github/workflows/company.yml
+@@ -55,7 +55,7 @@ jobs:
+       - uses: actions/checkout@v4
+         with:
+           persist-credentials: false
+-      - run: bash -n deploy/company/company.sh && bash -n deploy/company/worker.sh && bash -n deploy/company/openai-worker.sh && bash -n deploy/company/chat-worker.sh && bash -n deploy/company/cursor-worker.sh && bash deploy/company/test-chat.sh && bash deploy/company/worker.sh --selftest-model && bash deploy/company/worker.sh --selftest-board && bash deploy/company/test-scheduler.sh && bash deploy/company/test-openai.sh && bash deploy/company/test-openai-rate.sh && bash deploy/company/test-cursor.sh && bash deploy/company/test-cursor-smoke.sh && bash deploy/company/test-activity.sh && bash deploy/company/test-recovery.sh && bash deploy/company/test-verification.sh && bash deploy/company/test-batch.sh && bash deploy/company/test-publish.sh
++      - run: bash -n deploy/company/company.sh && bash -n deploy/company/worker.sh && bash -n deploy/company/openai-worker.sh && bash -n deploy/company/chat-worker.sh && bash -n deploy/company/cursor-worker.sh && bash deploy/company/test-chat.sh && bash deploy/company/worker.sh --selftest-model && bash deploy/company/worker.sh --selftest-board && bash deploy/company/test-scheduler.sh && bash deploy/company/test-openai.sh && bash deploy/company/test-openai-rate.sh && bash deploy/company/test-cursor.sh && bash deploy/company/test-cursor-smoke.sh && bash deploy/company/test-activity.sh && bash deploy/company/test-recovery.sh && bash deploy/company/test-manifest.sh && bash deploy/company/test-verification.sh && bash deploy/company/test-batch.sh && bash deploy/company/test-publish.sh
+       # The native exco build at this AXIOM pin already passed its tests when the server got it
+       # (the company job caches it under the pin); build it again only for a new pin.
+       - uses: actions/cache/restore@v4
+diff --git a/deploy/company/company.sh b/deploy/company/company.sh
+index a3926c5..56626bf 100755
+--- a/deploy/company/company.sh
++++ b/deploy/company/company.sh
+@@ -513,6 +513,48 @@ axiom_main() {
+   printf '%s\n' "$sha" > "$cache.$$" && mv -f "$cache.$$" "$cache"
+   printf '%s\n' "$sha"
+ }
++# BEGIN S-0018 (W-0254): a recovery-part item must not launch with the scope manifest its intent
++# names missing from the pinned AXIOM base; the note tells the worker where the reviewed file list is.
++scope_manifest_paths() { # item -> docs/*_RECOVERY.md paths named by a recovery-part item
++  local item=$1 f
++  [[ "$item" =~ ^W-[0-9]{4,8}$ ]] || return 0
++  f="$base/state/records/items/$item.txt"
++  [ -f "$f" ] || return 0
++  grep -q '^scope: recovery-part:' "$f" || return 0
++  grep -oE 'docs/[A-Za-z0-9_./-]+_RECOVERY\.md' "$f" | awk '!seen[$0]++'
++}
++scope_manifest_in_archive() { # archive, path
++  local archive=$1 p=$2
++  tar -tzf "$archive" 2>/dev/null | awk -v p="$p" '$0 == p || substr($0, length($0) - length(p)) == "/" p { f=1 } END { exit !f }'
++}
++scope_manifest_check() { # item, archive: refuse when a scope manifest named by the item is absent
++  local item=$1 archive=$2 p missing=''
++  [ -s "$archive" ] || return 0
++  while IFS= read -r p; do
++    [ -n "$p" ] || continue
++    if ! scope_manifest_in_archive "$archive" "$p"; then missing="$p"; break; fi
++  done < <(scope_manifest_paths "$item")
++  if [ -n "$missing" ]; then
++    echo "missing scope manifest: $missing (recovery-part item $item); the pinned base lacks it, so add the exact reviewed file list to the item or pin a base that contains the manifest" >&2
++    return 1
++  fi
++  return 0
++}
++scope_manifest_note() { # item, sha: scope-note lines for task.md once the pack archive is in place
++  local item=$1 sha=$2 archive p
++  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
++  archive="$(source_archive "$sha" 2>/dev/null)" || return 0
++  while IFS= read -r p; do
++    [ -n "$p" ] || continue
++    if scope_manifest_in_archive "$archive" "$p"; then
++      echo "scope-note: recovery-part item $item names $p; the reviewed file list is in this pack at /work/axiom/$p"
++    else
++      echo "scope-note WARNING: recovery-part item $item names $p, which the pinned base $sha lacks; work only from the item's own intent and accept text, and report the missing manifest in your checkpoint"
++    fi
++  done < <(scope_manifest_paths "$item")
++  return 0
++}
++# END S-0018
+ preflight() {
+   local item=$1 link sha meta author archive
+   [[ "$item" =~ ^W-[0-9]{4,8}$ ]] || return 1
+@@ -526,6 +568,7 @@ preflight() {
+   fi
+   archive="$(source_archive "$sha")" || { echo 'pinned AXIOM archive unavailable' >&2; return 1; }
+   requirements_check "$item" "$archive" || return 1
++  scope_manifest_check "$item" "$archive" || return 1
+   printf '%s\n' "$sha"
+ }
+ verification_apply() {
+@@ -1310,6 +1353,9 @@ DOCKER
+   artifact-manifest)
+     artifact_manifest "${2:-}"
+     ;;
++  scope-note)
++    scope_manifest_note "${2:-}" "${3:-}"
++    ;;
+   preflight)
+     preflight "${2:-}"
+     ;;
+diff --git a/deploy/company/test-manifest.sh b/deploy/company/test-manifest.sh
+new file mode 100644
+index 0000000..9627cff
+--- /dev/null
++++ b/deploy/company/test-manifest.sh
+@@ -0,0 +1,55 @@
++#!/bin/bash
++# S-0018 scope-manifest check (W-0254): a recovery-part item must not launch with the scope manifest
++# its intent names missing from the pinned AXIOM base, and task.md gets a scope-note saying where the
++# reviewed file list is (or warning that the base lacks it).
++set -euo pipefail
++tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
++base="$tmp"
++records="$base/state/records/items"
++mkdir -p "$records"
++script_dir="$(cd "$(dirname "$0")" && pwd)"
++sed -n '/^# BEGIN S-0018/,/^# END S-0018/p' "$script_dir/company.sh" > "$tmp/functions"
++[ -s "$tmp/functions" ] || { echo 'FAIL: S-0018 block missing from company.sh'; exit 1; }
++source "$tmp/functions"
++test_archive=''
++source_archive() { printf '%s\n' "${test_archive:?}"; }
++sha=9c31827a32381d12131df9aa6d452d7666a2156c
++printf 'id: W-0100\nscope: recovery-part:W-0062:2\nintent: Replace only the 29 files listed under Split 2 in docs/W-0062_RECOVERY.md with EXONOMS harnesses.\n' > "$records/W-0100.txt"
++printf 'id: W-0114\nscope: recovery-part:W-0071:1\nintent: Port the files under docs/W-0071_RECOVERY.md in one increment.\n' > "$records/W-0114.txt"
++printf 'id: W-0101\nscope: recovery-part:W-0062:1\nintent: Replace the first split of W-0062 with EXONOMS harnesses.\n' > "$records/W-0101.txt"
++printf 'id: W-0133\nscope: compiler/tests\nintent: Ordinary item that reads docs/W-0062_RECOVERY.md while working.\n' > "$records/W-0133.txt"
++mkdir -p "$tmp/none/AXIOM-abc" "$tmp/a/AXIOM-abc/docs" "$tmp/both/AXIOM-abc/docs"
++printf '# split\n' > "$tmp/a/AXIOM-abc/docs/W-0062_RECOVERY.md"
++printf '# split\n' > "$tmp/both/AXIOM-abc/docs/W-0062_RECOVERY.md"
++printf '# split\n' > "$tmp/both/AXIOM-abc/docs/W-0071_RECOVERY.md"
++tar -czf "$tmp/no.tar.gz" -C "$tmp/none" .
++tar -czf "$tmp/a.tar.gz" -C "$tmp/a" .
++tar -czf "$tmp/both.tar.gz" -C "$tmp/both" .
++n=0
++fail() { echo "FAIL: check $n: $*"; exit 1; }
++n=1; [ "$(scope_manifest_paths W-0100)" = "docs/W-0062_RECOVERY.md" ] || fail 'W-0100 manifest path'
++n=2; [ "$(scope_manifest_paths W-0114)" = "docs/W-0071_RECOVERY.md" ] || fail 'W-0114 manifest path'
++n=3; [ -z "$(scope_manifest_paths W-0101)" ] || fail 'W-0101 has no manifest path'
++n=4; [ -z "$(scope_manifest_paths W-0133)" ] || fail 'ordinary item is not checked'
++n=5
++set +e; err="$(scope_manifest_check W-0100 "$tmp/no.tar.gz" 2>&1)"; rc=$?; set -e
++[ "$rc" -ne 0 ] && printf '%s' "$err" | grep -Fq 'missing scope manifest: docs/W-0062_RECOVERY.md (recovery-part item W-0100); the pinned base lacks it, so add the exact reviewed file list to the item or pin a base that contains the manifest' || fail "W-0100 refusal: rc=$rc err=$err"
++n=6
++set +e; err="$(scope_manifest_check W-0114 "$tmp/no.tar.gz" 2>&1)"; rc=$?; set -e
++[ "$rc" -ne 0 ] && printf '%s' "$err" | grep -Fq 'missing scope manifest: docs/W-0071_RECOVERY.md (recovery-part item W-0114);' || fail "W-0114 refusal: rc=$rc err=$err"
++n=7; out="$(scope_manifest_check W-0100 "$tmp/a.tar.gz" 2>&1)" || fail "present manifest refused: $out"; [ -z "$out" ] || fail "present manifest printed: $out"
++n=8; out="$(scope_manifest_check W-0101 "$tmp/no.tar.gz" 2>&1)" || fail "item without manifest refused: $out"
++n=9
++test_archive="$tmp/no.tar.gz"; out="$(scope_manifest_note W-0100 "$sha")"
++printf '%s' "$out" | grep -Fq 'scope-note WARNING: recovery-part item W-0100 names docs/W-0062_RECOVERY.md' && printf '%s' "$out" | grep -Fq 'lacks' || fail "missing scope-note WARNING: $out"
++n=10
++test_archive="$tmp/both.tar.gz"; out="$(scope_manifest_note W-0114 "$sha")"
++printf '%s' "$out" | grep -Fq 'scope-note: recovery-part item W-0114 names docs/W-0071_RECOVERY.md; the reviewed file list is in this pack at /work/axiom/docs/W-0071_RECOVERY.md' || fail "scope-note pointer: $out"
++n=11
++awk '/^preflight\(\) \{/ { f=1 } f && /archive="\$\(source_archive/ { a=NR } f && /scope_manifest_check "\$item" "\$archive"/ { c=NR } f && /^  printf .%s\\n. "\$sha"/ { p=NR } f && /^}/ { f=0 } END { exit !(a && c && p && a < c && c < p) }' "$script_dir/company.sh" || fail 'preflight does not check the scope manifest between archive and sha'
++grep -Fq 'if ! sha="$(preflight "$item" 2>&1)"; then' "$script_dir/company.sh" || fail 'launch gate preflight call missing'
++n=12
++grep -Fq 'scope-note "$item" "$sha"' "$script_dir/worker.sh" || fail 'worker.sh task.md does not call scope-note'
++grep -Eq '^  scope-note\)$' "$script_dir/company.sh" || fail 'company.sh has no scope-note subcommand'
++grep -Fq 'bash deploy/company/test-manifest.sh' "$script_dir/../../.github/workflows/company.yml" || fail 'workflow does not run test-manifest.sh'
++echo "scope-manifest check: $n checks passed"
+diff --git a/deploy/company/worker.sh b/deploy/company/worker.sh
+index b524835..04e143a 100755
+--- a/deploy/company/worker.sh
++++ b/deploy/company/worker.sh
+@@ -224,6 +224,7 @@ ex_once() {
+   "$mgr" worker-exco "$who" "$@"
+ }
+ secret() { sed -n "s/^$1=//p" "$etc/secrets.env" 2>/dev/null | head -n1; }
++scope-note() { "$mgr" scope-note "$1" "${2:-}" 2>/dev/null || true; }
+ 
+ install -d -o "$user" -g "$user" -m 0750 "$dir" "$dir/out" "$dir/in"
+ rules="$(cat "$base/state/rules/CURRENT")"
+@@ -481,6 +482,8 @@ fi
+   fi
+   echo; echo "---"; echo
+   cat "$dir/in/task-dynamic.md"
++  scope_note="$(scope-note "$item" "$sha")"
++  [ -z "$scope_note" ] || { echo; echo "## Scope manifest note (S-0018)"; printf '%s\n' "$scope_note"; }
+ } > "$dir/in/task.md"
+ rm -f "$dir/in/task-dynamic.md"
+ # A read-only copy of the records, for anything the compact view leaves out.
