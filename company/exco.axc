@@ -811,7 +811,7 @@ cmd_next(cfg:Cfg) =
    say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
    say(tb("reason: ") ++ ((not g.launch and g0.launch) ? true -> reqwhy(miss) | false -> g.why));
    >Out fold("", [i | i <- st.items, istate(st, i) == tb("host_required")],
-             (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
+             (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id") ++ [32] ++ c.get(i, "title")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
    >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n") ++
     fold("", miss, (a, v) -> a ++ "not eligible (missing inputs): " ++ txt(v.id) ++ " " ++ txt(joins(v.ms)) ++ "\n");
    >Out fold("", [i | i <- st.items, istate(st, i) == tb("precondition")],
