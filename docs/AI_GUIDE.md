@@ -142,18 +142,28 @@ When there is no such measure, use `until` with a step limit.
 ## 9. What runs natively today
 
 Native code is the only way programs run. Two native compilers are tried, in this order:
-`bytecode_native` (Python bootstrap, ARM64) and `axs` (written in AXIOM). Current coverage:
+`bytecode_native` (Python bootstrap, ARM64) and `axs` (written in AXIOM). They cover different
+subsets of the language, and the shared checker `axcheck` accepts programs that neither compiler
+lowers. The rows below say which compiler runs what; `unverified` means the combination has not
+been measured. Measured by W-0232 with `axcheck`, `axs1` and `bytecode_native` on this commit.
 
-| Works natively | Not yet (the run reports it) |
-|---|---|
-| integers and rationals that fit 64 bits; beyond that the program stops with exit 3 | big integers (e.g. 30!) |
-| functions, recursion, match, need, failures and failure arms | `sort`, `budget`, `enc(Json, …)` |
-| text literals, `++`, `enc/dec(Dec)`, `len`, `==` of text | indexing or iterating over Text, `split`, `join` |
-| lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | |
-| `@In.line`, `>Out`, modules; lists of text, `@File`/`>File` through axs | |
+| Capability | `axs` | legacy `bytecode_native` |
+|---|---|---|
+| integers that fit 64 bits, `len`, `++`, `==` of Text, `enc`/`dec(Dec)`, `enc(BoolText)` | works | works |
+| values beyond 64 bits | stops with exit 3 | stops with exit 3 and a message |
+| rationals that fit 64 bits | refused: `not compiled yet` | works |
+| functions, recursion, match, `need`, modules (`@In.line`, `>Out`, imports) | works: [structured_test.axc](../compiler/tests/axiom/structured_test.axc) | module imports and calls refused: `calls interpreted function`; `@In.line` and `>Out` alone work |
+| failure arms (`x ? !Neg -> ...`) | refused: `expected a pattern` | works |
+| lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | works (W-0232 probe; no committed test linked) |
+| Text indexing, `slice`, `fold` over Text, UTF-8 `len` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | refused: `uses SLICE`, `indexing Text` |
+| Ch literals in source (`','`, `'b'`) | refused by the lexer: `unexpected character` | accepted (W-0232 probe) |
+| `split`, `join` | refused: unknown definition | refused: not native (`calls interpreted function` / Text index) |
+| `sort` | refused: `a function value here is not compiled yet` | refused: `uses SORT` |
+| `@File`, `>File` | works (W-0232 probe) | refused: `uses FWRITE` |
+| `budget`, `enc(Json, …)`, lists of text | unverified | unverified |
 
-The current measurement is [core/native/NATIVE_GAPS.md](../core/native/NATIVE_GAPS.md); trust the
-tool's answer over this table when they differ.
+To check an `axs` row, run its test:
+`tools/test/build/axiom-test compiler/tests/axiom/native_axs_test.axc`.
 
 ## 10. Common errors and their fixes
 
