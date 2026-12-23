@@ -16,7 +16,7 @@
 # Identity (--by) is what the caller states: this is a convention until the company service
 # authenticates workers (design section 8). The records and their history show who did what.
 
-c => exonoms.company#639b717bf8428de9
+c => exonoms.company#2229ef12a827799f
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -25,6 +25,38 @@ endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), l
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
 within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+# An item intent that states a precondition on a capability or on another item's result ("Once ...",
+# "After ...", "Requires ...", "needs axs1 ...", "(after W-0001 is verified)", "waiting for ...",
+# "must first ..."): such work must say what satisfies the precondition before it is offered to a
+# worker. It names the enabling item (--depends= or `exco depend`), records what it waits for as a
+# block (--blocked --reason=), or records the check that the capability already holds
+# (--precondition-met= or `exco precondition --met=`). Matching is on whole words of the lowercased
+# intent, so capitalization, punctuation and word order do not hide a stated precondition.
+lcaseb(b:N) : N = b >= 65 and b <= 90 ? true -> b + 32 | false -> b
+aln(b:N) : B = (b >= 97 and b <= 122) or (b >= 48 and b <= 57)
+wslist(t:Seq[N]) : Seq[Seq[N]] = c.words(tb(" ") ++ [aln(b) ? true -> b | false -> 32 | b <- [lcaseb(x) | x <- t]] ++ tb(" "))
+hasws(w:Seq[Seq[N]], p:Seq[Seq[N]]) : B =
+  len(p) > 0 and len(w) >= len(p) and len([j | j <- 0..len(w) - len(p), slice(w, j, j + len(p)) == p]) > 0
+prephr(w:Seq[Seq[N]]) : B =
+  hasws(w, [tb("launch"), tb("after")]) or hasws(w, [tb("launch"), tb("only"), tb("after")]) or
+  hasws(w, [tb("launch"), tb("once")]) or hasws(w, [tb("only"), tb("after")]) or
+  hasws(w, [tb("only"), tb("once")]) or hasws(w, [tb("only"), tb("when")]) or
+  hasws(w, [tb("waiting"), tb("for")]) or hasws(w, [tb("waits"), tb("for")]) or hasws(w, [tb("wait"), tb("for")]) or
+  hasws(w, [tb("blocked"), tb("until")]) or hasws(w, [tb("depends"), tb("on")]) or
+  hasws(w, [tb("dependent"), tb("on")]) or hasws(w, [tb("must"), tb("first")]) or
+  hasws(w, [tb("first"), tb("be")]) or hasws(w, [tb("not"), tb("yet")]) or
+  hasws(w, [tb("verified"), tb("first")]) or hasws(w, [tb("landed"), tb("first")]) or
+  hasws(w, [tb("merged"), tb("first")]) or hasws(w, [tb("in"), tb("place"), tb("first")]) or
+  hasws(w, [tb("prerequisite")]) or hasws(w, [tb("precondition")]) or
+  ((hasws(w, [tb("after")]) or hasws(w, [tb("once")]) or hasws(w, [tb("when")])) and
+   (hasws(w, [tb("verified")]) or hasws(w, [tb("merged")]) or hasws(w, [tb("landed")]) or
+    hasws(w, [tb("compiles")]) or hasws(w, [tb("accepts")]) or
+    len([x | x <- w, startsw(x, tb("w-")) and len(x) > 2]) > 0))
+precond(t:Seq[N]) : B =
+  w = wslist(t);
+  (len(w) > 0 and member([tb("once"), tb("after"), tb("before"), tb("until"), tb("requires"), tb("require"),
+                          tb("needs"), tb("need"), tb("prerequisite"), tb("precondition")], w[0])) or prephr(w)
+blockedflag(cfg:Cfg) : B = one(cfg, "blocked") == tb("yes") or one(cfg, "blocked") == tb("true")
 
 # ============================================================== arguments
 Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
@@ -81,7 +113,13 @@ verifiedids(st:St) : Seq[Seq[N]] = st.ver
 # dependencies: it becomes ready again, for the integration that is left, once every part that was
 # not withdrawn is verified.
 parts(st:St, id:Seq[N]) : Seq[Seq[N]] = [c.get(p, "id") | p <- st.items, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
-istate(st:St, i:Seq[c.Field]) : Seq[N] = c.itemstate(i ++ [{k: tb("depends"), v: p} | p <- parts(st, c.get(i, "id"))], verifiedids(st), len(activeon(st, c.get(i, "id"))))
+# The computed state also depends on the intent: a stated precondition that the record does not
+# resolve (no depends on an enabling item, no precondition_met evidence, not blocked) is not ready
+# work, so `exco next` never offers it and `exco start` refuses it until a worker records what
+# satisfies it with `exco depend` or `exco precondition --met=`.
+istate(st:St, i:Seq[c.Field]) : Seq[N] =
+  s = c.itemstate(i ++ [{k: tb("depends"), v: p} | p <- parts(st, c.get(i, "id"))], verifiedids(st), len(activeon(st, c.get(i, "id"))));
+  s == tb("ready") and precond(c.get(i, "intent")) and len(c.getall(i, "depends")) < 1 and len(c.getall(i, "precondition_met")) < 1 ? true -> tb("precondition") | false -> s
 # The most one work item may cost (control.txt item_cap; rules v2: 1000 cents, 10 USD).
 itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
 capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= is above the item cap of " ++ txt(c.num(itemcap(control(cfg)))) ++ " (control.txt item_cap): split the work")
@@ -178,7 +216,10 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
-                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
+                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low"),
+                 chk(not blockedflag(cfg) or len(one(cfg, "reason")) > 0, "--blocked needs --reason= (the missing precondition the item waits for)"),
+                 chk(not precond(one(cfg, "intent")) or len(deps) > 0 or blockedflag(cfg) or len(one(cfg, "precondition-met")) > 0,
+                     "the intent states a precondition: name the enabling item with --depends=W-... (the item waits until it is verified), create it blocked with --blocked --reason=..., or record that the capability already holds with --precondition-met=EVIDENCE")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
@@ -188,6 +229,8 @@ cmd_item(cfg:Cfg) =
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
+         (len(one(cfg, "precondition-met")) < 1 ? true -> [] | false -> [{k: tb("precondition_met"), v: one(cfg, "precondition-met")}]) ++
+         (blockedflag(cfg) ? true -> [{k: tb("state"), v: tb("blocked")}, {k: tb("blocked_reason"), v: one(cfg, "reason")}] | false -> []) ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
          [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
@@ -199,6 +242,46 @@ cmd_item(cfg:Cfg) =
     record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
     say(id)))
 
+# depend W-.. --on=W-.. [--on=W-..]: record dependencies on existing enabling items when an item's
+# precondition is discovered after creation. The item then waits (queued) until those items are
+# verified and is never offered as eligible work meanwhile.
+cmd_depend(cfg:Cfg) =
+  id = id1(cfg);
+  ons = [w | o <- opt(cfg, "on") ++ opt(cfg, "depends"), w <- c.words(o)];
+  ex = startsw(id, tb("W-")) and exists(cfg, id);
+  i = ex ? true -> load(cfg, id) | false -> [];
+  st = c.get(i, "state");
+  why = reasons([needby(cfg), chk(ex, "depend names an existing work item (W-NNNN)"),
+                 chk(len(ons) > 0, "depend needs --on=W-NNNN (the enabling item to wait for)"),
+                 chk(len([w | w <- ons, not (startsw(w, tb("W-")) and exists(cfg, w))]) == 0, "every --on= must name an existing work item"),
+                 chk(not member(ons, id), "an item cannot depend on itself")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (st == tb("verified") or st == tb("withdrawn") ? true -> refuse([tb("the item is verified or withdrawn; a dependency cannot change it")]) | false ->
+   (have = c.getall(i, "depends");
+    add = [w | w <- ons, not member(have, w)];
+    len(add) < 1 ? true -> say(id ++ tb(" already waits for those items")) | false ->
+    (save(cfg, i ++ [{k: tb("depends"), v: w} | w <- add]);
+     ds = fold(tb(""), add, (a, w) -> a ++ (len(a) > 0 ? true -> tb(" ") | false -> []) ++ w);
+     record(cfg, tb("depend"), id, tb("waits for ") ++ ds);
+     say(id ++ tb(" waits for ") ++ ds))))
+
+# precondition W-.. --met=EVIDENCE: the precondition the intent states is already present (the check
+# that was run and its result, or its verified enabling item): the item becomes ready work again.
+# Use `exco depend W-.. --on=W-..` when it still waits for an enabling item, or `exco block` when
+# it cannot go on.
+cmd_precondition(cfg:Cfg) =
+  id = id1(cfg);
+  ex = startsw(id, tb("W-")) and exists(cfg, id);
+  i = ex ? true -> load(cfg, id) | false -> [];
+  st = c.get(i, "state");
+  why = reasons([needby(cfg), chk(ex, "precondition names an existing work item (W-NNNN)"),
+                 chk(len(one(cfg, "met")) > 0, "give --met=EVIDENCE (the check you ran that shows the precondition holds, or the verified enabling item)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (st == tb("verified") or st == tb("withdrawn") ? true -> refuse([tb("the item is verified or withdrawn; its precondition cannot change it")]) | false ->
+   (save(cfg, c.setf(i, "precondition_met", one(cfg, "met")));
+    record(cfg, tb("precondition"), id, tb("met: ") ++ one(cfg, "met"));
+    say(id ++ tb(" precondition met: ") ++ one(cfg, "met"))))
+
 # context [ID]: what a model reads before choosing work (design section 4, step 1).
 cmd_context(cfg:Cfg) =
   len(cfg.pos) > 0 ? true -> detail(cfg, id1(cfg)) | false -> overview(cfg)
@@ -207,6 +290,8 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
+  [x | m <- c.getall(i, "precondition_met"), x <- tb("\n    precondition met: ") ++ m] ++
+  [x | istate(st, i) == tb("precondition"), x <- tb("\n    precondition: the intent states a precondition; name what satisfies it with `exco depend ") ++ id ++ tb(" --on=W-...`, record the check that it holds with `exco precondition ") ++ id ++ tb(" --met=...`, or block it with `exco block C-... --reason=...`")] ++
   [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
   [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
   [x | p <- c.getall(i, "part_of"), x <- tb("\n    part of: ") ++ p]
@@ -259,7 +344,7 @@ cmd_start(cfg:Cfg) =
    s = istate(st, i);
    why2 = reasons([chk(not paused(st), "the company is paused: " ++ txt(c.get(st.ctl, "pause_reason"))),
                    chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
-                   chk(c.workable(s), "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
+                   chk(c.workable(s), s == tb("precondition") ? true -> "the item's intent states a precondition; record what satisfies it first: exco depend " ++ txt(id) ++ " --on=W-... (waits until that item is verified) or exco precondition " ++ txt(id) ++ " --met=EVIDENCE (the check that it holds)" | false -> "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
                    chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
                    chk(len(one(cfg, "reserve")) < 1 or (alldigits(one(cfg, "reserve")) and c.digits(one(cfg, "reserve")) >= 1 and c.digits(one(cfg, "reserve")) <= costof(i)), "--reserve= is a whole number from 1 up to the item's estimate"),
                    chk(reserveof(cfg, i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(reserveof(cfg, i))) ++ ", available " ++ txt(c.num(available(st))))]);
@@ -341,7 +426,8 @@ cmd_unblock(cfg:Cfg) =
    c.get(i, "state") != tb("blocked") ? true -> refuse([tb("the item is not blocked")]) | false ->
    (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
     record(cfg, tb("unblock"), id, one(cfg, "note"));
-    say(id ++ tb(" is open again"))))
+    hit = precond(c.get(i, "intent")) ? true -> tb("; the intent states a precondition: record `exco depend ") ++ id ++ tb(" --on=W-...` or `exco precondition ") ++ id ++ tb(" --met=...` before it is offered") | false -> tb("");
+    say(id ++ tb(" is open again") ++ hit)))
 
 # complete C-.. --evidence=N:... (one per acceptance condition) --reflection= [--spent=N] [--artifact=]... [--needs-check]
 cmd_complete(cfg:Cfg) =
@@ -459,10 +545,13 @@ cmd_close(cfg:Cfg) =
 
 # next: the launch gate (design section 11). Deterministic, no model call. Prints launch: yes|no.
 cmd_next(cfg:Cfg) =
-  g = gate(state(cfg));
+  st = state(cfg);
+  g = gate(st);
   say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
   say(tb("reason: ") ++ g.why);
-  >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n")
+  >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n");
+  >Out fold("", [i | i <- st.items, istate(st, i) == tb("precondition")],
+            (a, i) -> a ++ "precondition: " ++ txt(c.get(i, "id")) ++ " states a precondition in its intent; record `exco depend " ++ txt(c.get(i, "id")) ++ " --on=W-...` or `exco precondition " ++ txt(c.get(i, "id")) ++ " --met=...`, or `exco block`\n")
 
 # tidy: housekeeping without a model (design section 11). An active contribution whose last
 # heartbeat is older than the lease becomes stale: its reservation is released and its item can be
@@ -1094,6 +1183,8 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
+  "  depend W- --on=W- [--on=W-]    precondition W- --met=EVIDENCE   item --blocked --reason=REASON (an item that waits for a missing precondition)\n" ++
+  "  item ... --precondition-met=EVIDENCE   create an item whose stated precondition already holds\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
@@ -1107,6 +1198,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
+    | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)

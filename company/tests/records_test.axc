@@ -2,7 +2,7 @@
 # Expected values are written out here, never computed with the module's own helpers.
 # Run: tools/test/build/axiom-test --path=company/modules company/tests
 t => axiom.test#fffa9012b3381fdb >Out
-c => exonoms.company#639b717bf8428de9
+c => exonoms.company#2229ef12a827799f
 
 tb(x:Text) = enc(Utf8, x)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
