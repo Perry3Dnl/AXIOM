@@ -2,13 +2,19 @@
 # Expected values are written out here, never computed with the module's own helpers.
 # Run: tools/test/build/axiom-test --path=company/modules company/tests
 t => axiom.test#fffa9012b3381fdb >Out
-c => exonoms.company#639b717bf8428de9
+c => exonoms.company#64490f5434122c03
 
 tb(x:Text) = enc(Utf8, x)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
 rec() = c.parse(tb("# a note\nid: W-0002\ntitle:  Make it fast \n\nbadline\ndepends: W-0001\naccept: tests pass: all of them\n"))
 dep() = c.parse(tb("id: W-0003\ndepends: W-0001, W-0002\n"))
 v(id:Text, state:Text, cost:N, active:N) : c.View = {id: tb(id), state: tb(state), cost: cost, active: active}
+hostreq() = c.parse(tb("id: W-0010\nrequires: environment:host\n"))
+wenv(e:Text) = c.parse(tb("id: W-0011\nrequires: environment:" ++ e ++ "\n"))
+hostboth() = c.parse(tb("id: W-0012\nrequires: environment:worker, environment:host\n"))
+reqpath() = c.parse(tb("id: W-0013\nrequires: path:company/secret.txt\n"))
+# Both gate lists with labels, so one assertion checks Gate.host and Gate.eligible together.
+gt(g:c.Gate) : Seq[Seq[N]] = [tb("host:") ++ x | x <- g.host] ++ [tb("eligible:") ++ x | x <- g.eligible]
 
 main = t.report("exonoms.company", [
   t.eq_int("parse keeps the field lines", len(rec()), 4),
@@ -38,7 +44,25 @@ main = t.report("exonoms.company", [
   t.eq_text("a kept state wins", txt(c.itemstate(c.setf(dep(), "state", tb("deferred")), [], 0)), "deferred"),
   t.eq_ints("evidence for every condition", c.missing(3, [tb("1: log"), tb("3: bench"), tb("2:x")]), []),
   t.eq_ints("conditions without evidence", c.missing(3, [tb("2: log"), tb("3:   ")]), [1, 3]),
+  t.eq_text("a host environment: host_required", txt(c.itemstate(hostreq(), [], 0)), "host_required"),
+  t.eq_text("a worker environment: ready", txt(c.itemstate(wenv("worker"), [], 0)), "ready"),
+  t.eq_text("a linux-x64 environment: ready", txt(c.itemstate(wenv("linux-x64"), [], 0)), "ready"),
+  t.eq_text("a linux-arm64 environment: ready", txt(c.itemstate(wenv("linux-arm64"), [], 0)), "ready"),
+  t.eq_text("worker plus host environment: host_required", txt(c.itemstate(hostboth(), [], 0)), "host_required"),
+  t.eq_text("a path requirement alone: ready", txt(c.itemstate(reqpath(), [], 0)), "ready"),
+  t.eq_text("an active contribution on a host item: in_progress", txt(c.itemstate(hostreq(), [], 1)), "in_progress"),
+  t.eq_text("a host item waiting on a dependency: queued", txt(c.itemstate(c.setf(hostreq(), "depends", tb("W-0001")), [], 0)), "queued"),
+  t.is_false("host_required is not workable", c.workable(tb("host_required"))),
+  t.is_true("ready is workable", c.workable(tb("ready"))),
+  t.is_true("in_progress is workable", c.workable(tb("in_progress"))),
+  t.is_true("awaiting_verification is workable", c.workable(tb("awaiting_verification"))),
   t.is_true("launch for unclaimed ready work", c.gate(false, [], [v("W-0001", "ready", 5, 0)], 0, 2, 10).launch),
+  t.eq_texts("paused: host item listed, not eligible", [txt(x) | x <- gt(c.gate(true, tb("owner"), [v("W-0001", "ready", 5, 0), v("W-0002", "host_required", 5, 0)], 0, 2, 10))], ["host:W-0002"]),
+  t.eq_texts("no actionable backlog: host list empty", [txt(x) | x <- gt(c.gate(false, [], [v("W-0001", "verified", 5, 0), v("W-0002", "withdrawn", 5, 0)], 0, 2, 10))], []),
+  t.eq_texts("no unclaimed work: host item listed, not eligible", [txt(x) | x <- gt(c.gate(false, [], [v("W-0002", "host_required", 5, 0)], 0, 2, 10))], ["host:W-0002"]),
+  t.eq_texts("worker limit: host item listed, not eligible", [txt(x) | x <- gt(c.gate(false, [], [v("W-0001", "ready", 5, 0), v("W-0002", "host_required", 5, 0)], 2, 2, 10))], ["host:W-0002"]),
+  t.eq_texts("resource exhausted: host item listed, not eligible", [txt(x) | x <- gt(c.gate(false, [], [v("W-0001", "ready", 50, 0), v("W-0002", "host_required", 5, 0)], 0, 2, 10))], ["host:W-0002"]),
+  t.eq_texts("launch: host item listed, only ready item eligible", [txt(x) | x <- gt(c.gate(false, [], [v("W-0001", "ready", 3, 0), v("W-0002", "host_required", 1, 0), v("W-0003", "ready", 50, 0)], 0, 2, 10))], ["host:W-0002", "eligible:W-0001"]),
   t.eq_text("paused stops everything", txt(c.gate(true, tb("owner"), [v("W-0001", "ready", 5, 0)], 0, 2, 10).why), "paused: owner"),
   t.eq_text("nothing open", txt(c.gate(false, [], [v("W-0001", "verified", 5, 0)], 0, 2, 10).why), "no actionable backlog items"),
   t.is_false("work in progress is not a reason to launch", c.gate(false, [], [v("W-0001", "in_progress", 5, 1)], 1, 4, 10).launch),

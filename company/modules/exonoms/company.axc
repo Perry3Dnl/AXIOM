@@ -9,7 +9,7 @@
 
 export Field = {k:Seq[N], v:Seq[N]}
 export View = {id:Seq[N], state:Seq[N], cost:N, active:N}
-export Gate = {launch:B, why:Seq[N], eligible:Seq[Seq[N]]}
+export Gate = {launch:B, why:Seq[N], eligible:Seq[Seq[N]], host:Seq[Seq[N]]}
 
 tb(t:Text) = enc(Utf8, t)
 at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
@@ -103,14 +103,26 @@ export oktime(bs:Seq[N]) : B =
   len([i | i <- [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15], not isdigit(at(bs, i))]) == 0
 
 # ============================================================== work items
+# The words of the item's --requires= lines: "environment:host", "artifact:C-0001:...", "path:...".
+export reqwords(item:Seq[Field]) : Seq[Seq[N]] = [w | r <- getall(item, "requires"), w <- words(r)]
+# The execution environments the requirements ask for: the words starting with "environment:".
+export envs(item:Seq[Field]) : Seq[Seq[N]] = [w | w <- reqwords(item), startsw(w, tb("environment:"))]
+# An ordinary worker image provides these, so a requirement for one never needs the host.
+export workerenv(e:Seq[N]) : B = e == tb("environment:worker") or e == tb("environment:linux-x64") or e == tb("environment:linux-arm64")
+# The environments an ordinary worker cannot provide: the item waits for the owner or an authorized
+# host operator instead of an ordinary worker.
+export hostenvs(item:Seq[Field]) : Seq[Seq[N]] = [e | e <- envs(item), not workerenv(e)]
+export hostrequired(item:Seq[Field]) : B = len(hostenvs(item)) > 0
 # The state of a work item (design section 5): verified, withdrawn, deferred and blocked are kept in
 # the record; awaiting_verification after a completion that asked for an independent check; queued
-# while a dependency is not verified; in_progress while a contribution is active; otherwise ready.
+# while a dependency is not verified; in_progress while a contribution is active; host_required while
+# the item needs an execution environment an ordinary worker cannot provide; otherwise ready.
 export itemstate(item:Seq[Field], verified:Seq[Seq[N]], active:N) : Seq[N] =
   s = get(item, "state");
   s == tb("verified") or s == tb("withdrawn") or s == tb("deferred") or s == tb("blocked") or s == tb("awaiting_verification") ? true -> s | false ->
   (len([d | d <- getall(item, "depends"), w <- words(d), len([v | v <- verified, v == w]) == 0]) > 0 ? true -> tb("queued") | false ->
-   (active > 0 ? true -> tb("in_progress") | false -> tb("ready")))
+   (active > 0 ? true -> tb("in_progress") | false ->
+    (hostrequired(item) ? true -> tb("host_required") | false -> tb("ready"))))
 # Work a model may pick up now: ready, in progress (parallel work is allowed and visible) or awaiting verification.
 export workable(state:Seq[N]) : B = state == tb("ready") or state == tb("in_progress") or state == tb("awaiting_verification")
 export open(state:Seq[N]) : B = not (state == tb("verified") or state == tb("withdrawn"))
@@ -132,12 +144,13 @@ export gate(paused:B, pausewhy:Seq[N], items:Seq[View], workers:N, maxworkers:N,
   live = [v | v <- items, open(v.state)];
   fresh = [v | v <- items, v.state == tb("ready") and v.active == 0];
   fits = [v | v <- fresh, v.cost <= available];
-  paused ? true -> {launch: false, why: tb("paused: ") ++ pausewhy, eligible: []} | false ->
-  (len(live) < 1 ? true -> {launch: false, why: tb("no actionable backlog items"), eligible: []} | false ->
-  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies"), eligible: []} | false ->
-  (workers >= maxworkers ? true -> {launch: false, why: tb("worker limit reached: ") ++ num(workers) ++ tb(" of ") ++ num(maxworkers) ++ tb(" active"), eligible: []} | false ->
-  (len(fits) < 1 ? true -> {launch: false, why: tb("resource exhausted: ") ++ num(available) ++ tb(" available, the cheapest eligible item needs ") ++ num(cheapest(fresh)), eligible: []} | false ->
-   {launch: true, why: tb("eligible work and resources"), eligible: [v.id | v <- fits]}))))
+  host = [v.id | v <- items, v.state == tb("host_required")];
+  paused ? true -> {launch: false, why: tb("paused: ") ++ pausewhy, eligible: [], host: host} | false ->
+  (len(live) < 1 ? true -> {launch: false, why: tb("no actionable backlog items"), eligible: [], host: host} | false ->
+  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies"), eligible: [], host: host} | false ->
+  (workers >= maxworkers ? true -> {launch: false, why: tb("worker limit reached: ") ++ num(workers) ++ tb(" of ") ++ num(maxworkers) ++ tb(" active"), eligible: [], host: host} | false ->
+  (len(fits) < 1 ? true -> {launch: false, why: tb("resource exhausted: ") ++ num(available) ++ tb(" available, the cheapest eligible item needs ") ++ num(cheapest(fresh)), eligible: [], host: host} | false ->
+   {launch: true, why: tb("eligible work and resources"), eligible: [v.id | v <- fits], host: host}))))
 cheapest(vs:Seq[View]) : N = fold(at([v.cost | v <- vs], 0), vs, (m, v) -> v.cost < m ? true -> v.cost | false -> m)
 
 # ============================================================== suggestions
