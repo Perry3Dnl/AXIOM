@@ -1,6 +1,7 @@
 # axcheck: the AXIOM checker, written in AXIOM (self-hosting stage 4, docs/NO_PYTHON.md).
 #
 #   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc
+#   axcheck --list-modules [--path=DIR]... [--cwd=DIR]
 #
 # It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
 # at the same line:column as compiler/axc.py, and ends with exit code 1. Warnings are printed as
@@ -2796,6 +2797,36 @@ walkmods(d:N, dir:Seq[N], parts:Seq[Seq[N]]) : Seq[MF] =
   ds = [x | e <- ents, len(e) > 1, e[len(e) - 1] == 47, nm <- [slice(e, 0, len(e) - 1)], namepart(nm), x <- walkmods(d - 1, joinp(dir, nm), parts ++ [nm])];
   fs ++ ds
 allmods(roots:Seq[Seq[N]]) : Seq[MF] = [x | r <- roots, x <- walkmods(8, r, ([] : Seq[Seq[N]]))]
+# axc.py --modules: every module name under the module roots in axc_modules.py module_roots order
+# (--path entries, AXIOM_PATH entries, then the bundled compiler/modules), each root realpath'd and
+# deduplicated in first-seen order, like axc.py:2358-2362.
+pstart(a:Seq[N], p:Seq[N]) = len(a) >= len(p) and slice(a, 0, len(p)) == p
+envget(ev:Seq[N], key:Seq[N]) =
+  ls = [slice(ln, len(key) + 1, len(ln)) | ln <- splitb(ev, 10), pstart(ln, key ++ [61])];
+  len(ls) < 1 ? true -> ([] : Seq[N]) | false -> ls[len(ls) - 1]
+# os.path.realpath(p), relative to cwd (--cwd or the current directory); lexical fallback if the
+# host has no realpath command.
+lmreal(cwd:Seq[N], p:Seq[N]) : Seq[N] =
+  ab = absp(cwd, p);
+  r = run_process("/usr/bin/realpath", ["-m", "--", txt(ab)], "");
+  (r.exit == 0 and len(strip(tb(r.out))) > 0 ? true -> strip(tb(r.out)) | false -> ab)
+lmroots(av:Seq[Text]) : Seq[Seq[N]] =
+  cw = opt(av, "--cwd=");
+  pp = run_process("/bin/pwd", [], "");
+  base = normp(len(cw) > 0 ? true -> absp(strip(tb(pp.out)), cw) | false -> strip(tb(pp.out)));
+  conf = tb("--path=");
+  extras = [slice(tb(a), len(conf), len(tb(a))) | a <- av, pstart(tb(a), conf)];
+  ev = run_process("/usr/bin/env", [], "");
+  ap = [x | x <- splitb(envget(tb(ev.out), tb("AXIOM_PATH")), 58), len(x) > 0];
+  setof([lmreal(base, r) | r <- extras ++ ap ++ uproot(base)])
+listmods(av:Seq[Text]) =
+  ms = allmods(lmroots(av));
+  ns = sorts([m.n | m <- ms]);
+  out = [b | n <- ns, fs <- [[m.f | m <- ms, m.n == n]],
+            b <- n ++ tb("  ") ++ fs[0] ++
+                 (len(fs) > 1 ? true -> tb("  (also in ") ++ joinc(slice(fs, 1, len(fs))) ++ tb(": ambiguous)") | false -> ([] : Seq[N])) ++ [10]];
+  >Out txt(out);
+  0
 # The file of the module with this full name, in exactly one root, or an error.
 RS = {f:Seq[N], e:Seq[N]}
 hd(xs:Seq[Seq[N]]) : Seq[N] = (need len(xs) >= 1 !Oob; xs[0])
@@ -3097,6 +3128,10 @@ shiftns(s:Src, b:N, tb0:N, c0:N) : Seq[Node] =
 # ============================================================== main
 main =
   av = program_args();
+  need len(av) >= 1 !Usage;
+  noarg = len([1 | a <- av, not pstart(tb(a), tb("--"))]) < 1;
+  (noarg and inlist([tb(a) | a <- av], tb("--list-modules")) ? true -> listmods(av) | false -> checkprog(av))
+checkprog(av:Seq[Text]) =
   need len(av) >= 1 !Usage;
   path = av[len(av) - 1];
   bs = [(b as N) | b <- @Bytes[path]];
