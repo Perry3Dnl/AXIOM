@@ -245,6 +245,15 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   wd = x(cfg, ["withdraw", "W-0003", "--by=claude", "--reason=not needed after all"]);
   g2 = x(cfg, ["next"]);
   ctx = x(cfg, ["context", "W-0001"]);
+  dnbad = x(cfg, ["decide", "S-0003", "--by=claude", "--state=rejected", "--owner-request=owner chat 12-22", "--note=duplicate", "--done=PR 103"]);
+  dnote = x(cfg, ["decide", "S-0003", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22", "--note=Implemented and deployed in PR #92"]);
+  sg4 = x(cfg, ["suggest", "--by=gpt", "--title=Plain accepted", "--problem=p", "--approach=a"]);
+  dplain = x(cfg, ["decide", "S-0004", "--by=claude", "--state=accepted", "--owner-request=owner chat 12-22"]);
+  hw = sh(["sh", "-c", "cat > \"$0/records/suggestions/S-0005.txt\" <<'XEOF'\nid: S-0005\ntitle: Done elsewhere\nstate: accepted\nby: gpt\ncreated: 2026-12-21T12:00Z\nproblem: p\napproach: a\ndecision: 2026-12-21T12:00Z claude accepted: Implemented and deployed in PR #92 (https://github.com/exonoms/axiom/pull/92)\nXEOF\ncat > \"$0/records/suggestions/S-0006.txt\" <<'XEOF'\nid: S-0006\ntitle: Handwritten plain accepted\nstate: accepted\nby: gpt\ncreated: 2026-12-21T12:00Z\nproblem: p\napproach: a\ndecision: 2026-12-21T12:00Z claude accepted: later\nXEOF", cfg.root]);
+  dbmid = x(cfg, ["dashboard"]);
+  td = x(cfg, ["tidy"]);
+  db2 = x(cfg, ["dashboard"]);
+  ctxx = x(cfg, ["context"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
    refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -259,7 +268,15 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the part records what it is part of", contains(file(cfg, "records/items/W-0003.txt"), "part_of: W-0001\n")),
    ok("the first part is verified", v1, "W-0002 is verified\n"),
    t.is_true("once the parts are verified or withdrawn the original is ready", contains(g2.out, "eligible: W-0001")),
-   t.is_true("context names the parts", contains(ctx.out, "W-0001"))]
+   t.is_true("context names the parts", contains(ctx.out, "W-0001")),
+   refused("--done= needs an accepted decision", dnbad, "--done= records where accepted work was already done, so it needs --state=accepted"),
+   ok("a decision naming the implementing PR records where the work was done", dnote, "S-0003 is accepted\n"),
+   t.is_true("the done marker is a record field and no item is spawned", contains(file(cfg, "records/suggestions/S-0002.txt"), "done: site PR 103\n") and not contains(file(cfg, "records/suggestions/S-0002.txt"), "item: ") and contains(file(cfg, "records/suggestions/S-0003.txt"), "done: Implemented and deployed in PR #92\n") and not contains(file(cfg, "records/suggestions/S-0003.txt"), "item: ")),
+   ok("a plain accepted suggestion still gets a work item", dplain, "S-0004 is accepted, work item W-0005\n"),
+   t.is_true("an accepted suggestion whose decision names PR #92 is handled before tidy", contains(dbmid.out, "Suggestion board · 1 open") and contains(dbmid.out, "Show handled (5)") and contains(dbmid.out, "S-0006 Handwritten plain accepted")),
+   ok("tidy spawns only for the untracked accepted suggestion", td, "stale contributions: 0\nrecurring tasks added: 0\naccepted suggestions turned into work: 1 W-0006\n"),
+   t.is_true("the PR #92 suggestion stays unspawned and the plain one is tracked", contains(file(cfg, "records/suggestions/S-0006.txt"), "item: W-0006\n") and contains(file(cfg, "records/items/W-0006.txt"), "scope: suggestion:S-0006\n") and not contains(file(cfg, "records/suggestions/S-0005.txt"), "item: ") and contains(db2.out, "Suggestion board · 0 open") and contains(db2.out, "Show handled (6)")),
+   t.is_true("the context reminds upkeep judges to pass --done=", contains(ctxx.out, "accept with --done=WHERE"))]
 
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
