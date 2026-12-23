@@ -1,0 +1,135 @@
+# exonoms.openai_plan: the pure rate, planner and accounting rules of the host
+# openai-worker.sh (host-manager snapshot 49d452deee44b16f2fcc5f4ae8135bf6209d7915,
+# deploy/company/openai-worker.sh, 149 lines).
+#
+# Covered host lines: key check (14), Retry-After parsing (22-26), retry stop/retry/wait
+# (35-41), detail formatting (45-49), cap and rounds and budget gate (53, 60, 65), input count
+# validation and reserve planning (87-96), issue/refund classification (82-85, 101-111), usage
+# validation and debit (114-122), spent cents (143-147).
+# Not covered here (host side effects): secret(), curl/HTTPS, jq/JSON, flock, sleep, scratch
+# files, tool execution, deadline and wrap timing. See company/FOREIGN_RUNTIME_MAP.md.
+
+export Plan = {ok:B, cap:N, worst:N}
+
+tb(x:Text) = enc(Utf8, x)
+isdigit(c:N) : B = c >= 48 and c <= 57
+dv(c:N) : N = c >= 48 and c <= 57 ? true -> c - 48 | false -> 0
+digits(bs:Seq[N]) : N = fold(0, bs, (a, c) -> a * 10 + dv(c))
+low(c:N) : N = c >= 65 and c <= 90 ? true -> c + 32 | false -> c
+sps(c:N) : B = c == 32 or c == 9
+
+# ---- Retry-After (host lines 22-26, 35-41) ------------------------------------------------
+# Header records split at LF, as awk does.
+header_lines(bs:Seq[N]) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == 10];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+# awk default FS splits on spaces and tabs.
+nextsep(ln:Seq[N], i:N) : N =
+  ps = [j | j <- i..len(ln) - 1, sps(ln[j])];
+  len(ps) < 1 ? true -> len(ln) | false -> ps[0]
+nextfield(ln:Seq[N], i:N) : N =
+  ps = [j | j <- i..len(ln) - 1, not sps(ln[j])];
+  len(ps) < 1 ? true -> len(ln) | false -> ps[0]
+# awk $1 (leading whitespace is skipped) and the tolower($1)=="retry-after:" test.
+field1(ln:Seq[N]) : Seq[N] =
+  a = nextfield(ln, 0);
+  slice(ln, a, nextsep(ln, a))
+# awk $2 after $1, with gsub(/\r/,"",$2) applied.
+field2(ln:Seq[N]) : Seq[N] =
+  e1 = nextsep(ln, nextfield(ln, 0));
+  a = nextfield(ln, e1);
+  [c | c <- slice(ln, a, nextsep(ln, a)), c != 13]
+alldig(bs:Seq[N]) : B = len(bs) >= 1 and len([c | c <- bs, not isdigit(c)]) == 0
+# awk keeps v = $2 of every matching numeric line, so the last numeric line wins.
+rate_line(acc:Seq[N], ln:Seq[N]) : Seq[N] =
+  f2 = field2(ln);
+  ([low(c) | c <- field1(ln)] == tb("retry-after:") and alldig(f2)) ? true -> f2 | false -> acc
+# openai_rate_delay (host 22-26): 1..6 digits printed by awk, else 60; 10# reads leading zeros.
+export rate_delay(headers:Seq[N]) : N =
+  v = fold(tb(""), header_lines(headers), (acc, ln) -> rate_line(acc, ln));
+  len(v) >= 1 and len(v) <= 6 and alldig(v) ? true -> digits(v) | false -> 60
+# host line 41: sleep "$((delay > 0 ? delay+1 : 2))".
+export wait_after(delay:N) : N = delay > 0 ? true -> delay + 1 | false -> 2
+# host line 40: the two-attempt loop retries only attempt 1 with delay <= 60.
+export retryable(attempt:N, delay:N) : B = attempt != 2 and delay <= 60
+# host line 35: only a 429 without a quota/billing error is retried.
+export retry_stop(http:N, quota:B) : B = http != 429 or quota
+
+# ---- planner (host lines 53, 60, 65, 87-96) ------------------------------------------------
+# host line 54: local limit=$((cap * 10000000)).
+export limit_for(cap:N) : N = cap * 10000000
+# host line 53: [[ "$cap" =~ ^[0-9]{1,6}$ ]] || return 64.
+export cap_ok(cap:N) : B = cap <= 999999
+# host line 60: rounds = 20 + cap / 10 clamped to 30..60.
+export rounds(cap:N) : N =
+  r = 20 + cap // 10;
+  r < 30 ? true -> 30 | false -> (r > 60 ? true -> 60 | false -> r)
+# host line 65: used + openai_min_output*10000 > limit breaks the loop.
+export min_ok(limit:N, used:N) : B = used + 20480000 <= limit
+# host line 89: input_worst=$(( (tokens+2048)*5000 )).
+export input_worst(tokens:N) : N = (tokens + 2048) * 5000
+# host line 87: .input_tokens is a number, >=0, <=250000 and an integer (N already is).
+export input_token_ok(tokens:N) : B = tokens <= 250000
+plan_cap(limit:N, used:N, iw:N, c0:N) : Plan =
+  c1 = c0 > 8192 ? true -> 8192 | false -> c0;
+  w = iw + c1 * 10000;
+  {ok: used + w <= limit, cap: c1, worst: w}
+plan_positive(limit:N, used:N, iw:N, n:N) : Plan =
+  c0 = n // 10000;
+  c0 >= 2048 ? true -> plan_cap(limit, used, iw, c0) | false -> {ok: false, cap: 0, worst: iw}
+# host lines 89-96: reserve (tokens+2048)*5000, cap the output at 8192, refuse below 2048
+# output tokens, and require used + worst <= limit. bash / truncates toward zero; a negative
+# remainder is always below 2048, so both refuse it with cap 0.
+plan_valid(limit:N, used:N, tokens:N) : Plan =
+  iw = input_worst(tokens);
+  raw = limit - used - iw;
+  raw < 0 ? true -> {ok: false, cap: 0, worst: iw} | false -> plan_positive(limit, used, iw, raw as N)
+export plan(limit:N, used:N, tokens:N) : Plan =
+  tokens <= 250000 ? true -> plan_valid(limit, used, tokens) | false -> {ok: false, cap: 0, worst: 0}
+
+# ---- accounting (host lines 114-122, 143-147) ----------------------------------------------
+# host line 115-116: (($i-$c)*5000+$c*100+$o*10000).
+export debit(input:N, cached:N, output:N) : I =
+  (input - cached) * 5000 + cached * 100 + output * 10000
+# host lines 114-117: bounds on input, output (<= cap) and cached (<= input), then actual <= worst.
+export usage_ok(input:N, output:N, cached:N, cap:N, worst:N) : B =
+  input <= 252048 and output <= cap and cached <= input and debit(input, cached, output) <= worst
+# host line 119: reported tokens are added only when 1..9 digits.
+export reported_ok(n:N) : B = n <= 999999999
+export add_reported(total:N, n:N) : N = total + n
+# host lines 145-147: ledger text is 1..15 digits, spent is (n + 9999999) / 10000000.
+export ledger_ok(n:N) : B = n <= 999999999999999
+export spent_cents(n:N) : N = (n + 9999999) // 10000000
+
+# ---- secrets, details and HTTP outcomes (host lines 14, 45-49, 82-85, 101-111) -------------
+# host line 14: key is nonempty and holds no LF or CR.
+export key_ok(key:Seq[N]) : B =
+  len(key) > 0 and len([c | c <- key, c == 10 or c == 13]) == 0
+dchar(c:N) : B =
+  isdigit(c) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 46 or c == 45
+# host line 48: ^[A-Za-z0-9_.-]{1,40}$.
+export detail_ok(code:Seq[N]) : B =
+  len(code) >= 1 and len(code) <= 40 and len([c | c <- code, not dchar(c)]) == 0
+# host lines 45-49: "HTTP <status>[ <code>]".
+export detail(http:N, code:Seq[N]) : Seq[N] =
+  base = tb("HTTP ") ++ tb(enc(Dec, http));
+  detail_ok(code) ? true -> base ++ tb(" ") ++ code | false -> base
+# host line 84: issue name for a non-200 input-count response. quota is the host jq test
+# .error.code=="insufficient_quota".
+export count_issue(http:N, quota:B) : Seq[N] =
+  http == 401 or http == 403 ? true -> tb("authentication") | false ->
+  (http == 429 ? true -> (quota ? true -> tb("credits") | false -> tb("rate_limit")) | false -> tb("configuration"))
+# host lines 103-108: issue name for a non-200 generation response. quota is the host jq test
+# insufficient_quota or billing_hard_limit_reached; errobj is .error|type=="object".
+export gen_issue(http:N, quota:B, errobj:B) : Seq[N] =
+  http == 401 or http == 403 ? true -> tb("authentication") | false ->
+  (http == 400 or http == 404 or http == 422 ? true -> (errobj ? true -> tb("configuration") | false -> tb("api_error")) | false ->
+  (http == 429 ? true -> (quota ? true -> tb("credits") | false -> tb("rate_limit")) | false -> tb("api_error")))
+# host lines 104-106: the prior ledger is restored on 401/403, on 429, and on 400/404/422
+# with an object error; a 5xx keeps the reservation (and a transport failure keeps it too).
+export gen_refund(http:N, quota:B, errobj:B) : B =
+  http == 401 or http == 403 ? true -> true | false ->
+  (http == 400 or http == 404 or http == 422 ? true -> errobj | false ->
+  (http == 429 ? true -> true | false -> false))
