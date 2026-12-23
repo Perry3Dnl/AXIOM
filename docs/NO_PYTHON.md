@@ -115,3 +115,11 @@ Parity matched on a two-file smoke test and a separate 24-fixture batch. The
 single invocation over all 367 tracked `.axc` files exited 137 without a tally;
 its cause was not established. The historical full-tree tally in the table
 above is not a fresh result. No lookup was migrated and no check was retired.
+
+## Device interface deletion gate
+
+`core/native/device/interface.py` and `core/native/device/__init__.py` are still present: the
+interface metadata is now reproduced in AXIOM at `core/native/device/interface.axc` and checked by
+`core/native/device/interface_test.axc`, but deletion of `interface.py` and `__init__.py` remains
+gated on cutting the Android callers (`core/native/android/device.py`) over to the AXIOM metadata
+and confirming no Python importer remains.
