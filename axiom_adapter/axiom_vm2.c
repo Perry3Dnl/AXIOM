@@ -2119,11 +2119,11 @@ static Exit exec(VM *vm, uint32_t fi, Val *args, size_t nargs, Val *ret) {
             }
             free(names); free(bytes);
             SET(d,seq_val(list)); break; }
-        case 87: { uint64_t d=rd(&pc), code=rd(&pc), ar=rd(&pc), br=rd(&pc);   /* FOP: make_dir, remove_file, remove_dir, rename */
+        case 87: { uint64_t d=rd(&pc), code=rd(&pc), ar=rd(&pc), br=rd(&pc);   /* FOP: make_dir, remove_file, remove_dir, rename, set mode */
             unsigned char *a,*b; size_t an,bn; bool te; int r=-1;
-            if (code<1 || code>4) { x=bad_type(vm); goto out; }
-            if (!text_to_utf8(R(ar),&a,&an,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
-            if (!text_to_utf8(R(br),&b,&bn,&te)) { free(a); x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (code<1 || code>5) { x=bad_type(vm); goto out; }
+            if (!out_bytes(R(ar),&a,&an,&te)) { x = te ? bad_type(vm) : oom(vm); goto out; }
+            if (!out_bytes(R(br),&b,&bn,&te)) { free(a); x = te ? bad_type(vm) : oom(vm); goto out; }
             char *ca=malloc(an+1), *cb=malloc(bn+1);
             if (!ca || !cb) { free(ca); free(cb); free(a); free(b); x=oom(vm); goto out; }
             if (an && bn && !memchr(a,0,an) && !memchr(b,0,bn)) {

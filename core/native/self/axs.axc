@@ -9,7 +9,7 @@
 # first as "--path=DIR" lines (section "modules" below).
 #   printf 'prog.axc\nprog.elf\n' | axiom-host axs.axiom      (the engine runs axs)
 #   printf 'prog.axc\nprog.elf\n' | ./axs.elf                  (axs compiled by itself)
-# The executable is written with >File[path] bytes; mark it executable (chmod +x) to run it.
+# A native executable is written with >File[path] bytes and given mode 0755; a .wasm output keeps its mode.
 # An output path ending in .wasm gets a WebAssembly module instead (section "WebAssembly" below).
 #
 # What it compiles: definitions (parameters of any type; N and U8 are checked on entry), integers,
@@ -930,11 +930,12 @@ r_writefile() =
   [lab(2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++
   [lab(2104)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 0, 0), movz(8, 35, 0), svc()]) ++ [jb(100)]
 # fileop(op, a bytes, b bytes): 1 mkdirat a (0755), 2 unlinkat a, 3 unlinkat a AT_REMOVEDIR,
-# 4 renameat a to b. A failed call is !Io. Answers 0 (the unit).
+# 4 renameat a to b, 5 fchmodat a to 0755. A failed call is !Io. Answers 0 (the unit).
 r_fileop() =
   [lab(2700)] ++ save3() ++ W([asri(19, 0, 1), movr(20, 1), movr(21, 2), movr(0, 1)]) ++ [jbl(2500)] ++ W([movr(22, 0), movr(0, 20)]) ++ [jbl(500)] ++
   W([movr(0, 21)]) ++ [jbl(2500)] ++ W([movr(20, 0), movr(0, 21)]) ++ [jbl(500)] ++
-  [wd(cmpi(19, 1)), jbc(1, 2701)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(2, 493, 0), movz(8, 34, 0), svc()]) ++ [jb(2705)] ++
+  [wd(cmpi(19, 1)), jbc(1, 2706)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(2, 493, 0), movz(8, 34, 0), svc()]) ++ [jb(2705)] ++
+  [lab(2706), wd(cmpi(19, 5)), jbc(1, 2701)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(2, 493, 0), movz(3, 0, 0), movz(8, 53, 0), svc()]) ++ [jb(2705)] ++
   [lab(2701), wd(cmpi(19, 4)), jbc(1, 2702)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 20, 31), movz(8, 38, 0), svc()]) ++ [jb(2705)] ++
   [lab(2702), wd(movz(2, 0, 0)), wd(cmpi(19, 3)), jbc(1, 2703), wd(movz(2, 512, 0)), lab(2703)] ++
   W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(8, 35, 0), svc()]) ++
@@ -1963,12 +1964,14 @@ main =
   len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
   (bs = x.bs ++ enc(Utf8, "\n" ++ prelude());
   db = bytes(dst);
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"));
+  wm = len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm");
+  r = compile(bs, wm);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (>File[dst] r.out;
+   wm ? true -> 0 | false -> __fileop(5, db, db);
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
    0))

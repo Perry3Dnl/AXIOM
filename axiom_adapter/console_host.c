@@ -443,7 +443,7 @@ static int list_dir(void *context,const char *path,unsigned char **bytes,size_t 
     closedir(d); *bytes=b; *length=n; return 1;
 }
 /* make_dir, remove_file, remove_dir, rename (docs/FILES.md), as the native targets do them:
-   mkdir 0755 (umask applies), unlink (never a folder, never a link's target), rmdir, rename. */
+   mkdir 0755 (umask applies), unlink (never a folder, never a link's target), rmdir, rename, set mode 0755. */
 #include <sys/stat.h>
 static int file_op(void *context,unsigned op,const char *a,const char *b) {
     (void)context; int r;
@@ -453,6 +453,7 @@ static int file_op(void *context,unsigned op,const char *a,const char *b) {
     case 2: r=unlink(a); break;
     case 3: r=rmdir(a); break;
     case 4: r=rename(a,b); break;
+    case 5: r=chmod(a,0755); break;
     default: return 0;
     }
     if(r==0) return 1;
