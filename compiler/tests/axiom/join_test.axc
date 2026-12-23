@@ -1,0 +1,11 @@
+# Tests for join(xs, sep) in the axs prelude, over axiom.test.
+# Run: tools/test/build/axiom-test --axs=/work/tools/build/axs3 compiler/tests/axiom/join_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+main = t.report("axs prelude join", [
+  t.eq_text("join three parts", join(["a", "b", "c"], ","), "a,b,c"),
+  t.eq_text("join with a multi-character separator", join(["x", "y", "z"], "::"), "x::y::z"),
+  t.eq_text("join empty list", join(slice(["x"], 0, 0), ","), ""),
+  t.eq_text("join one part uses no separator", join(["only"], "-"), "only"),
+  t.eq_text("join empty parts", join(["", ""], ","), ","),
+  t.eq_text("join empty separator", join(["a", "b"], ""), "ab")])
