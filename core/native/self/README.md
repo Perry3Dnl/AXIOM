@@ -113,8 +113,15 @@ printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1 && chmod +x axcheck   
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
 printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
 printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
+printf -- '--map=prog.map\nprog.axc\nprog\n' | ./axs1        # optional function entry map (same ELF bytes)
 python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
 ```
+
+`--map=FILE` writes one `PC name` line per function entry label: the runtime labels (`start`, `lalloc`,
+`lrelease`, ...) and every program and module definition, as 16 hexadecimal digits and the name. The
+emitted ELF does not change. To attribute a `qemu-aarch64 -one-insn-per-tb -d exec` trace to functions,
+take each trace guest PC from the `[flags/PC/...]` field and use the map entry with the greatest PC
+not above it.
 
 Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Oob, !Range, !Parse,
 !Io, !Empty, !Bound); 3 the exact result is beyond 63 bits, or the call stack, value stack or memory
