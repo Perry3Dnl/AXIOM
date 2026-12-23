@@ -1,0 +1,100 @@
+diff --git a/deploy/company/test-pack-identity.sh b/deploy/company/test-pack-identity.sh
+new file mode 100755
+index 0000000..21b882d
+--- /dev/null
++++ b/deploy/company/test-pack-identity.sh
+@@ -0,0 +1,36 @@
++#!/bin/bash
++# S-0027: a pack states that the local Git parent is synthetic and names a verified tree identity
++# beside base.sha, and base.sha stays the 41-byte original commit that the records read.
++set -euo pipefail
++tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
++script_dir="$(cd "$(dirname "$0")" && pwd)"
++sed -n '/^# BEGIN S-0027/,/^# END S-0027/p' "$script_dir/worker.sh" > "$tmp/fns"
++test -s "$tmp/fns"; source "$tmp/fns"
++sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
++mkdir -p "$tmp/src/AXIOM-$sha/company"
++printf 'hello\n' > "$tmp/src/AXIOM-$sha/README.md"
++printf '#!/bin/sh\necho hi\n' > "$tmp/src/AXIOM-$sha/run.sh"; chmod +x "$tmp/src/AXIOM-$sha/run.sh"
++git -C "$tmp/src/AXIOM-$sha" init -q && git -C "$tmp/src/AXIOM-$sha" add -A
++want="$(git -C "$tmp/src/AXIOM-$sha" write-tree)"
++tar -czf "$tmp/archive.tar.gz" -C "$tmp/src" "AXIOM-$sha"
++mkdir -p "$tmp/pack/in"; cp "$tmp/archive.tar.gz" "$tmp/pack/in/axiom.tar.gz"
++printf '%s\n' "$sha" > "$tmp/pack/in/base.sha"
++base_identity "$tmp/pack" "$sha"
++test "$(stat -c %s "$tmp/pack/in/base.sha")" = 41
++test "$(cat "$tmp/pack/in/base.sha")" = "$sha"
++grep -Fqx "original-base: $sha" "$tmp/pack/in/base.tree"
++grep -Fqx "archive-sha256: $(sha256sum "$tmp/archive.tar.gz" | cut -d' ' -f1)" "$tmp/pack/in/base.tree"
++grep -Fqx "tree: $want" "$tmp/pack/in/base.tree"
++grep -q 'synthetic snapshot commit' "$tmp/pack/in/base.tree"
++# The pack builder must write base.tree before it appends the note to task.md, and its exact
++# append line must put the verified identity into an already written task.md.
++call_line="$(grep -n '^base_identity "\$dir" "\$sha"$' "$script_dir/worker.sh" | head -n1 | cut -d: -f1)"
++note_line="$(grep -n 'cat "\$dir/in/base.tree"' "$script_dir/worker.sh" | head -n1 | cut -d: -f1)"
++test -n "$call_line" && test -n "$note_line" && test "$call_line" -lt "$note_line"
++printf 'task body\n' > "$tmp/pack/in/task.md"
++append="$(grep -F 'cat "$dir/in/base.tree"' "$script_dir/worker.sh")"
++test -n "$append"
++dir="$tmp/pack"; eval "$append"
++grep -Fqx "tree: $want" "$tmp/pack/in/task.md"
++grep -q 'synthetic snapshot commit' "$tmp/pack/in/task.md"
++echo 'pack identity: ok'
+diff --git a/deploy/company/worker.sh b/deploy/company/worker.sh
+index 4c87558..a09587b 100755
+--- a/deploy/company/worker.sh
++++ b/deploy/company/worker.sh
+@@ -207,6 +207,28 @@ ex() {
+   esac
+   "$mgr" worker-exco "$who" "$@"
+ }
++# BEGIN S-0027: the sandbox Git history is synthetic, so name the verified tree identity beside base.sha.
++# base.sha stays exactly 41 bytes (the original commit, read by company.sh and checkpoint reuse).
++archive_sha256() { sha256sum "$1" | cut -d' ' -f1; }
++archive_tree() { # the Git tree id of an archive's contents, as the sandbox would commit them
++  local tmp; tmp="$(mktemp -d)"
++  if tar --no-same-owner -xzf "$1" -C "$tmp" --strip-components=1 2>/dev/null &&
++     git -C "$tmp" init -q && git -C "$tmp" add -A && git -C "$tmp" write-tree; then
++    rm -rf "$tmp"
++  else rm -rf "$tmp"; return 1; fi
++}
++base_identity() { # pack dir, original base commit
++  local dir=$1 sha=$2 sum tree
++  sum="$(archive_sha256 "$dir/in/axiom.tar.gz")"
++  tree="$(archive_tree "$dir/in/axiom.tar.gz" 2>/dev/null || true)"
++  {
++    printf 'original-base: %s\n' "$sha"
++    printf 'local-parent: synthetic snapshot commit made by this pack (no parent); %s is not in its Git database\n' "$sha"
++    printf 'archive-sha256: %s\n' "$sum"
++    printf 'tree: %s\n' "${tree:-unavailable}"
++  } > "$dir/in/base.tree"
++}
++# END S-0027
+ secret() { sed -n "s/^$1=//p" "$etc/secrets.env" 2>/dev/null | head -n1; }
+ 
+ install -d -o "$user" -g "$user" -m 0750 "$dir" "$dir/out" "$dir/in"
+@@ -378,7 +400,7 @@ fi
+   echo "Required predecessor artifacts, when supplied, are /work/in/required-C-NNNN.patch; these are distinct from previous.patch. Verify their hashes against the declared requirements."
+   if [ -n "$verify_link" ]; then
+     echo "## Independent verification of $verify_parent, contribution $verify_cid"
+-    echo "Original immutable base: $sha. If /work/in/verification.patch exists it is the exact submitted patch; the sandbox applies it before the check. Compare base and candidate where required. Do not alter the candidate to make a test pass. Write independent tests outside the tracked source or remove temporary test files before finishing. The candidate must remain unchanged. No verification changes are published as a new implementation."
++    echo "Original immutable base: $sha. The sandbox Git history is synthetic (a fresh commit with no parent); /work/in/base.tree states the verified tree identity. If /work/in/verification.patch exists it is the exact submitted patch; the sandbox applies it before the check. Compare base and candidate where required. Do not alter the candidate to make a test pass. Write independent tests outside the tracked source or remove temporary test files before finishing. The candidate must remain unchanged. No verification changes are published as a new implementation."
+     [ ! -f "$dir/in/verification.digest" ] || { printf 'Candidate SHA256: '; cat "$dir/in/verification.digest"; }
+     echo "Report outcome: complete only when you have a decisive verdict; add verification_result: pass or fail and verification_evidence: actual commands, results, acceptance coverage, and any limits. Also provide evidence: 1: summary of the independent check. Fail means a demonstrated defect, not missing tools. Missing evidence is a checkpoint, not a pass."
+     cat "$base/state/records/items/$verify_parent.txt"
+@@ -467,11 +489,15 @@ fi
+   cat "$dir/in/task-dynamic.md"
+ } > "$dir/in/task.md"
+ rm -f "$dir/in/task-dynamic.md"
++
+ # A read-only copy of the records, for anything the compact view leaves out.
+ mkdir -p "$dir/in/records" && cp -r "$base/state/records/items" "$base/state/records/objectives" "$base/state/records/suggestions" "$dir/in/records/" 2>/dev/null || true
+ # Carry forward the most recent compatible local patch. Copy as the unprivileged user,
+ # never follow a previous worker's symlink as root. Apply only inside the isolated worktree.
+ printf '%s\n' "$sha" > "$dir/in/base.sha"
++base_identity "$dir" "$sha"
++# S-0027: state the synthetic parent and the verified tree identity in the task pack.
++{ echo; echo "## Synthetic Git parent and tree identity"; cat "$dir/in/base.tree"; } >> "$dir/in/task.md"
+ # A part left by a wrapping-up session (owner decision 6) continues from its original's checkpoint
+ # until it has one of its own.
+ part_parent="$(sed -n 's/^part_of: \(W-[0-9]\{4,8\}\)$/\1/p' "$base/state/records/items/$item.txt" | head -n1)"
