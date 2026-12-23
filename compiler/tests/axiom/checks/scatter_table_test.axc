@@ -1,0 +1,3 @@
+main = >Out enc(Dec, len(scatter(5, [1], (t, x) -> [0], (v, x) -> v))) ++ "\n"
+#> line 1:26: scatter writes into a table: the initial value must be a sequence, got N
+#exit 1

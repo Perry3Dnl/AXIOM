@@ -1,0 +1,28 @@
+# scan tests: every check from compiler/tests/test_scan.py that axs1 can run now.
+# The 7 axs1-blocked checks (still in test_scan.py/test_scatter.py) are:
+#   scan: steps = 2*len(xs) + 1 (cost function value)
+#   scatter: index 3 -> !Oob; index 0-1 -> !Oob; failure of g; failure of f (!fail-arm patterns)
+#   scatter: budget charges scatter's iterations (!Budget); fresh-table first write in place (cost)
+t => axiom.test#fffa9012b3381fdb >Out
+
+St = {a:I, b:I}
+step(s:St, x:I) : St = {a:s.b, b:(s.a*3 + x) % 1000}
+csvI(xs:Seq[I]) : Text = fold("", xs, (a, v) -> a ++ enc(Dec, v) ++ ",")
+
+main =
+  small = scan(10, [1, 2, 3, -4], (s, x) -> s + x);
+  empty = scan(7, [] : Seq[N], (s, x) -> s + x);
+  xs = [(i*i*7 + 5) % 91 | i <- 0..60];
+  s0 = {a:1, b:2} : St;
+  ys = scan(s0, xs, (s, x) -> step(s, x));
+  agrees = len([k | k <- 0..len(xs), fold(s0, [xs[j] | j <- 0..k-1], (s, x) -> step(s, x)) == ys[k]]);
+  big = scan(0, [i*i % 1000000007 | i <- 1..300000], (s, x) -> (s + x) % 1000000007);
+  jd = scan(0, [3, 4], (s, x) -> s - x);
+  t.report("scan", [
+    t.eq_text("prefix sums incl. s0", csvI(small), "10,11,13,16,12,"),
+    t.eq_text("empty xs -> [s0] length", enc(Dec, len(empty)), "1"),
+    t.eq_text("empty xs -> [s0] value", enc(Dec, empty[0]), "7"),
+    t.eq_text("record state agrees with fold on every prefix", enc(Dec, agrees), "62"),
+    t.eq_text("record final b", enc(Dec, ys[61].b), "443"),
+    t.eq_text("300,000 prefix sums, linear", enc(Dec, big[300000]) ++ " " ++ enc(Dec, len(big)), "937049692 300001"),
+    t.eq_text("state domain joins N to I", csvI(jd), "0,-3,-7,")])

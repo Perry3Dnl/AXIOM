@@ -1,0 +1,30 @@
+# scatter tests: every check from compiler/tests/test_scatter.py that axs1 can run now.
+# Blocked until axs1 supports fail-arm patterns and cost/budget function values:
+#   index 3 -> !Oob; index 0-1 -> !Oob; failure of g; failure of f;
+#   budget charges scatter's iterations; fresh-table first write in place (cost cells).
+t => axiom.test#fffa9012b3381fdb >Out
+
+csvN(xs:Seq[N]) : Text = fold("", xs, (a, v) -> a ++ enc(Dec, v) ++ ",")
+csvI(xs:Seq[I]) : Text = fold("", xs, (a, v) -> a ++ enc(Dec, v) ++ ",")
+
+main =
+  sieve60 = scatter([i | i <- 0..60], [i | i <- 2..60], (tb, p) -> tb[p] == p ? true -> [j * p | j <- 1..(60 // p)] | false -> [], (v, p) -> v - v // p);
+  hist = scatter([0, 0, 0, 0, 0], [2, 0, 2, 2, 1, 4, 4, 2], (tb, x) -> [x], (c, x) -> c + 1);
+  order = scatter([0, 0], [1, 2, 3], (tb, x) -> [0, 1, 0], (v, x) -> v * 10 + x);
+  e1 = scatter([4, 5], [] : Seq[N], (tb, x) -> [0], (v, x) -> v // 0);
+  e2 = scatter([4, 5], [1, 2], (tb, x) -> [] : Seq[N], (v, x) -> v // 0);
+  t0v = [1, 2, 3];
+  u = scatter(t0v, [1], (tb, x) -> [0], (v, x) -> 9);
+  alias = scatter([0, 1, 2, 1], [1, 2], (tb, x) -> tb, (v, x) -> (v + x) % 4);
+  big = scatter([i | i <- 0..1000000], [i | i <- 2..1000000], (tb, p) -> tb[p] == p ? true -> [j * p | j <- 1..(1000000 // p)] | false -> [], (v, p) -> v - v // p);
+  jd = scatter([1, 2, 3], [5], (tb, x) -> [1], (v, x) -> v - x);
+  t.report("scatter", [
+    t.eq_text("totient sieve to 60 (writes visible to later g)", csvI(sieve60), "0,1,1,2,2,4,2,6,4,6,4,10,4,12,6,8,8,16,6,18,8,12,10,22,8,20,12,18,12,28,8,30,16,20,16,24,12,36,18,24,16,40,12,42,20,24,22,46,16,42,20,32,24,52,18,40,24,36,28,58,16,"),
+    t.eq_text("histogram", csvN(hist), "1,1,4,0,2,"),
+    t.eq_text("order of writes", csvN(order), "112233,123,"),
+    t.eq_text("empty xs -> t0", csvN(e1), "4,5,"),
+    t.eq_text("g empty -> t0, f not called", csvN(e2), "4,5,"),
+    t.eq_text("t0 shared by the caller is not modified", csvN(t0v ++ u), "1,2,3,9,2,3,"),
+    t.eq_text("g returns the table itself (index list is a snapshot)", csvN(alias), "1,3,3,1,"),
+    t.eq_text("totient sieve to 10^6, linear", enc(Dec, sum(big)) ++ " " ++ enc(Dec, big[999983]) ++ " " ++ enc(Dec, big[720720]), "303963552392 999982 138240"),
+    t.eq_text("table domain joins N to I", csvI(jd), "1,-3,3,")])
