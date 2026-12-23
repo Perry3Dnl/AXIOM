@@ -1,0 +1,5 @@
+f => axiom.fractions#402711c57e1f44f9
+
+# The zero shortcut in multiply must not suppress an invalid denominator.
+main = >Out enc(Dec, f.multiply(0, 1, 3, 0).num)
+#exit 1

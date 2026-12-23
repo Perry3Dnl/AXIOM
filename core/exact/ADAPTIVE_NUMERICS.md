@@ -22,3 +22,39 @@ Mathematical semantics determine the value; representation and execution strateg
 ## Acceptance
 
 Differential tests against independent integer and algebraic oracles, zero/sign/limb boundaries, allocation failure and lifetime tests, hosted/native parity and benchmarks split by operand size and workload. Report both wins and regressions. No speed claim without measurement. No new tracing GC or mandatory execution layer.
+
+## Exact fraction records
+
+`axiom.fractions` is a pinned module over integer arithmetic, not a change to
+`Q`, `/` or the native rational ABI. Discover the current pin with
+`python3 compiler/axc.py --interface axiom.fractions`.
+
+- `normalize(n, d)` returns `{num:I, den:N}` representing `n/d`, with
+  `den > 0` and coprime parts. Zero is always `{num:0, den:1}`.
+- `multiply(a, b, c, d)` returns the same canonical form for `(a/b)(c/d)`.
+  Both APIs fail with `!Div0` for a zero input denominator, even in a zero product.
+- The exported record type does not enforce canonical form on manually constructed
+  records. Pass their parts to these operations to get canonical results.
+
+Normalization starts with the Euclidean remainder, so it does not have to take
+an input's absolute value before reducing it. Multiplication first reduces each
+fraction and then each opposite numerator/denominator pair. This exhausts all
+four pairings: dividing out factors cannot introduce a common factor in a
+previously coprime pair. The final products therefore need no further reduction.
+For example, `4000000007/4000000009` times `-4000000009/4000000007` is `-1/1`
+without forming either large product.
+
+The API imposes no bit bound. In the current axs ARM64 and WebAssembly profiles,
+integers are signed 63-bit, and unrepresentable intermediates or results stop with
+exit 3, not rounding, wrapping or `!Div0`. Cross-cancellation avoids forming
+oversized raw products, but each individually normalized input must still fit
+for nonzero multiplication. For example, at that profile's minimum integer `m`,
+`(m/-1)(-1/2)` has a representable result but the intermediate `m/-1` does
+not fit. This module does not implement native big-integer promotion or provide
+parity evidence for other target backends.
+
+Verify with `sh tools/test/build.sh` followed by
+`tools/test/build/axiom-test compiler/tests/axiom/fractions*_test.axc` (prefix
+with `qemu-aarch64` on x86-64; pass `--wasm` for the WebAssembly profile).
+The small-value oracle checks equality by cross multiplication and coprimality
+by trial division, independently of the module's normalization algorithm.
