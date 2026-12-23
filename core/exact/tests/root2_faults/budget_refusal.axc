@@ -1,0 +1,15 @@
+# Compose after core/exact/root2.axc. Instruction-budget refusal (a bounded
+# computation runs out of steps as !Budget), then successful calls on the same
+# machine. Zero means every check passed; other digits locate the failures.
+main = >Out enc(Dec, root2_test_budget())
+
+root2_test_budget() = (
+  refused=budget({steps: 10}, () -> r2_floor_root2(100)) ? v -> 1 | !Budget -> 0;
+  # The same computation succeeds when the step budget is wide enough.
+  within=budget({steps: 1000000}, () -> r2_floor_root2(100)) ? v -> (
+    v==141 ? true -> 0 | false -> 2) | !Budget -> 2;
+  # Plain calls on the same machine still succeed after the refusal.
+  division=r2_div(7,3)==2 and r2_div(0-7,3)==0-3 ? true -> 0 | false -> 4;
+  floor_ok=r2_floor_root2(2)==2 ? true -> 0 | false -> 8;
+  ceil_ok=r2_ceil(7,0,3)==3 ? true -> 0 | false -> 16;
+  refused+within+division+floor_ok+ceil_ok)

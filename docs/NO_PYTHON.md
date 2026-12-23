@@ -68,6 +68,10 @@ runner, every build script. So the checker comes first.
 | 4g: screen observations `@s[…]` (regions, positions, flat indices, `s.w`/`s.h` inside the selection, the bounds proof that leaves out !Oob, the extent of a region) and app calls (registry app_calls: arity, integer arguments, effect, !Range) | done: 145 checker cases; 33 hand-written mutants, 0 differ; on the repository and the checker cases (490 programs) 490 same, 0 not judged, 0 differ. Not judged yet: artifact declarations with a valid digest (they need a symbolic-link test the runtime does not offer yet) | 246 |
 | swap: axcheck is the gate in `compile-checked.sh`, `axiom-test`, the tool server (`axiom_check`, `axiom_run`, `axiom_test`) and the build scripts (test runner, tool server, parity, Procrastinate); a rule it does not judge yet is refused, never accepted | done: checker cases 148/148 (3 for facts past 63 bits: axcheck switches to exact big numbers there, as Python integers are), parity 505/505 same, Procrastinate (with its modules) the same messages as axc.py, the tool server's self-check 0 failures, AXIOM tests pass. axc.py is still started for the first `axs1` (stage 2), the Python native path (A2), `--at`/`--modules`/`--interface`, the parity comparison, and the Python test runners, challenges and benchmarks (C, D) | |
 
+Group C exact/spatial checkpoint: [W-0101 check-to-replacement map](W-0101_VERIFICATION.md).
+The bounded root2 fixture has a local native bootstrap check; all seven legacy
+files remain pending full parity and CI.
+
 How to measure (no Python in either tool; `parity` starts axc.py only to compare):
 
 ```

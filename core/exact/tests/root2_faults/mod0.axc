@@ -1,0 +1,2 @@
+# Compose after core/exact/root2.axc. Modulo by zero raises !Div0.
+main = >Out enc(Dec, 1%0)
