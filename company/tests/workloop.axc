@@ -345,6 +345,25 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the PR #92 suggestion stays unspawned and the plain one is tracked", contains(file(cfg, "records/suggestions/S-0006.txt"), "item: W-0012\n") and contains(file(cfg, "records/items/W-0012.txt"), "scope: suggestion:S-0006\n") and not contains(file(cfg, "records/suggestions/S-0005.txt"), "item: ") and contains(db2.out, "Suggestion board · 0 open") and not contains(file(cfg, "records/suggestions/S-0007.txt"), "item: ") and contains(db2.out, "Show handled (7)")),
    t.is_true("the context reminds upkeep judges to pass --done=", contains(ctxx.out, "accept with --done=WHERE"))]
 
+# Objectives closest to done go first (owner 12-23 21:36): equal values, the item of the objective
+# with less open work starts first; the owner's own value is not boosted.
+objscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o1 = x(cfg, ["objective", "--by=owner", "--title=Big", "--outcome=much"]);
+  o2 = x(cfg, ["objective", "--by=owner", "--title=Small", "--outcome=little"]);
+  w1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Big one", "--intent=x", "--accept=y", "--cost=100"]);
+  w2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Big two", "--intent=x", "--accept=y", "--cost=100"]);
+  w3 = x(cfg, ["item", "--by=claude", "--objective=O-0002", "--title=Small one", "--intent=x", "--accept=y", "--cost=20"]);
+  g1 = x(cfg, ["next"]);
+  pv = x(cfg, ["priority", "W-0001", "--by=owner", "--level=60"]);
+  g2 = x(cfg, ["next"]);
+  db = x(cfg, ["dashboard"]);
+  [ok("a second item", w2, "W-0002\n"), ok("an item in the small objective", w3, "W-0003\n"),
+   t.is_true("the objective with less work left goes first", contains(g1.out, "eligible: W-0003\neligible: W-0001\neligible: W-0002\n")),
+   ok("the owner sets a value", pv, "W-0001 priority 60\n"),
+   t.is_true("the owner's 60 stays below the small objective's 50 plus 20", contains(g2.out, "eligible: W-0003\neligible: W-0001\neligible: W-0002\n")),
+   t.is_true("the dashboard explains the boost", contains(db.out, "Priority 70 (50 + 20 because its objective is close to done)"))]
+
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
 judgescenario(cfg:Cfg) : Seq[t.Check] =
@@ -624,6 +643,10 @@ main =
   jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
   jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
   need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
+  ocfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-objleft"};
+  oclean = sh(["rm", "-rf", "--", ocfg.root]);
+  ocopy = sh(["cp", "-r", "--", ocfg.src, ocfg.root]);
+  owipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ocfg.root]);
   scfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-score"};
   sclean = sh(["rm", "-rf", "--", scfg.root]);
   scopy = sh(["cp", "-r", "--", scfg.src, scfg.root]);
@@ -641,6 +664,6 @@ main =
   hcopy = sh(["cp", "-r", "--", hcfg.src, hcfg.root]);
   hwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", hcfg.root]);
   need hclean.exit == 0 and hcopy.exit == 0 and hwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
 
 
