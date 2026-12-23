@@ -40,15 +40,23 @@ export num(n:I) : Seq[N] = tb(enc(Dec, n))
 
 # ============================================================== records
 # A record: every "key: value" line, in order. Blank lines and lines starting with # are notes.
+# One pass over each line that stops early (12-23: parsing every record was 6 of the 8 seconds of
+# each exco start, so every worker waited minutes for the records lock): the same fields as before.
 export parse(bs:Seq[N]) : Seq[Field] =
-  [fieldof(l) | l <- cut(bs, 10), isfield(l)]
-isfield(l:Seq[N]) : B =
-  t = trim(l);
-  len(t) > 0 and at(t, 0) != 35 and findat(t, 58, 0) < len(t)
-fieldof(l:Seq[N]) : Field =
-  t = trim(l);
-  p = findat(t, 58, 0);
-  {k: trim(slice(t, 0, p)), v: trim(slice(t, (p + 1 <= len(t) ? true -> p + 1 | false -> len(t)), len(t)))}
+  [f | l <- cut(bs, 10), f <- linefield(l)]
+# n counts the bytes left to look at (the measure that ends each recursion).
+skipf(bs:Seq[N], i:N, n:N) : N = n ? 0 -> i | m -> (isws(at(bs, i)) ? true -> skipf(bs, i + 1, m - 1) | false -> i)
+skipb(bs:Seq[N], lo:N, n:N) : N = n ? 0 -> lo | m -> (isws(at(bs, lo + (m - 1))) ? true -> skipb(bs, lo, m - 1) | false -> lo + m)
+colonat(bs:Seq[N], i:N, n:N) : N = n ? 0 -> i | m -> (at(bs, i) == 58 ? true -> i | false -> colonat(bs, i + 1, m - 1))
+linefield(l:Seq[N]) : Seq[Field] =
+  a = skipf(l, 0, len(l));
+  e = skipb(l, 0, len(l));
+  a >= e or at(l, a) == 35 ? true -> [] | false ->
+  (t = slice(l, a, e);
+   p = colonat(t, 0, len(t));
+   p >= len(t) ? true -> [] | false ->
+   (rest = slice(t, p + 1, len(t));
+    [{k: slice(t, 0, skipb(t, 0, p)), v: slice(rest, skipf(rest, 0, len(rest)), len(rest))}]))
 export render(fs:Seq[Field]) : Seq[N] = [c | f <- fs, c <- f.k ++ tb(": ") ++ f.v ++ [10]]
 # The first value of key, or nothing.
 export get(fs:Seq[Field], key:Text) : Seq[N] =
