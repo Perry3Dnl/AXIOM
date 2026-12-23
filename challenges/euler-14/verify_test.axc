@@ -2,6 +2,7 @@ t => axiom.test#fffa9012b3381fdb >Out
 # Native independent verification for Project Euler 14.
 # The solver copy keeps e14walk/e14table as in solver.axc; axs1 refuses a named grow callback
 # value (S-0041), so the callback is passed as the equivalent lambda.
+# The oracle walks every start directly to 1, without any table, and the two are compared.
 e14next(x:N) = even(x) ? true -> x // 2 | false -> 3 * x + 1
 e14walk(ls:Seq[N], n:N) =
   s = until(s -> s.x < n, s -> {x: e14next(s.x), k: s.k + 1}, {x: n, k: 0}, 1000);
@@ -10,9 +11,6 @@ e14entry(ls:Seq[N]) =
   n = len(ls);
   n <= 1 ? true -> n | false -> e14walk(ls, n)
 e14table(n:N) = grow(ls -> len(ls) > n, ls -> e14entry(ls), [] : Seq[N], n + 1)
-e14best(n:N) =
-  t0 = e14table(n);
-  fold({start: 1, terms: 1}, 1..n, (b, i) -> t0[i] > b.terms ? true -> {start: i, terms: t0[i]} | false -> b)
 # Independent oracle: every start walks all the way to 1 with no memo or shared helper.
 o14steps(x:N) =
   x <= 1 ? true -> x | false ->
@@ -20,13 +18,33 @@ o14steps(x:N) =
           s -> {x: (even(s.x) ? true -> s.x // 2 | false -> 3 * s.x + 1), k: s.k + 1},
           {x: x, k: 0}, 1000).k + 1
 o14table(n:N) = grow(ts -> len(ts) > n, ts -> o14steps(len(ts)), [] : Seq[N], n + 1)
-o14best(n:N) =
-  t0 = o14table(n);
-  fold({start: 1, terms: 1}, 1..n, (b, i) -> t0[i] > b.terms ? true -> {start: i, terms: t0[i]} | false -> b)
+# Best start 1 <= i <= n (smallest on a tie) and its chain length from a table indexed 0..n.
+e14bestof(tb:Seq[N], n:N) =
+  fold({start: 1, terms: 1}, 1..n,
+       (b, i) -> tb[i] > b.terms ? true -> {start: i, terms: tb[i]} | false -> b)
+e14best(n:N) = e14bestof(e14table(n), n)
+o14best(n:N) = e14bestof(o14table(n), n)
 main = t.report("euler14", [
+  t.eq_int("table entry 0 is 0", e14table(10)[0], 0),
+  t.eq_int("table entry 1 is 1", e14table(10)[1], 1),
   t.eq_int("chain 13 has 10 terms", e14table(13)[13], 10),
   t.eq_int("best below 13 has 20 terms", e14best(12).terms, 20),
+  t.eq_ints("known chain lengths (direct walk)", [o14steps(i) | i <- [13, 27, 97, 871, 6171, 77031]],
+            [10, 112, 119, 179, 262, 351]),
+  t.eq_ints("known chain lengths (memo table)",
+            [e14table(6171)[i] | i <- [13, 27, 97, 871, 6171]],
+            [10, 112, 119, 179, 262]),
   t.eq_ints("table 0..30 matches plain-walk oracle", e14table(30), o14table(30)),
+  t.eq_ints("table 0..1000 matches direct walk oracle", e14table(1000), o14table(1000)),
   t.eq_ints("table 0..2000 matches plain-walk oracle", e14table(2000), o14table(2000)),
+  t.eq_ints("table 0..10000 matches direct walk oracle", e14table(10000), o14table(10000)),
+  t.eq_int("best start below 1000 (table)", e14best(1000).start, 871),
+  t.eq_int("best terms below 1000 (table)", e14best(1000).terms, 179),
+  t.eq_int("best start below 1000 (oracle)", o14best(1000).start, 871),
+  t.eq_int("best terms below 1000 (oracle)", o14best(1000).terms, 179),
   t.eq_int("best start below 2000 matches oracle", e14best(2000).start, o14best(2000).start),
-  t.eq_int("best terms below 2000 match oracle", e14best(2000).terms, o14best(2000).terms)])
+  t.eq_int("best terms below 2000 match oracle", e14best(2000).terms, o14best(2000).terms),
+  t.eq_int("best start below 10000 matches oracle", e14best(10000).start, o14best(10000).start),
+  t.eq_int("best terms below 10000 matches oracle", e14best(10000).terms, o14best(10000).terms),
+  t.eq_int("best start below 10000 is 6171 (table)", e14best(10000).start, 6171),
+  t.eq_int("best terms below 10000 is 262 (table)", e14best(10000).terms, 262)])
