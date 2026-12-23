@@ -111,6 +111,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
    t.is_true("dashboard counts models separately", contains(active_db.out, "gpt-test</span><strong>1</strong>") and contains(active_db.out, "Model not reported</span><strong>1</strong>")),
    t.is_true("the chart has a management line and the 24-hour split", contains(active_db.out, "class=\"line-mgmt\"") and contains(active_db.out, "Last 24 hours: management ")),
+   t.is_true("each objective shows its cost so far and an estimated total", contains(db.out, "Cost so far $") and contains(db.out, "estimated total $")),
    t.is_true("the backlog chart has a blocked line and card", contains(db.out, "class=\"line-blocked\"") and contains(db.out, "Blocked (of open)")),
    t.is_true("the activity chart shows shares of real work, with the counts in the legend", contains(db.out, "Activity: share of real work") and contains(db.out, "act-key act-real") and contains(db.out, "Real sessions that finished their task: ") and contains(db.out, "items verified") and contains(db.out, "new work items")),
    t.is_true("open objective offers a scoped work item form", contains(active_db.out, "Create work item") and contains(active_db.out, "name=\"cmd\" value=\"item\"") and contains(active_db.out, "Maximum session cost (cents)")),
