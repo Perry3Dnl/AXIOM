@@ -16,7 +16,7 @@
 # Identity (--by) is what the caller states: this is a convention until the company service
 # authenticates workers (design section 8). The records and their history show who did what.
 
-c => exonoms.company#639b717bf8428de9
+c => exonoms.company#a1280304518f7ae7
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -176,10 +176,11 @@ cmd_objective(cfg:Cfg) =
 smaller(cfg:Cfg) : B =
   p = one(cfg, "part-of");
   startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
-# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
+# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..] [--requires=]...
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
+  reqs = [c.oneline(x) | x <- opt(cfg, "requires")];
   why = reasons([needby(cfg), chk(startsw(o, tb("O-")) and exists(cfg, o), "--objective= must name an existing objective (O-NNNN)"),
                  chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
@@ -190,6 +191,7 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+                 chk(len([r | r <- reqs, not c.okreq(r)]) == 0, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
                  chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -199,6 +201,7 @@ cmd_item(cfg:Cfg) =
           {k: tb("cost"), v: (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 1)) | false -> c.num(learned(state(cfg), cfg.now)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
+         [{k: tb("requires"), v: r} | r <- reqs] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
@@ -1105,7 +1108,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++

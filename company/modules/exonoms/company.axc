@@ -115,6 +115,40 @@ export itemstate(item:Seq[Field], verified:Seq[Seq[N]], active:N) : Seq[N] =
 export workable(state:Seq[N]) : B = state == tb("ready") or state == tb("in_progress") or state == tb("awaiting_verification")
 export open(state:Seq[N]) : B = not (state == tb("verified") or state == tb("withdrawn"))
 
+# ============================================================== required inputs
+# Structured inputs a work item needs before a worker starts (W-0307, S-0002), one "requires:" line
+# each: source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME, environment:NAME.
+rqnamech(c:N) : B = isdigit(c) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 95 or c == 46
+rqhex(c:N) : B = isdigit(c) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+# A name: letters, digits, "-", "_" and ".", at most 64 bytes.
+export okreqname(bs:Seq[N]) : B =
+  len(bs) > 0 and len(bs) <= 64 and len([c | c <- bs, not rqnamech(c)]) == 0
+# A repository name: one or more names separated by "/".
+rqrepo(bs:Seq[N]) : B = len(bs) > 0 and len([p | p <- cut(bs, 47), not okreqname(p)]) == 0
+# Hex digits between lo and hi bytes long.
+rqhexn(bs:Seq[N], lo:N, hi:N) : B = len(bs) >= lo and len(bs) <= hi and len([c | c <- bs, not rqhex(c)]) == 0
+# A contribution id "C-NNNN": "C-" and at least four digits.
+export okreqcid(bs:Seq[N]) : B =
+  startsw(bs, tb("C-")) and len(bs) >= 6 and len([c | c <- slice(bs, 2, len(bs)), not isdigit(c)]) == 0
+# A relative path: not absolute, no empty, "." or ".." part, and only name bytes and "/".
+export okreqpath(bs:Seq[N]) : B =
+  len(bs) > 0 and at(bs, 0) != 47 and
+  len([p | p <- cut(bs, 47), len(p) < 1 or p == tb(".") or p == tb("..")]) == 0 and
+  len([c | c <- bs, not (rqnamech(c) or c == 47)]) == 0
+rqpart(ps:Seq[Seq[N]], i:N) : Seq[N] = i < len(ps) ? true -> ps[i] | false -> []
+# The kind ("source", "artifact", "path", "context" or "environment") of a valid requires value, or empty.
+export reqkind(bs:Seq[N]) : Seq[N] = okreq(bs) ? true -> rqpart(cut(bs, 58), 0) | false -> []
+# The environment name of a valid "environment:NAME" requires value, or empty (host routing, W-0390).
+export reqenv(bs:Seq[N]) : Seq[N] = reqkind(bs) == tb("environment") ? true -> rqpart(cut(bs, 58), 1) | false -> []
+# A complete requires value is well formed: one of the five forms, every field non-empty and valid.
+export okreq(bs:Seq[N]) : B =
+  ps = cut(bs, 58); k = rqpart(ps, 0); a = rqpart(ps, 1); b = rqpart(ps, 2);
+  k == tb("source") ? true -> len(ps) == 3 and rqrepo(a) and rqhexn(b, 7, 40) | false ->
+  (k == tb("artifact") ? true -> len(ps) == 3 and okreqcid(a) and rqhexn(b, 64, 64) | false ->
+  (k == tb("path") ? true -> len(ps) == 2 and okreqpath(a) | false ->
+  (k == tb("context") ? true -> len(ps) == 2 and okreqname(a) | false ->
+  (k == tb("environment") ? true -> len(ps) == 2 and okreqname(a) | false -> false))))
+
 # Acceptance evidence: a completion names each acceptance condition by its number ("2: test log ...").
 # The condition numbers 1..n that no evidence line names.
 export missing(n:N, evidence:Seq[Seq[N]]) : Seq[N] =
