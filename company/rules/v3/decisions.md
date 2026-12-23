@@ -5,8 +5,7 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
 
 1. **Boundaries.** The company works on AXIOM (EXONOMS) and its website first. Other EXONOMS
    projects come later, by a new objective from the owner.
-2. **Caps.** Owner approved resource-aware concurrent workers and a manual check on 2026-12-21. `max_workers: 0` permits automatic capacity within measured host CPU/RAM, budget and provider limits; a positive owner-set ceiling further constrains concurrency. The manual check obeys the same launch gate. One work item may cost
-   at most 1000 budget units (`item_cap`); larger work is split into several items. The budget is
+2. **Caps.** Owner approved resource-aware concurrent workers and a manual check on 2026-12-21. `max_workers: 0` permits automatic capacity within measured host CPU/RAM, budget and provider limits; a positive owner-set ceiling further constrains concurrency. The manual check obeys the same launch gate. One work item may cost at most 1000 budget units (`item_cap`); larger work is split into several items. The budget is
    counted in USD cents, the unit the model providers bill in. The owner sets the budget left; a
    hard spending limit is also set at each provider, outside the company.
 3. **Retention.** Records and their history are kept for good: every change is a git commit on the
