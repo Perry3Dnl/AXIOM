@@ -141,3 +141,13 @@ Everything a test checks is AXIOM, but these pieces are not AXIOM yet:
 
 ## Native scalar checks (transitional)
 `make -C tools/check native` reads `tools/check/native-manifest.txt`. Each entry composes actual production AXIOM source with an AXIOM `native_test()` entry returning zero on success or a diagnostic code on failure. The temporary Python adapter only compiles and executes emitted ARM64 instructions via the existing Unicorn harness and reports status. No mathematical oracle resides in the adapter. This is not yet a native implementation of `run_program`; native result collection is still transitional. Existing independent Python reference tests remain active until equivalent AXIOM coverage is verified. Do not extend the interpreted execution backend.
+
+## Challenge verifiers written in AXIOM
+
+`axiom-test --timeout=60` runs each challenge's `verify_test.axc` as a separate invocation, for
+example `challenges/euler-78/verify_test.axc` and `challenges/euler-14/verify_test.axc`. Build oracle
+state with `grow`/`scan` so each row is replaced or appended in place: a fold-over-sequences oracle
+(carrying the growing sequence in a `fold` state or rebuilding the sequence at each fold step) copies
+the list every step and is too slow for n=2000 challenge oracles under the 60 s CI timeout. The
+euler-78 coin-change oracle (one `grow` per coin row) and the euler-14 plain-walk oracle (one `grow`
+per start) both reach n=2000 in a few seconds.
