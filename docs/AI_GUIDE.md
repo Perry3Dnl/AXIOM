@@ -82,6 +82,10 @@ comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
 - Indexes and counts must be N: `xs[i]` needs `i : N` and fails `!Oob` when `i >= len(xs)`.
 - Text: `++` joins, `len(t)` counts characters, `t == u` compares, `enc(Dec, n)` writes a number,
   `dec(Dec, t)` reads one (fails `!Parse`), `enc(BoolText, b)` writes a Boolean.
+- Bytes become Text with `dec(Utf8, bs)`; Text becomes Bytes (`Seq[U8]`) with `enc(Utf8, t)`.
+  A byte list is `Seq[N]`, so narrow it to U8 first. `txt`, `tb` and `chcode` are not
+  capabilities: they are local helpers of `tools/mcp/axiom_mcp.axc` (`tb(t) = enc(Utf8, t)`,
+  `txt(bs) = dec(Utf8, u8s(bs))`), so write `dec(Utf8, ...)` and `enc(Utf8, ...)` yourself.
 
 ## 5. Lists and loops
 
@@ -181,6 +185,7 @@ To check an `axs` row, run its test:
 | `'sum' defined twice` | do not redefine a built-in or prelude name (`sum`, `mean`, `split`, `join`) |
 | `'f' names a capability` | a local name may not equal a definition name: rename the local |
 | `enc(Dec, …) does not accept B` | `enc(BoolText, b)` |
+| `unknown capability 'txt'` (or `'tb'`, `'chcode'`) | not builtins: bytes to Text is `dec(Utf8, ...)`; those names are local helpers of `tools/mcp/axiom_mcp.axc` |
 | `unexpected character "'"` | text uses double quotes; `'a'` is one character |
 | `expected ')', found '.'` | no decimals: `7/2` |
 | warning `rebuilds the indexed capability even(n)` | write `even(n)` / `not even(n)` |
@@ -212,3 +217,4 @@ Each file in [ai/examples](ai/examples) ends with its expected output (`#> line`
 | 12_module | a pinned module header |
 | 13_export | an exported contract |
 | 14_files | `>File` and `@File` |
+| 15_bytes_text | `enc(Utf8, ...)` and `dec(Utf8, ...)` for Bytes and Text |
