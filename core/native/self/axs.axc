@@ -562,6 +562,7 @@ split(t, c) =
   cuts = [i | i <- 0..len(t) - 1, t[i] == c];
   [slice(t, j == 0 ? true -> 0 | false -> cuts[j - 1] + 1, j == len(cuts) ? true -> len(t) | false -> cuts[j]) | j <- 0..len(cuts)]
 even(n) = n % 2 == 0
+join(xs, sep) = r = fold({out: \"\", first: true}, xs, (s, x) -> s.first ? true -> {out: x, first: false} | false -> {out: s.out ++ sep ++ x, first: false}); r.out
 rt_u8enc1(c) =
   c < 128 ? true -> [c] | false ->
   (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->

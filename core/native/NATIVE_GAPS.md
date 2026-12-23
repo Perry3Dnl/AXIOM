@@ -111,8 +111,11 @@ cases are now correct. Rationals in the Android library mode are rejected at com
 1. **Values passed between functions that the facts cannot type** (about 6): a list or record
    from `main` ("a structured parameter no native caller passes"), list equality, a parameter or
    result that is sometimes a list and sometimes a number.
-2. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
-   folding over the characters of a text; text bytes are not reclaimed yet.
+2. **More text forms and `split`**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`;
+   `split(t, c)` on Text is still an open gap (W-0146 left it and this slice did not touch it);
+   text bytes are not reclaimed yet. Text indexing, slicing and folding already work on base
+   axs1 (`compiler/tests/axiom/text_index_test.axc`, 7 checks), and `join(xs, sep)` works in
+   the axs prelude (`compiler/tests/axiom/join_test.axc`, 6 checks).
 3. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
    mailboxes and the other platform services. Measured 2026-12-22 for the axs path (W-0168):
    `@File` and `>File` are native there; `tools/test/tests/registry_file_test.axc` reads the
