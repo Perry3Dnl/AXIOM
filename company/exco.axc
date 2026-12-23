@@ -25,6 +25,65 @@ endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), l
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
 within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+lc(bs:Seq[N]) : Seq[N] = [(ch >= 65 and ch <= 90 ? true -> ch + 32 | false -> ch) | ch <- bs]
+# Suggestion S-0055: a Python-removal item names the AXIOM effects each replacement needs before a
+# worker starts. It is one when a .py file is named by --title=, --intent=, --accept= or --scope=,
+# when the title or intent mentions Python and a removal step, or when it is a part (--part-of= or
+# a recovery-part:W-NNNN:n scope) of such an item. A part that gives no --effects= inherits its
+# parent's effect lines.
+alnum(ch:N) : B = (ch >= 48 and ch <= 57) or (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122)
+leadpath(ch:N) : B = alnum(ch) or ch == 47 or ch == 95 or ch == 45 or ch == 46
+firstpath(w:Seq[N]) : N = ks = [j | j <- 0..len(w) - 1, leadpath(w[j])]; len(ks) < 1 ? true -> 0 | false -> ks[0]
+pypos(w:Seq[N]) : Seq[N] = [i | i <- 0..len(w) - 1, i + 3 <= len(w), slice(w, i, i + 3) == tb(".py") and (i + 3 >= len(w) or not alnum(w[i + 3]))]
+pathword(w:Seq[N]) : Seq[Seq[N]] = [slice(w, firstpath(w), i + 3) | i <- pypos(w)]
+pywords(bs:Seq[N]) : Seq[Seq[N]] = [p | w <- c.words(bs), p <- pathword(w)]
+wordkey(w:Seq[N]) : Seq[N] = ks = [j | j <- 0..len(w) - 1, alnum(w[j])]; len(ks) < 1 ? true -> w | false -> slice(w, ks[0], len(w))
+remword(w:Seq[N]) : B = lw = lc(wordkey(w));
+  startsw(lw, tb("remov")) or startsw(lw, tb("delet")) or startsw(lw, tb("retir")) or startsw(lw, tb("port")) or startsw(lw, tb("migrat")) or
+  startsw(lw, tb("eliminat")) or startsw(lw, tb("drop")) or startsw(lw, tb("replac")) or startsw(lw, tb("rewrit")) or
+  startsw(lw, tb("conver")) or startsw(lw, tb("strip")) or startsw(lw, tb("cut")) or lw == tb("out") or lw == tb("no")
+removaltext(bs:Seq[N]) : B = len([w | w <- c.words(bs), remword(w)]) > 0
+pad1(v:Seq[N]) : Seq[N] = v ++ [32]
+alltext(fs:Seq[c.Field]) : Seq[N] =
+  c.get(fs, "title") ++ [32] ++ c.get(fs, "intent") ++ [32] ++
+  [x | v <- c.getall(fs, "scope"), x <- pad1(v)] ++
+  [x | v <- c.getall(fs, "accept"), x <- pad1(v)]
+cfgtext(cfg:Cfg) : Seq[N] =
+  one(cfg, "title") ++ [32] ++ one(cfg, "intent") ++ [32] ++
+  [x | v <- opt(cfg, "scope"), x <- pad1(v)] ++
+  [x | v <- opt(cfg, "accept"), x <- pad1(v)]
+isremoval(fs:Seq[c.Field]) : B =
+  len(pywords(alltext(fs))) > 0 or
+  (within(lc(alltext(fs)), tb("python")) and (removaltext(c.get(fs, "title")) or removaltext(c.get(fs, "intent"))))
+cfgremoval(cfg:Cfg) : B =
+  len(pywords(cfgtext(cfg))) > 0 or
+  (within(lc(cfgtext(cfg)), tb("python")) and (removaltext(one(cfg, "title")) or removaltext(one(cfg, "intent"))))
+refid(w:Seq[N]) : Seq[N] =
+  rest = slice(w, 14, len(w));
+  ps = [i | i <- 0..len(rest) - 1, rest[i] == 58];
+  len(ps) < 1 ? true -> rest | false -> slice(rest, 0, ps[0])
+partref(cfg:Cfg) : Seq[N] =
+  p = one(cfg, "part-of");
+  len(p) > 0 ? true -> p | false ->
+  (ws = [w | s <- opt(cfg, "scope"), w <- c.words(s), startsw(w, tb("recovery-part:"))];
+   len(ws) < 1 ? true -> tb("") | false -> refid(ws[0]))
+parentrec(cfg:Cfg) : Seq[c.Field] =
+  p = partref(cfg);
+  p != tb("") and startsw(p, tb("W-")) and exists(cfg, p) ? true -> load(cfg, p) | false -> []
+parentfx(cfg:Cfg) : Seq[Seq[N]] = c.getall(parentrec(cfg), "effects")
+pyremoval(cfg:Cfg) : B = cfgremoval(cfg) or isremoval(parentrec(cfg))
+effectlines(cfg:Cfg) : Seq[Seq[N]] = [c.oneline(x) | x <- opt(cfg, "effects")]
+fxlines(cfg:Cfg) : Seq[Seq[N]] = own = effectlines(cfg); len(own) > 0 ? true -> own | false -> parentfx(cfg)
+colon(e:Seq[N]) : N = ps = [i | i <- 0..len(e) - 1, e[i] == 58]; len(ps) < 1 ? true -> len(e) | false -> ps[0]
+effectok(e:Seq[N]) : B = p = colon(e); p < len(e) and p > 0 and len(c.trim(slice(e, 0, p))) > 0 and len(c.trim(slice(e, p + 1, len(e)))) > 0
+ekey(e:Seq[N]) : Seq[N] = c.trim(slice(e, 0, colon(e)))
+keymatch(k:Seq[N], f:Seq[N]) : B = k == f or (endsw(k, tb("/")) and startsw(f, k))
+covered(f:Seq[N], effs:Seq[Seq[N]]) : B = len([e | e <- effs, keymatch(ekey(e), f)]) > 0
+uncovered(cfg:Cfg) : Seq[Seq[N]] = [f | f <- pywords(cfgtext(cfg)), not covered(f, fxlines(cfg))]
+missinge(cfg:Cfg) : Seq[N] = ms = uncovered(cfg); len(ms) > 0 ? true -> ms[0] | false -> tb("")
+effectneed() = "a Python-removal item needs --effects= lines, one per file or group naming the AXIOM effects the replacement needs (for example @File/>File plus run_process, @Net/dhmp_open, FFI/UDP, RND, JSON, Windows @Proc), taken from docs/AI_GUIDE.md, core/native/NATIVE_GAPS.md and docs/PROCESSES.md"
+effectform() = "every --effects= line is 'FILE_OR_GROUP: AXIOM effects the replacement needs' (e.g. compiler/axc.py: @File/>File, run_process)"
+effectmissing(cfg:Cfg) = "--effects= does not name Python file " ++ txt(missinge(cfg)) ++ ": give one line per file or group naming the AXIOM effects the replacement needs"
 
 # ============================================================== arguments
 Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
@@ -165,9 +224,16 @@ smaller(cfg:Cfg) : B =
   p = one(cfg, "part-of");
   startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
 # item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
+#   [--effects='FILE_OR_GROUP: AXIOM effects the replacement needs']...
+# A Python-removal item (title, intent, accept or scope names .py, or title/intent says Python and a
+# removal step, or a part of such an item) must give --effects= lines naming the AXIOM effects the
+# replacement needs, one per file or group; every .py file it names must be covered by one key
+# (exact path, or a directory key ending in /); a part inherits its parent's effect lines
+# (suggestion S-0055).
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
+  effs = fxlines(cfg);
   why = reasons([needby(cfg), chk(startsw(o, tb("O-")) and exists(cfg, o), "--objective= must name an existing objective (O-NNNN)"),
                  chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
@@ -178,6 +244,9 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+                 chk(not pyremoval(cfg) or len(effs) > 0, effectneed()),
+                 chk(len([e | e <- effs, not effectok(e)]) == 0, effectform()),
+                 chk(not pyremoval(cfg) or len(effs) == 0 or len([e | e <- effs, not effectok(e)]) > 0 or len(uncovered(cfg)) == 0, effectmissing(cfg)),
                  chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -187,6 +256,7 @@ cmd_item(cfg:Cfg) =
           {k: tb("cost"), v: (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 1)) | false -> c.num(learned(state(cfg), cfg.now)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
+         [{k: tb("effects"), v: e} | e <- effs] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
@@ -206,6 +276,7 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
+  [x | e <- c.getall(i, "effects"), x <- tb("\n    effects: ") ++ e] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
   [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
   [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
@@ -1090,7 +1161,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--effects='FILE_OR_GROUP: AXIOM effects'] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
