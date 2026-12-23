@@ -483,9 +483,14 @@ cmd_tidy(cfg:Cfg) =
 # A recurring task is ordinary work any model may pick up, never a role. One copy is open at a time.
 # When the latest copy is verified, the task comes back after recur_every attempts (contributions
 # started) on other items since that copy's last contribution, and, with recur_minutes, no sooner than
-# that many minutes after the copy was created (nothing happened: no copy). Withdrawing the latest
+# that many minutes after the copy was written (nothing happened: no copy). Withdrawing the latest
 # copy ends it.
 cnum(k:Seq[c.Field]) : N = id = c.get(k, "id"); c.digits(slice(id, 2, len(id)))
+# When a copy was written: the end of the session that completed it, else when it was made (12-23: an
+# update written three hours late was followed by the next one at once, "due" at a time long past).
+written(st:St, i:Seq[c.Field]) : Seq[N] =
+  ends = [c.get(k, "ended") | k <- st.cons, c.get(k, "id") == c.get(i, "verified_by"), len(c.get(k, "ended")) > 0];
+  len(ends) < 1 ? true -> c.get(i, "created") | false -> ends[0]
 recurring(st:St) : Seq[Seq[N]] = [c.get(i, "id") | i <- st.items, c.get(i, "recurs") == c.get(i, "id"), len(c.get(i, "recur_every")) > 0]
 again(cfg:Cfg, st:St, root:Seq[N]) : Seq[Seq[N]] =
   chain = [i | i <- st.items, c.get(i, "recurs") == root];
@@ -497,7 +502,7 @@ again(cfg:Cfg, st:St, root:Seq[N]) : Seq[Seq[N]] =
   every = c.digits(c.get(last, "recur_every"));
   objopen = c.get(load(cfg, c.get(last, "objective")), "state") == tb("open");
   wait = c.digits(c.get(last, "recur_minutes"));
-  due = wait == 0 or c.minutes(cfg.now) - c.minutes(c.get(last, "created")) >= wait;
+  due = wait == 0 or c.minutes(cfg.now) - c.minutes(written(st, last)) >= wait;
   istate(st, last) == tb("verified") and objopen and others >= every and due ?
     true -> (id = newid(cfg, items());
              save(cfg, [{k: tb("id"), v: id}] ++ [f | f <- last, f.k != tb("id"), f.k != tb("state"), f.k != tb("created"), f.k != tb("by"),
@@ -1052,7 +1057,7 @@ nextreport(st:St, root:Seq[N]) : Seq[N] =
   chain = [i | i <- st.items, c.get(i, "recurs") == root];
   last = fold(chain[0], chain, (a, i) -> cnum(i) > cnum(a) ? true -> i | false -> a);
   wait = c.digits(c.get(last, "recur_minutes"));
-  made = c.get(last, "created");
+  made = (istate(st, last) == tb("verified") ? true -> written(st, last) | false -> c.get(last, "created"));
   istate(st, last) == tb("verified") ?
     true -> el("p", "next-report", ht("Next update: due at <time datetime=\"") ++ esc(made) ++ ht("\" data-add=\"") ++ c.num(wait) ++ ht("\">") ++ c.num(wait) ++ ht(" minutes after ") ++ esc(made) ++ ht(" UTC</time>, when something happened in the company."))
   | false -> el("p", "next-report pending", ht("Next update (") ++ esc(c.get(last, "id")) ++ ht(", ") ++ esc(istate(st, last)) ++ ht(") was due at <time datetime=\"") ++ esc(made) ++ ht("\">") ++ esc(made) ++ ht(" UTC</time> and is not written yet."))
