@@ -16,7 +16,7 @@
 # Identity (--by) is what the caller states: this is a convention until the company service
 # authenticates workers (design section 8). The records and their history show who did what.
 
-c => exonoms.company#a167e01056aaf6b7
+c => exonoms.company#ddc54318ba5b95c0
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -101,24 +101,57 @@ record(cfg:Cfg, what:Seq[N], id:Seq[N], note:Seq[N]) =
 # ============================================================== the company's state
 # The verified ids and the active sessions are worked out once per load (owner 12-22: with hundreds of
 # records, working them out again for every item made the dashboard and context take minutes).
-St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]]}
+St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]], pos:Seq[N], vt:Seq[N], actb:Seq[Seq[Seq[c.Field]]], citems:Seq[Seq[Seq[c.Field]]], misc:Seq[Seq[c.Field]], partb:Seq[Seq[Seq[N]]], sts:Seq[Seq[N]]}
+# The per-load tables are built once here, while the records are parsed: work item numbers are dense
+# (W-0001, W-0002, ...), so a canonical id maps to its list position, its verified mark, its active
+# contributions, its contributions in load order and its parts with one read. Records whose id is
+# not a canonical "W-NNNN" fall back to the old scan everywhere below.
 state(cfg:Cfg) : St =
   its = loadall(cfg, items());
   cs = loadall(cfg, contribs());
-  {items: its, cons: cs, ctl: control(cfg), ver: [c.get(i, "id") | i <- its, c.get(i, "state") == tb("verified")], act: [k | k <- cs, c.get(k, "state") == tb("active")]}
+  ver = [c.get(i, "id") | i <- its, c.get(i, "state") == tb("verified")];
+  act = [k | k <- cs, c.get(k, "state") == tb("active")];
+  mx = fold(0, [c.wnum(c.get(i, "id")) | i <- its] ++ [c.wnum(c.get(k, "item")) | k <- cs], (m, v) -> v > m ? true -> v | false -> m);
+  pos = scatter([0 | j <- 0..mx], [j | j <- 0..len(its) - 1], (t, j) -> (w = c.wnum(c.get(its[j], "id")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, j) -> j + 1);
+  vt = scatter([0 | j <- 0..mx], ver, (t, v) -> (w = c.wnum(v); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (a, v) -> 1);
+  actb = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[c.Field]]]), act, (t, k) -> (w = c.wnum(c.get(k, "item")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, k) -> v ++ [k]);
+  citems = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[c.Field]]]), cs, (t, k) -> (w = c.wnum(c.get(k, "item")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, k) -> v ++ [k]);
+  misc = [k | k <- cs, c.wnum(c.get(k, "item")) == 0];
+  partb = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[N]]]), [j | j <- 0..len(its) - 1, c.get(its[j], "state") != tb("withdrawn")], (t, j) -> (w = c.wnum(c.get(its[j], "part_of")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, j) -> v ++ [c.get(its[j], "id")]);
+  st0 = {items: its, cons: cs, ctl: control(cfg), ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: []};
+  {items: its, cons: cs, ctl: st0.ctl, ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: [istate(st0, i) | i <- its]}
 active(st:St) : Seq[Seq[c.Field]] = st.act
-activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] = [k | k <- active(st), c.get(k, "item") == id]
+# The 1-based list position of a canonical work item id in st.items, -1 when it is not in the list.
+idpos(st:St, id:Seq[N]) : I =
+  w = c.wnum(id);
+  (w > 0 and w < len(st.pos) and st.pos[w] > 0) ? true -> st.pos[w] - 1 | false -> 0 - 1
+isvid(st:St, id:Seq[N]) : B =
+  w = c.wnum(id);
+  (w > 0 and w < len(st.vt)) ? true -> st.vt[w] > 0 | false -> member(st.ver, id)
+consown(st:St, id:Seq[N]) : Seq[Seq[c.Field]] =
+  w = c.wnum(id);
+  (w > 0 and w < len(st.citems)) ? true -> (len(st.misc) == 0 ? true -> st.citems[w] | false -> st.citems[w] ++ [k | k <- st.misc, c.get(k, "item") == id]) | false -> [k | k <- st.cons, c.get(k, "item") == id]
+activeon(st:St, id:Seq[N]) : Seq[Seq[c.Field]] =
+  w = c.wnum(id);
+  (w > 0 and w < len(st.actb)) ? true -> (len(st.misc) == 0 ? true -> st.actb[w] | false -> st.actb[w] ++ [k | k <- st.misc, c.get(k, "item") == id, c.get(k, "state") == tb("active")]) | false -> [k | k <- active(st), c.get(k, "item") == id]
 verifiedids(st:St) : Seq[Seq[N]] = st.ver
 # A work item split into parts (items made with --part-of=) waits for its parts like for its
 # dependencies: it becomes ready again, for the integration that is left, once every part that was
 # not withdrawn is verified.
-parts(st:St, id:Seq[N]) : Seq[Seq[N]] = [c.get(p, "id") | p <- st.items, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
+parts(st:St, id:Seq[N]) : Seq[Seq[N]] =
+  w = c.wnum(id);
+  (w > 0 and w < len(st.partb)) ? true -> st.partb[w] | false -> [c.get(p, "id") | p <- st.items, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
 # The computed state also depends on the intent: a stated precondition that the record does not
 # resolve (no depends on an enabling item, no precondition_met evidence, not blocked) is not ready
 # work, so `exco next` never offers it and `exco start` refuses it until a worker records what
 # satisfies it with `exco depend` or `exco precondition --met=`.
+# The state of an item: precomputed per item in state(cfg) for the loaded records; anything else
+# (a modified record, a non canonical id) computes it from the indexes the same way.
 istate(st:St, i:Seq[c.Field]) : Seq[N] =
-  s = c.itemstate(i ++ [{k: tb("depends"), v: p} | p <- parts(st, c.get(i, "id"))], verifiedids(st), len(activeon(st, c.get(i, "id"))));
+  p = idpos(st, c.get(i, "id"));
+  (p >= 0 and p < len(st.items) and p < len(st.sts) and len(st.sts) == len(st.items) and st.items[p] == i) ? true -> st.sts[p] | false -> istateat(st, i)
+istateat(st:St, i:Seq[c.Field]) : Seq[N] =
+  s = c.itemstatev(i ++ [{k: tb("depends"), v: p} | p <- parts(st, c.get(i, "id"))], st.vt, st.ver, len(activeon(st, c.get(i, "id"))));
   s == tb("ready") and precond(c.get(i, "intent")) and len(c.getall(i, "depends")) < 1 and len(c.getall(i, "precondition_met")) < 1 ? true -> tb("precondition") | false -> s
 # The most one work item may cost (control.txt item_cap; rules v2: 1000 cents, 10 USD).
 itemcap(ctl:Seq[c.Field]) : N = v = c.get(ctl, "item_cap"); len(v) < 1 ? true -> 1000 | false -> c.digits(v)
@@ -392,8 +425,8 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
   [x | m <- c.getall(i, "precondition_met"), x <- tb("\n    precondition met: ") ++ m] ++
   [x | istate(st, i) == tb("precondition"), x <- tb("\n    precondition: the intent states a precondition; name what satisfies it with `exco depend ") ++ id ++ tb(" --on=W-...`, record the check that it holds with `exco precondition ") ++ id ++ tb(" --met=...`, or block it with `exco block C-... --reason=...`")] ++
-  [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
-  [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
+  [x | d <- c.getall(i, "depends"), not isvid(st, d), x <- tb("\n    waits for: ") ++ d] ++
+  [x | d <- parts(st, id), not isvid(st, d), x <- tb("\n    waits for part: ") ++ d] ++
   [x | p <- c.getall(i, "part_of"), x <- tb("\n    part of: ") ++ p] ++
   (istate(st, i) == tb("host_required") ? true ->
      [x | r <- c.hostenvs(i), x <- tb("\n    host-required: ") ++ r ++ tb(" awaits the owner or an authorized host operator")] | false -> [])
@@ -408,13 +441,14 @@ overview(cfg:Cfg) =
   say(tb("company: ") ++ (paused(st) ? true -> tb("PAUSED: ") ++ c.get(st.ctl, "pause_reason") | false -> tb("running")) ++
       tb(", workers active ") ++ c.num(len(active(st))) ++ tb(" of ") ++ workerlabel(st) ++
       tb(", budget available ") ++ c.num(available(st)) ++ tb(" of ") ++ c.get(st.ctl, "budget_left") ++ [32] ++ c.get(st.ctl, "budget_unit"));
-  say(tb("estimates: finished items really cost ") ++ (measured(st, cfg.now) == 0 ? true -> tb("(nothing finished in the last 7 days yet)") | false -> c.num(measured(st, cfg.now)) ++ tb(" cents on average over the last 7 days, failed attempts included")) ++
-      tb("; give a new item --cost= from that (leave it out and it gets ") ++ c.num(learned(st, cfg.now)) ++ tb(")"));
+  m = measured(st, cfg.now);
+  say(tb("estimates: finished items really cost ") ++ (m == 0 ? true -> tb("(nothing finished in the last 7 days yet)") | false -> c.num(m) ++ tb(" cents on average over the last 7 days, failed attempts included")) ++
+      tb("; give a new item --cost= from that (leave it out and it gets ") ++ c.num(learnedof(m)) ++ tb(")"));
   say(tb("launch gate: ") ++ (g.launch ? true -> tb("yes, ") | false -> tb("no, ")) ++ g.why);
   say(tb("\nopen objectives:"));
   >Out fold("", [o | o <- os, c.get(o, "state") == tb("open")], (a, o) -> a ++ "  " ++ txt(c.get(o, "id") ++ [32] ++ c.get(o, "title")) ++ "\n");
   say(tb("\nopen work items:"));
-  >Out fold("", [i | i <- st.items, c.open(istate(st, i))], (a, i) -> a ++ "  " ++ txt(line(st, i)) ++ "\n");
+  >Out txt([x | i <- st.items, c.open(istate(st, i)), x <- tb("  ") ++ line(st, i) ++ [10]]);
   say(tb("\nsuggestions under discussion:"));
   >Out fold("", [s | s <- ss, c.get(s, "state") == tb("open") or c.get(s, "state") == tb("under_discussion") or c.get(s, "state") == tb("approved_for_experiment")],
             (a, s) -> a ++ "  " ++ txt(c.get(s, "id") ++ [32] ++ c.get(s, "state") ++ [32] ++ c.get(s, "title") ++ tb(" (") ++ c.num(len(c.getall(s, "reply"))) ++ tb(" replies)")) ++ "\n");
@@ -1248,13 +1282,16 @@ Finished = {at:I, est:I, spent:I, mins:I, tokens:I, reported:B, paid:B, capped:B
 # What a finished item really cost lately (paid items finished in the last 7 days, failed attempts
 # included), so new estimates learn from it (owner 12-22); 0 when nothing finished yet.
 measured(st:St, now:Seq[N]) : I =
-  ks = [k | k <- st.cons, effvalid(k, now)];
-  fs = [f | i <- st.items, f <- finished(i, ks), f.paid, c.minutes(now) - f.at <= 10080];
+  fs = [f | i <- st.items, f <- finishedown(st, i, now), f.paid, c.minutes(now) - f.at <= 10080];
   len(fs) == 0 ? true -> 0 | false -> fold(0, fs, (a, f) -> a + f.spent) // len(fs)
 # The estimate a new item gets when its author gives none, and an accepted suggestion's item: what
 # items really cost lately, twice over (the estimate is also the session cap, so it keeps room for
 # a dearer model), rounded up to 5 cents, at least 20 (100 before anything finished).
-learned(st:St, now:Seq[N]) : I = m = measured(st, now); m == 0 ? true -> 100 | false -> (r = ((2 * m + 4) // 5) * 5; r < 20 ? true -> 20 | false -> r)
+# The learnable cost with the measured cost already in hand (the overview needs it once).
+learnedof(m:I) : I = m == 0 ? true -> 100 | false -> (r = ((2 * m + 4) // 5) * 5; r < 20 ? true -> 20 | false -> r)
+learned(st:St, now:Seq[N]) : I = learnedof(measured(st, now))
+# One item's finished sessions, through the per-load contribution index, in load order.
+finishedown(st:St, i:Seq[c.Field], now:Seq[N]) : Seq[Finished] = finished(i, [k | k <- consown(st, c.get(i, "id")), effvalid(k, now)])
 finished(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[Finished] =
   own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
   done = [k | k <- own, c.get(k, "state") == tb("completed")];
