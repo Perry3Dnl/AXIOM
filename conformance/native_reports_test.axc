@@ -1,0 +1,61 @@
+# Fixture tests for conformance/native_reports.axc (W-0387).
+t => axiom.test#fffa9012b3381fdb >Out
+nr => conformance.native_reports#2931eeacccb98732 @File
+r0() : Text = "/tmp/axiom_nr_W0387"
+tb(x:Text) : Seq[N] = [b + 0 | b <- enc(Utf8, x)]
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+
+rep(fmt:Text, hash:Text, tr:Text, host:Text, lower:Text, tgt:Text, st:Text, ex:Text, ec:Text, abi:Text) : Text =
+  "{\n  \"format\": \"" ++ fmt ++ "\",\n  \"source_sha256\": \"" ++ hash ++ "\",\n  \"translated\": " ++ tr ++
+  ",\n  \"host\": \"" ++ host ++ "\",\n  \"lowering\": \"" ++ lower ++ "\",\n  \"results\": [\n    {\"target\": \"" ++
+  tgt ++ "\", \"status\": \"" ++ st ++ "\", \"exit\": " ++ ec ++ ", \"execution\": \"" ++ ex ++
+  "\", \"device_abi\": \"" ++ abi ++ "\"}\n  ]\n}\n"
+
+passrep(host:Text, lower:Text, tgt:Text, ex:Text, abi:Text) : Text =
+  rep("axiom-platform-conformance/1", nr.expected_hash(), "false", host, lower, tgt, "PASS", ex, "0", abi)
+
+one(d:Text, s:Text) : N = (make_dir(d); >File[d ++ "/results.json"] s; 0)
+
+main =
+  make_dir(r0());
+  make_dir(r0() ++ "/pass"); make_dir(r0() ++ "/missing"); make_dir(r0() ++ "/dup");
+  make_dir(r0() ++ "/unexpected"); make_dir(r0() ++ "/wrongsrc"); make_dir(r0() ++ "/wrongfmt");
+  make_dir(r0() ++ "/translated"); make_dir(r0() ++ "/nonpass"); make_dir(r0() ++ "/wrongabi");
+  make_dir(r0() ++ "/wrongos"); make_dir(r0() ++ "/badexit"); make_dir(r0() ++ "/floatx");
+  p = r0() ++ "/pass";
+  one(p ++ "/a", passrep("linux-x64", "optimized", "linux-x64", "native-os", ""));
+  one(p ++ "/b", passrep("linux-x64", "reference", "linux-x64", "native-os", ""));
+  one(p ++ "/c", passrep("linux-arm64", "optimized", "linux-arm64", "native-os", ""));
+  one(p ++ "/d", passrep("linux-arm64", "reference", "linux-arm64", "native-os", ""));
+  one(p ++ "/e", passrep("windows-x64", "optimized", "windows-x64", "native-os", ""));
+  one(p ++ "/f", passrep("windows-x64", "reference", "windows-x64", "native-os", ""));
+  one(p ++ "/g", passrep("macos-x64", "optimized", "macos-x64", "native-os", ""));
+  one(p ++ "/h", passrep("macos-x64", "reference", "macos-x64", "native-os", ""));
+  one(p ++ "/i", passrep("macos-arm64", "optimized", "macos-arm64", "native-os", ""));
+  one(p ++ "/j", passrep("macos-arm64", "reference", "macos-arm64", "native-os", ""));
+  one(p ++ "/k", passrep("linux-x64", "optimized", "android-x64", "android-os", "x86_64"));
+  one(p ++ "/l", passrep("linux-x64", "reference", "android-x64", "android-os", "x86_64"));
+  one(r0() ++ "/dup/a", passrep("linux-x64", "optimized", "linux-x64", "native-os", ""));
+  one(r0() ++ "/dup/b", passrep("linux-x64", "optimized", "linux-x64", "native-os", ""));
+  one(r0() ++ "/unexpected/a", passrep("linux-x64", "optimized", "android-arm64", "android-os", "x86_64"));
+  one(r0() ++ "/wrongsrc/a", rep("axiom-platform-conformance/1", "0000000000000000000000000000000000000000000000000000000000000000", "false", "linux-x64", "optimized", "linux-x64", "PASS", "native-os", "0", ""));
+  one(r0() ++ "/wrongfmt/a", rep("axiom-platform-conformance/0", nr.expected_hash(), "false", "linux-x64", "optimized", "linux-x64", "PASS", "native-os", "0", ""));
+  one(r0() ++ "/translated/a", rep("axiom-platform-conformance/1", nr.expected_hash(), "true", "linux-x64", "optimized", "linux-x64", "PASS", "native-os", "0", ""));
+  one(r0() ++ "/nonpass/a", rep("axiom-platform-conformance/1", nr.expected_hash(), "false", "linux-x64", "optimized", "linux-x64", "FAIL", "native-os", "0", ""));
+  one(r0() ++ "/badexit/a", rep("axiom-platform-conformance/1", nr.expected_hash(), "false", "linux-x64", "optimized", "linux-x64", "PASS", "native-os", "1", ""));
+  one(r0() ++ "/floatx/a", rep("axiom-platform-conformance/1", nr.expected_hash(), "false", "linux-x64", "optimized", "linux-x64", "PASS", "native-os", "0.5", ""));
+  one(r0() ++ "/wrongabi/a", passrep("linux-x64", "optimized", "android-x64", "android-os", "arm64"));
+  one(r0() ++ "/wrongos/a", passrep("linux-x64", "optimized", "linux-x64", "android-os", ""));
+  t.report("native reports", [
+    t.is_true("12 receipts accepted", startsw(tb(nr.verify(p)), tb("PASS native platform matrix: 12 executions"))),
+    t.eq_text("missing rejected", nr.verify(r0() ++ "/missing"), "FAIL native platform matrix: missing target/lowering receipts"),
+    t.eq_text("duplicate rejected", nr.verify(r0() ++ "/dup"), "FAIL native platform matrix: unexpected or duplicate target/lowering"),
+    t.eq_text("unexpected rejected", nr.verify(r0() ++ "/unexpected"), "FAIL native platform matrix: unexpected or duplicate target/lowering"),
+    t.eq_text("wrong source rejected", nr.verify(r0() ++ "/wrongsrc"), "FAIL native platform matrix: wrong source, schema or translated host"),
+    t.eq_text("wrong schema rejected", nr.verify(r0() ++ "/wrongfmt"), "FAIL native platform matrix: wrong source, schema or translated host"),
+    t.eq_text("translated rejected", nr.verify(r0() ++ "/translated"), "FAIL native platform matrix: wrong source, schema or translated host"),
+    t.eq_text("non-passing rejected", nr.verify(r0() ++ "/nonpass"), "FAIL native platform matrix: target did not execute successfully"),
+    t.eq_text("bad exit rejected", nr.verify(r0() ++ "/badexit"), "FAIL native platform matrix: target did not execute successfully"),
+    t.eq_text("fractional exit rejected", nr.verify(r0() ++ "/floatx"), "FAIL native platform matrix: target did not execute successfully"),
+    t.eq_text("wrong Android ABI rejected", nr.verify(r0() ++ "/wrongabi"), "FAIL native platform matrix: missing Android OS/ABI evidence"),
+    t.eq_text("wrong native OS rejected", nr.verify(r0() ++ "/wrongos"), "FAIL native platform matrix: missing matching native OS evidence")])

@@ -1,0 +1,220 @@
+# Native platform matrix report validator: EXONOMS port of verify_native_reports
+# Native registry generator. Run from the repository root; see registry/GENERATOR.md.
+# Use an ordered, positional JSON reader until axs supports dec(Json[T], ...).
+# Offsets are into a UTF-8-validated byte sequence; descent is bounded independently
+# of the number of siblings. Parsing is completed before validation or output.
+bt(t:Text) : Seq[N] = [b + 0 | b <- enc(Utf8, t)]
+text(bs:Seq[N]) = dec(Utf8, [b as U8 | b <- bs])
+tb(t:Text) : Seq[N] = [b + 0 | b <- enc(Utf8, t)]
+txt(bs:Seq[N]) = dec(Utf8, [b as U8 | b <- bs])
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+at(bs:Seq[N], i:N) = i < len(bs) ? true -> bs[i] | false -> 0
+ws(c:N) = c == 32 or c == 10 or c == 13 or c == 9
+space(bs:Seq[N], p:N) : N = until(i -> not ws(at(bs, i)), i -> i + 1, p, len(bs) + 1) + 0
+digit(c:N) = c >= 48 and c <= 57
+hexval(c:N) : N =
+  c >= 48 and c <= 57 ? true -> c - 48 | false ->
+  (c >= 97 and c <= 102 ? true -> c - 87 | false ->
+  (need c >= 65 and c <= 70 !Parse; c - 55))
+hex4(bs:Seq[N], p:N) : N = fold(0, p..p + 3, (a,i) -> a * 16 + hexval(at(bs,i)))
+utf(c:N) : Seq[N] =
+  c < 128 ? true -> [c] | false ->
+  (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->
+  (c < 65536 ? true -> [224 + c // 4096, 128 + c // 64 % 64, 128 + c % 64] | false ->
+   [240 + c // 262144, 128 + c // 4096 % 64, 128 + c // 64 % 64, 128 + c % 64]))
+Str = {p:N, out:Seq[N]}
+strstep(bs:Seq[N], s:Str) : Str =
+  c = at(bs,s.p);
+  need c >= 32 !Parse;
+  c != 92 ? true -> {p:s.p + 1, out:s.out ++ [c]} | false ->
+  (e = at(bs,s.p + 1);
+   e == 117 ? true ->
+    (u = hex4(bs,s.p + 2);
+     u >= 55296 and u < 56320 ? true ->
+      (need at(bs,s.p + 6) == 92 and at(bs,s.p + 7) == 117 !Parse;
+       v = hex4(bs,s.p + 8); need v >= 56320 and v < 57344 !Parse;
+       {p:s.p + 12, out:s.out ++ utf((65536 + (u - 55296) * 1024 + v - 56320) as N)})
+     | false -> (need u < 56320 or u >= 57344 !Parse; {p:s.p + 6, out:s.out ++ utf(u)}))
+   | false ->
+    (x = e ? 34 -> 34 | 47 -> 47 | 92 -> 92 | 98 -> 8 | 102 -> 12 | 110 -> 10 | 114 -> 13 | 116 -> 9 | _ -> 0;
+     need x > 0 !Parse; {p:s.p + 2, out:s.out ++ [x]}))
+string(bs:Seq[N], p:N) : Str =
+  need at(bs,p) == 34 !Parse;
+  r = until(s -> at(bs,s.p) == 34, s -> strstep(bs,s), {p:p + 1, out:([] : Seq[N])}, len(bs) + 1);
+  {p:r.p + 1, out:r.out}
+dig_end(bs:Seq[N], p:N) : N =
+  need digit(at(bs,p)) !Parse;
+  until(i -> not digit(at(bs,i)), i -> i + 1, p, len(bs) + 1) + 0
+number_end(bs:Seq[N], p:N) : N =
+  i = (at(bs,p) == 45 ? true -> p + 1 | false -> p);
+  j = (at(bs,i) == 48 ? true -> i + 1 | false -> dig_end(bs,i));
+  k = (at(bs,j) == 46 ? true -> dig_end(bs,j + 1) | false -> j);
+  c = at(bs,k); sign = at(bs,k + 1);
+  c == 101 or c == 69 ? true -> dig_end(bs,k + (sign == 43 or sign == 45 ? true -> 2 | false -> 1)) | false -> k
+literal(bs:Seq[N], p:N, t:Text) : N =
+  q = p + len(t); need q <= len(bs) and slice(bs,p,q) == bt(t) !Parse; q
+Item = {key:Text, pos:N, next:N, done:B}
+item(d:N, bs:Seq[N], p:N, obj:B) : Item =
+  need d >= 1 !Parse;
+  key = (obj ? true -> string(bs,p) | false -> {p:p, out:([] : Seq[N])});
+  colon = space(bs,key.p);
+  need not obj or at(bs,colon) == 58 !Parse;
+  v = (obj ? true -> space(bs,colon + 1) | false -> p);
+  e = space(bs,value_end(d - 1,bs,v));
+  close = (obj ? true -> 125 | false -> 93);
+  c = at(bs,e); need c == 44 or c == close !Parse;
+  {key:text(key.out), pos:v, next:space(bs,e + 1), done:c == close}
+item_done(xs:Seq[Item]) = len(xs) > 0 and xs[len(xs) - 1].done
+item_next(d:N, bs:Seq[N], start:N, obj:B, xs:Seq[Item]) =
+  need d >= 1 !Parse;
+  item(d - 1,bs,(len(xs) < 1 ? true -> start | false -> xs[len(xs) - 1].next),obj)
+items(d:N, bs:Seq[N], p:N, obj:B) : Seq[Item] =
+  need d >= 1 !Parse;
+  need at(bs,p) == (obj ? true -> 123 | false -> 91) !Parse;
+  start = space(bs,p + 1);
+  at(bs,start) == (obj ? true -> 125 | false -> 93) ? true -> [] | false ->
+  grow(xs -> item_done(xs),
+       xs -> item_next(d - 1,bs,start,obj,xs),
+       [] : Seq[Item], len(bs) + 1)
+value_end(d:N, bs:Seq[N], p:N) : N =
+  need d >= 1 !Parse;
+  c = at(bs,p);
+  c ? 34 -> string(bs,p).p | 116 -> literal(bs,p,"true") | 102 -> literal(bs,p,"false") | 110 -> literal(bs,p,"null")
+    | _ -> (c == 123 or c == 91 ? true ->
+      (xs = items(d - 1,bs,p,c == 123);
+       len(xs) < 1 ? true -> space(bs,p + 1) + 1 | false -> xs[len(xs) - 1].next)
+      | false -> number_end(bs,p))
+field(ms:Seq[Item], key:Text) : N =
+  hits = [m.pos | m <- ms, m.key == key];
+  len(hits) < 1 ? true -> 0 | false -> hits[len(hits) - 1]
+get(bs:Seq[N], ms:Seq[Item], key:Text, default:Text) : Text =
+  p = field(ms,key); p == 0 ? true -> default | false -> text(string(bs,p).out)
+req(bs:Seq[N], ms:Seq[Item], key:Text) : Text = text(string(bs,field(ms,key)).out)
+integer(bs:Seq[N], p:N) : I =
+  need p > 0 !Parse;
+  e = number_end(bs,p);
+  b = slice(bs,p,e);
+  need len([c | c <- b, not digit(c) and c != 45]) == 0 !Parse;
+  dec(Dec,text(b))
+elements(bs:Seq[N], p:N) : Seq[N] = [m.pos | m <- items(64,bs,p,false)]
+strings(bs:Seq[N], ms:Seq[Item], key:Text) : Seq[Text] =
+  p = field(ms,key); p == 0 ? true -> [] | false -> [text(string(bs,i).out) | i <- elements(bs,p)]
+section(bs:Seq[N], root:Seq[Item], key:Text, optional:B) : Seq[Seq[Item]] =
+  p = field(root,key); p == 0 and optional ? true -> [] | false -> [items(64,bs,i,true) | i <- elements(bs,p)]
+shak() : Seq[N] =
+  [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+   3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+   3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+   2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+   666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+   2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+   430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+   1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+m32() : N = 4294967295
+p2(k:N) : N = (t = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]; need k <= 32 !Oob; t[k])
+rotr(x:N, k:N) : N = (need k <= 32 !Oob; shr(x, k) + band(x, p2(k) - 1) * p2(32 - k))
+add32(a:N, b:N) : N = (a + b) % 4294967296
+Sh = {a:N, b:N, c:N, d:N, e:N, f:N, g:N, h:N}
+shaw(blk:Seq[N]) : Seq[N] =
+  w0 = [((blk[4 * t] * 256 + blk[4 * t + 1]) * 256 + blk[4 * t + 2]) * 256 + blk[4 * t + 3] | t <- 0..15];
+  fold(w0, 16..63, (w, t) ->
+    (x = w[t - 15]; y = w[t - 2];
+     s0 = xor(xor(rotr(x, 7), rotr(x, 18)), x // 8);
+     s1 = xor(xor(rotr(y, 17), rotr(y, 19)), y // 1024);
+     w ++ [add32(add32(add32(w[t - 16], s0), w[t - 7]), s1)]))
+shablock(h:Sh, blk:Seq[N]) : Sh =
+  w = shaw(blk); ks = shak();
+  r = fold(h, 0..63, (s, t) ->
+        (e = s.e; a = s.a;
+         b1 = xor(xor(rotr(e, 6), rotr(e, 11)), rotr(e, 25));
+         ch = xor(band(e, s.f), band(xor(e, m32()), s.g));
+         t1 = add32(add32(add32(add32(s.h, b1), ch), ks[t]), w[t]);
+         b0 = xor(xor(rotr(a, 2), rotr(a, 13)), rotr(a, 22));
+         mj = xor(xor(band(a, s.b), band(a, s.c)), band(s.b, s.c));
+         {a: add32(t1, add32(b0, mj)), b: a, c: s.b, d: s.c, e: add32(s.d, t1), f: e, g: s.f, h: s.g}));
+  {a: add32(h.a, r.a), b: add32(h.b, r.b), c: add32(h.c, r.c), d: add32(h.d, r.d),
+   e: add32(h.e, r.e), f: add32(h.f, r.f), g: add32(h.g, r.g), h: add32(h.h, r.h)}
+be32(x:N) : Seq[N] = [x // 16777216 % 256, x // 65536 % 256, x // 256 % 256, x % 256]
+sha256(bs:Seq[N]) : Seq[N] =
+  n = len(bs); z = (119 - n % 64) % 64; bits = n * 8;
+  pad = bs ++ [128] ++ [0 | k <- 1..z] ++ [shr(bits, 56 - 8 * k) % 256 | k <- 0..7];
+  h0 = {a: 1779033703, b: 3144134277, c: 1013904242, d: 2773480762, e: 1359893119, f: 2600822924, g: 528734635, h: 1541459225};
+  hh = fold(h0, 0..len(pad) // 64 - 1, (h, i) -> shablock(h, slice(pad, 64 * i, 64 * i + 64)));
+  [b | x <- [hh.a, hh.b, hh.c, hh.d, hh.e, hh.f, hh.g, hh.h], b <- be32(x)]
+hexof(bs:Seq[N]) : Seq[N] = (hx = tb("0123456789abcdef"); [c | b <- bs, c <- [hx[b // 16], hx[b % 16]]])
+
+# ---------------------------------------------------------- native reports
+hval() : Text = "7b5ed218ef57b1da40b186c5ce8a3e4fef4241d047e65cb2f4361bd61ac3f3ba"
+
+export expected_hash() : Text = hval()
+
+targets() : Seq[Text] = ["linux-x64", "linux-arm64", "windows-x64", "macos-x64", "macos-arm64", "android-x64"]
+lowerings() : Seq[Text] = ["optimized", "reference"]
+hastext(xs:Seq[Text], x:Text) = len([y | y <- xs, y == x]) > 0
+
+RS = {seen:Seq[Text], err:Text}
+
+steprow(bs:Seq[N], root:Seq[Item], row:Seq[Item], lowering:Text, seen:Seq[Text]) : RS =
+  t = get(bs, row, "target", "");
+  st = get(bs, row, "status", "");
+  ep = field(row, "exit");
+  e0 = at(bs, ep); e1 = at(bs, ep + 1);
+  exok = ep > 0 and ep < len(bs) and e0 == 48 and not digit(e1)
+    and e1 != 46 and e1 != 101 and e1 != 69;
+  ex = get(bs, row, "execution", "");
+  k = t ++ ":" ++ lowering;
+  badpair = not hastext(targets(), t) or not hastext(lowerings(), lowering) or hastext(seen, k);
+  badpair ? true -> {seen: seen, err: "unexpected or duplicate target/lowering"} | false ->
+  ((st != "PASS" or not exok) ? true -> {seen: seen, err: "target did not execute successfully"} | false ->
+  (startsw(tb(t), tb("android")) ? true ->
+    ((ex != "android-os" or get(bs, row, "device_abi", "") != "x86_64") ? true ->
+      {seen: seen, err: "missing Android OS/ABI evidence"} | false -> {seen: seen ++ [k], err: ""})
+  | false ->
+    ((ex != "native-os" or get(bs, root, "host", "") != t) ? true ->
+      {seen: seen, err: "missing matching native OS evidence"} | false -> {seen: seen ++ [k], err: ""})))
+
+stepreport(bs:Seq[N], root:Seq[Item], seen:Seq[Text]) : RS =
+  lowering = get(bs, root, "lowering", "");
+  rows = section(bs, root, "results", true);
+  fold({seen: seen, err: ""}, rows, (r, row) ->
+    (r.err != "" ? true -> r | false -> steprow(bs, root, row, lowering, r.seen)))
+
+CF = {seen:Seq[Text], err:Text}
+
+stepfile(st:CF, path:Text) : CF =
+  st.err != "" ? true -> {seen: st.seen, err: st.err} | false ->
+  (bs = bt(@File[path]); start = space(bs, 0); root = items(64, bs, start, true);
+   fmt = get(bs, root, "format", "");
+   src = get(bs, root, "source_sha256", "");
+   tp = field(root, "translated");
+   tr = tp > 0 and tp + 5 <= len(bs) and txt(slice(bs, tp, tp + 5)) == "false";
+   bad = fmt != "axiom-platform-conformance/1" or src != hval() or not tr;
+   bad ? true -> {seen: st.seen, err: "wrong source, schema or translated host"} | false ->
+   (rr = stepreport(bs, root, st.seen);
+    rr.err != "" ? true -> {seen: st.seen, err: rr.err} | false -> {seen: rr.seen, err: ""}))
+
+found(d:N, dir:Text) : Seq[Text] =
+  d ? 0 -> [] | m ->
+  [f | e <- @Dir[dir], f <- (endsw(tb(e), [47]) ? true ->
+        found(m - 1, dir ++ "/" ++ txt(slice(tb(e), 0, len(tb(e)) - 1)))
+      | false -> (endsw(tb(e), tb("results.json")) ? true -> [dir ++ "/" ++ e] | false -> []))]
+
+reports(dir:Text) : Seq[Text] =
+  q = (endsw(tb(dir), [47]) and len(tb(dir)) > 1 ? true -> txt(slice(tb(dir), 0, len(tb(dir)) - 1)) | false -> dir);
+  found(64, q)
+
+export verify(directory:Text) : Text !Bound !Deny !Io !Parse !Range @File =
+  fs = reports(directory);
+  r = fold({seen: [], err: ""}, fs, (st, f) -> stepfile(st, f));
+  r.err != "" ? true -> "FAIL native platform matrix: " ++ r.err | false ->
+  (len(r.seen) < 12 ? true -> "FAIL native platform matrix: missing target/lowering receipts" | false ->
+  "PASS native platform matrix: 12 executions, same source SHA-256 " ++ hval())
+
+main =
+  av = program_args();
+  dir = len(av) > 0 ? true -> av[len(av) - 1] | false -> "conformance/native-reports";
+  v = verify(dir);
+  >Out (v ++ "\n");
+  need v == ("PASS native platform matrix: 12 executions, same source SHA-256 " ++ hval()) !Verify;
+  >Out ""
