@@ -22,9 +22,21 @@ axiom-host-x11: $(SOURCES) axiom_vm_stats.h axiom_registry.h axiom_runtime.h axi
 	$(CC) $(CFLAGS) $(TLS_FLAGS) -DAX_X11 -I../axiom_memory $(SOURCES) -o $@ -lX11 $(TLS_LIBS) $(LDLIBS_HOST)
 test_runtime: axiom_vm_stats.h axiom_registry.h axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c
 	$(CC) $(CFLAGS) -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o $@
+# AXIOM test runner for tools/host_fixtures_test.axc (the 97 make_fixtures.py --test cases).
+# tools/test/build/axiom-test is ARM64; override AXIOM_TEST for another build. Non-ARM64 hosts
+# need qemu-aarch64 (see tools/test/build.sh).
+AXIOM_TEST ?= ../tools/test/build/axiom-test
+HOST_FIXTURES_TEST = tools/host_fixtures_test.axc
+ifneq ($(filter aarch64 arm64,$(shell uname -m 2>/dev/null)),)
+AXIOM_TEST_PREFIX =
+else
+AXIOM_TEST_PREFIX = qemu-aarch64
+endif
 test: axiom-host test_runtime
 	./test_runtime
-	python3 tools/make_fixtures.py --test ./axiom-host
+	@test -x "$(AXIOM_TEST)" || { echo "error: $(AXIOM_TEST) not built; run sh tools/test/build.sh" >&2; exit 1; }
+	@test -f "$(HOST_FIXTURES_TEST)" || { echo "error: $(HOST_FIXTURES_TEST) is missing" >&2; exit 1; }
+	$(AXIOM_TEST_PREFIX) "$(AXIOM_TEST)" --root=.. --timeout=300 "$(HOST_FIXTURES_TEST)"
 sanitize:
 	$(CC) -std=c11 -g -O1 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -I../axiom_memory axiom_runtime.c axiom_vm2.c axiom_num.c test_runtime.c ../axiom_memory/axiom_memory.c -o test_runtime_sanitize
 	./test_runtime_sanitize

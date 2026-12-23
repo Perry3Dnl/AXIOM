@@ -29,7 +29,7 @@ Exact rational division, decimal approximation, and rounding remain design candi
 
 ## Authoring and execution model
 
-Use `FORMAT.md` for the experimental binary layout. `tools/make_fixtures.py` is a native-development fixture encoder, not another application language or a source converter. There is no runtime lookup fallback from Math to Core: program references directly identify the existing capability. Host boundaries contain Windows API calls; shared execution and application bytes remain platform-independent.
+Use `FORMAT.md` for the experimental binary layout. `tools/host_fixtures_test.axc` encodes the native-development fixtures in AXIOM and checks the host, not another application language or a source converter. There is no runtime lookup fallback from Math to Core: program references directly identify the existing capability. Host boundaries contain Windows API calls; shared execution and application bytes remain platform-independent.
 
 ## Computed integers (added 2026-11-30)
 
