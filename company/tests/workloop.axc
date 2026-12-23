@@ -495,6 +495,8 @@ scorescenario(cfg:Cfg) : Seq[t.Check] =
 
   # Host-required work: the item records its requires, no ordinary start claims it, and the
   # gate names the environment and the owner or an authorized host operator (W-0519).
+  # Bind every file snapshot right after the command that produced it (S-0083): a file() call
+  # inside the returned check list would read the final state, so the refusals' snapshots bind first.
 hostscenario(cfg:Cfg) : Seq[t.Check] =
   hb = x(cfg, ["budget", "--by=owner", "--left=500"]);
   ho = x(cfg, ["objective", "--by=owner", "--title=Host work", "--outcome=host-required work waits for the authorized host operator"]);
@@ -504,9 +506,13 @@ hostscenario(cfg:Cfg) : Seq[t.Check] =
   hbad3 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Empty environment", "--intent=x", "--accept=y", "--requires=environment:"]);
   hw2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Ordinary patch", "--intent=x", "--accept=y", "--cost=5"]);
   hn = x(cfg, ["next"]);
+  hctl = file(cfg, "control.txt");
+  hstart = file(cfg, "records/history.txt");
   hs1 = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--approach=try", "--rules=v4"]);
   hs2 = x(cfg, ["start", "W-0001", "--by=owner", "--approach=direct", "--rules=v4"]);
   hc1 = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: x", "--reflection=no suggestion"]);
+  hafter = file(cfg, "records/history.txt");
+  hctl2 = file(cfg, "control.txt");
   hls = sh(["sh", "-c", "ls \"$0\"/records/contributions/C-*.txt 2>/dev/null | wc -l", cfg.root]);
   hok = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--approach=normal", "--rules=v4"]);
   hd = x(cfg, ["context", "W-0001"]);
@@ -518,12 +524,14 @@ hostscenario(cfg:Cfg) : Seq[t.Check] =
    refused("a wordless --requires= is refused", hbad2, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
    refused("a wordless environment:NAME is refused", hbad3, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
    ok("host: ordinary item", hw2, "W-0002\n"),
-   t.is_true("next names the host-required item and its environment", contains(hn.out, "host-required: W-0001 requires environment:host; awaiting the owner or an authorized host operator\n")),
+   t.is_true("next names the host-required item, its title and its environment", contains(hn.out, "host-required: W-0001 Host patch requires environment:host; awaiting the owner or an authorized host operator\n")),
    t.is_true("next offers only the ordinary item", contains(hn.out, "eligible: W-0002\n") and not contains(hn.out, "eligible: W-0001\n")),
+   t.is_true("the launch gate still opens for normal work", contains(hn.out, "launch: yes\n")),
    refused("an ordinary worker cannot start a host-required item", hs1, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
    refused("the ordinary loop refuses the owner too", hs2, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
    refused("a refused start leaves no contribution to complete", hc1, "name an existing contribution (C-NNNN)"),
    t.is_true("a refused start writes nothing", hls.out == "0\n"),
+   t.is_true("the refusals wrote no history and left the budget untouched", hafter == hstart and hctl2 == hctl),
    ok("an ordinary item still launches", hok, "C-0001\n"),
    t.is_true("context explains the host-required state", hd.exit == 0 and contains(hd.out, "computed state: host_required") and contains(hd.out, "host-required: environment:host awaits the owner or an authorized host operator")),
    t.is_true("dashboard marks the host-required item amber with the explanation", hdb.exit == 0 and
