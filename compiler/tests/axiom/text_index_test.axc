@@ -1,0 +1,13 @@
+# Text positions count characters, not UTF-8 bytes.
+t => axiom.test#fffa9012b3381fdb >Out
+
+same_at(a:Text, i:N, b:Text, j:N) = a[i] == b[j]
+
+main = t.report("axs Text positions", [
+  t.eq_bool("index after a two-byte character", same_at("éA中🙂", 1, "A", 0), true),
+  t.eq_bool("index a four-byte character", same_at("éA中🙂", 3, "🙂", 0), true),
+  t.eq_bool("different characters", same_at("éA中🙂", 2, "🙂", 0), false),
+  t.eq_text("slice across different character widths", slice("éA中🙂", 1, 4), "A中🙂"),
+  t.eq_int("fold visits each character once", fold(0, "é🙂A🙂", (n, ch) -> (ch == "🙂"[0] ? true -> n + 1 | false -> n)), 2),
+  t.eq_text("clamp both endpoints", slice("éA中🙂", -2, 10), "éA中🙂"),
+  t.eq_text("inverted bounds give empty Text", slice("éA中🙂", 3, 1), "")])

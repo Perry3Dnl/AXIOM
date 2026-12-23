@@ -1,0 +1,12 @@
+# Exercise the checked join prelude through axs, on both executable targets.
+t => axiom.test#fffa9012b3381fdb >Out
+
+joined(parts:Seq[Text], sep:Text) : Text = join(parts, sep)
+
+main = t.report("axs join", [
+  t.eq_text("empty sequence", joined([] : Seq[Text], ","), ""),
+  t.eq_text("one element, no separator", joined(["only"], ","), "only"),
+  t.eq_text("multi-character separator", joined(["a", "b", "c"], " <> "), "a <> b <> c"),
+  t.eq_text("empty elements still have separators", joined(["", "a", "", ""], "|"), "|a||"),
+  t.eq_text("empty separator", joined(["ab", "", "cd"], ""), "abcd"),
+  t.eq_text("Unicode input and separator", joined(["é", "猫", "𐍈"], "→"), "é→猫→𐍈")])

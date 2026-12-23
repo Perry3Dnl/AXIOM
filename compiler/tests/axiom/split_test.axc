@@ -1,0 +1,14 @@
+# Exercise the checked split prelude through axs, on both executable targets.
+t => axiom.test#fffa9012b3381fdb >Out
+
+parts(x:Text, sep:Text) : Seq[Text] = split(x, sep[0])
+
+main = t.report("axs split", [
+  t.eq_texts("empty text gives one empty part", parts("", ","), [""]),
+  t.eq_texts("no separator gives the whole text", parts("abc", ","), ["abc"]),
+  t.eq_texts("adjacent separators give an empty part", parts("a,,b", ","), ["a", "", "b"]),
+  t.eq_texts("separators at both edges", parts(",a,", ","), ["", "a", ""]),
+  t.eq_texts("text that is just a separator", parts(",", ","), ["", ""]),
+  t.eq_texts("Unicode parts and separator", parts("é,猫,🙂", ","), ["é", "猫", "🙂"]),
+  t.eq_texts("Unicode separator", parts("é猫🙂猫", "猫"), ["é", "🙂", ""]),
+  t.eq_int("number of parts over a mixed-width text", len(split("aé中🙂b中", "中"[0])), 3)])

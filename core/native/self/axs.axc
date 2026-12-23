@@ -17,7 +17,7 @@
 # _ arms; and / or / not, comparisons (== and != on any values), + - * // %, band / bor / xor / shr,
 # as N / as U8, ++, indexing, len, slice, list literals and comprehensions (generators over sequences
 # and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter with
-# function values written in place, enc / dec with Dec, Utf8 and BoolText, @In.line, @File[path],
+# function values written in place, join, enc / dec with Dec, Utf8 and BoolText, @In.line, @File[path],
 # @Bytes[path], @Dir[path], >Out, >File[path], make_dir, remove_file, remove_dir and rename.
 # Anything else is refused with a message and a line:column.
 #
@@ -555,10 +555,16 @@ defs(c) =
 # ============================================================== the prelude
 # Definitions every program gets, compiled by axs like the program itself: UTF-8 (strict, as the
 # engine), decimal text, file and console access over the machine routines __readfile, __writefile,
-# __readline, __wr, and sum / even of the engine's prelude.
+# __readline, __wr, and sum / even / join of the shared prelude.
 prelude() = "
 sum(xs) = fold(0, xs, (s, x) -> s + x)
 even(n) = n % 2 == 0
+split(t, c) =
+  cuts = [i | i <- 0..len(t) - 1, t[i] == c];
+  [slice(t, j == 0 ? true -> 0 | false -> cuts[j - 1] + 1, j == len(cuts) ? true -> len(t) | false -> cuts[j]) | j <- 0..len(cuts)]
+join(xs, sep) =
+  r = fold({out: \"\", first: true}, xs, (s, x) -> s.first ? true -> {out: x, first: false} | false -> {out: s.out ++ sep ++ x, first: false});
+  r.out
 rt_u8enc1(c) =
   c < 128 ? true -> [c] | false ->
   (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->
