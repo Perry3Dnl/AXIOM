@@ -247,7 +247,7 @@ class Facts:
 
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
-# registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
+# registry/registry.json (generated: tools/gen_registry.axc). Shared with the engine.
 from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS, APP_CONTRACTS, KNOWN_EFFECTS
 
 def uv(n):
