@@ -327,8 +327,10 @@ cmd_checkpoint(cfg:Cfg) =
      w = c.get(k, "item");
      i = load(cfg, w);
      n = fruitless(state(cfg), i);
-     # A report (the hourly update) is short and is never blocked: another worker writes it.
-     n >= streak() and c.get(i, "state") != tb("blocked") and c.get(i, "report") != tb("yes") ?
+     # A report (the hourly update) is short and is never blocked: another worker writes it. Nor is
+     # the recurring upkeep: its work is whatever the records need now, so it has no fixed end to
+     # miss (12-23: blocked for 20 hours, and the suggestion board was judged by hand meanwhile).
+     n >= streak() and c.get(i, "state") != tb("blocked") and c.get(i, "report") != tb("yes") and len(c.get(i, "recurs")) < 1 ?
        true -> (why = c.num(n) ++ tb(" worker sessions in a row ended without measurable progress; another model or the owner looks at the item (unblock to retry)");
                 save(cfg, c.setf(c.setf(i, "state", tb("blocked")), "blocked_reason", why));
                 record(cfg, tb("block"), w, why);
