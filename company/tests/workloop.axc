@@ -469,6 +469,49 @@ scorescenario(cfg:Cfg) : Seq[t.Check] =
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">openai</span><div class=\"score-bar\" style=\"width:100%\"><span class=\"score-fill\" style=\"width:50%\"></span></div><span class=\"score-count\">1 finished of 2 started</span></div>") and
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">claude</span><div class=\"score-bar\" style=\"width:50%\"><span class=\"score-fill\" style=\"width:0%\"></span></div><span class=\"score-count\">0 finished of 1 started</span></div>"))]
 
+# Host-required routing end to end (W-0519): the intake stores environment:X, next and the dashboard
+# name the item as awaiting the owner or an authorized host operator, a start refusal reserves
+# nothing, and normal items still launch beside it. Bind every file snapshot right after the command
+# that produced it: a file() call inside the returned check list would read the final state (S-0083).
+hostscenario(cfg:Cfg) : Seq[t.Check] =
+  hb = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  ho = x(cfg, ["objective", "--by=owner", "--title=Host work", "--outcome=the host runs what workers cannot"]);
+  hw = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Host patch", "--intent=use the host filesystem", "--accept=done", "--cost=10", "--requires=environment:host"]);
+  hrec = file(cfg, "records/items/W-0001.txt");
+  bad1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=x", "--intent=y", "--accept=z", "--requires="]);
+  bad2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=x", "--intent=y", "--accept=z", "--requires=host"]);
+  bad3 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=x", "--intent=y", "--accept=z", "--requires=environment:"]);
+  hn = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Normal", "--intent=any worker", "--accept=done", "--cost=5"]);
+  hn2 = x(cfg, ["next"]);
+  hc = x(cfg, ["context", "W-0001"]);
+  hctl = file(cfg, "control.txt");
+  hstart = file(cfg, "records/history.txt");
+  r1 = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--approach=try", "--rules=v4"]);
+  r2 = x(cfg, ["start", "W-0001", "--by=owner", "--approach=try", "--rules=v4"]);
+  r3 = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: x", "--reflection=no suggestion"]);
+  hafter = file(cfg, "records/history.txt");
+  hctl2 = file(cfg, "control.txt");
+  ns = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--approach=normal", "--rules=v4"]);
+  hd = x(cfg, ["dashboard"]);
+  [ok("host: budget", hb, "budget_left: 500\n"),
+   ok("host: objective", ho, "O-0001\n"),
+   ok("host: item accepts environment:host", hw, "W-0001\n"),
+   t.is_true("the item stores its requires value", contains(hrec, "requires: environment:host\n")),
+   refused("an empty --requires= is refused", bad1, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   refused("a wordless --requires= is refused", bad2, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   refused("an environment: without a name is refused", bad3, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   ok("a normal item is still accepted beside the host-required one", hn, "W-0002\n"),
+   t.is_true("next lists the host-required item as awaiting the owner or an authorized host operator", contains(hn2.out, "host-required: W-0001 Host patch requires environment:host; awaiting the owner or an authorized host operator\n")),
+   t.is_true("next lists only the normal item as eligible", contains(hn2.out, "eligible: W-0002\n") and not contains(hn2.out, "eligible: W-0001\n")),
+   t.is_true("the launch gate still opens for normal work", contains(hn2.out, "launch: yes")),
+   t.is_true("context shows the host_required state and the requirement", contains(hc.out, "computed state: host_required") and contains(hc.out, "requires: environment:host\n")),
+   refused("an ordinary worker cannot start a host-required item", r1, "the item requires environment:host (host-required): no ordinary worker can claim it; it awaits the owner or an authorized host operator"),
+   refused("a host-required item refuses every caller, so the authorized host operator works on the host", r2, "the item requires environment:host (host-required): no ordinary worker can claim it; it awaits the owner or an authorized host operator"),
+   refused("a refused start leaves no contribution to complete", r3, "name an existing contribution (C-NNNN)"),
+   t.is_true("the refusals wrote no history and left the budget untouched", hafter == hstart and hctl2 == hctl),
+   ok("a normal item launches right after the refusals as the first contribution", ns, "C-0001\n"),
+   t.is_true("the dashboard shows the host-required item awaiting the owner or an authorized host operator", contains(hd.out, "host-required: environment:host (awaiting the owner or an authorized host operator)") and contains(hd.out, "<span class=\"s host_required\">host_required</span>"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -504,6 +547,11 @@ main =
   dcopy = sh(["cp", "-r", "--", depcfg.src, depcfg.root]);
   dwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", depcfg.root]);
   need dclean.exit == 0 and dcopy.exit == 0 and dwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ depscenario(depcfg))
+  hcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-host"};
+  hclean = sh(["rm", "-rf", "--", hcfg.root]);
+  hcopy = sh(["cp", "-r", "--", hcfg.src, hcfg.root]);
+  hwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", hcfg.root]);
+  need hclean.exit == 0 and hcopy.exit == 0 and hwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
 
 
