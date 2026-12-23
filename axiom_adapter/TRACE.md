@@ -38,7 +38,7 @@ secret <r> <bytes>  |  secret 1 * <length>   read_secret; the second form is red
 file <r -1|0|1> <path bytes> <content bytes> write_file: 1 ok, 0 I/O failure, -1 denied
 fread <r -1|0|1> <path bytes> <bytes if r = 1> read_file (@File[path]): the whole content; replay returns it and never reads the disk
 dlist <r -1|0|1> <path bytes> <names if r = 1> list_dir (@Dir[path]): each name ended by a NUL, folders with a final /, in the host's order; replay returns them and never reads the disk
-fop <r -1|0|1> <op> <path a> <path b>      file_op: 1 make_dir, 2 remove_file, 3 remove_dir, 4 rename a to b (b = a otherwise); replay answers r and never touches the disk
+fop <r -1|0|1> <op> <path a> <path b>      file_op: 1 make_dir, 2 remove_file, 3 remove_dir, 4 rename a to b (b = a otherwise), 5 set mode 0755; replay answers r and never touches the disk
 sbeg <ok> <w> <h>                            screen_begin
 sread <ok> <x> <y> <w> <h> <rgb bytes>       screen_read
 send                                         screen_end

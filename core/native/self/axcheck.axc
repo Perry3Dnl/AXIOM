@@ -1848,10 +1848,27 @@ haslamparams(pc:Pc, fv:Fv) = fv.k == 1 and len(lamparams(pc, fv.node)) > 0
 # ---------------------------------------------------------- calls
 argF(xs:XS) : Seq[Seq[N]] = allF(xs.rs)
 argE(xs:XS) : Seq[Seq[N]] = allE(xs.rs)
+privfileop(d:N, pc:Pc, g:G, s:Sc, i:N, f:Seq[N]) : X =
+  need d >= 1 !Bound;
+  g1 = needargs(pc, g, i, f, 3);
+  halted(g1) ? true -> xr(g1, s, unit()) | false ->
+  (a0 = kidat(pc, i, 0); iv = intval(pc, a0);
+   nd(pc, a0).k == 1 and iv.ok and iv.l.k >= 1 and iv.l.k <= 5 ?
+     true -> (xa = ex(d - 1, pc, g1, s, kidat(pc, i, 1));
+              halted(xa.g) ? true -> xr(xa.g, xa.s, unit()) | false ->
+              (xb = ex(d - 1, pc, xa.g, xa.s, kidat(pc, i, 2));
+               halted(xb.g) ? true -> xr(xb.g, xb.s, unit()) | false ->
+               (ok1 = sb(xa.r.t, textty()) or sb(xa.r.t, bytesty());
+                ok2 = sb(xb.r.t, textty()) or sb(xb.r.t, bytesty());
+                xz = xr(xb.g, xb.s, rx(tb("Unit"), setu(tys(["Io", "Deny"]), setu(xa.r.F, xb.r.F)), setu(tys([">File"]), setu(xa.r.E, xb.r.E))));
+                ok1 ? true -> (ok2 ? true -> xz | false -> xfail(pc, xz, nd(pc, i).p, tb("__fileop expects Text or Bytes paths, got ") ++ sh(xb.r.t)))
+                    | false -> xfail(pc, xz, nd(pc, i).p, tb("__fileop expects Text or Bytes paths, got ") ++ sh(xa.r.t)))))
+     | false -> xfail(pc, xr(g1, s, unit()), nd(pc, i).p, tb("__fileop expects a literal op 1..5")))
 xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); f = tword(pc, n.t); as2 = kidsof(pc, i);
   n.v >= 0 ? true -> xskip(xr(g, s, unit()), "modules (slice 4f)") | false ->
+  (f == tb("__fileop") ? true -> privfileop(d - 1, pc, g, s, i, f) | false ->
   (isbuiltin(f) ? true -> builtin(d - 1, pc, g, s, i, f, as2) | false ->
   (b = lookup(s, f);
    len(b) > 0 ?
@@ -1877,7 +1894,7 @@ xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                r.fn.k != 1 or len([1 | x <- g4.dem, x.key == slice(tk2.ts[j], 2, len(tk2.ts[j]))]) < 1 or liveof(g4, r.fn.sid).code == xs.s.code ? true -> g4 | false ->
                gerr(pc, g4, nd(pc, r.fn.node).p, tb("a function value must be passed on in the function that defines it"))));
        F = fold(setu(argF(xs), sp.sp.F), sp.sp.pre, (F, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> F | false -> setu(F, [p.f])));
-       xr(recall(pc, g3, xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+       xr(recall(pc, g3, xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E)))))))))))
 # A call within the caller's recursion group, kept for the measure check (axc.py's recursive_calls).
 grpof(pc:Pc, w:Seq[N]) : Seq[Seq[N]] = (k = findef(pc, w); k < 0 ? true -> ([] : Seq[Seq[N]]) | false -> pc.rg[(k as N)])
 recall(pc:Pc, g:G, s:Sc, f:Seq[N], as2:Seq[N], pos:N) : G =

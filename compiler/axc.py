@@ -1138,6 +1138,8 @@ class Compiler:
     # ------------------------------------------------------------ calls
     def x_call(self, e, sc):
         fn = e.fn
+        if fn == '__fileop':   # internal primitive for axs.axc's own bootstrap: not a public call
+            return self.priv_fileop(e, sc)
         if fn in BUILTINS: return getattr(self, 'b_' + fn)(e, sc)
         b = sc.env.get(fn)
         if b is not None:
@@ -1371,6 +1373,17 @@ class Compiler:
         F = {'Io', 'Deny'}; E = {'>File'}
         for a in args: F |= a.F; E |= a.E
         return R(sc.code.reg(), 'Unit', F, E)
+    def priv_fileop(self, e, sc):
+        """__fileop(op, a, b): the private primitive behind the prelude file calls and axs's own
+        output mode set. Emits FOP (opcode 87) with the immediate op code; Text or Bytes paths."""
+        self.need_args(e, 3)
+        if e.args[0].kind != 'int' or not (1 <= e.args[0].value <= 5):
+            self.err(e.pos, "__fileop expects a literal op 1..5")
+        a = self.expr(e.args[1], sc); b = self.expr(e.args[2], sc)
+        for x in (a, b):
+            if not (sub(x.t, TEXT) or sub(x.t, BYTES)): self.err(e.pos, f"__fileop expects Text or Bytes paths, got {show(x.t)}")
+        r = sc.code.reg(); sc.code.emit('FOP', r, e.args[0].value, a.reg, b.reg)
+        return R(r, 'Unit', {'Io', 'Deny'} | a.F | b.F, {'>File'} | a.E | b.E)
     def b_make_dir(self, e, sc): return self.b_fileop(e, sc, 1, 1)
     def b_remove_file(self, e, sc): return self.b_fileop(e, sc, 2, 1)
     def b_remove_dir(self, e, sc): return self.b_fileop(e, sc, 3, 1)

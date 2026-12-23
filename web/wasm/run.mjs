@@ -3,7 +3,7 @@
 // files relative to the current directory. The exit code is the program's.
 // >File replaces a file as the native targets do (docs/FILES.md): write path.tmp, flush it to disk,
 // rename it over path; on any failure the temporary file is removed and the old file is unchanged.
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import { runAxiom, lines } from './axiom-wasm.mjs';
 
 let input = null;
@@ -16,6 +16,7 @@ const files = {
       else if (code === 2) unlinkSync(a);
       else if (code === 3) rmdirSync(a);
       else if (code === 4) renameSync(a, b);
+      else if (code === 5) chmodSync(a, 0o755);
       else return false;
       return true;
     } catch { return false; }
