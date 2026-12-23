@@ -1,0 +1,86 @@
+# axiom.units_physics: reusable native consumer of axiom.units (O-0009 / W-0373).
+#
+# Exact rational mechanics for the shared unit catalog. Every exported helper is
+# dimension-checked, uses exact reduced Rationals (no Q) and rejects affine
+# operands where multiplicative algebra is undefined. Derived SI units are
+# written directly, so no call allocates the catalog or performs extra
+# conversion steps.
+
+u => axiom.units#fd6683dbaea8503f
+
+# ---- derived SI units, exact by definition ----
+export joule() : u.Unit = u.unit("J", u.energy_dim(), 1, 1, 0, 1, false)
+export watt() : u.Unit = u.unit("W", u.power_dim(), 1, 1, 0, 1, false)
+export kelvin() : u.Unit = u.unit("K", u.temperature_dim(), 1, 1, 0, 1, true)
+export delta_kelvin() : u.Unit = u.unit("dK", u.temperature_dim(), 1, 1, 0, 1, false)
+
+# Multiplicative algebra is defined for linear (non-affine) units only.
+linear_pair(a:u.Unit, b:u.Unit) : B = not (a.absolute or b.absolute)
+
+export multiply(a:u.Quantity, b:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !UnsupportedAffine = (
+  need linear_pair(a.unit, b.unit) !UnsupportedAffine;
+  d = u.unit(a.unit.symbol ++ "*" ++ b.unit.symbol,
+             u.dim_mul(a.unit.dim, b.unit.dim),
+             a.unit.scale_num * b.unit.scale_num,
+             a.unit.scale_den * b.unit.scale_den, 0, 1, false);
+  u.quantity(a.num * b.num, (a.den as I) * (b.den as I), d))
+
+export divide(a:u.Quantity, b:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !Range !UnsupportedAffine = (
+  need linear_pair(a.unit, b.unit) !UnsupportedAffine;
+  need b.num != 0 !InvalidInput;
+  need b.unit.scale_num > 0 !InvalidInput;
+  d = u.unit(a.unit.symbol ++ "/" ++ b.unit.symbol,
+             u.dim_div(a.unit.dim, b.unit.dim),
+             a.unit.scale_num * b.unit.scale_den,
+             a.unit.scale_den * (b.unit.scale_num as N), 0, 1, false);
+  u.quantity(a.num * (b.den as I), (a.den as I) * b.num, d))
+
+# ---- mechanics over catalog quantities ----
+
+# v = distance / time, checked length and time dimensions.
+export velocity(distance:u.Quantity, time:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !Range !IncompatibleDimension !UnsupportedAffine = (
+  need u.dim_same(distance.unit.dim, u.length_dim()) !IncompatibleDimension;
+  need u.dim_same(time.unit.dim, u.time_dim()) !IncompatibleDimension;
+  divide(distance, time))
+
+# a = velocity / time, checked velocity and time dimensions.
+export acceleration(v:u.Quantity, time:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !Range !IncompatibleDimension !UnsupportedAffine = (
+  need u.dim_same(v.unit.dim, u.velocity_dim()) !IncompatibleDimension;
+  need u.dim_same(time.unit.dim, u.time_dim()) !IncompatibleDimension;
+  divide(v, time))
+
+# E = m * v^2 / 2 in SI joules, with one exact rational normalization.
+export kinetic_energy(mass:u.Quantity, speed:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !IncompatibleDimension = (
+  need u.dim_same(mass.unit.dim, u.mass_dim()) !IncompatibleDimension;
+  need u.dim_same(speed.unit.dim, u.velocity_dim()) !IncompatibleDimension;
+  sn = mass.num * speed.num * speed.num * mass.unit.scale_num *
+       speed.unit.scale_num * speed.unit.scale_num;
+  sd = 2 * (mass.den as I) * (speed.den as I) * (speed.den as I) *
+       (mass.unit.scale_den as I) * (speed.unit.scale_den as I) *
+       (speed.unit.scale_den as I);
+  u.quantity(sn, sd, joule()))
+
+# P = energy / time in SI watts.
+export power(energy:u.Quantity, time:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !Range !IncompatibleDimension !UnsupportedAffine = (
+  need u.dim_same(energy.unit.dim, u.energy_dim()) !IncompatibleDimension;
+  need u.dim_same(time.unit.dim, u.time_dim()) !IncompatibleDimension;
+  u.convert_quantity(divide(energy, time), watt()))
+
+# Difference of two absolute temperatures as an exact delta-kelvin quantity.
+# Delta temperatures and non-temperature quantities are rejected.
+export temperature_difference(a:u.Quantity, b:u.Quantity) : u.Quantity
+    !InvalidInput !Div0 !IncompatibleDimension !UnsupportedAffine = (
+  need u.dim_same(a.unit.dim, u.temperature_dim()) !IncompatibleDimension;
+  need u.dim_same(b.unit.dim, u.temperature_dim()) !IncompatibleDimension;
+  need a.unit.absolute !UnsupportedAffine;
+  need b.unit.absolute !UnsupportedAffine;
+  ak = u.convert_quantity(a, kelvin());
+  bk = u.convert_quantity(b, kelvin());
+  n = ak.num * (bk.den as I) - bk.num * (ak.den as I);
+  u.quantity(n, (ak.den as I) * (bk.den as I), delta_kelvin()))

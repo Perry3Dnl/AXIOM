@@ -1,0 +1,9 @@
+u => axiom.units#fd6683dbaea8503f
+
+# Duplicate catalog symbol must fail with !AmbiguousUnit, not pick one.
+main = (
+  c = u.catalog();
+  c2 = c ++ [u.unit("m", u.length_dim(), 1, 1, 0, 1, false)];
+  x = u.lookup(c2, "m");
+  >Out x.symbol)
+#exit 1

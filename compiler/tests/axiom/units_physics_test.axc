@@ -1,0 +1,123 @@
+t => axiom.test#fffa9012b3381fdb >Out
+u => axiom.units#fd6683dbaea8503f
+p => axiom.units_physics#cbf061e4f55779a4
+
+# Independent SI oracle values derived by hand:
+#   36 km / 1 h = 10 m/s
+#   KE(1 g, 36 km/h) = 1/2 * 1/1000 kg * (10 m/s)^2 = 1/20 J
+#   KE(1500 kg, 108 km/h = 30 m/s) = 675000 J = 675 kJ
+#   KE(2 kg, 10 m/s) = 100 J
+#   10 m/s / 2 s = 5 m/s^2
+#   100 J / 2 s = 50 W
+#   100 degC - 0 degC = 100 dK; 32 degF - 0 degC = 0 dK
+#   300 K - 273.15 K = 26.85 K = 537/20 dK; 0 degC - 100 degC = -100 dK
+#   537/20 dK = 4833/100 ddegF
+#   2 km * 3 cm = 6 * (1000/100) m^2, divided by 3 cm = 2 km
+main = (
+  c = u.catalog();
+  m = u.lookup(c, "m");
+  km = u.lookup(c, "km");
+  cm = u.lookup(c, "cm");
+  g = u.lookup(c, "g");
+  kg = u.lookup(c, "kg");
+  s = u.lookup(c, "s");
+  h = u.lookup(c, "h");
+  ms = u.lookup(c, "m/s");
+  k = u.lookup(c, "K");
+  degC = u.lookup(c, "degC");
+  degF = u.lookup(c, "degF");
+  dK = u.lookup(c, "dK");
+  ddegC = u.lookup(c, "ddegC");
+  ddegF = u.lookup(c, "ddegF");
+  j = u.lookup(c, "J");
+  kj = u.lookup(c, "kJ");
+
+  dist36 = u.quantity(36, 1, km);
+  dur1h = u.quantity(1, 1, h);
+  v = p.velocity(dist36, dur1h);
+  vms = u.convert_quantity(v, ms);
+  v10 = p.velocity(u.quantity(10, 1, m), u.quantity(1, 1, s));
+  vms2 = u.convert_quantity(v, ms);
+
+  acc = p.acceleration(v10, u.quantity(2, 1, s));
+
+  ke1 = p.kinetic_energy(u.quantity(1, 1, g), v);
+  ke2 = p.kinetic_energy(u.quantity(1500, 1, kg),
+                         p.velocity(u.quantity(108, 1, km), dur1h));
+  ke2kj = u.convert_quantity(ke2, kj);
+  ke3 = p.kinetic_energy(u.quantity(2, 1, kg), v10);
+
+  pw = p.power(u.quantity(100, 1, j), u.quantity(2, 1, s));
+
+  td1 = p.temperature_difference(u.quantity(100, 1, degC),
+                                 u.quantity(0, 1, degC));
+  td2 = p.temperature_difference(u.quantity(32, 1, degF),
+                                 u.quantity(0, 1, degC));
+  td3 = p.temperature_difference(u.quantity(300, 1, k),
+                                 u.quantity(0, 1, degC));
+  td4 = p.temperature_difference(u.quantity(0, 1, degC),
+                                 u.quantity(100, 1, degC));
+  td1c = u.convert_quantity(td1, ddegC);
+  td1k = u.convert_quantity(td1, dK);
+  td3f = u.convert_quantity(td3, ddegF);
+
+  prod = p.multiply(u.quantity(2, 1, km), u.quantity(3, 1, cm));
+  back = p.divide(prod, u.quantity(3, 1, cm));
+  backkm = u.convert_quantity(back, km);
+
+  t.report("axiom.units_physics", [
+    t.eq_int("velocity 36 km / 1 h num", v.num, 36),
+    t.eq_int("velocity 36 km / 1 h den", v.den as I, 1),
+    t.eq_int("velocity 36 km/h -> m/s num", vms.num, 10),
+    t.eq_int("velocity 36 km/h -> m/s den", vms.den as I, 1),
+    t.is_true("velocity dimension", u.dim_same(v.unit.dim, u.velocity_dim())),
+    t.eq_int("velocity 10 m / 1 s num", v10.num, 10),
+    t.eq_int("velocity 10 m / 1 s den", v10.den as I, 1),
+    t.is_true("velocity 10 m/s symbol", v10.unit.symbol == "m/s"),
+    t.eq_int("acceleration 10 m/s / 2 s num", acc.num, 5),
+    t.eq_int("acceleration 10 m/s / 2 s den", acc.den as I, 1),
+    t.is_true("acceleration dimension", u.dim_same(acc.unit.dim, u.acceleration_dim())),
+
+    t.eq_int("KE 1 g at 36 km/h num", ke1.num, 1),
+    t.eq_int("KE 1 g at 36 km/h den", ke1.den as I, 20),
+    t.is_true("KE unit is joule", ke1.unit.symbol == "J" and u.dim_same(ke1.unit.dim, u.energy_dim())),
+    t.eq_int("KE 1500 kg at 108 km/h in J num", ke2.num, 675000),
+    t.eq_int("KE 1500 kg at 108 km/h in J den", ke2.den as I, 1),
+    t.eq_int("KE 1500 kg at 108 km/h in kJ num", ke2kj.num, 675),
+    t.eq_int("KE 1500 kg at 108 km/h in kJ den", ke2kj.den as I, 1),
+    t.eq_int("KE 2 kg at 10 m/s num", ke3.num, 100),
+    t.eq_int("KE 2 kg at 10 m/s den", ke3.den as I, 1),
+
+    t.eq_int("power 100 J / 2 s num", pw.num, 50),
+    t.eq_int("power 100 J / 2 s den", pw.den as I, 1),
+    t.is_true("power unit is watt", pw.unit.symbol == "W" and u.dim_same(pw.unit.dim, u.power_dim())),
+
+    t.eq_int("100 degC - 0 degC dK num", td1.num, 100),
+    t.eq_int("100 degC - 0 degC dK den", td1.den as I, 1),
+    t.is_true("temperature difference is delta unit", not td1.unit.absolute and td1.unit.symbol == "dK"),
+    t.is_true("temperature difference dimension", u.dim_same(td1.unit.dim, u.temperature_dim())),
+    t.eq_int("100 dK -> ddegC num", td1c.num, 100),
+    t.eq_int("100 dK -> ddegC den", td1c.den as I, 1),
+    t.eq_int("100 dK round trip num", td1k.num, 100),
+    t.eq_int("100 dK round trip den", td1k.den as I, 1),
+    t.eq_int("32 degF - 0 degC dK num", td2.num, 0),
+    t.eq_int("32 degF - 0 degC dK den", td2.den as I, 1),
+    t.eq_int("300 K - 0 degC dK num", td3.num, 537),
+    t.eq_int("300 K - 0 degC dK den", td3.den as I, 20),
+    t.eq_int("537/20 dK -> ddegF num", td3f.num, 4833),
+    t.eq_int("537/20 dK -> ddegF den", td3f.den as I, 100),
+    t.eq_int("0 degC - 100 degC dK num", td4.num, 0 - 100),
+    t.eq_int("0 degC - 100 degC dK den", td4.den as I, 1),
+
+    t.eq_int("multiply 2 km * 3 cm num", prod.num, 6),
+    t.eq_int("multiply 2 km * 3 cm den", prod.den as I, 1),
+    t.eq_int("multiply scale num", prod.unit.scale_num, 1000),
+    t.eq_int("multiply scale den", prod.unit.scale_den as I, 100),
+    t.is_true("multiply dimension length^2", prod.unit.dim.length == 2 and prod.unit.dim.mass == 0 and prod.unit.dim.time == 0),
+    t.eq_int("round trip divide num", back.num, 2),
+    t.eq_int("round trip divide den", back.den as I, 1),
+    t.is_true("round trip divide dimension", u.dim_same(back.unit.dim, u.length_dim())),
+    t.eq_int("round trip 2 km back num", backkm.num, 2),
+    t.eq_int("round trip 2 km back den", backkm.den as I, 1),
+    t.is_true("round trip unit is km", backkm.unit.symbol == "km")
+  ]))
