@@ -98,6 +98,8 @@ comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
 | `split(t, c)`, `join(ts, sep)` | text pieces |
 
 Growing a list inside a `fold` state copies it each step; use `scan`/`grow`/`scatter` instead.
+
+Rebuilding a per-coin row with `fold` over the coins does the same quadratic work: as a challenge oracle for n=2000 in Euler 78 it timed out and was SIGKILLed under `axiom-test`, while building each row with `grow` (`challenges/euler-78/verify_test.axc`) completes in about 4 s under `axiom-test --timeout=60`.
 Loop state with several values is a record: `{n: …, k: …}`.
 
 ## 6. Failures and effects

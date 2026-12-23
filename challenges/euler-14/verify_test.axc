@@ -1,0 +1,54 @@
+# Independent verification for Project Euler 14 in AXIOM.
+# The solver is the memoized table from solver.axc, built with grow; the grow step is written as
+# an inline lambda because axs1 refuses the named e14entry reference there (S-0041).
+# The oracle walks every start directly to 1, without any table, and the two are compared.
+t => axiom.test#fffa9012b3381fdb >Out
+
+# ----- solver memo table (same algorithm as solver.axc) -----
+e14next(x:N) = even(x) ? true -> x // 2 | false -> 3 * x + 1
+
+e14walk(ls:Seq[N], n:N) =
+  s = until(s -> s.x < n, s -> {x: e14next(s.x), k: s.k + 1}, {x: n, k: 0}, 1000);
+  s.k + ls[s.x]
+
+e14entry(ls:Seq[N]) =
+  n = len(ls);
+  n <= 1 ? true -> n | false -> e14walk(ls, n)
+
+e14table(n:N) = grow(ls -> len(ls) > n, ls -> e14entry(ls), [] : Seq[N], n + 1)
+
+# ----- independent oracle: direct walk from each start to 1, no table -----
+e14steps(x:N) =
+  s = until(s -> s.x <= 1, s -> {x: e14next(s.x), k: s.k + 1}, {x: x, k: 0}, 1000);
+  s.k
+
+e14direct(n:N) = n <= 1 ? true -> n | false -> e14steps(n) + 1
+
+e14oracle(n:N) = [e14direct(i) | i <- 0..n]
+
+# Best start 1 <= i <= n (smallest on a tie) and its chain length from a table indexed 0..n.
+e14bestof(tb:Seq[N], n:N) =
+  fold({start: 1, terms: 1}, 1..n,
+       (b, i) -> tb[i] > b.terms ? true -> {start: i, terms: tb[i]} | false -> b)
+
+e14best(n:N) = e14bestof(e14table(n), n)
+e14oraclebest(n:N) = e14bestof(e14oracle(n), n)
+
+main = t.report("euler14", [
+  t.eq_int("table entry 0 is 0", e14table(10)[0], 0),
+  t.eq_int("table entry 1 is 1", e14table(10)[1], 1),
+  t.eq_ints("known chain lengths (direct walk)", [e14direct(i) | i <- [13, 27, 97, 871, 6171, 77031]],
+            [10, 112, 119, 179, 262, 351]),
+  t.eq_ints("known chain lengths (memo table)",
+            [e14table(6171)[i] | i <- [13, 27, 97, 871, 6171]],
+            [10, 112, 119, 179, 262]),
+  t.eq_ints("table 0..1000 matches direct walk oracle", e14table(1000), e14oracle(1000)),
+  t.eq_ints("table 0..10000 matches direct walk oracle", e14table(10000), e14oracle(10000)),
+  t.eq_int("best start below 1000 (table)", e14best(1000).start, 871),
+  t.eq_int("best terms below 1000 (table)", e14best(1000).terms, 179),
+  t.eq_int("best start below 1000 (oracle)", e14oraclebest(1000).start, 871),
+  t.eq_int("best terms below 1000 (oracle)", e14oraclebest(1000).terms, 179),
+  t.eq_int("best start below 10000 matches oracle", e14best(10000).start, e14oraclebest(10000).start),
+  t.eq_int("best terms below 10000 matches oracle", e14best(10000).terms, e14oraclebest(10000).terms),
+  t.eq_int("best start below 10000 is 6171 (table)", e14best(10000).start, 6171),
+  t.eq_int("best terms below 10000 is 262 (table)", e14best(10000).terms, 262)])
