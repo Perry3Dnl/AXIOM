@@ -1,0 +1,126 @@
+# Test for the AXIOM native host fixture encoder, written in AXIOM.
+# Covers all 97 cases of axiom_adapter/tools/make_fixtures.py --test without Python or
+# committed fixture files: the test encodes every program itself, writes it to a scratch path,
+# runs the host and compares exit code, stdout and the issue code on stderr.
+# Run after `make -C axiom_adapter axiom-host`:
+#   tools/test/build/axiom-test axiom_adapter/tools/host_fixtures_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+bs(ns:Seq[I]) : Seq[U8] = [n as U8 | n <- ns]
+
+uint(n:I) : Seq[U8] = [
+  (band(shr(n, 7 * i), 127) + (shr(n, 7 * i + 7) > 0 ? true -> 128 | false -> 0)) as U8
+  | i <- 0..9, i == 0 or shr(n, 7 * i) > 0
+]
+
+integer(n:I) : Seq[U8] = [1 as U8] ++ uint(n >= 0 ? true -> 2 * n | false -> -2 * n - 1)
+slot(n:I) : Seq[U8] = [0 as U8] ++ uint(n)
+constant(n:I) : Seq[U8] = [2 as U8] ++ uint(n)
+
+catall(parts:Seq[Seq[U8]]) : Seq[U8] = [x | p <- parts, x <- p]
+
+instruction(op:I, fields:Seq[Seq[U8]]) : Seq[U8] =
+  body = uint(op) ++ catall(fields);
+  uint(len(body)) ++ body
+
+finish() : Seq[U8] = instruction(4, [])
+print_constant(i:I) : Seq[U8] = instruction(3, [constant(i)])
+
+program_of(constants:Seq[Seq[U8]], code:Seq[Seq[U8]], slots:I, required:Seq[I]) : Seq[U8] =
+  pool = catall([[1 as U8] ++ uint(len(c)) ++ c | c <- constants]);
+  caps = uint(len(required)) ++ catall([uint(i) ++ [1 as U8] | i <- required]);
+  bs([65, 88, 77, 1]) ++ uint(1) ++ uint(slots) ++ uint(len(constants)) ++ pool ++ caps ++ catall(code)
+
+demoprogram() : Seq[U8] =
+  greeting = enc(Utf8, "AXIOM is running.\nEven(42): ");
+  program_of([greeting, enc(Utf8, "\n")], [
+    print_constant(0),
+    instruction(1, [uint(0), integer(42)]),
+    instruction(2, [uint(1), slot(0)]),
+    instruction(3, [slot(1)]),
+    print_constant(1),
+    finish()
+  ], 2, [1, 2, 3, 4])
+
+even_program_int(ib:Seq[U8]) : Seq[U8] =
+  program_of([], [
+    instruction(1, [uint(0), ib]),
+    instruction(2, [uint(1), slot(0)]),
+    instruction(3, [slot(1)]),
+    finish()
+  ], 2, [1, 2, 3, 4])
+
+even_program(n:I) : Seq[U8] = even_program_int(integer(n))
+repbytes(x:I, n:I) : Seq[U8] = [x as U8 | k <- 1..n]
+
+has_text(xs:Seq[Text], x:Text) : B = len([y | y <- xs, y == x]) > 0
+
+has_sub(xs:Seq[U8], p:Seq[U8]) : B =
+  len(p) > len(xs) ? true -> false
+    | false -> (n = len(xs) - len(p); len([i | i <- 0..n, slice(xs, i, i + len(p)) == p]) > 0)
+
+host_path() : Text =
+  has_text(@Dir["."], "axiom-host") ? true -> "axiom-host" | false -> "axiom_adapter/axiom-host"
+
+scratch_path() : Text = "host_fixtures_test.scratch"
+
+run_fixture(host:Text, data:Seq[U8]) =
+  path = scratch_path();
+  >File[path] data;
+  r = run_process(host, [path], "");
+  remove_file(path);
+  r
+
+ok_line(name:Text, host:Text, data:Seq[U8], expected:Text) : t.Check =
+  r = run_fixture(host, data);
+  t.eq_text(name,
+    "exit=" ++ enc(Dec, r.exit) ++ " out=" ++ r.out ++ " err=" ++ r.err,
+    "exit=0 out=" ++ expected ++ " err=")
+
+bad_line(name:Text, host:Text, data:Seq[U8], issue:Text) : t.Check =
+  r = run_fixture(host, data);
+  hit = has_sub(enc(Utf8, r.err), enc(Utf8, "\"issue\":\"" ++ issue ++ "\""));
+  got = "exit=" ++ enc(Dec, r.exit) ++ " out=" ++ r.out ++ " err=" ++ (hit ? true -> "has:" ++ issue | false -> r.err);
+  t.eq_text(name, got, "exit=1 out= err=has:" ++ issue)
+
+main =
+  host = host_path();
+  demo = demoprogram();
+  unicode_prog = program_of([enc(Utf8, "Hallo wereld — 👋\n")], [print_constant(0), finish()], 0, [3, 4]);
+  rep_insts = [instruction(2, [uint(0), [4 as U8]]) | k <- 1..5000];
+  rep_code = rep_insts ++ [instruction(3, [slot(0)]), finish()];
+  replacement = program_of([], rep_code, 1, [2, 3, 4]);
+  small_vs = [0, 1, 2, -1, -2, -3, 127, 128, 129];
+  small = [
+    {name: "even " ++ enc(Dec, n), data: even_program(n),
+     expected: (n % 2 == 0 ? true -> "true" | false -> "false")}
+    | n <- small_vs
+  ];
+  huge = [
+    {name: "even 1<<2000", data: even_program_int([1 as U8] ++ repbytes(128, 285) ++ [64 as U8]), expected: "true"},
+    {name: "even (1<<2000)+1", data: even_program_int([1 as U8, 130 as U8] ++ repbytes(128, 284) ++ [64 as U8]), expected: "false"},
+    {name: "even -(1<<2000)", data: even_program_int([1 as U8] ++ repbytes(255, 285) ++ [63 as U8]), expected: "true"},
+    {name: "even -(1<<2000)-1", data: even_program_int([1 as U8, 129 as U8] ++ repbytes(128, 284) ++ [64 as U8]), expected: "false"}
+  ];
+  valid = [{name: "demo", data: demo, expected: "AXIOM is running.\nEven(42): true\n"}] ++ small ++ huge ++ [
+    {name: "unicode", data: unicode_prog, expected: "Hallo wereld — 👋\n"},
+    {name: "5000-instruction replacement", data: replacement, expected: "true"}
+  ];
+  bad = [
+    {name: "malformed bad", data: enc(Utf8, "bad"), issue: "F_PROGRAM_FORMAT"},
+    {name: "malformed demo missing last byte", data: slice(demo, 0, len(demo) - 1), issue: "F_PROGRAM_FORMAT"},
+    {name: "malformed demo trailing bytes", data: demo ++ [1 as U8, 4 as U8], issue: "F_PROGRAM_FORMAT"},
+    {name: "malformed value tag 4", data: program_of([], [instruction(1, [uint(0), [4 as U8]]), finish()], 2, [1, 2, 3, 4]), issue: "F_VALUE_TYPE"},
+    {name: "malformed uninitialized slot", data: program_of([], [instruction(2, [uint(0), slot(1)]), finish()], 2, [1, 2, 3, 4]), issue: "F_PROGRAM_FORMAT"},
+    {name: "malformed missing capability", data: program_of([], [instruction(1, [uint(0), integer(2)]), finish()], 2, [4]), issue: "F_CAPABILITY_UNAVAILABLE"},
+    {name: "malformed overlong utf8 constant", data: program_of([[192 as U8, 175 as U8]], [print_constant(0), finish()], 2, [1, 2, 3, 4]), issue: "F_PROGRAM_FORMAT"},
+    {name: "malformed overlong varint", data: program_of([], [instruction(1, [uint(0), [1 as U8, 128 as U8, 0 as U8]]), finish()], 2, [1, 2, 3, 4]), issue: "F_PROGRAM_FORMAT"}
+  ];
+  prefixes = [
+    {name: "demo prefix " ++ enc(Dec, end), data: slice(demo, 0, end), issue: "F_PROGRAM_FORMAT"}
+    | end <- 0..len(demo) - 1
+  ];
+  t.report("host fixture encoder (97 make_fixtures cases)",
+    [ok_line(c.name, host, c.data, c.expected) | c <- valid] ++
+    [bad_line(c.name, host, c.data, c.issue) | c <- bad] ++
+    [bad_line(c.name, host, c.data, c.issue) | c <- prefixes])
