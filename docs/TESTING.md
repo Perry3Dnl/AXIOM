@@ -58,6 +58,29 @@ What a test can use is what axs compiles (`core/native/self/README.md`): integer
 records, sequences, text, files and input, modules. Not yet: rationals, big integers, failure arms
 (so a test cannot catch a failure in-process; give it its own program with `#exit 1`), `sort`.
 
+### Native app calls (native_load and friends): WebAssembly and setup
+
+axs compiles app calls (`native_*`, `device_*`) for the WebAssembly target only; an ARM64 `.elf`
+build is refused with "app calls (native_*, device_*) are compiled for the WebAssembly target only".
+The host sets the app buffer with `setup(width, height, words)` before `run`; with no `setup` the
+buffer has 0 words and `native_load` fails (exit 1, an AXIOM failure). `axiom-test --wasm` and `web/wasm/run.mjs` do
+not call `setup` (S-0040), so a `native_load` test needs a small host script:
+
+    const app = await loadAxiom(readFileSync("prog.wasm"), (fd, b) => process.stdout.write(b));
+    app.exports.setup(4, 4, 16);          // width, height, app buffer words
+    process.exit(app.enter("run") ?? 0);  // or runAxiom(bytes, write) when setup is not needed
+
+axiom-test compiles one file. To compose several production `.axc` files into one test program,
+concatenate them with their single `main` last, then compile and run:
+
+    cat part1.axc part2.axc main.axc > test.axc
+    printf "test.axc\ntest.wasm\n" | tools/test/build/axs1   # .elf when no app calls are used
+    node web/wasm/run.mjs test.wasm                          # no setup; use the host above for app calls
+
+axs1 does not set the execute bit on the ELF output: run `chmod +x test.elf` before executing it or
+under `qemu-aarch64` on x86-64. `tools/test/build/axiom-test --timeout=S test.axc` compiles, sets the
+mode and runs it for you; a program with app calls gets the same "WebAssembly target only" refusal.
+
 ## The engine runner (transitional)
 
     make -C tools/check fast      # or: full
