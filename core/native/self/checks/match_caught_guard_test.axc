@@ -1,0 +1,8 @@
+# Catching the failure lets the continuation run even when the guard was false.
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs i >= 0; known: nothing about these names; not ruled out: i = -1
+#exit 1
+probe(i:I) =
+  ((need i >= 0 !BadIndex; 1) ? !BadIndex -> 0 | n -> n);
+  [7, 8][i]
+main = >Out enc(Dec, probe(-1))
