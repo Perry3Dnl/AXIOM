@@ -106,7 +106,14 @@ cases are now correct. Rationals in the Android library mode are rejected at com
 2. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`; indexing, slicing and
    folding over the characters of a text; text bytes are not reclaimed yet.
 3. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
-   mailboxes and the other platform services.
+   mailboxes and the other platform services. Measured 2026-12-22 for the axs path (W-0168):
+   `@File` and `>File` are native there; `tools/test/tests/registry_file_test.axc` reads the
+   43453-byte `registry/registry.json` and writes and reads back a derived file under `axiom-test`
+   (native ARM64). Typed JSON decode is still missing: `axcheck` accepts
+   `dec(Json[{about: Text, user_failure_base: N}], text)` on registry.json, but `axs1` refuses it
+   with `representations compiled: enc Dec, Utf8, BoolText; dec Dec, Utf8`. So a generator port
+   cannot parse registry.json with `dec(Json[T], ...)` yet and needs a positional EXONOMS reader
+   or axs JSON support.
 4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
 5. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
 
