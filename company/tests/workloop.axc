@@ -308,6 +308,33 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("the owner sets priority", pr, "W-0004 priority high\n"),
    t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
+# Suggestion S-0055: a Python-removal item names the AXIOM effects each replacement needs, so a
+# porter starts from the capability list and reviewers see blocked files before a session is spent.
+removalscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Remove Python", "--outcome=no Python left"]);
+  noeff = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in core", "--intent=delete it", "--accept=gone", "--cost=10"]);
+  form = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in core", "--intent=delete it", "--accept=gone", "--cost=10", "--effects=no colon here"]);
+  miss = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port two files", "--intent=delete them", "--accept=gone", "--cost=10", "--scope=compiler/axc.py,core/io/fmt.py", "--effects=compiler/axc.py: @File/>File, run_process"]);
+  eff = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port two files", "--intent=delete them", "--accept=gone", "--cost=10", "--scope=compiler/axc.py,core/io/fmt.py", "--effects=compiler/axc.py: @File/>File, run_process", "--effects=core/io/: @Net/dhmp_open"]);
+  plain = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Ordinary cleanup", "--intent=tidy", "--accept=clean", "--cost=10"]);
+  ctx = x(cfg, ["context", "W-0001"]);
+  ovw = x(cfg, ["context"]);
+  sib = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in native", "--intent=delete both", "--accept=gone", "--cost=10", "--scope=core/native/a.py,core/native/b.py", "--effects=core/native/a.py: @File"]);
+  grp = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in native", "--intent=delete both", "--accept=gone", "--cost=10", "--scope=core/native/a.py,core/native/b.py", "--effects=core/native/: @File/>File, run_process"]);
+  txt = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in one dir", "--intent=delete one", "--accept=gone", "--cost=10", "--scope=core/x.py", "--effects=core/y.py: uses core/x.py helpers"]);
+  [refused("a Python-removal item names its needed AXIOM effects", noeff, "a Python-removal item needs --effects= lines, one per file or group naming the AXIOM effects the replacement needs (for example @File/>File plus run_process, @Net/dhmp_open, FFI/UDP, RND, JSON, Windows @Proc), taken from docs/AI_GUIDE.md, core/native/NATIVE_GAPS.md and docs/PROCESSES.md"),
+   refused("an effect line is a file or group and its effects", form, "every --effects= line is 'FILE_OR_GROUP: AXIOM effects the replacement needs' (e.g. compiler/axc.py: @File/>File, run_process)"),
+   refused("an effect line covers every scoped Python file", miss, "--effects= does not name Python scope file core/io/fmt.py: give one line per file or group naming the AXIOM effects the replacement needs"),
+   refused("a single-file effect line does not cover a sibling file in its directory", sib, "--effects= does not name Python scope file core/native/b.py: give one line per file or group naming the AXIOM effects the replacement needs"),
+   refused("an effect line is not covered by a path named in its effects text", txt, "--effects= does not name Python scope file core/x.py: give one line per file or group naming the AXIOM effects the replacement needs"),
+   ok("a full effect list creates the item", eff, "W-0001\n"),
+   ok("a directory group line ending in / covers every scoped file under it", grp, "W-0003\n"),
+   t.is_true("context shows each effect line", contains(ctx.out, "effects: compiler/axc.py: @File/>File, run_process") and contains(ctx.out, "effects: core/io/: @Net/dhmp_open")),
+   t.is_true("the context overview shows the effect lines before a worker starts", contains(ovw.out, "effects: compiler/axc.py: @File/>File, run_process")),
+   ok("an ordinary item still needs no effect list", plain, "W-0002\n"),
+   t.is_true("an ordinary item records no effects", not contains(file(cfg, "records/items/W-0002.txt"), "effects:"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -333,6 +360,11 @@ main =
   jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
   jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
   need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg))
+  pycfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-pyremoval"};
+  pyclean = sh(["rm", "-rf", "--", pycfg.root]);
+  pycopy = sh(["cp", "-r", "--", pycfg.src, pycfg.root]);
+  pywipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", pycfg.root]);
+  need pyclean.exit == 0 and pycopy.exit == 0 and pywipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ removalscenario(pycfg))
 
 
