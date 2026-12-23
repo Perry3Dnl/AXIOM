@@ -1,0 +1,30 @@
+# Tests for amend(t, s, xs, f) in axs: a fold that owns a table.
+# Run: tools/test/build/axiom-test --axs=<the rebuilt axs> compiler/tests/axiom/amend_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+seq_sum_table() = (r = amend([0, 0, 0, 0], 0, [1, 2, 3, 4], (tab, st, x) -> {s: st + x, w: [{i: x - 1, v: x}]}); [r.s] ++ r.t)
+
+range_sum_table() = (r = amend([0, 0, 0, 0, 0], 0, 0..4, (tab, st, x) -> {s: st + x, w: [{i: x, v: st + x}]}); [r.s] ++ r.t)
+
+range_state() = (r = amend([0, 0, 0, 0, 0], 0, 0..4, (tab, st, x) -> {s: st + x, w: [{i: x, v: st + x}]}); r.s)
+
+range_entry() = (r = amend([0, 0, 0, 0, 0], 0, 0..4, (tab, st, x) -> {s: st + x, w: [{i: x, v: st + x}]}); r.t[2])
+
+last_wins() = (r = amend([0, 0, 0], 0, 0..1, (tab, st, x) -> {s: st, w: [{i: 0, v: x + 1}, {i: 0, v: 9}]}); [r.s] ++ r.t)
+
+snapshot() = (tb = [1, 2, 3]; r = amend(tb, 0, [0], (tab, st, x) -> {s: st, w: [{i: 1, v: 9}]}); [tb[1], r.t[1]])
+
+no_writes() = (r = amend([0, 0], 0, [1, 2], (tab, st, x) -> {s: st + x, w: []}); [r.s, r.t[0], r.t[1]])
+
+empty_source() = (r = amend([0, 0], 0, [] : Seq[N], (tab, st, x) -> {s: st, w: []}); [r.s, r.t[0], r.t[1]])
+
+main = t.report("axs amend", [
+  t.eq_ints("sequence source: state and table writes", seq_sum_table(), [10, 1, 2, 3, 4]),
+  t.eq_ints("range source: state and table writes", range_sum_table(), [10, 0, 1, 3, 6, 10]),
+  t.eq_int("range source state is the running sum", range_state(), 10),
+  t.eq_int("range source entry 2 was written", range_entry(), 3),
+  t.eq_ints("a later write to the same index wins", last_wins(), [0, 9, 0, 0]),
+  t.eq_ints("a table named by a binding is not changed by the loop's writes", snapshot(), [2, 9]),
+  t.eq_ints("an element that writes nothing still updates the state", no_writes(), [3, 0, 0]),
+  t.eq_ints("an empty source leaves the table and the state", empty_source(), [0, 0, 0])
+])

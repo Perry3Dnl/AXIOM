@@ -16,7 +16,7 @@
 # Booleans, Text, Bytes, sequences and records; bindings, need, blocks, matches with literal, name and
 # _ arms; and / or / not, comparisons (== and != on any values), + - * // %, band / bor / xor / shr,
 # as N / as U8, ++, indexing, len, slice, list literals and comprehensions (generators over sequences
-# and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter with
+# and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter / amend with
 # function values written in place, join, enc / dec with Dec, Utf8 and BoolText, @In.line, @File[path],
 # @Bytes[path], @Dir[path], >Out, >File[path], make_dir, remove_file, remove_dir and rename.
 # Anything else is refused with a message and a line:column.
@@ -114,7 +114,10 @@ tk(c, i:N) = i < len(c.ts) ? true -> c.ts[i] | false -> {k: 0, s: 0, e: 0, v: 0}
 eofi(c) : N = len(c.ts) ? 0 -> 0 | n -> n - 1
 issym(c, i:N, code:I) = (t = tk(c, i); t.k == 4 and t.v == code)
 isname(c, i:N) = tk(c, i).k == 1
-word(c, i:N) = (t = tk(c, i); slice(c.bs, t.s, t.e))
+# The field-name bytes of the compiler's own reserved field tokens 0 - i (i < 0): 1 s, 2 w, 3 i,
+# 4 v, 5 t. They let a program that never writes a field name still get the record shape right.
+resfield(k:N) = k ? 1 -> bytes("s") | 2 -> bytes("w") | 3 -> bytes("i") | 4 -> bytes("v") | 5 -> bytes("t") | _ -> []
+word(c, i:N) = i < 0 ? true -> resfield(0 - i) | false -> (t = tk(c, i); slice(c.bs, t.s, t.e))
 iskw(c, i:N, w:Text) = tk(c, i).k == 1 and word(c, i) == bytes(w)
 iskeyword(c, i:N) =
   isname(c, i) and (w = word(c, i);
@@ -139,7 +142,9 @@ lam(c, p:N) =
    (issym(c, p, 40) and isvar(c, p + 1) and issym(c, p + 2, 41) and issym(c, p + 3, 11582) ? true -> {n: 1, ps: [p + 1], b: p + 4} | false ->
     (issym(c, p, 40) and isvar(c, p + 1) and issym(c, p + 2, 44) and isvar(c, p + 3) and issym(c, p + 4, 41) and issym(c, p + 5, 11582) ? true ->
        {n: 2, ps: [p + 1, p + 3], b: p + 6} | false ->
-     (isvar(c, p) ? true -> {n: 0 - 1, ps: [p], b: p + 1} | false -> {n: 99, ps: [], b: p}))))
+     (issym(c, p, 40) and isvar(c, p + 1) and issym(c, p + 2, 44) and isvar(c, p + 3) and issym(c, p + 4, 44) and isvar(c, p + 5) and issym(c, p + 6, 41) and issym(c, p + 7, 11582) ? true ->
+        {n: 3, ps: [p + 1, p + 3, p + 5], b: p + 8} | false ->
+      (isvar(c, p) ? true -> {n: 0 - 1, ps: [p], b: p + 1} | false -> {n: 99, ps: [], b: p})))))
 islam(c, p:N) = (v = lam(c, p); v.n >= 0 and v.n != 99)
 # The loop code for a named function value: load its argument slots in parameter order, then call the
 # definition by its name token with that arity. resolve binds the name, so a definition may come later.
@@ -317,7 +322,7 @@ callop(c, f:N, k:N) : Op =
   (pr.o > 0 and pr.n == k ? true -> op(60, pr.o, k) | false -> op(20, f, k))
 isloop(c, p:N) =
   isname(c, p) and issym(c, p + 1, 40) and
-  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter") or w == bytes("sort"))
+  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter") or w == bytes("sort") or w == bytes("amend"))
 
 primary(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -437,7 +442,8 @@ loop(d:N, c, sc, p:N, l:N) : R =
   w == bytes("fold") or w == bytes("scan") ? true -> foldscan(d - 1, c, sc, p, l, w == bytes("scan")) | false ->
   (w == bytes("until") or w == bytes("grow") ? true -> untilgrow(d - 1, c, sc, p, l, w == bytes("grow")) | false ->
    (w == bytes("sort") ? true -> sort_(d - 1, c, sc, p, l) | false ->
-    scatter_(d - 1, c, sc, p, l)))
+    (w == bytes("amend") ? true -> amend_(d - 1, c, sc, p, l) | false ->
+     scatter_(d - 1, c, sc, p, l))))
 # fold(s0, src, (a, x) -> body) and scan: slots [A (scan only)], S, H1, H2, X.
 foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
   need d >= 1 !Bound;
@@ -527,6 +533,40 @@ scatter_(d:N, c, sc, p:N, l:N) : R =
       st = (src.rng ? true -> [op(3, t + 1, 0), op(3, t + 3, 0)] | false -> [op(3, t + 1, 0)]);
       lp = (src.rng ? true -> rangeloop(t + 3, t + 1, src.r.l, bdy) | false -> seqloop(t + 1, t + 2, t + 3, src.r.l, bdy));
       res(fb.p + 1, fb.l, t0.code ++ src.r.code ++ st ++ [op(3, t, 0)] ++ lp ++ [op(34, t, 0)])))))
+
+# The index of the name token wd in the source, or the reserved field token 0 - k when the program
+# never writes that name: the field names of the records amend builds and reads.
+ftok(c, wd:Text, k:N) : I =
+  hs = [i | i <- 0..len(c.ts) - 1, isname(c, i), word(c, i) == bytes(wd)];
+  len(hs) == 0 ? true -> 0 - k | false -> lastt(hs)
+
+# amend(t0, s0, src, (t, s, x) -> {s: new state, w: [{i, v}]}): slots T, S, H1, H2, X, R, W, J, E, II.
+# Per element: r = f(t, s, x); S = r.s; then each {i, v} of r.w sets the owned table: SETX. Result {s: S, t: T}.
+amend_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  ph = p + 1; b0 = len(sc);
+  t = b0; s = b0 + 1; h1 = b0 + 2; h2 = b0 + 3; x = b0 + 4;
+  r = b0 + 5; w = b0 + 6; j = b0 + 7; e = b0 + 8; ii = b0 + 9;
+  t0 = expr(d - 1, c, sc, p + 2, l);
+  issym(c, t0.p, 44) ? false -> badr(c, t0, 26) | true ->
+  (s0 = expr(d - 1, c, sc, t0.p + 1, t0.l);
+   issym(c, s0.p, 44) ? false -> badr(c, s0, 26) | true ->
+   (src = source(d - 1, c, sc, s0.p + 1, s0.l);
+    issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
+    (f = lam(c, src.r.p + 1);
+     fb = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 6, ncall(f, [t, s, x])) | false ->
+           (f.n != 3 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
+            lambody(d - 1, c, sc ++ [f.ps[0], f.ps[1], ph, ph, f.ps[2], ph, ph, ph, ph, ph], f.b, src.r.l + 6)));
+     issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
+     (ts = ftok(c, "s", 1); tw = ftok(c, "w", 2); ti = ftok(c, "i", 3); tv = ftok(c, "v", 4); tt = ftok(c, "t", 5);
+      (inner = [op(2, e, 0), op(41, ti, 0), op(3, ii, 0), op(2, e, 0), op(41, tv, 0),
+                op(34, t, 0), op(2, ii, 0), op(48, 0, 0), op(3, t, 0)];
+       bdy = fb.code ++ [op(3, r, 0), op(2, r, 0), op(41, ts, 0), op(3, s, 0), op(2, r, 0), op(41, tw, 0), op(3, w, 0)] ++
+             seqloop(w, j, e, src.r.l + 3, inner);
+       st = (src.rng ? true -> [op(3, h1, 0), op(3, x, 0)] | false -> [op(3, h1, 0)]);
+       lp = (src.rng ? true -> rangeloop(x, h1, src.r.l, bdy) | false -> seqloop(h1, h2, x, src.r.l, bdy));
+       res(fb.p + 1, fb.l, t0.code ++ s0.code ++ src.r.code ++ st ++ [op(3, s, 0), op(3, t, 0)] ++ lp ++
+           [op(2, s, 0), op(2, t, 0), op(38, 0, 2), op(39, tt, 2 * 65536 + 1), op(39, ts, 2 * 65536 + 0), op(40, 0, 0)]))))))
 
 # enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText: calls of prelude definitions.
 encdec(d:N, c, sc, p:N, l:N) : R =
@@ -1998,7 +2038,7 @@ segwhere(bs:Seq[U8], segs:Seq[Seg], s:N) : Text =
 # ============================================================== errors
 message(m:I) =
   m ? 1 -> "unexpected character" | 2 -> "expected an expression"
-    | 3 -> "a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter, sort)" | 4 -> "expected a pattern"
+    | 3 -> "a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter, sort, amend)" | 4 -> "expected a pattern"
     | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
     | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
     | 11 -> "devices compiled: @In.line, @File[path], @Bytes[path], @Dir[path], >Out, >File[path]"
