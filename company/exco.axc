@@ -316,27 +316,50 @@ cmd_item(cfg:Cfg) =
     record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
      say(id))))
 
+# waitnext: the items one item directly waits for: its recorded dependencies plus, for a split
+# parent, its unfinished parts. waitsfor walks those links to see whether adding a dependency
+# would close a cycle.
+waitnext(its:Seq[Seq[c.Field]], id:Seq[N]) : Seq[Seq[N]] =
+  [w | i <- its, c.get(i, "id") == id, d <- c.getall(i, "depends"), w <- c.words(d)] ++
+  [c.get(p, "id") | p <- its, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
+waitsfor(its:Seq[Seq[c.Field]], todo:Seq[Seq[N]], seen:Seq[Seq[N]], to:Seq[N], left:N) : B =
+  left < 1 ? true -> false | false ->
+  (len(todo) < 1 ? true -> false | false ->
+   (x = todo[0]; rest = slice(todo, 1, len(todo));
+    x == to ? true -> true | false ->
+    (member(seen, x) ? true -> waitsfor(its, rest, seen, to, left - 1) | false ->
+     waitsfor(its, rest ++ [y | y <- waitnext(its, x), not member(seen, y), not member(rest, y)], seen ++ [x], to, left - 1))))
+
 # depend W-.. --on=W-.. [--on=W-..]: record dependencies on existing enabling items when an item's
 # precondition is discovered after creation. The item then waits (queued) until those items are
-# verified and is never offered as eligible work meanwhile.
+# verified and is never offered as eligible work meanwhile. The --note= travels into history.
+# Refusals keep the records honest: the dependency must name an existing item, never close a
+# waiting cycle (two items would sit queued forever, silently off the launch gate), never point
+# at withdrawn work or repeat itself.
 cmd_depend(cfg:Cfg) =
   id = id1(cfg);
   ons = [w | o <- opt(cfg, "on") ++ opt(cfg, "depends"), w <- c.words(o)];
   ex = startsw(id, tb("W-")) and exists(cfg, id);
   i = ex ? true -> load(cfg, id) | false -> [];
   st = c.get(i, "state");
+  have = [w | d <- c.getall(i, "depends"), w <- c.words(d)];
+  dups = [w | w <- ons, member(have, w)];
   why = reasons([needby(cfg), chk(ex, "depend names an existing work item (W-NNNN)"),
                  chk(len(ons) > 0, "depend needs --on=W-NNNN (the enabling item to wait for)"),
-                 chk(len([w | w <- ons, not (startsw(w, tb("W-")) and exists(cfg, w))]) == 0, "every --on= must name an existing work item"),
-                 chk(not member(ons, id), "an item cannot depend on itself")]);
+                 chk(len([w | w <- ons, not (startsw(w, tb("W-")) and exists(cfg, w))]) == 0, "--on= names an existing work item (W-NNNN)"),
+                 chk(not member(ons, id), "an item cannot depend on itself"),
+                 chk(len([w | w <- ons, startsw(w, tb("W-")) and exists(cfg, w) and c.get(load(cfg, w), "state") == tb("withdrawn")]) == 0,
+                     "--on= names a withdrawn work item; the dependency would never be met"),
+                 chk(len(dups) == 0, txt(id) ++ " already depends on " ++ txt(fold(tb(""), dups, (a, w) -> a ++ (len(a) > 0 ? true -> tb(" ") | false -> []) ++ w)))]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (st == tb("verified") or st == tb("withdrawn") ? true -> refuse([tb("the item is verified or withdrawn; a dependency cannot change it")]) | false ->
-   (have = c.getall(i, "depends");
-    add = [w | w <- ons, not member(have, w)];
-    len(add) < 1 ? true -> say(id ++ tb(" already waits for those items")) | false ->
-    (save(cfg, i ++ [{k: tb("depends"), v: w} | w <- add]);
-     ds = fold(tb(""), add, (a, w) -> a ++ (len(a) > 0 ? true -> tb(" ") | false -> []) ++ w);
-     record(cfg, tb("depend"), id, tb("waits for ") ++ ds);
+   (its = loadall(cfg, items());
+    cyc = [w | w <- ons, waitsfor(its, [w], [], id, len(its) + 2)];
+    len(cyc) > 0 ? true -> refuse([tb("this dependency closes a cycle: ") ++ id ++ tb(" already waits for ") ++ cyc[0] ++ tb(" through other dependencies or parts")]) | false ->
+    (save(cfg, i ++ [{k: tb("depends"), v: w} | w <- ons]);
+     ds = fold(tb(""), ons, (a, w) -> a ++ (len(a) > 0 ? true -> tb(" ") | false -> []) ++ w);
+     note = one(cfg, "note");
+     record(cfg, tb("depend"), id, ds ++ (len(note) > 0 ? true -> tb(" ") ++ note | false -> []));
      say(id ++ tb(" waits for ") ++ ds))))
 
 # precondition W-.. --met=EVIDENCE: the precondition the intent states is already present (the check
@@ -1338,7 +1361,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
-  "  depend W- --on=W- [--on=W-]    precondition W- --met=EVIDENCE   item --blocked --reason=REASON (an item that waits for a missing precondition)\n" ++
+  "  depend W- --on=W- [--on=W-] [--note=]    precondition W- --met=EVIDENCE   item --blocked --reason=REASON (an item that waits for a missing precondition)\n" ++
   "  item ... --precondition-met=EVIDENCE   create an item whose stated precondition already holds\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
