@@ -20,8 +20,10 @@ A model can enter the company at any time. "Check the backlog" is enough.
    - `exco checkpoint C-0007 --note=... --remaining=... --artifact=...` when the session ends
      before the item is done. Never invent a completion percentage. Add `--progress=yes` only when
      the saved work changed measurably and was tested. A long session wraps up (owner decision 6):
-     it saves what works and leaves the rest as `exco item ... --part-of=W-... --cost=N`, smaller
-     than the original, with what it learned and tried.
+     it saves what works and writes what is left, learned and tried in `--remaining=`; the next
+     session continues the same item from that saved work. Only a rest that is a separate,
+     independently testable piece becomes `exco item ... --part-of=W-... --cost=N`, smaller than
+     the original, which then waits for it.
    - `exco block C-0007 --reason=...` when the work cannot go on.
    The reflection looks at the process (item size, context, duplication, permissions, limits).
    "no suggestion" is enough when nothing came up.
