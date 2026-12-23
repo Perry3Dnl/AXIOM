@@ -808,10 +808,12 @@ progress(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
 # management work, sessions that finished their item (real / management), items verified, and new
 # work items. A check counts with what it checks.
 ActLine = {cls:Text, label:Text, ts:Seq[I]}
-hourcounts(ts:Seq[I], now:I) : Seq[I] = [len([t | t <- ts, t > now - 1440 + 60 * n, t <= now - 1440 + 60 * (n + 1)]) | n <- 0..23]
+# Owner 12-23 13:37: one point every 10 minutes, over the last 6 hours (36 points). The windows end
+# at the moment of the render, so the last point is a whole 10 minutes, never a part.
+hourcounts(ts:Seq[I], now:I) : Seq[I] = [len([t | t <- ts, t > now - 360 + 10 * n, t <= now - 360 + 10 * (n + 1)]) | n <- 0..35]
 actline(a:ActLine, now:I, top:I) : Seq[N] =
   cs = hourcounts(a.ts, now);
-  ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ [b | n <- 0..23, b <- c.num(n * 10 + 5) ++ [44] ++ c.num(top - cs[n]) ++ [32]] ++ ht("\"/>")
+  ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ [b | n <- 0..35, b <- c.num(n * 10 + 5) ++ [44] ++ c.num(top - cs[n]) ++ [32]] ++ ht("\"/>")
 actkey(a:ActLine, now:I) : Seq[N] =
   el("span", "act-key " ++ a.cls, ht("<i class=\"swatch\"></i>" ++ a.label ++ ": ") ++ c.num(len([t | t <- a.ts, t > now - 1440, t <= now])))
 activity(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
@@ -828,14 +830,14 @@ activity(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
            {cls:"act-verified", label:"Verified", ts:vs},
            {cls:"act-new", label:"New work items", ts:[c.minutes(c.get(i, "created")) | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) > t - 1440]}];
   top = fold(1, lines, (m, a) -> fold(m, hourcounts(a.ts, t), (x, v) -> v > x ? true -> v | false -> x));
-  el("section", "panel progress activity", el("h2", "", ht("Activity per hour")) ++
+  el("section", "panel progress activity", el("h2", "", ht("Activity per 10 minutes")) ++
     el("div", "legend", [b | a <- lines, b <- actkey(a, t)]) ++
-    ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Activity per hour over the last 24 hours\" viewBox=\"0 0 240 ") ++ c.num(top) ++
-    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"240\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
+    ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Activity per 10 minutes over the last 6 hours\" viewBox=\"0 0 360 ") ++ c.num(top) ++
+    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"360\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
     [b | a <- lines, b <- actline(a, t, top)] ++ ht("</svg></div>") ++
-    el("div", "dates", el("span", "", ht("24 hours ago")) ++ el("span", "", ht("now"))) ++
+    el("div", "dates", el("span", "", ht("6 hours ago")) ++ el("span", "", ht("now (") ++ esc(now) ++ ht(")"))) ++
     el("p", "muted", c.num(outs) ++ ht(" more sessions in the last 24 hours ended at once because their provider had no credit or hit a limit; they are left out of the lines.")) ++
-    el("p", "muted", ht("Each point is one hour; the numbers in the legend are the last 24 hours. Finished means a session completed its item (it then waits for or passed its independent check). Management work: updates, upkeep, suggestions, company tools and reviews of blocked work; a check counts with what it checks.")))
+    el("p", "muted", ht("Each point is 10 minutes, counted back from when this page was made; the lines show the last 6 hours and the numbers in the legend are the last 24 hours. Finished means a session completed its item (it then waits for or passed its independent check). Management work: updates, upkeep, suggestions, company tools and reviews of blocked work; a check counts with what it checks.")))
 # Estimates against what work really took. An item's estimate is its cost; what it took is every
 # ended session on it (failed attempts included), counted once it is finished (completed, verified
 # or awaiting its check). Lines are running averages over the items finished by each moment.
