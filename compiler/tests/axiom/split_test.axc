@@ -1,0 +1,17 @@
+# The axs prelude's split(t, c), with c a codepoint separator (","[0]): the pieces of
+# empty input, no separator, consecutive and trailing separators, and UTF-8 text.
+show(xs) = r = fold({out: "", first: true}, xs, (s, x) -> s.first ? true -> {out: x, first: false} | false -> {out: s.out ++ "|" ++ x, first: false}); r.out
+main =
+  >Out
+    show(split("", ","[0])) ++ "\n" ++
+    show(split("abc", ","[0])) ++ "\n" ++
+    show(split("a,,b", ","[0])) ++ "\n" ++
+    show(split(":a:b:", ":"[0])) ++ "\n" ++
+    show(split("é:中:é", ":"[0])) ++ "\n" ++
+    enc(Dec, len(split("a,,b", ","[0]))) ++ "\n"
+#>
+#> abc
+#> a||b
+#> |a|b|
+#> é|中|é
+#> 3
