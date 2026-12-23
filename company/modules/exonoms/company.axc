@@ -181,7 +181,7 @@ export gate(paused:B, pausewhy:Seq[N], items:Seq[View], workers:N, maxworkers:N,
   host = [v.id | v <- items, v.state == tb("host_required")];
   paused ? true -> {launch: false, why: tb("paused: ") ++ pausewhy, eligible: [], host: host} | false ->
   (len(live) < 1 ? true -> {launch: false, why: tb("no actionable backlog items"), eligible: [], host: host} | false ->
-  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies"), eligible: [], host: host} | false ->
+  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred, waiting on dependencies or waiting on a stated precondition"), eligible: [], host: host} | false ->
   (workers >= maxworkers ? true -> {launch: false, why: tb("worker limit reached: ") ++ num(workers) ++ tb(" of ") ++ num(maxworkers) ++ tb(" active"), eligible: [], host: host} | false ->
   (len(fits) < 1 ? true -> {launch: false, why: tb("resource exhausted: ") ++ num(available) ++ tb(" available, the cheapest eligible item needs ") ++ num(cheapest(fresh)), eligible: [], host: host} | false ->
    {launch: true, why: tb("eligible work and resources"), eligible: [v.id | v <- fits], host: host}))))
