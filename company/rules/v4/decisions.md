@@ -22,9 +22,11 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
 6. **Wrapping up long sessions.** Owner approved 2026-12-22: When a session reaches about twice the
    usual length of finished sessions of its kind (now about 15 minutes, measured again over time),
    it stops starting new work. If one more step finishes the task, it may take that step. Otherwise
-   it saves what works with its test results, and leaves the rest as a new, smaller task linked to
-   the original, with what it learned and tried. Wrapping up is not a failure. Unfinished work is
-   never recorded as done, and the original waits for its parts. If two sessions in a row on a task
+   it saves what works with its test results, and leaves what is left, learned and tried in its
+   checkpoint. Owner decided 2026-12-23: the next session continues the same item from that saved
+   work; a new, smaller part task is made only when the rest truly splits off as a separate,
+   independently testable piece, and the original then waits for it. Wrapping up is not a failure.
+   Unfinished work is never recorded as done. If two sessions in a row on a task
    make no measurable progress, the task goes to a different model or to review.
 7. **Judging suggestions.** Owner approved 2026-12-22: The recurring upkeep task also judges the
    open suggestions. Whichever model picks it up accepts good ones with a linked task, merges
