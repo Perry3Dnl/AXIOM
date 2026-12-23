@@ -420,9 +420,12 @@ def check(sites, rules, annex):
 
 
 def registry_digest():
-    sys.path.insert(0, str(ROOT / 'tools'))
-    import gen_registry
-    return gen_registry.digest(gen_registry.load())
+    sys.path.insert(0, str(ROOT / 'compiler'))
+    try:
+        from axc_registry import REGISTRY_DIGEST
+    finally:
+        sys.path.pop(0)
+    return REGISTRY_DIGEST
 
 
 def main(argv):
