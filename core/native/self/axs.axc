@@ -1063,6 +1063,10 @@ evalat() = hx("10001000")
 argsat() = hx("10000800")
 evalend() = hx("14001000")
 heapat() = hx("20000000")
+# The native_load/native_store word buffer: 524288 tagged words (4 MiB) in the unused zero-filled
+# gap between the value stack and the heap. Indexes are untagged and bounds-checked unsigned.
+appbuf() = hx("14001000")
+appwords() = 524288
 heapend() = hx("60000000")
 start(mainlab:I) =
   [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
@@ -1137,6 +1141,12 @@ emit(g, o, i:N) =
       | 48 -> W([pop(1), pop(0), pop(2)]) ++ [jbl(1300), wd(push(0))]
       | 49 -> W([ldr(0, 27, 8 * o.a), ldr(1, 27, 8 * o.b), asri(1, 1, 1), addl3(9, 0, 1), ldur(0, 9, 31)] ++ retain(0) ++ [push(0)])
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
+      | 62 -> (o.a == 3 ? true ->
+                W([pop(0), asri(0, 0, 1)] ++ imm64(10, appwords()) ++ [cmpr(0, 10)]) ++ [jbc(2, 100)] ++
+                W(imm64(9, appbuf()) ++ [lsli(0, 0, 3), addr(0, 9, 0), ldr(0, 0, 0), push(0)])
+              | false ->
+                W([pop(1), pop(0), asri(0, 0, 1)] ++ imm64(10, appwords()) ++ [cmpr(0, 10)]) ++ [jbc(2, 100)] ++
+                W(imm64(9, appbuf()) ++ [lsli(0, 0, 3), addr(0, 9, 0), str(1, 0, 0), movz(0, 0, 0), push(0)]))
       | _ -> []
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
@@ -2005,7 +2015,7 @@ compile(bs:Seq[U8], wasm:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4]) ++
          (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
