@@ -61,9 +61,9 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v4"]);
   p1 = x(cfg, ["checkpoint", "C-0005", "--by=worker-openai-1", "--note=part", "--progress=yes"]);
   k2 = at(cfg, "2026-12-21T12:02Z", ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v4"]);
-  p2 = at(cfg, "2026-12-21T12:02Z", ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part"]);
-  k3 = at(cfg, "2026-12-21T12:05Z", ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
-  p3 = at(cfg, "2026-12-21T12:05Z", ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part"]);
+  p2 = at(cfg, "2026-12-21T12:10Z", ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part", "--spent=3"]);
+  k3 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
+  p3 = at(cfg, "2026-12-21T12:20Z", ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part", "--spent=3"]);
   g4 = x(cfg, ["next"]);
   db2 = x(cfg, ["dashboard"]);
   [ok("the owner sets the budget", b, "budget_left: 500\n"), ok("objective", o, "O-0001\n"), ok("first item", w1, "W-0001\n"), ok("second item", w2, "W-0002\n"),
@@ -99,7 +99,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("models do not accept suggestions on their own", sd, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    ok("the owner approves an experiment", so, "S-0001 is approved_for_experiment\n"),
    ok("a challenge becomes a work item", ch, "W-0003\n"),
-   t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 420\n")),
+   t.is_true("spending is reconciled into the budget", contains(file(cfg, "control.txt"), "budget_left: 414\n")),
    refused("models cannot change worker capacity", capbad, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
    ok("owner enables automatic capacity", cap, "max_workers: 0\n"),
    t.is_true("dashboard shows active model, worker, start and heartbeat", contains(active_db.out, "gpt-test") and contains(active_db.out, "Heartbeat: ") and contains(active_db.out, "Started: ") and contains(active_db.out, "C-0001")),
@@ -144,10 +144,27 @@ freshscenario(cfg:Cfg) : Seq[t.Check] =
   p = x(cfg, ["checkpoint", "C-0009", "--by=worker-openai-100", "--note=handoff"]);
   a3 = x(cfg, ["start", "W-0006", "--by=worker-openai-101", "--approach=independent", "--rules=v4"]);
   v = x(cfg, ["verify", "W-0005", "--by=worker-openai-101", "--result=pass", "--evidence=independent rerun"]);
+  wi = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Interrupted", "--intent=retry", "--accept=t", "--cost=10"]);
+  i1 = x(cfg, ["start", "W-0007", "--by=worker-openai-102", "--approach=interrupted", "--rules=v4"]);
+  i2 = x(cfg, ["checkpoint", "C-0011", "--by=worker-openai-102", "--note=interrupted", "--spent=0"]);
+  i3 = at(cfg, "2026-12-21T12:01Z", ["start", "W-0007", "--by=worker-openai-103", "--approach=interrupted", "--rules=v4"]);
+  i4 = at(cfg, "2026-12-21T12:05Z", ["checkpoint", "C-0012", "--by=worker-openai-103", "--note=four minutes, no change", "--spent=5"]);
+  i5 = at(cfg, "2026-12-21T12:06Z", ["start", "W-0007", "--by=worker-openai-104", "--approach=read", "--rules=v4"]);
+  i6 = at(cfg, "2026-12-21T12:11Z", ["checkpoint", "C-0013", "--by=worker-openai-104", "--note=provider unavailable", "--spent=5", "--unavailable=transient"]);
+  i7 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0007", "--by=worker-openai-105", "--approach=read", "--rules=v4"]);
+  i8 = at(cfg, "2026-12-21T12:14Z", ["checkpoint", "C-0014", "--by=worker-openai-105", "--note=read only", "--spent=3", "--progress=no"]);
+  i9 = at(cfg, "2026-12-21T12:15Z", ["start", "W-0007", "--by=worker-openai-106", "--approach=read", "--rules=v4"]);
+  i10 = at(cfg, "2026-12-21T12:17Z", ["checkpoint", "C-0015", "--by=worker-openai-106", "--note=read only", "--spent=3", "--progress=no"]);
   [ok("fresh review parent", w, "W-0005\n"), ok("author starts", a, "C-0008\n"), ok("awaiting check", d, "W-0005 awaits verification\n"),
    t.is_true("unassigned session refused", u.exit != 0), ok("linked checker", w2, "W-0006\n"), ok("self starts review", a2, "C-0009\n"),
    t.is_true("same identity refused even if assigned", self.exit != 0), t.is_true("handoff succeeds", p.exit == 0),
-   ok("new session starts", a3, "C-0010\n"), ok("new same-model session independently verifies", v, "W-0005 is verified\n")]
+   ok("new session starts", a3, "C-0010\n"), ok("new same-model session independently verifies", v, "W-0005 is verified\n"),
+   ok("an interrupted session item", wi, "W-0007\n"),
+   ok("an interrupted session does not count", i2, "checkpointed; W-0007 is open for the next worker\n"),
+   ok("a four-minute interrupt with spend does not block", i4, "checkpointed; W-0007 is open for the next worker\n"),
+   ok("an unavailable provider does not block", i6, "checkpointed; W-0007 is open for the next worker\n"),
+   ok("a real no-change attempt stays open", i8, "checkpointed; W-0007 is open for the next worker\n"),
+   ok("two real no-change attempts block", i10, "checkpointed; W-0007 is blocked: 2 worker sessions in a row ended without measurable progress; another model or the owner looks at the item (unblock to retry)\n")]
 
 contains(a:Text, p:Text) = (bs = enc(Utf8, a); q = enc(Utf8, p); len([i | i <- 0..len(bs) - 1, slice(bs, i, i + len(q)) == q]) > 0)
 

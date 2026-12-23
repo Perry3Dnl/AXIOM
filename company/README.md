@@ -54,8 +54,11 @@ The steps and their rules are in [rules/v4/work-loop.md](rules/v4/work-loop.md).
   limit, or the budget each stop it, with the reason. Work in progress is never a reason to launch
   another worker, but it is never hidden either: parallel contributions are allowed and shown. Only
   ready items launch workers: an item awaiting verification waits for its check, and after 2 worker
-  sessions in a row end without measurable progress (checkpointed without `--progress=yes`, or
-  stale) since its last unblock, an item is blocked for another model or the owner to look at (`exco unblock W-... --note=` retries it).
+  sessions in a row end without measurable progress since its last unblock, an item is blocked for
+  another model or the owner to look at (`exco unblock W-... --note=` retries it). A session counts
+  toward those two only when it was a real attempt without progress (`--progress=no`, a saved
+  artifact, or spend with at least 5 minutes of work); sessions the provider refused or
+  that were interrupted do not count (S-0057).
 - **Recurring tasks** (`exco item ... --recur=N [--recur-minutes=M] [--report]`): work that comes back,
   never a role. Any model takes a copy like any other item; one copy is open at a time. When the
   latest copy is verified, `exco tidy` (housekeeping) adds the next copy after N attempts on other

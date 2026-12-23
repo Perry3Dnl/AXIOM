@@ -95,17 +95,29 @@ family(who:Seq[N]) : Seq[N] =
   f = len(ds) < 1 ? true -> w | false -> slice(w, 0, ds[0]);
   f == tb("gpt") ? true -> tb("openai") | false -> f
 # Worker sessions on an item that ended without a result (checkpointed or stale) since it was last
-# unblocked, leaving out sessions the provider refused.
+# unblocked, leaving out sessions the provider refused and interrupted sessions. A session counts as
+# a real no-progress attempt (S-0057) only when it reported --progress=no, saved an artifact, or
+# (records without --progress=no) used spend and ran for at least shortmin() minutes; unavailable,
+# zero-spend sessions and short no-artifact interruptions do not count.
 # The latest unblock counts (an item unblocked twice starts counting again from the second time).
 since(i:Seq[c.Field]) : I = us = c.getall(i, "unblocked"); len(us) < 1 ? true -> 0 | false -> (u = us[len(us) - 1]; len(u) < 16 ? true -> 0 | false -> c.minutes(u))
 # A session that checkpointed with measurable progress (--progress=yes: its saved work changed and
 # was tested) is not fruitless, and the count starts again after it: "in a row".
 wsessions(st:St, i:Seq[c.Field]) : Seq[Seq[c.Field]] = [k | k <- st.cons, c.get(k, "item") == c.get(i, "id"), startsw(c.get(k, "by"), tb("worker-"))]
 lastprogress(st:St, i:Seq[c.Field]) : I = fold(0 - 1, [c.minutes(c.get(k, "started")) | k <- wsessions(st, i), c.get(k, "progress") == tb("yes")], (m, x) -> x > m ? true -> x | false -> m)
+# A session that ended within a few minutes without --progress=no or a saved artifact was an
+# interrupted or unavailable attempt, not a work attempt (S-0057; for example a host stopping a
+# worker four minutes after start, even after some spend). Records without --progress=no need
+# shortmin() minutes and spend to count.
+shortmin() : I = 5
+attempted(k:Seq[c.Field]) : B =
+  pg = c.get(k, "progress");
+  dur = c.minutes(c.get(k, "ended")) - c.minutes(c.get(k, "started"));
+  pg == tb("no") or len(c.getall(k, "artifact")) > 0 or (c.digits(c.get(k, "spent")) > 0 and dur >= shortmin())
 fruitless(st:St, i:Seq[c.Field]) : N =
   p = lastprogress(st, i);
-  len([k | k <- wsessions(st, i), c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), len(c.get(k, "unavailable")) == 0,
-           c.get(k, "progress") != tb("yes"), c.minutes(c.get(k, "started")) >= since(i), c.minutes(c.get(k, "started")) > p])
+  len([k | k <- wsessions(st, i), (c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale")), len(c.get(k, "unavailable")) == 0,
+           attempted(k), c.get(k, "progress") != tb("yes"), c.minutes(c.get(k, "started")) >= since(i), c.minutes(c.get(k, "started")) > p])
 # A session the provider refused (no credits, rate limit, key or configuration) says nothing about
 # the item: the host driver marks its checkpoint --unavailable=REASON and it does not count above.
 outage(w:Seq[N]) : B = member([tb("credits"), tb("rate_limit"), tb("authentication"), tb("configuration"), tb("transient")], w)
@@ -294,8 +306,9 @@ cmd_heartbeat(cfg:Cfg) =
   (not isactive(cfg, id1(cfg)) ? true -> refuse([tb("the contribution is not active")]) | false ->
    (save(cfg, c.setf(load(cfg, id1(cfg)), "heartbeat", cfg.now)); say(tb("ok"))))
 
-# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N] [--unavailable=REASON] [--progress=yes]: the session
+# checkpoint C-.. --note= [--artifact=]... [--remaining=]... [--spent=N] [--unavailable=REASON] [--progress=yes|no]: the session
 # ends, the work stays. --progress=yes: the saved work changed measurably (the host checks the patch).
+# --progress=no: a real attempt ended without a change (interrupted or unavailable sessions leave it out).
 cmd_checkpoint(cfg:Cfg) =
   why = activecon(cfg);
   len(why) > 0 ? true -> refuse(why) | false ->
@@ -303,7 +316,7 @@ cmd_checkpoint(cfg:Cfg) =
    (len(one(cfg, "note")) < 1 ? true -> refuse([tb("a checkpoint needs --note= (the useful progress, without a completion percentage)")]) | false ->
     (st = state(cfg);
      k = load(cfg, id1(cfg));
-     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}] ++ (one(cfg, "progress") == tb("yes") ? true -> [{k: tb("progress"), v: tb("yes")}] | false -> []) ++ (outage(one(cfg, "unavailable")) ? true -> [{k: tb("unavailable"), v: one(cfg, "unavailable")}] | false -> []),
+     save(cfg, fold(ended(cfg, k, "checkpointed") ++ [{k: tb("note"), v: one(cfg, "note")}] ++ ((one(cfg, "progress") == tb("yes") or one(cfg, "progress") == tb("no")) ? true -> [{k: tb("progress"), v: one(cfg, "progress")}] | false -> []) ++ (outage(one(cfg, "unavailable")) ? true -> [{k: tb("unavailable"), v: one(cfg, "unavailable")}] | false -> []),
                     [{k: tb("artifact"), v: c.oneline(a)} | a <- opt(cfg, "artifact")] ++ [{k: tb("remaining"), v: c.oneline(r)} | r <- opt(cfg, "remaining")],
                     (fs, f) -> fs ++ [f]));
      spend(cfg, st, numopt(cfg, "spent", 0));
