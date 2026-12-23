@@ -3095,30 +3095,66 @@ shiftns(s:Src, b:N, tb0:N, c0:N) : Seq[Node] =
    | j <- 1..len(s.ns) - 1, n <- [s.ns[j]]]
 
 # ============================================================== main
+usage() : Text =
+  "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc\n" ++
+  "       axcheck --modules\n"
+
+# 0 position, 1 known --opt=value, 2 bare --modules, 3 unknown --flag.
+haspre(b:Seq[N], p:Seq[N]) = len(b) >= len(p) and slice(b, 0, len(p)) == p
+argkind(a:Text) : N =
+  b = tb(a);
+  (len(b) > 1 and b[0] == 45 and b[1] == 45 ? true ->
+     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) ? true -> 1 | false ->
+      (b == tb("--modules") ? true -> 2 | false -> 3))
+   | false -> 0)
+sortm(ms:Seq[MF]) : Seq[MF] =
+  fold(([] : Seq[MF]), ms, (o, x) -> ([y | y <- o, lexlt(y.n, x.n)] ++ [x] ++ [y | y <- o, not lexlt(y.n, x.n)]))
 main =
   av = program_args();
-  need len(av) >= 1 !Usage;
-  path = av[len(av) - 1];
-  bs = [(b as N) | b <- @Bytes[path]];
-  cwd = opt(av, "--cwd=");
-  given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
-  # With --cwd, roots are compared as absolute folders, so the same folder given as
-  # /repo/compiler/modules and compiler/modules (run from /repo) is one root, not two.
-  roots = setof([(len(cwd) > 0 ? true -> absp(cwd, r) | false -> normp(r)) | r <- given]);
-  pr = parse(tb(prelude()));
-  pre = {label: ([] : Seq[N]), path: ([] : Seq[N]), bs: tb(prelude()), ts: lex(tb(prelude())), ns: pr.ns, rw: ([] : Seq[Seq[N]])};
-  ls0 = {srcs: ([] : Seq[Src]), mods: ([] : Seq[Md]), bp: ([] : Seq[PM]), disps: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]),
-         home: dirp(absp(cwd, tb(path))), cwd: cwd, roots: roots, shown: [(len(cwd) > 0 ? true -> absp(cwd, r) | false -> r) | r <- roots],
-         pre: [x.name | x <- spc(pre).defs]};
-  lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
-  len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
-  (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
-   (pc = link(lr.ls, pre);
-    g = analyse(pc);
-    len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
-    (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
-     (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
-      0))))
+  bad = [a | a <- av, argkind(a) == 3];
+  len(bad) > 0 ? true ->
+    (>Out usage() ++ "axcheck: unknown option: " ++ bad[0] ++ "\n"; need false !Rejected; 0)
+  | false ->
+  (pos = [a | a <- av, argkind(a) == 0];
+   listm = len([a | a <- av, argkind(a) == 2]) > 0;
+   cwd = opt(av, "--cwd=");
+   len(pos) > 1 ? true ->
+     (>Out usage() ++ "axcheck: expected one source path\n"; need false !Rejected; 0)
+   | false ->
+   (listm ? true ->
+      (base = len(cwd) > 0 ? true -> cwd | false -> pwdof();
+       given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(base));
+       roots = setof([absp(base, r) | r <- given]);
+       ms = sortm(allmods(roots));
+       >Out txt([b | m <- ms, b <- m.n ++ tb("  ") ++ m.f ++ [10]]);
+       0)
+    | false ->
+    (len(pos) < 1 ? true ->
+       (>Out usage() ++ "axcheck: missing source path\n"; need false !Rejected; 0)
+     | false ->
+     (path = pos[0];
+      not isfilep(tb(path)) ? true ->
+        (>Out "axcheck: no such source file: " ++ path ++ "\n"; need false !Rejected; 0)
+      | false ->
+      (bs = [(b as N) | b <- @Bytes[path]];
+       given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
+       # With --cwd, roots are compared as absolute folders, so the same folder given as
+       # /repo/compiler/modules and compiler/modules (run from /repo) is one root, not two.
+       roots = setof([(len(cwd) > 0 ? true -> absp(cwd, r) | false -> normp(r)) | r <- given]);
+       pr = parse(tb(prelude()));
+       pre = {label: ([] : Seq[N]), path: ([] : Seq[N]), bs: tb(prelude()), ts: lex(tb(prelude())), ns: pr.ns, rw: ([] : Seq[Seq[N]])};
+       ls0 = {srcs: ([] : Seq[Src]), mods: ([] : Seq[Md]), bp: ([] : Seq[PM]), disps: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]),
+              home: dirp(absp(cwd, tb(path))), cwd: cwd, roots: roots, shown: [(len(cwd) > 0 ? true -> absp(cwd, r) | false -> r) | r <- roots],
+              pre: [x.name | x <- spc(pre).defs]};
+       lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
+       len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
+       (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
+        (pc = link(lr.ls, pre);
+         g = analyse(pc);
+         len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
+         (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
+          (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
+           0)))))))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))
@@ -3127,3 +3163,7 @@ uproot(dir:Seq[N]) : Seq[Seq[N]] =
   base0 = (len(dir) < 1 ? true -> tb(".") | false -> dir);
   hits = [c | k <- 0..16, c <- [normp(base0 ++ [b | j <- 1..k, b <- tb("/..")])], inlist(lsdir(c), tb("compiler/")), inlist(lsdir(joinp(c, tb("compiler"))), tb("modules/"))];
   len(hits) < 1 ? true -> ([] : Seq[Seq[N]]) | false -> [joinp(hits[0], tb("compiler/modules"))]
+# The current working folder from the host (no trailing newline): module paths are shown absolute.
+pwdof() : Seq[N] =
+  b = tb(run_process("/bin/pwd", ([] : Seq[Text]), "").out);
+  len(b) > 0 and b[len(b) - 1] == 10 ? true -> slice(b, 0, len(b) - 1) | false -> b
