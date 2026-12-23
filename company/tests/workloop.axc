@@ -469,6 +469,44 @@ scorescenario(cfg:Cfg) : Seq[t.Check] =
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">openai</span><div class=\"score-bar\" style=\"width:100%\"><span class=\"score-fill\" style=\"width:50%\"></span></div><span class=\"score-count\">1 finished of 2 started</span></div>") and
      contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">claude</span><div class=\"score-bar\" style=\"width:50%\"><span class=\"score-fill\" style=\"width:0%\"></span></div><span class=\"score-count\">0 finished of 1 started</span></div>"))]
 
+  # Host-required work: the item records its requires, no ordinary start claims it, and the
+  # gate names the environment and the owner or an authorized host operator (W-0519).
+hostscenario(cfg:Cfg) : Seq[t.Check] =
+  hb = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  ho = x(cfg, ["objective", "--by=owner", "--title=Host work", "--outcome=host-required work waits for the authorized host operator"]);
+  hw1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Host patch", "--intent=apply the host patch", "--accept=done", "--cost=10", "--requires=environment:host"]);
+  hbad1 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Empty requires", "--intent=x", "--accept=y", "--requires="]);
+  hbad2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Wordless requires", "--intent=x", "--accept=y", "--requires=host"]);
+  hbad3 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Empty environment", "--intent=x", "--accept=y", "--requires=environment:"]);
+  hw2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Ordinary patch", "--intent=x", "--accept=y", "--cost=5"]);
+  hn = x(cfg, ["next"]);
+  hs1 = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--approach=try", "--rules=v4"]);
+  hs2 = x(cfg, ["start", "W-0001", "--by=owner", "--approach=direct", "--rules=v4"]);
+  hc1 = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: x", "--reflection=no suggestion"]);
+  hls = sh(["sh", "-c", "ls \"$0\"/records/contributions/C-*.txt 2>/dev/null | wc -l", cfg.root]);
+  hok = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--approach=normal", "--rules=v4"]);
+  hd = x(cfg, ["context", "W-0001"]);
+  hdb = x(cfg, ["dashboard"]);
+  [ok("host: budget", hb, "budget_left: 500\n"), ok("host: objective", ho, "O-0001\n"),
+   ok("host: item with environment:host", hw1, "W-0001\n"),
+   t.is_true("the item record stores its requires value", contains(file(cfg, "records/items/W-0001.txt"), "requires: environment:host\n")),
+   refused("an empty --requires= is refused", hbad1, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   refused("a wordless --requires= is refused", hbad2, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   refused("a wordless environment:NAME is refused", hbad3, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
+   ok("host: ordinary item", hw2, "W-0002\n"),
+   t.is_true("next names the host-required item and its environment", contains(hn.out, "host-required: W-0001 requires environment:host; awaiting the owner or an authorized host operator\n")),
+   t.is_true("next offers only the ordinary item", contains(hn.out, "eligible: W-0002\n") and not contains(hn.out, "eligible: W-0001\n")),
+   refused("an ordinary worker cannot start a host-required item", hs1, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
+   refused("the ordinary loop refuses the owner too", hs2, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
+   refused("a refused start leaves no contribution to complete", hc1, "name an existing contribution (C-NNNN)"),
+   t.is_true("a refused start writes nothing", hls.out == "0\n"),
+   ok("an ordinary item still launches", hok, "C-0001\n"),
+   t.is_true("context explains the host-required state", hd.exit == 0 and contains(hd.out, "computed state: host_required") and contains(hd.out, "host-required: environment:host awaits the owner or an authorized host operator")),
+   t.is_true("dashboard marks the host-required item amber with the explanation", hdb.exit == 0 and
+     contains(hdb.out, "<span class=\"s host_required\">host_required</span>") and
+     contains(hdb.out, "<div class=\"warn\">host-required: environment:host awaits the owner or an authorized host operator</div>") and
+     contains(hdb.out, ".host_required{background:#fff0c9}"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -504,6 +542,13 @@ main =
   dcopy = sh(["cp", "-r", "--", depcfg.src, depcfg.root]);
   dwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", depcfg.root]);
   need dclean.exit == 0 and dcopy.exit == 0 and dwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ depscenario(depcfg))
+  # Host-required work: the item records its requires, no ordinary start claims it, the gate names
+  # the environment and the owner or an authorized host operator (W-0519).
+  hcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-host"};
+  hclean = sh(["rm", "-rf", "--", hcfg.root]);
+  hcopy = sh(["cp", "-r", "--", hcfg.src, hcfg.root]);
+  hwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", hcfg.root]);
+  need hclean.exit == 0 and hcopy.exit == 0 and hwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
 
 
