@@ -1,0 +1,9 @@
+#> 0,1,2,3,4,5,6,7,8,9,
+#> 0,
+# The fold update is LOAD s; LOAD i; SEQNEW 1; CAT; STORE s.
+# Keep a separate reference to the seed to check that MOVE does not mutate aliases.
+main =
+  seed = [0];
+  xs = fold(seed, 1..9, (s, i) -> s ++ [i]);
+  >Out fold("", xs, (t, x) -> t ++ enc(Dec, x) ++ ",") ++ "\n" ++
+       fold("", seed, (t, x) -> t ++ enc(Dec, x) ++ ",") ++ "\n"
