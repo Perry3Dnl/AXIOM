@@ -308,7 +308,11 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   pbad = x(cfg, ["priority", "W-0004", "--by=owner", "--level=urgent"]);
   pr = x(cfg, ["priority", "W-0004", "--by=owner", "--level=high"]);
   gp = x(cfg, ["next"]);
-  [ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
+  u1 = x(cfg, ["checkpoint", "C-0001", "--by=worker-openai-2", "--note=looked, nothing changed"]);
+  u2 = x(cfg, ["start", "W-0001", "--by=worker-cursor-9", "--approach=upkeep", "--rules=v4"]);
+  u3 = x(cfg, ["checkpoint", "C-0005", "--by=worker-cursor-9", "--note=looked again"]);
+  [ok("the recurring upkeep is never blocked for sessions without progress", u3, "checkpointed; W-0001 is open for the next worker\n"),
+   ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
    refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    refused("the upkeep worker does not judge its own family's suggestion", own, "a worker does not judge a suggestion from its own model family"),
    refused("an experiment stays the owner's", exp, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
