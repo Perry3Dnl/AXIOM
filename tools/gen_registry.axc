@@ -1,0 +1,333 @@
+# Native registry generator. Run from the repository root; see registry/GENERATOR.md.
+# Use an ordered, positional JSON reader until axs supports dec(Json[T], ...).
+# Offsets are into a UTF-8-validated byte sequence; descent is bounded independently
+# of the number of siblings. Parsing is completed before validation or output.
+bt(t:Text) : Seq[N] = [b + 0 | b <- enc(Utf8, t)]
+text(bs:Seq[N]) = dec(Utf8, [b as U8 | b <- bs])
+at(bs:Seq[N], i:N) = i < len(bs) ? true -> bs[i] | false -> 0
+ws(c:N) = c == 32 or c == 10 or c == 13 or c == 9
+space(bs:Seq[N], p:N) : N = until(i -> not ws(at(bs, i)), i -> i + 1, p, len(bs) + 1) + 0
+digit(c:N) = c >= 48 and c <= 57
+hexval(c:N) : N =
+  c >= 48 and c <= 57 ? true -> c - 48 | false ->
+  (c >= 97 and c <= 102 ? true -> c - 87 | false ->
+  (need c >= 65 and c <= 70 !Parse; c - 55))
+hex4(bs:Seq[N], p:N) : N = fold(0, p..p + 3, (a,i) -> a * 16 + hexval(at(bs,i)))
+utf(c:N) : Seq[N] =
+  c < 128 ? true -> [c] | false ->
+  (c < 2048 ? true -> [192 + c // 64, 128 + c % 64] | false ->
+  (c < 65536 ? true -> [224 + c // 4096, 128 + c // 64 % 64, 128 + c % 64] | false ->
+   [240 + c // 262144, 128 + c // 4096 % 64, 128 + c // 64 % 64, 128 + c % 64]))
+Str = {p:N, out:Seq[N]}
+strstep(bs:Seq[N], s:Str) : Str =
+  c = at(bs,s.p);
+  need c >= 32 !Parse;
+  c != 92 ? true -> {p:s.p + 1, out:s.out ++ [c]} | false ->
+  (e = at(bs,s.p + 1);
+   e == 117 ? true ->
+    (u = hex4(bs,s.p + 2);
+     u >= 55296 and u < 56320 ? true ->
+      (need at(bs,s.p + 6) == 92 and at(bs,s.p + 7) == 117 !Parse;
+       v = hex4(bs,s.p + 8); need v >= 56320 and v < 57344 !Parse;
+       {p:s.p + 12, out:s.out ++ utf((65536 + (u - 55296) * 1024 + v - 56320) as N)})
+     | false -> (need u < 56320 or u >= 57344 !Parse; {p:s.p + 6, out:s.out ++ utf(u)}))
+   | false ->
+    (x = e ? 34 -> 34 | 47 -> 47 | 92 -> 92 | 98 -> 8 | 102 -> 12 | 110 -> 10 | 114 -> 13 | 116 -> 9 | _ -> 0;
+     need x > 0 !Parse; {p:s.p + 2, out:s.out ++ [x]}))
+string(bs:Seq[N], p:N) : Str =
+  need at(bs,p) == 34 !Parse;
+  r = until(s -> at(bs,s.p) == 34, s -> strstep(bs,s), {p:p + 1, out:([] : Seq[N])}, len(bs) + 1);
+  {p:r.p + 1, out:r.out}
+dig_end(bs:Seq[N], p:N) : N =
+  need digit(at(bs,p)) !Parse;
+  until(i -> not digit(at(bs,i)), i -> i + 1, p, len(bs) + 1) + 0
+number_end(bs:Seq[N], p:N) : N =
+  i = (at(bs,p) == 45 ? true -> p + 1 | false -> p);
+  j = (at(bs,i) == 48 ? true -> i + 1 | false -> dig_end(bs,i));
+  k = (at(bs,j) == 46 ? true -> dig_end(bs,j + 1) | false -> j);
+  c = at(bs,k); sign = at(bs,k + 1);
+  c == 101 or c == 69 ? true -> dig_end(bs,k + (sign == 43 or sign == 45 ? true -> 2 | false -> 1)) | false -> k
+literal(bs:Seq[N], p:N, t:Text) : N =
+  q = p + len(t); need q <= len(bs) and slice(bs,p,q) == bt(t) !Parse; q
+Item = {key:Text, pos:N, next:N, done:B}
+item(d:N, bs:Seq[N], p:N, obj:B) : Item =
+  need d >= 1 !Parse;
+  key = (obj ? true -> string(bs,p) | false -> {p:p, out:([] : Seq[N])});
+  colon = space(bs,key.p);
+  need not obj or at(bs,colon) == 58 !Parse;
+  v = (obj ? true -> space(bs,colon + 1) | false -> p);
+  e = space(bs,value_end(d - 1,bs,v));
+  close = (obj ? true -> 125 | false -> 93);
+  c = at(bs,e); need c == 44 or c == close !Parse;
+  {key:text(key.out), pos:v, next:space(bs,e + 1), done:c == close}
+item_done(xs:Seq[Item]) = len(xs) > 0 and xs[len(xs) - 1].done
+item_next(d:N, bs:Seq[N], start:N, obj:B, xs:Seq[Item]) =
+  need d >= 1 !Parse;
+  item(d - 1,bs,(len(xs) < 1 ? true -> start | false -> xs[len(xs) - 1].next),obj)
+items(d:N, bs:Seq[N], p:N, obj:B) : Seq[Item] =
+  need d >= 1 !Parse;
+  need at(bs,p) == (obj ? true -> 123 | false -> 91) !Parse;
+  start = space(bs,p + 1);
+  at(bs,start) == (obj ? true -> 125 | false -> 93) ? true -> [] | false ->
+  grow(xs -> item_done(xs),
+       xs -> item_next(d - 1,bs,start,obj,xs),
+       [] : Seq[Item], len(bs) + 1)
+value_end(d:N, bs:Seq[N], p:N) : N =
+  need d >= 1 !Parse;
+  c = at(bs,p);
+  c ? 34 -> string(bs,p).p | 116 -> literal(bs,p,"true") | 102 -> literal(bs,p,"false") | 110 -> literal(bs,p,"null")
+    | _ -> (c == 123 or c == 91 ? true ->
+      (xs = items(d - 1,bs,p,c == 123);
+       len(xs) < 1 ? true -> space(bs,p + 1) + 1 | false -> xs[len(xs) - 1].next)
+      | false -> number_end(bs,p))
+field(ms:Seq[Item], key:Text) : N =
+  hits = [m.pos | m <- ms, m.key == key];
+  len(hits) < 1 ? true -> 0 | false -> hits[len(hits) - 1]
+get(bs:Seq[N], ms:Seq[Item], key:Text, default:Text) : Text =
+  p = field(ms,key); p == 0 ? true -> default | false -> text(string(bs,p).out)
+req(bs:Seq[N], ms:Seq[Item], key:Text) : Text = text(string(bs,field(ms,key)).out)
+integer(bs:Seq[N], p:N) : I =
+  need p > 0 !Parse;
+  e = number_end(bs,p);
+  b = slice(bs,p,e);
+  need len([c | c <- b, not digit(c) and c != 45]) == 0 !Parse;
+  dec(Dec,text(b))
+elements(bs:Seq[N], p:N) : Seq[N] = [m.pos | m <- items(64,bs,p,false)]
+strings(bs:Seq[N], ms:Seq[Item], key:Text) : Seq[Text] =
+  p = field(ms,key); p == 0 ? true -> [] | false -> [text(string(bs,i).out) | i <- elements(bs,p)]
+section(bs:Seq[N], root:Seq[Item], key:Text, optional:B) : Seq[Seq[Item]] =
+  p = field(root,key); p == 0 and optional ? true -> [] | false -> [items(64,bs,i,true) | i <- elements(bs,p)]
+Rows = Seq[Seq[Item]]
+name(bs:Seq[N], row:Seq[Item]) = req(bs,row,"name")
+code(bs:Seq[N], row:Seq[Item]) = integer(bs,field(row,"code"))
+status(bs:Seq[N], row:Seq[Item]) = get(bs,row,"status","baseline")
+contracts() : Seq[Text] = ["ownership","precision","contract","domain","note"]
+active(bs:Seq[N], rs:Rows) : Rows = [r | r <- rs, status(bs,r) != "reserved"]
+unique(xs:Seq[Text]) = len([i | i <- 0..len(xs) - 1, j <- 0..i - 1, xs[i] == xs[j]]) == 0
+has(xs:Seq[Text], x:Text) = len([v | v <- xs, v == x]) > 0
+valid_status(bs:Seq[N], r:Seq[Item]) =
+  s = status(bs,r);
+  s == "baseline" or ((s == "reserved" or s == "provisional") and field(r,"source") > 0)
+validate_rows(bs:Seq[N], rs:Rows) =
+  unique([name(bs,r) | r <- rs]) and unique([enc(Dec,code(bs,r)) | r <- rs]) and
+  len([r | r <- rs, not valid_status(bs,r)]) == 0
+inset(c:N, set:Text) = len([x | x <- bt(set), x == c]) > 0
+upperbyte(c:N) = c >= 65 and c <= 90
+valid_effect(t:Text) = inset(at(bt(t),0),"@>")
+mark(bs:Seq[N], r:Seq[Item], key:Text, prefix:N) =
+  field(r,key) == 0 or (s = bt(req(bs,r,key)); len(s) > 1 and s[0] == prefix)
+indices(bs:Seq[N], r:Seq[Item], key:Text) : Seq[I] =
+  p = field(r,key); p == 0 ? true -> [] | false -> [integer(bs,i) | i <- elements(bs,p)]
+# Python indexing of a negative operand position is from the end; preserve it in the overlap.
+index_ok(k:Seq[N], i:I, kinds:Text) =
+  j = (i < 0 ? true -> len(k) + i | false -> i);
+  j >= 0 and j < len(k) and inset(k[j as N],kinds)
+valid_op(bs:Seq[N], r:Seq[Item]) =
+  nm = bt(name(bs,r)); k = bt(req(bs,r,"operands"));
+  ev = req(bs,r,"evidence");
+  defs = indices(bs,r,"defs"); calls = indices(bs,r,"calls");
+  code(bs,r) >= 1 and len([c | c <- nm, upperbyte(c)]) > 0 and
+  len([c | c <- nm, not upperbyte(c) and not digit(c)]) == 0 and
+  len([c | c <- k, not inset(c,"rcuifjLP")]) == 0 and
+  len([c | c <- k, c == 102]) <= 1 and len([c | c <- k, c == 76 or c == 80]) <= 1 and
+  has(["proposed","implemented","tested","verified"],ev) and
+  field(r,"defs") > 0 and len([i | i <- defs, not index_ok(k,i,"r")]) == 0 and
+  len([i | i <- calls, not index_ok(k,i,"fr") or len([j | j <- defs, i == j]) > 0]) == 0 and
+  (field(r,"fails") == 0 or at(bs,field(r,"fails")) == 116) and
+  mark(bs,r,"observes",64) and mark(bs,r,"emits",62) and
+  (ev != "verified" or verified(bs,field(r,"verified_by")))
+verified(bs:Seq[N], p:N) =
+  c = at(bs,p);
+  c == 34 ? true -> len(string(bs,p).out) > 0 | false ->
+  (c == 91 or c == 123 ? true -> len(items(64,bs,p,c == 123)) > 0 | false ->
+   (c == 116 ? true -> true | false -> (c == 0 or c == 110 or c == 102 ? true -> false | false -> integer(bs,p) != 0)))
+jointext(xs:Seq[Text], sep:Text) : Text =
+  fold("", 0..len(xs) - 1, (a,i) -> a ++ (i == 0 ? true -> "" | false -> sep) ++ xs[i])
+arity(bs:Seq[N], r:Seq[Item]) = integer(bs,field(r,"arity"))
+sig(bs:Seq[N], r:Seq[Item]) = req(bs,r,"sig")
+fx(bs:Seq[N], r:Seq[Item]) = strings(bs,r,"effects")
+failnames(bs:Seq[N], r:Seq[Item]) = strings(bs,r,"fails")
+valid_fe(bs:Seq[N], r:Seq[Item], failures:Seq[Text]) =
+  len([f | f <- failnames(bs,r), not has(failures,f)]) == 0 and len([e | e <- fx(bs,r), not valid_effect(e)]) == 0
+valid_app(bs:Seq[N], r:Seq[Item], failures:Seq[Text]) =
+  a = arity(bs,r);
+  code(bs,r) > 0 and a >= 0 and a <= 8 and field(r,"effects") > 0 and field(r,"fails") > 0 and
+  unique(fx(bs,r)) and unique(failnames(bs,r)) and valid_fe(bs,r,failures) and
+  sig(bs,r) == name(bs,r) ++ "(" ++ jointext(["a" ++ enc(Dec,i) ++ ":I" | i <- 0..a - 1],", ") ++ ") : I" and
+  len([k | k <- contracts(), len([c | c <- bt(req(bs,r,k)), not ws(c)]) == 0]) == 0
+prefix(t:Text, start:Text) = (a = bt(t); b = bt(start); len(a) >= len(b) and slice(a,0,len(b)) == b)
+Registry = {bs:Seq[N], kinds:Seq[Item], ops:Rows, fails:Rows, reps:Rows, devices:Rows, services:Rows, apps:Rows, builtins:Rows, forms:Rows, base:I}
+load(bs:Seq[N]) : Registry =
+  start = space(bs,0); need space(bs,value_end(64,bs,start)) == len(bs) !Parse;
+  root = items(64,bs,start,true);
+  {bs:bs, kinds:items(64,bs,field(root,"operand_kinds"),true), ops:section(bs,root,"opcodes",false),
+   fails:section(bs,root,"failures",false), reps:section(bs,root,"representations",false),
+   devices:section(bs,root,"devices",false), services:section(bs,root,"services",false),
+   apps:section(bs,root,"app_calls",true), builtins:section(bs,root,"builtins",false),
+   forms:section(bs,root,"forms",false), base:integer(bs,field(root,"user_failure_base"))}
+validate(g:Registry) =
+  b = g.bs; ops = g.ops; fs = g.fails; names = [name(b,r) | r <- fs]; fc = [code(b,r) | r <- fs];
+  need len(ops) > 0 and validate_rows(b,ops) and len([r | r <- ops, not valid_op(b,r)]) == 0 !Parse;
+  need len([i | i <- 1..len(ops) - 1, code(b,ops[i - 1]) >= code(b,ops[i])]) == 0 !Parse;
+  need validate_rows(b,fs) and len([c | c <- fc, c < 1 or c >= g.base or c > len(fs)]) == 0 !Parse;
+  need validate_rows(b,g.reps) and validate_rows(b,g.devices) and validate_rows(b,g.services) !Parse;
+  need len([r | r <- active(b,g.services), field(r,"c_name") == 0]) == 0 !Parse;
+  need validate_rows(b,g.apps) and len([r | r <- g.apps, not valid_app(b,r,names)]) == 0 !Parse;
+  need unique([name(b,r) | r <- g.builtins]) !Parse;
+  need len([r | r <- g.builtins, not prefix(sig(b,r),name(b,r) ++ "(") or not valid_fe(b,r,names)]) == 0 !Parse;
+  need len([r | r <- g.forms, not valid_fe(b,r,names) or len(sig(b,r)) < 0]) == 0 !Parse;
+  true
+# The two quoting conventions and the headers deliberately match the legacy generator.
+header() = "Generated by tools/gen_registry.py from registry/registry.json. Do not edit."
+num(n:I) = enc(Dec,n)
+lines(xs:Seq[Text]) = jointext(xs,"\n")
+hex(n:N) : N = n < 10 ? true -> 48 + n | false -> 87 + n
+h2(n:N) : Seq[N] = [hex(n // 16 % 16), hex(n % 16)]
+u4(n:N) : Seq[N] = [92,117] ++ h2(n // 256 % 256) ++ h2(n % 256)
+utfsize(c:N) : N = c < 128 ? true -> 1 | false -> (c < 224 ? true -> 2 | false -> (c < 240 ? true -> 3 | false -> 4))
+codepoint(b:Seq[N], i:N, w:N) : N =
+  c = b[i]; w ? 1 -> c | 2 -> (c % 32) * 64 + b[i + 1] % 64 | 3 -> (c % 16) * 4096 + b[i + 1] % 64 * 64 + b[i + 2] % 64
+    | _ -> (c % 8) * 262144 + b[i + 1] % 64 * 4096 + b[i + 2] % 64 * 64 + b[i + 3] % 64
+jsonchar(c:N) : Seq[N] =
+  c ? 34 -> [92,34] | 92 -> [92,92] | 8 -> [92,98] | 9 -> [92,116] | 10 -> [92,110] | 12 -> [92,102] | 13 -> [92,114]
+    | _ -> (c < 32 or (c >= 127 and c < 65536) ? true -> u4(c) | false ->
+       (c < 128 ? true -> [c] | false -> u4(55296 + ((c - 65536) as N) // 1024) ++ u4(56320 + ((c - 65536) as N) % 1024)))
+jsonstr(s:Text) : Text =
+  b = bt(s);
+  text([34] ++ [x | i <- 0..len(b) - 1, b[i] < 128 or b[i] >= 192, x <- jsonchar(codepoint(b,i,utfsize(b[i])))] ++ [34])
+pychar(c:N, q:N) : Seq[N] =
+  c == q or c == 92 ? true -> [92,c] | false ->
+  (c ? 9 -> [92,116] | 10 -> [92,110] | 13 -> [92,114] | _ ->
+   (c < 32 or (c >= 127 and c <= 160) or c == 173 ? true -> [92,120] ++ h2(c) | false -> utf(c)))
+py(s:Text) : Text =
+  b = bt(s); q = (inset(39,s) and not inset(34,s) ? true -> 34 | false -> 39);
+  text([q] ++ [x | i <- 0..len(b) - 1, b[i] < 128 or b[i] >= 192, x <- pychar(codepoint(b,i,utfsize(b[i])),q)] ++ [q])
+array(xs:Seq[Text], sep:Text) = "[" ++ jointext(xs,sep) ++ "]"
+pylist(xs:Seq[Text]) = array([py(x) | x <- xs],", ")
+pytuple(xs:Seq[Text]) = "(" ++ jointext([py(x) | x <- xs],", ") ++ (len(xs) == 1 ? true -> ",)" | false -> ")")
+appnum(b:Seq[N], r:Seq[Item]) = [num(code(b,r)),jsonstr(name(b,r)),num(arity(b,r))]
+numbering(b:Seq[N], rs:Rows) = array([array([num(code(b,r)),jsonstr(name(b,r))],",") | r <- rs],",")
+canonical(g:Registry) =
+  b = g.bs;
+  "{\"opcodes\":" ++ array([array([num(code(b,r)),jsonstr(name(b,r)),jsonstr(req(b,r,"operands"))],",") | r <- g.ops],",") ++
+  ",\"failures\":" ++ numbering(b,g.fails) ++ ",\"user_failure_base\":" ++ num(g.base) ++
+  ",\"representations\":" ++ numbering(b,active(b,g.reps)) ++ ",\"devices\":" ++ numbering(b,active(b,g.devices)) ++
+  ",\"services\":" ++ numbering(b,active(b,g.services)) ++ ",\"app_calls\":" ++ array([array(appnum(b,r),",") | r <- active(b,g.apps)],",") ++ "}"
+digest(g:Registry) : Text =
+  r = run_process("/usr/bin/sha256sum", [], canonical(g)); b = bt(r.out);
+  need r.exit == 0 and len(b) >= 65 and b[64] == 32 !Io;
+  h = slice(b,0,64);
+  need len([c | c <- h, not digit(c) and (c < 97 or c > 102)]) == 0 !Io;
+  text(h)
+
+opkind(b:Seq[N], k:Item) = text(string(b,k.pos).out)
+status_text(b:Seq[N], r:Seq[Item], s:Text) = s == "baseline" ? true -> s | false -> s ++ " (" ++ req(b,r,"source") ++ ")"
+cnote(b:Seq[N], r:Seq[Item]) = (s = status(b,r); name(b,r) ++ (s == "baseline" ? true -> "" | false -> " (" ++ s ++ ", " ++ req(b,r,"source") ++ ")"))
+cop(b:Seq[N], r:Seq[Item], width:N) =
+  spec = "[" ++ num(code(b,r)) ++ "] = \"" ++ req(b,r,"operands") ++ "\",";
+  "    " ++ spec ++ text([32 | i <- len(spec)..width - 1]) ++ " /* " ++ cnote(b,r) ++ " */"
+uppercase(s:Text) = text([(c >= 97 and c <= 122 ? true -> (c - 32) as N | false -> c) | c <- bt(s)])
+gen_c(g:Registry) : Text =
+  b = g.bs;
+  width = fold(0, [len(req(b,r,"operands")) | r <- g.ops], (a,n) -> (n > a ? true -> n | false -> a)) + 10;
+  lines(["/* " ++ header() ++ " */", "#ifndef AXIOM_REGISTRY_H", "#define AXIOM_REGISTRY_H", "",
+         "#include \"axiom_runtime.h\"   /* AX_SERVICE_*, checked below */", "",
+         "/* Format-2 operand spec per opcode; NULL = unassigned. Kinds: " ++ jointext([k.key ++ " " ++ opkind(b,k) | k <- g.kinds],", ") ++ ". */",
+         "static const char *const SPEC[] = {"] ++ [cop(b,r,width) | r <- g.ops] ++
+        ["};", "", "#define AX_REG_OPCODE_LIMIT " ++ num(code(b,g.ops[(len(g.ops) - 1) as N]) + 1) ++ "u", "",
+         "/* Built-in semantic failure names by code; codes from AX_REG_USER_FAILURE_BASE are user-named. */",
+         "static const char *const AX_REG_FAILURE_NAME[] = {"] ++
+        ["    [" ++ num(code(b,r)) ++ "] = \"!" ++ name(b,r) ++ "\"," | r <- g.fails] ++
+        ["};", "#define AX_REG_FAILURE_COUNT " ++ num(len(g.fails)) ++ "u", "#define AX_REG_USER_FAILURE_BASE " ++ num(g.base) ++ "u", "",
+         "/* offers() services: the enum lives in axiom_runtime.h; these fail the build on drift. */"] ++
+        ["_Static_assert(" ++ req(b,r,"c_name") ++ " == " ++ num(code(b,r)) ++ ", \"registry: service " ++ name(b,r) ++ "\");" | r <- active(b,g.services)] ++
+        ["", "/* App calls (opcode APP): the code is the APP instruction's u operand. */"] ++
+        ["#define AX_APP_" ++ uppercase(name(b,r)) ++ " " ++ num(code(b,r)) ++ "u   /* arity " ++ num(arity(b,r)) ++ " */" | r <- active(b,g.apps)] ++
+        ["", "#endif", ""])
+# Lexicographic UTF-8 byte order is also Unicode code point order.
+less(a:Seq[N], b:Seq[N]) =
+  n = (len(a) < len(b) ? true -> len(a) | false -> len(b));
+  i = until(j -> j >= n or a[j] != b[j], j -> j + 1, 0, n + 1);
+  i == n ? true -> len(a) < len(b) | false -> a[i] < b[i]
+ordered(xs:Seq[Text]) : Seq[Text] =
+  all = [bt(s) | s <- xs];
+  vals = [all[i] | i <- 0..len(all) - 1, len([j | j <- 0..i - 1, all[j] == all[i]]) == 0];
+  ranks = [len([b | b <- vals, less(b,a)]) | a <- vals];
+  [text(vals[i]) | k <- 0..len(vals) - 1, i <- 0..len(vals) - 1, ranks[i] == k]
+pyentry(key:Text, val:Text) = "    " ++ py(key) ++ ": " ++ val ++ ",\n"
+pynumbers(b:Seq[N], rs:Rows) = "{\n" ++ jointext([pyentry(name(b,r),num(code(b,r))) | r <- rs],"") ++ "}"
+fe_tuple(b:Seq[N], r:Seq[Item]) = pytuple(failnames(b,r)) ++ ", " ++ pytuple(fx(b,r))
+note(b:Seq[N], r:Seq[Item]) = get(b,r,"note","")
+sigval(b:Seq[N], r:Seq[Item]) = py(sig(b,r)) ++ ", " ++ fe_tuple(b,r) ++ ", " ++ py(note(b,r))
+appcontract(b:Seq[N], r:Seq[Item]) =
+  "{'sig': " ++ py(sig(b,r)) ++ ", 'effects': " ++ pylist(fx(b,r)) ++ ", 'fails': " ++ pylist(failnames(b,r)) ++
+  jointext([", " ++ py(k) ++ ": " ++ py(req(b,r,k)) | k <- contracts()],"") ++ "}"
+gen_py(g:Registry, hash:Text) : Text =
+  b = g.bs; apps = active(b,g.apps);
+  effects = ordered([e | r <- g.apps ++ g.builtins ++ g.forms, e <- fx(b,r)]);
+  lines(["# " ++ header(), "",
+         "KNOWN_EFFECTS = frozenset(" ++ pylist(effects) ++ ")",
+         "OPS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ num(code(b,r)) ++ ", " ++ py(req(b,r,"operands")) ++ ")") | r <- g.ops],"") ++ "}",
+         "BUILTIN_FAIL = " ++ pynumbers(b,g.fails),
+         "USER_FAILURE_BASE = " ++ num(g.base),
+         "REGISTRY_DIGEST = " ++ py(hash) ++ "   # numbering only; recorded in a program annex",
+         "REPS = " ++ pynumbers(b,active(b,g.reps)),
+         "DEVICES = " ++ pynumbers(b,active(b,g.devices)),
+         "SERVICES = " ++ pynumbers(b,active(b,g.services)),
+         "BUILTINS = frozenset({\n" ++ jointext(["    " ++ py(name(b,r)) ++ ",\n" | r <- g.builtins],"") ++ "})",
+         "# Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.",
+         "BUILTIN_SIGS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ sigval(b,r) ++ ")") | r <- g.builtins],"") ++ "}",
+         "# App calls (opcode APP): name -> (code, arity, effects, failures)",
+         "APP_CALLS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ num(code(b,r)) ++ ", " ++ num(arity(b,r)) ++ ", " ++ pytuple(fx(b,r)) ++ ", " ++ pytuple(failnames(b,r)) ++ ")") | r <- apps],"") ++ "}",
+         "APP_CONTRACTS = {\n" ++ jointext([pyentry(name(b,r),appcontract(b,r)) | r <- apps],"") ++ "}",
+         "FORMS = [\n" ++ jointext(["    (" ++ py(req(b,r,"form")) ++ ", " ++ sigval(b,r) ++ "),\n" | r <- g.forms],"") ++ "]", ""])
+
+mdrow(xs:Seq[Text]) = "| " ++ jointext(xs," | ") ++ " |"
+tick(s:Text) = "`" ++ s ++ "`"
+mdstatus(b:Seq[N], r:Seq[Item]) = status_text(b,r,status(b,r))
+mdnamed(b:Seq[N], rs:Rows, title:Text) =
+  ["## " ++ title, "", "| Code | Name | Status |", "|---:|---|---|"] ++
+  [mdrow([num(code(b,r)),name(b,r),mdstatus(b,r)]) | r <- rs] ++ [""]
+mdfe(b:Seq[N], r:Seq[Item]) =
+  n = note(b,r); jointext(["!" ++ f | f <- failnames(b,r)] ++ fx(b,r)," ") ++ (n == "" ? true -> "" | false -> " (" ++ n ++ ")")
+gen_md(g:Registry, hash:Text) : Text =
+  b = g.bs;
+  lines(["# AXIOM registry", "", "<!-- " ++ header() ++ " -->", "",
+         "Single source: `registry/registry.json`. Edit it, run `python3 tools/gen_registry.py`, and commit the JSON together with the generated files. A new number is one new line in the JSON; `python3 tools/gen_registry.py --check` (run by `compiler/tests/test_registry.py`) fails on duplicates or drift.", "",
+         "## Opcodes (format 2)", "", "Evidence is checked against the local suites by `tools/evidence.py` (details in `registry/EVIDENCE.md`).", "",
+         "| Code | Mnemonic | Operands | Group | Status | Evidence |", "|---:|---|---|---|---|---|"] ++
+        [mdrow([num(code(b,r)),name(b,r),tick(req(b,r,"operands")),req(b,r,"group"),mdstatus(b,r),req(b,r,"evidence")]) | r <- g.ops] ++
+        ["", "Operand kinds: " ++ jointext([tick(k.key) ++ " " ++ opkind(b,k) | k <- g.kinds],"; ") ++ ".", "",
+         "## Semantic failures", "", "| Code | Failure | Status |", "|---:|---|---|"] ++
+        [mdrow([num(code(b,r)),"!" ++ name(b,r),mdstatus(b,r)]) | r <- g.fails] ++
+        ["", "User-named failures are numbered from " ++ num(g.base) ++ ".", ""] ++
+        mdnamed(b,g.reps,"Representations (`enc`/`dec`)") ++ mdnamed(b,g.devices,"Devices") ++ mdnamed(b,g.services,"Services (`offers`)") ++
+        ["## Builtins", "", "| Signature | Failures, effects |", "|---|---|"] ++
+        [mdrow([tick(sig(b,r)),mdfe(b,r)]) | r <- g.builtins] ++
+        ["", "## App calls (opcode APP)", "", "An app (entries `ui_init`, `ui_frame`, `ui_touch`) reaches its screen, state and device through these. `axc --app` compiles them; the engine runs them on a headless app host.", "",
+         "See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, precision and domain references are in registry.json and generated APP_CONTRACTS.", "",
+         "| Code | Signature | Arity | Failures, effects | Status |", "|---:|---|---:|---|---|"] ++
+        [mdrow([num(code(b,r)),tick(sig(b,r)),num(arity(b,r)),mdfe(b,r),mdstatus(b,r)]) | r <- g.apps] ++
+        ["", "## Effect forms", "", "| Form | Signature | Failures, effects |", "|---|---|---|"] ++
+        [mdrow([tick(req(b,r,"form")),tick(sig(b,r)),mdfe(b,r)]) | r <- g.forms] ++
+        ["", "## Numbering digest", "", tick(hash), "",
+         "SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.", ""])
+
+Target = {dir:Text, file:Text, body:Text}
+path(t:Target) = t.dir ++ "/" ++ t.file
+stale(t:Target) = not has(@Dir[t.dir],t.file) or @File[path(t)] != t.body
+write(n:N, t:Target) = (>File[path(t)] t.body; n + 1)
+update(check:B, ts:Seq[Target]) =
+  changed = [t | t <- ts, stale(t)];
+  paths = jointext([path(t) | t <- changed],", ");
+  check ? true -> (len(changed) > 0 ? true -> (>Out "registry: stale generated files: " ++ paths ++ "\n"; need false !Parse; 0) | false -> 0)
+    | false -> (fold(0, changed, (n,t) -> write(n,t));
+                >Out "registry: wrote " ++ (len(changed) > 0 ? true -> paths | false -> "nothing (up to date)") ++ "\n"; 0)
+main =
+  args = program_args(); need args == ([] : Seq[Text]) or args == ["--check"] !Parse;
+  g = load(bt(@File["registry/registry.json"]));
+  need validate(g) !Parse;
+  hash = digest(g);
+  update(len(args) > 0, [{dir:"axiom_adapter", file:"axiom_registry.h", body:gen_c(g)},
+                        {dir:"compiler", file:"axc_registry.py", body:gen_py(g,hash)},
+                        {dir:"registry", file:"REGISTRY.md", body:gen_md(g,hash)}])
