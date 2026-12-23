@@ -176,7 +176,51 @@ cmd_objective(cfg:Cfg) =
 smaller(cfg:Cfg) : B =
   p = one(cfg, "part-of");
   startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
-# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..] [--requires=]...
+# S-0063: a recovery or part item does not repeat paths an already verified sibling of the same
+# recovery parent delivers. A path token is a word edge-trimmed to path bytes, without trailing
+# dots and a leading "./": a relative file path with a directory part and an extension
+# (challenges/euler-14/verify_test.axc, docs/TESTING.md). Absolute paths, directories and words
+# without an extension (S-0041/axs, a/b) are not paths.
+pch(b:N) : B = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 46 or b == 95 or b == 45 or b == 47
+pathtok(w:Seq[N]) : Seq[Seq[N]] =
+  ks = [i | i <- 0..len(w) - 1, pch(w[i])];
+  a = len(ks) < 1 ? true -> [] | false -> slice(w, ks[0], ks[len(ks) - 1] + 1);
+  nd = [i | i <- 0..len(a) - 1, a[i] != 46];
+  t = len(nd) < 1 ? true -> [] | false -> slice(a, 0, nd[len(nd) - 1] + 1);
+  u = startsw(t, tb("./")) ? true -> slice(t, 2, len(t)) | false -> t;
+  sl = [i | i <- 0..len(u) - 1, u[i] == 47];
+  ls = len(sl) < 1 ? true -> 0 | false -> sl[len(sl) - 1];
+  len(u) > 2 and u[0] != 47 and ls > 0 and len([i | i <- 0..len(u) - 2, u[i] == 47 and u[i + 1] == 47]) == 0 and
+  len([i | i <- ls + 1..len(u) - 1, u[i] == 46 and i > ls + 1]) > 0 ? true -> [u] | false -> []
+# The path tokens in bs.
+pathtoks(bs:Seq[N]) : Seq[Seq[N]] = [p | w <- c.words(bs), p <- pathtok(w)]
+# The recovery parent of an item: its part_of, or the W-NNNN after recovery-for:/recovery-part: in a scope.
+recpar(i:Seq[c.Field]) : Seq[N] =
+  po = c.get(i, "part_of");
+  sc = [s | s <- c.getall(i, "scope"), startsw(s, tb("recovery-for:")) or startsw(s, tb("recovery-part:"))];
+  len(po) > 0 ? true -> po | false ->
+  (len(sc) < 1 ? true -> [] | false ->
+   (q = slice(sc[0], (startsw(sc[0], tb("recovery-part:")) ? true -> 14 | false -> 13), len(sc[0])); c.cut(q, 58)[0]))
+# The paths named in a sibling's title, intent and acceptance.
+sibpaths(i:Seq[c.Field]) : Seq[Seq[N]] =
+  [p | v <- [c.get(i, "title"), c.get(i, "intent")] ++ c.getall(i, "accept"), p <- pathtoks(v)]
+# The verified or awaiting-verification siblings of the same recovery parent that name every path
+# the new item's acceptance names (empty when it is no recovery/part item or names no path).
+covering(st:St, fs:Seq[c.Field]) : Seq[Seq[N]] =
+  par = recpar(fs);
+  ps = [p | a <- c.getall(fs, "accept"), p <- pathtoks(a)];
+  len(par) < 1 or len(ps) < 1 ? true -> [] | false ->
+  [c.get(i, "id") | i <- st.items, c.get(i, "objective") == c.get(fs, "objective"), recpar(i) == par,
+   (c.get(i, "state") == tb("verified") or c.get(i, "state") == tb("awaiting_verification")),
+   len([p | p <- ps, not member(sibpaths(i), p)]) == 0]
+# Words joined by ", ".
+joinw(ws:Seq[Seq[N]]) : Seq[N] = fold(([] : Seq[N]), ws, (a, w) -> (len(a) < 1 ? true -> w | false -> a ++ tb(", ") ++ w))
+# S-0063's refusal reason, naming the sibling and the paths it already delivers.
+overlapwhy(fs:Seq[c.Field], cov:Seq[Seq[N]]) : Seq[N] =
+  ps = [p | a <- c.getall(fs, "accept"), p <- pathtoks(a)];
+  tb("recovery sibling ") ++ joinw(cov) ++ tb(" already delivers every path in --accept=: ") ++ joinw(ps) ++
+  tb(" (verified or awaiting verification; pass --distinct=REASON only if this is a different follow-up)")
+# item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..] [--requires=]... [--distinct=]...
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
@@ -205,14 +249,17 @@ cmd_item(cfg:Cfg) =
          [{k: tb("depends"), v: d} | d <- deps] ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
+         (len(one(cfg, "distinct")) < 1 ? true -> [] | false -> [{k: tb("distinct"), v: one(cfg, "distinct")}]) ++
          [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
          (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false ->
            [{k: tb("recur_every"), v: c.num(len(one(cfg, "recur")) < 1 ? true -> 1 | false -> c.digits(one(cfg, "recur")))}, {k: tb("recurs"), v: id}] ++
            (len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> [{k: tb("recur_minutes"), v: c.num(c.digits(one(cfg, "recur-minutes")))}])) ++
          (len(one(cfg, "report")) < 1 ? true -> [] | false -> [{k: tb("report"), v: tb("yes")}]);
-    save(cfg, fs);
+    cov = covering(state(cfg), fs);
+    len(cov) > 0 and len(one(cfg, "distinct")) < 1 ? true -> refuse([overlapwhy(fs, cov)]) | false ->
+    (save(cfg, fs);
     record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
-    say(id)))
+     say(id))))
 
 # context [ID]: what a model reads before choosing work (design section 4, step 1).
 cmd_context(cfg:Cfg) =
@@ -1137,7 +1184,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++

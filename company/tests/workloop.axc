@@ -262,6 +262,22 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   wd = x(cfg, ["withdraw", "W-0003", "--by=claude", "--reason=not needed after all"]);
   g2 = x(cfg, ["next"]);
   ctx = x(cfg, ["context", "W-0001"]);
+  # S-0063: a recovery or part item that repeats every path an already verified sibling of the same
+  # recovery parent delivers is refused, unless --distinct= says why it is a different follow-up.
+  pv = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Euler-14 oracle", "--intent=write challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc passes", "--cost=10", "--part-of=W-0001"]);
+  pvs = x(cfg, ["start", "W-0005", "--by=claude", "--approach=write the oracle test", "--rules=v4"]);
+  pvc = x(cfg, ["complete", "C-0002", "--by=claude", "--evidence=1: the oracle test passes", "--reflection=none", "--needs-check"]);
+  dupwait = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover euler-14 test", "--intent=older checkpoint asks for challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc exists and passes", "--cost=10", "--part-of=W-0001"]);
+  pvv = x(cfg, ["verify", "W-0005", "--by=gpt", "--result=pass", "--evidence=ran the oracle test"]);
+  dupver = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover euler-14 test again", "--intent=older checkpoint asks for challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc exists and passes", "--cost=10", "--part-of=W-0001"]);
+  duko = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Second euler-14 oracle", "--intent=write another oracle for challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc also checked by a direct walk", "--cost=10", "--part-of=W-0001", "--distinct=a second independent oracle for the same file"]);
+  oth = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Euler-78 oracle", "--intent=write challenges/euler-78/verify_test.axc", "--accept=challenges/euler-78/verify_test.axc passes", "--cost=10", "--part-of=W-0001"]);
+  halfc = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Two oracles", "--intent=cover both challenges", "--accept=challenges/euler-14/verify_test.axc and challenges/euler-78/verify_test.axc pass", "--cost=10", "--part-of=W-0001"]);
+  rf1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover the docs note", "--intent=add a note to docs/TESTING.md", "--accept=docs/TESTING.md mentions the fold pattern", "--cost=10", "--scope=recovery-for:W-0002:initial"]);
+  rf1s = x(cfg, ["start", "W-0009", "--by=claude", "--approach=recover the docs note", "--rules=v4"]);
+  rf1c = x(cfg, ["complete", "C-0003", "--by=claude", "--evidence=1: docs/TESTING.md updated", "--reflection=none", "--needs-check"]);
+  rf2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover the docs note again", "--intent=older note asks for docs/TESTING.md", "--accept=docs/TESTING.md updated", "--cost=10", "--scope=recovery-for:W-0002:initial"]);
+  plain = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review the euler-14 oracle", "--intent=check challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc reviewed", "--cost=10"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
    refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -276,7 +292,16 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the part records what it is part of", contains(file(cfg, "records/items/W-0003.txt"), "part_of: W-0001\n")),
    ok("the first part is verified", v1, "W-0002 is verified\n"),
    t.is_true("once the parts are verified or withdrawn the original is ready", contains(g2.out, "eligible: W-0001")),
-   t.is_true("context names the parts", contains(ctx.out, "W-0001"))]
+   t.is_true("context names the parts", contains(ctx.out, "W-0001")),
+   t.is_true("a recovery part awaiting verification is refused when a sibling already delivers its path", contains(dupwait.out, "recovery sibling W-0005 already delivers every path in --accept=: challenges/euler-14/verify_test.axc (verified or awaiting verification; pass --distinct=REASON only if this is a different follow-up)")),
+   t.is_true("the same part is refused once the sibling is verified", contains(dupver.out, "recovery sibling W-0005 already delivers every path in --accept=: challenges/euler-14/verify_test.axc") and contains(dupver.out, "verified or awaiting verification")),
+   ok("a --distinct= override lets a follow-up part through", duko, "W-0006\n"),
+   t.is_true("the record says why the follow-up is distinct", contains(file(cfg, "records/items/W-0006.txt"), "distinct: a second independent oracle for the same file\n")),
+   ok("a part naming a path no verified sibling delivers is created", oth, "W-0007\n"),
+   ok("a part is created when only some of its paths are already delivered", halfc, "W-0008\n"),
+   ok("a recovery-for item is created", rf1, "W-0009\n"),
+   t.is_true("a recovery-for item repeating a verified sibling is refused naming the sibling and path", contains(rf2.out, "recovery sibling W-0009 already delivers every path in --accept=: docs/TESTING.md")),
+   ok("an ordinary item naming the same path is not refused", plain, "W-0010\n")]
 
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
