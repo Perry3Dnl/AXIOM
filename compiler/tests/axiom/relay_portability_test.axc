@@ -1,0 +1,50 @@
+# Relay portability checks for axiom-host --describe, written in AXIOM (replaces the checks of
+# compiler/tests/test_relay_portability.py). The host is built by `make -C axiom_adapter axiom-host`.
+# Run: tools/test/build/axiom-test compiler/tests/axiom/relay_portability_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+host() = "axiom_adapter/axiom-host"
+unsetargs() = ["-u", "AXIOM_DHMP_MAILBOX", "-u", "AXIOM_DHMP_ME", "-u", "AXIOM_DHMP_PEER"]
+offpat(b:B) = enc(Utf8, "\"Relay\":{\"offered\":" ++ (b ? true -> "true" | false -> "false"))
+isws(c:N) = c == 32 or c == 10 or c == 13 or c == 9
+tb(s:Text) = enc(Utf8, s)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+trimend(bs:Seq[N]) =
+  ks = [i + 1 | i <- 0..len(bs) - 1, not isws(bs[i])];
+  slice(bs, 0, (len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1]))
+# Does bs contain the byte pattern p?
+has(bs:Seq[N], p:Seq[N]) =
+  len(p) > 0 and len(p) <= len(bs) and
+  len([i | i <- 0..len(bs) - len(p), slice(bs, i, i + len(p)) == p]) > 0
+# The --describe output of the host, with the given /usr/bin/env arguments before the host path.
+desc(envs:Seq[Text]) =
+  r = run_process("/usr/bin/env", envs ++ [host(), "--describe"], "");
+  tb(r.out)
+# The exit code of /usr/bin/test with the given arguments.
+test(args:Seq[Text]) = run_process("/usr/bin/test", args, "").exit
+
+main =
+  mk = run_process("/usr/bin/mktemp", ["-d", "/tmp/axiom-port-é測試-XXXXXX"], "");
+  base = txt(trimend(tb(mk.out)));
+  mailbox = base ++ "/not yet created";
+  valid = ["AXIOM_DHMP_MAILBOX=" ++ mailbox, "AXIOM_DHMP_ME=one", "AXIOM_DHMP_PEER=two"];
+  o0 = desc(unsetargs());
+  o1 = desc(valid);
+  o2 = desc(valid ++ ["AXIOM_DHMP_ME=one/escape"]);
+  o3 = desc(valid ++ ["AXIOM_DHMP_PEER=../escape"]);
+  o4 = desc(valid ++ ["AXIOM_DHMP_PEER=one"]);
+  o5 = desc(valid ++ ["AXIOM_DHMP_MAILBOX="]);
+  notmade = test(["!", "-e", mailbox]);
+  rd = run_process("/usr/bin/rmdir", [base], "");
+  gone = test(["!", "-e", base]);
+  leftover = test(["!", "-e", mailbox]);
+  t.report("relay portability", [
+    t.is_true("mktemp made the Unicode temporary directory", len(base) > 0 and mk.exit == 0),
+    t.is_true("--describe with AXIOM_DHMP_* unset offers Relay false", has(o0, offpat(false)) and not has(o0, offpat(true))),
+    t.is_true("--describe with a Unicode mailbox offers Relay true", has(o1, offpat(true))),
+    t.is_true("--describe does not create the mailbox root", notmade == 0),
+    t.is_true("ME with a separator is refused", has(o2, offpat(false)) and not has(o2, offpat(true))),
+    t.is_true("PEER escaping upwards is refused", has(o3, offpat(false)) and not has(o3, offpat(true))),
+    t.is_true("PEER equal to ME is refused", has(o4, offpat(false)) and not has(o4, offpat(true))),
+    t.is_true("an empty mailbox is refused", has(o5, offpat(false)) and not has(o5, offpat(true))),
+    t.is_true("the temporary directory is removed", rd.exit == 0 and gone == 0 and leftover == 0)])
