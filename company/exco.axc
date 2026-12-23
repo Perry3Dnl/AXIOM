@@ -188,8 +188,10 @@ views(st:St) : Seq[c.View] =
   [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- byprio(st)]
 workerlimit(st:St) : N = c.digits(c.get(st.ctl, "max_workers"))
 workerlabel(st:St) : Seq[N] = workerlimit(st) == 0 ? true -> tb("auto (host resources)") | false -> c.num(workerlimit(st))
-gate(st:St) : c.Gate =
-  c.gate(paused(st), c.get(st.ctl, "pause_reason"), views(st), len(active(st)), (workerlimit(st) == 0 ? true -> len(active(st)) + len(st.items) + 1 | false -> workerlimit(st)), available(st))
+# The gate over explicit views, so the bundle preflight (W-0473) can hold missing-input items out.
+gateview(st:St, vs:Seq[c.View]) : c.Gate =
+  c.gate(paused(st), c.get(st.ctl, "pause_reason"), vs, len(active(st)), (workerlimit(st) == 0 ? true -> len(active(st)) + len(st.items) + 1 | false -> workerlimit(st)), available(st))
+gate(st:St) : c.Gate = gateview(st, views(st))
 # Spending is reconciled against the budget when a contribution ends.
 spend(cfg:Cfg, st:St, spent:N) =
   >File[path(cfg, "control.txt")] txt(c.render(c.setf(st.ctl, "budget_left", c.num(c.digits(c.get(st.ctl, "budget_left")) - spent))))
@@ -433,7 +435,112 @@ detail(cfg:Cfg, id:Seq[N]) =
       >Out fold("", [i | i <- st.items, c.get(i, "objective") == id], (a, i) -> a ++ "item " ++ txt(line(st, i)) ++ "\n")
     | false -> >Out ""))
 
-# start W-.. --approach= --session= --rules=vN [--reserve=N]: register a contribution (design section 4, step 2).
+# ============================================================== bundle preflight (W-0473)
+# A work item may name the inputs its worker session needs (--requires=, checked by c.okreq):
+#   source:REPO:COMMIT      the snapshot DIR/REPO-COMMIT.tar.gz (host-manager: DIR/host-COMMIT.tar.gz)
+#   artifact:C-NNNN:SHA256  DIR/required-C-NNNN.patch, with exactly the declared SHA-256
+#   path:REL                DIR/REL
+#   context:NAME, environment:NAME   declarations in the record: no bundle file
+# where DIR is --inputs=DIR (default /work/in).
+inputsdir(cfg:Cfg) : Seq[N] = len(one(cfg, "inputs")) > 0 ? true -> one(cfg, "inputs") | false -> tb("/work/in")
+joinp(a:Seq[N], b:Seq[N]) : Seq[N] =
+  endsw(a, tb("/")) ? true -> a ++ b | false -> a ++ tb("/") ++ b
+# @Dir raises !Io on a folder that is not there and the effect cannot be caught, so a path is tested
+# one part at a time from a folder that exists ("/" when absolute, "." when relative), listing the
+# folder that holds each part: a folder's listing ends its name with "/", a file's does not.
+lsraw(p:Seq[N]) : Seq[Seq[N]] = [tb(x) | x <- @Dir[txt(p)]]
+inlist(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
+PW = {d:Seq[N], ok:B}
+pathexists(p:Seq[N]) : B =
+  ps = [x | x <- c.cut(p, 47), len(x) > 0, x != tb(".")];
+  n = len(ps);
+  base = (len(p) > 0 and p[0] == 47) ? true -> tb("/") | false -> tb(".");
+  st = fold({d: base, ok: true}, slice(ps, 0, (n > 0 ? true -> n - 1 | false -> 0)), (s, x) ->
+         (not s.ok ? true -> s | false ->
+          (x == tb("..") ? true -> {d: joinp(s.d, x), ok: true} | false ->
+           (inlist(lsraw(s.d), x ++ [47]) ? true -> {d: joinp(s.d, x), ok: true} | false -> {d: s.d, ok: false}))));
+  n < 1 ? true -> true | false ->
+  (ns = lsraw(st.d);
+   st.ok and (inlist(ns, ps[n - 1]) or inlist(ns, ps[n - 1] ++ [47])))
+# ---------------------------------------------------------- SHA-256 (FIPS 180-4), copied from
+# core/native/self/axcheck.axc so the declared artifact hash can be checked without a tool call.
+shak() : Seq[N] =
+  [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+   3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+   3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+   2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+   666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+   2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+   430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+   1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+m32() : N = 4294967295
+p2(k:N) : N = (t = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]; need k <= 32 !Oob; t[k])
+rotr(x:N, k:N) : N = (need k <= 32 !Oob; shr(x, k) + band(x, p2(k) - 1) * p2(32 - k))
+add32(a:N, b:N) : N = (a + b) % 4294967296
+Sh = {a:N, b:N, c:N, d:N, e:N, f:N, g:N, h:N}
+shaw(blk:Seq[N]) : Seq[N] =
+  w0 = [((blk[4 * t] * 256 + blk[4 * t + 1]) * 256 + blk[4 * t + 2]) * 256 + blk[4 * t + 3] | t <- 0..15];
+  fold(w0, 16..63, (w, t) ->
+    (x = w[t - 15]; y = w[t - 2];
+     s0 = xor(xor(rotr(x, 7), rotr(x, 18)), x // 8);
+     s1 = xor(xor(rotr(y, 17), rotr(y, 19)), y // 1024);
+     w ++ [add32(add32(add32(w[t - 16], s0), w[t - 7]), s1)]))
+shablock(h:Sh, blk:Seq[N]) : Sh =
+  w = shaw(blk); ks = shak();
+  r = fold(h, 0..63, (s, t) ->
+        (e = s.e; a = s.a;
+         b1 = xor(xor(rotr(e, 6), rotr(e, 11)), rotr(e, 25));
+         ch = xor(band(e, s.f), band(xor(e, m32()), s.g));
+         t1 = add32(add32(add32(add32(s.h, b1), ch), ks[t]), w[t]);
+         b0 = xor(xor(rotr(a, 2), rotr(a, 13)), rotr(a, 22));
+         mj = xor(xor(band(a, s.b), band(a, s.c)), band(s.b, s.c));
+         {a: add32(t1, add32(b0, mj)), b: a, c: s.b, d: s.c, e: add32(s.d, t1), f: e, g: s.f, h: s.g}));
+  {a: add32(h.a, r.a), b: add32(h.b, r.b), c: add32(h.c, r.c), d: add32(h.d, r.d),
+   e: add32(h.e, r.e), f: add32(h.f, r.f), g: add32(h.g, r.g), h: add32(h.h, r.h)}
+be32(x:N) : Seq[N] = [x // 16777216 % 256, x // 65536 % 256, x // 256 % 256, x % 256]
+sha256(bs:Seq[N]) : Seq[N] =
+  n = len(bs); z = (119 - n % 64) % 64; bits = n * 8;
+  pad = bs ++ [128] ++ [0 | k <- 1..z] ++ [shr(bits, 56 - 8 * k) % 256 | k <- 0..7];
+  h0 = {a: 1779033703, b: 3144134277, c: 1013904242, d: 2773480762, e: 1359893119, f: 2600822924, g: 528734635, h: 1541459225};
+  hh = fold(h0, 0..len(pad) // 64 - 1, (h, i) -> shablock(h, slice(pad, 64 * i, 64 * i + 64)));
+  [b | x <- [hh.a, hh.b, hh.c, hh.d, hh.e, hh.f, hh.g, hh.h], b <- be32(x)]
+hexof(bs:Seq[N]) : Seq[N] = (hx = tb("0123456789abcdef"); [d | b <- bs, d <- [hx[b // 16], hx[b % 16]]])
+# ---------------------------------------------------------- item requirements against the bundle
+# The bundle file a requirement expects ([] when it declares context or environment only).
+reqfile(dir:Seq[N], r:Seq[N]) : Seq[N] =
+  ps = c.cut(r, 58); k = c.reqkind(r);
+  k == tb("source") ? true -> joinp(dir, (ps[1] == tb("host-manager") ? true -> tb("host-") | false -> ps[1] ++ tb("-")) ++ ps[2] ++ tb(".tar.gz")) | false ->
+  (k == tb("artifact") ? true -> joinp(dir, tb("required-") ++ ps[1] ++ tb(".patch")) | false ->
+  (k == tb("path") ? true -> joinp(dir, ps[1]) | false -> []))
+# Why one requirement is not satisfied by the bundle in dir ([] when it is satisfied).
+reqmsg(dir:Seq[N], r:Seq[N]) : Seq[Seq[N]] =
+  not c.okreq(r) ? true ->
+    [tb("requires ") ++ r ++ tb(": not source:REPO:COMMIT, artifact:C-NNNN:SHA256, path:REL, context:NAME or environment:NAME")] | false ->
+  (k = c.reqkind(r);
+   k == tb("context") or k == tb("environment") ? true -> [] | false ->
+   (f = reqfile(dir, r);
+    not pathexists(f) ? true -> [tb("requires ") ++ r ++ tb(": missing ") ++ f] | false ->
+    (k == tb("artifact") ? true ->
+       (want = c.cut(r, 58)[2]; have = hexof(sha256(@Bytes[txt(f)]));
+        have == want ? true -> [] | false -> [tb("requires ") ++ r ++ tb(": ") ++ f ++ tb(" has sha256 ") ++ have ++ tb(", expected ") ++ want]) | false -> [])))
+# Every requirement of item i that the bundle in --inputs=DIR does not satisfy, each naming the
+# requirement and where it was expected.
+reqmissing(cfg:Cfg, i:Seq[c.Field]) : Seq[Seq[N]] =
+  dir = inputsdir(cfg);
+  [m | r <- c.getall(i, "requires"), m <- reqmsg(dir, r)]
+# The launch-gate views with each item's missing inputs (W-0473): an item whose requirements the
+# bundle does not satisfy is held out of the gate and listed separately, so no worker is reserved
+# for work that cannot start.
+RV = {id:Seq[N], state:Seq[N], cost:N, active:N, ms:Seq[Seq[N]]}
+reqviews(st:St, cfg:Cfg) : Seq[RV] =
+  [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id"))), ms: reqmissing(cfg, i)} | i <- byprio(st)]
+# A "a; b; c" join of messages, without a trailing separator.
+joins(xs:Seq[Seq[N]]) : Seq[N] = fold(tb(""), xs, (a, x) -> (len(a) > 0 ? true -> a ++ tb("; ") | false -> tb("")) ++ x)
+# The launch-gate reason when only the missing-input items stand in the way (W-0473).
+reqwhy(miss:Seq[RV]) : Seq[N] =
+  tb("not eligible (missing inputs): ") ++ joins([v.id ++ tb(" ") ++ joins(v.ms) | v <- miss])
+
+# start W-.. --approach= --session= --rules=vN [--reserve=N] [--inputs=DIR]: register a contribution (design section 4, step 2).
 # --reserve sets aside less than the item's estimate (1 up to the estimate), for a session whose
 # spend the server caps at that amount; without it the whole estimate is set aside.
 cmd_start(cfg:Cfg) =
@@ -450,7 +557,10 @@ cmd_start(cfg:Cfg) =
                    chk(c.hostrequired(i) or c.workable(s), s == tb("precondition") ? true -> "the item's intent states a precondition; record what satisfies it first: exco depend " ++ txt(id) ++ " --on=W-... (waits until that item is verified) or exco precondition " ++ txt(id) ++ " --met=EVIDENCE (the check that it holds)" | false -> "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
                    chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
                    chk(len(one(cfg, "reserve")) < 1 or (alldigits(one(cfg, "reserve")) and c.digits(one(cfg, "reserve")) >= 1 and c.digits(one(cfg, "reserve")) <= costof(i)), "--reserve= is a whole number from 1 up to the item's estimate"),
-                   chk(reserveof(cfg, i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(reserveof(cfg, i))) ++ ", available " ++ txt(c.num(available(st))))]);
+                   chk(reserveof(cfg, i) <= available(st), "not enough budget: the item needs " ++ txt(c.num(reserveof(cfg, i))) ++ ", available " ++ txt(c.num(available(st))))] ++
+                  # The item's required inputs must be in the bundle first (W-0473): the refusal names every
+                  # missing requirement and where it was expected, and writes no record and no reservation.
+                  [chk(false, txt(m)) | m <- reqmissing(cfg, i)]);
    len(why2) > 0 ? true -> refuse(why2) | false ->
    (k = newid(cfg, contribs());
     others = activeon(st, id);
@@ -659,15 +769,19 @@ cmd_close(cfg:Cfg) =
 
 # next: the launch gate (design section 11). Deterministic, no model call. Prints launch: yes|no.
 cmd_next(cfg:Cfg) =
-  st = state(cfg);
-  g = gate(st);
-  say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
-  say(tb("reason: ") ++ g.why);
-  >Out fold("", [i | i <- st.items, istate(st, i) == tb("host_required")],
-            (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
-  >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n");
-  >Out fold("", [i | i <- st.items, istate(st, i) == tb("precondition")],
-            (a, i) -> a ++ "precondition: " ++ txt(c.get(i, "id")) ++ " states a precondition in its intent; record `exco depend " ++ txt(c.get(i, "id")) ++ " --on=W-...` or `exco precondition " ++ txt(c.get(i, "id")) ++ " --met=...`, or `exco block`\n")
+  (st = state(cfg);
+   rv = reqviews(st, cfg);
+   miss = [v | v <- rv, len(v.ms) > 0];
+   g = gateview(st, [{id: v.id, state: v.state, cost: v.cost, active: v.active} | v <- rv, len(v.ms) == 0]);
+   g0 = (len(miss) > 0 and not g.launch) ? true -> gate(st) | false -> g;
+   say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
+   say(tb("reason: ") ++ ((not g.launch and g0.launch) ? true -> reqwhy(miss) | false -> g.why));
+   >Out fold("", [i | i <- st.items, istate(st, i) == tb("host_required")],
+             (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
+   >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n") ++
+    fold("", miss, (a, v) -> a ++ "not eligible (missing inputs): " ++ txt(v.id) ++ " " ++ txt(joins(v.ms)) ++ "\n");
+   >Out fold("", [i | i <- st.items, istate(st, i) == tb("precondition")],
+             (a, i) -> a ++ "precondition: " ++ txt(c.get(i, "id")) ++ " states a precondition in its intent; record `exco depend " ++ txt(c.get(i, "id")) ++ " --on=W-...` or `exco precondition " ++ txt(c.get(i, "id")) ++ " --met=...`, or `exco block`\n"))
 
 # tidy: housekeeping without a model (design section 11). An active contribution whose last
 # heartbeat is older than the lease becomes stale: its reservation is released and its item can be
@@ -1363,11 +1477,11 @@ cmd_history(cfg:Cfg) =
 usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --root=DIR --by=WHO --now=YYYY-MM-DDTHH:MMZ\n" ++
   "  rules                         the current rules version and its files\n" ++
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
-  "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
+  "  next [--inputs=DIR]           the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
-  "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
+  "  start W- --approach= --rules=vN [--session=] [--model=] [--inputs=DIR]\n" ++
   "  depend W- --on=W- [--on=W-] [--note=]    precondition W- --met=EVIDENCE   item --blocked --reason=REASON (an item that waits for a missing precondition)\n" ++
   "  item ... --precondition-met=EVIDENCE   create an item whose stated precondition already holds\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
