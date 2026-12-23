@@ -9,7 +9,7 @@ works under, and `exco`, the company tool, written in AXIOM.
 | `rules/CURRENT`, `rules/v4/` | the rules in force: [constitution](rules/v4/constitution.md), [work loop](rules/v4/work-loop.md), [requests](rules/v4/requests.md), [governance](rules/v4/governance.md), [the owner's decisions](rules/v4/decisions.md); v1 through v3 are kept as history |
 | `control.txt` | pause switch, optional worker ceiling (0 = automatic), budget left, lease; read by the launch gate |
 | `records/objectives/O-*.txt` | owner intent, constraints, acceptance, open questions |
-| `records/items/W-*.txt` | work items: intent, objective, dependencies, acceptance conditions, cost, state |
+| `records/items/W-*.txt` | work items: intent, objective, dependencies, `requires:` requirements, acceptance conditions, cost, state |
 | `records/contributions/C-*.txt` | who worked on what, how, heartbeats, evidence, artifacts, spend, reflection |
 | `records/suggestions/S-*.txt` | the suggestion board: proposals, replies, the owner's decisions |
 | `records/history.txt` | work history, one line per change |
@@ -29,7 +29,7 @@ GitHub Actions (the website repository's `company` workflow).
 ## Build and test
 
     sh tools/test/build.sh        # axs1 and the AXIOM test runner
-    sh company/build.sh           # company/build/exco, then 36 module checks and 41 work-loop checks
+    sh company/build.sh           # company/build/exco, then 107 module checks and 170 work-loop checks
 
 On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 executables.
 
@@ -46,8 +46,18 @@ The steps and their rules are in [rules/v4/work-loop.md](rules/v4/work-loop.md).
 
 ## What is deterministic
 
-- **Item state** (queued, ready, in_progress, awaiting_verification, verified, blocked, deferred,
-  withdrawn) follows from the record, its dependencies and the active contributions.
+- **Item state** (queued, ready, in_progress, host_required, awaiting_verification, verified, blocked, deferred,
+  withdrawn) follows from the record, its dependencies, its `requires:` lines and the active contributions.
+- **`requires:` lines** name what an item needs, as words after the key, for example
+  `requires: environment:host` or `requires: environment:worker, environment:linux-x64` (several
+  `requires:` lines are kept too). The environments `environment:worker`, `environment:linux-x64` and
+  `environment:linux-arm64` are provided by an ordinary worker; any other environment (for example
+  `environment:host`) makes the item `host_required`: after `in_progress` (an active contribution) and
+  before `ready`, and `workable` is false for that state. Other requirement words (such as `path:...` or
+  `artifact:...:...`) do not change the state. Host-required items stay visible: the launch gate lists
+  their ids in `Gate.host` in every arm and never puts them in `Gate.eligible`, so they are not launched.
+  `exco item --requires=...` checks the form of each requirement and stores it as a `requires:` line of
+  the new item; the item state and the launch gate are computed from those record lines.
 - **Completion** is refused unless every acceptance condition of the item has evidence and a
   process reflection is given. `--needs-check` asks for an independent `verify` by a separate worker or the owner: never the author. A different provider is preferred; a new same-model worker must have an active checker contribution for the exact submission.
 - **The launch gate** (`exco next`): paused, no open items, no unclaimed eligible item, the worker
