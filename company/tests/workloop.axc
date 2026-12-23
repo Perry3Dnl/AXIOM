@@ -279,6 +279,18 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   rf1c = x(cfg, ["complete", "C-0003", "--by=claude", "--evidence=1: docs/TESTING.md updated", "--reflection=none", "--needs-check"]);
   rf2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover the docs note again", "--intent=older note asks for docs/TESTING.md", "--accept=docs/TESTING.md updated", "--cost=10", "--scope=recovery-for:W-0002:initial"]);
   plain = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review the euler-14 oracle", "--intent=check challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc reviewed", "--cost=10"]);
+  # A worker records a dependency it discovers: --on= names the item it waits for.
+  dep = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0010", "--note=needs the reviewed oracle"]);
+  depdup = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0010"]);
+  depcyc = x(cfg, ["depend", "W-0010", "--by=claude", "--on=W-0004"]);
+  depbad = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0099"]);
+  depwd = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0003"]);
+  g3 = x(cfg, ["next"]);
+  ov = x(cfg, ["context"]);
+  st4 = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=writer", "--rules=v4"]);
+  s1b = x(cfg, ["start", "W-0010", "--by=claude", "--approach=review the oracle", "--rules=v4"]);
+  c1b = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: reviewed", "--reflection=none"]);
+  g4 = x(cfg, ["next"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
    refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -302,7 +314,18 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    ok("a part is created when only some of its paths are already delivered", halfc, "W-0008\n"),
    ok("a recovery-for item is created", rf1, "W-0009\n"),
    t.is_true("a recovery-for item repeating a verified sibling is refused naming the sibling and path", contains(rf2.out, "recovery sibling W-0009 already delivers every path in --accept=: docs/TESTING.md")),
-   ok("an ordinary item naming the same path is not refused", plain, "W-0010\n")]
+   ok("an ordinary item naming the same path is not refused", plain, "W-0010\n"),
+   ok("a worker records a dependency it discovers", dep, "W-0004 waits for W-0010\n"),
+   refused("the same dependency is not recorded twice", depdup, "W-0004 already depends on W-0010"),
+   refused("a dependency that closes a cycle is refused", depcyc, "this dependency closes a cycle: W-0010 already waits for W-0004 through other dependencies or parts"),
+   refused("a dependency on a missing item is refused", depbad, "--on= names an existing work item (W-NNNN)"),
+   refused("a dependency on a withdrawn item is refused", depwd, "--on= names a withdrawn work item; the dependency would never be met"),
+   t.is_true("a waiting item is not offered to the launch gate while its prerequisite is open", contains(g3.out, "eligible: W-0010") and not contains(g3.out, "eligible: W-0004")),
+   t.is_true("context shows the waiting item and what it waits for", contains(ov.out, "W-0004 queued") and contains(ov.out, "waits for: W-0010")),
+   refused("a waiting item cannot be started", st4, "the item is queued, not ready, in progress or awaiting verification"),
+   t.is_true("history records the dependency and its reason", contains(file(cfg, "records/history.txt"), "claude depend W-0004 | W-0010 needs the reviewed oracle")),
+   ok("the prerequisite is integrated", c1b, "W-0010 is verified\n"),
+   t.is_true("once the prerequisite is verified a waiting item is ready", contains(g4.out, "eligible: W-0004"))]
 
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
