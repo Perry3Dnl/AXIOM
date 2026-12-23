@@ -1,0 +1,8 @@
+# Bytes and text: bytes become Text with dec(Utf8, bs), and Text becomes Bytes with enc(Utf8, t).
+# A byte list is Seq[N]; make it U8 first. txt, tb and chcode are local helpers of
+# tools/mcp/axiom_mcp.axc, not capabilities: write dec(Utf8, ...) instead.
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+main =
+  bs = [104, 105];
+  >Out dec(Utf8, enc(Utf8, "bytes ")) ++ dec(Utf8, u8s(bs)) ++ "\n"
+#> bytes hi
