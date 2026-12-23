@@ -101,7 +101,10 @@ record(cfg:Cfg, what:Seq[N], id:Seq[N], note:Seq[N]) =
 # ============================================================== the company's state
 # The verified ids and the active sessions are worked out once per load (owner 12-22: with hundreds of
 # records, working them out again for every item made the dashboard and context take minutes).
-St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]], pos:Seq[N], vt:Seq[N], actb:Seq[Seq[Seq[c.Field]]], citems:Seq[Seq[Seq[c.Field]]], misc:Seq[Seq[c.Field]], partb:Seq[Seq[Seq[N]]], sts:Seq[Seq[N]]}
+# Open work per objective (owner 12-23 21:36): the summed estimates of its items that are not
+# finished (verified, awaiting their check, withdrawn or deferred). A check carries its objective.
+ObjLeft = {o:Seq[N], left:N}
+St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]], pos:Seq[N], vt:Seq[N], actb:Seq[Seq[Seq[c.Field]]], citems:Seq[Seq[Seq[c.Field]]], misc:Seq[Seq[c.Field]], partb:Seq[Seq[Seq[N]]], sts:Seq[Seq[N]], ol:Seq[ObjLeft]}
 # The per-load tables are built once here, while the records are parsed: work item numbers are dense
 # (W-0001, W-0002, ...), so a canonical id maps to its list position, its verified mark, its active
 # contributions, its contributions in load order and its parts with one read. Records whose id is
@@ -118,9 +121,16 @@ state(cfg:Cfg) : St =
   citems = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[c.Field]]]), cs, (t, k) -> (w = c.wnum(c.get(k, "item")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, k) -> v ++ [k]);
   misc = [k | k <- cs, c.wnum(c.get(k, "item")) == 0];
   partb = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[N]]]), [j | j <- 0..len(its) - 1, c.get(its[j], "state") != tb("withdrawn")], (t, j) -> (w = c.wnum(c.get(its[j], "part_of")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, j) -> v ++ [c.get(its[j], "id")]);
-  st0 = {items: its, cons: cs, ctl: control(cfg), ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: []};
-  {items: its, cons: cs, ctl: st0.ctl, ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: [istate(st0, i) | i <- its]}
+  st0 = {items: its, cons: cs, ctl: control(cfg), ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: [], ol: []};
+  sts = [istate(st0, i) | i <- its];
+  {items: its, cons: cs, ctl: st0.ctl, ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: sts, ol: objleft(its, sts)}
 active(st:St) : Seq[Seq[c.Field]] = st.act
+endstate(s:Seq[N]) : B = s == tb("verified") or s == tb("awaiting_verification") or s == tb("withdrawn") or s == tb("deferred")
+objleft(its:Seq[Seq[c.Field]], sts:Seq[Seq[N]]) : Seq[ObjLeft] =
+  xs = [{o: c.get(its[j], "objective"), left: costof(its[j])} | j <- 0..len(its) - 1, j < len(sts), len(c.get(its[j], "objective")) > 0, endstate(sts[j]) == false];
+  fold(([] : Seq[ObjLeft]), xs, (a, x) -> addleft(a, x))
+addleft(a:Seq[ObjLeft], x:ObjLeft) : Seq[ObjLeft] =
+  len([y | y <- a, y.o == x.o]) > 0 ? true -> [{o: y.o, left: y.left + (y.o == x.o ? true -> x.left | false -> 0)} | y <- a] | false -> a ++ [x]
 # The 1-based list position of a canonical work item id in st.items, -1 when it is not in the list.
 idpos(st:St, id:Seq[N]) : I =
   w = c.wnum(id);
@@ -212,10 +222,23 @@ valin(pv:Seq[PV], i:Seq[c.Field]) : N =
   own = c.get(i, "priority");
   len(own) > 0 ? true -> pval(own) | false ->
   (p = checkof(i); hs = [x.v | x <- pv, len(p) > 0, x.id == p]; len(hs) < 1 ? true -> 50 | false -> hs[0])
-value(st:St, i:Seq[c.Field]) : N = valin(scored(st), i)
+# Objectives closest to done go first (owner 12-23 21:36): an item gets up to 20 points on top of
+# its value, the most for the objective with the least open work, none for the one with the most;
+# objectives are ranked by open work, so blocked items still count as work left. A value the owner
+# set is left as it is. The value stays what the scoring task wrote; the boost is added at sorting.
+objboost() : N = 20
+nearby(st:St, i:Seq[c.Field]) : N =
+  m = len(st.ol);
+  mine = [y.left | y <- st.ol, y.o == c.get(i, "objective")];
+  k = len(mine) < 1 ? true -> 0 | false -> len([y | y <- st.ol, y.left < mine[0]]);
+  m < 2 or len(mine) < 1 or k + 1 > m ? true -> 0 | false -> objboost() * (m - (k + 1)) // (m - 1)
+boostof(st:St, i:Seq[c.Field]) : N = c.get(i, "priority_by") == tb("owner") ? true -> 0 | false -> nearby(st, i)
+evalin(st:St, pv:Seq[PV], i:Seq[c.Field]) : N = b = valin(pv, i) + boostof(st, i); b > 100 ? true -> 100 | false -> b
+basevalue(st:St, i:Seq[c.Field]) : N = valin(scored(st), i)
+value(st:St, i:Seq[c.Field]) : N = evalin(st, scored(st), i)
 byprio(st:St) : Seq[Seq[c.Field]] =
   pv = scored(st);
-  rest = [{i: j, v: valin(pv, j)} | j <- st.items, c.get(j, "report") != tb("yes")];
+  rest = [{i: j, v: evalin(st, pv, j)} | j <- st.items, c.get(j, "report") != tb("yes")];
   [j | j <- st.items, c.get(j, "report") == tb("yes")] ++ [r.i | x <- 0..100, r <- rest, r.v == 100 - x]
 views(st:St) : Seq[c.View] =
   [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- byprio(st)]
@@ -1050,7 +1073,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
        [x | k <- ks, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))]) ++
      (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
      (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []) ++
-     (c.open(s) ? true -> el("p", "muted", ht("Priority ") ++ c.num(value(st, i)) ++ (len(c.get(i, "priority")) < 1 ? true -> ht(" (not scored yet)") | false -> ht(" by ") ++ esc(c.get(i, "priority_by")) ++ ht(": ") ++ esc(c.get(i, "priority_reason")))) ++ form("priority", id, ht("<label>priority 0 to 100 <input type=\"number\" name=\"level\" min=\"0\" max=\"100\" value=\"") ++ c.num(value(st, i)) ++ ht("\"></label>") ++ field("reason", "why (optional)"), "Set priority") | false -> []) ++
+     (c.open(s) ? true -> el("p", "muted", ht("Priority ") ++ c.num(value(st, i)) ++ (boostof(st, i) > 0 ? true -> ht(" (") ++ c.num(basevalue(st, i)) ++ ht(" + ") ++ c.num(boostof(st, i)) ++ ht(" because its objective is close to done)") | false -> []) ++ (len(c.get(i, "priority")) < 1 ? true -> ht(" (not scored yet)") | false -> ht(" by ") ++ esc(c.get(i, "priority_by")) ++ ht(": ") ++ esc(c.get(i, "priority_reason")))) ++ form("priority", id, ht("<label>priority 0 to 100 <input type=\"number\" name=\"level\" min=\"0\" max=\"100\" value=\"") ++ c.num(basevalue(st, i)) ++ ht("\"></label>") ++ field("reason", "why (optional)"), "Set priority") | false -> []) ++
      (s == tb("awaiting_verification") ? true -> form("verify", id, ht("<select name=\"result\"><option>pass</option><option>fail</option></select>") ++ field("evidence", "what you checked"), "Record check") | false -> []) ++
      (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> [])))
 # What an objective has cost and what it will cost in all (owner 12-23 19:48: "the total estimated
