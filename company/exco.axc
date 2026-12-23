@@ -796,6 +796,39 @@ progress(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
     el("p", "muted", split24(st, now)) ++
     el("p", "muted", ht("Each line is the block of the same colour above, sampled across the displayed UTC time range from the recorded history; the right end is the current count. Blocked items count as open work.")) ++
     (len(lines) < len(st.items) ? true -> el("p", "muted", ht("Some older items have no creation timestamp; they appear only at the current point.")) | false -> []))
+# Activity per hour over the last 24 hours (owner 12-23: "I see AI spawn in and stop all day but
+# not the real work"): counts per hour, not running totals. Sessions started on real work and on
+# management work, sessions that finished their item (real / management), items verified, and new
+# work items. A check counts with what it checks.
+ActLine = {cls:Text, label:Text, ts:Seq[I]}
+hourcounts(ts:Seq[I], now:I) : Seq[I] = [len([t | t <- ts, t > now - 1440 + 60 * n, t <= now - 1440 + 60 * (n + 1)]) | n <- 0..23]
+actline(a:ActLine, now:I, top:I) : Seq[N] =
+  cs = hourcounts(a.ts, now);
+  ht("<polyline class=\"") ++ ht(a.cls) ++ ht("\" points=\"") ++ [b | n <- 0..23, b <- c.num(n * 10 + 5) ++ [44] ++ c.num(top - cs[n]) ++ [32]] ++ ht("\"/>")
+actkey(a:ActLine, now:I) : Seq[N] =
+  el("span", "act-key " ++ a.cls, ht("<i class=\"swatch\"></i>" ++ a.label ++ ": ") ++ c.num(len([t | t <- a.ts, t > now - 1440, t <= now])))
+activity(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
+  t = c.minutes(now);
+  ms = [c.get(i, "id") | i <- st.items, mgmt(st, i)];
+  ks = [k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) == 0, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440];
+  outs = len([k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) > 0, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440]);
+  ds = [k | k <- st.cons, c.get(k, "state") == tb("completed"), c.oktime(c.get(k, "ended")), c.minutes(c.get(k, "ended")) > t - 1440];
+  vs = [e.m | h <- hist, e <- stateevent(c.words(h)), startsw(e.id, tb("W-")), e.s == 3, e.m > t - 1440];
+  lines = [{cls:"act-real", label:"Sessions on real work", ts:[c.minutes(c.get(k, "started")) | k <- ks, not member(ms, c.get(k, "item"))]},
+           {cls:"act-mgmt", label:"Sessions on management", ts:[c.minutes(c.get(k, "started")) | k <- ks, member(ms, c.get(k, "item"))]},
+           {cls:"act-done", label:"Real work finished", ts:[c.minutes(c.get(k, "ended")) | k <- ds, not member(ms, c.get(k, "item"))]},
+           {cls:"act-mdone", label:"Management finished", ts:[c.minutes(c.get(k, "ended")) | k <- ds, member(ms, c.get(k, "item"))]},
+           {cls:"act-verified", label:"Verified", ts:vs},
+           {cls:"act-new", label:"New work items", ts:[c.minutes(c.get(i, "created")) | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) > t - 1440]}];
+  top = fold(1, lines, (m, a) -> fold(m, hourcounts(a.ts, t), (x, v) -> v > x ? true -> v | false -> x));
+  el("section", "panel progress activity", el("h2", "", ht("Activity per hour")) ++
+    el("div", "legend", [b | a <- lines, b <- actkey(a, t)]) ++
+    ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"Activity per hour over the last 24 hours\" viewBox=\"0 0 240 ") ++ c.num(top) ++
+    ht("\" preserveAspectRatio=\"none\"><line x1=\"0\" x2=\"240\" y1=\"") ++ c.num(top) ++ ht("\" y2=\"") ++ c.num(top) ++ ht("\" class=\"guide\"/>") ++
+    [b | a <- lines, b <- actline(a, t, top)] ++ ht("</svg></div>") ++
+    el("div", "dates", el("span", "", ht("24 hours ago")) ++ el("span", "", ht("now"))) ++
+    el("p", "muted", c.num(outs) ++ ht(" more sessions in the last 24 hours ended at once because their provider had no credit or hit a limit; they are left out of the lines.")) ++
+    el("p", "muted", ht("Each point is one hour; the numbers in the legend are the last 24 hours. Finished means a session completed its item (it then waits for or passed its independent check). Management work: updates, upkeep, suggestions, company tools and reviews of blocked work; a check counts with what it checks.")))
 # Estimates against what work really took. An item's estimate is its cost; what it took is every
 # ended session on it (failed attempts included), counted once it is finished (completed, verified
 # or awaiting its check). Lines are running averages over the items finished by each moment.
@@ -951,6 +984,7 @@ cmd_dashboard(cfg:Cfg) =
       ".dashboard .provider-counts .metric small:last-child{display:none}.dashboard .model-count{padding:4px 0;font-size:12px}.dashboard .provider-stack .bar{margin:0 0 8px}.dashboard .workspaces{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .workspaces>*{min-width:0}.dashboard .workspaces>.panel{margin:0}.dashboard .worklist,.dashboard .suggestion-list{list-style:none;padding:0;margin:6px 0}.dashboard .suggestion{margin:0;border-top:1px solid #e4e9f1;padding:8px 0}.dashboard .obj{padding:8px 0;border:0;border-top:1px solid #e4e9f1;border-radius:0;margin:0}.dashboard .summary-line{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;min-width:0}.dashboard .summary-line .s{flex:none;max-width:48%;overflow-wrap:anywhere;white-space:normal}.dashboard .work-title{overflow-wrap:anywhere;min-width:0}.dashboard .objective-summary,.dashboard .suggestion-summary,.dashboard .work-summary{list-style:none;position:relative;padding-left:17px;cursor:pointer}.dashboard .objective-summary::-webkit-details-marker,.dashboard .suggestion-summary::-webkit-details-marker,.dashboard .work-summary::-webkit-details-marker{display:none}.dashboard .objective-summary:before,.dashboard .suggestion-summary:before,.dashboard .work-summary:before{content:'›';font-size:20px;line-height:1;position:absolute;left:1px;top:0;color:#52637c}.dashboard details[open]>.objective-summary:before,.dashboard details[open]>.suggestion-summary:before,.dashboard details[open]>.work-summary:before{transform:rotate(90deg)}.dashboard .objective-progress{margin:5px 0 0}.dashboard .suggestion-summary small{display:block;font-size:11px;overflow-wrap:anywhere;margin-top:3px}.dashboard .disclosure-body{padding:8px 0 2px 16px}" ++
       ".dashboard details[open]>summary{margin-bottom:6px}.dashboard details:not([open])>summary{margin-bottom:0}.dashboard summary:focus-visible{outline:2px solid #568ee7;outline-offset:3px;border-radius:4px}.dashboard .workitem{padding:7px 0}.dashboard .statusline{margin:4px 0 8px;font-size:12px}.dashboard .control-row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}.dashboard .control-row form{margin:0}.dashboard .utility-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}.dashboard .utility-grid .panel,.dashboard .utility-grid .bar{margin:0}.dashboard .utility-grid details[open]{grid-column:1/-1}.dashboard .activity-top{margin:4px 0 7px}.dashboard .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:260px;overflow-y:auto;overscroll-behavior:contain}.dashboard .activity-worker{padding:8px;border-radius:7px}.dashboard .activity-head{gap:4px}.dashboard .activity-head strong{font-size:12px}.dashboard .activity-head small,.dashboard .activity-phase{font-size:11px}.dashboard .activity-phase{padding:2px 5px}.dashboard .activity-track{margin:7px 0;gap:3px}.dashboard .activity-step span{height:5px}.dashboard .activity-step small{display:none}.dashboard .activity-meta{gap:5px 9px;margin-bottom:2px;font-size:11px}.dashboard .activity-id{font-size:10px}.dashboard .activity-note{font-size:10px;margin:5px 0 0}.dashboard #company-live-title{margin:0}.dashboard .empty{padding:8px;margin:4px 0}@media(max-width:850px){.dashboard{padding:12px}.dashboard .overview-grid,.dashboard .workspaces{grid-template-columns:minmax(0,1fr)}.dashboard .activity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}" ++
       "@media(max-width:560px){.dashboard{padding:10px}.dashboard h1{font-size:23px}.dashboard nav{gap:7px}.dashboard .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .backlog-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .metric strong{font-size:20px}.dashboard .activity-grid{grid-template-columns:minmax(0,1fr);max-height:230px}.dashboard .provider-stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .utility-grid{grid-template-columns:minmax(0,1fr)}.dashboard .panel,.dashboard .bar{padding:10px}.dashboard .summary-line .s{font-size:10px;padding:3px 6px}.dashboard .objective-progress small{font-size:10px}.dashboard .chart{height:120px}.dashboard .control-row{align-items:flex-start}}" ++
+      ".act-real{stroke:#315da9}.act-mgmt{stroke:#d9534f;stroke-dasharray:4 3}.act-done{stroke:#13836a}.act-mdone{stroke:#c58a00;stroke-dasharray:4 3}.act-verified{stroke:#7b4fc4}.act-new{stroke:#8792a6}.act-real .swatch{background:#315da9}.act-mgmt .swatch{background:#d9534f}.act-done .swatch{background:#13836a}.act-mdone .swatch{background:#c58a00}.act-verified .swatch{background:#7b4fc4}.act-new .swatch{background:#8792a6}"++
       ".line-eff-a{stroke:#315da9}.line-eff-b{stroke:#13836a}.line-eff-c{stroke:#c58a00}.eff-a .swatch{background:#315da9}.eff-b .swatch{background:#13836a}.eff-c .swatch{background:#c58a00}.dashboard .progress .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}.dashboard .progress .grid>.panel{min-width:0;overflow:hidden;margin:0}" ++
       "</style></head><body class=\"dashboard\"><header><div><h1>EXONOMS company</h1><p class=\"muted\">Company overview · ") ++ esc(cfg.now) ++ ht(" UTC</p></div><!--owner-links--></header>") ++
     el("div", "grid overview-metrics",
@@ -972,7 +1006,7 @@ cmd_dashboard(cfg:Cfg) =
           cmetric("checking", "Awaiting verification", c.num(checking)) ++
           cmetric("open", "Open work", c.num(todo)) ++
           cmetric("shelved", "Deferred or withdrawn", c.num(len([i | i <- st.items, istate(st, i) == tb("deferred") or istate(st, i) == tb("withdrawn")])))) ++
-        progress(st, hist, cfg.now) ++ updatehistory(st)) ++
+        progress(st, hist, cfg.now) ++ activity(st, hist, cfg.now) ++ updatehistory(st)) ++
       el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
     efficiency(st, cfg.now) ++
     el("div", "workspaces",

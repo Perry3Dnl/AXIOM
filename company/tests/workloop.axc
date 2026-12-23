@@ -111,6 +111,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("pending independent check does not count as a verification", contains(pending_db.out, "data-total=\"2\" data-verified=\"1\"")),
    t.is_true("dashboard counts models separately", contains(active_db.out, "gpt-test</span><strong>1</strong>") and contains(active_db.out, "Model not reported</span><strong>1</strong>")),
    t.is_true("the chart has a management line and the 24-hour split", contains(active_db.out, "class=\"line-mgmt\"") and contains(active_db.out, "Last 24 hours: management ")),
+   t.is_true("an hourly activity chart shows sessions, finished work, verified and new items", contains(db.out, "Activity per hour") and contains(db.out, "class=\"act-real\"") and contains(db.out, "class=\"act-done\"") and contains(db.out, "Verified: ") and contains(db.out, "New work items: ")),
    t.is_true("open objective offers a scoped work item form", contains(active_db.out, "Create work item") and contains(active_db.out, "name=\"cmd\" value=\"item\"") and contains(active_db.out, "Maximum session cost (cents)")),
    t.is_true("top cards chart real history: spending per hour and the budget share", contains(db.out, "class=\"icon\"") and contains(db.out, "Cents spent per hour, last 12 hours") and contains(db.out, "class=\"ring\"") and contains(db.out, "Active sessions per hour")),
    t.is_true("dashboard exposes run and capacity controls", contains(db.out, "Check and run now") and contains(db.out, "auto (host resources)")),
