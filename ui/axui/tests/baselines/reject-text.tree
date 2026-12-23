@@ -1,0 +1,28 @@
+axui-checked-tree 1
+app t.app ui/axui/tests/baselines/apps/reject-text.axu
+theme bdb702cbe140a3c8
+state no
+reduced no
+mode light
+mode dark
+mode contrast
+width compact light 0 599
+width compact dark 0 599
+width compact contrast 0 599
+width regular light 600 1023
+width regular dark 600 1023
+width regular contrast 600 1023
+width wide light 1024 -
+width wide dark 1024 -
+width wide contrast 1024 -
+elem 0 screen combo=- axes=static
+look 0 light fill=#f3f5f8 ink=#141b24 text=14 corner=0
+look 0 dark fill=#10171f ink=#eceff2 text=14 corner=0
+look 0 contrast fill=#000000 ink=#ffffff text=14 corner=0
+elem 1 body combo=tone:plain axes=static
+look 1 light fill=none ink=#141b24 text=14 corner=0
+look 1 dark fill=none ink=#eceff2 text=14 corner=0
+look 1 contrast fill=none ink=#ffffff text=14 corner=0
+node 0 0 column line=5 parent=- case=- mode=default props=- text=none
+node 1 1 Text line=6 parent=0 case=- mode=default props=- text=nonliteral
+reject line=6 msg=HTML static target requires literal text
