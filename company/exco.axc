@@ -25,6 +25,133 @@ endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), l
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
 within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+lc(bs:Seq[N]) : Seq[N] = [(ch >= 65 and ch <= 90 ? true -> ch + 32 | false -> ch) | ch <- bs]
+# --- Python-removal items must name the AXIOM effects their replacement needs (S-0055) ---
+# A word names a Python file when it contains ".py" followed by the end of the word or a
+# non-name byte, so "tools/flow.py", "(tools/flow.py)", "tools/flow.py:12" and "flow.py's" count
+# while "flow.pyc" does not. Leading punctuation is dropped; "{a,b}.py" brace groups use the
+# directory before the brace as the path to cover.
+isname(ch:N) : B = (ch >= 48 and ch <= 57) or (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122) or ch == 95
+pathch(ch:N) : B = isname(ch) or ch == 47 or ch == 46 or ch == 45
+isal(ch:N) : B = (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122)
+pypos(w:Seq[N]) : Seq[N] =
+  l = lc(w);
+  len(w) < 3 ? true -> [] | false ->
+  [i | i <- 0..len(w) - 3, slice(l, i, i + 3) == tb(".py"), i + 3 == len(w) or not isname(w[i + 3])]
+leadpath(bs:Seq[N]) : Seq[N] =
+  ps = [i | i <- 0..len(bs) - 1, pathch(bs[i])];
+  len(ps) < 1 ? true -> [] | false -> slice(bs, ps[0], len(bs))
+firstbad(bs:Seq[N]) : N = ps = [i | i <- 0..len(bs) - 1, not pathch(bs[i])]; len(ps) < 1 ? true -> len(bs) | false -> ps[0]
+pyneedraw(bs:Seq[N]) : Seq[Seq[N]] =
+  cand = leadpath(bs);
+  len(cand) <= 3 ? true -> [] | false ->
+  (b = firstbad(cand);
+   b == len(cand) ? true -> [cand] | false ->
+   (sl = [i | i <- 0..b - 1, cand[i] == 47];
+    len(sl) < 1 ? true -> [] | false -> [slice(cand, 0, sl[len(sl) - 1] + 1)]))
+maskbr(bs:Seq[N]) : Seq[N] =
+  st = fold({d: 0, out: []}, bs, (a, ch) ->
+    isopen = ch == 123;
+    isclose = ch == 125;
+    d1 = isopen ? true -> a.d + 1 | false -> (isclose ? true -> (a.d > 0 ? true -> a.d - 1 | false -> 0) | false -> a.d);
+    byt = (isopen or isclose) ? true -> ch | false -> ((ch == 44 and a.d > 0) ? true -> 1 | false -> ch);
+    {d: d1, out: a.out ++ [byt]});
+  st.out
+unmask(w:Seq[N]) : Seq[N] = [ch == 1 ? true -> 44 | false -> ch | ch <- w]
+# Words to scan for Python paths: c.words splits on spaces and commas, but a comma inside a
+# {...} brace group separates its alternatives, so those commas are masked before splitting.
+pytoks(s:Seq[N]) : Seq[Seq[N]] = [unmask(w) | w <- c.words(maskbr(s))]
+# A brace group like core/physics/water/{verify,native_profile}.py names each alternative file.
+bopen(w:Seq[N]) : N = ps = [i | i <- 0..len(w) - 1, w[i] == 123]; len(ps) < 1 ? true -> len(w) | false -> ps[0]
+bclose(w:Seq[N]) : N = ob = bopen(w); ps = [i | i <- 0..len(w) - 1, i > ob, w[i] == 125]; len(ps) < 1 ? true -> len(w) | false -> ps[0]
+bracenames(bs:Seq[N]) : Seq[Seq[N]] =
+  st = fold({cur: [], out: []}, bs, (a, ch) ->
+    sep = ch == 44;
+    out1 = sep ? true -> a.out ++ (len(a.cur) > 0 ? true -> [a.cur] | false -> []) | false -> a.out;
+    cur1 = sep ? true -> [] | false -> a.cur ++ [ch];
+    {cur: cur1, out: out1});
+  st.out ++ (len(st.cur) > 0 ? true -> [st.cur] | false -> [])
+bracepaths(w:Seq[N]) : Seq[Seq[N]] =
+  ob = bopen(w); cb = bclose(w);
+  (ob >= len(w) or cb >= len(w) or cb <= ob) ? true -> [] | false ->
+  (pre = slice(w, 0, ob); suff = slice(w, cb + 1, len(w));
+   len(suff) < 3 or slice(lc(suff), 0, 3) != tb(".py") or (len(suff) > 3 and isname(suff[3])) ? true -> [] | false ->
+   [pre ++ n ++ tb(".py") | n <- bracenames(slice(w, ob + 1, cb)), len(n) > 0])
+pypaths(w:Seq[N]) : Seq[Seq[N]] =
+  bp = bracepaths(w);
+  len(bp) > 0 ? true -> bp | false -> [q | i <- pypos(w), q <- pyneedraw(slice(w, 0, i + 3))]
+uniq(xs:Seq[Seq[N]]) : Seq[Seq[N]] = [xs[j] | j <- 0..len(xs) - 1, len([k | k <- 0..j - 1, xs[k] == xs[j]]) < 1]
+firstal(w:Seq[N]) : N = ps = [i | i <- 0..len(w) - 1, isal(w[i])]; len(ps) < 1 ? true -> len(w) | false -> ps[0]
+lastal(w:Seq[N]) : N = ps = [i | i <- 0..len(w) - 1, isal(w[i])]; len(ps) < 1 ? true -> 0 | false -> ps[len(ps) - 1]
+plain(w:Seq[N]) : Seq[N] = l = lc(w); firstal(l) <= lastal(l) ? true -> slice(l, firstal(l), lastal(l) + 1) | false -> []
+remwords() : Seq[Seq[N]] =
+  [tb("remove"), tb("removes"), tb("removed"), tb("removing"), tb("removal"), tb("removals"),
+   tb("delete"), tb("deletes"), tb("deleted"), tb("deleting"), tb("deletion"),
+   tb("port"), tb("ports"), tb("ported"), tb("porting"),
+   tb("migrate"), tb("migrates"), tb("migrated"), tb("migrating"), tb("migration"),
+   tb("rewrite"), tb("rewrites"), tb("rewritten"), tb("rewriting"),
+   tb("replace"), tb("replaces"), tb("replaced"), tb("replacing"), tb("replacement"),
+   tb("retire"), tb("retires"), tb("retired"), tb("retiring"),
+   tb("drop"), tb("drops"), tb("dropped"), tb("dropping"),
+   tb("eliminate"), tb("eliminates"), tb("eliminated"), tb("eliminating"),
+   tb("strip"), tb("strips"), tb("stripped"), tb("stripping"),
+   tb("convert"), tb("converts"), tb("converted"), tb("converting"),
+   tb("move"), tb("moves"), tb("moved"), tb("moving"),
+   tb("axe"), tb("axed"), tb("kill"), tb("kills"), tb("killed"),
+   tb("purge"), tb("purges"), tb("purged"), tb("erase"), tb("erases"), tb("erased"),
+   tb("cut"), tb("cuts"), tb("trim"), tb("trims"), tb("trimmed")]
+pyphrase(s:Seq[N]) : B =
+  l = lc(s);
+  (within(l, tb("python")) and len([w | w <- c.words(s), member(remwords(), plain(w))]) > 0) or
+  within(l, tb("python-free")) or within(l, tb("no python")) or within(l, tb("without python")) or within(l, tb("python removal"))
+fieldtexts(cfg:Cfg) : Seq[Seq[N]] = opt(cfg, "scope") ++ [one(cfg, "title"), one(cfg, "intent")] ++ opt(cfg, "accept")
+namedpy(cfg:Cfg) : Seq[Seq[N]] = uniq([q | s <- fieldtexts(cfg), w <- pytoks(s), q <- pypaths(w)])
+recnamed(fs:Seq[c.Field]) : Seq[Seq[N]] =
+  ss = c.getall(fs, "scope") ++ [c.get(fs, "title"), c.get(fs, "intent")] ++ c.getall(fs, "accept");
+  uniq([q | s <- ss, w <- pytoks(s), q <- pypaths(w)])
+colons(bs:Seq[N]) : Seq[N] = [i | i <- 0..len(bs) - 1, bs[i] == 58]
+parentofword(w:Seq[N]) : Seq[Seq[N]] =
+  cs = colons(w);
+  startsw(w, tb("recovery-part:W-")) and len(cs) >= 2 ? true -> [slice(w, 14, cs[1])] | false -> []
+parentids(cfg:Cfg) : Seq[Seq[N]] =
+  uniq([p | p <- opt(cfg, "part-of"), startsw(p, tb("W-"))] ++ [q | s <- opt(cfg, "scope"), w <- c.words(s), q <- parentofword(w)])
+recparents(fs:Seq[c.Field]) : Seq[Seq[N]] =
+  uniq([p | p <- c.getall(fs, "part_of")] ++ [q | s <- c.getall(fs, "scope"), w <- c.words(s), q <- parentofword(w)])
+level1(cfg:Cfg) : Seq[Seq[N]] = [p | p <- parentids(cfg), exists(cfg, p)]
+level2(cfg:Cfg) : Seq[Seq[N]] = [g | p <- level1(cfg), g <- recparents(load(cfg, p)), exists(cfg, g)]
+isremrec(fs:Seq[c.Field]) : B =
+  len(c.getall(fs, "effects")) > 0 or len(recnamed(fs)) > 0 or
+  len([s | s <- [c.get(fs, "title"), c.get(fs, "intent")] ++ c.getall(fs, "accept"), pyphrase(s)]) > 0
+ancestorrem(cfg:Cfg) : B = len([p | p <- level1(cfg) ++ level2(cfg), isremrec(load(cfg, p))]) > 0
+parentnamed(cfg:Cfg) : Seq[Seq[N]] = uniq([q | p <- level1(cfg) ++ level2(cfg), q <- recnamed(load(cfg, p))])
+parenteffs(cfg:Cfg) : Seq[Seq[N]] =
+  [e | p <- level1(cfg), e <- c.getall(load(cfg, p), "effects")] ++
+  [e | p <- level2(cfg), e <- c.getall(load(cfg, p), "effects")]
+pyremoval(cfg:Cfg) : B =
+  len(namedpy(cfg)) > 0 or len([s | s <- fieldtexts(cfg), pyphrase(s)]) > 0 or ancestorrem(cfg)
+effectlines(cfg:Cfg) : Seq[Seq[N]] = [c.oneline(x) | x <- opt(cfg, "effects")]
+colon(e:Seq[N]) : N = ps = [i | i <- 0..len(e) - 1, e[i] == 58]; len(ps) < 1 ? true -> len(e) | false -> ps[0]
+effectok(e:Seq[N]) : B = p = colon(e); p < len(e) and p > 0 and len(c.trim(slice(e, 0, p))) > 0 and len(c.trim(slice(e, p + 1, len(e)))) > 0
+# Coverage looks only at the FILE_OR_GROUP key before ':' (never at the effects text): the key
+# names the file exactly, or it is a directory key ending '/' that starts the file path. A name
+# the item gives without a directory is covered by a key with that base name.
+cleanp(f:Seq[N]) : Seq[N] = startsw(f, tb("./")) ? true -> slice(f, 2, len(f)) | false -> f
+keyof(e:Seq[N]) : Seq[N] = k = c.trim(slice(e, 0, colon(e))); startsw(k, tb("./")) ? true -> slice(k, 2, len(k)) | false -> k
+lastslash(f:Seq[N]) : N = ps = [i | i <- 0..len(f) - 1, f[i] == 47]; len(ps) < 1 ? true -> 0 | false -> ps[len(ps) - 1] + 1
+covered(f:Seq[N], effs:Seq[Seq[N]]) : B =
+  g = cleanp(f);
+  b = slice(g, lastslash(g), len(g));
+  hasdir = within(g, tb("/"));
+  len([k | e <- effs, k <- [keyof(e)],
+       k == g
+       or (endsw(k, tb("/")) and startsw(g, k))
+       or (not hasdir and (k == b or endsw(k, tb("/") ++ b)))]) > 0
+needpy(cfg:Cfg) : Seq[Seq[N]] = uniq(namedpy(cfg) ++ parentnamed(cfg))
+uncovered(es:Seq[Seq[N]], req:Seq[Seq[N]]) : Seq[Seq[N]] = [f | f <- req, not covered(f, es)]
+firstm(ms:Seq[Seq[N]]) : Seq[N] = len(ms) > 0 ? true -> ms[0] | false -> tb("")
+effectneed() = "a Python-removal item needs --effects= lines, one per file or group naming the AXIOM effects the replacement needs (for example @File/>File plus run_process, @Net/dhmp_open, FFI/UDP, RND, JSON, Windows @Proc), taken from docs/AI_GUIDE.md, core/native/NATIVE_GAPS.md and docs/PROCESSES.md"
+effectform() = "every --effects= line is 'FILE_OR_GROUP: AXIOM effects the replacement needs' (e.g. compiler/axc.py: @File/>File, run_process)"
+effectmissing(es:Seq[Seq[N]], req:Seq[Seq[N]]) = "--effects= does not name Python file " ++ txt(firstm(uncovered(es, req))) ++ ": give one line per file or group naming the AXIOM effects the replacement needs"
 
 # ============================================================== arguments
 Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
@@ -165,9 +292,17 @@ smaller(cfg:Cfg) : B =
   p = one(cfg, "part-of");
   startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
 # item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
+#   [--effects='FILE_OR_GROUP: AXIOM effects the replacement needs']...
+# A Python-removal item (it names a .py file in title/intent/accept/scope, names Python with a
+# removal word, or is a part of one) must give --effects= lines naming the AXIOM effects the
+# replacement needs, one per file or group; every .py file it names must be covered by one
+# line, and a part that gives none inherits its parent's lines (suggestion S-0055).
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
+  own = effectlines(cfg);
+  effs = len(own) > 0 ? true -> own | false -> parenteffs(cfg);
+  req = len(own) > 0 ? true -> namedpy(cfg) | false -> needpy(cfg);
   why = reasons([needby(cfg), chk(startsw(o, tb("O-")) and exists(cfg, o), "--objective= must name an existing objective (O-NNNN)"),
                  chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
@@ -178,6 +313,9 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+                 chk(not pyremoval(cfg) or len(effs) > 0, effectneed()),
+                 chk(len([e | e <- effs, not effectok(e)]) == 0, effectform()),
+                 chk(not pyremoval(cfg) or len(uncovered(effs, req)) == 0, effectmissing(effs, req)),
                  chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -187,6 +325,7 @@ cmd_item(cfg:Cfg) =
           {k: tb("cost"), v: (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 1)) | false -> c.num(learned(state(cfg), cfg.now)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
+         [{k: tb("effects"), v: e} | e <- effs] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
@@ -206,6 +345,7 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
+  [x | e <- c.getall(i, "effects"), x <- tb("\n    effects: ") ++ e] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
   [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
   [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
@@ -1090,7 +1230,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--effects='FILE_OR_GROUP: AXIOM effects'] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++

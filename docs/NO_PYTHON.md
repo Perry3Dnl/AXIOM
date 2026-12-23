@@ -123,3 +123,26 @@ interface metadata is now reproduced in AXIOM at `core/native/device/interface.a
 `core/native/device/interface_test.axc`, but deletion of `interface.py` and `__init__.py` remains
 gated on cutting the Android callers (`core/native/android/device.py`) over to the AXIOM metadata
 and confirming no Python importer remains.
+
+## Before a Python-removal item is created
+
+A Python-removal item must pass one `--effects=` line per file or group, in the form
+`FILE_OR_GROUP: AXIOM effects the replacement needs`, taken from `docs/AI_GUIDE.md`,
+`core/native/NATIVE_GAPS.md` and `docs/PROCESSES.md` (for example `@File/>File plus run_process`,
+`@Net/dhmp_open`, `FFI/UDP`, `RND`, `JSON`, `Windows @Proc`). `exco item` treats an item as a
+Python removal when it names a `.py` file in `--title=`, `--intent=`, `--accept=` or `--scope=`,
+when its title, intent or acceptance names Python together with a removal word
+(remove/delete/port/migrate/rewrite/replace/retire/drop/...), or when it is a part
+(`--part-of=` or a `recovery-part:W-NNNN:n` scope) of such an item. It refuses the item until at
+least one line covers every `.py` file the item names, and stores the lines as
+`effects:` fields that `exco context W-NNNN` and the `exco context` overview print before a
+worker starts.
+
+Coverage reads only the key before the first `:` of each line, never the effects text: the key
+names the file exactly, or it is a directory group key ending in `/` that starts the file path,
+so `core/native/: @File/>File, run_process` covers `core/native/foo.py` while
+`core/native/foo.py: @File` covers no sibling. A brace group such as
+`core/physics/water/{verify,native_profile}.py` stands for each file it lists, so a directory
+group key covers all of them or one line must name each file. A part that gives no `--effects=` of its own
+inherits its parent's lines and then must cover the `.py` files the parent names. When a needed effect does not exist in AXIOM yet, name it in the
+line and add `--depends=W-...` on the item that provides it.

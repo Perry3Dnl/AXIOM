@@ -308,6 +308,68 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("the owner sets priority", pr, "W-0004 priority high\n"),
    t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
+# Suggestion S-0055: a Python-removal item names the AXIOM effects each replacement needs, so a
+# porter starts from the capability list and reviewers see blocked files before a session is spent.
+removalscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Remove Python", "--outcome=no Python left"]);
+  pre = "--effects= does not name Python file ";
+  suf = ": give one line per file or group naming the AXIOM effects the replacement needs";
+  needmsg = "a Python-removal item needs --effects= lines, one per file or group naming the AXIOM effects the replacement needs (for example @File/>File plus run_process, @Net/dhmp_open, FFI/UDP, RND, JSON, Windows @Proc), taken from docs/AI_GUIDE.md, core/native/NATIVE_GAPS.md and docs/PROCESSES.md";
+  noeff = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in core", "--intent=delete it", "--accept=gone", "--cost=10"]);
+  form = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal in core", "--intent=delete it", "--accept=gone", "--cost=10", "--effects=no colon here"]);
+  miss = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port two files", "--intent=delete them", "--accept=gone", "--cost=10", "--scope=compiler/axc.py,core/io/fmt.py", "--effects=compiler/axc.py: @File/>File, run_process"]);
+  eff = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port two files", "--intent=delete them", "--accept=gone", "--cost=100", "--scope=compiler/axc.py,core/io/fmt.py", "--effects=compiler/axc.py: @File/>File, run_process", "--effects=core/io/: @Net/dhmp_open"]);
+  plain = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Ordinary cleanup", "--intent=tidy", "--accept=clean", "--cost=10"]);
+  ctx = x(cfg, ["context", "W-0001"]);
+  ovw = x(cfg, ["context"]);
+  phtitle = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Remove Python from compiler", "--intent=drop it", "--accept=gone", "--cost=10"]);
+  pytitle = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Delete tools/gen_registry.py and retarget every caller", "--intent=callers use AXIOM", "--accept=gone", "--cost=10", "--scope=recovery-part:W-0082:2"]);
+  pyname = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Tidy", "--intent=tidy", "--accept=tools/gen_registry.py deleted", "--cost=10"]);
+  bracekey = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port water solver verification", "--intent=Port core/physics/water/{test_native,verify}.py and x64/test_parity.py", "--accept=native parity", "--cost=10", "--scope=recovery-part:W-0001:2", "--effects=core/physics/water/: @File/>File, run_process, JSON"]);
+  braceone = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port water solver verification", "--intent=Port core/physics/water/{test_native,verify}.py and x64/test_parity.py", "--accept=native parity", "--cost=10", "--scope=recovery-part:W-0001:2", "--effects=core/physics/water/verify.py: @File/>File", "--effects=x64/test_parity.py: @File/>File"]);
+  braceall = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port water solver verification", "--intent=Port core/physics/water/{test_native,verify}.py and x64/test_parity.py", "--accept=native parity", "--cost=10", "--scope=recovery-part:W-0001:2", "--effects=core/physics/water/: @File/>File, run_process, JSON", "--effects=x64/test_parity.py: @File/>File, JSON"]);
+  inh = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Part: relay parity", "--intent=continue the relay port", "--accept=parity", "--cost=5", "--part-of=W-0001", "--scope=recovery-part:W-0001:1"]);
+  ictx = x(cfg, ["context", "W-0004"]);
+  sibling = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port parser pair", "--intent=port core/io/a.py, core/io/b.py", "--accept=parity", "--cost=10", "--effects=core/io/a.py: @File/>File"]);
+  noslash = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port parser", "--intent=port core/native/foo.py", "--accept=parity", "--cost=10", "--effects=core/native: @File"]);
+  prose = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port parser", "--intent=port core/native/foo.py", "--accept=parity", "--cost=10", "--effects=core/native/bar.py: @File, not core/native/foo.py"]);
+  intenteff = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port water solver verification", "--intent=Port tools/water.py", "--accept=native parity", "--cost=10", "--scope=recovery-part:W-0001:2", "--effects=tools/other.py: @File/>File"]);
+  basename = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Port flow", "--intent=port flow.py", "--accept=parity", "--cost=10", "--effects=tools/flow.py: @File/>File, run_process"]);
+  grouppair = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Python removal: core pair", "--intent=port both", "--accept=parity", "--cost=20", "--scope=core/p.py core/q.py", "--effects=core/p.py: @File/>File", "--effects=core/q.py: @File/>File, JSON"]);
+  partown = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Part one: p", "--intent=port core/p.py", "--accept=parity", "--cost=5", "--part-of=W-0006", "--scope=recovery-part:W-0006:1", "--effects=core/p.py: @File/>File"]);
+  partinh = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Part two: rest", "--intent=continue", "--accept=parity", "--cost=5", "--part-of=W-0006", "--scope=recovery-part:W-0006:2"]);
+  pctx = x(cfg, ["context", "W-0008"]);
+  glob = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Delete tools/*.py", "--intent=retire", "--accept=gone", "--cost=10", "--effects=tools/: @File/>File"]);
+  pyok = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Support Python tooling notes", "--intent=keep tests working", "--accept=docs", "--cost=10"]);
+  [refused("a Python-removal item names its needed AXIOM effects", noeff, needmsg),
+   refused("an effect line is a file or group and its effects", form, "every --effects= line is 'FILE_OR_GROUP: AXIOM effects the replacement needs' (e.g. compiler/axc.py: @File/>File, run_process)"),
+   refused("an effect line covers every scoped Python file", miss, pre ++ "core/io/fmt.py" ++ suf),
+   ok("a full effect list creates the item", eff, "W-0001\n"),
+   t.is_true("context shows each effect line", contains(ctx.out, "effects: compiler/axc.py: @File/>File, run_process") and contains(ctx.out, "effects: core/io/: @Net/dhmp_open")),
+   t.is_true("the context overview shows the effect lines", contains(ovw.out, "effects: compiler/axc.py: @File/>File, run_process")),
+   ok("an ordinary item still needs no effect list", plain, "W-0002\n"),
+   t.is_true("an ordinary item records no effects", not contains(file(cfg, "records/items/W-0002.txt"), "effects:")),
+   refused("a title naming Python with a removal word needs effects", phtitle, needmsg),
+   t.is_true("a .py file named in the title needs coverage", pytitle.exit == 1 and contains(pytitle.out, pre ++ "tools/gen_registry.py" ++ suf)),
+   t.is_true("a .py file named in the acceptance needs coverage", pyname.exit == 1 and contains(pyname.out, pre ++ "tools/gen_registry.py" ++ suf)),
+   refused("a brace group needs a group key for every file it lists", bracekey, pre ++ "x64/test_parity.py" ++ suf),
+   refused("one alternative of a brace group does not cover the others", braceone, pre ++ "core/physics/water/test_native.py" ++ suf),
+   ok("a brace group with a group key covers every alternative", braceall, "W-0003\n"),
+   ok("a part without effects inherits its parent's lines", inh, "W-0004\n"),
+   t.is_true("the inherited effects are shown before a worker starts", contains(ictx.out, "effects: compiler/axc.py: @File/>File, run_process") and contains(ictx.out, "effects: core/io/: @Net/dhmp_open")),
+   refused("a sibling Python file in the same directory is not covered", sibling, pre ++ "core/io/b.py" ++ suf),
+   refused("a group key without the trailing slash covers nothing", noslash, pre ++ "core/native/foo.py" ++ suf),
+   refused("a file named only in the effects text is not covered", prose, pre ++ "core/native/foo.py" ++ suf),
+   refused("a file named in the intent needs its own effect line", intenteff, pre ++ "tools/water.py" ++ suf),
+   ok("a basename mention is covered by the full path key", basename, "W-0005\n"),
+   ok("a Python-removal parent with two file lines is created", grouppair, "W-0006\n"),
+   ok("a part with its own lines covers the files it names", partown, "W-0007\n"),
+   ok("a part without lines inherits every parent line", partinh, "W-0008\n"),
+   t.is_true("the part shows both inherited effect lines", contains(pctx.out, "effects: core/p.py: @File/>File") and contains(pctx.out, "effects: core/q.py: @File/>File, JSON")),
+   ok("a glob over Python files needs and gets a group key", glob, "W-0009\n"),
+   ok("ordinary Python notes still need no effect list", pyok, "W-0010\n")]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -333,6 +395,11 @@ main =
   jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
   jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
   need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg))
+  pycfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-pyremoval"};
+  pyclean = sh(["rm", "-rf", "--", pycfg.root]);
+  pycopy = sh(["cp", "-r", "--", pycfg.src, pycfg.root]);
+  pywipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", pycfg.root]);
+  need pyclean.exit == 0 and pycopy.exit == 0 and pywipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ removalscenario(pycfg))
 
 
