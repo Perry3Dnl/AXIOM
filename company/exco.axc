@@ -25,6 +25,22 @@ endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), l
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
 within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+lc(bs:Seq[N]) : Seq[N] = [(ch >= 65 and ch <= 90 ? true -> ch + 32 | false -> ch) | ch <- bs]
+pyword(w:Seq[N]) : B = endsw(w, tb(".py")) or endsw(w, tb(".py,")) or endsw(w, tb(".py)")) or endsw(w, tb(".py;"))
+# A Python file named by --scope= (or a title that says Python removal) needs --effects= lines.
+scopepy(cfg:Cfg) : Seq[Seq[N]] = [w | s <- opt(cfg, "scope"), w <- c.words(s), pyword(w)]
+pyremoval(cfg:Cfg) : B = len(scopepy(cfg)) > 0 or startsw(lc(one(cfg, "title")), tb("python removal"))
+effectlines(cfg:Cfg) : Seq[Seq[N]] = [c.oneline(x) | x <- opt(cfg, "effects")]
+colon(e:Seq[N]) : N = ps = [i | i <- 0..len(e) - 1, e[i] == 58]; len(ps) < 1 ? true -> len(e) | false -> ps[0]
+effectok(e:Seq[N]) : B = p = colon(e); p < len(e) and p > 0 and len(c.trim(slice(e, 0, p))) > 0 and len(c.trim(slice(e, p + 1, len(e)))) > 0
+prefixes(f:Seq[N]) : Seq[Seq[N]] = [slice(f, 0, i + 1) | i <- 0..len(f) - 1, f[i] == 47]
+covered(f:Seq[N], effs:Seq[Seq[N]]) : B =
+  len([e | e <- effs, within(e, f) or len([p | p <- prefixes(f), within(e, p)]) > 0]) > 0
+uncovered(cfg:Cfg) : Seq[Seq[N]] = [f | f <- scopepy(cfg), not covered(f, effectlines(cfg))]
+missinge(cfg:Cfg) : Seq[N] = ms = uncovered(cfg); len(ms) > 0 ? true -> ms[0] | false -> tb("")
+effectneed() = "a Python-removal item needs --effects= lines, one per file or group naming the AXIOM effects the replacement needs (for example @File/>File plus run_process, @Net/dhmp_open, FFI/UDP, RND, JSON, Windows @Proc), taken from docs/AI_GUIDE.md, core/native/NATIVE_GAPS.md and docs/PROCESSES.md"
+effectform() = "every --effects= line is 'FILE_OR_GROUP: AXIOM effects the replacement needs' (e.g. compiler/axc.py: @File/>File, run_process)"
+effectmissing(cfg:Cfg) = "--effects= does not name Python scope file " ++ txt(missinge(cfg)) ++ ": give one line per file or group naming the AXIOM effects the replacement needs"
 
 # ============================================================== arguments
 Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
@@ -165,9 +181,14 @@ smaller(cfg:Cfg) : B =
   p = one(cfg, "part-of");
   startsw(p, tb("W-")) and exists(cfg, p) ? true -> (oc = c.digits(c.get(load(cfg, p), "cost")); oc <= 1 or numopt(cfg, "cost", 1) < oc) | false -> true
 # item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..]
+#   [--effects='FILE_OR_GROUP: AXIOM effects the replacement needs']...
+# A Python-removal item (title starts "Python removal" or a --scope= word ends .py) must give
+# --effects= lines naming the AXIOM effects the replacement needs, one per file or group, and
+# every scoped Python file must be covered by one line (suggestion S-0055).
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
   deps = [w | d <- opt(cfg, "depends"), w <- c.words(d)];
+  effs = effectlines(cfg);
   why = reasons([needby(cfg), chk(startsw(o, tb("O-")) and exists(cfg, o), "--objective= must name an existing objective (O-NNNN)"),
                  chk(len(one(cfg, "title")) > 0, "a work item needs --title="),
                  chk(len(one(cfg, "intent")) > 0, "a work item needs --intent= (the expected result and why it matters)"),
@@ -178,6 +199,9 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+                 chk(not pyremoval(cfg) or len(effs) > 0, effectneed()),
+                 chk(len([e | e <- effs, not effectok(e)]) == 0, effectform()),
+                 chk(not pyremoval(cfg) or len(uncovered(cfg)) == 0, effectmissing(cfg)),
                  chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
@@ -187,6 +211,7 @@ cmd_item(cfg:Cfg) =
           {k: tb("cost"), v: (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 1)) | false -> c.num(learned(state(cfg), cfg.now)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
+         [{k: tb("effects"), v: e} | e <- effs] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
@@ -206,6 +231,7 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
+  [x | e <- c.getall(i, "effects"), x <- tb("\n    effects: ") ++ e] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
   [x | d <- c.getall(i, "depends"), not member(verifiedids(st), d), x <- tb("\n    waits for: ") ++ d] ++
   [x | d <- parts(st, id), not member(verifiedids(st), d), x <- tb("\n    waits for part: ") ++ d] ++
@@ -1090,7 +1116,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
-  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
+  "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--effects='FILE_OR_GROUP: AXIOM effects'] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++

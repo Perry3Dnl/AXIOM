@@ -123,3 +123,14 @@ interface metadata is now reproduced in AXIOM at `core/native/device/interface.a
 `core/native/device/interface_test.axc`, but deletion of `interface.py` and `__init__.py` remains
 gated on cutting the Android callers (`core/native/android/device.py`) over to the AXIOM metadata
 and confirming no Python importer remains.
+
+## Before a Python-removal item is created
+
+A Python-removal item (a title that starts with "Python removal", or a `--scope=` that names a
+`.py` file) must pass one `--effects=` line per file or group, in the form
+`FILE_OR_GROUP: AXIOM effects the replacement needs`, taken from `docs/AI_GUIDE.md`,
+`core/native/NATIVE_GAPS.md` and `docs/PROCESSES.md` (for example `@File/>File plus run_process`,
+`@Net/dhmp_open`, `FFI/UDP`, `RND`, `JSON`, `Windows @Proc`). `exco item` refuses the item until at
+least one such line covers every scoped `.py` file, and stores the lines as `effects:` fields that
+`exco context W-NNNN` prints before a worker starts. When a needed effect does not exist in AXIOM
+yet, name it in the line and add `--depends=W-...` on the item that provides it.
