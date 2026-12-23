@@ -1,0 +1,11 @@
+
+# Checked main driver for solver.axc (W-0289). `axcheck` accepts solver.axc + this file.
+# `axs1` refuses solver.axc at line 129:31 (the sort lambda in wsPairs):
+#   a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter)
+main =
+  ps = wsWalls(5, 9) ++ wsBlock(1, 0, 0, 5, 4) ++ wsBlock(0, 2, 1, 1, 1);
+  sc = wsSceneP(ps, 0, 0, 128, 400000);
+  r = fold({st: wsStart(sc), log: []}, 1..5, (a, t) -> (q = wsTick(sc, 2, a.st);
+        {st: q, log: a.log ++ [{n: len(q.x), x: q.x, y: q.y, u: q.u, v: q.v, l: q.l, rest: q.rest, nc: q.nc,
+                                awake: q.awake, moved: q.moved, pairs: q.pairs, inval: q.inval}]}));
+  >Out enc(Json, {ph: sc.ph, log: r.log, b: r.st.b}) ++ "\n"

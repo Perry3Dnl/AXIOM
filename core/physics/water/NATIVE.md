@@ -126,3 +126,54 @@ By pool size (`native_scaling.py`):
   `native_load`/`native_store`, keep values in registers, right-size frames, and an exact `isqrt` (a
   hardware square-root guess with integer correction). On the solver side, computing each pair once comes
   back after that.
+
+## Exact instruction counting and the qemu runner (S-0021, W-0289)
+
+`qemu-aarch64` 8.2.2 counts every executed ARM64 instruction exactly with
+`-one-insn-per-tb -d exec -D FILE`: one trace line per instruction, guest PC in field 4 of the
+`[cs_base/pc/size/flags]` bracket, and `-d in_asm` shows one single-instruction block per distinct
+PC. This supersedes the 2026-12-22 probe: its empty trace and exit 1 were a non-executable output
+file (`chmod +x OUT`, S-0065), and the 0x20000000 heap fault came only from a probe binary whose
+BSS `MemSiz` had been shrunk; a fresh `axs1` output of `hello.axc` has BSS `MemSiz 0x50000000` and
+runs (prints `Hello, World!`, exit 0, 6025 trace lines).
+
+- **Calibration.** `loop(n:N) = fold(0, 0..n, (s, i) -> s + i * 3 + 1)` with
+  `main = >Out enc(Dec, loop(N) % 10)` (fixed one-digit output) built by `axs1` gives exact trace
+  totals 6261 (N=50), 10111 (N=100), 17811 (N=200): both differences are 77 instructions per
+  iteration (`L100-L50 = 50*77`, `L200-L100 = 100*77`), and the per-PC count difference between
+  N=100 and N=200 is 100 times each PC's per-iteration multiplicity and sums to 77. `-d in_asm`
+  has 913 blocks, all one instruction, 913 distinct PCs.
+- **native.axc runner.** `axs1` still refuses `native.axc` for an ELF target (app calls
+  `native_load`/`native_store` become error 30 at `core/native/self/axs.axc:1937`), so build the
+  image with the existing `core/native/android/direct.py` scalar backend and the checked driver
+  `native_main.axc`: source = `native.axc` + `native_main.axc` + the UI stubs
+  (`ui_init()=0`, `ui_frame()=0`, `ui_touch(x:I, y:I)=0`), `backend.BUFFER_WORDS = 400000` (the
+  CLI `--buffer-words` caps at 196608), then `elf(c)`. The image is `ET_DYN` with
+  position-independent code (`TEXT` 0x4000, `DATA` 0x20000); patch ELF header `e_entry` (offset
+  24, little-endian u64) to `labels['axiom:main']`, replace main's final `ret` (`0xd65f03c0`)
+  with `mov x8,#93` (`0xd2800ba8`) + `svc #0` (`0xd4000001`) (its second word overwrites the
+  first word of the next function; keep that function unused), `chmod +x`, then run
+  `qemu-aarch64 -one-insn-per-tb -d exec -D trace wn.elf`. `main` returns a state checksum in
+  `x0`, so the exit status checks the result (verified: exit 214 on the 3 x 2 scene, 3 ticks,
+  k = 2).
+- **Per-tick counts and innermost-phase attribution.** Map each trace PC to the image base
+  (`first_pc - labels['axiom:main']`), decode `bl` words (`word & 0xfc000000 == 0x94000000` sets
+  `x30 = pc + 4`) and replay the `native_profile.profile` rule (push phase function entries with
+  the current `x30`, pop when the PC reaches the saved return address); a trace line at
+  `labels['axiom:wnTick']` starts a tick. Verified on the 3 x 2 scene, 3 ticks, k = 2: 3,131,596
+  trace lines, setup 1,054,916 lines (mostly `isqrt` inside `wnFinish`), tick totals 691525 /
+  692816 / 692175 with per-phase counts (grid 53688 each, pairs 165164/165470/165461, isqrt
+  65347/66079/66054, correction 114653/114982/114774, halo + flags 33927 each). A cross-run
+  against Unicorn (`test_direct.Machine` / `native_profile.profile`) is still open: the worker
+  image has no `unicorn` module.
+- **solver.axc.** `solver_main.axc` is the checked driver: `axcheck` accepts `solver.axc` +
+  `solver_main.axc`, but `axs1` refuses `solver.axc` with
+  `line 129:31: a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter)`
+  at `sort(i -> key[i as N], 0..n - 1)` in `wsPairs`, so the solver still needs a function value
+  in `sort` before `axs1`/`axiom-test` can run it.
+
+Decision: `qemu-aarch64 -one-insn-per-tb -d exec` is the exact instruction counter, and the
+`direct.py` image with the `e_entry`/exit patch is the current qemu runner for `native.axc` until
+`axs1` lowers `native_load`/`native_store` for ELF or emits a label map. The four Python files
+(`test_native.py`, `verify.py`, `native_profile.py`, `native_scaling.py`) stay until this
+runner's counts are cross-checked against Unicorn and solver parity evidence exists.
