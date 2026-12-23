@@ -1,0 +1,5 @@
+r => axiom.rotation3#4306015f0c49c3ec
+
+# Reject out-of-bound components before taking products or negating them.
+main = r.inverse({w:1, x:0 - 32768, y:0, z:0}); >Out "unexpected success"
+#exit 1

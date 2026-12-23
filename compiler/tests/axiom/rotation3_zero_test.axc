@@ -1,0 +1,5 @@
+r => axiom.rotation3#4306015f0c49c3ec
+
+# The zero quaternion has no direction and does not represent a rotation.
+main = r.matrix({w:0, x:0, y:0, z:0}); >Out "unexpected success"
+#exit 1

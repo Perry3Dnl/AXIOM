@@ -1,0 +1,44 @@
+# Exact 3D rotations as nonzero homogeneous Hamilton quaternions.
+# Components must be in [-32767, 32767]. See docs/ROTATION3.md.
+export Quaternion = {w:I, x:I, y:I, z:I}
+export Matrix = {den:N, nums:Seq[I]}
+
+in_range(c:I) : B = c >= 0 - 32767 and c <= 32767
+valid(q:Quaternion) : B =
+  in_range(q.w) and in_range(q.x) and in_range(q.y) and in_range(q.z) and
+  (q.w != 0 or q.x != 0 or q.y != 0 or q.z != 0)
+
+export identity() : Quaternion = {w:1, x:0, y:0, z:0}
+
+export inverse(q:Quaternion) : Quaternion !Range =
+  need valid(q) !Range;
+  {w:q.w, x:0 - q.x, y:0 - q.y, z:0 - q.z}
+
+magnitude(c:I) : N = (c < 0 ? true -> 0 - c | false -> c) as N
+common(a:N, b:N) : N = b ? 0 -> a | k -> common(k, a % k)
+
+# Apply before, then after. Cancel the common component factor before checking
+# the result bound so, for example, composing with the inverse always fits.
+export compose(after:Quaternion, before:Quaternion) : Quaternion !Range =
+  need valid(after) and valid(before) !Range;
+  ww = after.w * before.w - after.x * before.x - after.y * before.y - after.z * before.z;
+  xx = after.w * before.x + after.x * before.w + after.y * before.z - after.z * before.y;
+  yy = after.w * before.y - after.x * before.z + after.y * before.w + after.z * before.x;
+  zz = after.w * before.z + after.x * before.y - after.y * before.x + after.z * before.w;
+  d = common(common(magnitude(ww), magnitude(xx)), common(magnitude(yy), magnitude(zz)));
+  need d > 0 !Range;
+  out = {w:ww // d, x:xx // d, y:yy // d, z:zz // d};
+  need valid(out) !Range;
+  out
+
+# Row-major numerators divided by den. Multiplies column vectors on the left
+# (active, right-handed rotation). No rounding or square root is performed.
+export matrix(q:Quaternion) : Matrix !Range =
+  need valid(q) !Range;
+  ww = q.w * q.w; xx = q.x * q.x; yy = q.y * q.y; zz = q.z * q.z;
+  d = ww + xx + yy + zz;
+  need d > 0 !Range;
+  {den:d as N, nums:[
+    ww + xx - yy - zz, 2 * (q.x * q.y - q.w * q.z), 2 * (q.x * q.z + q.w * q.y),
+    2 * (q.x * q.y + q.w * q.z), ww - xx + yy - zz, 2 * (q.y * q.z - q.w * q.x),
+    2 * (q.x * q.z - q.w * q.y), 2 * (q.y * q.z + q.w * q.x), ww - xx - yy + zz]}

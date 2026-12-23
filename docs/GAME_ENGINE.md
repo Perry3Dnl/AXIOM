@@ -34,6 +34,9 @@ the door and books that could start in the same place).
   slightly wandering baseline (handwriting); `width(text, scale)`.
 - **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
 
+For exact 3D rotation arithmetic outside the renderer’s fixed-point transforms, see
+[`axiom.rotation3`](ROTATION3.md). The renderer does not use that module.
+
 ## How the renderer works
 
 Every pixel is computed in EXONOMS. A frame takes two passes over a depth buffer kept in the app
