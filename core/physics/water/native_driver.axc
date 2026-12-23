@@ -1,0 +1,17 @@
+# W-0379: checked driver for the native water solver (native.axc) under the qemu-aarch64 runner.
+# native.axc has no main (test_native.py concatenates its own prelude and main), so this file is
+# appended after native.axc; core/physics/water/NATIVE.md gives the exact build and run commands.
+# Scene: a 4 x 2 pool (8 movable packets), one phase-1 block covering it, zz 24, ca 2, g 128,
+# mw 400000, K = 1, two ticks. The driver prints the header fields native_profile.py and
+# test_native.py read: awake, moved, pairs, inval and the tick counter.
+drvLine(t:N) =
+  (a = native_load(wnHawake()); b = native_load(wnHmoved()); c = native_load(wnHpairs());
+   d = native_load(wnHinval()); e = native_load(wnHticks());
+   >Out "tick " ++ enc(Dec, t) ++ " awake " ++ enc(Dec, a) ++ " moved " ++ enc(Dec, b) ++
+        " pairs " ++ enc(Dec, c) ++ " inval " ++ enc(Dec, d) ++ " ticks " ++ enc(Dec, e) ++ "\n";
+   0)
+main =
+  (wnReset(); wnWalls(4, 6); wnBlock(1, 0, 0, 4, 2); wnFinish(24, 2, 128, 400000);
+   wnTick(1); drvLine(1);
+   wnTick(1); drvLine(2);
+   0)
