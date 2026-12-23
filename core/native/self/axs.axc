@@ -1134,6 +1134,15 @@ runtime(nf:I, tab:I) =
 # position (RECSET), fid: per instruction the field id (GET)}.
 plab(l:I) = 100000 + l
 
+# native_load (appid 3) and native_store (appid 4): fixed zero-initialised word buffer at 0x14001000
+# (262144 words = 2 MiB in the unused BSS gap between evalend() and the heap). Index and value are
+# bounds-checked (unsigned < 262144) and stored untagged, as direct.py does.
+memop(ap:I) =
+  ap == 3 ? true -> W([pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 100)] ++
+                    W([lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), ldr(0, 9, 0), lsli(0, 0, 1), push(0)])
+  | false -> W([pop(1), pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 100)] ++
+              W([asri(1, 1, 1), lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), str(1, 9, 0), movz(0, 0, 0), push(0)])
+
 # native_ms (appid 8) and native_us (appid 9): CLOCK_MONOTONIC timespec in a 16-byte slot on sp.
 clockop(ap:I) =
   ap == 8 or ap == 9 ? false -> [] | true ->
@@ -1203,7 +1212,7 @@ emit(g, o, i:N) =
       | 48 -> W([pop(1), pop(0), pop(2)]) ++ [jbl(1300), wd(push(0))]
       | 49 -> W([ldr(0, 27, 8 * o.a), ldr(1, 27, 8 * o.b), asri(1, 1, 1), addl3(9, 0, 1), ldur(0, 9, 31)] ++ retain(0) ++ [push(0)])
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
-      | 62 -> clockop(o.a)
+      | 62 -> (o.a == 3 or o.a == 4 ? true -> memop(o.a) | false -> clockop(o.a))
       | _ -> []
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
@@ -1256,7 +1265,15 @@ layout(c, code, ri) =
   {g: {lits: lofs, rec: rk, fid: fid},
    data: [b | x <- ri.table, b <- le(x, 8)] ++ [b | i <- 0..len(code) - 1, isl[i], b <- [b | v <- litobj(lits[i]), b <- le(v, 8)]]}
 
-image(c, code, mainlab:N, nlab:N, ri) =
+# The ELF label map (name and code address, one per line) of a compiled program, as bytes.
+elmap(c, ds, its, nb:I) =
+  pos = scan(0, its, (w, it) -> w + isize(it));
+  labi = [i | i <- 0..len(its) - 1, its[i].k == 1];
+  tab = scatter([0 | i <- 0..nb], labi, (t, i) -> [its[i].a as N], (v, i) -> pos[i]);
+  fold(enc(Utf8, ""), [word(c, df.name) ++ enc(Utf8, " " ++ enc(Dec, base() + codeoff() + 4 * tab[plab(df.entry) as N]) ++ "\n") |
+                       df <- ds, df.kind == 0, tab[plab(df.entry) as N] > 0], (a, t) -> a ++ t)
+
+image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
   lay = layout(c, code, ri);
   g = lay.g;
   its = start(plab(mainlab)) ++ runtime(ri.nf, 0) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
@@ -1265,8 +1282,9 @@ image(c, code, mainlab:N, nlab:N, ri) =
   doff = (codeend + 4095) // 4096 * 4096;
   data = lay.data;
   words = assemble(its, plab(nlab) + 1, base() + doff);
-  [b as U8 | b <- elfhead(base() + codeoff(), codeend, doff, len(data))] ++ pad(codeoff() - 288) ++
-  [b | x <- words, b <- le(x, 4)] ++ pad(doff - codeend) ++ [b as U8 | b <- data]
+  {out: [b as U8 | b <- elfhead(base() + codeoff(), codeend, doff, len(data))] ++ pad(codeoff() - 288) ++
+        [b | x <- words, b <- le(x, 4)] ++ pad(doff - codeend) ++ [b as U8 | b <- data],
+   map: (mk ? true -> elmap(c, ds, its, plab(nlab) + 1) | false -> enc(Utf8, ""))}
 
 # ============================================================== WebAssembly
 # An output path ending in .wasm gets a WebAssembly module instead of an ELF executable. The program
@@ -1999,12 +2017,15 @@ uproot(dir:Text) : Seq[Text] =
 dirof(src:Text) : Text =
   b = bytes(src); sl = [i | i <- 0..len(b) - 1, b[i] == 47];
   len(sl) < 1 ? true -> "." | false -> (sl[len(sl) - 1] ? 0 -> "/" | k -> dec(Utf8, slice(b, 0, k)))
-# The input lines before the source path: module roots, one "--path=DIR" line each (at most 64).
-Opts = {paths:Seq[Text], src:Text}
-readopts(d:N, paths:Seq[Text]) : Opts =
+# The input lines before the source path: module roots, one "--path=DIR" line each (at most 64),
+# and at most one "--map=FILE" line naming the ELF label map to write (core/physics/water/NATIVE.md).
+# Options are input lines, not program arguments: program_args is native-only (the engine denies
+# it), so axs runs unchanged where the engine runs it.
+Opts = {paths:Seq[Text], src:Text, map:Text}
+readopts(d:N, paths:Seq[Text], mp:Text) : Opts =
   l = @In.line; b = bytes(l);
-  d ? 0 -> {paths: paths, src: l} | m ->
-  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, paths ++ [dec(Utf8, slice(b, 7, len(b)))]) | false -> {paths: paths, src: l})
+  d ? 0 -> {paths: paths, src: l, map: mp} | m ->
+  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, paths ++ [dec(Utf8, slice(b, 7, len(b)))], mp) | false -> (len(b) > 6 and slice(b, 0, 6) == bytes("--map=") ? true -> readopts(m - 1, paths, dec(Utf8, slice(b, 6, len(b)))) | false -> {paths: paths, src: l, map: mp}))
 # One source and, after it, every module it names (each preceded by a newline), with segments.
 expand(d:N, roots:Seq[Text], label:Text, raw:Seq[U8], pre:Seq[U8]) : Ex =
   d ? 0 -> {bs: [], segs: [], err: label ++ ": modules nested more than 16 deep"} | m ->
@@ -2051,7 +2072,7 @@ message(m:I) =
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "(no longer used)"
-    | 30 -> "app call not supported on this target: only native_ms and native_us compile natively on Linux; other app calls are compiled for the WebAssembly target only (.wasm output)"
+    | 30 -> "app call not supported on this target: only native_load, native_store, native_ms and native_us compile natively on Linux; other app calls are compiled for the WebAssembly target only (.wasm output)"
     | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
     | 32 -> "run_process and program_args are compiled for Linux executables only"
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
@@ -2063,7 +2084,7 @@ where(bs:Seq[U8], s:N) =
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8], wasm:B) =
+compile(bs:Seq[U8], wasm:B, mk:B) =
   ts = lex(bs);
   c = {bs: bs, ts: ts};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
@@ -2072,28 +2093,32 @@ compile(bs:Seq[U8], wasm:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 8, o.a != 9]) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
          (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
-  len(errs) > 0 ? true -> {ok: false, err: errs[0], out: []} | false ->
-  {ok: true, err: op(0, 0, 0), out: (wasm ? true -> wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri) | false -> image(c, code, mainlab[0], nlab, ri))}
+  len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, "")} | false ->
+  (r = (wasm ? true -> {out: wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
+                   | false -> image(c, code, ds, mk, mainlab[0], nlab, ri));
+   {ok: true, err: op(0, 0, 0), out: r.out, map: r.map})
 
 main =
-  o = readopts(64, []);
+  o = readopts(64, [], "");
   src = o.src;
   dst = @In.line;
+  mk = len(bytes(o.map)) > 0;
   x = withmods(o.paths, src, enc(Utf8, @File[src]));
   len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
   (bs = x.bs ++ enc(Utf8, "\n" ++ prelude());
   db = bytes(dst);
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"));
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (>File[dst] r.out;
+   (mk ? true -> (>File[o.map] r.map; 0) | false -> 0);
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
    0))
