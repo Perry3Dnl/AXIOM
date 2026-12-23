@@ -1,0 +1,5 @@
+ui/axui/tests/baselines/apps/reject-state-motion.axu:1: HTML static target does not support state or motion
+ui/axui/tests/baselines/apps/reject-kind.axu:6: HTML static target does not support row
+ui/axui/tests/baselines/apps/reject-overflow.axu:6: HTML static target does not support this overflow rule
+ui/axui/tests/baselines/apps/reject-props.axu:6: HTML static target does not support these layout properties
+ui/axui/tests/baselines/apps/reject-text.axu:6: HTML static target requires literal text

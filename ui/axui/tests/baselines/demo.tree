@@ -1,0 +1,233 @@
+axui-checked-tree 1
+app axiom.web_demo ui/apps/web/demo.axu
+theme bdb702cbe140a3c8
+state no
+reduced no
+mode light
+mode dark
+mode contrast
+width compact light 0 599
+width compact dark 0 599
+width compact contrast 0 599
+width regular light 600 1023
+width regular dark 600 1023
+width regular contrast 600 1023
+width wide light 1024 -
+width wide dark 1024 -
+width wide contrast 1024 -
+elem 1 screen combo=- axes=static
+look 1 light fill=#f3f5f8 ink=#141b24 text=14 corner=0
+look 1 dark fill=#10171f ink=#eceff2 text=14 corner=0
+look 1 contrast fill=#000000 ink=#ffffff text=14 corner=0
+elem 3 card combo=- axes=static
+look 3 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 3 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 3 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 4 body combo=tone:plain axes=static
+look 4 light fill=none ink=#141b24 text=14 corner=0
+look 4 dark fill=none ink=#eceff2 text=14 corner=0
+look 4 contrast fill=none ink=#ffffff text=14 corner=0
+elem 5 body combo=tone:plain axes=static
+look 5 light fill=none ink=#141b24 text=14 corner=0
+look 5 dark fill=none ink=#eceff2 text=14 corner=0
+look 5 contrast fill=none ink=#ffffff text=14 corner=0
+elem 6 body combo=tone:muted axes=static
+look 6 light fill=none ink=#4e5661 text=14 corner=0
+look 6 dark fill=none ink=#aeb9c4 text=14 corner=0
+look 6 contrast fill=none ink=#ffff00 text=14 corner=0
+elem 9 card combo=- axes=static
+look 9 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 9 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 9 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 10 title combo=- axes=static
+look 10 light fill=none ink=#141b24 text=28 corner=0
+look 10 dark fill=none ink=#eceff2 text=28 corner=0
+look 10 contrast fill=none ink=#ffffff text=28 corner=0
+elem 11 body combo=tone:plain axes=static
+look 11 light fill=none ink=#141b24 text=14 corner=0
+look 11 dark fill=none ink=#eceff2 text=14 corner=0
+look 11 contrast fill=none ink=#ffffff text=14 corner=0
+elem 12 card combo=- axes=static
+look 12 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 12 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 12 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 13 title combo=- axes=static
+look 13 light fill=none ink=#141b24 text=28 corner=0
+look 13 dark fill=none ink=#eceff2 text=28 corner=0
+look 13 contrast fill=none ink=#ffffff text=28 corner=0
+elem 14 body combo=tone:plain axes=static
+look 14 light fill=none ink=#141b24 text=14 corner=0
+look 14 dark fill=none ink=#eceff2 text=14 corner=0
+look 14 contrast fill=none ink=#ffffff text=14 corner=0
+elem 15 card combo=- axes=static
+look 15 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 15 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 15 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 16 title combo=- axes=static
+look 16 light fill=none ink=#141b24 text=28 corner=0
+look 16 dark fill=none ink=#eceff2 text=28 corner=0
+look 16 contrast fill=none ink=#ffffff text=28 corner=0
+elem 17 body combo=tone:plain axes=static
+look 17 light fill=none ink=#141b24 text=14 corner=0
+look 17 dark fill=none ink=#eceff2 text=14 corner=0
+look 17 contrast fill=none ink=#ffffff text=14 corner=0
+elem 18 card combo=- axes=static
+look 18 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 18 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 18 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 19 title combo=- axes=static
+look 19 light fill=none ink=#141b24 text=28 corner=0
+look 19 dark fill=none ink=#eceff2 text=28 corner=0
+look 19 contrast fill=none ink=#ffffff text=28 corner=0
+elem 20 body combo=tone:plain axes=static
+look 20 light fill=none ink=#141b24 text=14 corner=0
+look 20 dark fill=none ink=#eceff2 text=14 corner=0
+look 20 contrast fill=none ink=#ffffff text=14 corner=0
+elem 22 card combo=- axes=static
+look 22 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 22 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 22 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 23 title combo=- axes=static
+look 23 light fill=none ink=#141b24 text=28 corner=0
+look 23 dark fill=none ink=#eceff2 text=28 corner=0
+look 23 contrast fill=none ink=#ffffff text=28 corner=0
+elem 24 body combo=tone:plain axes=static
+look 24 light fill=none ink=#141b24 text=14 corner=0
+look 24 dark fill=none ink=#eceff2 text=14 corner=0
+look 24 contrast fill=none ink=#ffffff text=14 corner=0
+elem 25 card combo=- axes=static
+look 25 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 25 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 25 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 26 title combo=- axes=static
+look 26 light fill=none ink=#141b24 text=28 corner=0
+look 26 dark fill=none ink=#eceff2 text=28 corner=0
+look 26 contrast fill=none ink=#ffffff text=28 corner=0
+elem 27 body combo=tone:plain axes=static
+look 27 light fill=none ink=#141b24 text=14 corner=0
+look 27 dark fill=none ink=#eceff2 text=14 corner=0
+look 27 contrast fill=none ink=#ffffff text=14 corner=0
+elem 28 card combo=- axes=static
+look 28 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 28 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 28 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 29 title combo=- axes=static
+look 29 light fill=none ink=#141b24 text=28 corner=0
+look 29 dark fill=none ink=#eceff2 text=28 corner=0
+look 29 contrast fill=none ink=#ffffff text=28 corner=0
+elem 30 body combo=tone:plain axes=static
+look 30 light fill=none ink=#141b24 text=14 corner=0
+look 30 dark fill=none ink=#eceff2 text=14 corner=0
+look 30 contrast fill=none ink=#ffffff text=14 corner=0
+elem 31 card combo=- axes=static
+look 31 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 31 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 31 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 32 title combo=- axes=static
+look 32 light fill=none ink=#141b24 text=28 corner=0
+look 32 dark fill=none ink=#eceff2 text=28 corner=0
+look 32 contrast fill=none ink=#ffffff text=28 corner=0
+elem 33 body combo=tone:plain axes=static
+look 33 light fill=none ink=#141b24 text=14 corner=0
+look 33 dark fill=none ink=#eceff2 text=14 corner=0
+look 33 contrast fill=none ink=#ffffff text=14 corner=0
+elem 35 card combo=- axes=static
+look 35 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 35 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 35 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 36 title combo=- axes=static
+look 36 light fill=none ink=#141b24 text=28 corner=0
+look 36 dark fill=none ink=#eceff2 text=28 corner=0
+look 36 contrast fill=none ink=#ffffff text=28 corner=0
+elem 37 body combo=tone:plain axes=static
+look 37 light fill=none ink=#141b24 text=14 corner=0
+look 37 dark fill=none ink=#eceff2 text=14 corner=0
+look 37 contrast fill=none ink=#ffffff text=14 corner=0
+elem 38 card combo=- axes=static
+look 38 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 38 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 38 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 39 title combo=- axes=static
+look 39 light fill=none ink=#141b24 text=28 corner=0
+look 39 dark fill=none ink=#eceff2 text=28 corner=0
+look 39 contrast fill=none ink=#ffffff text=28 corner=0
+elem 40 body combo=tone:plain axes=static
+look 40 light fill=none ink=#141b24 text=14 corner=0
+look 40 dark fill=none ink=#eceff2 text=14 corner=0
+look 40 contrast fill=none ink=#ffffff text=14 corner=0
+elem 41 card combo=- axes=static
+look 41 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 41 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 41 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 42 title combo=- axes=static
+look 42 light fill=none ink=#141b24 text=28 corner=0
+look 42 dark fill=none ink=#eceff2 text=28 corner=0
+look 42 contrast fill=none ink=#ffffff text=28 corner=0
+elem 43 body combo=tone:plain axes=static
+look 43 light fill=none ink=#141b24 text=14 corner=0
+look 43 dark fill=none ink=#eceff2 text=14 corner=0
+look 43 contrast fill=none ink=#ffffff text=14 corner=0
+elem 44 card combo=- axes=static
+look 44 light fill=#e0e5eb ink=#141b24 text=14 corner=4
+look 44 dark fill=#1c2735 ink=#eceff2 text=14 corner=4
+look 44 contrast fill=#000000 ink=#ffffff text=14 corner=4
+elem 45 title combo=- axes=static
+look 45 light fill=none ink=#141b24 text=28 corner=0
+look 45 dark fill=none ink=#eceff2 text=28 corner=0
+look 45 contrast fill=none ink=#ffffff text=28 corner=0
+elem 46 body combo=tone:plain axes=static
+look 46 light fill=none ink=#141b24 text=14 corner=0
+look 46 dark fill=none ink=#eceff2 text=14 corner=0
+look 46 contrast fill=none ink=#ffffff text=14 corner=0
+elem 47 body combo=tone:muted axes=static
+look 47 light fill=none ink=#4e5661 text=14 corner=0
+look 47 dark fill=none ink=#aeb9c4 text=14 corner=0
+look 47 contrast fill=none ink=#ffff00 text=14 corner=0
+node 0 0 with line=6 parent=- case=- mode=static:light props=- text=none
+node 1 1 column line=7 parent=0 case=- mode=default props=gap:16,inset:16,overflow:scroll text=none
+node 2 2 with line=8 parent=1 case=- mode=static:dark props=- text=none
+node 3 3 column line=9 parent=2 case=- mode=default props=gap:8,inset:24 text=none
+node 4 4 Text line=10 parent=3 case=- mode=default props=overflow:wrap text=literal 7 EXONOMS
+node 5 4 Text line=11 parent=3 case=- mode=default props=overflow:wrap text=literal 27 ONE LANGUAGE. EVERY SYSTEM.
+node 6 4 Text line=12 parent=3 case=- mode=default props=overflow:wrap text=literal 26 AI FIRST. EXACT BY DESIGN.
+node 7 2 fit line=13 parent=1 case=- mode=default props=- text=none
+node 8 3 grid line=15 parent=7 case=regular mode=default props=cols:2,gap:16 text=none
+node 9 4 column line=16 parent=8 case=- mode=default props=gap:8,inset:16 text=none
+node 10 5 Text line=17 parent=9 case=- mode=default props=overflow:wrap text=literal 2 AI
+node 11 5 Text line=18 parent=9 case=- mode=default props=overflow:wrap text=literal 8 AI FIRST
+node 12 4 column line=19 parent=8 case=- mode=default props=gap:8,inset:16 text=none
+node 13 5 Text line=20 parent=12 case=- mode=default props=overflow:wrap text=literal 3 EAM
+node 14 5 Text line=21 parent=12 case=- mode=default props=overflow:wrap text=literal 10 EXACT MATH
+node 15 4 column line=22 parent=8 case=- mode=default props=gap:8,inset:16 text=none
+node 16 5 Text line=23 parent=15 case=- mode=default props=overflow:wrap text=literal 4 CORE
+node 17 5 Text line=24 parent=15 case=- mode=default props=overflow:wrap text=literal 11 NATIVE CODE
+node 18 4 column line=25 parent=8 case=- mode=default props=gap:8,inset:16 text=none
+node 19 5 Text line=26 parent=18 case=- mode=default props=overflow:wrap text=literal 3 WEB
+node 20 5 Text line=27 parent=18 case=- mode=default props=overflow:wrap text=literal 9 SHARED UI
+node 21 3 grid line=29 parent=7 case=wide mode=default props=cols:2,gap:16 text=none
+node 22 4 column line=30 parent=21 case=- mode=default props=gap:8,inset:16 text=none
+node 23 5 Text line=31 parent=22 case=- mode=default props=overflow:wrap text=literal 2 AI
+node 24 5 Text line=32 parent=22 case=- mode=default props=overflow:wrap text=literal 15 AI FIRST DESIGN
+node 25 4 column line=33 parent=21 case=- mode=default props=gap:8,inset:16 text=none
+node 26 5 Text line=34 parent=25 case=- mode=default props=overflow:wrap text=literal 3 EAM
+node 27 5 Text line=35 parent=25 case=- mode=default props=overflow:wrap text=literal 13 ADAPTIVE MATH
+node 28 4 column line=36 parent=21 case=- mode=default props=gap:8,inset:16 text=none
+node 29 5 Text line=37 parent=28 case=- mode=default props=overflow:wrap text=literal 4 CORE
+node 30 5 Text line=38 parent=28 case=- mode=default props=overflow:wrap text=literal 16 NATIVE EXECUTION
+node 31 4 column line=39 parent=21 case=- mode=default props=gap:8,inset:16 text=none
+node 32 5 Text line=40 parent=31 case=- mode=default props=overflow:wrap text=literal 3 WEB
+node 33 5 Text line=41 parent=31 case=- mode=default props=overflow:wrap text=literal 18 SHARED UI COMPILER
+node 34 3 column line=43 parent=7 case=_ mode=default props=gap:8 text=none
+node 35 4 column line=44 parent=34 case=- mode=default props=gap:4,inset:16 text=none
+node 36 5 Text line=45 parent=35 case=- mode=default props=overflow:wrap text=literal 2 AI
+node 37 5 Text line=46 parent=35 case=- mode=default props=overflow:wrap text=literal 15 AI FIRST DESIGN
+node 38 4 column line=47 parent=34 case=- mode=default props=gap:4,inset:16 text=none
+node 39 5 Text line=48 parent=38 case=- mode=default props=overflow:wrap text=literal 3 EAM
+node 40 5 Text line=49 parent=38 case=- mode=default props=overflow:wrap text=literal 13 ADAPTIVE MATH
+node 41 4 column line=50 parent=34 case=- mode=default props=gap:4,inset:16 text=none
+node 42 5 Text line=51 parent=41 case=- mode=default props=overflow:wrap text=literal 4 CORE
+node 43 5 Text line=52 parent=41 case=- mode=default props=overflow:wrap text=literal 16 NATIVE EXECUTION
+node 44 4 column line=53 parent=34 case=- mode=default props=gap:4,inset:16 text=none
+node 45 5 Text line=54 parent=44 case=- mode=default props=overflow:wrap text=literal 3 WEB
+node 46 5 Text line=55 parent=44 case=- mode=default props=overflow:wrap text=literal 18 SHARED UI COMPILER
+node 47 2 Text line=56 parent=1 case=- mode=default props=overflow:wrap text=literal 46 THIS PAGE IS GENERATED FROM EXONOMS UI SOURCE.
