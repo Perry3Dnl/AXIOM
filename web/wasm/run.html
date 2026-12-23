@@ -70,9 +70,10 @@ async function run() {
     read: (path) => files.get(path) ?? null,
     save: (path, bytes) => { files.set(path, bytes); return true; },
     // The page's files form one flat folder, ".".
-    op: (code, a, b) => {                       // one flat folder: remove and rename files only
+    op: (code, a, b) => {                       // one flat folder: remove, rename and mark files only
       if (code === 2 && files.has(a)) return files.delete(a);
       if (code === 4 && files.has(a)) { files.set(b, files.get(a)); files.delete(a); return true; }
+      if (code === 5 && files.has(a)) return true;
       return false;
     },
     list: (path) => path === '.' ? [...files.keys()].map((name) => ({ name: new TextEncoder().encode(name), dir: false })) : null,

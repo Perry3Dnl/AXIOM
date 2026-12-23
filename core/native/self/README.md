@@ -107,10 +107,9 @@ refused for ARM64 executables (those apps go through the Android backend). See `
 make -C axiom_adapter axiom-host
 python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # engine bytecode for the first axs1 (stage 2 retires it)
 printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
-chmod +x axs1
-printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1 && chmod +x axcheck   # the checker
+printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1   # the checker
 ./axcheck prog.axc                                                  # accepted: exit 0
-printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
+printf 'prog.axc\nprog\n' | ./axs1 && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
 printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
 printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
 python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
