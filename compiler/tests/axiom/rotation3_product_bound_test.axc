@@ -1,0 +1,5 @@
+r => axiom.rotation3#4306015f0c49c3ec
+
+# The square of (32767,1,0,0) has primitive scalar component (32767^2-1)/2.
+main = q = {w:32767, x:1, y:0, z:0}; r.compose(q, q); >Out "unexpected success"
+#exit 1
