@@ -42,3 +42,10 @@ New official AXIOM framework libraries and themes use `axiom.*` names. Existing 
 ## Public core capability boundary
 
 Follow [external module integration](docs/EXTERNAL_MODULE_INTEGRATION.md). Publish reusable core behavior through ordinary pinned modules with checked public contracts. First-party and third-party integrations use the same interfaces; keep framework-specific adaptation outside core. Extend generic capabilities only where existing methods are insufficient. Preserve native execution, exact semantics, ownership and declared authority. Flutter is an optional ecosystem module, not a platform layer or compiler target. Module privacy alone is not a sandbox for foreign native code.
+
+## Shell editing in worker containers
+
+Worker shells provide GNU `patch` and `git apply`, not `apply_patch`. Make edits with
+`git apply` or `patch -p1` (for example `patch -p1 <<'EOF' ... EOF`), and chain the build with
+`&&` (or check `git diff --quiet`) so a failed edit stops the sequence instead of building
+unchanged sources. Confirm the edit landed with `git diff --stat` before running tests.
