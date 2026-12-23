@@ -1,0 +1,8 @@
+# ASCII -> and Unicode → are the same arrow in a match arm (axs gap from S-0053).
+# A program whose match arms use the ASCII arrow compiles and runs with axs1.
+main =
+  a = 2 ? 1 -> 10 | 2 -> 20 | _ -> 30;
+  b = 1 ? 1 → 7 | _ → 0;
+  c = 9 ? 1 -> 8 | _ -> 9;
+  >Out enc(Dec, a + b * 10 + c * 100) ++ "\n"
+#> 990
