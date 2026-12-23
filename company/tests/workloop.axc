@@ -311,6 +311,9 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   u1 = x(cfg, ["checkpoint", "C-0001", "--by=worker-openai-2", "--note=looked, nothing changed"]);
   u2 = x(cfg, ["start", "W-0001", "--by=worker-cursor-9", "--approach=upkeep", "--rules=v4"]);
   u3 = x(cfg, ["checkpoint", "C-0005", "--by=worker-cursor-9", "--note=looked again"]);
+  u4 = x(cfg, ["start", "W-0001", "--by=worker-gemini-10", "--approach=score", "--rules=v4"]);
+  sv1 = x(cfg, ["priority", "W-0004", "--by=worker-gemini-10", "--level=10", "--reason=cheap"]);
+  sv2 = x(cfg, ["priority", "W-0002", "--by=worker-gemini-10", "--level=95", "--reason=waited on by two items"]);
   [ok("the recurring upkeep is never blocked for sessions without progress", u3, "checkpointed; W-0001 is open for the next worker\n"),
    ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
    refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -324,9 +327,12 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("a smaller part is added", psmall, "W-0004\n"),
    t.is_true("a due update is the first eligible item", contains(gq.out, "eligible: W-0005\neligible:")),
    ok("an update that was not written is never blocked", q2, "checkpointed; W-0005 is open for the next worker\n"),
-   refused("only the owner sets priority", pw, "only the owner sets priority (--by=owner), or a model at the owner's request (--owner-request=WHERE)"),
-   refused("priority is high, normal or low", pbad, "--level= is high, normal or low"),
-   ok("the owner sets priority", pr, "W-0004 priority high\n"),
+   refused("only the owner, a model at the owner's request or the scoring task sets priority", pw, "only the owner sets priority (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on a recurring task"),
+   refused("priority is a value from 0 to 100", pbad, "--level= is a value from 0 to 100 (or high, normal, low)"),
+   ok("the owner sets priority (high reads as 80)", pr, "W-0004 priority 80\n"),
+   refused("the scoring task does not change the owner's value", sv1, "the owner set this value; only the owner changes it"),
+   ok("the scoring task sets a value with a reason", sv2, "W-0002 priority 95\n"),
+   t.is_true("the reason is kept", contains(file(cfg, "records/items/W-0002.txt"), "priority_reason: waited on by two items")),
    t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
 # The dashboard scoreboard: one bar per model family, counting the distinct items that family

@@ -128,12 +128,24 @@ reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reser
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
 # Report items (the hourly update) come first: when one is due it is the first eligible item. Then
-# the owner's priority (owner 12-22): high, normal (the default), low; oldest first within each.
+# the priority value (owner 12-23 15:04): 0 is left-over work, 100 must be done right away, weighing
+# importance against expected cost. A recurring task scores items; the owner's value wins. An item
+# without a value counts as 50 (the earlier high is 80, low 20); a check without its own value takes
+# the value of the item it checks. Highest first, oldest first within one value.
 prio(i:Seq[c.Field]) : Seq[N] = p = c.get(i, "priority"); p == tb("high") or p == tb("low") ? true -> p | false -> tb("normal")
-prioknown(p:Seq[N]) : B = p == tb("high") or p == tb("normal") or p == tb("low")
+prioknown(p:Seq[N]) : B = p == tb("high") or p == tb("normal") or p == tb("low") or (len(p) > 0 and len(p) <= 3 and alldigits(p) and c.digits(p) <= 100)
+pval(p:Seq[N]) : N = p == tb("high") ? true -> 80 | false -> (p == tb("low") ? true -> 20 | false -> (len(p) > 0 and alldigits(p) ? true -> (c.digits(p) > 100 ? true -> 100 | false -> c.digits(p)) | false -> 50))
+PV = {id:Seq[N], v:N}
+scored(st:St) : Seq[PV] = [{id: c.get(j, "id"), v: pval(c.get(j, "priority"))} | j <- st.items, len(c.get(j, "priority")) > 0]
+valin(pv:Seq[PV], i:Seq[c.Field]) : N =
+  own = c.get(i, "priority");
+  len(own) > 0 ? true -> pval(own) | false ->
+  (p = checkof(i); hs = [x.v | x <- pv, len(p) > 0, x.id == p]; len(hs) < 1 ? true -> 50 | false -> hs[0])
+value(st:St, i:Seq[c.Field]) : N = valin(scored(st), i)
 byprio(st:St) : Seq[Seq[c.Field]] =
-  rest = [j | j <- st.items, c.get(j, "report") != tb("yes")];
-  [j | j <- st.items, c.get(j, "report") == tb("yes")] ++ [j | j <- rest, prio(j) == tb("high")] ++ [j | j <- rest, prio(j) == tb("normal")] ++ [j | j <- rest, prio(j) == tb("low")]
+  pv = scored(st);
+  rest = [{i: j, v: valin(pv, j)} | j <- st.items, c.get(j, "report") != tb("yes")];
+  [j | j <- st.items, c.get(j, "report") == tb("yes")] ++ [r.i | x <- 0..100, r <- rest, r.v == 100 - x]
 views(st:St) : Seq[c.View] =
   [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- byprio(st)]
 workerlimit(st:St) : N = c.digits(c.get(st.ctl, "max_workers"))
@@ -192,7 +204,7 @@ cmd_item(cfg:Cfg) =
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
                  chk(len([r | r <- reqs, not c.okreq(r)]) == 0, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
-                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
+                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is a value from 0 to 100 (or high, normal, low)")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
@@ -440,18 +452,26 @@ cmd_setstate(cfg:Cfg, what:Text) =
   (save(cfg, c.setf(c.setf(load(cfg, id), "state", tb(what)), "state_reason", one(cfg, "reason")));
    record(cfg, tb(what), id, one(cfg, "reason"));
    say(id ++ tb(" is ") ++ tb(what)))
-# priority W- --level=high|normal|low: the owner's order of work (owner 12-22); a model may set it at
-# the owner's request (--owner-request=WHERE). It decides which eligible item starts first.
+# priority W- --level=N [--reason=]: the order of work, 0 (left-over work) to 100 (right away), weighing
+# importance against expected cost (owner 12-23 15:04; high, normal and low still read as 80, 50, 20).
+# The owner sets it, a model at the owner's request (--owner-request=WHERE), or a worker in a session
+# on a recurring task (the scoring task); a value the owner set is never overwritten by a model.
 cmd_priority(cfg:Cfg) =
   id = id1(cfg);
   lv = one(cfg, "level");
-  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "name an existing work item"),
-                 chk(prioknown(lv), "--level= is high, normal or low"),
-                 chk(cfg.who == tb("owner") or (len(one(cfg, "owner-request")) > 0 and not startsw(cfg.who, tb("worker-"))), "only the owner sets priority (--by=owner), or a model at the owner's request (--owner-request=WHERE)")]);
+  wk = startsw(cfg.who, tb("worker-"));
+  ok = startsw(id, tb("W-")) and exists(cfg, id);
+  prev = ok ? true -> c.get(load(cfg, id), "priority_by") | false -> [];
+  why = reasons([needby(cfg), chk(ok, "name an existing work item"),
+                 chk(prioknown(lv), "--level= is a value from 0 to 100 (or high, normal, low)"),
+                 chk(cfg.who == tb("owner") or (len(one(cfg, "owner-request")) > 0 and not wk) or (wk and upkeep(cfg)), "only the owner sets priority (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on a recurring task"),
+                 chk(cfg.who == tb("owner") or prev != tb("owner"), "the owner set this value; only the owner changes it")]);
   len(why) > 0 ? true -> refuse(why) | false ->
-  (save(cfg, c.setf(load(cfg, id), "priority", lv));
-   record(cfg, tb("priority"), id, lv);
-   say(id ++ tb(" priority ") ++ lv))
+  (v = c.num(pval(lv));
+   r = c.oneline(one(cfg, "reason"));
+   save(cfg, c.setf(c.setf(c.setf(load(cfg, id), "priority", v), "priority_by", (cfg.who == tb("owner") ? true -> tb("owner") | false -> cfg.who)), "priority_reason", r));
+   record(cfg, tb("priority"), id, v ++ (len(r) > 0 ? true -> tb(" ") ++ r | false -> []));
+   say(id ++ tb(" priority ") ++ v))
 cmd_reopen(cfg:Cfg) =
   id = id1(cfg);
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("reopen an existing work item, with --by=")]) | false ->
@@ -698,7 +718,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
   n = len(c.getall(i, "accept"));
   checked = s == tb("verified") ? true -> n | false -> 0;
   el("li", "workitem", el("details", "work-detail", el("summary", "work-summary",
-     el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ (prio(i) == tb("normal") ? true -> [] | false -> ht(" <span class=\"prio prio-") ++ prio(i) ++ ht("\">") ++ prio(i) ++ ht(" priority</span>"))) ++ badge(s) ++
+     el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <span class=\"prio") ++ (value(st, i) >= 70 ? true -> ht(" prio-high") | false -> (value(st, i) < 30 ? true -> ht(" prio-low") | false -> [])) ++ ht("\" title=\"") ++ esc(len(c.get(i, "priority")) < 1 ? true -> tb("not scored yet") | false -> c.get(i, "priority_reason")) ++ ht("\">priority ") ++ c.num(value(st, i)) ++ ht("</span>")) ++ badge(s) ++
      el("span", "work-meter", meter(checked, n, "Verified acceptance conditions") ++ el("small", "", c.num(checked) ++ tb("/") ++ c.num(n) ++ tb(" verified"))) ) ++
      el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
@@ -709,7 +729,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
        [x | k <- ks, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))]) ++
      (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
      (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []) ++
-     (c.open(s) ? true -> form("priority", id, ht("<label>priority <select name=\"level\">") ++ [x | p <- [tb("high"), tb("normal"), tb("low")], x <- ht("<option") ++ (p == prio(i) ? true -> ht(" selected") | false -> []) ++ ht(">") ++ p ++ ht("</option>")] ++ ht("</select></label>"), "Set priority") | false -> []) ++
+     (c.open(s) ? true -> el("p", "muted", ht("Priority ") ++ c.num(value(st, i)) ++ (len(c.get(i, "priority")) < 1 ? true -> ht(" (not scored yet)") | false -> ht(" by ") ++ esc(c.get(i, "priority_by")) ++ ht(": ") ++ esc(c.get(i, "priority_reason")))) ++ form("priority", id, ht("<label>priority 0 to 100 <input type=\"number\" name=\"level\" min=\"0\" max=\"100\" value=\"") ++ c.num(value(st, i)) ++ ht("\"></label>") ++ field("reason", "why (optional)"), "Set priority") | false -> []) ++
      (s == tb("awaiting_verification") ? true -> form("verify", id, ht("<select name=\"result\"><option>pass</option><option>fail</option></select>") ++ field("evidence", "what you checked"), "Record check") | false -> []) ++
      (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> [])))
 dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
@@ -1135,7 +1155,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  rules                         the current rules version and its files\n" ++
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
   "  next                          the launch gate: launch yes|no, the reason, eligible items\n" ++
-  "  priority W- --level=high|normal|low   the owner's order of work (high starts first)\n" ++
+  "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
