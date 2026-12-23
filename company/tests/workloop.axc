@@ -308,6 +308,56 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("the owner sets priority", pr, "W-0004 priority high\n"),
    t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
+# S-0062: an item whose intent states a precondition on absent capability or on another item's
+# output must name what it waits for, or be created blocked with the reason. A dependency discovered
+# later can be recorded with `depend`, and the item then waits visibly until the enabling item is
+# verified.
+depscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Compiler", "--outcome=capability present"]);
+  en = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Enabler", "--intent=add the capability", "--accept=capability tested", "--cost=10"]);
+  bad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Blocked", "--intent=Once axs1 compiles cost(() -> ...) function values", "--accept=done", "--cost=10"]);
+  nore = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Blocked", "--intent=After split 1 is verified", "--accept=done", "--cost=10", "--blocked"]);
+  bl = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Blocked", "--intent=After split 1 is verified", "--accept=done", "--cost=10", "--blocked", "--reason=needs axs1 function values"]);
+  fx = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Fixture", "--intent=axs1 tests exist", "--accept=tests pass", "--cost=10"]);
+  dep = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Consumer", "--intent=Once axs1 compiles cost(() -> ...)", "--accept=done", "--depends=W-0001", "--cost=10"]);
+  late = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Late", "--intent=plain work", "--accept=done", "--cost=10"]);
+  g1 = x(cfg, ["next"]);
+  d1 = x(cfg, ["depend", "W-0005", "--by=claude", "--on=W-0001"]);
+  d2 = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0001"]);
+  dnone = x(cfg, ["depend", "W-0004", "--by=claude"]);
+  dmiss = x(cfg, ["depend", "W-0099", "--by=claude", "--on=W-0001"]);
+  dself = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0004"]);
+  ctx = x(cfg, ["context", "W-0005"]);
+  sq = x(cfg, ["start", "W-0004", "--by=claude", "--approach=before the enabler", "--rules=v4"]);
+  s1 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=enable", "--rules=v4"]);
+  c1 = x(cfg, ["complete", "C-0001", "--by=claude", "--evidence=1: capability tested", "--reflection=none", "--needs-check"]);
+  g2 = x(cfg, ["next"]);
+  v1 = x(cfg, ["verify", "W-0001", "--by=gpt", "--result=pass", "--evidence=ran the capability"]);
+  g3 = x(cfg, ["next"]);
+  ctx2 = x(cfg, ["context", "W-0005"]);
+  [refused("a precondition intent needs depends or blocked", bad, "the intent states a precondition (\"Once ...\" or \"After ...\"): name the enabling item with --depends=W-... or create the item blocked with --blocked --reason=..."),
+   refused("a blocked item states its reason", nore, "--blocked needs --reason= (the missing precondition the item waits for)"),
+   ok("a blocked item with the reason is recorded", bl, "W-0002\n"),
+   ok("an enabler, a fixture, a dependent and a late item", dep, "W-0004\n"),
+   ok("a plain item can exist before its dependency is known", late, "W-0005\n"),
+   t.is_true("only ready items without an unmet dependency are offered", contains(g1.out, "eligible: W-0001\n") and contains(g1.out, "eligible: W-0003\n") and contains(g1.out, "eligible: W-0005\n") and not contains(g1.out, "eligible: W-0002") and not contains(g1.out, "eligible: W-0004")),
+   ok("a discovered dependency is recorded and the item waits", d1, "W-0005 waits for W-0001\n"),
+   t.is_true("the history says what it waits for", contains(file(cfg, "records/history.txt"), "depend W-0005 | waits for W-0001")),
+   t.is_true("the item record keeps the dependency", contains(file(cfg, "records/items/W-0005.txt"), "depends: W-0001\n")),
+   t.is_true("context shows the waiting item", contains(ctx.out, "depends: W-0001") and contains(ctx.out, "computed state: queued")),
+   ok("a dependency recorded at creation is not duplicated", d2, "W-0004 already waits for those items\n"),
+   refused("depend needs the enabling item", dnone, "depend needs --on=W-NNNN (the enabling item to wait for)"),
+   refused("depend names an existing item", dmiss, "depend names an existing work item (W-NNNN)"),
+   refused("an item cannot depend on itself", dself, "an item cannot depend on itself"),
+   refused("a queued item cannot start", sq, "the item is queued, not ready, in progress or awaiting verification"),
+   t.is_true("the enabling item starts and completes awaiting a check", ok("the enabler starts", s1, "C-0001\n").ok and ok("the enabler awaits a check", c1, "W-0001 awaits verification\n").ok),
+   t.is_true("dependents still wait while the enabler is unverified", ok("next waits for the check", g2, "launch: yes\nreason: eligible work and resources\neligible: W-0003\n").ok),
+   ok("the enabler is verified", v1, "W-0001 is verified\n"),
+   t.is_true("dependents become eligible only after verification", ok("next offers dependents", g3, "launch: yes\nreason: eligible work and resources\neligible: W-0003\neligible: W-0004\neligible: W-0005\n").ok),
+   t.is_true("the late item is ready once its dependency is verified", contains(ctx2.out, "computed state: ready")),
+   t.is_true("the blocked item was never offered", not contains(g3.out, "W-0002"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -333,6 +383,11 @@ main =
   jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
   jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
   need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg))
+  dcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-deps"};
+  dclean = sh(["rm", "-rf", "--", dcfg.root]);
+  dcopy = sh(["cp", "-r", "--", dcfg.src, dcfg.root]);
+  dwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", dcfg.root]);
+  need dclean.exit == 0 and dcopy.exit == 0 and dwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ depscenario(dcfg))
 
 

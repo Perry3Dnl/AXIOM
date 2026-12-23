@@ -25,6 +25,12 @@ endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), l
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([y | y <- xs, y == x]) > 0
 within(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([j | j <- 0..len(bs) - len(p), slice(bs, j, j + len(p)) == p]) > 0
 yes(bs:Seq[N]) : B = bs == tb("yes") or bs == tb("true")
+# An item intent that starts with a precondition on absent capability or on a sibling item's output
+# ("Once ...", "After ...", "(launch after ...)"): such work must name what it waits for.
+precond(t:Seq[N]) : B =
+  startsw(t, tb("Once ")) or startsw(t, tb("After ")) or within(t, tb("launch after ")) or
+  within(t, tb("launch only after ")) or within(t, tb("Launch after ")) or within(t, tb("Launch only after "))
+blockedflag(cfg:Cfg) : B = one(cfg, "blocked") == tb("yes") or one(cfg, "blocked") == tb("true")
 
 # ============================================================== arguments
 Cfg = {root:Text, who:Seq[N], now:Seq[N], cmd:Seq[N], pos:Seq[Seq[N]], opts:Seq[Seq[N]]}
@@ -178,7 +184,10 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
-                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low")]);
+                 chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is high, normal or low"),
+                 chk(not blockedflag(cfg) or len(one(cfg, "reason")) > 0, "--blocked needs --reason= (the missing precondition the item waits for)"),
+                 chk(not precond(one(cfg, "intent")) or len(deps) > 0 or blockedflag(cfg),
+                     "the intent states a precondition (\"Once ...\" or \"After ...\"): name the enabling item with --depends=W-... or create the item blocked with --blocked --reason=...")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (open = c.get(load(cfg, o), "state") == tb("open");
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
@@ -188,6 +197,7 @@ cmd_item(cfg:Cfg) =
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
+         (blockedflag(cfg) ? true -> [{k: tb("state"), v: tb("blocked")}, {k: tb("blocked_reason"), v: one(cfg, "reason")}] | false -> []) ++
          (len(one(cfg, "priority")) < 1 ? true -> [] | false -> [{k: tb("priority"), v: one(cfg, "priority")}]) ++
          (len(one(cfg, "part-of")) < 1 ? true -> [] | false -> [{k: tb("part_of"), v: one(cfg, "part-of")}]) ++
          [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
@@ -198,6 +208,29 @@ cmd_item(cfg:Cfg) =
     save(cfg, fs);
     record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
     say(id)))
+
+# depend W-.. --on=W-.. [--on=W-..]: record dependencies on existing enabling items when an item's
+# precondition is discovered after creation. The item then waits (queued) until those items are
+# verified and is never offered as eligible work meanwhile.
+cmd_depend(cfg:Cfg) =
+  id = id1(cfg);
+  ons = [w | o <- opt(cfg, "on") ++ opt(cfg, "depends"), w <- c.words(o)];
+  ex = startsw(id, tb("W-")) and exists(cfg, id);
+  i = ex ? true -> load(cfg, id) | false -> [];
+  st = c.get(i, "state");
+  why = reasons([needby(cfg), chk(ex, "depend names an existing work item (W-NNNN)"),
+                 chk(len(ons) > 0, "depend needs --on=W-NNNN (the enabling item to wait for)"),
+                 chk(len([w | w <- ons, not (startsw(w, tb("W-")) and exists(cfg, w))]) == 0, "every --on= must name an existing work item"),
+                 chk(not member(ons, id), "an item cannot depend on itself")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (st == tb("verified") or st == tb("withdrawn") ? true -> refuse([tb("the item is verified or withdrawn; a dependency cannot change it")]) | false ->
+   (have = c.getall(i, "depends");
+    add = [w | w <- ons, not member(have, w)];
+    len(add) < 1 ? true -> say(id ++ tb(" already waits for those items")) | false ->
+    (save(cfg, i ++ [{k: tb("depends"), v: w} | w <- add]);
+     ds = fold(([] : Seq[N]), add, (a, w) -> a ++ (len(a) > 0 ? true -> tb(" ") | false -> []) ++ w);
+     record(cfg, tb("depend"), id, tb("waits for ") ++ ds);
+     say(id ++ tb(" waits for ") ++ ds))))
 
 # context [ID]: what a model reads before choosing work (design section 4, step 1).
 cmd_context(cfg:Cfg) =
@@ -1094,6 +1127,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
   "  start W- --approach= --rules=vN [--session=] [--model=]\n" ++
+  "  depend W- --on=W- [--on=W-]    item --blocked --reason=REASON (an item that waits for a missing precondition)\n" ++
   "  heartbeat C-                  checkpoint C- --note= [--artifact=] [--remaining=] [--spent=N] [--unavailable=REASON]\n" ++
   "  block C- --reason= [--spent=N]   unblock W- [--note=]\n" ++
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
@@ -1107,6 +1141,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
+    | "depend" -> cmd_depend(cfg)
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
