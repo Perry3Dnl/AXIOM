@@ -162,7 +162,17 @@ match(d:N, c, sc, e) : R =
   s = len(sc); lend = e.l;
   a = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend);
   res(a.p, a.l, e.code ++ [op(3, s, 0)] ++ a.code ++ [op(22, 2, 0), op(19, lend, 0)])
-# A pattern: {k: 0 literal value v, 1 name, 2 _, 3 text literal (token v), 8 integer beyond 63 bits, 9 none; n tokens}.
+# A failure name's code, as compiler/axc_registry.py BUILTIN_FAIL has it (1 Div0, 2 Oob, 3 Parse,
+# 4 Range, 5 Empty, 6 Bound, 7 Deny, 8 Io, 9 Pending, 10 Budget); 0 is not a failure name.
+fcode(c, t:N) : N =
+  w = word(c, t);
+  w == bytes("Div0") ? true -> 1 | false -> (w == bytes("Oob") ? true -> 2 | false ->
+  (w == bytes("Parse") ? true -> 3 | false -> (w == bytes("Range") ? true -> 4 | false ->
+  (w == bytes("Empty") ? true -> 5 | false -> (w == bytes("Bound") ? true -> 6 | false ->
+  (w == bytes("Deny") ? true -> 7 | false -> (w == bytes("Io") ? true -> 8 | false ->
+  (w == bytes("Pending") ? true -> 9 | false -> (w == bytes("Budget") ? true -> 10 | false -> 0)))))))))
+# A pattern: {k: 0 literal value v, 1 name, 2 _, 3 text literal (token v), 4 failure code v (!Name),
+# 5 failure catch-all (!_), 8 integer beyond 63 bits, 9 none, 10 unknown failure name; n tokens}.
 pat(c, p:N) =
   t = tk(c, p);
   t.k == 2 ? true -> {k: (t.v < 0 ? true -> 8 | false -> 0), v: t.v, n: 1} | false ->
@@ -171,7 +181,10 @@ pat(c, p:N) =
    (iskw(c, p, "true") ? true -> {k: 0, v: 1, n: 1} | false ->
     (iskw(c, p, "false") ? true -> {k: 0, v: 0, n: 1} | false ->
      (isname(c, p) and word(c, p) == bytes("_") ? true -> {k: 2, v: 0, n: 1} | false ->
-      (isvar(c, p) ? true -> {k: 1, v: 0, n: 1} | false -> {k: 9, v: 0, n: 0}))))))
+      (issym(c, p, 33) and isname(c, p + 1) ? true ->
+        (word(c, p + 1) == bytes("_") ? true -> {k: 5, v: 0, n: 2} | false ->
+         (fd = fcode(c, p + 1); fd == 0 ? true -> {k: 10, v: 0, n: 2} | false -> {k: 4, v: fd, n: 2})) | false ->
+      (isvar(c, p) ? true -> {k: 1, v: 0, n: 1} | false -> {k: 9, v: 0, n: 0})))))))
 armfollows(c, p:N) =
   k = issym(c, p + 1, 33) ? true -> 3 | false -> (issym(c, p + 1, 45) and tk(c, p + 2).k == 2 ? true -> 3 | false -> 2);
   issym(c, p + k, 11582)
@@ -180,6 +193,8 @@ arms(d:N, c, sc, s:N, p:N, l:N, lend:N) : R =
   pt = pat(c, p); q = p + pt.n;
   pt.k == 9 ? true -> bad(c, p, l, 4) | false ->
   (pt.k == 8 ? true -> bad(c, p, l, 13) | false ->
+  (pt.k == 10 ? true -> bad(c, p, l, 35) | false ->
+  ((pt.k == 4 or pt.k == 5) ? true -> bad(c, p, l, 15) | false ->
   (issym(c, q, 11582) ? false -> bad(c, q, l, 5) | true ->
    (nm = (pt.k == 1 ? true -> p | false -> q);
     b = exprna(d - 1, c, sc ++ [nm], q + 1, l + 1);
@@ -187,7 +202,7 @@ arms(d:N, c, sc, s:N, p:N, l:N, lend:N) : R =
                 | 3 -> [op(2, s, 0), op(37, pt.v, 0), op(36, 0, 0), op(17, l, 0)] | _ -> [];
     code = test ++ b.code ++ [op(16, lend, 0), op(19, l, 0)];
     issym(c, b.p, 124) and armfollows(c, b.p) ? false -> res(b.p, b.l, code) | true ->
-    (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend); res(r.p, r.l, code ++ r.code)))))
+    (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend); res(r.p, r.l, code ++ r.code)))))))
 
 or_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -1958,7 +1973,8 @@ message(m:I) =
     | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
     | 32 -> "run_process and program_args are compiled for Linux executables only"
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
-    | 34 -> "ui_pixel takes six parameters: x, y, u, v, z, face" | _ -> "error"
+    | 34 -> "ui_pixel takes six parameters: x, y, u, v, z, face"
+    | 35 -> "unknown failure name" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
