@@ -1,0 +1,55 @@
+# AXIOM metadata replacement for the data in core/native/device/interface.py.
+# Values match interface.py and compiler/axc_registry.py APP_CALLS for device_* calls.
+# Call entries are parallel sequences: call_names()[i], call_arities()[i], call_effects()[i].
+export call_count() : I = 14
+export call_names() : Seq[Text] = [
+  "device_sensor_on", "device_sensor", "device_sensor_state", "device_screen_state",
+  "device_file_state", "device_place_state", "device_screen", "device_file_size",
+  "device_file_read", "device_file_next", "device_file_write", "device_file_delete",
+  "device_place_on", "device_place"]
+export call_arities() : Seq[I] = [2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 3, 1, 1, 1]
+export call_effects() : Seq[Text] = [
+  "@Sensor", "@Sensor", "@Sensor", "@Screen", "@File", "@Place", "@Screen",
+  "@File", "@File", "@File", ">File", ">File", "@Place", "@Place"]
+# Unique device effects, in first occurrence order.
+export effects() : Seq[Text] = ["@Sensor", "@Screen", "@File", "@Place", ">File"]
+
+# State tables: field 0 support, 1 availability, 2 permission; list index is the code, 0 unknown.
+export state_fields() : I = 3
+export state_names(field:I) : Seq[Text] =
+  field ? 0 -> ["unknown", "supported", "unsupported"] |
+          1 -> ["unknown", "ready", "temporarily unavailable"] |
+          2 -> ["unknown", "not required", "granted", "promptable", "denied", "restricted"] |
+          _ -> []
+
+# Sensor kinds 1..12: parallel sequences indexed by kind - 1.
+export sensor_kind_count() : I = 12
+export sensor_names() : Seq[Text] = [
+  "accelerometer", "gyroscope", "magnetometer", "light", "pressure", "proximity",
+  "gravity", "linear_acceleration", "rotation", "steps", "humidity", "temperature"]
+export sensor_units() : Seq[Text] = [
+  "m/s^2, includes gravity: lying flat face up reads z = +9.81",
+  "rad/s, counter-clockwise positive around each axis",
+  "microtesla",
+  "lux, axis 0",
+  "hPa, axis 0",
+  "cm, axis 0",
+  "m/s^2, gravity alone",
+  "m/s^2, without gravity",
+  "unit quaternion x, y, z, w (axes 0..3) of the device relative to east-north-up",
+  "steps since the device started, axis 0",
+  "percent, axis 0",
+  "degrees Celsius of the air, axis 0"]
+
+export file_limit() : I = 999999999
+export word_limit() : I = 1048576
+
+# Screen fields; orientation codes: 0 unknown, 1 portrait, 2 landscape.
+export screen_fields() : Seq[Text] = ["width", "height", "orientation", "density", "scale"]
+export orientation_name(code:I) : Text =
+  code ? 0 -> "unknown" | 1 -> "portrait" | 2 -> "landscape" | _ -> ""
+
+# Shared optional UI callback arities; parallel sequences.
+export ui_optional_count() : I = 5
+export ui_optional_names() : Seq[Text] = ["ui_move", "ui_cancel", "ui_lost", "ui_lifecycle", "ui_key"]
+export ui_optional_arities() : Seq[I] = [3, 0, 0, 1, 4]
