@@ -1,0 +1,36 @@
+# Named function values as loop arguments in axs: fold, scan, until, grow, sort and scatter accept
+# a bare function name where a function value is expected (W-0594, C-1888). The call is resolved by
+# name at run time, so the definition may also come after its call site.
+# Run: tools/test/build/axiom-test tools/test/tests/named_loop_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+# The two-parameter step of fold and scan: state and element.
+addpair(s:I, x:I) : I = s + x
+# The one-parameter key of sort.
+keymod3(x:I) : I = x % 3
+# until: the named predicate and the named step (the state stays I).
+above10(n:I) : B = n > 10
+double(n:I) : I = n * 2
+# grow, an e14entry-style table step: the new entry reads the whole prefix by index.
+fibentry(ls:Seq[I]) : I =
+  n = len(ls);
+  n <= 1 ? true -> n | false -> ls[n - 1] + ls[n - 2]
+len8(ls:Seq[I]) : B = len(ls) > 8
+# scatter: the named index list g(t, x) and the named entry update f(v, x).
+idx(tab:Seq[I], x:I) : Seq[I] = [x % len(tab)]
+addto(v:I, x:I) : I = v + x
+# A named loop function defined after the definition that uses it: calls resolve by name.
+backsum(xs:Seq[I]) = fold(0, xs, addpair)
+
+main = t.report("named loop arguments", [
+  t.eq_int("fold with a named step over a list", fold(0, [1, 2, 3], addpair), 6),
+  t.eq_int("fold with a named step over a range", fold(0, 1..4, addpair), 10),
+  t.eq_ints("scan with a named step", scan(0, [1, 2, 3], addpair), [0, 1, 3, 6]),
+  t.eq_int("until with a named predicate and step", until(above10, double, 1, 10), 16),
+  t.eq_ints("grow with a named predicate and an e14entry-style table step",
+            grow(len8, fibentry, [0, 1], 8), [0, 1, 1, 2, 3, 5, 8, 13, 21]),
+  t.eq_ints("sort with a named key keeps equal keys in input order",
+            sort(keymod3, [5, 3, 4, 6, 1]), [3, 6, 4, 1, 5]),
+  t.eq_ints("scatter with named g and f",
+            scatter([0, 0, 0, 0], [1, 2, 3], idx, addto), [0, 1, 2, 3]),
+  t.eq_int("named loop function defined after its caller", backsum([1, 2, 3]), 6)])
