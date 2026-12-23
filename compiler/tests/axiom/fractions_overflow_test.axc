@@ -1,0 +1,5 @@
+f => axiom.fractions#402711c57e1f44f9
+
+# No factors cancel; the exact numerator exceeds the axs signed 63-bit profile.
+main = >Out enc(Dec, f.multiply(4000000007, 1, 4000000009, 1).num)
+#exit 3
