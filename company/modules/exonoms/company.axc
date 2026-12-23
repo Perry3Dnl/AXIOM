@@ -117,10 +117,29 @@ export hostrequired(item:Seq[Field]) : B = len(hostenvs(item)) > 0
 # the record; awaiting_verification after a completion that asked for an independent check; queued
 # while a dependency is not verified; in_progress while a contribution is active; host_required while
 # the item needs an execution environment an ordinary worker cannot provide; otherwise ready.
-export itemstate(item:Seq[Field], verified:Seq[Seq[N]], active:N) : Seq[N] =
+# A canonical work item number: "W-" with at least one digit, exactly fmtid("W", n), otherwise 0.
+# Every id the company writes is canonical ("W-0007"), so callers can index dense per-load tables by
+# this number and keep a scan as the fallback for any other text.
+export wnum(bs:Seq[N]) : N =
+  t = slice(bs, 2, len(bs));
+  startsw(bs, tb("W-")) and len([x | x <- t, x < 48 or x > 57]) == 0 ? true ->
+  (n = digits(t); bs == fmtid("W", n) ? true -> n | false -> 0) | false -> 0
+# The 0/1 table of verified work item numbers: each id writes once, so a lookup is one read. Only
+# canonical ids write, so the table never answers for a text that is not one of them.
+export vidx(verified:Seq[Seq[N]]) : Seq[N] =
+  ws = [wnum(v) | v <- verified];
+  mx = fold(0, ws, (m, v) -> v > m ? true -> v | false -> m);
+  [len([x | x <- ws, x > 0, x == j]) > 0 ? true -> 1 | false -> 0 | j <- 0..mx]
+# Whether id is a verified id: canonical ids read the table, other texts scan the list as before.
+export isverify(vt:Seq[N], verified:Seq[Seq[N]], id:Seq[N]) : B =
+  w = wnum(id);
+  (w > 0 and w < len(vt)) ? true -> vt[w] > 0 | false -> len([v | v <- verified, v == id]) > 0
+# The state of a work item; itemstatev runs its dependency checks one read per id through vt.
+export itemstate(item:Seq[Field], verified:Seq[Seq[N]], active:N) : Seq[N] = itemstatev(item, vidx(verified), verified, active)
+export itemstatev(item:Seq[Field], vt:Seq[N], verified:Seq[Seq[N]], active:N) : Seq[N] =
   s = get(item, "state");
   s == tb("verified") or s == tb("withdrawn") or s == tb("deferred") or s == tb("blocked") or s == tb("awaiting_verification") ? true -> s | false ->
-  (len([d | d <- getall(item, "depends"), w <- words(d), len([v | v <- verified, v == w]) == 0]) > 0 ? true -> tb("queued") | false ->
+  (len([d | d <- getall(item, "depends"), w <- words(d), not isverify(vt, verified, w)]) > 0 ? true -> tb("queued") | false ->
    (active > 0 ? true -> tb("in_progress") | false ->
     (hostrequired(item) ? true -> tb("host_required") | false -> tb("ready"))))
 # Work a model may pick up now: ready, in progress (parallel work is allowed and visible) or awaiting verification.
