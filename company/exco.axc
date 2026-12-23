@@ -182,7 +182,7 @@ cmd_item(cfg:Cfg) =
    len(why) > 0 or not open ? true -> refuse([tb("the objective is not open")]) | false ->
    (id = newid(cfg, items());
     fs = [{k: tb("id"), v: id}, {k: tb("objective"), v: o}, {k: tb("title"), v: one(cfg, "title")}, {k: tb("intent"), v: one(cfg, "intent")},
-          {k: tb("cost"), v: c.num(numopt(cfg, "cost", 1))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
+          {k: tb("cost"), v: (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 1)) | false -> c.num(learned(state(cfg), cfg.now)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
          [{k: tb("challenges"), v: x} | x <- opt(cfg, "challenges")] ++
          [{k: tb("scope"), v: c.oneline(x)} | x <- opt(cfg, "scope")] ++
          [{k: tb("depends"), v: d} | d <- deps] ++
@@ -219,6 +219,8 @@ overview(cfg:Cfg) =
   say(tb("company: ") ++ (paused(st) ? true -> tb("PAUSED: ") ++ c.get(st.ctl, "pause_reason") | false -> tb("running")) ++
       tb(", workers active ") ++ c.num(len(active(st))) ++ tb(" of ") ++ workerlabel(st) ++
       tb(", budget available ") ++ c.num(available(st)) ++ tb(" of ") ++ c.get(st.ctl, "budget_left") ++ [32] ++ c.get(st.ctl, "budget_unit"));
+  say(tb("estimates: finished items really cost ") ++ (measured(st, cfg.now) == 0 ? true -> tb("(nothing finished in the last 7 days yet)") | false -> c.num(measured(st, cfg.now)) ++ tb(" cents on average over the last 7 days, failed attempts included")) ++
+      tb("; give a new item --cost= from that (leave it out and it gets ") ++ c.num(learned(st, cfg.now)) ++ tb(")"));
   say(tb("launch gate: ") ++ (g.launch ? true -> tb("yes, ") | false -> tb("no, ")) ++ g.why);
   say(tb("\nopen objectives:"));
   >Out fold("", [o | o <- os, c.get(o, "state") == tb("open")], (a, o) -> a ++ "  " ++ txt(c.get(o, "id") ++ [32] ++ c.get(o, "title")) ++ "\n");
@@ -583,7 +585,7 @@ cmd_decide(cfg:Cfg) =
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
           (len(one(cfg, "done")) > 0 ? true -> tb(" (already done: ") ++ one(cfg, "done") ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
-   (makes ? true -> sugitem(cfg, r, id, wid, obj, c.num(numopt(cfg, "cost", 100)), cfg.who) | false -> 0);
+   (makes ? true -> sugitem(cfg, r, id, wid, obj, (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 100)) | false -> c.num(learned(state(cfg), cfg.now))), cfg.who) | false -> 0);
    dec = c.addf(c.setf(r, "state", s), "decision", cfg.now ++ [32] ++ who ++ [32] ++ s ++ note);
    save(cfg, (makes ? true -> c.addf(dec, "item", wid) | false -> dec));
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
@@ -603,7 +605,7 @@ sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N],
 sugbacklog(cfg:Cfg) : Seq[Seq[N]] =
   ss = [s | s <- loadall(cfg, suggestions()), c.get(s, "state") == tb("accepted"), not handled(s)];
   fold(([] : Seq[Seq[N]]), ss, (made, s) -> (wid = newid(cfg, items());
-                                               sugitem(cfg, s, c.get(s, "id"), wid, tb("O-0001"), tb("100"), tb("manager"));
+                                               sugitem(cfg, s, c.get(s, "id"), wid, tb("O-0001"), c.num(learned(state(cfg), cfg.now)), tb("manager"));
                                                save(cfg, c.addf(s, "item", wid));
                                                record(cfg, tb("decide"), c.get(s, "id"), tb("accepted, work item ") ++ wid);
                                                made ++ [wid]))
@@ -801,8 +803,10 @@ EffObs = {at:I, amount:I}
 EffPoint = {x:N, y:I}
 effavg(xs:Seq[EffObs]) : I = len(xs) == 0 ? true -> 0 | false -> fold(0, xs, (a, v) -> a + v.amount) // len(xs)
 effsum(xs:Seq[EffObs]) : I = fold(0, xs, (a, v) -> a + v.amount)
+# Each point averages the last 24 hours before it (owner 12-22: a running average over everything
+# since the start hid how fast estimates and predictions improved).
 effpoints(xs:Seq[EffObs], low:I, high:I) : Seq[EffPoint] =
-  [p | n <- 0..24, p <- (vs = [v | v <- xs, v.at * 24 <= low * 24 + (high - low) * n]; len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
+  [p | n <- 0..24, p <- (t = low * 24 + (high - low) * n; vs = [v | v <- xs, v.at * 24 <= t, v.at * 24 >= t - 1440 * 24]; len(vs) == 0 ? true -> [] | false -> [{x:n * 10, y:effavg(vs)}])]
 effline(ps:Seq[EffPoint], top:I, cls:Text) : Seq[N] =
   len(ps) < 1 ? true -> [] | false ->
   ht("<polyline class=\"") ++ ht(cls) ++ ht("\" points=\"") ++ [b | p <- ps, b <- c.num(p.x) ++ [44] ++ c.num(top - p.y) ++ [32]] ++ ht("\"/>")
@@ -831,6 +835,16 @@ effknown(xs:Seq[EffObs], total:N) : Seq[N] =
 # done only by Cursor says nothing about cost). capped: a session spent its whole reservation, which
 # is also its spend cap, so it stopped for lack of budget and the item could not cost more.
 Finished = {at:I, est:I, spent:I, mins:I, tokens:I, reported:B, paid:B, capped:B}
+# What a finished item really cost lately (paid items finished in the last 7 days, failed attempts
+# included), so new estimates learn from it (owner 12-22); 0 when nothing finished yet.
+measured(st:St, now:Seq[N]) : I =
+  ks = [k | k <- st.cons, effvalid(k, now)];
+  fs = [f | i <- st.items, f <- finished(i, ks), f.paid, c.minutes(now) - f.at <= 10080];
+  len(fs) == 0 ? true -> 0 | false -> fold(0, fs, (a, f) -> a + f.spent) // len(fs)
+# The estimate a new item gets when its author gives none, and an accepted suggestion's item: what
+# items really cost lately, twice over (the estimate is also the session cap, so it keeps room for
+# a dearer model), rounded up to 5 cents, at least 20 (100 before anything finished).
+learned(st:St, now:Seq[N]) : I = m = measured(st, now); m == 0 ? true -> 100 | false -> (r = ((2 * m + 4) // 5) * 5; r < 20 ? true -> 20 | false -> r)
 finished(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[Finished] =
   own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
   done = [k | k <- own, c.get(k, "state") == tb("completed")];
@@ -841,9 +855,10 @@ finished(i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[Finished] =
      paid:len([k | k <- own, not startsw(c.get(k, "by"), tb("worker-cursor-"))]) > 0,
      capped:len([k | k <- own, alldigits(c.get(k, "spent")), alldigits(c.get(k, "reserved")), c.digits(c.get(k, "reserved")) > 0,
                      c.digits(c.get(k, "spent")) >= c.digits(c.get(k, "reserved"))]) > 0}])
-# Sessions with a start-time prediction for their own model (Cursor records no cost, so it is left out).
+# Sessions with a start-time prediction for their own model (Cursor records no cost, so it is left
+# out, and so is a session the provider refused: it never ran, so its 0 cents says nothing).
 predicted(ks:Seq[Seq[c.Field]]) : Seq[Seq[c.Field]] =
-  [k | k <- ks, alldigits(c.get(k, "predicted")), alldigits(c.get(k, "spent")), not startsw(c.get(k, "by"), tb("worker-cursor-"))]
+  [k | k <- ks, alldigits(c.get(k, "predicted")), alldigits(c.get(k, "spent")), not startsw(c.get(k, "by"), tb("worker-cursor-")), len(c.get(k, "unavailable")) == 0]
 predratio(ks:Seq[Seq[c.Field]]) : Seq[N] =
   e = fold(0, ks, (a, k) -> a + c.digits(c.get(k, "predicted"))); r = fold(0, ks, (a, k) -> a + c.digits(c.get(k, "spent")));
   r == 0 ? true -> tb("not yet") | false -> (t = (e * 10 + r // 2) // r; c.num(t // 10) ++ tb(".") ++ c.num(t - (t // 10) * 10) ++ tb("x"))
@@ -894,7 +909,7 @@ efficiency(st:St, now:Seq[N]) : Seq[N] =
         effchart("Worker time per finished item", "min", "Average time", mins, "", [], "", [], low, high) ++
         effchart("Tokens per finished item", "tokens", "Average tokens", toks, "", [], "", [], low, high)) ++
       el("div", "dates", el("span", "", esc(first)) ++ el("span", "", esc(now))) ++
-      el("p", "muted", ht("Each line is a running average over the items finished up to that moment (UTC). Cost lines use items with at least one paid session (Cursor's subscription sessions record 0 cents). Real cost is every recorded session on the item, failed attempts included. Difference is how far real cost was from the estimate either way, so a falling line means estimates are getting closer. Time is wall-clock per session, summed. Tokens are what providers reported; items without reports are left out, not counted as zero.")) ++
+      el("p", "muted", ht("Each point averages the 24 hours before it (UTC), so the right end shows how estimates do now. Sessions a provider refused (no credit, quota) are left out of the prediction chart: they never ran. Cost lines use items with at least one paid session (Cursor's subscription sessions record 0 cents). Real cost is every recorded session on the item, failed attempts included. Difference is how far real cost was from the estimate either way, so a falling line means estimates are getting closer. Time is wall-clock per session, summed. Tokens are what providers reported; items without reports are left out, not counted as zero.")) ++
       el("h3", "", ht("Work-item history")) ++
       el("div", "table-wrap", ht("<table><thead><tr><th>Work item</th><th>State</th><th>Estimate (cents)</th><th>Ended attempts</th><th>Recorded cents</th><th>Worker min</th><th>Reported tokens</th></tr></thead><tbody>") ++
         [x | i <- st.items, x <- effrow(st, i, endedks)] ++ ht("</tbody></table>"))))
