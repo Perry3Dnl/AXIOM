@@ -74,7 +74,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v4 after reading company/rules/v4"),
    ok("a contribution starts", c1, "C-0001\n"),
    ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
-   ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred or waiting on dependencies\n"),
+   ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred, waiting on dependencies or waiting on a stated precondition\n"),
    refused("completion without evidence", noev, "no evidence for acceptance condition 1 of W-0001 (give --evidence=N:what shows it; a submission without evidence is not proof)"),
    ok("completion with evidence verifies the item", done, "W-0001 is verified\n"),
    ok("housekeeping marks the silent session stale", td1, "stale contributions: 1 C-0002\nrecurring tasks added: 0\n"),
@@ -363,6 +363,71 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
 
 # The dashboard scoreboard: one bar per model family, counting the distinct items that family
 # started and the subset finished (by a completed contribution or a verified item).
+# Preconditions: an item whose intent states a precondition ("Once ...", "After ...", "needs ...")
+# is not created or offered bare: it names the enabling item (--depends=/exco depend), records a
+# block (--blocked --reason=), or records the check that the capability already holds
+# (--precondition-met=/exco precondition --met=). Suggested in S-0062 (W-0485).
+depscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
+  w1 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Enable axs1 forms", "--intent=Add the native cost/budget forms to axs1", "--accept=checks", "--cost=10"]);
+  once = "Once axs1 compiles cost(() -> ...) and budget(...) function values, accepts failure-pattern match arms (!Oob, !Div0, !Budget) and natively counts steps/cells";
+  pbad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Axs1 forms", "--intent=" ++ once, "--accept=checks", "--cost=10"]);
+  pnoreason = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Axs1 forms", "--intent=" ++ once, "--accept=checks", "--cost=10", "--blocked"]);
+  pblocked = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Axs1 forms blocked", "--intent=" ++ once, "--accept=checks", "--cost=10", "--blocked", "--reason=needs axs1 cost/budget and failure arms"]);
+  pafter = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=After wording", "--intent=Implement the parser after W-0001 is verified", "--accept=checks", "--cost=10"]);
+  pneeds = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Needs wording", "--intent=needs axs1 to accept failure arms", "--accept=checks", "--cost=10"]);
+  pdep = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Axs1 forms with dep", "--intent=" ++ once, "--accept=checks", "--cost=10", "--depends=W-0001"]);
+  pmet = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Axs1 forms met", "--intent=" ++ once, "--accept=checks", "--cost=10", "--precondition-met=axs1 probe cost(() -> 1) compiled and ran"]);
+  flat = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Plain work", "--intent=Write the summary table for the company", "--accept=checks", "--cost=10"]);
+  dgram = x(cfg, ["depend", "W-0005", "--on=W-0001", "--by=claude"]);
+  cb = x(cfg, ["context", "W-0002"]);
+  c3 = x(cfg, ["context", "W-0003"]);
+  c5 = x(cfg, ["context", "W-0005"]);
+  n0 = x(cfg, ["next", "--by=claude"]);
+  s3 = x(cfg, ["start", "W-0003", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v4"]);
+  si = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--session=s1", "--approach=build", "--rules=v4"]);
+  ci = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: checks pass", "--reflection=ok", "--needs-check"]);
+  vi = x(cfg, ["verify", "W-0001", "--by=claude", "--result=pass", "--evidence=independent rerun"]);
+  n1 = x(cfg, ["next", "--by=claude"]);
+  ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=work can start"]);
+  c2 = x(cfg, ["context", "W-0002"]);
+  s2 = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v4"]);
+  pm2 = x(cfg, ["precondition", "W-0002", "--by=claude", "--met=axs1 probe cost(() -> 1) compiled and ran"]);
+  c2b = x(cfg, ["context", "W-0002"]);
+  n2 = x(cfg, ["next", "--by=claude"]);
+  pbmsg = "the intent states a precondition: name the enabling item with --depends=W-... (the item waits until it is verified), create it blocked with --blocked --reason=..., or record that the capability already holds with --precondition-met=EVIDENCE";
+  [t.is_true("budget", b.exit == 0), t.is_true("objective", o.exit == 0), ok("enabling item", w1, "W-0001\n"),
+   refused("a precondition intent is refused bare", pbad, pbmsg),
+   refused("a block needs a reason", pnoreason, "--blocked needs --reason= (the missing precondition the item waits for)"),
+   ok("blocked precondition item", pblocked, "W-0002\n"),
+   refused("after wording is a precondition", pafter, pbmsg),
+   refused("needs wording is a precondition", pneeds, pbmsg),
+   ok("depends satisfies the guard", pdep, "W-0003\n"),
+   ok("recorded check satisfies the guard", pmet, "W-0004\n"),
+   ok("plain intent is created", flat, "W-0005\n"),
+   ok("depend records the enabling item", dgram, "W-0005 waits for W-0001\n"),
+   t.is_true("blocked item shows blocked", contains(cb.out, "computed state: blocked")),
+   t.is_true("depends item shows queued", contains(c3.out, "computed state: queued")),
+   t.is_true("depends item names what it waits for", contains(c3.out, "depends: W-0001")),
+   t.is_true("depend command leaves the item queued", contains(c5.out, "computed state: queued")),
+   t.is_true("next never offers the blocked item", not contains(n0.out, "eligible: W-0002")),
+   t.is_true("next never offers the queued item", not contains(n0.out, "eligible: W-0003")),
+   t.is_true("next never offers the depend-command item", not contains(n0.out, "eligible: W-0005")),
+   t.is_true("next offers the recorded-check item", contains(n0.out, "eligible: W-0004")),
+   refused("start refuses a queued item", s3, "the item is queued, not ready, in progress or awaiting verification"),
+   ok("enabling item starts", si, "C-0001\n"),
+   ok("enabling item completes", ci, "W-0001 awaits verification\n"),
+   ok("enabling item is verified", vi, "W-0001 is verified\n"),
+   t.is_true("the dependent item becomes eligible once verified", contains(n1.out, "eligible: W-0003")),
+   t.is_true("the depend-command item becomes eligible once verified", contains(n1.out, "eligible: W-0005")),
+   t.is_true("unblock succeeds", ub.exit == 0),
+   t.is_true("an unblocked precondition item is not ready", contains(c2.out, "computed state: precondition")),
+   refused("start refuses an unmet precondition", s2, "the item's intent states a precondition; record what satisfies it first: exco depend W-0002 --on=W-... (waits until that item is verified) or exco precondition W-0002 --met=EVIDENCE (the check that it holds)"),
+   ok("precondition --met records the check", pm2, "W-0002 precondition met: axs1 probe cost(() -> 1) compiled and ran\n"),
+   t.is_true("the met item is ready", contains(c2b.out, "computed state: ready")),
+   t.is_true("next offers the met item", contains(n2.out, "eligible: W-0002"))]
+
 scorescenario(cfg:Cfg) : Seq[t.Check] =
   sb = x(cfg, ["budget", "--by=owner", "--left=500"]);
   so = x(cfg, ["objective", "--by=owner", "--title=Scoreboard", "--outcome=bars per model family"]);
@@ -417,6 +482,11 @@ main =
   scopy = sh(["cp", "-r", "--", scfg.src, scfg.root]);
   swr = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", scfg.root]);
   need sclean.exit == 0 and scopy.exit == 0 and swr.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg))
+  depcfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-depend"};
+  dclean = sh(["rm", "-rf", "--", depcfg.root]);
+  dcopy = sh(["cp", "-r", "--", depcfg.src, depcfg.root]);
+  dwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", depcfg.root]);
+  need dclean.exit == 0 and dcopy.exit == 0 and dwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg) ++ depscenario(depcfg))
 
 
