@@ -1,0 +1,8 @@
+u => axiom.units#fd6683dbaea8503f
+
+# Absolute degC to delta dK must fail with !UnsupportedAffine.
+main = (
+  c = u.catalog();
+  r = u.convert({num:20, den:1}, u.lookup(c, "degC"), u.lookup(c, "dK"));
+  >Out "unexpected success")
+#exit 1

@@ -1,0 +1,8 @@
+u => axiom.units#fd6683dbaea8503f
+
+# Length to time must fail with !IncompatibleDimension.
+main = (
+  c = u.catalog();
+  r = u.convert({num:1, den:1}, u.lookup(c, "m"), u.lookup(c, "s"));
+  >Out "unexpected success")
+#exit 1
