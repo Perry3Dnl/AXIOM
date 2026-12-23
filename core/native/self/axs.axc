@@ -295,7 +295,8 @@ builtin(c, t:N) =
   w = word(c, t);
   w == bytes("band") ? true -> {o: 13, n: 2} | false -> (w == bytes("bor") ? true -> {o: 14, n: 2} | false ->
   (w == bytes("xor") ? true -> {o: 15, n: 2} | false -> (w == bytes("shr") ? true -> {o: 35, n: 2} | false ->
-  (w == bytes("len") ? true -> {o: 44, n: 1} | false -> (w == bytes("slice") ? true -> {o: 46, n: 3} | false -> {o: 0, n: 0})))))
+  (w == bytes("shl") ? true -> {o: 51, n: 2} | false -> (w == bytes("bitlen") ? true -> {o: 52, n: 1} | false ->
+  (w == bytes("len") ? true -> {o: 44, n: 1} | false -> (w == bytes("slice") ? true -> {o: 46, n: 3} | false -> {o: 0, n: 0})))))))
 # Machine routines reachable from AXIOM (the prelude uses them): id, arguments.
 prim(c, t:N) =
   w = word(c, t);
@@ -1091,6 +1092,8 @@ emit(g, o, i:N) =
       | 13 -> W([pop(1), pop(0), andr(0, 0, 1), push(0)])
       | 14 -> W([pop(1), pop(0), orrr(0, 0, 1), push(0)])
       | 15 -> W([pop(1), pop(0), eorr(0, 0, 1), push(0)])
+      | 51 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), lslv(0, 0, 1), lsli(0, 0, 1), push(0)])
+      | 52 -> W([pop(0), asri(0, 0, 1), clz(1, 0), movz(2, 64, 0), subr(0, 2, 1), lsli(0, 0, 1), push(0)])
       | 35 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), asrv(0, 0, 1), lsli(0, 0, 1), push(0)])
       | 23 -> W([ldur(0, 28, 0 - 8), cmpi(0, 0)]) ++ [jbc(11, 100)]
       | 24 -> W([ldur(0, 28, 0 - 8), cmpi(0, 510)]) ++ [jbc(8, 100)]
@@ -1487,7 +1490,7 @@ wpp(o) =
       | 20 -> {p: o.b, q: 1} | 42 -> {p: o.b, q: 1} | 60 -> {p: o.b, q: 1} | 62 -> {p: o.b, q: 1}
       | 5 -> {p: 2, q: 1} | 6 -> {p: 2, q: 1} | 7 -> {p: 2, q: 1} | 8 -> {p: 2, q: 1} | 9 -> {p: 2, q: 1} | 11 -> {p: 2, q: 1}
       | 13 -> {p: 2, q: 1} | 14 -> {p: 2, q: 1} | 15 -> {p: 2, q: 1} | 35 -> {p: 2, q: 1} | 36 -> {p: 2, q: 1} | 43 -> {p: 2, q: 1}
-      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1}
+      | 45 -> {p: 2, q: 1} | 47 -> {p: 2, q: 1} | 51 -> {p: 2, q: 1} | 52 -> {p: 1, q: 1}
       | _ -> {p: 0, q: 0}
 # Depth before each instruction: after a jump, return or failure the next label's depth is the one
 # its first jump recorded (ld, per label of the definition); otherwise it falls through.
@@ -1991,6 +1994,7 @@ compile(bs:Seq[U8], wasm:B) =
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
          (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, 0, 30) | o <- code, o.o == 62]) ++
+         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
