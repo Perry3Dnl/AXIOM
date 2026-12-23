@@ -16,7 +16,7 @@
 # Identity (--by) is what the caller states: this is a convention until the company service
 # authenticates workers (design section 8). The records and their history show who did what.
 
-c => exonoms.company#1b6c1b18d9d27576
+c => exonoms.company#639b717bf8428de9
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -53,8 +53,10 @@ recpath(cfg:Cfg, k:Kind, id:Seq[N]) : Text = path(cfg, k.dir ++ "/" ++ txt(id) +
 exists(cfg:Cfg, id:Seq[N]) : B =
   c.okid(id) and (startsw(id, tb("O-")) or startsw(id, tb("W-")) or startsw(id, tb("C-")) or startsw(id, tb("S-"))) and
   len([n | n <- @Dir[path(cfg, kindof(id).dir)], tb(n) == id ++ tb(".txt")]) > 0
-load(cfg:Cfg, id:Seq[N]) : Seq[c.Field] = c.parse(tb(@File[recpath(cfg, kindof(id), id)]))
-loadall(cfg:Cfg, k:Kind) : Seq[Seq[c.Field]] = [c.parse(tb(@File[path(cfg, k.dir ++ "/" ++ n)])) | n <- recfiles(cfg, k)]
+# Records are read as bytes (@Bytes): decoding them as text and back took most of every exco call
+# (12-23: 3 of the 4 seconds that each start spent reading the records, under the records lock).
+load(cfg:Cfg, id:Seq[N]) : Seq[c.Field] = c.parse(@Bytes[recpath(cfg, kindof(id), id)])
+loadall(cfg:Cfg, k:Kind) : Seq[Seq[c.Field]] = [c.parse(@Bytes[path(cfg, k.dir ++ "/" ++ n)]) | n <- recfiles(cfg, k)]
 save(cfg:Cfg, fs:Seq[c.Field]) = id = c.get(fs, "id"); >File[recpath(cfg, kindof(id), id)] txt(c.render(fs))
 newid(cfg:Cfg, k:Kind) : Seq[N] = c.fmtid(k.prefix, c.nextid(k.prefix, recfiles(cfg, k)))
 control(cfg:Cfg) : Seq[c.Field] = c.parse(tb(@File[path(cfg, "control.txt")]))
