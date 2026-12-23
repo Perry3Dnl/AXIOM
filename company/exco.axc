@@ -305,6 +305,7 @@ overview(cfg:Cfg) =
   say(tb("\nsuggestions under discussion:"));
   >Out fold("", [s | s <- ss, c.get(s, "state") == tb("open") or c.get(s, "state") == tb("under_discussion") or c.get(s, "state") == tb("approved_for_experiment")],
             (a, s) -> a ++ "  " ++ txt(c.get(s, "id") ++ [32] ++ c.get(s, "state") ++ [32] ++ c.get(s, "title") ++ tb(" (") ++ c.num(len(c.getall(s, "reply"))) ++ tb(" replies)")) ++ "\n");
+  say(tb("judging a suggestion: when the work is already implemented, accept with --done=WHERE (exco decide S-... --state=accepted --done=...) so a done marker is recorded and no duplicate item is made"));
   say(tb("\nrecent history:"));
   >Out fold("", slice(hist, (len(hist) > last ? true -> len(hist) - last | false -> 0), len(hist)), (a, h) -> a ++ "  " ++ txt(h) ++ "\n")
 detail(cfg:Cfg, id:Seq[N]) =
@@ -658,7 +659,10 @@ cmd_decide(cfg:Cfg) =
   s = one(cfg, "state");
   req = one(cfg, "owner-request");
   obj = (len(one(cfg, "objective")) > 0 ? true -> one(cfg, "objective") | false -> tb("O-0001"));
-  makes = s == tb("accepted") and len(one(cfg, "done")) < 1;
+  dn = one(cfg, "done");
+  implnote = (s == tb("accepted") and len(dn) < 1 and namescommit(one(cfg, "note")) ? true -> one(cfg, "note") | false -> ([] : Seq[N]));
+  donev = (len(dn) > 0 ? true -> dn | false -> implnote);
+  makes = s == tb("accepted") and len(donev) < 1;
   wk = startsw(cfg.who, tb("worker-"));
   up = wk and upkeep(cfg);
   sid = startsw(id, tb("S-")) and exists(cfg, id);
@@ -668,18 +672,20 @@ cmd_decide(cfg:Cfg) =
                  chk(not up or (sid ? true -> family(c.get(load(cfg, id), "by")) != family(cfg.who) | false -> true), "a worker does not judge a suggestion from its own model family"),
                  chk(not up or s != tb("rejected") or len(one(cfg, "note")) > 0, "declining needs --note= (a reason the author can answer)"),
                  chk(not makes or (startsw(obj, tb("O-")) and exists(cfg, obj)), "--objective= must name an existing objective for the work item"),
-                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"), capchk(cfg)]);
+                 chk(len(one(cfg, "cost")) < 1 or alldigits(one(cfg, "cost")), "--cost= is a whole number of budget units"),
+                 chk(len(one(cfg, "done")) < 1 or s == tb("accepted"), "--done= records where accepted work was already done, so it needs --state=accepted"), capchk(cfg)]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (r = load(cfg, id);
    wid = (makes ? true -> newid(cfg, items()) | false -> ([] : Seq[N]));
    who = (len(req) > 0 and cfg.who != tb("owner") and not wk ? true -> cfg.who ++ tb(" at the owner's request (") ++ req ++ tb(")") | false ->
           (up ? true -> cfg.who ++ tb(" on the recurring upkeep task") | false -> cfg.who));
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
-          (len(one(cfg, "done")) > 0 ? true -> tb(" (already done: ") ++ one(cfg, "done") ++ tb(")") | false -> []) ++
+          (len(dn) > 0 ? true -> tb(" (already done: ") ++ dn ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
    (makes ? true -> sugitem(cfg, r, id, wid, obj, (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 100)) | false -> c.num(learned(state(cfg), cfg.now))), cfg.who) | false -> 0);
    dec = c.addf(c.setf(r, "state", s), "decision", cfg.now ++ [32] ++ who ++ [32] ++ s ++ note);
-   save(cfg, (makes ? true -> c.addf(dec, "item", wid) | false -> dec));
+   marked = (len(donev) > 0 ? true -> c.addf(dec, "done", donev) | false -> dec);
+   save(cfg, (makes ? true -> c.addf(marked, "item", wid) | false -> marked));
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
    say(id ++ tb(" is ") ++ s ++ (makes ? true -> tb(", work item ") ++ wid | false -> [])))
 
@@ -803,10 +809,41 @@ dashobj(st:St, o:Seq[c.Field]) : Seq[N] =
 # into another) or withdrawn, or accepted with its work item recorded or with where it was already
 # done. Accepted without either stays open on the board, so nothing leaves it untracked. The board
 # lists the open ones; the handled ones stay one click away (nothing is removed from the records).
+# A decision names an implementation commit or pull request when it says PR #N / PR N / pull request
+# #N / pull/N, or gives a 7 to 40 character hex commit hash with at least one digit and one hex letter.
+digb(x:N) : B = x >= 48 and x <= 57
+hexb(x:N) : B = digb(x) or (x >= 65 and x <= 70) or (x >= 97 and x <= 102)
+wordb(x:N) : B = digb(x) or (x >= 65 and x <= 90) or (x >= 97 and x <= 122)
+lowerb(x:N) : N = x >= 65 and x <= 90 ? true -> x + 32 | false -> x
+lowerbs(bs:Seq[N]) : Seq[N] = [lowerb(x) | x <- bs]
+prtail(l:Seq[N], k:N) : B =
+  (k < len(l) and digb(l[k])) or (k + 1 < len(l) and l[k] == 35 and digb(l[k + 1])) or
+  (k + 1 < len(l) and l[k] == 32 and digb(l[k + 1])) or
+  (k + 2 < len(l) and ((l[k] == 35 and l[k + 1] == 32) or (l[k] == 32 and l[k + 1] == 35)) and digb(l[k + 2]))
+prref(l:Seq[N], j:N) : B =
+  (j + 1 < len(l) and l[j] == 112 and l[j + 1] == 114 and (j == 0 or not wordb(l[j - 1])) and prtail(l, j + 2)) or
+  (j + 11 < len(l) and slice(l, j, j + 12) == tb("pull request") and (j == 0 or not wordb(l[j - 1])) and prtail(l, j + 12))
+pullref(l:Seq[N], j:N) : B =
+  j + 5 < len(l) and slice(l, j, j + 4) == tb("pull") and (j == 0 or not wordb(l[j - 1])) and l[j + 4] == 47 and digb(l[j + 5])
+hashref(l:Seq[N], j:N) : B =
+  hi = (j + 39 < len(l) ? true -> j + 39 | false -> len(l) - 1);
+  ns = [k | k <- j..hi, not hexb(l[k])];
+  e = len(ns) > 0 ? true -> ns[0] | false -> hi + 1;
+  tok = slice(l, j, e);
+  hexb(l[j]) and (j == 0 or not wordb(l[j - 1])) and e - j >= 7 and (e >= len(l) or not wordb(l[e])) and
+  len([x | x <- tok, digb(x)]) > 0 and len([x | x <- tok, x >= 97]) > 0
+namescommit(d:Seq[N]) : B =
+  l = lowerbs(d);
+  len(l) > 0 and (len([j | j <- 0..len(l) - 1, prref(l, j)]) > 0 or len([j | j <- 0..len(l) - 1, pullref(l, j)]) > 0 or
+                  len([j | j <- 0..len(l) - 1, hashref(l, j)]) > 0)
+accepts(d:Seq[N]) : B =
+  hits = (len(d) >= 9 ? true -> [j | j <- 0..len(d) - 9, slice(d, j, j + 9) == tb(" accepted")] | false -> ([] : Seq[N]));
+  len(hits) > 0 and (hits[0] + 9 == len(d) or d[hits[0] + 9] == 58 or d[hits[0] + 9] == 32 or d[hits[0] + 9] == 40)
 handled(s:Seq[c.Field]) : B =
   st = c.get(s, "state");
   st == tb("rejected") or st == tb("superseded") or st == tb("withdrawn") or
-    (st == tb("accepted") and (len(c.getall(s, "item")) > 0 or len([d | d <- c.getall(s, "decision"), within(d, tb("(already done: "))]) > 0))
+    (st == tb("accepted") and (len(c.getall(s, "item")) > 0 or len(c.get(s, "done")) > 0 or
+      len([d | d <- c.getall(s, "decision"), within(d, tb("(already done: ")) or (accepts(d) and namescommit(d))]) > 0))
 dashsug(s:Seq[c.Field]) : Seq[N] =
   id = c.get(s, "id");
   el("li", "suggestion", el("details", "suggestion-detail", el("summary", "suggestion-summary",
@@ -1219,7 +1256,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
-  "  reply S- --text=    decide S- --state= [--note=]    history [--last=N]    dashboard (HTML)\n"
+  "  reply S- --text=    decide S- --state= [--note=] [--done=WHERE]    history [--last=N]    dashboard (HTML)\n"
 
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
