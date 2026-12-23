@@ -1,0 +1,45 @@
+# Independent verification for Project Euler 78 in AXIOM.
+# The solver stays pentagonal (Euler's pentagonal number theorem); the oracle is a coin-change DP:
+# p(n) counts ways to make n from coins 1..n. For each coin k a fresh row is built with grow, so
+# each row is appended in place and entry j reads prev[j] and the new row's own entry j - k.
+# Values are taken mod d, like the solver, so comparisons and divisibility stay small.
+t => axiom.test#fffa9012b3381fdb >Out
+
+# ----- solver (kept from solver.axc) -----
+e78isqrt(n:N) =
+  until(x -> x * x <= n, x -> (x + n // x) // 2, n, 128)
+
+e78next(d:N, ps:Seq[N]) =
+  n = len(ps);
+  acc = sum([(even(k) ? true -> 0 - a | false -> a)
+           | k <- 1..e78isqrt(2 * n // 3) + 1, g1 <- [k * (3 * k - 1) // 2], g1 <= n,
+             g2 <- [g1 + k],
+             a <- [ps[(n - g1) as N] + (g2 <= n ? true -> ps[(n - g2) as N] | false -> 0)]]);
+  (acc % d) as N
+
+e78table(d:N, n:N) =
+  grow(ps -> len(ps) >= n, ps -> e78next(d, ps), [1 % d] : Seq[N], n)
+
+# ----- independent coin-change oracle -----
+# [1, 0, ..., 0] of length n + 1.
+oracle_start(d:N, n:N) =
+  grow(xs -> len(xs) > n, xs -> 0, [1 % d], n + 1)
+
+# Next row for coin k: new[j] = prev[j] + new[j - k] (j >= k), new[j] = prev[j] otherwise.
+oracle_row(d:N, prev:Seq[N], k:N, n:N) =
+  grow(row -> len(row) > n,
+       row -> (i = len(row);
+               (prev[i] + (i >= k ? true -> row[(i - k) as N] | false -> 0)) % d),
+       [prev[0]], n + 1)
+
+# [p(0), ..., p(n)] mod d by coin change over coins 1..n.
+oracle_table(d:N, n:N) =
+  fold(oracle_start(d, n), 1..n, (prev, k) -> oracle_row(d, prev, k, n))
+
+main = t.report("euler78", [
+  t.eq_int("p(0)", e78table(1000000, 1)[0], 1),
+  t.eq_int("p(1)", e78table(1000000, 2)[1], 1),
+  t.eq_int("p(5)=7", e78table(1000000, 6)[5], 7),
+  t.eq_ints("table 0..30 matches coin-change oracle", e78table(1000000, 31), oracle_table(1000000, 30)),
+  t.eq_ints("table 0..1999 matches coin-change oracle", e78table(1000000, 2000), oracle_table(1000000, 1999)),
+  t.eq_ints("table 0..2000 matches coin-change oracle", e78table(1000000, 2001), oracle_table(1000000, 2000))])

@@ -48,3 +48,9 @@ The references deliberately use no memo.
   lengths 0 … 3000 entry by entry, the best start for every limit 1 … 300 and 20 larger limits up to
   200,000, edge tables, and the published example. `--full` adds the whole table below 10^6 entry by
   entry and the real question.
+## Native verification (`verify_test.axc`)
+`axiom-test --timeout=60 challenges/euler-14/verify_test.axc` is a separate invocation that compares
+the solver table 0..2000 with an independent plain-walk oracle (no memo) and checks `e14best` against
+it. The oracle fills its table with one `grow` per start. A fold-over-sequences oracle is too slow for
+n=2000 challenge oracles: carrying or rebuilding the growing sequence at each fold step copies it
+each step, so use `grow` per row or a direct per-start walk instead.
