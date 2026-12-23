@@ -1,0 +1,8 @@
+# Both successful arms know an i >= 0, but the true arm's i is a different binding.
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs i >= 0; known: nothing about these names; not ruled out: i = -1
+#exit 1
+probe(take_local:B, i:I) =
+  (take_local ? true -> (i = -i; need i >= 0 !BadIndex; i) | false -> (need i >= 0 !BadIndex; i));
+  [7, 8][i]
+main = >Out enc(Dec, probe(true, -1))

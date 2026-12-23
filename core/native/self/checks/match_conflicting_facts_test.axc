@@ -1,0 +1,8 @@
+# Either sign can reach the continuation; the true arm's fact cannot justify the final index.
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs i >= 0; known: nothing about these names; not ruled out: i = -1
+#exit 1
+probe(i:I) =
+  (i >= 0 ? true -> i | false -> -i);
+  [7, 8][i]
+main = >Out enc(Dec, probe(-1))
