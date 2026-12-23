@@ -479,6 +479,42 @@ cmd_reopen(cfg:Cfg) =
    c.get(i, "state") != tb("deferred") ? true -> refuse([tb("only a deferred item is reopened")]) | false ->
    (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("state_reason")]); record(cfg, tb("reopen"), id, one(cfg, "note")); say(id ++ tb(" is open again"))))
 
+# depend W-.. --on=W-.. [--note=]: a worker records a prerequisite it discovers after the item was
+# made (S-0066), so the item waits (queued) until the prerequisite is verified instead of being
+# offered onto a base that lacks the work; the note travels into history. Refusals keep the records
+# honest: the dependency must name an existing item, never close a waiting cycle (two items would
+# sit queued forever, silently off the launch gate), never point at withdrawn work or repeat itself.
+waitnext(its:Seq[Seq[c.Field]], id:Seq[N]) : Seq[Seq[N]] =
+  [w | i <- its, c.get(i, "id") == id, d <- c.getall(i, "depends"), w <- c.words(d)] ++
+  [c.get(p, "id") | p <- its, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")]
+waitsfor(its:Seq[Seq[c.Field]], todo:Seq[Seq[N]], seen:Seq[Seq[N]], to:Seq[N], left:N) : B =
+  left < 1 ? true -> false | false ->
+  (len(todo) < 1 ? true -> false | false ->
+   (x = todo[0]; rest = slice(todo, 1, len(todo));
+    x == to ? true -> true | false ->
+    (member(seen, x) ? true -> waitsfor(its, rest, seen, to, left - 1) | false ->
+     waitsfor(its, rest ++ [y | y <- waitnext(its, x), not member(seen, y), not member(rest, y)], seen ++ [x], to, left - 1))))
+cmd_depend(cfg:Cfg) =
+  id = id1(cfg);
+  on = one(cfg, "on");
+  okid = startsw(id, tb("W-")) and exists(cfg, id);
+  okon = startsw(on, tb("W-")) and exists(cfg, on);
+  i = okid ? true -> load(cfg, id) | false -> [];
+  st = c.get(i, "state");
+  why = reasons([needby(cfg),
+                 chk(okid, "depend names an existing work item (W-NNNN)"),
+                 chk(okon, "--on= names an existing work item (W-NNNN)"),
+                 chk(not (okid and okon) or id != on, "an item cannot depend on itself"),
+                 chk(okon ? true -> c.get(load(cfg, on), "state") != tb("withdrawn") | false -> true, "--on= names a withdrawn work item; the dependency would never be met"),
+                 chk(not okid or (st != tb("verified") and st != tb("withdrawn")), "this work item is " ++ txt(st) ++ "; a dependency would change nothing"),
+                 chk(not (okid and okon) or not member([w | d <- c.getall(i, "depends"), w <- c.words(d)], on), txt(id) ++ " already depends on " ++ txt(on))]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (its = loadall(cfg, items());
+   waitsfor(its, [on], [], id, len(its) + 2) ? true -> refuse([tb("this dependency closes a cycle: ") ++ id ++ tb(" already waits for ") ++ on ++ tb(" through other dependencies or parts")]) | false ->
+   (save(cfg, c.addf(load(cfg, id), "depends", on));
+    record(cfg, tb("depend"), id, on ++ (len(one(cfg, "note")) > 0 ? true -> tb(" ") ++ one(cfg, "note") | false -> []));
+    say(id ++ tb(" waits for ") ++ on)))
+
 # close O-.. --evidence=: an objective closes only when every one of its items is verified (or withdrawn).
 cmd_close(cfg:Cfg) =
   id = id1(cfg);
@@ -1164,6 +1200,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
   "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
   "  defer W- --reason=   reopen W-   withdraw W-|O- --reason=   close O- --evidence=\n" ++
+  "  depend W- --on=W- [--note=]   record a prerequisite discovered after the item was made; it waits until --on is verified\n" ++
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
@@ -1174,7 +1211,7 @@ dispatch(cfg:Cfg) =
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
-    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
+    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "depend" -> cmd_depend(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
     | "rules" -> cmd_rules(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()

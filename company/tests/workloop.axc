@@ -262,6 +262,17 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   wd = x(cfg, ["withdraw", "W-0003", "--by=claude", "--reason=not needed after all"]);
   g2 = x(cfg, ["next"]);
   ctx = x(cfg, ["context", "W-0001"]);
+  dep = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0001", "--note=needs the shared types"]);
+  depdup = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0001"]);
+  depcyc = x(cfg, ["depend", "W-0001", "--by=claude", "--on=W-0004"]);
+  depbad = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0099"]);
+  depwd = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0003"]);
+  g3 = x(cfg, ["next"]);
+  ov = x(cfg, ["context"]);
+  st4 = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=writer", "--rules=v4"]);
+  s1b = x(cfg, ["start", "W-0001", "--by=claude", "--approach=integrate", "--rules=v4"]);
+  c1b = x(cfg, ["complete", "C-0002", "--by=claude", "--evidence=1: ported", "--reflection=none"]);
+  g4 = x(cfg, ["next"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
    refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -276,7 +287,18 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the part records what it is part of", contains(file(cfg, "records/items/W-0003.txt"), "part_of: W-0001\n")),
    ok("the first part is verified", v1, "W-0002 is verified\n"),
    t.is_true("once the parts are verified or withdrawn the original is ready", contains(g2.out, "eligible: W-0001")),
-   t.is_true("context names the parts", contains(ctx.out, "W-0001"))]
+   t.is_true("context names the parts", contains(ctx.out, "W-0001")),
+   ok("a worker records a dependency it discovers", dep, "W-0004 waits for W-0001\n"),
+   refused("a recorded dependency is not recorded twice", depdup, "W-0004 already depends on W-0001"),
+   refused("a dependency that would close a waiting cycle is refused", depcyc, "this dependency closes a cycle: W-0001 already waits for W-0004 through other dependencies or parts"),
+   refused("a dependency names an existing item", depbad, "--on= names an existing work item (W-NNNN)"),
+   refused("a dependency on a withdrawn item is refused", depwd, "--on= names a withdrawn work item; the dependency would never be met"),
+   t.is_true("the waiting item is visible in context with what it waits for", contains(ov.out, "W-0004 queued") and contains(ov.out, "waits for: W-0001")),
+   t.is_true("a waiting item is not offered to the launch gate", contains(g3.out, "eligible: W-0001") and not contains(g3.out, "eligible: W-0004")),
+   refused("a waiting item cannot start", st4, "the item is queued, not ready, in progress or awaiting verification"),
+   t.is_true("the dependency is recorded in the history", contains(file(cfg, "records/history.txt"), "claude depend W-0004 | W-0001 needs the shared types")),
+   ok("the prerequisite is integrated", c1b, "W-0001 is verified\n"),
+   t.is_true("once the prerequisite is verified the waiting item is eligible", contains(g4.out, "eligible: W-0004"))]
 
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
