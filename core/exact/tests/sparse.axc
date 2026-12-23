@@ -40,6 +40,14 @@ check_mixed_native_sequences() =
   c=sequence_checksum([]);
   a==31 and b==90 and c==0 ? true -> 0 | false -> 1
 
+# Match the named failures, not just an unsuccessful exit. Zero must fail
+# even when a zero factor would otherwise let the function return early.
+check_product_quotient_failures() =
+  zero=rounded_product_quotient(3,1,0) ? v -> false | !Div0 -> true | !_ -> false;
+  zero_factor=rounded_product_quotient(0,1,0) ? v -> false | !Div0 -> true | !_ -> false;
+  negative=rounded_product_quotient(3,1,-2) ? v -> false | !Range -> true | !_ -> false;
+  zero and zero_factor and negative ? true -> 0 | false -> 1
+
 # Independent small direct products and wide intermediate identities.
 check_product_quotient() =
   small=fold(0 as I,-5..5,(bad,a)->fold(bad,-5..5,(err,b)->fold(err,1..7,(fail,d)->(
@@ -54,6 +62,6 @@ check_product_quotient() =
     rounded_product_quotient(9223372036854775806,9223372036854775806,9223372036854775807)==9223372036854775805 and
     rounded_product_quotient(1,9223372036854775807,9223372036854775807)==1 and
     rounded_product_quotient(3,1,2)==2 and rounded_product_quotient(-3,1,2)==-2;
-  small+(wide ? true -> 0 | false -> 1)
+  small+(wide ? true -> 0 | false -> 1)+check_product_quotient_failures()
 
 main = >Out enc(Dec,check_product_quotient()+check_sparse_apply()+check_sparse_solve()+check_sparse_contract()+check_mixed_native_sequences())
