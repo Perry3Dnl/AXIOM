@@ -115,3 +115,75 @@ Parity matched on a two-file smoke test and a separate 24-fixture batch. The
 single invocation over all 367 tracked `.axc` files exited 137 without a tally;
 its cause was not established. The historical full-tree tally in the table
 above is not a fresh result. No lookup was migrated and no check was retired.
+
+### W-0115: SPIR-V writer and shared GPU types
+
+- **Direct consumer:** `core/gpu/spirv.py` (143 lines).
+- **Transitive consumers:** `core/gpu/kernel.py:39` (`import spirv`, using `spirv.Module`,
+  `SC_STORAGE_BUFFER`, `DEC_SET`, `DEC_BINDING` and the `patch_body` OpPhi edit);
+  `core/gpu/test_gpu.py` and `core/gpu/test_native_gpu.py` through `kernel`; `gpu.yml:18-28`
+  (`lavapipe` installs `mesa-vulkan-drivers spirv-tools`, runs `test_gpu.py`) and `gpu.yml:29-39`
+  (`native-arm64` runs `test_native_gpu.py`). Two competing ports existed (`core/gpu/spirv.axc`
+  from C-0398, 11+ checks, and `compiler/modules/axiom/gpu/spirv.axc` from C-0368); S-0056
+  requires deduplicating them first.
+- **Independent oracles and environments:** `spirv-val` and lavapipe on x86-64 Ubuntu
+  (`gpu.yml:24`); lavapipe on native ARM64 (`gpu.yml:35`); the C engine in `test_native_gpu.py`
+  for the kernel modes. The AXIOM checks `core/gpu/spirv_test.axc` (11 checks) and
+  `spirv_range_test.axc` are same-family checks, not an independent oracle.
+- **Separate modes:** SPIR-V writer library (module IDs/words, OpPhi body patching), 64-bit kernel,
+  32-bit-device kernel, overflow-refusal and invalid-kernel modes, and x86-64 lavapipe versus
+  native ARM64 Vulkan hosts.
+- **Pinned consumer paths:** `core/gpu/spirv.py`, `core/gpu/kernel.py:39,778-798`,
+  `core/gpu/test_gpu.py`, `core/gpu/test_native_gpu.py`, `.github/workflows/gpu.yml:18-39`.
+- **Backend prerequisites:** axs SPIR-V words/ids, 64-bit integers and module writer; Vulkan host
+  access (W-0140/W-0141 are blocked); `spirv-val` in the verification environment.
+- **Replacement-parity gate:** identical SPIR-V words/module IDs and kernel behavior as
+  `core/gpu/spirv.py` in every kernel mode, validated by `axcheck`/`axiom-test` and compared under
+  both Vulkan hosts. The existing 11 checks do not by themselves cover `kernel.py`'s OpPhi patch
+  or the 32-bit/overflow modes.
+- **Caller-cutover gate (named checks):** the import `core/gpu/kernel.py:39` needs a check that
+  builds and runs each kernel mode through the new module; `gpu.yml:28,39` (`test_gpu.py`,
+  `test_native_gpu.py`) are the named CI entry points; no-CI entry points include manual
+  `python3 core/gpu/test_gpu.py`, manual `test_native_gpu.py`, and direct `patch_body`/writer use.
+- **Oracle-cutover gate:** keep `spirv-val`, lavapipe and C-engine comparisons until AXIOM checks
+  fail on a wrong module word, wrong ID or wrong kernel result in all four modes and both hosts.
+  S-0022 numeric boundary fixtures (64-bit literal bounds, 32-bit overflow inputs, signed zero and
+  noncanonical scalar text in kernel arguments/bytecode) are required before cutover.
+
+### W-0059: axs native gaps (`bytecode_native` dependents)
+
+- **Direct consumer:** `core/native/arm64/bytecode_native.py`.
+- **Transitive consumers:** `tools/mcp/axiom_mcp.axc:213-220` (`axiom_run` runs
+  `python3 core/native/arm64/bytecode_native.py` first, then axs); `core/native/android/direct.py`
+  in library mode (`--engine` uses it); benchmarks `benchmarks/languages/compare_arm64.py`,
+  `benchmarks/matrix-product/direct_arm64.py`, `benchmarks/nqueens/direct_arm64.py`,
+  `benchmarks/prime-count/direct_benchmark.py`, `benchmarks/segmented-sieve/direct_arm64.py`; CI
+  workflows `aam-quotient.yml`, `direct-arm64.yml`, `eam-algebra.yml`, `eam-convolution.yml`,
+  `eam-residue.yml`, `gpu.yml`.
+- **Independent oracles and environments:** axs and the AXIOM test suite as the replacement check;
+  engine bytecode written by `compiler/axc.py`; native ARM64 execution (qemu-aarch64 locally,
+  `ubuntu-24.04-arm` CI); Windows PE and Android hosts in CI; Unicorn absent offline (S-0047).
+  Native gaps tracked in `core/native/NATIVE_GAPS.md` must be listed before assignment (S-0055).
+- **Separate modes:** direct bytecode execution (`python3 bytecode_native.py`), Android `--engine`
+  library mode, MCP `axiom_run` (bytecode_native first, axs fallback), benchmark driver modes
+  (matrix product, n-queens, prime count, segmented sieve, language comparison), and Windows
+  PE/Android/GPU workflow hosts.
+- **Pinned consumer paths:** `core/native/arm64/bytecode_native.py`,
+  `tools/mcp/axiom_mcp.axc:213-220`, `core/native/android/direct.py`, the five benchmark scripts,
+  and the six workflow files above.
+- **Backend prerequisites:** every axs native gap the affected program needs, MCP JSON/JSON-RPC
+  effects, Android library/`--engine`, benchmark process/timing effects, Windows PE emitter and
+  GPU host support.
+- **Replacement-parity gate:** axs gives the same program results and failures as
+  `bytecode_native.py` for each caller's program set and mode, not only the join tests.
+- **Caller-cutover gate (named checks):** for each caller: the MCP `axiom_run` check with `python3`
+  unavailable (the three MCP requests W-0104 requires), the Android `--engine` library check, one
+  named check per benchmark driver, and each of the six workflow jobs' steps pointed at the
+  axs-based command and passing before removing the Python fallback. No-CI entry points include
+  manual `axiom_run`, manual benchmark runs and manual Android `--engine` builds.
+- **Oracle-cutover gate:** keep `bytecode_native.py` and the `axc.py` bytecode producer until axs
+  and AXIOM tests cover every listed mode and host and fail on a changed result. S-0022 numeric
+  boundary fixtures are required before cutover: bytecode header/field encodings, signed/unsigned
+  widths, immediate bounds, floating-point bit forms, JSON numbers in MCP requests and textual
+  numeric options in benchmark/Android commands, including `-0` and other noncanonical forms, with
+  adapter canonicalization checked in each environment.
