@@ -77,3 +77,41 @@ sh tools/parity/build.sh && tools/parity/build/parity $(git ls-files '*.axc')
 
 `parity` counts each program as same, not checked by axcheck yet (axc.py refuses it for a rule
 axcheck does not have yet) or differ. The second number goes to 0 slice by slice; differ must stay 0.
+
+### W-0057 recovery review (W-0084)
+
+**Recommendation: split; keep W-0057 blocked until both parts are verified.**
+The recorded blocker was three Cursor `request_limit` exits (C-0201, C-0209,
+C-0217), with no result demonstrating an implementation failure. The first
+review, C-0265, stopped on a transient CLI exit. The review pack supplied no
+retained patch or provenance, so there was no prior code change to assess.
+
+1. **Native tool-server lookups.** Move `axiom_modules`, `axiom_interface`, and
+   `axiom_context` (`--at`) to axcheck and keep the MCP response contract.
+   Start with module enumeration and checked interfaces, then add a position
+   probe to the existing checker analysis rather than build a separate scope
+   index. The current `--modules=DIR` only sets a root; it does not list
+   modules. Use the existing module and context tests as migration oracles.
+   Add EXONOMS tests for module ordering, namespace and pinned interface
+   output, missing and ambiguous modules, and context scope, facts and open
+   checks, including partial JSON on rejection and invalid positions. Exercise
+   all three MCP requests after building with `python3` unavailable to the
+   server. This does not require changing parity, bootstrap, or `axiom_run`.
+2. **Replace the live Python parity gate.** Establish a fresh full-tree baseline
+   with the current comparator before retiring it. Use bounded batches if
+   needed and account for every tracked `.axc` path. Resolve discrepancies or
+   keep the comparison in place; a small passing sample is not enough. Carry
+   the corpus coverage forward with an EXONOMS CI check against reviewed
+   expected verdicts and first refusal diagnostics, and keep the existing
+   checker fixture gate. Verify the replacement catches a changed verdict and
+   a changed diagnostic with no Python process after build, then remove the
+   live comparison and record its retirement here. This does not depend on the
+   MCP changes. The separate Python build bootstrap is W-0056.
+
+Review checks on this snapshot: both build scripts succeeded on x86-64 with
+`qemu-aarch64` for execution; the native checker fixture suite passed 148/148.
+The existing Python context tests passed and the module suite passed 108/108.
+Parity matched on a two-file smoke test and a separate 24-fixture batch. The
+single invocation over all 367 tracked `.axc` files exited 137 without a tally;
+its cause was not established. The historical full-tree tally in the table
+above is not a fresh result. No lookup was migrated and no check was retired.
