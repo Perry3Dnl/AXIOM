@@ -2,6 +2,8 @@
 # Run: tools/test/build/axiom-test --axs=/work/tools/build/axs3 compiler/tests/axiom/text_index_test.axc
 t => axiom.test#fffa9012b3381fdb >Out
 
+same_at(a:Text, i:N, b:Text, j:N) = a[i] == b[j]
+
 main = t.report("Text indexing", [
   t.eq_bool("index 0 of abc", "abc"[0] == "a"[0], true),
   t.eq_bool("index 1 of abc", "abc"[1] == "b"[0], true),
@@ -9,4 +11,11 @@ main = t.report("Text indexing", [
   t.eq_bool("index 4 of hello", "hello"[4] == "o"[0], true),
   t.eq_text("slice characters", slice("abcdef", 1, 3), "bc"),
   t.eq_int("fold over text characters", len(fold([] : Seq[Ch], "abc", (s, c) -> s ++ [c])), 3),
-  t.eq_int("comprehension over text characters", len([c | c <- "abc", c == "b"[0]]), 1)])
+  t.eq_int("comprehension over text characters", len([c | c <- "abc", c == "b"[0]]), 1),
+  t.eq_bool("index after a two-byte character", same_at("éA中🙂", 1, "A", 0), true),
+  t.eq_bool("index a four-byte character", same_at("éA中🙂", 3, "🙂", 0), true),
+  t.eq_bool("different characters", same_at("éA中🙂", 2, "🙂", 0), false),
+  t.eq_text("slice across different character widths", slice("éA中🙂", 1, 4), "A中🙂"),
+  t.eq_int("fold visits each character once", fold(0, "é🙂A🙂", (n, ch) -> (ch == "🙂"[0] ? true -> n + 1 | false -> n)), 2),
+  t.eq_text("clamp both endpoints", slice("éA中🙂", -2, 10), "éA中🙂"),
+  t.eq_text("inverted bounds give empty Text", slice("éA中🙂", 3, 1), "")])

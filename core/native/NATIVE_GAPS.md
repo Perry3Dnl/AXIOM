@@ -111,11 +111,13 @@ cases are now correct. Rationals in the Android library mode are rejected at com
 1. **Values passed between functions that the facts cannot type** (about 6): a list or record
    from `main` ("a structured parameter no native caller passes"), list equality, a parameter or
    result that is sometimes a list and sometimes a number.
-2. **More text forms and `split`**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`;
-   `split(t, c)` on Text is still an open gap (W-0146 left it and this slice did not touch it);
-   text bytes are not reclaimed yet. Text indexing, slicing and folding already work on base
-   axs1 (`compiler/tests/axiom/text_index_test.axc`, 7 checks), and `join(xs, sep)` works in
-   the axs prelude (`compiler/tests/axiom/join_test.axc`, 6 checks).
+2. **More text forms**: `enc`/`dec` of `Hex2`, `BoolText` (dec) and `Utf8`;
+   text bytes are not reclaimed yet. `split(t, c)` is closed (see above) and
+   `compiler/tests/axiom/split_test.axc` now passes 11 checks, including the
+   previously golden-output cases; text indexing, slicing and folding work on base
+   axs1 (`compiler/tests/axiom/text_index_test.axc`, 14 checks, ASCII and mixed-width
+   UTF-8), and `join(xs, sep)` works in the axs prelude
+   (`compiler/tests/axiom/join_test.axc`, 12 checks).
 3. **Effects not yet native**: random numbers (`SAMP`, `RND`), files (`FREAD`), JSON, devices,
    mailboxes and the other platform services. Measured 2026-12-22 for the axs path (W-0168):
    `@File` and `>File` are native there; `tools/test/tests/registry_file_test.axc` reads the
@@ -133,3 +135,56 @@ cases are now correct. Rationals in the Android library mode are rejected at com
 
 The x64 emitter (`core/native/x64`) and the Android scalar compiler cover a smaller profile than the
 ARM64 bytecode compiler and are not counted here.
+
+## axs coverage for Python backend retirement (W-0059)
+
+The measurements above are for the older ARM64 bytecode compiler, not `axs`. In particular,
+"closed" for that compiler does not imply that the equivalent program passes on `axs`.
+
+**Join:** `axs` compiles the shared prelude's `join(xs, sep)` fold to native ARM64 or WebAssembly
+without a new opcode. Run `sh tools/test/build.sh`, then
+`tools/test/build/axiom-test compiler/tests/axiom/join_test.axc` (also with `--wasm`). Prefix the
+runner with `qemu-aarch64` on x86-64. The test covers the empty sequence, singleton, empty elements,
+empty and multi-character separators, and Unicode text.
+
+**Text positions:** `compiler/tests/axiom/text_index_test.axc` passes fourteen checks on ARM64
+using `axiom-test` (use `--wasm` for WebAssembly). It checks character-based indexing, slicing with
+clamped and inverted bounds, and folding over mixed-width UTF-8 text. A separate ARM64 probe indexed
+`"é"` at position 1; it exited 1, preserving output before the index and skipping later output.
+Character literal syntax is a separate gap.
+
+**Split:** `axs` compiles the shared prelude's `split(t, c)`: `compiler/tests/axiom/split_test.axc`
+passes eleven checks on ARM64 (empty text, no separator, adjacent and edge separators, a lone
+separator, Unicode parts and separator, part count over a mixed-width text). Character literal
+syntax is still a separate gap, so the test passes `sep[0]`.
+
+Keep W-0059 open. These are proposed child items, not assigned work item IDs. To reproduce a refusal,
+check an AXIOM probe with `axcheck`, then feed its source and output paths to `axs1`. The examples
+below were accepted by the checker; observations are from the ARM64 runner. Where a name appears in
+`conformance/cases.json`, use that case as the starting point for a checked AXIOM regression.
+
+| Child scope | First observation | Exit criteria |
+|---|---|---|
+| Exact integers | `main = >Out enc(Dec, 4611686018427387904)` is rejected as beyond 63 bits; `exact-big-product` compiles but exits 3. | Assert exact arithmetic, comparisons and decimal round-trips on both sides of the tagged range, including results produced at runtime. |
+| Exact rationals | `rational-reduced` is refused at `/` with "not compiled yet". | Assert reductions, signs, mixed operations, comparisons and conversions; include values beyond the tagged range once available. |
+| Failure arms | Matching `!Div0` from a helper that divides by zero is refused with "expected a pattern". | Assert matching across calls, catch-all, propagation without a matching arm, and output order. Verify that realization errors are not caught as semantic failures. |
+| Sort | `sort(x -> x % 3, [5, 3, 4, 6, 1])` is refused at the function value. | Assert the stable order `[3, 6, 4, 1, 5]`, additional key domains and preservation of key calls, failures and effects. |
+| Budgets | The manual's `budget({steps: 32}, () -> until(...))` example is refused at the function value. | Assert limits at and just below exact step/cell costs, nested accounting and effect order on `!Budget`. Audit timed budgets separately from deterministic costs. |
+| Remaining Text profile | `main = >Out enc(BoolText, 'x' == 'x')` is refused with "unexpected character". | Assert character literals and patterns with ASCII and non-ASCII input, including malformed-literal rejection; audit historical codec and Text lifetime gaps independently of `split`. |
+| JSON | `main = >Out enc(Json, "a")` is refused at the codec selector. | Assert scalar escaping, empty Text vs. empty list, nested lists and sorted record fields; cover exact rationals once supported. Track `dec(Json[T], t)` as a separate capability. |
+| Structured values | A helper accepting a sequence and returning it in a record compiled; comparing the extracted sequence to `[1, 2]` returned `true`. | Port or explicitly account for the remaining historical cross-function cases before claiming parity, including mixed result kinds. |
+| Platform effects | Historical interpreter gaps, not a current axs inventory. | Audit each service on the relevant targets. Do not infer JSON, random, device or mailbox support from already-working file operations. |
+
+**Consumer cutover is a separate gate.** `git grep -n 'bytecode_native'` finds direct calls and
+imports as well as docs and comments. `git grep -n -e '--engine' -e 'benchmark_coverage.py'` finds
+indirect entry points. At least these executable paths still need verification after migration:
+
+- MCP `axiom_run` in `tools/mcp/axiom_mcp.axc` invokes the Python backend before trying `axs`;
+  exercise the MCP run path when it uses only the checked replacement.
+- Android `direct.py --engine` imports the backend dynamically; verify the app/library build and
+  platform behavior, not just Linux ELF output. The Android workflows call this entry point.
+- Direct ARM64 coverage, memory reports, GPU checks, EAM workflows and benchmark drivers import the
+  backend or call a test that does. Retarget each live check with equivalent assertions before removal.
+
+Re-run the reference audit and the replacement callers before deleting the backend. A successful
+feature test by itself does not meet the consumer acceptance condition.
