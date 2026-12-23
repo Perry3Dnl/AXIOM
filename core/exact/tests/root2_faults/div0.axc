@@ -1,0 +1,2 @@
+# Compose after core/exact/root2.axc. Division by zero raises !Div0.
+main = >Out enc(Dec, r2_div(1,0))

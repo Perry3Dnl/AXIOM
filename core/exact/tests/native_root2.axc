@@ -1,0 +1,241 @@
+# Compose after core/exact/root2.axc. Zero means all assertions passed.
+# This fixture checks the real core, not a copy of it. Result codes locate
+# comparisons (1), floors (2–4), products (5), rotations (6), binary64 (7), and
+# Euclidean division/modulo/ceil edges and seeds (8, 9).
+
+root2_test_sign(n:I) = n<0 ? true -> -1 | false -> (n>0 ? true -> 1 | false -> 0)
+root2_test_abs(n:I) = n<0 ? true -> -n | false -> n
+
+# Independent inequality certificate: normalize the signed convolution of
+# x*x - 2*y*y in base 2^21 instead of forming and comparing two wide squares.
+# Three digits suffice for each test argument; every coefficient fits int64.
+root2_test_sqdiff(x:I,y:I) = (
+  radix=2097152;
+  x0=x%radix; x1=x//radix%radix; x2=x//radix//radix;
+  y0=y%radix; y1=y//radix%radix; y2=y//radix//radix;
+  s0=x0*x0-2*y0*y0;
+  s1=2*x0*x1-4*y0*y1+s0//radix;
+  s2=x1*x1+2*x0*x2-2*y1*y1-4*y0*y2+s1//radix;
+  s3=2*x1*x2-4*y1*y2+s2//radix;
+  s4=x2*x2-2*y2*y2+s3//radix;
+  s4!=0 ? true -> root2_test_sign(s4) | false ->
+    root2_test_sign(s3%radix+s2%radix+s1%radix+s0%radix))
+
+root2_test_exact_sign(a:I,b:I) = (
+  a==0 ? true -> root2_test_sign(b) | false -> (
+    b==0 or (a>0 and b>0) or (a<0 and b<0) ? true -> root2_test_sign(a) | false ->
+      root2_test_sign(a)*root2_test_sqdiff(root2_test_abs(a),root2_test_abs(b))))
+
+# Square the quoted norm-one Pell pair, then multiply by (1+sqrt(2))
+# to flip the norm. Neither pair has squares that fit in a single int64.
+root2_test_wide_pairs() = (
+  x=131836323; y=93222358;
+  a=x*x+2*y*y; b=2*x*y;
+  c=a+2*b; d=a+b;
+  root2_test_sqdiff(a,b)==1 and root2_test_sqdiff(c,d)==-1 and
+  r2_cmp(a,0,0,b)==1 and r2_cmp(c,0,0,d)==-1 and r2_cmp(0,b,a,0)==-1)
+
+# A floor candidate must be below the value and its successor strictly above.
+# Check the two inequalities; do not repeat the core's digit-by-digit search.
+root2_test_floor_ok(a:I,b:I,d:I,q:I) =
+  root2_test_exact_sign(a-d*q,b)>=0 and root2_test_exact_sign(a-d*(q+1),b)<0
+
+# Reproducible mixed-sign, wide inputs without dependencies on a host RNG.
+root2_test_draw(seed:I) = (1103515245*seed+12345)%2147483648
+root2_test_signs() = fold(0,1..500,(bad,i) -> (
+  u=root2_test_draw(i+126); v=root2_test_draw(u);
+  j=root2_test_draw(v); k=root2_test_draw(j);
+  a=u*2147483648+v-2305843009213693952;
+  b=j*1073741824+k//2-1152921504606846976;
+  r2_sign(a,b)!=root2_test_exact_sign(a,b) ? true -> bad+1 | false -> bad))
+
+root2_test_floors() = fold(0,1..300,(bad,i) -> (
+  u=root2_test_draw(i+4); v=root2_test_draw(u);
+  a=(u-1073741824)*1024+i;
+  b=(v-1073741824)*1024+i;
+  d=root2_test_draw(v)%1048575+1;
+  low=r2_floor(a,b,d); high=r2_ceil(a,b,d);
+  root2_test_floor_ok(a,b,d,low) and root2_test_floor_ok(-a,-b,d,-high) ?
+    true -> bad | false -> bad+1))
+
+root2_test_radical_ok(n:I) = (
+  q=r2_floor_root2(n);
+  q>=0 and root2_test_sqdiff(q,n)<=0 and root2_test_sqdiff(q+1,n)>0)
+
+root2_test_turns() = fold(0,1..50,(bad,i) -> (
+  u=root2_test_draw(i+8); v=root2_test_draw(u); j=root2_test_draw(v);
+  a=u%2000-1000; b=v%2000-1000; c=j%2000-1000; d=root2_test_draw(j)%2000-1000;
+  missed=fold(0,0..7,(sum_bad,turn) -> (
+    p=w_rot(a,b,c,d,turn,0); q=w_rot(a,b,c,d,turn,1);
+    r=w_rot(a,b,c,d,turn,2); s=w_rot(a,b,c,d,turn,3);
+    # Multiplication by w sends (p,q,r,s) to (-s,p,q,r), since w^4=-1.
+    w_rot(a,b,c,d,turn+1,0)==-s and w_rot(a,b,c,d,turn+1,1)==p and
+    w_rot(a,b,c,d,turn+1,2)==q and w_rot(a,b,c,d,turn+1,3)==r and
+    root2_test_floor_ok(2*p,q-s,2,w_x(p,q,r,s)) and
+    root2_test_floor_ok(2*r,q+s,2,w_y(p,q,r,s)) ? true -> sum_bad | false -> sum_bad+1));
+  w_rot(a,b,c,d,0,0)==a and w_rot(a,b,c,d,0,1)==b and
+  w_rot(a,b,c,d,0,2)==c and w_rot(a,b,c,d,0,3)==d and
+  w_rot(a,b,c,d,8,0)==a and w_rot(a,b,c,d,8,1)==b and
+  w_rot(a,b,c,d,8,2)==c and w_rot(a,b,c,d,8,3)==d ? true -> bad+missed | false -> bad+missed+1))
+
+# Legacy float rotation comparison: w_x and w_y of the 45-degree turns must be
+# within 1 of floor(float rotation). AXIOM has no floats, so approximate
+# sqrt2/2 by 707107/1000000 (error < 3e-7, total coordinate error < 1e-3,
+# which bounds floor difference by 1) and use the exact same seeded points.
+root2_test_cos_n(k:I) = k ? 0 -> 1000000 | 1 -> 707107 | 2 -> 0 | 3 -> 0-707107 | 4 -> 0-1000000 | 5 -> 0-707107 | 6 -> 0 | 7 -> 707107 | _ -> 1000000
+root2_test_sin_n(k:I) = k ? 0 -> 0 | 1 -> 707107 | 2 -> 1000000 | 3 -> 707107 | 4 -> 0 | 5 -> 0-707107 | 6 -> 0-1000000 | 7 -> 0-707107 | _ -> 0
+
+root2_test_rot_float_bounds() = fold(0,1..50,(bad,i) -> (
+  u=root2_test_draw(i+8); v=root2_test_draw(u); j=root2_test_draw(v);
+  a=u%2000-1000; b=v%2000-1000; c=j%2000-1000; d=root2_test_draw(j)%2000-1000;
+  p=707107; q=1000000; qq=q*q;
+  xn=a*q+(b-d)*p; yn=c*q+(b+d)*p;
+  missed=fold(0,0..7,(sum_bad,turn) -> (
+    k=(turn+1)%8;
+    cos_n=root2_test_cos_n(k); sin_n=root2_test_sin_n(k);
+    r=w_rot(a,b,c,d,turn+1,0); s=w_rot(a,b,c,d,turn+1,1);
+    t=w_rot(a,b,c,d,turn+1,2); z=w_rot(a,b,c,d,turn+1,3);
+    fx=(xn*cos_n-yn*sin_n)//qq; fy=(xn*sin_n+yn*cos_n)//qq;
+    root2_test_abs(w_x(r,s,t,z)-fx)<=1 and root2_test_abs(w_y(r,s,t,z)-fy)<=1 ?
+      true -> sum_bad | false -> sum_bad+1));
+  bad+missed))
+
+# Binary64 oracle for the positive Pell inputs only. Represent a rounded
+# value by an integer significand in units of binade/2^52. Allow rounding
+# up to 2^53 without renormalizing; this still represents the exact value.
+root2_test_binade(n:I) =
+  fold(1,1..61,(power,i) -> power<=n//2 ? true -> 2*power | false -> power)
+
+root2_test_round(q:I,r:I,d:I) =
+  q+(2*r>d or (2*r==d and q%2==1) ? true -> 1 | false -> 0)
+
+root2_test_significand(n:I,binade:I) = (
+  unit=4503599627370496;
+  binade<=unit ? true -> n*(unit//binade) | false -> (
+    step=binade//unit;
+    root2_test_round(n//step,n%step,step)))
+
+# Stored sqrt(2) is 0x1.6a09e667f3bcdp+0 = 6369051672525773 / 2^52.
+# Multiply its significand by the already-rounded input with base-2^26
+# limbs. Keep the complete low 52 bits for round-to-nearest, ties-to-even.
+root2_test_binary64_product(sig:I) = (
+  radix=67108864; unit=radix*radix; mantissa=6369051672525773;
+  y0=sig%radix; y1=sig//radix%radix; y2=sig//unit;
+  m0=mantissa%radix; m1=mantissa//radix%radix;
+  p0=y0*m0; p1=y1*m0+y0*m1+p0//radix;
+  tail=(p1%radix)*radix+p0%radix;
+  whole=y0+y1*m1+y2*m0+p1//radix+radix*(y1+y2*m1+radix*y2);
+  whole<2*unit ? true -> root2_test_round(whole,tail,unit) | false ->
+    2*root2_test_round(whole//2,(whole%2)*unit+tail,2*unit))
+
+root2_test_binary64_cmp(x:I,y:I) = (
+  y_binade=root2_test_binade(y); unit=4503599627370496;
+  product=root2_test_binary64_product(root2_test_significand(y,y_binade));
+  # Python compares its int x to the binary64 product without rounding x.
+  y_binade<=unit ? true -> root2_test_sign(x*(unit//y_binade)-product) | false -> (
+    step=y_binade//unit;
+    diff=x//step-product;
+    diff!=0 ? true -> root2_test_sign(diff) | false -> root2_test_sign(x%step)))
+
+root2_test_binary64_boundaries() = (
+  # At 2^54 the spacing is four. Check both tie directions on input.
+  base=18014398509481984; mantissa=4503599627370496;
+  # The product is exactly 4 times the stored sqrt(2) significand.
+  # The adjacent integers must NOT round into equality with it.
+  exact_product=25476206690103092;
+  root2_test_significand(base+2,base)==mantissa and
+  root2_test_significand(base+6,base)==mantissa+2 and
+  root2_test_binary64_cmp(exact_product,base+1)==0 and
+  root2_test_binary64_cmp(exact_product-1,base)==-1 and
+  root2_test_binary64_cmp(exact_product+1,base)==1)
+
+root2_test_pell() = (
+  limit=2305843009213693952;
+  sweep=fold({x:1,y:1,norm:-1,bad:0,wrong:0},1..61,(st,i) -> (
+    st.x>=limit ? true -> st | false -> (
+      exact=root2_test_sqdiff(st.x,st.y);
+      misses=exact!=st.norm or r2_cmp(st.x,0,0,st.y)!=exact;
+      disagrees=root2_test_binary64_cmp(st.x,st.y)!=exact;
+      {x:st.x+2*st.y,y:st.x+st.y,norm:-st.norm,
+       bad:st.bad+(misses ? true -> 1 | false -> 0),
+       wrong:st.wrong+(disagrees ? true -> 1 | false -> 0)})));
+  sweep.x>=limit and sweep.bad==0 and sweep.wrong>5 and
+  root2_test_binary64_boundaries() and
+  root2_test_binary64_cmp(131836323,93222358)==0 and
+  root2_test_sqdiff(131836323,93222358)==1 and r2_cmp(131836323,0,0,93222358)==1)
+
+# Independent Euclidean division oracle: q and r with 0 <= r < |b| and
+# a = b*q + r, found by shift-and-subtract on |a| without using // or %.
+root2_test_ediv_mag(m:I,d:I) = fold({q:0,r:0},0..62,(s,i) -> (
+  bit=band(shr(m,62-i),1);
+  rem=s.r; cut=d-rem;
+  fit=bit==1 ? true -> rem>=cut-1 | false -> rem>=cut;
+  next_rem=fit ? true -> (bit==1 ? true -> rem-cut+1 | false -> rem-cut) |
+    false -> (bit==1 ? true -> rem+rem+1 | false -> rem+rem);
+  {q:fit ? true -> s.q*2+1 | false -> s.q*2, r:next_rem}))
+
+root2_test_ediv(a:I,b:I) = (
+  low=0-9223372036854775807-1;
+  b==low ? true -> (a>=0 ? true -> {q:0,r:a} | false -> {q:1,r:a-low}) | false -> (
+    d=b<0 ? true -> 0-b | false -> b;
+    sb=b<0 ? true -> -1 | false -> 1;
+    d==1 ? true -> {q:sb>0 ? true -> a | false -> 0-a, r:0} | false -> (
+      a>=0 ? true -> (
+        st=root2_test_ediv_mag(a,d);
+        {q:sb>0 ? true -> st.q | false -> 0-st.q, r:st.r}) | false -> (
+        m=0-(a+1);
+        st=root2_test_ediv_mag(m,d);
+        rm1=st.r+1; carry=rm1>=d;
+        r=carry ? true -> rm1-d | false -> rm1;
+        qmag=carry ? true -> st.q+1 | false -> st.q;
+        r==0 ? true -> {q:sb>0 ? true -> 0-qmag | false -> qmag, r:0} |
+          false -> {q:sb>0 ? true -> 0-(qmag+1) | false -> qmag+1, r:d-r}))))
+
+root2_test_ediv_case(a:I,b:I) = (
+  low=0-9223372036854775807-1;
+  b==0 ? true -> 0 | false -> (
+    ov=a==low and b==-1;
+    e=ov ? true -> {q:0,r:0} | false -> root2_test_ediv(a,b);
+    mod_bad=(a%b)!=e.r;
+    div_bad=ov ? true -> 0 | false -> (r2_div(a,b)!=e.q ? true -> 1 | false -> 0);
+    ceil_bad=b>0 ? true ->
+      (r2_ceil(a,0,b)!=(e.q+(e.r>0 ? true -> 1 | false -> 0)) ? true -> 1 | false -> 0)
+      | false -> 0;
+    mod_bad or div_bad!=0 or ceil_bad!=0 ? true -> 1 | false -> 0))
+
+# Legacy edges, by index, without a list so the scalar native profile shares the fixture.
+root2_test_edge(i:I,low:I,high:I) =
+  i ? 0 -> low | 1 -> low+1 | 2 -> 0-high | 3 -> 0-7 | 4 -> -1 | 5 -> 0 | 6 -> 1 | 7 -> 7 | 8 -> high-1 | _ -> high
+
+root2_test_ediv_edges() = (
+  low=0-9223372036854775807-1; high=9223372036854775807;
+  fold(0,0..9,(bad,i) -> (
+    a=root2_test_edge(i,low,high);
+    fold(bad,0..9,(n,j) -> n+root2_test_ediv_case(a,root2_test_edge(j,low,high))))))
+
+root2_test_ediv_seeds() = fold(0,1..300,(bad,i) -> (
+  u=root2_test_draw(i+41); v=root2_test_draw(u);
+  j=root2_test_draw(v); k=root2_test_draw(j);
+  w=root2_test_draw(k); z=root2_test_draw(w);
+  # Seeded 63-bit magnitudes like the legacy oracle: a across [-high, high],
+  # b nonzero across [-high, high] with either sign.
+  amag=(u%2)*4611686018427387904+v*2147483648+j;
+  a=v%2==1 ? true -> 0-amag | false -> amag;
+  bmag=1+((z%2)*4611686018427387904+u*2147483648+w)%9223372036854775807;
+  b=k%2==1 ? true -> 0-bmag | false -> bmag;
+  bad+root2_test_ediv_case(a,b)))
+
+native_test() = (
+  root2_test_signs()!=0 or not root2_test_wide_pairs() or
+    r2_sign(0,0)!=0 or r2_sign(0,-1)!=-1 or r2_sign(1,0)!=1 ? true -> 1 | false -> (
+  root2_test_floors()!=0 ? true -> 2 | false -> (
+  r2_floor(-7,0,3)!=-3 or r2_ceil(-7,0,3)!=-2 or r2_ceil(-6,0,3)!=-2 ? true -> 3 | false -> (
+  fold(0,0..1999,(bad,i) -> root2_test_radical_ok(i) ? true -> bad | false -> bad+1)!=0 or
+    not root2_test_radical_ok(1152921504606846975) or not root2_test_radical_ok(3037000499) or
+    not root2_test_radical_ok(576460752303423488) ? true -> 4 | false -> (
+  r2_mul_a(1,1,1,1)!=3 or r2_mul_b(1,1,1,1)!=2 or r2_norm(3,2)!=1 ? true -> 5 | false -> (
+  root2_test_turns()!=0 or root2_test_rot_float_bounds()!=0 or w_rot(5,0,0,0,2,0)!=0 or w_rot(5,0,0,0,2,1)!=0 or
+    w_rot(5,0,0,0,2,2)!=5 or w_rot(5,0,0,0,2,3)!=0 ? true -> 6 | false -> (
+  root2_test_pell() ? true -> (
+    root2_test_ediv_edges()!=0 ? true -> 8 | false -> (
+      root2_test_ediv_seeds()!=0 ? true -> 9 | false -> 0)) | false -> 7)))))))
