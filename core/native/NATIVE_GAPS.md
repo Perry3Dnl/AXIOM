@@ -98,6 +98,14 @@ cases are now correct. Rationals in the Android library mode are rejected at com
 - A match arm whose value is an effect's (`!F -> >Out "..."`) moves the unit value 0.
 - Try calls are Linux-executable only: the Android library mode rejects them.
 
+## Closed: axs prelude split
+
+- `split(t, c)` is in the axs prelude (`core/native/self/axs.axc`), defined as in
+  `compiler/axc.py` and `axcheck.axc`: cuts from `t[i] == c`, pieces from `slice`.
+  The separator is a codepoint (`","[0]`), and `compiler/tests/axiom/split_test.axc`
+  checks empty input, no separator, consecutive and trailing separators and UTF-8 text
+  with `axiom-test`; `axs3` and `axs4` are byte-identical (the fixed point holds).
+
 ## Remaining gaps, largest first
 
 1. **Values passed between functions that the facts cannot type** (about 6): a list or record
@@ -116,6 +124,9 @@ cases are now correct. Rationals in the Android library mode are rejected at com
    or axs JSON support.
 4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
 5. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
+6. **Character literal syntax**: axs has no character literal (like `,`), so a Ch
+   separator is written as `","[0]` (for example `split(t, ","[0])`).
+
 
 The x64 emitter (`core/native/x64`) and the Android scalar compiler cover a smaller profile than the
 ARM64 bytecode compiler and are not counted here.

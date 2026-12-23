@@ -558,6 +558,9 @@ defs(c) =
 # __readline, __wr, and sum / even of the engine's prelude.
 prelude() = "
 sum(xs) = fold(0, xs, (s, x) -> s + x)
+split(t, c) =
+  cuts = [i | i <- 0..len(t) - 1, t[i] == c];
+  [slice(t, j == 0 ? true -> 0 | false -> cuts[j - 1] + 1, j == len(cuts) ? true -> len(t) | false -> cuts[j]) | j <- 0..len(cuts)]
 even(n) = n % 2 == 0
 rt_u8enc1(c) =
   c < 128 ? true -> [c] | false ->
