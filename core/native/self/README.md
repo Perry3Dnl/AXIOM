@@ -145,3 +145,18 @@ failure in the middle never prints half a line.
 
 Stage 0 to 3 keep the code generator simple on purpose (stack machine, one instruction kind at a time).
 It is correct first; the register allocator and proofs of stage 5 make it fast.
+
+### ARM64 singleton-append regression
+
+The ARM64 emitter transfers the accumulator slot's reference only for the contiguous
+`LOAD s; LOAD i; SEQNEW 1; CAT; STORE s` window with `i != s`. The shared instruction
+list and the WebAssembly emitter are unchanged.
+
+To compare builds, check and compile `compiler/tests/axiom/accumulator_append_test.axc`
+and `accumulator_alias_test.axc` from that same directory with both the baseline and
+candidate `axs` (use `compile-checked.sh`, with a qemu wrapper for `axs` on x86-64).
+Run the executables and compare their output with the `#>` lines. Use `readelf -lW`
+to compare the file sizes of the executable `LOAD` segments, not the ELF file sizes:
+subtract the 512-byte code offset and divide by four to count instruction words.
+The append case loses three words (a four-word retain becomes a one-word slot clear).
+The near miss reads `s` again to compute `len(s)` and must remain byte-identical.

@@ -1018,6 +1018,16 @@ runtime(nf:I, tab:I) =
 # g: {lits: data offset of each instruction's text literal, rec: per instruction the shape (RECNEW) or
 # position (RECSET), fid: per instruction the field id (GET)}.
 plab(l:I) = 100000 + l
+
+# LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
+# Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
+# Other references, including aliases in other slots, still count toward CAT's uniqueness check.
+arm_op(code:Seq[Op], i:N) : Op =
+  o = code[i];
+  o.o == 2 and i + 4 < len(code) ? false -> o | true ->
+  (item = code[i + 1]; singleton = code[i + 2]; cat = code[i + 3]; store = code[i + 4];
+   item.o == 2 and item.a != o.a and singleton.o == 42 and singleton.b == 1 and
+   cat.o == 45 and store.o == 3 and store.a == o.a ? true -> op(34, o.a, 0) | false -> o)
 emit(g, o, i:N) =
   o.o ? 1 -> W(imm64(0, o.a) ++ [lsli(0, 0, 1), push(0)])
       | 2 -> W([ldr(0, 27, 8 * o.a)] ++ retain(0) ++ [push(0)])
@@ -1122,7 +1132,7 @@ layout(c, code, ri) =
 image(c, code, mainlab:N, nlab:N, ri) =
   lay = layout(c, code, ri);
   g = lay.g;
-  its = start(plab(mainlab)) ++ runtime(ri.nf, 0) ++ [it | i <- 0..len(code) - 1, it <- emit(g, code[i], i)];
+  its = start(plab(mainlab)) ++ runtime(ri.nf, 0) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 4095) // 4096 * 4096;
