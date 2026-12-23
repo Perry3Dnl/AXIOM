@@ -1,0 +1,16 @@
+# Tests for the native capability rows of docs/AI_GUIDE.md section 9 that axs runs:
+# Text indexing, slicing and fold, UTF-8 length, list combinators and records.
+# Run: tools/test/build/axiom-test compiler/tests/axiom/native_axs_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+main = t.report("native axs rows", [
+  t.eq_text("Text slice", slice("abcdef", 1, 3), "bc"),
+  t.eq_bool("Text index", "abc"[1] == "bcd"[0], true),
+  t.eq_int("fold over Text", len(fold([] : Seq[Ch], "abc", (s, c) -> s ++ [c])), 3),
+  t.eq_int("UTF-8 length", len("héllo"), 5),
+  t.eq_int("comprehension and sum", sum([x * x | x <- 1..4, even(x)]), 20),
+  t.eq_int("fold over numbers", fold(0, [1, 2, 3], (s, x) -> s + x), 6),
+  t.eq_int("scan length", len(scan(0, [1, 2, 3], (s, x) -> s + x)), 4),
+  t.eq_int("until", until(s -> s > 10, s -> s * 2, 1, 10), 16),
+  t.eq_int("grow length", len(grow(ms -> len(ms) >= 6, ms -> len(ms) + 1, [1], 10)), 6),
+  t.eq_int("record field", {a: 1, b: 2}.b, 2)])
