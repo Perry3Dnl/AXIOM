@@ -31,6 +31,54 @@ Other languages besides Python, for later and listed so nothing is hidden: the C
 Android framework calls Perry allowed for GPS and permissions), and the comparison programs of the
 language benchmark (Rust, Go, …), which are the subject of that benchmark, not toolchain.
 
+## Before assigning a Python-removal item: mandatory inventory and three gates
+
+Every Python-removal item (O-0005) records all six inventory fields below before it is assigned,
+and closes three distinct gates. A missing field, or a cutover step without a named check, sends
+the item back for scoping. A deletion item may not name only the file it would delete.
+
+1. **Direct consumers** — every file that imports, executes, parses or reads the target, with
+   `path:line`.
+2. **Transitive consumers** — every second- and later-hop caller, including generated artifacts,
+   workflow steps, MCP actions, benchmarks and documented commands.
+3. **Independent oracles and their verification environments** — the program or test that decides
+   parity, and the environment where it can run (host, ARM64/qemu, Android emulator/Unicorn,
+   Vulkan/lavapipe, Windows/macOS runner, network); state when the offline worker sandbox lacks it.
+4. **Separate modes** — every distinct way the target runs (CLI, library import, `--engine`, matrix
+   target, `--reference`, receipt aggregation, `--annex`, writer/code-patch paths, ...). Each mode
+   needs its own check.
+5. **Pinned consumer paths** — exact `path:line` for every import and every no-CI entry point
+   (script command, MCP action, workflow step, README command).
+6. **Backend prerequisites** — the native capabilities the replacement needs (axs gaps, registry
+   generation, device/runtime APIs, validators, runners) and their current status.
+
+The gates are distinct and close in order; the last valid result stands until the next gate is
+verified:
+
+1. **Replacement-parity gate.** The AXIOM replacement gives the same results as the Python
+   original on the recorded oracle evidence for every separate mode and every numeric boundary
+   fixture (S-0022 below). Name the check per mode (for example an `axiom-test` file or a CI job)
+   and record its result. Passing this gate does not allow deleting the original.
+2. **Caller-cutover gate.** Every direct and transitive consumer and every no-CI entry point is
+   switched to the replacement, and **every import and every no-CI entry point has a named cutover
+   check** that runs the caller through the new path (a workflow job, an `axiom-test` file, or an
+   exact script command). "Needs a check" is not a cutover check: write the check name next to the
+   `path:line`. No import or Python entry point is deleted until all its caller-cutover checks pass.
+3. **Oracle-cutover gate.** The independent Python oracle is replaced by AXIOM check/fixtures that
+   keep every expected value (a small passing sample is not enough), and every oracle workflow or
+   no-CI oracle command gets a named replacement check. Where the oracle needs an environment the
+   worker lacks (Unicorn/Android, Vulkan, Windows/macOS), record the required environment; the
+   Python oracle stays until the replacement check passes there.
+
+**S-0022 numeric boundary fixtures (required before cutover).** Before any caller cutover, add
+fixtures derived from what the original parser/oracle accepts, not only canonical inputs: signed
+zero (`-0`), unsigned values in noncanonical representations (including high-bit U64 and values
+outside a native adapter's canonical scalar range), and any value the Python origin normalises
+before a native call. The fixtures must cross the adapter boundary (JSON/receipt/CLI arguments,
+machine trace values, SPIR-V word immediates, parsed integers) and fail if the noncanonical form
+reaches the native side; W-0137 (jq 1.7 `-0`) is the recorded example. No oracle-cutover gate
+closes without these fixtures.
+
 ## Order (worst offender first)
 
 Everything a program goes through passes `compiler/axc.py` first: the tool server, the test
@@ -123,3 +171,209 @@ interface metadata is now reproduced in AXIOM at `core/native/device/interface.a
 `core/native/device/interface_test.axc`, but deletion of `interface.py` and `__init__.py` remains
 gated on cutting the Android callers (`core/native/android/device.py`) over to the AXIOM metadata
 and confirming no Python importer remains.
+
+## Audit record: inventory and gates applied (W-0233, 2026-12-23)
+
+Paths and lines were checked against this tree. Each case names the check for every import and
+every no-CI entry point, as the cutover gate requires.
+
+### W-0088 / W-0104: device interface and the self-hosting test oracle
+
+- **Direct consumers:** `core/native/android/device.py:18` (`import interface as ax`), the only
+  direct import of `core/native/device/interface.py`.
+- **Transitive consumers:** `core/native/android/direct.py:10` (`import device`), `:49`
+  (`OPTIONAL_ARITY=device.ax.UI_OPTIONAL_ARITY`, the map at `interface.py:48`), used at `:78`,
+  `:577-578`, `:819`; every importer of `android/direct.py` or its wrapper
+  `android/test_direct.py:5-6`: `test_device.py:9-12`, `test_optimize_parity.py:25,30`,
+  `test_place.py:11-12` (via `test_device`), `settling_benchmark.py:12`,
+  `core/native/x64/test_parity.py:22,24`, `core/native/windows/app.py:33,36`,
+  `core/native/self/test_axs.py:283` (`import test_direct as td`, using `td.backend`/`td.Machine`
+  at `:300`, `:302`, `:313`), the six `core/physics/spatial` tests
+  (`test_harddisk2d.py:7`, `test_physical_motion2d.py:6`, `test_physical_scene2d.py:7`,
+  `test_pressure2d.py:7`, `test_scale2d.py:6`, `test_spatial.py:6`),
+  `core/physics/water/test_native.py:24`, `conformance/run_conformance.py:28`,
+  `tools/check/native_adapter.py:10`, `tools/unicorn_run.py:7`,
+  `ui/axui/tests/native_run.py:8`.
+- **Independent oracles and environments:** `core/native/device/interface_test.axc` (parity with
+  `interface.py` and the `compiler/axc_registry.py` `APP_CALLS` `device_*` entries at `:237+`,
+  run by `axiom-test`); `core/native/android/test_direct.py:8-9` imports `unicorn`, which W-0088
+  found missing in the offline sandbox; the Android direct backend runs on ARM64 host/emulator in
+  `ui-android-native.yml:41,55,72`, `android-device.yml:24`, `quantum-app.yml:28`,
+  `gpu-app.yml:26`, and `test_axs.py` in `self-hosting.yml:32`.
+- **Separate modes:** interface/registry parity; Android metadata import and direct lowering;
+  `--engine` Android builds; the self-hosting driver's app trace comparison.
+- **Pinned consumer paths:** imports `device.py:18`, `direct.py:10,49`,
+  `android/test_direct.py:5-6`, `test_device.py:9-12`, `test_optimize_parity.py:25,30`,
+  `test_place.py:11-12`, `settling_benchmark.py:12`, `x64/test_parity.py:22,24`,
+  `windows/app.py:33,36`, the six `physics/spatial` tests, `physics/water/test_native.py:24`,
+  `conformance/run_conformance.py:28`, `tools/check/native_adapter.py:10`,
+  `tools/unicorn_run.py:7`, `ui/axui/tests/native_run.py:8`, `test_axs.py:283`; no-CI entry
+  points `core/native/android/test_device.py` and every listed test script (no workflow step runs
+  them except `x64/test_parity.py` and `physics/water/test_native.py` in their host workflows);
+  no-CI oracle command `axiom-test core/native/device/interface_test.axc`.
+- **Backend prerequisites:** `core/native/device/interface.axc` exists but does not export
+  `UI_OPTIONAL_ARITY` (`grep -rn UI_OPTIONAL_ARITY` finds only `interface.py:48` and
+  `direct.py:49`), so replacement parity is not met; the W-0104 EXONOMS self-hosting driver is
+  not in the tree; Unicorn/Android emulator is needed for live `Machine` traces and absent offline.
+- **Replacement-parity gate: OPEN.** Named check: `axiom-test --timeout=180
+  core/native/device/interface_test.axc` once `interface.axc` exports the same metadata (including
+  `UI_OPTIONAL_ARITY`) and the test covers every `device_*` entry at
+  `compiler/axc_registry.py:237+`.
+- **Caller-cutover gate: OPEN.** Named checks: `device.py:18` -> AXIOM interface module and
+  `python3 core/native/android/direct.py --engine ui/apps/device/device.axc`
+  (`android-device.yml:24`) plus `ui-android-native.yml:41,55,72`; `direct.py:49` arity reads ->
+  `ui-android-native.yml:72` and the `:78/:577/:819` arity requirements; `test_axs.py:283,302` ->
+  the W-0104 driver check at `self-hosting.yml:32` with the reference-input trace comparison;
+  `test_direct.py:5-6`, `test_optimize_parity.py:25,30`, `test_place.py:11-12`,
+  `settling_benchmark.py:12`, `x64/test_parity.py:24`, `windows/app.py:36`, the six
+  `physics/spatial` tests, `physics/water/test_native.py:24`,
+  `conformance/run_conformance.py:28`, `tools/check/native_adapter.py:10`,
+  `tools/unicorn_run.py:7`, `ui/axui/tests/native_run.py:8` -> each gets a named
+  `axiom-test` port driving the AXIOM interface/direct path and a named host job
+  (`linux-arm64` emulator or Unicorn) running it; no-CI `test_device.py` -> a named CI job
+  running it on an ARM64/Unicorn host.
+- **Oracle-cutover gate: OPEN.** Named replacements: `interface_test.axc` replaces `interface.py`
+  as expected-value source; the Unicorn `test_direct.py` oracle stays until W-0104 compares
+  independently obtained traces for lab, device, device-range and optional particles (32 slots,
+  frame and failure status) and rejects injected mismatches.
+- **S-0022 fixtures required before cutover:** signed zero and noncanonical unsigned encodings in
+  device metadata and trace values (screen/device integers, frame/status words) added to
+  `interface_test.axc` and the W-0104 trace check.
+
+### W-0063: conformance runner
+
+- **Direct consumers:** `.github/workflows/platform-conformance.yml:9` (path filter), `:40`
+  (`--native-target`, matrix), `:43` (`--reference`), `:63` (`--native-reports receipts`), `:95`
+  and `:98` (`--android-serial emulator-5554`, optimized and reference); manual-case host
+  workflows `prime-count.yml:21`, `artp-exact-optimization.yml:20`,
+  `relay-portability.yml:62`; `compiler/tests/test_annex.py:85` (`--annex`);
+  `tools/evidence.py:39`; `README.md:119-120`.
+- **Transitive consumers:** the shared results (`platform-results/optimized`,
+  `platform-results/reference`, `receipts`) and the aggregation job "Identical source and complete
+  results" (`platform-conformance.yml:52`) that consumes them; every workflow above uses the
+  runner's exit code.
+- **Independent oracles and environments:** `conformance/cases.json` expected values (56/56 per
+  `conformance/RECOVERY_W0063.md`: 31 success, 20 runtime-failure, 5 compile-error) and
+  `conformance/platform.axc`; environments are the five desktop targets at
+  `platform-conformance.yml:22,24,26,28,30` (linux-x64, linux-arm64, windows-x64, macos-x64,
+  macos-arm64), the Android x86_64 emulator job at `:65,88` (`emulator-5554`), a local host, and
+  the offline sandbox (no network, no emulator, no Windows/macOS runners).
+- **Separate modes:** matrix `--native-target` optimized; `--reference`; `--native-reports`
+  receipt aggregation; `--android-serial`; positional host manual case (`prime-count.yml:21`,
+  `artp-exact-optimization.yml:20`, `relay-portability.yml:62`); `--annex` (`test_annex.py:85`).
+- **Pinned consumer paths:** the workflow steps above, `compiler/tests/test_annex.py:85`,
+  `tools/evidence.py:39`, and the documented no-CI command `README.md:119-120`.
+- **Backend prerequisites:** `conformance/platform.axc` and `cases.json` exist; there is no AXIOM
+  conformance runner in the tree (the directory holds only `platform.axc`, `cases.json`,
+  `run_conformance.py`, README and recovery notes); Windows/macOS/Android runners and the emulator
+  are CI environments unavailable offline.
+- **Replacement-parity gate: OPEN.** Named checks: a new AXIOM runner test in `axiom-test` covering
+  the 56/56 expected results, failure groups, unknown-ID exit 2, single-case selection (`hex2`)
+  and `--annex`; the matrix output must match the recorded expected values for all five targets.
+- **Caller-cutover gate: OPEN.** Named checks: `platform-conformance.yml:40` -> matrix job per
+  target comparing `platform-results/optimized` JSON; `:43` -> same job with `--reference`;
+  `:63` -> the aggregation job at `:52` using `--native-reports`; `:95,:98` -> the Android job at
+  `:65` (`emulator-5554`); `prime-count.yml:21`, `artp-exact-optimization.yml:20`,
+  `relay-portability.yml:62` -> each host manual-case run with the same output;
+  `test_annex.py:85` -> AXIOM test running `--annex`; `tools/evidence.py:39` -> evidence tool
+  test/command emitting AXIOM runner evidence; `README.md:119-120` -> update and run both commands
+  (`--native-target auto`, `--reference`).
+- **Oracle-cutover gate: OPEN.** Named replacements: `cases.json` values plus `platform.axc`
+  become AXIOM fixtures; each oracle workflow is retargeted; the Python oracle stays until the
+  Windows, macOS and Android emulator checks pass there.
+- **S-0022 fixtures required before cutover:** numeric adapter-boundary fixtures in the
+  conformance catalog (quotient/remainder/addition results, receipt JSON integers), signed zero and
+  high-bit U64/noncanonical unsigned encodings, so a native target cannot pass on canonical inputs
+  alone.
+
+### W-0115: GPU SPIR-V writer
+
+- **Direct consumers:** `core/gpu/kernel.py:39` (`import spirv`), writer use at `:778-798`,
+  `:824-825`, `:913-914`, `:938`, and direct word patching of forward `OpPhi` operands at
+  `:841-849`, `:903-904` (`m.code[...] = ...`).
+- **Transitive consumers:** `core/gpu/test_gpu.py:28` (`import kernel`), `core/gpu/vkrun.py:20`
+  (`import kernel`), `core/gpu/host_arm64.py:32` (`import kernel`); `core/gpu/test_native_gpu.py:33`
+  imports `bytecode_native` and reaches `kernel` through `vkrun.py:20`.
+- **Independent oracles and environments:** the C engine (`make -C axiom_adapter axiom-host`,
+  `gpu.yml:26`) and Vulkan lavapipe (`gpu.yml:24` installs `mesa-vulkan-drivers spirv-tools`) as
+  reference, plus `spirv-val`; GPU CI jobs are lavapipe at `gpu.yml:18-28` (`test_gpu.py`) and the
+  native job at `gpu.yml:29-39` (`test_native_gpu.py`). Offline workers have no lavapipe or ARM64
+  GPU.
+- **Separate modes:** module construction (types, constants, decorations, entry interface);
+  loop/fold sites with forward `OpPhi` operand patching; 32-bit and 64-bit integer/unsigned word
+  widths; execution under lavapipe and native ARM64.
+- **Pinned consumer paths:** `kernel.py:39`; `test_gpu.py:28`; `vkrun.py:20`;
+  `host_arm64.py:32`; `test_native_gpu.py:33`; CI steps `gpu.yml:28` and `:39`.
+- **Backend prerequisites:** `core/gpu/spirv.axc` is absent from this tree (`git ls-files
+  '*spirv*'` lists only `core/gpu/spirv.py`; the C-0398 reply's `spirv.axc`, `spirv_test.axc` and
+  `spirv_range_test.axc` are not here), and W-0115 is blocked; the replacement needs
+  `Module`/`Id`/`Word`/`Entry`, opcodes including `SLessThanEqual`, and forward operand patching.
+- **Replacement-parity gate: OPEN.** Named checks: `axiom-test --timeout=180
+  core/gpu/spirv_test.axc` (11 checks including `SLessThanEqual`) and `spirv_range_test.axc` (all
+  192 ranged words in `0x00140000..0x001400bf`), plus word-for-word writer output per mode
+  validated by `spirv-val` (`gpu.yml:24`).
+- **Caller-cutover gate: OPEN.** Named checks: `kernel.py:39` -> AXIOM writer and a named AXIOM
+  kernel-build check emitting every kernel mode, validating with `spirv-val` and running it; the
+  GPU jobs `gpu.yml:28` (lavapipe) and `:39` (native ARM64) for `test_gpu.py:28`, `vkrun.py:20`,
+  `host_arm64.py:32` and `test_native_gpu.py:33`; the `m.code` patches at `kernel.py:846-849,903-904`
+  -> a named OpPhi word-comparison fixture that fails on a wrong forward operand.
+- **Oracle-cutover gate: OPEN.** Named replacements: retarget `gpu.yml:28` and `:39` to the AXIOM
+  check; keep the C engine reference (`axiom_adapter`) and lavapipe comparison until both jobs
+  pass; the Python `test_gpu.py`/`test_native_gpu.py` invocations stay until then.
+- **S-0022 fixtures required before cutover:** word-boundary fixtures for SPIR-V immediates and
+  kernel arguments (signed vs unsigned 32-bit words `0x7fffffff`, `0x80000000`, `0xffffffff`,
+  high-bit U64 parameters, negative constants written as unsigned words) across the
+  Python-to-AXIOM writer boundary.
+
+### W-0059: axs native gaps and `bytecode_native` dependents
+
+- **Direct consumers:** `core/native/arm64/test_bytecode_native.py:25,383,486-501`;
+  `core/native/arm64/benchmark_coverage.py:7,52`; `core/native/arm64/native_memory.py:30`;
+  `core/native/arm64/check_tier.py:56`; `core/native/android/direct.py:894`
+  (`importlib.import_module("bytecode_native")`) and `--engine` at `:1020` (documented at `:3,903`);
+  `core/gpu/test_native_gpu.py:33`; `tools/mcp/axiom_mcp.axc:213,220-223` (spawns `python3
+  .../core/native/arm64/bytecode_native.py`); benchmarks `benchmarks/languages/compare_arm64.py:29,115`,
+  `benchmarks/matrix-product/direct_arm64.py:7,33`,
+  `benchmarks/nqueens/direct_arm64.py:18,51,72`,
+  `benchmarks/prime-count/direct_benchmark.py:57,90,96`,
+  `benchmarks/segmented-sieve/direct_arm64.py:19,37,140,166`.
+- **Transitive consumers:** every Android `--engine` app build and GPU native test importing
+  `direct.py`/`vkrun.py`; six workflows with inline `import bytecode_native`:
+  `aam-quotient.yml:58,82`, `direct-arm64.yml:69`, `eam-algebra.yml:35,55`,
+  `eam-convolution.yml:24,40`, `eam-residue.yml:28,43`, and `gpu.yml` (path filter on
+  `core/native/arm64/bytecode_native.py`, job `:39` running `test_native_gpu.py`).
+- **Independent oracles and environments:** `test_bytecode_native.py:1-30` compares each program's
+  native ARM64 exit status and output with the interpreter (`compiler/axc.py` + `axiom-host`) on
+  ARM64 or `qemu-aarch64`; `axiom-test`/`axs` locally; CI `direct-arm64.yml:69` (`--fuzz 60`)
+  and the four eam/aam/gpu jobs; benchmarks on host/ARM64; offline workers have no network.
+- **Separate modes:** native executable compile (`compile_program`), library/`--engine` mode,
+  MCP compile-and-run action (no CI job), benchmark drivers, CI inline compile, fuzz mode, tier
+  check, memory/arena overrides (`test_bytecode_native.py:486-501`).
+- **Pinned consumer paths:** direct consumers above; no-CI entry points
+  `tools/mcp/axiom_mcp.axc:220` MCP compile action, benchmark drivers without workflow steps,
+  `core/native/arm64/benchmark_coverage.py`, `check_tier.py`; CI entry points
+  `direct-arm64.yml:69`, `aam-quotient.yml:58`, `eam-algebra.yml:35`, `eam-convolution.yml:24`,
+  `eam-residue.yml:28`, `gpu.yml:39`.
+- **Backend prerequisites:** the axs native gaps recorded in `core/native/NATIVE_GAPS.md` (big
+  integers/rationals, failure-pattern arms, `sort`, `budget`, `enc(Json)`, text indexing,
+  split/join) and the missing `compile_program`/library-mode and memory-report parity; none of the
+  axs gaps named for W-0059 are closed in this tree.
+- **Replacement-parity gate: OPEN.** Named checks: `axiom-test --timeout=180
+  core/native/arm64/native_axs_test.axc` plus the targeted/fuzz native-vs-interpreter rule at
+  `test_bytecode_native.py:1-30` ported to AXIOM, and one named parity check per mode.
+- **Caller-cutover gate: OPEN.** Named checks: `direct.py:894,1020` -> `android-device.yml:24`,
+  `ui-android-native.yml:41,55,72`, `quantum-app.yml:28`, `gpu-app.yml:26` through axs;
+  `test_native_gpu.py:33` -> `gpu.yml:39`; `check_tier.py:56`, `benchmark_coverage.py:52`,
+  `native_memory.py:30` -> `direct-arm64.yml:69` plus an AXIOM memory-report check;
+  `axiom_mcp.axc:220` no-CI entry -> the MCP tool test (`ai-tools.yml`) running the axs backend;
+  each benchmark driver -> its named benchmark workflow or explicit command; inline CI imports
+  `aam-quotient.yml:58,82`, `eam-algebra.yml:35,55`, `eam-convolution.yml:24,40`,
+  `eam-residue.yml:28,43` -> replace each inline script with the axs CLI command in the same job.
+- **Oracle-cutover gate: OPEN.** Named replacements: the interpreter comparison in
+  `test_bytecode_native.py` becomes AXIOM fixture outputs recorded from the interpreter; every CI
+  step above is retargeted; the Python interpreter oracle stays until the axs parity checks pass
+  on ARM64/qemu and in each workflow.
+- **S-0022 fixtures required before cutover:** boundary fixtures for parsed integers and values
+  crossing the native CLI/JSON adapter: signed zero, high-bit U64 and noncanonical unsigned
+  representations, plus the `NATIVE_GAPS.md` numeric gaps; add them to the AXIOM native test and
+  each caller check before any consumer cutover.
