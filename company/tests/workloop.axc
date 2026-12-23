@@ -308,6 +308,32 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("the owner sets priority", pr, "W-0004 priority high\n"),
    t.is_true("a high-priority item starts right after a due update", contains(gp.out, "eligible: W-0005\neligible: W-0004\n"))]
 
+# The dashboard scoreboard: one bar per model family, counting the distinct items that family
+# started and the subset finished (by a completed contribution or a verified item).
+scorescenario(cfg:Cfg) : Seq[t.Check] =
+  sb = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  so = x(cfg, ["objective", "--by=owner", "--title=Scoreboard", "--outcome=bars per model family"]);
+  sw1 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Finished work", "--intent=x", "--accept=y", "--cost=5"]);
+  sw2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Open work", "--intent=x", "--accept=y", "--cost=5"]);
+  sc1 = at(cfg, "2026-12-21T10:01Z", ["start", "W-0001", "--by=worker-openai-1", "--approach=a", "--rules=v4"]);
+  sd1 = at(cfg, "2026-12-21T10:02Z", ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: done", "--reflection=no suggestion"]);
+  sc2 = at(cfg, "2026-12-21T10:03Z", ["start", "W-0002", "--by=worker-openai-2", "--approach=b", "--rules=v4"]);
+  sk2 = at(cfg, "2026-12-21T10:04Z", ["checkpoint", "C-0002", "--by=worker-openai-2", "--note=part", "--progress=yes"]);
+  sc3 = at(cfg, "2026-12-21T10:05Z", ["start", "W-0002", "--by=worker-claude-1", "--approach=c", "--rules=v4"]);
+  sk3 = at(cfg, "2026-12-21T10:06Z", ["checkpoint", "C-0003", "--by=worker-claude-1", "--note=part"]);
+  sdb = at(cfg, "2026-12-21T10:07Z", ["dashboard"]);
+  [ok("scoreboard: budget", sb, "budget_left: 500\n"), ok("scoreboard: objective", so, "O-0001\n"),
+   ok("scoreboard: first item", sw1, "W-0001\n"), ok("scoreboard: second item", sw2, "W-0002\n"),
+   ok("scoreboard: openai starts", sc1, "C-0001\n"), ok("scoreboard: openai completes", sd1, "W-0001 is verified\n"),
+   ok("scoreboard: openai starts again", sc2, "C-0002\n"),
+   ok("scoreboard: openai checkpoints", sk2, "checkpointed; W-0002 is open for the next worker\n"),
+   ok("scoreboard: claude starts", sc3, "C-0003\n"),
+   ok("scoreboard: claude checkpoints", sk3, "checkpointed; W-0002 is open for the next worker\n"),
+   t.is_true("dashboard shows a bar per model family with started and finished counts from contributions",
+     sdb.exit == 0 and
+     contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">openai</span><div class=\"score-bar\" style=\"width:100%\"><span class=\"score-fill\" style=\"width:50%\"></span></div><span class=\"score-count\">1 finished of 2 started</span></div>") and
+     contains(sdb.out, "<div class=\"score-row\"><span class=\"score-name\">claude</span><div class=\"score-bar\" style=\"width:50%\"><span class=\"score-fill\" style=\"width:0%\"></span></div><span class=\"score-count\">0 finished of 1 started</span></div>"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -333,6 +359,11 @@ main =
   jcopy = sh(["cp", "-r", "--", jcfg.src, jcfg.root]);
   jwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", jcfg.root]);
   need jclean.exit == 0 and jcopy.exit == 0 and jwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg))
+  scfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-score"};
+  sclean = sh(["rm", "-rf", "--", scfg.root]);
+  scopy = sh(["cp", "-r", "--", scfg.src, scfg.root]);
+  swr = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", scfg.root]);
+  need sclean.exit == 0 and scopy.exit == 0 and swr.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ scorescenario(scfg))
 
 
