@@ -295,7 +295,7 @@ callop(c, f:N, k:N) : Op =
   (pr.o > 0 and pr.n == k ? true -> op(60, pr.o, k) | false -> op(20, f, k))
 isloop(c, p:N) =
   isname(c, p) and issym(c, p + 1, 40) and
-  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter"))
+  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter") or w == bytes("sort"))
 
 primary(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -398,7 +398,8 @@ loop(d:N, c, sc, p:N, l:N) : R =
   w = word(c, p);
   w == bytes("fold") or w == bytes("scan") ? true -> foldscan(d - 1, c, sc, p, l, w == bytes("scan")) | false ->
   (w == bytes("until") or w == bytes("grow") ? true -> untilgrow(d - 1, c, sc, p, l, w == bytes("grow")) | false ->
-   scatter_(d - 1, c, sc, p, l))
+   (w == bytes("sort") ? true -> sort_(d - 1, c, sc, p, l) | false ->
+    scatter_(d - 1, c, sc, p, l)))
 # fold(s0, src, (a, x) -> body) and scan: slots [A (scan only)], S, H1, H2, X.
 foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
   need d >= 1 !Bound;
@@ -441,6 +442,25 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
           pb.code ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++ step ++
           [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 3, 0),
            op(19, l + 2, 0), op(34, s, 0)])))))))
+# sort(key, src): slots XS/HI, KEYS, I, X (the lambda's parameter), IT (range items). The keys are
+# built by the inlined lambda and the stable ordering runs in the prelude's rt_sortby (CALLRT 12).
+sort_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  ph = p + 1; b0 = len(sc);
+  f = lam(c, p + 2);
+  f.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
+  (b = lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[0], ph], f.b, l);
+   issym(c, b.p, 44) ? false -> badr(c, b, 26) | true ->
+   (src = source(d - 1, c, sc, b.p + 1, b.l);
+    issym(c, src.r.p, 41) ? false -> badr(c, src.r, 7) | true ->
+    (ks = b0 + 1; x = b0 + 3; it = b0 + 4;
+     ak = [op(34, ks, 0)] ++ b.code ++ [op(47, 0, 0), op(3, ks, 0)];
+     bd = (src.rng ? true -> ak ++ [op(34, it, 0), op(2, x, 0), op(47, 0, 0), op(3, it, 0)] | false -> ak);
+     init = (src.rng ? true -> [op(42, 0, 0), op(3, ks, 0), op(42, 0, 0), op(3, it, 0)] | false -> [op(42, 0, 0), op(3, ks, 0)]);
+     st = (src.rng ? true -> [op(3, b0, 0), op(3, x, 0)] | false -> [op(3, b0, 0)]);
+     lp = (src.rng ? true -> rangeloop(x, b0, src.r.l, bd) | false -> seqloop(b0, b0 + 2, x, src.r.l, bd));
+     cl = (src.rng ? true -> [op(34, ks, 0), op(34, it, 0), op(61, 12, 2)] | false -> [op(34, ks, 0), op(34, b0, 0), op(61, 12, 2)]);
+     res(src.r.p + 1, src.r.l + 3, src.r.code ++ init ++ st ++ lp ++ cl))))
 # scatter(t0, src, (t, x) -> g, (v, x) -> f): slots T, H1, H2, X, IS, J, II, V.
 scatter_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -610,6 +630,12 @@ rt_bless(a, b, i) = i >= len(a) ? true -> i < len(b) | false -> (i >= len(b) ? t
 rt_mstep(xs, ys, s) = s.j >= len(ys) or (s.i < len(xs) and rt_bless(xs[s.i], ys[s.j], 0)) ? true -> {i: s.i + 1, j: s.j, out: s.out ++ [xs[s.i]]} | false -> {i: s.i, j: s.j + 1, out: s.out ++ [ys[s.j]]}
 rt_merge(xs, ys) = until(s -> s.i >= len(xs) and s.j >= len(ys), s -> rt_mstep(xs, ys, s), {i: 0, j: 0, out: slice(xs, 0, 0)}, len(xs) + len(ys) + 1).out
 rt_msort(xs) = len(xs) <= 1 ? true -> xs | false -> (h = len(xs) // 2; rt_merge(rt_msort(slice(xs, 0, h)), rt_msort(slice(xs, h, len(xs)))))
+rt_txtlt(a, b) = (m = len(a) < len(b) ? true -> len(a) | false -> len(b); i = until(j -> j >= len(a) or j >= len(b) or a[j] != b[j], j -> j + 1, 0, m); i >= len(a) ? true -> i < len(b) | false -> (i >= len(b) ? true -> false | false -> a[i] < b[i]))
+rt_keylt(a, b) = __istext(a) ? true -> (__istext(b) ? true -> rt_txtlt(a, b) | false -> false) | false -> (__istext(b) ? true -> false | false -> a < b)
+rt_pstep(la, lb, s) = s.j >= len(lb) or (s.i < len(la) and not rt_keylt(lb[s.j].k, la[s.i].k)) ? true -> {i: s.i + 1, j: s.j, out: s.out ++ [la[s.i]]} | false -> {i: s.i, j: s.j + 1, out: s.out ++ [lb[s.j]]}
+rt_pmerge(la, lb) = until(s -> s.i >= len(la) and s.j >= len(lb), s -> rt_pstep(la, lb, s), {i: 0, j: 0, out: slice(la, 0, 0)}, len(la) + len(lb) + 1).out
+rt_psort(ps) = len(ps) <= 1 ? true -> ps | false -> (h = len(ps) // 2; rt_pmerge(rt_psort(slice(ps, 0, h)), rt_psort(slice(ps, h, len(ps)))))
+rt_sortby(ks, xs) = (ps = [{k: ks[i], v: xs[i]} | i <- 0..len(ks) - 1]; [p.v | p <- rt_psort(ps)])
 rt_dirlist(p) =
   bs = __readfile(rt_path(p), 1);
   ns = [rt_dname(bs, o) | o <- rt_doffs(bs)];
@@ -634,7 +660,7 @@ run_process(path, args, input) =
 "
 rtname(id:I) =
   id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
-     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | _ -> "rt_inline"
+     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | _ -> "rt_inline"
 
 # ============================================================== resolve: calls, records, fields
 # Definitions are found by name hash, then the name itself is compared (a collision is refused).
@@ -1915,7 +1941,7 @@ segwhere(bs:Seq[U8], segs:Seq[Seg], s:N) : Text =
 # ============================================================== errors
 message(m:I) =
   m ? 1 -> "unexpected character" | 2 -> "expected an expression"
-    | 3 -> "a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter)" | 4 -> "expected a pattern"
+    | 3 -> "a function value here is not compiled yet (only directly in fold, until, scan, grow, scatter, sort)" | 4 -> "expected a pattern"
     | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
     | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
     | 11 -> "devices compiled: @In.line, @File[path], @Bytes[path], @Dir[path], >Out, >File[path]"
