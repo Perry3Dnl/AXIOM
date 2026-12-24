@@ -158,7 +158,7 @@ been measured. Measured by W-0232 with `axcheck`, `axs1` and `bytecode_native` o
 | Capability | `axs` | legacy `bytecode_native` |
 |---|---|---|
 | integers that fit 64 bits, `len`, `++`, `==` of Text, `enc`/`dec(Dec)`, `enc(BoolText)` | works | works |
-| values beyond 64 bits | stops with exit 3 | stops with exit 3 and a message |
+| values beyond 64 bits | works on Linux ARM64 (exact big integers): [big_integers_test.axc](../compiler/tests/native/big_integers_test.axc); WebAssembly stops with exit 3 | stops with exit 3 and a message |
 | rationals that fit 64 bits | refused: `not compiled yet` | works |
 | functions, recursion, match, `need`, modules (`@In.line`, `>Out`, imports) | works: [structured_test.axc](../compiler/tests/axiom/structured_test.axc) | module imports and calls refused: `calls interpreted function`; `@In.line` and `>Out` alone work |
 | failure arms (`x ? !Neg -> ...`) | works on Linux ARM64: [failure_arms_test.axc](../compiler/tests/native/failure_arms_test.axc); refused for WebAssembly | works |

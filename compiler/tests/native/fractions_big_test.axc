@@ -1,0 +1,6 @@
+f => axiom.fractions#402711c57e1f44f9
+
+# No factors cancel; the exact numerator is beyond 63 bits, so it is a big integer (native ARM64).
+# Before big integers in axs this stopped with exit 3; WebAssembly still does.
+main = >Out enc(Dec, f.multiply(4000000007, 1, 4000000009, 1).num) ++ "\n"
+#> 16000000064000000063
