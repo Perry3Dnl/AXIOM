@@ -20,15 +20,13 @@ jobs:
           chmod +x /tmp/game-verify
       - name: Independent positive and negative verifier fixtures
         run: sh challenges/24-game/test-verifier.sh /tmp/game-verify
-      # Existing solver still uses the transitional engine until its rational
-      # record/collection lowering is migrated. The verifier is machine code.
-      - name: Build the transitional engine
-        run: make -C axiom_adapter axiom-host
-      - name: Compile existing challenge solver
-        run: python3 compiler/axc.py challenges/24-game/solve.axc -o /tmp/game.axiom
-      - name: Execute existing challenge solver
+      - name: Compile the challenge solver natively (exact rationals compile with axs since 12-24)
         run: |
-          timeout 60s ./axiom_adapter/axiom-host /tmp/game.axiom > /tmp/game.out
+          sh core/native/self/compile-checked.sh "$PWD/tools/test/build/axs1" challenges/24-game/solve.axc /tmp/game
+          chmod +x /tmp/game
+      - name: Execute the challenge solver
+        run: |
+          timeout 60s /tmp/game > /tmp/game.out
           cat /tmp/game.out
       - name: Independently verify output with native AXIOM
         run: timeout 10s /tmp/game-verify /tmp/game.out

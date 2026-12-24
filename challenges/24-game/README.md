@@ -17,5 +17,5 @@ sh challenges/24-game/test-verifier.sh /tmp/game-verify
 /tmp/game-verify /path/to/solver-output.txt
 ```
 
-The existing challenge solver's transitional engine execution is not migrated by this
-change. The verifier itself has no interpreter or Python execution dependency.
+Since 12-24 the solver itself is native too: axs compiles its exact rationals (`a / b`), and the
+workflow runs it as an ARM64 executable. Neither the solver nor the verifier needs Python or the C engine.
