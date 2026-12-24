@@ -6,16 +6,18 @@
 #   judge    an open suggestion of a worker: accept, reject, duplicate or for the owner (exco decide)
 #   report   the hourly update for the owner (completes the report item)
 #
-#   advisor run RECORDS SEEN MODEL NAME DOCKER MANAGER GB VIEW   does what is due, at most ten questions:
-#                    the model file MODEL, called NAME; SEEN is a folder that notes what was asked;
-#                    DOCKER and MANAGER the two programs used, GB the memory it may take, VIEW the
+#   advisor run RECORDS SEEN BOX NAME DOCKER MANAGER URL VIEW   does what is due, at most ten questions:
+#                    BOX is the container of the model called NAME, which answers at URL inside it
+#                    and keeps its key as a header line in /service/auth;
+#                    SEEN is a folder that notes what was asked;
+#                    DOCKER and MANAGER the two programs used, VIEW the
 #                    folder of the dashboard, which shows what it is doing
 #   advisor try ... VIEW KIND STEP     asks every STEPth past case of a kind and prints the known
 #                    outcome beside the answer; changes no record
 #   advisor print ... VIEW KIND STEP   prints those questions
 #
-# A thing is asked again only when it changed. The model runs in a container (llama.cpp) without
-# network or permissions, started only when there is a question and removed afterwards. Installed by
+# A thing is asked again only when it changed. The model runs all the time in a container (llama.cpp),
+# which also serves the company's workers. Installed by
 # the website repository (deploy/local-ai).
 c => exonoms.company#ddc54318ba5b95c0
 Rec = Seq[c.Field]
@@ -174,7 +176,7 @@ plain(bs:Seq[N]) : Seq[N] = c.oneline([(b < 32 ? true -> 32 | false -> b) | b <-
 
 # ============================================================== the server
 P = {exit:I, out:Text, err:Text}
-Cfg = {records:Text, seen:Text, model:Text, name:Text, docker:Text, manager:Text, room:N, view:Text, trial:B}
+Cfg = {records:Text, seen:Text, box:Text, name:Text, docker:Text, manager:Text, url:Text, view:Text, trial:B}
 docker(cfg:Cfg, args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc = run_process(cfg.docker, args, input)
 
 # ============================================================== what the dashboard shows
@@ -200,14 +202,6 @@ begin(cfg:Cfg, item:Seq[N], about:Seq[N], phase:Text) = (now = clock(); show(cfg
 idle(cfg:Cfg, about:Seq[N]) = begin(cfg, [], about, "waiting for blocked tasks")
 
 # ============================================================== the model and the company
-box() = "exonoms-local-ai"
-image() = "ghcr.io/ggml-org/llama.cpp@sha256:3a87932df524f11b75b1dcb737d5bed67b60ce36f5cef641e3b22e9ede5da6e0"
-threads() = "6"
-start(cfg:Cfg) : P !Io !Deny !Parse @Proc =
-  docker(cfg, ["run", "-d", "--rm", "--name", box(), "--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=64m", "--cap-drop=ALL",
-    "--security-opt=no-new-privileges", "--user", "65534:65534", "--cpus=" ++ threads(), "--cpu-shares=64", "--memory=" ++ enc(Dec, cfg.room) ++ "g", "--memory-swap=" ++ enc(Dec, cfg.room) ++ "g",
-    "--pids-limit=256", "-v", cfg.model ++ ":/model.gguf:ro", "--entrypoint", "/usr/bin/timeout", image(), "7200",
-    "/app/llama-server", "-m", "/model.gguf", "-t", threads(), "-c", "16000", "-np", "1", "--host", "127.0.0.1", "--port", "8080"], "")
 b64c(v:N) : N = v < 26 ? true -> 65 + v | false -> (v < 52 ? true -> 71 + v | false -> (v < 62 ? true -> v - 4 | false -> (v == 62 ? true -> 43 | false -> 47))) as N
 b64(bs:Seq[N]) : Seq[N] =
   [x | g <- 0..(len(bs) + 2) // 3 - 1, x <- b64g(at(bs, 3 * g), at(bs, 3 * g + 1), at(bs, 3 * g + 2), len(bs) - 3 * g)]
@@ -222,11 +216,11 @@ tell(cfg:Cfg, t:Todo, args:Seq[Seq[N]]) =
   r = exco(cfg, args);
   >Out txt(t.key) ++ ": " ++ r.out ++ r.err;
   r.exit == 0 or contains(tb(r.out ++ r.err), tb("refused:")) ? true -> save(cfg, t) | false -> >Out ""
-count(cfg:Cfg, args:Seq[Text]) : B !Io !Deny !Parse @Proc = docker(cfg, ["exec", box(), "/usr/bin/grep", "-q", "-F"] ++ args ++ ["/tmp/answer"], "").exit == 0
+count(cfg:Cfg, args:Seq[Text]) : B !Io !Deny !Parse @Proc = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-q", "-F"] ++ args ++ ["/tmp/answer"], "").exit == 0
 # One look at the answer while it is being made: reading until the first thought, then thinking, then writing.
 Look = {n:N, done:B, s:Show}
 look(cfg:Cfg, l:Look) : Look !Io !Deny !Parse !Range @Proc @File >File =
-  w = docker(cfg, ["exec", box(), "/usr/bin/sleep", "4"], "");
+  w = docker(cfg, ["exec", cfg.box, "/usr/bin/sleep", "4"], "");
   done = w.exit != 0 or count(cfg, ["-e", "[DONE]", "-e", "\"error\":"]);
   phase = (l.s.phase == "writing" or count(cfg, ["-e", "\"content\":\""]) ? true -> "writing" | false ->
           (l.s.phase == "thinking" or count(cfg, ["-e", "\"reasoning_content\":\""]) ? true -> "thinking" | false -> "reading"));
@@ -236,11 +230,11 @@ look(cfg:Cfg, l:Look) : Look !Io !Deny !Parse !Range @Proc @File >File =
 Answer = {full:B, text:Seq[N], s:Show}
 ask(cfg:Cfg, t:Todo) : Answer !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File =
   s = begin(cfg, t.id, t.title, "reading");
-  a = docker(cfg, ["exec", box(), "/usr/bin/rm", "-f", "/tmp/answer"], "");
-  b = docker(cfg, ["exec", "-i", box(), "/usr/bin/tee", "/tmp/question"], txt(t.q));
-  d = docker(cfg, ["exec", "-d", box(), "/usr/bin/curl", "-sSN", "-m", "1000", "-H", "Content-Type: application/json", "-o", "/tmp/answer", "-d", "@/tmp/question", "http://127.0.0.1:8080/v1/chat/completions"], "");
+  a = docker(cfg, ["exec", cfg.box, "/usr/bin/rm", "-f", "/tmp/answer"], "");
+  b = docker(cfg, ["exec", "-i", cfg.box, "/usr/bin/tee", "/tmp/question"], txt(t.q));
+  d = docker(cfg, ["exec", "-d", cfg.box, "/usr/bin/curl", "-ksSN", "-m", "1000", "-H", "Content-Type: application/json", "-H", "@/service/auth", "-o", "/tmp/answer", "-d", "@/tmp/question", cfg.url ++ "/v1/chat/completions"], "");
   l = until(l -> l.done or l.n >= 250, l -> look(cfg, l), {n: 0, done: b.exit != 0 or d.exit != 0, s: s}, 260);
-  r = docker(cfg, ["exec", box(), "/usr/bin/grep", "-F", "\"content\":\"", "/tmp/answer"], "");
+  r = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-F", "\"content\":\"", "/tmp/answer"], "");
   {full: count(cfg, ["[DONE]"]), text: [x | l <- c.cut(tb(r.out), 10), x <- value(l, "content")], s: l.s}
 opt(name:Text, v:Seq[N]) : Seq[Seq[N]] = len(v) > 0 ? true -> [tb("--" ++ name ++ "=") ++ v] | false -> []
 # Asks and does what the answer says, through exco, which holds the limits. Returns what was said, for the dashboard.
@@ -273,11 +267,6 @@ deliver(cfg:Cfg, t:Todo, text:Seq[N]) =
   ks = [w | w <- c.words(tb(r.out)), startsw(w, tb("C-"))];
   r.exit != 0 or len(ks) < 1 ? true -> (>Out txt(t.key) ++ ": " ++ r.out ++ r.err; save(cfg, t)) | false ->
   tell(cfg, t, [tb("complete"), ks[0], tb("--evidence=1:") ++ text, tb("--reflection=no suggestion"), tb("--spent=0")])
-proc(name:Text) : Seq[N] !Io !Deny !Parse @Proc = tb(run_process("/usr/bin/cat", ["/proc/" ++ name], "").out)
-meminfo() =
-  ls = [l | l <- c.cut(proc("meminfo"), 10), contains(l, tb("MemAvailable:"))];
-  len(ls) < 1 ? true -> 0 | false -> c.digits(ls[0]) // 1000000
-load1() = c.digits(c.cut(proc("loadavg"), 46)[0])
 most() : N = 10
 read(cfg:Cfg) : All !Io !Deny !Parse @File = {items: load(cfg.records ++ "/items"), cons: load(cfg.records ++ "/contributions"), objs: load(cfg.records ++ "/objectives"), sugs: load(cfg.records ++ "/suggestions")}
 events(cfg:Cfg) = last8([l | l <- c.cut([b | b <- @Bytes[cfg.records ++ "/history.txt"]], 10), len(l) > 0], 900)
@@ -298,18 +287,10 @@ past(cfg:Cfg, a:All, kind:Text, step:N) : Seq[Todo] =
        (kind == "judge" ? true -> [judge(a, s) | s <- a.sugs, len(c.getall(s, "decision")) > 0] | false ->
         [report(a, i, events(cfg)) | i <- a.items, c.get(i, "report") == tb("yes"), c.get(i, "id") == tb("W-0055")]);
   [ts[i] | i <- 0..len(ts) - 1, i % step == 0]
-ready(cfg:Cfg, n:N) : B =
-  meminfo() < cfg.room or load1() >= 11 ? true -> (>Out "the server is busy, later\n"; z = begin(cfg, [], tb("Questions waiting: ") ++ c.num(n), "waiting for a quieter server"); false) | false ->
-  (z = begin(cfg, [], tb("Questions waiting: ") ++ c.num(n), "preparing");
-   old = docker(cfg, ["rm", "-f", box()], "");
-   s = start(cfg);
-   r = docker(cfg, ["exec", box(), "/usr/bin/curl", "-sf", "--retry", "100", "--retry-delay", "2", "--retry-all-errors", "http://127.0.0.1:8080/health"], "");
-   w = r.exit == 0 ? true -> >Out "" | false -> >Out "the model did not start: " ++ s.err ++ r.err ++ "\n";
-   r.exit == 0)
+ready(cfg:Cfg) : B = docker(cfg, ["exec", cfg.box, "/usr/bin/curl", "-skf", cfg.url ++ "/health"], "").exit == 0
 round(cfg:Cfg, asks:Seq[Todo], n:N) =
-  not ready(cfg, len(asks)) ? true -> >Out "" | false ->
+  not ready(cfg) ? true -> (>Out "the model is not running, later\n"; z = begin(cfg, [], tb("Questions waiting: ") ++ c.num(len(asks)), "waiting for a quieter server"); >Out "") | false ->
   (said = fold([], [asks[k] | k <- 0..len(asks) - 1, k < n], (o, t) -> answer(cfg, t));
-   gone = docker(cfg, ["rm", "-f", box()], "");
    y = idle(cfg, tb("Last: ") ++ said);
    >Out "done\n")
 run(cfg:Cfg) =
@@ -333,7 +314,7 @@ calm(cfg:Cfg) =
 main =
   args = program_args();
   need len(args) >= 9 !Usage;
-  cfg = {records: args[1], seen: args[2], model: args[3], name: args[4], docker: args[5], manager: args[6], room: c.digits(tb(args[7])), view: args[8], trial: args[0] != "run"};
+  cfg = {records: args[1], seen: args[2], box: args[3], name: args[4], docker: args[5], manager: args[6], url: args[7], view: args[8], trial: args[0] != "run"};
   args[0] == "run" ? true -> run(cfg) | false ->
   (need len(args) == 11 and c.digits(tb(args[10])) > 0 !Usage;
    ts = past(cfg, read(cfg), args[9], c.digits(tb(args[10])));
