@@ -1,0 +1,34 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# Exact integers beyond 63 bits on native ARM64: a value that leaves the tagged range becomes a big
+# integer (the arithmetic is the prelude's rt_bigop, in EXONOMS), and a result back in range is an
+# ordinary integer again. Each check is against values computed another way (powers by repeated
+# multiplication against shifts, factorials against products, division against multiplication).
+
+pw(b:I, e:N) : I = fold(1, 1..e, (a, i) -> a * b)
+fact(n:N) : N = fold(1, 1..n, (a, i) -> a * i)
+dec10(n:N) : Text = enc(Dec, n)
+nums() : Seq[N] = [(pw(3, 39) + i * 1000003 + pw(7, i % 23)) as N | i <- 0..40]
+# floor division and modulo checked by a = q*b + r with 0 <= r < |b| (sign of b)
+divok(a:I, b:I) : B = (q = a // b; r = a % b; q * b + r == a and (b > 0 ? true -> r >= 0 and r < b | false -> r <= 0 and r > b))
+
+main =
+  m = 4611686018427387903;
+  xs = nums();
+  t.report("big integers", [
+    t.eq_texts("the edge of the tagged range", [enc(Dec, m), enc(Dec, m + 1), enc(Dec, 0 - m - 1), enc(Dec, 0 - m - 2), enc(Dec, (m + 1) - 1)],
+               ["4611686018427387903", "4611686018427387904", "-4611686018427387904", "-4611686018427387905", "4611686018427387903"]),
+    t.eq_texts("literals beyond 63 bits", [enc(Dec, 123456789012345678901234567890), enc(Dec, -98765432109876543210), enc(Dec, 4611686018427387904 - 1)],
+               ["123456789012345678901234567890", "-98765432109876543210", "4611686018427387903"]),
+    t.eq_texts("powers and factorials", [enc(Dec, pw(2, 100)), enc(Dec, pw(0 - 3, 41)), dec10(fact(25)), dec10(fact(30) // fact(28))],
+               ["1267650600228229401496703205376", "-36472996377170786403", "15511210043330985984000000", "870"]),
+    t.is_true("shl and shr agree with powers", len([k | k <- 0..130, shl(1, k) != pw(2, k) or shr(pw(2, k) * 3, k) != 3]) == 0),
+    t.is_true("negative shr rounds down", shr(0 - pw(2, 90) - 1, 90) == 0 - 2 and shr(0 - pw(2, 90), 90) == 0 - 1),
+    t.is_true("comparisons across signs and sizes", pw(2, 70) > pw(2, 69) and 0 - pw(2, 70) < 0 - pw(2, 69) and 0 - pw(2, 80) < 5 and pw(2, 80) > 0 - 5 and pw(2, 66) >= pw(4, 33) and pw(2, 66) <= pw(4, 33)),
+    t.is_true("equality: same value, opposite sign, int vs big", pw(2, 70) == pw(4, 35) and pw(2, 70) != 0 - pw(4, 35) and pw(2, 70) != 7 and [pw(2, 70)] == [pw(8, 70) // pw(4, 70)]),
+    t.is_true("40 products of 64-bit values divide back", len([i | i <- 0..38, (xs[i] * xs[i + 1]) // xs[i + 1] != xs[i] or (xs[i] * xs[i + 1]) % xs[i + 1] != 0]) == 0),
+    t.is_true("floor division and modulo, all sign pairs", len([i | i <- 0..18, s <- [1, 0 - 1], u <- [1, 0 - 1], d <- [xs[i + 20], 7, pw(2, 40) + 3], not divok(s * xs[i] * xs[i + 1] * xs[i + 2], u * d)]) == 0),
+    t.is_true("(a + b)^2 = a^2 + 2ab + b^2", len([i | i <- 0..38, (xs[i] + xs[i + 1]) * (xs[i] + xs[i + 1]) != xs[i] * xs[i] + 2 * xs[i] * xs[i + 1] + xs[i + 1] * xs[i + 1]]) == 0),
+    t.eq_ints("bitlen", [bitlen(pw(2, 99) as N), bitlen((pw(2, 99) - 1) as N), bitlen(m + 1)], [100, 99, 63]),
+    t.eq_ints("results back in range are ordinary integers", [pw(2, 100) - pw(2, 100) + 5, pw(10, 30) % 7, (pw(2, 64) + 9) // pw(2, 62)], [5, 1, 4]),
+    t.eq_text("decimal round trip of a 200-digit value", enc(Dec, dec(Dec, enc(Dec, pw(7, 236)))), enc(Dec, pw(7, 236))),
+    t.is_true("as N on a negative big integer is !Range", (pw(0 - 2, 71) as N ? v -> false | !Range -> true | !_ -> false) and (pw(2, 71) as N ? v -> true | !_ -> false))])

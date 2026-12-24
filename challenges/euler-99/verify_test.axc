@@ -1,0 +1,104 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 99 in AXIOM.
+# The solver compares b^e by log2 intervals that it narrows until they separate. The oracle computes
+# b^e exactly (big integers: exponents up to 60, bases up to 10^6, so up to about 1200 bits) and compares
+# the integers. Pairs come from a fixed linear congruential sequence. Bad input and parsing are checked with failure arms.
+
+# ----- solver (kept from solver.axc) -----
+e99clean(t:Text) = dec(Utf8, [c | c <- enc(Utf8, t), c != 9 and c != 13 and c != 32])
+e99pair(l:Text, i:N) =
+  fs = split(l, ',');
+  need len(fs) == 2 !Parse;
+  {i: i, b: dec(Dec, fs[0]) as N, e: dec(Dec, fs[1]) as N}
+e99pairs(t:Text) =
+  ls = [l | l <- split(e99clean(t), '\n'), len(l) > 0];
+  [e99pair(ls[i], i) | i <- 0..len(ls) - 1]
+e99half(q:N, k:N, up:B) : N = (f = shr(q, k); up and shl(f, k) != q ? true -> f + 1 | false -> f)
+e99frac(x0:N, p:N, up:B) : N =
+  r = fold({x: x0, v: 0}, 1..p, (s, j) ->
+        (q = s.x * s.x; two = q >= shl(1, 2 * p + 1);
+         two ? true -> {x: e99half(q, p + 1, up), v: 2 * s.v + 1} | false -> {x: e99half(q, p, up), v: 2 * s.v}));
+  r.v
+e99log(b:N, p:N) =
+  need b >= 1 !Range;
+  n = bitlen(b);
+  t = shl(b, p + 1);
+  w = shl(n, p) - shl(1, p);
+  {lo: w + e99frac(e99half(t, n, false), p, false), hi: w + e99frac(e99half(t, n, true), p, true) + 1}
+e99iv(x:{i:N, b:N, e:N}, p:N) = (g = e99log(x.b, p); {i: x.i, lo: x.e * g.lo, hi: x.e * g.hi})
+e99ipow(x:N, j:N) : N = fold(1, 1..j, (a, u) -> a * x)
+e99iroot(b:N, j:N) : N =
+  h = shl(1, bitlen(b));
+  s = until(s -> s.hi - s.lo <= 1, s -> (m = (s.lo + s.hi) // 2; e99ipow(m, j) <= b ? true -> {lo: m, hi: s.hi} | false -> {lo: s.lo, hi: m}),
+            {lo: 1, hi: h}, bitlen(b) + 2);
+  s.lo
+e99canon(x:{i:N, b:N, e:N}) =
+  x.b == 1 or x.e == 0 ? true -> {r: 1, k: 0}
+  | false -> fold({r: x.b, k: x.e}, 2..bitlen(x.b), (c, j) -> (r = e99iroot(x.b, j); e99ipow(r, j) == x.b ? true -> {r: r, k: j * x.e} | false -> c))
+e99equal(x:{i:N, b:N, e:N}, y:{i:N, b:N, e:N}) : B = (c = e99canon(x); d = e99canon(y); c.r == d.r and c.k == d.k)
+e99keep(cs:Seq[{i:N, b:N, e:N}], p:N) =
+  need len(cs) >= 1 !Empty;
+  ivs = [e99iv(x, p) | x <- cs];
+  top = fold(ivs[0].lo, ivs, (m, v) -> v.lo > m ? true -> v.lo | false -> m);
+  [cs[j] | j <- 0..len(cs) - 1, ivs[j].hi >= top]
+e99done(cs:Seq[{i:N, b:N, e:N}]) : B = len(cs) <= 1 or (c0 = cs[0]; len([x | x <- cs, not e99equal(c0, x)]) == 0)
+e99best(ps:Seq[{i:N, b:N, e:N}]) : N =
+  s = until(s -> e99done(s.cs) or s.p >= 8192, s -> {p: 2 * s.p, cs: e99keep(s.cs, 2 * s.p)},
+            {p: 32, cs: e99keep(ps, 32)}, 10);
+  need e99done(s.cs) !Precision;
+  s.cs[0].i
+e99file(path:Text) : N = e99best(e99pairs(@File[path])) + 1
+e99cmp(x:{i:N, b:N, e:N}, y:{i:N, b:N, e:N}) : I =
+  e99equal(x, y) ? true -> 0
+  | false -> (s = until(s -> s.c != 0 or s.p >= 8192,
+                        s -> (p = 2 * s.p; a = e99iv(x, p); b = e99iv(y, p); {p: p, c: a.hi < b.lo ? true -> 0 - 1 | false -> (a.lo > b.hi ? true -> 1 | false -> 0)}),
+                        {p: 16, c: 0}, 10);
+              need s.c != 0 !Precision;
+              s.c)
+e99exact(ps:Seq[{i:N, b:N, e:N}]) : N =
+  need len(ps) >= 1 !Empty;
+  vs = [e99ipow(x.b, x.e) | x <- ps];
+  r = fold({i: 0, v: vs[0]}, 0..len(ps) - 1, (m, j) -> vs[j] > m.v ? true -> {i: j, v: vs[j]} | false -> m);
+  r.i
+
+# ----- oracle -----
+P99 = {i:N, b:N, e:N}
+o99lcg(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+o99next(xs:Seq[N], s:N) : N = (k = len(xs); k >= 1 ? true -> o99lcg(xs[k - 1]) | false -> o99lcg(s))
+o99seq(n:N, seed:N) : Seq[N] = grow(xs -> len(xs) >= n, xs -> o99next(xs, seed), [] : Seq[N], n + 1)
+# Exponents 1..60 and bases 1..10^6: the exact powers reach about 1200 bits.
+o99pair(r:N, t:N, i:N) : P99 = {i: i, b: 1 + r % 1000000, e: 1 + t % 60}
+o99list(n:N, seed:N) : Seq[P99] = (rs = o99seq(2 * n, seed); [o99pair(rs[2 * i], rs[2 * i + 1], i) | i <- 0..n - 1])
+o99pow(b:N, e:N) : N = fold(1, 1..e, (a, u) -> a * b)
+o99best(ps:Seq[P99]) : N =
+  vs = [o99pow(p.b, p.e) | p <- ps];
+  fold(0, 0..len(ps) - 1, (m, j) -> vs[j] > vs[m] ? true -> j | false -> m)
+o99sign(p:P99, q:P99) : I = (a = o99pow(p.b, p.e); b = o99pow(q.b, q.e); a < b ? true -> 0 - 1 | false -> (a > b ? true -> 1 | false -> 0))
+# e99log(b, p) = {lo, hi} must hold 2^p log2(b): 2^lo <= b^(2^p) <= 2^hi, exactly (big integers), at most 4 apart.
+logok(b:N, p:N) : B = (g = e99log(b, p); q = o99pow(b, shl(1, p)); shl(1, g.lo as N) <= q and q <= shl(1, g.hi as N) and g.hi - g.lo <= 4)
+# Near ties: 3^f against 2^e from the continued fraction of log2(3) (3^306 and 2^485 differ by about 0.5%), and
+# 5^g against 2^e (log2 5); both orders.
+near() = (ps = [{x: 3, f: 5, e: 8}, {x: 3, f: 12, e: 19}, {x: 3, f: 41, e: 65}, {x: 3, f: 53, e: 84}, {x: 3, f: 306, e: 485}, {x: 3, f: 665, e: 1054},
+                {x: 5, f: 3, e: 7}, {x: 5, f: 28, e: 65}, {x: 5, f: 59, e: 137}, {x: 5, f: 146, e: 339}];
+          [t | p <- ps, t <- [{p: {i: 0, b: p.x, e: p.f}, q: {i: 1, b: 2, e: p.e}}, {p: {i: 0, b: 2, e: p.e}, q: {i: 1, b: p.x, e: p.f}}]])
+lists() = [o99list(1 + k % 40, 99 + 7 * k) | k <- 0..59]
+pairs() = (ps = o99list(400, 4242); [{p: ps[2 * i], q: ps[2 * i + 1]} | i <- 0..199])
+# Values that are equal although written differently, and values one apart.
+ties() = [{p: {i: 0, b: 2, e: 6}, q: {i: 1, b: 4, e: 3}}, {p: {i: 0, b: 8, e: 2}, q: {i: 1, b: 64, e: 1}},
+          {p: {i: 0, b: 1, e: 5}, q: {i: 1, b: 7, e: 0}}, {p: {i: 0, b: 63, e: 2}, q: {i: 1, b: 3970, e: 1}},
+          {p: {i: 0, b: 10, e: 6}, q: {i: 1, b: 1000001, e: 1}}, {p: {i: 0, b: 3, e: 4}, q: {i: 1, b: 9, e: 2}}]
+cr() = dec(Utf8, [(v as U8) | v <- [13]])
+code(t:Text) : I = e99best(e99pairs(t)) ? v -> v | !Parse -> 0 - 1 | !Empty -> 0 - 2 | !Range -> 0 - 3 | !_ -> 0 - 9
+
+main =
+  vt.report("euler99", [
+    vt.eq_ints("best line of 60 lists of 1..40 pairs (exact powers)", [e99best(l) | l <- lists()], [o99best(l) | l <- lists()]),
+    vt.eq_ints("e99exact agrees with the oracle", [e99exact(l) | l <- lists()], [o99best(l) | l <- lists()]),
+    vt.eq_ints("e99cmp on 200 pairs (exact powers)", [e99cmp(t.p, t.q) | t <- pairs()], [o99sign(t.p, t.q) | t <- pairs()]),
+    vt.eq_ints("e99cmp on near ties", [e99cmp(t.p, t.q) | t <- near()], [o99sign(t.p, t.q) | t <- near()]),
+    vt.eq_ints("e99best on near ties", [e99best([t.p, t.q]) | t <- near()], [o99best([t.p, t.q]) | t <- near()]),
+    vt.eq_ints("e99cmp on equal and adjacent values", [e99cmp(t.p, t.q) | t <- ties()], [o99sign(t.p, t.q) | t <- ties()]),
+    vt.is_true("log2 intervals contain the true value (b 1..300, p 1..7)", len([b | b <- 1..300, p <- 1..7, not logok(b, p)]) == 0),
+    vt.eq_ints("e99iroot", [e99iroot(n, j) | n <- [1, 8, 9, 80, 81, 1000000, 999999], j <- [2, 3]], [1, 1, 2, 2, 3, 2, 8, 4, 9, 4, 1000, 100, 999, 99]),
+    vt.eq_ints("parse: LF, CRLF, spaces, blank lines", [code("2,6\n4,3\n3,4\n"), code("2,6" ++ cr() ++ "\n3,5" ++ cr() ++ "\n"), code(" 2 , 6\n\n 9,3 \n"), code("5,1")], [2, 1, 1, 0]),
+    vt.eq_ints("bad input fails", [code("1,2,3\n"), code(""), code("\n\n"), code("0,5\n2,3\n"), code("x,2\n")], [0 - 1, 0 - 2, 0 - 2, 0 - 3, 0 - 1])])
