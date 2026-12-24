@@ -6,7 +6,7 @@ n → n/2 (n even), n → 3n + 1 (n odd). Starting at 13 the chain 13 → 40 →
 has 10 terms. Which start below one million produces the longest chain?
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --full --show` prints it after the full comparison passes.
+The native verification below checks the solver against an independent oracle; it does not print the answer.
 
 ## Method (`solver.axc`)
 
@@ -37,18 +37,10 @@ It is sound because a lambda only sees immutable bindings, the same ones a and b
 A range bound to a name first, or a named definition passed instead of a lambda, gets no facts (unchanged).
 Tests: `compiler/tests/test_rangefacts.py` (17 checks). Euler 72's solver no longer has the `need`.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references deliberately use no memo.
-
-- `oracle.chain`: walks each start all the way to 1 in Python.
-- `oracle.table_c`: the same plain walk for every start in C (compiled at test time), with an overflow
-  guard: about 10^8 steps for 10^6 starts.
-- `verify.py` compiles `solver.axc` with a generated `main`, runs it on the C engine and compares chain
-  lengths 0 … 3000 entry by entry, the best start for every limit 1 … 300 and 20 larger limits up to
-  200,000, edge tables, and the published example. `--full` adds the whole table below 10^6 entry by
-  entry and the real question.
-## Native verification (`verify_test.axc`)
+The Python `verify.py` and `oracle.py` were removed on 12-24 (EXONOMS-only rule); CI runs this test
+(workflow challenges.yml).
 `axiom-test --timeout=60 challenges/euler-14/verify_test.axc` is a separate invocation that compares
 the solver table 0..2000 with an independent plain-walk oracle (no memo) and checks `e14best` against
 it. The oracle fills its table with one `grow` per start. A fold-over-sequences oracle is too slow for

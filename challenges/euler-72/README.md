@@ -6,7 +6,7 @@ A reduced proper fraction is n/d with 0 < n < d and gcd(n, d) = 1. For d ≤ 8 t
 How many are there for d ≤ 1,000,000?
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --full --show` prints it after the full comparison passes.
+The native verification below checks the solver against an independent oracle; it does not print the answer.
 
 ## Method (`solver.axc`)
 
@@ -51,14 +51,10 @@ and Möbius sieves, any "for each item, update these slots" loop. Tests: `compil
 (order of writes, writes visible to later `g`, `!Oob`, the caller's table unchanged, `g` returning the
 table itself, failure propagation, budgets, 10^6 in linear time, checker errors).
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references deliberately do not use a totient sieve.
-
-- `oracle.farey`: walks the Farey sequence F_n term by term and counts the terms between 0 and 1.
-- `oracle.by_gcd`: φ(d) by counting numerators with `math.gcd`.
-- `oracle.pairs`: coprime pairs a < b ≤ n by the recursion P(n) = n(n−1)/2 − Σ_{g≥2} P(⌊n/g⌋)
-  (every pair with gcd g is g times a coprime pair), with no per-number function at all.
-- `verify.py` compiles `solver.axc` with a generated `main`, runs it on the C engine and compares
-  φ(0..2000) entry by entry, the count for every limit 0 … 300, edge tables, and the count at 20 limits
-  up to 200,000. `--full` adds d ≤ 10^6 and φ at large points.
+The oracle counts by definition: φ(d) is the number of 1 ≤ a ≤ d with gcd(a, d) = 1 (Euclid), with no
+sieve and no product formula. `axiom-test challenges/euler-72/verify_test.axc` compares φ(0 … 2000) entry
+by entry, the count for every limit 0 … 300 and at 1000, 1999 and 2000, the edge tables, and the
+published example (21 for d ≤ 8). CI runs it (workflow challenges.yml). The Python `verify.py` and
+`oracle.py` were removed on 12-24 (EXONOMS-only rule).
