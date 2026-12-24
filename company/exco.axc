@@ -175,12 +175,12 @@ capchk(cfg:Cfg) = chk(numopt(cfg, "cost", 1) <= itemcap(control(cfg)), "--cost= 
 costof(i:Seq[c.Field]) : N = v = c.get(i, "cost"); len(v) < 1 ? true -> 1 | false -> c.digits(v)
 reserveof(cfg:Cfg, i:Seq[c.Field]) : N = r = one(cfg, "reserve"); len(r) > 0 and alldigits(r) and c.digits(r) >= 1 and c.digits(r) <= costof(i) ? true -> c.digits(r) | false -> costof(i)
 # The model behind an identity: worker-openai-1797... is openai, gpt (GitHub Actions) is openai too,
-# claude and worker-claude-... are claude. Prefer another model; a distinct active verification session may also check.
+# so is worker-codex-... (Codex runs an OpenAI model), claude and worker-claude-... are claude. Prefer another model; a distinct active verification session may also check.
 family(who:Seq[N]) : Seq[N] =
   w = startsw(who, tb("worker-")) ? true -> slice(who, 7, len(who)) | false -> who;
   ds = [j | j <- 0..len(w) - 1, w[j] == 45];
   f = len(ds) < 1 ? true -> w | false -> slice(w, 0, ds[0]);
-  f == tb("gpt") ? true -> tb("openai") | false -> f
+  f == tb("gpt") or f == tb("codex") ? true -> tb("openai") | false -> f
 # Worker sessions on an item that ended without a result (checkpointed or stale) since it was last
 # unblocked, leaving out sessions the provider refused and interrupted sessions. A session counts as
 # a real no-progress attempt (S-0057) only when it reported --progress=no, saved an artifact, or
@@ -1582,13 +1582,14 @@ providername(k:Seq[c.Field]) : Seq[N] =
   who = c.get(k, "by");
   m = modelname(k);
   startsw(who, tb("worker-claude-")) or startsw(m, tb("Claude")) ? true -> tb("Claude") | false ->
+  (startsw(who, tb("worker-codex-")) ? true -> tb("Codex") | false ->
   (startsw(who, tb("worker-openai-")) or startsw(m, tb("OpenAI")) ? true -> tb("OpenAI") | false ->
-   (startsw(who, tb("worker-cursor-")) or startsw(m, tb("Cursor")) ? true -> tb("Cursor") | false -> tb("Other")))
+   (startsw(who, tb("worker-cursor-")) or startsw(m, tb("Cursor")) ? true -> tb("Cursor") | false -> tb("Other"))))
 modelactivity(st:St) : Seq[N] =
   ks = active(st);
   models = unique([modelname(k) | k <- ks]);
   el("section", "panel", el("h2", "", ht("Active workers by provider")) ++
-    el("div", "grid provider-counts", [x | p <- [tb("Claude"), tb("OpenAI"), tb("Cursor"), tb("Other")], x <- metric(txt(p), c.num(len([k | k <- ks, providername(k) == p])), tb("Active contributions"))]) ++
+    el("div", "grid provider-counts", [x | p <- [tb("Claude"), tb("OpenAI"), tb("Codex"), tb("Cursor"), tb("Other")], x <- metric(txt(p), c.num(len([k | k <- ks, providername(k) == p])), tb("Active contributions"))]) ++
     el("h3", "", ht("Active models")) ++
     (len(models) == 0 ? true -> el("p", "muted", ht("No models currently have a registered active contribution.")) | false ->
       el("div", "model-list", [x | m <- models, x <- el("div", "model-count", el("span", "", esc(m)) ++ el("strong", "", c.num(len([k | k <- ks, modelname(k) == m]))))])))

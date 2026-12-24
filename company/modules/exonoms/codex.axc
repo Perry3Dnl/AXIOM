@@ -1,0 +1,68 @@
+# exonoms.codex: the rules of a Codex worker session that need no program, clock or file: what its
+# requests cost, when it must wrap up or stop, and what an error from OpenAI means for the company.
+# The program company/codex.axc runs the session (Perry, 2026-12-24).
+#
+# Prices: gpt-6.2-sol, standard tier, https://developers.openai.com/api/docs/pricing (read
+# 2026-12-24), in nanodollars per token: cached input 100, output 10000. New input is counted at
+# 2500, the price of writing it to the 30-minute cache, and input reported as written to the cache
+# at 5000, the 12-hour price: the bill can be lower than the company counts, never higher.
+# The program keeps the context far below 272000 tokens, where higher prices start.
+export Use = {input:N, cached:N, written:N, output:N}
+
+tb(t:Text) = enc(Utf8, t)
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+contains(bs:Seq[N], p:Seq[N]) = len([i | i <- 0..len(bs) - 1, at(bs, i) == at(p, 0), len([1 | k <- 0..len(p) - 1, at(bs, i + k) == at(p, k)]) == len(p)]) > 0
+cut(bs:Seq[N], c:N) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == c];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+digits(bs:Seq[N]) : N = fold(0, [c - 48 | c <- bs, c >= 48, c <= 57], (a, d) -> a * 10 + (d as N))
+
+# ============================================================== what the requests used
+# One line per answered request, as Codex records it:
+#   "usage":{"input_tokens":1000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":100,...}
+start() = tb("\"usage\":{")
+field(parts:Seq[Seq[N]], key:Text) : N =
+  k = tb("\"" ++ key ++ "\":");
+  vs = [digits(p) | p <- parts, startsw(p, k)];
+  len(vs) < 1 ? true -> 0 | false -> vs[0]
+use(l:Seq[N]) : Use =
+  ps = cut(slice(l, len(start()), len(l)), 44);
+  {input: field(ps, "input_tokens"), cached: field(ps, "cached_input_tokens"), written: field(ps, "cache_write_input_tokens"), output: field(ps, "output_tokens")}
+export uses(bs:Seq[N]) : Seq[Use] = [use(l) | l <- cut(bs, 10), startsw(l, start())]
+less(a:N, b:N) : N = a > b ? true -> a - b | false -> 0
+export nanos(u:Use) : N = less(u.input, u.cached) * 2500 + u.cached * 100 + u.written * 2500 + u.output * 10000
+export total(us:Seq[Use]) : N = fold(0, us, (a, u) -> a + nanos(u))
+export tokens(us:Seq[Use]) : N = fold(0, us, (a, u) -> a + u.input + u.output)
+export cents(n:N) : N = (n + 9999999) // 10000000
+
+# ============================================================== when to stop
+# Codex has no spending limit of its own and reports a request only when it is answered. So the
+# session ends while there is still room for one request twice as dear as the last one.
+export spent(cap:N, us:Seq[Use]) : B =
+  len(us) < 1 ? true -> false | false -> total(us) + 2 * nanos(us[len(us) - 1]) > cap * 10000000
+# Owner decision 6: a session wraps up at its usual length; here also at 70% of its money.
+export wrapdue(cap:N, us:Seq[Use], seconds:N, limit:N) : B =
+  len(us) > 0 and (seconds >= limit or total(us) * 10 >= cap * 70000000)
+# After the wrap-up message a session has 8 more requests.
+export extra() : N = 8
+
+# ============================================================== what an error means
+low(bs:Seq[N]) : Seq[N] = [(b >= 65 and b <= 90 ? true -> b + 32 | false -> b) | b <- bs]
+any(t:Seq[N], words:Seq[Text]) : B = len([1 | w <- words, contains(t, tb(w))]) > 0
+# The company's word for an error text of Codex or OpenAI: credits, rate_limit, authentication,
+# configuration or transient (worth another try soon).
+export issue(bs:Seq[N]) : Text =
+  t = low(bs);
+  any(t, ["insufficient_quota", "quota exceeded", "current quota", "billing_hard_limit", "billing details"]) ? true -> "credits" | false ->
+  (any(t, ["rate limit", "rate_limit", "429 too many"]) ? true -> "rate_limit" | false ->
+   (any(t, ["401 unauthorized", "403 forbidden", "invalid_api_key", "incorrect api key"]) ? true -> "authentication" | false ->
+    (any(t, ["model does not exist", "does not have access to model", "model_not_found", "not supported", "invalid_request_error", "400 bad request", "404 not found"]) ? true -> "configuration" | false -> "transient")))
+# The answer to one small request, "BODY\nHTTP-CODE": ok, or what is wrong.
+export answer(bs:Seq[N]) : Text =
+  ls = cut(bs, 10);
+  code = len(ls) < 1 ? true -> 0 | false -> digits(ls[len(ls) - 1]);
+  code == 200 ? true -> "ok" | false ->
+  (code == 401 or code == 403 ? true -> "authentication" | false -> (code == 0 or code >= 500 ? true -> "transient" | false -> issue(bs)))

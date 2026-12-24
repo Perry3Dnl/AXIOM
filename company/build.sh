@@ -19,6 +19,7 @@ build() { # source, output, module roots...
 build "$root/company/exco.axc" "$out/exco" "$root/company/modules" "$root/compiler/modules"
 build "$root/company/tests/workloop.axc" "$out/workloop" "$root/compiler/modules"
 build "$root/company/advisor.axc" "$out/advisor" "$root/company/modules" "$root/compiler/modules"
+build "$root/company/codex.axc" "$out/codex" "$root/company/modules" "$root/compiler/modules"
 [ "${1:-}" = "--no-test" ] && exit 0
 $run "$root/tools/test/build/axiom-test" --root="$root" --path="$root/company/modules" "$root/company/tests"
 scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT

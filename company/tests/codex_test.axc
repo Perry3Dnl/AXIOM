@@ -1,0 +1,39 @@
+# exonoms.codex: what a Codex session costs, when it stops, and what an error means.
+# The usage lines and error texts were written by codex-cli 0.180.0 (2026-12-24).
+t => axiom.test#fffa9012b3381fdb >Out
+x => exonoms.codex#36e9e7ff173d0e24
+
+tb(s:Text) = enc(Utf8, s)
+two() = x.uses(tb("\"usage\":{\"input_tokens\":1000,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":100,\"reasoning_output_tokens\":10,\"total_tokens\":1100}\n\"usage\":{\"input_tokens\":2000,\"cached_input_tokens\":1000,\"cache_write_input_tokens\":400,\"output_tokens\":50,\"reasoning_output_tokens\":0,\"total_tokens\":2050}\n"))
+one(input:N, cached:N, output:N) : Seq[x.Use] = [{input: input, cached: cached, written: 0, output: output}]
+
+main = t.report("exonoms.codex", [
+  t.eq_int("two answered requests", len(x.uses(tb("noise\n")) ++ two()), 2),
+  t.eq_int("no usage yet", len(x.uses([])), 0),
+  t.eq_int("a cut last line keeps what it holds", x.uses(tb("\"usage\":{\"input_tokens\":1000,\"cach"))[0].input, 1000),
+  t.eq_int("tokens are input and output", x.tokens(two()), 3150),
+  # 1000 x 2500 + 100 x 10000, then 1000 x 2500 + 1000 x 100 + 400 x 2500 + 50 x 10000.
+  t.eq_int("price of both requests", x.total(two()), 7600000),
+  t.eq_int("a started cent counts", x.cents(7600000), 1),
+  t.eq_int("exactly two cents", x.cents(20000000), 2),
+  t.eq_int("nothing used costs nothing", x.cents(0), 0),
+  t.eq_int("more cached than sent is no negative price", x.total(one(10, 20, 0)), 2000),
+  # 100000 new tokens cost 25 cents; twice that must still fit.
+  t.is_false("room for a request twice as dear", x.spent(75, one(100000, 0, 0))),
+  t.is_true("no room for it", x.spent(74, one(100000, 0, 0))),
+  t.is_false("the first request always starts", x.spent(1, [])),
+  t.is_false("no wrap-up before the first answer", x.wrapdue(40, [], 9999, 600)),
+  t.is_true("wrap-up at the usual length", x.wrapdue(400, one(1, 0, 0), 600, 600)),
+  t.is_true("wrap-up at 70% of the money", x.wrapdue(100, one(280000, 0, 0), 1, 600)),
+  t.is_false("no wrap-up below it", x.wrapdue(100, one(279999, 0, 0), 1, 600)),
+  t.eq_text("no credit", x.issue(tb("{\"type\":\"error\",\"message\":\"Quota exceeded. Check your plan and billing details.\"}")), "credits"),
+  t.eq_text("rate limit", x.issue(tb("exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits.")), "rate_limit"),
+  t.eq_text("refused key", x.issue(tb("unexpected status 401 Unauthorized: Incorrect API key provided: held.")), "authentication"),
+  t.eq_text("unknown model", x.issue(tb("The model does not exist")), "configuration"),
+  t.eq_text("busy server", x.issue(tb("currently experiencing high demand, which may cause temporary errors.")), "transient"),
+  t.eq_text("an accepted request", x.answer(tb("{\"output\":[]}\n200")), "ok"),
+  t.eq_text("a request without credit", x.answer(tb("{\"error\":{\"message\":\"You exceeded your current quota\",\"code\":\"insufficient_quota\"}}\n429")), "credits"),
+  t.eq_text("a request over the rate limit", x.answer(tb("{\"error\":{\"message\":\"Rate limit reached\",\"code\":\"rate_limit_exceeded\"}}\n429")), "rate_limit"),
+  t.eq_text("a refused key", x.answer(tb("{\"error\":{\"code\":\"invalid_api_key\"}}\n401")), "authentication"),
+  t.eq_text("no answer at all", x.answer(tb("\n000")), "transient"),
+  t.eq_text("a server error", x.answer(tb("oops\n503")), "transient")])

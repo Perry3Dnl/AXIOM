@@ -379,6 +379,8 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   other = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted"]);
   k = x(cfg, ["start", "W-0001", "--by=worker-openai-2", "--approach=upkeep", "--rules=v4"]);
   own = x(cfg, ["decide", "S-0001", "--by=worker-openai-2", "--state=accepted"]);
+  scx = x(cfg, ["suggest", "--by=worker-codex-1", "--title=From codex", "--problem=p", "--approach=a"]);
+  owncx = x(cfg, ["decide", "S-0004", "--by=worker-openai-2", "--state=accepted"]);
   exp = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=approved_for_experiment"]);
   bare = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=rejected"]);
   acc = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted", "--cost=20"]);
@@ -406,6 +408,7 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
    ok("judge: upkeep task", up, "W-0001\n"), ok("judge: long task", big, "W-0002\n"),
    refused("a worker outside the upkeep task does not judge", other, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    refused("the upkeep worker does not judge its own family's suggestion", own, "a worker does not judge a suggestion from its own model family"),
+   refused("Codex counts as OpenAI's model family", owncx, "a worker does not judge a suggestion from its own model family"),
    refused("an experiment stays the owner's", exp, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
    refused("declining needs a reason", bare, "declining needs --note= (a reason the author can answer)"),
    ok("the upkeep worker accepts with a linked task", acc, "S-0002 is accepted, work item W-0003\n"),
