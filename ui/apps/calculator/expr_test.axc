@@ -1,0 +1,87 @@
+t => axiom.test#fffa9012b3381fdb >Out
+
+e => ui.apps.calculator.engine#0017aca41a1e1bfa
+x => ui.apps.calculator.expr#977d06c0f497c38a
+
+# A successful parse: ok, code 0, the exact rational num/den and the formatted display text.
+val(name:Text, r:e.Result, n:I, d:I, txt:Text) : Seq[t.Check] = [
+  t.is_true(name ++ ": ok", r.ok),
+  t.eq_int(name ++ ": code", r.code, x.code_ok()),
+  t.eq_ints(name ++ ": num/den", [r.val.num, r.val.den as I], [n, d]),
+  t.eq_text(name ++ ": display", x.display(r), txt)]
+
+# A failed parse: not ok, the named failure code, and its display text.
+fail(name:Text, r:e.Result, code:N, word:Text) : Seq[t.Check] = [
+  t.is_false(name ++ ": not ok", r.ok),
+  t.eq_int(name ++ ": code", r.code, code),
+  t.eq_text(name ++ ": display", x.display(r), word)]
+
+# Text of n copies of "1", used to build an overlong input.
+ones(rem:N) : Text = rem ? 0 -> "" | m -> "1" ++ ones(m - 1)
+
+# Text of n spaces.
+spaces(rem:N) : Text = rem ? 0 -> "" | m -> " " ++ spaces(m - 1)
+
+# n nested parentheses around 1.
+nest(rem:N) : Text = rem ? 0 -> "1" | m -> "(" ++ nest(m - 1) ++ ")"
+
+expr_checks() : Seq[t.Check] =
+  # ---- precedence and associativity -----------------------------------------------------
+  val("1+2*3", x.parse("1+2*3"), 7, 1, "7")
+  ++ val("(1+2)*3", x.parse("(1+2)*3"), 9, 1, "9")
+  ++ val("10-3-2", x.parse("10-3-2"), 5, 1, "5")
+  ++ val("8/2/2", x.parse("8/2/2"), 2, 1, "2")
+  ++ val("-3+5", x.parse("-3+5"), 2, 1, "2")
+  ++ val("1+2*3-4/2", x.parse("1+2*3-4/2"), 5, 1, "5")
+  ++ val("2*(3+4)*2", x.parse("2*(3+4)*2"), 28, 1, "28")
+  ++ val("100/5/2*4", x.parse("100/5/2*4"), 40, 1, "40")
+  # ---- unary minus, parentheses, decimals, whitespace ----------------------------------
+  ++ val("2*-3", x.parse("2*-3"), 0 - 6, 1, "-6")
+  ++ val("--3", x.parse("--3"), 3, 1, "3")
+  ++ val("-(1+2)", x.parse("-(1+2)"), 0 - 3, 1, "-3")
+  ++ val("1-2*-3", x.parse("1-2*-3"), 7, 1, "7")
+  ++ val("0.1+0.2 exact", x.parse("0.1+0.2"), 3, 10, "0.3")
+  ++ val(".5+.5", x.parse(".5+.5"), 1, 1, "1")
+  ++ val("12.5*2", x.parse("12.5*2"), 25, 1, "25")
+  ++ val("1.5+2.25", x.parse("1.5+2.25"), 15, 4, "3.75")
+  ++ val("spaces ignored", x.parse(" 1 + 2 * 3 "), 7, 1, "7")
+  ++ val("nested parens", x.parse("((1+2)*(3+4))"), 21, 1, "21")
+  ++ val("depth cap 8", x.parse(nest(x.max_depth())), 1, 1, "1")
+  ++ val("length cap", x.parse("1" ++ spaces((x.max_input() - 1) as N)), 1, 1, "1")
+  ++ val("dense 39 chars", x.parse("1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1"), 20, 1, "20")
+  ++ val("dense 40 chars", x.parse(" 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1"), 20, 1, "20")
+  ++ val("dense mul/div", x.parse("2*3*4/6*5/10"), 2, 1, "2")
+  ++ val("one third formats", x.parse("1/3"), 1, 3, "0.333333333")
+  ++ val("0-8", x.parse("0-8"), 0 - 8, 1, "-8")
+  # ---- division by zero and overflow ---------------------------------------------------
+  ++ fail("1/0", x.parse("1/0"), x.code_div0(), "div0")
+  ++ fail("1/(2-2)", x.parse("1/(2-2)"), x.code_div0(), "div0")
+  ++ fail("0/0", x.parse("0/0"), x.code_div0(), "div0")
+  ++ fail("overflow add", x.parse("1000000000+1"), x.code_overflow(), "overflow")
+  ++ fail("overflow literal", x.parse("1000000001"), x.code_overflow(), "overflow")
+  # ---- malformed input, parentheses, trailing operators, limits ------------------------
+  ++ fail("empty", x.parse(""), x.code_invalid(), "invalid expression")
+  ++ fail("just spaces", x.parse("   "), x.code_invalid(), "invalid expression")
+  ++ fail("two operators", x.parse("1++2"), x.code_invalid(), "invalid expression")
+  ++ fail("missing operator", x.parse("1 2"), x.code_invalid(), "invalid expression")
+  ++ fail("empty parens", x.parse("()"), x.code_invalid(), "invalid expression")
+  ++ fail("bare dot", x.parse("."), x.code_invalid(), "invalid expression")
+  ++ fail("two dots", x.parse("1.2.3"), x.code_invalid(), "invalid expression")
+  ++ fail("trailing dot", x.parse("1."), x.code_invalid(), "invalid expression")
+  ++ fail("letters", x.parse("abc"), x.code_invalid(), "invalid expression")
+  ++ fail("missing close paren", x.parse("(1+2"), x.code_paren(), "unmatched parenthesis")
+  ++ fail("extra close paren", x.parse("1+2)"), x.code_paren(), "unmatched parenthesis")
+  ++ fail("trailing plus", x.parse("1+"), x.code_trailing(), "trailing operator")
+  ++ fail("trailing times", x.parse("1*"), x.code_trailing(), "trailing operator")
+  ++ fail("trailing plus space", x.parse("1+ "), x.code_trailing(), "trailing operator")
+  ++ fail("overlong input", x.parse(ones((x.max_input() + 1) as N)), x.code_too_long(), "too long")
+  ++ fail("too deep parens", x.parse(nest((x.max_depth() + 1) as N)), x.code_too_long(), "too long")
+  # ---- evaluate entry point matches parse ----------------------------------------------
+  ++ [t.eq_ints("evaluate 1+2*3", [x.evaluate("1+2*3").val.num, x.evaluate("1+2*3").val.den as I], [7, 1])]
+  ++ [t.eq_int("evaluate failure code", x.evaluate("1/0").code, x.code_div0())]
+  # ---- display for failure names -------------------------------------------------------
+  ++ [t.eq_text("display div0", x.display(x.parse("1/0")), "div0")]
+  ++ [t.eq_text("display invalid", x.display(x.parse("abc")), "invalid expression")]
+  ++ [t.eq_text("display paren", x.display(x.parse("(1")), "unmatched parenthesis")]
+
+main = t.report("calculator expression", expr_checks())
