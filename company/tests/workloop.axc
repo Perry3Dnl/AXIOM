@@ -684,6 +684,39 @@ coolingscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("after the probe window the recurring item is offered again", contains(g2.out, "eligible: W-0001")),
    t.is_true("the refused starts wrote no contribution", contains(s3.out, "C-0003"))]
 
+# The public page (exonoms.com/company/public/): honest counts and fixed names only. The records
+# below hold money, notes, private titles and worker names; none of it may reach the page.
+publicscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=7777"]);
+  os = [x(cfg, ["objective", "--by=owner", "--title=SECRETGOAL" ++ enc(Dec, n), "--outcome=SECRETOUTCOME"]).exit | n <- 1..5];
+  w1 = x(cfg, ["item", "--by=claude", "--objective=O-0005", "--title=Port the <b>reader</b>", "--intent=SECRETINTENT", "--accept=SECRETACCEPT", "--cost=654"]);
+  w2 = x(cfg, ["item", "--by=claude", "--objective=O-0005", "--title=SECRETTITLE", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
+  w3 = x(cfg, ["item", "--by=claude", "--objective=O-0002", "--title=SECRETOPEN", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
+  w4 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=SECRETPRIVATE", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
+  s1 = x(cfg, ["start", "W-0001", "--by=worker-openai-111111111", "--approach=SECRETAPPROACH", "--rules=v4", "--model=SECRETMODEL"]);
+  c1 = x(cfg, ["complete", "C-0001", "--by=worker-openai-111111111", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=321"]);
+  s2 = x(cfg, ["start", "W-0002", "--by=worker-deployglm-222222222", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  c2 = x(cfg, ["complete", "C-0002", "--by=worker-deployglm-222222222", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
+  s4 = x(cfg, ["start", "W-0004", "--by=worker-claude-444444444", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  c4 = x(cfg, ["complete", "C-0003", "--by=worker-claude-444444444", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
+  p1 = x(cfg, ["published", "W-0001", "--by=manager", "--state=merged", "--pr=12"]);
+  p2 = x(cfg, ["published", "W-0002", "--by=manager", "--state=open", "--pr=13"]);
+  p4 = x(cfg, ["published", "W-0004", "--by=manager", "--state=merged", "--pr=14"]);
+  s3 = x(cfg, ["start", "W-0003", "--by=worker-mystery-333333333", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  sg = x(cfg, ["suggest", "--by=claude", "--title=SECRETIDEA", "--problem=SECRETIDEA", "--approach=SECRETIDEA"]);
+  po = x(cfg, ["pause", "--by=owner", "--reason=SECRETPAUSE"]);
+  before = file(cfg, "records/history.txt");
+  pg = at(cfg, "2026-12-21T13:05Z", ["public"]);
+  h = pg.out;
+  [t.is_true("the records for the public page are made", len([e | e <- os ++ [b.exit, w1.exit, w2.exit, w3.exit, w4.exit, s1.exit, c1.exit, s2.exit, c2.exit, s4.exit, c4.exit, p1.exit, p2.exit, p4.exit, s3.exit, sg.exit, po.exit], e > 0]) == 0),
+   t.is_true("the public page is one complete page", pg.exit == 0 and contains(h, "<!doctype html>") and contains(h, "</html>")),
+   t.is_true("code counts as done only once it is on main", contains(h, "Tasks done</small><strong>2</strong>") and contains(h, "Changes landed</small><strong>2</strong>") and contains(h, "Waiting to land</small><strong>1</strong>") and contains(h, "1 of 2 tasks done")),
+   t.is_true("a landed change of a listed objective links its public pull request, escaped", contains(h, "/pull/12\"") and contains(h, "Port the &lt;b&gt;reader&lt;/b&gt;") and not contains(h, "/pull/13") and not contains(h, "/pull/14")),
+   t.is_true("a worker shows as its model family and the objective's public name", contains(h, "GLM") and contains(h, "Other models</span><span class=\"what\">Shared math core from the game engine</span><span class=\"age\">1 h 5 min</span>")),
+   t.is_true("record text stays off the public page", not contains(h, "SECRET")),
+   t.is_true("money stays off the public page", len([w | w <- ["7777", "654", "321", "$", "cents", " cent ", "Budget", "budget", "Credit", "credit", "spent", "Spent", "cost", "Cost", "reserved"], contains(h, w)]) == 0),
+   t.is_true("ids, worker names, forms and scripts stay off the public page", len([w | w <- ["W-0", "C-0", "O-0", "S-0", "worker-", "mystery", "deployglm", "<form", "<script", "<input", "<button", "/company/action"], contains(h, w)]) == 0),
+   t.is_true("making the public page changes no record", file(cfg, "records/history.txt") == before)]
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -740,6 +773,6 @@ main =
   ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
   cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
   need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
 
 

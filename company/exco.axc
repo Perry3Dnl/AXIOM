@@ -1685,6 +1685,148 @@ cmd_dashboard(cfg:Cfg) =
         el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]]))) ++
     ht("</body></html>\n"))
 
+# ============================================================== the public page
+# public: a read-only page with figures for anyone (exonoms.com/company/public/, owner 12-24). It is
+# built from what is named here, never by hiding parts of the owner's page: counts, fixed names, and
+# the titles of changes that are already public pull requests on AXIOM main. It holds no money or
+# credit figures (owner 12-24: "we hide the money/credit costs"), no record ids of open work, notes,
+# worker names, provider states, forms or scripts. A new objective or model family stays unnamed
+# until it is added to these two lists.
+PubObj = {id:Text, name:Text}
+pubobjs() : Seq[PubObj] =
+  [{id: "O-0005", name: "Remove the remaining Python from AXIOM"},
+   {id: "O-0004", name: "Run the EXONOMS company entirely in EXONOMS"},
+   {id: "O-0003", name: "Advance the public roadmap"},
+   {id: "O-0002", name: "Shared math core from the game engine"},
+   {id: "O-0006", name: "Android calculator made with EXONOMS"},
+   {id: "O-0008", name: "Procrastinate: visuals and game engine"},
+   {id: "O-0009", name: "Exact physical units and quantities"}]
+publicobj(i:Seq[c.Field]) : B = len([p | p <- pubobjs(), tb(p.id) == c.get(i, "objective")]) > 0
+pubmodels() : Seq[Text] = ["Claude", "OpenAI", "Cursor", "Gemini", "Grok", "DeepSeek", "Kimi", "GLM", "Qwen", "MiniMax", "Mistral", "Other models"]
+pubmodel(who:Seq[N]) : Text =
+  f = txt(family(who));
+  f ? "claude" -> "Claude" | "openai" -> "OpenAI" | "cursor" -> "Cursor" | "gemini" -> "Gemini" | "xai" -> "Grok" | "grok" -> "Grok"
+    | "deepseek" -> "DeepSeek" | "deployds" -> "DeepSeek" | "moonshot" -> "Kimi" | "zai" -> "GLM" | "deployglm" -> "GLM"
+    | "qwen" -> "Qwen" | "minimax" -> "MiniMax" | "mistral" -> "Mistral" | _ -> "Other models"
+# Done as on the owner's page: verified, and when it was a change, on AXIOM main.
+pubdone(st:St, i:Seq[c.Field]) : B = realitem(i) and istate(st, i) == tb("verified") and not offmain(st, i)
+pubtile(cls:Text, label:Text, n:N, note:Text) : Seq[N] =
+  el("div", "tile " ++ cls, el("small", "", ht(label)) ++ el("strong", "", c.num(n)) ++ el("small", "", ht(note)))
+# One row per model: the tasks it worked on, those of them it delivered, and the checks it did.
+PubRow = {name:Text, tried:N, done:N, checks:N}
+pubrow(st:St, m:Text) : PubRow =
+  own = [{i: i, ks: ks} | i <- st.items, ks <- [[k | k <- consown(st, c.get(i, "id")), startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) == 0, pubmodel(c.get(k, "by")) == m]], len(ks) > 0];
+  fin = [x | x <- own, len([k | k <- x.ks, c.get(k, "state") == tb("completed")]) > 0];
+  {name: m, tried: len([x | x <- own, realitem(x.i)]), done: len([x | x <- fin, pubdone(st, x.i)]), checks: len([x | x <- fin, len(checkof(x.i)) > 0])}
+pubbar(r:PubRow, most:N) : Seq[N] =
+  el("div", "row", el("span", "name", ht(r.name)) ++
+    ht("<span class=\"bar\"><i style=\"width:") ++ c.num(r.tried * 100 // most) ++ ht("%\"></i><b style=\"width:") ++ c.num(r.done * 100 // most) ++ ht("%\"></b></span>") ++
+    el("span", "count", c.num(r.done) ++ ht(" delivered of ") ++ c.num(r.tried) ++ ht(" worked on · ") ++ c.num(r.checks) ++ ht(" checks done")))
+pubage(m:I) : Seq[N] = m < 1 ? true -> ht("just started") | false -> (m < 60 ? true -> c.num(m) ++ ht(" min") | false -> c.num(m // 60) ++ ht(" h ") ++ c.num(m % 60) ++ ht(" min"))
+# What an active worker is on, in fixed words: the kind of work and the objective's public name.
+pubwork(st:St, k:Seq[c.Field], now:Seq[N]) : Seq[N] =
+  is = [i | i <- st.items, c.get(i, "id") == c.get(k, "item")];
+  up = len(is) < 1 or mgmt(st, is[0]);
+  kind = up ? true -> "Upkeep" | false -> (len(checkof(is[0])) > 0 ? true -> "Checking" | false -> "Building");
+  names = [p.name | i <- is, p <- pubobjs(), not up, tb(p.id) == c.get(i, "objective")];
+  el("div", "live", el("span", "tag t-" ++ kind, ht(kind)) ++ el("span", "name", ht(pubmodel(c.get(k, "by")))) ++
+    el("span", "what", ht(len(names) > 0 ? true -> names[0] | false -> (up ? true -> "Keeping the company running" | false -> "Other work"))) ++
+    el("span", "age", (c.oktime(c.get(k, "started")) and c.minutes(now) >= c.minutes(c.get(k, "started")) ? true -> pubage(c.minutes(now) - c.minutes(c.get(k, "started"))) | false -> [])))
+puboneobj(st:St, p:PubObj) : Seq[N] =
+  real = [i | i <- st.items, c.get(i, "objective") == tb(p.id), realitem(i)];
+  done = len([i | i <- real, pubdone(st, i)]);
+  onmain = len([i | i <- real, c.get(i, "pr_state") == tb("merged")]);
+  len(real) < 1 ? true -> [] | false ->
+  el("div", "goal", el("div", "goal-head", el("b", "", ht(p.name)) ++ el("span", "count", c.num(done) ++ ht(" of ") ++ c.num(len(real)) ++ ht(" tasks done"))) ++
+    ht("<span class=\"bar\"><b style=\"width:") ++ c.num(done * 100 // len(real)) ++ ht("%\"></b></span>") ++
+    el("small", "", c.num(onmain) ++ ht(" changes on main")))
+# The newest changes on AXIOM main of the listed objectives: their titles are public pull requests.
+PubChange = {pr:N, title:Seq[N]}
+pubchanges(st:St) : Seq[PubChange] =
+  [{pr: c.digits(c.get(i, "pr")), title: c.get(i, "title")} | i <- st.items, publicobj(i), realitem(i), c.get(i, "pr_state") == tb("merged"), alldigits(c.get(i, "pr"))]
+pubnewest(xs:Seq[PubChange], n:N) : Seq[PubChange] =
+  n < 1 or len(xs) < 1 ? true -> [] | false ->
+  (m = fold(0, xs, (a, x) -> x.pr > a ? true -> x.pr | false -> a);
+   [x | x <- xs, x.pr == m] ++ pubnewest([x | x <- xs, x.pr != m], n - 1))
+pubchart(st:St, hist:Seq[Seq[N]], now:Seq[N]) : Seq[N] =
+  evs = [e | h <- hist, e <- stateevent(c.words(h)), e.m <= c.minutes(now), c.wnum(e.id) > 0];
+  mx = fold(0, evs, (m, e) -> c.wnum(e.id) > m ? true -> c.wnum(e.id) | false -> m);
+  evb = scatter((([[] | j <- 0..mx]) : Seq[Seq[StateEvent]]), evs, (t, e) -> [c.wnum(e.id)], (v, e) -> v ++ [e]);
+  lines = [{m: c.minutes(c.get(i, "created")), evs: (w = c.wnum(c.get(i, "id")); w > 0 and w < len(evb) ? true -> evb[w] | false -> [])} | i <- st.items, c.oktime(c.get(i, "created"))];
+  high = c.minutes(now);
+  low = fold(high, lines, (a, l) -> l.m < a ? true -> l.m | false -> a);
+  first = fold(now, st.items, (a, i) -> (c.oktime(c.get(i, "created")) and c.minutes(c.get(i, "created")) == low ? true -> c.get(i, "created") | false -> a));
+  todo = len([i | i <- st.items, not endstate(istate(st, i))]);
+  top = len(st.items) + 1;
+  el("section", "panel", el("h2", "", ht("Tasks over time")) ++
+    el("p", "keys", ht("<span class=\"k-total\">All tasks</span><span class=\"k-verified\">Verified</span><span class=\"k-open\">Still open</span>")) ++
+    ht("<div class=\"chart\"><div class=\"axis\"><span>") ++ c.num(top - 1) ++ ht("</span><span>0</span></div><svg role=\"img\" aria-label=\"All, verified and open tasks over time\" viewBox=\"0 0 240 ") ++ c.num(top) ++ ht("\" preserveAspectRatio=\"none\"><polyline class=\"l-total\" points=\"") ++
+    points(samples(lines, low, high, 0, len(st.items)), top) ++ ht("\"/><polyline class=\"l-verified\" points=\"") ++ points(samples(lines, low, high, 3, len(verifiedids(st))), top) ++
+    ht("\"/><polyline class=\"l-open\" points=\"") ++ points(samples(lines, low, high, 1, todo), top) ++ ht("\"/></svg></div>") ++
+    el("div", "dates", el("span", "", esc(slice(first, 0, 10))) ++ el("span", "", esc(slice(now, 0, 10)))) ++
+    el("p", "note", ht("Every kind of task counts here, also checks and upkeep. Verified means checked. A change to the code is only done once it is also on main, which the figures at the top count.")))
+pubshares(st:St, now:Seq[N]) : Seq[N] =
+  t = c.minutes(now);
+  ms = [c.get(i, "id") | i <- st.items, mgmt(st, i)];
+  ws = [k | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "unavailable")) == 0];
+  ks = [k | k <- ws, c.oktime(c.get(k, "started")), c.minutes(c.get(k, "started")) > t - 1440];
+  es = [k | k <- ws, c.get(k, "state") != tb("active"), c.oktime(c.get(k, "ended")), c.minutes(c.get(k, "ended")) > t - 1440];
+  re = [k | k <- es, not member(ms, c.get(k, "item"))];
+  lines = [{cls: "a-real", label: "Sessions on real work", num: [c.minutes(c.get(k, "started")) | k <- ks, not member(ms, c.get(k, "item"))], den: [c.minutes(c.get(k, "started")) | k <- ks]},
+           {cls: "a-done", label: "Real work sessions that finished their task", num: [c.minutes(c.get(k, "ended")) | k <- re, c.get(k, "state") == tb("completed")], den: [c.minutes(c.get(k, "ended")) | k <- re]}];
+  el("section", "panel", el("h2", "", ht("Share of real work, last 6 hours")) ++
+    el("p", "keys", [b | a <- lines, b <- pctkey(a, t)]) ++
+    ht("<div class=\"chart\"><div class=\"axis\"><span>100%</span><span>0%</span></div><svg role=\"img\" aria-label=\"Shares of real work over the last 6 hours\" viewBox=\"0 0 360 100\" preserveAspectRatio=\"none\">") ++
+    [b | a <- lines, b <- pctline(a, t)] ++ ht("</svg></div>") ++
+    el("div", "dates", el("span", "", ht("6 hours ago")) ++ el("span", "", ht("now"))) ++
+    el("p", "note", ht("Each point covers the hour before it; the numbers count the last 24 hours. Real work is everything except the upkeep of the company itself. Sessions that never got to work are left out.")))
+cmd_public(cfg:Cfg) =
+  st = state(cfg);
+  hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
+  real = [i | i <- st.items, realitem(i)];
+  act = [k | k <- active(st), startsw(c.get(k, "by"), tb("worker-"))];
+  rows = [r | m <- pubmodels(), r <- [pubrow(st, m)], r.tried + r.checks > 0];
+  most = fold(1, rows, (a, r) -> r.tried > a ? true -> r.tried | false -> a);
+  news = pubnewest(pubchanges(st), 10);
+  >Out txt(
+    ht("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"300\"><title>EXONOMS company in figures</title><meta name=\"description\" content=\"What the AI workers of EXONOMS are building: tasks, objectives and results.\"><style>" ++
+      ":root{--bg:#060c09;--card:#0b1510;--line:#1d3528;--text:#dbe8df;--muted:#8fa89a;--green:#79b596;--blue:#5ea2ff;--purple:#a98bff;--amber:#f2b33d;color-scheme:dark}*{box-sizing:border-box}" ++
+      "body{margin:0 auto;max-width:1180px;padding:28px 22px 40px;font:15px/1.5 system-ui,sans-serif;color:var(--text);background:var(--bg)}a{color:var(--green)}a:focus-visible{outline:2px solid var(--green);outline-offset:2px}" ++
+      "h1{font-size:30px;letter-spacing:-.6px;line-height:1.2;margin:0 0 6px;color:#f0f7f2}h2{font-size:18px;margin:0 0 12px;color:var(--green)}p{margin:0}header{margin-bottom:22px}header p{max-width:70ch}small,.note,.stamp,.count,.age,.axis,.dates{color:var(--muted);font-size:13px}.note{margin-top:10px;max-width:75ch}.stamp{margin-top:8px}" ++
+      ".tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:14px}.tile,.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}.tile small{display:block;line-height:1.35}.tile strong{display:block;font-size:28px;line-height:1.3;color:#f0f7f2;font-variant-numeric:tabular-nums}.tile.main strong{color:var(--green)}" ++
+      ".cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}.panel{min-width:0}.stack{display:grid;gap:14px;align-content:start;min-width:0}" ++
+      ".live{display:grid;grid-template-columns:84px 90px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.live:first-of-type{border-top:0}.tag{font-size:12px;font-weight:650;text-align:center;border-radius:6px;padding:2px 6px;background:#103222;color:#8fe3b5}.t-Checking{background:#10233e;color:#a9cbff}.t-Upkeep{background:#1b2430;color:#b9c6d8}.name{font-weight:600}.what{overflow-wrap:anywhere}" ++
+      ".goal{padding:10px 0;border-top:1px solid var(--line)}.goal:first-of-type{border-top:0}.goal-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.bar{position:relative;display:block;height:9px;border-radius:5px;background:#16261d;overflow:hidden;margin:6px 0 4px}.bar i,.bar b{position:absolute;left:0;top:0;bottom:0;border-radius:5px}.bar i{background:#2f5a45}.bar b{background:var(--green)}" ++
+      ".row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 12px;align-items:center;padding:7px 0}.row .bar{margin:0}.row .count{grid-column:2}" ++
+      ".chart{display:flex;gap:10px;height:190px}.chart svg{flex:1;width:0;min-width:0;height:100%;overflow:visible;background:linear-gradient(to bottom,var(--line) 1px,transparent 1px) 0 0/100% 25%;border-bottom:1px solid var(--line)}.axis{display:flex;flex-direction:column;justify-content:space-between;min-width:32px;text-align:right}.dates{display:flex;justify-content:space-between;margin:5px 0 0 42px}polyline{fill:none;stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}" ++
+      ".l-total,.a-real{stroke:var(--blue)}.l-verified,.a-done{stroke:var(--green)}.l-open{stroke:var(--purple);stroke-dasharray:6 4}.keys{display:flex;flex-wrap:wrap;gap:4px 18px;margin-bottom:12px;font-size:13px}.keys>span:before{content:'';display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle;background:var(--blue)}.keys .k-verified:before,.keys .a-done:before{background:var(--green)}.keys .k-open:before{background:var(--purple)}.swatch{display:none}" ++
+      "ol{list-style:none;margin:0;padding:0}li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}li:first-child{border-top:0}" ++
+      "@media(max-width:900px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:minmax(0,1fr)}}@media(max-width:560px){body{padding:18px 14px 30px}h1{font-size:25px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:12px}.live{grid-template-columns:84px minmax(0,1fr) auto}.live .what{grid-column:1/-1;grid-row:2}}" ++
+      "</style></head><body><header><h1>EXONOMS company in figures</h1><p>EXONOMS is built by a company of AI workers. They pick up tasks, build them and check each other's work. This page shows how that is going.</p><p class=\"stamp\">") ++
+    ht(paused(st) ? true -> "Paused" | false -> "Running") ++ ht(" · figures from ") ++ esc(slice(cfg.now, 0, 10)) ++ [32] ++ esc(slice(cfg.now, 11, 16)) ++ ht(" UTC · <a href=\"/\">exonoms.com</a></p></header><main>") ++
+    el("div", "tiles",
+      pubtile("main", "Tasks done", len([i | i <- real, pubdone(st, i)]), "verified, and code is on main") ++
+      pubtile("main", "Changes landed", len([i | i <- real, c.get(i, "pr_state") == tb("merged")]), "in the public AXIOM code (main)") ++
+      pubtile("", "Waiting to land", len([i | i <- real, offmain(st, i)]), "verified, not on main yet") ++
+      pubtile("", "Open tasks", len([i | i <- real, not endstate(istate(st, i))]), "to build, or being built") ++
+      pubtile("", "Blocked", len([i | i <- real, istate(st, i) == tb("blocked")]), "open tasks that are stuck") ++
+      pubtile("", "Working now", len(act), "AI workers")) ++
+    el("div", "cols",
+      el("div", "stack",
+        el("section", "panel", el("h2", "", ht("Objectives")) ++ [x | p <- pubobjs(), x <- puboneobj(st, p)] ++
+          el("p", "note", ht("The totals at the top also count work that is not listed here, such as the upkeep of the company."))) ++
+        el("section", "panel", el("h2", "", ht("Newest changes on main")) ++
+          (len(news) < 1 ? true -> el("p", "note", ht("None yet.")) | false ->
+            el("ol", "", [x | n <- news, x <- el("li", "", ht("<a href=\"https://github.com/Perry3Dnl/AXIOM/pull/") ++ c.num(n.pr) ++ ht("\" rel=\"noreferrer\">#") ++ c.num(n.pr) ++ ht("</a>") ++ el("span", "", esc(n.title)))]))) ++
+        el("section", "panel", el("h2", "", ht("Results per AI model")) ++
+          [x | r <- rows, x <- pubbar(r, most)] ++
+          el("p", "note", ht("Delivered: the model finished the task, and it counts as done. A task several models worked on counts for each of them. Models get different work, so this is not a ranking.")))) ++
+      el("div", "stack",
+        el("section", "panel", el("h2", "", ht("Working now")) ++
+          (len(act) < 1 ? true -> el("p", "note", ht("No worker is busy at this moment.")) | false -> [x | k <- act, x <- pubwork(st, k, cfg.now)])) ++
+        pubchart(st, hist, cfg.now) ++ pubshares(st, cfg.now))) ++
+    ht("</main></body></html>\n"))
+
 # The newest result of a report item (such as the hourly summary), at the top of the dashboard.
 latestreport(st:St) : Seq[N] =
   reps = [c.get(i, "id") | i <- st.items, c.get(i, "report") == tb("yes")];
@@ -1753,7 +1895,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
-  "  reply S- --text=    decide S- --state= [--note=] [--done=WHERE]    history [--last=N]    dashboard (HTML)\n"
+  "  reply S- --text=    decide S- --state= [--note=] [--done=WHERE]    history [--last=N]    dashboard (HTML)    public (HTML without money, notes or controls)\n"
 
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
@@ -1764,7 +1906,7 @@ dispatch(cfg:Cfg) =
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg) | "move" -> cmd_move(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
-    | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
+    | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "public" -> cmd_public(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
 
 # The time: --now, or the system clock read through /usr/bin/date (a visible @Proc effect).
 clock() : Seq[N] = c.trim(tb(run_process("/usr/bin/date", ["-u", "+%Y-%m-%dT%H:%MZ"], "").out))
