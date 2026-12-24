@@ -301,6 +301,12 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   td = x(cfg, ["tidy"]);
   db2 = x(cfg, ["dashboard"]);
   ctxx = x(cfg, ["context"]);
+  # S-0072: a split part keeps functional acceptance; a regression-only accept is refused, an
+  # ordinary (non-part) item with one is not.
+  sreg = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Regression shell", "--intent=keep the suite green", "--accept=the axs fixed point still passes (axs2 and axs3 are byte-identical)", "--cost=10", "--part-of=W-0001"]);
+  sfun = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Encoder part", "--intent=implement the JSON encoder", "--accept=the axs fixed point still passes", "--accept=axs compiles enc(Json, v) producing the manual's JSON text", "--cost=10", "--part-of=W-0001"]);
+  sord = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Suite keeper", "--intent=run the suite", "--accept=all existing tests still pass", "--cost=10"]);
+  srec = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recovery shell", "--intent=recover the encoder", "--accept=existing tests still pass", "--cost=10", "--scope=recovery-part:W-0002:1"]);
   [refused("a part names an existing item", bad, "--part-of= must name an existing work item (the one being split)"),
    ok("parts are items", p2, "W-0003\n"),
    refused("workers outside the upkeep task never decide", dw, "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
@@ -343,7 +349,11 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("an accepted suggestion whose decision names PR #92 is handled before tidy", contains(dbmid.out, "Suggestion board · 1 open") and contains(dbmid.out, "Show handled (6)") and contains(dbmid.out, "S-0006 Handwritten plain accepted")),
    ok("tidy spawns only for the untracked accepted suggestion", td, "stale contributions: 0\nrecurring tasks added: 0\naccepted suggestions turned into work: 1 W-0012\n"),
    t.is_true("the PR #92 suggestion stays unspawned and the plain one is tracked", contains(file(cfg, "records/suggestions/S-0006.txt"), "item: W-0012\n") and contains(file(cfg, "records/items/W-0012.txt"), "scope: suggestion:S-0006\n") and not contains(file(cfg, "records/suggestions/S-0005.txt"), "item: ") and contains(db2.out, "Suggestion board · 0 open") and not contains(file(cfg, "records/suggestions/S-0007.txt"), "item: ") and contains(db2.out, "Show handled (7)")),
-   t.is_true("the context reminds upkeep judges to pass --done=", contains(ctxx.out, "accept with --done=WHERE"))]
+   t.is_true("the context reminds upkeep judges to pass --done=", contains(ctxx.out, "accept with --done=WHERE")),
+   refused("a regression-only split part is refused (S-0072)", sreg, "a split part's --accept= only says that existing checks keep passing (regression-only), so the part could be verified complete without the behavior its intent states (S-0072): copy the functional acceptance condition(s) this part implements from W-0001, or state the behavior/integration condition this part delivers"),
+   ok("a split part whose accept keeps a functional parent condition is created", sfun, "W-0013\n"),
+   ok("an ordinary item may still keep a regression-only accept", sord, "W-0014\n"),
+   refused("a recovery part with a regression-only accept is refused (S-0072)", srec, "a split part's --accept= only says that existing checks keep passing (regression-only), so the part could be verified complete without the behavior its intent states (S-0072): copy the functional acceptance condition(s) this part implements from W-0001, or state the behavior/integration condition this part delivers")]
 
 # Objectives closest to done go first (owner 12-23 21:36): equal values, the item of the objective
 # with less open work starts first; the owner's own value is not boosted.
