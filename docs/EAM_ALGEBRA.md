@@ -1,7 +1,7 @@
 # EAM exact algebra: combinatorics, prime fields, Toeplitz operators, real roots
 
 Four `axiom.*` modules, written in AXIOM, every result exact. Each public export has a complete
-checked signature (`python3 compiler/axc.py --interface axiom.NAME`). Native ARM64 fixtures in
+checked signature (`tools/test/build/axcheck --interface axiom.NAME`). Native ARM64 fixtures in
 `core/exact/tests/*_test.axc` (run by `axiom-test`, workflow axiom-test.yml) compare every export with an independent reference written differently (tables
 instead of identities, dense matrices instead of structure, brute force instead of algorithms).
 Workflow: `.github/workflows/eam-algebra.yml`.

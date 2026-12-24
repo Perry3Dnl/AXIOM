@@ -1,6 +1,7 @@
 # axcheck: the AXIOM checker, written in AXIOM (self-hosting stage 4, docs/NO_PYTHON.md).
 #
 #   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc
+#   axcheck --interface [--path=DIR]... module.axc | NAME   (axc.py --interface: check a module alone, list its exports)
 #   axcheck --list-modules [--path=DIR]... [--cwd=DIR]
 #
 # It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
@@ -2656,14 +2657,14 @@ sortdefs(ds:Seq[Def]) : Seq[Def] =
   [ds[k] | r <- 0..len(ds) - 1, k <- 0..len(ds) - 1, rk[k] == r]
 gzero() : G = {specs: ([] : Seq[Spec]), uniq: 0, warns: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]), live: ([] : Seq[Sc]), nsid: 0, ncode: 0, fnv: ([] : Seq[KF]), dem: ([] : Seq[KT]), orig: ([] : Seq[Org]), rc: ([] : Seq[RCall])}
 # axc.py's compile(): main, then every other fully annotated definition, sorted by name.
-analyse(pc:Pc) : G =
+analyse(pc:Pc, needmain:B) : G =
   g1 = prepass(pc, gzero());
   udefs = [x | x <- pc.defs, x.user];
   mains = [x | x <- udefs, x.name == tb("main")];
   halted(g1) ? true -> g1 | false ->
-  (len(mains) < 1 ? true -> gerr0(g1, tb("no 'main' definition")) | false ->
-   (len(mains[0].ps) > 0 ? true -> gerr(pc, g1, mains[0].pos, tb("main takes no parameters")) | false ->
-    (g2 = spec(1000000, pc, g1, tb("main"), ([] : Seq[Ty]), 0).g;
+  (len(mains) < 1 and needmain ? true -> gerr0(g1, tb("no 'main' definition")) | false ->
+   (len(mains) > 0 and len(mains[0].ps) > 0 ? true -> gerr(pc, g1, mains[0].pos, tb("main takes no parameters")) | false ->
+    (g2 = (len(mains) > 0 ? true -> spec(1000000, pc, g1, tb("main"), ([] : Seq[Ty]), 0).g | false -> g1);
      g3 = fold(g2, sortdefs([x | x <- udefs, x.name != tb("main"), len([1 | p <- x.ps, nd(pc, pann(pc, p)).k == 0]) < 1]), (g, x) ->
        (halted(g) ? true -> g | false ->
         (pt = fold({g: g, ts: ([] : Seq[Ty])}, x.ps, (st, p) ->
@@ -3129,16 +3130,17 @@ shiftns(s:Src, b:N, tb0:N, c0:N) : Seq[Node] =
 usage() : Text =
   "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc\n" ++
   "       axcheck --modules\n" ++
-  "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n"
+  "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n" ++
+  "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n"
 
-# 0 position, 1 known --opt=value, 2 bare --modules, 3 unknown --flag, 4 --list-modules.
+# 0 position, 1 known --opt=value, 2 bare --modules, 3 unknown --flag, 4 --list-modules, 5 --interface.
 haspre(b:Seq[N], p:Seq[N]) = len(b) >= len(p) and slice(b, 0, len(p)) == p
 argkind(a:Text) : N =
   b = tb(a);
   (len(b) > 1 and b[0] == 45 and b[1] == 45 ? true ->
      (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) ? true -> 1 | false ->
       (b == tb("--modules") ? true -> 2 | false ->
-       (b == tb("--list-modules") ? true -> 4 | false -> 3)))
+       (b == tb("--list-modules") ? true -> 4 | false -> (b == tb("--interface") ? true -> 5 | false -> 3))))
    | false -> 0)
 sortm(ms:Seq[MF]) : Seq[MF] =
   rk = [len([j | j <- 0..len(ms) - 1, lexlt(ms[j].n, ms[i].n)]) | i <- 0..len(ms) - 1];
@@ -3148,6 +3150,48 @@ pwdof() : Seq[N] =
   (r = run_process("/bin/pwd", ([] : Seq[Text]), "");
    b = tb(r.out);
    slice(b, 0, len(b) - (len(b) > 0 and b[len(b) - 1] == 10 ? true -> 1 | false -> 0)))
+# axc.py --interface: a module checked on its own (no main needed; every fully annotated definition is
+# judged at its declared types; the loader already wants a type on each exported parameter), then one line per
+# export: its parameters, its judged result, failures and effects.
+CK = {msg:Seq[N], pc:Pc, g:G}
+checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
+  bs = [(b as N) | b <- @Bytes[txt(path)]];
+  given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(path)));
+  roots = setof([(len(cwd) > 0 ? true -> absp(cwd, r) | false -> normp(r)) | r <- given]);
+  pr = parse(tb(prelude()));
+  pre = {label: ([] : Seq[N]), path: ([] : Seq[N]), bs: tb(prelude()), ts: lex(tb(prelude())), ns: pr.ns, rw: ([] : Seq[Seq[N]])};
+  ls0 = {srcs: ([] : Seq[Src]), mods: ([] : Seq[Md]), bp: ([] : Seq[PM]), disps: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]),
+         home: dirp(absp(cwd, path)), cwd: cwd, roots: roots, shown: [(len(cwd) > 0 ? true -> absp(cwd, r) | false -> r) | r <- roots],
+         pre: [x.name | x <- spc(pre).defs]};
+  lr = loadm(64, ls0, normp(path), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
+  pc0 = {bs: ([] : Seq[N]), ts: ([] : Seq[Tok]), ns: ([] : Seq[Node]), plen: 0, defs: ([] : Seq[Def]), tys: ([] : Seq[TyDef]), rg: ([] : Seq[Seq[Seq[N]]]), segs: ([] : Seq[Seg]), ulen: 0};
+  len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero()} | false ->
+  (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero()} | false ->
+   (pc = link(lr.ls, pre); g = analyse(pc, needmain);
+    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g} | false ->
+    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g} | false -> {msg: ([] : Seq[N]), pc: pc, g: g})))
+ifaceline(pc:Pc, g:G, df:Def) : Seq[N] =
+  ts = [ta(pc, pann(pc, p)).t | p <- df.ps];
+  k = findspec(g, df.name, ts);
+  ps = [b | j <- 0..len(df.ps) - 1, b <- (j > 0 ? true -> tb(", ") | false -> ([] : Seq[N])) ++ pname(pc, df.ps[j]) ++ tb(":") ++ sh(ts[j])];
+  head = tb("export ") ++ shownm(df) ++ tb("(") ++ ps ++ tb(")");
+  k < 0 ? true -> head | false ->
+  (sp = g.specs[k];
+   head ++ tb(" : ") ++ sh(sp.res) ++ [b | x <- sorts(sp.Fall), b <- tb(" !") ++ x] ++ [b | x <- sorts(sp.E), b <- tb(" ") ++ x])
+ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
+  pwd0 = pwdof();
+  based = len(cwd) > 0 ? true -> absp(pwd0, cwd) | false -> pwd0;
+  isf = isfilep(target);
+  given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(based));
+  ms = isf ? true -> [{n: target, f: target}] | false ->
+       [m | m <- sortm(allmods(setof([absp(based, r) | r <- given]))), m.n == target or (len(m.n) > len(target) and slice(m.n, 0, len(target) + 1) == target ++ [46])];
+  len(ms) < 1 ? true -> (>Out "axcheck: no module or namespace named " ++ txt(target) ++ "\n"; need false !Rejected; 0) | false ->
+  (rs = [{m: m, ck: checkone(av, cwd, m.f, false)} | m <- ms];
+   bad = [r | r <- rs, len(r.ck.msg) > 0];
+   >Out txt([b | r <- rs, b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
+                                 | false -> tb("module ") ++ r.m.n ++ [10] ++ [c | w <- r.ck.g.warns, c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
+                                            [c | df <- r.ck.pc.defs, df.user and df.export, c <- tb("  ") ++ ifaceline(r.ck.pc, r.ck.g, df) ++ [10]])]);
+   len(bad) > 0 ? true -> (need false !Rejected; 0) | false -> 0)
 main =
   av = program_args();
   bad = [a | a <- av, argkind(a) == 3];
@@ -3157,6 +3201,7 @@ main =
   (pos = [a | a <- av, argkind(a) == 0];
    listm = len([a | a <- av, argkind(a) == 2]) > 0;
    listlm = len([a | a <- av, argkind(a) == 4]) > 0;
+   iface = len([a | a <- av, argkind(a) == 5]) > 0;
    cwd = opt(av, "--cwd=");
    len(pos) > 1 ? true ->
      (>Out usage() ++ "axcheck: expected one source path\n"; need false !Rejected; 0)
@@ -3175,6 +3220,7 @@ main =
        >Out txt([b | m <- ms, b <- m.n ++ tb("  ") ++ m.f ++ [10]]);
        0)
     | false ->
+    (iface and len(pos) == 1 ? true -> ifacemain(av, cwd, tb(pos[0])) | false ->
     (len(pos) < 1 ? true ->
        (>Out usage() ++ "axcheck: missing source path\n"; need false !Rejected; 0)
      | false ->
@@ -3196,11 +3242,11 @@ main =
        len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
        (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
         (pc = link(lr.ls, pre);
-         g = analyse(pc);
+         g = analyse(pc, true);
          len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
          (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
           (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
-           0))))))))))
+           0)))))))))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))

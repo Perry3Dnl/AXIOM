@@ -5,13 +5,16 @@ on:
       - 'compiler/modules/axiom/convolution.axc'
       - 'core/exact/tests/convolution_test.axc'
       - '.github/workflows/eam-convolution.yml'
+      - 'core/native/self/axcheck.axc'
 permissions:
   contents: read
 jobs:
   native:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Build axs1 and axcheck (bootstraps axs from the seed)
+        run: sh tools/test/build.sh
       - name: Check public mathematical contracts
-        run: python3 compiler/axc.py --interface axiom.convolution
+        run: tools/test/build/axcheck --interface axiom.convolution

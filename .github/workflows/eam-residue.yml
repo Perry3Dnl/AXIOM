@@ -7,15 +7,18 @@ on:
       - 'core/exact/tests/residue_radix_test.axc'
       - 'core/exact/tests/residue_test.axc'
       - '.github/workflows/eam-residue.yml'
+      - 'core/native/self/axcheck.axc'
 permissions:
   contents: read
 jobs:
   native:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Build axs1 and axcheck (bootstraps axs from the seed)
+        run: sh tools/test/build.sh
       - name: Check public contracts
         run: |
-          python3 compiler/axc.py --interface axiom.residue
-          python3 compiler/axc.py --interface axiom.residue_radix
+          tools/test/build/axcheck --interface axiom.residue
+          tools/test/build/axcheck --interface axiom.residue_radix

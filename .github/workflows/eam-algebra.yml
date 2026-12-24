@@ -12,6 +12,7 @@ on:
       - 'core/exact/tests/toeplitz_test.axc'
       - 'core/exact/tests/real_roots_test.axc'
       - '.github/workflows/eam-algebra.yml'
+      - 'core/native/self/axcheck.axc'
 permissions:
   contents: read
 jobs:
@@ -20,9 +21,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Build axs1 and axcheck (bootstraps axs from the seed)
+        run: sh tools/test/build.sh
       - name: Check public mathematical contracts
         run: |
-          python3 compiler/axc.py --interface axiom.combinatorics
-          python3 compiler/axc.py --interface axiom.finite_field
-          python3 compiler/axc.py --interface axiom.toeplitz
-          python3 compiler/axc.py --interface axiom.real_roots
+          tools/test/build/axcheck --interface axiom.combinatorics
+          tools/test/build/axcheck --interface axiom.finite_field
+          tools/test/build/axcheck --interface axiom.toeplitz
+          tools/test/build/axcheck --interface axiom.real_roots

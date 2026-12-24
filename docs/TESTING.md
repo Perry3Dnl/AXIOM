@@ -21,7 +21,7 @@ main = t.report("axiom.structured", [
 Checks (each makes a record `Check = {name, ok, got, want}`): `is_true`, `is_false`, `eq_int`, `eq_bool`,
 `eq_text`, `eq_ints`, `eq_texts`. `report(suite, checks)` prints `PASS name` or `FAIL name` with what
 it got and expected, then `suite: P passed, F failed`, and ends with the failure `!Failed` (exit
-code 1) when a check failed. Get the current header with `python3 compiler/axc.py --interface axiom.test`.
+code 1) when a check failed. Get the current header with `tools/test/build/axcheck --interface axiom.test`.
 
 A test can also say what the whole program must do, with comment lines (the format of
 `docs/ai/examples`): `#< line` is a line of its input, `#> line` a line of its expected output
