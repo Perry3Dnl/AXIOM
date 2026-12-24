@@ -15,7 +15,8 @@ works under, and `exco`, the company tool, written in AXIOM.
 | `records/history.txt` | work history, one line per change |
 | `exco.axc` | the company tool (the operations of design section 9) |
 | `modules/exonoms/company.axc` | the deterministic rules: record format, item states, evidence check, launch gate |
-| `tests/` | `records_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
+| `codex.axc`, `modules/exonoms/codex.axc` | runs one session of OpenAI's Codex CLI as a worker: its container, the gateway that holds the key, the cost after every request, wrap-up and stop |
+| `tests/` | `records_test.axc`, `codex_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
 
 Records are plain text, one `key: value` per line, so any model can read them with no tool, and the
 format still works printed on paper. Every change writes one record atomically and appends one
@@ -29,7 +30,7 @@ GitHub Actions (the website repository's `company` workflow).
 ## Build and test
 
     sh tools/test/build.sh        # axs1 and the AXIOM test runner
-    sh company/build.sh           # company/build/exco, then 107 module checks and 170 work-loop checks
+    sh company/build.sh           # company/build/exco, then the module checks and the work-loop checks
 
 On x86-64 both run through `qemu-aarch64`, because axs writes Linux ARM64 executables.
 
