@@ -806,10 +806,17 @@ cmd_setstate(cfg:Cfg, what:Text) =
   why = reasons([needby(cfg), chk((startsw(id, tb("W-")) or (isobj and what == "withdrawn")) and exists(cfg, id), "name an existing work item (or, to withdraw, an objective)"),
                  chk(len(one(cfg, "reason")) > 0, "give --reason="),
                  chk(not isobj or cfg.who == tb("owner"), "only the owner withdraws an objective (--by=owner)")]);
-  len(why) > 0 ? true -> refuse(why) | false ->
-  (save(cfg, c.setf(c.setf(load(cfg, id), "state", tb(what)), "state_reason", one(cfg, "reason")));
-   record(cfg, tb(what), id, one(cfg, "reason"));
-   say(id ++ tb(" is ") ++ tb(what)))
+  more = [x | x <- slice(cfg.pos, (len(cfg.pos) < 1 ? true -> 0 | false -> 1), len(cfg.pos)), not (startsw(x, tb("W-")) and exists(cfg, x))];
+  len(why) > 0 or len(more) > 0 or (isobj and len(cfg.pos) > 1) ? true -> refuse(why ++ (len(more) > 0 or (isobj and len(cfg.pos) > 1) ? true -> [tb("every further id names an existing work item")] | false -> [])) | false ->
+  setall(cfg, cfg.pos, tb(what), len(cfg.pos))
+# Several work items in one call take the records lock once (12-24: 119 items shelved at once).
+setall(cfg:Cfg, ids:Seq[Seq[N]], what:Seq[N], k:N) =
+  k < 1 or k > len(ids) ? true -> true | false ->
+  (id = ids[len(ids) - k];
+   save(cfg, c.setf(c.setf(load(cfg, id), "state", what), "state_reason", one(cfg, "reason")));
+   record(cfg, what, id, one(cfg, "reason"));
+   say(id ++ tb(" is ") ++ what);
+   setall(cfg, ids, what, k - 1))
 # priority W- --level=N [--reason=]: the order of work, 0 (left-over work) to 100 (right away), weighing
 # importance against expected cost (owner 12-23 15:04; high, normal and low still read as 80, 50, 20).
 # The owner sets it, a model at the owner's request (--owner-request=WHERE), or a worker in a session
