@@ -8,8 +8,8 @@ visits, both ends too.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published),
 and neither is the matrix file. Download it from
-https://projecteuler.net/resources/documents/0083_matrix.txt into this folder (or pass `--matrix PATH`).
-`verify.py --full --show` prints the answer after every comparison passes.
+https://projecteuler.net/resources/documents/0083_matrix.txt into this folder.
+`e83file("challenges/euler-83/0083_matrix.txt")` in a one-line `main` prints the answer.
 
 ## Method (`solver.axc`)
 
@@ -52,16 +52,17 @@ case where any other pop or tie order gives another table, seeds, `!Oob`, `!Boun
 negative cycles, failures of g, budgets, value semantics, big-integer keys, a 300 × 300 grid in
 0.6 s, and the checker's errors). Also clean under ASan+UBSan.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+Since 12-24 axs (the compiler written in AXIOM) compiles `settle` too: the table and the heap live in
+the loop's own slots, so every write is in place (`compiler/tests/native/settle_test.axc`).
 
-The references use neither a priority queue nor the flat table.
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-- `oracle.min_path`: directional Gauss–Seidel sweeps on the 2-D grid (left→right, right→left,
-  top→bottom, bottom→top) until a round changes nothing.
-- `oracle.brute_force`: every simple path by depth-first search, for grids of at most 12 cells.
-- `verify.py` compiles `solver.axc` with a generated `main` and runs it on the C engine; AXIOM reads
-  every file itself. It checks the statement's 5 × 5 example (2297, printed in the problem), 60 random
-  grids from 1 × 1 to 30 × 30 (cells 1..3 for many ties, up to 1..9999), 40 tiny grids against the
-  brute force, four layouts (LF, CRLF, no final newline, spaces and blank lines), seven malformed
-  files and a missing one, and the real matrix. `--full` also runs AXIOM's queue-free `e83sweeps` on
-  every valid grid and on the real matrix. 220 checks, all pass.
+The references differ from both `settle` and the solver's Bellman-Ford sweeps: a Dijkstra without a
+queue (each round scans every cell for the least unsettled sum) and, for grids of at most 12 cells,
+every simple path from the first to the last cell. `axiom-test challenges/euler-83/verify_test.axc`
+(7 checks) covers the statement's 5 × 5 example (2297, also by the sweeps), 40 tiny grids against every
+simple path, 60 grids up to 20 × 20 with cells 1..3 (many ties), 1..50 and 1..9999, four layouts (LF,
+CRLF, no final newline, spaces and blank lines), malformed text (`!Shape`, `!Parse`, `!Range` for a
+negative, `!Empty`) and a missing file (`!Io`). Charging the settled cell instead of the neighbour, or
+letting rows wrap, makes checks fail. CI runs it (workflow challenges.yml). The Python `verify.py` and
+`oracle.py` were removed on 12-24 (EXONOMS-only rule); the real matrix is not stored here.
