@@ -1,0 +1,8 @@
+# An input line, then a file written and read back.
+#fresh
+#< hello
+#> got hello
+#> file body
+#> hello|15
+main =
+  line = @In.line; >Out "got " ++ line ++ "\n"; >File["out.txt"] "file body\n" ++ line; back = @File["out.txt"]; >Out back ++ "|" ++ enc(Dec, len(enc(Utf8, back))) ++ "\n"

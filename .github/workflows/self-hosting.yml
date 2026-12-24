@@ -6,8 +6,9 @@ on:
       - 'web/wasm/**'
       - 'ui/platforms/android-native/lab.axc'
       - 'ui/apps/device/device.axc'
-      - 'compiler/axc.py'
-      - 'axiom_adapter/axiom_vm2.c'
+      - 'compiler/tests/axs/**'
+      - 'compiler/tests/axs-native/**'
+      - 'tools/test/**'
       - '.github/workflows/self-hosting.yml'
   workflow_dispatch:
 permissions:
@@ -18,15 +19,17 @@ concurrency:
 jobs:
   axs:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Unicorn (runs the ARM64 Android build of the UI apps for the WebAssembly comparison)
-        run: pip install --break-system-packages unicorn
-      - name: Build the interpreter (runs axs and is the reference)
-        run: make -C axiom_adapter axiom-host
-      - name: axs compiles programs to ARM64 executables and WebAssembly modules; both match the interpreter
-        run: timeout 480 python3 core/native/self/test_axs.py axiom_adapter/axiom-host --fuzz 60
+      - name: Build axs from the checked-in seed (fixed point), axcheck and the test runner
+        run: sh tools/test/build.sh
+      - name: axs case programs as native ARM64 executables
+        run: tools/test/build/axiom-test compiler/tests/axs
+      - name: The same case programs as WebAssembly modules
+        run: tools/test/build/axiom-test --wasm compiler/tests/axs
+      - name: axs as WebAssembly (fixed point), UI apps on WebAssembly, fuzzing native against WebAssembly
+        run: tools/test/build/axiom-test --timeout=600 compiler/tests/axs-native

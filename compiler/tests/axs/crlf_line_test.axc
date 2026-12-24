@@ -1,0 +1,7 @@
+# A line ending in CR LF is the line without both.
+#fresh
+#< abc
+#< next
+#> 3
+main =
+  line = @In.line; >Out enc(Dec, len(enc(Utf8, line))) ++ "\n"

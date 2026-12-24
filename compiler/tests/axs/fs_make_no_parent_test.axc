@@ -1,0 +1,7 @@
+# Making a folder inside a missing folder is !Io.
+#fresh
+#> a
+#exit 1
+#absent nope
+main =
+  >Out "a\n"; make_dir("nope/t"); >Out "never\n"

@@ -1,0 +1,7 @@
+# Output and error output both come back, with the exit code.
+#> out
+#> err
+#> 7
+#wasm-refused Linux executables only
+main =
+  r = run_process("/bin/sh", ["-c", "echo out; echo err >&2; exit 7"], ""); >Out r.out ++ r.err ++ enc(Dec, r.exit) ++ "\n"

@@ -27,7 +27,17 @@ A test can also say what the whole program must do, with comment lines (the form
 `docs/ai/examples`): `#< line` is a line of its input, `#> line` a line of its expected output
 (then the output must be exactly those lines), `#exit N` its exit code (default 0). That tests
 programs that read input, that must fail (`#exit 1`), or the report itself
-(`tools/test/tests/report_fails_test.axc`).
+(`tools/test/tests/report_fails_test.axc`). More lines, used by the axs case programs in
+`compiler/tests/axs`:
+
+- `#arg text`: an argument for the program (one line each).
+- `#fresh`: run it in an empty folder of its own instead of the current folder.
+- `#absent name` and `#kept name 1,2,3`: afterwards that file must not exist, or must hold exactly
+  these bytes (none after the name: an empty file).
+- `#wasm-exit N`: the exit code for WebAssembly, where it differs (`3` where the web realization
+  stops at 63 bits). With exit 3 the output only has to be a start of the `#>` lines.
+- `#refused text`, `#native-refused text`, `#wasm-refused text`: axs must refuse the program (on every
+  target, for ARM64 or for WebAssembly) with a message that holds the text.
 
 ### Running tests
 

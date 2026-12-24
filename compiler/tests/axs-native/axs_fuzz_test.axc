@@ -1,0 +1,181 @@
+# Fuzzing axs: random programs of integer functions (arithmetic, bit operations, comparisons, calls,
+# need, bindings and matches; values up to and past 63 bits) compiled to a native ARM64 executable and
+# to a WebAssembly module. This program also works out each result itself, from the same expression
+# trees, and both builds must print exactly that:
+# - every result is computed: exit 0 with all three lines;
+# - a result fails (division by zero, a need): exit 1 after the lines before it;
+# - exit 3 (beyond the realization: 63 bits on the web, stack or memory) after a start of those lines.
+# axs may refuse a program; that is counted, not failed. Run from the repository root (axiom-test does).
+# Arguments (through axiom-test, none): 60 programs from seed 1.
+
+# ============================================================== random numbers
+nextr(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+pick(s:N, n:N) : N = (s // 65536) % n
+pct(s:N) : N = pick(s, 100)
+
+# ============================================================== expression trees
+# op 0 parameter k; 1 literal v (k = 1: written as (0 - |v|)); 2 a (+ - * // %)[k] b; 3 (band bor xor)[k](a, b);
+# 4 (a (< <= == != > >=)[k] b ? true -> c | false -> d); 5 call of function k with a, b, c; 6 (need a >= 0 - 1000 !Range; b);
+# 7 (tI = a; tI * 2 - b); 8 (a ? 0 -> b | 1 -> c | vI -> vI + d); 9 (0 - a)
+Node = {op:N, k:N, a:N, b:N, c:N, d:N, v:I}
+G = {nodes:Seq[Node], rng:N, root:N}
+Fun = {n:N, root:N}
+smalls() : Seq[I] = [0, 1, 2, 3, 7, 100, 0 - 1, 0 - 5, 255, 65536]
+bigs() : Seq[I] = [2147483648, 4294967296, 2305843009213693951, 2305843009213693952, 4611686018427387903, 2147483647]
+add(g:G, rng:N, n:Node) : G = {nodes: g.nodes ++ [n], rng: rng, root: len(g.nodes)}
+leaf(g:G, np:N) : G =
+  r1 = nextr(g.rng); r2 = nextr(r1); r3 = nextr(r2);
+  pct(r1) < 45 ? true -> add(g, r2, {op: 0, k: pick(r2, np), a: 0, b: 0, c: 0, d: 0, v: 0}) | false ->
+  (pct(r1) < 80 ? true -> add(g, r2, {op: 1, k: 0, a: 0, b: 0, c: 0, d: 0, v: smalls()[pick(r2, 10)]}) | false ->
+   (neg = pct(r3) >= 60;
+    w = bigs()[pick(r2, 6)];
+    add(g, nextr(r3), {op: 1, k: (neg ? true -> 1 | false -> 0), a: 0, b: 0, c: 0, d: 0, v: (neg ? true -> 0 - w | false -> w)})))
+# Children are made one after another; each sees the nodes made before it.
+gen(g:G, depth:N, np:N, funs:Seq[Fun]) : G =
+  r0 = nextr(g.rng);
+  depth == 0 or pct(r0) < 20 ? true -> leaf({nodes: g.nodes, rng: r0, root: 0}, np) | false ->
+  (r1 = nextr(r0);
+   r = pct(r1);
+   r2 = nextr(r1);
+   s = {nodes: g.nodes, rng: nextr(r2), root: 0};
+   kind = (r < 40 ? true -> 2 | false -> (r < 52 ? true -> 3 | false -> (r < 70 ? true -> 4 | false ->
+          (r < 80 and len(funs) > 0 ? true -> 5 | false -> (r < 86 ? true -> 6 | false -> (r < 92 ? true -> 7 | false -> (r < 96 ? true -> 8 | false -> 9)))))));
+   fk = (len(funs) > 0 ? true -> pick(r2, len(funs)) | false -> 0);
+   arity = (kind == 2 or kind == 3 or kind == 6 or kind == 7 ? true -> 2 | false ->
+           (kind == 4 or kind == 8 ? true -> 4 | false -> (kind == 5 ? true -> funs[fk].n | false -> 1)));
+   ga = gen(s, depth - 1, np, funs);
+   gb = (arity >= 2 ? true -> gen(ga, depth - 1, np, funs) | false -> ga);
+   gc = (arity >= 3 ? true -> gen(gb, depth - 1, np, funs) | false -> gb);
+   gd = (arity >= 4 ? true -> gen(gc, depth - 1, np, funs) | false -> gc);
+   k = (kind == 2 ? true -> pick(r2, 5) | false -> (kind == 3 ? true -> pick(r2, 3) | false -> (kind == 4 ? true -> pick(r2, 6) | false -> fk)));
+   add(gd, nextr(gd.rng), {op: kind, k: k, a: ga.root, b: gb.root, c: gc.root, d: gd.root, v: 0}))
+
+# ============================================================== writing a program
+lit(v:I) : Text = v < 0 ? true -> "-" ++ enc(Dec, 0 - v) | false -> enc(Dec, v)
+names(xs:Seq[Text], sep:Text) : Text = fold("", 0..len(xs) - 1, (s, i) -> s ++ (i > 0 ? true -> sep | false -> "") ++ xs[i])
+binops() : Seq[Text] = ["+", "-", "*", "//", "%"]
+bitops() : Seq[Text] = ["band", "bor", "xor"]
+cmps() : Seq[Text] = ["<", "<=", "==", "!=", ">", ">="]
+# d bounds the depth (a child always comes before its parent, so d never runs out).
+src(ns:Seq[Node], funs:Seq[Fun], i:N) : Text = srcd(ns, funs, i, 64)
+srcd(ns:Seq[Node], funs:Seq[Fun], i:N, d:N) : Text = d ? 0 -> "0" | m ->
+  (
+  n = ns[i];
+  n.op == 0 ? true -> "p" ++ enc(Dec, n.k) | false ->
+  (n.op == 1 ? true -> (n.k == 1 ? true -> "(0 - " ++ enc(Dec, 0 - n.v) ++ ")" | false -> lit(n.v)) | false ->
+  (n.op == 2 ? true -> "(" ++ srcd(ns, funs, n.a, m - 1) ++ " " ++ binops()[n.k] ++ " " ++ srcd(ns, funs, n.b, m - 1) ++ ")" | false ->
+  (n.op == 3 ? true -> bitops()[n.k] ++ "(" ++ srcd(ns, funs, n.a, m - 1) ++ ", " ++ srcd(ns, funs, n.b, m - 1) ++ ")" | false ->
+  (n.op == 4 ? true -> "(" ++ srcd(ns, funs, n.a, m - 1) ++ " " ++ cmps()[n.k] ++ " " ++ srcd(ns, funs, n.b, m - 1) ++ " ? true -> " ++ srcd(ns, funs, n.c, m - 1) ++ " | false -> " ++ srcd(ns, funs, n.d, m - 1) ++ ")" | false ->
+  (n.op == 5 ? true -> "f" ++ enc(Dec, n.k) ++ "(" ++ names([srcd(ns, funs, j, m - 1) | j <- slice([n.a, n.b, n.c], 0, funs[n.k].n)], ", ") ++ ")" | false ->
+  (n.op == 6 ? true -> "(need " ++ srcd(ns, funs, n.a, m - 1) ++ " >= 0 - 1000 !Range; " ++ srcd(ns, funs, n.b, m - 1) ++ ")" | false ->
+  (n.op == 7 ? true -> "(t" ++ enc(Dec, i) ++ " = " ++ srcd(ns, funs, n.a, m - 1) ++ "; t" ++ enc(Dec, i) ++ " * 2 - " ++ srcd(ns, funs, n.b, m - 1) ++ ")" | false ->
+  (n.op == 8 ? true -> "(" ++ srcd(ns, funs, n.a, m - 1) ++ " ? 0 -> " ++ srcd(ns, funs, n.b, m - 1) ++ " | 1 -> " ++ srcd(ns, funs, n.c, m - 1) ++ " | v" ++ enc(Dec, i) ++ " -> v" ++ enc(Dec, i) ++ " + " ++ srcd(ns, funs, n.d, m - 1) ++ ")" | false ->
+  "(0 - " ++ srcd(ns, funs, n.a, m - 1) ++ ")")))))))))
+
+# ============================================================== working out a result
+R = {ok:B, v:I}
+bad() : R = {ok: false, v: 0}
+val(v:I) : R = {ok: true, v: v}
+arith(k:N, x:I, y:I) : R =
+  k == 0 ? true -> val(x + y) | false -> (k == 1 ? true -> val(x - y) | false -> (k == 2 ? true -> val(x * y) | false ->
+  (y == 0 ? true -> bad() | false -> (k == 3 ? true -> val(x // y) | false -> val(x % y)))))
+bits(k:N, x:I, y:I) : I = k == 0 ? true -> band(x, y) | false -> (k == 1 ? true -> bor(x, y) | false -> xor(x, y))
+cmp(k:N, x:I, y:I) : B =
+  k == 0 ? true -> x < y | false -> (k == 1 ? true -> x <= y | false -> (k == 2 ? true -> x == y | false ->
+  (k == 3 ? true -> x != y | false -> (k == 4 ? true -> x > y | false -> x >= y))))
+# Results are pure, so every child is worked out and any failure fails the whole; d bounds the depth
+# (children and called functions always come before, so it never runs out).
+ev(ns:Seq[Node], funs:Seq[Fun], i:N, env:Seq[I]) : R = evd(ns, funs, i, env, 200)
+evd(ns:Seq[Node], funs:Seq[Fun], i:N, env:Seq[I], d:N) : R = d ? 0 -> bad() | m ->
+  (n = ns[i];
+   n.op == 0 ? true -> val(env[n.k]) | false ->
+   (n.op == 1 ? true -> val(n.v) | false ->
+   (n.op == 5 ? true -> (xs = [evd(ns, funs, j, env, m - 1) | j <- slice([n.a, n.b, n.c], 0, funs[n.k].n)];
+                         len([r | r <- xs, not r.ok]) > 0 ? true -> bad() | false -> evd(ns, funs, funs[n.k].root, [r.v | r <- xs], m - 1)) | false ->
+   (x = evd(ns, funs, n.a, env, m - 1);
+    not x.ok ? true -> x | false ->
+    (n.op == 9 ? true -> val(0 - x.v) | false ->
+    (n.op == 8 ? true -> (x.v == 0 ? true -> evd(ns, funs, n.b, env, m - 1) | false -> (x.v == 1 ? true -> evd(ns, funs, n.c, env, m - 1) | false ->
+                          (z = evd(ns, funs, n.d, env, m - 1); z.ok ? true -> val(x.v + z.v) | false -> z))) | false ->
+    (y = evd(ns, funs, n.b, env, m - 1);
+     not y.ok ? true -> y | false ->
+     (n.op == 2 ? true -> arith(n.k, x.v, y.v) | false -> (n.op == 3 ? true -> val(bits(n.k, x.v, y.v)) | false ->
+     (n.op == 4 ? true -> evd(ns, funs, (cmp(n.k, x.v, y.v) ? true -> n.c | false -> n.d), env, m - 1) | false ->
+     (n.op == 6 ? true -> (x.v >= 0 - 1000 ? true -> y | false -> bad()) | false -> val(x.v * 2 - y.v))))))))))))
+
+# ============================================================== one program
+Prog = {text:Text, lines:Seq[Text], failed:B, rng:N}
+argvals() : Seq[I] = [0, 1, 2, 5, 0 - 3, 100, 65536, 0 - 1099511627776]
+FunsG = {nodes:Seq[Node], funs:Seq[Fun], rng:N, defs:Text}
+addfun(s:FunsG, k:N) : FunsG =
+  r = nextr(s.rng);
+  np = 1 + pick(r, 3);
+  g = gen({nodes: s.nodes, rng: nextr(r), root: 0}, 4, np, s.funs);
+  f = {n: np, root: g.root};
+  {nodes: g.nodes, funs: s.funs ++ [f], rng: g.rng,
+   defs: s.defs ++ "f" ++ enc(Dec, k) ++ "(" ++ names(["p" ++ enc(Dec, j) ++ ":I" | j <- 0..np - 1], ", ") ++ ") = " ++ src(g.nodes, s.funs ++ [f], g.root) ++ "\n"}
+Out1 = {calls:Seq[Text], lines:Seq[Text], failed:B, rng:N}
+addout(s:FunsG, o:Out1) : Out1 =
+  r = nextr(o.rng);
+  k = pick(r, len(s.funs));
+  rs = [nextr(r + j * 7919) | j <- 0..s.funs[k].n - 1];
+  args = [argvals()[pick(x, 8)] | x <- rs];
+  res = ev(s.nodes, s.funs, s.funs[k].root, args);
+  call = ">Out enc(Dec, f" ++ enc(Dec, k) ++ "(" ++ names([lit(a) | a <- args], ", ") ++ ")) ++ \"\\n\"";
+  {calls: o.calls ++ [call], lines: (o.failed or not res.ok ? true -> o.lines | false -> o.lines ++ [enc(Dec, res.v)]),
+   failed: o.failed or not res.ok, rng: nextr(r + 104729)}
+program(rng:N) : Prog =
+  r = nextr(rng);
+  nf = 2 + pick(r, 4);
+  s = fold({nodes: ([] : Seq[Node]), funs: ([] : Seq[Fun]), rng: nextr(r), defs: ""}, 0..nf - 1, (st, k) -> addfun(st, k));
+  o = fold({calls: ([] : Seq[Text]), lines: ([] : Seq[Text]), failed: false, rng: s.rng}, 0..2, (st, j) -> addout(s, st));
+  {text: s.defs ++ "main =\n  " ++ names(o.calls, ";\n  ") ++ "\n", lines: o.lines, failed: o.failed, rng: o.rng}
+
+# ============================================================== building, running, judging
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: r.out, err: r.err}
+arm(qemu:B, prog:Seq[Text]) : Seq[Text] = qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+startst(t:Text, p:Text) = len(p) <= len(t) and slice(t, 0, len(p)) == p
+# The outcome: 0 1 3 the exit code as judged right, 9 refused by axs, 99 wrong.
+judge(p:Prog, r:P) : N =
+  want = fold("", p.lines, (s, l) -> s ++ l ++ "\n");
+  r.exit == 0 and not p.failed and r.out == want ? true -> 0 | false ->
+  (r.exit == 1 and p.failed and r.out == want ? true -> 1 | false ->
+   (r.exit == 3 and startst(want, r.out) ? true -> 3 | false -> 99))
+Tally = {rng:N, counts:Seq[N], failed:N}
+bump(cs:Seq[N], k:N) : Seq[N] = [cs[i] + (i == k ? true -> 1 | false -> 0) | i <- 0..len(cs) - 1]
+slot(o:N) : N = o == 0 ? true -> 0 | false -> (o == 1 ? true -> 1 | false -> (o == 3 ? true -> 2 | false -> (o == 9 ? true -> 3 | false -> 4)))
+build(qemu:B, s:Text, out:Text) : B = sh(arm(qemu, ["tools/test/build/axs1"]), s ++ "\n" ++ out ++ "\n").exit == 0
+target(qemu:B, wasm:B, p:Prog, s:Text, base:Text) : N =
+  out = base ++ (wasm ? true -> ".wasm" | false -> ".elf");
+  build(qemu, s, out) ? true ->
+    (cm = (wasm ? true -> 0 | false -> sh(["chmod", "+x", out], "").exit);
+     judge(p, sh(["timeout", "60"] ++ (wasm ? true -> ["node", "web/wasm/run.mjs", out] | false -> arm(qemu, [out])), "")))
+  | false -> 9
+step(qemu:B, work:Text, t:Tally, k:N) : Tally =
+  p = program(t.rng);
+  base = work ++ "/fuzz-" ++ enc(Dec, k);
+  s = base ++ ".axc";
+  >File[s] p.text;
+  n = target(qemu, false, p, s, base);
+  w = target(qemu, true, p, s, base);
+  wrong = n == 99 or w == 99;
+  >Out (wrong ? true -> "FAIL fuzz-" ++ enc(Dec, k) ++ " native " ++ enc(Dec, n) ++ " web " ++ enc(Dec, w) ++ ", expected:\n" ++
+                      fold("", p.lines, (a, l) -> a ++ "    " ++ l ++ "\n") ++ (p.failed ? true -> "    (then a failure)\n" | false -> "") ++ p.text
+                    | false -> "");
+  {rng: p.rng, counts: bump(bump(t.counts, slot(n)), slot(w)), failed: t.failed + (wrong ? true -> 1 | false -> 0)}
+main =
+  u = sh(["uname", "-m"], "");
+  qemu = u.out != "aarch64\n";
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  t = fold({rng: 1, counts: [0, 0, 0, 0, 0], failed: 0}, 0..59, (st, k) -> step(qemu, work, st, k));
+  rm = sh(["rm", "-r", work], "");
+  >Out (t.failed == 0 ? true -> "PASS " | false -> "FAIL ") ++ "60 random programs, native and WebAssembly: " ++ enc(Dec, t.counts[0]) ++ " computed, " ++
+       enc(Dec, t.counts[1]) ++ " failed as expected, " ++ enc(Dec, t.counts[2]) ++ " beyond the realization, " ++ enc(Dec, t.counts[3]) ++
+       " refused, " ++ enc(Dec, t.counts[4]) ++ " wrong\n";
+  need t.failed == 0 !Failed;
+  >Out ""

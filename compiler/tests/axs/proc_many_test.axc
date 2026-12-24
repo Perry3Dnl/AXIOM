@@ -1,0 +1,5 @@
+# 300 processes one after another.
+#> 600
+#wasm-refused Linux executables only
+main =
+  n = fold(0, 1..300, (s, i) -> s + len(run_process("/bin/cat", [], "ab").out)); >Out enc(Dec, n) ++ "\n"

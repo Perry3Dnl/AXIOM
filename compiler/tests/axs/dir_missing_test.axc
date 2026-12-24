@@ -1,0 +1,6 @@
+# Listing a missing folder is !Io.
+#fresh
+#> a
+#exit 1
+main =
+  >Out "a\n"; >Out enc(Dec, len(@Dir["nope"]))

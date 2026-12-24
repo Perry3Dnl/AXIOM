@@ -1,0 +1,5 @@
+# The largest 63-bit integer plus one.
+#> 4611686018427387904
+#wasm-exit 3
+main =
+  >Out enc(Dec, 4611686018427387903 + 1) ++ "\n"

@@ -1,0 +1,5 @@
+# An empty folder lists nothing.
+#fresh
+#> 0
+main =
+  make_dir("dirt"); >File["dirt/b"] ""; >File["dirt/a"] ""; >File["dirt/Ab"] ""; >File["dirt/é"] ""; >File["dirt/a b"] ""; >File["dirt/a.txt"] ""; make_dir("dirt/sub"); make_dir("dirt/zz"); make_dir("dirt/A"); >Out enc(Dec, len(@Dir["dirt/sub"])) ++ "\n"

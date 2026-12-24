@@ -1,0 +1,7 @@
+# make_dir through a path with a NUL inside is !Io and makes nothing.
+#fresh
+#> a
+#exit 1
+#absent t
+main =
+  >Out "a\n"; make_dir(dec(Utf8, [116 as U8, 0 as U8])); >Out "never\n"

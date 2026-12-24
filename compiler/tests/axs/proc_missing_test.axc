@@ -1,0 +1,6 @@
+# Starting a missing program is an AXIOM failure.
+#> a
+#exit 1
+#wasm-refused Linux executables only
+main =
+  >Out "a\n"; r = run_process("/nonexistent/prog", [], ""); >Out "never\n"

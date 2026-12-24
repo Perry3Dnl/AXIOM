@@ -92,9 +92,11 @@ Windows: the console host offers no folder listing or management calls yet (`!De
 
 ## Evidence
 
-`core/native/self/test_axs.py` runs each case on the engine, as an ARM64 executable written by axs
-(under qemu-aarch64 off ARM64) and as WebAssembly under node, and compares the three. After every
-run it also checks the folder: files that must not exist and files that must keep their bytes.
+Each case is a program in `compiler/tests/axs` (`#fresh`: it runs in an empty folder of its own).
+`axiom-test` runs it as an ARM64 executable written by axs (under qemu-aarch64 off ARM64) and as
+WebAssembly under node, and checks its output. After every run it also checks the folder: files that
+must not exist (`#absent`) and files that must keep their bytes (`#kept`). Until 12-24 a Python harness
+also compared each case with the interpreter.
 
 | Case | What it shows |
 |---|---|

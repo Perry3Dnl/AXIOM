@@ -1,0 +1,5 @@
+# A program stopped by a signal has the negative signal number as its exit code.
+#> -9
+#wasm-refused Linux executables only
+main =
+  r = run_process("/bin/sh", ["-c", "kill -9 $$"], ""); >Out enc(Dec, r.exit) ++ "\n"

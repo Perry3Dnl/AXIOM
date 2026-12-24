@@ -1,0 +1,7 @@
+# remove_dir on a file is !Io and removes nothing.
+#fresh
+#> a
+#exit 1
+#kept dirt/a
+main =
+  make_dir("dirt"); >File["dirt/b"] ""; >File["dirt/a"] ""; >File["dirt/Ab"] ""; >File["dirt/é"] ""; >File["dirt/a b"] ""; >File["dirt/a.txt"] ""; make_dir("dirt/sub"); make_dir("dirt/zz"); make_dir("dirt/A"); >Out "a\n"; remove_dir("dirt/a"); >Out "never\n"

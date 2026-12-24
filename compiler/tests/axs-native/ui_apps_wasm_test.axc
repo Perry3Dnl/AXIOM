@@ -1,0 +1,37 @@
+# UI apps compiled by axs to WebAssembly and driven step by step with a fixed clock (web/wasm/drive.mjs):
+# after every step the 32 state slots and the frame's SHA-256 must be the recorded ones in ui_apps/.
+# The recordings were equal to the ARM64 Android backend's build of the same apps, step for step, when
+# they were made. Run from the repository root (axiom-test does), like the other native tests.
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: r.out, err: r.err}
+App = {name:Text, src:Text, steps:Text, answers:Text}
+apps() : Seq[App] = [
+  {name: "lab", src: "ui/platforms/android-native/lab.axc",
+   steps: "[[\"setup\",160,128,0],[\"call\",\"ui_init\"],[\"call\",\"ui_frame\"],[\"call\",\"ui_touch\",110,84],[\"call\",\"ui_touch\",110,84],[\"call\",\"ui_touch\",110,84],[\"call\",\"ui_touch\",110,84],[\"call\",\"ui_touch\",110,84],[\"call\",\"ui_touch\",14,108],[\"call\",\"ui_touch\",10,84],[\"clock\",10000000],[\"call\",\"ui_frame\"],[\"call\",\"ui_frame\"],[\"clock\",10000000],[\"call\",\"ui_frame\"],[\"call\",\"ui_touch\",10,84],[\"clock\",10000000],[\"call\",\"ui_frame\"],[\"call\",\"ui_touch\",60,84]]",
+   answers: "[]"},
+  {name: "device", src: "ui/apps/device/device.axc",
+   steps: "[[\"setup\",180,320,0],[\"call\",\"ui_init\"],[\"call\",\"ui_frame\"],[\"call\",\"ui_touch\",30,40],[\"clock\",16000000],[\"call\",\"ui_frame\"]]",
+   answers: "[[16,0,null,160],[16,1,null,128],[16,2,null,2],[16,4,null,1],[12,null,2,1],[12,null,null,0],[13,null,null,1],[15,0,null,1],[15,null,null,0],[22,null,null,1]]"},
+  {name: "range", src: "compiler/tests/axs-native/ui_apps/range_app.axc",
+   steps: "[[\"setup\",160,128,0],[\"call\",\"ui_touch\",0,0],[\"call\",\"ui_touch\",0,0],[\"call\",\"ui_frame\"]]",
+   answers: "[]"}]
+arm(qemu:B, prog:Seq[Text]) : Seq[Text] = qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+one(qemu:B, work:Text, a:App) : B =
+  wasm = work ++ "/" ++ a.name ++ ".wasm";
+  c = sh(arm(qemu, ["tools/test/build/axs1"]), a.src ++ "\n" ++ wasm ++ "\n");
+  r = (c.exit == 0 ? true -> sh(["node", "web/wasm/drive.mjs", wasm, a.steps, a.answers], "") | false -> {exit: 0 - 1, out: "", err: c.out ++ c.err});
+  ok = r.exit == 0 and r.out == @File["compiler/tests/axs-native/ui_apps/" ++ a.name ++ ".expected.json"];
+  >Out (ok ? true -> "PASS " | false -> "FAIL ") ++ a.name ++ " (WebAssembly frames and state as recorded)\n" ++ (ok ? true -> "" | false -> r.err);
+  ok
+main =
+  u = sh(["uname", "-m"], "");
+  qemu = u.out != "aarch64\n";
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  bad = fold(0, apps(), (n, a) -> n + (one(qemu, work, a) ? true -> 0 | false -> 1));
+  rm = sh(["rm", "-r", work], "");
+  need bad == 0 !Failed;
+  >Out ""

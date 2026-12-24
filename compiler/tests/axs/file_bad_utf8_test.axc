@@ -1,0 +1,6 @@
+# A file that is not UTF-8 read as text is an AXIOM failure.
+#fresh
+#> a
+#exit 1
+main =
+  >File["raw.bin"] [104 as U8, 255 as U8]; >Out "a\n"; >Out @File["raw.bin"]

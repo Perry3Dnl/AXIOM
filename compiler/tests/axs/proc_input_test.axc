@@ -1,0 +1,6 @@
+# run_process gives the program its input.
+#> line one
+#> line two
+#wasm-refused Linux executables only
+main =
+  r = run_process("/bin/cat", [], "line one\nline two\n"); >Out r.out

@@ -1,0 +1,6 @@
+# run_process (docs/PROCESSES.md): a program's output, exit code and error output; processes are native only.
+#> hello wörld
+#> 0|
+#wasm-refused Linux executables only
+main =
+  r = run_process("/bin/echo", ["hello", "wörld"], ""); >Out r.out ++ enc(Dec, r.exit) ++ "|" ++ r.err ++ "\n"

@@ -1,0 +1,6 @@
+# Bytes read with @Bytes written to another file unchanged.
+#fresh
+#> ok
+#kept keep.txt 0,1,254
+main =
+  >File["raw.bin"] [0 as U8, 1 as U8, 254 as U8]; >File["keep.txt"] @Bytes["raw.bin"]; >Out "ok\n"

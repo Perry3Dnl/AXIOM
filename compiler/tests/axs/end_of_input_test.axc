@@ -1,0 +1,5 @@
+# Reading a line after the end of the input is an AXIOM failure.
+#fresh
+#exit 1
+main =
+  line = @In.line; >Out "never\n"

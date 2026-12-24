@@ -63,7 +63,7 @@ stage 4. The test framework (`axiom.test`, `tools/test`, [TESTING.md](../../../d
 **Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
 a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
 are the same bytes, and the native axs writes the same executable as the engine-run axs for every test
-program (test_axs.py checks both). From here compiling AXIOM (the part axs covers) needs no Python and
+program (the Python harness checked both until 12-24; seed/build.sh checks the fixed point). From here compiling AXIOM (the part axs covers) needs no Python and
 no C: the engine is only needed to build the first `axs1`, or to check that anyone rebuilding from the
 source gets the same bytes. Under qemu on x86-64, axs1 compiles its own 1,040 lines in about 2 seconds.
 
@@ -111,7 +111,7 @@ printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1 && chmod +x axcheck   
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
 printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
 printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
-python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
+sh tools/test/build.sh && tools/test/build/axiom-test compiler/tests/axs compiler/tests/axs-native   # the axs tests (qemu on x86-64)
 ```
 
 Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Oob, !Range, !Parse,
