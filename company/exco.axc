@@ -823,6 +823,24 @@ cmd_priority(cfg:Cfg) =
    save(cfg, c.setf(c.setf(c.setf(load(cfg, id), "priority", v), "priority_by", (cfg.who == tb("owner") ? true -> tb("owner") | false -> cfg.who)), "priority_reason", r));
    record(cfg, tb("priority"), id, v ++ (len(r) > 0 ? true -> tb(" ") ++ r | false -> []));
    say(id ++ tb(" priority ") ++ v))
+# published W- --state=merged|open|closed|unpublished [--pr=N]: where a work item's change stands on
+# AXIOM main, set by the company publisher (manager) or the owner. Verified only means the change was
+# checked; the dashboard counts code work as done once it is on main (owner 12-24).
+cmd_published(cfg:Cfg) =
+  id = id1(cfg);
+  sv = one(cfg, "state");
+  pr = one(cfg, "pr");
+  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "name an existing work item"),
+                 chk(sv == tb("merged") or sv == tb("open") or sv == tb("closed") or sv == tb("unpublished"), "--state= is merged, open, closed or unpublished"),
+                 chk(len(pr) < 1 or c.digits(pr) > 0, "--pr= is a pull request number"),
+                 chk(cfg.who == tb("manager") or cfg.who == tb("owner"), "only the company publisher (manager) or the owner records this")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (i = load(cfg, id);
+   c.get(i, "pr_state") == sv and c.get(i, "pr") == pr ? true -> say(id ++ tb(" unchanged")) | false ->
+   (save(cfg, c.setf(c.setf(i, "pr_state", sv), "pr", pr)); record(cfg, tb("published"), id, sv ++ (len(pr) > 0 ? true -> tb(" PR ") ++ pr | false -> [])); say(id ++ tb(" ") ++ sv)))
+# A real work item: not a check, not a review of blocked work, not recurring.
+realitem(i:Seq[c.Field]) : B = len(checkof(i)) < 1 and len(c.get(i, "recurs")) < 1 and not startsw(c.get(i, "title"), tb("Review blocked work"))
+offmain(st:St, i:Seq[c.Field]) : B = istate(st, i) == tb("verified") and len(c.get(i, "pr_state")) > 0 and c.get(i, "pr_state") != tb("merged")
 cmd_reopen(cfg:Cfg) =
   id = id1(cfg);
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("reopen an existing work item, with --by=")]) | false ->
@@ -1093,6 +1111,8 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
      el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <span class=\"prio") ++ (value(st, i) >= 70 ? true -> ht(" prio-high") | false -> (value(st, i) < 30 ? true -> ht(" prio-low") | false -> [])) ++ ht("\" title=\"") ++ esc(len(c.get(i, "priority")) < 1 ? true -> tb("not scored yet") | false -> c.get(i, "priority_reason")) ++ ht("\">priority ") ++ c.num(value(st, i)) ++ ht("</span>")) ++ badge(s) ++
      el("span", "work-meter", meter(checked, n, "Verified acceptance conditions") ++ el("small", "", c.num(checked) ++ tb("/") ++ c.num(n) ++ tb(" verified"))) ) ++
      el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
+     (c.get(i, "pr_state") == tb("merged") ? true -> el("div", "acc", ht("on AXIOM main (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")")) | false ->
+       (offmain(st, i) ? true -> el("div", "warn", ht("checked, but not on AXIOM main: ") ++ esc(c.get(i, "pr_state")) ++ (len(c.get(i, "pr")) > 0 ? true -> ht(" (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")") | false -> [])) | false -> [])) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
      [x | r <- c.hostenvs(i), s == tb("host_required"), x <- el("div", "warn", ht("host-required: ") ++ esc(r) ++ ht(" awaits the owner or an authorized host operator"))] ++
      [x | r <- c.getall(i, "state_reason"), x <- el("div", "warn", esc(r))] ++
@@ -1154,13 +1174,19 @@ dashobj(st:St, o:Seq[c.Field], k:ObjCost) : Seq[N] =
   n = len(mine);
   done = len([i | i <- mine, istate(st, i) == tb("verified")]);
   blocked = len([i | i <- mine, istate(st, i) == tb("blocked")]);
+  # Real work, and of it what is really done: verified, and on AXIOM main when it was a change
+  # (owner 12-24: 255 verified items of O-0005 had removed almost no Python from main).
+  real = [i | i <- mine, realitem(i)];
+  onmain = len([i | i <- real, c.get(i, "pr_state") == tb("merged")]);
+  off = len([i | i <- real, offmain(st, i)]);
+  realdone = len([i | i <- real, istate(st, i) == tb("verified"), not offmain(st, i)]);
   # An open objective whose remaining items are only checks or nothing at all (12-24: the calculator
   # showed "1 item to go" while its verified task list had never become items) is flagged.
   build = len([i | i <- mine, len(checkof(i)) < 1, len(c.get(i, "recurs")) < 1, endstate(istate(st, i)) == false]);
   nobuild = c.get(o, "state") == tb("open") and build < 1;
   el("details", "obj", el("summary", "objective-summary",
      el("span", "summary-line", el("span", "work-title", esc(id) ++ ht(" ") ++ esc(c.get(o, "title"))) ++ badge(c.get(o, "state"))) ++
-     el("span", "objective-progress", meter(done, n, "Verified work items") ++ el("small", "", c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" verified · ") ++ c.num(blocked) ++ tb(" blocked"))) ++ objline(k) ++
+     el("span", "objective-progress", meter(realdone, len(real), "Real work done (changes on main)") ++ el("small", "", c.num(realdone) ++ tb("/") ++ c.num(len(real)) ++ tb(" real tasks done · ") ++ c.num(onmain) ++ tb(" changes on main · ") ++ c.num(off) ++ tb(" checked but not on main · ") ++ c.num(blocked) ++ tb(" blocked · ") ++ c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" items verified incl. checks"))) ++ objline(k) ++
      (nobuild ? true -> el("span", "obj-warn", ht("No work item left that builds something. If the outcome is not reached, the next tasks need to become items.")) | false -> [])) ++
      el("div", "disclosure-body",
        el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
@@ -1631,6 +1657,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
   "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
   "  defer W- --reason=   reopen W-   withdraw W-|O- --reason=   close O- --evidence=\n" ++
+  "  published W- --state=merged|open|closed|unpublished [--pr=N]   (publisher or owner)\n" ++
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
@@ -1642,7 +1669,7 @@ dispatch(cfg:Cfg) =
     | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
-    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
+    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
     | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
