@@ -1,0 +1,53 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 301 (Nim) in AXIOM.
+# The oracle uses the definition only: the Nim sum xor(xor(n, 2n), 3n) of every n, counted one by
+# one, nothing about adjacent bits. The solver's bit DP (copied from solver.axc below) must agree.
+# Beyond what the oracle can walk, e301(e) must follow c(e) = c(e-1) + c(e-2), as the walked terms do.
+
+# ----- solver (kept from solver.axc) -----
+e301lose(n:N) = xor(xor(n, shl(n, 1)), 3 * n) == 0
+e301sparse(n:N) = band(n, shl(n, 1)) == 0
+e301block(lim:N, h:N) =
+  lo = shl(h, 16);
+  len([n | n <- lo..bor(lo, 65535), n >= 1 and n <= lim and e301lose(n)])
+e301brute(lim:N) = fold(0, 0..shr(lim, 16), (c, h) -> c + e301block(lim, h))
+e301width(n:N) = until(k -> shr(n, k) == 0, k -> k + 1, 0, 100000)
+e301free(w:N) = grow(fs -> len(fs) > w, fs -> len(fs) < 2 ? true -> len(fs) + 1 | false -> fs[len(fs) - 1] + fs[len(fs) - 2], [] : Seq[N], w + 1)
+e301count(lim:N) =
+  w = e301width(lim);
+  fs = e301free(w);
+  s = fold({acc: 0, prev: false, stop: false}, 0..w - 1, (s, j) ->
+        k = w - 1 - j;
+        s.stop ? true -> s
+               | false -> (band(shr(lim, k), 1) == 1 ?
+                             true -> {acc: s.acc + fs[k], prev: true, stop: s.prev}
+                           | false -> {acc: s.acc, prev: false, stop: false}));
+  s.stop ? true -> s.acc | false -> s.acc + 1
+e301(e:N) = e301count(shl(1, e)) - 1
+
+# ----- oracle -----
+o301lose(n:N) = xor(xor(n, 2 * n), 3 * n) == 0
+# How many 1 <= n <= lim lose, in blocks of 1024 starts.
+o301upto(lim:N) =
+  fold(0, 0..lim // 1024, (c, h) -> c + len([n | n <- h * 1024..h * 1024 + 1023, n >= 1 and n <= lim and o301lose(n)]))
+# The same for every limit 0..m, each from the one before.
+o301table(m:N) =
+  grow(cs -> len(cs) > m,
+       cs -> (n = len(cs); n == 0 ? true -> 0 | false -> cs[n - 1] + (o301lose(n) ? true -> 1 | false -> 0)),
+       [] : Seq[N], m + 1)
+fib(xs:Seq[I]) = len([i | i <- 2..len(xs) - 1, xs[i] != xs[i - 1] + xs[i - 2]]) == 0
+
+main =
+  small = o301table(4000);
+  t.report("euler301", [
+    t.eq_ints("e301count(L) - 1 for every L 0..4000 (Nim sum, every n)", [e301count(n) - 1 | n <- 0..4000], small),
+    t.eq_ints("e301lose(n) for n 0..4000 (Nim sum)", [(e301lose(n) ? true -> 1 | false -> 0) | n <- 0..4000], [(o301lose(n) ? true -> 1 | false -> 0) | n <- 0..4000]),
+    t.eq_ints("e301sparse(n) == e301lose(n) for n 0..4000", [(e301sparse(n) ? true -> 1 | false -> 0) | n <- 0..4000], [(e301lose(n) ? true -> 1 | false -> 0) | n <- 0..4000]),
+    t.eq_ints("e301(e) for e 0..20 (Nim sum, every n <= 2^e)", [e301(e) | e <- 0..20], [o301upto(shl(1, e)) | e <- 0..20]),
+    t.eq_ints("e301brute(L) for L 0..300", [e301brute(n) | n <- 0..300], [small[n] | n <- 0..300]),
+    t.eq_ints("e301count at uneven limits (Nim sum)", [e301count(n) - 1 | n <- [12345, 65535, 65536, 99999, 174762, 349525, 1000000]],
+              [o301upto(n) | n <- [12345, 65535, 65536, 99999, 174762, 349525, 1000000]]),
+    t.eq_ints("e301free(12)", e301free(12), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377]),
+    t.eq_ints("edges: e301count(0) = 1, e301width(0) = 0", [e301count(0), e301width(0)], [1, 0]),
+    t.eq_ints("e301width", [e301width(n) | n <- [1, 2, 3, 4, 1023, 1024]], [1, 2, 2, 3, 10, 11]),
+    t.is_true("e301(e) for e 0..60 follows c(e) = c(e-1) + c(e-2)", fib([e301(e) | e <- 0..60]))])

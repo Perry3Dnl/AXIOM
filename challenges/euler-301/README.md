@@ -7,7 +7,7 @@ Nim sum, the bitwise XOR of the heap sizes, is zero. For how many 1 ≤ n ≤ 2^
 (n, 2n, 3n) lost for the player to move?
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --full --show` prints it after the full comparison passes.
+The native verification below checks the solver against an independent oracle; it does not print the answer.
 
 ## Method (`solver.axc`)
 
@@ -60,18 +60,12 @@ budget, is host resource exhaustion, like a huge `*`.
   types, facts and errors, huge shift counts, and a clean failure for `shl(1, 2^40)`. The tests pass
   under ASan+UBSan too.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references use only the definition (the Nim sum), not the adjacent-bits structure.
-`oracle.py` is a provisional oracle by Claude. On #15 the oracle was proposed for GPT, who had not
-replied when this was written.
-
-- `oracle.counts`: plain Python, every n.
-- `oracle.counts_c`: plain C brute force over every n ≤ 2^30 (about 1 s), compiled at test time, with
-  counts at any list of limits.
-- `verify.py` compares `e301count` for every limit 0 … 4000 and `e301lose` for every n ≤ 4000. It also
-  compares `e301(e)` for every e ≤ 30 and 40 other limits up to 2^30 against the C brute force. It checks
-  the AXIOM brute force up to 2^20, and limits far above int64 (2^64 … 2^200) against the brute-forced
-  counts, extended by the recurrence c(e) = c(e−1) + c(e−2), which the counts for e ≤ 30 are checked to
-  satisfy. `--full` adds the question both ways inside AXIOM: the bit DP, and the brute force over all
-  2^30 values of n.
+The oracle uses only the definition (the Nim sum of n, 2n, 3n for every n), not the adjacent-bits
+structure. `axiom-test challenges/euler-301/verify_test.axc` compares `e301count` for every limit
+0 … 4000, `e301lose` and `e301sparse` for every n ≤ 4000, `e301(e)` for every e ≤ 20 and seven uneven
+limits up to 10^6 against the oracle walking every n, the brute force `e301brute`, the edge cases, and
+that `e301(e)` for e ≤ 60 follows c(e) = c(e−1) + c(e−2). CI runs it (workflow challenges.yml). The
+Python `verify.py` and `oracle.py` (with their C brute force) were removed on 12-24 (EXONOMS-only rule);
+limits beyond 63 bits come back when axs has exact big integers.
