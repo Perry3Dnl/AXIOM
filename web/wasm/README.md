@@ -6,8 +6,8 @@ compiler `axs` (`core/native/self/axs.axc`) writes a `.wasm` module when the out
 AXIOM. No LLVM, Emscripten, Binaryen, wat2wasm, Python or C takes part in compiling.
 
 ```
-python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom     # the checker, as for ARM64
-printf 'prog.axc\nprog.wasm\n' | axiom_adapter/axiom-host axs.axiom
+sh core/native/self/seed/build.sh axs1                              # axs, from the seed
+printf 'prog.axc\nprog.wasm\n' | ./axs1
 node web/wasm/run.mjs prog.wasm                                     # command line
 # browser: serve this folder and open run.html?wasm=prog.wasm
 ```
@@ -32,7 +32,7 @@ calls) compile to WebAssembly too. axs exports their entries, and `app.html` sho
 
 ```
 cat core/physics/dddb/dynamic.axc ui/apps/buoyancy/particles.axc > particles.axc
-printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
+printf 'particles.axc\nparticles.wasm\n' | ./axs1
 # serve web/wasm with the module, open app.html?wasm=particles.wasm&w=512&h=896&words=147456
 ```
 
@@ -94,7 +94,7 @@ run a module that it wrote.
 way, so axs itself runs as WebAssembly:
 
 ```
-printf 'core/native/self/axs.axc\naxs.wasm\n' | axiom_adapter/axiom-host axs.axiom
+printf 'core/native/self/axs.axc\naxs.wasm\n' | ./axs1
 printf 'prog.axc\nprog.wasm\n' | node web/wasm/run.mjs axs.wasm          # axs on node
 # browser: run.html?wasm=axs.wasm&files=prog.axc&input=prog.axc%0Aprog.wasm, then "use as module"
 ```
