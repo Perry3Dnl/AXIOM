@@ -643,6 +643,12 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
   ctx = x(cfg, ["context"]); db = x(cfg, ["dashboard"]);
   part = file(cfg, "records/items/W-0004.txt");
   ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=again"]);
+  p1 = x(cfg, ["priority", "W-0003", "--by=local", "--level=35", "--reason=Little waits for it."]);
+  p2 = x(cfg, ["priority", "W-0003", "--by=gpt", "--level=90"]);
+  sg = x(cfg, ["suggest", "--by=gpt", "--title=Say mkdir", "--problem=p", "--approach=a", "--evidence=e", "--benefit=b", "--cost=c", "--risk=r"]);
+  d1 = x(cfg, ["decide", "S-0001", "--by=local", "--state=rejected"]);
+  d2 = x(cfg, ["decide", "S-0001", "--by=local", "--state=approved_for_experiment", "--note=x"]);
+  d3 = x(cfg, ["decide", "S-0001", "--by=local", "--state=rejected", "--note=One line in one task."]);
   [ok("a blocked item can be advised about", w1, "W-0001\n"),
    refused("open work gets no advice", a0, "advice is for a blocked item"),
    refused("an unknown cause is refused", a1, "--cause= is sessions_died, too_big, waits_for_other_work, needs_access, technical_problem, nearly_done or already_done"),
@@ -654,7 +660,12 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
    ok("parts stay within the estimate", a6, "W-0001 advice saved\nno small task: a part of the item is still unfinished, nothing is left of the original's estimate\n"),
    t.is_true("context and dashboard show the advice", contains(ctx.out, "advice (local): too_big, split: It only planned. First step: Port the reader.") and contains(db.out, "Advice (local): too_big, split: It only planned.")),
    t.is_true("advice keeps the item blocked", contains(file(cfg, "records/items/W-0001.txt"), "state: blocked\n")),
-   t.is_true("a retry clears old advice", not contains(file(cfg, "records/items/W-0002.txt"), "advice"))]
+   t.is_true("a retry clears old advice", not contains(file(cfg, "records/items/W-0002.txt"), "advice")),
+   ok("our own model scores an item", p1, "W-0003 priority 35\n"),
+   t.is_true("another model without the owner's request does not", p2.exit != 0),
+   ok("a suggestion to judge", sg, "S-0001\n"),
+   t.is_true("our own model declines only with a reason and approves no experiment", d1.exit != 0 and d2.exit != 0),
+   ok("our own model judges a suggestion", d3, "S-0001 is rejected\n")]
 freshroot(cfg:Cfg) =
   a = sh(["rm", "-rf", "--", cfg.root]);
   b = sh(["cp", "-r", "--", cfg.src, cfg.root]);

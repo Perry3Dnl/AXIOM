@@ -880,6 +880,8 @@ setall(cfg:Cfg, ids:Seq[Seq[N]], what:Seq[N], k:N) =
 # importance against expected cost (owner 12-23 15:04; high, normal and low still read as 80, 50, 20).
 # The owner sets it, a model at the owner's request (--owner-request=WHERE), or a worker in a session
 # on a recurring task (the scoring task); a value the owner set is never overwritten by a model.
+# The model on our own server, which does the maintenance work that is reading and judging (owner 12-24).
+ownmodel(cfg:Cfg) : B = cfg.who == tb("local")
 cmd_priority(cfg:Cfg) =
   id = id1(cfg);
   lv = one(cfg, "level");
@@ -888,7 +890,7 @@ cmd_priority(cfg:Cfg) =
   prev = ok ? true -> c.get(load(cfg, id), "priority_by") | false -> [];
   why = reasons([needby(cfg), chk(ok, "name an existing work item"),
                  chk(prioknown(lv), "--level= is a value from 0 to 100 (or high, normal, low)"),
-                 chk(cfg.who == tb("owner") or (len(one(cfg, "owner-request")) > 0 and not wk) or (wk and upkeep(cfg)), "only the owner sets priority (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on a recurring task"),
+                 chk(cfg.who == tb("owner") or (len(one(cfg, "owner-request")) > 0 and not wk) or (wk and upkeep(cfg)) or ownmodel(cfg), "only the owner sets priority (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on a recurring task"),
                  chk(cfg.who == tb("owner") or prev != tb("owner"), "the owner set this value; only the owner changes it")]);
   len(why) > 0 ? true -> refuse(why) | false ->
   (v = c.num(pval(lv));
@@ -1084,7 +1086,7 @@ cmd_decide(cfg:Cfg) =
   donev = (len(dn) > 0 ? true -> dn | false -> implnote);
   makes = s == tb("accepted") and len(donev) < 1;
   wk = startsw(cfg.who, tb("worker-"));
-  up = wk and upkeep(cfg);
+  up = (wk and upkeep(cfg)) or ownmodel(cfg);
   sid = startsw(id, tb("S-")) and exists(cfg, id);
   why = reasons([needby(cfg), chk(sid, "decide names an existing suggestion"),
                  chk(c.sstate(s), "--state= is open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
@@ -1098,7 +1100,7 @@ cmd_decide(cfg:Cfg) =
   (r = load(cfg, id);
    wid = (makes ? true -> newid(cfg, items()) | false -> ([] : Seq[N]));
    who = (len(req) > 0 and cfg.who != tb("owner") and not wk ? true -> cfg.who ++ tb(" at the owner's request (") ++ req ++ tb(")") | false ->
-          (up ? true -> cfg.who ++ tb(" on the recurring upkeep task") | false -> cfg.who));
+          (wk and up ? true -> cfg.who ++ tb(" on the recurring upkeep task") | false -> cfg.who));
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
           (len(dn) > 0 ? true -> tb(" (already done: ") ++ dn ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
