@@ -2,7 +2,7 @@
 
 Module: `compiler/modules/axiom/units.axc`
 Current module pin: `units => axiom.units#fd6683dbaea8503f` (regenerate with
-`python3 compiler/axc.py --interface --path=compiler/modules axiom.units`).
+`tools/test/build/axcheck --interface --path=compiler/modules axiom.units`).
 
 ## Representation and exactness contract
 
@@ -61,7 +61,7 @@ with its unit), dimension constructors and helpers (`dim`, `dimensionless`,
 Module: `compiler/modules/axiom/units_physics.axc`
 Current module pin: `units_physics => axiom.units_physics#cbf061e4f55779a4`
 (uses `axiom.units#fd6683dbaea8503f`; regenerate with
-`python3 compiler/axc.py --interface --path=compiler/modules axiom.units_physics`).
+`tools/test/build/axcheck --interface --path=compiler/modules axiom.units_physics`).
 
 `axiom.units_physics` is the verified minimal native consumer of `axiom.units`.
 It defines the derived SI units directly as `Unit` values (`joule()`, `watt()`,

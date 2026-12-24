@@ -1,10 +1,12 @@
-use "../../../compiler/modules/axiom/constraints.axc" (constraint_gram_apply, constraint_multipliers, constraint_project)
+vt => axiom.test#fffa9012b3381fdb >Out
+constraints => axiom.constraints#7d44142869617e3c
+# Exact-math checks for the axiom.* modules (EAM), each against an independent reference; run by axiom-test.
 check_gram() =
   fold(0 as I,1..4,(fail,n)->fold(fail,n..n+3,(bad,m)->(
     cs=[i==j ? true -> 1 | false -> (i*3+j*5)%7-3 | i<-0..n-1,j<-0..m-1];
     ws=[j%3+1 | j<-0..m-1];
     ls=[i-2 | i<-0..n-1];
-    got=constraint_gram_apply(cs,ws,ls);
+    got=constraints.constraint_gram_apply(cs,ws,ls);
     want=[fold(0 as I,0..n-1,(s,j)->s+ls[j as N]*fold(0 as I,0..m-1,(t,k)->t+cs[(i*m+k) as N]*ws[k as N]*cs[(j*m+k) as N])) | i<-0..n-1];
     bad+(fold(true,0..n-1,(ok,i)->ok and got[i as N]==want[i as N]) ? true -> 0 | false -> 1))))
 check_solve() =
@@ -12,9 +14,9 @@ check_solve() =
     cs=[j<n ? true -> (i==j ? true -> 1 | false -> 0) | false -> (i*3+j*5)%5-2 | i<-0..n-1,j<-0..m-1];
     ws=[j%3+1 | j<-0..m-1];
     rhs=[i*3-2 | i<-0..n-1];
-    sol=constraint_multipliers(cs,ws,rhs);
+    sol=constraints.constraint_multipliers(cs,ws,rhs);
     num=[sol[(i+1) as N] | i<-0..n-1];
-    got=constraint_gram_apply(cs,ws,num);
+    got=constraints.constraint_gram_apply(cs,ws,num);
     bad+(sol[0]>0 and fold(true,0..n-1,(ok,i)->ok and got[i as N]==rhs[i as N]*sol[0]) ? true -> 0 | false -> 1))))
 check_projection() =
   fold(0 as I,1..4,(fail,n)->fold(fail,n..n+2,(bad,m)->(
@@ -22,7 +24,7 @@ check_projection() =
     ws=[j%3+1 | j<-0..m-1];
     vs=[j*2-3 | j<-0..m-1];
     target=[i-1 | i<-0..n-1];
-    got=constraint_project(cs,ws,vs,target);
+    got=constraints.constraint_project(cs,ws,vs,target);
     denom=got[0];
     feasible=fold(true,0..n-1,(ok,i)->ok and fold(0 as I,0..m-1,(s,j)->s+cs[(i*m+j) as N]*got[(j+1) as N])==target[i as N]*denom);
     bad+(denom>0 and feasible ? true -> 0 | false -> 1))))
@@ -33,9 +35,14 @@ check_cycle() =
   ws=[1 as I | j<-0..3];
   vs=[v | v<-[4,0,0,0]];
   target=[0 as I | i<-0..2];
-  got=constraint_project(cs,ws,vs,target);
-  rest=constraint_project(cs,ws,[1 as I | i<-0..3],target);
+  got=constraints.constraint_project(cs,ws,vs,target);
+  rest=constraints.constraint_project(cs,ws,[1 as I | i<-0..3],target);
   got[0]>0 and fold(true,1..4,(ok,i)->ok and got[i as N]==got[0]) and
     rest[0]==1 and fold(true,1..4,(ok,i)->ok and rest[i as N]==1) ? true -> 0 | false -> 1
 
-main = >Out enc(Dec,check_gram()+check_solve()+check_projection()+check_cycle())
+main =
+  vt.report("constraints", [
+    vt.eq_int("check_gram", check_gram(), 0),
+    vt.eq_int("check_solve", check_solve(), 0),
+    vt.eq_int("check_projection", check_projection(), 0),
+    vt.eq_int("check_cycle", check_cycle(), 0)])

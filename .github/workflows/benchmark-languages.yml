@@ -32,7 +32,9 @@ jobs:
         run: |
           cc --version | head -1; rustc --version; go version; java -version; node --version; python3 --version
           lscpu | head -20
-      - run: python3 compiler/axc.py --interface axiom.structured
+      - name: Build axs1 and axcheck (bootstraps axs from the seed)
+        run: sh tools/test/build.sh
+      - run: tools/test/build/axcheck --interface axiom.structured
       - name: Same-worker comparison
         shell: bash
         run: |

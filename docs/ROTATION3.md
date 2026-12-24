@@ -3,7 +3,7 @@
 Use `axiom.rotation3` when a 3D rotation must compose or invert without
 rounding. It is a pinned EXONOMS module, not a compiler-wide quaternion type.
 Discover the current pin and checked signatures with
-`python3 compiler/axc.py --interface axiom.rotation3`.
+`tools/test/build/axcheck --interface axiom.rotation3`.
 
 ## Contract
 

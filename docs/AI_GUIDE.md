@@ -141,7 +141,7 @@ When there is no such measure, use `until` with a step limit.
   `axc.py --modules` (tool `axiom_modules`).
 - Use one with a header line at the top of the file, pinned by its hash:
   `stats => axiom.stats#45fc4585c10e206f`, then call `stats.mean_of(xs)`. Get the exact line with
-  `axc.py --interface axiom.stats` (tool `axiom_interface`); when a pin or effect is wrong, the
+  `axcheck --interface axiom.stats` (tool `axiom_interface`); when a pin or effect is wrong, the
   compiler prints the correct header. Never invent a hash.
 - `export` makes a definition public. Exports declare every parameter, the result, all failures and
   all effects (none listed means none allowed):

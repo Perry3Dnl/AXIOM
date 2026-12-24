@@ -1,4 +1,6 @@
-use "../../../compiler/modules/axiom/real_roots.axc" (real_root_count,root_count_between,isolate_real_roots)
+vt => axiom.test#fffa9012b3381fdb >Out
+real_roots => axiom.real_roots#e3531568b9f7237a
+# Exact-math checks for the axiom.* modules (EAM), each against an independent reference; run by axiom-test.
 ok(b:B) : I = b ? true -> 0 | false -> 1
 # Independent construction: the polynomial with given rational roots num/den
 # (repeated for multiplicity) is the product of the factors (den x - num).
@@ -22,7 +24,7 @@ covers(out:Seq[I],ns:Seq[I],ds:Seq[I],bits:N) : B =
 case(ns:Seq[I],ds:Seq[I],bits:N) : I =
   p=from_roots(ns,ds);
   distinct=len([j | j<-0..len(ns)-1, fold(true,0..j-1,(u,i)->u and ns[i as N]*ds[j as N]!=ns[j as N]*ds[i as N])]);
-  ok(real_root_count(p)==distinct)+ok(covers(isolate_real_roots(p,bits),ns,ds,bits))
+  ok(real_roots.real_root_count(p)==distinct)+ok(covers(real_roots.isolate_real_roots(p,bits),ns,ds,bits))
 check_rational() =
   case([1,2,3],[1,1,1],8)
   +case([0,0,-1,1],[1,1,1,2],8)
@@ -34,14 +36,14 @@ check_rational() =
 check_close() =
   # 1/64 and 1/32 share the cell (0,1/16]: one interval, count 2.
   p=from_roots([1,1],[64,32]);
-  out=isolate_real_roots(p,4);
-  ok(len(out)==3 and out[0]==0 and out[1]==1 and out[2]==2)+ok(covers(isolate_real_roots(p,6),[1,1],[64,32],6))
+  out=real_roots.isolate_real_roots(p,4);
+  ok(len(out)==3 and out[0]==0 and out[1]==1 and out[2]==2)+ok(covers(real_roots.isolate_real_roots(p,6),[1,1],[64,32],6))
 check_irrational() =
   # (x^2-2)(x+1): -1 and +-sqrt(2). Each sqrt(2) cell satisfies lo^2 < 2 d^2 <= hi^2.
   p=[v | v<-[-2,-2,1,1]];
   bits=10;
   d=shl(1,bits);
-  out=isolate_real_roots(p,bits);
+  out=real_roots.isolate_real_roots(p,bits);
   pos=[k | k<-0..len(out)//3-1, out[(3*k) as N]>=0];
   root2=len(pos)==1 and (
     k=pos[0];
@@ -49,14 +51,20 @@ check_irrational() =
     hi=out[(3*k+1) as N];
     lo*lo<2*d*d and 2*d*d<=hi*hi);
   none=[v | v<-[1,0,1]];
-  a=ok(real_root_count(p)==3)+ok(len(out)==9)+ok(root2);
-  b=ok(real_root_count(none)==0)+ok(len(isolate_real_roots(none,8))==0)+ok(real_root_count([v | v<-[5]])==0);
-  zero=real_root_count([v | v<-[0,0]]) ? !Range -> 0 | _ -> 1;
+  a=ok(real_roots.real_root_count(p)==3)+ok(len(out)==9)+ok(root2);
+  b=ok(real_roots.real_root_count(none)==0)+ok(len(real_roots.isolate_real_roots(none,8))==0)+ok(real_roots.real_root_count([v | v<-[5]])==0);
+  zero=real_roots.real_root_count([v | v<-[0,0]]) ? !Range -> 0 | _ -> 1;
   a+b+zero
 check_between() =
   # x^3-6x^2+11x-6: roots 1,2,3; counts on (a/4, b/4], endpoints included on the right.
   p=from_roots([1,2,3],[1,1,1]);
   fold(0 as I,-4..16,(f,a)->fold(f,a..16,(g,b)->(
     want=len([r | r<-[4,8,12], a<r and r<=b]);
-    g+ok(root_count_between(p,a,b,4)==want))))
-main = >Out enc(Dec,check_rational()+check_close()+check_irrational()+check_between())
+    g+ok(real_roots.root_count_between(p,a,b,4)==want))))
+
+main =
+  vt.report("real_roots", [
+    vt.eq_int("check_rational", check_rational(), 0),
+    vt.eq_int("check_close", check_close(), 0),
+    vt.eq_int("check_irrational", check_irrational(), 0),
+    vt.eq_int("check_between", check_between(), 0)])
