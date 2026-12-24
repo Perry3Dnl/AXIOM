@@ -9,6 +9,7 @@ fact(n:N) : N = fold(1, 1..n, (a, i) -> a * i)
 dec10(n:N) : Text = enc(Dec, n)
 nums() : Seq[N] = [(pw(3, 39) + i * 1000003 + pw(7, i % 23)) as N | i <- 0..40]
 # floor division and modulo checked by a = q*b + r with 0 <= r < |b| (sign of b)
+bitsok(x:I, y:I) : B = band(x, y) + bor(x, y) == x + y and xor(x, y) == bor(x, y) - band(x, y) and xor(xor(x, y), y) == x and band(x, 0 - 1) == x and xor(x, 0 - 1) == 0 - x - 1
 divok(a:I, b:I) : B = (q = a // b; r = a % b; q * b + r == a and (b > 0 ? true -> r >= 0 and r < b | false -> r <= 0 and r > b))
 
 main =
@@ -31,4 +32,7 @@ main =
     t.eq_ints("bitlen", [bitlen(pw(2, 99) as N), bitlen((pw(2, 99) - 1) as N), bitlen(m + 1)], [100, 99, 63]),
     t.eq_ints("results back in range are ordinary integers", [pw(2, 100) - pw(2, 100) + 5, pw(10, 30) % 7, (pw(2, 64) + 9) // pw(2, 62)], [5, 1, 4]),
     t.eq_text("decimal round trip of a 200-digit value", enc(Dec, dec(Dec, enc(Dec, pw(7, 236)))), enc(Dec, pw(7, 236))),
+    t.is_true("band, bor, xor with negative big integers (two's complement)",
+              len([x | x <- [0, 5, 0 - 7, pw(2, 70), 0 - pw(2, 70), pw(3, 50) - 1, 0 - pw(3, 50)], y <- [3, 0 - 1, pw(2, 64) + 5, 0 - pw(2, 61) * 3, 0 - pw(5, 40)], not bitsok(x, y)]) == 0
+              and band(0 - pw(2, 70), pw(2, 70) + 5) == pw(2, 70) and bor(0 - pw(2, 40), pw(2, 61) * 3) == 0 - pw(2, 40)),
     t.is_true("as N on a negative big integer is !Range", (pw(0 - 2, 71) as N ? v -> false | !Range -> true | !_ -> false) and (pw(2, 71) as N ? v -> true | !_ -> false))])

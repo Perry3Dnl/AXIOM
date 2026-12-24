@@ -882,10 +882,15 @@ rt_bshift(na, ma, k, left) =
   need __bigsign(k) == 0 and k >= 0 !Range;
   left ? true -> rt_bnorm(na, rt_bshlm(ma, k)) | false ->
   (q = rt_bshrm(ma, k); na and rt_blost(ma, k) ? true -> rt_bnorm(true, rt_baddm(q, [1])) | false -> rt_bnorm(na, q))
+rt_btc(neg, m, i) = neg ? true -> xor(rt_bat(m, i), rt_bb() - 1) | false -> rt_bat(m, i)
 rt_bbits(op, na, ma, nb, mb) =
-  need not na and not nb !Range;
+  ta = na ? true -> rt_bsubm(ma, [1]) | false -> ma;
+  tb = nb ? true -> rt_bsubm(mb, [1]) | false -> mb;
+  nr = op ? 13 -> na and nb | 14 -> na or nb | _ -> na != nb;
   n = rt_bmax(len(ma), len(mb));
-  rt_bnorm(false, [(op ? 13 -> band(rt_bat(ma, i), rt_bat(mb, i)) | 14 -> bor(rt_bat(ma, i), rt_bat(mb, i)) | _ -> xor(rt_bat(ma, i), rt_bat(mb, i))) | i <- 0..n - 1])
+  r = [(op ? 13 -> band(rt_btc(na, ta, i), rt_btc(nb, tb, i)) | 14 -> bor(rt_btc(na, ta, i), rt_btc(nb, tb, i))
+          | _ -> xor(rt_btc(na, ta, i), rt_btc(nb, tb, i))) | i <- 0..n - 1];
+  nr ? true -> rt_bnorm(true, rt_baddm(rt_btrim([rt_btc(true, r, i) | i <- 0..n - 1]), [1])) | false -> rt_bnorm(false, r)
 rt_bbitlen(a) = (m = rt_bmag(a); n = len(m); n == 0 ? true -> 0 | false -> 30 * (n - 1) + until(k -> rt_bp2(k) > m[n - 1], k -> k + 1, 0, 32))
 rt_bigop2(op, a, b) =
   na = rt_bneg(a); ma = rt_bmag(a); nb = rt_bneg(b); mb = rt_bmag(b);
