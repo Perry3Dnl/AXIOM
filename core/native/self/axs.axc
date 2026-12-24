@@ -655,9 +655,9 @@ stoffer(b0:N, l:N) =
    op(2, p, 0), op(1, 1, 0), op(6, 0, 0), op(1, 2, 0), op(8, 0, 0), op(3, q, 0)] ++ stjl(hk, ho, p, q, l + 3, l + 5) ++
   [op(19, l + 3, 0)] ++ stswap([hk, ho, hi], p, q, x) ++ [op(2, q, 0), op(3, p, 0), op(16, l + 2, 0), op(19, l + 5, 0)]
 # Offers from the sequence in slot s (seeds or candidates): labels l .. l + 8.
-stoffers(b0:N, s:N, l:N, tk:I, ti:I) =
+stoffers(b0:N, s:N, l:N, ftk:I, fti:I) =
   j = b0 + 11; e = b0 + 12;
-  seqloop(s, j, e, l, [op(2, e, 0), op(41, tk, 0), op(3, b0 + 13, 0), op(2, e, 0), op(41, ti, 0), op(3, b0 + 14, 0)] ++ stoffer(b0, l + 3))
+  seqloop(s, j, e, l, [op(2, e, 0), op(41, ftk, 0), op(3, b0 + 13, 0), op(2, e, 0), op(41, fti, 0), op(3, b0 + 14, 0)] ++ stoffer(b0, l + 3))
 settle_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   ph = p + 1; b0 = len(sc);
@@ -675,21 +675,21 @@ settle_(d:N, c, sc, p:N, l:N) : R =
     issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
     (mm = expr(d - 1, c, sc ++ [ph, ph, ph] ++ hid, gb.p + 1, gb.l);
      issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
-     (tk = ftok(c, "k", 6); ti = ftok(c, "i", 3);
+     (ftk = ftok(c, "k", 6); fti = ftok(c, "i", 3);
       init = t0.code ++ [op(3, t, 0)] ++ q0.code ++ [op(3, q0s, 0)] ++ mm.code ++ [op(3, m, 0)] ++
              [w | s <- [hk, ho, hi], w <- [op(42, 0, 0), op(3, s, 0)]] ++ [w | s <- [n, cnt, calls, z], w <- [op(1, 0, 0), op(3, s, 0)]];
-      pop = [op(49, hk, z), op(3, k, 0), op(49, hi, z), op(3, i, 0), op(2, n, 0), op(1, 1, 0), op(6, 0, 0), op(3, n, 0)] ++
+      popc = [op(49, hk, z), op(3, k, 0), op(49, hi, z), op(3, i, 0), op(2, n, 0), op(1, 1, 0), op(6, 0, 0), op(3, n, 0)] ++
             [w | h <- [hk, ho, hi], w <- stset(h, z, [op(49, h, n)])] ++ [op(1, 0, 0), op(3, p2, 0)] ++
             [op(19, lb + 20, 0), op(2, p2, 0), op(1, 2, 0), op(7, 0, 0), op(1, 1, 0), op(5, 0, 0), op(3, q, 0),
              op(2, q, 0), op(2, n, 0), op(11, 10, 0), op(18, lb + 24, 0), op(2, q, 0), op(1, 1, 0), op(5, 0, 0), op(3, r, 0),
              op(2, r, 0), op(2, n, 0), op(11, 11, 0), op(17, lb + 22, 0)] ++ stjl(hk, ho, r, q, lb + 21, lb + 22) ++
             [op(19, lb + 21, 0), op(2, r, 0), op(3, q, 0), op(19, lb + 22, 0)] ++ stjl(hk, ho, q, p2, lb + 23, lb + 24) ++
             [op(19, lb + 23, 0)] ++ stswap([hk, ho, hi], q, p2, x) ++ [op(2, q, 0), op(3, p2, 0), op(16, lb + 20, 0), op(19, lb + 24, 0)];
-      lpm = [op(19, lb + 25, 0), op(2, n, 0), op(1, 0, 0), op(11, 12, 0), op(17, lb + 27, 0)] ++ pop ++
+      lpm = [op(19, lb + 25, 0), op(2, n, 0), op(1, 0, 0), op(11, 12, 0), op(17, lb + 27, 0)] ++ popc ++
              [op(2, k, 0), op(49, t, i), op(11, 0, 0), op(17, lb + 25, 0),
               op(2, calls, 0), op(2, m, 0), op(11, 11, 0), op(18, lb + 26, 0), op(22, 6, 0), op(19, lb + 26, 0)] ++ stinc(calls) ++
-             gb.code ++ [op(3, cs, 0)] ++ stoffers(b0, cs, lb + 9, tk, ti) ++ [op(16, lb + 25, 0), op(19, lb + 27, 0)];
-      res(mm.p + 1, mm.l, init ++ stoffers(b0, q0s, lb, tk, ti) ++ lpm ++ [op(34, t, 0)])))))
+             gb.code ++ [op(3, cs, 0)] ++ stoffers(b0, cs, lb + 9, ftk, fti) ++ [op(16, lb + 25, 0), op(19, lb + 27, 0)];
+      res(mm.p + 1, mm.l, init ++ stoffers(b0, q0s, lb, ftk, fti) ++ lpm ++ [op(34, t, 0)])))))
 
 # enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText: calls of prelude definitions.
 encdec(d:N, c, sc, p:N, l:N) : R =
