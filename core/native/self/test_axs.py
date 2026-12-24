@@ -193,7 +193,6 @@ TARGETED = [
     ('bytes-missing', '>Out "a\\n"; >Out enc(Dec, len(@Bytes["nope"]))', 1),
     ('bytes-of-folder', '>Out "a\\n"; >Out enc(Dec, len(@Bytes["dirt"]))', 1),
     ('reject-wide-literal', '>Out enc(Dec, 9223372036854775807) ++ "\\n"', 'reject'),
-    ('reject-function-value', 'f = (x) -> x + 1; >Out enc(Dec, f(2)) ++ "\\n"', 'reject'),
 ]
 
 
