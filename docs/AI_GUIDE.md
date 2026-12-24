@@ -161,13 +161,14 @@ been measured. Measured by W-0232 with `axcheck`, `axs1` and `bytecode_native` o
 | values beyond 64 bits | stops with exit 3 | stops with exit 3 and a message |
 | rationals that fit 64 bits | refused: `not compiled yet` | works |
 | functions, recursion, match, `need`, modules (`@In.line`, `>Out`, imports) | works: [structured_test.axc](../compiler/tests/axiom/structured_test.axc) | module imports and calls refused: `calls interpreted function`; `@In.line` and `>Out` alone work |
-| failure arms (`x ? !Neg -> ...`) | refused: `expected a pattern` | works |
+| failure arms (`x ? !Neg -> ...`) | works on Linux ARM64: [failure_arms_test.axc](../compiler/tests/native/failure_arms_test.axc); refused for WebAssembly | works |
 | lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | works (W-0232 probe; no committed test linked) |
 | Text indexing, `slice`, `fold` over Text, UTF-8 `len` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | refused: `uses SLICE`, `indexing Text` |
-| Ch literals in source (`','`, `'b'`) | refused by the lexer: `unexpected character` | accepted (W-0232 probe) |
-| `split`, `join` | refused: unknown definition | refused: not native (`calls interpreted function` / Text index) |
-| `sort` | refused: `a function value here is not compiled yet` | refused: `uses SORT` |
+| Ch literals in source (`','`, `'b'`) | works: [char_test.axc](../compiler/tests/axiom/char_test.axc) | accepted (W-0232 probe) |
+| `split`, `join` | works: [split_test.axc](../compiler/tests/axiom/split_test.axc), [join_test.axc](../compiler/tests/axiom/join_test.axc) | refused: not native (`calls interpreted function` / Text index) |
+| `sort` | works (stable, key function inline) | refused: `uses SORT` |
 | `@File`, `>File` | works (W-0232 probe) | refused: `uses FWRITE` |
+| function values passed to your own definitions (`twice(y -> y + k, 1)`, `twice(inc, 1)`) | works on Linux ARM64: [function_values_test.axc](../compiler/tests/native/function_values_test.axc); refused for WebAssembly | unverified |
 | `budget`, `enc(Json, …)`, lists of text | unverified | unverified |
 
 ### Network, relay and environment built-ins (not native in `axs`)

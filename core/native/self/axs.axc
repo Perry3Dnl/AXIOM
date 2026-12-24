@@ -103,7 +103,8 @@ lex(bs:Seq[U8]) =
 # 32 PCHKN slot a · 33 PCHKU8 slot a · 30 ERR (token a, message b) · 61 CALLRT (runtime definition a,
 # b arguments; becomes CALL) · 60 PRIM (machine routine a, b arguments). Failures: 22 FAIL a (the
 # failure's code) · 70 TRY (landing label a, token b) · 71 UNTRY · 72 the caught code, pushed at the
-# landing · 73 RAISE the code in slot a again.
+# landing · 73 RAISE the code in slot a again. Function values: 75 FN (entry label a, token b: push the code
+# address) · 74 CALLV (a arguments, pushed after the function value).
 # Objects: 37 TEXT (literal token a) · 38 RECNEW (b fields) · 39 RECSET (field name token a, b = 65536 n
 # + written index) · 40 RECDONE · 41 GET (field name token a) · 42 SEQNEW (b items) · 43 INDEX · 44 LEN
 # 45 CAT (++) · 46 SLICE · 47 PUSHEL · 48 SETX · 49 IDXS (sequence slot a, index slot b).
@@ -156,19 +157,41 @@ lam(c, p:N) =
 islam(c, p:N) = (v = lam(c, p); v.n >= 0 and v.n != 99)
 # The loop code for a named function value: load its argument slots in parameter order, then call the
 # definition by its name token with that arity. resolve binds the name, so a definition may come later.
-ncall(f, slots:Seq[N]) : Seq[Op] = [op(2, s, 0) | s <- slots] ++ [op(20, f.ps[0], len(slots))]
+# A name in scope is a function value held in a slot: load it first and call it (CALLV).
+ncall(c, sc, f, slots:Seq[N]) : Seq[Op] =
+  fs = slotof(c, sc, f.ps[0]);
+  fs >= 0 ? true -> [op(2, fs as N, 0)] ++ [op(2, s, 0) | s <- slots] ++ [op(74, len(slots), 0)]
+  | false -> [op(2, s, 0) | s <- slots] ++ [op(20, f.ps[0], len(slots))]
 big() = 4611686018427387903
 # Minus a literal's value (see numval): -1 stands for 2^62; -2 (beyond) is refused by the caller.
 negval(v:I) : I = v ? -1 -> 0 - big() - 1 | -2 -> 0 | _ -> 0 - v
 
 expr(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  islam(c, p) ? true -> bad(c, p, l, 3) | false ->
+  islam(c, p) ? true -> closure(d - 1, c, sc, p, l) | false ->
   (e = or_(d - 1, c, sc, p, l);
    issym(c, e.p, 63) ? true -> match(d - 1, c, sc, e) | false -> e)
 exprna(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  islam(c, p) ? true -> bad(c, p, l, 3) | false -> or_(d - 1, c, sc, p, l)
+  islam(c, p) ? true -> closure(d - 1, c, sc, p, l) | false -> or_(d - 1, c, sc, p, l)
+# A function value as a value: (x, y) -> body. Its body is compiled once as its own routine, with
+# its own frame: slot 0 the function value itself, then the parameters, then copies of the names
+# it uses from the scope around it (captured when the value is made). The value is a sequence
+# [code address, captured values...]; CALLV k calls it with the k arguments pushed after it.
+# The body is parsed once in the outer scope only to find where it ends and which names it uses.
+closure(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  f = lam(c, p);
+  probe = lambody(d - 1, c, sc ++ f.ps, f.b, l);
+  pw = [word(c, t) | t <- f.ps];
+  used = [slotof(c, sc, t) | t <- p..probe.p - 1, isvar(c, t), len([w | w <- pw, w == word(c, t)]) == 0];
+  caps = [s as N | k <- 0..len(used) - 1, s <- [used[k]], s >= 0, len([j | j <- 0..k - 1, used[j] == s]) == 0];
+  np = (f.n + 1) as N;
+  b = lambody(d - 1, c, [(f.b - 1) as N] ++ f.ps ++ [sc[s] | s <- caps], f.b, l + 2);
+  ns = nslots(np + len(caps), b.code);
+  pro = [o | i <- 0..len(caps) - 1, o <- [op(2, 0, 0), op(1, i + 1, 0), op(43, 0, 0), op(3, np + i, 0)]];
+  res(b.p, b.l, [op(16, l + 1, 0), op(19, l, 0), op(31, np, ns)] ++ pro ++ b.code ++ [op(21, 0, ns), op(19, l + 1, 0), op(75, l, p)] ++
+                [op(2, s, 0) | s <- caps] ++ [op(42, 0, len(caps) + 1)])
 # A function value's body: a full body when it starts with need or a binding, else one expression
 # (a match too: its arms end at the ')' or ',' after them).
 lambody(d:N, c, sc, p:N, l:N) : R =
@@ -366,16 +389,26 @@ primary(d:N, c, sc, p:N, l:N) : R =
   (issym(c, p, 64) ? true -> observe(d - 1, c, sc, p, l) | false ->
   ((iskw(c, p, "enc") or iskw(c, p, "dec")) and issym(c, p + 1, 40) ? true -> encdec(d - 1, c, sc, p, l) | false ->
   (isloop(c, p) ? true -> loop(d - 1, c, sc, p, l) | false ->
+  (isvar(c, p) and issym(c, p + 1, 40) and slotof(c, sc, p) >= 0 ? true ->
+     (fs = slotof(c, sc, p) as N;
+      issym(c, p + 2, 41) ? true -> res(p + 3, l, [op(2, fs, 0), op(74, 0, 0)]) | false ->
+      (r = vargs(d - 1, c, sc, p + 2, l, 0); res(r.p, r.l, [op(2, fs, 0)] ++ r.code))) | false ->
   (isvar(c, p) and issym(c, p + 1, 40) ? true ->
      (issym(c, p + 2, 41) ? true -> res(p + 3, l, [callop(c, p, 0)]) | false -> args(d - 1, c, sc, p, p + 2, l, 0)) | false ->
-  (isvar(c, p) ? true -> (s = slotof(c, sc, p); s < 0 ? true -> res(p + 1, l, [op(20, p, 0)]) | false -> res(p + 1, l, [op(2, s, 0)]))
-   | false -> bad(c, p, l, 2)))))))))))))
+  (isvar(c, p) ? true -> (s = slotof(c, sc, p); s < 0 ? true -> res(p + 1, l + 2, [op(76, p, l)]) | false -> res(p + 1, l, [op(2, s, 0)]))
+   | false -> bad(c, p, l, 2))))))))))))))
 # Arguments of the call of name token f, k of them parsed so far.
 args(d:N, c, sc, f:N, p:N, l:N, k:N) : R =
   need d >= 1 !Bound;
   e = expr(d - 1, c, sc, p, l);
   issym(c, e.p, 44) ? true -> (r = args(d - 1, c, sc, f, e.p + 1, e.l, k + 1); res(r.p, r.l, e.code ++ r.code)) | false ->
   (issym(c, e.p, 41) ? false -> badr(c, e, 7) | true -> res(e.p + 1, e.l, e.code ++ [callop(c, f, k + 1)]))
+# Arguments of a call of a function value in a slot (the value was loaded before them).
+vargs(d:N, c, sc, p:N, l:N, k:N) : R =
+  need d >= 1 !Bound;
+  e = expr(d - 1, c, sc, p, l);
+  issym(c, e.p, 44) ? true -> (r = vargs(d - 1, c, sc, e.p + 1, e.l, k + 1); res(r.p, r.l, e.code ++ r.code)) | false ->
+  (issym(c, e.p, 41) ? false -> badr(c, e, 7) | true -> res(e.p + 1, e.l, e.code ++ [op(74, k + 1, 0)]))
 # Record literal fields after '{': name: expr, ...; the record is built when '}' is reached.
 fields(d:N, c, sc, p:N, l:N, names:Seq[N], code:Seq[Op]) : R =
   need d >= 1 !Bound;
@@ -481,7 +514,7 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
    issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
    (f = lam(c, src.r.p + 1);
     sl = b0 + k;
-    b = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 3, ncall(f, [sl, sl + 3])) | false ->
+    b = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 3, ncall(c, sc, f, [sl, sl + 3])) | false ->
          (f.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
           lambody(d - 1, c, sc ++ (isscan ? true -> [ph] | false -> []) ++ [f.ps[0], ph, ph, f.ps[1]], f.b, src.r.l + 3)));
     issym(c, b.p, 41) ? false -> badr(c, b, 7) | true ->
@@ -498,12 +531,12 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
   need d >= 1 !Bound;
   ph = p + 1; m = len(sc); kk = m + 1; s = m + 2;
   pf = lam(c, p + 2);
-  pb = (pf.n == 0 - 1 ? true -> res(pf.b, l + 3, ncall(pf, [s])) | false ->
+  pb = (pf.n == 0 - 1 ? true -> res(pf.b, l + 3, ncall(c, sc, pf, [s])) | false ->
         (pf.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
          lambody(d - 1, c, sc ++ [ph, ph, pf.ps[0]], pf.b, l + 3)));
   issym(c, pb.p, 44) ? false -> badr(c, pb, 26) | true ->
   (sf = lam(c, pb.p + 1);
-   sb = (sf.n == 0 - 1 ? true -> res(sf.b, pb.l, ncall(sf, [s])) | false ->
+   sb = (sf.n == 0 - 1 ? true -> res(sf.b, pb.l, ncall(c, sc, sf, [s])) | false ->
          (sf.n != 1 ? true -> bad(c, pb.p + 1, pb.l, 27) | false ->
           lambody(d - 1, c, sc ++ [ph, ph, sf.ps[0]], sf.b, pb.l)));
    issym(c, sb.p, 44) ? false -> badr(c, sb, 26) | true ->
@@ -522,7 +555,7 @@ sort_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   ph = p + 1; b0 = len(sc);
   f = lam(c, p + 2);
-  b = (f.n == 0 - 1 ? true -> res(f.b, l, ncall(f, [b0 + 3])) | false ->
+  b = (f.n == 0 - 1 ? true -> res(f.b, l, ncall(c, sc, f, [b0 + 3])) | false ->
        (f.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
         lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[0], ph], f.b, l)));
   issym(c, b.p, 44) ? false -> badr(c, b, 26) | true ->
@@ -545,12 +578,12 @@ scatter_(d:N, c, sc, p:N, l:N) : R =
   (src = source(d - 1, c, sc, t0.p + 1, t0.l);
    issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
    (g = lam(c, src.r.p + 1);
-    gb = (g.n == 0 - 1 ? true -> res(g.b, src.r.l + 6, ncall(g, [t, t + 3])) | false ->
+    gb = (g.n == 0 - 1 ? true -> res(g.b, src.r.l + 6, ncall(c, sc, g, [t, t + 3])) | false ->
           (g.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
            lambody(d - 1, c, sc ++ [g.ps[0], ph, ph, g.ps[1]], g.b, src.r.l + 6)));
     issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
     (f = lam(c, gb.p + 1);
-     fb = (f.n == 0 - 1 ? true -> res(f.b, gb.l, ncall(f, [t + 7, t + 3])) | false ->
+     fb = (f.n == 0 - 1 ? true -> res(f.b, gb.l, ncall(c, sc, f, [t + 7, t + 3])) | false ->
            (f.n != 2 ? true -> bad(c, gb.p + 1, gb.l, 27) | false ->
             lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[1], ph, ph, ph, f.ps[0]], f.b, gb.l)));
      issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
@@ -581,7 +614,7 @@ amend_(d:N, c, sc, p:N, l:N) : R =
    (src = source(d - 1, c, sc, s0.p + 1, s0.l);
     issym(c, src.r.p, 44) ? false -> badr(c, src.r, 26) | true ->
     (f = lam(c, src.r.p + 1);
-     fb = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 6, ncall(f, [t, s, x])) | false ->
+     fb = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 6, ncall(c, sc, f, [t, s, x])) | false ->
            (f.n != 3 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
             lambody(d - 1, c, sc ++ [f.ps[0], f.ps[1], ph, ph, f.ps[2], ph, ph, ph, ph, ph], f.b, src.r.l + 6)));
      issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
@@ -779,7 +812,14 @@ findef(c, ds, dh:Seq[I], w:Seq[U8]) : I =
   h = hash(w);
   hits = [i | i <- 0..len(ds) - 1, dh[i] == h, word(c, ds[i].name) == w, ds[i].kind == 0];
   len(hits) == 0 ? true -> 0 - 1 | false -> hits[0]
+# A bare name of a definition (FNNAME 76, token a, labels b, b + 1) calls it when it has no parameters,
+# and otherwise is that definition as a function value (FNDEF 76, entry label a, b = 64 labels + np).
 resolve(c, ds, dh:Seq[I], o) : Op =
+  o.o != 76 ? true -> resolve0(c, ds, dh, o) | false ->
+  (w = word(c, o.a as N); i = findef(c, ds, dh, w);
+   appid(w) > 0 or i < 0 ? true -> resolve0(c, ds, dh, op(20, o.a, 0)) | false ->
+   (df = ds[i as N]; df.np == 0 ? true -> op(20, df.entry, 0) | false -> op(76, df.entry, o.b * 64 + df.np)))
+resolve0(c, ds, dh:Seq[I], o) : Op =
   o.o != 20 and o.o != 61 ? true -> o | false ->
   (w = (o.o == 20 ? true -> word(c, o.a as N) | false -> bytes(rtname(o.a)));
    i = findef(c, ds, dh, w);
@@ -1231,6 +1271,9 @@ emit(g, o, i:N) =
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
       | 21 -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()])
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
+      | 74 -> W([ldur(0, 28, 0 - 8 * (o.a + 1)), ldur(9, 0, 31), asri(9, 9, 1), hx("D63F0120")]) ++ [wd(push(0))]
+      | 75 -> [adrl(10, plab(o.a))] ++ W([lsli(10, 10, 1), push(10)])
+      | 76 -> fndef(o.a, o.b // 64, o.b % 64)
       | 70 -> W([subi(31, 31, 64), movz(9, 4096, 1), ldr(2, 9, 3840), str(2, 31, 0), str(27, 31, 8), str(28, 31, 16),
                  str(19, 31, 32), str(20, 31, 40), str(21, 31, 48), str(22, 31, 56)]) ++ [adrl(10, plab(o.a))] ++
               W([str(10, 31, 24), addi(10, 31, 0), str(10, 9, 3840)])
@@ -1259,6 +1302,15 @@ emit(g, o, i:N) =
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
       | 62 -> (o.a == 3 or o.a == 4 ? true -> memop(o.a) | false -> clockop(o.a))
       | _ -> []
+# A definition as a function value: a one-item value [code address] whose code is a small trampoline
+# at label l. CALLV pushed [value, arguments]; the trampoline moves the np arguments down over the value,
+# releases the value and jumps to the definition, which returns straight to the caller.
+fndef(entry:I, l:I, np:I) =
+  [jb(plab(l + 1)), lab(plab(l))] ++
+  W([ldur(0, 28, 0 - 8 * (np + 1))] ++ [x | k <- 0..np - 1, x <- [ldur(1, 28, 0 - 8 * (np - k)), stur(1, 28, 0 - 8 * (np - k + 1))]] ++
+    [subi(28, 28, 8), hx("F81F0FFE")]) ++ [jbl(500)] ++ W([hx("F84107FE")]) ++ [jb(plab(entry)), lab(plab(l + 1)), adrl(10, plab(l))] ++
+  W([lsli(10, 10, 1), push(10), movz(0, 1, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++
+  W([pop(1), addi(10, 0, 31), str(1, 10, 0), movz(2, 1, 0), stur(2, 0, 15), push(0)])
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
   id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | 7 -> [jbl(2700)]
@@ -2123,7 +2175,8 @@ message(m:I) =
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
     | 34 -> "ui_pixel takes six parameters: x, y, u, v, z, face"
     | 35 -> "unknown failure name" | 36 -> "a failure arm outside a match"
-    | 37 -> "failure arms (? !F ->) are compiled for Linux executables only for now" | _ -> "error"
+    | 37 -> "failure arms (? !F ->) are compiled for Linux executables only for now"
+    | 38 -> "function values are compiled for Linux executables only for now" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
@@ -2139,8 +2192,8 @@ compile(bs:Seq[U8], wasm:B, mk:B) =
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
-         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
-         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] ++ [op(30, o.b, 37) | o <- code, o.o == 70] | false -> []) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, (o.o == 20 or o.o == 76), isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
+         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] ++ [op(30, o.b, 37) | o <- code, o.o == 70] ++ [op(30, o.b, 38) | o <- code, o.o == 75] ++ [op(30, o.a, 38) | df <- ds, o <- df.code, o.o == 76, resolve(c, ds, dh, o).o == 76] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
