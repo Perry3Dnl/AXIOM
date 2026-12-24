@@ -227,26 +227,29 @@ tell(cfg:Cfg, t:Todo, args:Seq[Seq[N]]) =
   r = exco(cfg, args);
   >Out txt(t.key) ++ ": " ++ r.out ++ r.err;
   r.exit == 0 or contains(tb(r.out ++ r.err), tb("refused:")) ? true -> save(cfg, t) | false -> >Out ""
-count(cfg:Cfg, args:Seq[Text]) : B !Io !Deny !Parse @Proc = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-q", "-F"] ++ args ++ ["/tmp/answer"], "").exit == 0
+count(cfg:Cfg, f:Text, args:Seq[Text]) : B !Io !Deny !Parse @Proc = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-q", "-F"] ++ args ++ ["/tmp/answer" ++ f], "").exit == 0
 # One look at the answer while it is being made: reading until the first thought, then thinking, then writing.
 Look = {n:N, done:B, s:Show}
-look(cfg:Cfg, l:Look) : Look !Io !Deny !Parse !Range @Proc @File >File =
+look(cfg:Cfg, f:Text, l:Look) : Look !Io !Deny !Parse !Range @Proc @File >File =
   w = docker(cfg, ["exec", cfg.box, "/usr/bin/sleep", "4"], "");
-  done = w.exit != 0 or count(cfg, ["-e", "[DONE]", "-e", "\"error\":"]);
-  phase = (l.s.phase == "writing" or count(cfg, ["-e", "\"content\":\""]) ? true -> "writing" | false ->
-          (l.s.phase == "thinking" or count(cfg, ["-e", "\"reasoning_content\":\""]) ? true -> "thinking" | false -> "reading"));
+  done = w.exit != 0 or count(cfg, f, ["-e", "[DONE]", "-e", "\"error\":"]);
+  phase = (l.s.phase == "writing" or count(cfg, f, ["-e", "\"content\":\""]) ? true -> "writing" | false ->
+          (l.s.phase == "thinking" or count(cfg, f, ["-e", "\"reasoning_content\":\""]) ? true -> "thinking" | false -> "reading"));
   {n: l.n + 1, done: done, s: show(cfg, l.s, phase)}
 # Asks one question and returns the answer's JSON text; full is false when none came, and text is
 # empty when it ran out of room.
 Answer = {full:B, text:Seq[N], s:Show}
 ask(cfg:Cfg, t:Todo) : Answer !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File =
   s = begin(cfg, t.id, t.title, "reading");
-  a = docker(cfg, ["exec", cfg.box, "/usr/bin/rm", "-f", "/tmp/answer"], "");
-  b = docker(cfg, ["exec", "-i", cfg.box, "/usr/bin/tee", "/tmp/question"], txt(t.q));
-  d = docker(cfg, ["exec", "-d", cfg.box, "/usr/bin/curl", "-ksSN", "-m", "1000", "-H", "Content-Type: application/json", "-H", "@/service/auth", "-o", "/tmp/answer", "-d", "@/tmp/question", cfg.url ++ "/v1/chat/completions"], "");
-  l = until(l -> l.done or l.n >= 250, l -> look(cfg, l), {n: 0, done: b.exit != 0 or d.exit != 0, s: s}, 260);
-  r = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-F", "\"content\":\"", "/tmp/answer"], "");
-  {full: count(cfg, ["[DONE]"]), text: [x | l <- c.cut(tb(r.out), 10), x <- value(l, "content")], s: l.s}
+  # Files of its own per question: a trial, or an answer that comes too late, must never be read as the answer to another one.
+  f = "-" ++ txt(t.key) ++ "-" ++ txt([x | x <- clock(), x >= 48, x <= 57]) ++ (cfg.trial ? true -> "-try" | false -> "");
+  b = docker(cfg, ["exec", "-i", cfg.box, "/usr/bin/tee", "/tmp/question" ++ f], txt(t.q));
+  d = docker(cfg, ["exec", "-d", cfg.box, "/usr/bin/curl", "-ksSN", "-m", "2400", "-H", "Content-Type: application/json", "-H", "@/service/auth", "-o", "/tmp/answer" ++ f, "-d", "@/tmp/question" ++ f, cfg.url ++ "/v1/chat/completions"], "");
+  l = until(l -> l.done or l.n >= 600, l -> look(cfg, f, l), {n: 0, done: b.exit != 0 or d.exit != 0, s: s}, 610);
+  r = docker(cfg, ["exec", cfg.box, "/usr/bin/grep", "-F", "\"content\":\"", "/tmp/answer" ++ f], "");
+  full = count(cfg, f, ["[DONE]"]);
+  g = docker(cfg, ["exec", cfg.box, "/usr/bin/rm", "-f", "/tmp/answer" ++ f, "/tmp/question" ++ f], "");
+  {full: full, text: [x | l <- c.cut(tb(r.out), 10), x <- value(l, "content")], s: l.s}
 opt(name:Text, v:Seq[N]) : Seq[Seq[N]] = len(v) > 0 ? true -> [tb("--" ++ name ++ "=") ++ v] | false -> []
 # Asks and does what the answer says, through exco, which holds the limits. Returns what was said, for the dashboard.
 answer(cfg:Cfg, t:Todo) : Seq[N] !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File >Out =
