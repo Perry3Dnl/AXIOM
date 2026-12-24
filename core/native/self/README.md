@@ -75,8 +75,9 @@ the test runner, the tool server and the build scripts send a program to axs onl
 accepts it, and axs adds run-time checks where it does not prove something itself (N and U8
 parameters, `as`, declared results). What it does not judge yet (artifact declarations) it refuses.
 Parity (tools/parity, written in AXIOM) keeps comparing it with axc.py on every program in the
-repository: same verdicts, same messages. axc.py still writes the engine bytecode for the first
-`axs1` and for the Python native path (stage 2 and group A2 of NO_PYTHON.md).
+repository: same verdicts, same messages. The first `axs1` comes from the checked-in seed
+(`seed/build.sh`, stage 2 of NO_PYTHON.md, done 12-24); axc.py still writes engine bytecode for the
+Python native path (group A2).
 
 **Stage 5: proofs and speed.** The facts of axfacts.py (intervals, loop summaries, liveness,
 ownership) in AXIOM, register allocation instead of the value stack, check removal only where a proof
@@ -104,10 +105,7 @@ refused for ARM64 executables (those apps go through the Android backend). See `
 ## Running axs
 
 ```
-make -C axiom_adapter axiom-host
-python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # engine bytecode for the first axs1 (stage 2 retires it)
-printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
-chmod +x axs1
+sh core/native/self/seed/build.sh axs1                              # from the seed, checked by the fixed point
 printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1 && chmod +x axcheck   # the checker
 ./axcheck prog.axc                                                  # accepted: exit 0
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog

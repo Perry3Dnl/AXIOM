@@ -806,10 +806,17 @@ cmd_setstate(cfg:Cfg, what:Text) =
   why = reasons([needby(cfg), chk((startsw(id, tb("W-")) or (isobj and what == "withdrawn")) and exists(cfg, id), "name an existing work item (or, to withdraw, an objective)"),
                  chk(len(one(cfg, "reason")) > 0, "give --reason="),
                  chk(not isobj or cfg.who == tb("owner"), "only the owner withdraws an objective (--by=owner)")]);
-  len(why) > 0 ? true -> refuse(why) | false ->
-  (save(cfg, c.setf(c.setf(load(cfg, id), "state", tb(what)), "state_reason", one(cfg, "reason")));
-   record(cfg, tb(what), id, one(cfg, "reason"));
-   say(id ++ tb(" is ") ++ tb(what)))
+  more = [x | x <- slice(cfg.pos, (len(cfg.pos) < 1 ? true -> 0 | false -> 1), len(cfg.pos)), not (startsw(x, tb("W-")) and exists(cfg, x))];
+  len(why) > 0 or len(more) > 0 or (isobj and len(cfg.pos) > 1) ? true -> refuse(why ++ (len(more) > 0 or (isobj and len(cfg.pos) > 1) ? true -> [tb("every further id names an existing work item")] | false -> [])) | false ->
+  setall(cfg, cfg.pos, tb(what), len(cfg.pos))
+# Several work items in one call take the records lock once (12-24: 119 items shelved at once).
+setall(cfg:Cfg, ids:Seq[Seq[N]], what:Seq[N], k:N) =
+  k < 1 or k > len(ids) ? true -> true | false ->
+  (id = ids[len(ids) - k];
+   save(cfg, c.setf(c.setf(load(cfg, id), "state", what), "state_reason", one(cfg, "reason")));
+   record(cfg, what, id, one(cfg, "reason"));
+   say(id ++ tb(" is ") ++ what);
+   setall(cfg, ids, what, k - 1))
 # priority W- --level=N [--reason=]: the order of work, 0 (left-over work) to 100 (right away), weighing
 # importance against expected cost (owner 12-23 15:04; high, normal and low still read as 80, 50, 20).
 # The owner sets it, a model at the owner's request (--owner-request=WHERE), or a worker in a session
@@ -848,18 +855,21 @@ cmd_published(cfg:Cfg) =
 # A real work item: not a check, not a review of blocked work, not recurring.
 realitem(i:Seq[c.Field]) : B = len(checkof(i)) < 1 and len(c.get(i, "recurs")) < 1 and not startsw(c.get(i, "title"), tb("Review blocked work"))
 offmain(st:St, i:Seq[c.Field]) : B = istate(st, i) == tb("verified") and len(c.get(i, "pr_state")) > 0 and c.get(i, "pr_state") != tb("merged")
-# move W- --objective=O-: an item to another open objective, with its checks (owner 12-24: maintenance
-# work into its own objective). The owner, the manager, or a model at the owner's request.
+# move W- [W- ...] --objective=O-: items to another open objective (owner 12-24: maintenance work into
+# its own objective). The owner, the manager, or a model at the owner's request. Several ids in one
+# call take the records lock once.
 cmd_move(cfg:Cfg) =
-  id = id1(cfg);
   o = one(cfg, "objective");
-  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "name an existing work item"),
+  why = reasons([needby(cfg), chk(len(cfg.pos) > 0 and len([x | x <- cfg.pos, not (startsw(x, tb("W-")) and exists(cfg, x))]) < 1, "name existing work items"),
                  chk(startsw(o, tb("O-")) and exists(cfg, o) and c.get(load(cfg, o), "state") == tb("open"), "--objective= names an open objective"),
                  chk(cfg.who == tb("owner") or cfg.who == tb("manager") or (len(one(cfg, "owner-request")) > 0 and not startsw(cfg.who, tb("worker-"))), "only the owner, the manager or a model at the owner's request (--owner-request=WHERE) moves an item")]);
-  len(why) > 0 ? true -> refuse(why) | false ->
-  (i = load(cfg, id);
-   c.get(i, "objective") == o ? true -> say(id ++ tb(" already in ") ++ o) | false ->
-   (save(cfg, c.setf(i, "objective", o)); record(cfg, tb("move"), id, c.get(i, "objective") ++ tb(" -> ") ++ o); say(id ++ tb(" moved to ") ++ o)))
+  len(why) > 0 ? true -> refuse(why) | false -> moveall(cfg, cfg.pos, o, 0, len(cfg.pos))
+moveall(cfg:Cfg, ids:Seq[Seq[N]], o:Seq[N], n:N, k:N) =
+  k < 1 or k > len(ids) ? true -> say(c.num(n) ++ tb(" moved to ") ++ o) | false ->
+  (id = ids[len(ids) - k];
+   i = load(cfg, id);
+   c.get(i, "objective") == o ? true -> moveall(cfg, ids, o, n, k - 1) | false ->
+   (save(cfg, c.setf(i, "objective", o)); record(cfg, tb("move"), id, c.get(i, "objective") ++ tb(" -> ") ++ o); moveall(cfg, ids, o, n + 1, k - 1)))
 cmd_reopen(cfg:Cfg) =
   id = id1(cfg);
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("reopen an existing work item, with --by=")]) | false ->

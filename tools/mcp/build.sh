@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the AXIOM tool server: tools/mcp/build/axiom-mcp, an ARM64 Linux executable, axs1, the
-# AXIOM-written compiler it uses as its second native compiler, and axiom-test, the test runner. This is the documented bootstrap
-# (core/native/self/README.md): the engine runs axs.axc once to write axs1. Then axcheck, the shared
+# AXIOM-written compiler it uses as its second native compiler, and axiom-test, the test runner. axs1 comes from the checked-in
+# axs seed (core/native/self/seed/build.sh: no Python, no C engine). Then axcheck, the shared
 # checker written in AXIOM, checks the server and axs1 compiles it, the same two steps as core/native/self/compile-checked.sh.
 # On a machine that is not ARM64, qemu-aarch64 runs axs1 (apt install qemu-user).
 set -eu
@@ -10,10 +10,7 @@ out="$root/tools/mcp/build"
 run=""
 case "$(uname -m)" in aarch64|arm64) ;; *) run=qemu-aarch64 ;; esac
 mkdir -p "$out"
-make -s -C "$root/axiom_adapter" axiom-host
-python3 "$root/compiler/axc.py" "$root/core/native/self/axs.axc" -o "$out/axs.axiom"
-printf '%s\n%s\n' "$root/core/native/self/axs.axc" "$out/axs1" | "$root/axiom_adapter/axiom-host" "$out/axs.axiom" >/dev/null
-chmod +x "$out/axs1"
+sh "$root/core/native/self/seed/build.sh" "$out/axs1"
 # axcheck, the shared checker written in AXIOM: axs1 compiles it, then it checks its own source.
 printf '%s\n%s\n' "$root/core/native/self/axcheck.axc" "$out/axcheck" | $run "$out/axs1" >/dev/null
 chmod +x "$out/axcheck"

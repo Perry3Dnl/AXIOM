@@ -22,6 +22,8 @@ jobs:
         run: sh challenges/24-game/test-verifier.sh /tmp/game-verify
       # Existing solver still uses the transitional engine until its rational
       # record/collection lowering is migrated. The verifier is machine code.
+      - name: Build the transitional engine
+        run: make -C axiom_adapter axiom-host
       - name: Compile existing challenge solver
         run: python3 compiler/axc.py challenges/24-game/solve.axc -o /tmp/game.axiom
       - name: Execute existing challenge solver

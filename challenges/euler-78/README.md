@@ -6,7 +6,7 @@ p(n) is the number of ways n coins can be separated into piles (p(5) = 7). Find 
 which p(n) is divisible by one million.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --full --show` prints it after the full comparison passes.
+The native verification below checks the solver against an independent oracle; it does not print the answer.
 
 ## Method (`solver.axc`)
 
@@ -46,14 +46,9 @@ and step rule.
 For this problem the gap is smaller, because each entry also does a few hundred additions: the same
 solver with `until` and `++` takes 14 s instead of 5.5 s. Tests: `compiler/tests/test_grow.py`.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references deliberately do not use the pentagonal recurrence.
-
-- `oracle.brute`: exact p(0..n−1) with Python big integers, by the coin-change DP over part sizes.
-- `oracle.table`: the same DP mod d, vectorised in numpy (for part size k, a cumulative sum along each
-  residue class mod k).
-- `verify.py` compiles `solver.axc` with a generated `main`, runs it on the C engine and compares
-  p(0..1999) mod six moduli (including 1 and 2) against the exact values, edge lengths 1–3, and the
-  least n with d | p(n) for nine smaller d (2 … 10^4). `--full` compares AXIOM's whole table mod 10^6 up
-  to 60,000 entries, entry by entry, and the search for d = 10^6.
+The oracle deliberately does not use the pentagonal recurrence: it is a coin-change DP over part
+sizes, mod 10^6 like the solver. `axiom-test challenges/euler-78/verify_test.axc` compares p(0), p(1),
+p(5) = 7 and the whole table 0 … 2000 entry by entry. CI runs it (workflow challenges.yml). The
+Python `verify.py` and `oracle.py` were removed on 12-24 (EXONOMS-only rule).
