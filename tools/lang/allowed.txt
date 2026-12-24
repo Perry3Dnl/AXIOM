@@ -1,0 +1,23 @@
+# Code in another language than EXONOMS that a pull request may add or grow (AGENTS.md rule 0).
+# One path pattern per line, then the reason. `*` matches within a folder, `**` across folders.
+# Every other file in another language may only shrink or be deleted. Adding a line here needs the
+# owner's explicit approval, given in the pull request that adds it.
+
+# Build orchestration (shell): starts the bootstrap, axcheck and axs; no checking or compiling itself.
+**/build.sh                                  build orchestration
+core/native/self/compile-checked.sh          build orchestration: axcheck, then axs
+tools/mcp/serve.sh                           starts the tool server
+ui/platforms/android-native/package.sh       packages the native Android app (Android tools)
+
+# Hosts that a platform requires in its own language.
+web/wasm/axiom-wasm.mjs                      a browser needs JavaScript to start a WebAssembly module
+web/wasm/run.mjs                             the same host under node
+web/wasm/device.mjs                          browser device calls (the same host)
+web/wasm/gpu.mjs                             browser graphics card calls (the same host)
+android/**/*.java                            Android framework calls the owner allowed (GPS, permissions)
+ui/platforms/android/**/*.java               Android framework calls the owner allowed (GPS, permissions)
+**/*.gradle                                  Android build configuration
+
+# Independent comparison programs: the other languages are the subject of the benchmark.
+benchmarks/languages/reference.*             the language benchmark's reference programs
+benchmarks/languages/Reference.java          the language benchmark's reference program
