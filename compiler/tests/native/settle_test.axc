@@ -1,0 +1,31 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# settle(t0, q0, g, m), the priority-queue loop, on native ARM64: Dijkstra on grids against
+# Bellman-Ford sweeps, a function given by name, negative steps, !Bound and !Oob.
+
+Cell = {k:I, i:N}
+grid(n:N, s:N) : Seq[I] = [(i * 7919 + s * 104729 + (i * i) % 13) % 97 + 1 | i <- 0..n * n - 1]
+nb(w:N, i:N) : Seq[N] = [j as N | j <- [(i % w == 0 ? true -> 0 - 1 | false -> i - 1), (i % w == w - 1 ? true -> 0 - 1 | false -> i + 1), i - w, i + w], j >= 0, j < w * w]
+dij(w:N, cs:Seq[I]) : Seq[I] =
+  settle([1000000000 | x <- cs], [{k: cs[0], i: 0}], (t, k, i) -> [{k: k + cs[j], i: j} | j <- nb(w, i)], len(cs))
+sweep(w:N, cs:Seq[I], t:Seq[I]) : Seq[I] =
+  [fold(t[i], nb(w, i), (a, j) -> (v = t[j] + cs[i]; v < a ? true -> v | false -> a)) | i <- 0..len(t) - 1]
+bf(w:N, cs:Seq[I]) : Seq[I] =
+  t0 = [i == 0 ? true -> cs[0] | false -> 1000000000 | i <- 0..len(cs) - 1];
+  s = until(s -> s.done, s -> (u = sweep(w, cs, s.t); {t: u, done: u == s.t}), {t: t0, done: false}, 100000);
+  s.t
+line(t:Seq[I], k:I, i:N) : Seq[Cell] = i + 1 < len(t) ? true -> [{k: k + 2, i: i + 1}] | false -> []
+neg(t:Seq[I], k:I, i:N) : Seq[Cell] = [{k: k - 1, i: (1 - i) as N}]
+far(t:Seq[I], k:I, i:N) : Seq[Cell] = [{k: k + 1, i: i + 5}]
+
+main =
+  vt.report("settle", [
+    vt.is_true("Dijkstra = Bellman-Ford on 12 grids from 1x1 to 12x12", len([n | n <- 1..12, dij(n, grid(n, n)) != bf(n, grid(n, n))]) == 0),
+    vt.eq_ints("a 4x4 grid", dij(4, [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3]), bf(4, [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3])),
+    vt.eq_ints("a function given by name, several seeds, unreached cells keep t0",
+              settle([100 | x <- 0..6], [{k: 5, i: 3}, {k: 7, i: 0}, {k: 9, i: 3}], line, 7), [7, 9, 11, 5, 7, 9, 11]),
+    vt.eq_ints("no seeds", settle([4, 5], [] : Seq[Cell], line, 2), [4, 5]),
+    vt.eq_int("a negative cycle is !Bound", (settle([0, 0], [{k: 0 - 1, i: 0}], neg, 50) ? v -> 0 | !Bound -> 1 | !Oob -> 2 | !_ -> 3), 1),
+    vt.eq_int("a candidate outside the table is !Oob", (settle([9, 9, 9], [{k: 0, i: 0}], far, 3) ? v -> 0 | !Bound -> 1 | !Oob -> 2 | !_ -> 3), 2),
+    vt.eq_int("a seed outside the table is !Oob", (settle([9, 9, 9], [{k: 0, i: 7}], far, 3) ? v -> 0 | !Bound -> 1 | !Oob -> 2 | !_ -> 3), 2),
+    vt.eq_int("until past its step limit is !Bound (it was !Parse before 12-24)", (until(x -> x > 100, x -> x + 1, 0, 5) ? v -> 0 | !Bound -> 1 | !_ -> 3), 1),
+    vt.eq_int("fewer calls than settled cells is !Bound", (settle([100 | x <- 0..6], [{k: 0, i: 0}], line, 3) ? v -> 0 | !Bound -> 1 | !Oob -> 2 | !_ -> 3), 1)])

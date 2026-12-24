@@ -125,8 +125,8 @@ eofi(c) : N = len(c.ts) ? 0 -> 0 | n -> n - 1
 issym(c, i:N, code:I) = (t = tk(c, i); t.k == 4 and t.v == code)
 isname(c, i:N) = tk(c, i).k == 1
 # The field-name bytes of the compiler's own reserved field tokens 0 - i (i < 0): 1 s, 2 w, 3 i,
-# 4 v, 5 t. They let a program that never writes a field name still get the record shape right.
-resfield(k:N) = k ? 1 -> bytes("s") | 2 -> bytes("w") | 3 -> bytes("i") | 4 -> bytes("v") | 5 -> bytes("t") | _ -> []
+# 4 v, 5 t, 6 k. They let a program that never writes a field name still get the record shape right.
+resfield(k:N) = k ? 1 -> bytes("s") | 2 -> bytes("w") | 3 -> bytes("i") | 4 -> bytes("v") | 5 -> bytes("t") | 6 -> bytes("k") | _ -> []
 word(c, i:N) = i < 0 ? true -> resfield(0 - i) | false -> (t = tk(c, i); slice(c.bs, t.s, t.e))
 iskw(c, i:N, w:Text) = tk(c, i).k == 1 and word(c, i) == bytes(w)
 iskeyword(c, i:N) =
@@ -375,7 +375,7 @@ callop(c, f:N, k:N) : Op =
   (pr.o > 0 and pr.n == k ? true -> op(60, pr.o, k) | false -> op(20, f, k))
 isloop(c, p:N) =
   isname(c, p) and issym(c, p + 1, 40) and
-  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter") or w == bytes("sort") or w == bytes("amend"))
+  (w = word(c, p); w == bytes("fold") or w == bytes("until") or w == bytes("scan") or w == bytes("grow") or w == bytes("scatter") or w == bytes("sort") or w == bytes("amend") or w == bytes("settle"))
 
 primary(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -448,8 +448,9 @@ source(d:N, c, sc, p:N, l:N) =
   lo = add(d - 1, c, sc, p, l);
   issym(c, lo.p, 11822) ? false -> {rng: false, r: lo} | true ->
   (hi = add(d - 1, c, sc, lo.p + 1, lo.l);
-   iskw(c, hi.p, "by") ? true -> {rng: true, r: badr(c, hi, 15)} | false ->
+   iskw(c, hi.p, "by") ? true -> {rng: false, r: rangeseq(d - 1, c, sc, lo)} | false ->
    {rng: true, r: res(hi.p, hi.l, lo.code ++ hi.code)})
+# A range with a step (a..b by k) is built as a sequence first (rangeseq) and looped over as one.
 # Loop over a sequence in slot xs with index slot i, element to slot x; or over a range with the
 # variable in slot x and the bound in slot hi. Labels l (top), l + 1 (next), l + 2 (end).
 seqloop(xs:N, i:N, x:N, l:N, bd) =
@@ -506,7 +507,8 @@ loop(d:N, c, sc, p:N, l:N) : R =
   (w == bytes("until") or w == bytes("grow") ? true -> untilgrow(d - 1, c, sc, p, l, w == bytes("grow")) | false ->
    (w == bytes("sort") ? true -> sort_(d - 1, c, sc, p, l) | false ->
     (w == bytes("amend") ? true -> amend_(d - 1, c, sc, p, l) | false ->
-     scatter_(d - 1, c, sc, p, l))))
+    (w == bytes("settle") ? true -> settle_(d - 1, c, sc, p, l) | false ->
+     scatter_(d - 1, c, sc, p, l)))))
 # fold(s0, src, (a, x) -> body) and scan: slots [A (scan only)], S, H1, H2, X.
 foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
   need d >= 1 !Bound;
@@ -550,7 +552,7 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
      (step = (isgrow ? true -> sb.code ++ [op(34, s, 0), op(50, 0, 0), op(47, 0, 0), op(3, s, 0)] | false -> sb.code ++ [op(3, s, 0)]);
       res(mm.p + 1, mm.l, s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0), op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
         pb.code ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++ step ++
-        [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 3, 0),
+        [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 6, 0),
          op(19, l + 2, 0), op(34, s, 0)])))))
 # sort(key, src): slots XS/HI, KEYS, I, X (the lambda's parameter), IT (range items). The keys are
 # built by the inlined lambda and the stable ordering runs in the prelude's rt_sortby (CALLRT 12).
@@ -630,6 +632,64 @@ amend_(d:N, c, sc, p:N, l:N) : R =
        lp = (src.rng ? true -> rangeloop(x, h1, src.r.l, bdy) | false -> seqloop(h1, h2, x, src.r.l, bdy));
        res(fb.p + 1, fb.l, t0.code ++ s0.code ++ src.r.code ++ st ++ [op(3, s, 0), op(3, t, 0)] ++ lp ++
            [op(2, s, 0), op(2, t, 0), op(38, 0, 2), op(39, tt, 2 * 65536 + 1), op(39, ts, 2 * 65536 + 0), op(40, 0, 0)]))))))
+
+# settle(t0, q0, (t, k, i) -> offers, m): a priority-queue loop that owns its table and a binary heap
+# of three parallel lists (keys, push order, indexes) in hidden slots, so every write is in place.
+# Slots T, K, I (the function value's parameters), HK, HO, HI, N, CNT, M, CALLS, CS, J, E, OK, OI, P, Q,
+# R, X, Z, Q0. Labels: l .. l + 39 (offers use 6 each, the loops the rest).
+stjl(hk:N, ho:N, a:N, b:N, lt:N, ge:N) =
+  [op(49, hk, a), op(49, hk, b), op(11, 11, 0), op(18, lt, 0), op(49, hk, a), op(49, hk, b), op(11, 0, 0), op(17, ge, 0),
+   op(49, ho, a), op(49, ho, b), op(11, 11, 0), op(18, lt, 0), op(16, ge, 0)]
+stset(h:N, i:N, v) = v ++ [op(34, h, 0), op(2, i, 0), op(48, 0, 0), op(3, h, 0)]
+stswap(hs:Seq[N], a:N, b:N, x:N) =
+  [w | h <- hs, w <- [op(49, h, a), op(3, x, 0)] ++ stset(h, a, [op(49, h, b)]) ++ stset(h, b, [op(2, x, 0)])]
+stinc(s:N) = [op(2, s, 0), op(1, 1, 0), op(5, 0, 0), op(3, s, 0)]
+stoffer(b0:N, l:N) =
+  t = b0; hk = b0 + 3; ho = b0 + 4; hi = b0 + 5; n = b0 + 6; cnt = b0 + 7; ok = b0 + 13; oi = b0 + 14; p = b0 + 15; q = b0 + 16; x = b0 + 18;
+  [op(2, ok, 0), op(2, t, 0), op(2, oi, 0), op(43, 0, 0), op(11, 11, 0), op(17, l + 5, 0)] ++ stset(t, oi, [op(2, ok, 0)]) ++
+  [op(2, n, 0), op(2, hk, 0), op(44, 0, 0), op(11, 11, 0), op(17, l, 0)] ++
+  stset(hk, n, [op(2, ok, 0)]) ++ stset(ho, n, [op(2, cnt, 0)]) ++ stset(hi, n, [op(2, oi, 0)]) ++ [op(16, l + 1, 0), op(19, l, 0)] ++
+  [w | hv <- [[hk, ok], [ho, cnt], [hi, oi]], w <- [op(34, hv[0], 0), op(2, hv[1], 0), op(47, 0, 0), op(3, hv[0], 0)]] ++
+  [op(19, l + 1, 0)] ++ stinc(cnt) ++ [op(2, n, 0), op(3, p, 0)] ++ stinc(n) ++
+  [op(19, l + 2, 0), op(2, p, 0), op(1, 0, 0), op(11, 12, 0), op(17, l + 5, 0),
+   op(2, p, 0), op(1, 1, 0), op(6, 0, 0), op(1, 2, 0), op(8, 0, 0), op(3, q, 0)] ++ stjl(hk, ho, p, q, l + 3, l + 5) ++
+  [op(19, l + 3, 0)] ++ stswap([hk, ho, hi], p, q, x) ++ [op(2, q, 0), op(3, p, 0), op(16, l + 2, 0), op(19, l + 5, 0)]
+# Offers from the sequence in slot s (seeds or candidates): labels l .. l + 8.
+stoffers(b0:N, s:N, l:N, ftk:I, fti:I) =
+  j = b0 + 11; e = b0 + 12;
+  seqloop(s, j, e, l, [op(2, e, 0), op(41, ftk, 0), op(3, b0 + 13, 0), op(2, e, 0), op(41, fti, 0), op(3, b0 + 14, 0)] ++ stoffer(b0, l + 3))
+settle_(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  ph = p + 1; b0 = len(sc);
+  t = b0; k = b0 + 1; i = b0 + 2; hk = b0 + 3; ho = b0 + 4; hi = b0 + 5; n = b0 + 6; cnt = b0 + 7; m = b0 + 8;
+  calls = b0 + 9; cs = b0 + 10; p2 = b0 + 15; q = b0 + 16; r = b0 + 17; x = b0 + 18; z = b0 + 19; q0s = b0 + 20;
+  hid = [ph | v <- 0..17];
+  t0 = expr(d - 1, c, sc, p + 2, l);
+  issym(c, t0.p, 44) ? false -> badr(c, t0, 26) | true ->
+  (q0 = expr(d - 1, c, sc ++ [ph], t0.p + 1, t0.l);
+   issym(c, q0.p, 44) ? false -> badr(c, q0, 26) | true ->
+   (g = lam(c, q0.p + 1); lb = q0.l;
+    gb = (g.n == 0 - 1 ? true -> res(g.b, lb + 40, ncall(c, sc, g, [t, k, i])) | false ->
+          (g.n != 3 ? true -> bad(c, q0.p + 1, q0.l, 27) | false ->
+           lambody(d - 1, c, sc ++ [g.ps[0], g.ps[1], g.ps[2]] ++ hid, g.b, lb + 40)));
+    issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
+    (mm = expr(d - 1, c, sc ++ [ph, ph, ph] ++ hid, gb.p + 1, gb.l);
+     issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
+     (ftk = ftok(c, "k", 6); fti = ftok(c, "i", 3);
+      init = t0.code ++ [op(3, t, 0)] ++ q0.code ++ [op(3, q0s, 0)] ++ mm.code ++ [op(3, m, 0)] ++
+             [w | s <- [hk, ho, hi], w <- [op(42, 0, 0), op(3, s, 0)]] ++ [w | s <- [n, cnt, calls, z], w <- [op(1, 0, 0), op(3, s, 0)]];
+      popc = [op(49, hk, z), op(3, k, 0), op(49, hi, z), op(3, i, 0), op(2, n, 0), op(1, 1, 0), op(6, 0, 0), op(3, n, 0)] ++
+            [w | h <- [hk, ho, hi], w <- stset(h, z, [op(49, h, n)])] ++ [op(1, 0, 0), op(3, p2, 0)] ++
+            [op(19, lb + 20, 0), op(2, p2, 0), op(1, 2, 0), op(7, 0, 0), op(1, 1, 0), op(5, 0, 0), op(3, q, 0),
+             op(2, q, 0), op(2, n, 0), op(11, 10, 0), op(18, lb + 24, 0), op(2, q, 0), op(1, 1, 0), op(5, 0, 0), op(3, r, 0),
+             op(2, r, 0), op(2, n, 0), op(11, 11, 0), op(17, lb + 22, 0)] ++ stjl(hk, ho, r, q, lb + 21, lb + 22) ++
+            [op(19, lb + 21, 0), op(2, r, 0), op(3, q, 0), op(19, lb + 22, 0)] ++ stjl(hk, ho, q, p2, lb + 23, lb + 24) ++
+            [op(19, lb + 23, 0)] ++ stswap([hk, ho, hi], q, p2, x) ++ [op(2, q, 0), op(3, p2, 0), op(16, lb + 20, 0), op(19, lb + 24, 0)];
+      lpm = [op(19, lb + 25, 0), op(2, n, 0), op(1, 0, 0), op(11, 12, 0), op(17, lb + 27, 0)] ++ popc ++
+             [op(2, k, 0), op(49, t, i), op(11, 0, 0), op(17, lb + 25, 0),
+              op(2, calls, 0), op(2, m, 0), op(11, 11, 0), op(18, lb + 26, 0), op(22, 6, 0), op(19, lb + 26, 0)] ++ stinc(calls) ++
+             gb.code ++ [op(3, cs, 0)] ++ stoffers(b0, cs, lb + 9, ftk, fti) ++ [op(16, lb + 25, 0), op(19, lb + 27, 0)];
+      res(mm.p + 1, mm.l, init ++ stoffers(b0, q0s, lb, ftk, fti) ++ lpm ++ [op(34, t, 0)])))))
 
 # enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText: calls of prelude definitions.
 encdec(d:N, c, sc, p:N, l:N) : R =
@@ -899,6 +959,17 @@ rt_bigop2(op, a, b) =
      | 13 -> rt_bbits(op, na, ma, nb, mb) | 14 -> rt_bbits(op, na, ma, nb, mb) | 15 -> rt_bbits(op, na, ma, nb, mb)
      | _ -> rt_bcond(op - 100, rt_bscmp(na, ma, nb, mb))
 rt_bigop(op, a, b) = op ? 10 -> rt_bnorm(not rt_bneg(a), rt_bmag(a)) | 52 -> rt_bbitlen(a) | _ -> rt_bigop2(op, a, b)
+rt_emod(x, m) = (r = x % m; r < 0 ? true -> r - m | false -> r)
+powmod(b, e, m) =
+  need m != 0 !Div0;
+  s = until(s -> s.e == 0, s -> {b: rt_emod(s.b * s.b, m), e: s.e // 2, r: (s.e % 2 == 1 ? true -> rt_emod(s.r * s.b, m) | false -> s.r)},
+            {b: rt_emod(b, m), e: e, r: rt_emod(1, m)}, 1000000);
+  s.r
+isqrt(n) =
+  n < 2 ? true -> n | false ->
+  (s = until(s -> s.done, s -> (y = (s.x + n // s.x) // 2; y < s.x ? true -> {x: y, done: false} | false -> {x: s.x, done: true}),
+             {x: until(x -> x * x > n, x -> x * 2, 1, 1000000), done: false}, 1000000);
+   s.x)
 "
 rtname(id:I) =
   id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"

@@ -1,0 +1,94 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 83 in AXIOM.
+# References, both different from the solver's settle (binary heap) and its Bellman-Ford sweeps:
+# - Dijkstra without a queue: each round settles the unsettled cell with the least sum, found by a
+#   scan over all cells (quadratic);
+# - every simple path from the first to the last cell, for grids of at most 12 cells.
+# Grids come from a fixed linear congruential generator; small cell values make many ties.
+
+# ----- solver (kept from solver.axc) -----
+e83trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 13 and b != 32])
+e83rows(t:Text) = [[dec(Dec, s) as N | s <- split(r, ',')] | r <- split(e83trim(t), '\n'), len(r) > 0]
+e83grid(rows:Seq[Seq[N]]) =
+  need len(rows) >= 1 !Empty;
+  w = len(rows[0]);
+  need len([r | r <- rows, len(r) != w]) == 0 !Shape;
+  {w: w, h: len(rows), cells: [x | r <- rows, x <- r]}
+e83nb(w:N, h:N, i:N) =
+  need w >= 1 !Range;
+  r = i // w; c = i % w;
+  [i - w | x <- [0], i >= w] ++ [i + w | x <- [0], r + 1 < h] ++
+  [i - 1 | x <- [0], c >= 1 and i >= 1] ++ [i + 1 | x <- [0], c + 1 < w]
+e83dist(g) =
+  cells = g.cells; big = sum(cells) + 1;
+  settle([big | x <- cells], [{k: cells[0], i: 0}],
+         (t, k, i) -> [{k: k + cells[j], i: j} | j <- e83nb(g.w, g.h, i)], len(cells))
+e83last(t:Seq[N]) = need len(t) >= 1 !Empty; t[len(t) - 1]
+e83min(g) = e83last(e83dist(g))
+e83file(path:Text) = e83min(e83grid(e83rows(@File[path])))
+e83relax(g, t:Seq[N]) =
+  [fold(t[i], e83nb(g.w, g.h, i), (a, j) -> (v = t[j] + g.cells[i]; v < a ? true → v | false → a)) | i <- 0..len(t) - 1]
+e83sweeps(g) =
+  cells = g.cells; big = sum(cells) + 1;
+  t0 = [i == 0 ? true → cells[0] | false → big | i <- 0..len(cells) - 1];
+  r = until(s -> s.done, s -> (u = e83relax(g, s.t); {t: u, done: u == s.t}), {t: t0, done: false}, len(cells));
+  e83last(r.t)
+e83sweepsfile(path:Text) = e83sweeps(e83grid(e83rows(@File[path])))
+
+# ----- references -----
+O83 = {d:Seq[N], done:Seq[B], n:N}
+o83nb(w:N, h:N, i:N) : Seq[N] =
+  r = i // w; c = i % w;
+  [j as N | j <- [(r >= 1 ? true -> i - w | false -> 0 - 1), (r + 1 < h ? true -> i + w | false -> 0 - 1),
+                  (c >= 1 ? true -> i - 1 | false -> 0 - 1), (c + 1 < w ? true -> i + 1 | false -> 0 - 1)], j >= 0]
+o83least(s:O83) : N =
+  fold(len(s.d), 0..len(s.d) - 1, (b, i) -> not s.done[i] and (b == len(s.d) or s.d[i] < s.d[b]) ? true -> i | false -> b)
+o83min(w:N, h:N, cs:Seq[N]) : N =
+  need len(cs) >= 1 !Empty;
+  big = sum(cs) + 1; n = len(cs);
+  s0 = {d: [i == 0 ? true -> cs[0] | false -> big | i <- 0..n - 1], done: [false | i <- 0..n - 1], n: 0};
+  s = until(s -> s.n == n, s -> (u = o83least(s); nb = o83nb(w, h, u);
+                                 {d: [(j = i as N; len([v | v <- nb, v == j]) > 0 and s.d[u] + cs[j] < s.d[j] ? true -> s.d[u] + cs[j] | false -> s.d[j]) | i <- 0..n - 1],
+                                  done: [i == u or s.done[i] | i <- 0..n - 1], n: s.n + 1}), s0, n + 1);
+  s.d[n - 1]
+o83bit(m:N, j:N) : B = not even(m // o83p2(j))
+o83p2(j:N) : N = fold(1, 1..j, (a, x) -> a * 2)
+o83paths(w:N, h:N, cs:Seq[N], i:N, m:N, s:N, left:N) : N =
+  i + 1 == len(cs) ? true -> s | false -> (left == 0 ? true -> 1000000000 | false ->
+  fold(1000000000, o83nb(w, h, i), (b, j) -> o83bit(m, j) ? true -> b | false -> (v = o83paths(w, h, cs, j, m + o83p2(j), s + cs[j], left - 1); v < b ? true -> v | false -> b)))
+o83brute(w:N, h:N, cs:Seq[N]) : N = o83paths(w, h, cs, 0, 1, cs[0], len(cs))
+
+# Grid k: h x w cells from 1..hi, by a linear congruential generator.
+G83 = {w:N, h:N, cs:Seq[N]}
+o83rnd(seed:N, n:N) : Seq[N] = scan(seed % 2147483648, 1..n, (s, x) -> (s * 1103515245 + 12345) % 2147483648)
+o83gen(k:N, hmax:N, wmax:N, cmax:N) : G83 =
+  r = o83rnd(k * k * 2654435761 + k * 40503 + 83, 4);
+  h = 1 + r[1] // 65536 % hmax; w = 1 + r[2] // 65536 % (cmax // h < wmax ? true -> cmax // h | false -> wmax);
+  hi = [3, 50, 9999][(r[4] // 65536 % 3) as N];
+  {w: w, h: h, cs: [1 + v // 65536 % hi | v <- slice(o83rnd(r[3], w * h), 1, w * h + 1)]}
+o83text(g:G83, sep:Text, nl:Text) : Text = join([join([enc(Dec, g.cs[r * g.w + c]) | c <- 0..g.w - 1], sep) | r <- 0..g.h - 1], nl) ++ nl
+o83run(t:Text) : Text =
+  e83min(e83grid(e83rows(t))) ? v -> enc(Dec, v) | !Parse -> "Parse" | !Range -> "Range" | !Shape -> "Shape" | !Empty -> "Empty" | !_ -> "other"
+o83file(path:Text) : Text = e83file(path) ? v -> enc(Dec, v) | !Io -> "Io" | !_ -> "other"
+o83cr() : Text = dec(Utf8, [(v as U8) | v <- [13]])
+o83ok(g:G83) : B = o83run(o83text(g, ",", "\n")) == enc(Dec, o83min(g.w, g.h, g.cs))
+
+main =
+  ex = {w: 5, h: 5, cs: [131, 673, 234, 103, 18, 201, 96, 342, 965, 150, 630, 803, 746, 422, 111, 537, 699, 497, 121, 956, 805, 732, 524, 37, 331]};
+  lay = o83gen(5, 6, 7, 42);
+  want = enc(Dec, o83min(lay.w, lay.h, lay.cs));
+  vt.report("Euler 83", [
+    vt.eq_texts("statement example 5 x 5: solver, quadratic Dijkstra, Bellman-Ford sweeps",
+                [o83run(o83text(ex, ",", "\n")), enc(Dec, o83min(5, 5, ex.cs)), (e83sweeps(e83grid(e83rows(o83text(ex, ",", "\n")))) ? v -> enc(Dec, v) | !_ -> "fail")], ["2297", "2297", "2297"]),
+    vt.is_true("quadratic Dijkstra = every simple path on 40 grids of at most 12 cells",
+               len([k | k <- 1..40, g <- [o83gen(k, 4, 12, 12)], o83min(g.w, g.h, g.cs) != o83brute(g.w, g.h, g.cs)]) == 0),
+    vt.is_true("solver = every simple path on the same 40 grids", len([k | k <- 1..40, g <- [o83gen(k, 4, 12, 12)], o83run(o83text(g, ",", "\n")) != enc(Dec, o83brute(g.w, g.h, g.cs))]) == 0),
+    vt.is_true("solver = quadratic Dijkstra on 60 grids up to 20 x 20 (cells 1..3, 1..50, 1..9999)",
+               len([k | k <- 101..160, not o83ok(o83gen(k, 20, 20, 400))]) == 0),
+    vt.eq_texts("layouts: LF, CRLF, no final newline, spaces and blank lines",
+                [o83run(o83text(lay, ",", "\n")), o83run(o83text(lay, ",", o83cr() ++ "\n")), o83run(join([join([enc(Dec, lay.cs[r * lay.w + c]) | c <- 0..lay.w - 1], ",") | r <- 0..lay.h - 1], "\n")),
+                 o83run("\n\n" ++ o83text(lay, " , ", "\n\n") ++ "\n")], [want, want, want, want]),
+    vt.eq_texts("malformed: ragged rows, a letter, an empty field, a negative, empty, only blank lines",
+                [o83run("1,2,3\n4,5\n"), o83run("1,2\n3,x\n"), o83run("1,,2\n3,4,5\n"), o83run("1,2\n3,-4\n"), o83run(""), o83run(o83cr() ++ "\n\n")],
+                ["Shape", "Parse", "Parse", "Range", "Empty", "Empty"]),
+    vt.eq_text("a missing file is !Io", o83file("challenges/euler-83/no-such-matrix.txt"), "Io")])
