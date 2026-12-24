@@ -615,6 +615,76 @@ inputsscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("next lists no started or supplied item as missing inputs", not contains(g2.out, "not eligible (missing inputs): W-0001") and not contains(g2.out, "not eligible (missing inputs): W-0002") and not contains(g2.out, "not eligible (missing inputs): W-0003")),
    t.is_true("next still lists the never-supplied inputs", contains(g2.out, "not eligible (missing inputs): W-0005 requires source:host-manager:" ++ com2 ++ ": missing " ++ dir ++ "/host-" ++ com2 ++ ".tar.gz; requires path:docs/never.axc: missing " ++ dir ++ "/docs/never.axc"))]
 
+# W-0411: the company Files catalog, the safe owner download and the dashboard rows, driven against
+# the built exco on a fresh company copy with real stored files (owner decision: highest priority).
+filescenario(fcfg:Cfg) : Seq[t.Check] =
+  fclean = sh(["rm", "-rf", "--", fcfg.root]);
+  fcopy = sh(["cp", "-r", "--", fcfg.src, fcfg.root]);
+  fwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", fcfg.root]);
+  need fclean.exit == 0 and fcopy.exit == 0 and fwipe.exit == 0 !Io;
+  mkdirs = sh(["mkdir", "-p", fcfg.root ++ "/files", fcfg.root ++ "/out"]);
+  need mkdirs.exit == 0 !Io;
+  >File[fcfg.root ++ "/files/report.txt"] "hello deliverable\n";
+  >File[fcfg.root ++ "/files/second.txt"] "tamper me\n";
+  >File[fcfg.root ++ "/files/tamper.txt"] "tamper me\n";
+  >File[fcfg.root ++ "/files/gone.txt"] "gone\n";
+  fl0 = x(fcfg, ["files"]);
+  fo = x(fcfg, ["objective", "--by=owner", "--title=Deliverables", "--outcome=company files the owner can download", "--accept=a real file listed and downloaded"]);
+  wseed = x(fcfg, ["item", "--by=owner", "--objective=O-0001", "--title=Deliverable", "--intent=ship a report", "--accept=file", "--cost=10"]);
+  pub = x(fcfg, ["publish", "--item=W-0001", "--path=report.txt", "--expires=2027-01-22T00:00Z", "--by=owner"]);
+  pub2 = x(fcfg, ["publish", "--item=W-0001", "--path=second.txt", "--name=Second report.txt", "--expires=2026-12-21T11:30Z", "--by=owner"]);
+  pub3 = x(fcfg, ["publish", "--item=W-0001", "--path=tamper.txt", "--by=owner"]);
+  pub4 = x(fcfg, ["publish", "--item=W-0001", "--path=gone.txt", "--by=owner"]);
+  dl = x(fcfg, ["download", "F-0001", "--out=" ++ fcfg.root ++ "/out/report.txt", "--by=owner"]);
+  dlunauth = x(fcfg, ["download", "F-0001", "--out=" ++ fcfg.root ++ "/out/never.txt", "--by=claude"]);
+  trav = x(fcfg, ["publish", "--item=W-0001", "--path=../secrets/k.txt", "--by=owner"]);
+  absp = x(fcfg, ["publish", "--item=W-0001", "--path=/etc/passwd", "--by=owner"]);
+  gone = sh(["rm", fcfg.root ++ "/files/gone.txt"]);
+  dlm = x(fcfg, ["download", "F-0004", "--out=" ++ fcfg.root ++ "/out/missing.txt", "--by=owner"]);
+  dle = x(fcfg, ["download", "F-0002", "--out=" ++ fcfg.root ++ "/out/expired.txt", "--by=owner"]);
+  >File[fcfg.root ++ "/files/tamper.txt"] file(fcfg, "files/tamper.txt") ++ "!";
+  dlc = x(fcfg, ["download", "F-0003", "--out=" ++ fcfg.root ++ "/out/changed.txt", "--by=owner"]);
+  >File[fcfg.root ++ "/control.txt"] file(fcfg, "control.txt") ++ "files_max_bytes: 4\n";
+  dlo = x(fcfg, ["download", "F-0001", "--out=" ++ fcfg.root ++ "/out/big.txt", "--by=owner"]);
+  pubmax = x(fcfg, ["publish", "--item=W-0001", "--path=report.txt", "--by=owner"]);
+  >File[fcfg.root ++ "/files/tiny.txt"] "ok\n";
+  pub5 = x(fcfg, ["publish", "--item=W-0001", "--path=tiny.txt", "--by=owner"]);
+  filesout = x(fcfg, ["files"]);
+  db = x(fcfg, ["dashboard"]);
+  [ok("files: the empty catalog says so", fl0, "no files published yet\n"),
+   ok("files: a work item seeds the catalog", wseed, "W-0001\n"),
+   ok("files: publish records name, size and sha256", pub, "published F-0001 report.txt (18 bytes, sha256 454966e19d48165eecc0eec89cdb45fe483c3678f214f6b6a68a86f9acecbe5f)\n"),
+   ok("files: publish honors --name", pub2, "published F-0002 Second report.txt (10 bytes, sha256 53ac5f7bd65a72a24714cbe7d554a794ae44b5c100e063f141e086790b2c51b7)\n"),
+   ok("files: publish the tamper file", pub3, "published F-0003 tamper.txt (10 bytes, sha256 53ac5f7bd65a72a24714cbe7d554a794ae44b5c100e063f141e086790b2c51b7)\n"),
+   ok("files: publish the gone file", pub4, "published F-0004 gone.txt (5 bytes, sha256 4b9f2c32577beb1ebc8ab2a1e226faaa9176a81cd4eedbaa22f8a0db919972b5)\n"),
+   ok("files: the owner downloads a verified file", dl, "downloaded report.txt (18 bytes, sha256 454966e19d48165eecc0eec89cdb45fe483c3678f214f6b6a68a86f9acecbe5f) to " ++ fcfg.root ++ "/out/report.txt\n"),
+   t.is_true("files: the downloaded bytes equal the stored file", file(fcfg, "out/report.txt") == file(fcfg, "files/report.txt")),
+   t.is_true("files: the download is recorded in the history", contains(file(fcfg, "records/history.txt"), "owner downloaded report.txt")),
+   refused("files: a model cannot download", dlunauth, "only the owner may do this (--by=owner); models propose it on the suggestion board"),
+   refused("files: a traversal path is refused", trav, "--path= must be a relative path of plain names (no .., no absolute path)"),
+   refused("files: an absolute path is refused", absp, "--path= must be a relative path of plain names (no .., no absolute path)"),
+   refused("files: a missing file is refused", dlm, "F-0004 is not downloadable: missing"),
+   refused("files: an expired entry is refused", dle, "F-0002 is not downloadable: expired"),
+   refused("files: a changed file is refused", dlc, "F-0003 is not downloadable: changed"),
+   refused("files: an oversized entry is refused", dlo, "F-0001 is not downloadable: oversized"),
+   refused("files: publish refuses files over the cap", pubmax, "the file is 18 bytes, over files_max_bytes 4"),
+   ok("files: a small file still publishes under the cap", pub5, "published F-0005 tiny.txt (3 bytes, sha256 dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22)\n"),
+   t.is_true("files: the list shows name, size, date, item, sha and state",
+     contains(filesout.out, "F-0001  report.txt  18 bytes  2026-12-21T12:00Z  for W-0001  sha256 454966e19d48165eecc0eec89cdb45fe483c3678f214f6b6a68a86f9acecbe5f  oversized") and
+     contains(filesout.out, "F-0002  Second report.txt  10 bytes  2026-12-21T12:00Z  for W-0001  sha256 53ac5f7bd65a72a24714cbe7d554a794ae44b5c100e063f141e086790b2c51b7  expired") and
+     contains(filesout.out, "F-0003  tamper.txt  11 bytes  2026-12-21T12:00Z  for W-0001  sha256 53ac5f7bd65a72a24714cbe7d554a794ae44b5c100e063f141e086790b2c51b7  changed") and
+     contains(filesout.out, "F-0004  gone.txt  5 bytes  2026-12-21T12:00Z  for W-0001  sha256 4b9f2c32577beb1ebc8ab2a1e226faaa9176a81cd4eedbaa22f8a0db919972b5  missing") and
+     contains(filesout.out, "F-0005  tiny.txt  3 bytes  2026-12-21T12:00Z  for W-0001  sha256 dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  ok")),
+   t.is_true("files: the dashboard has a Files section",
+     contains(db.out, "<section class=\"panel files\"") and contains(db.out, "Company files · 5") and
+     contains(db.out, "<th>SHA-256</th>") and contains(db.out, "<th>Verification</th>")),
+   t.is_true("files: the dashboard rows show name, size, date, item, sha and state",
+     contains(db.out, "<a href=\"/company/files/F-0001\" download>report.txt</a>") and contains(db.out, "<td>18 B</td>") and
+     contains(db.out, "<td>2026-12-21T12:00Z</td>") and contains(db.out, "<td>W-0001</td>") and
+     contains(db.out, "<td>454966e19d48165eecc0eec89cdb45fe483c3678f214f6b6a68a86f9acecbe5f</td>") and contains(db.out, "<span class=\"s ok\">ok</span>") and
+     contains(db.out, "<span class=\"s expired\">expired</span>") and contains(db.out, "<span class=\"s missing\">missing</span>") and
+     contains(db.out, "<span class=\"s changed\">changed</span>") and contains(db.out, "<span class=\"s oversized\">oversized</span>"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -666,6 +736,6 @@ main =
   hcopy = sh(["cp", "-r", "--", hcfg.src, hcfg.root]);
   hwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", hcfg.root]);
   need hclean.exit == 0 and hcopy.exit == 0 and hwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ filescenario({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"}))
 
 

@@ -77,13 +77,16 @@ objectives() : Kind = {dir: "records/objectives", prefix: "O", name: "objective"
 items() : Kind = {dir: "records/items", prefix: "W", name: "work item"}
 contribs() : Kind = {dir: "records/contributions", prefix: "C", name: "contribution"}
 suggestions() : Kind = {dir: "records/suggestions", prefix: "S", name: "suggestion"}
+files() : Kind = {dir: "records/files", prefix: "F", name: "file"}
 kindof(id:Seq[N]) : Kind =
   startsw(id, tb("O-")) ? true -> objectives() | false -> (startsw(id, tb("W-")) ? true -> items() | false ->
-  (startsw(id, tb("C-")) ? true -> contribs() | false -> suggestions()))
+  (startsw(id, tb("C-")) ? true -> contribs() | false ->
+  (startsw(id, tb("F-")) ? true -> files() | false -> suggestions())))
 recfiles(cfg:Cfg, k:Kind) : Seq[Text] = [n | n <- @Dir[path(cfg, k.dir)], startsw(tb(n), tb(k.prefix ++ "-")), endsw(tb(n), tb(".txt"))]
 recpath(cfg:Cfg, k:Kind, id:Seq[N]) : Text = path(cfg, k.dir ++ "/" ++ txt(id) ++ ".txt")
 exists(cfg:Cfg, id:Seq[N]) : B =
-  c.okid(id) and (startsw(id, tb("O-")) or startsw(id, tb("W-")) or startsw(id, tb("C-")) or startsw(id, tb("S-"))) and
+  c.okid(id) and (startsw(id, tb("O-")) or startsw(id, tb("W-")) or startsw(id, tb("C-")) or startsw(id, tb("S-")) or
+   startsw(id, tb("F-"))) and
   len([n | n <- @Dir[path(cfg, kindof(id).dir)], tb(n) == id ++ tb(".txt")]) > 0
 # Records are read as bytes (@Bytes): decoding them as text and back took most of every exco call
 # (12-23: 3 of the 4 seconds that each start spent reading the records, under the records lock).
@@ -1543,7 +1546,7 @@ cmd_dashboard(cfg:Cfg) =
       ht("<!--scheduler-status-->") ++
       el("details", "panel", el("summary", "", ht("Recent history")) ++
         el("pre", "", [x | l <- slice(hist, (len(hist) > 40 ? true -> len(hist) - 40 | false -> 0), len(hist)), x <- esc(l) ++ [10]]))) ++
-    ht("</body></html>\n"))
+    dashfiles(st, cfg) ++ ht("</body></html>\n"))
 
 # The newest result of a report item (such as the hourly summary), at the top of the dashboard.
 latestreport(st:St) : Seq[N] =
@@ -1591,7 +1594,129 @@ cmd_history(cfg:Cfg) =
   last = numopt(cfg, "last", 20);
   >Out fold("", slice(hist, (len(hist) > last ? true -> len(hist) - last | false -> 0), len(hist)), (a, h) -> a ++ txt(h) ++ "\n")
 
+
+# ============================================================== company files (W-0262)
+# A trusted catalog of company deliverables: records/files/F-*.txt. Each record names a stored file
+# under <root>/<files_dir>/ (control.txt files_dir, default "files"), the work item it came from,
+# the date it was published, the expected SHA-256, its size and an optional expiry; control.txt
+# files_url (default "/company/files/") makes the dashboard links. A download is owner-only: the
+# stored bytes are read, hashed and checked against the record, and anything but a fully verified
+# entry (unsafe path, missing, expired, changed, oversized, size-mismatch) is refused, never served.
+segok(p:Seq[N]) : B =
+  len(p) > 0 and p != tb(".") and p != tb("..") and
+  len([q | q <- p, not (q >= 48 and q <= 57) and not (q >= 65 and q <= 90) and not (q >= 97 and q <= 122) and q != 45 and q != 46]) == 0
+safesegs(bs:Seq[N]) : Seq[Seq[N]] =
+  cuts = [j | j <- 0..len(bs) - 1, bs[j] == 47];
+  [slice(bs, (j == 0 ? true -> 0 | false -> cuts[j - 1] + 1), (j == len(cuts) ? true -> len(bs) | false -> cuts[j])) | j <- 0..len(cuts)]
+# A stored path is safe only as a relative chain of plain names inside the storage folder: no empty
+# or absolute path, no .., and the first segment is not a private folder (logs, secrets, records).
+safepath(bs:Seq[N]) : B =
+  len(bs) < 1 or len(bs) > 512 ? true -> false | false ->
+  (ps = safesegs(bs);
+   len(ps) > 0 and len([q | q <- ps, not segok(q)]) == 0 and not member([tb("logs"), tb("secrets"), tb("records")], ps[0]))
+nmok(nm:Seq[N]) : B =
+  len(nm) < 1 or len(nm) > 128 ? true -> false | false ->
+  nm[0] != 46 and nm[0] != 47 and
+  len([q | q <- nm, q == 47 or q < 32 or q == 127 or (q >= 34 and q <= 42) or q == 58 or q == 60 or q == 62]) == 0
+froot(cfg:Cfg) : Text =
+  d = c.get(control(cfg), "files_dir");
+  path(cfg, (len(d) < 1 ? true -> "files" | false -> txt(d)))
+fmax(cfg:Cfg) : N =
+  v = c.get(control(cfg), "files_max_bytes");
+  len(v) < 1 ? true -> 52428800 | false -> c.digits(v)
+furl(cfg:Cfg) : Seq[N] =
+  v = c.get(control(cfg), "files_url");
+  len(v) < 1 ? true -> tb("/company/files/") | false -> v
+FV = {id:Seq[N], name:Seq[N], path:Seq[N], item:Seq[N], date:Seq[N], sha:Seq[N], size:N, state:Seq[N]}
+# The honest verification state of one catalog entry, read and hashed from the stored bytes now.
+fv(cfg:Cfg, f:Seq[c.Field]) : FV =
+  rel = c.get(f, "path");
+  want = c.get(f, "sha");
+  size = c.digits(c.get(f, "size"));
+  exp = c.get(f, "expires");
+  okp = safepath(rel);
+  p = froot(cfg) ++ "/" ++ txt(rel);
+  here = okp and pathexists(tb(p));
+  bs = here ? true -> [(b as N) | b <- @Bytes[p]] | false -> ([] : Seq[N]);
+  got = here ? true -> hexof(sha256(bs)) | false -> ([] : Seq[N]);
+  vst = (not okp ? true -> tb("unsafe-path") | false ->
+         (not here ? true -> tb("missing") | false ->
+          (len(exp) > 0 and c.digits(exp) <= c.digits(cfg.now) ? true -> tb("expired") | false ->
+           (got != want ? true -> tb("changed") | false ->
+            (len(bs) > fmax(cfg) ? true -> tb("oversized") | false ->
+             (len(bs) != size ? true -> tb("size-mismatch") | false -> tb("ok")))))));
+  {id: c.get(f, "id"), name: c.get(f, "name"), path: rel, item: c.get(f, "item"),
+   date: c.get(f, "date"), sha: want, size: here ? true -> len(bs) | false -> size, state: vst}
+fstateline(cfg:Cfg, f:Seq[c.Field]) : Seq[N] =
+  v = fv(cfg, f);
+  v.id ++ tb("  ") ++ v.name ++ tb("  ") ++ c.num(v.size) ++ tb(" bytes  ") ++ v.date ++ tb("  for ") ++ v.item ++
+  tb("  sha256 ") ++ v.sha ++ tb("  ") ++ v.state
+cmd_files(cfg:Cfg) =
+  vs = loadall(cfg, files());
+  len(vs) < 1 ? true -> say(tb("no files published yet")) | false ->
+    say(fold(tb(""), vs, (a, f) -> a ++ fstateline(cfg, f) ++ tb("\n")))
+# publish: owner only; the file must already sit under the storage folder at a safe relative path
+# and within files_max_bytes. The record carries the real SHA-256 and size of the stored bytes.
+cmd_publish(cfg:Cfg) =
+  item = one(cfg, "item");
+  rel = one(cfg, "path");
+  nm = one(cfg, "name");
+  nm = len(nm) < 1 ? true -> rel | false -> nm;
+  exp = one(cfg, "expires");
+  bad = reasons([needowner(cfg),
+                 chk(startsw(item, tb("W-")) and exists(cfg, item), "--item= must be an existing work item id"),
+                 chk(len(rel) > 0, "--path= must name a file under the storage folder"),
+                 chk(safepath(rel), "--path= must be a relative path of plain names (no .., no absolute path)"),
+                 chk(not safepath(rel) or nmok(nm), "--name= must be a plain file name (no path, quotes or leading dot)"),
+                 chk(len(exp) < 1 or c.oktime(exp), "--expires= must be YYYY-MM-DDTHH:MMZ")]);
+  len(bad) > 0 ? true -> refuse(bad) | false ->
+  (p = froot(cfg) ++ "/" ++ txt(rel);
+   not pathexists(tb(p)) ? true -> refuse([tb("--path= ") ++ rel ++ tb(" names no file in the storage folder")]) | false ->
+   (bs = [(b as N) | b <- @Bytes[p]];
+    len(bs) > fmax(cfg) ? true -> refuse([tb("the file is ") ++ c.num(len(bs)) ++ tb(" bytes, over files_max_bytes ") ++ c.num(fmax(cfg))]) | false ->
+    (sha = hexof(sha256(bs));
+     id = newid(cfg, files());
+     fs = c.setf(c.setf(c.setf(c.setf(c.setf(c.setf(c.setf(c.setf(c.setf([], "id", id), "name", nm), "path", rel), "item", item), "date", cfg.now), "sha", sha), "size", c.num(len(bs))), "expires", exp), "by", cfg.who);
+     save(cfg, fs);
+     record(cfg, tb("file"), id, tb("published ") ++ nm ++ tb(" for ") ++ item);
+     say(tb("published ") ++ id ++ tb(" ") ++ nm ++ tb(" (") ++ c.num(len(bs)) ++ tb(" bytes, sha256 ") ++ sha ++ tb(")")))))
+# download: owner only. The bytes are re-read, hashed and verified against the record before the
+# file is written to --out=; the answer repeats the filename, size and SHA-256 it verified.
+cmd_download(cfg:Cfg) =
+  id = id1(cfg);
+  bad = reasons([needowner(cfg),
+                 chk(c.okid(id) and startsw(id, tb("F-")) and exists(cfg, id), "give the file id to download, like F-0001"),
+                 chk(len(one(cfg, "out")) > 0, "name the file to write with --out=PATH")]);
+  len(bad) > 0 ? true -> refuse(bad) | false ->
+  (v = fv(cfg, load(cfg, id));
+   v.state != tb("ok") ? true -> refuse([v.id ++ tb(" is not downloadable: ") ++ v.state]) | false ->
+   (out = txt(one(cfg, "out"));
+    >File[out] @Bytes[froot(cfg) ++ "/" ++ txt(v.path)];
+    record(cfg, tb("download"), id, tb("owner downloaded ") ++ v.name ++ tb(" to ") ++ one(cfg, "out"));
+    say(tb("downloaded ") ++ v.name ++ tb(" (") ++ c.num(v.size) ++ tb(" bytes, sha256 ") ++ v.sha ++ tb(") to ") ++ one(cfg, "out"))))
+filerow(cfg:Cfg, f:Seq[c.Field]) : Seq[N] =
+  v = fv(cfg, f);
+  el("tr", "file",
+     el("td", "", ht("<a href=\"") ++ esc(furl(cfg) ++ v.id) ++ ht("\" download>") ++ esc(v.name) ++ ht("</a>")) ++
+     el("td", "", ht(txt(c.num(v.size)) ++ " B")) ++
+     el("td", "", esc(v.date)) ++
+     el("td", "", esc(v.item)) ++
+     el("td", "", esc(v.sha)) ++
+     el("td", "", badge(v.state)))
+dashfiles(st:St, cfg:Cfg) : Seq[N] =
+  vs = loadall(cfg, files());
+  len(vs) < 1 ? true -> [] | false ->
+  el("section", "panel files", el("h2", "", ht("Company files · ") ++ c.num(len(vs))) ++
+     el("table", "files",
+        el("tr", "", el("th", "", ht("File")) ++ el("th", "", ht("Size")) ++ el("th", "", ht("Date")) ++
+           el("th", "", ht("Work item")) ++ el("th", "", ht("SHA-256")) ++ el("th", "", ht("Verification"))) ++
+        [x | f <- vs, x <- filerow(cfg, f)]) ++
+     el("p", "muted", ht("Download links are owner-only: exco download F-NNNN --by=owner --out=PATH writes the stored bytes after they verify against the record (SHA-256, size, expiry).")))
+
 usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --root=DIR --by=WHO --now=YYYY-MM-DDTHH:MMZ\n" ++
+  "  files                          the published deliverables and their verification state\n" ++
+  "  publish --item=W- --path=REL [--name=NAME] [--expires=TIME]   owner: add a stored file to the catalog\n" ++
+  "  download F- --out=PATH         owner: write a verified deliverable to PATH\n" ++
   "  rules                         the current rules version and its files\n" ++
   "  costs                         per objective: cost so far and the estimated total\n" ++
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
@@ -1621,7 +1746,8 @@ dispatch(cfg:Cfg) =
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
-    | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
+    | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg)
+    | "files" -> cmd_files(cfg) | "publish" -> cmd_publish(cfg) | "download" -> cmd_download(cfg) | _ -> usage()
 
 # The time: --now, or the system clock read through /usr/bin/date (a visible @Proc effect).
 clock() : Seq[N] = c.trim(tb(run_process("/usr/bin/date", ["-u", "+%Y-%m-%dT%H:%MZ"], "").out))
