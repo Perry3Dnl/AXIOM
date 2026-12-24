@@ -1,0 +1,125 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 107 in AXIOM.
+# The solver finds a minimum spanning tree with Kruskal (sort + amend union-find) and, separately, with
+# Prim. The oracle here is a third way: each step it scans every edge that leaves the tree so far and
+# takes the lightest. Tiny networks are also checked against every subset of n - 1 edges.
+# Networks come from a fixed linear congruential sequence. Malformed files are checked with failure arms.
+
+# ----- solver (kept from solver.axc) -----
+e107trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 13 and b != 32])
+e107cell(s:Text) : I = s == "-" ? true → 0 - 1 | false → dec(Dec, s) as N
+e107rows(t:Text) = [[e107cell(s) | s <- split(r, ',')] | r <- split(e107trim(t), '\n'), len(r) > 0]
+e107edges(m:Seq[Seq[I]]) =
+  n = len(m);
+  need n >= 1 !Empty;
+  need len([r | r <- m, len(r) != n]) == 0 !Shape;
+  need len([i | i <- 0..n - 1, j <- 0..n - 1, m[i][j] != m[j][i]]) == 0 !Shape;
+  need len([i | i <- 0..n - 1, m[i][i] >= 0]) == 0 !Shape;
+  {n: n, m: m, es: [{w: m[i][j] as N, a: i, b: j} | i <- 0..n - 1, j <- 0..n - 1, i < j, m[i][j] >= 0]}
+e107root(p:Seq[N]) = need len(p) >= 1 !Empty; p[len(p) - 1]
+e107path(t:Seq[I], x:N) = grow(p -> t[e107root(p)] < 0, p -> t[e107root(p)] as N, [x], len(t))
+e107join(t:Seq[I], s, e) =
+  pa = e107path(t, e.a); pb = e107path(t, e.b);
+  ra = e107root(pa); rb = e107root(pb);
+  flat = [{i: y, v: ra} | y <- pa, y != ra] ++ [{i: y, v: rb} | y <- pb, y != rb];
+  ra == rb ? true → {s: s, w: flat}
+           | false → (sa = 0 - t[ra]; sb = 0 - t[rb];
+                      sa >= sb ? true → {s: {w: s.w + e.w, k: s.k + 1}, w: flat ++ [{i: rb, v: ra}, {i: ra, v: 0 - sa - sb}]}
+                               | false → {s: {w: s.w + e.w, k: s.k + 1}, w: flat ++ [{i: ra, v: rb}, {i: rb, v: 0 - sa - sb}]})
+e107mst(g) =
+  r = amend([0 - 1 | v <- 0..g.n - 1], {w: 0, k: 0}, sort(e -> e.w, g.es), (t, s, e) -> e107join(t, s, e));
+  need r.s.k + 1 == g.n !Disconnected;
+  r.s.w
+e107saving(g) = sum([e.w | e <- g.es]) - e107mst(g)
+e107file(path:Text) = e107saving(e107edges(e107rows(@File[path])))
+e107pick(s) =
+  fold({v: 0 - 1, d: 0 - 1}, 0..len(s.d) - 1,
+       (b, i) -> (not s.inn[i] and s.d[i] >= 0 and (b.v < 0 or s.d[i] < b.d)) ? true → {v: i, d: s.d[i]} | false → b)
+e107add(m:Seq[Seq[I]], s) =
+  b = e107pick(s); need b.v >= 0 !Disconnected; v = b.v as N;
+  inn = [i == v or s.inn[i] | i <- 0..len(s.inn) - 1];
+  d = [(not inn[i] and m[v][i] >= 0 and (s.d[i] < 0 or m[v][i] < s.d[i])) ? true → m[v][i] | false → s.d[i] | i <- 0..len(s.d) - 1];
+  {inn: inn, d: d, tot: s.tot + (b.d as N), k: s.k + 1}
+e107prim(g) =
+  s0 = {inn: [false | i <- 0..g.n - 1], d: [i == 0 ? true → 0 | false → 0 - 1 | i <- 0..g.n - 1], tot: 0, k: 0};
+  r = until(s -> s.k == g.n, s -> e107add(g.m, s), s0, g.n);
+  sum([e.w | e <- g.es]) - r.tot
+e107primfile(path:Text) = e107prim(e107edges(e107rows(@File[path])))
+
+# ----- networks -----
+o7lcg(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+o7next(xs:Seq[N], s:N) : N = (k = len(xs); k >= 1 ? true -> o7lcg(xs[k - 1]) | false -> o7lcg(s))
+o7seq(n:N, seed:N) : Seq[N] = grow(xs -> len(xs) >= n, xs -> o7next(xs, seed), [] : Seq[N], n + 1)
+# Weight of edge i-j (i < j), or -1. Every j >= 1 gets an edge to the vertex (r % j) so the network is
+# connected when tree is true; other edges appear with chance pct/100.
+o7w(rs:Seq[N], n:N, i:N, j:N, pct:N, hi:N, tree:B) : I =
+  k = 3 * (i * n + j);
+  par = tree and j >= 1 and rs[k] % j == i;
+  par or rs[k + 1] % 100 < pct ? true -> (1 + rs[k + 2] % hi) as I | false -> 0 - 1
+o7net(n:N, pct:N, hi:N, tree:B, seed:N) : Seq[Seq[I]] =
+  rs = o7seq(3 * n * n + 3, seed);
+  [[i == j ? true -> 0 - 1 | false -> (i < j ? true -> o7w(rs, n, i, j, pct, hi, tree) | false -> o7w(rs, n, j, i, pct, hi, tree)) | j <- 0..n - 1] | i <- 0..n - 1]
+o7cell(w:I) : Text = w < 0 ? true -> "-" | false -> enc(Dec, w)
+o7text(m:Seq[Seq[I]], sep:Text, nl:Text) : Text = join([join([o7cell(w) | w <- r], sep) | r <- m], nl) ++ nl
+
+# ----- oracle -----
+E7 = {w:N, a:N, b:N}
+o7edges(m:Seq[Seq[I]]) : Seq[E7] = [{w: m[i][j] as N, a: i, b: j} | i <- 0..len(m) - 1, j <- 0..len(m) - 1, i < j, m[i][j] >= 0]
+o7step(es:Seq[E7], s:{inn:Seq[B], tot:N, ok:B}) =
+  cs = [e | e <- es, s.inn[e.a] != s.inn[e.b]];
+  len(cs) == 0 ? true -> {inn: s.inn, tot: s.tot, ok: false}
+  | false -> (b = fold(cs[0], cs, (m, e) -> e.w < m.w ? true -> e | false -> m);
+              {inn: [s.inn[v] or v == b.a or v == b.b | v <- 0..len(s.inn) - 1], tot: s.tot + b.w, ok: s.ok})
+# Saving, or -1 when the network is not connected.
+o7saving(m:Seq[Seq[I]]) : I =
+  n = len(m); es = o7edges(m);
+  r = fold({inn: [v == 0 | v <- 0..n - 1], tot: 0, ok: true}, 1..n - 1, (s, u) -> o7step(es, s));
+  r.ok ? true -> (sum([e.w | e <- es]) - r.tot) as I | false -> 0 - 1
+# Every subset of edges: a spanning tree has n - 1 edges and joins all vertices.
+o7reach(es:Seq[E7], n:N) : N =
+  r = until(s -> s.done, s -> (nx = [s.in0[v] or len([e | e <- es, (e.a == v and s.in0[e.b]) or (e.b == v and s.in0[e.a])]) > 0 | v <- 0..n - 1];
+                               {in0: nx, done: len([v | v <- 0..n - 1, nx[v] != s.in0[v]]) == 0}),
+            {in0: [v == 0 | v <- 0..n - 1], done: false}, n + 1);
+  len([v | v <- 0..n - 1, r.in0[v]])
+o7brute(m:Seq[Seq[I]]) : I =
+  n = len(m); es = o7edges(m); k = len(es);
+  ts = [sum([es[j].w | j <- 0..k - 1, not even(shr(s, j))]) | s <- 0..shl(1, k) - 1,
+        len([j | j <- 0..k - 1, not even(shr(s, j))]) + 1 == n,
+        o7reach([es[j] | j <- 0..k - 1, not even(shr(s, j))], n) == n];
+  len(ts) == 0 ? true -> 0 - 1 | false -> (sum([e.w | e <- es]) - fold(ts[0], ts, (a, t) -> t < a ? true -> t | false -> a)) as I
+
+# ----- cases -----
+cr() = dec(Utf8, [(v as U8) | v <- [13]])
+run(t:Text) : I = e107saving(e107edges(e107rows(t))) ? v -> v as I | !Empty -> 0 - 2 | !Shape -> 0 - 3 | !Parse -> 0 - 4 | !Range -> 0 - 4 | !Disconnected -> 0 - 1 | !_ -> 0 - 9
+prim(t:Text) : I = e107prim(e107edges(e107rows(t))) ? v -> v as I | !Disconnected -> 0 - 1 | !_ -> 0 - 9
+example() = [[0 - 1, 16, 12, 21, 0 - 1, 0 - 1, 0 - 1], [16, 0 - 1, 0 - 1, 17, 20, 0 - 1, 0 - 1], [12, 0 - 1, 0 - 1, 28, 0 - 1, 31, 0 - 1],
+             [21, 17, 28, 0 - 1, 18, 19, 23], [0 - 1, 20, 0 - 1, 18, 0 - 1, 0 - 1, 11], [0 - 1, 0 - 1, 31, 19, 0 - 1, 0 - 1, 27],
+             [0 - 1, 0 - 1, 0 - 1, 23, 11, 27, 0 - 1]]
+randoms() = [o7net(1 + (k * 7) % 40, [0, 5, 30, 100][k % 4], [3, 100, 999][k % 3], true, 107 + k) | k <- 0..39]
+tinies() = [o7net(1 + k % 6, [20, 50, 80][k % 3], [2, 30][k % 2], k % 5 != 0, 7 + 13 * k) | k <- 0..29]
+apart() = [o7net(2 + k % 20, [0, 10][k % 2], 50, false, 900 + k) | k <- 0..9]
+lay() = o7net(9, 40, 99, true, 4242)
+# Two connected pieces side by side: one edge short of a spanning tree.
+o7two(a:N, b:N, seed:N) : Seq[Seq[I]] =
+  m1 = o7net(a, 50, 60, true, seed); m2 = o7net(b, 50, 60, true, seed + 1);
+  [r ++ [0 - 1 | j <- 0..b - 1] | r <- m1] ++ [[0 - 1 | j <- 0..a - 1] ++ r | r <- m2]
+twos() = [o7two(1 + k % 12, 1 + (k * 5) % 12, 300 + k) | k <- 0..5]
+files() =
+  e107file("challenges/euler-107/no-such-network.txt") ? v -> v as I | !Io -> 0 - 5 | !_ -> 0 - 9
+
+main =
+  vt.report("euler107", [
+    vt.eq_ints("statement example saves 150 (oracle and solver)", [o7saving(example()), run(o7text(example(), ",", "\n"))], [150, 150]),
+    vt.eq_ints("40 random connected networks, 1..40 vertices, ties", [run(o7text(m, ",", "\n")) | m <- randoms()], [o7saving(m) | m <- randoms()]),
+    vt.eq_ints("Prim in the solver agrees", [prim(o7text(m, ",", "\n")) | m <- randoms()], [o7saving(m) | m <- randoms()]),
+    vt.eq_ints("30 tiny networks against every edge subset", [run(o7text(m, ",", "\n")) | m <- tinies()], [o7brute(m) | m <- tinies()]),
+    vt.eq_ints("oracle agrees with every edge subset", [o7saving(m) | m <- tinies()], [o7brute(m) | m <- tinies()]),
+    vt.eq_ints("not connected -> !Disconnected (as the oracle sees it)", [run(o7text(m, ",", "\n")) | m <- apart()], [o7saving(m) | m <- apart()]),
+    vt.eq_ints("two connected pieces -> !Disconnected", [run(o7text(m, ",", "\n")) | m <- twos()], [0 - 1 | m <- twos()]),
+    vt.eq_ints("layouts: LF, CRLF, no final newline, spaces and blank lines",
+      [run(o7text(lay(), ",", "\n")), run(o7text(lay(), ",", cr() ++ "\n")), run(join([join([o7cell(w) | w <- r], ",") | r <- lay()], "\n")),
+       run("\n\n" ++ o7text(lay(), " , ", "\n\n") ++ "\n")], [o7saving(lay()), o7saving(lay()), o7saving(lay()), o7saving(lay())]),
+    vt.eq_ints("malformed: not square, ragged, not symmetric, diagonal edge, letter, empty field, negative, empty, blank lines",
+      [run("-,1\n1,-\n-,-\n"), run("-,1,2\n1,-\n2,-,-\n"), run("-,1\n2,-\n"), run("5,1\n1,-\n"), run("-,x\nx,-\n"), run("-,\n,-\n"),
+       run("-,-4\n-4,-\n"), run(""), run(cr() ++ "\n\n")], [0 - 3, 0 - 3, 0 - 3, 0 - 3, 0 - 4, 0 - 4, 0 - 4, 0 - 2, 0 - 2]),
+    vt.eq_int("missing file -> !Io", files(), 0 - 5)])
