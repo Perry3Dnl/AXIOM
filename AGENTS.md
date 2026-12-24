@@ -15,7 +15,7 @@ compiler, backend, library, application and test. Read this before development.
 3. Use the existing shared checker before native lowering. Unsupported native
    realizations are rejected explicitly; never skip validation to make a build pass.
 4. Registry capability contracts are defined in `registry/registry.json`. Change
-   the source and regenerate tables with `python3 tools/gen_registry.py`; do not
+   the source and regenerate tables with `sh tools/registry/build.sh`; do not
    hand-edit generated files or duplicate contracts in a backend.
 5. Ordinary local functions may infer their domains, failures and effects.
    Exported functions have complete checked signatures. Explicit local contracts
