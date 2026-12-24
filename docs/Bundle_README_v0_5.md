@@ -22,8 +22,7 @@ bin/linux-x86_64/axiom-host form.axiom          # use axiom-host-x11 for screen 
 
 ## Contents
 
-- `compiler/` — `axc.py` (AXIOM-C → engine binary format 2), `axc_parse.py`, `axc1.py` (legacy format-1
-  subset), `examples/`, `tests/run_tests.py` (language tests with expected output).
+- `compiler/` — `axc.py` (AXIOM-C → engine binary format 2), `axc_parse.py`, `examples/`, `tests/run_tests.py` (language tests with expected output).
 - `axiom_adapter/` — the engine in C11: `axiom_runtime.c` (format 1 and dispatch), `axiom_vm2.c`
   (format 2: functions, control flow at the execution layer, structured values, failures),
   `axiom_num.c` (exact integers and rationals), `console_host.c` (console, input, files, entropy,
