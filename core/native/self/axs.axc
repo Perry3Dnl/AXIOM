@@ -101,7 +101,9 @@ lex(bs:Seq[U8]) =
 # Control: 16 JMP label a · 17 JF · 18 JT · 19 LABEL a · 20 CALL (name token a, then entry label a
 # after resolve) with b arguments · 21 RET (b slots) · 22 FAIL · 31 ENTER (a parameters, b slots)
 # 32 PCHKN slot a · 33 PCHKU8 slot a · 30 ERR (token a, message b) · 61 CALLRT (runtime definition a,
-# b arguments; becomes CALL) · 60 PRIM (machine routine a, b arguments).
+# b arguments; becomes CALL) · 60 PRIM (machine routine a, b arguments). Failures: 22 FAIL a (the
+# failure's code) · 70 TRY (landing label a, token b) · 71 UNTRY · 72 the caught code, pushed at the
+# landing · 73 RAISE the code in slot a again.
 # Objects: 37 TEXT (literal token a) · 38 RECNEW (b fields) · 39 RECSET (field name token a, b = 65536 n
 # + written index) · 40 RECDONE · 41 GET (field name token a) · 42 SEQNEW (b items) · 43 INDEX · 44 LEN
 # 45 CAT (++) · 46 SLICE · 47 PUSHEL · 48 SETX · 49 IDXS (sequence slot a, index slot b).
@@ -177,8 +179,18 @@ lambody(d:N, c, sc, p:N, l:N) : R =
 match(d:N, c, sc, e) : R =
   need d >= 1 !Bound;
   s = len(sc); lend = e.l;
-  a = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend);
-  res(a.p, a.l, e.code ++ [op(3, s, 0)] ++ a.code ++ [op(22, 2, 0), op(19, lend, 0)])
+  a = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend, false);
+  len([o | o <- a.code, o.o == 30, o.b == 36]) == 0 ? true ->
+    res(a.p, a.l, e.code ++ [op(3, s, 0)] ++ a.code ++ [op(22, 2, 0), op(19, lend, 0)]) | false ->
+  # With failure arms the subject runs under a try (70 .. 71). Slot s + 1 says which came: 0 a value
+  # (in slot s), 1 a failure (its code in slot s + 2). Failure arms test the code; a failure no arm
+  # takes is raised again.
+  (b = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend, true);
+   land = b.l; go = b.l + 1; none = b.l + 2;
+   res(b.p, b.l + 3, [op(70, land, e.p)] ++ e.code ++
+       [op(71, 0, 0), op(3, s, 0), op(1, 0, 0), op(3, s + 1, 0), op(16, go, 0),
+        op(19, land, 0), op(72, 0, 0), op(3, s + 2, 0), op(1, 1, 0), op(3, s + 1, 0), op(19, go, 0)] ++ b.code ++
+       [op(2, s + 1, 0), op(17, none, 0), op(73, s + 2, 0), op(19, none, 0), op(22, 2, 0), op(19, lend, 0)]))
 # A failure name's code, as compiler/axc_registry.py BUILTIN_FAIL has it (1 Div0, 2 Oob, 3 Parse,
 # 4 Range, 5 Empty, 6 Bound, 7 Deny, 8 Io, 9 Pending, 10 Budget); 0 is not a failure name.
 fcode(c, t:N) : N =
@@ -188,6 +200,11 @@ fcode(c, t:N) : N =
   (w == bytes("Empty") ? true -> 5 | false -> (w == bytes("Bound") ? true -> 6 | false ->
   (w == bytes("Deny") ? true -> 7 | false -> (w == bytes("Io") ? true -> 8 | false ->
   (w == bytes("Pending") ? true -> 9 | false -> (w == bytes("Budget") ? true -> 10 | false -> 0)))))))))
+# Any failure name's code: a built-in's, or for a program's own name 100 + a hash of the name (the
+# same name gets the same code everywhere in one program; it only has to tell names apart).
+fcodeu(c, t:N) : N =
+  b = fcode(c, t);
+  b > 0 ? true -> b | false -> 100 + fold(0, word(c, t), (a, x) -> (a * 31 + x) % 30011)
 # A pattern: {k: 0 literal value v, 1 name, 2 _, 3 text literal (token v), 4 failure code v (!Name),
 # 5 failure catch-all (!_), 8 integer beyond 63 bits, 9 none, 10 unknown failure name; n tokens}.
 pat(c, p:N) =
@@ -200,26 +217,30 @@ pat(c, p:N) =
      (isname(c, p) and word(c, p) == bytes("_") ? true -> {k: 2, v: 0, n: 1} | false ->
       (issym(c, p, 33) and isname(c, p + 1) ? true ->
         (word(c, p + 1) == bytes("_") ? true -> {k: 5, v: 0, n: 2} | false ->
-         (fd = fcode(c, p + 1); fd == 0 ? true -> {k: 10, v: 0, n: 2} | false -> {k: 4, v: fd, n: 2})) | false ->
+         {k: 4, v: fcodeu(c, p + 1), n: 2}) | false ->
       (isvar(c, p) ? true -> {k: 1, v: 0, n: 1} | false -> {k: 9, v: 0, n: 0})))))))
 armfollows(c, p:N) =
   k = issym(c, p + 1, 33) ? true -> 3 | false -> (issym(c, p + 1, 45) and tk(c, p + 2).k == 2 ? true -> 3 | false -> 2);
   issym(c, p + k, 11582)
-arms(d:N, c, sc, s:N, p:N, l:N, lend:N) : R =
+# Without fs a failure arm gives message 36, which match takes as the sign to compile the arms again
+# under a try (fs): then every arm first tests slot s + 1, which says whether a value or a failure came.
+arms(d:N, c, sc, s:N, p:N, l:N, lend:N, fs:B) : R =
   need d >= 1 !Bound;
   pt = pat(c, p); q = p + pt.n;
   pt.k == 9 ? true -> bad(c, p, l, 4) | false ->
   (pt.k == 8 ? true -> bad(c, p, l, 13) | false ->
-  (pt.k == 10 ? true -> bad(c, p, l, 35) | false ->
-  ((pt.k == 4 or pt.k == 5) ? true -> bad(c, p, l, 15) | false ->
+  ((pt.k == 4 or pt.k == 5) and not fs ? true -> bad(c, p, l, 36) | false ->
   (issym(c, q, 11582) ? false -> bad(c, q, l, 5) | true ->
    (nm = (pt.k == 1 ? true -> p | false -> q);
     b = exprna(d - 1, c, sc ++ [nm], q + 1, l + 1);
+    which = (not fs ? true -> [] | false ->
+             (pt.k == 4 or pt.k == 5 ? true -> [op(2, s + 1, 0), op(17, l, 0)] | false -> [op(2, s + 1, 0), op(18, l, 0)]));
     test = pt.k ? 0 -> [op(2, s, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)]
-                | 3 -> [op(2, s, 0), op(37, pt.v, 0), op(36, 0, 0), op(17, l, 0)] | _ -> [];
-    code = test ++ b.code ++ [op(16, lend, 0), op(19, l, 0)];
+                | 3 -> [op(2, s, 0), op(37, pt.v, 0), op(36, 0, 0), op(17, l, 0)]
+                | 4 -> [op(2, s + 2, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)] | _ -> [];
+    code = which ++ test ++ b.code ++ [op(16, lend, 0), op(19, l, 0)];
     issym(c, b.p, 124) and armfollows(c, b.p) ? false -> res(b.p, b.l, code) | true ->
-    (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend); res(r.p, r.l, code ++ r.code)))))))
+    (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend, fs); res(r.p, r.l, code ++ r.code))))))
 
 or_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -608,7 +629,7 @@ body(d:N, c, sc, p:N, l:N) : R =
      issym(c, e.p, 33) and isname(c, e.p + 1) ? false -> badr(c, e, 10) | true ->
      (issym(c, e.p + 2, 59) ? false -> bad(c, e.p + 2, e.l, 9) | true ->
       (r = body(d - 1, c, sc, e.p + 3, e.l + 1);
-       res(r.p, r.l, e.code ++ [op(18, e.l, 0), op(22, 1, 0), op(19, e.l, 0)] ++ r.code)))) | false ->
+       res(r.p, r.l, e.code ++ [op(18, e.l, 0), op(22, fcodeu(c, e.p + 1), 0), op(19, e.l, 0)] ++ r.code)))) | false ->
   (isvar(c, p) and issym(c, p + 1, 61) ? true ->
     (e = expr(d - 1, c, sc, p + 2, l);
      issym(c, e.p, 59) ? false -> badr(c, e, 9) | true ->
@@ -870,6 +891,7 @@ jcbnz(r:I, i:I) : It = {k: 6, a: i, b: r, c: 0}
 jtbz(r:I, bit:I, i:I) : It = {k: 7, a: i, b: r, c: bit}
 jtbnz(r:I, bit:I, i:I) : It = {k: 8, a: i, b: r, c: bit}
 daddr(r:I, off:I) : It = {k: 9, a: off, b: r, c: 0}
+adrl(r:I, i:I) : It = {k: 10, a: i, b: r, c: 0}
 isize(it) : N = it.k ? 1 -> 0 | 9 -> 4 | _ -> 1
 rel(from:I, to:I, mask:I) = band(to - from, mask)
 iword(it, w:I, tab:Seq[N], db:I) =
@@ -882,6 +904,7 @@ iword(it, w:I, tab:Seq[N], db:I) =
        | 6 -> [hx("B5000000") + rel(w, tab[it.a as N], 524287) * 32 + it.b]
        | 7 -> [hx("36000000") + (it.c // 32) * 2147483648 + (it.c % 32) * 524288 + rel(w, tab[it.a as N], 16383) * 32 + it.b]
        | 8 -> [hx("37000000") + (it.c // 32) * 2147483648 + (it.c % 32) * 524288 + rel(w, tab[it.a as N], 16383) * 32 + it.b]
+       | 10 -> [hx("10000000") + rel(w, tab[it.a as N], 524287) * 32 + it.b]
        | _ -> imm64(it.b as N, db + it.a)
 assemble(items, nlab:I, db:I) =
   pos = scan(0, items, (w, it) -> w + isize(it));
@@ -924,7 +947,17 @@ lrelframe() = 2400
 lpack() = 2500
 save3() = W([stpre(29, 30), stpre(19, 20), stpre(21, 22)])
 rest3() = W([ldpost(21, 22), ldpost(19, 20), ldpost(29, 30)])
-exits() = [lab(100)] ++ W([movz(0, 1, 0), movz(8, 93, 0), svc()]) ++ [lab(200)] ++ W([movz(0, 3, 0), movz(8, 93, 0), svc()])
+# Failures. A failure jumps to 100 with its code in x0 (101 Div0, 102 Oob, 104 Range, 105 Empty, 108 Io
+# set it first). The innermost try record (its address at 0x10000F00, 0 for none) gives the frame,
+# the value stack, x19..x22 and the landing as they were at the try; with no record the program
+# stops with exit code 1. A result beyond 63 bits (200) is never caught.
+exits() =
+  [lab(100)] ++ W([movz(9, 4096, 1), ldr(1, 9, 3840)]) ++ [jcbz(1, 199)] ++
+  W([addi(31, 1, 0), ldr(2, 31, 0), str(2, 9, 3840), ldr(27, 31, 8), ldr(28, 31, 16), ldr(19, 31, 32), ldr(20, 31, 40),
+     ldr(21, 31, 48), ldr(22, 31, 56), ldr(10, 31, 24), addi(31, 31, 64), hx("D61F0140")]) ++
+  [lab(199)] ++ W([movz(0, 1, 0), movz(8, 93, 0), svc()]) ++
+  [x | k <- [1, 2, 4, 5, 8], x <- [lab(100 + k), wd(movz(0, k, 0)), jb(100)]] ++
+  [lab(200)] ++ W([movz(0, 3, 0), movz(8, 93, 0), svc()])
 r_alloc() =
   [lab(300)] ++ W([addi(2, 0, 3), clz(3, 2), movz(4, 64, 0), subr(3, 4, 3), movz(16, 4096, 1), ldrr(5, 16, 3)]) ++
   [jcbz(5, 301)] ++ W([ldr(6, 5, 0), strr(6, 16, 3)]) ++ [jb(302), lab(301)] ++
@@ -965,7 +998,7 @@ r_cat() =
   W([ldur(7, 20, 7), lsri(7, 7, 8), lsli(7, 7, 8), movz(8, 2, 0), orrr(7, 7, 8), stur(7, 20, 7)]) ++ [lab(905)] ++
   W([movr(0, 19)]) ++ [jbl(500), wd(movr(0, 20))] ++ rest3() ++ [wd(ret())]
 r_index() =
-  [lab(1000), wd(asri(2, 1, 1)), jtbnz(2, 63, 100)] ++ W([ldur(3, 0, 15), cmpr(2, 3)]) ++ [jbc(10, 100)] ++
+  [lab(1000), wd(asri(2, 1, 1)), jtbnz(2, 63, 102)] ++ W([ldur(3, 0, 15), cmpr(2, 3)]) ++ [jbc(10, 102)] ++
   W([addl3(9, 0, 2), ldur(4, 9, 31)]) ++ W(retain(4)) ++ W([stpre(30, 4)]) ++ [jbl(500)] ++ W([ldpost(30, 4), movr(0, 4), ret()])
 r_len() =
   [lab(1100)] ++ W([ldur(4, 0, 15), lsli(4, 4, 1), stpre(30, 4)]) ++ [jbl(500)] ++ W([ldpost(30, 4), movr(0, 4), ret()])
@@ -979,7 +1012,7 @@ r_slice() =
   W([stur(21, 0, 15), movr(20, 0), movr(0, 19)]) ++ [jbl(500), wd(movr(0, 20))] ++ rest3() ++ [wd(ret())]
 r_setx() =
   [lab(1300)] ++ save3() ++ W([movr(20, 1), movr(21, 2), ldur(9, 0, 0 - 1), cmpi(9, 1)]) ++ [jbc(0, 1301), wd(movz(1, 0, 0)), jbl(800), lab(1301)] ++
-  W([movr(19, 0), asri(2, 20, 1)]) ++ [jtbnz(2, 63, 100)] ++ W([ldur(3, 19, 15), cmpr(2, 3)]) ++ [jbc(10, 100)] ++
+  W([movr(19, 0), asri(2, 20, 1)]) ++ [jtbnz(2, 63, 102)] ++ W([ldur(3, 19, 15), cmpr(2, 3)]) ++ [jbc(10, 102)] ++
   W([addl3(9, 19, 2), ldur(0, 9, 31), stur(21, 9, 31)]) ++ [jbl(500), wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
 r_eq() =
   [lab(1400), wd(cmpr(0, 1)), jbc(0, 1490), wd(andr(2, 0, 1)), jtbz(2, 0, 1491)] ++
@@ -994,7 +1027,7 @@ r_eqrel() =
   [wd(movr(0, 21))] ++ rest3() ++ [wd(ret())]
 r_get(nf:I, tab:I) =
   [lab(1600)] ++ W([ldur(2, 0, 7), lsri(2, 2, 16)] ++ imm64(3, nf) ++ [mulr(2, 2, 3), addr(2, 2, 1)]) ++ [daddr(4, tab)] ++
-  W([ldrr(5, 4, 2)]) ++ [jtbnz(5, 63, 100)] ++ W([addl3(9, 0, 5), ldur(4, 9, 31)]) ++ W(retain(4)) ++ W([stpre(30, 4)]) ++ [jbl(500)] ++
+  W([ldrr(5, 4, 2)]) ++ [jtbnz(5, 63, 102)] ++ W([addl3(9, 0, 5), ldur(4, 9, 31)]) ++ W(retain(4)) ++ W([stpre(30, 4)]) ++ [jbl(500)] ++
   W([ldpost(30, 4), movr(0, 4), ret()])
 r_textk() =
   [lab(1700)] ++ W([ldur(9, 0, 0 - 1), cmpi(9, 1)]) ++ [jbc(0, 1701)] ++ W([stpre(29, 30), movz(1, 0, 0)]) ++ [jbl(800), wd(ldpost(29, 30)), lab(1701)] ++
@@ -1010,26 +1043,26 @@ r_pack() =
 # wr(fd, bytes): write all of them; a failed write is !Io.
 r_wr() =
   [lab(1900)] ++ save3() ++ W([asri(19, 0, 1), movr(20, 1), movr(0, 1)]) ++ [jbl(2500)] ++ W([movr(21, 0), movr(2, 1), addi(1, 0, 31)]) ++
-  [lab(1901), jcbz(2, 1902)] ++ W([movr(0, 19), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++
+  [lab(1901), jcbz(2, 1902)] ++ W([movr(0, 19), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 108)] ++
   W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(1901), lab(1902), wd(movr(0, 21)), jbl(400), wd(movr(0, 20)), jbl(500), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
 # readfile(path bytes, kind) -> bytes. Kind 0, a file: openat, lseek for the size, read, close.
 # Kind 1, a folder (2600): openat with O_DIRECTORY, getdents64 into a 1 MiB block until it answers 0
 # (the raw linux_dirent64 records; the prelude reads them); a folder whose records need more is !Io.
 r_readfile() =
   [lab(2000), jcbnz(1, 2600)] ++ save3() ++ W([movr(19, 0)]) ++ [jbl(2500)] ++ W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 0, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++
-  [jtbnz(0, 63, 100)] ++ W([movr(21, 0), movz(1, 0, 0), movz(2, 2, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  W([movr(22, 0), movr(0, 21), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  [jtbnz(0, 63, 108)] ++ W([movr(21, 0), movz(1, 0, 0), movz(2, 2, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
+  W([movr(22, 0), movr(0, 21), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
   W([movr(0, 20)]) ++ [jbl(400)] ++ W([lsri(0, 22, 3), addi(0, 0, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++ W([movr(20, 0), addi(1, 20, 31), movr(2, 22)]) ++
-  [lab(2001), jcbz(2, 2002)] ++ W([movr(0, 21), movz(8, 63, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 2002)] ++
+  [lab(2001), jcbz(2, 2002)] ++ W([movr(0, 21), movz(8, 63, 0), svc()]) ++ [jtbnz(0, 63, 108), jcbz(0, 2002)] ++
   W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2001), lab(2002)] ++
   W([subr(22, 22, 2), movr(0, 21), movz(8, 57, 0), svc(), movr(0, 22), movz(1, 1, 0)]) ++ [jbl(300), wd(movz(3, 0, 0))] ++
   [lab(2003), wd(cmpr(3, 22)), jbc(10, 2004)] ++ W([addr(9, 20, 3), ldrb(4, 9, 31), lsli(4, 4, 1), addl3(9, 0, 3), stur(4, 9, 31), addi(3, 3, 1)]) ++
   [jb(2003), lab(2004)] ++ W([stur(22, 0, 15), movr(21, 0), movr(0, 20)]) ++ [jbl(400), wd(movr(0, 19)), jbl(500), wd(movr(0, 21))] ++ rest3() ++ [wd(ret())] ++
   [lab(2600)] ++ save3() ++ W([movr(19, 0)]) ++ [jbl(2500)] ++
-  W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 16384, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W([movr(20, 0)] ++ imm64(0, 0 - 100) ++ [addi(1, 20, 31), movz(2, 16384, 0), movz(3, 0, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
   W([movr(21, 0), movr(0, 20)]) ++ [jbl(400)] ++ W([movz(22, 16, 1), lsri(0, 22, 3), addi(0, 0, 1), movz(1, 4, 0)]) ++ [jbl(300)] ++
   W([movr(20, 0), addi(1, 20, 31), movr(2, 22)]) ++
-  [lab(2601), wd(cmpi(2, 512)), jbc(11, 100)] ++ W([movr(0, 21), movz(8, 61, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 2002)] ++
+  [lab(2601), wd(cmpi(2, 512)), jbc(11, 108)] ++ W([movr(0, 21), movz(8, 61, 0), svc()]) ++ [jtbnz(0, 63, 108), jcbz(0, 2002)] ++
   W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2601)]
 # writefile(path bytes, temporary path bytes, data bytes): write the temporary file, flush it, then
 # rename it over the path, so the file is never half-written. On any failure after the temporary
@@ -1038,14 +1071,14 @@ r_writefile() =
   [lab(2100)] ++ save3() ++ W([movr(19, 1), movr(20, 2), movr(21, 0)]) ++ [jbl(2500)] ++ W([movr(22, 0), movr(0, 21)]) ++ [jbl(500)] ++
   [wd(movr(0, 19)), jbl(2500), wd(movr(21, 0)), wd(movr(0, 19)), jbl(500)] ++
   [wd(movr(0, 20)), jbl(2500)] ++ W([movr(19, 0), stpre(1, 31), movr(0, 20)]) ++ [jbl(500)] ++
-  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 577, 0), movz(3, 420, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+  W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 577, 0), movz(3, 420, 0), movz(8, 56, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
   W([movr(20, 0), ldpost(2, 9), addi(1, 19, 31)]) ++
   [lab(2101), jcbz(2, 2102)] ++ W([movr(0, 20), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 2103)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(2101), lab(2102)] ++
   W([movr(0, 20), movz(8, 82, 0), svc()]) ++ [jtbnz(0, 63, 2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
   W(imm64(0, 0 - 100) ++ [addi(1, 21, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 22, 31), movz(8, 38, 0), svc()]) ++ [jtbnz(0, 63, 2104)] ++
   [wd(movr(0, 19)), jbl(400), wd(movr(0, 21)), jbl(400), wd(movr(0, 22)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())] ++
   [lab(2103)] ++ W([movr(0, 20), movz(8, 57, 0), svc()]) ++
-  [lab(2104)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 0, 0), movz(8, 35, 0), svc()]) ++ [jb(100)]
+  [lab(2104)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 21, 31), movz(2, 0, 0), movz(8, 35, 0), svc()]) ++ [jb(108)]
 # fileop(op, a bytes, b bytes): 1 mkdirat a (0755), 2 unlinkat a, 3 unlinkat a AT_REMOVEDIR,
 # 4 renameat a to b. A failed call is !Io. Answers 0 (the unit).
 r_fileop() =
@@ -1055,18 +1088,18 @@ r_fileop() =
   [lab(2701), wd(cmpi(19, 4)), jbc(1, 2702)] ++ W(imm64(0, 0 - 100) ++ [addi(1, 22, 31)] ++ imm64(2, 0 - 100) ++ [addi(3, 20, 31), movz(8, 38, 0), svc()]) ++ [jb(2705)] ++
   [lab(2702), wd(movz(2, 0, 0)), wd(cmpi(19, 3)), jbc(1, 2703), wd(movz(2, 512, 0)), lab(2703)] ++
   W(imm64(0, 0 - 100) ++ [addi(1, 22, 31), movz(8, 35, 0), svc()]) ++
-  [lab(2705), jtbnz(0, 63, 100), wd(movr(0, 22)), jbl(400), wd(movr(0, 20)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
+  [lab(2705), jtbnz(0, 63, 108), wd(movr(0, 22)), jbl(400), wd(movr(0, 20)), jbl(400), wd(movz(0, 0, 0))] ++ rest3() ++ [wd(ret())]
 # readline() -> bytes of one line of standard input, without its line ending; end of input is !Empty.
 r_readline() =
   [lab(2200)] ++ save3() ++ W([movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++ W([movr(19, 0), movz(20, 0, 0), subi(31, 31, 16)]) ++
-  [lab(2201)] ++ W([movz(0, 0, 0), addi(1, 31, 0), movz(2, 1, 0), movz(8, 63, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 2203)] ++
+  [lab(2201)] ++ W([movz(0, 0, 0), addi(1, 31, 0), movz(2, 1, 0), movz(8, 63, 0), svc()]) ++ [jtbnz(0, 63, 108), jcbz(0, 2203)] ++
   W([addi(20, 20, 1), ldrb(1, 31, 0), cmpi(1, 10)]) ++ [jbc(0, 2204)] ++ W([lsli(1, 1, 1), movr(0, 19)]) ++ [jbl(700), wd(movr(19, 0)), jb(2201)] ++
-  [lab(2203), jcbz(20, 100), lab(2204)] ++ W([ldur(2, 19, 15)]) ++ [jcbz(2, 2205)] ++
+  [lab(2203), jcbz(20, 105), lab(2204)] ++ W([ldur(2, 19, 15)]) ++ [jcbz(2, 2205)] ++
   W([subi(3, 2, 1), addl3(9, 19, 3), ldur(4, 9, 31), cmpi(4, 26)]) ++ [jbc(1, 2205), wd(stur(3, 19, 15)), lab(2205)] ++
   W([addi(31, 31, 16), movr(0, 19)]) ++ rest3() ++ [wd(ret())]
 # divmod(a, b) untagged: x0 = a // b, x1 = a % b, Euclidean (0 <= r < |b|); b = 0 is !Div0.
 r_divmod() =
-  [lab(2300), jcbz(1, 100)] ++ W([hx("9AC10C02"), hx("9B018043"), hx("F100007F"), hx("5400010A"), hx("F100003F"), hx("5400008B"),
+  [lab(2300), jcbz(1, 101)] ++ W([hx("9AC10C02"), hx("9B018043"), hx("F100007F"), hx("5400010A"), hx("F100003F"), hx("5400008B"),
    hx("D1000442"), hx("8B010063"), hx("14000003"), hx("91000442"), hx("CB010063"), hx("AA0203E0"), hx("AA0303E1"), ret()])
 # relframe(result, n): release the n slots of the frame x27, keep the result.
 r_relframe() =
@@ -1098,14 +1131,14 @@ r_spawn() =
   W([str(5, 2, 0), addi(2, 2, 8), addi(5, 9, 1)]) ++ [lab(3903), wd(addi(4, 4, 1)), jb(3901), lab(3902)] ++ W([str(31, 2, 0)]) ++
   W([movr(0, 20)]) ++ [jbl(2500)] ++ W([str(0, 31, 16), str(1, 31, 24), movr(0, 20)]) ++ [jbl(500)] ++
   W([addi(19, 21, 31), addr(19, 19, 22)]) ++
-  [x | k <- 0..2, x <- W([movr(0, 19), movz(1, 0, 0), movz(8, 279, 0), svc()]) ++ [jtbnz(0, 63, 100), wd(str(0, 31, 32 + 8 * k))]] ++
+  [x | k <- 0..2, x <- W([movr(0, 19), movz(1, 0, 0), movz(8, 279, 0), svc()]) ++ [jtbnz(0, 63, 108), wd(str(0, 31, 32 + 8 * k))]] ++
   W([ldr(1, 31, 16), addi(1, 1, 31), ldr(2, 31, 24)]) ++
-  [lab(3904), jcbz(2, 3905)] ++ W([ldr(0, 31, 32), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 100)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(3904), lab(3905)] ++
-  W([ldr(0, 31, 32), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  W(imm64(0, 0 - 100) ++ [ldr(1, 31, 0), addi(1, 1, 31), movz(2, 1, 0), movz(3, 0, 0), movz(8, 48, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
-  W([movz(0, 17, 0), movz(1, 0, 0), movz(2, 0, 0), movz(3, 0, 0), movz(4, 0, 0), movz(8, 220, 0), svc()]) ++ [jtbnz(0, 63, 100), jcbz(0, 3950)] ++
+  [lab(3904), jcbz(2, 3905)] ++ W([ldr(0, 31, 32), movz(8, 64, 0), svc(), cmpi(0, 0)]) ++ [jbc(13, 108)] ++ W([addr(1, 1, 0), subr(2, 2, 0)]) ++ [jb(3904), lab(3905)] ++
+  W([ldr(0, 31, 32), movz(1, 0, 0), movz(2, 0, 0), movz(8, 62, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
+  W(imm64(0, 0 - 100) ++ [ldr(1, 31, 0), addi(1, 1, 31), movz(2, 1, 0), movz(3, 0, 0), movz(8, 48, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
+  W([movz(0, 17, 0), movz(1, 0, 0), movz(2, 0, 0), movz(3, 0, 0), movz(4, 0, 0), movz(8, 220, 0), svc()]) ++ [jtbnz(0, 63, 108), jcbz(0, 3950)] ++
   [lab(3906)] ++ W([movr(21, 0), addi(1, 31, 56), movz(2, 0, 0), movz(3, 0, 0), movz(8, 260, 0), svc()]) ++ [jtbz(0, 63, 3907)] ++
-  W([cmni(0, 4)]) ++ [jbc(0, 3908), jb(100), lab(3908), wd(movr(0, 21)), jb(3906), lab(3907)] ++
+  W([cmni(0, 4)]) ++ [jbc(0, 3908), jb(108), lab(3908), wd(movr(0, 21)), jb(3906), lab(3907)] ++
   W([ldr(0, 31, 32), movz(8, 57, 0), svc(), movz(0, 8, 0), movz(1, 1, 0)]) ++ [jbl(300)] ++
   W([movr(19, 0), ldr(1, 31, 56), ubfx(1, 1, 0, 32), lsli(1, 1, 1)]) ++ [jbl(700)] ++
   W([ldr(1, 31, 40), lsli(1, 1, 1)]) ++ [jbl(700)] ++ W([movr(19, 0), ldr(1, 31, 48), lsli(1, 1, 1)]) ++ [jbl(700)] ++
@@ -1144,9 +1177,9 @@ plab(l:I) = 100000 + l
 # (262144 words = 2 MiB in the unused BSS gap between evalend() and the heap). Index and value are
 # bounds-checked (unsigned < 262144) and stored untagged, as direct.py does.
 memop(ap:I) =
-  ap == 3 ? true -> W([pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 100)] ++
+  ap == 3 ? true -> W([pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 104)] ++
                     W([lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), ldr(0, 9, 0), lsli(0, 0, 1), push(0)])
-  | false -> W([pop(1), pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 100)] ++
+  | false -> W([pop(1), pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 104)] ++
               W([asri(1, 1, 1), lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), str(1, 9, 0), movz(0, 0, 0), push(0)])
 
 # native_ms (appid 8) and native_us (appid 9): CLOCK_MONOTONIC timespec in a 16-byte slot on sp.
@@ -1154,7 +1187,7 @@ clockop(ap:I) =
   ap == 8 or ap == 9 ? false -> [] | true ->
   (scale = ap == 8 ? true -> 1000 | false -> 1000000;
    unit = ap == 8 ? true -> 1000000 | false -> 1000;
-   W([subi(31, 31, 16), movz(0, 1, 0), addi(1, 31, 0), movz(8, 113, 0), svc()]) ++ [jtbnz(0, 63, 100)] ++
+   W([subi(31, 31, 16), movz(0, 1, 0), addi(1, 31, 0), movz(8, 113, 0), svc()]) ++ [jtbnz(0, 63, 108)] ++
    W([ldr(1, 31, 0), ldr(2, 31, 8)]) ++ W(imm64(3, scale)) ++ W([mulr(0, 1, 3)]) ++
    W(imm64(4, unit)) ++ W([udiv(2, 2, 4), addr(0, 0, 2), lsli(0, 0, 1), addi(31, 31, 16), push(0)]))
 
@@ -1188,8 +1221,8 @@ emit(g, o, i:N) =
       | 51 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), lslv(0, 0, 1), lsli(0, 0, 1), push(0)])
       | 52 -> W([pop(0), asri(0, 0, 1), clz(1, 0), movz(2, 64, 0), subr(0, 2, 1), lsli(0, 0, 1), push(0)])
       | 35 -> W([pop(1), pop(0), asri(1, 1, 1), movz(2, 63, 0), cmpi(1, 63), csel(1, 1, 2, 13), asri(0, 0, 1), asrv(0, 0, 1), lsli(0, 0, 1), push(0)])
-      | 23 -> W([ldur(0, 28, 0 - 8), cmpi(0, 0)]) ++ [jbc(11, 100)]
-      | 24 -> W([ldur(0, 28, 0 - 8), cmpi(0, 510)]) ++ [jbc(8, 100)]
+      | 23 -> W([ldur(0, 28, 0 - 8), cmpi(0, 0)]) ++ [jbc(11, 104)]
+      | 24 -> W([ldur(0, 28, 0 - 8), cmpi(0, 510)]) ++ [jbc(8, 104)]
       | 36 -> W([pop(1), pop(0)]) ++ [jbl(1500)] ++ W((o.a == 1 ? true -> [hx("D27F0000")] | false -> []) ++ [push(0)])
       | 16 -> [jb(plab(o.a))]
       | 17 -> [wd(pop(0)), jcbz(0, plab(o.a))]
@@ -1197,11 +1230,17 @@ emit(g, o, i:N) =
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
       | 21 -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()])
-      | 22 -> [jb(100)]
+      | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
+      | 70 -> W([subi(31, 31, 64), movz(9, 4096, 1), ldr(2, 9, 3840), str(2, 31, 0), str(27, 31, 8), str(28, 31, 16),
+                 str(19, 31, 32), str(20, 31, 40), str(21, 31, 48), str(22, 31, 56)]) ++ [adrl(10, plab(o.a))] ++
+              W([str(10, 31, 24), addi(10, 31, 0), str(10, 9, 3840)])
+      | 71 -> W([movz(9, 4096, 1), ldr(2, 31, 0), str(2, 9, 3840), addi(31, 31, 64)])
+      | 72 -> W([lsli(0, 0, 1), push(0)])
+      | 73 -> W([ldr(0, 27, 8 * o.a), asri(0, 0, 1)]) ++ [jb(100)]
       | 31 -> W([hx("A9BF7BFB"), subi(27, 28, 8 * o.a), hx("910003E9"), hx("EB1A013F")]) ++ [jbc(3, 200)] ++
               W([str(31, 27, 8 * s) | s <- o.a..o.b - 1] ++ [movz(9, 8 * o.b, 0), addr(28, 27, 9), cmpr(28, 25)]) ++ [jbc(8, 200)]
-      | 32 -> W([ldr(0, 27, 8 * o.a), cmpi(0, 0)]) ++ [jbc(11, 100)]
-      | 33 -> W([ldr(0, 27, 8 * o.a), cmpi(0, 510)]) ++ [jbc(8, 100)]
+      | 32 -> W([ldr(0, 27, 8 * o.a), cmpi(0, 0)]) ++ [jbc(11, 104)]
+      | 33 -> W([ldr(0, 27, 8 * o.a), cmpi(0, 510)]) ++ [jbc(8, 104)]
       | 37 -> [daddr(0, g.lits[i])] ++ W([addi(0, 0, 1)] ++ retain(0) ++ [push(0)])
       | 38 -> W([movz(0, o.b, 0), movz(1, 3, 0)]) ++ [jbl(300)] ++
               W([ldur(2, 0, 7)] ++ imm64(3, g.rec[i] * 65536) ++ [orrr(2, 2, 3), stur(2, 0, 7), movz(2, o.b, 0), stur(2, 0, 15), movr(12, 0)])
@@ -2083,7 +2122,8 @@ message(m:I) =
     | 32 -> "run_process and program_args are compiled for Linux executables only"
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
     | 34 -> "ui_pixel takes six parameters: x, y, u, v, z, face"
-    | 35 -> "unknown failure name" | _ -> "error"
+    | 35 -> "unknown failure name" | 36 -> "a failure arm outside a match"
+    | 37 -> "failure arms (? !F ->) are compiled for Linux executables only for now" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
@@ -2100,7 +2140,7 @@ compile(bs:Seq[U8], wasm:B, mk:B) =
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
          (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, o.o == 20, isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
-         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] | false -> []) ++
+         (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] ++ [op(30, o.b, 37) | o <- code, o.o == 70] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
