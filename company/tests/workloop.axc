@@ -615,6 +615,27 @@ inputsscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("next lists no started or supplied item as missing inputs", not contains(g2.out, "not eligible (missing inputs): W-0001") and not contains(g2.out, "not eligible (missing inputs): W-0002") and not contains(g2.out, "not eligible (missing inputs): W-0003")),
    t.is_true("next still lists the never-supplied inputs", contains(g2.out, "not eligible (missing inputs): W-0005 requires source:host-manager:" ++ com2 ++ ": missing " ++ dir ++ "/host-" ++ com2 ++ ".tar.gz; requires path:docs/never.axc: missing " ++ dir ++ "/docs/never.axc"))]
 
+# W-0773: a recurring item whose worker sessions keep ending without measurable progress is exempt
+# from the no-progress block (the 12-23 decision: never leave the upkeep dark for hours), so it
+# probes at most once per hour instead of being relaunched into the same failure every pass (the
+# 2026-12-24 upkeep storm: 208 of 210 sessions made no progress for 248 cents).
+coolingscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
+  rc = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Look after the company", "--intent=look after the company", "--accept=report", "--cost=10", "--recur=2"]);
+  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-glm-1", "--session=g1", "--approach=upkeep", "--rules=v4"]);
+  p1 = at(cfg, "2026-12-21T16:07Z", ["checkpoint", "C-0001", "--by=worker-glm-1", "--note=plan only", "--spent=2", "--progress=no"]);
+  s2 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-glm-2", "--session=g2", "--approach=upkeep", "--rules=v4"]);
+  p2 = at(cfg, "2026-12-21T16:17Z", ["checkpoint", "C-0002", "--by=worker-glm-2", "--note=plan only again", "--spent=2", "--progress=no"]);
+  g1 = at(cfg, "2026-12-21T16:20Z", ["next"]);
+  r1 = at(cfg, "2026-12-21T16:21Z", ["start", "W-0001", "--by=worker-glm-3", "--session=g3", "--approach=upkeep", "--rules=v4"]);
+  g2 = at(cfg, "2026-12-21T17:30Z", ["next"]);
+  s3 = at(cfg, "2026-12-21T17:31Z", ["start", "W-0001", "--by=worker-glm-4", "--session=g4", "--approach=upkeep", "--rules=v4"]);
+  [t.is_true("a recurring item in a no-progress storm is not offered while it cools", contains(g1.out, "cooling: W-0001") and not contains(g1.out, "eligible: W-0001")),
+   t.is_true("start refuses a cooling recurring item instead of reserving its cost", r1.exit == 1 and contains(r1.out, "is cooling down: 2 sessions ended without measurable progress")),
+   t.is_true("after the probe window the recurring item is offered again", contains(g2.out, "eligible: W-0001")),
+   t.is_true("the refused starts wrote no contribution", contains(s3.out, "C-0003"))]
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -666,6 +687,11 @@ main =
   hcopy = sh(["cp", "-r", "--", hcfg.src, hcfg.root]);
   hwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", hcfg.root]);
   need hclean.exit == 0 and hcopy.exit == 0 and hwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg))
+  ccfg = {src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-cool"};
+  cclean = sh(["rm", "-rf", "--", ccfg.root]);
+  ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
+  cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
+  need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg))
 
 

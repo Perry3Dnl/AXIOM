@@ -205,6 +205,26 @@ outage(w:Seq[N]) : B = member([tb("credits"), tb("rate_limit"), tb("authenticati
 # After this many worker sessions in a row without measurable progress the item is blocked, so
 # another model or the owner looks at it (owner decision 6, 2026-12-22), not relaunched forever.
 streak() : N = 2
+# W-0773: the block above never fires for recurring items (the 12-23 decision: a blocked upkeep
+# item went dark for 20 hours), so a failing provider or a session that only restates its plan was
+# relaunched on them without limit: on 2026-12-24 the recurring upkeep W-0054 had 208 of its 210
+# sessions end without measurable progress and cost 248 cents that day. While a recurring item's
+# recent worker sessions keep ending without measurable progress (real no-progress attempts and
+# provider refusals alike), it probes at most once per coolmin() minutes: `next` leaves it out of
+# the eligible list, `start` refuses it and `context W-...` says so. Measurable progress makes it
+# eligible again at once, so upkeep resumes as soon as any session succeeds.
+coolmin() : I = 60
+stalledks(st:St, i:Seq[c.Field]) : Seq[Seq[c.Field]] =
+  p = lastprogress(st, i);
+  [k | k <- wsessions(st, i), (c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale")),
+       c.get(k, "progress") != tb("yes"), c.minutes(c.get(k, "started")) >= since(i), c.minutes(c.get(k, "started")) > p,
+       (attempted(k) or len(c.get(k, "unavailable")) > 0)]
+stalled(st:St, i:Seq[c.Field]) : N = len(stalledks(st, i))
+laststall(st:St, i:Seq[c.Field]) : I =
+  fold(0 - 1, [c.minutes(c.get(k, "ended")) | k <- stalledks(st, i)], (m, x) -> x > m ? true -> x | false -> m)
+cooling(cfg:Cfg, st:St, i:Seq[c.Field]) : B =
+  len(c.get(i, "recurs")) > 0 and stalled(st, i) >= streak() and c.minutes(cfg.now) - laststall(st, i) < coolmin()
+
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
@@ -486,6 +506,7 @@ detail(cfg:Cfg, id:Seq[N]) =
    startsw(id, tb("W-")) ? true ->
      (say(tb("computed state: ") ++ istate(st, r));
       (istate(st, r) == tb("host_required") ? true -> say(tb("host-required: ") ++ joinw(c.hostenvs(r)) ++ tb(" awaits the owner or an authorized host operator")) | false -> 0);
+      (cooling(cfg, st, r) ? true -> say(tb("cooling down: ") ++ c.num(stalled(st, r)) ++ tb(" sessions ended without measurable progress; a recurring item is exempt from the no-progress block and probes at most once per ") ++ c.num(coolmin()) ++ tb(" minutes")) | false -> 0);
       >Out fold("", [k | k <- st.cons, c.get(k, "item") == id], (a, k) -> a ++ "contribution " ++ txt(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(": ") ++ c.get(k, "approach")) ++ "\n"))
    | false ->
    (startsw(id, tb("O-")) ? true ->
@@ -611,6 +632,7 @@ cmd_start(cfg:Cfg) =
    why2 = reasons([chk(not paused(st), "the company is paused: " ++ txt(c.get(st.ctl, "pause_reason"))),
                    chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
                    chk(not c.hostrequired(i), "the item requires " ++ txt(joinw(c.hostenvs(i))) ++ " (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
+                   chk(not cooling(cfg, st, i), txt(id) ++ " is cooling down: " ++ txt(c.num(stalled(st, i))) ++ " sessions ended without measurable progress; a recurring item is exempt from the no-progress block and probes at most once per " ++ txt(c.num(coolmin())) ++ " minutes instead of being relaunched (measurable progress or the next window makes it eligible again)"),
                    chk(c.hostrequired(i) or c.workable(s), s == tb("precondition") ? true -> "the item's intent states a precondition; record what satisfies it first: exco depend " ++ txt(id) ++ " --on=W-... (waits until that item is verified) or exco precondition " ++ txt(id) ++ " --met=EVIDENCE (the check that it holds)" | false -> "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
                    chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
                    chk(len(one(cfg, "reserve")) < 1 or (alldigits(one(cfg, "reserve")) and c.digits(one(cfg, "reserve")) >= 1 and c.digits(one(cfg, "reserve")) <= costof(i)), "--reserve= is a whole number from 1 up to the item's estimate"),
@@ -829,7 +851,8 @@ cmd_next(cfg:Cfg) =
   (st = state(cfg);
    rv = reqviews(st, cfg);
    miss = [v | v <- rv, len(v.ms) > 0];
-   g = gateview(st, [{id: v.id, state: v.state, cost: v.cost, active: v.active} | v <- rv, len(v.ms) == 0]);
+   cool = [i | i <- st.items, cooling(cfg, st, i)];
+   g = gateview(st, [{id: v.id, state: v.state, cost: v.cost, active: v.active} | v <- rv, len(v.ms) == 0, len([j | j <- cool, c.get(j, "id") == v.id]) == 0]);
    g0 = (len(miss) > 0 and not g.launch) ? true -> gate(st) | false -> g;
    say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
    say(tb("reason: ") ++ ((not g.launch and g0.launch) ? true -> reqwhy(miss) | false -> g.why));
@@ -837,6 +860,7 @@ cmd_next(cfg:Cfg) =
              (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id") ++ [32] ++ c.get(i, "title")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
    >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n") ++
     fold("", miss, (a, v) -> a ++ "not eligible (missing inputs): " ++ txt(v.id) ++ " " ++ txt(joins(v.ms)) ++ "\n");
+   >Out fold("", cool, (a, i) -> a ++ "cooling: " ++ txt(c.get(i, "id")) ++ " " ++ txt(c.num(stalled(st, i))) ++ " sessions ended without measurable progress; a recurring item is exempt from the no-progress block and probes at most once per " ++ txt(c.num(coolmin())) ++ " minutes\n");
    >Out fold("", [i | i <- st.items, istate(st, i) == tb("precondition")],
              (a, i) -> a ++ "precondition: " ++ txt(c.get(i, "id")) ++ " states a precondition in its intent; record `exco depend " ++ txt(c.get(i, "id")) ++ " --on=W-...` or `exco precondition " ++ txt(c.get(i, "id")) ++ " --met=...`, or `exco block`\n"))
 
