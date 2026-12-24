@@ -104,7 +104,7 @@ record(cfg:Cfg, what:Seq[N], id:Seq[N], note:Seq[N]) =
 # Open work per objective (owner 12-23 21:36): the summed estimates of its items that are not
 # finished (verified, awaiting their check, withdrawn or deferred). A check carries its objective.
 ObjLeft = {o:Seq[N], left:N}
-St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]], pos:Seq[N], vt:Seq[N], actb:Seq[Seq[Seq[c.Field]]], citems:Seq[Seq[Seq[c.Field]]], misc:Seq[Seq[c.Field]], partb:Seq[Seq[Seq[N]]], sts:Seq[Seq[N]], ol:Seq[ObjLeft]}
+St = {items:Seq[Seq[c.Field]], cons:Seq[Seq[c.Field]], ctl:Seq[c.Field], ver:Seq[Seq[N]], act:Seq[Seq[c.Field]], pos:Seq[N], vt:Seq[N], actb:Seq[Seq[Seq[c.Field]]], citems:Seq[Seq[Seq[c.Field]]], misc:Seq[Seq[c.Field]], partb:Seq[Seq[Seq[N]]], sts:Seq[Seq[N]], ol:Seq[ObjLeft], mo:Seq[Seq[N]]}
 # The per-load tables are built once here, while the records are parsed: work item numbers are dense
 # (W-0001, W-0002, ...), so a canonical id maps to its list position, its verified mark, its active
 # contributions, its contributions in load order and its parts with one read. Records whose id is
@@ -121,13 +121,19 @@ state(cfg:Cfg) : St =
   citems = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[c.Field]]]), cs, (t, k) -> (w = c.wnum(c.get(k, "item")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, k) -> v ++ [k]);
   misc = [k | k <- cs, c.wnum(c.get(k, "item")) == 0];
   partb = scatter((([[] | j <- 0..mx]) : Seq[Seq[Seq[N]]]), [j | j <- 0..len(its) - 1, c.get(its[j], "state") != tb("withdrawn")], (t, j) -> (w = c.wnum(c.get(its[j], "part_of")); (w > 0 and w < len(t)) ? true -> [w] | false -> []), (v, j) -> v ++ [c.get(its[j], "id")]);
-  st0 = {items: its, cons: cs, ctl: control(cfg), ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: [], ol: []};
+  st0 = {items: its, cons: cs, ctl: control(cfg), ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: [], mo: [], ol: []};
   sts = [istate(st0, i) | i <- its];
-  {items: its, cons: cs, ctl: st0.ctl, ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: sts, ol: objleft(its, sts)}
+  mo = maintobjs(cfg);
+  {items: its, cons: cs, ctl: st0.ctl, ver: ver, act: act, pos: pos, vt: vt, actb: actb, citems: citems, misc: misc, partb: partb, sts: sts, ol: objleft(its, sts, mo), mo: mo}
 active(st:St) : Seq[Seq[c.Field]] = st.act
+# The ids of open maintenance objectives ("Maintenance work", owner 12-24).
+maintobjs(cfg:Cfg) : Seq[Seq[N]] = [c.get(o, "id") | o <- loadall(cfg, objectives()), c.get(o, "kind") == tb("maintenance"), c.get(o, "state") == tb("open")]
+# Where maintenance items go: the maintenance objective, or O-0001 while there is none.
+maintobj(st:St) : Seq[N] = len(st.mo) > 0 ? true -> st.mo[0] | false -> tb("O-0001")
 endstate(s:Seq[N]) : B = s == tb("verified") or s == tb("awaiting_verification") or s == tb("withdrawn") or s == tb("deferred")
-objleft(its:Seq[Seq[c.Field]], sts:Seq[Seq[N]]) : Seq[ObjLeft] =
-  xs = [{o: c.get(its[j], "objective"), left: costof(its[j])} | j <- 0..len(its) - 1, j < len(sts), len(c.get(its[j], "objective")) > 0, endstate(sts[j]) == false];
+# Maintenance objectives (kind: maintenance, owner 12-24) never finish: they get no "closest to done" boost.
+objleft(its:Seq[Seq[c.Field]], sts:Seq[Seq[N]], mo:Seq[Seq[N]]) : Seq[ObjLeft] =
+  xs = [{o: c.get(its[j], "objective"), left: costof(its[j])} | j <- 0..len(its) - 1, j < len(sts), len(c.get(its[j], "objective")) > 0, endstate(sts[j]) == false, not member(mo, c.get(its[j], "objective"))];
   fold(([] : Seq[ObjLeft]), xs, (a, x) -> addleft(a, x))
 addleft(a:Seq[ObjLeft], x:ObjLeft) : Seq[ObjLeft] =
   len([y | y <- a, y.o == x.o]) > 0 ? true -> [{o: y.o, left: y.left + (y.o == x.o ? true -> x.left | false -> 0)} | y <- a] | false -> a ++ [x]
@@ -295,7 +301,8 @@ cmd_objective(cfg:Cfg) =
          {k: tb("state"), v: tb("open")}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who}] ++
         [{k: tb("constraint"), v: c.oneline(x)} | x <- opt(cfg, "constraint")] ++
         [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")] ++
-        [{k: tb("question"), v: c.oneline(x)} | x <- opt(cfg, "question")];
+        [{k: tb("question"), v: c.oneline(x)} | x <- opt(cfg, "question")] ++
+        (one(cfg, "kind") == tb("maintenance") ? true -> [{k: tb("kind"), v: tb("maintenance")}] | false -> []);
    save(cfg, fs);
    record(cfg, tb("objective"), id, one(cfg, "title"));
    say(id))
@@ -841,6 +848,18 @@ cmd_published(cfg:Cfg) =
 # A real work item: not a check, not a review of blocked work, not recurring.
 realitem(i:Seq[c.Field]) : B = len(checkof(i)) < 1 and len(c.get(i, "recurs")) < 1 and not startsw(c.get(i, "title"), tb("Review blocked work"))
 offmain(st:St, i:Seq[c.Field]) : B = istate(st, i) == tb("verified") and len(c.get(i, "pr_state")) > 0 and c.get(i, "pr_state") != tb("merged")
+# move W- --objective=O-: an item to another open objective, with its checks (owner 12-24: maintenance
+# work into its own objective). The owner, the manager, or a model at the owner's request.
+cmd_move(cfg:Cfg) =
+  id = id1(cfg);
+  o = one(cfg, "objective");
+  why = reasons([needby(cfg), chk(startsw(id, tb("W-")) and exists(cfg, id), "name an existing work item"),
+                 chk(startsw(o, tb("O-")) and exists(cfg, o) and c.get(load(cfg, o), "state") == tb("open"), "--objective= names an open objective"),
+                 chk(cfg.who == tb("owner") or cfg.who == tb("manager") or (len(one(cfg, "owner-request")) > 0 and not startsw(cfg.who, tb("worker-"))), "only the owner, the manager or a model at the owner's request (--owner-request=WHERE) moves an item")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (i = load(cfg, id);
+   c.get(i, "objective") == o ? true -> say(id ++ tb(" already in ") ++ o) | false ->
+   (save(cfg, c.setf(i, "objective", o)); record(cfg, tb("move"), id, c.get(i, "objective") ++ tb(" -> ") ++ o); say(id ++ tb(" moved to ") ++ o)))
 cmd_reopen(cfg:Cfg) =
   id = id1(cfg);
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("reopen an existing work item, with --by=")]) | false ->
@@ -990,7 +1009,7 @@ cmd_decide(cfg:Cfg) =
   id = id1(cfg);
   s = one(cfg, "state");
   req = one(cfg, "owner-request");
-  obj = (len(one(cfg, "objective")) > 0 ? true -> one(cfg, "objective") | false -> tb("O-0001"));
+  obj = (len(one(cfg, "objective")) > 0 ? true -> one(cfg, "objective") | false -> maintobj(state(cfg)));
   dn = one(cfg, "done");
   implnote = (s == tb("accepted") and len(dn) < 1 and namescommit(one(cfg, "note")) ? true -> one(cfg, "note") | false -> ([] : Seq[N]));
   donev = (len(dn) > 0 ? true -> dn | false -> implnote);
@@ -1035,7 +1054,7 @@ sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N],
 sugbacklog(cfg:Cfg) : Seq[Seq[N]] =
   ss = [s | s <- loadall(cfg, suggestions()), c.get(s, "state") == tb("accepted"), not handled(s)];
   fold(([] : Seq[Seq[N]]), ss, (made, s) -> (wid = newid(cfg, items());
-                                               sugitem(cfg, s, c.get(s, "id"), wid, tb("O-0001"), c.num(learned(state(cfg), cfg.now)), tb("manager"));
+                                               sugitem(cfg, s, c.get(s, "id"), wid, maintobj(state(cfg)), c.num(learned(state(cfg), cfg.now)), tb("manager"));
                                                save(cfg, c.addf(s, "item", wid));
                                                record(cfg, tb("decide"), c.get(s, "id"), tb("accepted, work item ") ++ wid);
                                                made ++ [wid]))
@@ -1183,10 +1202,10 @@ dashobj(st:St, o:Seq[c.Field], k:ObjCost) : Seq[N] =
   # An open objective whose remaining items are only checks or nothing at all (12-24: the calculator
   # showed "1 item to go" while its verified task list had never become items) is flagged.
   build = len([i | i <- mine, len(checkof(i)) < 1, len(c.get(i, "recurs")) < 1, endstate(istate(st, i)) == false]);
-  nobuild = c.get(o, "state") == tb("open") and build < 1;
+  nobuild = c.get(o, "state") == tb("open") and build < 1 and c.get(o, "kind") != tb("maintenance");
   el("details", "obj", el("summary", "objective-summary",
      el("span", "summary-line", el("span", "work-title", esc(id) ++ ht(" ") ++ esc(c.get(o, "title"))) ++ badge(c.get(o, "state"))) ++
-     el("span", "objective-progress", meter(realdone, len(real), "Real work done (changes on main)") ++ el("small", "", c.num(realdone) ++ tb("/") ++ c.num(len(real)) ++ tb(" real tasks done · ") ++ c.num(onmain) ++ tb(" changes on main · ") ++ c.num(off) ++ tb(" checked but not on main · ") ++ c.num(blocked) ++ tb(" blocked · ") ++ c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" items verified incl. checks"))) ++ objline(k) ++
+     el("span", "objective-progress", (c.get(o, "kind") == tb("maintenance") ? true -> el("small", "", ht("Ongoing company upkeep; it never finishes. ")) | false -> []) ++ meter(realdone, len(real), "Real work done (changes on main)") ++ el("small", "", c.num(realdone) ++ tb("/") ++ c.num(len(real)) ++ tb(" real tasks done · ") ++ c.num(onmain) ++ tb(" changes on main · ") ++ c.num(off) ++ tb(" checked but not on main · ") ++ c.num(blocked) ++ tb(" blocked · ") ++ c.num(done) ++ tb("/") ++ c.num(n) ++ tb(" items verified incl. checks"))) ++ objline(k) ++
      (nobuild ? true -> el("span", "obj-warn", ht("No work item left that builds something. If the outcome is not reached, the next tasks need to become items.")) | false -> [])) ++
      el("div", "disclosure-body",
        el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
@@ -1277,14 +1296,14 @@ samples(lines:Seq[ItemLine], low:I, high:I, s:N, last:N) : Seq[N] =
 # Management work (owner 12-22): what the company does to keep itself running, not AXIOM or site
 # work: the company objective O-0001 (updates, upkeep, suggestions, company tools), reviews of
 # blocked work, report and recurring items. A check counts with the item it checks.
-mgmtown(i:Seq[c.Field]) : B =
-  c.get(i, "objective") == tb("O-0001") or c.get(i, "report") == tb("yes") or len(c.get(i, "recurs")) > 0 or startsw(c.get(i, "title"), tb("Review blocked work"))
+mgmtown(st:St, i:Seq[c.Field]) : B =
+  c.get(i, "objective") == tb("O-0001") or member(st.mo, c.get(i, "objective")) or c.get(i, "report") == tb("yes") or len(c.get(i, "recurs")) > 0 or startsw(c.get(i, "title"), tb("Review blocked work"))
 checkof(i:Seq[c.Field]) : Seq[N] =
   vs = [slice(x, 17, len(x)) | x <- c.getall(i, "scope"), startsw(x, tb("verification-for:"))];
   len(vs) < 1 ? true -> [] | false -> (v = vs[0]; cs = [j | j <- 0..len(v) - 1, v[j] == 58]; len(cs) < 1 ? true -> v | false -> slice(v, 0, cs[0]))
 mgmt(st:St, i:Seq[c.Field]) : B =
   p = checkof(i);
-  len(p) < 1 ? true -> mgmtown(i) | false -> (ps = [j | j <- st.items, c.get(j, "id") == p]; len(ps) < 1 ? true -> mgmtown(i) | false -> mgmtown(ps[0]))
+  len(p) < 1 ? true -> mgmtown(st, i) | false -> (ps = [j | j <- st.items, c.get(j, "id") == p]; len(ps) < 1 ? true -> mgmtown(st, i) | false -> mgmtown(st, ps[0]))
 centsof(xs:Seq[Seq[c.Field]]) : N = fold(0, xs, (a, k) -> a + c.digits(c.get(k, "spent")))
 # Sessions and cents of the last 24 hours, management against the rest (failed attempts included).
 split24(st:St, now:Seq[N]) : Seq[N] =
@@ -1657,6 +1676,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  complete C- --evidence=N:... --reflection= [--artifact=] [--spent=N] [--needs-check]\n" ++
   "  verify W- --result=pass|fail --evidence=     challenge W- --claim= --alternative= --measure=\n" ++
   "  defer W- --reason=   reopen W-   withdraw W-|O- --reason=   close O- --evidence=\n" ++
+  "  move W- --objective=O- (owner, manager, or --owner-request=)   objective --kind=maintenance for upkeep\n" ++
   "  published W- --state=merged|open|closed|unpublished [--pr=N]   (publisher or owner)\n" ++
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
@@ -1669,7 +1689,7 @@ dispatch(cfg:Cfg) =
     | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
     | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
-    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg)
+    | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg) | "move" -> cmd_move(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
     | "suggest" -> cmd_suggest(cfg) | "reply" -> cmd_reply(cfg) | "decide" -> cmd_decide(cfg)
     | "rules" -> cmd_rules(cfg) | "costs" -> cmd_costs(cfg) | "dashboard" -> cmd_dashboard(cfg) | "history" -> cmd_history(cfg) | _ -> usage()
