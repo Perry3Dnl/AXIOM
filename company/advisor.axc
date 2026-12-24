@@ -1,16 +1,22 @@
-# advisor: a small AI model on our own server looks at the blocked work items, one at a time, and says
-# why each is stalled and what to do next (owner 12-24). It costs no credits. It does not research:
-# one short question per item, from the company's records only. exco saves the answer (`exco advise`)
-# and applies the limits on small tasks. Items whose sessions all crashed need no model.
+# advisor: a small AI model on our own server does the maintenance work that is reading and judging
+# (owner 12-24), so it costs no credits. One short question at a time, from the company's records
+# only, never research. exco applies every answer and holds the limits. The kinds:
+#   advice   why a blocked item is stalled, what comes next and its first small task (exco advise)
+#   score    the priority of an item without one (exco priority)
+#   judge    an open suggestion of a worker: accept, reject, duplicate or for the owner (exco decide)
+#   report   the hourly update for the owner (completes the report item)
 #
-#   advisor print RECORDS [W-NNNN ...]            the questions: "W-NNNN<tab>rule|ask<tab>..." per line
-#   advisor run RECORDS SEEN MODEL NAME DOCKER MANAGER GB VIEW   ask the model file MODEL and save the advice;
-#                    SEEN is a folder that notes what was asked, DOCKER and MANAGER the two programs used, GB the memory
-#                    it may take, VIEW the folder of the dashboard, which shows what it is doing
+#   advisor run RECORDS SEEN MODEL NAME DOCKER MANAGER GB VIEW   does what is due, at most ten questions:
+#                    the model file MODEL, called NAME; SEEN is a folder that notes what was asked;
+#                    DOCKER and MANAGER the two programs used, GB the memory it may take, VIEW the
+#                    folder of the dashboard, which shows what it is doing
+#   advisor try ... VIEW KIND STEP     asks every STEPth past case of a kind and prints the known
+#                    outcome beside the answer; changes no record
+#   advisor print ... VIEW KIND STEP   prints those questions
 #
-# An item is asked again only when something changed: a new session, a finished part or an unblock.
-# The model runs in a container (llama.cpp) without network or permissions, started only when there
-# is a question and removed afterwards. Installed by the website repository (deploy/local-ai).
+# A thing is asked again only when it changed. The model runs in a container (llama.cpp) without
+# network or permissions, started only when there is a question and removed afterwards. Installed by
+# the website repository (deploy/local-ai).
 c => exonoms.company#ddc54318ba5b95c0
 Rec = Seq[c.Field]
 tb(t:Text) = enc(Utf8, t)
@@ -65,28 +71,89 @@ esc1(b:N) =
   b == 34 ? true -> [92, 34] | false -> (b == 92 ? true -> [92, 92] | false -> (b == 10 ? true -> [92, 110] | false ->
   (b < 32 ? true -> [92, 117, 48, 48, hexd(b // 16), hexd(b % 16)] | false -> [b])))
 quoted(bs:Seq[N]) = [34] ++ [x | b <- bs, x <- esc1(b)] ++ [34]
-request(q:Seq[N]) : Seq[N] =
-  tb("{\"messages\":[{\"role\":\"system\",\"content\":") ++ quoted(tb(rules())) ++ tb("},{\"role\":\"user\",\"content\":") ++ quoted(q) ++
-  tb("}],\"temperature\":0,\"max_tokens\":6000,\"stream\":true,\"chat_template_kwargs\":{\"enable_thinking\":true},\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"stalled_task\",\"schema\":") ++
-  tb(schema()) ++ tb("}}}")
+# think: the model reasons before it answers, which is slower and better.
+request(sys:Text, form:Text, room:N, think:B, q:Seq[N]) : Seq[N] =
+  tb("{\"messages\":[{\"role\":\"system\",\"content\":") ++ quoted(tb(sys)) ++ tb("},{\"role\":\"user\",\"content\":") ++ quoted(q) ++
+  tb("}],\"temperature\":0,\"max_tokens\":" ++ enc(Dec, room) ++ ",\"stream\":true,\"chat_template_kwargs\":{\"enable_thinking\":" ++ (think ? true -> "true" | false -> "false") ++ "},\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"answer\",\"schema\":") ++
+  tb(form) ++ tb("}}}")
 
-# ============================================================== what to ask
+# ============================================================== records
 load(folder:Text) : Seq[Rec] !Io !Deny !Parse @File = [c.parse(@Bytes[folder ++ "/" ++ n]) | n <- @Dir[folder], len(n) > 6]
 member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
-Todo = {id:Seq[N], title:Seq[N], ask:B, q:Seq[N], sig:Seq[N]}
+# ============================================================== the kinds of work
+# Each kind is one short question with a fixed form of answer (owner 12-24: maintenance work is done
+# by our own model). key names the note in SEEN, sig what the thing looked like when it was asked.
+Todo = {kind:Text, id:Seq[N], title:Seq[N], key:Seq[N], sig:Seq[N], q:Seq[N], known:Seq[N]}
+All = {items:Seq[Rec], cons:Seq[Rec], objs:Seq[Rec], sugs:Seq[Rec]}
+prop(name:Text, max:N) = "\"" ++ name ++ "\":{\"type\":\"string\",\"maxLength\":" ++ enc(Dec, max) ++ "}"
+object(props:Text, names:Text) = "{\"type\":\"object\",\"properties\":{" ++ props ++ "},\"required\":[" ++ names ++ "],\"additionalProperties\":false}"
+
+# ---- advice: why a blocked item is stalled
 # What the item looked like when it was asked: sessions, finished parts and unblocks.
 sig(items:Seq[Rec], mine:Seq[Rec], i:Rec) : Seq[N] =
   c.num(len(mine)) ++ tb(" sessions, ") ++ c.num(len([1 | x <- items, c.get(x, "part_of") == c.get(i, "id"), c.get(x, "state") == tb("verified")])) ++
   tb(" parts, ") ++ c.num(len(c.getall(i, "unblocked"))) ++ tb(" unblocks")
-todo(items:Seq[Rec], cons:Seq[Rec], i:Rec) : Todo =
-  mine = [k | k <- cons, c.get(k, "item") == c.get(i, "id"), c.has(k, "ended")];
+advice(a:All, i:Rec) : Todo =
+  mine = [k | k <- a.cons, c.get(k, "item") == c.get(i, "id"), c.has(k, "ended")];
   ks = [k | k <- mine, not outside(k)];
-  {id: c.get(i, "id"), title: c.get(i, "title"), ask: len(ks) > 0, q: (len(ks) > 0 ? true -> request(question(items, i, len(mine), ks)) | false -> []), sig: sig(items, mine, i)}
+  {kind: (len(ks) > 0 ? true -> "advice" | false -> "crashed"), id: c.get(i, "id"), title: c.get(i, "title"), key: c.get(i, "id"), sig: sig(a.items, mine, i),
+   q: (len(ks) > 0 ? true -> request(rules(), schema(), 6000, true, question(a.items, i, len(mine), ks)) | false -> []), known: c.get(i, "advice")}
 # Work that can get a small task goes before parts, checks and reviews.
 whole(i:Rec) : B = not c.has(i, "part_of") and len([1 | s <- c.getall(i, "scope"), contains(s, tb("-for:")) or contains(s, tb("-of:")) or contains(s, tb("-part:"))]) == 0
-print(items:Seq[Rec], cons:Seq[Rec], want:Seq[Seq[N]]) =
-  is = [i | i <- items, (len(want) == 0 ? true -> c.get(i, "state") == tb("blocked") | false -> member(want, c.get(i, "id")))];
-  fold(0, is, (n, i) -> (t = todo(items, cons, i); >Out txt(t.id ++ [9] ++ (t.ask ? true -> tb("ask\t") ++ t.q | false -> tb("rule\tsessions_died retry")) ++ nl()); n + 1))
+
+# ---- score: how important an item is against what it costs
+scorerules() = "You give one task of a software company a priority from 0 (left-over work) to 100 (must be done right away). Weigh how important the result is (does other work wait for it, does it move the objective, does it fix something broken for the company or the owner) against its expected cost. Money is very short. What the sessions so far cost, and how often they ended without progress, counts more than the estimate. Most tasks fall between 20 and 60; above 70 only when the owner asked for it or something is broken; below 25 when it cannot run now or money was spent without result. reason is one short plain sentence."
+scoreschema() = object("\"value\":{\"type\":\"string\",\"pattern\":\"^[0-9]{1,3}$\"}," ++ prop("reason", 200), "\"value\",\"reason\"")
+objective(a:All, o:Seq[N]) : Seq[N] = [b | x <- a.objs, c.get(x, "id") == o, b <- c.get(x, "title")]
+spent(ks:Seq[Rec]) : N = fold(0, ks, (n, k) -> n + c.digits(c.get(k, "spent")))
+score(a:All, i:Rec) : Todo =
+  id = c.get(i, "id");
+  mine = [k | k <- a.cons, c.get(k, "item") == id, c.has(k, "ended")];
+  wait = [x | x <- a.items, len(c.get(x, "state")) == 0, len([1 | d <- c.getall(x, "depends"), contains(d, id)]) > 0];
+  q = tb("TASK ") ++ id ++ tb(": ") ++ c.get(i, "title") ++ tb("\nobjective: ") ++ objective(a, c.get(i, "objective")) ++ tb("\ngoal: ") ++ short(c.get(i, "intent"), 500) ++
+      tb("\nstate: ") ++ (c.has(i, "state") ? true -> c.get(i, "state") | false -> tb("open")) ++ tb("\nadded by: ") ++ c.get(i, "by") ++ tb("\nestimate: ") ++ c.get(i, "cost") ++ tb(" cents\nspent so far: ") ++ c.num(spent(mine)) ++ tb(" cents in ") ++ c.num(len(mine)) ++ tb(" sessions, ") ++
+      c.num(len([1 | k <- mine, c.get(k, "progress") == tb("no") or outside(k)])) ++ tb(" without progress\nwork that waits for it: ") ++ c.num(len(wait)) ++ [b | x <- firstn([c.get(x, "title") | x <- wait], 3), b <- tb("; ") ++ short(x, 80)];
+  {kind: "score", id: id, title: tb("Score: ") ++ c.get(i, "title"), key: tb("score-") ++ id, sig: tb("asked"), q: request(scorerules(), scoreschema(), 400, false, q),
+   known: c.get(i, "priority") ++ tb(": ") ++ c.get(i, "priority_reason")}
+# A check takes the value of the item it checks, a part the value of the item it is part of.
+target(i:Rec) : Seq[N] =
+  p = c.get(i, "part_of") ++ [32] ++ [b | s <- c.getall(i, "scope"), b <- s ++ [32]];
+  ws = [w | w <- c.words([(isword(b) ? true -> b | false -> 32) | b <- p]), isid(w)];
+  len(ws) > 0 ? true -> ws[0] | false -> []
+
+# ---- judge: an open suggestion of a worker
+judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. Decide: accept when it is such a change and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it is about a gap in the AXIOM language, compiler or library (that belongs on the task where it was met), about one task only, needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, which the author can answer."
+judgeschema() = object(prop("about", 160) ++ "," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"note\",\"decision\"")
+judge(a:All, s:Rec) : Todo =
+  id = c.get(s, "id");
+  before = [x | x <- a.sugs, c.num(c.wnum(c.get(x, "id"))) != c.num(c.wnum(id)), c.get(x, "created") <= c.get(s, "created"), c.get(x, "state") == tb("accepted")];
+  q = tb("SUGGESTION ") ++ id ++ tb(": ") ++ c.get(s, "title") ++ tb("\nproblem: ") ++ short(c.get(s, "problem"), 1100) ++ tb("\nproposal: ") ++ short(c.get(s, "approach"), 900) ++ tb("\nbenefit: ") ++ short(c.get(s, "benefit"), 300) ++
+      tb("\ncost: ") ++ short(c.get(s, "cost"), 200) ++ [b | r <- last([[{k: tb("r"), v: r}] | r <- c.getall(s, "reply")], 2), b <- tb("\nreply: ") ++ short(c.get(r, "r"), 400)] ++
+      tb("\naccepted before:") ++ [b | x <- last(before, 40), b <- tb("\n- ") ++ c.get(x, "id") ++ tb(" ") ++ short(c.get(x, "title"), 100)];
+  {kind: "judge", id: id, title: tb("Suggestion: ") ++ c.get(s, "title"), key: id, sig: c.num(len(c.getall(s, "reply"))) ++ tb(" replies"), q: request(judgerules(), judgeschema(), 6000, true, q),
+   known: c.get(s, "state") ++ tb(": ") ++ short([b | d <- last([[{k: tb("d"), v: d}] | d <- c.getall(s, "decision")], 1), b <- c.get(d, "d")], 500)}
+
+# ---- report: the hourly update for the owner
+reportrules() = "You write the hourly update for the owner of a software company whose workers are AI sessions. The owner is not reading the records: write plain, short English, name each thing by what it is and never by an id. Use only the events given. Say what got finished, what got merged, what went wrong and what needs the owner, the most important first. Leave out routine. At most five sentences. When little happened, one or two sentences are enough. Do not add praise or guesses."
+reportschema() = object(prop("text", 1100), "\"text\"")
+since(a:All) : Seq[N] =
+  rs = [c.get(i, "id") | i <- a.items, c.get(i, "report") == tb("yes")];
+  fold([], [c.get(k, "ended") | k <- a.cons, c.get(k, "state") == tb("completed"), member(rs, c.get(k, "item"))], (m, t) -> c.minutes(t) > (len(m) > 0 ? true -> c.minutes(m) | false -> 0) ? true -> t | false -> m)
+titled(a:All, line:Seq[N]) : Seq[N] =
+  ws = [w | w <- c.words([(isword(b) ? true -> b | false -> 32) | b <- line]), isid(w)];
+  len(ws) == 0 ? true -> [] | false -> [b | i <- a.items, c.get(i, "id") == ws[0], b <- tb(" [") ++ short(c.get(i, "title"), 110) ++ tb("; objective: ") ++ short(objective(a, c.get(i, "objective")), 60) ++ tb("]")]
+word(l:Seq[N], n:N) : Seq[N] = ws = c.words(l); n < len(ws) ? true -> ws[n] | false -> []
+# Checks and reviews are routine: their outcome is told by the event of the task itself.
+minor(a:All, l:Seq[N]) : B = word(l, 2) != tb("verify") and (contains(titled(a, l), tb("[Independently verify")) or contains(titled(a, l), tb("[Review blocked work")))
+told() = [tb(x) | x <- ["complete", "verify", "block", "deferred", "published", "decide", "objective", "budget", "unblock"]]
+report(a:All, i:Rec, past1:Seq[Seq[N]]) : Todo =
+  from = since(a);
+  ls = [l | l <- past1, len(l) > 20, c.oktime(word(l, 0)), len(from) > 0, c.minutes(word(l, 0)) > c.minutes(from)];
+  big = last([[{k: tb("l"), v: l}] | l <- ls, member(told(), word(l, 2)), not contains(l, tb(" open PR ")), not contains(l, tb("unpublished")), not minor(a, l)], 45);
+  q = tb("Since the last update at ") ++ from ++ tb(": ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("start")])) ++ tb(" sessions started, ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("complete")])) ++ tb(" finished a task, ") ++
+      c.num(len([1 | l <- ls, word(l, 2) == tb("checkpoint")])) ++ tb(" saved unfinished work.\nEvents, oldest first (time, who, what, details, [title]):") ++
+      [b | x <- big, b <- nl() ++ short(c.get(x, "l"), 260) ++ titled(a, c.get(x, "l"))];
+  {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: tb("asked"), q: request(reportrules(), reportschema(), 6000, true, q), known: []}
 
 # ============================================================== the answer
 at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
@@ -107,7 +174,7 @@ plain(bs:Seq[N]) : Seq[N] = c.oneline([(b < 32 ? true -> 32 | false -> b) | b <-
 
 # ============================================================== the server
 P = {exit:I, out:Text, err:Text}
-Cfg = {records:Text, seen:Text, model:Text, name:Text, docker:Text, manager:Text, room:N, view:Text}
+Cfg = {records:Text, seen:Text, model:Text, name:Text, docker:Text, manager:Text, room:N, view:Text, trial:B}
 docker(cfg:Cfg, args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc = run_process(cfg.docker, args, input)
 
 # ============================================================== what the dashboard shows
@@ -149,11 +216,11 @@ b64g(a:N, b:N, d:N, left:I) : Seq[N] =
 # One exco command as the identity "local", through the company's manager (its lock, its records commit).
 exco(cfg:Cfg, args:Seq[Seq[N]]) : P !Io !Deny !Parse !Range @Proc =
   run_process(cfg.manager, ["run", "local", txt(b64([b | a <- args, b <- a ++ [0]]))], "")
-save(cfg:Cfg, t:Todo) = >File[cfg.seen ++ "/" ++ txt(t.id)] txt(t.sig)
-advise(cfg:Cfg, t:Todo, args:Seq[Seq[N]]) =
-  r = exco(cfg, [tb("advise"), t.id] ++ args);
-  >Out txt(t.id) ++ ": " ++ r.out ++ r.err;
-  # A refusal is final for this question; anything else (a busy lock) is tried again next time.
+save(cfg:Cfg, t:Todo) = >File[cfg.seen ++ "/" ++ txt(t.key)] txt(t.sig)
+# Runs one exco command for a question. A refusal is final for it; anything else (a busy lock) is tried again next time.
+tell(cfg:Cfg, t:Todo, args:Seq[Seq[N]]) =
+  r = exco(cfg, args);
+  >Out txt(t.key) ++ ": " ++ r.out ++ r.err;
   r.exit == 0 or contains(tb(r.out ++ r.err), tb("refused:")) ? true -> save(cfg, t) | false -> >Out ""
 count(cfg:Cfg, args:Seq[Text]) : B !Io !Deny !Parse @Proc = docker(cfg, ["exec", box(), "/usr/bin/grep", "-q", "-F"] ++ args ++ ["/tmp/answer"], "").exit == 0
 # One look at the answer while it is being made: reading until the first thought, then thinking, then writing.
@@ -164,60 +231,110 @@ look(cfg:Cfg, l:Look) : Look !Io !Deny !Parse !Range @Proc @File >File =
   phase = (l.s.phase == "writing" or count(cfg, ["-e", "\"content\":\""]) ? true -> "writing" | false ->
           (l.s.phase == "thinking" or count(cfg, ["-e", "\"reasoning_content\":\""]) ? true -> "thinking" | false -> "reading"));
   {n: l.n + 1, done: done, s: show(cfg, l.s, phase)}
-# Asks one question and returns what was done, for the dashboard.
-answer(cfg:Cfg, t:Todo) : Seq[N] !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File >Out =
+# Asks one question and returns the answer's JSON text; full is false when none came, and text is
+# empty when it ran out of room.
+Answer = {full:B, text:Seq[N], s:Show}
+ask(cfg:Cfg, t:Todo) : Answer !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File =
   s = begin(cfg, t.id, t.title, "reading");
   a = docker(cfg, ["exec", box(), "/usr/bin/rm", "-f", "/tmp/answer"], "");
   b = docker(cfg, ["exec", "-i", box(), "/usr/bin/tee", "/tmp/question"], txt(t.q));
   d = docker(cfg, ["exec", "-d", box(), "/usr/bin/curl", "-sSN", "-m", "1000", "-H", "Content-Type: application/json", "-o", "/tmp/answer", "-d", "@/tmp/question", "http://127.0.0.1:8080/v1/chat/completions"], "");
   l = until(l -> l.done or l.n >= 250, l -> look(cfg, l), {n: 0, done: b.exit != 0 or d.exit != 0, s: s}, 260);
   r = docker(cfg, ["exec", box(), "/usr/bin/grep", "-F", "\"content\":\"", "/tmp/answer"], "");
-  full = count(cfg, ["[DONE]"]);
-  a = [x | l <- c.cut(tb(r.out), 10), x <- value(l, "content")];
-  cause = value(a, "cause"); next = value(a, "next"); why = plain(value(a, "why")); first = plain(value(a, "first_step")); done = plain(value(a, "done_when"));
-  not full ? true -> (>Out txt(t.id) ++ ": the model did not answer\n"; t.id ++ tb(": the model did not answer, asked again later")) | false ->
-  (len(cause) == 0 or len(next) == 0 or len(why) == 0 ? true -> (>Out txt(t.id) ++ ": no answer within the limit\n"; save(cfg, t); t.id ++ tb(": no answer within the limit")) | false ->
-   (z = show(cfg, l.s, "saving");
-    advise(cfg, t, [tb("--cause=") ++ cause, tb("--next=") ++ next, tb("--why=") ++ why] ++ (len(first) > 0 ? true -> [tb("--first=") ++ first] | false -> []) ++
-     (next == tb("split") and len(first) > 0 and len(done) > 0 ? true -> [tb("--task=") ++ short(first, 110), tb("--accept=") ++ done] | false -> []));
-    say = t.id ++ tb(": ") ++ cause ++ tb(", ") ++ next ++ tb(": ") ++ why;
-    event(cfg, clock(), tb("Advice on ") ++ say);
-    say))
+  {full: count(cfg, ["[DONE]"]), text: [x | l <- c.cut(tb(r.out), 10), x <- value(l, "content")], s: l.s}
+opt(name:Text, v:Seq[N]) : Seq[Seq[N]] = len(v) > 0 ? true -> [tb("--" ++ name ++ "=") ++ v] | false -> []
+# Asks and does what the answer says, through exco, which holds the limits. Returns what was said, for the dashboard.
+answer(cfg:Cfg, t:Todo) : Seq[N] !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File >Out =
+  a = ask(cfg, t);
+  v = name -> plain(value(a.text, name));
+  chief = v(t.kind == "advice" ? true -> "why" | false -> (t.kind == "score" ? true -> "value" | false -> (t.kind == "judge" ? true -> "decision" | false -> "text")));
+  not a.full ? true -> (>Out txt(t.key) ++ ": the model did not answer\n"; t.id ++ tb(": the model did not answer, asked again later")) | false ->
+  (len(chief) == 0 ? true -> (>Out txt(t.key) ++ ": no answer within the limit\n"; x = (cfg.trial ? true -> >Out "" | false -> save(cfg, t)); t.id ++ tb(": no answer within the limit")) | false ->
+   (z = show(cfg, a.s, "saving");
+    say = t.kind == "advice" ? true -> v("cause") ++ tb(", ") ++ v("next") ++ tb(": ") ++ chief | false ->
+          (t.kind == "score" ? true -> chief ++ tb(": ") ++ v("reason") | false -> (t.kind == "judge" ? true -> chief ++ tb(": ") ++ v("note") | false -> chief));
+    x = cfg.trial ? true -> (>Out "== " ++ txt(t.key) ++ " " ++ txt(t.title) ++ "\n   known: " ++ txt(t.known) ++ "\n   model: " ++ txt(say) ++ "\n") | false -> use(cfg, t, a.text);
+    e = event(cfg, clock(), t.id ++ tb(" ") ++ tb(t.kind) ++ tb(": ") ++ say);
+    t.id ++ tb(": ") ++ say))
+use(cfg:Cfg, t:Todo, a:Seq[N]) =
+  v = name -> plain(value(a, name));
+  t.kind == "advice" ? true ->
+    (first = v("first_step"); done = v("done_when");
+     tell(cfg, t, [tb("advise"), t.id, tb("--cause=") ++ v("cause"), tb("--next=") ++ v("next"), tb("--why=") ++ v("why")] ++ opt("first", first) ++
+       (v("next") == tb("split") and len(first) > 0 and len(done) > 0 ? true -> [tb("--task=") ++ short(first, 110), tb("--accept=") ++ done] | false -> []))) | false ->
+  (t.kind == "score" ? true -> tell(cfg, t, [tb("priority"), t.id, tb("--level=") ++ v("value"), tb("--reason=") ++ v("reason")]) | false ->
+  (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(v("decision"))), tb("--note=") ++ v("note")]) | false ->
+   deliver(cfg, t, v("text"))))
+verdict(d:Seq[N]) : Text = d == tb("accept") ? true -> "accepted" | false -> (d == tb("reject") ? true -> "rejected" | false -> (d == tb("duplicate") ? true -> "superseded" | false -> "under_discussion"))
+# The hourly update is a work item: it is started and completed with the text as its evidence.
+deliver(cfg:Cfg, t:Todo, text:Seq[N]) =
+  rv = c.trim([b | b <- @Bytes[cfg.records ++ "/../rules/CURRENT"]]);
+  r = exco(cfg, [tb("start"), t.id, tb("--approach=The local AI writes it from the history"), tb("--model=" ++ cfg.name ++ " (our own server)"), tb("--reserve=1"), tb("--rules=") ++ rv]);
+  ks = [w | w <- c.words(tb(r.out)), startsw(w, tb("C-"))];
+  r.exit != 0 or len(ks) < 1 ? true -> (>Out txt(t.key) ++ ": " ++ r.out ++ r.err; save(cfg, t)) | false ->
+  tell(cfg, t, [tb("complete"), ks[0], tb("--evidence=1:") ++ text, tb("--reflection=no suggestion"), tb("--spent=0")])
 proc(name:Text) : Seq[N] !Io !Deny !Parse @Proc = tb(run_process("/usr/bin/cat", ["/proc/" ++ name], "").out)
 meminfo() =
   ls = [l | l <- c.cut(proc("meminfo"), 10), contains(l, tb("MemAvailable:"))];
   len(ls) < 1 ? true -> 0 | false -> c.digits(ls[0]) // 1000000
 load1() = c.digits(c.cut(proc("loadavg"), 46)[0])
 most() : N = 10
+read(cfg:Cfg) : All !Io !Deny !Parse @File = {items: load(cfg.records ++ "/items"), cons: load(cfg.records ++ "/contributions"), objs: load(cfg.records ++ "/objectives"), sugs: load(cfg.records ++ "/suggestions")}
+events(cfg:Cfg) = last8([l | l <- c.cut([b | b <- @Bytes[cfg.records ++ "/history.txt"]], 10), len(l) > 0], 900)
+last8(xs:Seq[Seq[N]], n:N) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, i + n >= len(xs)]
+# Everything there is to do now, the most urgent first.
+due(cfg:Cfg, a:All) =
+  open = [c.get(o, "id") | o <- a.objs, c.get(o, "state") == tb("open")];
+  live = [i | i <- a.items, not c.has(i, "state") or c.get(i, "state") == tb("blocked"), member(open, c.get(i, "objective"))];
+  busy = [c.get(k, "item") | k <- a.cons, c.get(k, "state") == tb("active")];
+  blocked = [i | i <- live, c.get(i, "state") == tb("blocked")];
+  reps = [i | i <- live, c.get(i, "report") == tb("yes"), not c.has(i, "state"), not member(busy, c.get(i, "id"))];
+  h = len(reps) > 0 ? true -> events(cfg) | false -> [];
+  [report(a, i, h) | i <- reps] ++ [score(a, i) | i <- live, not c.has(i, "priority"), whole(i)] ++
+  [judge(a, s) | s <- a.sugs, c.get(s, "state") == tb("open")] ++ [advice(a, i) | i <- blocked, whole(i)] ++ [advice(a, i) | i <- blocked, not whole(i)]
+# Past work with a known outcome, to compare the model's answers with: every STEPth of one kind.
+past(cfg:Cfg, a:All, kind:Text, step:N) : Seq[Todo] =
+  ts = kind == "score" ? true -> [score(a, i) | i <- a.items, startsw(c.get(i, "priority_by"), tb("worker-")), whole(i), not c.has(i, "recurs")] | false ->
+       (kind == "judge" ? true -> [judge(a, s) | s <- a.sugs, len(c.getall(s, "decision")) > 0] | false ->
+        [report(a, i, events(cfg)) | i <- a.items, c.get(i, "report") == tb("yes"), c.get(i, "id") == tb("W-0055")]);
+  [ts[i] | i <- 0..len(ts) - 1, i % step == 0]
+ready(cfg:Cfg, n:N) : B =
+  meminfo() < cfg.room or load1() >= 11 ? true -> (>Out "the server is busy, later\n"; z = begin(cfg, [], tb("Questions waiting: ") ++ c.num(n), "waiting for a quieter server"); false) | false ->
+  (z = begin(cfg, [], tb("Questions waiting: ") ++ c.num(n), "preparing");
+   old = docker(cfg, ["rm", "-f", box()], "");
+   s = start(cfg);
+   r = docker(cfg, ["exec", box(), "/usr/bin/curl", "-sf", "--retry", "100", "--retry-delay", "2", "--retry-all-errors", "http://127.0.0.1:8080/health"], "");
+   w = r.exit == 0 ? true -> >Out "" | false -> >Out "the model did not start: " ++ s.err ++ r.err ++ "\n";
+   r.exit == 0)
+round(cfg:Cfg, asks:Seq[Todo], n:N) =
+  not ready(cfg, len(asks)) ? true -> >Out "" | false ->
+  (said = fold([], [asks[k] | k <- 0..len(asks) - 1, k < n], (o, t) -> answer(cfg, t));
+   gone = docker(cfg, ["rm", "-f", box()], "");
+   y = idle(cfg, tb("Last: ") ++ said);
+   >Out "done\n")
 run(cfg:Cfg) =
-  items = load(cfg.records ++ "/items"); cons = load(cfg.records ++ "/contributions"); objs = load(cfg.records ++ "/objectives");
-  open = [c.get(o, "id") | o <- objs, c.get(o, "state") == tb("open")];
+  a = read(cfg);
   names = @Dir[cfg.seen];
-  blocked = [i | i <- items, c.get(i, "state") == tb("blocked"), member(open, c.get(i, "objective"))];
-  all = [todo(items, cons, i) | i <- [i | i <- blocked, whole(i)] ++ [i | i <- blocked, not whole(i)]];
-  new = [t | t <- all, not (len([1 | n <- names, tb(n) == t.id]) > 0 and c.trim([b | b <- @Bytes[cfg.seen ++ "/" ++ txt(t.id)]]) == t.sig)];
-  asks = [t | t <- new, t.ask];
-  >Out enc(Dec, len(blocked)) ++ " blocked, " ++ enc(Dec, len(new)) ++ " new, " ++ enc(Dec, len(asks)) ++ " for the model\n";
-  crashed = fold(0, [t | t <- new, not t.ask], (n, t) -> (advise(cfg, t, [tb("--cause=sessions_died"), tb("--next=retry"), tb("--why=Every session ended for a reason outside the work, so nothing is known against the task.")]); n + 1));
-  len(asks) == 0 ? true -> (>Out "nothing to ask\n"; calm(cfg)) | false ->
-  (meminfo() < cfg.room or load1() >= 11 ? true -> (>Out "the server is busy, later\n"; z = begin(cfg, [], tb("Blocked tasks to look at: ") ++ c.num(len(asks)), "waiting for a quieter server"); >Out "") | false ->
-   (z = begin(cfg, [], tb("Blocked tasks to look at: ") ++ c.num(len(asks)), "preparing");
-    old = docker(cfg, ["rm", "-f", box()], "");
-    s = start(cfg);
-    ready = docker(cfg, ["exec", box(), "/usr/bin/curl", "-sf", "--retry", "100", "--retry-delay", "2", "--retry-all-errors", "http://127.0.0.1:8080/health"], "");
-    said = (ready.exit == 0 ? true -> fold(tb("nothing yet"), [asks[k] | k <- 0..len(asks) - 1, k < most()], (o, t) -> answer(cfg, t)) | false -> (>Out "the model did not start: " ++ s.err ++ ready.err ++ "\n"; tb("the model did not start")));
-    gone = docker(cfg, ["rm", "-f", box()], "");
-    y = idle(cfg, tb("Last: ") ++ said);
-    >Out "done\n"))
-# Nothing to do: keep the last advice on the dashboard, unless an earlier run was cut off or this is the first.
+  all = due(cfg, a);
+  new = [t | t <- all, not (len([1 | n <- names, tb(n) == t.key]) > 0 and c.trim([b | b <- @Bytes[cfg.seen ++ "/" ++ txt(t.key)]]) == t.sig)];
+  asks = [t | t <- new, len(t.q) > 0];
+  >Out enc(Dec, len(all)) ++ " things to look at, " ++ enc(Dec, len(new)) ++ " new, " ++ enc(Dec, len(asks)) ++ " for the model\n";
+  # What needs no model: a check or a part takes the value of its item, and crashed sessions say nothing.
+  below = [i | i <- a.items, not c.has(i, "priority"), not c.has(i, "state") or c.get(i, "state") == tb("blocked"), not whole(i)];
+  given = [{id: c.get(i, "id"), v: c.get(x, "priority")} | i <- below, x <- a.items, c.get(x, "id") == target(i), c.has(x, "priority")];
+  g = fold(0, [given[k] | k <- 0..len(given) - 1, k < 20], (n, x) -> (r = exco(cfg, [tb("priority"), x.id, tb("--level=") ++ x.v, tb("--reason=the value of the item it belongs to")]); >Out r.out ++ r.err; n + 1));
+  crashed = fold(0, [t | t <- new, t.kind == "crashed"], (n, t) -> (tell(cfg, t, [tb("advise"), t.id, tb("--cause=sessions_died"), tb("--next=retry"), tb("--why=Every session ended for a reason outside the work, so nothing is known against the task.")]); n + 1));
+  len(asks) == 0 ? true -> (>Out "nothing to ask\n"; calm(cfg)) | false -> round(cfg, asks, most())
+# Nothing to do: keep the last answer on the dashboard, unless an earlier run was cut off or this is the first.
 calm(cfg:Cfg) =
   f = "activity-local.tsv";
   seen = len([1 | n <- @Dir[cfg.view], n == f]) > 0 ? true -> contains([b | b <- @Bytes[cfg.view ++ "/" ++ f]], tb("waiting for blocked tasks")) | false -> false;
   seen ? true -> >Out "" | false -> (y = idle(cfg, []); >Out "")
 main =
   args = program_args();
-  need len(args) >= 2 !Usage;
-  args[0] == "print" ? true ->
-    (x = print(load(args[1] ++ "/items"), load(args[1] ++ "/contributions"), [tb(args[n]) | n <- 2..len(args) - 1]); >Out "")
-  | false -> (need args[0] == "run" and len(args) == 9 !Usage;
-    run({records: args[1], seen: args[2], model: args[3], name: args[4], docker: args[5], manager: args[6], room: c.digits(tb(args[7])), view: args[8]}))
+  need len(args) >= 9 !Usage;
+  cfg = {records: args[1], seen: args[2], model: args[3], name: args[4], docker: args[5], manager: args[6], room: c.digits(tb(args[7])), view: args[8], trial: args[0] != "run"};
+  args[0] == "run" ? true -> run(cfg) | false ->
+  (need len(args) == 11 and c.digits(tb(args[10])) > 0 !Usage;
+   ts = past(cfg, read(cfg), args[9], c.digits(tb(args[10])));
+   args[0] == "print" ? true -> >Out fold("", ts, (o, t) -> o ++ txt(t.key ++ [9] ++ t.known ++ [9] ++ t.q ++ nl())) | false -> (need args[0] == "try" !Usage; round(cfg, ts, 40)))
