@@ -789,15 +789,31 @@ publicscenario(cfg:Cfg) : Seq[t.Check] =
   before = file(cfg, "records/history.txt");
   pg = at(cfg, "2026-12-21T13:05Z", ["public"]);
   h = pg.out;
+  after = file(cfg, "records/history.txt");
+  rs = x(cfg, ["resume", "--by=owner"]);
+  w5 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0001 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0001"]);
+  s5 = x(cfg, ["start", "W-0005", "--by=worker-openai-555555555", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  c5 = x(cfg, ["complete", "C-0005", "--by=worker-openai-555555555", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
+  w6 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0005 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0005"]);
+  s6 = x(cfg, ["start", "W-0006", "--by=worker-openai-666666666", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  c6 = x(cfg, ["complete", "C-0006", "--by=worker-openai-666666666", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
+  w7 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0004 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0003"]);
+  s7 = x(cfg, ["start", "W-0007", "--by=worker-openai-777777778", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  c7 = x(cfg, ["complete", "C-0007", "--by=worker-openai-777777778", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
+  q = [x(cfg, ["published", id, "--by=manager", "--state=merged", "--pr=" ++ (id == "W-0007" ? true -> "16" | false -> "15")]).exit | id <- ["W-0001", "W-0005", "W-0006", "W-0007"]];
+  h2 = at(cfg, "2026-12-21T13:06Z", ["public"]).out;
   [t.is_true("the records for the public page are made", len([e | e <- os ++ [b.exit, w1.exit, w2.exit, w3.exit, w4.exit, s1.exit, c1.exit, s2.exit, c2.exit, s4.exit, c4.exit, p1.exit, p2.exit, p4.exit, s3.exit, sg.exit, po.exit], e > 0]) == 0),
    t.is_true("the public page is one complete page", pg.exit == 0 and contains(h, "<!doctype html>") and contains(h, "</html>")),
    t.is_true("code counts as done only once it is on main", contains(h, "Tasks done</small><strong>2</strong>") and contains(h, "Changes landed</small><strong>2</strong>") and contains(h, "Waiting to land</small><strong>1</strong>") and contains(h, "1 of 2 tasks done")),
    t.is_true("a landed change of a listed objective links its public pull request, escaped", contains(h, "/pull/12\"") and contains(h, "Port the &lt;b&gt;reader&lt;/b&gt;") and not contains(h, "/pull/13") and not contains(h, "/pull/14")),
    t.is_true("a worker shows as its model family and the objective's public name", contains(h, "GLM") and contains(h, "Other models</span><span class=\"what\">Shared math core from the game engine</span><span class=\"age\">1 h 5 min</span>")),
    t.is_true("record text stays off the public page", not contains(h, "SECRET")),
+   t.is_true("the carry-over tasks are made", len([e | e <- q ++ [rs.exit, w5.exit, s5.exit, c5.exit, w6.exit, s6.exit, c6.exit, w7.exit, s7.exit, c7.exit], e > 0]) == 0),
+   t.is_true("a carried-over change shows the title of the task that made it, once per pull request", contains(h2, "#15</a><span>Port the &lt;b&gt;reader") and not contains(h2, "Carry") and not contains(h2, "</li><li>")),
+   t.is_true("a carried-over change of an unlisted task stays off, and landed changes count by pull request", not contains(h2, "/pull/16") and not contains(h2, "SECRET") and contains(h2, "Changes landed</small><strong>3</strong>")),
    t.is_true("money stays off the public page", len([w | w <- ["7777", "654", "321", "$", "cents", " cent ", "Budget", "budget", "Credit", "credit", "spent", "Spent", "cost", "Cost", "reserved"], contains(h, w)]) == 0),
    t.is_true("ids, worker names, forms and scripts stay off the public page", len([w | w <- ["W-0", "C-0", "O-0", "S-0", "worker-", "mystery", "deployglm", "<form", "<script", "<input", "<button", "/company/action"], contains(h, w)]) == 0),
-   t.is_true("making the public page changes no record", file(cfg, "records/history.txt") == before)]
+   t.is_true("making the public page changes no record", after == before)]
 main =
   args = program_args();
   need len(args) >= 3 !Usage;

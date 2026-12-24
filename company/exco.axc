@@ -1741,15 +1741,28 @@ pubwork(st:St, k:Seq[c.Field], now:Seq[N]) : Seq[N] =
 puboneobj(st:St, p:PubObj) : Seq[N] =
   real = [i | i <- st.items, c.get(i, "objective") == tb(p.id), realitem(i)];
   done = len([i | i <- real, pubdone(st, i)]);
-  onmain = len([i | i <- real, c.get(i, "pr_state") == tb("merged")]);
+  onmain = publanded(real);
   len(real) < 1 ? true -> [] | false ->
   el("div", "goal", el("div", "goal-head", el("b", "", ht(p.name)) ++ el("span", "count", c.num(done) ++ ht(" of ") ++ c.num(len(real)) ++ ht(" tasks done"))) ++
     ht("<span class=\"bar\"><b style=\"width:") ++ c.num(done * 100 // len(real)) ++ ht("%\"></b></span>") ++
-    el("small", "", c.num(onmain) ++ ht(" changes on main")))
+    el("small", "", c.num(onmain) ++ ht(onmain == 1 ? true -> " change on main" | false -> " changes on main")))
 # The newest changes on AXIOM main of the listed objectives: their titles are public pull requests.
+# A task that only carried another task's change onto main (its scope names the session it carries,
+# conflict-of:C-...) shows the title of the task that made the change, when that one is listed too;
+# several tasks can land in one pull request, so changes are counted by pull request.
 PubChange = {pr:N, title:Seq[N]}
+puborigin(st:St, i:Seq[c.Field], n:N) : Seq[Seq[c.Field]] =
+  p = tb("conflict-of:");
+  cs = [slice(s, len(p), len(s)) | s <- c.getall(i, "scope"), startsw(s, p)];
+  len(cs) < 1 ? true -> [i] | false -> (n < 1 ? true -> [] | false ->
+  (its = [c.get(k, "item") | k <- st.cons, c.get(k, "id") == cs[0]];
+   os = [j | j <- st.items, len(its) > 0, c.get(j, "id") == its[0]];
+   len(os) < 1 ? true -> [] | false -> puborigin(st, os[0], n - 1)))
 pubchanges(st:St) : Seq[PubChange] =
-  [{pr: c.digits(c.get(i, "pr")), title: c.get(i, "title")} | i <- st.items, publicobj(i), realitem(i), c.get(i, "pr_state") == tb("merged"), alldigits(c.get(i, "pr"))]
+  xs = [{pr: c.digits(c.get(i, "pr")), title: c.get(o, "title")} | i <- st.items, publicobj(i), realitem(i), c.get(i, "pr_state") == tb("merged"), alldigits(c.get(i, "pr")), o <- puborigin(st, i, 8), publicobj(o), realitem(o)];
+  fold(([] : Seq[PubChange]), xs, (a, x) -> pubadd(a, x))
+pubadd(a:Seq[PubChange], x:PubChange) : Seq[PubChange] = len([y | y <- a, y.pr == x.pr, y.title == x.title]) > 0 ? true -> a | false -> a ++ [x]
+publanded(is:Seq[Seq[c.Field]]) : N = len(unique([c.get(i, "pr") | i <- is, realitem(i), c.get(i, "pr_state") == tb("merged")]))
 pubnewest(xs:Seq[PubChange], n:N) : Seq[PubChange] =
   n < 1 or len(xs) < 1 ? true -> [] | false ->
   (m = fold(0, xs, (a, x) -> x.pr > a ? true -> x.pr | false -> a);
@@ -1812,7 +1825,7 @@ cmd_public(cfg:Cfg) =
     ht(paused(st) ? true -> "Paused" | false -> "Running") ++ ht(" · figures from ") ++ esc(slice(cfg.now, 0, 10)) ++ [32] ++ esc(slice(cfg.now, 11, 16)) ++ ht(" UTC · <a href=\"/\">exonoms.com</a></p></header><main>") ++
     el("div", "tiles",
       pubtile("main", "Tasks done", len([i | i <- real, pubdone(st, i)]), "verified, and code is on main") ++
-      pubtile("main", "Changes landed", len([i | i <- real, c.get(i, "pr_state") == tb("merged")]), "in the public AXIOM code (main)") ++
+      pubtile("main", "Changes landed", publanded(real), "in the public AXIOM code (main)") ++
       pubtile("", "Waiting to land", len([i | i <- real, offmain(st, i)]), "verified, not on main yet") ++
       pubtile("", "Open tasks", len([i | i <- real, not endstate(istate(st, i))]), "to build, or being built") ++
       pubtile("", "Blocked", len([i | i <- real, istate(st, i) == tb("blocked")]), "open tasks that are stuck") ++
