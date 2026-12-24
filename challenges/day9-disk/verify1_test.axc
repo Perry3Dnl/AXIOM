@@ -1,0 +1,95 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for day 9 (disk compaction), part 1, in AXIOM. The reference expands the
+# disk block by block (part 1: free blocks taken by the last file blocks in reverse; part 2: free spans
+# as a list), unlike the solver's run-length walk.
+
+# ----- solver (kept from part1.axc) -----
+D9State = {i:N, used:N, j:I, rem:N, pos:N, total:I}
+
+d9min(a:N,b:N) = a <= b ? true → a | false → b
+
+d9series(p:N,k:N) =
+  k*(2*p+k-1)//2
+
+d9advance(s:D9State) : D9State =
+  {i:s.i+1,used:0,j:s.j,rem:s.rem,pos:s.pos,total:s.total}
+
+d9file(s:D9State,k:N) : D9State =
+  {i:s.i+1,used:0,j:s.j,rem:s.rem,pos:s.pos+k,
+   total:s.total+(s.i//2)*d9series(s.pos,k)}
+
+d9pull(s:D9State,k:N) : D9State =
+  {i:s.i,used:s.used+k,j:s.j,rem:(s.rem-k) as N,pos:s.pos+k,
+   total:s.total+(s.j//2)*d9series(s.pos,k)}
+
+d9right(s:D9State,ds:Seq[N]) : D9State =
+  j = s.j-2;
+  {i:s.i,used:s.used,j:j,rem:ds[j as N],pos:s.pos,total:s.total}
+
+d9step(s:D9State,ds:Seq[N],limit:N) : D9State =
+  left = (ds[s.i]-s.used) as N;
+  left == 0 ? true → d9advance(s)
+    | false → (s.i % 2 == 0 ?
+        true → d9file(s,d9min(left,(limit-s.pos) as N))
+        | false → (s.rem == 0 ?
+            true → d9right(s,ds)
+            | false → d9pull(s,d9min(d9min(left,s.rem),(limit-s.pos) as N))))
+
+d9run(ds:Seq[N],limit:N) =
+  j = (len(ds)-1)-((len(ds)-1)%2);
+  s0 = {i:0,used:0,j:j,rem:ds[j as N],pos:0,total:0} : D9State;
+  s = until(x -> x.pos == limit,
+            x -> d9step(x,ds,limit),s0,3*len(ds)+1);
+  s.total
+
+part1(t:Text) =
+  ds = [dec(Dec,[c]) as N | c<-t];
+  limit = sum([ds[i as N] | i<-0..len(ds)-1 by 2]);
+  len(ds) == 0 ? true → 0 | false → d9run(ds,limit)
+
+# ----- independent reference (expanded disk), never used by the solver -----
+D9F = {s:N, n:N}
+o9digits(t:Text) : Seq[N] = [(b - 48) as N | b <- enc(Utf8, t)]
+o9disk(ds:Seq[N]) : Seq[I] = [(even(i) ? true -> (i // 2) as I | false -> 0 - 1) | i <- 0..len(ds) - 1, k <- 1..ds[i]]
+o9part1(t:Text) : I =
+  disk = o9disk(o9digits(t));
+  files = [b | b <- disk, b >= 0]; m = len(files);
+  rev = [files[m - 1 - k] | k <- 0..m - 1];
+  g = scan(0, disk, (c, b) -> b < 0 ? true -> c + 1 | false -> c);
+  sum([(p as I) * (disk[p] >= 0 ? true -> disk[p] | false -> rev[g[p]]) | p <- 0..m - 1])
+o9starts(ds:Seq[N]) : Seq[N] = scan(0, ds, (s, d) -> s + d)
+# Free spans that touch (the file between them has size 0) are one run.
+o9merge(sp:Seq[D9F]) : Seq[D9F] =
+  k = len(sp);
+  hs = [j | j <- 0..k - 1, j == 0 or sp[j - 1].s + sp[j - 1].n != sp[j].s]; h = len(hs);
+  [{s: sp[hs[r]].s, n: sum([sp[q].n | q <- slice([x as N | x <- hs[r]..(r + 1 < h ? true -> hs[r + 1] | false -> k) - 1], 0, k)])} : D9F | r <- 0..h - 1]
+o9part2(t:Text) : I =
+  ds = o9digits(t); st = o9starts(ds);
+  nf = (len(ds) + 1) // 2;
+  f0 = [st[2 * f] | f <- 0..nf - 1];
+  sp0 = o9merge([{s: st[i], n: ds[i]} : D9F | i <- 0..len(ds) - 1, not even(i), ds[i] > 0]);
+  r = fold({fs: f0, sp: sp0}, [(nf - 1 - k) as N | k <- 0..nf - 1], (s, f) ->
+        (size = ds[2 * f];
+         hit = [j | j <- 0..len(s.sp) - 1, s.sp[j].s < s.fs[f], s.sp[j].n >= size];
+         size == 0 or len(hit) == 0 ? true -> s | false ->
+         (j = hit[0]; at = s.sp[j].s;
+          {fs: [(k == f ? true -> at | false -> s.fs[k]) | k <- 0..nf - 1],
+           sp: [(k == j ? true -> {s: at + size, n: (s.sp[k].n - size) as N} : D9F | false -> s.sp[k]) | k <- 0..len(s.sp) - 1]})));
+  sum([(f as I) * (ds[2 * f] * r.fs[f] + ds[2 * f] * (ds[2 * f] - 1) // 2) | f <- 0..nf - 1])
+# Cases: the puzzle sample, edge shapes, then digit strings from a linear congruential generator.
+o9lcg(seed:N, n:N) : Seq[N] = slice(scan(seed % 2147483648, 1..n, (s, x) -> (s * 1103515245 + 12345) % 2147483648), 1, n + 1)
+o9str(seed:N, n:N, zero:N) : Text = dec(Utf8, [(48 + (v // 65536 % 100 < zero ? true -> 0 | false -> 1 + v // 4096 % 9)) as U8 | v <- o9lcg(seed, n)])
+o9rand(seed:N, n:N) : Text = dec(Utf8, [(48 + v // 65536 % 10) as U8 | v <- o9lcg(seed, n)])
+o9rep(t:Text, k:N) : Text = join([t | i <- 1..k], "")
+o9cases() : Seq[Text] =
+  ["2333133121414131402", "", "0", "9", "09", "90", "90909", "09090", "12034", "12345", "11111", "1010101", "19191", "0101019", "99999", "12003", "0123456789",
+   o9rep("09", 100) ++ "9", o9rep("090", 100), o9rep("191", 100)] ++
+  [o9rand(k * 7919 + 9, 1 + k * 37 % 64) | k <- 1..150] ++
+  [o9str(k * 104729 + z, 200 + k * 53 % 201, z) | z <- [10, 50, 90], k <- 1..10]
+
+main =
+  cs = o9cases();
+  vt.report("day 9 part 1", [
+    vt.eq_int("reference on the sample", o9part1("2333133121414131402"), 1928),
+    vt.is_true("solver = reference on " ++ enc(Dec, len(cs)) ++ " cases", len([t | t <- cs, part1(t) != o9part1(t)]) == 0),
+    vt.eq_int("solver = reference on 2,000 random digits", part1(o9rand(202409, 2000)), o9part1(o9rand(202409, 2000)))])
