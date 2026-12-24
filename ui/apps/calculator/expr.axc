@@ -1,0 +1,206 @@
+e => ui.apps.calculator.engine#0017aca41a1e1bfa
+
+# AXIOM Calculator: the shared expression tokenizer, parser, evaluator and formatter.
+#
+# Pure AXIOM: no UI, no files, no clock, no device calls, no foreign code. All arithmetic is
+# delegated to engine.axc (Value = {num:I, den:N}, exact reduced rational, checked limits).
+#
+# GRAMMAR (calculator display text, ASCII with spaces)
+#   expr    := term (('+' | '-') term)*        left associative
+#   term    := unary (('*' | '/') unary)*      left associative, binds tighter than + -
+#   unary   := '-' unary | primary
+#   primary := number | '(' expr ')'
+#   number  := digits ('.' digits)? | '.' digits
+# Unary minus and parentheses are allowed anywhere an operand is expected, so "2*-3" is -6.
+# Spaces (byte 32) are ignored between tokens. Non-ASCII bytes are rejected as invalid.
+#
+# RESULTS
+#   Result = {ok:B, code:N, val:Value} (engine.Result), with explicit named failure codes:
+#     0 ok, 1 div0, 2 overflow, 3 parse (malformed number from the engine),
+#     4 invalid expression, 5 unmatched parenthesis, 6 trailing operator, 7 too long.
+#   No failure is an exception; every failure is a value with a code and a name (why()).
+#
+# LIMITS
+#   input max 40 characters/bytes, parenthesis nesting max 8; the parse fuel bounds every
+#   recursive call so the parser cannot loop or grow the stack unboundedly.
+
+
+export max_input() : N = 40
+export max_depth() : N = 8
+
+export code_ok() : N = 0
+export code_div0() : N = 1
+export code_overflow() : N = 2
+export code_parse() : N = 3
+export code_invalid() : N = 4
+export code_paren() : N = 5
+export code_trailing() : N = 6
+export code_too_long() : N = 7
+
+export why(r:e.Result) : Text =
+  r.code ? 0 -> "ok"
+  | k -> (k == 1 ? true -> "div0"
+          | false -> (k == 2 ? true -> "overflow"
+                      | false -> (k == 3 ? true -> "parse"
+                                  | false -> (k == 4 ? true -> "invalid expression"
+                                              | false -> (k == 5 ? true -> "unmatched parenthesis"
+                                                          | false -> (k == 6 ? true -> "trailing operator"
+                                                                      | false -> (k == 7 ? true -> "too long"
+                                                                                  | false -> "unknown")))))))
+
+bad(c:N) : e.Result = {ok: false, code: c, val: {num: 0, den: 1}}
+good(v:e.Value) : e.Result = {ok: true, code: 0, val: v}
+
+
+# The engine's checked functions declare !Div0 (their integer division is guarded internally).
+# These total wrappers turn that declared failure into the named div0 Result code, so that the
+# exported parser never fails and every failure stays a value.
+parse_num(t:Text) : e.Result = e.parse_text(t) ? !Div0 -> bad(code_div0()) | r -> r
+add_r(a:e.Value, b:e.Value) : e.Result = e.add(a, b) ? !Div0 -> bad(code_div0()) | r -> r
+sub_r(a:e.Value, b:e.Value) : e.Result = e.sub(a, b) ? !Div0 -> bad(code_div0()) | r -> r
+mul_r(a:e.Value, b:e.Value) : e.Result = e.mul(a, b) ? !Div0 -> bad(code_div0()) | r -> r
+div_r(a:e.Value, b:e.Value) : e.Result = e.div(a, b) ? !Div0 -> bad(code_div0()) | r -> r
+# Internal parse state: next unused position, success flag, failure code and value.
+P = {pos:N, ok:B, code:N, val:e.Value}
+
+okp(pos:N, v:e.Value) : P = {pos: pos, ok: true, code: 0, val: v}
+badp(pos:N, c:N) : P = {pos: pos, ok: false, code: c, val: {num: 0, den: 1}}
+lift(pos:N, r:e.Result) : P = r.ok ? true -> okp(pos, r.val) | false -> badp(pos, r.code)
+
+# ---- byte helpers (bytes, never Ch literals or split) --------------------------------------
+
+at(bs:Seq[U8], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+
+isdig(c:N) : B = c >= 48 and c <= 57
+
+# Space skipping, bounded by the fuel argument (strictly decreasing recursion).
+skipn(bs:Seq[U8], i:N, rem:N) : N =
+  rem ? 0 -> i
+  | m -> (i < len(bs) ? true -> (at(bs, i) == 32 ? true -> skipn(bs, i + 1, m - 1) | false -> i)
+          | false -> i)
+
+# End position of a run of decimal digits starting at i.
+digsn(bs:Seq[U8], i:N, rem:N) : N =
+  rem ? 0 -> i
+  | m -> (isdig(at(bs, i)) ? true -> digsn(bs, i + 1, m - 1) | false -> i)
+
+# Every byte must be printable ASCII (32..126); the grammar decides the rest.
+asciin(bs:Seq[U8], i:N, rem:N) : B =
+  rem ? 0 -> true
+  | m -> (i >= len(bs) ? true -> true
+          | false -> (at(bs, i) >= 32 and at(bs, i) <= 126 ? true -> asciin(bs, i + 1, m - 1)
+                                                            | false -> false))
+
+# A number literal: digits with an optional fractional part, or '.' followed by digits.
+# The numeric text is converted to a Value by the engine (no arithmetic here).
+number(t:Text, bs:Seq[U8], i:N) : P =
+  at(bs, i) == 46 ? true ->
+    (j = digsn(bs, i + 1, len(bs) + 1);
+     j == i + 1 ? true -> badp(i, code_invalid())
+     | false -> lift(j, parse_num("0" ++ slice(t, i, j))))
+  | false ->
+    (j = digsn(bs, i, len(bs) + 1);
+     j == i ? true -> badp(i, code_invalid())
+     | false -> (at(bs, j) == 46 ? true ->
+                   (k = digsn(bs, j + 1, len(bs) + 1);
+                    k == j + 1 ? true -> badp(i, code_invalid())
+                    | false -> lift(k, parse_num(slice(t, i, k))))
+                 | false -> lift(j, parse_num(slice(t, i, j)))))
+
+# ---- recursive descent ---------------------------------------------------------------------
+# Every function in the call cycle takes the same decreasing fuel parameter `rem` first, so
+# the checker proves termination for the whole cycle (expr <-> term <-> node).
+
+# primary with any number of leading unary minus signs: '-' node | number | '(' expr ')'
+node(rem:N, t:Text, bs:Seq[U8], i:N, d:N) : P =
+  rem ? 0 -> badp(i, code_too_long())
+  | m ->
+    (i0 = skipn(bs, i, len(bs) + 1);
+     c = at(bs, i0);
+     c == 45 ? true ->
+       (r = node(m - 1, t, bs, i0 + 1, d);
+        r.ok ? true -> okp(r.pos, e.negate(r.val)) | false -> r)
+     | false ->
+       (c == 40 ? true ->
+         (d >= max_depth() ? true -> badp(i0, code_too_long())
+          | false -> (r = expr(m - 1, t, bs, i0 + 1, d + 1);
+                      r.ok ? true ->
+                        (j = skipn(bs, r.pos, len(bs) + 1);
+                         at(bs, j) == 41 ? true -> okp(j + 1, r.val)
+                         | false -> badp(j, at(bs, j) == 0 ? true -> code_paren() | false -> code_invalid()))
+                      | false -> r))
+        | false -> (isdig(c) or c == 46 ? true -> number(t, bs, i0)
+                    | false -> badp(i0, code_invalid()))))
+
+# ('*' | '/') loop, left associative, delegating to the engine.
+mul_loop(rem:N, t:Text, bs:Seq[U8], i:N, d:N, acc:e.Value) : P =
+  rem ? 0 -> badp(i, code_too_long())
+  | m ->
+    (j = skipn(bs, i, len(bs) + 1);
+     c = at(bs, j);
+     c == 42 or c == 47 ? true ->
+       (k = skipn(bs, j + 1, len(bs) + 1);
+        k >= len(bs) ? true -> badp(k, code_trailing())
+        | false -> (r = node(m - 1, t, bs, k, d);
+                    r.ok ? true ->
+                      (res = (c == 42 ? true -> mul_r(acc, r.val) | false -> div_r(acc, r.val));
+                       res.ok ? true -> mul_loop(m - 1, t, bs, r.pos, d, res.val)
+                       | false -> badp(r.pos, res.code))
+                    | false -> r))
+     | false -> okp(j, acc))
+
+term(rem:N, t:Text, bs:Seq[U8], i:N, d:N) : P =
+  rem ? 0 -> badp(i, code_too_long())
+  | m -> (r = node(m - 1, t, bs, i, d);
+          r.ok ? true -> mul_loop(m - 1, t, bs, r.pos, d, r.val) | false -> r)
+
+# ('+' | '-') loop, left associative, delegating to the engine.
+sum_loop(rem:N, t:Text, bs:Seq[U8], i:N, d:N, acc:e.Value) : P =
+  rem ? 0 -> badp(i, code_too_long())
+  | m ->
+    (j = skipn(bs, i, len(bs) + 1);
+     c = at(bs, j);
+     c == 43 or c == 45 ? true ->
+       (k = skipn(bs, j + 1, len(bs) + 1);
+        k >= len(bs) ? true -> badp(k, code_trailing())
+        | false -> (r = term(m - 1, t, bs, k, d);
+                    r.ok ? true ->
+                      (res = (c == 43 ? true -> add_r(acc, r.val) | false -> sub_r(acc, r.val));
+                       res.ok ? true -> sum_loop(m - 1, t, bs, r.pos, d, res.val)
+                       | false -> badp(r.pos, res.code))
+                    | false -> r))
+     | false -> okp(j, acc))
+
+expr(rem:N, t:Text, bs:Seq[U8], i:N, d:N) : P =
+  rem ? 0 -> badp(i, code_too_long())
+  | m -> (r = term(m - 1, t, bs, i, d);
+          r.ok ? true -> sum_loop(m - 1, t, bs, r.pos, d, r.val) | false -> r)
+
+# ---- public entry points -------------------------------------------------------------------
+
+# Parse and evaluate display text. Any failure is a code in the e.Result, never an exception.
+export parse(t:Text) : e.Result =
+  bs = enc(Utf8, t);
+  n = len(t);
+  nb = len(bs);
+  n > max_input() or nb > max_input() ? true -> bad(code_too_long())
+  | false -> (asciin(bs, 0, nb + 1) ? true ->
+                (p = expr(8 * (nb + 2) + 16, t, bs, 0, 0);
+                 p.ok ? true ->
+                   (j = skipn(bs, p.pos, nb + 1);
+                    j >= nb ? true -> good(p.val)
+                    | false -> bad(at(bs, j) == 41 ? true -> code_paren() | false -> code_invalid()))
+                 | false -> bad(p.code))
+              | false -> bad(code_invalid()))
+
+# The evaluation entry point: same one-pass parse-and-evaluate, named for callers that think
+# of evaluation as the operation.
+export evaluate(t:Text) : e.Result = parse(t)
+
+# Format a value for display with the engine's exact formatter (at most 9 decimal places).
+export format(v:e.Value) : Text !Div0 = e.format(v, e.max_places())
+
+# Display text for a result: the formatted value, or the failure name when it failed.
+export display(r:e.Result) : Text !Div0 =
+  r.ok ? true -> format(r.val)
+  | false -> why(r)
