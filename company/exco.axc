@@ -328,6 +328,57 @@ overlapwhy(fs:Seq[c.Field], cov:Seq[Seq[N]]) : Seq[N] =
   ps = [p | a <- c.getall(fs, "accept"), p <- pathtoks(a)];
   tb("recovery sibling ") ++ joinw(cov) ++ tb(" already delivers every path in --accept=: ") ++ joinw(ps) ++
   tb(" (verified or awaiting verification; pass --distinct=REASON only if this is a different follow-up)")
+# S-0072: a split part keeps functional acceptance. A part whose every acceptance condition only
+# says that existing checks keep passing ("still passes", "the fixed point is byte-identical",
+# "existing tests") can be verified complete without demonstrating the behavior its intent states:
+# W-0455 passed its single regression condition for a no-op change while W-0428 split W-0366 into
+# W-0455 and W-0458. Such a split record is refused: the part copies the parent functional
+# acceptance condition(s) it implements, or states the behavior/integration condition it delivers.
+# Matching is on whole words of the lowercased condition, like precond, so capitalization,
+# punctuation and word order do not hide a regression-only acceptance.
+haswp(w:Seq[Seq[N]], p:Seq[N]) : B = len([x | x <- w, startsw(x, p)]) > 0
+# A word that states behavior the part delivers (a condition holding one is not regression-only);
+# the compile and parse families are exact words so "compiler/tests/..." does not count.
+funcword(w:Seq[Seq[N]]) : B =
+  len([x | x <- w, member([tb("compile"), tb("compiles"), tb("compiled"), tb("compiling"),
+                           tb("parse"), tb("parses"), tb("parsed"), tb("parsing")], x) or
+       startsw(x, tb("implement")) or startsw(x, tb("emit")) or startsw(x, tb("produc")) or
+       startsw(x, tb("encod")) or startsw(x, tb("decod")) or startsw(x, tb("infer")) or
+       startsw(x, tb("migrat")) or startsw(x, tb("integrat")) or startsw(x, tb("extend")) or
+       startsw(x, tb("deliver")) or startsw(x, tb("support")) or startsw(x, tb("handl")) or
+       startsw(x, tb("record")) or startsw(x, tb("replac")) or startsw(x, tb("remov")) or
+       startsw(x, tb("creat")) or startsw(x, tb("print")) or startsw(x, tb("render")) or
+       startsw(x, tb("add"))]) > 0
+# A regression marker: the condition only asserts that existing checks keep passing.
+regword(w:Seq[Seq[N]]) : B =
+  (hasws(w, [tb("still")]) and (haswp(w, tb("pass")) or haswp(w, tb("work")))) or
+  ((hasws(w, [tb("keep")]) or hasws(w, [tb("keeps")])) and haswp(w, tb("pass"))) or
+  (hasws(w, [tb("fixed")]) and hasws(w, [tb("point")])) or
+  (hasws(w, [tb("existing")]) and haswp(w, tb("test"))) or
+  haswp(w, tb("regression")) or haswp(w, tb("unchanged")) or haswp(w, tb("identical"))
+# A condition that holds a regression marker and no behavior word: it would pass a no-op change.
+regonly(t:Seq[N]) : B = (w = wslist(t); regword(w) and not funcword(w))
+# True when every --accept= of the new item is regression-only.
+regacceptonly(cfg:Cfg) : B =
+  (acs = opt(cfg, "accept");
+   len(acs) > 0 and len([a | a <- acs, not regonly(a)]) == 0)
+# True for a split part: an item made with --part-of= or with a recovery-part: scope.
+splitpart(cfg:Cfg) : B =
+  len(one(cfg, "part-of")) > 0 or len([s | s <- opt(cfg, "scope"), startsw(s, tb("recovery-part:"))]) > 0
+# The item whose functional acceptance a split part must keep: the part_of item, or for a
+# recovery-part scope the reviewed original (the recovery parent of the review item).
+behpar(cfg:Cfg) : Seq[N] =
+  (po = one(cfg, "part-of");
+   len(po) > 0 ? true -> po | false ->
+   (sc = [s | s <- opt(cfg, "scope"), startsw(s, tb("recovery-part:"))];
+    len(sc) < 1 ? true -> [] | false ->
+    (r = c.cut(slice(sc[0], 14, len(sc[0])), 58)[0];
+     p = recpar(exists(cfg, r) ? true -> load(cfg, r) | false -> []);
+     len(p) > 0 ? true -> p | false -> r)))
+splitwhy(cfg:Cfg) : Text =
+  "a split part's --accept= only says that existing checks keep passing (regression-only), so the part could be verified complete without the behavior its intent states (S-0072): copy the functional acceptance condition(s) this part implements from " ++
+(p = behpar(cfg); len(p) < 1 ? true -> "the split parent" | false -> txt(p)) ++
+  ", or state the behavior/integration condition this part delivers"
 # item --objective=O-.. --title= --intent= --accept=... [--depends=W-..]... [--cost=N] [--scope=]... [--part-of=W-..] [--requires=]... [--distinct=]...
 cmd_item(cfg:Cfg) =
   o = one(cfg, "objective");
@@ -343,6 +394,7 @@ cmd_item(cfg:Cfg) =
                  chk(len([d | d <- deps, not (startsw(d, tb("W-")) and exists(cfg, d))]) == 0, "every --depends= must name an existing work item"),
                  chk(len(one(cfg, "part-of")) < 1 or (startsw(one(cfg, "part-of"), tb("W-")) and exists(cfg, one(cfg, "part-of"))), "--part-of= must name an existing work item (the one being split)"),
                  chk(not startsw(cfg.who, tb("worker-")) or len(one(cfg, "part-of")) < 1 or smaller(cfg), "a part a worker leaves is smaller than the original: --cost= below its estimate"),
+                 chk(not splitpart(cfg) or not regacceptonly(cfg), splitwhy(cfg)),
                  chk(len([r | r <- reqs, not c.okreq(r)]) == 0, "every --requires= must be source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME or environment:NAME"),
                  chk(len(one(cfg, "priority")) < 1 or prioknown(one(cfg, "priority")), "--priority= is a value from 0 to 100 (or high, normal, low)"),
                  chk(not blockedflag(cfg) or len(one(cfg, "reason")) > 0, "--blocked needs --reason= (the missing precondition the item waits for)"),
