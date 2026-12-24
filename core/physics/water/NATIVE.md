@@ -8,14 +8,10 @@ is interpreted, generated C or Java, or hand-written assembly.
 - `test_native.py` runs the same scenes through `solver.axc` on the C engine and through `native.axc` as
   ARM64 code in Unicorn, and compares every number each tick.
 - `wnKick(i, vy)` wakes one packet with a vertical velocity: the hook for touches and pushes.
-- `native_scaling.py` counts the ARM64 instructions each tick executes, for pools of growing size, and
-  `native_profile.py` splits one tick by phase.
 
 ```sh
 make -C axiom_adapter axiom-host                       # the C engine, for the reference side
 python3 core/physics/water/test_native.py              # about 6 minutes (emulated ARM64 is slow)
-python3 core/physics/water/native_scaling.py --ticks 1   # about 3 minutes
-python3 core/physics/water/native_profile.py              # per-phase counts
 ```
 
 No APK and no CI job. The UI is not connected yet (see "Not done").
