@@ -85,7 +85,8 @@ member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
 # ============================================================== the kinds of work
 # Each kind is one short question with a fixed form of answer (owner 12-24: maintenance work is done
 # by our own model). key names the note in SEEN, sig what the thing looked like when it was asked.
-Todo = {kind:Text, id:Seq[N], title:Seq[N], key:Seq[N], sig:Seq[N], q:Seq[N], known:Seq[N]}
+# plus and less: what code adds to and takes from a score.
+Todo = {kind:Text, id:Seq[N], title:Seq[N], key:Seq[N], sig:Seq[N], q:Seq[N], known:Seq[N], plus:N, less:N}
 All = {items:Seq[Rec], cons:Seq[Rec], objs:Seq[Rec], sugs:Seq[Rec]}
 prop(name:Text, max:N) = "\"" ++ name ++ "\":{\"type\":\"string\",\"maxLength\":" ++ enc(Dec, max) ++ "}"
 object(props:Text, names:Text) = "{\"type\":\"object\",\"properties\":{" ++ props ++ "},\"required\":[" ++ names ++ "],\"additionalProperties\":false}"
@@ -99,24 +100,32 @@ advice(a:All, i:Rec) : Todo =
   mine = [k | k <- a.cons, c.get(k, "item") == c.get(i, "id"), c.has(k, "ended")];
   ks = [k | k <- mine, not outside(k)];
   {kind: (len(ks) > 0 ? true -> "advice" | false -> "crashed"), id: c.get(i, "id"), title: c.get(i, "title"), key: c.get(i, "id"), sig: sig(a.items, mine, i),
-   q: (len(ks) > 0 ? true -> request(rules(), schema(), 6000, true, question(a.items, i, len(mine), ks)) | false -> []), known: c.get(i, "advice")}
+   q: (len(ks) > 0 ? true -> request(rules(), schema(), 6000, true, question(a.items, i, len(mine), ks)) | false -> []), known: c.get(i, "advice"), plus: 0, less: 0}
 # Work that can get a small task goes before parts, checks and reviews.
 whole(i:Rec) : B = not c.has(i, "part_of") and len([1 | s <- c.getall(i, "scope"), contains(s, tb("-for:")) or contains(s, tb("-of:")) or contains(s, tb("-part:"))]) == 0
 
 # ---- score: how important an item is against what it costs
-scorerules() = "You give one task of a software company a priority from 0 (left-over work) to 100 (must be done right away). Weigh how important the result is (does other work wait for it, does it move the objective, does it fix something broken for the company or the owner) against its expected cost. Money is very short. What the sessions so far cost, and how often they ended without progress, counts more than the estimate. Most tasks fall between 20 and 60; above 70 only when the owner asked for it or something is broken; below 25 when it cannot run now or money was spent without result. reason is one short plain sentence."
-scoreschema() = object("\"value\":{\"type\":\"string\",\"pattern\":\"^[0-9]{1,3}$\"}," ++ prop("reason", 200), "\"value\",\"reason\"")
+# The model only says how important the result is; the arithmetic is plain code, so equal cases get equal values.
+scorerules() = "You say how important the result of one task of a software company is. Do not look at its cost, its state or its past sessions: a program counts those. importance: urgent when the company or something the owner uses is broken without it, or the owner asked for it themselves; high when it stops a failure that costs many other tasks time or money, or when its objective cannot be finished at all without it soon; normal for an ordinary step of its objective, however useful; low for a small improvement, a note, or work nobody would miss. Most tasks are normal. reason is one short plain sentence about what the result brings."
+scoreschema() = object("\"importance\":{\"enum\":[\"urgent\",\"high\",\"normal\",\"low\"]}," ++ prop("reason", 160), "\"importance\",\"reason\"")
+base(v:Seq[N]) : N = v == tb("urgent") ? true -> 90 | false -> (v == tb("high") ? true -> 57 | false -> (v == tb("low") ? true -> 30 | false -> 45))
+least(a:N, b:N) : N = a < b ? true -> a | false -> b
+value0(t:Todo, v:Seq[N]) : N = (base(v) + t.plus > t.less + 5 ? true -> base(v) + t.plus - t.less | false -> 5) as N
 objective(a:All, o:Seq[N]) : Seq[N] = [b | x <- a.objs, c.get(x, "id") == o, b <- c.get(x, "title")]
 spent(ks:Seq[Rec]) : N = fold(0, ks, (n, k) -> n + c.digits(c.get(k, "spent")))
 score(a:All, i:Rec) : Todo =
   id = c.get(i, "id");
   mine = [k | k <- a.cons, c.get(k, "item") == id, c.has(k, "ended")];
   wait = [x | x <- a.items, len(c.get(x, "state")) == 0, len([1 | d <- c.getall(x, "depends"), contains(d, id)]) > 0];
-  q = tb("TASK ") ++ id ++ tb(": ") ++ c.get(i, "title") ++ tb("\nobjective: ") ++ objective(a, c.get(i, "objective")) ++ tb("\ngoal: ") ++ short(c.get(i, "intent"), 500) ++
-      tb("\nstate: ") ++ (c.has(i, "state") ? true -> c.get(i, "state") | false -> tb("open")) ++ tb("\nadded by: ") ++ c.get(i, "by") ++ tb("\nestimate: ") ++ c.get(i, "cost") ++ tb(" cents\nspent so far: ") ++ c.num(spent(mine)) ++ tb(" cents in ") ++ c.num(len(mine)) ++ tb(" sessions, ") ++
-      c.num(len([1 | k <- mine, c.get(k, "progress") == tb("no") or outside(k)])) ++ tb(" without progress\nwork that waits for it: ") ++ c.num(len(wait)) ++ [b | x <- firstn([c.get(x, "title") | x <- wait], 3), b <- tb("; ") ++ short(x, 80)];
+  stalled = len([1 | k <- mine, c.get(k, "state") == tb("checkpointed"), c.get(k, "progress") != tb("yes"), not outside(k)]);
+  est = c.digits(c.get(i, "cost"));
+  state = c.get(i, "state");
+  q = tb("TASK ") ++ id ++ tb(": ") ++ c.get(i, "title") ++ tb("\nobjective: ") ++ objective(a, c.get(i, "objective")) ++ tb("\ngoal: ") ++ short(c.get(i, "intent"), 700) ++
+      tb("\nadded by: ") ++ c.get(i, "by") ++ tb("\nwork that waits for it: ") ++ c.num(len(wait)) ++ [b | x <- firstn([c.get(x, "title") | x <- wait], 3), b <- tb("; ") ++ short(x, 80)];
   {kind: "score", id: id, title: tb("Score: ") ++ c.get(i, "title"), key: tb("score-") ++ id, sig: tb("asked"), q: request(scorerules(), scoreschema(), 400, false, q),
-   known: c.get(i, "priority") ++ tb(": ") ++ c.get(i, "priority_reason")}
+   known: c.get(i, "priority") ++ tb(": ") ++ c.get(i, "priority_reason"),
+   plus: least(4 * len(wait), 12),
+   less: least(6 * stalled, 24) + (est > 0 and spent(mine) > est ? true -> 8 | false -> 0) + (est >= 300 ? true -> 5 | false -> 0) + (state == tb("blocked") or state == tb("deferred") ? true -> 10 | false -> 0)}
 # A check takes the value of the item it checks, a part the value of the item it is part of.
 target(i:Rec) : Seq[N] =
   p = c.get(i, "part_of") ++ [32] ++ [b | s <- c.getall(i, "scope"), b <- s ++ [32]];
@@ -133,7 +142,7 @@ judge(a:All, s:Rec) : Todo =
       tb("\ncost: ") ++ short(c.get(s, "cost"), 200) ++ [b | r <- last([[{k: tb("r"), v: r}] | r <- c.getall(s, "reply")], 2), b <- tb("\nreply: ") ++ short(c.get(r, "r"), 400)] ++
       tb("\naccepted before:") ++ [b | x <- last(before, 40), b <- tb("\n- ") ++ c.get(x, "id") ++ tb(" ") ++ short(c.get(x, "title"), 100)];
   {kind: "judge", id: id, title: tb("Suggestion: ") ++ c.get(s, "title"), key: id, sig: c.num(len(c.getall(s, "reply"))) ++ tb(" replies"), q: request(judgerules(), judgeschema(), 6000, true, q),
-   known: c.get(s, "state") ++ tb(": ") ++ short([b | d <- last([[{k: tb("d"), v: d}] | d <- c.getall(s, "decision")], 1), b <- c.get(d, "d")], 500)}
+   known: c.get(s, "state") ++ tb(": ") ++ short([b | d <- last([[{k: tb("d"), v: d}] | d <- c.getall(s, "decision")], 1), b <- c.get(d, "d")], 500), plus: 0, less: 0}
 
 # ---- report: the hourly update for the owner
 reportrules() = "You write the hourly update for the owner of a software company whose workers are AI sessions. The owner is not reading the records: write plain, short English, name each thing by what it is and never by an id. Use only the events given. Say what got finished, what got merged, what went wrong and what needs the owner, the most important first. Leave out routine. At most five sentences. When little happened, one or two sentences are enough. Do not add praise or guesses."
@@ -155,7 +164,7 @@ report(a:All, i:Rec, past1:Seq[Seq[N]]) : Todo =
   q = tb("Since the last update at ") ++ from ++ tb(": ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("start")])) ++ tb(" sessions started, ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("complete")])) ++ tb(" finished a task, ") ++
       c.num(len([1 | l <- ls, word(l, 2) == tb("checkpoint")])) ++ tb(" saved unfinished work.\nEvents, oldest first (time, who, what, details, [title]):") ++
       [b | x <- big, b <- nl() ++ short(c.get(x, "l"), 260) ++ titled(a, c.get(x, "l"))];
-  {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: tb("asked"), q: request(reportrules(), reportschema(), 6000, true, q), known: []}
+  {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: tb("asked"), q: request(reportrules(), reportschema(), 6000, true, q), known: [], plus: 0, less: 0}
 
 # ============================================================== the answer
 at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
@@ -241,12 +250,12 @@ opt(name:Text, v:Seq[N]) : Seq[Seq[N]] = len(v) > 0 ? true -> [tb("--" ++ name +
 answer(cfg:Cfg, t:Todo) : Seq[N] !Io !Deny !Parse !Range !Bound !Oob @Proc @File >File >Out =
   a = ask(cfg, t);
   v = name -> plain(value(a.text, name));
-  chief = v(t.kind == "advice" ? true -> "why" | false -> (t.kind == "score" ? true -> "value" | false -> (t.kind == "judge" ? true -> "decision" | false -> "text")));
+  chief = v(t.kind == "advice" ? true -> "why" | false -> (t.kind == "score" ? true -> "importance" | false -> (t.kind == "judge" ? true -> "decision" | false -> "text")));
   not a.full ? true -> (>Out txt(t.key) ++ ": the model did not answer\n"; t.id ++ tb(": the model did not answer, asked again later")) | false ->
   (len(chief) == 0 ? true -> (>Out txt(t.key) ++ ": no answer within the limit\n"; x = (cfg.trial ? true -> >Out "" | false -> save(cfg, t)); t.id ++ tb(": no answer within the limit")) | false ->
    (z = show(cfg, a.s, "saving");
     say = t.kind == "advice" ? true -> v("cause") ++ tb(", ") ++ v("next") ++ tb(": ") ++ chief | false ->
-          (t.kind == "score" ? true -> chief ++ tb(": ") ++ v("reason") | false -> (t.kind == "judge" ? true -> settled(v("decision"), v("touches")) ++ tb(" (") ++ v("touches") ++ tb("): ") ++ v("note") | false -> chief));
+          (t.kind == "score" ? true -> c.num(value0(t, chief)) ++ tb(" (") ++ chief ++ tb("): ") ++ v("reason") | false -> (t.kind == "judge" ? true -> settled(v("decision"), v("touches")) ++ tb(" (") ++ v("touches") ++ tb("): ") ++ v("note") | false -> chief));
     x = cfg.trial ? true -> (>Out "== " ++ txt(t.key) ++ " " ++ txt(t.title) ++ "\n   known: " ++ txt(t.known) ++ "\n   model: " ++ txt(say) ++ "\n") | false -> use(cfg, t, a.text);
     e = event(cfg, clock(), t.id ++ tb(" ") ++ tb(t.kind) ++ tb(": ") ++ say);
     t.id ++ tb(": ") ++ say))
@@ -256,7 +265,7 @@ use(cfg:Cfg, t:Todo, a:Seq[N]) =
     (first = v("first_step"); done = v("done_when");
      tell(cfg, t, [tb("advise"), t.id, tb("--cause=") ++ v("cause"), tb("--next=") ++ v("next"), tb("--why=") ++ v("why")] ++ opt("first", first) ++
        (v("next") == tb("split") and len(first) > 0 and len(done) > 0 ? true -> [tb("--task=") ++ short(first, 110), tb("--accept=") ++ done] | false -> []))) | false ->
-  (t.kind == "score" ? true -> tell(cfg, t, [tb("priority"), t.id, tb("--level=") ++ v("value"), tb("--reason=") ++ v("reason")]) | false ->
+  (t.kind == "score" ? true -> tell(cfg, t, [tb("priority"), t.id, tb("--level=") ++ c.num(value0(t, v("importance"))), tb("--reason=") ++ v("importance") ++ tb(": ") ++ v("reason")]) | false ->
   (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(settled(v("decision"), v("touches")))), tb("--note=") ++ v("note")]) | false ->
    deliver(cfg, t, v("text"))))
 # The board is only for the company itself, so nothing else is accepted, whatever the answer says.
