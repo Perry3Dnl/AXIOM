@@ -12,13 +12,13 @@ mkdir -p "$out"
 axs="$root/tools/test/build/axs1"
 build() { # source, output, module roots...
   src=$1; exe=$2; shift 2
-  python3 "$root/compiler/axc.py" "$src" -o "$exe.axiom" $(for p in "$@"; do printf ' --path=%s' "$p"; done)
+  $run "$root/tools/test/build/axcheck" $(for p in "$@"; do printf -- '--path=%s ' "$p"; done) "$src"
   { for p in "$@"; do printf -- '--path=%s\n' "$p"; done; printf '%s\n%s\n' "$src" "$exe"; } | $run "$axs" >/dev/null
-  chmod +x "$exe"; rm -f "$exe.axiom"
+  chmod +x "$exe"
 }
 build "$root/company/exco.axc" "$out/exco" "$root/company/modules" "$root/compiler/modules"
 build "$root/company/tests/workloop.axc" "$out/workloop" "$root/compiler/modules"
-echo "built $out/exco"
+build "$root/company/advisor.axc" "$out/advisor" "$root/company/modules" "$root/compiler/modules"
 [ "${1:-}" = "--no-test" ] && exit 0
 $run "$root/tools/test/build/axiom-test" --root="$root" --path="$root/company/modules" "$root/company/tests"
 scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT

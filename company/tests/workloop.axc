@@ -615,6 +615,51 @@ inputsscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("next lists no started or supplied item as missing inputs", not contains(g2.out, "not eligible (missing inputs): W-0001") and not contains(g2.out, "not eligible (missing inputs): W-0002") and not contains(g2.out, "not eligible (missing inputs): W-0003")),
    t.is_true("next still lists the never-supplied inputs", contains(g2.out, "not eligible (missing inputs): W-0005 requires source:host-manager:" ++ com2 ++ ": missing " ++ dir ++ "/host-" ++ com2 ++ ".tar.gz; requires path:docs/never.axc: missing " ++ dir ++ "/docs/never.axc"))]
 
+# Advice on blocked items (owner 12-24 11:01): it is saved and shown, adds at most one unfinished
+# small task inside the original's estimate, and never splits a part, a check or a review.
+advisescenario(cfg:Cfg) : Seq[t.Check] =
+  bu = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Advice", "--outcome=blocked work moves again"]);
+  item = ["--objective=O-0001", "--intent=result", "--accept=works", "--blocked", "--reason=2 sessions without progress"];
+  w1 = x(cfg, ["item", "--by=claude", "--title=Big port", "--cost=30"] ++ item);
+  w2 = x(cfg, ["item", "--by=claude", "--title=Check it", "--cost=30", "--scope=verification-for:W-0001"] ++ item);
+  w3 = x(cfg, ["item", "--by=claude", "--title=Open work", "--objective=O-0001", "--intent=result", "--accept=works", "--cost=10"]);
+  say = ["--by=local", "--cause=too_big", "--next=split", "--why=It only planned."];
+  small = ["--first=Port the reader.", "--task=Port the reader", "--accept=the reader test passes"];
+  a0 = x(cfg, ["advise", "W-0003"] ++ say);
+  a1 = x(cfg, ["advise", "W-0001", "--by=local", "--cause=lazy", "--next=split", "--why=x"]);
+  a2 = x(cfg, ["advise", "W-0001"] ++ say ++ small);
+  a3 = x(cfg, ["advise", "W-0001"] ++ say ++ small);
+  a4 = x(cfg, ["advise", "W-0002"] ++ say ++ small);
+  bl = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=port", "--rules=v4"]);
+  bk = x(cfg, ["block", "C-0001", "--by=gpt", "--reason=stuck"]);
+  a5 = x(cfg, ["advise", "W-0004"] ++ say ++ small);
+  wd = x(cfg, ["withdraw", "W-0004", "--by=owner", "--reason=test"]);
+  s1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Costly part", "--intent=r", "--accept=works", "--cost=27", "--part-of=W-0001"]);
+  a6 = x(cfg, ["advise", "W-0001"] ++ say ++ small);
+  ctx = x(cfg, ["context"]); db = x(cfg, ["dashboard"]);
+  part = file(cfg, "records/items/W-0004.txt");
+  ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=again"]);
+  [ok("a blocked item can be advised about", w1, "W-0001\n"),
+   refused("open work gets no advice", a0, "advice is for a blocked item"),
+   refused("an unknown cause is refused", a1, "--cause= is sessions_died, too_big, waits_for_other_work, needs_access, technical_problem, nearly_done or already_done"),
+   ok("advice adds the first small task", a2, "W-0001 advice saved\nW-0004 is the first small task of W-0001\n"),
+   t.is_true("the small task is part of the original, low priority and within its estimate", contains(part, "part_of: W-0001\n") and contains(part, "priority: 20\n") and contains(part, "accept: the reader test passes\n") and contains(part, "cost: 15\n")),
+   ok("only one unfinished small task at a time", a3, "W-0001 advice saved\nno small task: a part of the item is still unfinished\n"),
+   ok("a check is not split", a4, "W-0002 advice saved\nno small task: the item is itself a part, a check or a review\n"),
+   ok("a small task is not split again", a5, "W-0004 advice saved\nno small task: the item is itself a part, a check or a review\n"),
+   ok("parts stay within the estimate", a6, "W-0001 advice saved\nno small task: a part of the item is still unfinished, nothing is left of the original's estimate\n"),
+   t.is_true("context and dashboard show the advice", contains(ctx.out, "advice (local): too_big, split: It only planned. First step: Port the reader.") and contains(db.out, "Advice (local): too_big, split: It only planned.")),
+   t.is_true("advice keeps the item blocked", contains(file(cfg, "records/items/W-0001.txt"), "state: blocked\n")),
+   t.is_true("a retry clears old advice", not contains(file(cfg, "records/items/W-0002.txt"), "advice"))]
+freshroot(cfg:Cfg) =
+  a = sh(["rm", "-rf", "--", cfg.root]);
+  b = sh(["cp", "-r", "--", cfg.src, cfg.root]);
+  d = sh(["find", cfg.root ++ "/records", "-name", "[OWCS]-*.txt", "-delete"]);
+  >File[cfg.root ++ "/records/history.txt"] "";
+  need a.exit == 0 and b.exit == 0 and d.exit == 0 !Io;
+  cfg
+
 # W-0773: a recurring item whose worker sessions keep ending without measurable progress is exempt
 # from the no-progress block (the 12-23 decision: never leave the upkeep dark for hours), so it
 # probes at most once per hour instead of being relaunched into the same failure every pass (the
@@ -692,6 +737,6 @@ main =
   ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
   cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
   need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
 
 

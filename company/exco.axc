@@ -473,6 +473,7 @@ line(st:St, i:Seq[c.Field]) : Seq[N] =
   id ++ [32] ++ istate(st, i) ++ tb(" (cost ") ++ c.num(costof(i)) ++ tb(") ") ++ c.get(i, "title") ++
   [x | k <- activeon(st, id), x <- tb("\n    active: ") ++ c.get(k, "id") ++ [32] ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(", approach: ") ++ c.get(k, "approach")] ++
   [x | r <- c.getall(i, "blocked_reason"), x <- tb("\n    blocked: ") ++ r] ++
+  [x | c.get(i, "state") == tb("blocked"), a <- c.getall(i, "advice"), x <- tb("\n    advice (") ++ c.get(i, "advice_by") ++ tb("): ") ++ a] ++
   [x | m <- c.getall(i, "precondition_met"), x <- tb("\n    precondition met: ") ++ m] ++
   [x | istate(st, i) == tb("precondition"), x <- tb("\n    precondition: the intent states a precondition; name what satisfies it with `exco depend ") ++ id ++ tb(" --on=W-...`, record the check that it holds with `exco precondition ") ++ id ++ tb(" --met=...`, or block it with `exco block C-... --reason=...`")] ++
   [x | d <- c.getall(i, "depends"), not isvid(st, d), x <- tb("\n    waits for: ") ++ d] ++
@@ -726,10 +727,68 @@ cmd_unblock(cfg:Cfg) =
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("unblock an existing work item, with --by=")]) | false ->
   (i = load(cfg, id);
    c.get(i, "state") != tb("blocked") ? true -> refuse([tb("the item is not blocked")]) | false ->
-   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
+   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason"), f.k != tb("advice"), f.k != tb("advice_by"), f.k != tb("advised")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
     record(cfg, tb("unblock"), id, one(cfg, "note"));
     hit = precond(c.get(i, "intent")) ? true -> tb("; the intent states a precondition: record `exco depend ") ++ id ++ tb(" --on=W-...` or `exco precondition ") ++ id ++ tb(" --met=...` before it is offered") | false -> tb("");
     say(id ++ tb(" is open again") ++ hit)))
+
+# advise W-.. --cause= --next= --why= [--first=] [--task= --accept=...]: why a blocked item is stalled and
+# what to do next, in plain words, by any model that looked at its sessions (owner 12-24 11:01: a
+# local AI may advise and add the first small task). The item stays blocked. With --task= the first
+# small step also becomes an item, part of this one, with limits that keep splitting from running
+# away: one unfinished part at a time, never from an item that is itself a part, a check or a review,
+# and a part costs at most half the original, all parts together no more than what is left of it.
+advcauses() = [tb("sessions_died"), tb("too_big"), tb("waits_for_other_work"), tb("needs_access"), tb("technical_problem"), tb("nearly_done"), tb("already_done")]
+advnexts() = [tb("retry"), tb("split"), tb("wait"), tb("ask_owner"), tb("close")]
+linkscope(i:Seq[c.Field]) : B =
+  len([s | s <- c.getall(i, "scope"), startsw(s, tb("verification-for:")) or startsw(s, tb("recovery-for:")) or startsw(s, tb("recovery-part:")) or startsw(s, tb("conflict-of:"))]) > 0
+# What is left of the item's estimate for a new part, after what its sessions spent and its parts' estimates.
+partroom(st:St, i:Seq[c.Field]) : N =
+  id = c.get(i, "id");
+  used = fold(0, [c.digits(c.get(k, "spent")) | k <- st.cons, c.get(k, "item") == id], (a, v) -> a + v) +
+         fold(0, [c.digits(c.get(p, "cost")) | p <- st.items, c.get(p, "part_of") == id, c.get(p, "state") != tb("withdrawn")], (a, v) -> a + v);
+  own = c.digits(c.get(i, "cost"));
+  own > used ? true -> (own - used) as N | false -> 0
+partmin() : N = 5
+least(a:N, b:N) : N = a < b ? true -> a | false -> b
+cmd_advise(cfg:Cfg) =
+  id = id1(cfg);
+  ex = startsw(id, tb("W-")) and exists(cfg, id);
+  i = ex ? true -> load(cfg, id) | false -> [];
+  task = c.oneline(one(cfg, "task"));
+  why = reasons([needby(cfg), chk(ex, "name an existing work item (W-NNNN)"),
+                 chk(not ex or c.get(i, "state") == tb("blocked"), "advice is for a blocked item"),
+                 chk(member(advcauses(), one(cfg, "cause")), "--cause= is sessions_died, too_big, waits_for_other_work, needs_access, technical_problem, nearly_done or already_done"),
+                 chk(member(advnexts(), one(cfg, "next")), "--next= is retry, split, wait, ask_owner or close"),
+                 chk(len(one(cfg, "why")) > 0, "say why it is stalled with --why="),
+                 chk(len(task) < 1 or len(opt(cfg, "accept")) > 0, "a small task needs at least one --accept= condition")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (text = one(cfg, "cause") ++ tb(", ") ++ one(cfg, "next") ++ tb(": ") ++ c.oneline(one(cfg, "why")) ++
+          (len(one(cfg, "first")) > 0 ? true -> tb(" First step: ") ++ c.oneline(one(cfg, "first")) | false -> []);
+   save(cfg, c.setf(c.setf(c.setf(i, "advice", text), "advice_by", cfg.who), "advised", cfg.now));
+   record(cfg, tb("advise"), id, text);
+   say(id ++ tb(" advice saved"));
+   len(task) < 1 ? true -> true | false ->
+   (st = state(cfg);
+   room = partroom(st, i);
+   open = [d | d <- parts(st, id), not isvid(st, d)];
+   o = c.get(i, "objective");
+   no = reasons([chk(one(cfg, "next") == tb("split"), "a small task goes with --next=split"),
+                 chk(len(c.get(i, "part_of")) < 1 and not linkscope(i), "the item is itself a part, a check or a review"),
+                 chk(len(open) < 1, "a part of the item is still unfinished"),
+                 chk(c.get(load(cfg, o), "state") == tb("open"), "the objective is not open"),
+                 chk(room >= partmin(), "nothing is left of the original's estimate")]);
+   len(no) > 0 ? true -> (say(tb("no small task: ") ++ joinw(no)); true) | false ->
+    (lc = learned(st, cfg.now) as N; half = (c.digits(c.get(i, "cost")) + 1) // 2;
+     w = newid(cfg, items());
+     save(cfg, [{k: tb("id"), v: w}, {k: tb("objective"), v: o}, {k: tb("title"), v: task},
+                {k: tb("intent"), v: tb("The first small step of ") ++ id ++ tb(" (") ++ c.get(i, "title") ++ tb("), which is too big for one session. Do only this step; the rest of ") ++ id ++ tb(" stays there. ") ++ c.oneline(one(cfg, "first"))},
+                {k: tb("cost"), v: c.num(least(lc, least(room, half)))}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: cfg.who},
+                {k: tb("priority"), v: tb("20")}, {k: tb("priority_by"), v: cfg.who}, {k: tb("part_of"), v: id}] ++
+               [{k: tb("accept"), v: c.oneline(x)} | x <- opt(cfg, "accept")]);
+     record(cfg, tb("item"), w, o ++ tb(" ") ++ task);
+     say(w ++ tb(" is the first small task of ") ++ id);
+     true)))
 
 # complete C-.. --evidence=N:... (one per acceptance condition) --reflection= [--spent=N] [--artifact=]... [--needs-check]
 cmd_complete(cfg:Cfg) =
@@ -1143,6 +1202,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
      (c.get(i, "pr_state") == tb("merged") ? true -> el("div", "acc", ht("on AXIOM main (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")")) | false ->
        (offmain(st, i) ? true -> el("div", "warn", ht("checked, but not on AXIOM main: ") ++ esc(c.get(i, "pr_state")) ++ (len(c.get(i, "pr")) > 0 ? true -> ht(" (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")") | false -> [])) | false -> [])) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
+     [x | istate(st, i) == tb("blocked"), a <- c.getall(i, "advice"), x <- el("div", "muted", ht("Advice (") ++ esc(c.get(i, "advice_by")) ++ ht("): ") ++ esc(a))] ++
      [x | r <- c.hostenvs(i), s == tb("host_required"), x <- el("div", "warn", ht("host-required: ") ++ esc(r) ++ ht(" awaits the owner or an authorized host operator"))] ++
      [x | r <- c.getall(i, "state_reason"), x <- el("div", "warn", esc(r))] ++
      [x | r <- c.getall(i, "scope"), x <- el("div", "acc", (startsw(r, tb("suggestion:")) ? true -> ht("from suggestion ") ++ esc(slice(r, 11, len(r))) | false -> esc(r)))] ++
@@ -1675,6 +1735,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  costs                         per objective: cost so far and the estimated total\n" ++
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
   "  next [--inputs=DIR]           the launch gate: launch yes|no, the reason, eligible items\n" ++
+  "  advise W- --cause= --next= --why= [--first=] [--task= --accept=]  why a blocked item is stalled; may add its first small task\n" ++
   "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
@@ -1697,7 +1758,7 @@ dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
     | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
-    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "priority" -> cmd_priority(cfg)
+    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "advise" -> cmd_advise(cfg) | "priority" -> cmd_priority(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg) | "move" -> cmd_move(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
