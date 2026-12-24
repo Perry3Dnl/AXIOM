@@ -133,7 +133,7 @@ target(i:Rec) : Seq[N] =
   len(ws) > 0 ? true -> ws[0] | false -> []
 
 # ---- judge: an open suggestion of a worker
-judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. First say what it touches: company for such a change; axiom when it asks for something in the AXIOM language, compiler, checker, library, tests or documentation, or in the program code the company builds; one_task when it is about how one named task or its parts should be done. Decide: accept only when it touches the company itself and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it touches axiom or one_task, however useful (it belongs on the task where it was met), when it needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, which the author can answer."
+judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. First say what it touches: company for such a change; axiom when it asks for something in the AXIOM language, compiler, checker, library, tests or documentation, or in the program code the company builds, and also when it only wants to write down what the AXIOM compiler or tools cannot do, wherever that note would go; one_task when it is about how one named task or its parts should be done. Decide: accept only when it touches the company itself and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it touches axiom or one_task, however useful (it belongs on the task where it was met), when it needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, without questions."
 judgeschema() = object(prop("about", 160) ++ ",\"touches\":{\"enum\":[\"company\",\"axiom\",\"one_task\"]}," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"touches\",\"note\",\"decision\"")
 judge(a:All, s:Rec) : Todo =
   id = c.get(s, "id");
@@ -181,7 +181,9 @@ value(bs:Seq[N], key:Text) : Seq[N] =
   p >= len(bs) ? true -> [] | false ->
   (o = find(bs, tb("\""), p);
    until(s -> s.j >= len(bs) or bs[s.j] == 34, s -> strstep(bs, s), {j: o + 1, out: ([] : Seq[N])}, len(bs) + 1).out)
-plain(bs:Seq[N]) : Seq[N] = c.oneline([(b < 32 ? true -> 32 | false -> b) | b <- bs])
+# One line of text. The model sometimes slips into Chinese for a word; those characters are left out.
+plain(bs:Seq[N]) : Seq[N] = c.oneline([(bs[i] < 32 ? true -> 32 | false -> bs[i]) | i <- 0..len(bs) - 1, not east(at(bs, i)), not (i > 0 and east(at(bs, i - 1))), not (i > 1 and east(at(bs, i - 2)))])
+east(b:N) : B = b >= 227 and b <= 237
 
 # ============================================================== the server
 P = {exit:I, out:Text, err:Text}
