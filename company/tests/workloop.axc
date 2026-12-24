@@ -354,6 +354,7 @@ objscenario(cfg:Cfg) : Seq[t.Check] =
   w1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Big one", "--intent=x", "--accept=y", "--cost=100"]);
   w2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Big two", "--intent=x", "--accept=y", "--cost=100"]);
   w3 = x(cfg, ["item", "--by=claude", "--objective=O-0002", "--title=Small one", "--intent=x", "--accept=y", "--cost=20"]);
+  o3 = x(cfg, ["objective", "--by=owner", "--title=Unplanned", "--outcome=nothing split yet"]);
   g1 = x(cfg, ["next"]);
   pv = x(cfg, ["priority", "W-0001", "--by=owner", "--level=60"]);
   g2 = x(cfg, ["next"]);
@@ -362,7 +363,8 @@ objscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the objective with less work left goes first", contains(g1.out, "eligible: W-0003\neligible: W-0001\neligible: W-0002\n")),
    ok("the owner sets a value", pv, "W-0001 priority 60\n"),
    t.is_true("the owner's 60 stays below the small objective's 50 plus 20", contains(g2.out, "eligible: W-0003\neligible: W-0001\neligible: W-0002\n")),
-   t.is_true("the dashboard explains the boost", contains(db.out, "Priority 70 (50 + 20 because its objective is close to done)"))]
+   t.is_true("the dashboard explains the boost", contains(db.out, "Priority 70 (50 + 20 because its objective is close to done)")),
+   t.is_true("an open objective without build items is flagged", contains(db.out, "No work item left that builds something"))]
 
 # Owner decisions 6 and 7 (2026-12-22): a long session leaves a smaller part; the upkeep task judges
 # suggestions, never from its own model family.
