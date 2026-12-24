@@ -17,7 +17,7 @@ concurrency:
 jobs:
   lavapipe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Software Vulkan (lavapipe) and the SPIR-V validator
@@ -28,7 +28,7 @@ jobs:
         run: timeout 900 python3 -u core/gpu/test_gpu.py
   native-arm64:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Software Vulkan (lavapipe)
