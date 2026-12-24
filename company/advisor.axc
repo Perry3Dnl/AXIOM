@@ -124,8 +124,8 @@ target(i:Rec) : Seq[N] =
   len(ws) > 0 ? true -> ws[0] | false -> []
 
 # ---- judge: an open suggestion of a worker
-judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. Decide: accept when it is such a change and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it is about a gap in the AXIOM language, compiler or library (that belongs on the task where it was met), about one task only, needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, which the author can answer."
-judgeschema() = object(prop("about", 160) ++ "," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"note\",\"decision\"")
+judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. First say what it touches: company for such a change; axiom when it asks for something in the AXIOM language, compiler, checker, library, tests or documentation, or in the program code the company builds; one_task when it is about how one named task or its parts should be done. Decide: accept only when it touches the company itself and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it touches axiom or one_task, however useful (it belongs on the task where it was met), when it needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, which the author can answer."
+judgeschema() = object(prop("about", 160) ++ ",\"touches\":{\"enum\":[\"company\",\"axiom\",\"one_task\"]}," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"touches\",\"note\",\"decision\"")
 judge(a:All, s:Rec) : Todo =
   id = c.get(s, "id");
   before = [x | x <- a.sugs, c.num(c.wnum(c.get(x, "id"))) != c.num(c.wnum(id)), c.get(x, "created") <= c.get(s, "created"), c.get(x, "state") == tb("accepted")];
@@ -246,7 +246,7 @@ answer(cfg:Cfg, t:Todo) : Seq[N] !Io !Deny !Parse !Range !Bound !Oob @Proc @File
   (len(chief) == 0 ? true -> (>Out txt(t.key) ++ ": no answer within the limit\n"; x = (cfg.trial ? true -> >Out "" | false -> save(cfg, t)); t.id ++ tb(": no answer within the limit")) | false ->
    (z = show(cfg, a.s, "saving");
     say = t.kind == "advice" ? true -> v("cause") ++ tb(", ") ++ v("next") ++ tb(": ") ++ chief | false ->
-          (t.kind == "score" ? true -> chief ++ tb(": ") ++ v("reason") | false -> (t.kind == "judge" ? true -> chief ++ tb(": ") ++ v("note") | false -> chief));
+          (t.kind == "score" ? true -> chief ++ tb(": ") ++ v("reason") | false -> (t.kind == "judge" ? true -> settled(v("decision"), v("touches")) ++ tb(" (") ++ v("touches") ++ tb("): ") ++ v("note") | false -> chief));
     x = cfg.trial ? true -> (>Out "== " ++ txt(t.key) ++ " " ++ txt(t.title) ++ "\n   known: " ++ txt(t.known) ++ "\n   model: " ++ txt(say) ++ "\n") | false -> use(cfg, t, a.text);
     e = event(cfg, clock(), t.id ++ tb(" ") ++ tb(t.kind) ++ tb(": ") ++ say);
     t.id ++ tb(": ") ++ say))
@@ -257,8 +257,10 @@ use(cfg:Cfg, t:Todo, a:Seq[N]) =
      tell(cfg, t, [tb("advise"), t.id, tb("--cause=") ++ v("cause"), tb("--next=") ++ v("next"), tb("--why=") ++ v("why")] ++ opt("first", first) ++
        (v("next") == tb("split") and len(first) > 0 and len(done) > 0 ? true -> [tb("--task=") ++ short(first, 110), tb("--accept=") ++ done] | false -> []))) | false ->
   (t.kind == "score" ? true -> tell(cfg, t, [tb("priority"), t.id, tb("--level=") ++ v("value"), tb("--reason=") ++ v("reason")]) | false ->
-  (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(v("decision"))), tb("--note=") ++ v("note")]) | false ->
+  (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(settled(v("decision"), v("touches")))), tb("--note=") ++ v("note")]) | false ->
    deliver(cfg, t, v("text"))))
+# The board is only for the company itself, so nothing else is accepted, whatever the answer says.
+settled(d:Seq[N], touches:Seq[N]) = d == tb("accept") and touches != tb("company") ? true -> tb("reject") | false -> d
 verdict(d:Seq[N]) : Text = d == tb("accept") ? true -> "accepted" | false -> (d == tb("reject") ? true -> "rejected" | false -> (d == tb("duplicate") ? true -> "superseded" | false -> "under_discussion"))
 # The hourly update is a work item: it is started and completed with the text as its evidence.
 deliver(cfg:Cfg, t:Todo, text:Seq[N]) =
