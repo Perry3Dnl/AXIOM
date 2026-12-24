@@ -1030,6 +1030,11 @@ activein(st:St, a:I, b:I) : N =
   len([k | k <- st.cons, len(c.get(k, "started")) >= 16, c.minutes(c.get(k, "started")) <= b, len(c.get(k, "ended")) < 16 or c.minutes(c.get(k, "ended")) > a])
 spentin(st:St, a:I, b:I) : N =
   fold(0, [k | k <- st.cons, len(c.get(k, "ended")) >= 16, c.minutes(c.get(k, "ended")) > a, c.minutes(c.get(k, "ended")) <= b], (s, k) -> s + c.digits(c.get(k, "spent")))
+# Spend that produced nothing (owner 12-24, "we wasted money for doing nothing"): sessions that
+# ended checkpointed or stale without measurable progress.
+wastein(st:St, a:I, b:I) : N =
+  fold(0, [k | k <- st.cons, len(c.get(k, "ended")) >= 16, c.minutes(c.get(k, "ended")) > a, c.minutes(c.get(k, "ended")) <= b,
+              c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale"), c.get(k, "progress") != tb("yes")], (s, k) -> s + c.digits(c.get(k, "spent")))
 bars(vals:Seq[N], what:Text) : Seq[N] =
   m = fold(0, vals, (a, v) -> v > a ? true -> v | false -> a);
   m == 0 ? true -> [] | false ->
@@ -1495,7 +1500,7 @@ cmd_dashboard(cfg:Cfg) =
        topcard("layers", "Active contributions", c.num(len(active(st))), workerlabel(st), bars([activein(st, hourfrom(cfg.now, h), hourfrom(cfg.now, h + 1)) | h <- 0..11], "Active sessions")) ++
        topcard("coins", "Budget remaining (cents)", c.get(st.ctl, "budget_left"), c.num(available(st)) ++ tb(" available · ") ++ c.num(reserved(st)) ++ tb(" reserved"),
                ring(c.digits(c.get(st.ctl, "budget_left")), c.digits(c.get(st.ctl, "budget_left")) + spent(st), "Budget remaining as a share of budget plus spending")) ++
-       topcard("card", "Spent (cents)", c.num(spent(st)), tb("Recorded total"), bars([spentin(st, hourfrom(cfg.now, h), hourfrom(cfg.now, h + 1)) | h <- 0..11], "Cents spent"))) ++
+       topcard("card", "Spent (cents)", c.num(spent(st)), tb("Recorded total · last 24 h: ") ++ c.num(wastein(st, c.minutes(cfg.now) - 1440, c.minutes(cfg.now))) ++ tb(" of ") ++ c.num(spentin(st, c.minutes(cfg.now) - 1440, c.minutes(cfg.now))) ++ tb(" without a result"), bars([spentin(st, hourfrom(cfg.now, h), hourfrom(cfg.now, h + 1)) | h <- 0..11], "Cents spent"))) ++
     ht("<!--owner-message-->") ++
     latestreport(st) ++
     el("section", "panel control-row",
