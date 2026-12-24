@@ -78,12 +78,18 @@ symtok(bs:Seq[U8], j:N) =
 strtok(bs:Seq[U8], j:N) =
   e = strend(bs, j);
   e >= len(bs) ? true -> {k: 9, s: j, e: len(bs), v: 0} | false -> {k: 3, s: j, e: e + 1, v: 0}
+# A character literal 'c' is its code point: an integer token like a number (axcheck checked it).
+chartok(bs:Seq[U8], j:N) =
+  esc = at(bs, j + 1) == 92;
+  e = (esc ? true -> j + 3 | false -> j + 1 + u8len(at(bs, j + 1)));
+  at(bs, e) != 39 or e <= j + 1 ? true -> {k: 9, s: j, e: j + 1, v: 0} | false ->
+  {k: 2, s: j, e: e + 1, v: (esc ? true -> escv(at(bs, j + 2)) | false -> u8cp(bs, j + 1))}
 tok(bs:Seq[U8], j0:N) =
   j = skip(bs, j0); b = at(bs, j);
   j >= len(bs) ? true -> {k: 0, s: j, e: j, v: 0} | false ->
   (isalpha(b) ? true -> {k: 1, s: j, e: namend(bs, j), v: 0} | false ->
    (isdig(b) ? true -> (e = digend(bs, j); {k: 2, s: j, e: e, v: numval(bs, j, e)}) | false ->
-    (b == 34 ? true -> strtok(bs, j) | false -> symtok(bs, j))))
+    (b == 34 ? true -> strtok(bs, j) | false -> (b == 39 ? true -> chartok(bs, j) | false -> symtok(bs, j)))))
 lex(bs:Seq[U8]) =
   ts = grow(ts -> lastt(ts).k == 0, ts -> tok(bs, lastt(ts).e), [{k: 5, s: 0, e: 0, v: 0}], len(bs) + 2);
   slice(ts, 1, len(ts))
