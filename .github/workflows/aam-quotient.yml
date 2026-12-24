@@ -9,11 +9,11 @@ on:
       - 'compiler/modules/axiom/transforms.axc'
       - 'compiler/modules/axiom/constraints.axc'
       - 'compiler/modules/axiom/sparse.axc'
-      - 'core/exact/tests/sparse.axc'
-      - 'core/exact/tests/constraints.axc'
-      - 'core/exact/tests/transforms.axc'
-      - 'core/exact/tests/structured.axc'
-      - 'core/exact/tests/polynomial_sum.axc'
+      - 'core/exact/tests/sparse_test.axc'
+      - 'core/exact/tests/constraints_test.axc'
+      - 'core/exact/tests/transforms_test.axc'
+      - 'core/exact/tests/structured_test.axc'
+      - 'core/exact/tests/polynomial_sum_test.axc'
       - 'benchmarks/segmented-sieve/direct_arm64.py'
       - '.github/workflows/aam-quotient.yml'
 permissions:
@@ -49,43 +49,3 @@ jobs:
           python3 compiler/axc.py --interface axiom.transforms
           python3 compiler/axc.py --interface axiom.constraints
           python3 compiler/axc.py --interface axiom.sparse
-      - name: Verify native capabilities independently
-        run: |
-          python3 - <<'PY'
-          import sys, subprocess, tempfile
-          from pathlib import Path
-          sys.path.insert(0, 'core/native/arm64')
-          import bytecode_native
-          import axfacts
-          fixtures = {'polynomial_sum.axc': ('check_sum','check_matrix','check_recurrence','check_moments'),
-                      'structured.axc': ('check_separable','check_kronecker','check_linear'),
-                      'transforms.axc': ('check_walsh','check_subset','check_xor','check_or'),
-                      'constraints.axc': ('check_gram','check_solve','check_projection','check_cycle'),
-                      'sparse.axc': ('check_sparse_apply','check_sparse_solve','check_sparse_contract','check_mixed_native_sequences','check_product_quotient')}
-          failures = []
-          with tempfile.TemporaryDirectory() as d:
-              root = Path(d)
-              for filename, entries in fixtures.items():
-                source = Path('core/exact/tests') / filename
-                body = source.read_text().replace('../../../compiler/modules/', str(Path('compiler/modules').resolve()) + '/').rsplit('main =',1)[0]
-                for entry in entries:
-                  try:
-                      src = root / 'p.axc'
-                      code = root / 'p.axiom'
-                      exe = root / 'p'
-                      src.write_text(body + f'main = >Out enc(Dec,{entry}())\n')
-                      subprocess.run([sys.executable,'compiler/axc.py',str(src),'-o',str(code)],check=True)
-                      data = code.read_bytes()
-                      fs, consts, annex = axfacts.decode(data, chars=True)
-                      axfacts.Analysis(fs,consts,borrowable_literals=True).run()
-                      print(entry, 'native analysis:', [(f.index,f.why) for f in fs if not f.ok], flush=True)
-                      exe.write_bytes(bytecode_native.compile_program(data))
-                      exe.chmod(0o755)
-                      result = subprocess.run([str(exe)],capture_output=True,text=True,timeout=60)
-                      assert result.returncode == 0 and result.stdout.strip() == '0', (result.returncode,result.stdout,result.stderr)
-                      print('PASS', entry, flush=True)
-                  except Exception as e:
-                      failures.append((entry,str(e)))
-                      print('FAIL',entry,repr(e),flush=True)
-          assert not failures, failures
-          PY

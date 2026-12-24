@@ -1,0 +1,38 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+residue => axiom.residue#5b6e8833071a8142
+# Exact-math checks for the axiom.* modules (EAM), each against an independent reference; run by axiom-test.
+check_chain() =
+  fold(0 as I,-12..12,(f,i)->
+    fold(f,-12..12,(g,j)->(
+      x=residue.residue_encode(i,12);
+      y=residue.residue_encode(j,12);
+      z=residue.residue_encode(7,7);
+      got=residue.residue_decode(residue.residue_sub(residue.residue_add(residue.residue_mul(x,y),z),x));
+      g+(got==i*j+7-i ? true -> 0 | false -> 1))))
+check_wide() =
+  fold(0 as I,-20..20,(f,i)->(
+    x=residue.residue_reserve(residue.residue_encode(i*1000000,20000000),234468656333979648);
+    y=residue.residue_reserve(residue.residue_encode(2000000,2000000),234468656333979648);
+    got=residue.residue_decode(residue.residue_mul(x,y));
+    f+(got==i*2000000000000 ? true -> 0 | false -> 1)))
+check_boundaries() =
+  edge=234468656333979648;
+  a=residue.residue_encode(edge,edge);
+  b=residue.residue_encode(0-edge,edge);
+  residue.residue_decode(a)==edge and residue.residue_decode(b)==0-edge and
+    residue.residue_decode(residue.residue_add(a,residue.residue_reserve(residue.residue_encode(0,0),edge)))==edge ? true -> 0 | false -> 1
+check_over_capacity() =
+  residue.residue_decode(residue.residue_mul(residue.residue_encode(20000,20000),residue.residue_encode(30000,30000)))
+check_mixed_basis() =
+  residue.residue_decode(residue.residue_add(residue.residue_encode(1,1),residue.residue_encode(2,500000000)))
+check_invalid_bound() =
+  residue.residue_decode(residue.residue_encode(2,1))
+
+main =
+  vt.report("residue", [
+    vt.eq_int("check_chain", check_chain(), 0),
+    vt.eq_int("check_wide", check_wide(), 0),
+    vt.eq_int("check_boundaries", check_boundaries(), 0),
+    vt.is_true("check_over_capacity fails", check_over_capacity() ? v -> false | !_ -> true),
+    vt.is_true("check_mixed_basis fails", check_mixed_basis() ? v -> false | !_ -> true),
+    vt.is_true("check_invalid_bound fails", check_invalid_bound() ? v -> false | !_ -> true)])
