@@ -5,6 +5,11 @@ project again". Earlier (2026-12-03): everything native AXIOM, no Python or C co
 toolchain. This file is the inventory and the order of work. Roadmap: bootstrap.003 (checker
 parity) and bootstrap.007 (removal of obsolete bootstrap dependencies), issue #168.
 
+Since 2026-12-24 this is enforced: AGENTS.md rule 0 is a hard rule, and the workflow "EXONOMS only"
+runs `tools/lang/langcheck.axc` on every pull request. It refuses a new file in another language, a
+foreign-language file that grows, and any added `python`/`pip` call; the few files a build or platform
+truly needs are listed with their reason in `tools/lang/allowed.txt`.
+
 Rules for every slice: a Python file is deleted only when AXIOM does its job, with evidence (tests
 run and passing), never by dropping the check it performed. No new Python or other foreign-language implementation code, including temporary stopgaps or inline CI implementation, is permitted. All new implementation and verification code is EXONOMS; any unavoidable new external-language implementation requires explicit owner approval. Existing dependencies remain migration debt until verified replacement. See the binding policy in [README](../README.md) and [AGENTS](../AGENTS.md).
 
