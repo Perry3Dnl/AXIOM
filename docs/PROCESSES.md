@@ -61,7 +61,7 @@ argument that is not UTF-8 gives `!Parse`. Effect `@Env`, the same effect as `of
 
 ## Evidence
 
-`core/native/self/test_axs.py` checks the following:
+`compiler/tests/axs/proc_*_test.axc` check the following (native ARM64; each must be refused for WebAssembly):
 
 - `echo` with arguments
 - `cat` echoing its input

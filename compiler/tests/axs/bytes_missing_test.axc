@@ -1,0 +1,6 @@
+# @Bytes of a missing file is !Io.
+#fresh
+#> a
+#exit 1
+main =
+  >Out "a\n"; >Out enc(Dec, len(@Bytes["nope"]))

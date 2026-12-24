@@ -1,0 +1,7 @@
+# make_dir, remove_file, remove_dir and rename (docs/FILES.md).
+#fresh
+#> u/,y,hi
+#> done
+#absent t
+main =
+  make_dir("t"); make_dir("t/u"); >File["t/x"] "hi"; rename("t/x", "t/y"); >Out fold("", @Dir["t"], (a, n) -> a ++ n ++ ",") ++ @File["t/y"] ++ "\n"; remove_file("t/y"); remove_dir("t/u"); remove_dir("t"); make_dir("t"); remove_dir("t"); >Out "done\n"

@@ -1,0 +1,8 @@
+# rename replaces the target; the old name is gone.
+#fresh
+#> one
+#exit 1
+#absent r1
+#kept r2 111,110,101
+main =
+  >File["r1"] "one"; >File["r2"] "two"; rename("r1", "r2"); >Out @File["r2"] ++ "\n"; >Out @File["r1"]

@@ -1,0 +1,24 @@
+# 21! needs more than 63 bits: exact natively (big integers), beyond the WebAssembly realization for now.
+#> 51090942171709440000
+#wasm-exit 3
+gcd(a:N, b:N) = b ? 0 -> a | m -> gcd(m, a % m)
+fact(n:N) : N = n ? 0 -> 1 | k -> k * fact(k - 1)
+fib(n:N) : N = n < 2 ? true -> n | false -> fib(n - 1) + fib(n - 2)
+sign(x:I) = x < 0 ? true -> 0 - 1 | false -> (x == 0 ? true -> 0 | false -> 1)
+ev(n:N) : B = n ? 0 -> true | k -> od(k - 1)
+od(n:N) : B = n ? 0 -> false | k -> ev(k - 1)
+collatz(n:N, steps:N) : N = n <= 1 or steps == 0 ? true -> 0 | false -> 1 + collatz((n % 2 == 0 ? true -> n // 2 | false -> 3 * n + 1), steps - 1)
+small(x:U8) = x + 1
+lim(x:I) = (need x >= 0 !Range; need x < 100 !Range; x * x)
+depth(n:N) : N = n ? 0 -> 0 | k -> 1 + depth(k - 1)
+blk(a:I) = (b = a * 2; c = (d = b + 1; d * d); c - b)
+P = {x:I, y:I}
+T = {k:N, s:N, name:Text}
+padd(a:P, b:P) = {x: a.x + b.x, y: a.y + b.y}
+oddsq(xs:Seq[I]) = [v * v | v <- xs, v % 2 == 1]
+tri(n:N) = fold(0, 1..n, (a, k) -> a + k)
+lastv(xs:Seq[I]) = need len(xs) >= 1 !Empty; xs[len(xs) - 1]
+mk(i:N) = {k: i, s: i * i, name: "n" ++ enc(Dec, i)}
+cls(t:Text) = t ? "a" -> 1 | "bb" -> 2 | _ -> 3
+main =
+  >Out enc(Dec, fact(21)) ++ "\n"

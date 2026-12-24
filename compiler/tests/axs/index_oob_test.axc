@@ -1,0 +1,5 @@
+# An index outside the sequence is an AXIOM failure (!Oob).
+#> a
+#exit 1
+main =
+  xs = [1, 2]; >Out "a\n"; >Out enc(Dec, xs[7]) ++ "\n"

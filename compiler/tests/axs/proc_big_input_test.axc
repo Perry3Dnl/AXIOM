@@ -1,0 +1,5 @@
+# An input larger than a pipe buffer comes back whole.
+#> 65528true
+#wasm-refused Linux executables only
+main =
+  t = fold("", 1..13, (s, i) -> s ++ s ++ "abcdefgh"); r = run_process("/bin/cat", [], t); >Out enc(Dec, len(r.out)) ++ enc(BoolText, r.out == t) ++ "\n"

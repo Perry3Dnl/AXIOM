@@ -1,0 +1,6 @@
+# @Bytes of a folder is !Io.
+#fresh
+#> a
+#exit 1
+main =
+  make_dir("dirt"); >File["dirt/b"] ""; >File["dirt/a"] ""; >File["dirt/Ab"] ""; >File["dirt/é"] ""; >File["dirt/a b"] ""; >File["dirt/a.txt"] ""; make_dir("dirt/sub"); make_dir("dirt/zz"); make_dir("dirt/A"); >Out "a\n"; >Out enc(Dec, len(@Bytes["dirt"]))

@@ -1,0 +1,6 @@
+# Reading a missing file is an AXIOM failure (!Io).
+#fresh
+#> a
+#exit 1
+main =
+  >Out "a\n"; back = @File["missing.txt"]; >Out back

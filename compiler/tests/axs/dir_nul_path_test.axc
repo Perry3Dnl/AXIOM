@@ -1,0 +1,6 @@
+# Listing through a path with a NUL inside is !Io.
+#fresh
+#> a
+#exit 1
+main =
+  >Out "a\n"; p = dec(Utf8, [100 as U8, 0 as U8]); >Out enc(Dec, len(@Dir[p]))

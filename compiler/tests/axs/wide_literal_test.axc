@@ -1,0 +1,5 @@
+# An integer literal beyond 63 bits: exact natively, refused for the web for now.
+#> 9223372036854775807
+#wasm-refused integer literal beyond 63 bits
+main =
+  >Out enc(Dec, 9223372036854775807) ++ "\n"
