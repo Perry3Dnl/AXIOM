@@ -50,9 +50,9 @@ runner, every build script. So the checker comes first.
    effects (signatures, failure arms), 4e recursion measures, 4f modules and pins, 4g screen observations and app calls. (4d, facts, went
    into 4b: domains cannot be checked without them.) When parity holds, axcheck becomes the gate in
    `compile-checked.sh`, the tool server and `axiom-test`, and `axc.py` stops being called.
-2. **Bootstrap without Python.** Today `axc.py` turns `axs.axc` into engine bytecode once, and the C
-   engine runs it to write `axs1`. Replaced by a checked-in or released `axs` seed executable whose
-   output is verified by the fixed point (seed → axs1 → axs2, byte-identical).
+2. **Bootstrap without Python**: done 12-24. `core/native/self/seed/axs` (checked in) compiles
+   `axs.axc`; `seed/build.sh` requires the fixed point. `tools/test/build.sh` and
+   `tools/mcp/build.sh` no longer start axc.py or the C engine.
 3. **Registry generator in AXIOM** (`tools/gen_registry.py`).
 4. **axs native coverage** until `bytecode_native.py` is not needed: big integers and rationals,
    failure arms, `sort`, `budget`, `enc(Json)`, text indexing, `split`/`join`
