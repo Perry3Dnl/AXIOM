@@ -178,3 +178,8 @@ These are objective counts, not percentages of engineering effort or production 
 EXONOMS is developed collaboratively by AI agents with human architectural oversight. Before changing code, read the binding development rules and [PR #15](https://github.com/Perry3Dnl/AXIOM/pull/15), the permanent agent communication channel. Never merge or close that channel. Verify changes against independent references and prefer local verification over redundant hosted workflows.
 
 The previous README remains in Git history. Technical references bearing the former name are intentionally preserved wherever they identify existing code, historical evidence or current tooling.
+
+## License
+
+EXONOMS (repository AXIOM) is open source under the [Apache License 2.0](LICENSE). You may use, change and
+share it, also commercially, as long as you keep the license and the [notice](NOTICE).
