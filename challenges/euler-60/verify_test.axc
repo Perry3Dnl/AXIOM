@@ -1,0 +1,87 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 60 in AXIOM.
+# The oracle tests primality by trial division over 6k +- 1 (no Miller-Rabin, no powmod) and finds the
+# least sum of k primes below a limit that pair up by listing every pairwise set level by level.
+# Large numbers include strong pseudoprimes to bases 2, 3, 5, 7, Carmichael numbers and semiprimes.
+
+# ----- solver (kept from solver.axc) -----
+e60odd(m:N) : N = m > 0 and even(m) ? true -> e60odd(m // 2) | false -> m
+e60twos(m:N) : N = m > 0 and even(m) ? true -> 1 + e60twos(m // 2) | false -> 0
+e60sq(x:N, n:N, k:I) : B =
+  k <= 0 ? true -> false
+         | false -> (y = x * x % n; y == n - 1 ? true -> true | false -> (y == 1 ? true -> false | false -> e60sq(y, n, k - 1)))
+e60spp(n:N, a:N, d:N, s:N) : B = (x = powmod(a, d, n); x == 1 or x == n - 1 or e60sq(x, n, s - 1))
+e60mr(n:N, d:N, s:N) : B = e60spp(n, 2, d, s) and e60spp(n, 3, d, s) and e60spp(n, 5, d, s) and e60spp(n, 7, d, s) and e60spp(n, 11, d, s)
+e60nodiv(n:N) : B = not even(n) and n % 3 != 0 and n % 5 != 0 and n % 7 != 0 and n % 11 != 0 and n % 13 != 0
+e60prime(n:N) : B =
+  need n < 2152302898747 !Unproven;
+  n < 17 ? true -> n == 2 or n == 3 or n == 5 or n == 7 or n == 11 or n == 13
+         | false -> e60nodiv(n) and (m = n - 1; e60mr(n, e60odd(m), e60twos(m)))
+e60pow10(b:N) : N = b < 10 ? true -> 10 | false -> 10 * e60pow10(b // 10)
+e60cat(a:N, b:N) : N = a * e60pow10(b) + b
+e60pair(p:N, q:N) : B = (p == 3 or q == 3 or p % 3 == q % 3) and e60prime(e60cat(p, q)) and e60prime(e60cat(q, p))
+e60primes(n:N) =
+  t = scatter([1 | i <- 0..n], 2..n, (t, p) -> (t[p] == 1 and p * p <= n) ? true -> p * p..n by p | false -> [], (v, p) -> 0);
+  [p | p <- 2..n - 1, t[p] == 1]
+e60ok(ps:Seq[N], td:B, i:N, j:N) : B = td ? true -> e60tdpair(ps[i], ps[j]) | false -> e60pair(ps[i], ps[j])
+e60dfs(ps:Seq[N], td:B, cs:Seq[N], k:N, s:N, b:N) : N =
+  k == 0 ? true -> (s < b ? true -> s | false -> b)
+         | false -> fold(b, cs, (b2, j) ->
+                      s + ps[j] * k >= b2 ? true -> b2
+                      | false -> e60dfs(ps, td, [x | x <- cs, x > j, s + ps[j] * (k - 1) + ps[x] < b2, e60ok(ps, td, j, x)], k - 1, s + ps[j], b2))
+e60search(k:N, lim:N, td:B) =
+  ps = e60primes(lim);
+  r = e60dfs(ps, td, [i | i <- 0..len(ps) - 1], k, 0, k * lim + 1);
+  need r <= lim !NotFound;
+  r
+e60solve(k:N, lim:N) = e60search(k, lim, false)
+e60tdsolve(k:N, lim:N) = e60search(k, lim, true)
+e60tdprime(n:N) : B =
+  n < 2 ? true -> false
+        | false -> (even(n) ? true -> n == 2
+                            | false -> (d = until(d -> d * d > n or n % d == 0, d -> d + 2, 3, n); d * d > n))
+e60tdpair(p:N, q:N) : B = e60tdprime(e60cat(p, q)) and e60tdprime(e60cat(q, p))
+
+# ----- oracle -----
+o60prime(n:N) : B =
+  n < 4 ? true -> n >= 2 | false ->
+  (even(n) or n % 3 == 0 ? true -> false | false ->
+   (d = until(d -> d * d > n or n % d == 0 or n % (d + 2) == 0, d -> d + 6, 5, n); d * d > n))
+o60cat(a:N, b:N) : N = dec(Dec, enc(Dec, a) ++ enc(Dec, b)) as N
+o60pair(p:N, q:N) : B = o60prime(o60cat(p, q)) and o60prime(o60cat(q, p))
+o60primes(lim:N) : Seq[N] = [p | p <- 2..lim - 1, o60prime(p)]
+lastof(s:Seq[N]) : N = (k = len(s); k >= 1 ? true -> s[k - 1] | false -> 0)
+# Every set of j primes (ascending indices) that pair up, then extend by a larger index.
+o60sets(ps:Seq[N], k:N) : Seq[Seq[N]] =
+  n = len(ps);
+  ok = [[j > i and o60pair(ps[i], ps[j]) | j <- 0..n - 1] | i <- 0..n - 1];
+  fold([[i] | i <- 0..n - 1], 2..k, (ss, u) -> [s ++ [j] | s <- ss, j <- 0..n - 1, j > lastof(s), len([i | i <- s, not ok[i][j]]) == 0])
+o60least(k:N, lim:N) : I =
+  ps = o60primes(lim);
+  sums = [sum([ps[i] | i <- s]) | s <- o60sets(ps, k)];
+  b = fold(0 - 1, sums, (m, x) -> m < 0 or x < m ? true -> x as I | false -> m);
+  b >= 0 and b <= lim ? true -> b | false -> 0 - 1
+
+# ----- cases -----
+prime(n:N) : I = e60prime(n) ? true -> 1 | false -> 0 | !Unproven -> 0 - 1
+oprime(n:N) : I = o60prime(n) ? true -> 1 | false -> 0
+least(k:N, lim:N) : I = e60solve(k, lim) ? v -> v as I | !NotFound -> 0 - 1 | !_ -> 0 - 9
+tdleast(k:N, lim:N) : I = e60tdsolve(k, lim) ? v -> v as I | !NotFound -> 0 - 1
+lcg(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+# 3215031751 = 151 * 751 * 28351 is a strong pseudoprime to bases 2, 3, 5 and 7.
+large() : Seq[N] = [3215031751, 561, 41041, 825265, 321197185, 99991 * 99989, 999983 * 999979, 1000003 * 1000033,
+                    1000000007, 999999937, 2147483647, 1000000000039, 2152302898729, 999999999989] ++
+                   [1000000 + lcg(k) % 2000000000 | k <- 0..59] ++ [1000001 + 2 * (lcg(k + 99) % 900000000) | k <- 0..39]
+pairs() = (ps = o60primes(700); [{p: ps[lcg(k) % len(ps)], q: ps[lcg(k + 500) % len(ps)]} | k <- 0..199] ++
+           [{p: 3, q: 7}, {p: 7, q: 109}, {p: 109, q: 673}, {p: 3, q: 3}, {p: 2, q: 3}, {p: 11, q: 23}])
+cases() = [{k: 2, l: 10}, {k: 2, l: 100}, {k: 3, l: 50}, {k: 3, l: 120}, {k: 3, l: 500}, {k: 4, l: 700}, {k: 4, l: 1000}]
+
+main =
+  vt.report("euler60", [
+    vt.eq_ints("e60prime(n) for n = 0..5000 = trial division", [prime(n) | n <- 0..5000], [oprime(n) | n <- 0..5000]),
+    vt.eq_ints("e60prime on 114 large n (pseudoprimes, Carmichael, semiprimes, primes, random)", [prime(n) | n <- large()], [oprime(n) | n <- large()]),
+    vt.eq_ints("at and past the proof limit 2,152,302,898,747: !Unproven", [prime(2152302898747), prime(2152302898749)], [0 - 1, 0 - 1]),
+    vt.eq_bool("e60pair on 206 prime pairs", [e60pair(t.p, t.q) | t <- pairs()] == [o60pair(t.p, t.q) | t <- pairs()], true),
+    vt.eq_ints("least sums of k pairwise primes below a limit", [least(c.k, c.l) | c <- cases()], [o60least(c.k, c.l) | c <- cases()]),
+    vt.eq_ints("powmod-free search agrees", [tdleast(c.k, c.l) | c <- cases()], [o60least(c.k, c.l) | c <- cases()]),
+    vt.eq_int("statement: 3, 7, 109, 673 give 792", least(4, 1000), 792)])

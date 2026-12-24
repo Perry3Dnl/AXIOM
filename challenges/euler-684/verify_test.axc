@@ -1,0 +1,79 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 684 in AXIOM.
+# The oracle sums the minima by complete groups of nine (54 * 10^j - 9 each) with geometric blocks
+# joined by binary doubling (no powmod, no modular inverse), and Fibonacci numbers by fast doubling.
+# It is itself checked against an exhaustive search for the smallest number of each digit sum and
+# against the minima built digit by digit. Inputs reach 10^1000 (big integers).
+
+# ----- solver (kept from solver.axc) -----
+E684State = {a:N,b:N,ra:N,rb:N,pa:N,pb:N,total:N}
+e684pow10(e:N) =
+  powmod(10,e%1000000006,1000000007)
+e684S(n:N) =
+  q = n//9;
+  r = n%9;
+  ((6+r*(r+3)//2)*e684pow10(q)-n%1000000007-6)%1000000007
+e684step(s:E684State) : E684State =
+  f = (s.a+s.b)%1000000007;
+  rsum = s.ra+s.rb;
+  r = rsum%9;
+  p = (s.pa*s.pb)%1000000007;
+  power = rsum >= 9 ? true -> (10*p)%1000000007 | false -> p;
+  term = ((6+r*(r+3)//2)*power-f-6)%1000000007;
+  {a:s.b,b:f,ra:s.rb,rb:r,pa:s.pb,pb:power,
+   total:(s.total+term)%1000000007}
+e684prefix(last:N) =
+  s0 = {a:0,b:1,ra:0,rb:1,pa:1,pb:1,total:0} : E684State;
+  s = fold(s0,2..last,(state,i) -> e684step(state));
+  s.total
+e684answer() = e684prefix(90)
+
+# ----- oracle -----
+md() = 1000000007
+# {power: 10^q, total: sum of 10^j for j < q}, mod md()
+geo(q:N) =
+  s = until(s -> s.q == 0,
+            s -> (odd = not even(s.q);
+                  {q: s.q // 2, power: (odd ? true -> s.power * s.bp % md() | false -> s.power),
+                   total: (odd ? true -> (s.total + s.power * s.bt) % md() | false -> s.total),
+                   bt: s.bt * (1 + s.bp) % md(), bp: s.bp * s.bp % md()}),
+            {q: q, power: 1, total: 0, bt: 1, bp: 10}, 10000);
+  {power: s.power, total: s.total}
+oracle(n:N) : N =
+  q = n // 9; r = n % 9; g = geo(q);
+  tail = sum([(d + 1) * g.power - 1 | d <- 1..r]);
+  ((54 * g.total - 9 * q + tail) % md()) as N
+fibp(n:N) : {a:N, b:N} =
+  n == 0 ? true -> {a: 0, b: 1} | false ->
+  (h = fibp(n // 2); c = h.a * (2 * h.b - h.a); e = h.a * h.a + h.b * h.b;
+   not even(n) ? true -> {a: e as N, b: (c + e) as N} | false -> {a: c as N, b: e as N})
+fib(n:N) : N = fibp(n).a
+dsum(v:N) : N = sum([c - 48 | c <- enc(Utf8, enc(Dec, v))]) as N
+# The smallest number with each digit sum 1..45, by looking at every number below 100000.
+minima() : Seq[N] = scatter([0 | i <- 0..45], 1..99999, (t, v) -> (s = dsum(v); s <= 45 and t[s] == 0 ? true -> [s] | false -> []), (old, v) -> v)
+running(xs:Seq[N]) : Seq[N] = [x % md() | x <- scan(0, xs, (a, x) -> a + x)]
+built(n:N) : N = (q = n // 9; r = n % 9; dec(Dec, (r > 0 ? true -> enc(Dec, r) | false -> "") ++ join(["9" | i <- 1..q], "")) as N)
+pw(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % pw(2, 64)
+larges() : Seq[N] = [9 * q + r | q <- [10, 111, 1000000006, 1000000007, pw(10, 12), 320007466041201791], r <- 0..8] ++
+                    [lcg(k + 684) % 2880067194370816121 | k <- 0..39]
+exps() : Seq[N] = [0, 1, 2, 3, 63, 64, 1000000006, 1000000007, 320007466041201791, (pw(2, 64) - 1) as N, pw(2, 64), pw(2, 128) + 1, pw(10, 200), pw(10, 1000) + 17]
+huge() : Seq[N] = [pw(2, 64), pw(2, 128) + 9, pw(10, 200), pw(10, 1000) + 8]
+prefixes(m:N) : Seq[N] = [x % md() | x <- scan(0, 2..m, (a, i) -> a + oracle(fib(i)))]
+
+main =
+  ms = minima();
+  ps = prefixes(1000);
+  vt.report("euler684", [
+    vt.eq_ints("oracle against the exhaustive minima, n 1..45", [oracle(n) | n <- 1..45], slice(running(slice(ms, 1, 46)), 1, 46)),
+    vt.eq_ints("oracle against minima built digit by digit, n 1..400", [oracle(n) | n <- 1..400], slice(running([built(n) | n <- 1..400]), 1, 401)),
+    vt.eq_int("official example S(20) = 1074", oracle(20), 1074),
+    vt.eq_int("fast doubling gives F(90) = 2880067194370816120", fib(90), 2880067194370816120),
+    vt.eq_ints("e684S(n), n 0..100", [e684S(n) | n <- 0..100], [oracle(n) | n <- 0..100]),
+    vt.eq_ints("e684S on 94 large n", [e684S(n) | n <- larges()], [oracle(n) | n <- larges()]),
+    vt.eq_ints("e684pow10 up to 10^1000 + 17", [e684pow10(e) | e <- exps()], [geo(e).power | e <- exps()]),
+    vt.eq_ints("e684S up to 10^1000 + 8", [e684S(n) | n <- huge()], [oracle(n) | n <- huge()]),
+    vt.eq_ints("e684S(F(i)), i 2..90", [e684S(fib(i)) | i <- 2..90], [oracle(fib(i)) | i <- 2..90]),
+    vt.eq_ints("e684prefix(i), i 2..90, and the answer", [e684prefix(i) | i <- 2..90] ++ [e684answer()], slice(ps, 1, 90) ++ [ps[89]]),
+    vt.eq_ints("e684prefix at 0, 1, 91, 100, 128, 256, 512, 1000", [e684prefix(i) | i <- [0, 1, 91, 100, 128, 256, 512, 1000]],
+               [0, 0, ps[90], ps[99], ps[127], ps[255], ps[511], ps[999]])])

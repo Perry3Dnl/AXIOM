@@ -1,0 +1,49 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 59 in AXIOM.
+# Synthetic ciphers: English plain text (below) encrypted with known three-letter keys; the solver must
+# recover each key and the plain text's byte sum. Also the parser on layouts and malformed files
+# (failure arms), and the exhaustive 26^3 search e59all against the column-wise key on one cipher.
+
+# ----- solver (kept from solver.axc) -----
+e59trim(t:Text) = dec(Utf8, [b | b <- enc(Utf8, t), b != 9 and b != 10 and b != 13 and b != 32])
+e59bytes(t:Text) = [dec(Dec, s) as U8 | s <- split(e59trim(t), ',')]
+e59good(p:N) = p == 32 or (p >= 65 and p <= 90) or (p >= 97 and p <= 122)
+e59column(cs:Seq[U8], j:N) = [cs[i] | i <- j..len(cs) - 1 by 3]
+e59score(col:Seq[U8], k:N) = len([b | b <- col, e59good(xor(b, k))])
+e59letter(col:Seq[U8]) =
+  best = fold({k: 97, s: 0}, 97..122, (m, k) -> (s = e59score(col, k); s > m.s ? true → {k: k, s: s} | false → m));
+  best.k
+e59key(cs:Seq[U8]) = [e59letter(e59column(cs, j)) | j <- 0..2]
+e59plain(cs:Seq[U8], key:Seq[N]) = need len(key) >= 1 !Empty; [xor(cs[i], key[i % len(key)]) | i <- 0..len(cs) - 1]
+e59solve(cs:Seq[U8]) =
+  key = e59key(cs);
+  {key: dec(Utf8, [k as U8 | k <- key]), sum: sum(e59plain(cs, key))}
+e59file(path:Text) = e59solve(e59bytes(@File[path]))
+e59all(cs:Seq[U8]) =
+  keys = [[a, b, c] | a <- 97..122, b <- 97..122, c <- 97..122];
+  scored = [{key: k, s: len([p | p <- e59plain(cs, k), e59good(p)])} | k <- keys];
+  sort(x -> 0 - x.s, scored)
+
+# ----- synthetic ciphers -----
+english() = "The program reads the cipher file, splits it into three columns and tries every lower case letter as the key of each column. A key is good when the decrypted bytes are mostly letters and spaces, because English text is made of words separated by single spaces. The plain text here is ordinary prose about the method itself, written with capital letters, commas and full stops, so the score has to tolerate some punctuation. Each column is scored on its own, which turns a search over seventeen thousand keys into three searches over twenty six letters. The sum of the decrypted bytes is the answer the problem asks for, and it is computed from the recovered key, not from the original text, so a wrong key gives a wrong sum. Checks that only look at one example can be fooled; this test uses twelve different pieces of text with twelve different keys, and every one must come out exactly right."
+lcg(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+keyof(k:N) : Seq[N] = (a = lcg(k + 59); b = lcg(a); c = lcg(b); [97 + a % 26, 97 + b % 26, 97 + c % 26])
+plainof(k:N) : Seq[U8] = (bs = enc(Utf8, english()); s = (k * 61) % 200; slice(bs, s, s + 600 + k * 20))
+cipherof(k:N) : Seq[U8] = (p = plainof(k); key = keyof(k); [xor(p[i], key[i % 3]) as U8 | i <- 0..len(p) - 1])
+keytext(k:N) : Text = dec(Utf8, [x as U8 | x <- keyof(k)])
+csv(bs:Seq[U8], sep:Text) : Text = join([enc(Dec, b) | b <- bs], sep)
+cr() = dec(Utf8, [(v as U8) | v <- [13]])
+parse(t:Text) : I = len(e59bytes(t)) ? n -> n as I | !Parse -> 0 - 1 | !Range -> 0 - 2 | !_ -> 0 - 9
+file(path:Text) : Text = e59file(path) ? r -> r.key | !Io -> "Io" | !_ -> "other"
+
+main =
+  ks = [k as N | k <- 0..11];
+  base = slice(cipherof(3), 0, 40);
+  vt.report("euler59", [
+    vt.eq_texts("12 synthetic ciphers: key", [e59solve(cipherof(k)).key | k <- ks], [keytext(k) | k <- ks]),
+    vt.eq_ints("12 synthetic ciphers: sum of the plain text", [e59solve(cipherof(k)).sum | k <- ks], [sum([b as N | b <- plainof(k)]) | k <- ks]),
+    vt.is_true("parse layouts: plain, LF, CRLF, spaces, one per line",
+      len([t | t <- [csv(base, ","), csv(base, ",") ++ "\n", csv(base, ",") ++ cr() ++ "\n", csv(base, ", "), csv(base, ",\n") ++ "\n"], e59bytes(t) != base]) == 0),
+    vt.eq_ints("malformed: empty field, 256, letter, sign, empty", [parse("1,,2"), parse("1,256"), parse("1,a"), parse("1,-2"), parse("")], [0 - 1, 0 - 2, 0 - 1, 0 - 2, 0 - 1]),
+    vt.eq_text("missing file is !Io", file("challenges/euler-59/no-such-cipher.txt"), "Io"),
+    vt.eq_text("exhaustive 26^3 search agrees with the column-wise key", dec(Utf8, [x as U8 | x <- e59all(cipherof(5))[0].key]), keytext(5))])

@@ -33,21 +33,19 @@ Append this entry point to execute the answer:
 main = >Out enc(Dec,e684answer())++"\n"
 ```
 
-## Independent verification and execution policy
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-verify.py is TEST CODE ONLY. It:
-- enumerates all positive integers below 100000 to find minima for sums 1..45;
-- constructs decimal minima literally for sums through 400;
-- checks the official S(20)=1074 example;
-- uses a separate binary geometric-block concatenation oracle (no closed-form
-  division), with partial blocks summed term by term;
-- compares native S at small values, every remainder, large/random inputs and
-  all Fibonacci inputs, power boundaries including values beyond 64 bits and 1000-digit inputs, and every prefix
-  from index 2 to 90 (Fibonacci values come from fast doubling in the oracle).
+`axiom-test challenges/euler-684/verify_test.axc` (11 checks):
+- the oracle against an exhaustive search for the smallest number of each digit sum 1..45 (every number
+  below 100,000) and against minima built digit by digit for sums through 400, and the official
+  S(20) = 1074;
+- the oracle joins geometric blocks by binary doubling (no closed-form division, no `powmod`), sums
+  partial blocks term by term, and gets Fibonacci numbers by fast doubling (F(90) checked);
+- native `e684S` at 0..100, every remainder of large and random inputs, inputs up to 10^1000 + 8 and all
+  Fibonacci inputs; `e684pow10` up to 10^1000 + 17; every prefix from 2 to 90, the answer, and prefixes
+  at 0, 1, 91, 100, 128, 256, 512 and 1000.
 
-One path-filtered GitHub Actions job builds the real C engine, compiles AXIOM
-source with axc, and executes the resulting programs. Timeout: five minutes.
-No self-hosted runner, schedule, external service, or secret is used.
-Builds/tests must run on GitHub-hosted runners, not the owner's PC.
-Validation status is reported by the PR's Actions check; derivation alone
-does not count as executed evidence.
+Changing `r*(r+3)` to `r*(r+2)` in `e684S` makes four checks fail. CI runs it on GitHub-hosted ARM64
+runners (workflow challenges.yml). The Python `verify.py` was removed on 12-24 (EXONOMS-only rule);
+`benchmark.py` (a timing comparison with `baseline.c`, workflow e684-performance.yml, manual only)
+remains benchmark debt.

@@ -448,8 +448,9 @@ source(d:N, c, sc, p:N, l:N) =
   lo = add(d - 1, c, sc, p, l);
   issym(c, lo.p, 11822) ? false -> {rng: false, r: lo} | true ->
   (hi = add(d - 1, c, sc, lo.p + 1, lo.l);
-   iskw(c, hi.p, "by") ? true -> {rng: true, r: badr(c, hi, 15)} | false ->
+   iskw(c, hi.p, "by") ? true -> {rng: false, r: rangeseq(d - 1, c, sc, lo)} | false ->
    {rng: true, r: res(hi.p, hi.l, lo.code ++ hi.code)})
+# A range with a step (a..b by k) is built as a sequence first (rangeseq) and looped over as one.
 # Loop over a sequence in slot xs with index slot i, element to slot x; or over a range with the
 # variable in slot x and the bound in slot hi. Labels l (top), l + 1 (next), l + 2 (end).
 seqloop(xs:N, i:N, x:N, l:N, bd) =
@@ -894,6 +895,17 @@ rt_bigop2(op, a, b) =
      | 13 -> rt_bbits(op, na, ma, nb, mb) | 14 -> rt_bbits(op, na, ma, nb, mb) | 15 -> rt_bbits(op, na, ma, nb, mb)
      | _ -> rt_bcond(op - 100, rt_bscmp(na, ma, nb, mb))
 rt_bigop(op, a, b) = op ? 10 -> rt_bnorm(not rt_bneg(a), rt_bmag(a)) | 52 -> rt_bbitlen(a) | _ -> rt_bigop2(op, a, b)
+rt_emod(x, m) = (r = x % m; r < 0 ? true -> r - m | false -> r)
+powmod(b, e, m) =
+  need m != 0 !Div0;
+  s = until(s -> s.e == 0, s -> {b: rt_emod(s.b * s.b, m), e: s.e // 2, r: (s.e % 2 == 1 ? true -> rt_emod(s.r * s.b, m) | false -> s.r)},
+            {b: rt_emod(b, m), e: e, r: rt_emod(1, m)}, 1000000);
+  s.r
+isqrt(n) =
+  n < 2 ? true -> n | false ->
+  (s = until(s -> s.done, s -> (y = (s.x + n // s.x) // 2; y < s.x ? true -> {x: y, done: false} | false -> {x: s.x, done: true}),
+             {x: until(x -> x * x > n, x -> x * 2, 1, 1000000), done: false}, 1000000);
+   s.x)
 "
 rtname(id:I) =
   id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"

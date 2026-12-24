@@ -101,6 +101,7 @@ comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
 | `grow(stop, f, xs0, max)` | build a list where entry i reads earlier entries (dynamic programming) |
 | `scatter`, `amend`, `settle` | in-place tables, union-find, priority queues (manual §11b) |
 | `sort(key, xs)` | stable sort by key |
+| `powmod(b, e, m)`, `isqrt(n)` | exact modular power and integer square root (any size); `a..b by k` steps a range |
 | `split(t, c)`, `join(ts, sep)` | text pieces |
 
 Growing a list inside a `fold` state copies it each step; use `scan`/`grow`/`scatter` instead.
