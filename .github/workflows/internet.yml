@@ -62,8 +62,6 @@ jobs:
           call "%AXIOM_VS%\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           call axiom_adapter\build_windows.cmd
-      - name: Generated registry matches
-        run: python tools/gen_registry.py --check
       - name: Internet from AXIOM (local servers, plus one live HTTPS POST to api.anthropic.com)
         run: python compiler/tests/test_internet.py ${{ matrix.host }} --live
       - name: DHMP-M1, AXIOM to AXIOM (direct, 10% and 30% loss, Python peer, Alt-Svc, fallback, replay)

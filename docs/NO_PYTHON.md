@@ -21,7 +21,7 @@ run and passing), never by dropping the check it performed. No new Python or oth
 |---|---:|---:|---|---|
 | A1 checker and bytecode | 8 | 4,365 | `compiler/axc.py`, `axc_parse`, `axc_modules`, `axc_registry`, `axc_native_objects`, `axc1`, `axrepresentation`, `lincert_verify` | axcheck, the checker written in AXIOM (stage 4) |
 | A2 native code generator | 12 | 8,252 | `compiler/axfacts.py`, `core/native/arm64/bytecode_native.py`, `lowering.py`, `direct.py`, … | axs: missing features (big integers, failure arms, sort, …), facts, register allocation (stages 5, 6) |
-| A3 registry generator | 1 | 289 | `tools/gen_registry.py` | an AXIOM program |
+| A3 registry generator | 0 | 0 | done: `tools/gen_registry.axc` (`sh tools/registry/build.sh`) | done 12-24 |
 | B target emitters | 33 | 8,399 | Android (`core/native/android`), Windows PE, x86-64, GPU SPIR-V (`core/gpu`), UI (`ui/axui`, `ui/renderer`, `ui/tools`) | axs back ends (stage 7) |
 | C test runners | 84 | 13,934 | `compiler/tests/*.py`, `conformance/run_conformance.py`, `core/native/*/test_*.py`, UI and physics tests | AXIOM tests (`axiom.test`, `axiom-test`) |
 | D challenges and benchmarks | 43 | 4,774 | `challenges/*/verify.py`, `oracle.py`, `benchmarks/*` drivers | AXIOM tests with AXIOM-written reference solutions; benchmark drivers in AXIOM (`run_process`) |
@@ -53,7 +53,7 @@ runner, every build script. So the checker comes first.
 2. **Bootstrap without Python.** Today `axc.py` turns `axs.axc` into engine bytecode once, and the C
    engine runs it to write `axs1`. Replaced by a checked-in or released `axs` seed executable whose
    output is verified by the fixed point (seed → axs1 → axs2, byte-identical).
-3. **Registry generator in AXIOM** (`tools/gen_registry.py`).
+3. **Registry generator in AXIOM**: done 12-24 (`tools/gen_registry.axc`, `sh tools/registry/build.sh`; the Python generator is deleted).
 4. **axs native coverage** until `bytecode_native.py` is not needed: big integers and rationals,
    failure arms, `sort`, `budget`, `enc(Json)`, text indexing, `split`/`join`
    (core/native/NATIVE_GAPS.md). Then `bytecode_native.py`, `lowering.py`, `axfacts.py` go.

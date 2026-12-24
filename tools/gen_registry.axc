@@ -1,4 +1,5 @@
-# Native registry generator. Run from the repository root; see registry/GENERATOR.md.
+# Registry generator: registry/registry.json -> engine, compiler and doc tables. Run from the repository
+# root through tools/registry/build.sh ([--check] or --fixtures=registry/fixtures).
 # Use an ordered, positional JSON reader until axs supports dec(Json[T], ...).
 # Offsets are into a UTF-8-validated byte sequence; descent is bounded independently
 # of the number of siblings. Parsing is completed before validation or output.
@@ -136,7 +137,8 @@ valid_op(bs:Seq[N], r:Seq[Item]) =
   (field(r,"fails") == 0 or at(bs,field(r,"fails")) == 116) and
   mark(bs,r,"observes",64) and mark(bs,r,"emits",62) and
   (ev != "verified" or verified(bs,field(r,"verified_by")))
-verified(bs:Seq[N], p:N) =
+verified(bs:Seq[N], p:N) = p > 0 and present(bs,p)
+present(bs:Seq[N], p:N) =
   c = at(bs,p);
   c == 34 ? true -> len(string(bs,p).out) > 0 | false ->
   (c == 91 or c == 123 ? true -> len(items(64,bs,p,c == 123)) > 0 | false ->
@@ -165,20 +167,73 @@ load(bs:Seq[N]) : Registry =
    devices:section(bs,root,"devices",false), services:section(bs,root,"services",false),
    apps:section(bs,root,"app_calls",true), builtins:section(bs,root,"builtins",false),
    forms:section(bs,root,"forms",false), base:integer(bs,field(root,"user_failure_base"))}
-validate(g:Registry) =
+# Validation lists every problem as a reason, worded like the rule it breaks.
+quote(t:Text) = "'" ++ t ++ "'"
+when(c:B, t:Text) : Seq[Text] = c ? true -> [t] | false -> []
+dupcodes(b:Seq[N], rs:Rows, section:Text) : Seq[Text] =
+  cs = [code(b,r) | r <- rs]; ns = [name(b,r) | r <- rs];
+  [section ++ ": duplicate code " ++ num(cs[i]) ++ " (" ++ ns[j] ++ " and " ++ ns[i] ++ ")" | i <- 0..len(rs) - 1, j <- 0..i - 1, cs[i] == cs[j]]
+dupnames(b:Seq[N], rs:Rows, section:Text) : Seq[Text] =
+  ns = [name(b,r) | r <- rs];
+  [section ++ ": duplicate name " ++ quote(ns[i]) ++ " (" ++ ns[j] ++ " and " ++ ns[i] ++ ")" | i <- 0..len(rs) - 1, j <- 0..i - 1, ns[i] == ns[j]]
+statuswhy(b:Seq[N], r:Seq[Item], label:Text) : Seq[Text] =
+  s = status(b,r); known = s == "baseline" or s == "provisional" or s == "reserved";
+  when(not known, label ++ " " ++ name(b,r) ++ ": unknown status " ++ quote(s)) ++
+  when(known and s != "baseline" and field(r,"source") == 0, label ++ " " ++ name(b,r) ++ ": a " ++ s ++ " entry needs a 'source' (PR or owner)")
+opwhy(b:Seq[N], r:Seq[Item]) : Seq[Text] =
+  p = "opcode " ++ name(b,r) ++ ": "; nm = bt(name(b,r)); k = bt(req(b,r,"operands"));
+  ev = get(b,r,"evidence",""); defs = indices(b,r,"defs"); calls = indices(b,r,"calls");
+  badk = [k[i] | i <- 0..len(k) - 1, not inset(k[i],"rcuifjLP"), len([j | j <- 0..i - 1, k[j] == k[i]]) == 0];
+  when(code(b,r) < 1, p ++ "code must be a positive integer") ++
+  when(len([c | c <- nm, upperbyte(c)]) == 0 or len([c | c <- nm, not upperbyte(c) and not digit(c)]) > 0, p ++ "mnemonic must be uppercase letters/digits") ++
+  when(len(badk) > 0, p ++ "unknown operand kinds [" ++ jointext([quote(text([c])) | c <- badk],", ") ++ "]") ++
+  when(len([c | c <- k, c == 102]) > 1 or len([c | c <- k, c == 76 or c == 80]) > 1, p ++ "at most one function and one list operand") ++
+  statuswhy(b,r,"opcode") ++
+  when(not has(["proposed","implemented","tested","verified"],ev), p ++ "evidence must be one of proposed, implemented, tested, verified") ++
+  when(field(r,"defs") == 0 or len([i | i <- defs, not index_ok(k,i,"r")]) > 0, p ++ "'defs' must list register operand positions it writes") ++
+  when(len([i | i <- calls, not index_ok(k,i,"fr") or len([j | j <- defs, i == j]) > 0]) > 0, p ++ "'calls' must name a function or closure-register operand it reads") ++
+  when(field(r,"fails") > 0 and at(b,field(r,"fails")) != 116, p ++ "'fails' is either true or absent") ++
+  when(not mark(b,r,"observes",64), p ++ "observes must be an effect name starting with @") ++
+  when(not mark(b,r,"emits",62), p ++ "emits must be an effect name starting with >") ++
+  when(ev == "verified" and not verified(b,field(r,"verified_by")), p ++ "verified evidence needs 'verified_by'")
+appwhy(b:Seq[N], r:Seq[Item], failures:Seq[Text]) : Seq[Text] =
+  p = "app call " ++ name(b,r) ++ ": "; a = arity(b,r);
+  statuswhy(b,r,"app call") ++
+  when(code(b,r) < 1, p ++ "code must be a positive integer") ++
+  when(field(r,"effects") == 0 or not unique(fx(b,r)), p ++ "needs a unique effects list") ++
+  when(field(r,"fails") == 0 or not unique(failnames(b,r)), p ++ "needs a unique fails list") ++
+  when(a < 0 or a > 8, p ++ "arity must be 0..8") ++
+  when(len([e | e <- fx(b,r), not valid_effect(e)]) > 0, p ++ "effects are written @Name or >Name") ++
+  when(len([f | f <- failnames(b,r), not has(failures,f)]) > 0, p ++ "unknown failure") ++
+  when(get(b,r,"sig","") != name(b,r) ++ "(" ++ jointext(["a" ++ enc(Dec,i) ++ ":I" | i <- 0..a - 1],", ") ++ ") : I", p ++ "signature must match arity and integer domains") ++
+  [p ++ "needs " ++ k ++ " contract" | k <- contracts(), field(r,k) == 0 or len([c | c <- bt(req(b,r,k)), not ws(c)]) == 0]
+fewhy(b:Seq[N], r:Seq[Item], label:Text, failures:Seq[Text]) : Seq[Text] =
+  bad = [f | f <- failnames(b,r), not has(failures,f)];
+  when(field(r,"sig") == 0, label ++ ": needs 'sig'") ++
+  when(len(bad) > 0, label ++ ": unknown failure(s) " ++ jointext(bad,", ")) ++
+  when(len([e | e <- fx(b,r), not valid_effect(e)]) > 0, label ++ ": effects are written @Name or >Name")
+builtinwhy(b:Seq[N], r:Seq[Item], failures:Seq[Text]) : Seq[Text] =
+  n = name(b,r);
+  when(not prefix(get(b,r,"sig",""),n ++ "("), "builtin " ++ n ++ ": needs 'sig' starting with '" ++ n ++ "('") ++
+  fewhy(b,r,"builtins " ++ n,failures)
+namedwhy(b:Seq[N], rs:Rows, section:Text) : Seq[Text] =
+  [x | r <- rs, x <- statuswhy(b,r,section)] ++ dupcodes(b,rs,section) ++ dupnames(b,rs,section)
+validate(g:Registry) : Seq[Text] =
   b = g.bs; ops = g.ops; fs = g.fails; names = [name(b,r) | r <- fs]; fc = [code(b,r) | r <- fs];
-  need len(ops) > 0 and validate_rows(b,ops) and len([r | r <- ops, not valid_op(b,r)]) == 0 !Parse;
-  need len([i | i <- 1..len(ops) - 1, code(b,ops[i - 1]) >= code(b,ops[i])]) == 0 !Parse;
-  need validate_rows(b,fs) and len([c | c <- fc, c < 1 or c >= g.base or c > len(fs)]) == 0 !Parse;
-  need validate_rows(b,g.reps) and validate_rows(b,g.devices) and validate_rows(b,g.services) !Parse;
-  need len([r | r <- active(b,g.services), field(r,"c_name") == 0]) == 0 !Parse;
-  need validate_rows(b,g.apps) and len([r | r <- g.apps, not valid_app(b,r,names)]) == 0 !Parse;
-  need unique([name(b,r) | r <- g.builtins]) !Parse;
-  need len([r | r <- g.builtins, not prefix(sig(b,r),name(b,r) ++ "(") or not valid_fe(b,r,names)]) == 0 !Parse;
-  need len([r | r <- g.forms, not valid_fe(b,r,names) or len(sig(b,r)) < 0]) == 0 !Parse;
-  true
+  when(len(ops) == 0, "opcodes: none listed") ++
+  [x | r <- ops, x <- opwhy(b,r)] ++ dupcodes(b,ops,"opcodes") ++ dupnames(b,ops,"opcodes") ++
+  when(len([i | i <- 1..len(ops) - 1, code(b,ops[i - 1]) >= code(b,ops[i])]) > 0, "opcodes must be listed in code order") ++
+  ["failure " ++ name(b,r) ++ ": code must be in 1.." ++ num(g.base - 1) | r <- fs, code(b,r) < 1 or code(b,r) >= g.base] ++
+  [x | r <- fs, x <- statuswhy(b,r,"failure")] ++ dupcodes(b,fs,"failures") ++ dupnames(b,fs,"failures") ++
+  when(len([c | c <- fc, c < 1 or c > len(fs)]) > 0, "failure codes must be contiguous from 1") ++
+  namedwhy(b,g.reps,"representations") ++ namedwhy(b,g.devices,"devices") ++ namedwhy(b,g.services,"services") ++
+  ["service " ++ name(b,r) ++ ": needs 'c_name' (the AX_SERVICE_* enumerator)" | r <- active(b,g.services), field(r,"c_name") == 0] ++
+  [x | r <- g.apps, x <- appwhy(b,r,names)] ++ dupcodes(b,g.apps,"app_calls") ++ dupnames(b,g.apps,"app_calls") ++
+  dupnames(b,g.builtins,"builtins") ++
+  [x | r <- g.builtins, x <- builtinwhy(b,r,names)] ++
+  [x | r <- g.forms, x <- fewhy(b,r,"forms " ++ req(b,r,"form"),names)]
 # The two quoting conventions and the headers deliberately match the legacy generator.
-header() = "Generated by tools/gen_registry.py from registry/registry.json. Do not edit."
+header() = "Generated by tools/gen_registry.axc from registry/registry.json. Do not edit."
 num(n:I) = enc(Dec,n)
 lines(xs:Seq[Text]) = jointext(xs,"\n")
 hex(n:N) : N = n < 10 ? true -> 48 + n | false -> 87 + n
@@ -293,7 +348,7 @@ mdfe(b:Seq[N], r:Seq[Item]) =
 gen_md(g:Registry, hash:Text) : Text =
   b = g.bs;
   lines(["# AXIOM registry", "", "<!-- " ++ header() ++ " -->", "",
-         "Single source: `registry/registry.json`. Edit it, run `python3 tools/gen_registry.py`, and commit the JSON together with the generated files. A new number is one new line in the JSON; `python3 tools/gen_registry.py --check` (run by `compiler/tests/test_registry.py`) fails on duplicates or drift.", "",
+         "Single source: `registry/registry.json`. Edit it, run `sh tools/registry/build.sh`, and commit the JSON together with the generated files. A new number is one new line in the JSON; `sh tools/registry/build.sh --check` (run by CI) fails on duplicates or drift and names each reason.", "",
          "## Opcodes (format 2)", "", "Evidence is checked against the local suites by `tools/evidence.py` (details in `registry/EVIDENCE.md`).", "",
          "| Code | Mnemonic | Operands | Group | Status | Evidence |", "|---:|---|---|---|---|---|"] ++
         [mdrow([num(code(b,r)),name(b,r),tick(req(b,r,"operands")),req(b,r,"group"),mdstatus(b,r),req(b,r,"evidence")]) | r <- g.ops] ++
@@ -323,11 +378,36 @@ update(check:B, ts:Seq[Target]) =
   check ? true -> (len(changed) > 0 ? true -> (>Out "registry: stale generated files: " ++ paths ++ "\n"; need false !Parse; 0) | false -> 0)
     | false -> (fold(0, changed, (n,t) -> write(n,t));
                 >Out "registry: wrote " ++ (len(changed) > 0 ? true -> paths | false -> "nothing (up to date)") ++ "\n"; 0)
-main =
-  args = program_args(); need args == ([] : Seq[Text]) or args == ["--check"] !Parse;
+say(n:N, line:Text) = (>Out line ++ "\n"; n + 1)
+contains(t:Text, s:Text) =
+  a = bt(t); c = bt(s);
+  len(c) <= len(a) ? true -> len([i | i <- 0..len(a) - len(c), slice(a,i,i + len(c)) == c]) > 0 | false -> false
+suffix(t:Text, end:Text) = (a = bt(t); c = bt(end); len(a) >= len(c) and slice(a,len(a) - len(c),len(a)) == c)
+Fixture = {file:Text, expect:Text, got:Seq[Text]}
+fixture(dir:Text, f:Text) : Fixture =
+  bs = bt(@File[dir ++ "/" ++ f]); root = items(64,bs,space(bs,0),true);
+  {file:f, expect:req(bs,root,"expect"), got:validate(load(bs))}
+passed(x:Fixture) = len([w | w <- x.got, contains(w,x.expect)]) > 0
+report(n:N, x:Fixture) =
+  passed(x) ? true -> say(n,"registry fixture " ++ x.file ++ ": rejected (" ++ x.expect ++ ")")
+    | false -> say(n,"registry fixture " ++ x.file ++ ": FAIL, expected a reason containing " ++ quote(x.expect) ++ ", got: " ++ jointext(x.got,"; "))
+# Each fixture is a small registry with one mistake and an "expect" key: part of the reason it must give.
+fixtures(dir:Text) : N =
+  xs = [fixture(dir,f) | f <- @Dir[dir], suffix(f,".json")];
+  fold(0, xs, (n,x) -> report(n,x));
+  bad = len([x | x <- xs, not passed(x)]);
+  need len(xs) > 0 and bad == 0 !Parse;
+  say(0,"registry: all " ++ num(len(xs)) ++ " invalid fixtures rejected")
+generate(check:B) : N =
   g = load(bt(@File["registry/registry.json"]));
-  need validate(g) !Parse;
-  hash = digest(g);
-  update(len(args) > 0, [{dir:"axiom_adapter", file:"axiom_registry.h", body:gen_c(g)},
-                        {dir:"compiler", file:"axc_registry.py", body:gen_py(g,hash)},
-                        {dir:"registry", file:"REGISTRY.md", body:gen_md(g,hash)}])
+  why = validate(g);
+  len(why) > 0 ? true -> (fold(0, why, (n,w) -> say(n,"registry: " ++ w)); need false !Parse; 0) | false ->
+  (hash = digest(g);
+   update(check, [{dir:"axiom_adapter", file:"axiom_registry.h", body:gen_c(g)},
+                  {dir:"compiler", file:"axc_registry.py", body:gen_py(g,hash)},
+                  {dir:"registry", file:"REGISTRY.md", body:gen_md(g,hash)}]))
+main =
+  args = program_args();
+  fix = len(args) == 1 and prefix(args[0],"--fixtures=");
+  need args == ([] : Seq[Text]) or args == ["--check"] or fix !Parse;
+  fix ? true -> (a = bt(args[0]); fixtures(text(slice(a,11,len(a))))) | false -> generate(len(args) > 0)
