@@ -1,0 +1,13 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# Character literals: a 'c' is one Unicode scalar, compared with text items and matched in patterns.
+kind(c:Ch) = c ? ',' -> "comma" | '\n' -> "newline" | 'ü' -> "u-umlaut" | _ -> "other"
+main =
+  t.report("char", [
+    t.is_true("'x' == 'x'", 'x' == 'x'),
+    t.is_false("'x' == 'y'", 'x' == 'y'),
+    t.is_true("a text item equals its literal", "a,b"[1] == ','),
+    t.is_true("non-ASCII literal", "ü"[0] == 'ü'),
+    t.is_true("four-byte literal", "𝄞"[0] == '𝄞'),
+    t.is_true("escapes", '\n' == "\n"[0] and '\t' == "\t"[0] and '\'' == "'"[0] and '\\' == "\\"[0] and '"' == "\""[0]),
+    t.eq_texts("split on a literal", split("a,b,,c,", ','), ["a", "b", "", "c", ""]),
+    t.eq_texts("patterns", [kind(c) | c <- [',', '\n', 'ü', 'q']], ["comma", "newline", "u-umlaut", "other"])])
