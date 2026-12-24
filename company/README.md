@@ -93,6 +93,15 @@ reopen, withdraw, reply, decide). The page changes nothing itself: on the server
 checks the owner's login and queues each form as exco arguments, and the company manager runs them
 with `--by=owner` (website repository, deploy/company/README.md).
 
+## The public page
+
+`exco public` writes a second, separate page for anyone (exonoms.com/company/public/). It is built
+from a fixed list, never by hiding parts of the owner's page: counts, objectives under the fixed
+names in `pubobjs()`, model families in `pubmodels()`, and the titles of landed changes, which are
+already public pull requests. It has no money or credit figures (owner 12-24), notes, worker names,
+provider states, forms or scripts. A new objective shows only once it is added to `pubobjs()`.
+Code counts as done only once it is on AXIOM main.
+
 ## Identities
 
 On the server the caller never chooses `--by`: the company manager sets it (a model name for
