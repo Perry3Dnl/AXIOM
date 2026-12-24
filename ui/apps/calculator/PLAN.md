@@ -10,6 +10,13 @@ verification method and the route by which the installable APK reaches the owner
 session-sized follow-up tasks are in `ui/apps/calculator/TASKS.md` (verified as W-0283) and are
 summarised at the end; that file is the authoritative source for their acceptance conditions.
 
+This plan is the reconciliation (W-0722) of that verified plan with the earlier plan written for
+W-0280 (C-1218) on a base without this file: every C-1218 decision is carried in below or
+explicitly resolved in section 10, and where the two differ the decisions in `TASKS.md`
+(verified as W-0283) govern. Status: design decision record only; no implementation code here.
+Existing repository paths cited below are checked against this commit; files created by the plan
+are T1-T5 deliverables and do not exist yet.
+
 ## 1. What the application does (features)
 
 The first delivered app is an ordinary four-function phone calculator that is exact by
@@ -24,8 +31,8 @@ In scope for the first delivery:
    `0.3` and `1 / 3` displays its documented exact form (the reduced fraction `1/3`), never a
    rounded binary-float approximation such as `0.30000000000000004`.
 3. **Honest failures instead of wrong answers.** Division by zero, arithmetic overflow beyond
-   the documented 64-bit value limit, malformed input, and a result whose exact text is too wide
-   for the display each produce a named, visible state (`divide by zero`, `overflow`, `invalid
+   the documented integer limit (signed 63-bit `I`, `docs/TESTING.md`), malformed input, and a result
+   whose exact text is too wide for the display each produce a named, visible state (`divide by zero`, `overflow`, `invalid
    expression`, `result too long`). Nothing wraps silently, nothing shows `NaN` or `Infinity`, and
    `C` always returns to the empty entry state.
 4. **Usable touch keypad.** A portrait keypad on the phone screen with digits `0`-`9`, `.`, the
@@ -50,8 +57,8 @@ are UI-independent so a later front end can reuse them.
 ## 2. Why this demonstrates EXONOMS strengths
 
 - **Exact mathematics as the default.** The calculator's value type is a reduced signed
-  rational (or a documented exact integer scaling) held in 64-bit integers with explicit magnitude
-  limits, not a hardware float. Exactness is the product feature, the same idea as
+  rational (or a documented exact integer scaling) held in signed 63-bit AXIOM integers (`I`,
+  `docs/TESTING.md`) with explicit magnitude limits, not a hardware float. Exactness is the product feature, the same idea as
   `core/exact/root2.axc` and `ui/apps/quantum/qsim.axc`.
 - **Checked contracts and named failures.** The engine and parser export complete checked
   signatures (`docs/FUNCTION_CONTRACTS.md`): every input has a declared result or named failure.
@@ -71,16 +78,26 @@ are UI-independent so a later front end can reuse them.
 
 ## 3. Numeric design (engine)
 
-- **Value representation.** A reduced rational: signed numerator `n` and positive denominator `d`,
-  both 64-bit integers, reduced to lowest terms after every operation, with `0` stored as `0/1`.
-  The header of `engine.axc` documents the exact limits chosen by the implementer (a magnitude
-  cap such as 10^12 on `n` and `d` keeps every intermediate product inside 64-bit range).
+- **Value representation.** A reduced rational record `{num: I, den: I}`: signed numerator `num`
+  and positive denominator `den`, both signed 63-bit AXIOM integers (`I`, the scalar width both
+  `core/native/android/direct.py` and `axs` compile; `docs/TESTING.md`), reduced to lowest terms
+  after every operation (`den > 0`, `gcd(|num|, den) = 1`, `0` stored as `0/1`). The header of
+  `engine.axc` documents the exact limits chosen by the implementer (a magnitude cap such as
+  10^12 on `num` and `den` keeps every intermediate product inside the 63-bit range).
+- **`gcd` only on non-negative values.** Euclid built from `/` and `%` on non-negatives: the
+  android-native scalar profile rejects negative division at runtime
+  (`ui/platforms/android-native/README.md`), so signs are reduced to a flag before dividing and
+  restored afterwards. This is a plan-level constraint on the engine, tested.
+- **No global engine state.** Functions take a state record and return a new record; the UI
+  layer keeps the state between frames in native buffer words, as `ui/apps/quantum/quantum.axc`
+  does.
 - **Overflow is pre-checked, not trapped.** Because AXIOM's checked arithmetic faults on overflow,
   every operation bounds its operands before combining them (for example multiply only when
   `|a| <= LIMIT // |b|`, add over a common denominator only when the reduced result is known to
   fit) and otherwise returns the named failure `overflow`. A calculator must never crash or wrap.
 - **Operations.** Construct from integer and decimal text (decimal means `n * 10^-k`, reduced
-  exactly), add, subtract, multiply, divide, negate, compare/equality, and format to display text.
+  exactly: `0.125` is `125/1000` and reduces to `1/8`), add, subtract, multiply, divide, negate,
+  compare/equality, and format to display text.
   Division by an exact zero returns the named failure `zero divisor`.
 - **Formatting rule (documented, exact, no rounding).**
   - an integer result prints without a decimal point (`42`, `-7`);
@@ -91,6 +108,9 @@ are UI-independent so a later front end can reuse them.
   - if the exact text still exceeds the documented width, formatting returns the named failure
     `too long` rather than a rounded number; the screen shows `result too long` and keeps the
     typed expression so the user can edit it.
+  - If a later item adds C-1218's second display form, the decimal expansion is computed by
+    exact integer long division on the canonical rational (multiply the remainder by 10, emit one
+    digit per step); the first delivery prints the forms above (T2).
 - **No floating point** appears anywhere in the engine, parser or UI.
 
 ## 4. Expression design (parser, evaluator, formatter)
@@ -120,7 +140,17 @@ are UI-independent so a later front end can reuse them.
   Drawing and touch use the same native calls as `ui/apps/quantum/quantum.axc` and
   `ui/platforms/android-native/lab.axc`: `ui_init`, `ui_frame`/`native_fill` style drawing and
   `ui_touch` polling, on a 180x320 logical frame with a dark palette following the values used in
-  the quantum app (`axiom.theme` dark palette).
+  the quantum app (`axiom.theme` dark palette). Text uses the glyph mask table and
+  `draw_glyph`/`pen`/`ch` pattern copied in the same shape as `ui/apps/quantum/quantum.axc`
+  (characters that would cross the right edge are skipped, because a fill outside the frame is a
+  fault).
+- **Reference geometry carried from C-1218.** The same 180x320 frame, `--buffer-words 18432` and
+  `--fps-cap 60` as the quantum app; a 5x8 glyph cell plus one pixel of spacing (30 characters
+  per line), display area y = 0..71 and keypad y = 76..319 in 4 columns x 5 rows of 45x48 cells
+  with 41x44 key faces inset by 2 px; the palette is the dark mode of `ui/axui/theme.py`
+  (background, panel, ink, muted, accent, on_accent, danger). T3 keeps one geometry function
+  `key_rect(k)` as the single source of truth for drawing and hit testing and fixes the final
+  coordinates; the layout below governs the keys.
 - **Layout (180x320, portrait).**
   - Top strip: small title `AXIOM Calculator` and state word (`exact`, or the failure name).
   - Expression line: right-aligned entry text, latest typing visible; long expressions scroll or
@@ -176,6 +206,20 @@ Rules the module boundaries enforce:
 - **Package identity.** `nl.perry3d.axiom.calculator`, label `AXIOM Calculator`, APK file
   `axiom-calculator.apk`, manifest written by `direct.py --manifest` (with `--debuggable` for the
   emulator check, as the quantum workflow does).
+- **Engine interface sketch (carried from C-1218; exact names and contracts fixed by T1/T2).**
+  `rat(num, den)` canonicalizes (zero denominator -> `zero divisor`), `gcd(a, b)` runs on
+  non-negatives, `add`/`sub`/`mul`/`div` return `{num, den}` or `overflow`/`zero divisor`,
+  `enter(state, token)`/`del(state)`/`clear(state)`/`evaluate(state)` fold the UI state through
+  the tokenizer/parser, and `format(value)` returns the display text or `too long`. C-1218's
+  `toggle(state)` between fraction and decimal forms is deferred with the second display form
+  (section 10). The engine is independent of `compiler/modules/axiom/fractions.axc`, whose
+  `{num, den}` convention it matches, and stays inside what `direct.py` and `axs` compile.
+- **Two-module layout of C-1218 superseded.** C-1218 put arithmetic, parsing and formatting in
+  one `engine.axc` plus `calculator.axc`; this plan's verified split adds `expr.axc` (T2) so the
+  parser and formatter are independently testable and reusable. C-1218's proposed new Python
+  drivers `check_app.py` and `check_emulator.py` are not added as new foreign-language test code
+  (AGENTS.md rules 0 and 7); verification reuses existing tooling, with a blocker recorded if a
+  tap check cannot be done without new foreign code (T3).
 
 ## 7. How it is verified
 
@@ -320,3 +364,32 @@ record for these items). In summary, every task carries the language rule as its
   9+ ARM64 requirement and the uninstall-old-preview rule; the published checksum is shown to
   match the uploaded APK, and the owner's phone install-and-use check is recorded on O-0006
   before the objective closes.
+
+## 10. Carry-over reconciliation: W-0280 (C-1218)
+
+This plan is the result of carrying the verified W-0280 change (C-1218) onto current main (item
+W-0722). C-1218 was written on a base without `ui/apps/calculator/PLAN.md`, so its addition of
+that path conflicted with this plan; every C-1218 decision is accounted for here:
+
+- Kept: design-record-only plan with new files marked new; exact rational record
+  `{num: I, den: I}` in canonical lowest terms with `0` as `0/1`; signed 63-bit integer width
+  (sections 1-3); `gcd` on non-negatives because android-native rejects negative division at
+  runtime; pre-checked overflow and named failures (C-1218's `div_zero`/`too_large`/
+  `bad_expression` resolve to `zero divisor`/`overflow`/`invalid expression`); exact decimal
+  entry (`0.1` = `1/10`, no floats); the same 4x5 key set (labels resolve to `C` and backspace
+  in section 5, T3); the 180x320 frame, `--buffer-words 18432`, `--fps-cap 60`, 5x8 glyph cell,
+  30 chars per line, `key_rect(k)` as single source of truth and the `ui/axui/theme.py` dark
+  palette (section 5); the engine interface sketch (section 6, exact names fixed by T1/T2); the
+  verification facts (axcheck, engine tests including `0.1+0.2=0.3`, `(1/3)*3=1`, precedence,
+  unary minus, `1/0`, unbalanced parens, trailing operator, boundary product, formatting,
+  boundary check, compile command, emulator taps, package audit, `sha256sum`, no regression on
+  `quantum-app.yml`/`axiom-test.yml`); the `axiom-calculator-preview` prerelease assets and the
+  uninstall-old-preview rule (section 8, T4/T5); the open questions (none blocking; persistence,
+  `sqrt`/functions, landscape/larger text deferred, sections 1 and 9).
+- Deferred: the two-form display with exact long-division decimal expansion (12 digits then
+  `...`) and its `toggle(state)`; the history tape of the last 3 evaluations. T2 keeps the
+  section 3 formatting rule for the first delivery.
+- Superseded: the two-file layout (one `engine.axc` plus `calculator.axc`) by this plan's
+  verified three-module split adding `expr.axc` (T2); the new Python drivers `check_app.py` and
+  `check_emulator.py` by AGENTS.md rules 0 and 7 (reuse existing tooling, record a blocker if a
+  tap check cannot be done without new foreign code).
