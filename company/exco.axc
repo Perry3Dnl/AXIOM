@@ -82,7 +82,10 @@ kindof(id:Seq[N]) : Kind =
   startsw(id, tb("O-")) ? true -> objectives() | false -> (startsw(id, tb("W-")) ? true -> items() | false ->
   (startsw(id, tb("C-")) ? true -> contribs() | false ->
   (startsw(id, tb("F-")) ? true -> files() | false -> suggestions())))
-recfiles(cfg:Cfg, k:Kind) : Seq[Text] = [n | n <- @Dir[path(cfg, k.dir)], startsw(tb(n), tb(k.prefix ++ "-")), endsw(tb(n), tb(".txt"))]
+# A record folder that is not there yet lists nothing (12-25: records/files is empty, git keeps no
+# empty folder, so it was missing and every dashboard render failed with !Io at its very end).
+dirnames(p:Text) : Seq[Text] = @Dir[p] ? !Io -> ([] : Seq[Text]) | ns -> ns
+recfiles(cfg:Cfg, k:Kind) : Seq[Text] = [n | n <- dirnames(path(cfg, k.dir)), startsw(tb(n), tb(k.prefix ++ "-")), endsw(tb(n), tb(".txt"))]
 recpath(cfg:Cfg, k:Kind, id:Seq[N]) : Text = path(cfg, k.dir ++ "/" ++ txt(id) ++ ".txt")
 exists(cfg:Cfg, id:Seq[N]) : B =
   c.okid(id) and (startsw(id, tb("O-")) or startsw(id, tb("W-")) or startsw(id, tb("C-")) or startsw(id, tb("S-")) or
