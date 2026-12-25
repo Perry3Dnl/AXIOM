@@ -1,10 +1,13 @@
-gfx => axiom.game.render#a4f8f0ad3ff59457 @AppState >AppState >Frame
+gfx => axiom.game.render#9f6dfefbfc41ba27 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
-cabin => procrastinate.cabin#23f5e1f0c88db9b9
+ph => axiom.game.physics#adb7f222d17af374
+cabin => procrastinate.cabin#293ea7068d6ca637
+town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
+droid => axiom.game.android#54497fc8d712b96f @AppState @Clock >AppState >Platform
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -103,11 +106,15 @@ do(what:I, b:I) =
     5 -> (st(9) == 0 ? true -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(9, 1); say(8))) | false -> say(0)) |
     6 -> (st(9) == 1 and st(10) == 0 ? true -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(9, 2); d = put(10, 1); say(4)))
            | false -> say(0)) |
-    7 -> sleep() |
+    7 -> sleep_in(0) |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
-    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() |
+    16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() | 19 -> lamp() |
+    20 -> sleep_in(b + 1) | 21 -> take_plank(b) | 22 -> mend() |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
+# The oil lamp on the table: a minute to light it or blow it out. Lit, it lights the room at night
+# (in place of the window's light, see window_now) and casts shadows as the stove does.
+lamp() = fits(1) ? false -> say(5) | true -> (a = spend(1); b = put(96, 1 - st(96)); native_set(6, 1))
 # Sweeping the leaves that blew in: 10 minutes, whatever lies there.
 sweep() = st(90) < 1 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (a = spend(10); c = put(90, 0); say(18)))
 # ------------------------------------------------------------------------------ the garden
@@ -176,10 +183,11 @@ clear_crown() =
 # At the chopping block: put down what you carry (2 minutes), or split what lies on it (5 minutes):
 # a round into two halves, a half into two quarters.
 at_block() =
-  st(64) > 0 ? true -> (st(65) > 0 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
+  st(64) > 0 ? true -> (st(65) > 0 or st(64) == 3 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
       a = spend(2); c = put(65, st(64)); d = put(64, 0); g = start(3, 0); native_set(6, 1)))) | false -> (
     st(65) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (
       a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2);
+      h = throw_pieces(st(65));
       g = start(4, st(65) + 16 * (st(65) == 1 ? true -> st(66) | false -> st(67))); d = put(65, 0); say(11)))
     | false -> say(12))
 take_half() =
@@ -188,26 +196,47 @@ take_half() =
 take_quarters() =
   n = m.imin(st(67), 3 - st(5));
   st(64) > 0 or n < 1 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(5, st(5) + n); d = put(67, st(67) - n); say(8)))
-# Going to bed ends the day. No dinner, or no fire in winter, and the night is the last one.
-sleep() =
+# Going to bed ends the day: the cabin's bed (where 0) or a bed in the town (where 1.. the house +
+# 1). No dinner, or no fire in the cabin in winter, and the night is the last one (the town's beds
+# keep their thick quilts: a night there is warm enough). You wake where you slept, and the day's
+# note lies nearby.
+sleep_in(where:I) =
   day = st(0);
   st(10) == 0 ? true -> (a = put(17, 1); b = put(11, 3); native_set(6, 1)) | false -> (
-    winter(day) and st(7) == 0 ? true -> (a = put(17, 2); b = put(11, 3); native_set(6, 1)) | false -> (
+    where == 0 and winter(day) and st(7) == 0 ? true -> (a = put(17, 2); b = put(11, 3); native_set(6, 1)) | false -> (
       late = shelved() < 3 ? true -> 1 | false -> 0;
       a = put(0, day + 1); b = put(1, 0); c = put(7, 0); d = put(6, 0); e = put(10, 0);
       f = put(9, st(9) == 2 ? true -> 0 | false -> st(9));
       g = put(22, st(22) + late);
       # in fall the wind blows leaves in under the door each night (up to three nights' worth)
       h = put(90, season(day + 1) == 2 ? true -> m.imin(st(90) + 1, 3) | false -> st(90));
-      i = native_set(0, cabin.start().x); j = native_set(1, cabin.start().z);
-      k = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); l = native_set(3, 3940);
+      p = put(100, where);
+      w = wake_at(); nb = note_now();
+      i = native_set(0, w.x); j = native_set(1, w.z);
+      k = native_set(2, m.angle_of(nb.x - w.x, nb.z - w.z)); l = native_set(3, 3940);
       n = put(11, 2); o = put(12, native_us() // 1000);
       say(7)))
-
+# Where you wake, and where the note lies: in the cabin, or in the town's house you slept in
+# (state word 100).
+wake_at() = st(100) == 0 ? true -> cabin.start() | false -> town.wake_in(st(100) - 1)
+note_now() = st(100) == 0 ? true -> cabin.note_box() | false -> town.note_in(st(100) - 1)
+# ------------------------------------------------------------------------------ the bridge
+# Five planks of the bridge over the river are gone. Spare planks lie in a stack on each bank
+# (five in each): take one (2 minutes, both arms), lay it in the gap (10 minutes). With all five
+# back the bridge can be crossed; until then only the winter's ice takes you over. State: 97 planks
+# laid, 98 and 99 taken from the north and the south stack; 64 = 3 while carrying a plank.
+stack_left(k:I) = 5 - st(98 + k)
+take_plank(k:I) =
+  arms_full() ? true -> say(1) | false -> (stack_left(k) < 1 ? true -> say(6) | false -> (fits(2) ? false -> say(5) | true -> (
+    a = spend(2); c = put(98 + k, st(98 + k) + 1); d = put(64, 3); say(8))))
+mend() =
+  st(64) != 3 ? true -> say(12) | false -> (st(97) >= town.gap_planks() ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (
+    a = spend(10); c = put(64, 0); d = put(97, st(97) + 1); say(8))))
 # ------------------------------------------------------------------------------ what is in front of you
 # The thing nearest along the line of sight, within reach and within its radius of that line.
 spots_now() =
-  cabin.spots() ++
+  [s | s <- cabin.spots(), s.what != 1 or st(100) == 0] ++ town.spots(st(97)) ++
+  (st(100) > 0 ? true -> [(b = note_now(); {what: 1, x: b.x, y: b.y, z: b.z, r: 240})] | false -> []) ++
   [{what: 8 + 0 * i, x: b.x, y: b.y, z: b.z, r: 260} | i <- 0..2, book_loc(i) == 0, b <- [cabin.book_start(book_place(i))]] ++
   (st(9) == 0 ? true -> [{what: 5, x: cabin.tin_box().x, y: cabin.tin_box().y, z: cabin.tin_box().z, r: 220}] | false -> []) ++
   [{what: 9, x: t.x, y: 1300, z: t.z, r: 600} | k <- 0..len(cabin.trees()) - 1, t <- [cabin.trees()[k as N]], not felled(k)] ++
@@ -221,11 +250,12 @@ spots_now() =
                               mid <- [(sec_lo(i) + sec_hi(i)) // 2]] | false -> []))
    | false -> []) ++
   [(b = cabin.block(); {what: 12, x: b.x, y: b.y, z: b.z, r: 420})] ++
+  [(p = cabin.lamp_at(); {what: 19, x: p.x, y: p.y + 150, z: p.z, r: 170})] ++
   [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
   (st(90) > 0 ? true -> [{what: 18, x: 0 - 1600, y: 200, z: 0 - 1400, r: 700}] | false -> []) ++
   [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
-  (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
-  (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
+  (st(66) > 0 ? true -> [(b = pile_spot(1); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
+  (st(67) > 0 ? true -> [(b = pile_spot(2); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
 tree_at(x:I, z:I) = fold(0, 0..len(cabin.trees()) - 1, (a, k) -> (t = cabin.trees()[k as N]; t.x == x and t.z == z ? true -> k | false -> a))
 book_at(x:I, z:I) = fold(0, 0..2, (a, i) -> (b = cabin.book_start(book_place(i)); book_loc(i) == 0 and b.x == x and b.z == z ? true -> i | false -> a))
 aim_g(px:I, pz:I, yaw:I, pitch:I) =
@@ -239,7 +269,9 @@ aim_g(px:I, pz:I, yaw:I, pitch:I) =
     along > 0 and along < cabin.reach() and perp2 <= s.r * s.r and along + 2 * s.r < b.along ? true -> {what: s.what, along: along + 2 * s.r, x: s.x, z: s.z} | false -> b));
   a = put(23, best.what);
   put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> (best.what == 9 ? true -> tree_at(best.x, best.z) | false -> (
-    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> 0))))
+    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> (
+    best.what == 20 ? true -> bed_of(best.x, best.z) | false -> (best.what == 21 ? true -> (best.x == town.stack_at(0).x ? true -> 0 | false -> 1) | false -> 0))))))
+bed_of(x:I, z:I) = fold(0, 0..len(town.houses()) - 1, (a, i) -> (b = town.bed_at(i); b.x == x and b.z == z ? true -> i | false -> a))
 # The section whose middle is at x, z.
 section_at(x:I, z:I) =
   ax = trunk_axis();
@@ -247,7 +279,11 @@ section_at(x:I, z:I) =
     ax[0] + ax[3] * mid // 1024 == x and ax[2] + ax[5] * mid // 1024 == z ? true -> i | false -> q))
 
 # ------------------------------------------------------------------------------ moving
-free(x:I, z:I) = cabin.walkable(x, z)
+# The clearing, or the path and the valley beyond it (the river crossed on the mended bridge or the
+# winter ice).
+free(x:I, z:I) = cabin.walkable(x, z) or (z < 0 - 14000 and town.walkable(x, z, st(97), winter(st(0))))
+sheltered() = town.in_house(native_get(0), native_get(1))
+in_valley(z:I) = z < town.zone_z()
 walk(fwd:I, side:I, dt:I) =
   x = native_get(0); z = native_get(1); yaw = native_get(2);
   sp = 1500 * dt // 1000;
@@ -306,17 +342,44 @@ sun_now() =
   dawn = m.clamp((cm - hs[0] + 40) * 1024 // 80, 0, 1024); dusk = m.clamp((hs[1] + 40 - cm) * 1024 // 80, 0, 1024);
   {x: m.sin(az) * ce // 16384 // 16, y: m.sin(el) // 16, z: m.cos(az) * ce // 16384 // 16,
    up: f > 0 and f < 2048, day: dawn * dusk // 1024}
+# The moon: up from sunset, across the south, with a phase that waxes and wanes over a season's
+# 4 days (full on the third night); it lights the night and casts its own shadows through the same
+# map as the sun (as crosshatch, like every shadow), weaker and only on a clear night.
+moon_now() =
+  hs = sun_hours(season(st(0)));
+  cm = clock();
+  f = m.clamp((cm - hs[1]) * 2048 // 600, 0, 2048);
+  el = m.sin(m.clamp(f + 300, 0, 2048)) * 700 // 16384;
+  az = 1024 + m.clamp(f + 300, 0, 2048);
+  ce = m.cos(el);
+  phase = (st(0) - 1) % 4 ? 0 -> 90 | 1 -> 180 | 2 -> 256 | _ -> 160;
+  {x: m.sin(az) * ce // 16384 // 16, y: m.sin(el) // 16, z: m.cos(az) * ce // 16384 // 16, light: phase}
 lighting() =
   w = words.weather(card(st(0)));
-  sn = sun_now();
+  sn = sun_now(); mn = moon_now();
   sun = sn.up ? true -> w.sun * m.clamp(sn.y * 3, 0, 1024) // 1024 * (winter(st(0)) ? true -> 3 | false -> 4) // 4 | false -> 0;
+  # (by night the moon takes the sun's place: its light grows as the dusk goes, clouds hide it)
+  night = 1024 - sn.day;
+  moon = sn.up ? true -> 0 | false -> mn.light * w.sun // 700 * night // 1024 * m.clamp(mn.y * 4, 0, 1024) // 1024;
+  lx = sn.up ? true -> sn.x | false -> mn.x; ly = sn.up ? true -> sn.y | false -> mn.y; lz = sn.up ? true -> sn.z | false -> mn.z;
   sl = cabin.stove_light();
-  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: sn.x, sy: sn.y, sz: sn.z, sun: sun, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
-   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80}
+  {ambient: 140 + (w.ambient + 280 - 140) * sn.day // 1024, sx: lx, sy: ly, sz: lz, sun: sun + moon // 2, px: sl.x, py: sl.y, pz: sl.z, pw: st(7) * 700, snow: winter(st(0)) ? true -> snow_depth() - 30 | false -> 0 - 1000000,
+   leaves: season(st(0)) == 2 ? true -> 140 + 30 * ((st(0) - 1) % 4) | false -> 0, leaves_in: st(90) * 80,
+   # (debug colour view in bit 0, state slot 26; god rays in bit 1) and the pond: its middle, the
+   # bed's radius, the water's (none under winter's ice), 1.1 m deep in the middle when full
+   fx: native_get(26) % 2 + 2, pond_x: cabin.pond_at().x, pond_z: cabin.pond_at().z, pond_bed: 1700,
+   pond_r: winter(st(0)) ? true -> 0 | false -> pond_r(), pond_deep: 1100, pond_y: 0 - 17,
+   # the weather in the air: the card's rain (snow in winter: calm snow, a blizzard), wind that
+   # moves the crowns (a breeze or more), fog
+   # (none falls inside the town's houses)
+   rain: winter(st(0)) or sheltered() ? true -> 0 | false -> w.rain, snowfall: sheltered() ? true -> 0 | false -> (card(st(0)) ? 12 -> 150 | 13 -> 256 | _ -> 0),
+   wind: w.wind >= 70 ? true -> w.wind | false -> 0, fog: card(st(0)) ? 3 -> 110 | 10 -> 230 | 13 -> 150 | _ -> 0}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
+# With the lamp lit the room's second light is the lamp's (by night the window gives nothing).
 window_now() =
-  sn = sun_now(); lt = lighting(); wl = cabin.window_light();
-  {x: wl.x, y: wl.y, z: wl.z, r: sn.day * 420 // 1024 + lt.sun * m.clamp(0 - sn.z, 0, 1024) // 1024 * 3 // 2}
+  sn = sun_now(); lt = lighting(); wl = cabin.window_light(); lp = cabin.lamp_light();
+  st(96) == 1 ? true -> {x: lp.x, y: lp.y, z: lp.z, r: 1500} | false ->
+  {x: wl.x, y: wl.y, z: wl.z, r: sn.day * 420 // 1024 + (sn.up ? true -> lt.sun | false -> 0) * m.clamp(0 - sn.z, 0, 1024) // 1024 * 3 // 2}
 # The sky: pale by day, near black at night.
 sky() =
   d = sun_now().day;
@@ -351,7 +414,7 @@ held_logs(x:I, z:I, yaw:I) =
 held_piece(x:I, z:I, yaw:I) =
   p = st(64);
   n = p > 0 ? true -> 1 | false -> 0;
-  [held_box(x, z, yaw, p) | i <- 0..n - 1]
+  [p == 3 ? true -> (si = m.sin(yaw); co = m.cos(yaw); town.carried(x + si * 420 // 16384, cabin.eye() - 1000, z + co * 420 // 16384, yaw)) | false -> held_box(x, z, yaw, p) | i <- 0..n - 1]
 held_box(x:I, z:I, yaw:I, p:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
   {x: x + si * 420 // 16384, y: ey - 980, z: z + co * 420 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p}
@@ -360,14 +423,102 @@ woodlot() =
   ts = cabin.trees();
   [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.tree(t))] ++
   (st(65) > 0 and not moving(3) ? true -> [cabin.on_block(st(65))] | false -> []) ++
-  [cabin.half_at(k) | k <- 0..m.imin(st(66) - flying(1), 8) - 1] ++ [cabin.quarter_at(k) | k <- 0..m.imin(st(67) - flying(2), 16) - 1]
+  [piece_at(1, k) | k <- 0..m.imin(st(66) - flying(1), 8) - 1] ++ [piece_at(2, k) | k <- 0..m.imin(st(67) - flying(2), 16) - 1]
+# ------------------------------------------------------------------------------ split pieces
+# A split throws its two pieces off the block, and the physics module (axiom.game.physics) works
+# out how they fly, tumble and come to rest: on the ground, against the block, on the pieces that
+# lie there already. Words: 359 how long the last split's flight lasts (ms); 360.. where each
+# half lies (2 words each, the first 8), 376.. each quarter (the first 16); 408.. and 460.. the two
+# flying pieces every 60 ms of their flight (26 poses each). A pose is two words: the place
+# (x + 50000) + 100000 * (z + 50000) + 10^10 * (y + 50000) in mm, and the turn yaw + 4096 * tilt +
+# 16777216 * roll. A word 0 is no pose (the old tidy rows of half_at and quarter_at then).
+pose_a(x:I, y:I, z:I) = (x + 50000) + 100000 * (z + 50000) + 10000000000 * (y + 50000)
+# The piece (1 a half, 2 a quarter) in a pose.
+piece_box(pc:I, wa:I, wb:I) =
+  {x: wa % 100000 - 50000, y: wa // 10000000000 - 50000, z: wa // 100000 % 100000 - 50000, hx: 200, hy: 170, hz: 170, yaw: wb % 4096,
+   mat: 16, ink: pc == 1 ? true -> 8 | false -> 6, round: (pc == 1 ? true -> 10 | false -> 11) + 2048 * (wb // 4096 % 4096) + 8388608 * (wb // 16777216 % 4096)}
+rest_word(pc:I, k:I) = (pc == 1 ? true -> 360 | false -> 376) + 2 * k
+piece_at(pc:I, k:I) =
+  w = rest_word(pc, k);
+  st(w) == 0 ? true -> (pc == 1 ? true -> cabin.half_at(k) | false -> cabin.quarter_at(k)) | false -> piece_box(pc, st(w), st(w + 1))
+# The piece's centre of mass from its box's centre (its axis), in its own frame (1/100 mm), and
+# its hull: three cross sections (both ends and the middle) of its curved side and flat faces.
+com(pc:I) = pc == 1 ? true -> [0, 7200, 0] | false -> [0, 7200, 7200]
+hull(pc:I) =
+  o = com(pc);
+  sec = pc == 1 ? true -> [[17000 * m.sin(256 * i) // 16384, 17000 * m.cos(256 * i) // 16384] | i <- 0..8]
+        | false -> [[0, 0]] ++ [[17000 * m.sin(256 * i) // 16384, 17000 * m.cos(256 * i) // 16384] | i <- 0..4];
+  # (the middle section only at the corners of the flat faces and the top: its edges' middles)
+  mid = [s | j <- 0..len(sec) - 1, s <- [sec[j as N]], j % 2 == 0 and (pc == 2 or j % 4 == 0)];
+  [[x, s[0] - o[1], s[1] - o[2]] | x <- [0 - 20000, 20000], s <- sec] ++ [[0, s[0] - o[1], s[1] - o[2]] | s <- mid]
+shape(pc:I) = (o = com(pc); [pc + 1, 0, 0 - o[1], 0 - o[2], 20000, 17000, 17000])
+inertia(pc:I) = pc == 1 ? true -> ph.box_inertia(20000, 8500, 17000) | false -> ph.box_inertia(20000, 8500, 8500)
+# What a thrown piece meets: the chopping block, and every piece already lying there (as the box
+# of its wood: a half's is 40 x 17 x 34 cm, a quarter's 40 x 17 x 17).
+block_solid() = (b = cabin.block(); ph.solid([b.x * 100, b.y * 50, b.z * 100], axes1024(ph.turn_of(300, 0, 0)), [26000, b.y * 50, 26000], 1))
+axes1024(q:Seq[I]) = [v // 1024 | v <- q]
+piece_solid(pc:I, b) =
+  q = ph.turn_of(b.yaw, b.round // 2048 % 4096, b.round // 8388608 % 4096);
+  up = pc == 1 ? true -> [q[3] * 85 // 1048576, q[4] * 85 // 1048576, q[5] * 85 // 1048576]
+       | false -> [(q[3] + q[6]) * 85 // 1048576, (q[4] + q[7]) * 85 // 1048576, (q[5] + q[8]) * 85 // 1048576];
+  ph.solid([(b.x + up[0]) * 100, (b.y + up[1]) * 100, (b.z + up[2]) * 100], axes1024(q), [20000, 8500, pc == 1 ? true -> 17000 | false -> 8500], 0)
+lying_solids(nh:I, nq:I) = [block_solid()] ++ [piece_solid(1, piece_at(1, k)) | k <- 0..m.imin(nh, 8) - 1] ++ [piece_solid(2, piece_at(2, k)) | k <- 0..m.imin(nq, 16) - 1]
+# A piece's pose from a body: its box's centre is the centre of mass less com, turned.
+body_pose(pc:I, b) =
+  o = com(pc);
+  c = [b.p[k as N] - (b.q[k as N] * o[0] + b.q[(3 + k) as N] * o[1] + b.q[(6 + k) as N] * o[2]) // 1048576 | k <- 0..2];
+  an = ph.angles_of(b.q);
+  [pose_a(c[0] // 100, c[1] // 100, c[2] // 100), an[0] + 4096 * an[1] + 16777216 * an[2]]
+# Piece i (0 or 1) of a split of what was on the block (1 a round, 2 a half), standing where it
+# was, thrown outwards (1.1 m/s, 0.45 m/s up) and tipping outwards (5 radians a second).
+thrown(pc:I, i:I, a0:I) =
+  yaw = pc == 1 ? true -> a0 - 1024 + 2048 * i | false -> 300;
+  q = ph.turn_of(yaw, 1024, pc == 1 ? true -> 0 | false -> 1024 * i);
+  o = com(pc);
+  out = [q[(3 + k) as N] * o[1] // 1048576 + q[(6 + k) as N] * o[2] // 1048576 | k <- 0..2];
+  ol = m.imax(1, m.sqrt_floor(out[0] * out[0] + out[2] * out[2]));
+  u = [out[0] * 1024 // ol, 0, out[2] * 1024 // ol];
+  b = cabin.on_block(1);
+  ph.body([b.x * 100 + out[0], b.y * 100 + out[1], b.z * 100 + out[2]], [u[0] * 110000 // 1024, 45000, u[2] * 110000 // 1024], q,
+          [u[2] * 5000000 // 1024, 0, 0 - u[0] * 5000000 // 1024], inertia(pc), shape(pc))
+# Throws both pieces of a split (the counts already hold them) and keeps where they fly and rest.
+throw_pieces(pc:I) =
+  n = pc == 1 ? true -> st(66) | false -> st(67);
+  cap = pc == 1 ? true -> 8 | false -> 16;
+  a0 = (300 + 1187 * n) % 4096;
+  ts = fold(0, 0..1, (mx, i) -> (
+    k = n - 2 + i;
+    nh = pc == 1 ? true -> k | false -> st(66); nq = pc == 1 ? true -> st(67) | false -> k;
+    fs = ph.run(thrown(pc, i, a0), hull(pc), lying_solids(nh, nq), 450, 15);
+    fin = fs[(len(fs) - 1) as N];
+    rp = body_pose(pc, fin);
+    fw0 = (i == 0 ? true -> 408 | false -> 460);
+    sv = fold(0, 0..25, (z, f) -> (pp = body_pose(pc, fs[(m.imin(f, len(fs) - 1)) as N]); a = put(fw0 + 2 * f, pp[0]); put(fw0 + 2 * f + 1, pp[1])));
+    k < cap ? true -> (a = put(rest_word(pc, k), rp[0]); b = put(rest_word(pc, k) + 1, rp[1]); m.imax(mx, m.imin(len(fs) - 2, 25) * 60))
+    | false -> m.imax(mx, m.imin(len(fs) - 2, 25) * 60)));
+  put(359, ts)
+# A flying piece (i 0 or 1) t ms into its flight: between the two poses either side, its turn
+# blended as a matrix (so a piece passing upright does not spin round to get to its next pose).
+flight(pc:I, i:I, t:I) =
+  fw0 = (i == 0 ? true -> 408 | false -> 460);
+  f = m.clamp(t // 60, 0, 24); fr = m.clamp(t - 60 * f, 0, 60);
+  a = piece_box(pc, st(fw0 + 2 * f), st(fw0 + 2 * f + 1)); b = piece_box(pc, st(fw0 + 2 * f + 2), st(fw0 + 2 * f + 3));
+  qa = ph.turn_of(a.yaw, a.round // 2048 % 4096, a.round // 8388608 % 4096); qb = ph.turn_of(b.yaw, b.round // 2048 % 4096, b.round // 8388608 % 4096);
+  an = ph.angles_of([qa[k as N] + (qb[k as N] - qa[k as N]) * fr // 60 | k <- 0..8]);
+  {x: a.x + (b.x - a.x) * fr // 60, y: a.y + (b.y - a.y) * fr // 60, z: a.z + (b.z - a.z) * fr // 60, hx: a.hx, hy: a.hy, hz: a.hz, yaw: an[0],
+   mat: a.mat, ink: a.ink, round: a.round % 2048 + 2048 * an[1] + 8388608 * an[2]}
+# Where to take the next half or quarter from: the last one that came to rest.
+pile_spot(pc:I) =
+  n = m.imin(pc == 1 ? true -> st(66) | false -> st(67), pc == 1 ? true -> 8 | false -> 16);
+  w = rest_word(pc, n - 1);
+  n < 1 or st(w) == 0 ? true -> (pc == 1 ? true -> cabin.halves_spot() | false -> cabin.quarters_spot()) | false -> (b = piece_box(pc, st(w), st(w + 1)); {x: b.x, y: b.y + 100, z: b.z})
 # ------------------------------------------------------------------------------ animation
 # Things do not jump to where an action leaves them: they move there. The action sets the end
 # state at once (as before); for a moment after it, the things it moved are drawn on their way,
 # as moving boxes (the renderer draws their shadows into the sun's map on top of the still ones).
 now_ms() = native_us() // 1000
 start(kind:I, detail:I) = (a = put(68, kind); b = put(69, now_ms()); put(70, detail))
-lasts(kind:I) = kind ? 1 -> 2300 | 2 -> 700 | 3 -> 450 | _ -> 750
+lasts(kind:I) = kind ? 1 -> 2300 | 2 -> 700 | 3 -> 450 | 4 -> m.imax(300, st(359)) | _ -> 750
 # How far along the animation is (0..1024), and whether this one is on its way.
 anim_at() = m.clamp((now_ms() - st(69)) * 1024 // lasts(st(68)), 0, 1024)
 moving(kind:I) = st(68) == kind and now_ms() - st(69) < lasts(kind)
@@ -508,7 +659,8 @@ cut_mark() =
 # Everything that moves this frame, and the felled pine lying where it fell. What you carry and
 # the cut ring follow the view, so they are movers too: in the scene they would change the shadow
 # lists' key every frame and rebuild them (300 ms a frame on the CPU).
-movers(x:I, z:I, yaw:I) =
+movers(x:I, z:I, yaw:I) = in_valley(z) ? true -> held_logs(x, z, yaw) ++ held_piece(x, z, yaw) | false -> clearing_movers(x, z, yaw)
+clearing_movers(x:I, z:I, yaw:I) =
   ts = cabin.trees();
   p = anim_at();
   held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++
@@ -519,22 +671,26 @@ movers(x:I, z:I, yaw:I) =
   (st(65) > 0 and moving(3) ? true -> (e = cabin.on_block(st(65)); hp = held_box(x, z, yaw, st(65)); q = smooth(p);
      [{x: mix(hp.x, e.x, q), y: mix(hp.y, e.y, q) + hop(250, q), z: mix(hp.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(hp.yaw, e.yaw, q), mat: e.mat, ink: e.ink, round: e.round}])
    | false -> []) ++
-  (flying(st(70) % 16) > 0 ? true -> (
-     pc = st(70) % 16; n = st(70) // 16; o = cabin.on_block(pc); q = smooth(p);
-     [(e = pc == 1 ? true -> cabin.half_at(k) | false -> cabin.quarter_at(k);
-       y0 = pc == 1 ? true -> o.yaw + 2048 * (k - n + 2) | false -> o.yaw + 1024 * (n - 1 - k);
-       {x: mix(o.x, e.x, q), y: mix(o.y, e.y, q) + hop(450, q), z: mix(o.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(y0, e.yaw, q),
-        mat: e.mat, ink: e.ink, round: e.round + 2048 * ((3072 + 1024 * q // 1024) % 4096)})
-      | k <- n - 2..n - 1]) | false -> [])
+  (flying(st(70) % 16) > 0 ? true -> (t = now_ms() - st(69); [flight(st(70) % 16, i, t) | i <- 0..1]) | false -> [])
 # In winter a thick layer of snow lies on everything that faces up under the open sky (the render
 # module finds those faces: tops of boxes, of standing round things, the crown of lying ones).
 # The pond's water: full in spring, low in summer (the mud shows), between in fall; frozen in winter.
 pond_r() = season(st(0)) ? 0 -> 1560 | 1 -> 950 | 2 -> 1250 | _ -> 1450
 # Winter snow, 12 cm deep on the ground and on every open surface facing up.
 snow_depth() = 120
+# South of the woods (the player past the middle of the forest's edge): the valley with the river,
+# the bridge and the town, drawn instead of the clearing (the trees between hide either from the
+# other). In winter snow lies on all of it but the houses' insides, and the river is frozen.
+valley(x:I, z:I, yaw:I) =
+  outs = town.land() ++ town.corridor() ++ town.bridge(st(97)) ++ town.stack(0, stack_left(0)) ++ town.stack(1, stack_left(1)) ++ town.outdoors();
+  ins = town.indoors() ++ (st(100) > 0 ? true -> [note_now()] | false -> []) ++
+        (st(23) == 22 and st(64) == 3 ? true -> [town.gap_ghost(st(97), cabin.ghost())] | false -> []);
+  winter(st(0)) ? true -> outs ++ ins ++ town.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- outs, b.mat != 54], mats_now(), snow_depth(), 42, cabin.roof()) ++ town.ice(snow_depth() - 24)
+  | false -> outs ++ ins ++ town.water()
 scene(x:I, z:I, yaw:I) =
+  in_valley(z) ? true -> valley(x, z, yaw) | false -> (
   bs = scene_base(x, z, yaw);
-  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs
+  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs)
 scene_base(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
@@ -542,9 +698,9 @@ scene_base(x:I, z:I, yaw:I) =
   pb = pocket_book();
   ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
-           (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
+           (st(23) == 12 and st(64) > 0 and st(64) < 3 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
-  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++
+  cabin.room() ++ cabin.outside() ++ town.corridor() ++ cabin.pond(pond_r()) ++ books ++ (st(100) == 0 ? true -> [cabin.note_box()] | false -> []) ++ [cabin.fire_box(st(7) == 1)] ++ cabin.lamp(st(96) == 1) ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 
@@ -626,7 +782,7 @@ gpu_draw() =
 # and the host keeps the copy it already gave the card (slot 29 is the overlay's version).
 overlay_key() =
   st(11) == 1 ? true -> 0 - 1 | false ->
-  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), st(0), native_get(20), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
+  fold(st(23) > 0 ? true -> 2 | false -> 1, [st(15), st(13), st(14), st(0), native_get(20), native_get(26), native_get(7), native_get(10), native_get(11), knob(13), knob(14)], (h, x) -> (h * 7919 + (x % 1000003 + 1000003) % 1000003) % 999999937)
 gpu_at() = 22024
 # A whole frame drawn by the CPU (the day's card, death): the host takes it every time.
 no_overlay() = (a = native_set(29, 0); native_set(30, 0 - 1))
@@ -655,12 +811,17 @@ hud() =
   native_get(20) == 1 ? true -> touch_pad(on) | false -> 0
 # For trying things out (Perry): the four seasons along the top, the current one in orange; a tap on
 # one (or the keys 1 to 4) jumps to its first day in this year.
-bar_x(sn:I) = 114 + fold(0, 0..sn - 1, (a, k) -> a + txt.width(words.season_name(k), 1) + 8)
+# After them a fifth switch, "colour": everything in its own colour with no hatching or effects
+# (for debugging only; state slot 26, key 5).
+bar_name(k:I) : Text = k < 4 ? true -> words.season_name(k) | false -> "Colour"
+bar_x(sn:I) = 114 + fold(0, 0..sn - 1, (a, k) -> a + txt.width(bar_name(k), 1) + 8 + (k == 3 ? true -> 16 | false -> 0))
 season_bar() =
   cur = season(st(0));
-  bg = clipfill(bar_x(0) * zoom() - 18, 2 * zoom(), (bar_x(3) + txt.width(words.season_name(3), 1) - bar_x(0)) * zoom() + 36, 12 * zoom(), 2967529708);
-  fold(0, 0..3, (a, sn) -> tx(words.season_name(sn), bar_x(sn), 4, 1, sn == cur ? true -> act_col() | false -> ink_col(), 3))
-bar_hit(x:I, y:I) = y > 16 ? true -> 0 - 1 | false -> fold(0 - 1, 0..3, (a, sn) -> x >= bar_x(sn) - 3 and x < bar_x(sn) + txt.width(words.season_name(sn), 1) + 3 ? true -> sn | false -> a)
+  bg = clipfill(bar_x(0) * zoom() - 18, 2 * zoom(), (bar_x(4) + txt.width(bar_name(4), 1) - bar_x(0)) * zoom() + 36, 12 * zoom(), 2967529708);
+  fold(0, 0..4, (a, sn) -> tx(bar_name(sn), bar_x(sn), 4, 1, sn == cur or (sn == 4 and native_get(26) == 1) ? true -> act_col() | false -> ink_col(), 3))
+bar_hit(x:I, y:I) = y > 16 ? true -> 0 - 1 | false -> fold(0 - 1, 0..4, (a, sn) -> x >= bar_x(sn) - 3 and x < bar_x(sn) + txt.width(bar_name(sn), 1) + 3 ? true -> sn | false -> a)
+toggle_colour() = (a = native_set(26, 1 - native_get(26) % 2); native_set(6, 1))
+bar_pick(sb:I) = sb == 4 ? true -> toggle_colour() | false -> set_season(sb)
 set_season(sn:I) =
   y = (st(0) - 1) // 16;
   a = put(0, y * 16 + sn * 4 + 1);
@@ -714,6 +875,7 @@ bench_base(day:I, k:I) =
 # times with room for noise, so a change that makes something slower fails here; the first frame
 # after an action that moves a box is still far over a phone's frame (all shadow lists are found
 # again), see docs/GAME_ENGINE.md "Performance tests".
+# (Splitting a round also works out both pieces' flight and rest by physics, about 30 ms more.)
 case_name(c:I) : Text =
   c ? 1 -> "method: cabin room boxes" | 2 -> "method: outside boxes" | 3 -> "method: whole scene, spring" | 4 -> "method: whole scene, winter snow" |
       5 -> "method: materials of the season" | 6 -> "method: light and sun" | 7 -> "method: aim (what is in front)" | 8 -> "method: movers" |
@@ -731,7 +893,7 @@ case_name(c:I) : Text =
       51 -> "action: take a half" | _ -> "action: take quarters"
 case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
 case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
-  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> 150000))))
+  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> (c == 50 ? true -> 200000 | false -> 150000)))))
 method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
 # Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
 case_view(c:I) = c ? 3 -> 1 | 4 -> 1 | 8 -> 2 | 22 -> 1 | 23 -> 2 | 24 -> 3 | 25 -> 5 | 26 -> 1 | 27 -> 1 | 28 -> 2 | 29 -> 2 | 30 -> 4 | 39 -> 6 |
@@ -840,7 +1002,7 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
   keys = native_get(4);
   action == 0 ? true -> (
     held = b > 0 and bit(keys, b) == 0 ? true -> native_set(4, keys + b) | false -> 0;
-    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
+    k >= 49 and k <= 53 and repeat == 0 ? true -> bar_pick(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
     (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and (st(11) == 1 or st(11) == 4) ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)))
   ) | false -> (b > 0 and bit(keys, b) == 1 ? true -> native_set(4, keys - b) | false -> 0)
 # Pointer: drag on the left third to walk (a stick), elsewhere to look; a tap acts.
@@ -859,8 +1021,20 @@ touch(x:I, y:I, phase:I) =
     1 -> (tap = native_get(12) < 6; u = native_set(6, 1);
           a = native_set(7, 0); b = native_set(13, 0); c = native_set(14, 0);
           sb = bar_hit(native_get(8), native_get(9));
-          tap ? true -> (sb >= 0 ? true -> set_season(sb) | false -> act()) | false -> 0) |
+          tap ? true -> (sb >= 0 ? true -> bar_pick(sb) | false -> act()) | false -> 0) |
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))
 # Sound: the host asks for n samples at app-buffer word at.
 ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))
-main = 0
+# On Android (an axs .so) the game runs itself: axiom.game.android waits for the window, hands over
+# the touches and shows each frame on the graphics card. Everywhere else main does nothing (the
+# browser and the tests call the ui_ entries).
+android_step() =
+  p = droid.poll();
+  a = (p.fresh ? true -> ui_gpu(p.w, p.h) | false -> 0);
+  b = (p.init ? true -> (y = droid.note("game: starting"); z = ui_init(); droid.note("game: started")) | false -> 0);
+  c = fold(0, p.touches, (z, t) -> (y = ui_touch(t.x, t.y, t.phase); z + 1));
+  d = ui_frame();
+  e = (p.init ? true -> droid.note("game: first frame made") | false -> 0);
+  droid.show(0)
+android_play() = (a = droid.start(fw(), fh()); s = until(k -> false, k -> (z = android_step(); k + 1), 0, droid.forever()); 0)
+main = droid.here() ? true -> android_play() | false -> 0

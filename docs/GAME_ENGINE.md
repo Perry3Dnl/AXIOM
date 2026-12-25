@@ -30,6 +30,8 @@ the door and books that could start in the same place).
   scene of boxes into the frame: a w×h view whose pixels are sc×sc screen blocks, rows ty..ty+th-1
   only (a band), with the hatching drawn for focal length fk so strokes keep their size on screen at
   any resolution. `make_tables(tb)` fills its tables once. Millimetres throughout.
+- **`axiom.game.physics`**: rigid bodies in whole numbers: `body`, `solid`, `step`, `run`, `turn_of`,
+  `angles_of` (see "Weather, night, reflections and physics").
 - **`axiom.game.text`**: `draw(text, x, y, scale, colour, seed, fw, fh)` letters text pixel by pixel on a
   slightly wandering baseline (handwriting); `width(text, scale)`.
 - **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
@@ -317,8 +319,8 @@ falls, the split pieces fly off the block.
     bounce where it lands on its branches (`fall_angle`, `leant`).
   - The trunk falls apart into rounds that drop.
   - The piece in your arms swings onto the block.
-  - A split round's two halves (or a half's two quarters) start as the piece and fly to where
-    they land, turning over in the air.
+  - A split round's two halves (or a half's two quarters) are thrown off the block and fly,
+    tumble and come to rest by physics (see "Weather, night, reflections and physics").
 - **Cost.** In node, about 2 ms more per frame while something moves; nothing while it lies still.
 - **Contact, so nothing floats.** (Perry: "the tree should not float, check collisions
   accurately".) `axiom.game.render` has an exact contact test for shapes: `touch(a, b)` (bounds
@@ -484,6 +486,129 @@ seen far off crowd past the pixels and shimmer in rings.
 - **Spring**: the trees come back into leaf. The first two days of spring the crowns are bare
   branches with buds (a green material on kind 7 draws grey bud dots), the forest's edge too; from the
   third day young light leaves.
+
+## Light without ink, water and things that move (12-21)
+
+Perry asked for god rays as "negative hatching", water depth and caustics, more animated textures
+and a debug switch that shows everything in colour.
+
+- **God rays** (`grays` in `render.axc`). The pixel steps along its sight line, 10 steps over at
+  most 8 m from the eye, and looks each step up in the sun's shadow map (one tap). Lit air between
+  the eye and the surface takes hatching strokes away: a shaft is a band with fewer strokes, fixed
+  in the world because it comes from the map, never a lighter tint. Indoors every lit step counts
+  (the room is dark and only the window and the door let the sun in); outdoors only lit steps on a
+  line that also passes through shadow count (shafts under the crowns), else open sunny ground
+  would lose its strokes everywhere. Nothing is stored: it follows the sun and the boxes as they
+  are. Scene word 47 bit 1 turns it on (the game always does).
+- **Water depth.** Material kind 9 is water: see-through, more so where it is shallow. The pond's
+  depth is a bowl worked out in the pixel (`gdepth`): scene words 48..53 hold its middle, the bed's
+  radius R (1.7 m), the water's radius r (by season), the depth D in the middle when full (1.1 m)
+  and the water's height; depth = D (r^2 - d^2) / R^2, so low water is shallower everywhere. The
+  water's opacity goes from about 15% at the rim to 80% in the middle, and the bed under water
+  takes more hatching the deeper it lies. Under winter's ice there is no water (r = 0). The bed's
+  geometry is still flat: the depth is in the shading.
+- **Caustics** (`gcaustic`): a net of bright lines where two slowly drifting noise fields meet. On
+  a sunlit bed under water they take strokes away (negative hatching, weaker the deeper), and the
+  water above is clearer along them, so the lines show through.
+- **Things that move by themselves**: fire is now material kind 10 (`fire`: glowing as kind 3,
+  with flame tongues rising through it and dark gaps), the stove's light flickers (`gflick`, all
+  surfaces it lights), the pond's ripples travel and their glints drift, and the caustics move.
+  They read the clock `gclock()`: state slot 27, ms within the hour. **No new CPU frames are
+  needed:** when a scene has fire or water in view, `gpu_scene` sets bit 24 of its background
+  word, and the host (`gpu.mjs`) draws the same scene again about 30 times a second, writing the
+  clock into slot 27 first. The CPU only builds a frame when something changes, as before.
+  `setClock(f)` on the host fixes the clock (for checks).
+- **Colour debug view.** "Colour" after the seasons in the top bar (or key 5) toggles state slot
+  26, which the game passes as scene word 47 bit 0: every face is drawn in its material's colour,
+  lit by the same lights and shadows, with no hatching, wash, bloom, rays or other effects
+  (`shade_flat`). For debugging only; the game's look stays grey on paper.
+
+Checked: gpu-check equal (CPU against the card) indoors with the window shaft, at the pond with a
+clock, at the burning stove, in the colour view and the default view; the 30 checks and the 52
+performance cases pass.
+
+## Weather, night, reflections and physics (12-21)
+
+Perry's list of what the engine still lacked for the game, after the save/load work (PR 243).
+
+- **Weather in the air.** The day's weather card gives rain, snowfall, wind and fog (scene words
+  60..62 and 64). The pixel draws them over the lit colour (`gair`, `gweather`): rain as slanted
+  strokes and snow as flakes in five rings of distance (1.3 to 10 m), each ring a grid of cells in
+  the view with one streak or flake per cell that falls with the clock, so it costs a few lookups
+  and no particles. Wind bends the rain and sways the strokes of the tree crowns and bare twigs
+  (`gsway`); fog fades towards paper with distance; rain draws rings on the pond (`gring`).
+  Weather makes the scene "animated" (bit 24), so the card draws it again about 30 times a second.
+- **The sky** is one more face (material kind 11, far behind everything, emitted last): it carries
+  the weather, and at night the stars and the moon (`gnight`).
+- **Night.** The moon rises with a phase that follows the day and lights the clearing (its
+  direction replaces the sun's, at half strength), so moonlight has shadows from the same sun map.
+  Indoors an oil lamp stands on the table (action: light it or blow it out, 1 minute, state word
+  96); lit, it is a point light like the stove (`window_now` passes it as the second light), with
+  a flame of material kind 10.
+- **Reflections on water** (`gmirror`): a water pixel follows its mirrored sight line and tests it
+  against the sky (stars, moon), and against up to 28 nearby boxes that stand above the water
+  (picked by distance rings round the pond; scene words 65..79). The reflection is stronger at a
+  low angle (Fresnel) and wobbles with the ripples.
+- **Rigid-body physics** (`axiom.game.physics`). Perry: "a real rigid-body physics simulation"
+  instead of predicting where things end up. A body has a place (its centre of mass), speed, a turn
+  (rotation matrix, 2^20) and a spin, hull points in its own frame and a shape (box, half or
+  quarter cylinder). It meets the ground and still solids: boxes and standing cylinders. A step is
+  4 ms: gravity; every hull point inside something, and every corner or edge point of a solid
+  inside the body's shape, is a contact (direction out, depth); impulses stop closing contacts
+  (bouncing fast hits back a quarter), then friction takes out sliding; the deepest contact pushes
+  the body out; place and turn move on, the turn is made orthonormal again; spin dies down while
+  touching; a body calm for 12 steps rests. All whole numbers, so the same throw always lands the
+  same way and a replayed save finds every piece where it lay. `turn_of` and `angles_of` convert
+  between a matrix and the renderer's yaw, tilt and roll.
+- **Split pieces use it.** Splitting throws the two pieces off the block (outwards and tipping
+  over); the game runs both to rest against the block, the ground and the pieces already lying
+  there, and keeps where each rests (state words 360.., two words a piece) and its flight every
+  60 ms (408.., 460..; word 359 how long). The flight is drawn from those poses, its turn blended
+  as a matrix. Pieces lie where they fell, on each other too, and the next one to take is the last
+  that landed. About 30 ms in node, once, when splitting.
+- **Roll.** A box's `round` takes `+ 8388608 x roll` after its tilt: a turn about its own (leant)
+  x axis. With yaw, tilt and roll any turn can be drawn. Leaning boxes now cast into the sun's map
+  (it draws any turned box), so resting pieces have shadows.
+
+Checked: the physics tests (16: drops, a tumble onto a face, a throw that gains no energy, resting
+on a box and on a stump, angles back and forth, the same result twice); gpu-check equal with rain,
+snow, at the pond (reflections), at night with the lamp and the stars, and at the split pieces.
+
+## The river, the bridge and the town (12-25)
+
+Perry's design: "Repairing the bridge unlocks the abandoned town across the river. Alternatively,
+players can procrastinate the repair and simply walk across the frozen river in Winter." The town
+has houses, a church, parked cars and a tractor, none of which work; you can sleep in any bed there.
+
+- **Where.** A gap in the forest's south edge (x -2500..-900, `cabin.path_x0/x1`) leads through
+  the woods into a valley: the river (z -24000..-21000) and, beyond it, the town along a road at
+  z -31000. All of it is data in `games/modules/procrastinate/town.axc` (`procrastinate.town`).
+- **Two zones.** South of z -15600 (the middle of the forest's edge) the game draws the valley
+  instead of the clearing (`valley` in `procrastinate.axc`); both share the south edge's trees and
+  the path through the gap, so nothing jumps where they meet. Each zone's scene stays small, and
+  the sun's shadow map covers only what is drawn, so it keeps its detail. Crossing builds the
+  shadow lists once.
+- **The river.** The valley's ground is thick, so its edges are the banks: 40 cm of earth down to
+  the water (see-through, kind 9) and a bed below. In winter ice lies on it and it can be crossed
+  anywhere (`town.walkable(x, z, placed, frozen)`).
+- **The bridge.** Two beams, 21 planks, five missing over the deepest water. Planks lie in a stack
+  on each bank (five each): take one (2 minutes, both arms; state word 64 = 3), look at the gap
+  (a white ghost shows where it goes) and lay it (10 minutes). State: 97 planks laid, 98/99 taken
+  from the north and south stack. With all five back the deck can be walked across; until then
+  only the ice takes you over. Sleeping in the town in winter and waking to the thaw leaves you on
+  that side until you mend the bridge from there (its own stack) or the river freezes again.
+- **The town.** Four houses (plaster walls with an open doorway towards the road, windows, a
+  stepped roof and chimney; inside a made bed, a table and a chair), a stone church with its door
+  shut and a spire, two cars and a tractor. Snow lies on everything outside in winter but not in
+  the houses, and no rain or snow falls inside them (`town.in_house`).
+- **Sleeping in town** (action on a town bed): as in the cabin you need to have eaten; the town's
+  beds keep their thick quilts, so a winter night there needs no fire. You wake beside that bed and
+  the day's note lies on the house's table (state word 100: 0 the cabin, 1.. the house).
+- **Checked** by 12 more checks in `validate_test.axc`: the path is open from the clearing to the
+  bridge, the broken bridge (and four of five planks) cannot be crossed, the mended one can from
+  bank to bank, the river stops you elsewhere, the ice can be crossed anywhere, every bed, stack
+  and note can be walked up to, you wake on your feet, nothing floats or sinks, every doorway
+  leads in, and inside a house is sheltered.
 
 ## Performance tests
 

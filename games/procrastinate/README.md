@@ -33,12 +33,14 @@ Click or press a key once so the browser allows sound.
 - Self-talk: 10 categories, each with 10 full lines and 20 short ones in a seeded order, each heard
   once, then "uhm...".
 
-Not yet: the bridge, the town, the frozen river, save and load, the per-season looks.
+The river, the broken bridge (mend it with planks) and the abandoned town across it, or the ice in
+winter; see docs/GAME_ENGINE.md "The river, the bridge and the town". Save and load: PR 243.
 
 ## Files
 
 - `procrastinate.axc`: the game (state, input, rules, drawing).
 - `../modules/procrastinate/cabin.axc`: the room, materials, items, blockers, spots to act on.
+- `../modules/procrastinate/town.axc`: the valley south of the clearing: river, bridge, town.
 - `../modules/procrastinate/words.axc`: the note, self-talk and weather.
 - `../modules/procrastinate/days.axc`: seasons, weather decks, starting places.
 - `validate_test.axc`: the validation program (run with `tools/test/build/axiom-test --path=$PWD/games/modules games/procrastinate`).

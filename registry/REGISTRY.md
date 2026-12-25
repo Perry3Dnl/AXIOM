@@ -231,6 +231,7 @@ See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, pr
 | 21 | `device_file_delete(a0:I) : I` | 1 | !Range >File (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
 | 22 | `device_place_on(a0:I) : I` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
 | 23 | `device_place(a0:I) : I` | 1 | !Range @Place (core/native/device/INTERFACE.md) | provisional (claude/project-thread-ipvbil) |
+| 24 | `native_c(a0:I, a1:I, a2:I, a3:I, a4:I, a5:I, a6:I, a7:I) : I` | 8 | !Range >Platform (call platform function f with up to seven integer arguments (docs/ANDROID_GAME.md)) | provisional (claude/project-thread-8szdf5) |
 
 ## Effect forms
 
@@ -249,6 +250,6 @@ See docs/FUNCTION_CONTRACTS.md for the binding framework. Complete ownership, pr
 
 ## Numbering digest
 
-`e3a982be47796fa1757625ae9a4bfed809c84ed34d9ffd39ec3a9a5e18048e4f`
+`1a9b25b44d443cf230969d6cbfbffd55c26cc10f60c6bc251d7aa252acc35408`
 
 SHA-256 of the numbering only (opcodes with operand specs, failures, representations, devices, services). `axc --annex` records it in the program; `tools/flow.py` refuses a program built against another numbering.

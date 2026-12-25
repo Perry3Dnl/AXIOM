@@ -1,0 +1,457 @@
+# axiom.game.android: the Android host of an EXONOMS game (docs/ANDROID_GAME.md, step 5). It does on
+# a phone what web/wasm/gpu.mjs and app.html do in a browser: the window and the graphics card (EGL,
+# OpenGL ES 3), the app's GPU scene drawn with its own pixel function (the GLSL that axs put in the
+# library), the app's frame on top, and the touches. Everything goes through native_c, the platform
+# functions of an Android library that axs writes (output path ending in .so); a Linux executable
+# has none of them, and the WebAssembly target fails every native_c, so only the .so runs this.
+#
+# The game's main drives it (the host cannot call the game, so the game calls the host):
+#   main = (s = until(k -> false, k -> app_step(k), droid.start(1920, 1080), droid.forever()); 0)
+#   app_step(k) = (p = droid.poll(); ... ui_gpu/ui_init/ui_touch for p ...; droid.show(ui_frame()))
+# poll waits (sleeping) until there is a window, the app is in front and the card is ready, then
+# answers what happened since the last call; show draws when the app drew something new.
+#
+# The host keeps its own words in the scratch area (native_c 10 and 11, 64-bit words 32..127).
+
+# ------------------------------------------------------------------ platform calls
+c0(f:I) = native_c(f, 0, 0, 0, 0, 0, 0, 0)
+c1(f:I, a:I) = native_c(f, a, 0, 0, 0, 0, 0, 0)
+c2(f:I, a:I, b:I) = native_c(f, a, b, 0, 0, 0, 0, 0)
+c3(f:I, a:I, b:I, c:I) = native_c(f, a, b, c, 0, 0, 0, 0)
+c4(f:I, a:I, b:I, c:I, d:I) = native_c(f, a, b, c, d, 0, 0, 0)
+c5(f:I, a:I, b:I, c:I, d:I, e:I) = native_c(f, a, b, c, d, e, 0, 0)
+c6(f:I, a:I, b:I, c:I, d:I, e:I, g:I) = native_c(f, a, b, c, d, e, g, 0)
+c7(f:I, a:I, b:I, c:I, d:I, e:I, g:I, h:I) = native_c(f, a, b, c, d, e, g, h)
+# The imported functions, in axs's order (aimports in core/native/self/axs.axc).
+fi(i:I) = 16 + i
+f_usleep() = fi(3)
+f_log() = fi(4)
+f_win_w() = fi(5)
+f_win_h() = fi(6)
+f_win_geometry() = fi(7)
+f_looper_prepare() = fi(8)
+f_looper_poll() = fi(9)
+f_queue_attach() = fi(10)
+f_queue_detach() = fi(11)
+f_queue_get() = fi(12)
+f_queue_pre() = fi(13)
+f_queue_finish() = fi(14)
+f_event_type() = fi(15)
+f_motion_action() = fi(16)
+f_motion_x() = fi(19)
+f_motion_y() = fi(20)
+f_egl_display() = fi(24)
+f_egl_init() = fi(25)
+f_egl_choose() = fi(26)
+f_egl_surface() = fi(27)
+f_egl_context() = fi(28)
+f_egl_current() = fi(29)
+f_egl_swap() = fi(30)
+f_egl_destroy() = fi(31)
+f_egl_interval() = fi(33)
+f_gl_shader() = fi(35)
+f_gl_source() = fi(36)
+f_gl_compile() = fi(37)
+f_gl_shaderiv() = fi(38)
+f_gl_shaderlog() = fi(39)
+f_gl_program() = fi(40)
+f_gl_attach() = fi(41)
+f_gl_link() = fi(42)
+f_gl_programiv() = fi(43)
+f_gl_use() = fi(45)
+f_gl_uniform_at() = fi(46)
+f_gl_uniform1i() = fi(47)
+f_gl_uniform2i() = fi(48)
+f_gl_gen_textures() = fi(50)
+f_gl_bind_texture() = fi(51)
+f_gl_tex_param() = fi(52)
+f_gl_tex_storage() = fi(53)
+f_gl_tex_sub() = fi(54)
+f_gl_active() = fi(55)
+f_gl_viewport() = fi(56)
+f_gl_clear() = fi(57)
+f_gl_draw() = fi(58)
+f_gl_gen_arrays() = fi(59)
+f_gl_bind_array() = fi(60)
+f_gl_enable() = fi(61)
+f_gl_disable() = fi(62)
+f_gl_blend() = fi(63)
+f_gl_pixel_store() = fi(64)
+f_gl_gen_buffers() = fi(66)
+f_gl_bind_buffer() = fi(67)
+f_gl_buffer_data() = fi(68)
+f_gl_buffer_sub() = fi(69)
+f_gl_attrib_int() = fi(70)
+f_gl_attrib_on() = fi(71)
+f_gl_depth_func() = fi(72)
+f_gl_depth_mask() = fi(73)
+f_gl_color_mask() = fi(74)
+f_gl_uniform1iv() = fi(75)
+f_gl_blend_sep() = fi(81)
+f_gl_disable_attrib() = fi(83)
+
+# ------------------------------------------------------------------ memory
+# Mailbox words (what the library's callbacks left): 0 activity, 1 window, 2 input queue, 3 bit 0
+# resumed, 4 requests, 5 handled, 9 the GLSL's address, 10 its length.
+mail(k:I) = c1(8, k)
+setmail(k:I, v:I) = c2(9, k, v)
+# Host words: scratch 64-bit words 32..127.
+hv(k:I) = c1(10, 32 + k)
+sethv(k:I, v:I) = c2(11, 32 + k, v)
+h_dpy() = 0
+h_cfg() = 1
+h_ctx() = 2
+h_surf() = 3
+h_win() = 4
+h_queue() = 5
+h_looper() = 6
+h_fw() = 7
+h_fh() = 8
+h_ready() = 9
+h_scene() = 10
+h_depth() = 11
+h_quad() = 12
+h_bg() = 13
+h_buftex() = 14
+h_frametex() = 15
+h_vbo() = 16
+h_qbo() = 17
+h_inited() = 18
+h_again() = 19
+h_moving() = 20
+h_used() = 21
+h_solid() = 22
+h_moved() = 23
+h_overlay() = 24
+h_vbosize() = 25
+h_size_new() = 26
+h_ww() = 27
+h_wh() = 28
+h_nv() = 29
+h_bgc() = 30
+h_drawn() = 31
+h_rw() = 32
+h_rh() = 33
+h_loc() = 40
+# Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
+# pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
+# 320..351), 2048 names, 4096 shader text, 65536 on the vertices (6 32-bit words each).
+put32(i:I, v:I) = c2(5, i, v)
+get32(i:I) = c1(6, i)
+addr_buf() = c1(1, 0)
+addr_frame() = c1(1, 1)
+addr_scratch() = c1(1, 2)
+vbase() = 16384
+vmax() = 40000
+put_text(at:I, t:Text) =
+  bs = enc(Utf8, t);
+  n = fold(0, 0..len(bs) - 1, (a, i) -> (z = c2(2, at + i, bs[i] + 0); a + 1));
+  c2(2, at + n, 0)
+put_list(at:I, xs:Seq[I]) = fold(0, 0..len(xs) - 1, (a, i) -> (z = put32(at + i, xs[i]); a + 1))
+say(t:Text) =
+  a = put_text(2048, "axiom");
+  b = put_text(2304, t);
+  s = addr_scratch();
+  c3(f_log(), 4, s + 2048, s + 2304)
+num(v:I) : Text = enc(Dec, v)
+
+# ------------------------------------------------------------------ shaders
+vertex_src() : Text =
+  "#version 300 es\nprecision highp float;\nprecision highp int;\n" ++
+  "layout(location = 0) in ivec2 a_xy;\nlayout(location = 1) in ivec3 a_uvz;\nlayout(location = 2) in int a_face;\n" ++
+  "uniform ivec2 ax_size;\nout highp vec3 ax_uvz;\nflat out highp int ax_face;\ninvariant gl_Position;\n" ++
+  "void main() {\n  float z = float(a_uvz.z), n = 40.0, f = 400000.0;\n" ++
+  "  vec2 ndc = vec2(float(a_xy.x) / 16.0 / float(ax_size.x) * 2.0 - 1.0, 1.0 - float(a_xy.y) / 16.0 / float(ax_size.y) * 2.0);\n" ++
+  "  gl_Position = vec4(ndc * z, (f + n) / (f - n) * z - 2.0 * f * n / (f - n), z);\n" ++
+  "  ax_uvz = vec3(float(a_uvz.x), float(a_uvz.y), z);\n  ax_face = a_face;\n}\n"
+depth_src() : Text = "#version 300 es\nprecision mediump float;\nout vec4 colour;\nvoid main() { colour = vec4(0.0); }\n"
+quad_src() : Text =
+  "#version 300 es\nlayout(location = 0) in ivec2 a_xy;\nout vec2 v_uv;\n" ++
+  "void main() { vec2 p = vec2(a_xy); v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }\n"
+frame_src() : Text =
+  "#version 300 es\nprecision mediump float;\nuniform sampler2D u_frame;\nin vec2 v_uv;\nout vec4 colour;\n" ++
+  "void main() { colour = texture(u_frame, v_uv); }\n"
+bg_src() : Text =
+  "#version 300 es\nprecision mediump float;\nprecision highp int;\nuniform int u_bg;\nin vec2 v_uv;\nout vec4 colour;\n" ++
+  "void main() { colour = vec4(float((u_bg >> 16) & 255), float((u_bg >> 8) & 255), float(u_bg & 255), 255.0) / 255.0; }\n"
+# A shader from the text at address p (n bytes).
+shader_at(kind:I, p:I, n:I) =
+  s = c1(f_gl_shader(), kind);
+  a = c2(11, 128, p);
+  b = put32(260, n);
+  sc = addr_scratch();
+  d = c4(f_gl_source(), s, 1, sc + 1024, sc + 1040);
+  e = c1(f_gl_compile(), s);
+  g = c3(f_gl_shaderiv(), s, 35713, sc);
+  ok = get32(0);
+  ok == 0 ? true -> (z = say("shader " ++ num(kind) ++ " did not compile"); 0) | false -> s
+shader_text(kind:I, t:Text) = (a = put_text(4096, t); shader_at(kind, addr_scratch() + 4096, len(enc(Utf8, t))))
+program(vs:I, fs:I) =
+  p = c0(f_gl_program());
+  a = c2(f_gl_attach(), p, vs);
+  b = c2(f_gl_attach(), p, fs);
+  d = c1(f_gl_link(), p);
+  e = c3(f_gl_programiv(), p, 35714, addr_scratch());
+  get32(0) == 0 ? true -> (z = say("program did not link"); 0) | false -> p
+uloc(p:I, name:Text) = (a = put_text(2048, name); c2(f_gl_uniform_at(), p, addr_scratch() + 2048))
+texture(unit:I) =
+  a = c2(f_gl_gen_textures(), 1, addr_scratch());
+  t = get32(0);
+  b = c1(f_gl_active(), 33984 + unit);
+  d = c2(f_gl_bind_texture(), 3553, t);
+  e = fold(0, [[10241, 9728], [10240, 9728], [10242, 33071], [10243, 33071]], (z, pr) -> c3(f_gl_tex_param(), 3553, pr[0], pr[1]));
+  t
+buffer() = (a = c2(f_gl_gen_buffers(), 1, addr_scratch()); get32(0))
+
+# ------------------------------------------------------------------ the card
+# EGL once: display, config (ES 3, window, 8-bit colour, 24-bit depth), context. 1 when it worked.
+egl_open() =
+  d = c1(f_egl_display(), 0);
+  a = c3(f_egl_init(), d, 0, 0);
+  b = put_list(0, [12352, 64, 12339, 4, 12324, 8, 12323, 8, 12322, 8, 12325, 24, 12344]);
+  sc = addr_scratch();
+  e = put32(40, 0);
+  g = c5(f_egl_choose(), d, sc, sc + 128, 1, sc + 160);
+  cfg = c1(10, 16);
+  n = get32(40);
+  h = put_list(0, [12440, 3, 12344]);
+  ctx = c4(f_egl_context(), d, cfg, 0, sc);
+  k = sethv(h_dpy(), d); l = sethv(h_cfg(), cfg); m = sethv(h_ctx(), ctx);
+  ctx == 0 ? true -> (z = say("no OpenGL ES 3 context"); 0) | false -> 1
+# The GL objects, once a context is current: the programs, two textures, two buffers.
+gl_make() =
+  glsl = mail(9); gn = mail(10);
+  vs = shader_text(35633, vertex_src());
+  fs = (glsl == 0 ? true -> 0 | false -> shader_at(35632, glsl, gn));
+  sp = (fs == 0 ? true -> 0 | false -> program(vs, fs));
+  dp = program(vs, shader_text(35632, depth_src()));
+  qv = shader_text(35633, quad_src());
+  qp = program(qv, shader_text(35632, frame_src()));
+  bp = program(qv, shader_text(35632, bg_src()));
+  a = sethv(h_scene(), sp); b = sethv(h_depth(), dp); d = sethv(h_quad(), qp); e = sethv(h_bg(), bp);
+  locs = [uloc(sp, "ax_size"), uloc(sp, "ax_buf"), uloc(sp, "ax_words"), uloc(sp, "ax_h"), uloc(sp, "ax_slots"),
+          uloc(dp, "ax_size"), uloc(qp, "u_frame"), uloc(bp, "u_bg")];
+  g = fold(0, 0..len(locs) - 1, (z, i) -> sethv(h_loc() + i, locs[i]));
+  bt = texture(0);
+  h = c6(f_gl_tex_storage(), 3553, 1, 33339, 1024, 192, 0);
+  ft = texture(1);
+  ft2 = fold(0, [10241, 10240], (z, pn) -> c3(f_gl_tex_param(), 3553, pn, 9729));
+  k = c5(f_gl_tex_storage(), 3553, 1, 32856, hv(h_fw()), hv(h_fh()));
+  l = sethv(h_buftex(), bt); m = sethv(h_frametex(), ft);
+  n = c2(f_gl_pixel_store(), 3317, 4);
+  vb = buffer(); qb = buffer();
+  o = put_list(0, [0 - 1, 0 - 1, 1, 0 - 1, 0 - 1, 1, 0 - 1, 1, 1, 0 - 1, 1, 1]);
+  p = c2(f_gl_bind_buffer(), 34962, qb);
+  q = c4(f_gl_buffer_data(), 34962, 48, addr_scratch(), 35044);
+  r = sethv(h_vbo(), vb); s = sethv(h_qbo(), qb); t = sethv(h_vbosize(), 0);
+  va = (u = c2(f_gl_gen_arrays(), 1, addr_scratch()); c1(f_gl_bind_array(), get32(0)));
+  w = say("graphics ready, scene program " ++ num(sp));
+  sethv(h_ready(), 1)
+# The size the card draws: the frame's shape, at most 720 rows (a phone's card draws that many 30
+# times a second), the width a multiple of 4. The screen scales it to the window.
+card_h() = (hv(h_fh()) < 720 ? true -> hv(h_fh()) | false -> 720)
+card_w() = (hv(h_fw()) * card_h() // hv(h_fh())) // 4 * 4
+# A window came: its buffers get the frame's size (the screen scales them), then a surface on it.
+surface_make(win:I) =
+  ww = c1(f_win_w(), win); wh = c1(f_win_h(), win);
+  cw = card_w(); ch = card_h();
+  same = hv(h_rw()) == cw and hv(h_rh()) == ch;
+  a = sethv(h_rw(), cw); b = sethv(h_rh(), ch);
+  e = c4(f_win_geometry(), win, cw, ch, 0);
+  s = c4(f_egl_surface(), hv(h_dpy()), hv(h_cfg()), win, 0);
+  g = c4(f_egl_current(), hv(h_dpy()), s, s, hv(h_ctx()));
+  i = c2(f_egl_interval(), hv(h_dpy()), 1);
+  k = sethv(h_surf(), s); l = sethv(h_win(), win); m = sethv(h_ww(), ww); n = sethv(h_wh(), wh);
+  o = (hv(h_ready()) == 0 ? true -> gl_make() | false -> 0);
+  p = sethv(h_again(), 1);
+  q = sethv(h_size_new(), (same ? true -> 0 | false -> 1));
+  say("window " ++ num(ww) ++ " x " ++ num(wh) ++ ", card " ++ num(cw) ++ " x " ++ num(ch) ++ ", frame " ++ num(hv(h_fw())) ++ " x " ++ num(hv(h_fh())))
+surface_drop() =
+  d = hv(h_dpy()); s = hv(h_surf());
+  s == 0 ? true -> 0 | false ->
+  (a = c4(f_egl_current(), d, 0, 0, 0); b = c2(f_egl_destroy(), d, s); e = sethv(h_surf(), 0); sethv(h_win(), 0))
+# Let go of what the callbacks took away, then answer them; take what they gave.
+follow() =
+  req = mail(4);
+  win = mail(1); q = mail(2);
+  a = (hv(h_win()) != 0 and hv(h_win()) != win ? true -> surface_drop() | false -> 0);
+  b = (hv(h_queue()) != 0 and hv(h_queue()) != q ? true -> (z = c1(f_queue_detach(), hv(h_queue())); sethv(h_queue(), 0)) | false -> 0);
+  d = setmail(5, req);
+  e = (q != 0 and hv(h_queue()) != q ? true -> (z = c5(f_queue_attach(), q, hv(h_looper()), 1, 0, 0); sethv(h_queue(), q)) | false -> 0);
+  win != 0 and hv(h_surf()) == 0 and hv(h_dpy()) != 0 ? true -> surface_make(win) | false -> 0
+
+# ------------------------------------------------------------------ the loop
+export forever() : N = 1000000000000000
+# True only inside the Android library: there the activity came before the program started.
+export here() : B !Range >Platform = mail(0) != 0
+# Once, on the program's own thread: the app's frame (w x h, as the page gives it in a browser), a
+# looper (for the input queue) and EGL.
+export start(w:I, h:I) : I !Range >Platform =
+  f = c2(0, w, h); g = sethv(h_fw(), w); k = sethv(h_fh(), h);
+  a = sethv(h_looper(), c1(f_looper_prepare(), 1));
+  b = say("EXONOMS host started");
+  egl_open()
+Touch = {x:I, y:I, phase:I}
+Poll = {fresh:B, init:B, w:I, h:I, touches:Seq[Touch]}
+notouch() : Seq[Touch] = []
+# One event from the queue: a touch (first pointer) in frame coordinates, phase 0 down, 2 move,
+# 1 up, 3 cancel; everything else is left to the system.
+event(q:I, ev:I) : Seq[Touch] =
+  ty = c1(f_event_type(), ev);
+  ty != 2 ? true -> (a = c3(f_queue_finish(), q, ev, 0); notouch()) | false ->
+  (ac = band(c1(f_motion_action(), ev), 255);
+   x = c2(f_motion_x(), ev, 0); y = c2(f_motion_y(), ev, 0);
+   b = c3(f_queue_finish(), q, ev, 1);
+   ww = c1(f_win_w(), hv(h_win())); wh = c1(f_win_h(), hv(h_win()));
+   ph = (ac == 0 ? true -> 0 | false -> (ac == 1 ? true -> 1 | false -> (ac == 2 ? true -> 2 | false -> (ac == 3 ? true -> 3 | false -> 9))));
+   ph == 9 or ww == 0 or wh == 0 ? true -> notouch() | false -> [{x: x * hv(h_fw()) // ww, y: y * hv(h_fh()) // wh, phase: ph}])
+Ev = {more:B, got:Seq[Touch]}
+next_event(q:I) : Ev =
+  r = c2(f_queue_get(), q, addr_scratch() + 192);
+  r < 0 ? true -> {more: false, got: notouch()} | false ->
+  (ev = c1(10, 24); pre = c2(f_queue_pre(), q, ev);
+   pre != 0 ? true -> {more: true, got: notouch()} | false -> {more: true, got: event(q, ev)})
+Drain = {n:I, more:B, ts:Seq[Touch]}
+touches() : Seq[Touch] =
+  q = hv(h_queue());
+  q == 0 ? true -> notouch() | false ->
+  (p = c4(f_looper_poll(), 0, 0, 0, 0);
+   d = until(s -> not s.more or s.n > 64, s -> (e = next_event(q); {n: s.n + 1, more: e.more, ts: s.ts ++ e.got}), {n: 0, more: true, ts: notouch()}, 100);
+   d.ts)
+awake() = band(mail(3), 1) == 1 and hv(h_surf()) != 0 and hv(h_ready()) == 1
+# What the loop waits for (in the log every 2 s while it waits).
+waiting() = say("waiting: state " ++ num(mail(3)) ++ ", window " ++ num(mail(1)) ++ ", surface " ++ num(hv(h_surf())) ++ ", ready " ++ num(hv(h_ready())))
+# A line in the system log (tag axiom), for the app's own notes.
+export note(t:Text) : I !Range >Platform = say(t)
+# Waits (16 ms naps) until the app is in front with a surface, then answers what is new: fresh when
+# the frame got a new size (call ui_gpu(w, h)), init once before the first frame (call ui_init()),
+# and the touches since the last call (call ui_touch for each).
+export poll() : Poll !Bound !Div0 !Oob !Range >Platform =
+  s = until(k -> (z = follow(); awake()), k -> (z = c1(f_usleep(), 16000); w = (k % 125 == 124 ? true -> waiting() | false -> 0); k + 1), 0, forever());
+  fresh = hv(h_size_new()) == 1;
+  a = sethv(h_size_new(), 0);
+  init = hv(h_inited()) == 0;
+  b = sethv(h_inited(), 1);
+  {fresh: fresh or init, init: init, w: hv(h_rw()), h: hv(h_rh()), touches: touches()}
+
+# ------------------------------------------------------------------ drawing (as gpu.mjs draw)
+v6(at:I, x:I, y:I, u:I, v:I, z:I, face:I) =
+  i = vbase() + 6 * at;
+  fold(0, 0..5, (a, k) -> put32(i + k, [x, y, u, v, z, face][k]))
+# The scene's polygons (fans) as triangles, solid ones first: [face word, vertex count (+ 1024:
+# see-through), then x, y (16ths of a pixel), z, u, v per vertex]. Answers [vertices, solid ones].
+Fan = {p:I, nv:I}
+fans(s:I, n:I, see:I, nv0:I) : I =
+  r = fold({p: s + 3, nv: nv0}, 0..n - 1, (st, k) ->
+    (face = native_load(st.p); cw = native_load(st.p + 1); cn = band(cw, 1023);
+     mine = (cw >= 1024 ? true -> 1 | false -> 0) == see;
+     nv1 = (mine ? true -> fold(st.nv, 1..cn - 2, (m, j) -> (m + 3 > vmax() ? true -> m | false ->
+             (a = fold(0, [st.p + 2, st.p + 2 + 5 * j, st.p + 7 + 5 * j], (zz, q) ->
+                    (vi = m + zz; b = v6(vi, native_load(q), native_load(q + 1), native_load(q + 3), native_load(q + 4), native_load(q + 2), face); zz + 1));
+              m + 3))) | false -> st.nv);
+     {p: st.p + 2 + 5 * cn, nv: nv1}));
+  r.nv
+attribs(stride:I) =
+  a = c6(f_gl_attrib_int(), 0, 2, 5124, stride, 0, 0);
+  b = c6(f_gl_attrib_int(), 1, 3, 5124, stride, 8, 0);
+  d = c6(f_gl_attrib_int(), 2, 1, 5124, stride, 20, 0);
+  fold(0, [0, 1, 2], (z, k) -> c1(f_gl_attrib_on(), k))
+uniforms(p:I, used:I, isscene:B) =
+  a = c1(f_gl_use(), p);
+  b = c3(f_gl_uniform2i(), hv(h_loc() + (isscene ? true -> 0 | false -> 5)), hv(h_fw()), hv(h_fh()));
+  isscene ? false -> 0 | true ->
+  (d = c2(f_gl_uniform1i(), hv(h_loc() + 1), 0);
+   e = c2(f_gl_uniform1i(), hv(h_loc() + 2), used);
+   g = c2(f_gl_uniform1i(), hv(h_loc() + 3), hv(h_rh()));
+   k = fold(0, 0..31, (z, i) -> put32(320 + i, native_get(i)));
+   c3(f_gl_uniform1iv(), hv(h_loc() + 4), 32, addr_scratch() + 1280))
+draw_scene(used:I, solid:I, nv:I) =
+  a = c1(f_gl_enable(), 2929); b = c1(f_gl_disable(), 3042);
+  d = c4(f_gl_color_mask(), 0, 0, 0, 0); e = c1(f_gl_depth_mask(), 1); g = c1(f_gl_depth_func(), 513);
+  h = uniforms(hv(h_depth()), used, false);
+  k = c3(f_gl_draw(), 4, 0, solid);
+  l = c4(f_gl_color_mask(), 1, 1, 1, 1); m = c1(f_gl_depth_mask(), 0); n = c1(f_gl_depth_func(), 515);
+  o = uniforms(hv(h_scene()), used, true);
+  p = c3(f_gl_draw(), 4, 0, solid);
+  q = c1(f_gl_depth_mask(), 1); r = c1(f_gl_depth_func(), 513);
+  s = c1(f_gl_enable(), 3042);
+  t = c4(f_gl_blend_sep(), 770, 771, 0, 1);
+  u = (nv > solid ? true -> c3(f_gl_draw(), 4, solid, nv - solid) | false -> 0);
+  c1(f_gl_disable(), 3042)
+quad(p:I) =
+  a = c2(f_gl_bind_buffer(), 34962, hv(h_qbo()));
+  b = c6(f_gl_attrib_int(), 0, 2, 5124, 8, 0, 0);
+  b2 = c1(f_gl_attrib_on(), 0);
+  d = c1(f_gl_use(), p);
+  e = fold(0, [1, 2], (z, k) -> c1(f_gl_disable_attrib(), k));
+  c3(f_gl_draw(), 4, 0, 6)
+# The background colour over the whole frame, then the scene's triangles (vertices already sent).
+scene_pass(used:I, solid:I, nv:I, bg:I) =
+  l = c1(f_gl_disable(), 2929);
+  m = c1(f_gl_use(), hv(h_bg()));
+  o = c2(f_gl_uniform1i(), hv(h_loc() + 7), bg);
+  p = quad(hv(h_bg()));
+  q = c1(f_gl_clear(), 256);
+  r = c2(f_gl_bind_buffer(), 34962, hv(h_vbo()));
+  t = attribs(24);
+  draw_scene(used, solid, nv)
+upload(used:I) =
+  rows = (used + 1023) // 1024;
+  a = c1(f_gl_active(), 33984);
+  b = c2(f_gl_bind_texture(), 3553, hv(h_buftex()));
+  d = c2(3, 0, 5124);
+  e = c2(3, 1, addr_buf());
+  c7(f_gl_tex_sub(), 3553, 0, 0, 0, 1024, (rows < 1 ? true -> 1 | false -> (rows > 192 ? true -> 192 | false -> rows)), 33320)
+send_verts(nv:I) =
+  nb = 24 * nv;
+  a = c2(f_gl_bind_buffer(), 34962, hv(h_vbo()));
+  b = (nb > hv(h_vbosize()) ? true -> (z = sethv(h_vbosize(), 24 * vmax()); c4(f_gl_buffer_data(), 34962, 24 * vmax(), 0, 35048)) | false -> 0);
+  d = c4(f_gl_buffer_sub(), 34962, 0, nb, addr_scratch() + 4 * vbase());
+  attribs(24)
+# Shows the app's newest frame, as gpu.mjs draw does: state slot 28 >= 0 names a scene not shown yet
+# (0: none), -1 - s once shown; a moving scene (background bit 24) is drawn again every 33 ms with a
+# later clock (slot 27); slot 29 the version of the app's own frame (the same: not copied again).
+# Answers 1 when it drew; with nothing new it naps 8 ms (the loop then runs about as often as a
+# browser frame, not as fast as it can).
+export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
+  shown = native_get(28);
+  now = native_ms();
+  replay = shown < 0 and hv(h_again()) == 0 and hv(h_moving()) == 1 and now - hv(h_moved()) >= 33;
+  shown < 0 and hv(h_again()) == 0 and not replay ? true -> (z = c1(f_usleep(), 8000); 0) | false ->
+  (a = sethv(h_moved(), now);
+   b = native_set(27, now % 3600000);
+   s = (shown < 0 ? true -> 0 - 1 - shown | false -> shown);
+   d = sethv(h_again(), 0);
+   d1 = native_set(28, s);
+   cw = hv(h_fw()); ch = hv(h_fh());
+   e = c4(f_gl_viewport(), 0, 0, hv(h_rw()), hv(h_rh()));
+   g = c1(f_gl_clear(), 16640);
+   h = (s > 0 and replay ? true -> scene_pass(hv(h_used()), hv(h_solid()), hv(h_nv()), hv(h_bgc())) | false ->
+        (s > 0 ? true ->
+          (n = native_load(s); used = native_load(s + 1); bg = native_load(s + 2);
+           u = upload(used);
+           solid = fans(s, n, 0, 0);
+           nv = fans(s, n, 1, solid);
+           k = send_verts(nv);
+           w = scene_pass(used, solid, nv, bg);
+           x = sethv(h_moving(), band(shr(bg, 24), 1));
+           y = sethv(h_used(), used); y2 = sethv(h_nv(), nv); y3 = sethv(h_bgc(), bg);
+           sethv(h_solid(), solid)) | false -> sethv(h_moving(), 0)));
+   i = c1(f_gl_disable(), 2929);
+   j = c1(f_gl_enable(), 3042);
+   k2 = c2(f_gl_blend(), 770, 771);
+   l2 = c1(f_gl_active(), 33985);
+   m2 = c2(f_gl_bind_texture(), 3553, hv(h_frametex()));
+   v29 = native_get(29);
+   n2 = (v29 <= 0 or v29 != hv(h_overlay()) ?
+         true -> (z1 = c2(3, 0, 5121); z2 = c2(3, 1, addr_frame()); z3 = c7(f_gl_tex_sub(), 3553, 0, 0, 0, cw, ch, 6408); sethv(h_overlay(), v29)) | false -> 0);
+   o2 = c1(f_gl_use(), hv(h_quad()));
+   p2 = c2(f_gl_uniform1i(), hv(h_loc() + 6), 1);
+   q2 = quad(hv(h_quad()));
+   r2 = c1(f_gl_disable(), 3042);
+   s2 = c1(f_egl_swap(), hv(h_dpy()));
+   t2 = native_set(28, 0 - 1 - s);
+   nd = hv(h_drawn()) + 1;
+   u2 = sethv(h_drawn(), nd);
+   w2 = (nd <= 3 or nd % 100 == 0 ? true -> say("drew " ++ num(nd) ++ " frames, scene " ++ num(s) ++ ", " ++ num(hv(h_solid())) ++ " solid vertices") | false -> 0);
+   1)

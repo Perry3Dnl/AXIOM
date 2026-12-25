@@ -23,7 +23,7 @@ export materials() : Seq[Mat] =
    {tone: 680, r: 62, g: 114, b: 72, kind: 0, angle: 1500},      # 11 green book
    {tone: 680, r: 56, g: 84, b: 136, kind: 0, angle: 1700},      # 12 blue book
    {tone: 420, r: 60, g: 58, b: 62, kind: 0, angle: 600},        # 13 cast-iron stove
-   {tone: 1024, r: 255, g: 150, b: 56, kind: 3, angle: 0},       # 14 fire
+   {tone: 1024, r: 255, g: 150, b: 56, kind: 10, angle: 0},      # 14 fire (kind 10: flames that move)
    {tone: 160, r: 34, g: 30, b: 30, kind: 0, angle: 700},        # 15 cold firebox
    {tone: 740, r: 152, g: 112, b: 74, kind: 0, angle: 1000},     # 16 firewood
    {tone: 860, r: 206, g: 102, b: 48, kind: 0, angle: 400},      # 17 tin of beans
@@ -53,8 +53,21 @@ export materials() : Seq[Mat] =
    {tone: 500, r: 70, g: 58, b: 50, kind: 7, angle: 0},          # 41 bare branches (fall and winter crowns)
    {tone: 1600, r: 246, g: 250, b: 255, kind: 0, angle: 2600},    # 42 snow (brighter than paper)
    {tone: 360, r: 84, g: 70, b: 54, kind: 0, angle: 1700},       # 43 the pond's mud
-   {tone: 1300, r: 92, g: 128, b: 156, kind: 0, angle: 0},       # 44 pond water (drawn on its own colour)
-   {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000}]   # 45 ice
+   {tone: 1300, r: 92, g: 128, b: 156, kind: 9, angle: 0},       # 44 pond water (kind 9: see-through by its depth)
+   {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000},   # 45 ice
+   {tone: 560, r: 150, g: 118, b: 62, kind: 0, angle: 900},      # 46 the lamp's brass
+   {tone: 1024, r: 255, g: 210, b: 130, kind: 10, angle: 0},     # 47 the lamp's flame (moves, as fire does)
+   # the river and the town across it (procrastinate.town)
+   {tone: 900, r: 214, g: 204, b: 186, kind: 0, angle: 700},     # 48 plastered walls
+   {tone: 480, r: 104, g: 66, b: 56, kind: 0, angle: 1500},      # 49 roof tiles
+   {tone: 780, r: 168, g: 162, b: 150, kind: 0, angle: 400},     # 50 church stone
+   {tone: 640, r: 136, g: 52, b: 46, kind: 0, angle: 1900},      # 51 a car's paint
+   {tone: 220, r: 40, g: 40, b: 42, kind: 0, angle: 2100},       # 52 tyres
+   {tone: 600, r: 72, g: 122, b: 70, kind: 0, angle: 2400},      # 53 the tractor's paint
+   {tone: 300, r: 70, g: 62, b: 52, kind: 0, angle: 1700},       # 54 the river's bed
+   {tone: 700, r: 140, g: 116, b: 86, kind: 0, angle: 100},      # 55 old planks (the bridge)
+   {tone: 640, r: 120, g: 116, b: 110, kind: 0, angle: 2200},    # 56 the road
+   {tone: 560, r: 108, g: 86, b: 64, kind: 0, angle: 900}]       # 57 earth (the river's banks)
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -113,13 +126,7 @@ export room() : Seq[Box] =
 # door faces south; the ground lies 3 cm below the cabin's floor.
 export outside() : Seq[Box] =
   [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0, round: 0}] ++                 # the ground, 3 cm below the floor
-  # the forest's edge: two rows of dark spruces all round, each its own height and width
-  [{x: side < 2 ? true -> a | false -> b2, y: hy, z: side < 2 ? true -> b2 | false -> a, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
-   | side <- 0..3, row <- 0..1, i <- 0..9,
-     hv <- [(side * 389 + row * 211 + i * 157) * 7 % 1000],
-     a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
-     b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
-     r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]] ++
+  forest_edge() ++
   # the roof: boards stepped up to the ridge, overhanging the walls
   [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10, round: 0} | k <- 0..5] ++
   [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8, round: 0}] ++
@@ -269,6 +276,16 @@ export stove_log_ghost() : Box = {x: 1880, y: 380, z: -900, hx: 40, hy: 48, hz: 
 # Light: the sun comes through the south window; the stove glows when it burns.
 export window_light() : {x:I, y:I, z:I} = {x: 900, y: 1440, z: -1880}
 export stove_light() : {x:I, y:I, z:I} = {x: 1700, y: 500, z: -900}
+# The oil lamp on the table: a brass foot, a glass chimney and, when it is lit, a flame inside; its
+# light comes from just above the flame.
+export lamp_at() : {x:I, y:I, z:I} = {x: 860, y: 765, z: -560}
+export lamp(lit:B) : Seq[Box] =
+  p = lamp_at();
+  [{x: p.x, y: p.y + 30, z: p.z, hx: 70, hy: 30, hz: 70, yaw: 0, mat: 46, ink: 6, round: 1},
+   {x: p.x, y: p.y + 85, z: p.z, hx: 22, hy: 25, hz: 22, yaw: 0, mat: 46, ink: 4, round: 1},
+   {x: p.x, y: p.y + 190, z: p.z, hx: 48, hy: 80, hz: 48, yaw: 0, mat: 34, ink: 0, round: 1}] ++
+  (lit ? true -> [{x: p.x, y: p.y + 160, z: p.z, hx: 12, hy: 40, hz: 12, yaw: 0, mat: 47, ink: 0, round: 4 + 16 * 40}] | false -> [])
+export lamp_light() : {x:I, y:I, z:I} = {x: 860, y: 1010, z: -560}
 
 # Walking: the clearing, the player's radius, and what blocks: the cabin's walls (the door is open),
 # the furniture, the trees' trunks, the woodpile and the chopping block.
@@ -313,3 +330,15 @@ export spots() : Seq[{what:I, x:I, y:I, z:I, r:I}] =
    {what: 6, x: 0, y: 760, z: -300, r: 520},
    {what: 7, x: -1950, y: 520, z: 650, r: 800}]
 export reach() : I = 1900
+# The forest's edge: two rows of dark spruces all round, each its own height and width, with a gap
+# in the south where the path goes on through the woods to the river (see procrastinate.town).
+export path_x0() : I = 0 - 2500
+export path_x1() : I = 0 - 900
+export forest_edge() : Seq[Box] =
+  [{x: side < 2 ? true -> a | false -> b2, y: hy, z: side < 2 ? true -> b2 | false -> a, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
+   | side <- 0..3, row <- 0..1, i <- 0..9,
+     hv <- [(side * 389 + row * 211 + i * 157) * 7 % 1000],
+     a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
+     b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
+     r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row],
+     side != 1 or a + r < path_x0() - 300 or a - r > path_x1() + 300]

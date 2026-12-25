@@ -4,7 +4,8 @@
 #
 #   site BUILD PAGE OUT HEADER
 #
-# BUILD the game's build folder; PAGE the site's folder with index.html, play.js and game.css; OUT the
+# BUILD the game's build folder; PAGE the site's folder with index.html, play.js, game.css and the app files
+# (manifest.webmanifest, icon-192.png, icon-512.png: they make the page installable as an app); OUT the
 # folder to fill (it must exist); HEADER a file holding the site header. index.html must hold the
 # marker <!-- SITE_HEADER --> exactly once (!Marker otherwise).
 tb(t:Text) = enc(Utf8, t)
@@ -18,7 +19,7 @@ main =
   need len(av) == 4 !Usage;
   build = av[0]; page = av[1]; out = av[2]; header = av[3];
   fs = [{dir: build, name: n} | n <- ["procrastinate.wasm", "axiom-wasm.mjs", "device.mjs", "gpu.mjs", "stats.mjs"]] ++
-       [{dir: page, name: n} | n <- ["play.js", "game.css"]];
+       [{dir: page, name: n} | n <- ["play.js", "game.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"]];
   n = fold(0, fs, (k, f) -> (>File[out ++ "/" ++ f.name] @Bytes[f.dir ++ "/" ++ f.name]; k + 1));
   src = tb(@File[page ++ "/index.html"]);
   hs = hits(src, marker());

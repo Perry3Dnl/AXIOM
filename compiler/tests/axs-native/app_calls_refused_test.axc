@@ -1,7 +1,6 @@
-# App calls (native_set, ui_* entry points) are for the WebAssembly target only: axs refuses them for
-# an ARM64 Linux executable.
+# The device calls (device_*) are for the WebAssembly target only: axs refuses them for an ARM64 Linux
+# executable. (native_get, native_set, the frame and native_c compile natively: app_calls_native_test.)
 #native-refused WebAssembly target only
 ui_init() = 0
-ui_touch(x:I, y:I) = native_set(1, x)
-ui_frame() = native_set(0, native_get(1) + 1)
+ui_frame() = native_set(0, device_screen(0))
 main = >Out ""

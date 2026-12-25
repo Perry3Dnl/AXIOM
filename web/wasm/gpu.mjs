@@ -202,11 +202,20 @@ export function gpuHost(canvas, module, W, H) {
   // Shows the app's newest frame: only when the app drew since the last one. State slot 28 >= 0
   // names a frame not shown yet; once shown, the host writes -1 - slot 28 there, and the canvas
   // keeps its picture until the app draws again (writes slot 28 anew). Answers whether it drew.
+  // A scene whose background word has bit 24 set moves by itself (fire, water): while it is the
+  // newest, the card draws it again about 30 times a second with a later clock (state slot 27,
+  // ms within the hour, written before every draw), with nothing new from the app.
+  let moving = false, lastUsed = 0, lastSolid = 0, lastMove = 0;
+  const host = { clock: () => Math.floor(performance.now()) % 3600000 };
   function draw(memory, frameAt, bufferAt) {
     const slot = new BigInt64Array(memory.buffer, slotsAt, 32);
     if (timer) pollTimer();
     const shown = Number(slot[28] >> 1n);
-    if (shown < 0 && !again) return false;
+    const now = performance.now();
+    const replay = shown < 0 && !again && moving && now - lastMove >= 33;
+    if (shown < 0 && !again && !replay) return false;
+    lastMove = now;
+    slot[27] = BigInt(2 * host.clock());
     const t0 = performance.now();
     const q = timer && queries.length < 4 ? gl.createQuery() : null;
     if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
@@ -215,7 +224,12 @@ export function gpuHost(canvas, module, W, H) {
     const slots = Array.from(slot, (v) => Number(v >> 1n));
     slots[28] = s;
     gl.viewport(0, 0, RW, RH);
-    if (s > 0) {
+    if (s > 0 && replay) {
+      gl.clearDepth(1);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      frame(lastUsed, slots, lastSolid);
+    } else if (s > 0) {
       const head = new BigInt64Array(memory.buffer, bufferAt + 8 * s, 3);
       const n = Number(head[0] >> 1n), used = Number(head[1] >> 1n), bg = Number(head[2] >> 1n);
       stats.faces = n; stats.words = used;
@@ -244,7 +258,9 @@ export function gpuHost(canvas, module, W, H) {
       gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       frame(used, slots, solid);
+      moving = ((bg >> 24) & 1) === 1; lastUsed = used; lastSolid = solid;
     } else {
+      moving = false;
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
@@ -310,5 +326,5 @@ export function gpuHost(canvas, module, W, H) {
       return c === 0x010203 ? -1 : c + ((255 - px[i + 3]) >> 1) * 16777216;
     });
   }
-  return { draw, probe, resize, gl, stats };
+  return { draw, probe, resize, gl, stats, setClock: (f) => { host.clock = f; } };
 }

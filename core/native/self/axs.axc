@@ -1374,7 +1374,7 @@ appid(w:Seq[U8]) : I =
   (w == bytes("native_load") ? true -> 3 | false -> (w == bytes("native_store") ? true -> 4 | false ->
   (w == bytes("native_fill") ? true -> 5 | false -> (w == bytes("native_clear") ? true -> 6 | false ->
   (w == bytes("native_frame") ? true -> 7 | false -> (w == bytes("native_ms") ? true -> 8 | false ->
-  (w == bytes("native_us") ? true -> 9 | false -> devid(w, 0)))))))))
+  (w == bytes("native_us") ? true -> 9 | false -> devid(w, (w == bytes("native_c") ? true -> 24 | false -> 0))))))))))
 # The device interface (core/native/device/INTERFACE.md), ids 10 .. 23 in the registry's order.
 devnames() = ["device_sensor_on", "device_sensor", "device_sensor_state", "device_screen_state", "device_file_state",
               "device_place_state", "device_screen", "device_file_size", "device_file_read", "device_file_next",
@@ -1382,7 +1382,7 @@ devnames() = ["device_sensor_on", "device_sensor", "device_sensor_state", "devic
 devid(w:Seq[U8], z:I) : I = (h = [k | k <- 0..13, bytes(devnames()[k]) == w]; len(h) == 0 ? true -> z | false -> 10 + h[0])
 appargs(id:I) : I =
   id ? 1 -> 1 | 2 -> 2 | 3 -> 1 | 4 -> 2 | 5 -> 5 | 6 -> 1 | 10 -> 2 | 11 -> 2 | 12 -> 2 | 18 -> 2 | 20 -> 3
-     | 13 -> 1 | 14 -> 1 | 15 -> 1 | 16 -> 1 | 17 -> 1 | 19 -> 1 | 21 -> 1 | 22 -> 1 | 23 -> 1 | _ -> 0
+     | 13 -> 1 | 14 -> 1 | 15 -> 1 | 16 -> 1 | 17 -> 1 | 19 -> 1 | 21 -> 1 | 22 -> 1 | 23 -> 1 | 24 -> 8 | _ -> 0
 # Rules this compiler checks itself: one main, slots within reach of one load, names unique by hash.
 rules(c, ds, dh:Seq[I], ri, app:B) =
   mains = [i | i <- 0..len(ds) - 1, ds[i].kind == 0, word(c, ds[i].name) == bytes("main")];
@@ -1485,6 +1485,7 @@ iword(it, w:I, tab:Seq[N], db:I) =
        | 7 -> [hx("36000000") + (it.c // 32) * 2147483648 + (it.c % 32) * 524288 + rel(w, tab[it.a as N], 16383) * 32 + it.b]
        | 8 -> [hx("37000000") + (it.c // 32) * 2147483648 + (it.c % 32) * 524288 + rel(w, tab[it.a as N], 16383) * 32 + it.b]
        | 10 -> [hx("10000000") + rel(w, tab[it.a as N], 524287) * 32 + it.b]
+       | 11 -> [adrw(it.b as N, it.a - db - 4 * w)]
        | _ -> imm64(it.b as N, db + it.a)
 assemble(items, nlab:I, db:I) =
   pos = scan(0, items, (w, it) -> w + isize(it));
@@ -1530,14 +1531,29 @@ rest3() = W([ldpost(21, 22), ldpost(19, 20), ldpost(29, 30)])
 # Failures. A failure jumps to 100 with its code in x0 (101 Div0, 102 Oob, 104 Range, 105 Empty, 108 Io
 # set it first). The innermost try record (its address at 0x10000F00, 0 for none) gives the frame,
 # the value stack, x19..x22 and the landing as they were at the try; with no record the program
-# stops with exit code 1. A result beyond 63 bits (200) is never caught.
+# stops with exit code 1 (stops(), below). A result beyond 63 bits (200) is never caught.
 exits() =
-  [lab(100)] ++ W([movz(9, 4096, 1), ldr(1, 9, 3840)]) ++ [jcbz(1, 199)] ++
+  [lab(100)] ++ W([movz(9, 16, 2), ldr(1, 9, 3840)]) ++ [jcbz(1, 199)] ++
   W([addi(31, 1, 0), ldr(2, 31, 0), str(2, 9, 3840), ldr(27, 31, 8), ldr(28, 31, 16), ldr(19, 31, 32), ldr(20, 31, 40),
      ldr(21, 31, 48), ldr(22, 31, 56), ldr(10, 31, 24), addi(31, 31, 64), hx("D61F0140")]) ++
-  [lab(199)] ++ W([movz(0, 1, 0), movz(8, 93, 0), svc()]) ++
+  [lab(199)] ++ W([movr(1, 0), movz(0, 1, 0)]) ++ [jb(197)] ++
   [x | k <- [1, 2, 4, 5, 8], x <- [lab(100 + k), wd(movz(0, k, 0)), jb(100)]] ++
-  [lab(200)] ++ W([movz(0, 3, 0), movz(8, 93, 0), svc()])
+  [lab(200)] ++ W([movz(0, 3, 0), movz(1, 0, 0)]) ++ [jb(197)] ++ stops()
+# The program stops with exit code x0 (x1 the failure that reached main, 0 for none): mailbox words 11
+# and 12 keep both, and where the program has platform functions (an Android library) the system log
+# gets "stop E K WHERE" (tag axiom; E and K as one character from '0' on, WHERE the return
+# address in x30 less base(), 8 hex digits: near the call that failed). Then the whole process ends
+# (exit_group: in an Android library the program is one thread of the app).
+stops() =
+  [lab(197)] ++ W(imm64(12, mailat()) ++ [str(0, 12, 88), str(1, 12, 96), dmb()] ++ imm64(12, importsn()) ++ [ldr(13, 12, 0)]) ++ [jcbz(13, 196)] ++
+  W([movr(19, 0), movr(20, 1)] ++ imm64(12, base()) ++ [subr(21, 30, 12), addi(9, 31, 0), ubfx(10, 9, 0, 4), subr(9, 9, 10), addi(31, 9, 0), subi(31, 31, 48)] ++
+    imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0), addi(11, 19, 48), lsli(11, 11, 40)] ++ imm64(10, hx("20706F7473")) ++
+    [orrr(10, 10, 11), movz(11, 32, 0), lsli(11, 11, 48), orrr(10, 10, 11), addi(11, 20, 48), lsli(11, 11, 56), orrr(10, 10, 11),
+     str(10, 31, 16), movz(11, 0, 0), str(11, 31, 32), str(11, 31, 8), movz(11, 32, 0), strb(11, 31, 24)] ++
+    [x | i <- 0..7, x <- [ubfx(11, 21, 28 - 4 * i, 4), addi(11, 11, 48), addi(12, 11, 7), cmpi(11, 58), csel(11, 12, 11, 10), strb(11, 31, 25 + i)]] ++
+    [movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)] ++
+    imm64(12, importsat()) ++ [ldr(16, 12, 32), blr(16), movr(0, 19)]) ++
+  [lab(196)] ++ W([movz(8, 94, 0), svc()])
 # Budgets (section budgets): the cells an allocation takes (2^class words) count in word 4 and raise the
 # peak (word 7); passing the cells check (word 5) raises failure 11 for budget word 6.
 cellsin() =
@@ -1545,10 +1561,10 @@ cellsin() =
      str(11, 16, 2360), ldr(11, 16, 2344), cmpr(10, 11)]) ++ [jbc(11, 303)] ++ W([ldr(12, 16, 2352), str(12, 16, 2328), movz(0, 11, 0)]) ++ [jb(100), lab(303)]
 # 4800 __bget(k), 4900 __bset(k, v): word k after 0x10000900 (a whole number, tagged on the way in and out).
 r_budget() =
-  [lab(4800)] ++ W([movz(9, 4096, 1), addi(9, 9, 2304), lsli(1, 0, 2), addr(9, 9, 1), ldr(0, 9, 0), lsli(0, 0, 1), ret()]) ++
-  [lab(4900)] ++ W([movz(9, 4096, 1), addi(9, 9, 2304), lsli(2, 0, 2), addr(9, 9, 2), asri(1, 1, 1), str(1, 9, 0), movz(0, 0, 0), ret()])
+  [lab(4800)] ++ W([movz(9, 16, 2), addi(9, 9, 2304), lsli(1, 0, 2), addr(9, 9, 1), ldr(0, 9, 0), lsli(0, 0, 1), ret()]) ++
+  [lab(4900)] ++ W([movz(9, 16, 2), addi(9, 9, 2304), lsli(2, 0, 2), addr(9, 9, 2), asri(1, 1, 1), str(1, 9, 0), movz(0, 0, 0), ret()])
 r_alloc(bud:B) =
-  [lab(300)] ++ W([addi(2, 0, 3), clz(3, 2), movz(4, 64, 0), subr(3, 4, 3), movz(16, 4096, 1), ldrr(5, 16, 3)]) ++
+  [lab(300)] ++ W([addi(2, 0, 3), clz(3, 2), movz(4, 64, 0), subr(3, 4, 3), movz(16, 16, 2), ldrr(5, 16, 3)]) ++
   [jcbz(5, 301)] ++ W([ldr(6, 5, 0), strr(6, 16, 3)]) ++ [jb(302), lab(301)] ++
   W([movz(6, 8, 0), lslv(6, 6, 3), movr(5, 24), addr(24, 24, 6), cmpr(24, 23)]) ++ [jbc(8, 200), lab(302)] ++
   (bud ? true -> cellsin() | false -> []) ++
@@ -1556,7 +1572,7 @@ r_alloc(bud:B) =
      lslv(6, 6, 3), subi(6, 6, 4), str(6, 5, 24), addi(0, 5, 1), ret()])
 r_free(bud:B) =
   [lab(400)] ++ W([subi(5, 0, 1), ldr(7, 5, 8), ubfx(3, 7, 8, 8), cmpi(3, 255)]) ++ [jbc(0, 401)] ++
-  W([movz(16, 4096, 1)] ++ (bud ? true -> [movz(9, 1, 0), lslv(9, 9, 3), ldr(10, 16, 2336), subr(10, 10, 9), str(10, 16, 2336)] | false -> []) ++
+  W([movz(16, 16, 2)] ++ (bud ? true -> [movz(9, 1, 0), lslv(9, 9, 3), ldr(10, 16, 2336), subr(10, 10, 9), str(10, 16, 2336)] | false -> []) ++
     [ldrr(6, 16, 3), str(6, 5, 0), strr(5, 16, 3)]) ++ [lab(401), wd(ret())]
 r_release() =
   [lab(500), jtbz(0, 0, 501)] ++ W([ldur(9, 0, 0 - 1), subi(9, 9, 1), stur(9, 0, 0 - 1)]) ++ [jcbnz(9, 501)] ++
@@ -1741,22 +1757,25 @@ r_spawn() =
   W([ldr(0, 31, 0), addi(0, 0, 31), ldr(1, 31, 8), addi(1, 1, 31)] ++ imm64(9, argsat()) ++
     [ldr(9, 9, 0), ldr(10, 9, 0), addi(10, 10, 2), addl3(2, 9, 10), movz(8, 221, 0), svc(), movz(0, 127, 0), movz(8, 94, 0), svc()])
 
-# Fixed places: code from 0x400200; its data in the next page boundary of the file, mapped writable;
-# memory without file bytes at 0x10000000: free lists (4 KiB), the value stack (64 MiB, the last MiB
-# kept free so a function's temporaries always fit), the heap from 0x20000000 (1 GiB).
-base() = hx("400000")
+# Fixed places, the same on every ARM64 target (docs/ANDROID_GAME.md): code from 0xFF0400200; its data
+# in the next page boundary of the file, mapped writable; memory without file bytes at 64 GiB
+# (0x1000000000, one movz away; Android keeps its own runtime heap in the low 4 GiB, so the program
+# lives above it): free lists (4 KiB), the value stack (64 MiB, the last MiB kept free so a
+# function's temporaries always fit), the heap from bss + 0x10000000 (1 GiB). Addresses in the
+# comments below that start 0x1000.... are offsets from bss (0x10000900 is bss + 0x900).
+base() = hx("FF0400000")
 codeoff() = 512
-bss() = hx("10000000")
-evalat() = hx("10001000")
+bss() = hx("1000000000")
+evalat() = bss() + hx("1000")
 # The stack pointer the program started with (argc, argv, envp), kept after the free lists.
-argsat() = hx("10000800")
-evalend() = hx("14001000")
-heapat() = hx("20000000")
-heapend() = hx("60000000")
+argsat() = bss() + hx("800")
+evalend() = bss() + hx("4001000")
+heapat() = bss() + hx("10000000")
+heapend() = bss() + hx("50000000")
 start(mainlab:I, bud:B) =
   [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
   imm64(24, heapat()) ++ imm64(23, heapend()) ++
-  (bud ? true -> [movz(9, 4096, 1)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
+  (bud ? true -> [movz(9, 16, 2)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
 # Big integers (kind 5 at least 2^62, kind 6 below -2^62; items: tagged limbs base 2^30, least significant
 # first, the top limb not 0). 4100: x0 a, x1 b, x3 op: call rt_bigop(op, a, b) (it takes the operands),
 # result in x2. 4200 __bigsign(v): 0 not a big integer, 1 positive, 2 negative. 4300: object x0 as kind
@@ -1780,7 +1799,8 @@ r_big(entry:I) =
 runtime(nf:I, tab:I, big:I, bud:B) =
   exits() ++ r_alloc(bud) ++ r_free(bud) ++ r_budget() ++ r_release() ++ r_push() ++ r_copy() ++ r_cat() ++ r_index() ++ r_len() ++ r_slice() ++
   r_setx() ++ r_eq() ++ r_eqrel() ++ r_get(nf, tab) ++ r_textk() ++ r_istext() ++ r_pack() ++ r_wr() ++ r_readfile() ++
-  r_writefile() ++ r_readline() ++ r_fileop() ++ r_divmod() ++ r_relframe() ++ r_args() ++ r_close() ++ r_spawn() ++ r_big(big)
+  r_writefile() ++ r_readline() ++ r_fileop() ++ r_divmod() ++ r_relframe() ++ r_args() ++ r_close() ++ r_spawn() ++ r_big(big) ++
+  r_fill() ++ r_native_c()
 
 # ============================================================== instructions -> assembly items
 # g: {lits: data offset of each instruction's text literal, rec: per instruction the shape (RECNEW) or
@@ -1792,9 +1812,9 @@ plab(l:I) = 100000 + l
 # bounds-checked (unsigned < 262144) and stored untagged, as direct.py does.
 memop(ap:I) =
   ap == 3 ? true -> W([pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 104)] ++
-                    W([lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), ldr(0, 9, 0), lsli(0, 0, 1), push(0)])
+                    W([lsli(0, 0, 3)] ++ imm64(9, evalend()) ++ [addr(9, 9, 0), ldr(0, 9, 0), lsli(0, 0, 1), push(0)])
   | false -> W([pop(1), pop(0), asri(0, 0, 1)] ++ imm64(9, 262144) ++ [cmpr(0, 9)]) ++ [jbc(2, 104)] ++
-              W([asri(1, 1, 1), lsli(0, 0, 3)] ++ imm64(9, hx("14001000")) ++ [addr(9, 9, 0), str(1, 9, 0), movz(0, 0, 0), push(0)])
+              W([asri(1, 1, 1), lsli(0, 0, 3)] ++ imm64(9, evalend()) ++ [addr(9, 9, 0), str(1, 9, 0), movz(0, 0, 0), push(0)])
 
 # native_ms (appid 8) and native_us (appid 9): CLOCK_MONOTONIC timespec in a 16-byte slot on sp.
 clockop(ap:I) =
@@ -1805,6 +1825,82 @@ clockop(ap:I) =
    W([ldr(1, 31, 0), ldr(2, 31, 8)]) ++ W(imm64(3, scale)) ++ W([mulr(0, 1, 3)]) ++
    W(imm64(4, unit)) ++ W([udiv(2, 2, 4), addr(0, 0, 2), lsli(0, 0, 1), addi(31, 31, 16), push(0)]))
 
+
+# The other app calls on ARM64 (docs/ANDROID_GAME.md), in fixed zero-initialised regions of the BSS gap
+# between the app buffer and the heap: 32 state slots (native_get/native_set, stored untagged), the
+# frame size (W, H; native_c 0 sets it) and one RGBA frame of up to 2048 x 2048 (native_fill,
+# native_clear; native_frame is 0, as in the WebAssembly target), the extra C arguments (native_c 3),
+# the count and table of imported platform functions (none in a Linux executable) and a byte scratch
+# area (1 MiB). Out-of-range indexes and rectangles are failure 104 (Range).
+slotsat() = bss() + hx("4400000")
+dimsat() = bss() + hx("4400100")
+extraat() = bss() + hx("4400200")
+importsn() = bss() + hx("4400300")
+importsat() = bss() + hx("4400400")
+frameat() = bss() + hx("4500000")
+scratchat() = bss() + hx("5600000")
+mailat() = bss() + hx("4402000")
+dmb() = hx("D5033BBF")              # dmb ish
+appop(ap:I) =
+  ap ? 3 -> memop(ap) | 4 -> memop(ap) | 8 -> clockop(ap) | 9 -> clockop(ap)
+     | 1 -> W([pop(0), asri(0, 0, 1), cmpi(0, 32)]) ++ [jbc(2, 104)] ++
+            W(imm64(9, slotsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), ldr(0, 9, 0), lsli(0, 0, 1), push(0)])
+     | 2 -> W([pop(1), pop(0), asri(0, 0, 1), cmpi(0, 32)]) ++ [jbc(2, 104)] ++
+            W([asri(1, 1, 1)] ++ imm64(9, slotsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), str(1, 9, 0), movz(0, 0, 0), push(0)])
+     | 5 -> W([pop(4), pop(3), pop(2), pop(1), pop(0)] ++ [asri(k, k, 1) | k <- 0..4]) ++ [jbl(5000), wd(push(0))]
+     | 6 -> W([pop(4), asri(4, 4, 1)] ++ imm64(9, dimsat()) ++ [ldr(2, 9, 0), ldr(3, 9, 8), movz(0, 0, 0), movz(1, 0, 0)]) ++
+            [jbl(5000), wd(push(0))]
+     | 7 -> W([movz(0, 0, 0), push(0)])
+     | 24 -> W([pop(k) | k <- [7, 6, 5, 4, 3, 2, 1, 0]] ++ [asri(k, k, 1) | k <- 0..7]) ++ [jbl(5100)] ++ W([lsli(0, 0, 1), push(0)])
+     | _ -> []
+strwpost(t:N, n:N) = hx("B8004400") + n * 32 + t     # str wt, [xn], #4
+strw(t:N, n:N) = hx("B9000000") + n * 32 + t          # str wt, [xn]
+ldrsw(t:N, n:N) = hx("B9800000") + n * 32 + t         # ldrsw xt, [xn]
+blr(n:N) = hx("D63F0000") + n * 32
+# 5000 fill(x0 x, x1 y, x2 w, x3 h, x4 colour): the rectangle must lie in the frame (W x H).
+r_fill() =
+  [lab(5000)] ++ W(imm64(9, dimsat()) ++ [ldr(10, 9, 0), ldr(11, 9, 8)]) ++ [jtbnz(0, 63, 104), jtbnz(1, 63, 104), jtbnz(2, 63, 104), jtbnz(3, 63, 104)] ++
+  W([addr(12, 0, 2), cmpr(12, 10)]) ++ [jbc(8, 104)] ++ W([addr(12, 1, 3), cmpr(12, 11)]) ++ [jbc(8, 104)] ++
+  W(imm64(13, frameat()) ++ [mulr(14, 1, 10), addr(14, 14, 0), lsli(14, 14, 2), addr(13, 13, 14), lsli(15, 10, 2)]) ++
+  [lab(5001), jcbz(3, 5009)] ++ W([movr(16, 13), movr(17, 2)]) ++
+  [lab(5002), jcbz(17, 5003)] ++ W([strwpost(4, 16), subi(17, 17, 1)]) ++ [jb(5002)] ++
+  [lab(5003)] ++ W([addr(13, 13, 15), subi(3, 3, 1)]) ++ [jb(5001)] ++
+  [lab(5009)] ++ W([movz(0, 0, 0), ret()])
+# 5100 native_c(x0 f, x1 .. x7): f 0 frame size (w, h: w a multiple of 4, both 4 .. 2048), 1 address of
+# region k (0 app buffer, 1 frame, 2 scratch), 2 scratch byte i := v, 3 extra C argument i := v (i < 8),
+# 4 scratch byte i, 5 scratch 32-bit word i := v, 6 scratch 32-bit word i (signed), 7 frame pixel i
+# (y * W + x, its RGBA word), 8 mailbox word k (k < 16: what the Android library's callbacks left, see
+# the Android library), 9 mailbox word k := v, 10 scratch 64-bit word i, 11 scratch 64-bit word i := v;
+# from 16 imported
+# function f - 16: x1 .. x7 become its first seven arguments, extra argument 0 the eighth, 1 .. 7 the
+# ones after it on the stack (AAPCS64, the stack aligned to 16 bytes; x19 .. x28 survive the call there). The answer follows the
+# function's return kind (word 256 + i of the table): 0 the whole x0, 1 a 32-bit integer (sign
+# extended), 2 a float, truncated to a whole number.
+r_native_c() =
+  [lab(5100), wd(cmpi(0, 16)), jbc(2, 5110)] ++
+  [x | k <- 0..6, x <- [wd(cmpi(0, k)), jbc(0, 5101 + k)]] ++ [wd(cmpi(0, 7)), jbc(0, 5109)] ++ [x | k <- 8..11, x <- [wd(cmpi(0, k)), jbc(0, 5103 + k)]] ++ [jb(104)] ++
+  [lab(5101)] ++ W([lsri(9, 1, 2), lsli(9, 9, 2), cmpr(9, 1)]) ++ [jbc(1, 104)] ++
+  W([cmpi(1, 4)]) ++ [jbc(11, 104)] ++ W([cmpi(2, 4)]) ++ [jbc(11, 104)] ++ W([movz(9, 2048, 0), cmpr(1, 9)]) ++ [jbc(12, 104)] ++
+  W([cmpr(2, 9)]) ++ [jbc(12, 104)] ++ W(imm64(9, dimsat()) ++ [str(1, 9, 0), str(2, 9, 8), movz(0, 0, 0), ret()]) ++
+  [lab(5102)] ++ W(imm64(0, evalend()) ++ [cmpi(1, 0)]) ++ [jbc(0, 5108)] ++ W(imm64(0, frameat()) ++ [cmpi(1, 1)]) ++ [jbc(0, 5108)] ++
+  W(imm64(0, scratchat()) ++ [cmpi(1, 2)]) ++ [jbc(0, 5108), jb(104), lab(5108), wd(ret())] ++
+  [lab(5103)] ++ W(imm64(9, 1048576) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [addr(9, 9, 1), strb(2, 9, 0), movz(0, 0, 0), ret()]) ++
+  [lab(5104), wd(cmpi(1, 8)), jbc(2, 104)] ++ W(imm64(9, extraat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), str(2, 9, 0), movz(0, 0, 0), ret()]) ++
+  [lab(5105)] ++ W(imm64(9, 1048576) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [addr(9, 9, 1), ldrb(0, 9, 0), ret()]) ++
+  [lab(5106)] ++ W(imm64(9, 262144) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 2), addr(9, 9, 1), strw(2, 9), movz(0, 0, 0), ret()]) ++
+  [lab(5107)] ++ W(imm64(9, 262144) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 2), addr(9, 9, 1), ldrsw(0, 9), ret()]) ++
+  [lab(5109)] ++ W(imm64(9, dimsat()) ++ [ldr(10, 9, 0), ldr(11, 9, 8), mulr(10, 10, 11), cmpr(1, 10)]) ++ [jbc(2, 104)] ++
+  W(imm64(9, frameat()) ++ [lsli(1, 1, 2), addr(9, 9, 1), hx("B9400000") + 9 * 32 + 0, ret()]) ++
+  [lab(5111), wd(cmpi(1, 16)), jbc(2, 104)] ++ W(imm64(9, mailat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), ldr(0, 9, 0), ret()]) ++
+  [lab(5112), wd(cmpi(1, 16)), jbc(2, 104)] ++ W(imm64(9, mailat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), str(2, 9, 0), dmb(), movz(0, 0, 0), ret()]) ++
+  [lab(5113)] ++ W(imm64(9, 131072) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), ldr(0, 9, 0), ret()]) ++
+  [lab(5114)] ++ W(imm64(9, 131072) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), str(2, 9, 0), movz(0, 0, 0), ret()]) ++
+  [lab(5110)] ++ W(imm64(9, importsn()) ++ [ldr(10, 9, 0), subi(0, 0, 16), cmpr(0, 10)]) ++ [jbc(2, 104)] ++
+  W(imm64(9, importsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), ldr(16, 9, 0), stpre(29, 30), movr(0, 1), movr(1, 2), movr(2, 3), movr(3, 4),
+     movr(4, 5), movr(5, 6), movr(6, 7), movr(11, 9), addi(29, 31, 0), addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0)] ++ imm64(9, extraat()) ++ [ldr(7, 9, 0), subi(31, 31, 80), str(11, 31, 64)] ++
+    [x | k <- 1..7, x <- [ldr(10, 9, 8 * k), str(10, 31, 8 * (k - 1))]] ++ [blr(16), ldr(9, 31, 64), ldr(10, 9, 2048), cmpi(10, 1)]) ++
+  [jbc(1, 5115)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5115), wd(cmpi(10, 2)), jbc(1, 5116)] ++ W([hx("9E380000")]) ++
+  [lab(5116)] ++ W([addi(31, 29, 0), ldpost(29, 30), ret()])
 # LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
 # Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
 # Other references, including aliases in other slots, still count toward CAT's uniqueness check.
@@ -1852,11 +1948,11 @@ emit(g, o, i:N) =
       | 74 -> W([ldur(0, 28, 0 - 8 * (o.a + 1)), ldur(9, 0, 31), asri(9, 9, 1), hx("D63F0120")]) ++ [wd(push(0))]
       | 75 -> [adrl(10, plab(o.a))] ++ W([lsli(10, 10, 1), push(10)])
       | 76 -> fndef(o.a, o.b // 64, o.b % 64)
-      | 80 -> W([movz(9, 4096, 1), ldr(0, 9, 2304), addi(0, 0, o.a), str(0, 9, 2304), ldr(1, 9, 2312), cmpr(0, 1), bcc(11, 2)]) ++ [jbl(plab(o.b))]
-      | 70 -> W([subi(31, 31, 64), movz(9, 4096, 1), ldr(2, 9, 3840), str(2, 31, 0), str(27, 31, 8), str(28, 31, 16),
+      | 80 -> W([movz(9, 16, 2), ldr(0, 9, 2304), addi(0, 0, o.a), str(0, 9, 2304), ldr(1, 9, 2312), cmpr(0, 1), bcc(11, 2)]) ++ [jbl(plab(o.b))]
+      | 70 -> W([subi(31, 31, 64), movz(9, 16, 2), ldr(2, 9, 3840), str(2, 31, 0), str(27, 31, 8), str(28, 31, 16),
                  str(19, 31, 32), str(20, 31, 40), str(21, 31, 48), str(22, 31, 56)]) ++ [adrl(10, plab(o.a))] ++
               W([str(10, 31, 24), addi(10, 31, 0), str(10, 9, 3840)])
-      | 71 -> W([movz(9, 4096, 1), ldr(2, 31, 0), str(2, 9, 3840), addi(31, 31, 64)])
+      | 71 -> W([movz(9, 16, 2), ldr(2, 31, 0), str(2, 9, 3840), addi(31, 31, 64)])
       | 72 -> W([lsli(0, 0, 1), push(0)])
       | 73 -> W([ldr(0, 27, 8 * o.a), asri(0, 0, 1)]) ++ [jb(100)]
       | 31 -> W([hx("A9BF7BFB"), subi(27, 28, 8 * o.a), hx("910003E9"), hx("EB1A013F")]) ++ [jbc(3, 200)] ++
@@ -1880,7 +1976,7 @@ emit(g, o, i:N) =
       | 48 -> W([pop(1), pop(0), pop(2)]) ++ [jbl(1300), wd(push(0))]
       | 49 -> W([ldr(0, 27, 8 * o.a), ldr(1, 27, 8 * o.b), asri(1, 1, 1), addl3(9, 0, 1), ldur(0, 9, 31)] ++ retain(0) ++ [push(0)])
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
-      | 62 -> (o.a == 3 or o.a == 4 ? true -> memop(o.a) | false -> clockop(o.a))
+      | 62 -> appop(o.a)
       | _ -> []
 # A definition as a function value: a one-item value [code address] whose code is a small trampoline
 # at label l. CALLV pushed [value, arguments]; the trampoline moves the np arguments down over the value,
@@ -1926,7 +2022,8 @@ litof(c, o) = o.o == 37 ? true -> (t = tk(c, o.a as N); cps(unesc(c.bs, t.s, t.e
 litobj(xs) = [hx("10000000000"), 2 + 255 * 256, len(xs), len(xs)] ++ [2 * x | x <- xs]
 
 # ============================================================== the executable
-# ELF64 header and four program headers: code (read, execute), data (read, write), memory without
+# ELF64 header and four program headers: code (read, execute), data (read, write; from the next 16 KiB
+# boundary, so that 16 KiB pages keep code and data apart, as the Android library needs), memory without
 # file bytes (read, write), stack.
 phdr(ty:I, fl:I, off:I, va:I, fsz:I, msz:I) = le(ty, 4) ++ le(fl, 4) ++ le(off, 8) ++ le(va, 8) ++ le(va, 8) ++ le(fsz, 8) ++ le(msz, 8) ++ le(4096, 8)
 elfhead(entry:I, codeend:I, doff:I, dlen:I) =
@@ -1967,13 +2064,180 @@ image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
   its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
-  doff = (codeend + 4095) // 4096 * 4096;
+  doff = (codeend + 16383) // 16384 * 16384;
   data = lay.data;
   words = assemble(its, plab(nlab) + 1, base() + doff);
   {out: [b as U8 | b <- elfhead(base() + codeoff(), codeend, doff, len(data))] ++ pad(codeoff() - 288) ++
         [b | x <- words, b <- le(x, 4)] ++ pad(doff - codeend) ++ [b as U8 | b <- data],
    map: (mk ? true -> elmap(c, ds, its, plab(nlab) + 1) | false -> enc(Utf8, ""))}
 
+
+# ============================================================== the Android library
+# An output path ending in .so gets an Android shared library (docs/ANDROID_GAME.md, step 4) for a
+# NativeActivity app. It carries the program's ELF executable image unchanged and a small
+# position-independent start: ANativeActivity_onCreate maps that image at its fixed addresses (code
+# at base(), memory at bss(): the same layout as on Linux), copies the dynamic linker's answers for
+# the imported platform functions into the table native_c calls through, sets the activity's
+# callbacks and starts the program on its own thread (pthread_create, 64 MiB stack, so the platform
+# libraries find their thread state there). The program's main then runs the app; it reads what the
+# callbacks left in the mailbox with native_c 8 and answers with native_c 9.
+# Mailbox words: 0 the activity, 1 the window (0 none), 2 the input queue (0 none), 3 bit 0 resumed,
+# bit 1 focused, 4 requests (a callback that takes the window or the queue away counts up here and
+# waits, at most 3 s, until word 5 reaches it: the program has let go of it), 5 handled, 6 destroy
+# asked, 7 windows given, 8 queues given, 9 the address and 10 the length of the program's pixel
+# function as GLSL ES 3.00 (as in the WebAssembly module's section "axiom.glsl"; 0 when it has none).
+# The library's own layout (16 KiB pages): 0 headers and dynamic tables, 16 KiB the start code, 32 KiB
+# the dynamic section, the GOT (1 KiB on) and the start's own words (4 KiB on), 48 KiB the program's
+# image (read only; copied to base()), then the section headers.
+Imp = {l:N, n:Text, k:I}
+alibs() = ["libc.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv3.so"]
+# The imported platform functions, native_c 16 + i, with the library and the return kind (0 the whole
+# register: pointers, sizes, nothing; 1 a 32-bit integer; 2 a float).
+imp(l:N, n:Text, k:I) : Imp = {l: l, n: n, k: k}
+aimports() : Seq[Imp] =
+  [imp(0, "pthread_attr_init", 1), imp(0, "pthread_attr_setstacksize", 1), imp(0, "pthread_create", 1), imp(0, "usleep", 1),
+   imp(1, "__android_log_write", 1),
+   imp(2, "ANativeWindow_getWidth", 1), imp(2, "ANativeWindow_getHeight", 1), imp(2, "ANativeWindow_setBuffersGeometry", 1),
+   imp(2, "ALooper_prepare", 0), imp(2, "ALooper_pollAll", 1), imp(2, "AInputQueue_attachLooper", 0), imp(2, "AInputQueue_detachLooper", 0),
+   imp(2, "AInputQueue_getEvent", 1), imp(2, "AInputQueue_preDispatchEvent", 1), imp(2, "AInputQueue_finishEvent", 0),
+   imp(2, "AInputEvent_getType", 1), imp(2, "AMotionEvent_getAction", 1), imp(2, "AMotionEvent_getPointerCount", 0),
+   imp(2, "AMotionEvent_getPointerId", 1), imp(2, "AMotionEvent_getX", 2), imp(2, "AMotionEvent_getY", 2),
+   imp(2, "AKeyEvent_getAction", 1), imp(2, "AKeyEvent_getKeyCode", 1), imp(2, "ANativeActivity_finish", 0),
+   imp(3, "eglGetDisplay", 0), imp(3, "eglInitialize", 1), imp(3, "eglChooseConfig", 1), imp(3, "eglCreateWindowSurface", 0),
+   imp(3, "eglCreateContext", 0), imp(3, "eglMakeCurrent", 1), imp(3, "eglSwapBuffers", 1), imp(3, "eglDestroySurface", 1),
+   imp(3, "eglQuerySurface", 1), imp(3, "eglSwapInterval", 1), imp(3, "eglGetError", 1),
+   imp(4, "glCreateShader", 1), imp(4, "glShaderSource", 0), imp(4, "glCompileShader", 0), imp(4, "glGetShaderiv", 0),
+   imp(4, "glGetShaderInfoLog", 0), imp(4, "glCreateProgram", 1), imp(4, "glAttachShader", 0), imp(4, "glLinkProgram", 0),
+   imp(4, "glGetProgramiv", 0), imp(4, "glGetProgramInfoLog", 0), imp(4, "glUseProgram", 0), imp(4, "glGetUniformLocation", 1),
+   imp(4, "glUniform1i", 0), imp(4, "glUniform2i", 0), imp(4, "glUniform4i", 0), imp(4, "glGenTextures", 0), imp(4, "glBindTexture", 0),
+   imp(4, "glTexParameteri", 0), imp(4, "glTexStorage2D", 0), imp(4, "glTexSubImage2D", 0), imp(4, "glActiveTexture", 0),
+   imp(4, "glViewport", 0), imp(4, "glClear", 0), imp(4, "glDrawArrays", 0), imp(4, "glGenVertexArrays", 0), imp(4, "glBindVertexArray", 0),
+   imp(4, "glEnable", 0), imp(4, "glDisable", 0), imp(4, "glBlendFunc", 0), imp(4, "glPixelStorei", 0), imp(4, "glGetError", 1),
+   imp(4, "glGenBuffers", 0), imp(4, "glBindBuffer", 0), imp(4, "glBufferData", 0), imp(4, "glBufferSubData", 0),
+   imp(4, "glVertexAttribIPointer", 0), imp(4, "glEnableVertexAttribArray", 0), imp(4, "glDepthFunc", 0), imp(4, "glDepthMask", 0),
+   imp(4, "glColorMask", 0), imp(4, "glUniform1iv", 0), imp(4, "glFinish", 0), imp(4, "glFlush", 0), imp(4, "glGenFramebuffers", 0),
+   imp(4, "glBindFramebuffer", 0), imp(4, "glFramebufferTexture2D", 0), imp(4, "glBlendFuncSeparate", 0), imp(4, "glReadPixels", 0),
+   imp(4, "glDisableVertexAttribArray", 0)]
+apage() = 16384
+atext() = 16384
+arw() = 32768
+agot() = arw() + 1024
+aglob() = arw() + 4096
+aimg() = 49152
+up(v:I, m:I) = (v + m - 1) // m * m
+adrw(d:N, imm:I) = hx("10000000") + band(imm, 3) * 536870912 + band(shr(imm, 2), 524287) * 32 + d
+# Load the library address a (an offset in the file) into register r: adr, position independent
+# (within 1 MiB of the instruction: the start code, its data and the image start; the GLSL is
+# reached through its copy at base()).
+aadr(r:I, a:I) : It = {k: 11, a: a, b: r, c: 0}
+ldrpost(t:N, n:N) = hx("F8408400") + n * 32 + t      # ldr xt, [xn], #8
+strpost(t:N, n:N) = hx("F8008400") + n * 32 + t      # str xt, [xn], #8
+callimp(i:I) = [aadr(16, agot() + 8 * i)] ++ W([ldr(16, 16, 0), blr(16)])
+mmapfix(at:I, n:I, fl:I) =
+  W(imm64(0, at) ++ imm64(1, n) ++ [movz(2, 3, 0)] ++ imm64(3, fl) ++ [movz(4, 0, 0), subi(4, 4, 1), movz(5, 0, 0), movz(8, 222, 0), svc()] ++
+    imm64(9, at) ++ [cmpr(0, 9)]) ++ [jbc(1, 6091)]
+# Wait (1 ms naps, at most 3000) until mailbox word 5 reaches x10.
+await() =
+  W([movz(12, 3000, 0)]) ++ [lab(6181)] ++ W(imm64(9, mailat()) ++ [ldr(11, 9, 40), cmpr(11, 10)]) ++ [jbc(2, 6182)] ++
+  W([subi(31, 31, 16), str(31, 31, 0)]) ++ W(imm64(13, 1000000) ++ [str(13, 31, 8), addi(0, 31, 0), movz(1, 0, 0), movz(8, 101, 0), svc(),
+    addi(31, 31, 16), subi(12, 12, 1)]) ++ [jcbnz(12, 6181), lab(6182), wd(ret())]
+# A callback that sets mailbox word w to x1 and counts word c up (c < 0: none).
+cbset(l:I, w:I, c:I) =
+  [lab(l)] ++ W(imm64(9, mailat()) ++ [str(1, 9, 8 * w)] ++ (c < 0 ? true -> [] | false -> [ldr(10, 9, 8 * c), addi(10, 10, 1), str(10, 9, 8 * c)]) ++ [dmb(), ret()])
+# A callback that takes the window or the queue away: word w := 0, count requests up, wait.
+cbtake(l:I, w:I) =
+  [lab(l)] ++ W(imm64(9, mailat()) ++ [str(31, 9, 8 * w), ldr(10, 9, 32), addi(10, 10, 1), str(10, 9, 32), dmb()]) ++ [jb(6180)]
+# Set (bit b of word 3 := x1 != 0; x1 a 32-bit int) or, with one: 1, always set / 0 always clear.
+cbbit(l:I, bit:I, how:I) =
+  [lab(l)] ++ W(imm64(9, mailat()) ++ [ldr(10, 9, 24), movz(11, bit, 0), orrr(12, 10, 11), movz(13, 0, 0), subi(13, 13, 1), eorr(13, 13, 11),
+    andr(13, 10, 13), ubfx(1, 1, 0, 32)] ++ (how == 1 ? true -> [movr(10, 12)] | false -> (how == 0 ? true -> [movr(10, 13)] | false -> [cmpi(1, 0), csel(10, 13, 12, 0)])) ++
+    [str(10, 9, 24), dmb(), ret()])
+cbtab() = [{o: 8, l: 6100}, {o: 16, l: 6190}, {o: 24, l: 6110}, {o: 40, l: 6130}, {o: 48, l: 6120}, {o: 56, l: 6140}, {o: 80, l: 6150},
+           {o: 88, l: 6160}, {o: 96, l: 6170}]
+astart(n:I, codeend:I, nimp:I, glo:I, gln:I) =
+  [lab(6000)] ++ save3() ++ W([movr(19, 0), movz(20, 0, 0)]) ++ [aadr(9, aglob())] ++ W([ldr(10, 9, 0)]) ++ [jcbnz(10, 6050)] ++
+  mmapfix(base(), up(up(n, 16) + gln, apage()), hx("100022")) ++
+  [aadr(10, aimg())] ++ W(imm64(11, base()) ++ imm64(12, up(up(n, 16) + gln, 8))) ++
+  [lab(6010), jcbz(12, 6011)] ++ W([ldrpost(13, 10), strpost(13, 11), subi(12, 12, 8)]) ++ [jb(6010), lab(6011)] ++
+  W(imm64(0, base()) ++ imm64(1, up(codeend, apage())) ++ [movz(2, 5, 0), movz(8, 226, 0), svc()]) ++
+  W(imm64(10, base()) ++ imm64(11, base() + codeend)) ++
+  [lab(6012)] ++ W([cmpr(10, 11)]) ++ [jbc(2, 6013)] ++ W([hx("D50B7B20") + 10, addi(10, 10, 16)]) ++ [jb(6012), lab(6013)] ++
+  W([hx("D5033B9F")] ++ imm64(10, base())) ++
+  [lab(6014)] ++ W([cmpr(10, 11)]) ++ [jbc(2, 6015)] ++ W([hx("D50B7520") + 10, addi(10, 10, 16)]) ++ [jb(6014), lab(6015)] ++
+  W([hx("D5033B9F"), hx("D5033FDF")]) ++
+  mmapfix(bss(), heapend() - bss(), hx("104022")) ++
+  W(imm64(9, importsn()) ++ imm64(10, nimp) ++ [str(10, 9, 0)]) ++ [aadr(10, agot()), aadr(11, 512)] ++ W(imm64(12, importsat()) ++ imm64(13, nimp)) ++
+  [lab(6020), jcbz(13, 6021)] ++ W([ldrpost(14, 10), strpost(14, 12), ldrpost(14, 11), str(14, 12, 2040), subi(13, 13, 1)]) ++ [jb(6020), lab(6021)] ++
+  W([movz(20, 1, 0)]) ++
+  [lab(6050)] ++ W(imm64(11, base() + glo - aimg()) ++ imm64(9, mailat()) ++ [str(19, 9, 0), str(11, 9, 72)] ++ imm64(11, gln) ++ [str(11, 9, 80), ldr(10, 19, 0)]) ++
+  [x | e <- cbtab(), x <- [adrl(11, e.l), wd(str(11, 10, e.o))]] ++
+  [jcbz(20, 6090)] ++
+  [aadr(0, aglob() + 64)] ++ callimp(0) ++ [aadr(0, aglob() + 64)] ++ W(imm64(1, 67108864)) ++ callimp(1) ++
+  [aadr(0, aglob() + 8), aadr(1, aglob() + 64), adrl(2, 6200)] ++ W([movz(3, 0, 0)]) ++ callimp(2) ++
+  [aadr(9, aglob())] ++ W([movz(10, 1, 0), str(10, 9, 0)]) ++
+  [lab(6090)] ++ rest3() ++ W([ret()]) ++
+  [lab(6091)] ++ W([subi(31, 31, 32)] ++ imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0)] ++ imm64(10, hx("70616D206F6E")) ++
+    [str(10, 31, 16), movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)]) ++ callimp(4) ++ W([addi(31, 31, 32)]) ++ [jb(6090)] ++
+  cbbit(6100, 1, 1) ++ cbbit(6110, 1, 0) ++ cbbit(6120, 2, 2) ++ [lab(6130), wd(movz(1, 1, 0))] ++ cbset(6131, 6, 0 - 1) ++ cbset(6140, 1, 7) ++ cbtake(6150, 1) ++
+  cbset(6160, 2, 8) ++ cbtake(6170, 2) ++ [lab(6180)] ++ await() ++
+  [lab(6190)] ++ W([str(31, 1, 0), movz(0, 0, 0), ret()]) ++
+  [lab(6200)] ++ W([subi(31, 31, 64), str(31, 31, 0), str(31, 31, 8), str(31, 31, 16), str(31, 31, 24)] ++ imm64(9, base() + codeoff()) ++ [hx("D61F0120")])
+cstr(t:Text) = [b + 0 | b <- bytes(t)] ++ [0]
+sym(nm:I, info:I, sh:I, v:I) = le(nm, 4) ++ [info as U8, 0 as U8] ++ le(sh, 2) ++ le(v, 8) ++ le(0, 8)
+shdr(nm:I, ty:I, fl:I, ad:I, off:I, sz:I, lk:I, inf:I, al:I, es:I) =
+  le(nm, 4) ++ le(ty, 4) ++ le(fl, 8) ++ le(ad, 8) ++ le(off, 8) ++ le(sz, 8) ++ le(lk, 4) ++ le(inf, 4) ++ le(al, 8) ++ le(es, 8)
+ph(ty:I, fl:I, off:I, sz:I, msz:I, al:I) = le(ty, 4) ++ le(fl, 4) ++ le(off, 8) ++ le(off, 8) ++ le(off, 8) ++ le(sz, 8) ++ le(msz, 8) ++ le(al, 8)
+rd8(bs:Seq[U8], at:N) : I = fold(0, [7, 6, 5, 4, 3, 2, 1, 0], (a, k) -> a * 256 + bs[(at + k) as N])
+android(ex:Seq[U8], gl:Seq[U8]) =
+  n = len(ex); codeend = rd8(ex, 96);
+  is = aimports(); ni = len(is);
+  libs = alibs();
+  # dynamic strings: "", the libraries, the library's name, onCreate, the imports
+  names = [""] ++ libs ++ ["libaxiom_game.so", "ANativeActivity_onCreate"] ++ [x.n | x <- is];
+  offs = scan(0, names, (a, t) -> a + len(bytes(t)) + 1);
+  strs = [b as U8 | t <- names, b <- cstr(t)];
+  glo = aimg() + up(n, 16);
+  its = astart(n, codeend, ni, glo, len(gl));
+  pos = scan(0, its, (w, it) -> w + isize(it));
+  labi = [i | i <- 0..len(its) - 1, its[i].k == 1];
+  tab = scatter([0 | i <- 0..6300], labi, (t, i) -> [its[i].a as N], (v, i) -> pos[i]);
+  words = assemble(its, 6300, atext());
+  code = [b | x <- words, b <- le(x, 4)];
+  oncreate = atext() + 4 * tab[6000];
+  kinds = [b | x <- is, b <- le(x.k, 8)];
+  syms = pad(24) ++ sym(offs[len(libs) + 2], 18, 1, oncreate) ++ [b | i <- 0..ni - 1, b <- sym(offs[len(libs) + 3 + i], 18, 0, 0)];
+  nsym = ni + 2;
+  hash = le(1, 4) ++ le(nsym, 4) ++ le(1, 4) ++ [b | i <- 0..nsym - 1, b <- le((i > 0 and i < nsym - 1 ? true -> i + 1 | false -> 0), 4)];
+  rela = [b | i <- 0..ni - 1, b <- le(agot() + 8 * i, 8) ++ le((i + 2) * 4294967296 + 1025, 8) ++ le(0, 8)];
+  # headers 0..511, kinds at 512, then strings, symbols, hash, relocations (8-aligned)
+  stro = 512 + len(kinds); symo = up(stro + len(strs), 8); hasho = symo + len(syms); relo = up(hasho + len(hash), 8);
+  roend = relo + len(rela);
+  dyn = [b | d <- [[1, offs[k + 1]] | k <- 0..len(libs) - 1] ++
+                  [[14, offs[len(libs) + 1]], [5, stro], [10, len(strs)], [6, symo], [11, 24], [4, hasho], [7, relo], [8, len(rela)], [9, 24],
+                   [30, 8], [1879048187, 1], [0, 0]], b <- le(d[0], 8) ++ le(d[1], 8)];
+  rwlen = 8192;
+  imgend = glo + len(gl);
+  shs = ["", ".text", ".dynstr", ".dynsym", ".hash", ".rela.dyn", ".dynamic", ".data", ".rodata", ".shstrtab"];
+  shoffs = scan(0, shs, (a, t) -> a + len(bytes(t)) + 1);
+  shstr = [b as U8 | t <- shs, b <- cstr(t)];
+  shstro = imgend; sho = up(shstro + len(shstr), 8);
+  secs = shdr(0, 0, 0, 0, 0, 0, 0, 0, 0, 0) ++
+         shdr(shoffs[1], 1, 6, atext(), atext(), len(code), 0, 0, 4, 0) ++
+         shdr(shoffs[2], 3, 2, stro, stro, len(strs), 0, 0, 1, 0) ++
+         shdr(shoffs[3], 11, 2, symo, symo, len(syms), 2, 1, 8, 24) ++
+         shdr(shoffs[4], 5, 2, hasho, hasho, len(hash), 3, 0, 8, 4) ++
+         shdr(shoffs[5], 4, 2, relo, relo, len(rela), 3, 0, 8, 24) ++
+         shdr(shoffs[6], 6, 3, arw(), arw(), len(dyn), 2, 0, 8, 16) ++
+         shdr(shoffs[7], 1, 3, arw() + len(dyn), arw() + len(dyn), rwlen - len(dyn), 0, 0, 8, 0) ++
+         shdr(shoffs[8], 1, 2, aimg(), aimg(), imgend - aimg(), 0, 0, 16, 0) ++
+         shdr(shoffs[9], 3, 0, 0, shstro, len(shstr), 0, 0, 1, 0);
+  phs = ph(1, 4, 0, roend, roend, apage()) ++ ph(1, 5, atext(), len(code), len(code), apage()) ++ ph(1, 6, arw(), rwlen, rwlen, apage()) ++
+        ph(1, 4, aimg(), imgend - aimg(), imgend - aimg(), apage()) ++ ph(2, 6, arw(), len(dyn), len(dyn), 8) ++ ph(1685382481, 6, 0, 0, 0, 16);
+  hd = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] ++ le(3, 2) ++ le(183, 2) ++ le(1, 4) ++ le(0, 8) ++ le(64, 8) ++ le(sho, 8) ++
+       le(0, 4) ++ le(64, 2) ++ le(56, 2) ++ le(6, 2) ++ le(64, 2) ++ le(10, 2) ++ le(9, 2);
+  head = [b as U8 | b <- hd] ++ phs;
+  ro = head ++ pad(512 - len(head)) ++ kinds ++ strs ++ pad(symo - stro - len(strs)) ++ syms ++ hash ++ pad(relo - hasho - len(hash)) ++ rela;
+  ro ++ pad(atext() - len(ro)) ++ code ++ pad(arw() - atext() - len(code)) ++ dyn ++ pad(aimg() - arw() - len(dyn)) ++ ex ++ pad(glo - aimg() - n) ++ gl ++ shstr ++ pad(sho - shstro - len(shstr)) ++ secs
 # ============================================================== WebAssembly
 # An output path ending in .wasm gets a WebAssembly module instead of an ELF executable. The program
 # is the same: the same stack instructions, the same values (an integer v is 2v, a Boolean 0 or 2,
@@ -2366,7 +2630,7 @@ wop(g, k, o, i:N, d:I, dl:I, labs:Seq[I], ents:Seq[I]) =
       | 20 -> [x | j <- 0..o.b - 1, x <- wgg(0) ++ wlg(wt(d - o.b + j)) ++ wst(8 * j)] ++
               (o.b > 0 ? true -> wgg(0) ++ wi32(8 * o.b) ++ [106] ++ wgs(0) | false -> []) ++
               wcall(wdefs() + findi(ents, o.a)) ++ wls(wt(d - o.b))
-      | 62 -> (o.a >= 10 ? true -> wdevcall(d, o) | false -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b)))
+      | 62 -> (o.a == 24 ? true -> wfail() ++ wi64(0) ++ wls(wt(d - o.b)) | false -> (o.a >= 10 ? true -> wdevcall(d, o) | false -> wargs(d, o.b) ++ wcall(35 + o.a) ++ wls(wt(d - o.b))))
       | 21 -> wlg(wt(d - 1)) ++ wls(0) ++
               (o.b <= 16 ? true -> [x | j <- 0..o.b - 1, x <- wgg(1) ++ wld(8 * j) ++ wls(1) ++ wrel(1)] | false -> wlg(0) ++ wi64(o.b) ++ wcall(26) ++ wls(0)) ++
               wgg(1) ++ wgs(0) ++ wlg(5) ++ wgs(1) ++
@@ -2764,7 +3028,7 @@ message(m:I) =
     | 26 -> "expected ','" | 27 -> "expected a function value with the right number of parameters"
     | 28 -> "two names with the same hash; rename one"
     | 29 -> "(no longer used)"
-    | 30 -> "app call not supported on this target: only native_load, native_store, native_ms and native_us compile natively on Linux; other app calls are compiled for the WebAssembly target only (.wasm output)"
+    | 30 -> "app call not supported on this target: the device calls (device_*) are compiled for the WebAssembly target only (.wasm output)"
     | 31 -> "a UI entry (ui_*) takes at most 4 parameters"
     | 32 -> "run_process and program_args are compiled for Linux executables only"
     | 33 -> "a GPU pixel function (ui_pixel and what it calls) uses only whole numbers within 32 bits, lets, matches, calls, native_load and native_get"
@@ -2782,7 +3046,7 @@ where(bs:Seq[U8], s:N) =
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N], bud:B) =
+compile(bs:Seq[U8], wasm:B, so:B, mk:B, hk:Seq[N], bud:B) =
   ts = lex(bs);
   c = {bs: bs, ts: ts, hk: hk, bud: bud};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
@@ -2792,16 +3056,16 @@ compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N], bud:B) =
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
          (wasm and bud ? true -> [op(30, 0, 41)] | false -> []) ++
-         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, (o.o == 20 or o.o == 76), isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
+         (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, (o.o == 20 or o.o == 76), isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a >= 10, o.a <= 23] ++ (so ? true -> gpurules(c, ds, code) | false -> [])) ++
          (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] ++ [op(30, o.b, 37) | o <- code, o.o == 70] ++ [op(30, o.b, 38) | o <- code, o.o == 75] ++ [op(30, o.a, 13) | o <- code, o.o == 64] ++ [op(30, o.a, 39) | df <- ds, o <- df.code, o.o == 65] ++ [op(30, o.a, 38) | df <- ds, o <- df.code, o.o == 76, resolve(c, ds, dh, o).o == 76] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
-  len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, "")} | false ->
+  len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, ""), gl: enc(Utf8, "")} | false ->
   (moved = move_last_uses(code);
    r = (wasm ? true -> {out: wimage(c, ds, moved, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
                    | false -> image(c, moved, ds, mk, mainlab[0], nlab, ri));
-   {ok: true, err: op(0, 0, 0), out: r.out, map: r.map})
+   {ok: true, err: op(0, 0, 0), out: r.out, map: r.map, gl: (so and len(glpixel(c, ds)) > 0 ? true -> gpu_src(c, ds, code) | false -> enc(Utf8, ""))})
 
 main =
   o = readopts(64, {paths: [], src: "", map: "", hints: ""});
@@ -2814,13 +3078,16 @@ main =
   (bud = hasbud(x.bs);
   bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ (bud ? true -> blib() | false -> "") ++ prelude());
   db = bytes(dst);
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk, [h.id | h <- hs], bud);
+  so = len(db) >= 3 and slice(db, len(db) - 3, len(db)) == bytes(".so");
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), so, mk, [h.id | h <- hs], bud);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
-  (>File[dst] r.out;
+  (
+   out = (so ? true -> android(r.out, r.gl) | false -> r.out);
+   >File[dst] out;
    (mk ? true -> (>File[o.map] r.map; 0) | false -> 0);
-   >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(r.out)) ++ " bytes)\n";
+   >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(out)) ++ " bytes)\n";
    0))

@@ -1,5 +1,6 @@
 t => axiom.test#fffa9012b3381fdb >Out
-cabin => procrastinate.cabin#23f5e1f0c88db9b9
+cabin => procrastinate.cabin#293ea7068d6ca637
+town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
 # The validation loop that replaces a scene editor: the cabin, its items, the calendar and the
@@ -53,6 +54,9 @@ path_south(x0:I, z0:I, z1:I) = len([k | k <- 0..(z0 - z1) // 100, not cabin.walk
 # A tree too close to the cabin (within 1.5 m of its walls).
 crowds(tr) = tr.x > 0 - 4150 and tr.x < 4150 and tr.z > 0 - 3650 and tr.z < 3650
 # Somewhere within 700 mm of (x, z) can be stood on.
+# Anywhere walkable: the clearing, the path or the valley (bridge unmended, summer).
+anywhere(x:I, z:I) = cabin.walkable(x, z) or town.walkable(x, z, 0, false)
+near_town(x:I, z:I) = len([1 | a <- 0..12, b <- 0..12, town.walkable(x + 200 * a - 1200, z + 200 * b - 1200, 0, false)]) > 0
 near_walk(x:I, z:I) = len([1 | a <- 0..14, b <- 0..14, cabin.walkable(x + 100 * a - 700, z + 100 * b - 700)]) > 0
 # A felled trunk that would land on the cabin (or its 1 m margin).
 on_cabin(tr) = b = cabin.trunk(tr); b.x + b.hx > 0 - 3650 and b.x - b.hx < 3650 and b.z + b.hz > 0 - 3150 and b.z - b.hz < 3150
@@ -104,6 +108,19 @@ main =
     t.eq_int("every tree, round, the block and the wood piles can be walked up to", len([w | w <- wood_spots(), not near_walk(w.x, w.z)]), 0),
     t.is_false("indoors is indoors", cabin.indoors(0 - 1700, 0 - 2600)),
     t.is_true("and the room is indoors", cabin.indoors(st.x, st.z))]);
+  r3 = t.report("procrastinate river and town", [
+    t.is_true("the path through the woods is open from the clearing to the bridge", len([z | z <- 0..32, not anywhere(0 - 1700, 0 - 14000 - 200 * z)]) == 0),
+    t.is_false("the broken bridge cannot be crossed", town.walkable(0 - 1700, 0 - 22600, 0, false)),
+    t.is_false("nor with four of its five planks back", town.walkable(0 - 1700, 0 - 23000, 4, false)),
+    t.is_true("the mended bridge can be crossed from bank to bank", len([z | z <- 0..24, not town.walkable(0 - 1700, 0 - 20600 - 200 * z, 5, false)]) == 0),
+    t.is_false("the river stops you away from the bridge", town.walkable(5000, 0 - 22500, 5, false)),
+    t.is_true("its winter ice can be crossed anywhere", town.walkable(5000, 0 - 22500, 0, true) and town.walkable(0 - 9000, 0 - 23500, 0, true)),
+    t.eq_int("every bed in the town can be walked up to", len([i | i <- 0..len(town.houses()) - 1, b <- [town.bed_at(i)], not near_town(b.x + 1300, b.z)]), 0),
+    t.eq_int("and so can each plank stack and the note in each house", len([p | p <- [town.stack_at(0), town.stack_at(1)], not near_town(p.x + 500, p.z)]) + len([i | i <- 0..len(town.houses()) - 1, n <- [town.note_in(i)], not near_town(n.x, n.z - 700)]), 0),
+    t.eq_int("you wake on your feet in each house", len([i | i <- 0..len(town.houses()) - 1, w <- [town.wake_in(i)], not town.walkable(w.x, w.z, 0, false)]), 0),
+    t.eq_int("the town stands on the ground (nothing floats, nothing sinks)", len([b | b <- town.outdoors() ++ town.indoors(), b.y - b.hy < 0 - 60]), 0),
+    t.eq_int("every house can be walked into through its doorway", len([h | h <- town.houses(), not town.walkable(h.x - 800, h.z, 0, false) or not town.walkable(h.x - 800, h.z + (h.door == 0 ? true -> 0 - 1 | false -> 1) * 1900, 0, false)]), 0),
+    t.is_true("inside a house is sheltered, the road is not", town.in_house(town.bed_at(0).x, town.bed_at(0).z) and not town.in_house(0, 0 - 31000))]);
   t.report("procrastinate words", [
     t.eq_int("every line exists and fits the screen", sum([lines_ok(c) | c <- 0..words.categories() - 1]), 0),
     t.eq_int("weather stays in range", len([c | c <- 0..15, w <- [words.weather(c)], w.wind > 256 or w.rain > 256 or w.sun < 0]), 0)])
