@@ -11,19 +11,7 @@
 # Cases axs does not pass yet, each with what is missing. They must fail here (reported as GAP); one that
 # starts passing fails the test until its line is removed.
 Gap = {id:Text, why:Text}
-gaps() : Seq[Gap] = [
-  {id: "narrow-q-to-i-range", why: "axs narrows 1/2 to I without !Range"},
-  {id: "hex2", why: "axs has no Hex2 representation"},
-  {id: "hex2-needs-two-digits", why: "axs has no Hex2 representation"},
-  {id: "ref-hex", why: "axs has no Hex2 representation"},
-  {id: "ref-hex-parse-before-range", why: "axs has no Hex2 representation"},
-  {id: "ref-hex-space", why: "axs has no Hex2 representation"},
-  {id: "ref-hex-shape", why: "axs has no Hex2 representation"},
-  {id: "booltext", why: "axs has no dec(BoolText, ...)"},
-  {id: "booltext-exact", why: "axs has no dec(BoolText, ...)"},
-  {id: "mean-exact", why: "axs has no mean"},
-  {id: "mean-empty", why: "axs has no mean"},
-  {id: "mean-empty-typed", why: "axs has no mean"}]
+gaps() : Seq[Gap] = [g | g <- [{id: "", why: ""}], len(g.id) > 0]
 cs_gap(id:Text) : Text = (ks = [g.why | g <- gaps(), g.id == id]; len(ks) > 0 ? true -> ks[0] | false -> "")
 CsP = {exit:I, out:Text, err:Text}
 cs_sh(args:Seq[Text], input:Text) : CsP =

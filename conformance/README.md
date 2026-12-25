@@ -99,7 +99,7 @@ sh tools/test/build.sh
 tools/test/build/axiom-test conformance
 ```
 
-On 2026-12-25, 44 of the 56 cases pass on axs. The other 12 are listed in `gaps()` in the test, each with what axs still lacks: the Hex2 representation, `dec(BoolText, …)`, `mean`, and `!Range` when 1/2 is narrowed to `I`. A gap must fail. Once one passes, the test fails until its line is removed. axs ends every failure that reaches `main` with exit 1 and does not yet say which failure it was, so for `failed` cases the test checks exit 1 and the output printed before the failure. `expect.issue` is not checked yet. Until 2026-12-25 the cases ran on the C engine (`axiom_adapter/axiom-host`) through the Python runner.
+All 56 cases pass on axs. A case axs cannot pass yet goes into `gaps()` in the test, with what axs lacks. Such a gap must fail. Once one passes, the test fails until its line is removed. axs ends every failure that reaches `main` with exit 1 and does not yet say which failure it was, so for `failed` cases the test checks exit 1 and the output printed before the failure. `expect.issue` is not checked yet. Until 2026-12-25 the cases ran on the C engine (`axiom_adapter/axiom-host`) through the Python runner.
 
 Rules for adding a case:
 

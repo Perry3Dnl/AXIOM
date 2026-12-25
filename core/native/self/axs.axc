@@ -17,7 +17,7 @@
 # _ arms; and / or / not, comparisons (== and != on any values), + - * // %, band / bor / xor / shr,
 # as N / as U8, ++, indexing, len, slice, list literals and comprehensions (generators over sequences
 # and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter / amend with
-# function values written in place, join, enc / dec with Dec, Utf8, BoolText and Json (section JSON), @In.line, @File[path],
+# function values written in place, join, enc / dec with Dec, Utf8, BoolText, Hex2 and Json (section JSON), mean, @In.line, @File[path],
 # @Bytes[path], @Dir[path], >Out, >File[path], make_dir, remove_file, remove_dir and rename.
 # Anything else is refused with a message and a line:column.
 #
@@ -359,7 +359,7 @@ postfix(d:N, c, sc, a) : R =
       issym(c, i.p, 93) ? false -> badr(c, i, 23) | true -> postfix(d - 1, c, sc, res(i.p + 1, i.l, a.code ++ i.code ++ [op(43, 0, 0)]))) | false ->
   (iskw(c, a.p, "as") or (issym(c, a.p, 58) and isupper(c, a.p + 1)) ? false -> a | true ->
    (t = a.p + 1;
-    ck = (iskw(c, t, "N") ? true -> [op(23, 0, 0)] | false -> (iskw(c, t, "U8") ? true -> [op(24, 0, 0)] | false -> []));
+    ck = (iskw(c, t, "N") ? true -> [op(23, 0, 0)] | false -> (iskw(c, t, "U8") ? true -> [op(24, 0, 0)] | false -> (iskw(c, t, "I") ? true -> [op(61, 14, 1)] | false -> [])));
     e = typ(len(c.ts) + 1, c, t);
     e == t ? true -> bad(c, t, a.l, 21) | false -> postfix(d - 1, c, sc, res(e, a.l, a.code ++ ck)))))
 
@@ -717,12 +717,12 @@ settle_(d:N, c, sc, p:N, l:N) : R =
              gb.code ++ [op(3, cs, 0)] ++ stoffers(b0, cs, lb + 9, ftk, fti) ++ [op(16, lb + 25, 0), op(19, lb + 27, 0)];
       res(mm.p + 1, mm.l, init ++ stoffers(b0, q0s, lb, ftk, fti) ++ lpm ++ [op(34, t, 0)])))))
 
-# enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText: calls of prelude definitions.
+# enc(R, e) / dec(R, e) for R in Dec, Utf8, BoolText, Hex2: calls of prelude definitions.
 encdec(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   isenc = iskw(c, p, "enc"); r = p + 2;
-  id = (isenc ? true -> (iskw(c, r, "Dec") ? true -> 3 | false -> (iskw(c, r, "Utf8") ? true -> 1 | false -> (iskw(c, r, "BoolText") ? true -> 4 | false -> 0)))
-               | false -> (iskw(c, r, "Dec") ? true -> 5 | false -> (iskw(c, r, "Utf8") ? true -> 2 | false -> 0)));
+  id = (isenc ? true -> (iskw(c, r, "Dec") ? true -> 3 | false -> (iskw(c, r, "Utf8") ? true -> 1 | false -> (iskw(c, r, "BoolText") ? true -> 4 | false -> (iskw(c, r, "Hex2") ? true -> 15 | false -> 0))))
+               | false -> (iskw(c, r, "Dec") ? true -> 5 | false -> (iskw(c, r, "Utf8") ? true -> 2 | false -> (iskw(c, r, "BoolText") ? true -> 17 | false -> (iskw(c, r, "Hex2") ? true -> 16 | false -> 0)))));
   iskw(c, r, "Json") ? true -> jsoncall(d - 1, c, sc, p, l, isenc) | false ->
   (id == 0 or not issym(c, r + 1, 44) ? true -> bad(c, r, l, 12) | false ->
   (e = expr(d - 1, c, sc, r + 2, l);
@@ -1127,6 +1127,7 @@ defs(c) =
 # __readline, __wr, and sum / even / split / join of the shared prelude.
 prelude() = "
 sum(xs) = fold(0, xs, (s, x) -> s + x)
+mean(xs) = (need len(xs) > 0 !Empty; sum(xs) / len(xs))
 split(t, c) =
   cuts = [i | i <- 0..len(t) - 1, t[i] == c];
   [slice(t, j == 0 ? true -> 0 | false -> cuts[j - 1] + 1, j == len(cuts) ? true -> len(t) | false -> cuts[j]) | j <- 0..len(cuts)]
@@ -1161,6 +1162,13 @@ rt_digits(v) = v < 10 ? true -> [48 + v] | false -> rt_digits(v // 10) ++ [48 + 
 rt_ndigits(v) = v > 0 - 10 ? true -> [48 - v] | false -> (k = (10 - v % 10) % 10; rt_ndigits((v + k) // 10) ++ [48 + k])
 rt_encdec(n) = rt_isq(n) ? true -> rt_encdec(rt_qn(n)) ++ __text([47]) ++ rt_encdec(rt_qd(n)) | false -> (n < 0 ? true -> __text([45] ++ rt_ndigits(n)) | false -> __text(rt_digits(n)))
 rt_encbool(b) = b ? true -> \"true\" | false -> \"false\"
+rt_decbool(t) = t == \"true\" ? true -> true | false -> (need t == \"false\" !Parse; false)
+rt_hexd(b) = b >= 48 and b <= 57 ? true -> b - 48 | false -> (b >= 65 and b <= 70 ? true -> b - 55 | false -> (need b >= 97 and b <= 102 !Parse; b - 87))
+rt_hexc(v) = v < 10 ? true -> 48 + v | false -> 55 + v
+rt_enchex(v) = (need v >= 0 and v < 256 !Range; __text([rt_hexc(v // 16), rt_hexc(v % 16)]))
+rt_dechex(t) = (bs = rt_utf8enc(t); need len(bs) == 2 !Parse; rt_hexd(bs[0]) * 16 + rt_hexd(bs[1]))
+# x as I: a non-integral rational is no integer.
+rt_asi(x) = (need not rt_isq(x) !Range; x)
 rt_decdec(t) =
   neg = len(t) > 0 and t[0] == 45;
   ds = slice(t, (neg ? true -> 1 | false -> 0), len(t));
@@ -1342,7 +1350,8 @@ rtname(id:I) =
   id >= 2000 ? true -> "rt_jsd" ++ enc(Dec, id - 2000) | false -> (id >= 1000 ? true -> "rt_jse" ++ enc(Dec, id - 1000) | false ->
   (id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
      | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | 13 -> "rt_qdiv"
-     | 20 -> "rt_bpush" | 21 -> "rt_bpop" | 22 -> "rt_bland" | 23 -> "rt_cost0" | 24 -> "rt_cost" | _ -> "rt_inline"))
+     | 20 -> "rt_bpush" | 21 -> "rt_bpop" | 22 -> "rt_bland" | 23 -> "rt_cost0" | 24 -> "rt_cost"
+     | 14 -> "rt_asi" | 15 -> "rt_enchex" | 16 -> "rt_dechex" | 17 -> "rt_decbool" | _ -> "rt_inline"))
 
 # ============================================================== resolve: calls, records, fields
 # Definitions are found by name hash, then the name itself is compared (a collision is refused).
@@ -3019,7 +3028,7 @@ message(m:I) =
     | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
     | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
     | 11 -> "devices compiled: @In.line, @File[path], @Bytes[path], @Dir[path], >Out, >File[path]"
-    | 12 -> "representations compiled: enc Dec, Utf8, BoolText, Json; dec Dec, Utf8, Json"
+    | 12 -> "representations compiled: enc Dec, Utf8, BoolText, Hex2, Json; dec Dec, Utf8, BoolText, Hex2, Json"
     | 13 -> "integer literal beyond 63 bits: compiled for Linux executables only for now" | 14 -> "expected a type"
     | 15 -> "not compiled yet" | 16 -> "unknown definition" | 17 -> "wrong number of arguments"
     | 19 -> "too many values in one definition" | 20 -> "no main definition" | 21 -> "expected a type"
