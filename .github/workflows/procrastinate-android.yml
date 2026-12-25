@@ -64,13 +64,19 @@ jobs:
           done
           cat axiom.txt
           grep -q "graphics ready" axiom.txt
-          sleep 20
-          adb exec-out screencap -p > first.png
-          adb shell input swipe 1400 500 1700 500 400
+          for t in 5 10 20; do
+            sleep $t
+            pgrep -f qemu-system > /dev/null || { echo "the emulator is gone"; tail -40 emulator.log; exit 1; }
+            adb shell pidof com.exonoms.procrastinate || echo "the app is not running"
+            adb logcat -d -s axiom:I | tail -3
+          done
+          adb shell screencap -p /sdcard/first.png && adb pull /sdcard/first.png first.png
           adb shell input tap 1200 600
-          sleep 15
-          adb exec-out screencap -p > touched.png
-          adb logcat -d -s axiom:I
+          sleep 10
+          adb shell input swipe 1400 500 1700 500 400
+          sleep 10
+          adb shell screencap -p /sdcard/touched.png && adb pull /sdcard/touched.png touched.png
+          adb logcat -d -s axiom:I | tail -8
           ls -la first.png touched.png
           adb shell pidof com.exonoms.procrastinate
       - name: Diagnostics
