@@ -32,6 +32,7 @@ programs that read input, that must fail (`#exit 1`), or the report itself
 
 - `#arg text`: an argument for the program (one line each).
 - `#fresh`: run it in an empty folder of its own instead of the current folder.
+- `#with path/to/file.axc` (from the repository root, repeatable): compile the test program followed by that file. For definitions that are not a module (no `export`), such as the physics kernels in `core/physics/spatial/`.
 - `#absent name` and `#kept name 1,2,3`: afterwards that file must not exist, or must hold exactly
   these bytes (none after the name: an empty file).
 - `#wasm-exit N`: the exit code for WebAssembly, where it differs (`3` where the web realization

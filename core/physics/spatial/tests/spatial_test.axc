@@ -1,0 +1,56 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/spatial.axc
+# The AAM spatial kernels (spatial.axc) against an independent reference written here: for each
+# queried point, the number of other points strictly within radius 128, and for each of the 27 signed
+# directions the nearest one (smaller id on a tie). Scenes: edge cases at the radius and the grid
+# border, coincident points, 320 random points in a small box and 8192 in the whole grid. Then the
+# movement remainder (denominator 32, toward zero), the cache predicate and the refused inputs.
+# (Moved from core/physics/spatial/test_spatial.py, which ran the Android direct compiler's code in
+# an emulator.)
+
+P = {x:I, y:I, z:I}
+Nb = {d:I, j:I, k:I}
+absi(v:I) : I = v < 0 ? true -> 0 - v | false -> v
+sgn3(v:I) : I = v < 0 ? true -> 0 | false -> (v == 0 ? true -> 1 | false -> 2)
+# The reference: every other point closer than 128, with its squared distance and direction.
+near(ps:Seq[P], i:N) : Seq[Nb] =
+  p = ps[i];
+  [{d: d, j: j, k: sgn3(q.x - p.x) + 3 * sgn3(q.y - p.y) + 9 * sgn3(q.z - p.z)} |
+     j <- 0..len(ps) - 1, j != i, q <- [ps[j]], d <- [(q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z)], d < 16384]
+better(a:Nb, b:Nb) : B = b.d < a.d or (b.d == a.d and b.j < a.j)
+winners(nb:Seq[Nb]) : Seq[I] =
+  [fold({d: 16384, j: 0 - 1, k: k}, [b | b <- nb, b.k == k], (a, b) -> (better(a, b) ? true -> b | false -> a)).j | k <- 0..26]
+# A scene: put every point, build, then for each queried id the count (both modes) and the 27 winners.
+# The result: points refused, build refused, then the ids whose count, directional count or winners differ.
+scene(ps:Seq[P], ids:Seq[N]) : Seq[I] =
+  puts = len([i | i <- 0..len(ps) - 1, sp_put(i, ps[i].x, ps[i].y, ps[i].z) != 1]);
+  built = sp_build(len(ps));
+  bad = [i | i <- ids, nb <- [near(ps, i)], c0 <- [sp_query(i, 0)], c1 <- [sp_query(i, 1)], ws <- [[sp_winner(k) | k <- 0..26]],
+             c0 != len(nb) or c1 != len(nb) or ws != winners(nb)];
+  [puts, 1 - built] ++ bad
+# A linear congruential sequence for the random scenes.
+lcg(seed:I, n:N) : Seq[I] = scan(seed, 1..n, (s, _) -> (s * 1103515245 + 12345) % 2147483648)
+rnd(seed:I, n:N, m:I) : Seq[P] =
+  r = lcg(seed, 3 * n);
+  [{x: r[3 * i] // 65536 % m, y: r[3 * i + 1] // 65536 % m, z: r[3 * i + 2] // 65536 % m} | i <- 0..n - 1]
+pts(xs:Seq[Seq[I]]) : Seq[P] = [{x: v[0], y: v[1], z: v[2]} | v <- xs, len(v) == 3]
+all(n:N) : Seq[N] = [i | i <- 0..n - 1]
+
+main =
+  a = scene(pts([[0, 0, 0], [127, 0, 0], [128, 0, 0], [0, 0, 0], [0, 127, 0], [4095, 4095, 4095]]), all(6));
+  b = scene(pts([[127, 127, 127], [128, 128, 128], [129, 126, 125], [126, 129, 130], [128, 128, 128]]), all(5));
+  c = scene(rnd(9217, 320, 512), all(320));
+  big = rnd(4711, 8192, 4096);
+  d = scene(big, [0, 1, 8191] ++ [(v // 65536 % 8192) as N | v <- lcg(77, 64)]);
+  moves = [v | v <- 0 - 257..257, q <- [sp_move(v)], r <- [sp_residual(v)],
+               32 * q + r != v or absi(r) >= 32 or q != (absi(v) // 32) * (v >= 0 ? true -> 1 | false -> 0 - 1)];
+  caches = [sp_cache_valid(t[0], t[1], t[2]) | t <- [[0, 0, 0], [5, 6, 11], [5, 6, 10], [0 - 1, 0, 10], [10, 0, 9]]];
+  refused = [sp_put(8192, 0, 0, 0), sp_put(0, 0 - 1, 0, 0), sp_build(8193)];
+  vt.report("spatial kernels", [
+    vt.eq_ints("radius edge, grid border and coincident points: exact counts and directional nearest", a, [0, 0]),
+    vt.eq_ints("ties at equal distance go to the smaller id", b, [0, 0]),
+    vt.eq_ints("320 random points in a 512 box, every point queried", c, [0, 0]),
+    vt.eq_ints("8192 random points in the whole grid, 67 queries", d, [0, 0]),
+    vt.eq_ints("movement: 32 q + r = v, |r| < 32, q toward zero, for -257..257", moves, []),
+    vt.eq_ints("cache valid only when both bounds fit in the skin", caches, [1, 1, 0, 0, 0]),
+    vt.eq_ints("an id or coordinate outside the grid, and too many points, are refused", refused, [0, 0, 0])])

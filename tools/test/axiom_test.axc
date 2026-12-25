@@ -10,7 +10,7 @@
 #   3. runs it under a time limit with the input from its "#< " lines, and
 #   4. judges it: the exit code must be the one its "#exit N" line names (0 when none), and when the
 #      program has "#> " lines its output must be exactly those lines. More lines (docs/TESTING.md):
-#      "#arg", "#fresh", "#absent", "#kept", "#wasm-exit", "#refused", "#native-refused",
+#      "#arg", "#fresh", "#absent", "#kept", "#with", "#wasm-exit", "#refused", "#native-refused",
 #      "#wasm-refused".
 # A program that uses axiom.test prints PASS/FAIL per check and exits 1 when one fails, so it needs
 # no "#> " lines. The runner prints one line per program (with its own PASS/FAIL lines when it
@@ -85,7 +85,7 @@ expandpath(p:Text) : Seq[Text] =
 # arguments, the files its folder must or must not hold afterwards, and where axs must refuse it.
 Kept = {name:Seq[N], bytes:Seq[N]}
 Want = {input:Seq[N], out:Seq[N], hasout:B, exit:I, wexit:I, args:Seq[Text], absent:Seq[Seq[N]], kept:Seq[Kept],
-        refused:Seq[Seq[N]], nrefused:Seq[Seq[N]], wrefused:Seq[Seq[N]], fresh:B}
+        refused:Seq[Seq[N]], nrefused:Seq[Seq[N]], wrefused:Seq[Seq[N]], fresh:B, with:Seq[Seq[N]]}
 # The bytes after the first space of l (the name in "#kept NAME 1,2,3" is before it).
 spacepos(l:Seq[N]) = [i | i <- 0..len(l) - 1, l[i] == 32]
 keptof(l:Seq[N]) : Kept =
@@ -110,7 +110,7 @@ wantof(src:Seq[N]) : Want =
    exit: (ex == 0 - 1 ? true -> 0 | false -> ex), wexit: numof(ls, "#wasm-exit "),
    args: [txt(a) | a <- tails(ls, "#arg ")], absent: tails(ls, "#absent "), kept: [keptof(k) | k <- tails(ls, "#kept ")],
    refused: tails(ls, "#refused "), nrefused: tails(ls, "#native-refused "), wrefused: tails(ls, "#wasm-refused "),
-   fresh: len([l | l <- ls, trimend(l) == tb("#fresh")]) > 0}
+   fresh: len([l | l <- ls, trimend(l) == tb("#fresh")]) > 0, with: tails(ls, "#with ")}
 # A result: passed or not, the number of PASS / FAIL lines the program printed, and what to show.
 Res = {ok:B, checks:N, failed:N, show:Seq[N]}
 fail(why:Text, detail:Seq[N]) : Res = {ok: false, checks: 0, failed: 0, show: tb("  " ++ why) ++ [10] ++ indent(trimend(detail))}
@@ -165,15 +165,22 @@ runit(cfg:Cfg, w:Want, exe:Text, fdir:Text) : Res =
   x != 0 or m != 0 ? true -> fail("could not mark it executable or make its folder", []) | false ->
   (r = sh(["-C", dir, "timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", cfg.absroot ++ "/web/wasm/run.mjs", exe] | false -> arm(cfg, [exe])) ++ w.args, txt(w.input));
    withfiles(judge(cfg, w, r), filesbad(dir, w)))
+# With "#with PATH" lines (PATH from the repository root) the program compiled is the test program
+# followed by those files: for definitions that are not a module (no exports), such as the physics kernels.
+combined(cfg:Cfg, w:Want, src:Text, out:Text) : Text =
+  len(w.with) < 1 ? true -> src | false ->
+  (>File[out] txt(tb(@File[src]) ++ [x | p <- w.with, x <- [10] ++ tb(@File[cfg.root ++ "/" ++ txt(p)])]);
+   out)
 runone(cfg:Cfg, k:N, src:Text) : Res =
   w = wantof(tb(@File[src]));
   cfg.checker ? true -> checkone(cfg, w, src) | false ->
   (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
   hints = base ++ ".hints";
-  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ ["--hints=" ++ hints, src]), "");
+  prog = combined(cfg, w, src, base ++ ".axc");
+  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ ["--hints=" ++ hints, prog]), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
-  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ "--hints=" ++ hints ++ "\n" ++ src ++ "\n" ++ exe ++ "\n");
+  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ "--hints=" ++ hints ++ "\n" ++ prog ++ "\n" ++ exe ++ "\n");
    rs = refusals(cfg, w);
    len(rs) > 0 ? true ->
      (a.exit != 0 and len([p | p <- rs, holds(a.out ++ a.err, p)]) > 0 ? true -> {ok: true, checks: 0, failed: 0, show: []}

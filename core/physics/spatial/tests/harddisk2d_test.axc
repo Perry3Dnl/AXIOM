@@ -1,0 +1,61 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/pressure2d.axc
+#with core/physics/spatial/harddisk2d.axc
+# The hard-disk step (harddisk2d.axc) against an independent reference written here with exact
+# integers: a step is accepted only when every disk stays in the box and no two disks come closer
+# than the diameter at any time of the step (closest point of the relative motion, t = n/vv,
+# multiplied out); then every disk moves, otherwise none. The elastic impulse keeps momentum and
+# energy exactly. (Moved from core/physics/spatial/test_harddisk2d.py, which ran the Android direct
+# compiler's code in an emulator.)
+
+V = {x:I, y:I}
+inbox(p:V, v:V, d:I) : B = d <= 2 * (p.x + v.x) and 2 * (p.x + v.x) <= 16384 - d and d <= 2 * (p.y + v.y) and 2 * (p.y + v.y) <= 16384 - d
+apart(p:V, q:V, v:V, w:V, d:I) : B =
+  a = p.x - q.x; b = p.y - q.y; u = v.x - w.x; s = v.y - w.y; vv = u * u + s * s;
+  n0 = 0 - (a * u + b * s);
+  n = (n0 < 0 ? true -> 0 | false -> (n0 > vv ? true -> vv | false -> n0));
+  vv == 0 ? true -> a * a + b * b >= d * d | false ->
+  (a * vv + n * u) * (a * vv + n * u) + (b * vv + n * s) * (b * vv + n * s) >= d * d * vv * vv
+accept(ps:Seq[V], vs:Seq[V], d:I) : B =
+  len([i | i <- 0..len(ps) - 1, not inbox(ps[i], vs[i], d)]) == 0 and
+  len([i | i <- 0..len(ps) - 1, j <- i + 1..len(ps) - 1, not apart(ps[i], ps[j], vs[i], vs[j], d)]) == 0
+# One step: 0 when the kernel agrees with the reference (decision and positions), else 1; and the decision.
+Out = {bad:N, ok:B}
+case(ps:Seq[V], vs:Seq[V], d:I) : Out =
+  r = hd_reset(len(ps), d);
+  puts = len([i | i <- 0..len(ps) - 1, hd_put(i, ps[i].x, ps[i].y, i % 3, 1 + i) != 1 or hd_propose(i, vs[i].x, vs[i].y) != 1]);
+  ok = accept(ps, vs, d);
+  st = hd_step();
+  got = [{x: hd_x(i), y: hd_y(i)} | i <- 0..len(ps) - 1];
+  want = (ok ? true -> [{x: ps[i].x + vs[i].x, y: ps[i].y + vs[i].y} | i <- 0..len(ps) - 1] | false -> ps);
+  {bad: (r == 1 and puts == 0 and st == (ok ? true -> 1 | false -> 0) and got == want ? true -> 0 | false -> 1), ok: ok}
+vs2(a:I, b:I, c:I, e:I) : Seq[V] = [{x: a, y: b}, {x: c, y: e}]
+lcg(seed:I, n:N) : Seq[I] = scan(seed, 1..n, (s, _) -> (s * 1103515245 + 12345) % 2147483648)
+pick(r:Seq[I], k:N, lo:I, hi:I) : I = lo + r[k] // 16 % (hi - lo + 1)
+grid() : Seq[V] = [{x: 1000 + i % 8 * 256, y: 1000 + i // 8 * 256} | i <- 0..63]
+random(k:N) : Seq[V] =
+  sc = (k % 2 == 0 ? true -> 20 | false -> 300);
+  r = lcg(301 + k, 128);
+  [{x: pick(r, 2 * i, 0 - sc, sc), y: pick(r, 2 * i + 1, 0 - sc, sc)} | i <- 0..63]
+# The elastic impulse J = num/den between masses a and b: u - J/a, v + J/b keeps a*u + b*v and a*u^2 + b*v^2.
+impulsebad(n:N) : N =
+  r = lcg(99, 4 * n);
+  len([i | i <- 0..n - 1, u <- [pick(r, 4 * i, 0 - 8192, 8192)], v <- [pick(r, 4 * i + 1, 0 - 8192, 8192)],
+           a <- [pick(r, 4 * i + 2, 1, 1000000)], b <- [pick(r, 4 * i + 3, 1, 1000000)],
+           j <- [hd_impulse_num(u, v, a, b) / hd_impulse_den(a, b)], nu <- [u - j / a], nv <- [v + j / b],
+           a * nu + b * nv != a * u + b * v or a * nu * nu + b * nv * nv != a * u * u + b * v * v])
+
+main =
+  pair = [{x: 1000, y: 1000}, {x: 1300, y: 1000}];
+  e1 = case(pair, vs2(300, 0, 0 - 300, 0), 128);
+  e2 = case([{x: 1000, y: 1000}, {x: 1300, y: 1128}], vs2(300, 0, 0 - 300, 0), 128);
+  e3 = case([{x: 1000, y: 1000}, {x: 1300, y: 1127}], vs2(300, 0, 0 - 300, 0), 128);
+  e4 = case([{x: 100, y: 100}], [{x: 0 - 100, y: 0}], 128);
+  rs = [case(grid(), random(k), 128) | k <- 0..39];
+  acc = len([o | o <- rs, o.ok]);
+  vt.report("harddisk2d", [
+    vt.eq_ints("head-on pair collides, passes at exactly the diameter, one unit closer collides, wall", [e1.bad, e2.bad, e3.bad, e4.bad], [0, 0, 0, 0]),
+    vt.eq_texts("their decisions", [enc(BoolText, o.ok) | o <- [e1, e2, e3, e4]], ["false", "true", "false", "false"]),
+    vt.eq_int("40 random steps of 64 disks agree with the reference", fold(0, rs, (s, o) -> s + o.bad), 0),
+    vt.is_true("some random steps are accepted and some refused", acc > 0 and acc < 40),
+    vt.eq_int("1000 elastic impulses keep momentum and energy exactly", impulsebad(1000), 0)])
