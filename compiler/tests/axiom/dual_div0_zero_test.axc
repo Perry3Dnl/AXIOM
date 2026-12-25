@@ -1,0 +1,5 @@
+d => axiom.dual#52201df42db0c187
+
+# The zero dual divisor also fails with !Div0; the program must exit 1.
+main = d.dual_div(d.dual(3, 1, 0, 1), d.dual(0, 1, 0, 1)); >Out "unexpected success"
+#exit 1
