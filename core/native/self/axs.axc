@@ -1531,14 +1531,26 @@ rest3() = W([ldpost(21, 22), ldpost(19, 20), ldpost(29, 30)])
 # Failures. A failure jumps to 100 with its code in x0 (101 Div0, 102 Oob, 104 Range, 105 Empty, 108 Io
 # set it first). The innermost try record (its address at 0x10000F00, 0 for none) gives the frame,
 # the value stack, x19..x22 and the landing as they were at the try; with no record the program
-# stops with exit code 1. A result beyond 63 bits (200) is never caught.
+# stops with exit code 1 (stops(), below). A result beyond 63 bits (200) is never caught.
 exits() =
   [lab(100)] ++ W([movz(9, 16, 2), ldr(1, 9, 3840)]) ++ [jcbz(1, 199)] ++
   W([addi(31, 1, 0), ldr(2, 31, 0), str(2, 9, 3840), ldr(27, 31, 8), ldr(28, 31, 16), ldr(19, 31, 32), ldr(20, 31, 40),
      ldr(21, 31, 48), ldr(22, 31, 56), ldr(10, 31, 24), addi(31, 31, 64), hx("D61F0140")]) ++
-  [lab(199)] ++ W([movz(0, 1, 0), movz(8, 93, 0), svc()]) ++
+  [lab(199)] ++ W([movr(1, 0), movz(0, 1, 0)]) ++ [jb(197)] ++
   [x | k <- [1, 2, 4, 5, 8], x <- [lab(100 + k), wd(movz(0, k, 0)), jb(100)]] ++
-  [lab(200)] ++ W([movz(0, 3, 0), movz(8, 93, 0), svc()])
+  [lab(200)] ++ W([movz(0, 3, 0), movz(1, 0, 0)]) ++ [jb(197)] ++ stops()
+# The program stops with exit code x0 (x1 the failure that reached main, 0 for none): mailbox words 11
+# and 12 keep both, and where the program has platform functions (an Android library) the system log
+# gets "stop E K" (tag axiom; E and K as one character from '0' on). Then the whole process ends
+# (exit_group: in an Android library the program is one thread of the app).
+stops() =
+  [lab(197)] ++ W(imm64(12, mailat()) ++ [str(0, 12, 88), str(1, 12, 96), dmb()] ++ imm64(12, importsn()) ++ [ldr(13, 12, 0)]) ++ [jcbz(13, 196)] ++
+  W([movr(19, 0), movr(20, 1), addi(9, 31, 0), ubfx(10, 9, 0, 4), subr(9, 9, 10), addi(31, 9, 0), subi(31, 31, 32)] ++
+    imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0), addi(11, 19, 48), lsli(11, 11, 40)] ++ imm64(10, hx("20706F7473")) ++
+    [orrr(10, 10, 11), movz(11, 32, 0), lsli(11, 11, 48), orrr(10, 10, 11), addi(11, 20, 48), lsli(11, 11, 56), orrr(10, 10, 11),
+     str(10, 31, 16), movz(11, 0, 0), str(11, 31, 24), str(11, 31, 8), movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)] ++
+    imm64(12, importsat()) ++ [ldr(16, 12, 32), blr(16), movr(0, 19)]) ++
+  [lab(196)] ++ W([movz(8, 94, 0), svc()])
 # Budgets (section budgets): the cells an allocation takes (2^class words) count in word 4 and raise the
 # peak (word 7); passing the cells check (word 5) raises failure 11 for budget word 6.
 cellsin() =
