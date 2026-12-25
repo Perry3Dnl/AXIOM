@@ -7,6 +7,7 @@ on:
       - 'tools/registry/**'
       - 'axiom_adapter/axiom_registry.h'
       - 'compiler/axc_registry.py'
+      - 'compiler/axc_registry.json'
       - '.github/workflows/registry.yml'
 permissions:
   contents: read
