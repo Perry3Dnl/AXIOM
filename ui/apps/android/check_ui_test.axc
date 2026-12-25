@@ -12,7 +12,8 @@ ck_adb(args:Seq[Text]) : CkP = ck_sh(["adb"] ++ args)
 ck_pkg() : Text = "nl.perry3d.axiom.ui.testapp"
 ck_sleep(t:Text) : N = (r = ck_sh(["sleep", t]); 0)
 # A screen: raw screencap is width, height, format (and on newer Android a colour space) then RGBA rows.
-Img = {w:N, h:N, off:N, b:Bytes}
+# Img holds rows y0 .. y0 + h - 1 of a screen w wide; off is where the first of them starts in b.
+Img = {w:N, h:N, y0:I, off:N, b:Bytes}
 ck_u32(b:Bytes, i:N) : N = (b[i] as N) + (b[i + 1] as N) * 256 + (b[i + 2] as N) * 65536 + (b[i + 3] as N) * 16777216
 ck_shot() : Img =
   r1 = ck_adb(["shell", "screencap", "/sdcard/axiom-ui.raw"]);
@@ -21,23 +22,32 @@ ck_shot() : Img =
   need len(b) >= 16 !Io;
   w = ck_u32(b, 0); h = ck_u32(b, 4);
   need len(b) >= w * h * 4 !Io;
-  {w: w, h: h, off: (len(b) - w * h * 4) as N, b: b}
+  {w: w, h: h, y0: 0, off: (len(b) - w * h * 4) as N, b: b}
+# Only some rows, cut out on the device (a whole screen is 8 MB, and every read keeps its memory).
+ck_rows(g:Geo, r0:I, r1:I) : Img =
+  a = mx(0, r0); n = mx(1, r1 - a);
+  q1 = ck_adb(["shell", "screencap", "/sdcard/axiom-ui.raw"]);
+  q2 = ck_adb(["shell", "dd", "if=/sdcard/axiom-ui.raw", "of=/sdcard/axiom-part.raw", "bs=4", "skip=" ++ txt(num(g.off // 4 + a * g.w)), "count=" ++ txt(num(n * g.w))]);
+  q3 = ck_adb(["pull", "/sdcard/axiom-part.raw", "build/axiom-ui-part.raw"]);
+  b = @Bytes["build/axiom-ui-part.raw"];
+  rows = len(b) // (g.w * 4);
+  {w: g.w as N, h: rows as N, y0: a, off: 0, b: b}
 ck_save(name:Text) : N =
   r1 = ck_adb(["shell", "screencap", "-p", "/sdcard/axiom-ui.png"]);
   r2 = ck_adb(["pull", "/sdcard/axiom-ui.png", name]);
   0
 ck_rgbat(im:Img, X:I, Y:I) : Rgb =
-  inb = X >= 0 and Y >= 0 and X < im.w and Y < im.h;
-  i = inb ? true -> (im.off + (Y * im.w + X) * 4) as N | false -> 0;
+  inb = X >= 0 and Y >= im.y0 and X < im.w and Y < im.y0 + im.h;
+  i = inb ? true -> (im.off + ((Y - im.y0) * im.w + X) * 4) as N | false -> 0;
   inb ? true -> [(im.b[i] as N), (im.b[i + 1] as N), (im.b[i + 2] as N)] | false -> [999, 999, 999]
 # Where the app's frame sits on the screen: offset and scale.
-Geo = {ox:I, oy:I, s:I}
+Geo = {ox:I, oy:I, s:I, w:I, off:I}
 ck_fits(im:Img, em:Em, surf:Rgb, g:Geo) : B =
   len([1 | p <- [[1, 1], [em.fw - 2, 1], [1, em.fh - 2], [em.fw - 2, em.fh - 2]],
        ck_rgbat(im, g.ox + p[0] * g.s + g.s // 2, g.oy + p[1] * g.s + g.s // 2) == surf]) == 4
 ck_locate(im:Img, em:Em, surf:Rgb) : Seq[Geo] =
   top = mn(im.w // em.fw, im.h // em.fh);
-  [g | k <- 0..top - 1, s <- [top - k], ox <- [(im.w - em.fw * s) // 2], oy <- 0..im.h - em.fh * s, g <- [{ox: ox, oy: oy, s: s}], ck_fits(im, em, surf, g)]
+  [g | k <- 0..top - 1, s <- [top - k], ox <- [(im.w - em.fw * s) // 2], oy <- 0..im.h - em.fh * s, g <- [{ox: ox, oy: oy, s: s, w: im.w, off: im.off}], ck_fits(im, em, surf, g)]
 ck_px(im:Img, g:Geo, x:I, y:I) : Rgb = ck_rgbat(im, g.ox + x * g.s + g.s // 2, g.oy + y * g.s + g.s // 2)
 # A condition to wait for: kind 0 pixel (x, y) is the colour, 1 some pixel in the box is, 2 pixel (x, y) is not.
 Cond = {kind:N, x:I, y:I, w:I, h:I, col:Rgb, what:Text}
@@ -47,10 +57,10 @@ ck_holds(im:Img, g:Geo, c:Cond) : B =
          | _ -> ck_px(im, g, c.x, c.y) != c.col
 ck_wait(fuel:N, g:Geo, c:Cond) : B =
   fuel ? 0 -> (s = ck_save("ui-test-failed.png"); >Out "not reached: " ++ c.what ++ "\n"; false)
-       | m -> (im = ck_shot(); ck_holds(im, g, c) ? true -> true | false -> (z = ck_sleep("0.2"); ck_wait(m - 1, g, c)))
+       | m -> (im = ck_rows(g, g.oy + c.y * g.s, g.oy + (c.y + mx(1, c.h)) * g.s); ck_holds(im, g, c) ? true -> true | false -> (z = ck_sleep("0.2"); ck_wait(m - 1, g, c)))
 ck_findgeo(fuel:N, em:Em, surf:Rgb) : Seq[Geo] =
   fuel ? 0 -> ([] : Seq[Geo])
-       | m -> (im = ck_shot(); gs = ck_locate(im, em, surf); len(gs) > 0 ? true -> [gs[0]] | false -> (z = ck_sleep("0.5"); ck_findgeo(m - 1, em, surf)))
+       | m -> (im = ck_shot(); gs = ck_locate(im, em, surf); len(gs) > 0 ? true -> [gs[0]] | false -> (z = ck_sleep("4"); ck_findgeo(m - 1, em, surf)))
 # Elements as axui laid them out.
 ck_id(em:Em, lab:Text) : N = (ks = [i | i <- 0..len(em.a.nodes) - 1, label(em.a.nodes[i]) == tb(lab), em.lay.has[i]]; ks[0])
 ck_box(em:Em, lab:Text) : {x:I, y:I, w:I, h:I} = rxywh(em, ck_id(em, lab))
@@ -109,7 +119,7 @@ main =
   em = e.em;
   >Out "app compiled by axui; frame " ++ txt(num(em.fw)) ++ "x" ++ txt(num(em.fh)) ++ "\n";
   mk = ck_sh(["mkdir", "-p", "build"]);
-  gs = ck_findgeo(60, em, ck_res(em, "screen", ([] : Seq[AV]), "rest", "light", "fill"));
+  gs = ck_findgeo(10, em, ck_res(em, "screen", ([] : Seq[AV]), "rest", "light", "fill"));
   >Out (len(gs) > 0 ? true -> "" | false -> "not reached: app frame on screen\n");
   need len(gs) > 0 !Failed;
   >Out "app frame found: scale " ++ txt(num(gs[0].s)) ++ " at " ++ txt(num(gs[0].ox)) ++ "," ++ txt(num(gs[0].oy)) ++ "\n";
