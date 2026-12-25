@@ -250,16 +250,7 @@ jsonchar(c:N) : Seq[N] =
 jsonstr(s:Text) : Text =
   b = bt(s);
   text([34] ++ [x | i <- 0..len(b) - 1, b[i] < 128 or b[i] >= 192, x <- jsonchar(codepoint(b,i,utfsize(b[i])))] ++ [34])
-pychar(c:N, q:N) : Seq[N] =
-  c == q or c == 92 ? true -> [92,c] | false ->
-  (c ? 9 -> [92,116] | 10 -> [92,110] | 13 -> [92,114] | _ ->
-   (c < 32 or (c >= 127 and c <= 160) or c == 173 ? true -> [92,120] ++ h2(c) | false -> utf(c)))
-py(s:Text) : Text =
-  b = bt(s); q = (inset(39,s) and not inset(34,s) ? true -> 34 | false -> 39);
-  text([q] ++ [x | i <- 0..len(b) - 1, b[i] < 128 or b[i] >= 192, x <- pychar(codepoint(b,i,utfsize(b[i])),q)] ++ [q])
 array(xs:Seq[Text], sep:Text) = "[" ++ jointext(xs,sep) ++ "]"
-pylist(xs:Seq[Text]) = array([py(x) | x <- xs],", ")
-pytuple(xs:Seq[Text]) = "(" ++ jointext([py(x) | x <- xs],", ") ++ (len(xs) == 1 ? true -> ",)" | false -> ")")
 appnum(b:Seq[N], r:Seq[Item]) = [num(code(b,r)),jsonstr(name(b,r)),num(arity(b,r))]
 numbering(b:Seq[N], rs:Rows) = array([array([num(code(b,r)),jsonstr(name(b,r))],",") | r <- rs],",")
 canonical(g:Registry) =
@@ -309,33 +300,50 @@ ordered(xs:Seq[Text]) : Seq[Text] =
   vals = [all[i] | i <- 0..len(all) - 1, len([j | j <- 0..i - 1, all[j] == all[i]]) == 0];
   ranks = [len([b | b <- vals, less(b,a)]) | a <- vals];
   [text(vals[i]) | k <- 0..len(vals) - 1, i <- 0..len(vals) - 1, ranks[i] == k]
-pyentry(key:Text, val:Text) = "    " ++ py(key) ++ ": " ++ val ++ ",\n"
-pynumbers(b:Seq[N], rs:Rows) = "{\n" ++ jointext([pyentry(name(b,r),num(code(b,r))) | r <- rs],"") ++ "}"
-fe_tuple(b:Seq[N], r:Seq[Item]) = pytuple(failnames(b,r)) ++ ", " ++ pytuple(fx(b,r))
+# The Python bootstrap's tables are data: compiler/axc_registry.json (one entry per line), read by
+# the fixed loader compiler/axc_registry.py. A new registry entry changes only the JSON.
+jentry(key:Text, val:Text) = "  " ++ jsonstr(key) ++ ": " ++ val
+jlist(xs:Seq[Text]) = array([jsonstr(x) | x <- xs],", ")
+jobject(xs:Seq[Text]) = "{\n" ++ jointext(xs,",\n") ++ "\n }"
+jnumbers(b:Seq[N], rs:Rows) = jobject([jentry(name(b,r),num(code(b,r))) | r <- rs])
+fe_json(b:Seq[N], r:Seq[Item]) = jlist(failnames(b,r)) ++ ", " ++ jlist(fx(b,r))
 note(b:Seq[N], r:Seq[Item]) = get(b,r,"note","")
-sigval(b:Seq[N], r:Seq[Item]) = py(sig(b,r)) ++ ", " ++ fe_tuple(b,r) ++ ", " ++ py(note(b,r))
+sigjson(b:Seq[N], r:Seq[Item]) = jsonstr(sig(b,r)) ++ ", " ++ fe_json(b,r) ++ ", " ++ jsonstr(note(b,r))
 appcontract(b:Seq[N], r:Seq[Item]) =
-  "{'sig': " ++ py(sig(b,r)) ++ ", 'effects': " ++ pylist(fx(b,r)) ++ ", 'fails': " ++ pylist(failnames(b,r)) ++
-  jointext([", " ++ py(k) ++ ": " ++ py(req(b,r,k)) | k <- contracts()],"") ++ "}"
-gen_py(g:Registry, hash:Text) : Text =
+  "{\"sig\": " ++ jsonstr(sig(b,r)) ++ ", \"effects\": " ++ jlist(fx(b,r)) ++ ", \"fails\": " ++ jlist(failnames(b,r)) ++
+  jointext([", " ++ jsonstr(k) ++ ": " ++ jsonstr(req(b,r,k)) | k <- contracts()],"") ++ "}"
+top(key:Text, val:Text) = " " ++ jsonstr(key) ++ ": " ++ val
+gen_pyjson(g:Registry, hash:Text) : Text =
   b = g.bs; apps = active(b,g.apps);
   effects = ordered([e | r <- g.apps ++ g.builtins ++ g.forms, e <- fx(b,r)]);
-  lines(["# " ++ header(), "",
-         "KNOWN_EFFECTS = frozenset(" ++ pylist(effects) ++ ")",
-         "OPS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ num(code(b,r)) ++ ", " ++ py(req(b,r,"operands")) ++ ")") | r <- g.ops],"") ++ "}",
-         "BUILTIN_FAIL = " ++ pynumbers(b,g.fails),
-         "USER_FAILURE_BASE = " ++ num(g.base),
-         "REGISTRY_DIGEST = " ++ py(hash) ++ "   # numbering only; recorded in a program annex",
-         "REPS = " ++ pynumbers(b,active(b,g.reps)),
-         "DEVICES = " ++ pynumbers(b,active(b,g.devices)),
-         "SERVICES = " ++ pynumbers(b,active(b,g.services)),
-         "BUILTINS = frozenset({\n" ++ jointext(["    " ++ py(name(b,r)) ++ ",\n" | r <- g.builtins],"") ++ "})",
-         "# Signatures for tools (axc --at); the compiler checks builtins in its b_* methods.",
-         "BUILTIN_SIGS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ sigval(b,r) ++ ")") | r <- g.builtins],"") ++ "}",
-         "# App calls (opcode APP): name -> (code, arity, effects, failures)",
-         "APP_CALLS = {\n" ++ jointext([pyentry(name(b,r),"(" ++ num(code(b,r)) ++ ", " ++ num(arity(b,r)) ++ ", " ++ pytuple(fx(b,r)) ++ ", " ++ pytuple(failnames(b,r)) ++ ")") | r <- apps],"") ++ "}",
-         "APP_CONTRACTS = {\n" ++ jointext([pyentry(name(b,r),appcontract(b,r)) | r <- apps],"") ++ "}",
-         "FORMS = [\n" ++ jointext(["    (" ++ py(req(b,r,"form")) ++ ", " ++ sigval(b,r) ++ "),\n" | r <- g.forms],"") ++ "]", ""])
+  "{\n" ++ jointext([
+    top("generated", jsonstr(header())),
+    top("KNOWN_EFFECTS", jlist(effects)),
+    top("OPS", jobject([jentry(name(b,r),"[" ++ num(code(b,r)) ++ ", " ++ jsonstr(req(b,r,"operands")) ++ "]") | r <- g.ops])),
+    top("BUILTIN_FAIL", jnumbers(b,g.fails)),
+    top("USER_FAILURE_BASE", num(g.base)),
+    top("REGISTRY_DIGEST", jsonstr(hash)),
+    top("REPS", jnumbers(b,active(b,g.reps))),
+    top("DEVICES", jnumbers(b,active(b,g.devices))),
+    top("SERVICES", jnumbers(b,active(b,g.services))),
+    top("BUILTINS", "[\n" ++ jointext(["  " ++ jsonstr(name(b,r)) | r <- g.builtins],",\n") ++ "\n ]"),
+    top("BUILTIN_SIGS", jobject([jentry(name(b,r),"[" ++ sigjson(b,r) ++ "]") | r <- g.builtins])),
+    top("APP_CALLS", jobject([jentry(name(b,r),"[" ++ num(code(b,r)) ++ ", " ++ num(arity(b,r)) ++ ", " ++ jlist(fx(b,r)) ++ ", " ++ jlist(failnames(b,r)) ++ "]") | r <- apps])),
+    top("APP_CONTRACTS", jobject([jentry(name(b,r),appcontract(b,r)) | r <- apps])),
+    top("FORMS", "[\n" ++ jointext(["  [" ++ jsonstr(req(b,r,"form")) ++ ", " ++ sigjson(b,r) ++ "]" | r <- g.forms],",\n") ++ "\n ]")],",\n") ++ "\n}\n"
+# The loader is the same text whatever the registry holds.
+gen_py() : Text =
+  lines(["# " ++ header(),
+         "# The tables are data in axc_registry.json (written by the same generator); this loader never changes.",
+         "import json as _json, os as _os",
+         "with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'axc_registry.json'), encoding='utf-8') as _f: _t = _json.load(_f)",
+         "def _tup(v): return tuple(_tup(x) for x in v) if isinstance(v, list) else v",
+         "KNOWN_EFFECTS = frozenset(_t['KNOWN_EFFECTS'])",
+         "BUILTINS = frozenset(_t['BUILTINS'])",
+         "BUILTIN_FAIL, USER_FAILURE_BASE, REGISTRY_DIGEST = _t['BUILTIN_FAIL'], _t['USER_FAILURE_BASE'], _t['REGISTRY_DIGEST']",
+         "REPS, DEVICES, SERVICES, APP_CONTRACTS = _t['REPS'], _t['DEVICES'], _t['SERVICES'], _t['APP_CONTRACTS']",
+         "OPS, BUILTIN_SIGS, APP_CALLS = ({k: _tup(v) for k, v in _t[n].items()} for n in ('OPS', 'BUILTIN_SIGS', 'APP_CALLS'))",
+         "FORMS = [_tup(v) for v in _t['FORMS']]", ""])
 
 mdrow(xs:Seq[Text]) = "| " ++ jointext(xs," | ") ++ " |"
 tick(s:Text) = "`" ++ s ++ "`"
@@ -404,7 +412,8 @@ generate(check:B) : N =
   len(why) > 0 ? true -> (fold(0, why, (n,w) -> say(n,"registry: " ++ w)); need false !Parse; 0) | false ->
   (hash = digest(g);
    update(check, [{dir:"axiom_adapter", file:"axiom_registry.h", body:gen_c(g)},
-                  {dir:"compiler", file:"axc_registry.py", body:gen_py(g,hash)},
+                  {dir:"compiler", file:"axc_registry.json", body:gen_pyjson(g,hash)},
+                  {dir:"compiler", file:"axc_registry.py", body:gen_py()},
                   {dir:"registry", file:"REGISTRY.md", body:gen_md(g,hash)}]))
 main =
   args = program_args();
