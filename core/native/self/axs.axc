@@ -2166,7 +2166,7 @@ sym(nm:I, info:I, sh:I, v:I) = le(nm, 4) ++ [info as U8, 0 as U8] ++ le(sh, 2) +
 shdr(nm:I, ty:I, fl:I, ad:I, off:I, sz:I, lk:I, inf:I, al:I, es:I) =
   le(nm, 4) ++ le(ty, 4) ++ le(fl, 8) ++ le(ad, 8) ++ le(off, 8) ++ le(sz, 8) ++ le(lk, 4) ++ le(inf, 4) ++ le(al, 8) ++ le(es, 8)
 ph(ty:I, fl:I, off:I, sz:I, msz:I, al:I) = le(ty, 4) ++ le(fl, 4) ++ le(off, 8) ++ le(off, 8) ++ le(off, 8) ++ le(sz, 8) ++ le(msz, 8) ++ le(al, 8)
-rd8(bs:Seq[U8], at:N) : I = fold(0, 0..7, (a, k) -> a + bs[(at + k) as N] * shl(1, 8 * k))
+rd8(bs:Seq[U8], at:N) : I = fold(0, [7, 6, 5, 4, 3, 2, 1, 0], (a, k) -> a * 256 + bs[(at + k) as N])
 android(ex:Seq[U8], gl:Seq[U8]) =
   n = len(ex); codeend = rd8(ex, 96);
   is = aimports(); ni = len(is);
@@ -2187,7 +2187,7 @@ android(ex:Seq[U8], gl:Seq[U8]) =
   syms = pad(24) ++ sym(offs[len(libs) + 2], 18, 1, oncreate) ++ [b | i <- 0..ni - 1, b <- sym(offs[len(libs) + 3 + i], 18, 0, 0)];
   nsym = ni + 2;
   hash = le(1, 4) ++ le(nsym, 4) ++ le(1, 4) ++ [b | i <- 0..nsym - 1, b <- le((i > 0 and i < nsym - 1 ? true -> i + 1 | false -> 0), 4)];
-  rela = [b | i <- 0..ni - 1, b <- le(agot() + 8 * i, 8) ++ le(shl(i + 2, 32) + 1025, 8) ++ le(0, 8)];
+  rela = [b | i <- 0..ni - 1, b <- le(agot() + 8 * i, 8) ++ le((i + 2) * 4294967296 + 1025, 8) ++ le(0, 8)];
   # headers 0..511, kinds at 512, then strings, symbols, hash, relocations (8-aligned)
   stro = 512 + len(kinds); symo = up(stro + len(strs), 8); hasho = symo + len(syms); relo = up(hasho + len(hash), 8);
   roend = relo + len(rela);
