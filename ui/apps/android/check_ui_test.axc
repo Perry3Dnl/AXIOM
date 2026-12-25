@@ -6,7 +6,8 @@
 # Screens are read as raw RGBA (adb shell screencap, no PNG); the saved ui-test-*.png are the device's own.
 # Replaces ui/apps/android/check_ui_test.py.
 CkP = {exit:I, out:Text}
-ck_sh(args:Seq[Text]) : CkP = (r = run_process("/usr/bin/env", args, ""); {exit: r.exit, out: r.out})
+# Output that is not UTF-8 (logcat can hold such bytes) counts as a failed command, not a failure of the check.
+ck_sh(args:Seq[Text]) : CkP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
 ck_adb(args:Seq[Text]) : CkP = ck_sh(["adb"] ++ args)
 ck_pkg() : Text = "nl.perry3d.axiom.ui.testapp"
 ck_sleep(t:Text) : N = (r = ck_sh(["sleep", t]); 0)
@@ -66,7 +67,7 @@ ck_primary() : Seq[AV] = [{a: tb("tone"), v: tb("primary")}, {a: tb("size"), v: 
 ck_active(em:Em, lab:Text) : Cond =
   b = ck_box(em, lab);
   {kind: 0, x: b.x + 2, y: b.y + 2, w: 1, h: 1, col: ck_res(em, "button", ck_primary(), "rest", "light", "fill"), what: lab ++ " tab active"}
-ck_tab(em:Em, g:Geo, lab:Text) : B = (t = ck_tap(em, g, lab); ck_wait(40, g, ck_active(em, lab)))
+ck_tab(em:Em, g:Geo, lab:Text) : B = (>Out "tab " ++ lab ++ "\n"; t = ck_tap(em, g, lab); ck_wait(40, g, ck_active(em, lab)))
 ck_steps(em:Em, g:Geo) : B =
   a1 = ck_wait(40, g, ck_active(em, "Button \"TEXT\"")); s1 = ck_save("ui-test-text.png");
   a2 = a1 and ck_tab(em, g, "Button \"BUTTONS\"");
@@ -106,15 +107,18 @@ main =
   need len(c.r.errs) == 0 !Failed;
   e = emitapp(c.a, c.r.es);
   em = e.em;
+  >Out "app compiled by axui; frame " ++ txt(num(em.fw)) ++ "x" ++ txt(num(em.fh)) ++ "\n";
   mk = ck_sh(["mkdir", "-p", "build"]);
   gs = ck_findgeo(60, em, ck_res(em, "screen", ([] : Seq[AV]), "rest", "light", "fill"));
   >Out (len(gs) > 0 ? true -> "" | false -> "not reached: app frame on screen\n");
   need len(gs) > 0 !Failed;
+  >Out "app frame found: scale " ++ txt(num(gs[0].s)) ++ " at " ++ txt(num(gs[0].ox)) ++ "," ++ txt(num(gs[0].oy)) ++ "\n";
   passed = ck_steps(em, gs[0]);
   need passed !Failed;
-  logs = ck_adb(["logcat", "-d", "-b", "crash"]);
-  lb = tb(logs.out); pb = tb(ck_pkg());
+  r1 = ck_adb(["shell", "logcat", "-d", "-b", "crash", "-f", "/sdcard/axiom-crash.txt"]);
+  r2 = ck_adb(["pull", "/sdcard/axiom-crash.txt", "build/axiom-crash.txt"]);
+  lb = r2.exit == 0 ? true -> [(v as N) | v <- @Bytes["build/axiom-crash.txt"]] | false -> ([] : Bs); pb = tb(ck_pkg());
   crashed = len(lb) >= len(pb) and len([1 | i <- 0..len(lb) - len(pb), slice(lb, i as N, (i + len(pb)) as N) == pb]) > 0;
-  >Out (crashed ? true -> logs.out | false -> "PASS AXIOM UI test app on Android: tabs, buttons, checkbox, slider drag, list scroll, dialog, dark mode, restart; pixels match the theme\n");
+  >Out (crashed ? true -> "the app crashed: see the crash log in ui-logcat.txt\n" | false -> "PASS AXIOM UI test app on Android: tabs, buttons, checkbox, slider drag, list scroll, dialog, dark mode, restart; pixels match the theme\n");
   need not crashed !Failed;
   >Out ""
