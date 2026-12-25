@@ -1,0 +1,58 @@
+name: axui golden outputs (throwaway branch only)
+on:
+  push:
+    branches: ['claude/axui-golden-*']
+permissions:
+  contents: read
+jobs:
+  golden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture outputs of the current UI compiler
+        run: |
+          set +e
+          g=golden-out; mkdir -p $g/cases $g/themes
+          A=ui/axui/axui.py
+          python3 $A ui/apps/perry/ui_test.axu --report -o $g/ui_test.axc > $g/ui_test.report 2> $g/ui_test.err; echo $? > $g/ui_test.exit
+          python3 $A ui/apps/perry/ui_test.axu --json > $g/ui_test.json 2>&1
+          python3 $A ui/apps/web/demo.axu --report -o $g/demo.axc > $g/demo.report 2> $g/demo.err; echo $? > $g/demo.exit
+          python3 $A ui/apps/web/demo.axu --target html -o $g/demo.html > /dev/null 2>&1
+          python3 $A ui/apps/web/demo.axu --json > $g/demo.json 2>&1
+          python3 $A ui/apps/perry/ui_test.axu --target html -o $g/ui_test.html > /dev/null 2>&1
+          python3 $A --theme axiom.theme > $g/theme.index 2>&1
+          for l in $(seq 1 132); do python3 $A ui/apps/perry/ui_test.axu --explain $l > $g/explain.$l 2>&1; done
+          for s in button link screen card body title; do python3 $A ui/apps/perry/ui_test.axu --uses $s > $g/uses.$s 2>&1; done
+          for f in ui/axui/golden/cases/*.axu; do b=$(basename $f .axu)
+            python3 $A $f --report -o $g/cases/$b.axc > $g/cases/$b.report 2> $g/cases/$b.err; echo $? > $g/cases/$b.exit
+            python3 $A $f --json > $g/cases/$b.json 2>&1; done
+          T=ui/themes/axiom/theme.axt
+          i=0
+          while IFS='~' read -r from to; do i=$((i+1)); d=$g/themes/t$i/test; mkdir -p $d
+            a=$(printf "%b" "$from"); b=$(printf "%b" "$to"); s=$(cat $T); s="${s//"$a"/"$b"}"; printf "%s\n" "${s//theme axiom.theme/theme test.theme}" > $d/theme.axt
+            for c in text overflow; do sed "s/axiom.theme#bdb702cbe140a3c8/test.theme#0000000000000000/" ui/axui/golden/cases/$c.axu > $g/themes/t$i.$c.axu
+              pin=$(python3 $A $g/themes/t$i.$c.axu --path $g/themes/t$i 2>&1 | grep -o "test.theme#[0-9a-f]*" | grep -v "#0000000000000000" | head -1)
+              [ -n "$pin" ] && sed -i "s/test.theme#0000000000000000/$pin/" $g/themes/t$i.$c.axu
+              python3 $A $g/themes/t$i.$c.axu --path $g/themes/t$i --report > $g/themes/t$i.$c.report 2> $g/themes/t$i.$c.err; echo $? > $g/themes/t$i.$c.exit; done
+            python3 $A --theme test.theme --path $g/themes/t$i > $g/themes/t$i.out 2>&1; echo $? >> $g/themes/t$i.out
+            printf '%s\n%s\n' "$from" "$to" > $g/themes/t$i.edit
+          done <<'EDITS'
+          override fill   none~fill   none
+          inset  space.l\n    corner radius.m~inset  raw(16u)\n    corner radius.m
+          ink    color.ink\n    inset  space.m~ink    color.inq\n    inset  space.m
+          dark: raw(oklch(0.27 0.03 255))  contrast: raw(#000000)~dark: raw(oklch(0.27 0.03 255))
+          pressed   fill: shade(fill, -2)  ink: ink~pressed   inset: space.s
+          button.pressed    duration: motion.calm   reduced: instant~button.pressed    duration: motion.calm
+          ghost -> color.accent | danger -> color.on_danger~ghost -> color.accent
+          space   none: raw(0u)~space   none: raw(0t)
+          body: raw(14t)~body: raw(15t)
+          min_size size.tap\n    states\n      pressed   fill: shade(fill, -2)  ink: ink~states\n      pressed   fill: shade(fill, -2)  ink: ink
+          muted     light: raw(oklch(0.45 0.02 255))~muted     light: raw(oklch(0.80 0.02 255))
+          EDITS
+          ls -R $g | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axui-golden
+          path: golden-out
+          retention-days: 5
