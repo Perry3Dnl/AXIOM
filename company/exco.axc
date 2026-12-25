@@ -1246,14 +1246,16 @@ spent(st:St) : N = fold(0, st.cons, (a, k) -> a + c.digits(c.get(k, "spent")))
 # Compact summaries keep the record history accessible without filling a phone screen.
 meter(n:N, total:N, label:Text) : Seq[N] =
   ht("<progress class=\"work-progress\" aria-label=\"" ++ label ++ "\" value=\"") ++ c.num(n) ++ ht("\" max=\"") ++ c.num(total > 0 ? true -> total | false -> 1) ++ ht("\"></progress>")
-dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
+dashitem(st:St, pv:Seq[PV], i:Seq[c.Field]) : Seq[N] =
   id = c.get(i, "id");
   s = istate(st, i);
-  ks = [k | k <- st.cons, c.get(k, "item") == id];
+  # The priority figures once per item, from one list of scored values for the whole page.
+  bo = boostof(st, i); bv = valin(pv, i); v = (bv + bo > 100 ? true -> 100 | false -> bv + bo);
+  ks = consown(st, id);
   n = len(c.getall(i, "accept"));
   checked = s == tb("verified") ? true -> n | false -> 0;
   el("li", "workitem", el("details", "work-detail", el("summary", "work-summary",
-     el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <span class=\"prio") ++ (value(st, i) >= 70 ? true -> ht(" prio-high") | false -> (value(st, i) < 30 ? true -> ht(" prio-low") | false -> [])) ++ ht("\" title=\"") ++ esc(len(c.get(i, "priority")) < 1 ? true -> tb("not scored yet") | false -> c.get(i, "priority_reason")) ++ ht("\">priority ") ++ c.num(value(st, i)) ++ ht("</span>")) ++ badge(s) ++
+     el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <span class=\"prio") ++ (v >= 70 ? true -> ht(" prio-high") | false -> (v < 30 ? true -> ht(" prio-low") | false -> [])) ++ ht("\" title=\"") ++ esc(len(c.get(i, "priority")) < 1 ? true -> tb("not scored yet") | false -> c.get(i, "priority_reason")) ++ ht("\">priority ") ++ c.num(v) ++ ht("</span>")) ++ badge(s) ++
      el("span", "work-meter", meter(checked, n, "Verified acceptance conditions") ++ el("small", "", c.num(checked) ++ tb("/") ++ c.num(n) ++ tb(" verified"))) ) ++
      el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
      (c.get(i, "pr_state") == tb("merged") ? true -> el("div", "acc", ht("on AXIOM main (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")")) | false ->
@@ -1268,7 +1270,7 @@ dashitem(st:St, i:Seq[c.Field]) : Seq[N] =
        [x | k <- ks, x <- el("div", "con", esc(c.get(k, "id") ++ [32] ++ c.get(k, "state") ++ tb(" by ") ++ c.get(k, "by") ++ tb(" since ") ++ c.get(k, "started") ++ tb(": ") ++ c.get(k, "approach")))]) ++
      (s == tb("deferred") ? true -> [] | false -> (c.open(s) ? true -> form("defer", id, field("reason", "reason"), "Defer") | false -> [])) ++
      (s == tb("deferred") ? true -> form("reopen", id, [], "Reopen") | false -> []) ++
-     (c.open(s) ? true -> el("p", "muted", ht("Priority ") ++ c.num(value(st, i)) ++ (boostof(st, i) > 0 ? true -> ht(" (") ++ c.num(basevalue(st, i)) ++ ht(" + ") ++ c.num(boostof(st, i)) ++ ht(" because its objective is close to done)") | false -> []) ++ (len(c.get(i, "priority")) < 1 ? true -> ht(" (not scored yet)") | false -> ht(" by ") ++ esc(c.get(i, "priority_by")) ++ ht(": ") ++ esc(c.get(i, "priority_reason")))) ++ form("priority", id, ht("<label>priority 0 to 100 <input type=\"number\" name=\"level\" min=\"0\" max=\"100\" value=\"") ++ c.num(basevalue(st, i)) ++ ht("\"></label>") ++ field("reason", "why (optional)"), "Set priority") | false -> []) ++
+     (c.open(s) ? true -> el("p", "muted", ht("Priority ") ++ c.num(v) ++ (bo > 0 ? true -> ht(" (") ++ c.num(bv) ++ ht(" + ") ++ c.num(bo) ++ ht(" because its objective is close to done)") | false -> []) ++ (len(c.get(i, "priority")) < 1 ? true -> ht(" (not scored yet)") | false -> ht(" by ") ++ esc(c.get(i, "priority_by")) ++ ht(": ") ++ esc(c.get(i, "priority_reason")))) ++ form("priority", id, ht("<label>priority 0 to 100 <input type=\"number\" name=\"level\" min=\"0\" max=\"100\" value=\"") ++ c.num(bv) ++ ht("\"></label>") ++ field("reason", "why (optional)"), "Set priority") | false -> []) ++
      (s == tb("awaiting_verification") ? true -> form("verify", id, ht("<select name=\"result\"><option>pass</option><option>fail</option></select>") ++ field("evidence", "what you checked"), "Record check") | false -> []) ++
      (s == tb("blocked") ? true -> form("unblock", id, field("note", "what changed"), "Unblock") | false -> [])))
 # What an objective has cost and what it will cost in all (owner 12-23 19:48: "the total estimated
@@ -1286,8 +1288,11 @@ objitems(st:St) : Seq[ObjItem] =
   own = [b | b <- base, len(b.key) < 1];
   [{id: b.id, key: (len(b.key) < 1 ? true -> b.id | false -> b.key), o: (len(b.key) < 1 ? true -> b.o | false -> (ps = [x.o | x <- own, x.id == b.key]; len(ps) < 1 ? true -> b.o | false -> ps[0])), s: b.s, est: b.est} | b <- base]
 consp(st:St, its:Seq[ObjItem]) : Seq[ConSp] =
-  cks = [x | x <- its, x.key != x.id];
-  [{key: (ks = [x.key | x <- cks, x.id == c.get(k, "item")]; len(ks) < 1 ? true -> c.get(k, "item") | false -> ks[0]), sp: c.digits(c.get(k, "spent"))} | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "spent")) > 0]
+  [{key: conkey(st, c.get(k, "item")), sp: c.digits(c.get(k, "spent"))} | k <- st.cons, startsw(c.get(k, "by"), tb("worker-")), len(c.get(k, "spent")) > 0]
+# The item a session's spend counts for: the checked item for a check, otherwise its own item.
+conkey(st:St, id:Seq[N]) : Seq[N] =
+  p = idpos(st, id);
+  p < 0 ? true -> id | false -> (k = checkof(st.items[p]); len(k) < 1 ? true -> id | false -> k)
 objspent(cs:Seq[ConSp], ids:Seq[Seq[N]]) : N = fold(0, [x.sp | x <- cs, member(ids, x.key)], (a, v) -> a + v)
 # How far estimates were off lately, in thousandths: spend of the finished items against their estimates.
 offby(its:Seq[ObjItem], cs:Seq[ConSp]) : N =
@@ -1314,7 +1319,7 @@ cmd_costs(cfg:Cfg) =
   its = objitems(st); cs = consp(st, its); r = offby(its, cs);
   say(tb("finished items cost ") ++ c.num(r) ++ tb(" per mille of their estimates") ++
       fold(([] : Seq[N]), os, (a, o) -> (k = objcost(its, cs, r, c.get(o, "id")); a ++ tb("\n") ++ k.o ++ tb(" spent ") ++ c.num(k.spent) ++ tb(" cents, estimated total ") ++ c.num(k.spent + k.left) ++ tb(" cents, ") ++ c.num(k.n) ++ tb(" items to go"))))
-dashobj(st:St, o:Seq[c.Field], k:ObjCost) : Seq[N] =
+dashobj(st:St, pv:Seq[PV], o:Seq[c.Field], k:ObjCost) : Seq[N] =
   id = c.get(o, "id");
   mine = [i | i <- st.items, c.get(i, "objective") == id];
   n = len(mine);
@@ -1337,7 +1342,7 @@ dashobj(st:St, o:Seq[c.Field], k:ObjCost) : Seq[N] =
      el("div", "disclosure-body",
        el("details", "objective-description", el("summary", "", ht("Objective details")) ++ el("p", "", esc(c.get(o, "outcome"))) ++
          [x | q <- c.getall(o, "question"), x <- el("p", "q", ht("Open question: ") ++ esc(q))]) ++
-       el("ul", "worklist", [x | i <- mine, x <- dashitem(st, i)]) ++
+       el("ul", "worklist", [x | i <- mine, x <- dashitem(st, pv, i)]) ++
        (c.get(o, "state") == tb("open") ? true ->
          el("details", "objective-form", el("summary", "", ht("Add work item")) ++
            form("item", id, field("title", "Work item title") ++ area("intent", "Work and intended result") ++
@@ -1586,15 +1591,15 @@ predratio(ks:Seq[Seq[c.Field]]) : Seq[N] =
 effratio(ps:Seq[Finished]) : Seq[N] =
   e = fold(0, ps, (a, f) -> a + f.est); r = fold(0, ps, (a, f) -> a + f.spent);
   r == 0 ? true -> tb("not yet") | false -> (t = (e * 10 + r // 2) // r; c.num(t // 10) ++ tb(".") ++ c.num(t - (t // 10) * 10) ++ tb("x"))
-effrow(st:St, i:Seq[c.Field], ks:Seq[Seq[c.Field]]) : Seq[N] =
-  own = [k | k <- ks, c.get(k, "item") == c.get(i, "id")];
+effrow(st:St, i:Seq[c.Field], now:Seq[N]) : Seq[N] =
+  own = [k | k <- consown(st, c.get(i, "id")), effvalid(k, now)];
   money = efffield(own, "spent"); tokens = efffield(own, "reported_tokens");
   el("tr", "", el("td", "", esc(c.get(i, "id")) ++ ht(" ") ++ esc(c.get(i, "title"))) ++ el("td", "", esc(istate(st, i))) ++
     el("td", "", c.num(costof(i))) ++ el("td", "", c.num(len(own))) ++ el("td", "", effknown(money, len(own))) ++
     el("td", "", c.num(effsum(effduration(own)))) ++ el("td", "", effknown(tokens, len(own))))
 efficiency(st:St, now:Seq[N]) : Seq[N] =
   endedks = [k | k <- st.cons, effvalid(k, now)];
-  fs = [f | i <- st.items, f <- finished(i, endedks)];
+  fs = [f | i <- st.items, f <- finishedown(st, i, now)];
   planned = [{at:c.minutes(c.get(i, "created")), amount:costof(i)} | i <- st.items, c.oktime(c.get(i, "created")), c.minutes(c.get(i, "created")) <= c.minutes(now)];
   ps = [f | f <- fs, f.paid];
   est = [{at:f.at, amount:f.est} | f <- ps];
@@ -1632,7 +1637,7 @@ efficiency(st:St, now:Seq[N]) : Seq[N] =
       el("p", "muted", ht("Each point averages the 24 hours before it (UTC), so the right end shows how estimates do now. Sessions a provider refused (no credit, quota) are left out of the prediction chart: they never ran. Cost lines use items with at least one paid session (Cursor's subscription sessions record 0 cents). Real cost is every recorded session on the item, failed attempts included. Difference is how far real cost was from the estimate either way, so a falling line means estimates are getting closer. Time is wall-clock per session, summed. Tokens are what providers reported; items without reports are left out, not counted as zero.")) ++
       el("h3", "", ht("Work-item history")) ++
       el("div", "table-wrap", ht("<table><thead><tr><th>Work item</th><th>State</th><th>Estimate (cents)</th><th>Ended attempts</th><th>Recorded cents</th><th>Worker min</th><th>Reported tokens</th></tr></thead><tbody>") ++
-        [x | i <- st.items, x <- effrow(st, i, endedks)] ++ ht("</tbody></table>"))))
+        [x | i <- st.items, x <- effrow(st, i, now)] ++ ht("</tbody></table>"))))
 modelname(k:Seq[c.Field]) : Seq[N] =
   len(c.get(k, "model")) > 0 ? true -> c.get(k, "model") | false -> tb("Model not reported")
 providername(k:Seq[c.Field]) : Seq[N] =
@@ -1655,7 +1660,7 @@ modelactivity(st:St) : Seq[N] =
 # key is family(by) (worker-<family>-*, gpt -> openai), the same key verification and judgment use.
 famitems(st:St, fm:Seq[N]) : Seq[Seq[N]] = unique([c.get(k, "item") | k <- st.cons, family(c.get(k, "by")) == fm])
 famfinished(st:St, fm:Seq[N]) : N =
-  len([i | i <- famitems(st, fm), member(verifiedids(st), i) or len([k | k <- st.cons, c.get(k, "item") == i, family(c.get(k, "by")) == fm, c.get(k, "state") == tb("completed")]) > 0])
+  len([i | i <- famitems(st, fm), isvid(st, i) or len([k | k <- consown(st, i), family(c.get(k, "by")) == fm, c.get(k, "state") == tb("completed")]) > 0])
 scorebar(fm:Seq[N], started:N, fin:N, most:N) : Seq[N] =
   el("div", "score-row", el("span", "score-name", esc(fm)) ++
     ht("<div class=\"score-bar\" style=\"width:") ++ c.num(started * 100 // most) ++ ht("%\"><span class=\"score-fill\" style=\"width:") ++
@@ -1720,9 +1725,9 @@ cmd_dashboard(cfg:Cfg) =
     el("div", "workspaces",
       el("section", "panel", el("h2", "", ht("Objectives · ") ++ c.num(len(os))) ++
         (len(os) == 0 ? true -> el("p", "muted", ht("No objectives recorded.")) | false ->
-          (its = objitems(st); cs = consp(st, its); r = offby(its, cs);
+          (its = objitems(st); cs = consp(st, its); r = offby(its, cs); pv = scored(st);
            el("p", "muted", ht("Cost so far counts every worker session on an objective's items, a check with the item it checks. The estimated total adds, for each item still to finish, its estimate times what finished items really cost against their estimates (now ") ++ c.num(r // 10) ++ ht("%), less what it has spent already but at least a quarter of that, so it corrects itself as work is paid, estimates change and items come and go.")) ++
-           [x | o <- os, x <- dashobj(st, o, objcost(its, cs, r, c.get(o, "id")))])) ++
+           [x | o <- os, x <- dashobj(st, pv, o, objcost(its, cs, r, c.get(o, "id")))])) ++
         el("details", "objective-form", el("summary", "", ht("New objective")) ++
           form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective"))) ++
       el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(sopen)) ++ ht(" open")) ++
