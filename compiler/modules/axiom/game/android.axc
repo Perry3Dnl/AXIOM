@@ -314,11 +314,15 @@ touches() : Seq[Touch] =
    d = until(s -> not s.more or s.n > 64, s -> (e = next_event(q); {n: s.n + 1, more: e.more, ts: s.ts ++ e.got}), {n: 0, more: true, ts: notouch()}, 100);
    d.ts)
 awake() = band(mail(3), 1) == 1 and hv(h_surf()) != 0 and hv(h_ready()) == 1
+# What the loop waits for (in the log every 2 s while it waits).
+waiting() = say("waiting: state " ++ num(mail(3)) ++ ", window " ++ num(mail(1)) ++ ", surface " ++ num(hv(h_surf())) ++ ", ready " ++ num(hv(h_ready())))
+# A line in the system log (tag axiom), for the app's own notes.
+export note(t:Text) : I !Range >Platform = say(t)
 # Waits (16 ms naps) until the app is in front with a surface, then answers what is new: fresh when
 # the frame got a new size (call ui_gpu(w, h)), init once before the first frame (call ui_init()),
 # and the touches since the last call (call ui_touch for each).
 export poll() : Poll !Bound !Div0 !Oob !Range >Platform =
-  s = until(k -> (z = follow(); awake()), k -> (z = c1(f_usleep(), 16000); k + 1), 0, forever());
+  s = until(k -> (z = follow(); awake()), k -> (z = c1(f_usleep(), 16000); w = (k % 125 == 124 ? true -> waiting() | false -> 0); k + 1), 0, forever());
   fresh = hv(h_size_new()) == 1;
   a = sethv(h_size_new(), 0);
   init = hv(h_inited()) == 0;

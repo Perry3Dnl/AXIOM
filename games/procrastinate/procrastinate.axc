@@ -7,7 +7,7 @@ cabin => procrastinate.cabin#293ea7068d6ca637
 town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
-droid => axiom.game.android#db14a0171fa2a72d @AppState @Clock >AppState >Platform
+droid => axiom.game.android#7645a87e878c5063 @AppState @Clock >AppState >Platform
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -1031,9 +1031,10 @@ ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))
 android_step() =
   p = droid.poll();
   a = (p.fresh ? true -> ui_gpu(p.w, p.h) | false -> 0);
-  b = (p.init ? true -> (z = ui_init(); 0) | false -> 0);
+  b = (p.init ? true -> (y = droid.note("game: starting"); z = ui_init(); droid.note("game: started")) | false -> 0);
   c = fold(0, p.touches, (z, t) -> (y = ui_touch(t.x, t.y, t.phase); z + 1));
   d = ui_frame();
+  e = (p.init ? true -> droid.note("game: first frame made") | false -> 0);
   droid.show(0)
 android_play() = (a = droid.start(); s = until(k -> false, k -> (z = android_step(); k + 1), 0, droid.forever()); 0)
 main = droid.here() ? true -> android_play() | false -> 0
