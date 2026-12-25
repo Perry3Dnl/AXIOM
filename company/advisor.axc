@@ -288,12 +288,12 @@ settled(d:Seq[N], touches:Seq[N]) = d == tb("accept") and touches != tb("company
 verdict(d:Seq[N]) : Text = d == tb("accept") ? true -> "accepted" | false -> (d == tb("reject") ? true -> "rejected" | false -> (d == tb("duplicate") ? true -> "superseded" | false -> "under_discussion"))
 # The hourly update is a work item: it is started and completed with the text as its evidence. A
 # busy records lock is tried again; an update this program started but could not complete (12-25: it
-# hung for hours) is completed by the next look, with a new text.
+# hung for hours, its number still had the line end) is completed by the next look, with a new text.
 deliver(cfg:Cfg, t:Todo, text:Seq[N]) =
   rv = c.trim([b | b <- @Bytes[cfg.records ++ "/../rules/CURRENT"]]);
   k = len(t.known) > 0 ? true -> t.known | false ->
     (r = exco(cfg, [tb("start"), t.id, tb("--approach=The local AI writes it from the history"), tb("--model=" ++ cfg.name ++ " (our own server)"), tb("--reserve=1"), tb("--rules=") ++ rv]);
-     ks = [w | w <- c.words(tb(r.out)), startsw(w, tb("C-"))];
+     ks = [w | w <- c.words(c.oneline(tb(r.out))), startsw(w, tb("C-"))];
      r.exit == 0 and len(ks) > 0 ? true -> ks[0] | false ->
      (>Out txt(t.key) ++ ": not started: " ++ r.out ++ r.err; (contains(tb(r.out ++ r.err), tb("refused:")) ? true -> save(cfg, t) | false -> >Out ""); []));
   len(k) == 0 ? true -> >Out "" | false ->
