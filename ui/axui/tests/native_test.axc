@@ -1,0 +1,136 @@
+# The UI test app's emitted program, run for real: axui writes it, axs compiles it to WebAssembly and
+# web/wasm/drive.mjs runs it step by step with a fixed clock (taps, drags, frames). After every step
+# it gives the 32 state slots and the frame's SHA-256. Positions, state slots and colours come from
+# axui itself (its layout and theme), never from numbers written here.
+# Pixels: the test adds ui_key(x, y, colour, 0), which fills one pixel with that colour. The frame's
+# SHA-256 stays the same exactly when the pixel already had that colour.
+# This replaces the Unicorn tests of the Python UI compiler (NativeTests in tests/test_axui.py).
+#with ui/axui/axui.axc
+#timeout 1500
+NtP = {exit:I, out:Text, err:Text}
+nt_sh(args:Seq[Text], input:Text) : NtP =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: r.out, err: r.err}
+nt_arm(qemu:B, prog:Seq[Text]) : Seq[Text] = qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+# One drive.mjs step and what it gave back.
+NtOut = {ok:B, slots:Seq[I], frame:Bs}
+nt_int(b:Bs) : I = (len(b) > 0 and b[0] == 45) ? true -> 0 - nt_nat(slice(b, 1, len(b))) | false -> nt_nat(b)
+nt_nat(b:Bs) : I = fold(0, b, (v, c) -> v * 10 + (c - 48))
+nt_one(e:Bs) : NtOut =
+  t = splitb(e, 34);
+  fi = [i | i <- 0..len(t) - 1, t[i] == tb("frame")];
+  {ok: len(t) > 2 and t[2] == tb(":null,"), slots: [nt_int(t[5 + 2 * k]) | k <- 0..31, len(t) > 5 + 2 * k],
+   frame: (len(fi) > 0 and fi[0] + 2 < len(t) ? true -> t[fi[0] + 2] | false -> tb("?"))}
+nt_parse(o:Bs) : Seq[NtOut] = (ps = splitb(o, 123); [nt_one(ps[i]) | i <- 1..len(ps) - 1])
+# Steps are JSON texts; a mark is the index of the output of the last call so far.
+nt_call(n:Text, vs:Seq[I]) : Bs = tb("[\"call\",\"" ++ n ++ "\"") ++ catb([[44] ++ num(v) | v <- vs]) ++ tb("]")
+nt_clock(ms:I) : Bs = tb("[\"clock\",") ++ num(ms * 1000000) ++ tb("]")
+nt_iscall(s:Bs) = starts(s, tb("[\"call\"")) or starts(s, tb("[\"setup\""))
+nt_mark(ss:Seq[Bs]) : I = len([1 | s <- ss, nt_iscall(s)]) - 1
+# The element with this label, as axui laid it out (pixels).
+nt_id(em:Em, lab:Text) : N = (ks = [i | i <- 0..len(em.a.nodes) - 1, label(em.a.nodes[i]) == tb(lab), em.lay.has[i]]; ks[0])
+nt_cx(em:Em, lab:Text) : I = (rc = em.lay.rect[nt_id(em, lab)]; pxr(radd(rc.x, rdivi(rc.w, 2))))
+nt_cy(em:Em, lab:Text) : I = (rc = em.lay.rect[nt_id(em, lab)]; pxr(radd(rc.y, rdivi(rc.h, 2))))
+nt_tap(em:Em, lab:Text) : Bs = nt_call("ui_touch", [nt_cx(em, lab), nt_cy(em, lab)])
+nt_mode(em:Em, m:Text) : N = idx(em.a.theme.modes, tb(m))
+nt_fill(em:Em, sname:Text, combo:Seq[AV], state:Text, m:Text) : I = cval(resf(em.a.theme, tb(sname), combo, tb(state), nt_mode(em, m), "fill"))
+nt_probe(x:I, y:I, col:I) : Bs = nt_call("ui_key", [x, y, col, 0])
+nt_slot(em:Em, v:Text) : I = slotof(em.a, tb(v))
+nt_primary() : Seq[AV] = [{a: tb("tone"), v: tb("primary")}, {a: tb("size"), v: tb("m")}]
+nt_check(name:Text, good:B) : N = (>Out (good ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; good ? true -> 0 | false -> 1)
+# A pixel check at mark k: the probe after it did not change the frame.
+nt_same(os:Seq[NtOut], k:I) : B = k >= 1 and k < len(os) ? true -> os[k as N].frame == os[(k - 1) as N].frame | false -> false
+nt_get(os:Seq[NtOut], k:I, s:I) : I = k >= 0 and k < len(os) ? true -> (sl = os[k as N].slots; s >= 0 and s < len(sl) ? true -> sl[s as N] | false -> 0 - 99999) | false -> 0 - 99999
+nt_run(qemu:B, work:Text, name:Text, src:Bs, steps:Seq[Bs]) : Seq[NtOut] =
+  f = work ++ "/" ++ name;
+  >File[f ++ ".axc"] txt(src ++ tb("\nui_key(x:I,y:I,c:I,z:I) = native_fill(x,y,1,1,c)\n"));
+  c = nt_sh(nt_arm(qemu, ["tools/test/build/axs1"]), f ++ ".axc\n" ++ f ++ ".wasm\n");
+  r = (c.exit == 0 ? true -> nt_sh(["node", "web/wasm/drive.mjs", f ++ ".wasm", txt(tb("[") ++ joinb(steps, [44]) ++ tb("]"))], "") | false -> {exit: 0 - 1, out: "", err: c.out ++ c.err});
+  >Out (r.exit == 0 ? true -> "" | false -> "drive failed: " ++ r.err ++ "\n");
+  r.exit == 0 ? true -> nt_parse(tb(r.out)) | false -> ([] : Seq[NtOut])
+nt_allok(os:Seq[NtOut]) : B = len(os) > 0 and len([1 | o <- os, not o.ok]) == 0
+# Pages, the pressed transition, disabled while busy, dark mode and drawing only on a new version.
+nt_pages(qemu:B, work:Text, em:Em, src:Bs) : N =
+  th = em.a.theme;
+  bx = nt_cx(em, "Button \"BUTTONS\""); by0 = nt_cy(em, "Button \"BUTTONS\"");
+  ax = nt_cx(em, "Button \"ADD\""); ay = nt_cy(em, "Button \"ADD\"");
+  rest = nt_fill(em, "button", nt_primary(), "rest", "light");
+  pressed = nt_fill(em, "button", nt_primary(), "pressed", "light");
+  s1 = [tb("[\"setup\"," ++ txt(num(em.fw)) ++ "," ++ txt(num(em.fh)) ++ ",0]"), nt_call("ui_init", []), nt_call("ui_frame", []), nt_tap(em, "Button \"BUTTONS\"")];
+  m1 = nt_mark(s1);
+  s2 = s1 ++ [nt_clock(2000), nt_call("ui_frame", []), nt_probe(bx, by0 - 6, rest)];
+  m2 = nt_mark(s2);
+  s3 = s2 ++ [nt_tap(em, "Button \"ADD\""), nt_call("ui_frame", []), nt_probe(ax, ay - 6, pressed)];
+  m3 = nt_mark(s3);
+  s4 = s3 ++ [nt_clock(200), nt_call("ui_frame", []), nt_probe(ax, ay - 6, pressed)];
+  m4 = nt_mark(s4);
+  s5 = s4 ++ [nt_call("ui_frame", []), nt_probe(ax, ay - 6, rest)];
+  m5 = nt_mark(s5);
+  s6 = s5 ++ [nt_clock(300), nt_call("ui_frame", []), nt_probe(ax, ay - 6, rest)];
+  m6 = nt_mark(s6);
+  s7 = s6 ++ [nt_tap(em, "Button \"LOADING\""), nt_tap(em, "Button \"IDLE ONLY\"")];
+  m7 = nt_mark(s7);
+  s8 = s7 ++ [nt_tap(em, "Button \"LOADING\""), nt_tap(em, "Button \"COLOR\""), nt_tap(em, "Button \"DARK\""),
+              nt_clock(2000), nt_call("ui_frame", []), nt_probe(1, em.fh - 2, nt_fill(em, "screen", ([] : Seq[AV]), "rest", "dark"))];
+  m8 = nt_mark(s8);
+  s9 = s8 ++ [nt_clock(10), nt_call("ui_frame", [])];
+  m9 = nt_mark(s9);
+  s10 = s9 ++ [nt_tap(em, "Button \"DARK\""), nt_clock(2000), nt_call("ui_frame", [])];
+  m10 = nt_mark(s10);
+  os = nt_run(qemu, work, "pages", src, s10);
+  pg = nt_slot(em, "page"); cn = nt_slot(em, "count");
+  nt_check("every step ran without a failure", nt_allok(os))
+  + nt_check("tap BUTTONS: page 1", nt_get(os, m1, pg) == 1)
+  + nt_check("BUTTONS tab has the theme's primary rest fill", nt_same(os, m2))
+  + nt_check("right after tapping ADD its fill is the pressed colour", nt_same(os, m3))
+  + nt_check("200 ms later the fill is between pressed and rest", not nt_same(os, m4) and not nt_same(os, m5))
+  + nt_check("500 ms later the fill is the rest colour again", nt_same(os, m6))
+  + nt_check("ADD counted once", nt_get(os, m6, cn) == 1)
+  + nt_check("a disabled button ignores taps while busy", nt_get(os, m7, cn) == 1)
+  + nt_check("DARK on the COLOR page: the screen has the dark fill", nt_same(os, m8))
+  + nt_check("nothing changed: the frame already holds this version, nothing is drawn",
+             nt_get(os, m9 - 1, 11) == nt_get(os, m9 - 1, 6) and os[m9 as N].frame == os[(m9 - 1) as N].frame)
+  + nt_check("a touch is a new version: the next frame draws it",
+             nt_get(os, m10, 6) > nt_get(os, m9, 6) and nt_get(os, m10, 11) == nt_get(os, m10, 6))
+# Dragging the slider (clamped at both ends), scrolling the long list, a lifted drag is not a tap.
+nt_drag(qemu:B, work:Text, em:Em, src:Bs) : N =
+  g = rxywh(em, nt_id(em, "Slider"));
+  cy = g.y + g.h // 2;
+  maxoff = mx(0, pxr(em.lay.ch) - em.fh);
+  s1 = [tb("[\"setup\"," ++ txt(num(em.fw)) ++ "," ++ txt(num(em.fh)) ++ ",0]"), nt_call("ui_init", []), nt_tap(em, "Button \"TOGGLES\""),
+        nt_call("ui_move", [g.x + 2, cy, 101]), nt_call("ui_move", [g.x + g.w // 2, cy + 1, 101]), nt_call("ui_move", [g.x - 40, cy, 101])];
+  m1 = nt_mark(s1);
+  s2 = s1 ++ [nt_call("ui_move", [g.x + g.w + 40, cy, 101])];
+  m2 = nt_mark(s2);
+  s3 = s2 ++ [nt_tap(em, "Button \"LIST\"")];
+  m3 = nt_mark(s3);
+  s4 = s3 ++ [nt_call("ui_move", [90, 250, 102]), nt_call("ui_move", [90, 100, 102])];
+  m4 = nt_mark(s4);
+  s5 = s4 ++ [nt_call("ui_touch", [90, 100])];
+  m5 = nt_mark(s5);
+  s6 = s5 ++ [nt_clock(2000), nt_call("ui_frame", []), nt_call("ui_touch", [nt_cx(em, "Button \"BACK TO TOP\""), nt_cy(em, "Button \"BACK TO TOP\"") - maxoff])];
+  m6 = nt_mark(s6);
+  s7 = s6 ++ [nt_clock(2000), nt_call("ui_frame", [])];
+  m7 = nt_mark(s7);
+  os = nt_run(qemu, work, "drag", src, s7);
+  tp = nt_slot(em, "temp"); pg = nt_slot(em, "page");
+  nt_check("every step ran without a failure", nt_allok(os))
+  + nt_check("slider dragged past the left end: 0", nt_get(os, m1, tp) == 0)
+  + nt_check("slider dragged past the right end: 100", nt_get(os, m2, tp) == 100)
+  + nt_check("tap LIST: page 5", nt_get(os, m3, pg) == 5)
+  + nt_check("the list scrolls to its end and the drag is marked", maxoff > 0 and nt_get(os, m4, 26) == maxoff and nt_get(os, m4, 27) == 1)
+  + nt_check("the finger lifting after a drag is not a tap", nt_get(os, m5, pg) == 5 and nt_get(os, m5, 27) == 0)
+  + nt_check("BACK TO TOP at its scrolled position: page 0", nt_get(os, m6, pg) == 0)
+  + nt_check("page 0 cannot scroll", nt_get(os, m7, 26) == 0)
+main =
+  u = nt_sh(["uname", "-m"], "");
+  qemu = u.out != "aarch64\n";
+  mk = nt_sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  c = compileapp(loadapp(tb("ui/apps/perry/ui_test.axu")));
+  e = emitapp(c.a, c.r.es);
+  bad = nt_drag(qemu, work, e.em, e.src) + nt_pages(qemu, work, e.em, e.src);
+  rm = nt_sh(["rm", "-r", work], "");
+  need bad == 0 !Failed;
+  >Out ""
