@@ -197,7 +197,8 @@ closure(d:N, c, sc, p:N, l:N) : R =
 # (a match too: its arms end at the ')' or ',' after them).
 lambody(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> expr(d - 1, c, sc, p, l)
+  r = (iskw(c, p, "need") or (isvar(c, p) and issym(c, p + 1, 61)) ? true -> body(d - 1, c, sc, p, l) | false -> expr(d - 1, c, sc, p, l));
+  c.bud ? true -> res(r.p, r.l, [op(81, 0, 0)] ++ r.code) | false -> r
 
 # e ? arm | arm ...: the subject goes to slot len(sc); each literal arm tests it and jumps on.
 match(d:N, c, sc, e) : R =
@@ -211,7 +212,7 @@ match(d:N, c, sc, e) : R =
   # takes is raised again.
   (b = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend, true);
    land = b.l; go = b.l + 1; none = b.l + 2;
-   res(b.p, b.l + 3, [op(70, land, e.p)] ++ e.code ++
+   res(b.p, b.l + 3, (c.bud ? true -> [op(81, 0, 0)] | false -> []) ++ [op(70, land, e.p)] ++ e.code ++
        [op(71, 0, 0), op(3, s, 0), op(1, 0, 0), op(3, s + 1, 0), op(16, go, 0),
         op(19, land, 0), op(72, 0, 0), op(3, s + 2, 0), op(1, 1, 0), op(3, s + 1, 0), op(19, go, 0)] ++ b.code ++
        [op(2, s + 1, 0), op(17, none, 0), op(73, s + 2, 0), op(19, none, 0), op(22, 2, 0), op(19, lend, 0)]))
@@ -223,7 +224,7 @@ fcode(c, t:N) : N =
   (w == bytes("Parse") ? true -> 3 | false -> (w == bytes("Range") ? true -> 4 | false ->
   (w == bytes("Empty") ? true -> 5 | false -> (w == bytes("Bound") ? true -> 6 | false ->
   (w == bytes("Deny") ? true -> 7 | false -> (w == bytes("Io") ? true -> 8 | false ->
-  (w == bytes("Pending") ? true -> 9 | false -> (w == bytes("Budget") ? true -> 10 | false -> 0)))))))))
+  (w == bytes("Pending") ? true -> 9 | false -> (w == bytes("Budget") ? true -> 10 | false -> (w == bytes("BudgetOut") ? true -> 11 | false -> 0))))))))))
 # Any failure name's code: a built-in's, or for a program's own name 100 + a hash of the name (the
 # same name gets the same code everywhere in one program; it only has to tell names apart).
 fcodeu(c, t:N) : N =
@@ -261,7 +262,8 @@ arms(d:N, c, sc, s:N, p:N, l:N, lend:N, fs:B) : R =
              (pt.k == 4 or pt.k == 5 ? true -> [op(2, s + 1, 0), op(17, l, 0)] | false -> [op(2, s + 1, 0), op(18, l, 0)]));
     test = pt.k ? 0 -> [op(2, s, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)]
                 | 3 -> [op(2, s, 0), op(37, pt.v, 0), op(36, 0, 0), op(17, l, 0)]
-                | 4 -> [op(2, s + 2, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)] | _ -> [];
+                | 4 -> [op(2, s + 2, 0), op(1, pt.v, 0), op(11, 0, 0), op(17, l, 0)]
+                | 5 -> [op(2, s + 2, 0), op(1, 11, 0), op(11, 1, 0), op(17, l, 0)] | _ -> [];
     code = which ++ test ++ b.code ++ [op(16, lend, 0), op(19, l, 0)];
     issym(c, b.p, 124) and armfollows(c, b.p) ? false -> res(b.p, b.l, code) | true ->
     (r = arms(d - 1, c, sc, s, b.p + 1, b.l, lend, fs); res(r.p, r.l, code ++ r.code))))))
@@ -368,7 +370,8 @@ prim(c, t:N) =
   (w == bytes("__fileop") ? true -> {o: 7, n: 3} | false -> (w == bytes("__args") ? true -> {o: 8, n: 0} | false ->
   (w == bytes("__spawn") ? true -> {o: 9, n: 2} | false -> (w == bytes("__close") ? true -> {o: 10, n: 1} | false ->
   (w == bytes("__bigsign") ? true -> {o: 11, n: 1} | false -> (w == bytes("__biglimbs") ? true -> {o: 12, n: 1} | false ->
-  (w == bytes("__mkbig") ? true -> {o: 13, n: 2} | false -> (w == bytes("__kind") ? true -> {o: 14, n: 1} | false -> (w == bytes("__mkq") ? true -> {o: 15, n: 1} | false -> {o: 0, n: 0}))))))))))))))
+  (w == bytes("__mkbig") ? true -> {o: 13, n: 2} | false -> (w == bytes("__kind") ? true -> {o: 14, n: 1} | false -> (w == bytes("__mkq") ? true -> {o: 15, n: 1} | false ->
+  (w == bytes("__bget") ? true -> {o: 16, n: 1} | false -> (w == bytes("__bset") ? true -> {o: 17, n: 2} | false -> {o: 0, n: 0}))))))))))))))))
 callop(c, f:N, k:N) : Op =
   b = builtin(c, f); pr = prim(c, f);
   b.o > 0 and b.n == k ? true -> op(b.o, 0, 0) | false ->
@@ -390,6 +393,8 @@ primary(d:N, c, sc, p:N, l:N) : R =
   (issym(c, p, 123) ? true -> fields(d - 1, c, sc, p + 1, l, [], []) | false ->
   (issym(c, p, 62) ? true -> write(d - 1, c, sc, p, l) | false ->
   (issym(c, p, 64) ? true -> observe(d - 1, c, sc, p, l) | false ->
+  (iskw(c, p, "budget") and issym(c, p + 1, 40) ? true -> budgetx(d - 1, c, sc, p, l) | false ->
+  (iskw(c, p, "cost") and issym(c, p + 1, 40) ? true -> costx(d - 1, c, sc, p, l) | false ->
   ((iskw(c, p, "enc") or iskw(c, p, "dec")) and issym(c, p + 1, 40) ? true -> encdec(d - 1, c, sc, p, l) | false ->
   (isloop(c, p) ? true -> loop(d - 1, c, sc, p, l) | false ->
   (isvar(c, p) and issym(c, p + 1, 40) and slotof(c, sc, p) >= 0 ? true ->
@@ -399,7 +404,7 @@ primary(d:N, c, sc, p:N, l:N) : R =
   (isvar(c, p) and issym(c, p + 1, 40) ? true ->
      (issym(c, p + 2, 41) ? true -> res(p + 3, l, [callop(c, p, 0)]) | false -> args(d - 1, c, sc, p, p + 2, l, 0)) | false ->
   (isvar(c, p) ? true -> (s = slotof(c, sc, p); s < 0 ? true -> res(p + 1, l + 2, [op(76, p, l)]) | false -> res(p + 1, l, [op(2, s, 0)]))
-   | false -> bad(c, p, l, 2))))))))))))))
+   | false -> bad(c, p, l, 2))))))))))))))))
 # Arguments of the call of name token f, k of them parsed so far.
 args(d:N, c, sc, f:N, p:N, l:N, k:N) : R =
   need d >= 1 !Bound;
@@ -829,6 +834,108 @@ rt_jdl(n) = (need n.k == 6 !Parse; n.xs)
 rt_jget(n, key) = (need n.k == 7 !Parse; h = [i | i <- 0..len(n.ks) - 1, n.ks[i] == key]; need len(h) == 1 !Parse; n.xs[h[0]])
 rt_jtop(t) = (b = enc(Utf8, t); r = rt_jval(b, 0, 0); need rt_jws(b, r.p) == len(b) !Parse; {n: r.n, b: b})
 "
+# ============================================================== budgets (budget(limits, () -> e), cost(() -> e))
+# Compiled only into a program that names budget( or cost( (c.bud): then each application of one of its
+# own definitions, of a function value (in place or called) and of the budgeted () -> e, each loop
+# iteration (a backward jump) and each failure match costs one step (manual 8a; the prelude's sum,
+# even, split and join count as definitions, its other helpers and the built-ins do not). A step is
+# the instruction TICK (80): it counts in the word at 0x10000900 and calls rt_bslow when the count
+# reaches the word after it, the next point where a budget can run out or its clock must be read
+# (every 1024 steps while an ms budget is active). Cells are the words the runtime allocates (headers
+# included), counted in r_alloc and r_free; a cells budget runs out at the allocation that passes it.
+# The active budgets are a stack of words after the counters (blib, at most 28 deep). Running out
+# raises the internal failure 11, which no arm of the program matches (not even !_): each budget it
+# passes pops itself and raises it again, and the budget that ran out turns it into !Budget.
+# Words (from 0x10000900, by index): 0 steps, 1 the next step check, 2 active budgets, 3 the one that
+# ran out, 4 live cells, 5 the cells check, 6 its budget, 7 peak cells (cost); budget i at 16 + 6 i:
+# step end, cell end, ms end (-1: none), and the words 1, 5 and 6 to restore when it ends.
+blib() = "
+rt_budmax() = 1152921504606846976
+rt_brearm(n, s) =
+  sc = fold(rt_budmax(), 0..n - 1, (a, j) -> (e = __bget(16 + 6 * j) + 1; e < a ? true -> e | false -> a));
+  ms = len([j | j <- 0..n - 1, __bget(18 + 6 * j) >= 0]) > 0;
+  ck = (ms ? true -> (t = (s // 1024 + 1) * 1024; t < sc ? true -> t | false -> sc) | false -> sc);
+  cc = fold({v: rt_budmax(), i: 0}, 0..n - 1, (a, j) -> (e = __bget(17 + 6 * j) + 1; e <= a.v ? true -> {v: e, i: j} | false -> a));
+  __bset(1, ck) + __bset(5, cc.v) + __bset(6, cc.i)
+rt_bpush(s, c, m) =
+  i = __bget(2);
+  need i < 28 !Range;
+  b = 16 + 6 * i; now = __bget(0); live = __bget(4);
+  se = (s < 0 or s >= rt_budmax() ? true -> rt_budmax() | false -> now + s);
+  ce = (c < 0 or c >= rt_budmax() ? true -> rt_budmax() | false -> live + c);
+  me = (m < 0 or m >= rt_budmax() ? true -> 0 - 1 | false -> native_ms() + m);
+  z = __bset(b, se) + __bset(b + 1, ce) + __bset(b + 2, me) + __bset(b + 3, __bget(1)) + __bset(b + 4, __bget(5)) + __bset(b + 5, __bget(6));
+  z2 = __bset(2, i + 1) + rt_brearm(i + 1, now);
+  i + z + z2
+rt_bpop() = (i = __bget(2) - 1; b = 16 + 6 * i; __bset(1, __bget(b + 3)) + __bset(5, __bget(b + 4)) + __bset(6, __bget(b + 5)) + __bset(2, i))
+rt_bslow() =
+  n = __bget(2); s = __bget(0);
+  out = [j | j <- 0..n - 1, s > __bget(16 + 6 * j) or (__bget(18 + 6 * j) >= 0 and native_ms() > __bget(18 + 6 * j))];
+  len(out) > 0 ? true -> (z = __bset(3, out[len(out) - 1]); need z != 0 !BudgetOut; 0) | false -> rt_brearm(n, s)
+rt_bland(code, bi) = code == 11 and __bget(3) == bi ? true -> (need false !Budget; 0) | false -> code
+# The {s, b, p} record rt_cost0 makes stays live while the thunk runs and takes 8 cells (7 words, size class 8): rt_cost leaves it out.
+rt_cost0() = (s = __bget(0); b = __bget(4); p = __bget(7); z = __bset(7, b); {s: s + z, b: b, p: p})
+rt_cost(v, st) = (pk = __bget(7); z = __bset(7, (st.p > pk ? true -> st.p | false -> pk)); {value: v, steps: __bget(0) - st.s, cells: pk - st.b - 8 + z})
+"
+# The words of the limits record literal {steps: e, cells: e, ms: e} (a field left out is -1: none).
+BL = {p:N, l:N, s:Seq[Op], c:Seq[Op], m:Seq[Op]}
+blims(d:N, c, sc, p:N, b:BL) : BL =
+  need d >= 1 !Bound;
+  issym(c, p, 125) ? true -> {p: p + 1, l: b.l, s: b.s, c: b.c, m: b.m} | false ->
+  (isname(c, p) and issym(c, p + 1, 58) ? false -> {p: p, l: b.l, s: [op(30, p, 24)], c: b.c, m: b.m} | true ->
+   (e = expr(d - 1, c, sc, p + 2, b.l); w = word(c, p);
+    nx = (issym(c, e.p, 44) ? true -> e.p + 1 | false -> e.p);
+    w == bytes("steps") ? true -> blims(d - 1, c, sc, nx, {p: nx, l: e.l, s: e.code, c: b.c, m: b.m}) | false ->
+    (w == bytes("cells") ? true -> blims(d - 1, c, sc, nx, {p: nx, l: e.l, s: b.s, c: e.code, m: b.m}) | false ->
+     (w == bytes("ms") ? true -> blims(d - 1, c, sc, nx, {p: nx, l: e.l, s: b.s, c: b.c, m: e.code}) | false ->
+      {p: p, l: b.l, s: [op(30, p, 42)], c: b.c, m: b.m}))))
+# () -> e after position q: true when the three tokens are there.
+thunkat(c, q:N) = issym(c, q, 40) and issym(c, q + 1, 41) and issym(c, q + 2, 11582)
+# budget({...}, () -> e): the limits, rt_bpush (slot s0 its index), the thunk under a try, rt_bpop; at the
+# landing rt_bland turns failure 11 of this budget into !Budget and raises any other again.
+budgetx(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  issym(c, p + 2, 123) ? false -> bad(c, p + 2, l, 42) | true ->
+  (lm = blims(d - 1, c, sc, p + 3, {p: p + 3, l: l, s: [op(1, 0 - 1, 0)], c: [op(1, 0 - 1, 0)], m: [op(1, 0 - 1, 0)]});
+   errs = [o | o <- lm.s ++ lm.c ++ lm.m, o.o == 30];
+   len(errs) > 0 ? true -> bad(c, errs[0].a as N, l, errs[0].b as N) | false ->
+   (issym(c, lm.p, 44) and thunkat(c, lm.p + 1) ? false -> bad(c, lm.p, l, 42) | true ->
+    (s0 = len(sc); h = p + 1; land = lm.l; endl = lm.l + 1;
+     e = lambody(d - 1, c, sc ++ [h, h, h], lm.p + 4, lm.l + 2);
+     issym(c, e.p, 41) ? false -> badr(c, e, 7) | true ->
+     res(e.p + 1, e.l, lm.s ++ lm.c ++ lm.m ++ [op(61, 20, 3), op(3, s0, 0), op(70, land, p)] ++ e.code ++
+         [op(71, 0, 0), op(3, s0 + 1, 0), op(61, 21, 0), op(4, 0, 0), op(2, s0 + 1, 0), op(16, endl, 0),
+          op(19, land, 0), op(72, 0, 0), op(3, s0 + 2, 0), op(61, 21, 0), op(4, 0, 0), op(2, s0 + 2, 0), op(2, s0, 0), op(61, 22, 2),
+          op(3, s0 + 2, 0), op(73, s0 + 2, 0), op(19, endl, 0)]))))
+# cost(() -> e): {value, steps, cells}, measured from just before the thunk's application.
+costx(d:N, c, sc, p:N, l:N) : R =
+  need d >= 1 !Bound;
+  thunkat(c, p + 2) ? false -> bad(c, p + 2, l, 42) | true ->
+  (s0 = len(sc); e = lambody(d - 1, c, sc ++ [p + 1], p + 5, l);
+   issym(c, e.p, 41) ? false -> badr(c, e, 7) | true ->
+   res(e.p + 1, e.l, [op(61, 23, 0), op(3, s0, 0)] ++ e.code ++ [op(2, s0, 0), op(61, 24, 2)]))
+# The prelude definitions that count steps like the program's own (the shared prelude's).
+counted(w:Seq[U8]) : B =
+  not (len(w) >= 3 and slice(w, 0, 3) == bytes("rt_")) and
+  len([x | x <- ["isqrt", "powmod", "make_dir", "program_args", "remove_dir", "remove_file", "rename", "run_process"], bytes(x) == w]) == 0
+# A definition's code with its steps (c.bud): TICK after its ENTER, at each application mark (81) and
+# before each backward jump; a definition that does not count only loses the marks.
+tickify(code:Seq[Op], cnt:B) : Seq[Op] =
+  not cnt ? true -> [o | o <- code, o.o != 81] | false ->
+  (labs = [{a: code[i].a, i: i} | i <- 0..len(code) - 1, code[i].o == 19];
+   [x | i <- 0..len(code) - 1, o <- [code[i]],
+        x <- (o.o == 81 ? true -> [op(80, 1, 0)] | false ->
+              (i == 1 and o.o == 31 ? true -> [o, op(80, 1, 0)] | false ->
+               (o.o == 16 and len([b | b <- labs, b.a == o.a, b.i < i]) > 0 ? true -> [op(80, 1, 0), o] | false -> [o])))])
+# Whether a source names budget( or cost( (then the program gets steps and blib).
+hasbud(bs:Seq[U8]) : B =
+  tp = [i | i <- 4..len(bs) - 1, bs[i] == 40, bs[i - 1] == 116];
+  len([i | i <- tp, (i >= 6 and slice(bs, i - 6, i) == bytes("budget") and (i < 7 or not isalnum(bs[i - 7]))) or (slice(bs, i - 4, i) == bytes("cost") and (i < 5 or not isalnum(bs[i - 5]))), incode(bs, i)]) > 0
+# Whether position i is code: no # before it on its line and an even number of quotes.
+incode(bs:Seq[U8], i:N) : B =
+  nl = [j | j <- 0..i - 1, bs[j] == 10];
+  s = (len(nl) == 0 ? true -> 0 | false -> lastt(nl) + 1);
+  len([j | j <- s..i - 1, bs[j] == 35]) == 0 and even(len([j | j <- s..i - 1, bs[j] == 34]))
 # ============================================================== JSON (enc(Json, …), dec(Json[T], …))
 # axs has no domains, so the shared checker gives them: axcheck --hints=FILE writes the JSON
 # descriptor of each enc(Json, …) / dec(Json[T], …) site of the program's own source (E or D, the
@@ -985,7 +1092,8 @@ def_(c, p:N, l:N) =
    issym(c, eq, 61) ? false -> {kind: 0, name: q0, np: 0, entry: l, code: ps.chk ++ [op(30, eq, 8)], p: eofi(c), l: l} | true ->
    (b = body(16 * len(c.ts) + 64, c, ps.sc, eq + 1, l + 1);
     np = len(ps.sc); ns = nslots(np, b.code);
-    {kind: 0, name: q0, np: np, entry: l, code: [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)],
+    code0 = [op(19, l, 0), op(31, np, ns)] ++ ps.chk ++ b.code ++ rc ++ [op(21, 0, ns)];
+    {kind: 0, name: q0, np: np, entry: l, code: (c.bud ? true -> tickify(code0, counted(word(c, q0))) | false -> code0),
      p: b.p, l: b.l})))
 defs(c) =
   d0 = {kind: 1, name: 0, np: 0, entry: 0, code: [op(19, 0, 0)], p: 0, l: 0};
@@ -1212,7 +1320,8 @@ isqrt(n) =
 rtname(id:I) =
   id >= 2000 ? true -> "rt_jsd" ++ enc(Dec, id - 2000) | false -> (id >= 1000 ? true -> "rt_jse" ++ enc(Dec, id - 1000) | false ->
   (id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
-     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | 13 -> "rt_qdiv" | _ -> "rt_inline"))
+     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | 13 -> "rt_qdiv"
+     | 20 -> "rt_bpush" | 21 -> "rt_bpop" | 22 -> "rt_bland" | 23 -> "rt_cost0" | 24 -> "rt_cost" | _ -> "rt_inline"))
 
 # ============================================================== resolve: calls, records, fields
 # Definitions are found by name hash, then the name itself is compared (a collision is refused).
@@ -1224,10 +1333,11 @@ findef(c, ds, dh:Seq[I], w:Seq[U8]) : I =
 # and otherwise is that definition as a function value (FNDEF 76, entry label a, b = 64 labels + np).
 resolve(c, ds, dh:Seq[I], o) : Op =
   o.o == 65 ? true -> resolve0(c, ds, dh, op(61, 13, 2)) | false ->
+  (o.o == 80 ? true -> (i = findef(c, ds, dh, bytes("rt_bslow")); op(80, o.a, (i < 0 ? true -> 0 | false -> ds[i as N].entry))) | false ->
   (o.o != 76 ? true -> resolve0(c, ds, dh, o) | false ->
   (w = word(c, o.a as N); i = findef(c, ds, dh, w);
    appid(w) > 0 or i < 0 ? true -> resolve0(c, ds, dh, op(20, o.a, 0)) | false ->
-   (df = ds[i as N]; df.np == 0 ? true -> op(20, df.entry, 0) | false -> op(76, df.entry, o.b * 64 + df.np))))
+   (df = ds[i as N]; df.np == 0 ? true -> op(20, df.entry, 0) | false -> op(76, df.entry, o.b * 64 + df.np)))))
 resolve0(c, ds, dh:Seq[I], o) : Op =
   o.o != 20 and o.o != 61 ? true -> o | false ->
   (w = (o.o == 20 ? true -> word(c, o.a as N) | false -> bytes(rtname(o.a)));
@@ -1407,15 +1517,26 @@ exits() =
   [lab(199)] ++ W([movz(0, 1, 0), movz(8, 93, 0), svc()]) ++
   [x | k <- [1, 2, 4, 5, 8], x <- [lab(100 + k), wd(movz(0, k, 0)), jb(100)]] ++
   [lab(200)] ++ W([movz(0, 3, 0), movz(8, 93, 0), svc()])
-r_alloc() =
+# Budgets (section budgets): the cells an allocation takes (2^class words) count in word 4 and raise the
+# peak (word 7); passing the cells check (word 5) raises failure 11 for budget word 6.
+cellsin() =
+  W([movz(9, 1, 0), lslv(9, 9, 3), ldr(10, 16, 2336), addr(10, 10, 9), str(10, 16, 2336), ldr(11, 16, 2360), cmpr(10, 11), csel(11, 10, 11, 12),
+     str(11, 16, 2360), ldr(11, 16, 2344), cmpr(10, 11)]) ++ [jbc(11, 303)] ++ W([ldr(12, 16, 2352), str(12, 16, 2328), movz(0, 11, 0)]) ++ [jb(100), lab(303)]
+# 4800 __bget(k), 4900 __bset(k, v): word k after 0x10000900 (a whole number, tagged on the way in and out).
+r_budget() =
+  [lab(4800)] ++ W([movz(9, 4096, 1), addi(9, 9, 2304), lsli(1, 0, 2), addr(9, 9, 1), ldr(0, 9, 0), lsli(0, 0, 1), ret()]) ++
+  [lab(4900)] ++ W([movz(9, 4096, 1), addi(9, 9, 2304), lsli(2, 0, 2), addr(9, 9, 2), asri(1, 1, 1), str(1, 9, 0), movz(0, 0, 0), ret()])
+r_alloc(bud:B) =
   [lab(300)] ++ W([addi(2, 0, 3), clz(3, 2), movz(4, 64, 0), subr(3, 4, 3), movz(16, 4096, 1), ldrr(5, 16, 3)]) ++
   [jcbz(5, 301)] ++ W([ldr(6, 5, 0), strr(6, 16, 3)]) ++ [jb(302), lab(301)] ++
   W([movz(6, 8, 0), lslv(6, 6, 3), movr(5, 24), addr(24, 24, 6), cmpr(24, 23)]) ++ [jbc(8, 200), lab(302)] ++
+  (bud ? true -> cellsin() | false -> []) ++
   W([movz(6, 1, 0), str(6, 5, 0), lsli(7, 3, 8), orrr(7, 7, 1), str(7, 5, 8), str(31, 5, 16),
      lslv(6, 6, 3), subi(6, 6, 4), str(6, 5, 24), addi(0, 5, 1), ret()])
-r_free() =
+r_free(bud:B) =
   [lab(400)] ++ W([subi(5, 0, 1), ldr(7, 5, 8), ubfx(3, 7, 8, 8), cmpi(3, 255)]) ++ [jbc(0, 401)] ++
-  W([movz(16, 4096, 1), ldrr(6, 16, 3), str(6, 5, 0), strr(5, 16, 3)]) ++ [lab(401), wd(ret())]
+  W([movz(16, 4096, 1)] ++ (bud ? true -> [movz(9, 1, 0), lslv(9, 9, 3), ldr(10, 16, 2336), subr(10, 10, 9), str(10, 16, 2336)] | false -> []) ++
+    [ldrr(6, 16, 3), str(6, 5, 0), strr(5, 16, 3)]) ++ [lab(401), wd(ret())]
 r_release() =
   [lab(500), jtbz(0, 0, 501)] ++ W([ldur(9, 0, 0 - 1), subi(9, 9, 1), stur(9, 0, 0 - 1)]) ++ [jcbnz(9, 501)] ++
   W([ldur(7, 0, 7), ubfx(8, 7, 0, 8), cmpi(8, 1)]) ++ [jbc(0, 502), wd(cmpi(8, 3)), jbc(0, 502), wd(cmpi(8, 7)), jbc(0, 502), jb(400), lab(502)] ++
@@ -1611,9 +1732,10 @@ argsat() = hx("10000800")
 evalend() = hx("14001000")
 heapat() = hx("20000000")
 heapend() = hx("60000000")
-start(mainlab:I) =
+start(mainlab:I, bud:B) =
   [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
-  imm64(24, heapat()) ++ imm64(23, heapend())) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
+  imm64(24, heapat()) ++ imm64(23, heapend()) ++
+  (bud ? true -> [movz(9, 4096, 1)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
 # Big integers (kind 5 at least 2^62, kind 6 below -2^62; items: tagged limbs base 2^30, least significant
 # first, the top limb not 0). 4100: x0 a, x1 b, x3 op: call rt_bigop(op, a, b) (it takes the operands),
 # result in x2. 4200 __bigsign(v): 0 not a big integer, 1 positive, 2 negative. 4300: object x0 as kind
@@ -1634,8 +1756,8 @@ r_big(entry:I) =
   [lab(4600), wd(movz(4, 0, 0)), jtbz(0, 0, 4601)] ++ W([ldur(7, 0, 7), ubfx(4, 7, 0, 8), lsli(4, 4, 1)]) ++
   [lab(4601)] ++ W([stpre(30, 4)]) ++ [jbl(500)] ++ W([ldpost(30, 4), movr(0, 4), ret()]) ++
   [lab(4700), wd(movz(2, 7, 0)), jb(4300)]
-runtime(nf:I, tab:I, big:I) =
-  exits() ++ r_alloc() ++ r_free() ++ r_release() ++ r_push() ++ r_copy() ++ r_cat() ++ r_index() ++ r_len() ++ r_slice() ++
+runtime(nf:I, tab:I, big:I, bud:B) =
+  exits() ++ r_alloc(bud) ++ r_free(bud) ++ r_budget() ++ r_release() ++ r_push() ++ r_copy() ++ r_cat() ++ r_index() ++ r_len() ++ r_slice() ++
   r_setx() ++ r_eq() ++ r_eqrel() ++ r_get(nf, tab) ++ r_textk() ++ r_istext() ++ r_pack() ++ r_wr() ++ r_readfile() ++
   r_writefile() ++ r_readline() ++ r_fileop() ++ r_divmod() ++ r_relframe() ++ r_args() ++ r_close() ++ r_spawn() ++ r_big(big)
 
@@ -1709,6 +1831,7 @@ emit(g, o, i:N) =
       | 74 -> W([ldur(0, 28, 0 - 8 * (o.a + 1)), ldur(9, 0, 31), asri(9, 9, 1), hx("D63F0120")]) ++ [wd(push(0))]
       | 75 -> [adrl(10, plab(o.a))] ++ W([lsli(10, 10, 1), push(10)])
       | 76 -> fndef(o.a, o.b // 64, o.b % 64)
+      | 80 -> W([movz(9, 4096, 1), ldr(0, 9, 2304), addi(0, 0, o.a), str(0, 9, 2304), ldr(1, 9, 2312), cmpr(0, 1), bcc(11, 2)]) ++ [jbl(plab(o.b))]
       | 70 -> W([subi(31, 31, 64), movz(9, 4096, 1), ldr(2, 9, 3840), str(2, 31, 0), str(27, 31, 8), str(28, 31, 16),
                  str(19, 31, 32), str(20, 31, 40), str(21, 31, 48), str(22, 31, 56)]) ++ [adrl(10, plab(o.a))] ++
               W([str(10, 31, 24), addi(10, 31, 0), str(10, 9, 3840)])
@@ -1759,7 +1882,7 @@ chkn(load) = W([load, tbnz0(0, 4), cmpi(0, 0)]) ++ [jbc(11, 104)] ++ W([bra(7), 
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
   id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | 7 -> [jbl(2700)]
-     | 8 -> [jbl(3700)] | 9 -> [jbl(3900)] | 10 -> [jbl(3800)] | 11 -> [jbl(4200)] | 12 -> [jbl(4400)] | 13 -> [jbl(4500)] | 14 -> [jbl(4600)] | 15 -> [jbl(4700)] | _ -> [jbl(2200)]
+     | 8 -> [jbl(3700)] | 9 -> [jbl(3900)] | 10 -> [jbl(3800)] | 11 -> [jbl(4200)] | 12 -> [jbl(4400)] | 13 -> [jbl(4500)] | 14 -> [jbl(4600)] | 15 -> [jbl(4700)] | 16 -> [jbl(4800)] | 17 -> [jbl(4900)] | _ -> [jbl(2200)]
 
 # A text literal's code points, escapes decoded (the source is UTF-8; axs decodes it like the prelude).
 escv(b:N) : N = b == 110 ? true -> 10 | false -> (b == 116 ? true -> 9 | false -> b)
@@ -1820,7 +1943,7 @@ image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
   lay = layout(c, code, ri);
   g = lay.g;
   bige = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("rt_bigop")];
-  its = start(plab(mainlab)) ++ runtime(ri.nf, 0, plab(bige[0])) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
+  its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 4095) // 4096 * 4096;
@@ -2629,6 +2752,8 @@ message(m:I) =
     | 37 -> "failure arms (? !F ->) are compiled for Linux executables only for now"
     | 38 -> "function values are compiled for Linux executables only for now"
     | 39 -> "exact rationals (a / b) are compiled for Linux executables only for now"
+    | 41 -> "budget and cost are compiled for Linux executables only for now"
+    | 42 -> "budget takes a record literal of limits (steps, cells, ms) and a function value () -> e; cost takes () -> e"
     | 40 -> "enc(Json, ...) and dec(Json[T], ...) need the domains from the checker: compile with compile-checked.sh or axiom-test, which give axs the hints of axcheck --hints=FILE (sites inside a module are not compiled yet)" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
@@ -2636,15 +2761,16 @@ where(bs:Seq[U8], s:N) =
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N]) =
+compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N], bud:B) =
   ts = lex(bs);
-  c = {bs: bs, ts: ts, hk: hk};
+  c = {bs: bs, ts: ts, hk: hk, bud: bud};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
   ds = defs(c);
   dh = [hash(word(c, df.name)) | df <- ds];
   code = [resolve(c, ds, dh, o) | df <- ds, o <- df.code];
   ri = recinfo(c, code);
   errs = lexerr ++ [o | df <- ds, o <- df.code, o.o == 30] ++ [o | o <- code, o.o == 30] ++
+         (wasm and bud ? true -> [op(30, 0, 41)] | false -> []) ++
          (wasm ? true -> webrules(c, ds) ++ gpurules(c, ds, code) ++ [op(30, o.a, 32) | df <- ds, o <- df.code, (o.o == 20 or o.o == 76), isproc(word(c, o.a as N))] | false -> [op(30, o.a, 30) | o <- code, o.o == 62, o.a != 3, o.a != 4, o.a != 8, o.a != 9]) ++
          (wasm ? true -> [op(30, o.a, 15) | o <- code, o.o == 51 or o.o == 52] ++ [op(30, o.b, 37) | o <- code, o.o == 70] ++ [op(30, o.b, 38) | o <- code, o.o == 75] ++ [op(30, o.a, 13) | o <- code, o.o == 64] ++ [op(30, o.a, 39) | df <- ds, o <- df.code, o.o == 65] ++ [op(30, o.a, 38) | df <- ds, o <- df.code, o.o == 76, resolve(c, ds, dh, o).o == 76] | false -> []) ++
          rules(c, ds, dh, ri, wasm and len(entries(c, ds, "ui_frame")) > 0);
@@ -2663,9 +2789,10 @@ main =
   mk = len(bytes(o.map)) > 0;
   x = withmods(o.paths, src, enc(Utf8, @File[src]));
   len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
-  (bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ prelude());
+  (bud = hasbud(x.bs);
+  bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ (bud ? true -> blib() | false -> "") ++ prelude());
   db = bytes(dst);
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk, [h.id | h <- hs]);
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk, [h.id | h <- hs], bud);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
