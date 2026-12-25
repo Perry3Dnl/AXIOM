@@ -48,7 +48,7 @@ was a `fold` that appends to its own list state, which copies the list on every 
 sums took **107 s**. `scan(s0, xs, f)` returns every state `fold` passes through,
 `[s0, f(s0,x0), f(f(s0,x0),x1), …]`; its loop owns its output list, so the append happens in place:
 the same 200,000 prefix sums take **0.04 s**. It is compiler-only (no new opcode), with fold's failures,
-effects and step rule. Tests: `compiler/tests/test_scan.py`. The solver also uses it to number the
+effects and step rule. Tests: `compiler/tests/native/grow_scan_test.axc` (EXONOMS, since 12-25). The solver also uses it to number the
 large-x nodes and to build binomial rows.
 
 ## Independent verification (`verify_test.axc`, EXONOMS)
