@@ -1,0 +1,4 @@
+# checker case: grow's initial value must be a sequence
+#> line 4:26: grow builds a sequence: the initial value must be one, got N
+#exit 1
+main = >Out enc(Dec, len(grow(xs -> true, xs -> 1, 5, 3))) ++ "\n"

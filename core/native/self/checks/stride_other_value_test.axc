@@ -1,0 +1,2 @@
+# checker case: even() of another value is not a stride (no warning)
+main = >Out enc(Dec, len([t | i <- 0..9, t <- [i * 3 + 1], even(t)])) ++ "\n"

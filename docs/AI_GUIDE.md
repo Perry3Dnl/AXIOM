@@ -185,7 +185,7 @@ name is refused as `unknown definition`, and the common failure-arm form
 | `dhmp_open`, `dhmp_close`, `dhmp_answer`, `dhmp_connect`, `dhmp_recv`, `dhmp_request`, `dhmp_send`, `dhmp_serve` | `@Net` | not native: `unknown definition` | legacy `.axiom` under `axiom_adapter/axiom-host` (`test_dhmp_programs.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`, `test_internet.py`, `test_dhmp_native.py`) |
 | `http` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_internet.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`) |
 | `net_send`, `net_recv` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` with `AXIOM_LOOPBACK=1` (`test_network.py`) |
-| `offers` | `@Env` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_offers.py`, `test_internet.py`, `test_settle.py`, `test_file_read.py`) |
+| `offers` | `@Env` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_offers.py`, `test_internet.py`, `test_file_read.py`) |
 | `mbox_open`, `mbox_send`, `mbox_recv` | `@Relay` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_remote_compute.py`, `test_relay_programs.py`) |
 
 The test files named above are in `compiler/tests/`. Until one of these calls gets a native

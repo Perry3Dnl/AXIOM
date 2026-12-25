@@ -1,0 +1,4 @@
+# checker case: even(i) over a contiguous range warns: it is a stride (manual 9)
+#> warning: line 4:26: filter over a contiguous range is a stride: use 'a..b by 2' (manual 9)
+#exit 0
+main = >Out enc(Dec, len([i | i <- 0..9, even(i)])) ++ "\n"

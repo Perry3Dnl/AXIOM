@@ -44,7 +44,7 @@ and step rule.
 | `grow` | 0.05 s |
 
 For this problem the gap is smaller, because each entry also does a few hundred additions: the same
-solver with `until` and `++` takes 14 s instead of 5.5 s. Tests: `compiler/tests/test_grow.py`.
+solver with `until` and `++` takes 14 s instead of 5.5 s. Tests: `compiler/tests/native/grow_scan_test.axc` (EXONOMS, since 12-25).
 
 ## Independent verification (`verify_test.axc`, EXONOMS)
 

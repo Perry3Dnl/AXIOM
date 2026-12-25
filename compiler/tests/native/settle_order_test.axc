@@ -1,0 +1,77 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# settle(t0, q0, g, m) against its definition (manual section 11b), written here step by step with a
+# plain list as the queue: an offer {k, i} is taken only if k < t[i] (then t[i] = k and (k, i) is
+# queued); the seeds are offered in order; then the entry with the smallest key is popped (equal keys
+# first in, first out), a stale entry (t[i] < k) is skipped, and otherwise every candidate of g(t, k, i)
+# is offered in order; at most m calls of g, else !Bound; an index outside the table is !Oob.
+# (Moved from compiler/tests/test_settle.py, whose reference used Python's heapq; the checker rules are
+# checker cases in core/native/self/checks/settle_*. Its budget case waits for budgets in axs.)
+
+Cell = {k:I, i:N}
+Q = {k:I, o:N, i:N}
+S = {t:Seq[I], q:Seq[Q], o:N, calls:N, fail:N}
+# fail: 0 none, 1 !Oob, 2 !Bound.
+offer(s:S, c:Cell) : S =
+  s.fail > 0 ? true -> s | false ->
+  (c.i >= len(s.t) ? true -> {t: s.t, q: s.q, o: s.o, calls: s.calls, fail: 1} | false ->
+   (c.k < s.t[c.i] ? true -> {t: [(j == c.i ? true -> c.k | false -> s.t[j]) | j <- 0..len(s.t) - 1], q: s.q ++ [{k: c.k, o: s.o, i: c.i}], o: s.o + 1, calls: s.calls, fail: 0}
+                   | false -> s))
+offerall(s:S, cs:Seq[Cell]) : S = fold(s, cs, (a, c) -> offer(a, c))
+before(a:Q, b:Q) : B = a.k < b.k or (a.k == b.k and a.o < b.o)
+least(q:Seq[Q]) : N = fold(0, 0..len(q) - 1, (m, j) -> (before(q[j], q[m]) ? true -> j | false -> m))
+step(g, m:N, s:S) : S =
+  j = least(s.q);
+  e = s.q[j];
+  r = {t: s.t, q: [s.q[x] | x <- 0..len(s.q) - 1, x != j], o: s.o, calls: s.calls, fail: 0};
+  s.t[e.i] < e.k ? true -> r | false ->
+  (s.calls == m ? true -> {t: s.t, q: r.q, o: s.o, calls: s.calls, fail: 2} | false ->
+   offerall({t: r.t, q: r.q, o: r.o, calls: r.calls + 1, fail: 0}, g(s.t, e.k, e.i)))
+# The result as text: the table, or the name of the failure.
+shown(t:Seq[I]) : Text = join([enc(Dec, v) | v <- t], ",")
+reftext(t0:Seq[I], q0:Seq[Cell], g, m:N) : Text =
+  s0 = fold({t: t0, q: ([] : Seq[Q]), o: 0, calls: 0, fail: 0}, q0, (a, c) -> offer(a, c));
+  s = until(s -> s.fail > 0 or len(s.q) == 0, s -> step(g, m, s), s0, 10000000);
+  s.fail == 1 ? true -> "Oob" | false -> (s.fail == 2 ? true -> "Bound" | false -> shown(s.t))
+
+# Random weighted digraphs: weights 0..9, so equal keys are common.
+lcg(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+E = {j:N, w:N}
+graph(c:N) : Seq[Seq[E]] =
+  nv = 1 + lcg(c * 977 + 1) % 30;
+  [[{j: lcg(c * 31 + v * 7 + e) % nv, w: lcg(c + v * 13 + e * 101) % 10} | e <- 0..lcg(c + v) % 4] | v <- 0..nv - 1]
+dij(adj:Seq[Seq[E]], src:N) : B =
+  shown(settle([1000000 | x <- adj], [{k: 0, i: src}], (t, k, i) -> [{k: k + e.w, i: e.j} | e <- adj[i]], len(adj))) ==
+  reftext([1000000 | x <- adj], [{k: 0, i: src}], (t, k, i) -> [{k: k + e.w, i: e.j} | e <- adj[i]], len(adj))
+# Order is observable: candidate keys depend on the table as written so far (its sum), many equal keys.
+order(t:Seq[I], k:I, i:N) : Seq[Cell] = (s = sum(t); [{k: k + (s + i * j) % 3, i: (i * 7 + j) % 12} | j <- 0..2])
+none(t:Seq[I], k:I, i:N) : Seq[Cell] = []
+chain(t:Seq[I], k:I, i:N) : Seq[Cell] = [{k: k + 1, i: (i + 1) % 10}]
+div0(t:Seq[I], k:I, i:N) : Seq[Cell] = [{k: k // 0, i: 1}]
+big(t:Seq[I], k:I, i:N) : Seq[Cell] = [{k: k + i + 1, i: (i + 1) % 3}]
+ten30() : I = fold(1, 1..30, (a, x) -> a * 10)
+# A grid of side w, four-way moves, cell costs as in the Python test.
+gcost(w:N) : Seq[I] = [(i * 7919 + i * i % 1009) % 9999 + 1 | i <- 0..w * w - 1]
+nb(w:N, i:N) : Seq[N] = (r = i // w; c = i % w; [((r - 1) * w + c) as N | x <- [0], r >= 1] ++ [(r + 1) * w + c | x <- [0], r < w - 1] ++ [(r * w + c - 1) as N | x <- [0], c >= 1] ++ [r * w + c + 1 | x <- [0], c < w - 1])
+gridok(w:N) : B =
+  g = gcost(w);
+  shown(settle([1000000000000 | x <- g], [{k: g[0], i: 0}], (t, k, i) -> [{k: k + g[j], i: j} | j <- nb(w, i)], len(g))) ==
+  reftext([1000000000000 | x <- g], [{k: g[0], i: 0}], (t, k, i) -> [{k: k + g[j], i: j} | j <- nb(w, i)], len(g))
+
+main =
+  t = [5, 5, 5];
+  u = settle(t, [{k: 1, i: 2}], (s, k, i) -> [{k: 0 - 9, i: 0}], 3);
+  vt.report("settle against its definition", [
+    vt.eq_int("Dijkstra on 40 random digraphs", len([c | c <- 0..39, not dij(graph(c), lcg(c * 5 + 3) % len(graph(c)))]), 0),
+    vt.is_true("pop order: smallest key, ties first in first out; g sees the table", ((settle([50 | x <- 1..12], [{k: 5, i: 3}, {k: 5, i: 1}, {k: 2, i: 7}, {k: 5, i: 3}, {k: 4, i: 0}], order, 100) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound") == reftext([50 | x <- 1..12], [{k: 5, i: 3}, {k: 5, i: 1}, {k: 2, i: 7}, {k: 5, i: 3}, {k: 4, i: 0}], order, 100))),
+    vt.eq_texts("seeds, the call limit and failures",
+                [(settle([9, 9, 9], [{k: 5, i: 1}, {k: 7, i: 1}, {k: 3, i: 1}, {k: 3, i: 1}], none, 0) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"),
+                 (settle([9, 9, 9], [{k: 5, i: 1}, {k: 3, i: 1}], none, 1) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"),
+                 (settle([4, 5], [] : Seq[Cell], div0, 0) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"), (settle([4, 5], [{k: 7, i: 0}], div0, 0) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"),
+                 (settle([9, 9], [{k: 1, i: 2}], none, 5) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"),
+                 (settle([99 | x <- 1..10], [{k: 0, i: 0}], chain, 10) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"), (settle([99 | x <- 1..10], [{k: 0, i: 0}], chain, 9) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound")],
+                ["Bound", "9,3,9", "4,5", "4,5", "Oob", "0,1,2,3,4,5,6,7,8,9", "Bound"]),
+    vt.is_true("the same against the definition", ((settle([9, 9, 9], [{k: 5, i: 1}, {k: 3, i: 1}], none, 1) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound") == reftext([9, 9, 9], [{k: 5, i: 1}, {k: 3, i: 1}], none, 1)) and ((settle([99 | x <- 1..10], [{k: 0, i: 0}], chain, 9) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound") == reftext([99 | x <- 1..10], [{k: 0, i: 0}], chain, 9)) and ((settle([9, 9], [{k: 1, i: 2}], none, 5) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound") == reftext([9, 9], [{k: 1, i: 2}], none, 5))),
+    vt.eq_int("a failure of g propagates", (settle([9, 9], [{k: 1, i: 0}], div0, 5) ? v -> 0 | !Div0 -> 1 | !_ -> 2), 1),
+    vt.eq_ints("the caller's t0 is unchanged; negative keys", t ++ u, [5, 5, 5, 0 - 9, 5, 1]),
+    vt.eq_text("big integer keys", (settle([ten30(), ten30(), ten30()], [{k: ten30() - 7, i: 0}], big, 3) ? tt -> shown(tt) | !Oob -> "Oob" | !Bound -> "Bound"), shown([ten30() - 7, ten30() - 6, ten30() - 4])),
+    vt.is_true("grids of side 1 to 20 (up to 400 cells)", len([w | w <- 1..20, not gridok(w)]) == 0)])
