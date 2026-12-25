@@ -28,8 +28,8 @@
 # AXIOM failure (need, !Div0, !Oob, !Range, !Parse, !Io, !Empty, !Bound) stops it with exit code 1.
 #
 # The pipeline: bytes -> tokens (lex) -> stack instructions (parse; one flat list per definition, no
-# tree) -> resolve calls, records and fields -> assembly items (runtime routines + one group per
-# instruction) -> machine words (assemble) -> ELF bytes (image).
+# tree) -> resolve calls, records and fields -> move last uses -> assembly items (runtime routines +
+# one group per instruction) -> machine words (assemble) -> ELF bytes (image).
 
 # ============================================================== small helpers
 hexv(b:N) = b <= 57 ? true -> b - 48 | false -> b - 55
@@ -112,6 +112,27 @@ lex(bs:Seq[U8]) =
 # Conditions are AArch64's: EQ 0, NE 1, GE 10, LT 11, GT 12, LE 13.
 Op = {o:N, a:I, b:I}
 op(o:N, a:I, b:I) : Op = {o: o, a: a, b: b}
+
+# ============================================================== local last uses
+# LOAD retains another reference; MOVE transfers the slot's reference to the stack and clears it.
+# Prove that the next access to the current slot value is an overwrite or frame teardown, not
+# a read. Stay within a straight-line region: no guesses about joins, branches or loop backedges.
+# Calls have their own frames; they can only see the values pushed as arguments, not these slots.
+# Direct slot readers include the parameter checks and both operands of IDXS.
+# Bounded lookahead keeps compile work linear even in very long straight-line regions.
+last_use(fuel:N, code:Seq[Op], i:N, slot:I) : B =
+  fuel ? 0 -> false | left -> (
+    i >= len(code) ? true -> false | false -> (
+      o = code[i]; k = o.o;
+      k == 21 or (k == 3 and o.a == slot) ? true -> true | false -> (
+        (k >= 16 and k <= 19) or k == 22 or k == 31 or
+        ((k == 2 or k == 32 or k == 33 or k == 34 or k == 49) and o.a == slot) or
+        (k == 49 and o.b == slot) ? true -> false | false ->
+        last_use(left - 1, code, i + 1, slot))))
+move_load_at(code:Seq[Op], i:N) : Op =
+  o = code[i];
+  o.o == 2 and last_use(16, code, i + 1, o.a) ? true -> op(34, o.a, 0) | false -> o
+move_last_uses(code:Seq[Op]) : Seq[Op] = [move_load_at(code, i) | i <- 0..len(code) - 1]
 
 # ============================================================== parser
 # c = {bs, ts}: the source bytes and tokens. sc: the names in scope, as token indexes; a name's slot is
@@ -2777,8 +2798,9 @@ compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N], bud:B) =
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, "")} | false ->
-  (r = (wasm ? true -> {out: wimage(c, ds, code, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
-                   | false -> image(c, code, ds, mk, mainlab[0], nlab, ri));
+  (moved = move_last_uses(code);
+   r = (wasm ? true -> {out: wimage(c, ds, moved, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
+                   | false -> image(c, moved, ds, mk, mainlab[0], nlab, ri));
    {ok: true, err: op(0, 0, 0), out: r.out, map: r.map})
 
 main =
