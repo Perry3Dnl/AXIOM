@@ -64,8 +64,11 @@ itself, with no Java, no C and no browser in between.
    `build/libprocrastinate.so`; `ui/platforms/android-native/package.sh` with
    `games/procrastinate/android/AndroidManifest.xml` (`hasCode=false`, landscape, GLES 3) makes the
    APK. The workflow "Procrastinate on Android (emulator)" builds, packages, starts an Android 11
-   emulator with ARM64 translation, waits for "graphics ready" in the log, swipes and taps, and
-   keeps two screenshots and the log as an artifact. Perry then tries it on a phone.
+   emulator with ARM64 translation and checks the game's own log: the graphics card set up, the
+   day's card drawn, then the cabin drawn on the graphics card, and no stop. The APK and the logs are
+   kept as the run's artifact "procrastinate-android". The emulator's software GPU is too slow and
+   too fragile for more (it stops answering after the first scene, and its screenshot tool knocks it
+   over), so touches and speed are tried on a phone.
 
 Sound (`ui_audio` through AAudio) comes after the picture works.
 

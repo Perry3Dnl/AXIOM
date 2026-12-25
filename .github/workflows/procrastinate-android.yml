@@ -64,22 +64,18 @@ jobs:
           done
           cat axiom.txt
           grep -q "graphics ready" axiom.txt
-          for t in 5 10 20; do
-            sleep $t
-            pgrep -f qemu-system > /dev/null || { echo "the emulator is gone"; tail -40 emulator.log; exit 1; }
-            adb shell pidof com.exonoms.procrastinate || echo "the app is not running"
-            adb logcat -d -s axiom:I | tail -3
+          # The day's card first, then (it goes by itself) the cabin, drawn on the graphics card. The
+          # emulator's software GPU takes many seconds for the game's pixel function and then stops
+          # answering, so the check ends at the first scene: no taps, no screenshot (screencap also
+          # knocks this emulator over). Touches are tried on a phone.
+          for i in $(seq 1 40); do
+            adb logcat -d -s axiom:I > axiom.txt || true
+            grep -q "drew 2 frames, scene [1-9]" axiom.txt && break
+            sleep 3
           done
-          # A tap puts the day's card away: the next frames are the cabin, drawn on the graphics card.
-          # (No screenshot: screencap makes this emulator's GL translator fail and the device drop.)
-          adb shell input tap 1200 600
-          sleep 20
-          adb shell input swipe 1400 500 1700 500 400
-          sleep 10
-          adb logcat -d -s axiom:I > axiom.txt
-          tail -8 axiom.txt
-          adb shell pidof com.exonoms.procrastinate
-          grep -q "drew 2 frames" axiom.txt
+          cat axiom.txt
+          grep "drew 2 frames, scene [1-9]" axiom.txt
+          ! grep -q " stop " axiom.txt
       - name: Diagnostics
         if: always()
         run: |
@@ -92,7 +88,6 @@ jobs:
           name: procrastinate-android
           path: |
             procrastinate.apk
-            first.png
-            touched.png
+            axiom.txt
             logcat.txt
             emulator.log
