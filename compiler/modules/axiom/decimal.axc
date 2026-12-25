@@ -1,0 +1,159 @@
+# axiom.decimal: exact decimal text and exact fractions, written in AXIOM.
+#
+# Semantic contract.
+#   parse(t) reads exactly one decimal numeral matching
+#       [+-]? ( DIGIT+ ['.' DIGIT*] | '.' DIGIT+ ) ( [eE] [+-]? DIGIT+ )?
+#   where DIGIT is '0'..'9'. The whole text must match: no whitespace, separators or
+#   other characters are accepted. The value is exact:
+#       sign * (mantissa digits) * 10^(exponent - fraction digits),
+#   reduced to lowest terms with a positive denominator. Every spelling of zero,
+#   including "-0.0", "+0e5" and "0.000", is 0/1: there is no negative zero.
+#   Malformed text fails with !Parse.
+#   add(a, b) is exact rational addition reduced to lowest terms (den > 0); it fails
+#   with !Div0 if either denominator is zero.
+#   format(q, places) writes q with exactly `places` fraction digits (no decimal point
+#   when places = 0), rounding to nearest and resolving exact ties to the even last
+#   digit (round-half-to-even). A value that rounds to zero has no minus sign. It fails
+#   with !Div0 if q.den = 0.
+#   format_exact(q) writes q as the shortest exact terminating decimal, with no
+#   exponent and no trailing zeros (an integer has no decimal point); zero is "0".
+#   It fails with !Div0 if q.den = 0 and with !NonTerminating if the reduced
+#   denominator has a prime factor other than 2 or 5.
+#
+# Scope: exact values only; no width limit (AXIOM integers do not wrap).
+
+f => axiom.fractions#402711c57e1f44f9
+
+magnitude(v:I) : N = v >= 0 ? true -> v as N | false -> (0 - v) as N
+
+# Text rendering of a scaled nonnegative integer with `places` fraction digits.
+render(neg:B, scaled:N, places:N) : Text = (
+  body = places ? 0 -> enc(Dec, scaled) | _ -> (
+    d = enc(Dec, scaled);
+    d2 = len(d) >= places + 1 ? true -> d
+         | false -> ['0' | i <- 1..places + 1 - len(d)] ++ d;
+    k = len(d2) - places;
+    slice(d2, 0, k) ++ "." ++ slice(d2, k, len(d2)));
+  neg and scaled != 0 ? true -> "-" ++ body | false -> body)
+
+pow_n(base:N, e:N) : N = e ? 0 -> 1 | m -> base * pow_n(base, m - 1)
+
+gcd(a:N, b:N) : N = b ? 0 -> a | m -> gcd(m, a % m)
+
+# Reduce n / den (den > 0) to lowest terms with den > 0 and no negative zero.
+# Local so parse reports only !Parse: the imported axiom.fractions.normalize
+# always carries its !Div0 failure tag across a module boundary.
+reduce(n:I, den:N) : f.Fraction !Parse = (
+  need den >= 1 !Parse;
+  m = magnitude(n);
+  g = gcd(m % den, den);
+  need g >= 1 !Parse;
+  q = m // g;
+  {num: n >= 0 ? true -> q as I | false -> 0 - q,
+   den: (den // g) as N})
+
+# Mantissa scan state: leading sign, accumulated digits, fraction digit count,
+# whether the single point was seen, whether any digit was seen, whether any
+# character was consumed (a sign is allowed only first).
+Mant = {sign:I, mant:I, frac:N, point:B, digit_seen:B, started:B}
+mant_start() : Mant = {sign: 1, mant: 0, frac: 0, point: false, digit_seen: false, started: false}
+
+mant_step(s:Mant, c:Ch) : Mant !Parse =
+  c ? '+' -> (
+      need not s.started !Parse;
+      {sign: 1, mant: s.mant, frac: s.frac, point: s.point,
+       digit_seen: s.digit_seen, started: true})
+    | '-' -> (
+      need not s.started !Parse;
+      {sign: -1, mant: s.mant, frac: s.frac, point: s.point,
+       digit_seen: s.digit_seen, started: true})
+    | '.' -> (
+      need not s.point !Parse;
+      {sign: s.sign, mant: s.mant, frac: s.frac, point: true,
+       digit_seen: s.digit_seen, started: true})
+    | _ -> {sign: s.sign, mant: s.mant * 10 + dec(Dec, [c]),
+            frac: s.point ? true -> s.frac + 1 | false -> s.frac,
+            point: s.point, digit_seen: true, started: true}
+
+# Exponent scan state: optional leading sign, accumulated digits, digit and start flags.
+Exp = {sign:I, val:I, digit_seen:B, started:B}
+exp_start() : Exp = {sign: 1, val: 0, digit_seen: false, started: false}
+
+exp_step(s:Exp, c:Ch) : Exp !Parse =
+  c ? '+' -> (
+      need not s.started !Parse;
+      {sign: 1, val: s.val, digit_seen: s.digit_seen, started: true})
+    | '-' -> (
+      need not s.started !Parse;
+      {sign: -1, val: s.val, digit_seen: s.digit_seen, started: true})
+    | _ -> {sign: s.sign, val: s.val * 10 + dec(Dec, [c]),
+            digit_seen: true, started: true}
+
+# Find the first exponent marker and count all of them (more than one is malformed).
+Mark = {index:N, count:N, at:N}
+mark_at(t:Text) : Mark =
+  fold({index: 0, count: 0, at: 0}, t, (s, c) ->
+    {index: s.index + 1,
+     count: (c == 'e' or c == 'E') ? true -> s.count + 1 | false -> s.count,
+     at: (c == 'e' or c == 'E') and s.count == 0 ? true -> s.index | false -> s.at})
+
+# Build sign * mant * 10^shift as a reduced fraction.
+build(signed_mant:I, shift:I) : f.Fraction !Parse = (
+  shift >= 0 ? true -> (
+      p = pow_n(10, shift as N);
+      reduce(signed_mant * (p as I), 1))
+    | false -> reduce(signed_mant, pow_n(10, (0 - shift) as N)))
+
+export parse(t:Text) : f.Fraction !Parse = (
+  m = mark_at(t);
+  need m.count <= 1 !Parse;
+  mant_text = m.count == 0 ? true -> t | false -> slice(t, 0, m.at);
+  ms = fold(mant_start(), mant_text, (s, c) -> mant_step(s, c));
+  need ms.digit_seen !Parse;
+  exp_text = m.count == 0 ? true -> "" | false -> slice(t, m.at + 1, len(t));
+  es = fold(exp_start(), exp_text, (s, c) -> exp_step(s, c));
+  exp_val = m.count == 0 ? true -> 0
+            | false -> (need es.digit_seen !Parse; es.sign * es.val);
+  build(ms.sign * ms.mant, exp_val - (ms.frac as I)))
+
+export add(a:f.Fraction, b:f.Fraction) : f.Fraction !Div0 = (
+  need a.den != 0 and b.den != 0 !Div0;
+  den = a.den * b.den;
+  d = den as I;
+  need d != 0 !Div0;
+  f.normalize(a.num * (b.den as I) + b.num * (a.den as I), d))
+
+export format(q:f.Fraction, places:N) : Text !Div0 = (
+  need q.den != 0 !Div0;
+  m = magnitude(q.num);
+  p = m * pow_n(10, places);
+  whole = p // q.den;
+  rem = p % q.den;
+  twice = 2 * rem;
+  rounded = twice < q.den ? true -> whole
+            | false -> (twice > q.den ? true -> whole + 1
+                        | false -> (even(whole) ? true -> whole | false -> whole + 1));
+  render(q.num < 0, rounded, places))
+
+count2(n:N, k:N) : {count:N, rest:N} =
+  n >= 2 and even(n) ? true -> count2(n // 2, k + 1) | false -> {count: k, rest: n}
+count5(n:N, k:N) : {count:N, rest:N} =
+  n >= 5 and n % 5 == 0 ? true -> count5(n // 5, k + 1) | false -> {count: k, rest: n}
+
+sub_nat(a:N, b:N) : N !NonTerminating = (
+  need a >= b !NonTerminating;
+  (a - b) as N)
+
+export format_exact(q:f.Fraction) : Text !Div0 !NonTerminating = (
+  need q.den != 0 !Div0;
+  qd = q.den as I;
+  r = qd != 0 ? true -> f.normalize(q.num, qd)
+              | false -> (need false !Div0; {num: 0, den: 1});
+  twos = count2(r.den, 0);
+  fives = count5(twos.rest, 0);
+  need fives.rest == 1 !NonTerminating;
+  places = twos.count >= fives.count ? true -> twos.count | false -> fives.count;
+  scaled = magnitude(r.num) *
+           pow_n(2, sub_nat(places, twos.count)) *
+           pow_n(5, sub_nat(places, fives.count));
+  render(r.num < 0, scaled, places))

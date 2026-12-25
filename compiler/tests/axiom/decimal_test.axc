@@ -1,0 +1,111 @@
+t => axiom.test#fffa9012b3381fdb >Out
+d => axiom.decimal#895b20f2a1058aa8
+f => axiom.fractions#402711c57e1f44f9
+
+# Decimal tests for W-0838 (O-0003): exact parse/format over axiom.fractions.
+
+parts(q:f.Fraction) : Seq[I] = [q.num, q.den]
+
+parsed(s:Text) : Seq[I] = d.parse(s) ? !Parse -> [0 - 1, 1] | q -> parts(q)
+
+added(a:Text, b:Text) : Seq[I] =
+  d.add(d.parse(a), d.parse(b)) ? !Parse -> [0 - 1, 1] | !Div0 -> [0 - 1, 1] | q -> parts(q)
+
+parse_fails(s:Text) : B = d.parse(s) ? !Parse -> true | v -> false
+exact_nonterm(q:f.Fraction) : B = d.format_exact(q) ? !NonTerminating -> true | v -> false
+format_div0(q:f.Fraction, places:N) : B = d.format(q, places) ? !Div0 -> true | v -> false
+exact_div0(q:f.Fraction) : B = d.format_exact(q) ? !Div0 -> true | v -> false
+add_div0() : B = d.add({num: 1, den: 0}, {num: 1, den: 1}) ? !Div0 -> true | v -> false
+
+fmt_parsed(s:Text, places:N) : Text =
+  d.parse(s) ? !Parse -> "<parse>"
+  | q -> (d.format(q, places) ? !Div0 -> "<div0>" | v -> v)
+
+exact_parsed(s:Text) : Text =
+  d.parse(s) ? !Parse -> "<parse>"
+  | q -> (d.format_exact(q) ? !Div0 -> "<div0>" | !NonTerminating -> "<nonterm>" | v -> v)
+
+frac(n:I, den:N) : f.Fraction = {num: n, den: den}
+
+main = t.report("axiom.decimal", [
+  # 0.1 + 0.2 is exactly 3/10 (no binary floating point).
+  t.eq_ints("0.1 + 0.2 is exactly 3/10", added("0.1", "0.2"), [3, 10]),
+  t.eq_ints("0.1 parses as 1/10", parsed("0.1"), [1, 10]),
+  t.eq_ints("0.2 parses as 1/5", parsed("0.2"), [1, 5]),
+  t.eq_ints("add reduces and normalizes sign", parts(d.add(frac(1, 6), frac(1, 3))), [1, 2]),
+
+  # Exact formatting: terminating expansions.
+  t.eq_text("1/8 formats exactly as 0.125", d.format(frac(1, 8), 3), "0.125"),
+  t.eq_text("format_exact(1/8) is 0.125", d.format_exact(frac(1, 8)), "0.125"),
+  t.eq_text("format_exact(1/2) is 0.5", d.format_exact(frac(1, 2)), "0.5"),
+  t.eq_text("format_exact(1/40) is 0.025", d.format_exact(frac(1, 40)), "0.025"),
+  t.eq_text("format_exact(3/2) is 1.5", d.format_exact(frac(3, 2)), "1.5"),
+  t.eq_text("format_exact(5) is 1500-free integer text", d.format_exact(frac(1500, 1)), "1500"),
+  t.eq_text("format_exact(0) is 0", d.format_exact(frac(0, 1)), "0"),
+  t.eq_text("format_exact(-1/8) is -0.125", d.format_exact(frac(0 - 1, 8)), "-0.125"),
+
+  # Stated rounding rule: nearest, exact ties to even last digit.
+  t.eq_text("1/3 to 9 places rounds down", d.format(frac(1, 3), 9), "0.333333333"),
+  t.eq_text("2/3 to 9 places rounds up", d.format(frac(2, 3), 9), "0.666666667"),
+  t.eq_text("1/4 to 1 place ties to even 0.2", d.format(frac(1, 4), 1), "0.2"),
+  t.eq_text("3/4 to 1 place ties to even 0.8", d.format(frac(3, 4), 1), "0.8"),
+  t.eq_text("-1/4 to 1 place ties to even -0.2", d.format(frac(0 - 1, 4), 1), "-0.2"),
+  t.eq_text("1/2 to 0 places ties to even 0", d.format(frac(1, 2), 0), "0"),
+  t.eq_text("3/2 to 0 places ties to even 2", d.format(frac(3, 2), 0), "2"),
+  t.eq_text("-1/2 to 0 places has no minus at zero", d.format(frac(0 - 1, 2), 0), "0"),
+  t.eq_text("-3/2 to 0 places is -2", d.format(frac(0 - 3, 2), 0), "-2"),
+  t.eq_text("places 0 has no decimal point", d.format(frac(7, 2), 0), "4"),
+  t.eq_text("1/8 to 5 places pads zeros", d.format(frac(1, 8), 5), "0.12500"),
+  t.eq_text("999/1000 to 2 places carries to 1.00", d.format(frac(999, 1000), 2), "1.00"),
+  t.eq_text("-999/1000 to 2 places carries to -1.00", d.format(frac(0 - 999, 1000), 2), "-1.00"),
+  t.eq_text("format_exact(1/2000) is 0.0005", d.format_exact(frac(1, 2000)), "0.0005"),
+
+  # Exponent form.
+  t.eq_ints("1.5e3 is 1500/1", parsed("1.5e3"), [1500, 1]),
+  t.eq_text("1.5e3 formats as 1500", d.format_exact(frac(1500, 1)), "1500"),
+  t.eq_ints("1.5E3 is 1500/1", parsed("1.5E3"), [1500, 1]),
+  t.eq_ints("+1.5e+3 is 1500/1", parsed("+1.5e+3"), [1500, 1]),
+  t.eq_ints("15e-1 is 3/2", parsed("15e-1"), [3, 2]),
+  t.eq_ints("1.5e-3 is 3/2000", parsed("1.5e-3"), [3, 2000]),
+  t.eq_ints("2e+2 is 200/1", parsed("2e+2"), [200, 1]),
+  t.eq_text("format_exact(parsed 1.5e3) is 1500", exact_parsed("1.5e3"), "1500"),
+
+  # Grammar edges and -0.0 handling: all zero spellings are 0/1 with no minus sign.
+  t.eq_ints("-0.0 is 0/1 (no negative zero)", parsed("-0.0"), [0, 1]),
+  t.eq_ints("-0e5 is 0/1", parsed("-0e5"), [0, 1]),
+  t.eq_ints("0.000 is 0/1", parsed("0.000"), [0, 1]),
+  t.eq_ints("+0e5 is 0/1", parsed("+0e5"), [0, 1]),
+  t.eq_text("-0.0 formatted to 2 places has no minus", fmt_parsed("-0.0", 2), "0.00"),
+  t.eq_text("-0.0 exact format is 0", exact_parsed("-0.0"), "0"),
+  t.eq_ints("1. is 1/1", parsed("1."), [1, 1]),
+  t.eq_ints(".5 is 1/2", parsed(".5"), [1, 2]),
+  t.eq_ints("+.5 is 1/2", parsed("+.5"), [1, 2]),
+  t.eq_ints("007 is 7/1", parsed("007"), [7, 1]),
+
+  # Named failures for malformed text: every case must fail !Parse.
+  t.eq_bool("empty text fails !Parse", parse_fails(""), true),
+  t.eq_bool("sign only - fails !Parse", parse_fails("-"), true),
+  t.eq_bool("sign only + fails !Parse", parse_fails("+"), true),
+  t.eq_bool("point only fails !Parse", parse_fails("."), true),
+  t.eq_bool("1e fails !Parse", parse_fails("1e"), true),
+  t.eq_bool("1e+ fails !Parse", parse_fails("1e+"), true),
+  t.eq_bool("two points fails !Parse", parse_fails("1.2.3"), true),
+  t.eq_bool("two exponents fails !Parse", parse_fails("1e2e3"), true),
+  t.eq_bool("letters fail !Parse", parse_fails("abc"), true),
+  t.eq_bool("leading space fails !Parse", parse_fails(" 1"), true),
+  t.eq_bool("trailing space fails !Parse", parse_fails("1 "), true),
+  t.eq_bool("double sign fails !Parse", parse_fails("--1"), true),
+  t.eq_bool("inner sign fails !Parse", parse_fails("1-2"), true),
+  t.eq_bool("decimal exponent digits fail !Parse", parse_fails("1.2e3.4"), true),
+  t.eq_bool("hex text fails !Parse", parse_fails("0x10"), true),
+  t.eq_bool("separator fails !Parse", parse_fails("1_000"), true),
+  t.eq_bool("empty exponent digits fail !Parse", parse_fails("1e--2"), true),
+  t.eq_bool("valid 0 does not fail", parse_fails("0"), false),
+
+  # Non-terminating expansions and zero denominators have named failures.
+  t.eq_bool("1/3 has no exact decimal (!NonTerminating)", exact_nonterm(frac(1, 3)), true),
+  t.eq_bool("1/6 has no exact decimal (!NonTerminating)", exact_nonterm(frac(1, 6)), true),
+  t.eq_bool("1/8 is terminating", exact_nonterm(frac(1, 8)), false),
+  t.eq_bool("format denominator 0 fails !Div0", format_div0({num: 1, den: 0}, 2), true),
+  t.eq_bool("format_exact denominator 0 fails !Div0", exact_div0({num: 1, den: 0}), true),
+  t.eq_bool("add denominator 0 fails !Div0", add_div0(), true)])
