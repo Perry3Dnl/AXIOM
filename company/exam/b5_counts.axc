@@ -1,0 +1,17 @@
+#task Change `summary`. It must show a count for every state that occurs, in the order in which the states first occur, each as "STATE N" and separated by ", ". An empty state counts as "open". Without items the text is "nothing".
+#sign summary(items:Seq[Item]) : Seq[N]
+#given
+Item = {id:Seq[N], state:Seq[N]}
+tb(t:Text) = enc(Utf8, t)
+#now
+#|summary(items:Seq[Item]) : Seq[N] = tb("items ") ++ tb(enc(Dec, len(items)))
+#answer
+summary(items:Seq[Item]) : Seq[N] =
+  ss = [(len(i.state) == 0 ? true -> tb("open") | false -> i.state) | i <- items];
+  first = [ss[i] | i <- 0..len(ss) - 1, len([1 | j <- 0..i - 1, ss[j] == ss[i]]) == 0];
+  len(ss) == 0 ? true -> tb("nothing") | false ->
+  [b | k <- 0..len(first) - 1, b <- (k > 0 ? true -> tb(", ") | false -> []) ++ first[k] ++ [32] ++ tb(enc(Dec, len([1 | s <- ss, s == first[k]])))]
+#check
+it(s:Text) : Item = {id: tb("W"), state: tb(s)}
+results() : Seq[Seq[N]] = [summary([it("ready"), it(""), it("ready"), it("done"), it("open")]), summary([]), summary([it("x")])]
+wanted() : Seq[Text] = ["ready 2, open 2, done 1", "nothing", "x 1"]

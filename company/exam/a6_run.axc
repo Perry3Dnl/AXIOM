@@ -1,0 +1,11 @@
+#task Write `longest`: the length of the longest row of equal neighbours in xs (0 when xs is empty).
+#sign longest(xs:Seq[N]) : N
+#given
+#answer
+longest(xs:Seq[N]) : N =
+  fold({last: 0, n: 0, best: 0}, xs, (s, x) ->
+    (n = (s.n > 0 and s.last == x ? true -> s.n + 1 | false -> 1);
+     {last: x, n: n, best: (n > s.best ? true -> n | false -> s.best)})).best
+#check
+results() : Seq[Seq[N]] = [num(longest([1, 1, 2, 2, 2, 1])), num(longest([])), num(longest([0])), num(longest([0, 0, 5]))]
+wanted() : Seq[Text] = ["3", "0", "1", "2"]

@@ -1,0 +1,11 @@
+#task Write `listed`: the texts of xs as one text for a reader: "a", "a and b", "a, b and c". An empty list gives "nobody".
+#sign listed(xs:Seq[Seq[N]]) : Seq[N]
+#given
+tb(t:Text) = enc(Utf8, t)
+#answer
+before(i:N, n:N) : Seq[N] = i == 0 ? true -> [] | false -> (i + 1 == n ? true -> tb(" and ") | false -> tb(", "))
+listed(xs:Seq[Seq[N]]) : Seq[N] =
+  len(xs) == 0 ? true -> tb("nobody") | false -> [b | i <- 0..len(xs) - 1, b <- before(i, len(xs)) ++ xs[i]]
+#check
+results() : Seq[Seq[N]] = [listed([tb("a")]), listed([tb("a"), tb("b")]), listed([tb("a"), tb("b"), tb("c"), tb("d")]), listed([])]
+wanted() : Seq[Text] = ["a", "a and b", "a, b, c and d", "nobody"]

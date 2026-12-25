@@ -1,0 +1,13 @@
+#task Write `best`: the id of the item with the highest score; of equal scores the first one. An empty list gives an empty text.
+#sign best(items:Seq[Item]) : Seq[N]
+#given
+Item = {id:Seq[N], score:N}
+tb(t:Text) = enc(Utf8, t)
+#answer
+best(items:Seq[Item]) : Seq[N] =
+  fold({id: ([] : Seq[N]), score: 0, any: false}, items, (b, i) ->
+    (not b.any or i.score > b.score ? true -> {id: i.id, score: i.score, any: true} | false -> b)).id
+#check
+it(id:Text, s:N) : Item = {id: tb(id), score: s}
+results() : Seq[Seq[N]] = [best([it("a", 3), it("b", 8), it("c", 8)]), best([]), best([it("z", 0)])]
+wanted() : Seq[Text] = ["b", "", "z"]

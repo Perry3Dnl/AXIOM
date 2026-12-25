@@ -1,0 +1,8 @@
+#task Write `lastor`: the last number of xs, or other when xs is empty.
+#sign lastor(xs:Seq[N], other:N) : N
+#given
+#answer
+lastor(xs:Seq[N], other:N) : N = len(xs) < 1 ? true -> other | false -> xs[len(xs) - 1]
+#check
+results() : Seq[Seq[N]] = [num(lastor([4, 5, 6], 9)), num(lastor([], 9)), num(lastor([7], 0))]
+wanted() : Seq[Text] = ["6", "9", "7"]

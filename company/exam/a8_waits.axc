@@ -1,0 +1,28 @@
+#task Change `added`. When the new item has a parent, it must also wait for every unfinished item with the same parent whose id is one of the words of the new item's title (unfinished: the state is neither "verified" nor "withdrawn"). Those ids are added to its depends, each once and not when already there. The result text is then the id followed by " waits for " and the added ids, each followed by a space; without added ids it stays only the id.
+#sign added(items:Seq[Item], new:Item) : Added
+#given
+Item = {id:Seq[N], parent:Seq[N], state:Seq[N], title:Seq[N], depends:Seq[Seq[N]]}
+Added = {items:Seq[Item], says:Seq[N]}
+tb(t:Text) = enc(Utf8, t)
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
+# The words of bs, separated by spaces.
+words(bs:Seq[N]) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == 32];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] < ends[k]]
+#now
+#|added(items:Seq[Item], new:Item) : Added = {items: items ++ [new], says: new.id}
+#answer
+unfinished(i:Item) : B = i.state != tb("verified") and i.state != tb("withdrawn")
+added(items:Seq[Item], new:Item) : Added =
+  ws = words(new.title);
+  more = [i.id | i <- items, len(new.parent) > 0, i.parent == new.parent, unfinished(i), member(ws, i.id), not member(new.depends, i.id)];
+  done = {id: new.id, parent: new.parent, state: new.state, title: new.title, depends: new.depends ++ more};
+  {items: items ++ [done], says: new.id ++ (len(more) > 0 ? true -> tb(" waits for ") ++ [b | m <- more, b <- m ++ [32]] | false -> [])}
+#check
+it(id:Text, p:Text, s:Text, t:Text, d:Seq[Seq[N]]) : Item = {id: tb(id), parent: tb(p), state: tb(s), title: tb(t), depends: d}
+some() : Seq[Item] = [it("W-2", "W-1", "ready", "one", []), it("W-3", "W-1", "verified", "two", []), it("W-4", "W-9", "", "three", []), it("W-5", "W-1", "", "four", []), it("W-6", "", "", "five", [])]
+show(a:Added) : Seq[N] = a.says ++ tb("|") ++ num(len(a.items)) ++ tb("|") ++ [b | i <- a.items, d <- i.depends, b <- d ++ [44]]
+results() : Seq[Seq[N]] = [show(added(some(), it("W-7", "W-1", "", "after W-2 and W-3 W-4 W-2", []))), show(added(some(), it("W-7", "W-1", "", "after W-5 and W-2", [tb("W-5")]))), show(added(some(), it("W-7", "", "", "after W-6", []))), show(added(some(), it("W-7", "W-1", "", "x", [])))]
+wanted() : Seq[Text] = ["W-7 waits for W-2 |6|W-2,", "W-7 waits for W-2 |6|W-5,W-2,", "W-7|6|", "W-7|6|"]

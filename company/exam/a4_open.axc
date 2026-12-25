@@ -1,0 +1,15 @@
+#task Write `openparts`: the ids of the items whose parent is p and whose state is neither "verified" nor "withdrawn", without the ids that are already in known.
+#sign openparts(items:Seq[Item], p:Seq[N], known:Seq[Seq[N]]) : Seq[Seq[N]]
+#given
+Item = {id:Seq[N], parent:Seq[N], state:Seq[N]}
+tb(t:Text) = enc(Utf8, t)
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
+#answer
+openparts(items:Seq[Item], p:Seq[N], known:Seq[Seq[N]]) : Seq[Seq[N]] =
+  [i.id | i <- items, i.parent == p, i.state != tb("verified"), i.state != tb("withdrawn"), not member(known, i.id)]
+#check
+it(id:Text, p:Text, s:Text) : Item = {id: tb(id), parent: tb(p), state: tb(s)}
+some() : Seq[Item] = [it("W-2", "W-1", "ready"), it("W-3", "W-1", "verified"), it("W-4", "W-9", "ready"), it("W-5", "W-1", "blocked"), it("W-6", "W-1", "withdrawn"), it("W-7", "W-1", "")]
+flat(xs:Seq[Seq[N]]) : Seq[N] = [b | x <- xs, b <- x ++ [44]]
+results() : Seq[Seq[N]] = [flat(openparts(some(), tb("W-1"), [tb("W-5")])), flat(openparts(some(), tb("W-1"), [])), flat(openparts(some(), tb("W-8"), []))]
+wanted() : Seq[Text] = ["W-2,W-7,", "W-2,W-5,W-7,", ""]

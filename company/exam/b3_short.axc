@@ -1,0 +1,11 @@
+#task Write two functions. `take` gives the first n numbers of xs and fails with !Short when xs has fewer than n. `safe` calls take and gives an empty list when it fails with !Short.
+#sign take(xs:Seq[N], n:N) : Seq[N] !Short
+#sign safe(xs:Seq[N], n:N) : Seq[N]
+#given
+#answer
+take(xs:Seq[N], n:N) : Seq[N] = need len(xs) >= n !Short; slice(xs, 0, n)
+safe(xs:Seq[N], n:N) : Seq[N] = take(xs, n) ? !Short -> [] | v -> v
+#check
+nums(xs:Seq[N]) : Seq[N] = [b | x <- xs, b <- num(x) ++ [44]]
+results() : Seq[Seq[N]] = [nums(safe([1, 2, 3], 2)), nums(safe([1, 2, 3], 4)), nums(safe([], 0)), (take([1], 2) ? !Short -> [33] | v -> nums(v))]
+wanted() : Seq[Text] = ["1,2,", "", "", "!"]

@@ -1,0 +1,11 @@
+#task Write `padded`: the decimal digits of n as bytes, with zeros (byte 48) in front until there are at least w bytes.
+#sign padded(n:N, w:N) : Seq[N]
+#given
+tb(t:Text) = enc(Utf8, t)
+#answer
+padded(n:N, w:N) : Seq[N] =
+  d = tb(enc(Dec, n));
+  [48 | i <- 1..w - len(d)] ++ d
+#check
+results() : Seq[Seq[N]] = [padded(7, 4), padded(12345, 4), padded(0, 0), padded(0, 2)]
+wanted() : Seq[Text] = ["0007", "12345", "0", "00"]

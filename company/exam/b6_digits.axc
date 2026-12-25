@@ -1,0 +1,8 @@
+#task Write `digitsum` with recursion: the sum of the decimal digits of n.
+#sign digitsum(n:N) : N
+#given
+#answer
+digitsum(n:N) : N = n ? 0 -> 0 | m -> m % 10 + digitsum(m // 10)
+#check
+results() : Seq[Seq[N]] = [num(digitsum(0)), num(digitsum(1234)), num(digitsum(9009)), num(digitsum(10))]
+wanted() : Seq[Text] = ["0", "10", "18", "1"]
