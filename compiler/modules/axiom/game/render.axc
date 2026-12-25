@@ -20,7 +20,8 @@ VCam = {x:I, y:I, z:I, cy:I, sy:I, cp:I, sp:I}
 # y), 1 lying along the box's own x; taper narrows the top end by taper 64ths of its radius (64 a
 # cone to a point). The box's half sizes bound the whole cylinder. Any box can also lean:
 # + 2048 * tilt (4096ths of a turn) leans its up axis towards its own x axis after its yaw, as a
-# falling tree does (see axes).
+# falling tree does, and + 8388608 * roll then rolls it about its own (leant) x axis: a split piece
+# lying any way it came to rest (see axes).
 Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
 Mat = {tone:I, r:I, g:I, b:I, kind:I, angle:I}
 Light = {ambient:I, sx:I, sy:I, sz:I, sun:I, px:I, py:I, pz:I, pw:I, snow:I, leaves:I, leaves_in:I, fx:I, pond_x:I, pond_z:I, pond_bed:I, pond_r:I, pond_deep:I, pond_y:I, rain:I, snowfall:I, wind:I, fog:I}
@@ -63,16 +64,24 @@ all_faces(b:Box, e:I, hull:I) = shape(b) == 0 ? true -> box_faces6(b, e, hull) |
 nfaces(b:Box) = (b.round % 8 ? 0 -> 6 | 1 -> 14 | 2 -> 9 | 3 -> 7 | 4 -> 10 | _ -> 8) - (b.round % 8 > 0 and shape(b) // 16 >= 64 ? true -> 1 | false -> 0)
 # The box's shape without its lean, and its lean.
 shape(b:Box) = b.round % 2048
-tilt(b:Box) = b.round // 2048
+tilt(b:Box) = b.round // 2048 % 4096
+roll(b:Box) = b.round // 8388608 % 4096
+# Whether the box leans or rolls at all (then it is drawn as a mover, never baked into lists).
+lean(b:Box) = b.round // 2048
 # The box's own axes x, y, z (1024ths): turned by its yaw about the vertical, then its y leaned
-# towards its x by its tilt.
+# towards its x by its tilt, then rolled about its own (leant) x by its roll. Any turn at all is
+# one of these (the physics module's turn_of and angles_of use the same order).
 axes(b:Box) =
   co = m.cos(b.yaw) // 16; si = m.sin(b.yaw) // 16;
   ex = [co, 0, 0 - si]; ey = [0, 1024, 0]; ez = [si, 0, co];
-  tl = tilt(b);
-  tl == 0 ? true -> [ex, ey, ez] | false -> (
+  tl = tilt(b); rl = roll(b);
+  tl == 0 and rl == 0 ? true -> [ex, ey, ez] | false -> (
     tc = m.cos(tl) // 16; ts = m.sin(tl) // 16;
-    [[(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2], [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2], ez])
+    x1 = [(ex[k as N] * tc - ey[k as N] * ts) // 1024 | k <- 0..2];
+    y1 = [(ey[k as N] * tc + ex[k as N] * ts) // 1024 | k <- 0..2];
+    rl == 0 ? true -> [x1, y1, ez] | false -> (
+      rc = m.cos(rl) // 16; rs = m.sin(rl) // 16;
+      [x1, [(y1[k as N] * rc + ez[k as N] * rs) // 1024 | k <- 0..2], [(ez[k as N] * rc - y1[k as N] * rs) // 1024 | k <- 0..2]]))
 # All six faces of a box, the camera aside. A box with ink -1 has no ink edges at all, so boxes
 # laid side by side read as one surface (the snow on the ground); ink -2 has none either, but a
 # soft shaded rim instead (ed 5: snow on things).
@@ -534,14 +543,17 @@ export render(w:I, h:I, sc:I, fk:I, ty:I, th:I, tb:I, cam:Cam, boxes:Seq[Box], m
 # max / min / abs.
 #
 # Layout from word at (all buffer words):
-#   at + 0   parameters (64 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
+#   at + 0   parameters (80 words): 0 tb, 1 fk, 2 cf (focal length in the card's pixels), 3 ambient, 4..7 stove light x, y, z, power,
 #            8..11 window light x, y, z, power, 12 sources, 13..28 sources (x, y, z, r) x 4,
 #            29 boxes, 30 box words at, 31..36 room x0, x1, y0, y1, z0, z1, 37..39 the sun's reach
 #            (a vector towards the sun, 0 at night), 40 the sun's shadow map at, 41 the snow's top,
 #            42..44 the eye, 45, 46 fallen leaves outdoors, indoors, 47 effects (bit 0 the colour
 #            debug view, bit 1 god rays), 48..53 the pond: middle x, z, the bed's radius, the
-#            water's radius (0: none), its depth in the middle when full, the water's height
-#   at + 64  shadow boxes, 10 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), round (as in Box),
+#            water's radius (0: none), its depth in the middle when full, the water's height, 54..57
+#            the camera's cos and sin of yaw and pitch, 58, 59 half the card's width and height, 60 rain,
+#            61 snowfall, 62 wind, 63 the sky's colour, 64 fog, 65 mirror boxes, 66..79 their numbers (two
+#            a word: i + 256 * j)
+#   at + 80  shadow boxes, 10 words each: x, y, z, hx, hy, hz, cos, sin (1024ths), round (as in Box),
 #            material kind (4: foliage, whose shadow lets light through in flecks), at most 240
 #   then     face records, 40 words each, at most 1400: 0 parameters at, 1 kind, 2 material,
 #            3 tone, 4..6 r, g, b, 7 face light (ambient), 8 walls, 9..16 hatching directions, 17 su, 18 sv,
@@ -588,8 +600,9 @@ wrs(wa:I, vals:Seq[I]) = fold(0, 0..len(vals) - 1, (a, i) -> native_store(wa + i
 # Boxes that cast shadows: hatched ones up to 10 m across. Small ones (under 3 m) shade everything;
 # big ones (walls, trunks) only cast the sun's shadows outdoors.
 # What the sun's shadow map holds: the casters, and far scenery too (which casts but takes none).
-map_caster(b:Box, mats:Seq[Mat]) = caster(b, mats) or (mats[b.mat as N].kind == 5 and b.hx <= 5000 and b.hy <= 8000 and b.hz <= 5000)
-caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4 or mats[b.mat as N].kind == 7) and tilt(b) == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
+# (the sun's map draws any box however it is turned, so a leaning or rolled one casts there too)
+map_caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4 or mats[b.mat as N].kind == 7) and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000 or (mats[b.mat as N].kind == 5 and b.hx <= 5000 and b.hy <= 8000 and b.hz <= 5000)
+caster(b:Box, mats:Seq[Mat]) = (mats[b.mat as N].kind == 0 or mats[b.mat as N].kind == 4 or mats[b.mat as N].kind == 7) and lean(b) == 0 and b.hx <= 5000 and b.hy <= 5000 and b.hz <= 5000
 small(b:Box) = b.hx < 1500 and b.hy < 1500 and b.hz < 1500
 # How far (mm) the sun's shadows reach: the sun's direction (1024ths) times this over 1024.
 sun_reach() = 10
@@ -643,7 +656,7 @@ export gpu_scene(w:I, h:I, tb:I, sa:I, cam:Cam, boxes:Seq[Box], mats:Seq[Mat], l
   mcs = mfresh ? true -> [b | b <- boxes, map_caster(b, mats)] | false -> [];
   mpart = mfresh ? true -> (native_load(mk_at) > 0 ? true -> map_update(m0, mcs, mats, light) | false -> false) | false -> false;
   smap = mfresh ? true -> (sm = mpart ? true -> 0 | false -> (whole = sun_map(m0, mcs, mats, light); map_keep(m0, mcs, mats)); native_store(mk_at, mkey + 1)) | false -> 0;
-  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or tilt(b) > 0], mats, mfresh);
+  mstamp = move_stamp(m0, [b | b <- movers, map_caster(b, mats) or lean(b) > 0], mats, mfresh);
   nst = len(boxes); allb = boxes ++ movers;
   gw = w * 2 + 64; gh = h * 2 + 64;
   cam_in = cam.x > room[0] and cam.x < room[1] and cam.y > room[2] and cam.y < room[3] and cam.z > room[4] and cam.z < room[5];
@@ -1125,7 +1138,7 @@ export snow_caps(boxes:Seq[Box], mats:Seq[Mat], dp:I, mt:I, roof:Seq[I]) : Seq[B
 holds_snow(b:Box, kind:I, roof:Seq[I]) =
   top = b.y + b.hy;
   under = b.x > roof[0] and b.x < roof[1] and b.z > roof[2] and b.z < roof[3] and top < roof[4];
-  (kind == 0 or kind == 4 or kind == 5) and tilt(b) == 0 and not under and b.hx <= 5000 and b.hz <= 5000 and shape(b) // 16 < 64
+  (kind == 0 or kind == 4 or kind == 5) and lean(b) == 0 and not under and b.hx <= 5000 and b.hz <= 5000 and shape(b) // 16 < 64
 snow_on(b:Box, dp:I, mt:I) : Seq[Box] =
   sh = shape(b); tp = sh // 16;
   # a level top: a slab a little wider than the top; a standing round: its own shape, narrowed as
@@ -1609,8 +1622,8 @@ glayer(tt:I, pa:I, k:I, dx:I, dy:I, dz:I, hl:I, hd:I, da:I, t:I, rain:I, snow:I,
   hx = h // 256 % (cw - 40) + 20;
   # rain: a streak 24 cm long leaning with the wind, about a pixel and a half wide
   wdt = d * 3 // (cf * 2) + 1;
-  lean = fy * wind // 900;
-  streak = fy < 360 + 60 * k and gabs(fx - hx - lean) <= wdt;
+  slant = fy * wind // 900;
+  streak = fy < 360 + 60 * k and gabs(fx - hx - slant) <= wdt;
   rink = 130 - 16 * k;
   # snow: a flake that sways as it falls
   tw = (t // 9 + h // 8) % 512; wob = (gabs(tw - 256) - 128) * 30 // 128;

@@ -1,7 +1,8 @@
-gfx => axiom.game.render#82d3273af622cc60 @AppState >AppState >Frame
+gfx => axiom.game.render#28428eb23b21db9e @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
+ph => axiom.game.physics#adb7f222d17af374
 cabin => procrastinate.cabin#3f743d6e4c893f29
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
@@ -183,6 +184,7 @@ at_block() =
       a = spend(2); c = put(65, st(64)); d = put(64, 0); g = start(3, 0); native_set(6, 1)))) | false -> (
     st(65) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (
       a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2);
+      h = throw_pieces(st(65));
       g = start(4, st(65) + 16 * (st(65) == 1 ? true -> st(66) | false -> st(67))); d = put(65, 0); say(11)))
     | false -> say(12))
 take_half() =
@@ -228,8 +230,8 @@ spots_now() =
   [(b = cabin.sack(); {what: 16, x: b.x, y: b.y, z: b.z, r: 280})] ++
   (st(90) > 0 ? true -> [{what: 18, x: 0 - 1600, y: 200, z: 0 - 1400, r: 700}] | false -> []) ++
   [{what: 17, x: p.x, y: 260, z: p.z, r: 330} | i <- 0..cabin.plots() - 1, p <- [cabin.plot(i)]] ++
-  (st(66) > 0 ? true -> [(b = cabin.halves_spot(); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
-  (st(67) > 0 ? true -> [(b = cabin.quarters_spot(); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
+  (st(66) > 0 ? true -> [(b = pile_spot(1); {what: 13, x: b.x, y: b.y, z: b.z, r: 600})] | false -> []) ++
+  (st(67) > 0 ? true -> [(b = pile_spot(2); {what: 14, x: b.x, y: b.y, z: b.z, r: 600})] | false -> [])
 tree_at(x:I, z:I) = fold(0, 0..len(cabin.trees()) - 1, (a, k) -> (t = cabin.trees()[k as N]; t.x == x and t.z == z ? true -> k | false -> a))
 book_at(x:I, z:I) = fold(0, 0..2, (a, i) -> (b = cabin.book_start(book_place(i)); book_loc(i) == 0 and b.x == x and b.z == z ? true -> i | false -> a))
 aim_g(px:I, pz:I, yaw:I, pitch:I) =
@@ -390,14 +392,102 @@ woodlot() =
   ts = cabin.trees();
   [b | k <- 0..len(ts) - 1, t <- [ts[k as N]], b <- (felled(k) ? true -> [cabin.stump(t)] | false -> cabin.tree(t))] ++
   (st(65) > 0 and not moving(3) ? true -> [cabin.on_block(st(65))] | false -> []) ++
-  [cabin.half_at(k) | k <- 0..m.imin(st(66) - flying(1), 8) - 1] ++ [cabin.quarter_at(k) | k <- 0..m.imin(st(67) - flying(2), 16) - 1]
+  [piece_at(1, k) | k <- 0..m.imin(st(66) - flying(1), 8) - 1] ++ [piece_at(2, k) | k <- 0..m.imin(st(67) - flying(2), 16) - 1]
+# ------------------------------------------------------------------------------ split pieces
+# A split throws its two pieces off the block, and the physics module (axiom.game.physics) works
+# out how they fly, tumble and come to rest: on the ground, against the block, on the pieces that
+# lie there already. Words: 359 how long the last split's flight lasts (ms); 360.. where each
+# half lies (2 words each, the first 8), 376.. each quarter (the first 16); 408.. and 460.. the two
+# flying pieces every 60 ms of their flight (26 poses each). A pose is two words: the place
+# (x + 50000) + 100000 * (z + 50000) + 10^10 * (y + 50000) in mm, and the turn yaw + 4096 * tilt +
+# 16777216 * roll. A word 0 is no pose (the old tidy rows of half_at and quarter_at then).
+pose_a(x:I, y:I, z:I) = (x + 50000) + 100000 * (z + 50000) + 10000000000 * (y + 50000)
+# The piece (1 a half, 2 a quarter) in a pose.
+piece_box(pc:I, wa:I, wb:I) =
+  {x: wa % 100000 - 50000, y: wa // 10000000000 - 50000, z: wa // 100000 % 100000 - 50000, hx: 200, hy: 170, hz: 170, yaw: wb % 4096,
+   mat: 16, ink: pc == 1 ? true -> 8 | false -> 6, round: (pc == 1 ? true -> 10 | false -> 11) + 2048 * (wb // 4096 % 4096) + 8388608 * (wb // 16777216 % 4096)}
+rest_word(pc:I, k:I) = (pc == 1 ? true -> 360 | false -> 376) + 2 * k
+piece_at(pc:I, k:I) =
+  w = rest_word(pc, k);
+  st(w) == 0 ? true -> (pc == 1 ? true -> cabin.half_at(k) | false -> cabin.quarter_at(k)) | false -> piece_box(pc, st(w), st(w + 1))
+# The piece's centre of mass from its box's centre (its axis), in its own frame (1/100 mm), and
+# its hull: three cross sections (both ends and the middle) of its curved side and flat faces.
+com(pc:I) = pc == 1 ? true -> [0, 7200, 0] | false -> [0, 7200, 7200]
+hull(pc:I) =
+  o = com(pc);
+  sec = pc == 1 ? true -> [[17000 * m.sin(256 * i) // 16384, 17000 * m.cos(256 * i) // 16384] | i <- 0..8]
+        | false -> [[0, 0]] ++ [[17000 * m.sin(256 * i) // 16384, 17000 * m.cos(256 * i) // 16384] | i <- 0..4];
+  # (the middle section only at the corners of the flat faces and the top: its edges' middles)
+  mid = [s | j <- 0..len(sec) - 1, s <- [sec[j as N]], j % 2 == 0 and (pc == 2 or j % 4 == 0)];
+  [[x, s[0] - o[1], s[1] - o[2]] | x <- [0 - 20000, 20000], s <- sec] ++ [[0, s[0] - o[1], s[1] - o[2]] | s <- mid]
+shape(pc:I) = (o = com(pc); [pc + 1, 0, 0 - o[1], 0 - o[2], 20000, 17000, 17000])
+inertia(pc:I) = pc == 1 ? true -> ph.box_inertia(20000, 8500, 17000) | false -> ph.box_inertia(20000, 8500, 8500)
+# What a thrown piece meets: the chopping block, and every piece already lying there (as the box
+# of its wood: a half's is 40 x 17 x 34 cm, a quarter's 40 x 17 x 17).
+block_solid() = (b = cabin.block(); ph.solid([b.x * 100, b.y * 50, b.z * 100], axes1024(ph.turn_of(300, 0, 0)), [26000, b.y * 50, 26000], 1))
+axes1024(q:Seq[I]) = [v // 1024 | v <- q]
+piece_solid(pc:I, b) =
+  q = ph.turn_of(b.yaw, b.round // 2048 % 4096, b.round // 8388608 % 4096);
+  up = pc == 1 ? true -> [q[3] * 85 // 1048576, q[4] * 85 // 1048576, q[5] * 85 // 1048576]
+       | false -> [(q[3] + q[6]) * 85 // 1048576, (q[4] + q[7]) * 85 // 1048576, (q[5] + q[8]) * 85 // 1048576];
+  ph.solid([(b.x + up[0]) * 100, (b.y + up[1]) * 100, (b.z + up[2]) * 100], axes1024(q), [20000, 8500, pc == 1 ? true -> 17000 | false -> 8500], 0)
+lying_solids(nh:I, nq:I) = [block_solid()] ++ [piece_solid(1, piece_at(1, k)) | k <- 0..m.imin(nh, 8) - 1] ++ [piece_solid(2, piece_at(2, k)) | k <- 0..m.imin(nq, 16) - 1]
+# A piece's pose from a body: its box's centre is the centre of mass less com, turned.
+body_pose(pc:I, b) =
+  o = com(pc);
+  c = [b.p[k as N] - (b.q[k as N] * o[0] + b.q[(3 + k) as N] * o[1] + b.q[(6 + k) as N] * o[2]) // 1048576 | k <- 0..2];
+  an = ph.angles_of(b.q);
+  [pose_a(c[0] // 100, c[1] // 100, c[2] // 100), an[0] + 4096 * an[1] + 16777216 * an[2]]
+# Piece i (0 or 1) of a split of what was on the block (1 a round, 2 a half), standing where it
+# was, thrown outwards (1.1 m/s, 0.45 m/s up) and tipping outwards (5 radians a second).
+thrown(pc:I, i:I, a0:I) =
+  yaw = pc == 1 ? true -> a0 - 1024 + 2048 * i | false -> 300;
+  q = ph.turn_of(yaw, 1024, pc == 1 ? true -> 0 | false -> 1024 * i);
+  o = com(pc);
+  out = [q[(3 + k) as N] * o[1] // 1048576 + q[(6 + k) as N] * o[2] // 1048576 | k <- 0..2];
+  ol = m.imax(1, m.sqrt_floor(out[0] * out[0] + out[2] * out[2]));
+  u = [out[0] * 1024 // ol, 0, out[2] * 1024 // ol];
+  b = cabin.on_block(1);
+  ph.body([b.x * 100 + out[0], b.y * 100 + out[1], b.z * 100 + out[2]], [u[0] * 110000 // 1024, 45000, u[2] * 110000 // 1024], q,
+          [u[2] * 5000000 // 1024, 0, 0 - u[0] * 5000000 // 1024], inertia(pc), shape(pc))
+# Throws both pieces of a split (the counts already hold them) and keeps where they fly and rest.
+throw_pieces(pc:I) =
+  n = pc == 1 ? true -> st(66) | false -> st(67);
+  cap = pc == 1 ? true -> 8 | false -> 16;
+  a0 = (300 + 1187 * n) % 4096;
+  ts = fold(0, 0..1, (mx, i) -> (
+    k = n - 2 + i;
+    nh = pc == 1 ? true -> k | false -> st(66); nq = pc == 1 ? true -> st(67) | false -> k;
+    fs = ph.run(thrown(pc, i, a0), hull(pc), lying_solids(nh, nq), 450, 15);
+    fin = fs[(len(fs) - 1) as N];
+    rp = body_pose(pc, fin);
+    fw0 = (i == 0 ? true -> 408 | false -> 460);
+    sv = fold(0, 0..25, (z, f) -> (pp = body_pose(pc, fs[(m.imin(f, len(fs) - 1)) as N]); a = put(fw0 + 2 * f, pp[0]); put(fw0 + 2 * f + 1, pp[1])));
+    k < cap ? true -> (a = put(rest_word(pc, k), rp[0]); b = put(rest_word(pc, k) + 1, rp[1]); m.imax(mx, m.imin(len(fs) - 2, 25) * 60))
+    | false -> m.imax(mx, m.imin(len(fs) - 2, 25) * 60)));
+  put(359, ts)
+# A flying piece (i 0 or 1) t ms into its flight: between the two poses either side, its turn
+# blended as a matrix (so a piece passing upright does not spin round to get to its next pose).
+flight(pc:I, i:I, t:I) =
+  fw0 = (i == 0 ? true -> 408 | false -> 460);
+  f = m.clamp(t // 60, 0, 24); fr = m.clamp(t - 60 * f, 0, 60);
+  a = piece_box(pc, st(fw0 + 2 * f), st(fw0 + 2 * f + 1)); b = piece_box(pc, st(fw0 + 2 * f + 2), st(fw0 + 2 * f + 3));
+  qa = ph.turn_of(a.yaw, a.round // 2048 % 4096, a.round // 8388608 % 4096); qb = ph.turn_of(b.yaw, b.round // 2048 % 4096, b.round // 8388608 % 4096);
+  an = ph.angles_of([qa[k as N] + (qb[k as N] - qa[k as N]) * fr // 60 | k <- 0..8]);
+  {x: a.x + (b.x - a.x) * fr // 60, y: a.y + (b.y - a.y) * fr // 60, z: a.z + (b.z - a.z) * fr // 60, hx: a.hx, hy: a.hy, hz: a.hz, yaw: an[0],
+   mat: a.mat, ink: a.ink, round: a.round % 2048 + 2048 * an[1] + 8388608 * an[2]}
+# Where to take the next half or quarter from: the last one that came to rest.
+pile_spot(pc:I) =
+  n = m.imin(pc == 1 ? true -> st(66) | false -> st(67), pc == 1 ? true -> 8 | false -> 16);
+  w = rest_word(pc, n - 1);
+  n < 1 or st(w) == 0 ? true -> (pc == 1 ? true -> cabin.halves_spot() | false -> cabin.quarters_spot()) | false -> (b = piece_box(pc, st(w), st(w + 1)); {x: b.x, y: b.y + 100, z: b.z})
 # ------------------------------------------------------------------------------ animation
 # Things do not jump to where an action leaves them: they move there. The action sets the end
 # state at once (as before); for a moment after it, the things it moved are drawn on their way,
 # as moving boxes (the renderer draws their shadows into the sun's map on top of the still ones).
 now_ms() = native_us() // 1000
 start(kind:I, detail:I) = (a = put(68, kind); b = put(69, now_ms()); put(70, detail))
-lasts(kind:I) = kind ? 1 -> 2300 | 2 -> 700 | 3 -> 450 | _ -> 750
+lasts(kind:I) = kind ? 1 -> 2300 | 2 -> 700 | 3 -> 450 | 4 -> m.imax(300, st(359)) | _ -> 750
 # How far along the animation is (0..1024), and whether this one is on its way.
 anim_at() = m.clamp((now_ms() - st(69)) * 1024 // lasts(st(68)), 0, 1024)
 moving(kind:I) = st(68) == kind and now_ms() - st(69) < lasts(kind)
@@ -549,13 +639,7 @@ movers(x:I, z:I, yaw:I) =
   (st(65) > 0 and moving(3) ? true -> (e = cabin.on_block(st(65)); hp = held_box(x, z, yaw, st(65)); q = smooth(p);
      [{x: mix(hp.x, e.x, q), y: mix(hp.y, e.y, q) + hop(250, q), z: mix(hp.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(hp.yaw, e.yaw, q), mat: e.mat, ink: e.ink, round: e.round}])
    | false -> []) ++
-  (flying(st(70) % 16) > 0 ? true -> (
-     pc = st(70) % 16; n = st(70) // 16; o = cabin.on_block(pc); q = smooth(p);
-     [(e = pc == 1 ? true -> cabin.half_at(k) | false -> cabin.quarter_at(k);
-       y0 = pc == 1 ? true -> o.yaw + 2048 * (k - n + 2) | false -> o.yaw + 1024 * (n - 1 - k);
-       {x: mix(o.x, e.x, q), y: mix(o.y, e.y, q) + hop(450, q), z: mix(o.z, e.z, q), hx: e.hx, hy: e.hy, hz: e.hz, yaw: mix(y0, e.yaw, q),
-        mat: e.mat, ink: e.ink, round: e.round + 2048 * ((3072 + 1024 * q // 1024) % 4096)})
-      | k <- n - 2..n - 1]) | false -> [])
+  (flying(st(70) % 16) > 0 ? true -> (t = now_ms() - st(69); [flight(st(70) % 16, i, t) | i <- 0..1]) | false -> [])
 # In winter a thick layer of snow lies on everything that faces up under the open sky (the render
 # module finds those faces: tops of boxes, of standing round things, the crown of lying ones).
 # The pond's water: full in spring, low in summer (the mud shows), between in fall; frozen in winter.
@@ -749,6 +833,7 @@ bench_base(day:I, k:I) =
 # times with room for noise, so a change that makes something slower fails here; the first frame
 # after an action that moves a box is still far over a phone's frame (all shadow lists are found
 # again), see docs/GAME_ENGINE.md "Performance tests".
+# (Splitting a round also works out both pieces' flight and rest by physics, about 30 ms more.)
 case_name(c:I) : Text =
   c ? 1 -> "method: cabin room boxes" | 2 -> "method: outside boxes" | 3 -> "method: whole scene, spring" | 4 -> "method: whole scene, winter snow" |
       5 -> "method: materials of the season" | 6 -> "method: light and sun" | 7 -> "method: aim (what is in front)" | 8 -> "method: movers" |
@@ -766,7 +851,7 @@ case_name(c:I) : Text =
       51 -> "action: take a half" | _ -> "action: take quarters"
 case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
 case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
-  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> 150000))))
+  c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> (c == 50 ? true -> 200000 | false -> 150000)))))
 method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
 # Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
 case_view(c:I) = c ? 3 -> 1 | 4 -> 1 | 8 -> 2 | 22 -> 1 | 23 -> 2 | 24 -> 3 | 25 -> 5 | 26 -> 1 | 27 -> 1 | 28 -> 2 | 29 -> 2 | 30 -> 4 | 39 -> 6 |

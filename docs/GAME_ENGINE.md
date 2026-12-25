@@ -30,6 +30,8 @@ the door and books that could start in the same place).
   scene of boxes into the frame: a w×h view whose pixels are sc×sc screen blocks, rows ty..ty+th-1
   only (a band), with the hatching drawn for focal length fk so strokes keep their size on screen at
   any resolution. `make_tables(tb)` fills its tables once. Millimetres throughout.
+- **`axiom.game.physics`**: rigid bodies in whole numbers: `body`, `solid`, `step`, `run`, `turn_of`,
+  `angles_of` (see "Weather, night, reflections and physics").
 - **`axiom.game.text`**: `draw(text, x, y, scale, colour, seed, fw, fh)` letters text pixel by pixel on a
   slightly wandering baseline (handwriting); `width(text, scale)`.
 - **`axiom.game.audio`**: `ambience(n, at, mem, wind, fire, rain)` writes n samples at 24 kHz.
@@ -314,8 +316,8 @@ falls, the split pieces fly off the block.
     bounce where it lands on its branches (`fall_angle`, `leant`).
   - The trunk falls apart into rounds that drop.
   - The piece in your arms swings onto the block.
-  - A split round's two halves (or a half's two quarters) start as the piece and fly to where
-    they land, turning over in the air.
+  - A split round's two halves (or a half's two quarters) are thrown off the block and fly,
+    tumble and come to rest by physics (see "Weather, night, reflections and physics").
 - **Cost.** In node, about 2 ms more per frame while something moves; nothing while it lies still.
 - **Contact, so nothing floats.** (Perry: "the tree should not float, check collisions
   accurately".) `axiom.game.render` has an exact contact test for shapes: `touch(a, b)` (bounds
@@ -521,6 +523,53 @@ and a debug switch that shows everything in colour.
 Checked: gpu-check equal (CPU against the card) indoors with the window shaft, at the pond with a
 clock, at the burning stove, in the colour view and the default view; the 30 checks and the 52
 performance cases pass.
+
+## Weather, night, reflections and physics (12-21)
+
+Perry's list of what the engine still lacked for the game, after the save/load work (PR 243).
+
+- **Weather in the air.** The day's weather card gives rain, snowfall, wind and fog (scene words
+  60..62 and 64). The pixel draws them over the lit colour (`gair`, `gweather`): rain as slanted
+  strokes and snow as flakes in five rings of distance (1.3 to 10 m), each ring a grid of cells in
+  the view with one streak or flake per cell that falls with the clock, so it costs a few lookups
+  and no particles. Wind bends the rain and sways the strokes of the tree crowns and bare twigs
+  (`gsway`); fog fades towards paper with distance; rain draws rings on the pond (`gring`).
+  Weather makes the scene "animated" (bit 24), so the card draws it again about 30 times a second.
+- **The sky** is one more face (material kind 11, far behind everything, emitted last): it carries
+  the weather, and at night the stars and the moon (`gnight`).
+- **Night.** The moon rises with a phase that follows the day and lights the clearing (its
+  direction replaces the sun's, at half strength), so moonlight has shadows from the same sun map.
+  Indoors an oil lamp stands on the table (action: light it or blow it out, 1 minute, state word
+  96); lit, it is a point light like the stove (`window_now` passes it as the second light), with
+  a flame of material kind 10.
+- **Reflections on water** (`gmirror`): a water pixel follows its mirrored sight line and tests it
+  against the sky (stars, moon), and against up to 28 nearby boxes that stand above the water
+  (picked by distance rings round the pond; scene words 65..79). The reflection is stronger at a
+  low angle (Fresnel) and wobbles with the ripples.
+- **Rigid-body physics** (`axiom.game.physics`). Perry: "a real rigid-body physics simulation"
+  instead of predicting where things end up. A body has a place (its centre of mass), speed, a turn
+  (rotation matrix, 2^20) and a spin, hull points in its own frame and a shape (box, half or
+  quarter cylinder). It meets the ground and still solids: boxes and standing cylinders. A step is
+  4 ms: gravity; every hull point inside something, and every corner or edge point of a solid
+  inside the body's shape, is a contact (direction out, depth); impulses stop closing contacts
+  (bouncing fast hits back a quarter), then friction takes out sliding; the deepest contact pushes
+  the body out; place and turn move on, the turn is made orthonormal again; spin dies down while
+  touching; a body calm for 12 steps rests. All whole numbers, so the same throw always lands the
+  same way and a replayed save finds every piece where it lay. `turn_of` and `angles_of` convert
+  between a matrix and the renderer's yaw, tilt and roll.
+- **Split pieces use it.** Splitting throws the two pieces off the block (outwards and tipping
+  over); the game runs both to rest against the block, the ground and the pieces already lying
+  there, and keeps where each rests (state words 360.., two words a piece) and its flight every
+  60 ms (408.., 460..; word 359 how long). The flight is drawn from those poses, its turn blended
+  as a matrix. Pieces lie where they fell, on each other too, and the next one to take is the last
+  that landed. About 30 ms in node, once, when splitting.
+- **Roll.** A box's `round` takes `+ 8388608 x roll` after its tilt: a turn about its own (leant)
+  x axis. With yaw, tilt and roll any turn can be drawn. Leaning boxes now cast into the sun's map
+  (it draws any turned box), so resting pieces have shadows.
+
+Checked: the physics tests (16: drops, a tumble onto a face, a throw that gains no energy, resting
+on a box and on a stump, angles back and forth, the same result twice); gpu-check equal with rain,
+snow, at the pond (reflections), at night with the lamp and the stars, and at the split pieces.
 
 ## Performance tests
 

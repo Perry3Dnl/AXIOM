@@ -1,0 +1,49 @@
+t => axiom.test#fffa9012b3381fdb >Out
+ph => axiom.game.physics#adb7f222d17af374
+# The rigid bodies of the game engine, checked: things fall, land, tumble over and come to rest
+# the way solid things do, and the turns they rest in read back as the renderer's angles.
+
+# A crate 40 x 20 x 30 cm (half sizes in 1/100 mm): its corners and edge middles.
+crate() = ph.box_hull(20000, 10000, 15000)
+upright() = ph.turn_of(0, 0, 0)
+drop(y:I, q:Seq[I], w:Seq[I]) = ph.body([0, y, 0], [0, 0, 0], q, w, ph.box_inertia(20000, 10000, 15000), shape())
+shape() = [0, 0, 0, 0, 20000, 10000, 15000]
+last(bs) = bs[(len(bs) - 1) as N]
+final(b) = last(ph.run(b, crate(), [], 1500, 1000))
+# The lowest corner of a body (1/100 mm).
+lowest(b) = fold(999999999, crate(), (lo, c) -> (
+  r = [(b.q[0] * c[0] + b.q[3] * c[1] + b.q[6] * c[2]) // ph.unit(), (b.q[1] * c[0] + b.q[4] * c[1] + b.q[7] * c[2]) // ph.unit(), (b.q[2] * c[0] + b.q[5] * c[1] + b.q[8] * c[2]) // ph.unit()];
+  lo < b.p[1] + r[1] ? true -> lo | false -> b.p[1] + r[1]))
+near(a:I, b:I, d:I) = a - b <= d and b - a <= d
+# How far a turn is from flat on one of its faces: the largest of the up parts of its axes, in 2^20ths.
+up_most(q:Seq[I]) = fold(0, [q[1], q[4], q[7]], (a, u) -> (v = u < 0 ? true -> 0 - u | false -> u; v > a ? true -> v | false -> a))
+# A block 60 cm wide, 40 cm high under the drop, as a still solid.
+table() = ph.solid([0, 20000, 0], [1024, 0, 0, 0, 1024, 0, 0, 0, 1024], [30000, 20000, 30000], 0)
+stump() = ph.solid([0, 20000, 0], [1024, 0, 0, 0, 1024, 0, 0, 0, 1024], [26000, 20000, 26000], 1)
+same_turn(a:Seq[I], b:Seq[I]) = len([k | k <- 0..8, not near(a[k as N], b[k as N], 4000)]) == 0
+spun(a:Seq[I]) = ph.turn_of(a[0], a[1], a[2])
+
+main =
+  flat = final(drop(100000, upright(), [0, 0, 0]));
+  tipped = final(drop(60000, ph.turn_of(300, 380, 120), [0, 0, 0]));
+  thrown = ph.run(ph.body([0, 40000, 0], [150000, 50000, 0], upright(), [0, 0, 4000000], ph.box_inertia(20000, 10000, 15000), shape()), crate(), [], 1500, 1);
+  on_stump = last(ph.run(drop(90000, upright(), [0, 0, 0]), crate(), [stump()], 1500, 1000));
+  peak = fold(0, thrown, (a, b) -> b.p[1] > a ? true -> b.p[1] | false -> a);
+  r1 = t.report("game physics", [
+    t.is_true("a crate dropped flat comes to rest", ph.at_rest(flat)),
+    t.is_true("it rests on the ground, not in it or above it (within 1 mm)", near(lowest(flat), 0, 100)),
+    t.is_true("and lies flat, as it fell", up_most(flat.q) > ph.unit() - 2000),
+    t.is_true("a crate dropped on a corner tumbles and comes to rest", ph.at_rest(tipped)),
+    t.is_true("on one of its faces, not on an edge or a corner", up_most(tipped.q) > ph.unit() - 4000),
+    t.is_true("touching the ground", near(lowest(tipped), 0, 150)),
+    t.is_true("a thrown crate rises no higher than its throw allows (no energy from nowhere)", peak < 40000 + 50000 * 50000 // (2 * ph.gravity()) + 2000),
+    t.is_true("it lands and stops", ph.at_rest(last(thrown))),
+    t.is_true("and has moved along the way it was thrown", last(thrown).p[0] > 20000),
+    t.is_true("a crate dropped on a block rests on top of it", near(lowest(last(ph.run(drop(90000, upright(), [0, 0, 0]), crate(), [table()], 1500, 1000))), 40000, 150)),
+    t.is_true("and on a stump (a standing cylinder)", near(lowest(on_stump), 40000, 150)),
+    t.is_true("without wandering off its place (within 2 cm)", near(on_stump.p[0], 0, 2000) and near(on_stump.p[2], 0, 2000) and near(flat.p[0], 0, 2000) and near(flat.p[2], 0, 2000)),
+    t.is_true("a turn reads back as its angles", same_turn(spun(ph.angles_of(ph.turn_of(700, 300, 2900))), ph.turn_of(700, 300, 2900))),
+    t.is_true("also tipped past the side", same_turn(spun(ph.angles_of(ph.turn_of(3100, 3500, 900))), ph.turn_of(3100, 3500, 900))),
+    t.is_true("and standing straight up", same_turn(spun(ph.angles_of(ph.turn_of(1300, 1024, 400))), ph.turn_of(1300, 1024, 400))),
+    t.is_true("the same throw rests in the same place, to the last digit", final(drop(60000, ph.turn_of(300, 380, 120), [0, 0, 0])).p == tipped.p)]);
+  r1

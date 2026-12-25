@@ -1,0 +1,225 @@
+m => axiom.game.math#1abfcf65c1344e79
+# axiom.game.physics: rigid bodies for the EXONOMS game engine, in whole numbers.
+#
+# A body is a solid thing that flies, tumbles, bounces and comes to rest: a split piece of wood
+# thrown off the chopping block. It has a place (its centre of mass), a speed, a turn (a rotation
+# matrix) and a spin, and a set of hull points (its corners and the points of its curved side, in
+# its own frame). The world it meets is the ground (y = 0) and still solids: boxes and standing
+# cylinders that do not move (the chopping block, pieces that came to rest before).
+#
+# Units: lengths in 1/100 mm, speeds in 1/100 mm per second, the turn as three unit axes scaled by
+# 2^20 (q[0..2] the body's own x axis in the world, q[3..5] its y, q[6..8] its z), spin in
+# microradians per second about the world axes. Every body has the same mass (1); its moments of
+# inertia per unit mass (ii, in (1/100 mm)^2, about its own axes) give its shape's resistance to
+# turning. A step is 4 ms:
+#   1. gravity adds to the speed;
+#   2. every hull point inside the ground or a solid is a contact, with the direction out (the
+#      nearest face) and its depth;
+#   3. contacts are resolved by impulses, three rounds over all of them: a contact closing in gets
+#      the impulse that stops it (and bounces it back a quarter when it hits fast); then two rounds
+#      of friction take out sliding, each contact up to half of the impulse it carried;
+#   4. the deepest contact pushes the body out of what it sank into;
+#   5. place and turn move on by speed and spin; the turn is made orthonormal again;
+#   6. spin dies down a little in the air and more while touching (rolling friction); a body that
+#      has hardly moved for 12 steps while touching something is at rest and stays so.
+# Everything is exact integer arithmetic: the same throw gives the same tumble everywhere, so a
+# saved game that replays its actions finds every piece where it lay.
+Body = {p:Seq[I], v:Seq[I], q:Seq[I], w:Seq[I], ii:Seq[I], hb:Seq[I], calm:I}
+Solid = {c:Seq[I], ax:Seq[I], h:Seq[I], kind:I, r:I, fp:Seq[Seq[I]]}
+Push = {n:Seq[I], d:I}
+Hit = {r:Seq[I], n:Seq[I], d:I}
+none() : Seq[Push] = []
+export unit() : I = 1048576
+export step_ms() : I = 4
+# Gravity, 9.81 m/s^2 in 1/100 mm per second squared; what it adds to a speed in one step.
+export gravity() : I = 981000
+fall_step() = gravity() * step_ms() // 1000
+# Steps a body must stay calm, and how slow is calm.
+calm_steps() = 12
+# Friction against sliding (1024ths of the normal impulse), bounce of a fast hit (1024ths), and
+# the closing speed above which a hit bounces.
+friction() = 512
+bounce() = 256
+bounce_from() = 60000
+# Depth a contact may keep without being pushed out (it keeps resting contacts touching).
+slop() = 40
+
+add3(a:Seq[I], b:Seq[I]) = [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+sub3(a:Seq[I], b:Seq[I]) = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+mul3(a:Seq[I], k:I, d:I) = [a[0] * k // d, a[1] * k // d, a[2] * k // d]
+dot3(a:Seq[I], b:Seq[I]) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+crs3(a:Seq[I], b:Seq[I]) = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+len3(a:Seq[I]) = m.sqrt_floor(dot3(a, a))
+col(q:Seq[I], k:I) = [q[(3 * k) as N], q[(3 * k + 1) as N], q[(3 * k + 2) as N]]
+# A vector from the body's frame to the world's, and back.
+to_world(q:Seq[I], a:Seq[I]) = [(q[0] * a[0] + q[3] * a[1] + q[6] * a[2]) // unit(), (q[1] * a[0] + q[4] * a[1] + q[7] * a[2]) // unit(), (q[2] * a[0] + q[5] * a[1] + q[8] * a[2]) // unit()]
+to_body(q:Seq[I], a:Seq[I]) = [dot3(col(q, 0), a) // unit(), dot3(col(q, 1), a) // unit(), dot3(col(q, 2), a) // unit()]
+
+# A body at place p with speed v, turn q, spin w and moments ii, and its shape hb for the corners
+# and edges of solids it meets: [kind, centre (3, from the centre of mass, in its own frame), half
+# sizes (3)]; kind 0 a box, 2 a half cylinder lying along its own x (the half towards its y; half
+# sizes: length, radius, radius), 3 a quarter one (towards its y and z).
+export body(p:Seq[I], v:Seq[I], q:Seq[I], w:Seq[I], ii:Seq[I], hb:Seq[I]) : Body = {p: p, v: v, q: q, w: w, ii: ii, hb: hb, calm: 0}
+# The moments of inertia per unit mass of a solid box with these half sizes.
+export box_inertia(hx:I, hy:I, hz:I) : Seq[I] = [m.imax(1, (hy * hy + hz * hz) // 3), m.imax(1, (hx * hx + hz * hz) // 3), m.imax(1, (hx * hx + hy * hy) // 3)]
+# A still solid: a box (kind 0) or a cylinder standing along its own y (kind 1, radius h[0]),
+# centred at c, with axes ax (x, y, z, each 3 numbers scaled by 1024) and half sizes h.
+# (It keeps how far it reaches from its centre, and its corner and edge points.)
+export solid(c:Seq[I], ax:Seq[I], h:Seq[I], kind:I) : Solid !Oob !Div0 !Range = {c: c, ax: ax, h: h, kind: kind, r: len3(h), fp: features(c, ax, h, kind)}
+export at_rest(b:Body) : B = b.calm >= calm_steps()
+# The hull points of a box with these half sizes: its 8 corners and the middles of its 12 edges
+# (an edge resting across the rim of something holds there, not only at its ends).
+export box_hull(hx:I, hy:I, hz:I) : Seq[Seq[I]] = [[sx * hx, sy * hy, sz * hz] | sx <- 0 - 1..1, sy <- 0 - 1..1, sz <- 0 - 1..1, sx * sx + sy * sy + sz * sz >= 2]
+
+# ------------------------------------------------------------------------------ turns as angles
+# The turn of a renderer box: yaw about the vertical, then tilt leaning its y towards its own x,
+# then roll about its own (leant) x. Every turn is one of these. As a matrix (2^20):
+export turn_of(yaw:I, tilt:I, roll:I) : Seq[I] !Oob =
+  co = m.cos(yaw); si = m.sin(yaw); tc = m.cos(tilt); ts = m.sin(tilt); rc = m.cos(roll); rs = m.sin(roll);
+  x = [co * tc // 256, 0 - ts * 64, 0 - si * tc // 256];
+  y1 = [co * ts // 16384, tc, 0 - si * ts // 16384];
+  ez = [si, 0, co];
+  y = [(y1[k as N] * rc + ez[k as N] * rs) // 256 | k <- 0..2];
+  z = [(ez[k as N] * rc - y1[k as N] * rs) // 256 | k <- 0..2];
+  x ++ y ++ z
+# And back: [yaw, tilt, roll] (4096ths) of a turn. Tilt stays within a quarter turn either way;
+# a body standing straight up (no yaw to tell) gets its turn as yaw alone.
+export angles_of(q:Seq[I]) : Seq[I] !Oob !Div0 !Range =
+  x = col(q, 0); y = col(q, 1); z = col(q, 2);
+  tc = m.sqrt_floor(x[0] * x[0] + x[2] * x[2]);
+  tilt = m.angle_of(0 - x[1], tc);
+  tc > unit() // 64 ? true -> (
+    yaw = m.angle_of(0 - x[2], x[0]);
+    t0 = turn_of(yaw, tilt, 0);
+    roll = m.angle_of(dot3(y, col(t0, 2)) // unit(), dot3(y, col(t0, 1)) // unit());
+    [yaw, tilt, roll]) | false -> [m.angle_of(z[0], z[2]), tilt, 0]
+# A turn made orthonormal again (x kept in its direction, y made square to it, z from both).
+square(q:Seq[I]) =
+  x0 = col(q, 0); nx = m.imax(1, len3(x0)); x = mul3(x0, unit(), nx);
+  y0 = sub3(col(q, 1), mul3(x, dot3(x, col(q, 1)) // unit(), unit())); ny = m.imax(1, len3(y0)); y = mul3(y0, unit(), ny);
+  x ++ y ++ mul3(crs3(x, y), 1, unit())
+
+# ------------------------------------------------------------------------------ contacts
+# A point that sank into the top of a solid facing up goes out through the top while it is
+# within 2 cm of it, even if a side is nearer: a falling thing moves several mm a step, and one
+# landing near an edge must stay on top, not be pushed off sideways.
+lift(s:Solid, l:Seq[I]) = s.ax[4] > 900 and l[1] > 0 ? true -> 2000 | false -> 0
+# Whether world point pt is inside solid s: the way out and how deep.
+inside(pt:Seq[I], s:Solid) =
+  d = sub3(pt, s.c);
+  l = [dot3(d, col(s.ax, k)) // 1024 | k <- 0..2];
+  s.kind == 1 ? true -> (
+    rho = m.sqrt_floor(l[0] * l[0] + l[2] * l[2]);
+    dy = s.h[1] - m.iabs(l[1]); dr = s.h[0] - rho;
+    dy <= 0 or dr <= 0 ? true -> none() | false -> (
+      dy - lift(s, l) <= dr or rho == 0 ? true -> [{n: mul3(col(s.ax, 1), l[1] < 0 ? true -> 0 - 1 | false -> 1, 1), d: dy}]
+      | false -> [{n: [(l[0] * s.ax[k as N] + l[2] * s.ax[(6 + k) as N]) // rho | k <- 0..2], d: dr}]))
+  | false -> (
+    g = [s.h[k as N] - m.iabs(l[k as N]) | k <- 0..2];
+    g[0] <= 0 or g[1] <= 0 or g[2] <= 0 ? true -> none() | false -> (
+      g1 = g[1] - lift(s, l);
+      k = g1 <= g[0] and g1 <= g[2] ? true -> 1 | false -> (g[0] <= g[2] ? true -> 0 | false -> 2);
+      [{n: mul3(col(s.ax, k), l[k as N] < 0 ? true -> 0 - 1 | false -> 1, 1), d: g[k as N]}]))
+touches(pt:Seq[I], ss:Seq[Solid]) =
+  (pt[1] < 0 ? true -> [{n: [0, 1024, 0], d: 0 - pt[1]}] | false -> none()) ++ [c | s <- ss, c <- inside(pt, s)]
+# The corners and edges of a still solid, as points for the bodies' own shapes to meet: a box's
+# 8 corners and 12 edge middles, a cylinder's top and bottom rims (12 points each).
+features(c:Seq[I], ax:Seq[I], h:Seq[I], kind:I) =
+  kind == 1 ? true -> [[c[k as N] + (ax[k as N] * h[0] * m.cos(341 * i) // 16384 + ax[(3 + k) as N] * sy * h[1] + ax[(6 + k) as N] * h[0] * m.sin(341 * i) // 16384) // 1024 | k <- 0..2]
+                         | sy <- [0 - 1, 1], i <- 0..11]
+  | false -> [[c[k as N] + (ax[k as N] * sx * h[0] + ax[(3 + k) as N] * sy * h[1] + ax[(6 + k) as N] * sz * h[2]) // 1024 | k <- 0..2]
+              | sx <- 0 - 1..1, sy <- 0 - 1..1, sz <- 0 - 1..1, sx * sx + sy * sy + sz * sz >= 2]
+# Whether world point pt is inside the body's own shape: the way out of the body (in the world)
+# and how deep.
+in_shape(b:Body, pt:Seq[I]) =
+  sh = b.hb; off = [sh[1], sh[2], sh[3]]; h = [sh[4], sh[5], sh[6]];
+  d = sub3(pt, b.p);
+  rb = len3(off) + len3(h);
+  dot3(d, d) >= rb * rb ? true -> none() | false -> (
+    l = sub3(to_body(b.q, d), off);
+    sh[0] == 0 ? true -> (
+      g = [h[k as N] - m.iabs(l[k as N]) | k <- 0..2];
+      g[0] <= 0 or g[1] <= 0 or g[2] <= 0 ? true -> none() | false -> (
+        k = g[0] <= g[1] and g[0] <= g[2] ? true -> 0 | false -> (g[1] <= g[2] ? true -> 1 | false -> 2);
+        sg = l[k as N] < 0 ? true -> 0 - 1024 | false -> 1024;
+        [{n: to_world(b.q, [k == 0 ? true -> sg | false -> 0, k == 1 ? true -> sg | false -> 0, k == 2 ? true -> sg | false -> 0]), d: g[k as N]}]))
+    | false -> (
+      rho = m.sqrt_floor(l[1] * l[1] + l[2] * l[2]);
+      ge = h[0] - m.iabs(l[0]); gr = h[1] - rho; gy = l[1]; gz = sh[0] == 3 ? true -> l[2] | false -> 999999999;
+      ge <= 0 or gr <= 0 or gy <= 0 or gz <= 0 ? true -> none() | false -> (
+        best = fold({n: [l[0] < 0 ? true -> 0 - 1024 | false -> 1024, 0, 0], d: ge},
+                    [{n: [0, 0 - 1024, 0], d: gy}, {n: [0, 0, 0 - 1024], d: gz}, {n: [0, l[1] * 1024 // m.imax(1, rho), l[2] * 1024 // m.imax(1, rho)], d: gr}],
+                    (a, c) -> c.d < a.d ? true -> c | false -> a);
+        [{n: to_world(b.q, best.n), d: best.d}])))
+# Every hull point of the body that is inside something.
+hits(b:Body, pts:Seq[Seq[I]], ss:Seq[Solid], fs:Seq[Seq[I]]) =
+  [{r: r, n: c.n, d: c.d} | pl <- pts, r <- [to_world(b.q, pl)], c <- touches(add3(b.p, r), ss)] ++
+  [{r: sub3(pt, b.p), n: mul3(c.n, 0 - 1, 1), d: c.d} | pt <- fs, c <- in_shape(b, pt)]
+# The speed of the body's point at r (from its centre).
+vel_at(b:Body, r:Seq[I]) = add3(b.v, mul3(crs3(b.w, r), 1, 1000000))
+# How hard the body is to push at r along n (1024^2 for a push through the centre, more off it).
+stiff(b:Body, r:Seq[I], n:Seq[I]) =
+  a = to_body(b.q, crs3(r, n));
+  1048576 + a[0] * a[0] // b.ii[0] + a[1] * a[1] // b.ii[1] + a[2] * a[2] // b.ii[2]
+# An impulse j (1/100 mm per second, per unit mass) at r along n (1024ths).
+kick(b:Body, r:Seq[I], n:Seq[I], j:I) =
+  a = to_body(b.q, crs3(r, n));
+  dw = to_world(b.q, [a[k as N] * j * 1000 // b.ii[k as N] * 1000 // 1024 | k <- 0..2]);
+  {p: b.p, v: add3(b.v, mul3(n, j, 1024)), q: b.q, w: add3(b.w, dw), ii: b.ii, hb: b.hb, calm: b.calm}
+# One contact closing in: the impulse that stops it (bouncing a fast hit back a little), and the
+# body after it.
+push_n(b:Body, h:Hit) =
+  vn = dot3(vel_at(b, h.r), h.n) // 1024;
+  vn >= 0 ? true -> {b: b, j: 0} | false -> (
+    e = vn < 0 - bounce_from() ? true -> bounce() | false -> 0;
+    j = (0 - vn) * (1024 + e) // 1024 * 1048576 // stiff(b, h.r, h.n);
+    {b: kick(b, h.r, h.n, j), j: j})
+# One contact sliding: friction takes out its sliding, up to lim.
+rub(b:Body, h:Hit, lim:I) =
+  v1 = vel_at(b, h.r);
+  vt = sub3(v1, mul3(h.n, dot3(v1, h.n) // 1024, 1024));
+  s = len3(vt);
+  s < 1 or lim < 1 ? true -> b | false -> (
+    t = mul3(vt, 0 - 1024, s);
+    kick(b, h.r, t, m.imin(s * 1048576 // stiff(b, h.r, t), lim)))
+noints() : Seq[I] = []
+# A round over all contacts: each is stopped in turn; js adds up the impulse each one took.
+round_n(b:Body, js:Seq[I], hs:Seq[Hit]) =
+  r = fold({b: b, js: noints(), k: 0}, hs, (a, h) -> (pn = push_n(a.b, h); {b: pn.b, js: a.js ++ [js[a.k as N] + pn.j], k: a.k + 1}));
+  {b: r.b, js: r.js}
+# Then friction at each, up to its share of what it carried.
+round_t(b:Body, js:Seq[I], hs:Seq[Hit]) = (fold({b: b, k: 0}, hs, (a, h) -> {b: rub(a.b, h, js[a.k as N] * friction() // 1024), k: a.k + 1})).b
+
+# ------------------------------------------------------------------------------ stepping
+# One step of 4 ms in a world of still solids ss.
+export step(b:Body, pts:Seq[Seq[I]], ss:Seq[Solid]) : Body !Oob !Div0 !Range = step_in(b, pts, ss)
+nohits() : Seq[Hit] = []
+# Only what is within reach is looked at: the solids whose spheres meet the body's (and the ground
+# when it is low enough); a body in the air with nothing near has no contacts to find.
+reach(b:Body) = len3([b.hb[1], b.hb[2], b.hb[3]]) + len3([b.hb[4], b.hb[5], b.hb[6]]) + 3000
+step_in(b:Body, pts:Seq[Seq[I]], ss:Seq[Solid]) =
+  at_rest(b) ? true -> b | false -> (
+    b0 = {p: b.p, v: [b.v[0], b.v[1] - fall_step(), b.v[2]], q: b.q, w: b.w, ii: b.ii, hb: b.hb, calm: b.calm};
+    rb = reach(b);
+    nearby = [s | s <- ss, d <- [sub3(s.c, b.p)], dot3(d, d) < (rb + s.r) * (rb + s.r)];
+    hs = b.p[1] >= rb and len(nearby) == 0 ? true -> nohits() | false -> hits(b0, pts, nearby, [p | s <- nearby, p <- s.fp]);
+    s1 = fold({b: b0, js: [0 | h <- hs]}, 0..2, (s, i) -> round_n(s.b, s.js, hs));
+    b1 = fold(s1.b, 0..1, (bb, i) -> round_t(bb, s1.js, hs));
+    deep = fold({n: [0, 0, 0], d: 0}, hs, (a, h) -> h.d > a.d ? true -> {n: h.n, d: h.d} | false -> a);
+    out = mul3(deep.n, m.imax(0, deep.d - slop()), 1024);
+    dt = step_ms();
+    p = add3(add3(b1.p, out), mul3(b1.v, dt, 1000));
+    dq = crs3(b1.w, col(b1.q, 0)) ++ crs3(b1.w, col(b1.q, 1)) ++ crs3(b1.w, col(b1.q, 2));
+    q = square([b1.q[k as N] + dq[k as N] * dt // 1000000000 | k <- 0..8]);
+    touching = len(hs) > 0;
+    w = mul3(b1.w, touching ? true -> 1000 | false -> 1022, 1024);
+    calm = touching and len3(b1.v) < 3000 and len3(w) < 600000 ? true -> b.calm + 1 | false -> 0;
+    {p: p, v: b1.v, q: q, w: w, ii: b.ii, hb: b.hb, calm: calm})
+# Runs a body for up to n steps or until it rests: the body every `every` steps (the first is the
+# throw), and the body at the end last.
+export run(b:Body, pts:Seq[Seq[I]], ss:Seq[Solid], n:I, every:I) : Seq[Body] !Oob !Div0 !Range =
+  r = fold({b: b, fs: [b]}, 1..n, (s, i) -> (
+    at_rest(s.b) ? true -> s | false -> (
+      nb = step_in(s.b, pts, ss);
+      {b: nb, fs: i % every == 0 ? true -> s.fs ++ [nb] | false -> s.fs})));
+  r.fs ++ [r.b]
