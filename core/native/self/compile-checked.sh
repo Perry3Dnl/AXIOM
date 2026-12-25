@@ -20,5 +20,8 @@ if [ ! -x "$checker" ]; then
 fi
 run=""
 case "$(uname -m)" in aarch64|arm64) ;; *) run=qemu-aarch64 ;; esac
-$run "$checker" --cwd="$PWD" "$source_file"
-printf '%s\n%s\n' "$source_file" "$output_file" | "$compiler"
+# The checker also writes the JSON hints axs needs for enc(Json, …) / dec(Json[T], …) (axs.axc, section JSON).
+hints=$(mktemp)
+trap 'rm -f "$hints"' EXIT
+$run "$checker" --cwd="$PWD" --hints="$hints" "$source_file"
+printf '%s\n%s\n%s\n' "--hints=$hints" "$source_file" "$output_file" | "$compiler"

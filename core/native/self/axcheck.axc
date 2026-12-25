@@ -2427,6 +2427,48 @@ nojson(d:N, t:Ty) : Ty =
   need d >= 1 !Bound;
   isseq(t) and t != text() ? true -> nojson(d - 1, elem(t)) | false ->
   (isrec(t) ? true -> (bs = [f.t | f <- fields(t), not hasjson(64, f.t)]; len(bs) < 1 ? true -> t | false -> nojson(d - 1, bs[0])) | false -> t)
+# Hints for axs (--hints=FILE): the JSON descriptor of each enc(Json, …) / dec(Json[T], …) site of the
+# program's own source, which axs cannot work out itself (it has no domains). A site is keyed by the
+# number of such sites before it in the source; a hint is kept in g.warns behind a 0 byte (not printed).
+# The descriptors are axc.py's json_desc / json_read_desc: t Text, n integer, q Q, b B, c Ch, a Any,
+# [X] list, {name:X,...} record (fields sorted); for reading N, i I, u U8 instead of n, J any value as text.
+jsonsite(pc:Pc, j:N) : B =
+  j + 2 < len(pc.ts) and (tword(pc, j) == tb("enc") or tword(pc, j) == tb("dec")) and tword(pc, j + 1) == tb("(") and tword(pc, j + 2) == tb("Json")
+sitekey(pc:Pc, pos:N) : N = len([j | j <- 0..len(pc.ts) - 1, pc.ts[j].s < pos, pc.ts[j].s < pc.ulen, jsonsite(pc, j)])
+rootsites(pc:Pc) : N = sitekey(pc, pc.ulen)
+jdesc(d:N, t:Ty) : Seq[N] =
+  need d >= 1 !Bound;
+  t == text() ? true -> tb("t") | false -> (isint(t) ? true -> tb("n") | false -> (t == tb("Q") ? true -> tb("q") | false ->
+  (t == tb("B") ? true -> tb("b") | false -> (t == tb("Ch") ? true -> tb("c") | false ->
+  (isseq(t) ? true -> [91] ++ jdesc(d - 1, elem(t)) ++ [93] | false ->
+  (isrec(t) ? true -> [123] ++ joins([f.n ++ [58] ++ jdesc(d - 1, f.t) | f <- fields(t)], [44]) ++ [125] | false -> tb("a")))))))
+jrdesc(d:N, t:Ty) : Seq[N] =
+  need d >= 1 !Bound;
+  t == text() ? true -> tb("t") | false -> (t == tb("N") ? true -> tb("N") | false -> (t == tb("I") ? true -> tb("i") | false ->
+  (t == tb("U8") ? true -> tb("u") | false -> (t == tb("Q") ? true -> tb("q") | false -> (t == tb("B") ? true -> tb("b") | false ->
+  (t == tb("Ch") ? true -> tb("c") | false -> (isseq(t) ? true -> [91] ++ jrdesc(d - 1, elem(t)) ++ [93] | false ->
+  (isrec(t) ? true -> [123] ++ joins([f.n ++ [58] ++ jrdesc(d - 1, f.t) | f <- fields(t)], [44]) ++ [125] | false -> tb("a")))))))))
+# dec(Json[T], …): the descriptor of the domain written T, where the name Json is J (json_target).
+jtdesc(d:N, pc:Pc, i:N) : Seq[N] =
+  need d >= 1 !Bound;
+  n = nd(pc, i);
+  n.k == 42 ?
+    true -> (fs = [{n: nname(pc, k), s: jtdesc(d - 1, pc, kidat(pc, k, 0))} | k <- kidsof(pc, i)];
+             ns = [f.n | f <- fs];
+             srt = [ns[i2] | r <- 0..len(ns) - 1, i2 <- 0..len(ns) - 1, len([j | j <- 0..len(ns) - 1, lexlt(ns[j], ns[i2])]) == r];
+             [123] ++ joins([x ++ [58] ++ f.s | x <- srt, f <- fs, f.n == x], [44]) ++ [125])
+  | false ->
+  (w = tword(pc, n.t);
+   n.k == 41 and w == tb("Seq") ? true -> [91] ++ jtdesc(d - 1, pc, kidat(pc, i, 0)) ++ [93] | false ->
+   (n.k == 40 and w == tb("Json") ? true -> tb("J") | false ->
+    (k = findty(pc, w);
+     n.k == 40 and k >= 0 ? true -> jtdesc(d - 1, pc, kidat(pc, pc.tys[k].i, 0)) | false ->
+     (tr = ta(pc, i); jrdesc(64, tr.t)))))
+ghint(pc:Pc, g:G, pos:N, kind:N, desc:Seq[N]) : G =
+  pos >= pc.ulen ? true -> g | false ->
+  (w = [0, kind] ++ tb(enc(Dec, sitekey(pc, pos))) ++ [32] ++ desc;
+   inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc})
+ishint(w:Seq[N]) : B = len(w) > 0 and w[0] == 0
 # dec(Json[T], …): the domain it reads into, or the error (json_target / json_read_desc).
 JT = {ok:B, t:Ty, e:Seq[N]}
 readable(d:N, t:Ty) : B =
@@ -2469,10 +2511,10 @@ xenc(d:N, pc:Pc, g:G, s:Sc, i:N, isdec:B) : X =
                           (a = ex(d - 1, pc, g, s, ka);
                            fx(a) ? true -> a | false ->
                            (a.r.t != text() ? true -> xfail(pc, a, n.p, tb("dec(Json[…], t) reads Text, got ") ++ sh(a.r.t)) | false ->
-                            xr(a.g, a.s, rx(jt.t, setu(a.r.F, [tb("Parse")]), a.r.E))))))
+                            xr(ghint(pc, a.g, n.p, 68, jtdesc(64, pc, kt)), a.s, rx(jt.t, setu(a.r.F, [tb("Parse")]), a.r.E))))))
               | false -> (a = ex(d - 1, pc, g, s, ka);
                           fx(a) ? true -> a | false ->
-                          (hasjson(64, a.r.t) ? true -> xr(a.g, a.s, rx(text(), a.r.F, a.r.E)) | false -> xfail(pc, a, n.p, sh(nojson(64, a.r.t)) ++ tb(" has no JSON form")))))
+                          (hasjson(64, a.r.t) ? true -> xr(ghint(pc, a.g, n.p, 69, jdesc(64, a.r.t)), a.s, rx(text(), a.r.F, a.r.E)) | false -> xfail(pc, a, n.p, sh(nojson(64, a.r.t)) ++ tb(" has no JSON form")))))
    | false ->
    (not inlist(tys(["Dec", "Hex2", "Utf8", "BoolText"]), rep) ? true -> xfail(pc, base, n.p, tb("unknown representation '") ++ rep ++ tb("'")) | false ->
     (a = ex(d - 1, pc, g, s, ka);
@@ -3128,7 +3170,7 @@ shiftns(s:Src, b:N, tb0:N, c0:N) : Seq[Node] =
 
 # ============================================================== main
 usage() : Text =
-  "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc\n" ++
+  "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--hints=FILE] source.axc\n" ++
   "       axcheck --modules\n" ++
   "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n" ++
   "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n"
@@ -3138,7 +3180,7 @@ haspre(b:Seq[N], p:Seq[N]) = len(b) >= len(p) and slice(b, 0, len(p)) == p
 argkind(a:Text) : N =
   b = tb(a);
   (len(b) > 1 and b[0] == 45 and b[1] == 45 ? true ->
-     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) ? true -> 1 | false ->
+     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) or haspre(b, tb("--hints=")) ? true -> 1 | false ->
       (b == tb("--modules") ? true -> 2 | false ->
        (b == tb("--list-modules") ? true -> 4 | false -> (b == tb("--interface") ? true -> 5 | false -> 3))))
    | false -> 0)
@@ -3189,7 +3231,7 @@ ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
   (rs = [{m: m, ck: checkone(av, cwd, m.f, false)} | m <- ms];
    bad = [r | r <- rs, len(r.ck.msg) > 0];
    >Out txt([b | r <- rs, b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
-                                 | false -> tb("module ") ++ r.m.n ++ [10] ++ [c | w <- r.ck.g.warns, c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
+                                 | false -> tb("module ") ++ r.m.n ++ [10] ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
                                             [c | df <- r.ck.pc.defs, df.user and df.export, c <- tb("  ") ++ ifaceline(r.ck.pc, r.ck.g, df) ++ [10]])]);
    len(bad) > 0 ? true -> (need false !Rejected; 0) | false -> 0)
 main =
@@ -3245,7 +3287,9 @@ main =
          g = analyse(pc, true);
          len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
          (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
-          (>Out txt([b | w <- g.warns, b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
+          (>Out txt([b | w <- g.warns, not ishint(w), b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
+           hp = opt(av, "--hints=");
+           (len(hp) > 0 ? true -> (>File[txt(hp)] txt(tb("sites ") ++ tb(enc(Dec, rootsites(pc))) ++ [10] ++ [b | w <- g.warns, ishint(w), b <- slice(w, 1, len(w)) ++ [10]]); 0) | false -> 0);
            0)))))))))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
