@@ -1,0 +1,69 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/pressure2d.axc
+#with core/physics/spatial/physical_scene2d.axc
+#timeout 300
+# The physical scene (physical_scene2d.axc) at three resolutions (27, 24 and 20 mm cells) against an
+# independent reference written here with exact integers: every particle's cell, diameter, material
+# and volume; hydrostatic pressure p = 101325 - rho g z (truncated); mass from that pressure; the
+# pressure the equation of state gives back for the conserved mass at the reference volume and
+# slightly compressed; the total volume and mass of water and air, the same within 0.1% at every
+# resolution; refused scenes; and the SI impulse with its velocity change. (Moved from
+# core/physics/spatial/test_physical_scene2d.py, which ran the Android direct compiler's code in an
+# emulator.)
+
+truncq(n:I, d:I) : I = n < 0 ? true -> 0 - ((0 - n) // d) | false -> n // d
+mini(a:I, b:I) : I = a < b ? true -> a | false -> b
+# What particle i of a scene must be: {x, y, d, m, vol, p, mass}.
+P = {x:I, y:I, d:I, m:I, vol:I, p:I, mass:I}
+expect(i:I, nx:I, nw:I, na:I, w:I, h:I, water:I, depth:I) : P =
+  wet = i < nx * nw;
+  j = (wet ? true -> i | false -> i - nx * nw);
+  rows = (wet ? true -> nw | false -> na);
+  height = (wet ? true -> water | false -> h - water);
+  off = (wet ? true -> 0 | false -> water);
+  col = j % nx; row = j // nx;
+  l = col * w // nx; r = (col + 1) * w // nx;
+  bot = row * height // rows; top = (row + 1) * height // rows;
+  y = (bot + top + 2 * off) * 1000000;
+  vol = (r - l) * (top - bot) * depth;
+  # p = 101325 - (rho) (980665/100000) (y - 2000000 water) / 2000000000, rho = 998 or 1204/1000.
+  p = 101325 + truncq(0 - (wet ? true -> 998 | false -> 1204) * 980665 * (y - 2000000 * water), (wet ? true -> 1 | false -> 1000) * 100000 * 2000000000);
+  mass = (wet ? true -> 998000 * vol + truncq(998000 * vol * (p - 101325), 2200000000) | false -> 1204 * p * vol // 101325);
+  {x: (l + r) * 1000000, y: y, d: 2000000 * mini(r - l, top - bot), m: (wet ? true -> 1 | false -> 0), vol: vol, p: p, mass: mass}
+got(i:I) : P = {x: ps_x2(i), y: ps_y2(i), d: ps_d2(i), m: ps_material(i), vol: ps_volume(i), p: ps_p(i), mass: ps_mass(i)}
+# The pressure from a mass at volume cv (nanolitres), or -1 outside 1..100101325.
+eos(m:I, mass:I, cv:I) : I =
+  o = (m == 1 ? true -> (ref = 998000 * cv; 101325 + truncq(2200000000 * (mass * 1000 - ref), ref)) | false -> 101325 * mass * 1000 // (1204 * cv));
+  o >= 1 and o <= 100101325 ? true -> o | false -> 0 - 1
+# One resolution: [count right, water count right, cells wrong, EOS wrong, water volume, air volume], and the masses.
+Res = {facts:Seq[I], wm:I, am:I}
+scene(s:I) : Res =
+  w = 2000; h = 3000; water = 1000; depth = 1000;
+  n = ps_init(w, h, water, depth, s);
+  nx = (w + s - 1) // s; nw = (water + s - 1) // s; na = (h - water + s - 1) // s;
+  ok = n == nx * (nw + na) and n >= 8000;
+  cnt = (ok ? true -> n | false -> 0);
+  cells = len([i | i <- 0..cnt - 1, got(i) != expect(i, nx, nw, na, w, h, water, depth)]);
+  eosbad = len([i | i <- 0..cnt - 1, pv <- [ps_volume(i) * 1000], cv <- [pv, pv - 1, pv - 100], cv > 0,
+                    ps_pressure_from_mass(ps_material(i), ps_mass(i), cv, 100101325) != eos(ps_material(i), ps_mass(i), cv)]);
+  wv = fold(0, 0..nx * nw - 1, (a, i) -> a + ps_volume(i));
+  av = fold(0, nx * nw..cnt - 1, (a, i) -> a + ps_volume(i));
+  {facts: [(ok ? true -> 1 | false -> 0), (ps_water_n() == nx * nw ? true -> 1 | false -> 0), cells, eosbad, wv - w * water * depth, av - w * (h - water) * depth],
+   wm: fold(0, 0..nx * nw - 1, (a, i) -> a + ps_mass(i)), am: fold(0, nx * nw..cnt - 1, (a, i) -> a + ps_mass(i))}
+near(a:I, b:I) : B = (a - b) * 10000 <= a * 10 and (b - a) * 10000 <= a * 10
+# ps_impulse is dp * area * dt, and ps_dv_num / ps_dv_den is that times 10^6 over the mass.
+impulse(dp:I, area:I, dt:I, mass:I) : B =
+  j = ps_impulse(dp, area, dt);
+  j == dp * area * dt and ps_dv_den(mass) > 0 and ps_dv_num(j) * mass == ps_dv_den(mass) * dp * area * dt * 1000000
+
+main =
+  a = scene(27);
+  b = scene(24);
+  c = scene(20);
+  vt.report("physical scene", [
+    vt.eq_ints("27 mm: counts, every cell, pressure, mass, EOS and volumes", a.facts, [1, 1, 0, 0, 0, 0]),
+    vt.eq_ints("24 mm: the same", b.facts, [1, 1, 0, 0, 0, 0]),
+    vt.eq_ints("20 mm: the same", c.facts, [1, 1, 0, 0, 0, 0]),
+    vt.is_true("water and air mass agree within 0.1% across resolutions", near(a.wm, b.wm) and near(a.am, b.am) and near(b.wm, c.wm) and near(b.am, c.am)),
+    vt.eq_ints("too fine a cell and too much water are refused", [ps_init(2000, 3000, 1000, 1000, 10), ps_init(2000, 3000, 4000, 1000, 24)], [0 - 1, 0 - 2]),
+    vt.is_true("SI impulse and velocity change", impulse(100, 500, 100, 1000000) and impulse(0 - 100, 500, 100, 1000000) and impulse(101325, 576, 10, 998000 * 13824))])

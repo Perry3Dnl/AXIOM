@@ -6,7 +6,7 @@ built on, exact numbers with √2, lives in `core/exact/root2.axc`.
 
 - `qsim.axc`: the simulator (registers placed anywhere in the native buffer, up to 15 qubits).
 - `quantum.axc`: the app (drawing and touch only).
-- `test_qsim.py`, `check_app.py`, `check_emulator.py`: checks; `.github/workflows/quantum-app.yml`
+- `qsim_test.axc`, `check_app.py`, `check_emulator.py`: checks; `.github/workflows/quantum-app.yml`
   builds the APK and publishes `axiom-quantum-preview/AXIOM-Quantum.apk`.
 
 Build: `direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc
@@ -56,15 +56,15 @@ simulator stores each amplitude as four integers (a + bω + cω² + dω³) and n
 
 ## Checks
 
-`test_qsim.py` runs the simulator's real ARM64 code (direct.py output) in Unicorn: 40 random
-circuits against a numpy model, 500 H and T⁸ returning the same integers, programs followed by
+`qsim_test.axc` (EXONOMS, run by axiom-test as a native ARM64 executable): 40 random circuits
+against an independent exact Z[w] model, 500 H and T⁸ returning the same integers, programs followed by
 their inverse returning exactly to \|0…0⟩, Grover with exactly 1 and 121/128, exact QFT phases,
-(2+√2)/4 for H·T·H, the √2 sign test against Python big integers, sampling, GHZ collapse,
+(2+√2)/4 for H·T·H, sampling, GHZ collapse,
 teleportation with mid-circuit measurement, refusals, and registers at any address.
 
 ```
-python3 -m pip install unicorn==2.1.2 numpy
-python3 -m unittest ui/apps/quantum/test_qsim.py
+sh tools/test/build.sh
+tools/test/build/axiom-test ui/apps/quantum/qsim_test.axc
 ```
 
 ## Limits (honest ones)

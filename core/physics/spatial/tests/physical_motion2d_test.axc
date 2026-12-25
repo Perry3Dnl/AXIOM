@@ -1,0 +1,102 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/pressure2d.axc
+#with core/physics/spatial/physical_scene2d.axc
+#with core/physics/spatial/physical_motion2d.axc
+#timeout 600
+# Variable-diameter motion (physical_motion2d.axc) on the physical scene at 27, 24 and 20 mm, plain
+# and pressure-packed, against an independent certificate written here: particles sorted by x, and
+# for each move in the tick's order (forward or reverse) every particle near it, at its position at
+# that moment, must stay at least the exclusion distance (di + dj) / 2 away along the whole straight
+# segment (closest point multiplied out, exact integers); every move stays in the box and within
+# the limit; the count of moved particles is right; diameter, material, volume, mass and pressure
+# never change. Then the packed diameters 2 isqrt((d/2)^2 num / den), a refused pressure contract
+# that leaves the scene alone, and the packing side at nanometre precision. (Moved from
+# core/physics/spatial/test_physical_motion2d.py, which ran the Android direct compiler's code in an
+# emulator.)
+
+V = {x:I, y:I}
+absi(v:I) : I = v < 0 ? true -> 0 - v | false -> v
+arr(k:I, n:I) : Seq[I] = [native_load(16384 * k + i) | i <- 0..n - 1]
+pos(n:I) : Seq[V] = (xs = arr(0, n); ys = arr(1, n); [{x: xs[i], y: ys[i]} | i <- 0..len(xs) - 1])
+mats(n:I) : Seq[Seq[I]] = [arr(k, n) | k <- 2..6]
+# The first index of the sorted xs whose value is >= v (or len).
+lower(xs:Seq[I], v:I) : N =
+  r = until(s -> s.lo >= s.hi, s -> (m = (s.lo + s.hi) // 2; xs[m] < v ? true -> {lo: m + 1, hi: s.hi} | false -> {lo: s.lo, hi: m}), {lo: 0, hi: len(xs)}, 64);
+  r.lo
+upper(xs:Seq[I], v:I) : N =
+  r = until(s -> s.lo >= s.hi, s -> (m = (s.lo + s.hi) // 2; xs[m] <= v ? true -> {lo: m + 1, hi: s.hi} | false -> {lo: s.lo, hi: m}), {lo: 0, hi: len(xs)}, 64);
+  r.lo
+# Whether moving from p to q keeps at least r from o all the way.
+clear(p:V, q:V, o:V, r:I) : B =
+  rx = p.x - o.x; ry = p.y - o.y; sx = q.x - o.x; sy = q.y - o.y;
+  vx = sx - rx; vy = sy - ry; v2 = vx * vx + vy * vy; dot = rx * vx + ry * vy;
+  rx * rx + ry * ry >= r * r and sx * sx + sy * sy >= r * r and
+  (v2 == 0 or dot <= 0 - v2 or dot >= 0 or (rx * rx + ry * ry) * v2 - dot * dot >= r * r * v2)
+# When i moves, the particles moved before it in this tick stand at their new place.
+atpos(old:Seq[V], new:Seq[V], reverse:B, j:N, i:N) : V = (reverse ? true -> j > i | false -> j < i) ? true -> new[j] | false -> old[j]
+# The moves that break the certificate (0 when the tick is certified).
+certify(old:Seq[V], new:Seq[V], d:Seq[I], limit:I, reverse:B) : N =
+  n = len(old);
+  order = sort(i -> old[i].x, [i | i <- 0..n - 1]);
+  xs = [old[i].x | i <- order];
+  maxr = fold(0, d, (m, v) -> (v > m ? true -> v | false -> m));
+  len([i | i <- 0..n - 1, p <- [old[i]], q <- [new[i]],
+           not (d[i] <= 2 * q.x and 2 * q.x <= 8000000000 - d[i] and d[i] <= 2 * q.y and 2 * q.y <= 12000000000 - d[i] and
+                absi(q.x - p.x) <= limit and absi(q.y - p.y) <= limit and
+                len([j | k <- lower(xs, p.x - maxr - 2 * limit)..upper(xs, p.x + maxr + 2 * limit) - 1, j <- [order[k as N]], j != i,
+                         o <- [atpos(old, new, reverse, j, i)], r <- [(d[i] + d[j]) // 2],
+                         absi(p.x - o.x) < r + limit and absi(p.y - o.y) < r + limit, not clear(p, q, o, r)]) == 0)])
+changed(a:Seq[V], b:Seq[V]) : N = len([i | i <- 0..len(a) - 1, a[i] != b[i]])
+# Two fixture ticks from the scene as it stands: [count errors, certificate errors, changed materials], total moved.
+Tick = {bad:Seq[I], total:I, old:Seq[V]}
+ticks(n:I, d:Seq[I], ms:Seq[Seq[I]]) : Tick =
+  fold({bad: [0, 0, 0], total: 0, old: pos(n)}, [0, 1], (s, t) ->
+    (mv = pm_fixture(4000000, t % 2, t);
+     new = pos(n);
+     {bad: [s.bad[0] + (mv == changed(s.old, new) ? true -> 0 | false -> 1), s.bad[1] + certify(s.old, new, d, 4000000, t % 2 == 1), s.bad[2] + (mats(n) == ms ? true -> 0 | false -> 1)],
+      total: s.total + mv, old: new}))
+# The plain scene: the tick protocol, a zero tick that changes nothing, then two certified ticks.
+plain(s:I) : Tick =
+  n = ps_init(2000, 3000, 1000, 1000, s);
+  d = arr(2, n); ms = mats(n); before = pos(n);
+  proto = [pm_begin(4000000, 0), pm_move(1, 0, 0), pm_move(0, 5000000, 0), pm_end(), pm_begin(4000000, 0)];
+  zeros = len([i | i <- 0..n - 1, pm_move(i, 0, 0) != 0]);
+  e = pm_end();
+  same = pos(n) == before;
+  t = ticks(n, d, ms);
+  {bad: [(n >= 8000 ? true -> 0 | false -> 1), (proto == [1, 0 - 1, 0 - 1, 0 - 1, 0 - 2] ? true -> 0 | false -> 1), zeros, (e == 1 and same ? true -> 0 | false -> 1)] ++ t.bad, total: t.total, old: t.old}
+wmax() : I = 100101325
+amax() : I = 202650
+# The packed scene: same arrays except the diameters, which are 2 isqrt((ref/2)^2 num / den), then two ticks.
+packed(s:I) : Tick =
+  n = ps_init(2000, 3000, 1000, 1000, s);
+  base = [arr(k, n) | k <- 0..6];
+  m = ps_init_packed(2000, 3000, 1000, 1000, s, wmax(), amax());
+  cur = [arr(k, n) | k <- 0..6];
+  same = len([k | k <- [0, 1, 3, 4, 5, 6], cur[k] != base[k]]);
+  ds = [i | i <- 0..n - 1, ref <- [base[2][i]], mat <- [base[3][i]], p <- [base[6][i]],
+            num <- [mat == 1 ? true -> 2200000000 + p - 101325 | false -> p], den <- [mat == 1 ? true -> 2200000000 + wmax() - 101325 | false -> amax()],
+            cur[2][i] != 2 * isqrt(((ref // 2) * (ref // 2) * num // den) as N) or cur[2][i] <= 0 or cur[2][i] > ref];
+  t = ticks(n, cur[2], [cur[k] | k <- 2..6]);
+  {bad: [(m == n ? true -> 0 | false -> 1), same, len(ds)] ++ t.bad ++ [(t.total >= n // 2 ? true -> 0 | false -> 1)], total: t.total, old: t.old}
+side() : I = 20000000
+packside(p:I) : I = isqrt((side() * side() * 2200000000 // (2200000000 + p - 101325)) as N)
+
+main =
+  a = [plain(s) | s <- [27, 24, 20]];
+  b = [packed(s) | s <- [27, 24, 20]];
+  n = ps_n(); before = pos(n);
+  refused = ps_init_packed(2000, 3000, 1000, 1000, 20, 101325, amax());
+  kept = ps_n() == n and pos(n) == before;
+  vt.report("physical motion", [
+    vt.eq_ints("27 mm: protocol, zero tick, two certified ticks, materials unchanged", a[0].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.eq_ints("24 mm: the same", a[1].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.eq_ints("20 mm: the same", a[2].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.is_true("some plain scene moves", a[0].total + a[1].total + a[2].total > 0),
+    vt.eq_ints("27 mm packed: diameters, other arrays kept, certified ticks, half the particles move", b[0].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.eq_ints("24 mm packed: the same", b[1].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.eq_ints("20 mm packed: the same", b[2].bad, [0, 0, 0, 0, 0, 0, 0]),
+    vt.is_true("a pressure contract too low is refused and the scene stays", refused == 0 - 3 and kept),
+    vt.eq_ints("packing side at nanometre precision", [ps_pack_side(side(), 1, 101325, p) | p <- [101325, 101326, 102325, 201325, 100101325]],
+               [packside(p) | p <- [101325, 101326, 102325, 201325, 100101325]]),
+    vt.is_true("1 bar gauge compresses water by less than a micrometre", side() - ps_pack_side(side(), 1, 101325, 201325) > 0 and side() - ps_pack_side(side(), 1, 101325, 201325) < 1000)])

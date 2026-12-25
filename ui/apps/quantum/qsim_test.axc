@@ -1,0 +1,210 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/exact/root2.axc
+#with ui/apps/quantum/qsim.axc
+# The quantum demo's simulator (qsim.axc) against an independent model written here: a state
+# vector over Z[w] (w = e^(i pi/4)) kept without any scaling, where H is (x + y, x - y) and every
+# entry it does not touch is multiplied by sqrt2 = w - w^3. The simulator divides by 2 or sqrt2
+# when it can, so its vector must be the model's times a positive real: v_x m_y = v_y m_x for all
+# x, y, and v_x conj(m_x) real and positive. Then exact facts: H H = I, T^8 = I, a circuit followed
+# by its inverse gives back the very same integers, Grover's exact 1 and 121/128, exact QFT phases,
+# P(0) = (2 + sqrt2) / 4 for H T H, sampling, measurement collapse, teleportation, refusals that
+# leave the state alone, and registers anywhere in memory. (Moved from ui/apps/quantum/test_qsim.py,
+# which ran the Android direct compiler's code in an emulator with a numpy model.)
+
+Z = Seq[I]
+zero() : Z = [0, 0, 0, 0]
+zadd(x:Z, y:Z) : Z = [x[k] + y[k] | k <- 0..3]
+zsub(x:Z, y:Z) : Z = [x[k] - y[k] | k <- 0..3]
+# (sum x_i w^i)(sum y_j w^j) with w^4 = -1.
+zmul(x:Z, y:Z) : Z = [fold(0, 0..3, (s, i) -> (j = k - i; j >= 0 ? true -> s + x[i] * y[j] | false -> s - x[i] * y[j + 4])) | k <- 0..3]
+wpow(m:I) : Z = [w_rot(1, 0, 0, 0, m, e) | e <- 0..3]
+sqrt2() : Z = [0, 1, 0, 0 - 1]
+# The conjugate: w^i becomes w^-i = -w^(4-i).
+zconj(x:Z) : Z = [x[0], 0 - x[3], 0 - x[2], 0 - x[1]]
+pow2(e:I) : I = fold(1, 1..e, (p, _) -> 2 * p)
+bit(x:I, t:I) : I = x // pow2(t) % 2
+Op = {k:I, t:I, a:I, cm:I}
+# The model: one operation on the unscaled vector.
+apply(v:Seq[Z], o:Op) : Seq[Z] =
+  s = pow2(o.t);
+  [(on = band(j, o.cm) == o.cm;
+    b = bit(j, o.t);
+    o.k == 5 ? true ->
+      (on and b == 1 and bit(j, o.a) == 0 ? true -> v[(j - s + pow2(o.a)) as N] | false ->
+       (on and b == 0 and bit(j, o.a) == 1 ? true -> v[(j + s - pow2(o.a)) as N] | false -> v[j])) | false ->
+    (not on ? true -> (o.k == 1 ? true -> zmul(v[j], sqrt2()) | false -> v[j]) | false ->
+     (o.k == 1 ? true -> (b == 0 ? true -> zadd(v[j], v[(j + s) as N]) | false -> zsub(v[(j - s) as N], v[j])) | false ->
+      (o.k == 2 ? true -> (b == 0 ? true -> v[(j + s) as N] | false -> v[(j - s) as N]) | false ->
+       (o.k == 3 ? true -> (b == 0 ? true -> zmul(wpow(6), v[(j + s) as N]) | false -> zmul(wpow(2), v[(j - s) as N])) | false ->
+        (b == 1 ? true -> zmul(wpow(o.a), v[j]) | false -> v[j]))))))
+   | j <- 0..len(v) - 1]
+R() : I = 64
+sim(r:I, dim:I) : Seq[Z] = [[native_load(r + 32 + 4 * x + e) | e <- 0..3] | x <- 0..dim - 1]
+raw(r:I) : Seq[I] = [native_load(r + 32 + i) | i <- 0..4 * native_load(r + 1) - 1]
+# v is m times a positive real.
+proportional(v:Seq[Z], m:Seq[Z]) : B =
+  nz = [x | x <- 0..len(m) - 1, m[x] != zero()];
+  len(nz) > 0 and len(v) == len(m) and
+  (x0 = nz[0]; c = zmul(v[x0], zconj(m[x0]));
+   c[2] == 0 and c[1] + c[3] == 0 and r2_sign(2 * c[0], c[1] - c[3]) == 1 and
+   len([x | x <- 0..len(m) - 1, zmul(v[x], m[x0]) != zmul(m[x], v[x0])]) == 0)
+lcg(seed:I, n:N) : Seq[I] = scan(seed, 1..n, (s, _) -> (s * 1103515245 + 12345) % 2147483648)
+# A random operation from six draws, like the old test: a kind (no SWAP on one qubit), a target,
+# its argument, and each other qubit a control with probability 1/4.
+randop(n:I, d:Seq[I]) : Op =
+  kinds = (n > 1 ? true -> [1, 2, 3, 4, 5] | false -> [1, 2, 3, 4]);
+  k = kinds[d[0] // 16 % len(kinds)];
+  t = d[1] // 16 % n;
+  others = [q | q <- 0..n - 1, q != t];
+  a = (k == 4 ? true -> d[2] // 16 % 8 | false -> (k == 5 ? true -> others[d[2] // 16 % len(others)] | false -> 0));
+  cm = fold(0, [q | q <- 0..n - 1, q != t, not (k == 5 and q == a)], (m, q) -> (d[3 + q % 3] // pow2(2 * (q // 3) + 4) % 4 == 0 ? true -> m + pow2(q) | false -> m));
+  {k: k, t: t, a: a, cm: cm}
+ops(seed:I, n:I, count:I) : Seq[Op] = (r = lcg(seed, (6 * count + 6) as N); [randop(n, slice(r, 6 * i, 6 * i + 6)) | i <- 0..count - 1])
+basis(n:I) : Seq[Z] = [(x == 0 ? true -> [1, 0, 0, 0] | false -> zero()) | x <- 0..pow2(n) - 1]
+# One random circuit: 0 when the simulator agrees with the model and its norm is the sum of its probabilities.
+trial(k:I) : I =
+  r = lcg(7 + 1000 * k, 2);
+  n = 1 + r[0] // 16 % 5;
+  os = ops(11 + 1000 * k, n, 1 + r[1] // 16 % 25);
+  i = q_init(R(), n, 20000);
+  good = fold(1, os, (g, o) -> (o.k == 5 ? true -> q_swap(R(), o.t, o.a, o.cm) | false -> q_gate(R(), o.k, o.t, o.a, o.cm)) == 1 ? true -> g | false -> 0);
+  m = fold(basis(n), os, (v, o) -> apply(v, o));
+  sp = fold(0, 0..pow2(n) - 1, (s, x) -> s + q_prob_p(R(), x));
+  sq = fold(0, 0..pow2(n) - 1, (s, x) -> s + q_prob_q(R(), x));
+  i == 1 and good == 1 and proportional(sim(R(), pow2(n)), m) and sp == native_load(R() + 4) and sq == native_load(R() + 5) ? true -> 0 | false -> 1
+init(n:I) : I = q_init(R(), n, 20000)
+# Store a program at 30000 (4 words an operation).
+prog(os:Seq[Op]) : I = fold(0, 0..len(os) - 1, (s, i) -> s + native_store(30000 + 4 * i, os[i].k) * 0 + native_store(30001 + 4 * i, os[i].t) * 0 + native_store(30002 + 4 * i, os[i].a) * 0 + native_store(30003 + 4 * i, os[i].cm) * 0 + 1)
+op4(k:I, t:I, a:I, cm:I) : Op = {k: k, t: t, a: a, cm: cm}
+identities() : Seq[I] =
+  i = init(3);
+  g = q_gate(R(), 1, 0, 0, 0) + q_gate(R(), 4, 0, 1, 0) + q_gate(R(), 1, 2, 0, 1);
+  before = raw(R());
+  h = fold(0, 1..500, (s, _) -> s + q_gate(R(), 1, 1, 0, 0));
+  a = raw(R()) == before;
+  t = fold(0, 1..8, (s, _) -> s + q_gate(R(), 4, 0, 1, 0));
+  [(a ? true -> 1 | false -> 0), (raw(R()) == before ? true -> 1 | false -> 0), i + g + h + t]
+# A random program, then five times its inverse and the program again: always the basis state |0>.
+inverse(n:I, seed:I) : I =
+  i = init(n);
+  os = ops(seed, n, 30);
+  p = prog(os);
+  ran = q_run(R(), 30000, 30);
+  rev = q_reversible(30000, 30);
+  back = fold(0, 1..5, (s, _) -> (b = q_run_inverse(R(), 30000, 30); w = raw(R());
+                                  ok = b == 30 and slice(w, 0, 4) == [1, 0, 0, 0] and len([x | x <- slice(w, 4, len(w)), x != 0]) == 0;
+                                  f = q_run(R(), 30000, 30); s + (ok ? true -> 1 | false -> 0)));
+  i == 1 and p == 30 and ran == 30 and rev == 1 and back == 5 ? true -> 0 | false -> 1
+grover(n:I, marked:I, rounds:I) : Seq[I] =
+  i = init(n);
+  allq = pow2(n) - 1;
+  hs = [op4(1, t, 0, 0) | t <- 0..n - 1];
+  xs = [op4(2, t, 0, 0) | t <- 0..n - 1];
+  flip = [op4(2, t, 0, 0) | t <- 0..n - 1, bit(marked, t) == 0];
+  cz = [op4(4, n - 1, 4, allq - pow2(n - 1))];
+  os = hs ++ [o | _ <- 1..rounds, o <- flip ++ cz ++ flip ++ hs ++ xs ++ cz ++ xs ++ hs];
+  p = prog(os);
+  ran = q_run(R(), 30000, len(os));
+  (ran == len(os) ? true -> [q_exact(R(), marked, k) | k <- 0..3] | false -> [])
+qft() : Seq[I] =
+  i = init(3);
+  os = [op4(2, 0, 0, 0), op4(1, 2, 0, 0), op4(4, 2, 2, 2), op4(4, 2, 1, 1), op4(1, 1, 0, 0), op4(4, 1, 2, 1), op4(1, 0, 0, 0), op4(5, 0, 2, 0)];
+  p = prog(os);
+  ran = q_run(R(), 30000, len(os));
+  phases = len([x | x <- 0..7, [q_exact(R(), x, k) | k <- 0..2] != [1, 0, 8]]);
+  cs = raw(R());
+  [ran, phases, len([c | c <- cs, c != 0 and c != 1 and c != 0 - 1]), len([c | c <- cs, c != 0])]
+hth() : Seq[I] =
+  i = init(1);
+  g = q_gate(R(), 1, 0, 0, 0) + q_gate(R(), 4, 0, 1, 0) + q_gate(R(), 1, 0, 0, 0);
+  [q_exact(R(), x, k) | x <- 0..1, k <- 0..3]
+# 3000 shots of H T H on qubit 0 and H on qubit 1: each count within 0.03 of (2 +- sqrt2) / 8
+# (sqrt2 taken as 1.41421356, far closer than the tolerance).
+sampling() : Seq[I] =
+  i = init(2);
+  z = q_seed(R(), 12345);
+  g = q_gate(R(), 1, 0, 0, 0) + q_gate(R(), 4, 0, 1, 0) + q_gate(R(), 1, 0, 0, 0) + q_gate(R(), 1, 1, 0, 0);
+  cs = fold([0, 0, 0, 0], 1..3000, (c, _) -> (x = q_sample(R()); [c[k] + (k == x ? true -> 1 | false -> 0) | k <- 0..3]));
+  # |c / 3000 - (2 +- s) / 8| < 0.03 with s = 141421356 / 10^8, times 8 * 3000 * 10^8.
+  [k | k <- 0..3, want <- [3000 * (200000000 + (k % 2 == 0 ? true -> 141421356 | false -> 0 - 141421356))],
+       d <- [c8 - want | c8 <- [cs[k] * 800000000]], d >= 72000000000 or d <= 0 - 72000000000]
+# GHZ: measuring qubit 1 leaves exactly |000> or |111>, and measuring all reads it.
+collapse(seed:I) : I =
+  i = init(3);
+  z = q_seed(R(), seed);
+  g = q_gate(R(), 1, 0, 0, 0) + q_gate(R(), 2, 1, 0, 1) + q_gate(R(), 2, 2, 0, 1);
+  o = q_measure(R(), 1);
+  want = (o == 1 ? true -> 7 | false -> 0);
+  ok = (o == 0 or o == 1) and native_load(R() + 9) == o and q_exact(R(), want, 0) == 1 and q_exact(R(), want, 2) == 1;
+  ok and q_measure_all(R()) == want ? true -> 0 | false -> 1
+# Teleport H T|0> from qubit 0 to qubit 2: the two amplitudes left are proportional to (1, w).
+teleport(seed:I) : I =
+  i = init(3);
+  z = q_seed(R(), seed * 7919);
+  os = [op4(1, 0, 0, 0), op4(4, 0, 1, 0), op4(1, 1, 0, 0), op4(2, 2, 0, 2), op4(2, 1, 0, 1), op4(1, 0, 0, 0), op4(6, 0, 0, 0), op4(6, 1, 0, 0), op4(2, 2, 0, 2), op4(4, 2, 4, 1)];
+  p = prog(os);
+  ran = q_run(R(), 30000, len(os));
+  m = native_load(R() + 8) + 2 * native_load(R() + 9);
+  v = sim(R(), 8);
+  ran == len(os) and m >= 0 and m < 4 and proportional([v[m], v[m + 4]], [[1, 0, 0, 0], wpow(1)]) ? true -> 0 | false -> 1
+refusals() : Seq[I] =
+  i = init(2);
+  before = raw(R());
+  a = q_gate(R(), 1, 2, 0, 0);
+  f = native_load(R() + 7);
+  b = q_gate(R(), 2, 0, 0, 1);
+  c = q_swap(R(), 1, 1, 0);
+  same = (raw(R()) == before ? true -> 1 | false -> 0);
+  [a, f, b, c, same, q_init(R(), 16, 1000000), q_init(R(), 4, 50)]
+# Alternate H and T on 12 qubits until the norm would pass 2^50: the H is refused and the norm stays.
+Gr = {done:B, ok:B}
+growth() : B =
+  i = init(12);
+  r = lcg(5, 12000);
+  g = fold({done: false, ok: false}, 0..3999, (s, k) ->
+    (s.done ? true -> s | false ->
+     (t = r[3 * k] // 16 % 12;
+      snap = [native_load(R() + 4), native_load(R() + 5)];
+      h = q_gate(R(), 1, t, 0, 0);
+      h == 0 ? true -> {done: true, ok: [native_load(R() + 4), native_load(R() + 5)] == snap} | false ->
+      (p = q_gate(R(), 4, t, 1, 0);
+       c = (r[3 * k + 1] // 16 % 2 == 0 ? true -> q_gate(R(), 2, (t + 1) % 12, 0, pow2(t)) | false -> 0);
+       s))));
+  g.done and g.ok
+regions() : Seq[I] =
+  a = [(i = q_init(r, 2, 20000); g = q_gate(r, 1, 0, 0, 0) + q_gate(r, 2, 1, 0, 1); (i == 1 and [q_exact(r, 3, k) | k <- 0..2] == [1, 0, 2] ? true -> 0 | false -> 1)) | r <- [0, 777, 20001]];
+  b = q_init(100, 2, 100) + q_init(5000, 2, 100);
+  g = q_gate(100, 1, 0, 0, 0);
+  c = q_copy(100, 5000);
+  s1 = q_same(100, 5000);
+  t = q_gate(5000, 4, 0, 1, 0);
+  a ++ [b, c, s1, q_same(100, 5000)]
+
+main =
+  tr = [k | k <- 0..39, trial(k) != 0];
+  id = identities();
+  inv = [inverse(n, 3 + n) | n <- [2, 4, 6]];
+  g1 = grover(2, 2, 1);
+  g2 = grover(3, 5, 2);
+  qf = qft();
+  h = hth();
+  sm = sampling();
+  co = [s | s <- 1..29, collapse(s) != 0];
+  te = [s | s <- 1..19, teleport(s) != 0];
+  rf = refusals();
+  gr = growth();
+  rg = regions();
+  vt.report("quantum simulator", [
+    vt.eq_ints("40 random circuits of up to 5 qubits: the state is the exact model's up to a positive scale, norm = sum of probabilities", tr, []),
+    vt.eq_ints("500 H on one qubit and T^8 give back the same integers", slice(id, 0, 2), [1, 1]),
+    vt.eq_ints("a program followed by its inverse is |0> again, five times, on 2, 4 and 6 qubits", inv, [0, 0, 0]),
+    vt.eq_ints("Grover on 2 qubits: probability exactly 1", g1, [1, 0, 1, 1]),
+    vt.eq_ints("Grover on 3 qubits, 2 rounds: exactly 121/128", g2, [121, 0, 128, 1]),
+    vt.eq_ints("QFT: every outcome 1/8, every amplitude one power of w", qf, [8, 0, 0, 8]),
+    vt.eq_ints("H T H |0>: P(0) = (2 + sqrt2) / 4, P(1) = (2 - sqrt2) / 4", h, [2, 1, 4, 1, 2, 0 - 1, 4, 1]),
+    vt.eq_ints("sampling follows the exact probabilities", sm, []),
+    vt.eq_ints("measurement collapses GHZ exactly", co, []),
+    vt.eq_ints("teleportation with mid-circuit measurement", te, []),
+    vt.eq_ints("refused gates leave the state alone; too many qubits and too small a region are refused", rf, [0, 1, 0, 0, 1, 0, 0]),
+    vt.is_true("growth past 2^50 is refused, not wrapped", gr),
+    vt.eq_ints("registers anywhere in memory, copied and compared", rg, [0, 0, 0, 2, 1, 1, 0])])
