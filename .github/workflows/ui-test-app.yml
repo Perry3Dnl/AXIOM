@@ -34,31 +34,26 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
-      - name: UI compiler checks, then the emitted ARM64 code in Unicorn
+      - name: UI compiler report, then the Android engine library
         run: |
-          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
-          timeout 600 python3 -m unittest discover -s ui/axui/tests -v
           qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
           python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
-          python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
   app:
     # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
     if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Build the UI compiler (axui, written in EXONOMS)
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
-      - name: UI compiler checks, then the emitted ARM64 code in Unicorn
+          sh ui/axui/build.sh --program ui/apps/android/check_ui_test.axc build/check_ui_test
+      - name: UI compiler report, then the Android engine library
         run: |
-          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
-          timeout 600 python3 -m unittest discover -s ui/axui/tests -v
           qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
           python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
-          python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
@@ -90,12 +85,12 @@ jobs:
           cat ui-emulator.log
           exit 1
       - name: Tap through the app on Android
-        timeout-minutes: 8
+        timeout-minutes: 14
         run: |
           adb logcat -c
           adb install --abi arm64-v8a axiom-ui-test.apk
           timeout 60 adb shell am start -W -n nl.perry3d.axiom.ui.testapp/android.app.NativeActivity || echo 'am start did not complete'
-          timeout 400 python3 ui/apps/android/check_ui_test.py
+          timeout 720 qemu-aarch64 build/check_ui_test
       - name: Collect diagnostics
         if: always()
         run: |
@@ -111,7 +106,6 @@ jobs:
             axiom-ui-test.apk
             ui-test-*.png
             ui-test-report.txt
-            ui-test-unicorn/*.png
             ui-logcat.txt
             ui-final.png
             ui-emulator.log

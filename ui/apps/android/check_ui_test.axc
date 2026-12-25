@@ -1,0 +1,134 @@
+# Hosted adb checks of the AXIOM UI test app on an Android emulator: taps real controls and compares
+# screen pixels with the colours the theme resolves to. Positions come from the UI compiler's own
+# layout (axui), not hand-written. Built on top of axui's definitions:
+#   sh ui/axui/build.sh --program ui/apps/android/check_ui_test.axc build/check_ui_test
+#   qemu-aarch64 build/check_ui_test        (from the repository root, with adb on the PATH)
+# Screens are read as raw RGBA (adb shell screencap, no PNG); the saved ui-test-*.png are the device's own.
+# Replaces ui/apps/android/check_ui_test.py.
+CkP = {exit:I, out:Text}
+# Output that is not UTF-8 (logcat can hold such bytes) counts as a failed command, not a failure of the check.
+ck_sh(args:Seq[Text]) : CkP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+ck_adb(args:Seq[Text]) : CkP = ck_sh(["adb"] ++ args)
+ck_pkg() : Text = "nl.perry3d.axiom.ui.testapp"
+ck_sleep(t:Text) : N = (r = ck_sh(["sleep", t]); 0)
+# A screen: raw screencap is width, height, format (and on newer Android a colour space) then RGBA rows.
+# Img holds rows y0 .. y0 + h - 1 of a screen w wide; off is where the first of them starts in b.
+Img = {w:N, h:N, y0:I, off:N, b:Bytes}
+ck_u32(b:Bytes, i:N) : N = (b[i] as N) + (b[i + 1] as N) * 256 + (b[i + 2] as N) * 65536 + (b[i + 3] as N) * 16777216
+ck_shot() : Img =
+  r1 = ck_adb(["shell", "screencap", "/sdcard/axiom-ui.raw"]);
+  r2 = ck_adb(["pull", "/sdcard/axiom-ui.raw", "build/axiom-ui-screen.raw"]);
+  b = @Bytes["build/axiom-ui-screen.raw"];
+  need len(b) >= 16 !Io;
+  w = ck_u32(b, 0); h = ck_u32(b, 4);
+  need len(b) >= w * h * 4 !Io;
+  {w: w, h: h, y0: 0, off: (len(b) - w * h * 4) as N, b: b}
+# Only some rows, cut out on the device (a whole screen is 8 MB, and every read keeps its memory).
+ck_rows(g:Geo, r0:I, r1:I) : Img =
+  a = mx(0, r0); n = mx(1, r1 - a);
+  q1 = ck_adb(["shell", "screencap", "/sdcard/axiom-ui.raw"]);
+  q2 = ck_adb(["shell", "dd", "if=/sdcard/axiom-ui.raw", "of=/sdcard/axiom-part.raw", "bs=4", "skip=" ++ txt(num(g.off // 4 + a * g.w)), "count=" ++ txt(num(n * g.w))]);
+  q3 = ck_adb(["pull", "/sdcard/axiom-part.raw", "build/axiom-ui-part.raw"]);
+  b = @Bytes["build/axiom-ui-part.raw"];
+  rows = len(b) // (g.w * 4);
+  {w: g.w as N, h: rows as N, y0: a, off: 0, b: b}
+ck_save(name:Text) : N =
+  r1 = ck_adb(["shell", "screencap", "-p", "/sdcard/axiom-ui.png"]);
+  r2 = ck_adb(["pull", "/sdcard/axiom-ui.png", name]);
+  0
+ck_rgbat(im:Img, X:I, Y:I) : Rgb =
+  inb = X >= 0 and Y >= im.y0 and X < im.w and Y < im.y0 + im.h;
+  i = inb ? true -> (im.off + ((Y - im.y0) * im.w + X) * 4) as N | false -> 0;
+  inb ? true -> [(im.b[i] as N), (im.b[i + 1] as N), (im.b[i + 2] as N)] | false -> [999, 999, 999]
+# Where the app's frame sits on the screen: offset and scale.
+Geo = {ox:I, oy:I, s:I, w:I, off:I}
+ck_fits(im:Img, em:Em, surf:Rgb, g:Geo) : B =
+  len([1 | p <- [[1, 1], [em.fw - 2, 1], [1, em.fh - 2], [em.fw - 2, em.fh - 2]],
+       ck_rgbat(im, g.ox + p[0] * g.s + g.s // 2, g.oy + p[1] * g.s + g.s // 2) == surf]) == 4
+ck_locate(im:Img, em:Em, surf:Rgb) : Seq[Geo] =
+  top = mn(im.w // em.fw, im.h // em.fh);
+  [g | k <- 0..top - 1, s <- [top - k], ox <- [(im.w - em.fw * s) // 2], oy <- 0..im.h - em.fh * s, g <- [{ox: ox, oy: oy, s: s, w: im.w, off: im.off}], ck_fits(im, em, surf, g)]
+ck_px(im:Img, g:Geo, x:I, y:I) : Rgb = ck_rgbat(im, g.ox + x * g.s + g.s // 2, g.oy + y * g.s + g.s // 2)
+# A condition to wait for: kind 0 pixel (x, y) is the colour, 1 some pixel in the box is, 2 pixel (x, y) is not.
+Cond = {kind:N, x:I, y:I, w:I, h:I, col:Rgb, what:Text}
+ck_holds(im:Img, g:Geo, c:Cond) : B =
+  c.kind ? 0 -> ck_px(im, g, c.x, c.y) == c.col
+         | 1 -> len([1 | i <- 0..c.w - 1, j <- 0..c.h - 1, ck_px(im, g, c.x + i, c.y + j) == c.col]) > 0
+         | _ -> ck_px(im, g, c.x, c.y) != c.col
+ck_wait(fuel:N, g:Geo, c:Cond) : B =
+  fuel ? 0 -> (s = ck_save("ui-test-failed.png"); >Out "not reached: " ++ c.what ++ "\n"; false)
+       | m -> (im = ck_rows(g, g.oy + c.y * g.s, g.oy + (c.y + mx(1, c.h)) * g.s); ck_holds(im, g, c) ? true -> true | false -> (z = ck_sleep("0.2"); ck_wait(m - 1, g, c)))
+ck_findgeo(fuel:N, em:Em, surf:Rgb) : Seq[Geo] =
+  fuel ? 0 -> ([] : Seq[Geo])
+       | m -> (im = ck_shot(); gs = ck_locate(im, em, surf); len(gs) > 0 ? true -> [gs[0]] | false -> (z = ck_sleep("4"); ck_findgeo(m - 1, em, surf)))
+# Elements as axui laid them out.
+ck_id(em:Em, lab:Text) : N = (ks = [i | i <- 0..len(em.a.nodes) - 1, label(em.a.nodes[i]) == tb(lab), em.lay.has[i]]; ks[0])
+ck_box(em:Em, lab:Text) : {x:I, y:I, w:I, h:I} = rxywh(em, ck_id(em, lab))
+ck_tap(em:Em, g:Geo, lab:Text) : N =
+  b = ck_box(em, lab);
+  r = ck_adb(["shell", "input", "tap", txt(num(g.ox + (b.x + b.w // 2) * g.s)), txt(num(g.oy + (b.y + b.h // 2) * g.s))]);
+  0
+ck_swipe(g:Geo, x0:I, y0:I, x1:I, y1:I, ms:Text) : N =
+  r = ck_adb(["shell", "input", "swipe", txt(num(g.ox + x0 * g.s)), txt(num(g.oy + y0 * g.s)), txt(num(g.ox + x1 * g.s)), txt(num(g.oy + y1 * g.s)), ms]);
+  0
+ck_res(em:Em, sname:Text, combo:Seq[AV], state:Text, m:Text, f:Text) : Rgb =
+  resf(em.a.theme, tb(sname), combo, tb(state), idx(em.a.theme.modes, tb(m)), f).rgb
+ck_primary() : Seq[AV] = [{a: tb("tone"), v: tb("primary")}, {a: tb("size"), v: tb("m")}]
+ck_active(em:Em, lab:Text) : Cond =
+  b = ck_box(em, lab);
+  {kind: 0, x: b.x + 2, y: b.y + 2, w: 1, h: 1, col: ck_res(em, "button", ck_primary(), "rest", "light", "fill"), what: lab ++ " tab active"}
+ck_tab(em:Em, g:Geo, lab:Text) : B = (>Out "tab " ++ lab ++ "\n"; t = ck_tap(em, g, lab); ck_wait(40, g, ck_active(em, lab)))
+ck_steps(em:Em, g:Geo) : B =
+  a1 = ck_wait(40, g, ck_active(em, "Button \"TEXT\"")); s1 = ck_save("ui-test-text.png");
+  a2 = a1 and ck_tab(em, g, "Button \"BUTTONS\"");
+  t3 = fold(0, 1..3, (z, k) -> z + ck_tap(em, g, "Button \"ADD\"") + ck_sleep("0.3"));
+  z3 = ck_sleep("1"); s3 = ck_save("ui-test-buttons.png");
+  a4 = a2 and ck_tab(em, g, "Button \"TOGGLES\"");
+  cb = ck_box(em, "Checkbox \"I AGREE\"");
+  t5 = ck_tap(em, g, "Checkbox \"I AGREE\"");
+  a5 = a4 and ck_wait(40, g, {kind: 1, x: cb.x, y: cb.y, w: 8, h: cb.h, col: ck_res(em, "checkbox", [{a: tb("value"), v: tb("on")}], "rest", "light", "fill"), what: "checkbox on"});
+  z5 = ck_sleep("0.5"); s5 = ck_save("ui-test-toggles.png");
+  # Drag the slider from its left end to its right end: the bar fills with the mark colour.
+  sl = ck_box(em, "Slider");
+  w6 = ck_swipe(g, sl.x + 2, sl.y + sl.h // 2, sl.x + sl.w + 20, sl.y + sl.h // 2, "600");
+  a6 = a5 and ck_wait(40, g, {kind: 1, x: sl.x + sl.w - 2, y: sl.y, w: 1, h: sl.h, col: ck_res(em, "slider", ([] : Seq[AV]), "rest", "light", "mark"), what: "slider dragged to the end"});
+  s6 = ck_save("ui-test-slider-drag.png");
+  # Scroll the long list: the LIST tab moves up with the content.
+  a7 = a6 and ck_tab(em, g, "Button \"LIST\"");
+  w7 = ck_swipe(g, 90, 280, 90, 120, "800");
+  lc = ck_active(em, "Button \"LIST\"");
+  a8 = a7 and ck_wait(40, g, {kind: 2, x: lc.x, y: lc.y, w: 1, h: 1, col: lc.col, what: "list scrolled"});
+  s8 = ck_save("ui-test-scrolled.png");
+  w9 = ck_swipe(g, 90, 40, 90, 300, "400"); z9 = ck_sleep("0.8");
+  a10 = a8 and ck_tab(em, g, "Button \"LAYOUT\"");
+  z10 = ck_sleep("0.5"); s10 = ck_save("ui-test-layout.png");
+  t11 = ck_tap(em, g, "Button \"OPEN DIALOG\""); z11 = ck_sleep("1"); s11 = ck_save("ui-test-dialog.png");
+  t12 = ck_tap(em, g, "Button \"CLOSE\""); z12 = ck_sleep("0.5");
+  a13 = a10 and ck_tab(em, g, "Button \"COLOR\"");
+  t14 = ck_tap(em, g, "Button \"DARK\"");
+  a14 = a13 and ck_wait(40, g, {kind: 0, x: 1, y: em.fh - 2, w: 1, h: 1, col: ck_res(em, "screen", ([] : Seq[AV]), "rest", "dark", "fill"), what: "dark mode"});
+  z14 = ck_sleep("0.5"); s14 = ck_save("ui-test-dark.png");
+  r15 = ck_adb(["shell", "am", "force-stop", ck_pkg()]);
+  r16 = ck_sh(["timeout", "60", "adb", "shell", "am", "start", "-W", "-n", ck_pkg() ++ "/android.app.NativeActivity"]);
+  a14 and ck_wait(40, g, {kind: 0, x: ck_active(em, "Button \"TEXT\"").x, y: ck_active(em, "Button \"TEXT\"").y, w: 1, h: 1,
+                           col: ck_active(em, "Button \"TEXT\"").col, what: "restart shows the first page"})
+main =
+  c = compileapp(loadapp(tb("ui/apps/perry/ui_test.axu")));
+  need len(c.r.errs) == 0 !Failed;
+  e = emitapp(c.a, c.r.es);
+  em = e.em;
+  >Out "app compiled by axui; frame " ++ txt(num(em.fw)) ++ "x" ++ txt(num(em.fh)) ++ "\n";
+  mk = ck_sh(["mkdir", "-p", "build"]);
+  gs = ck_findgeo(10, em, ck_res(em, "screen", ([] : Seq[AV]), "rest", "light", "fill"));
+  >Out (len(gs) > 0 ? true -> "" | false -> "not reached: app frame on screen\n");
+  need len(gs) > 0 !Failed;
+  >Out "app frame found: scale " ++ txt(num(gs[0].s)) ++ " at " ++ txt(num(gs[0].ox)) ++ "," ++ txt(num(gs[0].oy)) ++ "\n";
+  passed = ck_steps(em, gs[0]);
+  need passed !Failed;
+  r1 = ck_adb(["shell", "logcat", "-d", "-b", "crash", "-f", "/sdcard/axiom-crash.txt"]);
+  r2 = ck_adb(["pull", "/sdcard/axiom-crash.txt", "build/axiom-crash.txt"]);
+  lb = r2.exit == 0 ? true -> [(v as N) | v <- @Bytes["build/axiom-crash.txt"]] | false -> ([] : Bs); pb = tb(ck_pkg());
+  crashed = len(lb) >= len(pb) and len([1 | i <- 0..len(lb) - len(pb), slice(lb, i as N, (i + len(pb)) as N) == pb]) > 0;
+  >Out (crashed ? true -> "the app crashed: see the crash log in ui-logcat.txt\n" | false -> "PASS AXIOM UI test app on Android: tabs, buttons, checkbox, slider drag, list scroll, dialog, dark mode, restart; pixels match the theme\n");
+  need not crashed !Failed;
+  >Out ""

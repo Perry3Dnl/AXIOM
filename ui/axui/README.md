@@ -28,8 +28,8 @@ Errors are printed on standard output, since AXIOM has no error stream yet.
 | `ui/apps/perry/ui_test.axu` | The UI test app: five pages, a dialog, a live mode switch. |
 | `axui.axc` | The whole compiler in EXONOMS: themes (parser, `extend`/`override`, axes, states, resolution, pins), apps (header, state, element tree, expressions with value ranges), exact layout at one width and font scale, all checks and the width proof, the report and JSON, the native emitter (style table, rectangles, touch handlers, transitions, idle skipping) and the static HTML target. |
 | `main.axc`, `build.sh` | The command line, and the script that checks and compiles the two files together. |
-| `tests/*_test.axc` | Tests in EXONOMS (run by `tools/test/build/axiom-test ui/axui/tests`): every output byte for byte against `tests/golden` (captured from the Python version it replaces), error cases, broken themes, the HTML baselines, and the width proof against laying out every whole width. |
-| `theme.py`, `screen.py`, `layout.py`, `check.py`, `emit.py`, … | The Python version, kept only because `tests/native_run.py` (the emitted ARM64 code in Unicorn) and `ui/apps/android/check_ui_test.py` (taps on the emulator) still import it. They go when those two move to EXONOMS. |
+| `tests/*_test.axc` | Tests in EXONOMS (run by `tools/test/build/axiom-test ui/axui/tests`): every output byte for byte against `tests/golden` (captured from the Python version it replaces), error cases, broken themes, the HTML baselines, the width proof against laying out every whole width, and `native_test.axc`: the UI test app's emitted program compiled by axs to WebAssembly and driven by `web/wasm/drive.mjs` with a fixed clock (pages, the pressed transition, disabled while busy, dark mode, idle frames, slider drag, list scroll), pixels checked against the theme's colours. |
+| `ui/apps/android/check_ui_test.axc` | Taps through the UI test app on an Android emulator with adb and checks screen pixels against the theme (CI job `app` of `ui-test-app.yml`). Built with `sh ui/axui/build.sh --program ui/apps/android/check_ui_test.axc build/check_ui_test`. |
 
 ## The language in one screen
 

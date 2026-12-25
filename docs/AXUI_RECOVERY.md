@@ -2,10 +2,9 @@
 
 **Update 2026-12-25:** the compiler itself is now EXONOMS (`ui/axui/axui.axc`, built by `ui/axui/build.sh`), with
 every output checked byte for byte against outputs captured from the Python version (`ui/axui/tests/golden`).
-`axui.py`, `html_target.py` and `tests/test_html_target.py` are deleted, and the non-native cases of
-`test_axui.py` moved to `ui/axui/tests/*_test.axc`. The other Python files stay only for the Unicorn run of
-the emitted code (`tests/native_run.py`, the native cases of `test_axui.py`) and the emulator taps
-(`ui/apps/android/check_ui_test.py`). The review below describes the state before that.
+All of axui's Python is deleted. The Unicorn run of the emitted code became `ui/axui/tests/native_test.axc`
+(axs WebAssembly with a fixed clock) and the emulator taps became `ui/apps/android/check_ui_test.axc`.
+The review below describes the state before that.
 
 **Decision: split.** Keep W-0070 blocked until both child tasks have been
 independently verified, then reopen it for integration. No Python was removed
