@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the UI compiler (axui, written in EXONOMS)
         run: |
-          sudo apt-get install -y --no-install-recommends qemu-user
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
       - name: UI compiler checks, then the emitted ARM64 code in Unicorn
         run: |
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the UI compiler (axui, written in EXONOMS)
         run: |
-          sudo apt-get install -y --no-install-recommends qemu-user
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
       - name: UI compiler checks, then the emitted ARM64 code in Unicorn
         run: |
