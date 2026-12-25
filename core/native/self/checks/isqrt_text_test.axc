@@ -1,0 +1,4 @@
+# checker case: isqrt rejects text
+#> line 4:22: isqrt expects an integer, got Text
+#exit 1
+main = >Out enc(Dec, isqrt("a"))

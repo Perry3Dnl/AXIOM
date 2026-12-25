@@ -1,0 +1,23 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# bitlen(n) is the number of binary digits of n >= 0 (bitlen(0) = 0): 2^(r-1) <= n < 2^r. Checked on 0,
+# 2^k - 1, 2^k, 2^k + 1 for k <= 200, pseudo-random values to 10,000 bits, 2^20 bits, and every n in
+# 0..5000. (Moved from compiler/tests/test_bitlen.py; the checker rules are checker cases in
+# core/native/self/checks/bitlen_*.)
+
+pn(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+ok(n:N) : B = (r = bitlen(n); n == 0 ? true -> r == 0 | false -> shl(1, r) > n and shl(1, r) <= 2 * n)
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+rnd(k:N) : N =
+  bits = 1 + lcg(k * 31 + 7) % 9999;
+  w = bits // 64 + 1;
+  shr(fold(lcg(k + 1), 1..w, (a, i) -> a * 18446744073709551616 + lcg(k * 7919 + i)), 64 * (w + 1) - bits)
+tbl(n:N) = (tt = [10 * i | i <- 0..n]; tt[bitlen(n)])
+g(n:N) : N = n >= 1 ? true -> bitlen(n) - 1 | false -> 0
+
+main =
+  t.report("bitlen", [
+    t.is_true("0, 2^k - 1, 2^k, 2^k + 1 for k <= 200", bitlen(0) == 0 and bitlen(1) == 1 and len([k | k <- 1..200, bitlen((pn(2, k) - 1) as N) != k or bitlen(pn(2, k)) != k + 1 or bitlen(pn(2, k) + 1) != k + 1]) == 0),
+    t.eq_int("60 pseudo-random values to 10,000 bits", len([k | k <- 0..59, not ok(rnd(k))]), 0),
+    t.eq_ints("2^20 bits, 3 * 2^1048574, the 63-bit edge", [bitlen(shl(1, 1048576)), bitlen(shl(3, 1048574)), bitlen(9223372036854775807), bitlen(9223372036854775807 + 1)], [1048577, 1048576, 63, 64]),
+    t.is_true("2^(r-1) <= n < 2^r for n in 0..5000", len([n | n <- 0..5000, not ok(n)]) == 0),
+    t.eq_ints("a result indexes a table of n + 1; bitlen(n) - 1 is N for n >= 1", [tbl(0), tbl(1), tbl(5), tbl(100), g(8)], [0, 10, 30, 70, 3])])

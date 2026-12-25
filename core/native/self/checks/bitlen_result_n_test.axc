@@ -1,0 +1,3 @@
+# checker case: bitlen(n) with n : N is N
+f(n:N) : N = bitlen(n)
+main = >Out enc(Dec, f(3))

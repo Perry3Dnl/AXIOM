@@ -1,0 +1,6 @@
+# checker case: isqrt's argument must be proven N
+#> line 5:10: isqrt's argument must be N (not proven >= 0), got I
+#>   needs n >= 0; known: nothing about these names; not ruled out: n = -1
+#exit 1
+f(n:I) = isqrt(n)
+main = >Out enc(Dec, f(3))

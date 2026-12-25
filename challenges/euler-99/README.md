@@ -54,7 +54,7 @@ the interpreter.
 - **Native backend:** translated directly (`axn_bitlen`); it bails only on n < 0, which the checker rejects.
 - Before this, the bit length of a big integer took a loop of `shr` (one big shift per bit) or a search.
 
-Tests: `compiler/tests/test_bitlen.py` (10 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
+Tests: `compiler/tests/native/bitlen_test.axc` in EXONOMS since 12-25 (checker cases `core/native/self/checks/bitlen_*`). Before that the Python test (10 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
 2^200 and random values to 10,000 bits, a 2^20-bit value, the identity 2^(r−1) ≤ n < 2^r in AXIOM, checker
 rules, facts, native agreement), also under ASan+UBSan. `test_native.py` has a bitlen case and this solver.
 

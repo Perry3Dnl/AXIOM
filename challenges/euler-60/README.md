@@ -60,7 +60,7 @@ Also in this change, for the checker only: **a quotient by a constant is a linea
 a ≥ 1. So `twos(m) = m > 0 and even(m) ? true -> 1 + twos(m // 2) | ...` is accepted as structural
 recursion (manual §8) without an `until`, which keeps those functions native.
 
-Tests: `compiler/tests/test_powmod.py` (int64 path 1,161 cases and big path 1,590 cases against Python's
+Tests: `compiler/tests/native/powmod_test.axc` in EXONOMS (since 12-25; checked against square-and-multiply) and checker cases `core/native/self/checks/powmod_*`. Before that the Python test `test_powmod.py` (int64 path 1,161 cases and big path 1,590 cases against Python's
 `pow`, edges, the definition `b^e % m` in AXIOM itself, Fermat on 2¹²⁷ − 1, `!Div0`, checker rules, the
 table-index fact, a 10²⁰⁰ exponent, the `// 2` measure). Also under ASan+UBSan. `test_native.py` gains
 a `powmod` case and the Euler 60 solver.
