@@ -1,0 +1,5 @@
+# A fractional rational as I is an AXIOM failure (!Range).
+#exit 1
+main =
+  n = (1 / 2) as I;
+  >Out enc(Dec, n + 1) ++ "\n"

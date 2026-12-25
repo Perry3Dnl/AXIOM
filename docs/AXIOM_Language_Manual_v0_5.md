@@ -70,6 +70,7 @@ Binding strength (strongest first): `.f [i]` · unary `-` · `* / // %` · `+ - 
 ## 6. Conversion (three distinct operations)
 - `e : T` — static assertion only; compile error if not provable; no runtime work.
 - `e as T` — narrowing to a smaller domain (I→N, N→U8, Q→I); `!Range` if the value does not fit.
+  For Q→I the value must be integral: `(6 / 3) as I` is `2`, while `(1 / 2) as I` fails `!Range`; `as N` also rejects negative values and `as U8` rejects values outside 0..255. Conversion never rounds.
 - `enc(R, v)` total / `dec(R, c)` fails `!Parse`. Built-in representations:
   - `Dec` I ↔ Text: dec accepts `-?[0-9]+` (leading zeros allowed, no `+`, no spaces); enc canonical. dec(enc(v)) = v; not conversely.
   - `Hex2` U8 ↔ Text: enc 2 uppercase digits; dec exactly 2 hex digits, either case.

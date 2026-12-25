@@ -1,0 +1,6 @@
+# An integral rational converted with as I keeps its value.
+#> 2 -2
+main =
+  a = (2 / 1) as I;
+  b = (0 - 4) / 2 as I;
+  >Out enc(Dec, a) ++ " " ++ enc(Dec, b) ++ "\n"
