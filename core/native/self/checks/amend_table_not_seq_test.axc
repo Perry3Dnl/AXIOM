@@ -1,0 +1,4 @@
+# checker case: amend's table must be a sequence
+#> line 4:22: amend writes into a table: the initial value must be a sequence, got N
+#exit 1
+main = >Out enc(Dec, amend(5, 0, [1], (t, s, x) -> {s: s, w: [{i: 0, v: 1}]}).s) ++ "\n"

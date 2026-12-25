@@ -45,11 +45,11 @@ A fold over `xs` whose state is a table plus a value, where the loop owns the ta
   different values, and a running total.
 - **Compiler-only, no new opcode** (LEN, IDX, GET, SETX, CALL, REC), so the native backend has nothing to add.
 
-Tests: `compiler/tests/test_amend.py` (21 checks: 40 random programs where order is observable against a
-Python reference of the definition, union-find on 30 random graphs against a DFS, no steps, no writes,
-Text tables, `!Oob` for indices 2 and -1, failures of `f`, budgets, value semantics including a state
-that holds the table, big integers, the 200,000-element scale case, agreement with the plain fold, and six
-checker errors). Also clean under ASan+UBSan.
+Tests: `compiler/tests/native/amend_test.axc` (13 checks, in AXIOM: 40 random cases where order is observable against
+the definition written as a plain fold, union-find on 30 random graphs against a components count, no
+steps, no writes, Text tables, `!Oob` for indices 2 and -1, failures of `f`, value semantics including a
+state that holds the table, big integers, 30,000 unions on 20,000 elements, agreement with the plain fold)
+and six checker cases `core/native/self/checks/amend_*_test.axc`.
 
 ## Independent verification (`verify_test.axc`, EXONOMS)
 

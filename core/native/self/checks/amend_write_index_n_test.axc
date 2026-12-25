@@ -1,0 +1,4 @@
+# checker case: amend's write index must be an integer
+#> line 4:22: amend's writes must be a sequence of {i: N, v: T} records, got Seq[{i:Text, v:N}]
+#exit 1
+main = >Out enc(Dec, amend([1], 0, [1], (t, s, x) -> {s: s, w: [{i: "a", v: 1}]}).s) ++ "\n"

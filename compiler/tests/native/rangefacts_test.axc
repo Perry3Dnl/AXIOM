@@ -1,0 +1,21 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Range facts for the element parameter of fold, scan and scatter over a literal range a..b (manual §3):
+# the programs the facts let through run with the right values, and an index one past the end still fails
+# with !Oob at run time. What the checker proves is in core/native/self/checks/rangefacts_*_test.axc.
+# (Moved from compiler/tests/test_rangefacts.py.)
+
+sumall(xs:Seq[N]) : N = fold(0, 0..len(xs) - 1, (s, i) -> s + xs[i])
+onepast(xs:Seq[N]) : Text = fold(0, 0..len(xs), (s, i) -> s + xs[i]) ? !Oob -> "Oob" | v -> enc(Dec, v)
+prefix(xs:Seq[N]) : Seq[N] = scan(0, 0..len(xs) - 1, (s, i) -> s + xs[i])
+phi() : Seq[I] = scatter(0..30, 2..30, (t, p) -> t[p] == p ? true -> p..30 by p | false -> [], (v, p) -> v - v // p)
+squares() : I = fold(0, 0 - 3..3, (s, i) -> s + i * i)
+byrange() : N = fold(0, 2..10 by 2, (s, i) -> need i >= 2 !Range; s + i)
+
+main =
+  vt.report("range facts", [
+    vt.eq_int("fold over 0..len-1: 5 + 7 + 11", sumall([5, 7, 11]), 23),
+    vt.eq_text("fold over 0..len fails with !Oob at run time", onepast([5, 7, 11]), "Oob"),
+    vt.eq_ints("scan over 0..len-1: prefix sums", prefix([5, 7, 11]), [0, 5, 12, 23]),
+    vt.eq_ints("scatter: the totient sieve gives phi(0..30)", phi(), [0, 1, 1, 2, 2, 4, 2, 6, 4, 6, 4, 10, 4, 12, 6, 8, 8, 16, 6, 18, 8, 12, 10, 22, 8, 20, 12, 18, 12, 28, 8]),
+    vt.eq_int("fold over -3..3 sums squares to 28", squares(), 28),
+    vt.eq_int("fold over 2..10 by 2 with a proven need", byrange(), 30)])

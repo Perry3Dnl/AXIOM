@@ -1,0 +1,81 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# amend(t0, s0, xs, f) (manual §11b): a fold that owns a table. For each x in order, r = f(t, s, x)
+# with t the table as written so far; then s = r.s and each write {i, v} of r.w, in order, sets t[i] = v.
+# Every result is compared with that definition written here as a plain fold. (Moved from
+# compiler/tests/test_amend.py; its budget check stays with budgets, which axs does not have yet.)
+
+W = {i:I, v:I}
+St = {s:I, t:Seq[I]}
+put(t:Seq[I], ws:Seq[W]) : Seq[I] = fold(t, ws, (u, w) -> [(k == w.i ? true -> w.v | false -> u[k]) | k <- 0..len(u) - 1])
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+rnd(seed:N, k:N, m:N) : N = (lcg(seed * 7919 + k) // 65536) % m
+
+# 1. Random cases: two writes per step, sometimes to the same index; values read the table and the state.
+Case = {t0:Seq[I], xs:Seq[N], a:N, b:N, c:N}
+mkcase(q:N) : Case =
+  nt = 1 + rnd(q, 0, 12); nx = rnd(q, 1, 26);
+  {t0: [(rnd(q, 10 + k, 26) - 5) | k <- 0..nt - 1], xs: [rnd(q, 100 + k, 31) | k <- 0..nx - 1], a: 1 + rnd(q, 2, 7), b: rnd(q, 3, 8), c: 1 + rnd(q, 4, 5)}
+step(t:Seq[I], s:I, x:N, cs:Case) : {s:I, w:Seq[W]} =
+  nt = len(t); j = x % nt;
+  {s: s + t[j], w: [{i: (x * cs.a + cs.b) % nt, v: t[j] + x}, {i: (x * cs.c) % nt, v: s - x}]}
+viaamend(cs:Case) : St = (r = amend(cs.t0, 0, cs.xs, (t, s, x) -> step(t, s, x, cs)); {s: r.s, t: r.t})
+viafold(cs:Case) : St = fold({s: 0, t: cs.t0}, cs.xs, (st, x) -> (r = step(st.t, st.s, x, cs); {s: r.s, t: put(st.t, r.w)}))
+
+# 2. Union-find: t[x] < 0 is a root of -t[x] elements, else x's parent; path compression, union by size.
+E = {a:N, b:N}
+ufroot(p:Seq[N]) : N = need len(p) >= 1 !Empty; p[len(p) - 1]
+ufpath(t:Seq[I], x:N) : Seq[N] = grow(p -> t[ufroot(p)] < 0, p -> t[ufroot(p)] as N, [x], len(t))
+ufjoin(t:Seq[I], s:N, e:E) : {s:N, w:Seq[W]} =
+  pa = ufpath(t, e.a); pb = ufpath(t, e.b); ra = ufroot(pa); rb = ufroot(pb);
+  flat = [{i: y, v: ra} | y <- pa, y != ra] ++ [{i: y, v: rb} | y <- pb, y != rb];
+  ra == rb ? true -> {s: s, w: flat}
+           | false -> (sa = 0 - t[ra]; sb = 0 - t[rb];
+                       sa >= sb ? true -> {s: s + 1, w: flat ++ [{i: rb, v: ra}, {i: ra, v: 0 - sa - sb}]}
+                                | false -> {s: s + 1, w: flat ++ [{i: ra, v: rb}, {i: rb, v: 0 - sa - sb}]})
+uf(n:N, es:Seq[E]) : {s:N, t:Seq[I]} = (r = amend([0 - 1 | v <- 1..n], 0, es, (t, s, e) -> ufjoin(t, s, e)); {s: r.s, t: r.t})
+uff(n:N, es:Seq[E]) : {s:N, t:Seq[I]} = fold({s: 0, t: [0 - 1 | v <- 1..n]}, es, (st, e) -> (r = ufjoin(st.t, st.s, e); {s: r.s, t: put(st.t, r.w)}))
+# components by repeated relabelling to the smallest label (no union-find), with fuel
+relabel(lab:Seq[N], es:Seq[E]) : Seq[N] =
+  fold(lab, es, (l, e) -> (m = (l[e.a] < l[e.b] ? true -> l[e.a] | false -> l[e.b]); [(l[k] == l[e.a] or l[k] == l[e.b] ? true -> m | false -> l[k]) | k <- 0..len(l) - 1]))
+comps(n:N, es:Seq[E]) : N = (lab = relabel([k | k <- 0..n - 1], es); len([k | k <- 0..n - 1, lab[k] == k]))
+graph(q:N) : {n:N, es:Seq[E]} =
+  n = 1 + rnd(q, 0, 60); m = rnd(q, 1, 2 * n + 1);
+  {n: n, es: [{a: rnd(q, 10 + 2 * k, n), b: rnd(q, 11 + 2 * k, n)} | k <- 0..m - 1]}
+ufok(q:N) : B =
+  g = graph(q); r = uf(g.n, g.es); c = comps(g.n, g.es);
+  r.s == g.n - c and len([v | v <- r.t, v < 0]) == c and sum([0 - v | v <- r.t, v < 0]) == g.n
+
+show(r:{s:I, t:Seq[I]}) : Text = enc(Dec, r.s) ++ "|" ++ join([enc(Dec, v) | v <- r.t], ",")
+oob1() : Text = amend([1, 2], 0, [5], (t, s, x) -> {s: s, w: [{i: 2, v: 0}]}) ? !Oob -> "Oob" | r -> show({s: r.s, t: r.t})
+oob2() : Text = amend([1, 2], 0, [5], (t, s, x) -> {s: s, w: [{i: 0, v: 9}, {i: 0 - 1, v: 0}]}) ? !Oob -> "Oob" | r -> show({s: r.s, t: r.t})
+div0() : Text = amend([1, 2], 0, [5, 0], (t, s, x) -> {s: s, w: [{i: 0, v: 10 // x}]}) ? !Oob -> "Oob" | !Div0 -> "Div0" | r -> show({s: r.s, t: r.t})
+big() : Text = (b = pw10(30); r = amend([b, 0], b, [1, 2], (t, s, x) -> {s: s * x, w: [{i: x % 2, v: t[0] + x}]}); show({s: r.s, t: r.t}))
+pw10(e:N) : N = fold(1, 1..e, (a, i) -> a * 10)
+biges(nv:N, ne:N) : Seq[E] = [{a: (k * 7919 + 13) % nv, b: (k * k * 31 + k * 104729 + 7) % nv} | k <- 0..ne - 1]
+
+main =
+  cases = [mkcase(q) | q <- 0..39];
+  t = [5, 5, 5];
+  r5 = amend(t, 0, [0, 2], (u, s, x) -> {s: s + 1, w: [{i: x, v: 9}]});
+  r6 = amend([0, 0, 0], ([] : Seq[I]), [0, 1, 2], (u, s, x) -> {s: u, w: [{i: x, v: x + 1}]});
+  rt = amend(["a", "b", "c"], "", [2, 0, 2], (u, s, x) -> {s: s ++ u[x], w: [{i: x, v: u[x] ++ u[x]}]});
+  r0 = amend([3, 4], 7, ([] : Seq[N]), (u, s, x) -> {s: s // 0, w: [{i: 9, v: 0}]});
+  rn = amend([3, 4], 0, [1, 2, 3], (u, s, x) -> {s: s + x + u[1], w: ([] : Seq[W])});
+  b = pw10(30);
+  ub = uf(20000, biges(20000, 30000));
+  vt.report("amend", [
+    vt.is_true("40 random cases: f sees the table so far, writes in order, later write wins", [viaamend(cs) | cs <- cases] == [viafold(cs) | cs <- cases]),
+    vt.is_true("union-find on 30 random graphs: unions, roots and set sizes match the components", len([q | q <- 0..29, not ufok(q)]) == 0),
+    vt.eq_text("no steps: {s0, t0}, f never called", show({s: r0.s, t: r0.t}), "7|3,4"),
+    vt.eq_text("no writes: the table is unchanged, the state still threads", show({s: rn.s, t: rn.t}), "18|3,4"),
+    vt.eq_text("Text table and Text state", rt.s ++ "|" ++ join(rt.t, ","), "cacc|aa,b,cccc"),
+    vt.eq_text("write index 2 is !Oob", oob1(), "Oob"),
+    vt.eq_text("write index -1 is !Oob", oob2(), "Oob"),
+    vt.eq_text("a failure of f propagates", div0(), "Div0"),
+    vt.eq_ints("t0 shared by the caller is not modified", t ++ r5.t, [5, 5, 5, 9, 5, 9]),
+    vt.eq_ints("state holding the table is a snapshot before the last step's writes", r6.s ++ r6.t, [1, 2, 0, 1, 2, 3]),
+    vt.eq_text("big integers in table and state", big(), enc(Dec, 2 * b) ++ "|" ++ enc(Dec, b + 2) ++ "," ++ enc(Dec, b + 1)),
+    vt.is_true("20,000 elements, 30,000 unions in place: every edge joined, roots = n - unions, sizes sum to n", len([e | e <- biges(20000, 30000), rootof(ub.t, e.a) != rootof(ub.t, e.b)]) == 0 and len([v | v <- ub.t, v < 0]) + ub.s == 20000 and sum([0 - v | v <- ub.t, v < 0]) == 20000),
+    vt.is_true("amend agrees with the plain fold it stands for (3,000 unions)", uf(3000, biges(3000, 3000)) == uff(3000, biges(3000, 3000)))])
+# root of x in a finished union-find table
+rootof(t:Seq[I], x:N) : N = ufroot(ufpath(t, x))

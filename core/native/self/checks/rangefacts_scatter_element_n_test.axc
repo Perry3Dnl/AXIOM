@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): scatter's element parameter over 0..2 is N
+#> line 5:30: unreachable arm: the subject cannot fail !Div0 (its failures: ['!Oob'])
+#exit 1
+f(xs:Seq[N]) = scatter([0, 0, 0], 0..2, (t, x) -> [x], (v, x) -> v + xs[0] * 0 + x)
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))

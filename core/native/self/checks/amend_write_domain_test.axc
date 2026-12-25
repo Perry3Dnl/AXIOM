@@ -1,0 +1,4 @@
+# checker case: a write of another domain into amend's table is refused
+#> line 4:22: amend's table and state must keep one domain each, got Seq[N] | Seq[Text] and N
+#exit 1
+main = >Out enc(Dec, amend([1], 0, [1], (t, s, x) -> {s: s, w: [{i: 0, v: "a"}]}).s) ++ "\n"

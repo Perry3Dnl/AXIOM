@@ -1,0 +1,6 @@
+# checker case (range facts, manual §3): a named definition passed to fold compiles by domain only
+#> line 6:30: unreachable arm: the subject cannot fail !Div0 (its failures: none)
+#exit 1
+g(s:I, i:I) = s + i
+f(xs:Seq[N]) = fold(0, 1..len(xs), g)
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))

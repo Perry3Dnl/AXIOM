@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): need i <= 9 over 2..10 by 2 is not proven, !Range stays
+#> line 5:30: unreachable arm: the subject cannot fail !Div0 (its failures: ['!Range'])
+#exit 1
+f(xs:Seq[N]) = fold(0, 2..10 by 2, (s, i) -> need i <= 9 !Range; s + i)
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))
