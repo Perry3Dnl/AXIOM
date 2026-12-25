@@ -78,6 +78,7 @@ jobs:
         run: |
           timeout 10 adb logcat -d > logcat.txt || true
           grep -n -i "procrastinate\|axiom\|F DEBUG\|FATAL\|has died\|ANR \|NativeActivity" logcat.txt | tail -250 || true
+          tail -60 emulator.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
