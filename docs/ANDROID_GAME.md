@@ -1,6 +1,6 @@
 # Procrastinate as a native Android app: the plan
 
-Status: step 1 (installable web app) done; steps 2 to 6 planned. Perry asked for "an Android build"
+Status: steps 1 (installable web app) and 2 (app calls on ARM64) done; steps 3 to 6 planned. Perry asked for "an Android build"
 (2026-12-21). The first answer is the play page installed as an app (SymbiosisAgents PR 205): an icon
 on the home screen, full screen, landscape. This file plans the second answer: an APK that axs writes
 itself, with no Java, no C and no browser in between.
@@ -22,17 +22,20 @@ itself, with no Java, no C and no browser in between.
 ## Steps
 
 1. **Installable web app.** Done (site PR 205, AXIOM `site.axc` copies the manifest and icons).
-2. **App calls on ARM64.** `native_get`/`native_set` (32 slots), `native_fill`/`native_clear`/
-   `native_frame` (one W x H RGBA frame) as machine routines over fixed regions, with the same
-   bounds and faults as the WebAssembly target, plus a call that sets the frame size (the browser's
-   `setup`). Checked by running the game's frames natively under qemu and comparing the app buffer
-   and the frame word for word with the WebAssembly build.
-3. **C calls.** A call `native_c(f, a0 .. a7)` for this target only: f is an index into a table of
-   imported functions, the arguments are integers or addresses, the answer is an integer. AXIOM's
-   registers and stack stay apart from the C stack (AAPCS64: 16-byte aligned, callee-saved
-   registers kept). Plus `native_addr(k)`: the address of the app buffer, the frame or a byte
-   scratch area, so that GL can read the scene and the frame where they are. No floats: the host
-   uses integer uniforms.
+2. **App calls on ARM64.** Done. `native_get`/`native_set` (32 slots), `native_fill`/
+   `native_clear`/`native_frame` (one RGBA frame of up to 2048 x 2048) compile to machine routines
+   over fixed regions in the BSS gap (0x14400000 .. 0x15700000), with the bounds of the
+   WebAssembly target. One new app call, `native_c(f, a1 .. a7)` (registry code 24, effect
+   `>Platform`), reaches everything else: f 0 sets the frame size, 1 gives the address of the app
+   buffer, the frame or a 1 MiB byte scratch area (so GL can read them where they are), 2 and 4
+   write and read a scratch byte, 5 and 6 a 32-bit scratch word, 3 sets an extra C argument (the
+   eighth and later), 7 reads a frame pixel. From 16 it calls imported platform function f - 16
+   with AAPCS64 (seven arguments in registers, extra ones from function 3); a Linux executable
+   imports none, so those are a Range failure there. The WebAssembly target refuses `native_c`.
+   Test: `compiler/tests/axs-native/app_calls_native_test.axc`.
+3. **Return kinds for C calls.** An int-returning C function leaves the upper half of x0
+   undefined; the import table that step 4 adds records each function's return kind (pointer,
+   int32, void) so `native_c` hands AXIOM a correct whole number.
 4. **An Android shared library from axs.** An output path ending in `.so` gives an ELF shared
    object: a small position-independent start (written by axs) maps the program image at its fixed
    addresses (`mmap` with `MAP_FIXED_NOREPLACE`), so the rest of the compiler stays as it is; a
@@ -49,7 +52,7 @@ itself, with no Java, no C and no browser in between.
    tools, as the direct path uses). A CI workflow starts an emulator, installs the APK, takes a
    screenshot and checks that the game drew. Perry then tries it on a phone.
 
-Each step is reviewed and merged on its own. Steps 2 and 3 add app calls to
+Each step is reviewed and merged on its own. Step 2 added the one app call to
 `registry/registry.json` (and so to the checkers); step 4 is new compiler output; step 5 is the
 largest in lines but is ordinary AXIOM.
 

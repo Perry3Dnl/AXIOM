@@ -150,5 +150,6 @@ _Static_assert(AX_SERVICE_RELAY == 9, "registry: service Relay");
 #define AX_APP_DEVICE_FILE_DELETE 21u   /* arity 1 */
 #define AX_APP_DEVICE_PLACE_ON 22u   /* arity 1 */
 #define AX_APP_DEVICE_PLACE 23u   /* arity 1 */
+#define AX_APP_NATIVE_C 24u   /* arity 8 */
 
 #endif
