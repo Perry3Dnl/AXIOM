@@ -9,6 +9,8 @@ on:
       - 'core/exact/tests/**'
       - 'core/physics/spatial/**'
       - 'ui/apps/quantum/**'
+      - 'conformance/**'
+      - 'core/native/self/axcheck.axc'
       - 'core/native/self/axs.axc'
       - 'web/wasm/**'
       - '.github/workflows/axiom-test.yml'
@@ -26,6 +28,6 @@ jobs:
       - name: Build the test runner (bootstraps axs, then axs compiles the runner)
         run: sh tools/test/build.sh
       - name: AXIOM tests as native ARM64 executables
-        run: tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom compiler/tests/native core/exact/tests core/physics/spatial/tests ui/apps/quantum
+        run: tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom compiler/tests/native core/exact/tests core/physics/spatial/tests ui/apps/quantum conformance
       - name: The same tests as WebAssembly
         run: tools/test/build/axiom-test --wasm --path=tools/test/fixtures tools/test/tests compiler/tests/axiom

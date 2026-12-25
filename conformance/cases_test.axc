@@ -1,0 +1,78 @@
+# The language-neutral conformance cases (conformance/cases.json) on AXIOM's own toolchain: axcheck
+# (the shared checker) then axs, run as a native executable. Each expected result was derived from the
+# manual, not recorded from an implementation.
+#   ok             the program exits 0 and prints exactly expect.stdout
+#   failed         main ends with a failure: exit 1, and what it printed before must be expect.stdout.
+#                  axs does not yet say which failure (expect.issue): see gaps() below
+#   compile_error  the checker or axs refuses the program
+# known_divergence (in cases.json) marks a case the reference implementation got wrong: here it must
+# then fail (XFAIL), and passing is reported so the note gets removed.
+# Run from the repository root (axiom-test does).
+# Cases axs does not pass yet, each with what is missing. They must fail here (reported as GAP); one that
+# starts passing fails the test until its line is removed.
+Gap = {id:Text, why:Text}
+gaps() : Seq[Gap] = [
+  {id: "narrow-q-to-i-range", why: "axs narrows 1/2 to I without !Range"},
+  {id: "hex2", why: "axs has no Hex2 representation"},
+  {id: "hex2-needs-two-digits", why: "axs has no Hex2 representation"},
+  {id: "ref-hex", why: "axs has no Hex2 representation"},
+  {id: "ref-hex-parse-before-range", why: "axs has no Hex2 representation"},
+  {id: "ref-hex-space", why: "axs has no Hex2 representation"},
+  {id: "ref-hex-shape", why: "axs has no Hex2 representation"},
+  {id: "booltext", why: "axs has no dec(BoolText, ...)"},
+  {id: "booltext-exact", why: "axs has no dec(BoolText, ...)"},
+  {id: "mean-exact", why: "axs has no mean"},
+  {id: "mean-empty", why: "axs has no mean"},
+  {id: "mean-empty-typed", why: "axs has no mean"}]
+cs_gap(id:Text) : Text = (ks = [g.why | g <- gaps(), g.id == id]; len(ks) > 0 ? true -> ks[0] | false -> "")
+CsP = {exit:I, out:Text, err:Text}
+cs_sh(args:Seq[Text], input:Text) : CsP =
+  (run_process("/usr/bin/env", args, input) ? r -> {exit: r.exit, out: r.out, err: r.err} | !Parse -> {exit: 0 - 2, out: "", err: "output is not UTF-8"})
+cs_arm(qemu:B, prog:Seq[Text]) : Seq[Text] = qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+All = {cases: Seq[Json]}
+Case = {id:Text, manual:Text, source:Text, expect:Json}
+Div = {known_divergence: Text}
+Exp = {status:Text}
+Out1 = {stdout:Text}
+Iss = {issue:Text}
+# One case: whether it came out as expected, and what happened.
+Got = {good:B, detail:Text}
+cs_run(qemu:B, work:Text, id:Text, source:Text, ex:Text) : Got =
+  st = (dec(Json[Exp], ex) ? v -> v.status | !Parse -> "?");
+  want = (dec(Json[Out1], ex) ? v -> v.stdout | !Parse -> "");
+  issue = (dec(Json[Iss], ex) ? v -> v.issue | !Parse -> "");
+  src = work ++ "/" ++ id ++ ".axc"; bin = work ++ "/" ++ id;
+  >File[src] source ++ "\n";
+  hints = work ++ "/" ++ id ++ ".hints";
+  ck = cs_sh(cs_arm(qemu, ["tools/test/build/axcheck", "--hints=" ++ hints, src]), "");
+  cc = (ck.exit == 0 ? true -> cs_sh(cs_arm(qemu, ["tools/test/build/axs1"]), "--hints=" ++ hints ++ "\n" ++ src ++ "\n" ++ bin ++ "\n") | false -> ck);
+  built = ck.exit == 0 and cc.exit == 0;
+  st == "compile_error" ? true -> {good: not built, detail: "the checker and axs accepted it"} | false ->
+  (not built ? true -> {good: false, detail: "refused: " ++ cc.out ++ cc.err} | false ->
+   (cm = cs_sh(["chmod", "+x", bin], "");
+    r = cs_sh(cs_arm(qemu, [bin]), "");
+    st == "ok" ? true -> {good: r.exit == 0 and r.out == want, detail: "exit " ++ enc(Dec, r.exit) ++ ", printed " ++ r.out}
+               | false -> {good: r.exit == 1 and r.out == want,
+                           detail: "exit " ++ enc(Dec, r.exit) ++ " (expected " ++ issue ++ "), printed " ++ r.out}))
+cs_one(qemu:B, work:Text, j:Text) : N =
+  c = dec(Json[Case], j);
+  kd = (dec(Json[Div], j) ? v -> true | !Parse -> false);
+  gap = cs_gap(c.id);
+  div = kd or len(gap) > 0;
+  g = cs_run(qemu, work, c.id, c.source, c.expect);
+  verdict = div ? true -> (g.good ? true -> "FAIL (passes now: remove it from gaps() or known_divergence) " | false -> (len(gap) > 0 ? true -> "PASS (GAP: " ++ gap ++ ") " | false -> "PASS (XFAIL, known divergence) "))
+                | false -> (g.good ? true -> "PASS " | false -> "FAIL ");
+  >Out verdict ++ c.id ++ " (" ++ c.manual ++ ")" ++ ((g.good != div) ? true -> "" | false -> ": " ++ g.detail) ++ "\n";
+  (g.good != div) ? true -> 0 | false -> 1
+main =
+  u = cs_sh(["uname", "-m"], "");
+  qemu = u.out != "aarch64\n";
+  mk = cs_sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  all = dec(Json[All], @File["conformance/cases.json"]);
+  bad = fold(0, all.cases, (n, j) -> n + cs_one(qemu, work, j));
+  rm = cs_sh(["rm", "-r", work], "");
+  >Out enc(Dec, len(all.cases) - bad) ++ "/" ++ enc(Dec, len(all.cases)) ++ " conformance cases as expected\n";
+  need bad == 0 !Failed;
+  >Out ""
