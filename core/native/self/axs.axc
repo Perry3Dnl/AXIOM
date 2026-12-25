@@ -1127,7 +1127,7 @@ defs(c) =
 # __readline, __wr, and sum / even / split / join of the shared prelude.
 prelude() = "
 sum(xs) = fold(0, xs, (s, x) -> s + x)
-mean(xs) = (need len(xs) > 0 !Empty; sum(xs) / len(xs))
+mean(xs) = (need len(xs) > 0 !Empty; rt_qdiv(sum(xs), len(xs)))
 split(t, c) =
   cuts = [i | i <- 0..len(t) - 1, t[i] == c];
   [slice(t, j == 0 ? true -> 0 | false -> cuts[j - 1] + 1, j == len(cuts) ? true -> len(t) | false -> cuts[j]) | j <- 0..len(cuts)]
