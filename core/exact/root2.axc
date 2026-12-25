@@ -4,7 +4,7 @@
 #
 # Why: floats store sqrt2 as 1.4142135623730951 and every step rounds. Rotate a shape by 45 degrees
 # eight times and the coordinates no longer come back exactly to where they started; compare 131836323 with
-# 93222358 sqrt2 and floats say they are equal, though the first is larger (see test_root2.py). Here:
+# 93222358 sqrt2 and floats say they are equal, though the first is larger (see tests/root2_test.axc). Here:
 #   - r2_sign / r2_cmp decide exactly which of two such numbers is larger (or that they are equal).
 #   - r2_floor turns a + b sqrt2 over d into the exact whole number below it (for pixels, cells, bins).
 #   - Points are kept as x + i y in Z[w] (w = e^(i pi/4), 4 integers); a 45-degree turn only moves the
