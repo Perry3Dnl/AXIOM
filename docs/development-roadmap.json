@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-16",
+  "updated": "2026-12-25",
   "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
@@ -71,7 +71,10 @@
           "dependencies": [],
           "evidence": [
             "Budget operations tested in existing engine; full direct-native resource parity remains separate.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md",
+            "2026-12-25: step, cell and time budgets and cost also compile natively on ARM64 (compiler/tests/native/budget_test.axc); WebAssembly refuses them.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/520",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51738192127"
           ]
         },
         {
@@ -93,7 +96,11 @@
           "dependencies": [],
           "evidence": [
             "Language-neutral conformance runner and cases exist; gaps remain.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/conformance/README.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/conformance/README.md",
+            "2026-12-25: all 56 language-neutral conformance cases pass on the checker and compiler written in EXONOMS (conformance/cases_test.axc). Failure cases check the exit and prior output, not yet the failure name.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/540",
+            "https://github.com/Perry3Dnl/AXIOM/pull/541",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51800446054"
           ]
         }
       ]
@@ -454,18 +461,27 @@
         {
           "id": "numbers.001",
           "title": "Unbounded integers across native targets",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact integers of any size compile natively on ARM64 with the self-hosted compiler: arithmetic, floor division, shifts, comparisons, conversion and literals beyond 63 bits (compiler/tests/native/big_integers_test.axc). WebAssembly refuses them; other native targets are not covered yet.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/488",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51575321725"
+          ]
         },
         {
           "id": "numbers.002",
           "title": "Exact rationals across native targets",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact fractions (a / b) compile natively on ARM64 with the self-hosted compiler: reduction, sign, arithmetic, comparisons, !Div0 and conversion to whole numbers (compiler/tests/native/rationals_test.axc). WebAssembly refuses them; other native targets are not covered yet.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/498",
+            "https://github.com/Perry3Dnl/AXIOM/pull/541",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51583194632"
+          ]
         },
         {
           "id": "numbers.003",
@@ -503,10 +519,14 @@
         {
           "id": "numbers.006",
           "title": "Exact failure parity",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "First difference closed: converting a non-integral fraction with as I now fails with !Range in native code, as the language manual states (compiler/tests/axs/as_i_fails_test.axc). A systematic comparison of all failures is pending; an uncaught failure does not yet name itself in the native program.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/541",
+            "https://github.com/Perry3Dnl/AXIOM/pull/550"
+          ]
         }
       ]
     },
@@ -679,16 +699,22 @@
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "Local native ARM64 and WebAssembly verification (no network or CI run reachable): compiler/modules/axiom/quaternion.axc provides axiom.quaternion exact Hamilton quaternions over axiom.fractions (add, subtract, multiply, conjugate, norm squared, inverse with !ZeroQuaternion, equal, valid, from_ints) with checked exported contracts and a semantic contract in its header. compiler/tests/axiom/quaternion_test.axc passes 40 native and WebAssembly checks: i*j=k, j*i=-k, i*i=j*j=k*k=-1, q*conj(q)=norm(q) and q*inverse(q)=1 for three rational quaternions against hand-derived norms and inverses, and normalization of unreduced components; compiler/tests/native/quaternion_failure_test.axc passes 9 native failure-arm checks: the named !ZeroQuaternion failure of inverse(0) and of unreduced zero, success for a nonzero quaternion, and !Div0 for every operation on den == 0; quaternion_zero_test.axc checks the uncaught exit status on native and WebAssembly. rotation3 is unchanged (rotation3_test 13 checks pass). CI run pending."
+            "Local native ARM64 and WebAssembly verification (no network or CI run reachable): compiler/modules/axiom/quaternion.axc provides axiom.quaternion exact Hamilton quaternions over axiom.fractions (add, subtract, multiply, conjugate, norm squared, inverse with !ZeroQuaternion, equal, valid, from_ints) with checked exported contracts and a semantic contract in its header. compiler/tests/axiom/quaternion_test.axc passes 40 native and WebAssembly checks: i*j=k, j*i=-k, i*i=j*j=k*k=-1, q*conj(q)=norm(q) and q*inverse(q)=1 for three rational quaternions against hand-derived norms and inverses, and normalization of unreduced components; compiler/tests/native/quaternion_failure_test.axc passes 9 native failure-arm checks: the named !ZeroQuaternion failure of inverse(0) and of unreduced zero, success for a nonzero quaternion, and !Div0 for every operation on den == 0; quaternion_zero_test.axc checks the uncaught exit status on native and WebAssembly. rotation3 is unchanged (rotation3_test 13 checks pass). The native ARM64 and WebAssembly CI run passed.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/545",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51804252840"
           ]
         },
         {
           "id": "aam.types.007",
           "title": "Dual numbers",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "compiler/modules/axiom/dual.axc provides axiom.dual, exact dual numbers over axiom.fractions: add, subtract, multiply, divide (!Div0 when the real part of the divisor is zero), whole-number powers and polynomial evaluation. Tests compare hand-derived values (compiler/tests/axiom/dual_test.axc, compiler/tests/native/dual_div0_failure_test.axc).",
+            "https://github.com/Perry3Dnl/AXIOM/pull/546",
+            "https://github.com/Perry3Dnl/AXIOM/actions/runs/51806555435"
+          ]
         },
         {
           "id": "aam.types.008",
@@ -1310,10 +1336,13 @@
         {
           "id": "aam.symbolic.011",
           "title": "Forward differentiation",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Exact first derivatives of polynomials, powers and rational arithmetic through axiom.dual (checked: the derivative of x^3-2x+1 at 2/3 is -2/3). Automatic differentiation of arbitrary functions is pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/546"
+          ]
         },
         {
           "id": "aam.symbolic.012",
@@ -2911,18 +2940,27 @@
         {
           "id": "bootstrap.003",
           "title": "Checker parity",
-          "status": "planned",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "The checker written in EXONOMS (axcheck) gates checked compilation, the test runner and the AI tool server. It gave the same verdicts and messages as the older checker on 505 of 505 compared programs; a rule it cannot judge is refused. Measurements and remaining work: docs/NO_PYTHON.md.",
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/docs/NO_PYTHON.md"
+          ]
         },
         {
           "id": "bootstrap.004",
           "title": "Native runtime parity",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "Big integers, fractions, failure arms, function values, JSON and budgets now run natively on ARM64. Remaining gaps are listed in core/native/NATIVE_GAPS.md.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/484",
+            "https://github.com/Perry3Dnl/AXIOM/pull/486",
+            "https://github.com/Perry3Dnl/AXIOM/pull/519",
+            "https://github.com/Perry3Dnl/AXIOM/pull/520"
+          ]
         },
         {
           "id": "bootstrap.005",
@@ -2946,10 +2984,16 @@
         {
           "id": "bootstrap.007",
           "title": "Removal of obsolete bootstrap dependencies",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "The compiler builds from a checked-in seed without Python or the C engine, and the registry generator and UI compiler are written in EXONOMS. Remaining Python is inventoried in docs/NO_PYTHON.md.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/481",
+            "https://github.com/Perry3Dnl/AXIOM/pull/479",
+            "https://github.com/Perry3Dnl/AXIOM/pull/534",
+            "https://github.com/Perry3Dnl/AXIOM/pull/538"
+          ]
         }
       ]
     },
