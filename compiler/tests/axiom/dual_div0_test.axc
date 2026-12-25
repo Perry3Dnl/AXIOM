@@ -1,0 +1,8 @@
+d => axiom.dual#52201df42db0c187
+
+# A zero real part makes a dual divisor non-invertible, including when the
+# divisor has a nonzero eps coefficient. The program must exit 1 from the
+# !Div0 failure. Named failure matches are native-only; the same named check
+# is in compiler/tests/native/dual_div0_failure_test.axc.
+main = d.dual_div(d.dual(3, 1, 0, 1), d.dual(0, 1, 1, 1)); >Out "unexpected success"
+#exit 1
