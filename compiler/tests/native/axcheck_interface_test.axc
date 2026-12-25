@@ -1,0 +1,49 @@
+# axcheck --interface and --list-modules, the module lookups the tool server (tools/mcp) answers with:
+# the identity, full name and pinned header line to copy, what a module uses, each export with its
+# requires lines, exported types, a whole namespace in name order, and a name that is no module.
+t => axiom.test#fffa9012b3381fdb >Out
+IfP = {exit:I, out:Text}
+if_sh(args:Seq[Text]) : IfP =
+  (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+if_ck(qemu:B, args:Seq[Text]) : IfP = if_sh((qemu ? true -> ["qemu-aarch64"] | false -> ([] : Seq[Text])) ++ ["tools/test/build/axcheck"] ++ args)
+if_starts(l:Text, p:Text) : B = len(l) >= len(p) and slice(l, 0, len(p)) == p
+if_with(ls:Seq[Text], p:Text) : Seq[Text] = [l | l <- ls, if_starts(l, p)]
+if_name(l:Text) : Text = (sp = [j | j <- 0..len(l) - 1, slice(l, j, j + 1) == " "]; len(sp) > 0 ? true -> slice(l, 0, sp[0]) | false -> l)
+main =
+  u = if_sh(["uname", "-m"]);
+  qemu = u.out != "aarch64\n";
+  st = if_ck(qemu, ["--interface", "axiom.stats"]);
+  ls = split(st.out, '\n');
+  id = if_with(ls, "module identity ");
+  hd = if_with(ls, "  header stats => axiom.stats#");
+  idv = (len(id) > 0 ? true -> slice(id[0], 16, len(id[0])) | false -> "");
+  ns = if_ck(qemu, ["--interface", "axiom"]);
+  nls = split(ns.out, '\n');
+  names = [slice(l, 7, len(l)) | l <- if_with(nls, "  name ")];
+  lm = if_ck(qemu, ["--list-modules"]);
+  listed = [if_name(l) | l <- split(lm.out, '\n'), if_starts(l, "axiom.")];
+  ck = if_ck(qemu, ["--interface", "axiom.clock"]);
+  no = if_ck(qemu, ["--interface", "axiom.no_such_module"]);
+  fl = if_ck(qemu, ["--interface", "compiler/modules/axiom/text.axc"]);
+  t.report("interface", [
+    t.eq_int("axiom.stats is accepted", st.exit, 0),
+    t.eq_int("one identity line", len(id), 1),
+    t.eq_int("identity is 64 hex digits", len(idv), 64),
+    t.eq_texts("the full name", if_with(ls, "  name "), ["  name axiom.stats"]),
+    t.eq_texts("the header pin is the identity's first 16 digits", hd, ["  header stats => axiom.stats#" ++ slice(idv, 0, 16)]),
+    t.eq_int("it uses axiom.text, with its identity", len(if_with(ls, "  uses axiom.text  ")), 1),
+    t.eq_texts("exports in source order", [if_name(slice(l, 7, len(l))) | l <- if_with(ls, "export "), not if_starts(l, "export type ")],
+               ["parse_numbers(t:Text)", "summarize(xs:Seq[I])", "mean_of(xs:Seq[I])"]),
+    t.is_true("summarize shows its result and failure", len(if_with(ls, "export summarize(xs:Seq[I]) : {count:N, high:I, low:I, total:I} !Empty")) == 1),
+    t.eq_texts("requires lines are the leading needs as written", if_with(ls, "    requires  "), ["    requires  need len(xs) > 0 !Empty", "    requires  need len(xs) > 0 !Empty"]),
+    t.eq_texts("exported types", if_with(ls, "export type "), ["export type Summary = {count:N, high:I, low:I, total:I}"]),
+    t.eq_int("a namespace is accepted", ns.exit, 0),
+    t.is_true("a namespace lists more than one module", len(names) > 1),
+    t.eq_texts("a namespace gives every listed module, in name order", names, listed),
+    t.eq_int("a blank line between modules", len([l | l <- nls, l == ""]), len(names)),
+    t.is_true("effects of exports are named on the header line", len(if_with(split(ck.out, '\n'), "  header clock => axiom.clock#")) == 1 and
+              len([l | l <- split(ck.out, '\n'), if_starts(l, "  header "), len(l) > 50, slice(l, len(l) - 7, len(l)) == "@Clock)"]) == 1),
+    t.eq_int("an unknown name is refused", no.exit, 1),
+    t.eq_text("and says so", no.out, "axcheck: no module or namespace named axiom.no_such_module\n"),
+    t.eq_int("a file path is accepted", fl.exit, 0),
+    t.eq_texts("a file path has no name or header line", if_with(split(fl.out, '\n'), "  name ") ++ if_with(split(fl.out, '\n'), "  header "), ([] : Seq[Text]))])

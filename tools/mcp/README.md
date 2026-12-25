@@ -38,8 +38,8 @@ shared checker checks the server, and `axs1` compiles it. The same steps are in
 | `axiom_run` | check, compile to native ARM64 code (or WebAssembly with `target: "wasm"`), run under bounds; stdout, stderr, exit code, `kind` and meaning, which compiler built it |
 | `axiom_test` | run test programs (`axiom.test`, or `#>`/`#<`/`#exit` lines) with the AXIOM test runner `tools/test/axiom_test.axc`; per program `ok`, `kind`, checks and every failed check with got/expected |
 | `axiom_context` | what can be written at a line:column (`axc.py --at`): names, domains, facts, callables, unproven checks |
-| `axiom_modules` | every module full name |
-| `axiom_interface` | a module's exports, preconditions and its exact pinned header line |
+| `axiom_modules` | every module full name (`axcheck --list-modules`) |
+| `axiom_interface` | a module's identity, exact pinned header line, uses, exports and preconditions (`axcheck --interface`) |
 | `axiom_guide`, `axiom_examples` | the guide and its examples |
 
 Resources: `axiom://guide`, `axiom://manual`, `axiom://native-gaps`, `axiom://examples/NAME`.
@@ -69,8 +69,8 @@ A missing tool or an unsupported target is never reported as `ok`.
 
 ## Native only
 
-`axiom_run` never interprets. It tries `core/native/arm64/bytecode_native.py`, then `axs`. When
-neither can realize the program, the answer lists both reasons. With `target: "wasm"`, `axs`
+`axiom_run` never interprets. `axs`, the compiler written in AXIOM, compiles the checked program; the
+checker writes the JSON hints axs needs. When axs cannot realize the program, the answer gives its reason. With `target: "wasm"`, `axs`
 writes WebAssembly and `node web/wasm/run.mjs` runs it. `axiom_test` uses the same compilers
 through the test runner.
 
@@ -99,11 +99,9 @@ Run the server only for programs you are willing to run on that machine.
 
 ## What is still not AXIOM
 
-The server is AXIOM. The tools it starts are not all AXIOM yet. The checker is axcheck, written in
-AXIOM. `bytecode_native.py` is still the first native compiler, and it reads the engine bytecode that
-`compiler/axc.py` writes; `axiom_context`, `axiom_modules` and `axiom_interface` still start
-`compiler/axc.py` (`--at`, `--modules`, `--interface`). These go with the native code generator and
-the module tools (docs/NO_PYTHON.md). Starting the tools now goes through
+The server is AXIOM, and so are the checker (axcheck), the compiler (axs) and the test runner it
+starts. One tool still starts Python: `axiom_context` runs `compiler/axc.py --at` until axcheck has
+the position probe (docs/NO_PYTHON.md, W-0057). Starting the tools now goes through
 `run_process`, so nothing in the server has to change except the command it starts.
 
 ## Protocol

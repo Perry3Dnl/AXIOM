@@ -12,8 +12,8 @@
 # a wall-clock limit with its whole process group killed, and a size limit on its stdout, stderr and
 # every file it writes; paths in requests must lie inside the repository. This is not an operating-
 # system sandbox: the program runs as the server's user (tools/mcp/README.md, "Bounded execution").
-# Native only: a program is compiled by core/native/arm64/bytecode_native.py, or else by axs, the
-# compiler written in AXIOM; there is no interpreter fallback.
+# Native only: a program is compiled by axs, the compiler written in AXIOM, to ARM64 or WebAssembly;
+# there is no interpreter fallback.
 #
 # Written for the subset axs compiles: values are bytes (Seq[N] of byte values), and every
 # reader here checks its bounds, because a failure that reaches main ends the server.
@@ -200,8 +200,8 @@ hints(text:Seq[N]) = [q(tb(e.h)) | e <- hinttable(), contains(text, tb(e.p))]
 
 Chk = {ok:B, json:Seq[N], prog:Seq[N], warns:Seq[Seq[N]]}
 check(cfg:Cfg, src:Seq[N], work:Seq[N]) : Chk =
-  prog = work ++ tb("/program.axiom");
-  r0 = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--modules=" ++ rp(cfg, "/compiler/modules"), txt(src)]), "");
+  prog = work ++ tb("/program.hints");
+  r0 = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--modules=" ++ rp(cfg, "/compiler/modules"), "--hints=" ++ txt(prog), txt(src)]), "");
   r = {exit: r0.exit, out: r0.out, err: r0.out ++ r0.err};
   ms = msgs(src ++ tb(": "), r.err);
   errs = [msgjson(m) | m <- ms, not m.w];
@@ -210,25 +210,19 @@ check(cfg:Cfg, src:Seq[N], work:Seq[N]) : Chk =
   {ok: r.exit == 0, prog: prog, warns: warns,
    json: obj([fld("ok", jb(r.exit == 0)), fld("errors", arr(e2)), fld("warnings", arr(warns)), fld("hints", arr(hints(r.err)))])}
 
-# Native compilation: bytecode_native first (it reads the engine bytecode compiler/axc.py writes; both
-# are the Python native path, group A2 of docs/NO_PYTHON.md), then axs (it reads the source and output
-# paths as lines).
+# Native compilation: axs, the compiler written in AXIOM, reads the module root, the JSON hints the
+# checker wrote, and the source and output paths as lines.
 Nat = {ok:B, backend:Text, refusals:Seq[Seq[N]], text:Seq[N]}
 arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
-native(cfg:Cfg, src:Seq[N], prog:Seq[N], exe:Seq[N]) : Nat =
-  bc = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "-o", txt(prog), "--annex"], "");
-  b = (bc.exit != 0 ? true -> bc | false -> sh(["python3", rp(cfg, "/core/native/arm64/bytecode_native.py"), txt(prog), "-o", txt(exe)], ""));
-  b.exit == 0 ? true -> {ok: true, backend: "bytecode_native", refusals: [], text: []} | false ->
-  (a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, exe));
-   r1 = obj([fld("compiler", qt("bytecode_native")), fld("message", q(trimend(b.err)))]);
-   r2 = obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))]);
-   a.exit == 0 and sh(["chmod", "+x", txt(exe)], "").exit == 0 ? true -> {ok: true, backend: "axs", refusals: [r1], text: []}
-   | false -> {ok: false, backend: "", refusals: [r1, r2], text: b.err ++ a.out})
+native(cfg:Cfg, src:Seq[N], hints:Seq[N], exe:Seq[N]) : Nat =
+  a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, hints, exe));
+  a.exit == 0 and sh(["chmod", "+x", txt(exe)], "").exit == 0 ? true -> {ok: true, backend: "axs", refusals: [], text: []}
+  | false -> {ok: false, backend: "", refusals: [obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))])], text: a.out}
 
-axsin(cfg:Cfg, src:Seq[N], exe:Seq[N]) = "--path=" ++ rp(cfg, "/compiler/modules") ++ "\n" ++ txt(src) ++ "\n" ++ txt(exe) ++ "\n"
+axsin(cfg:Cfg, src:Seq[N], hints:Seq[N], exe:Seq[N]) = "--path=" ++ rp(cfg, "/compiler/modules") ++ "\n--hints=" ++ txt(hints) ++ "\n" ++ txt(src) ++ "\n" ++ txt(exe) ++ "\n"
 # WebAssembly: only axs writes it (exe ends in .wasm); node runs it with web/wasm/run.mjs.
-wasmc(cfg:Cfg, src:Seq[N], exe:Seq[N]) : Nat =
-  a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, exe));
+wasmc(cfg:Cfg, src:Seq[N], hints:Seq[N], exe:Seq[N]) : Nat =
+  a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, hints, exe));
   a.exit == 0 ? true -> {ok: true, backend: "axs (WebAssembly)", refusals: [], text: []}
   | false -> {ok: false, backend: "", refusals: [obj([fld("compiler", qt("axs")), fld("message", q(trimend(a.out ++ a.err)))])], text: a.out}
 hasnode() = sh(["sh", "-c", "command -v node"], "").exit == 0
@@ -257,7 +251,7 @@ runprog(cfg:Cfg, src:Seq[N], work:Seq[N], input:Text, lim:Lim) : Run =
   (lim.wasm and not hasnode() ? true -> {json: obj([fld("stage", qt("run")), fld("ok", jb(false)), fld("kind", qt("unavailable")),
                                                     fld("message", qt("the WebAssembly target needs node on the server's PATH; nothing was run"))]), exit: 0 - 1, out: [], backend: "", warned: false} | false ->
   (exe = work ++ tb(lim.wasm ? true -> "/program.wasm" | false -> "/program");
-   n = (lim.wasm ? true -> wasmc(cfg, src, exe) | false -> native(cfg, src, c.prog, exe));
+   n = (lim.wasm ? true -> wasmc(cfg, src, c.prog, exe) | false -> native(cfg, src, c.prog, exe));
    not n.ok ? true -> {json: obj([fld("stage", qt("native")), fld("ok", jb(false)), fld("kind", qt("compile_rejected")), fld("refusals", arr(n.refusals)), fld("warnings", arr(c.warns)),
                                  fld("hints", arr(hints(n.text) ++ [qt("The checker accepted the program; only the native realization is missing. There is no interpreter to fall back to.")]))]),
                        exit: 0 - 1, out: [], backend: "", warned: len(c.warns) > 0} | false ->
@@ -346,13 +340,13 @@ context(cfg:Cfg, bs:Seq[N], args:N, src:Seq[N]) : T =
    {json: obj([qt(txt(m.k)) ++ [58] ++ (full or not (m.k == tb("builtins") or m.k == tb("app_calls") or m.k == tb("forms")) ? true -> slice(r.out, m.v, m.ve)
                  | false -> qt("left out: call again with include_catalog true")) | m <- keep]), err: false})
 modules(cfg:Cfg) : T =
-  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), "--modules"], "");
+  r = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--list-modules", "--modules=" ++ rp(cfg, "/compiler/modules")]), "");
   {json: obj([fld("modules", arr([obj([fld("name", q(slice(l, 0, findat(l, [32], 0))))]) | l <- lines(r.out), len(l) > 0])),
               fld("next", qt("axiom_interface with a name gives its exports and the exact header line"))]), err: false}
 okname(n:Seq[N]) = len(n) > 0 and len([c | c <- n, not ((c >= 97 and c <= 122) or isdigit(c) or c == 95 or c == 46)]) == 0
 interface(cfg:Cfg, name:Seq[N]) : T =
   not okname(name) ? true -> {json: obj([fld("error", qt("name must be a module or namespace full name, like axiom.stats"))]), err: true} | false ->
-  (r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), "--interface", txt(name)], "");
+  (r = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--interface", "--modules=" ++ rp(cfg, "/compiler/modules"), txt(name)]), "");
    r.exit == 0 ? true -> {json: obj([fld("interface", q(trimend(r.out)))]), err: false} | false -> {json: obj([fld("error", q(trimend(r.out ++ r.err)))]), err: true})
 guide(cfg:Cfg) = tb(@File[rp(cfg, "/docs/AI_GUIDE.md")])
 exnames(cfg:Cfg) = [n | n <- @Dir[rp(cfg, "/docs/ai/examples")], endsw(tb(n), tb(".axc"))]
@@ -484,7 +478,7 @@ selfcheck(cfg:Cfg) =
       proto(cfg, "run prints 42 natively", "{\"jsonrpc\": \"2.0\", \"id\": \"r4\", \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out enc(Dec, 6 * 7) ++ \\\"\\\\n\\\"\\n\"}}}",
             ["\"stdout\":\"42\\n\"", "\"exit\":0", "\"id\": \"r4\""]) +
       proto(cfg, "interface gives the pinned header", "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_interface\", \"arguments\": {\"name\": \"axiom.stats\"}}}",
-            ["stats => axiom.stats#"]) +
+            ["stats => axiom.stats#", "uses axiom.text  ", "requires  need len(xs) > 0 !Empty"]) +
       proto(cfg, "unsupported version is refused", "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/list\", \"params\": {\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"1900-01-01\"}}}",
             ["-32022", "\"requested\": \"1900-01-01\""]) +
       proto(cfg, "initialize negotiates 2025-06-18", "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}}}",
