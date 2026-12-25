@@ -56,8 +56,6 @@ jobs:
           call axiom_adapter\build_windows.cmd
       - name: Native registry and failure names
         run: python compiler/tests/test_registry.py ${{ matrix.host }}
-      - name: Manual conformance
-        run: python conformance/run_conformance.py ${{ matrix.host }}
       - name: Host description
         run: python compiler/tests/test_describe.py ${{ matrix.host }}
       - name: Relay authority and Unicode configuration

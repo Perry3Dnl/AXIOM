@@ -88,19 +88,22 @@ The optimized ARM64 scalar emitter keeps stack alignment and leaves Apple's
 reserved x18 untouched. These are command-line test launchers, not an Apple app
 framework or an iOS backend.
 
-## Historical language-neutral cases
+## Language-neutral cases
 
 `cases.json` is a language-neutral list of AXIOM-C programs with the result the manual says they must have. The idea comes from Perry's Unclaimable `conformance/cases.json`: one file of cases that any implementation can be checked against, whatever language it is written in.
 
+[cases_test.axc](cases_test.axc), written in EXONOMS, runs every case on AXIOM's own toolchain: axcheck (the shared checker), then axs, then the native executable. axiom-test runs it (workflow "Tests written in AXIOM"):
+
 ```sh
-make -C axiom_adapter axiom-host
-python3 conformance/run_conformance.py axiom_adapter/axiom-host          # all cases
-python3 conformance/run_conformance.py axiom_adapter/axiom-host hex2     # selected ids
+sh tools/test/build.sh
+tools/test/build/axiom-test conformance
 ```
+
+On 2026-12-25, 44 of the 56 cases pass on axs. The other 12 are listed in `gaps()` in the test, each with what axs still lacks: the Hex2 representation, `dec(BoolText, …)`, `mean`, and `!Range` when 1/2 is narrowed to `I`. A gap must fail. Once one passes, the test fails until its line is removed. axs ends every failure that reaches `main` with exit 1 and does not yet say which failure it was, so for `failed` cases the test checks exit 1 and the output printed before the failure. `expect.issue` is not checked yet. Until 2026-12-25 the cases ran on the C engine (`axiom_adapter/axiom-host`) through the Python runner.
 
 Rules for adding a case:
 
-- Derive `expect` by reading the manual section in `manual`, never by recording what the implementation prints. If the implementation disagrees, that is a finding: either fix it or add `known_divergence` with the reason. The runner reports XFAIL, and fails with XPASS once the divergence is fixed, so the note gets removed.
+- Derive `expect` by reading the manual section in `manual`, never by recording what the implementation prints. If the implementation disagrees, that is a finding: either fix it or add `known_divergence` with the reason. The runner counts such a case as passing while it fails, and fails the run once it passes, so the note gets removed.
 - `expect.status` is `ok` (exact `stdout`, exit 0), `failed` (`main` ends with `issue`; `stdout` is what was printed before it) or `compile_error`.
 - Prefer one behaviour per case, with an id that names it.
 - No host-dependent effects (screen, input, network, entropy). Those stay in `compiler/tests/`.

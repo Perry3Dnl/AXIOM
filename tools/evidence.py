@@ -36,7 +36,7 @@ TESTS = ROOT / 'compiler' / 'tests'
 
 
 def suites(host):
-    s = [('conformance', [sys.executable, str(ROOT / 'conformance' / 'run_conformance.py'), host])]
+    s = []
     for p in sorted(TESTS.glob('*.py')):
         if p.name in ('test_lincert.py',):        # unittest module; takes no host argument
             s.append((p.stem, [sys.executable, str(p)]))

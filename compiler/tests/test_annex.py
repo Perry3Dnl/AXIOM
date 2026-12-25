@@ -82,8 +82,6 @@ def main():
         r = run(m, "pw\n")
         check("the engine itself ignores the digest", r.returncode == r3.returncode and r.stdout == r3.stdout)
 
-    c = subprocess.run([sys.executable, str(ROOT / "conformance" / "run_conformance.py"), host, "--annex"], capture_output=True, text=True)
-    check("all conformance cases behave the same with --annex", c.returncode == 0, c.stdout[-500:])
     print(f"{len(failures)} failure(s)" if failures else "all annex tests passed")
     return 1 if failures else 0
 

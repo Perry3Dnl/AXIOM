@@ -18,7 +18,6 @@ jobs:
       - run: make -C axiom_adapter axiom-host
       - run: python3 compiler/tests/test_compact_sequences.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_budget.py axiom_adapter/axiom-host
-      - run: python3 conformance/run_conformance.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_loop_fusion.py axiom_adapter/axiom-host
       - run: python3 compiler/tests/test_scatter.py axiom_adapter/axiom-host
       - run: python3 benchmarks/prime-count/benchmark.py
