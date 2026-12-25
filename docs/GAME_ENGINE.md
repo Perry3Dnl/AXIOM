@@ -571,6 +571,42 @@ Checked: the physics tests (16: drops, a tumble onto a face, a throw that gains 
 on a box and on a stump, angles back and forth, the same result twice); gpu-check equal with rain,
 snow, at the pond (reflections), at night with the lamp and the stars, and at the split pieces.
 
+## The river, the bridge and the town (12-25)
+
+Perry's design: "Repairing the bridge unlocks the abandoned town across the river. Alternatively,
+players can procrastinate the repair and simply walk across the frozen river in Winter." The town
+has houses, a church, parked cars and a tractor, none of which work; you can sleep in any bed there.
+
+- **Where.** A gap in the forest's south edge (x -2500..-900, `cabin.path_x0/x1`) leads through
+  the woods into a valley: the river (z -24000..-21000) and, beyond it, the town along a road at
+  z -31000. All of it is data in `games/modules/procrastinate/town.axc` (`procrastinate.town`).
+- **Two zones.** South of z -15600 (the middle of the forest's edge) the game draws the valley
+  instead of the clearing (`valley` in `procrastinate.axc`); both share the south edge's trees and
+  the path through the gap, so nothing jumps where they meet. Each zone's scene stays small, and
+  the sun's shadow map covers only what is drawn, so it keeps its detail. Crossing builds the
+  shadow lists once.
+- **The river.** The valley's ground is thick, so its edges are the banks: 40 cm of earth down to
+  the water (see-through, kind 9) and a bed below. In winter ice lies on it and it can be crossed
+  anywhere (`town.walkable(x, z, placed, frozen)`).
+- **The bridge.** Two beams, 21 planks, five missing over the deepest water. Planks lie in a stack
+  on each bank (five each): take one (2 minutes, both arms; state word 64 = 3), look at the gap
+  (a white ghost shows where it goes) and lay it (10 minutes). State: 97 planks laid, 98/99 taken
+  from the north and south stack. With all five back the deck can be walked across; until then
+  only the ice takes you over. Sleeping in the town in winter and waking to the thaw leaves you on
+  that side until you mend the bridge from there (its own stack) or the river freezes again.
+- **The town.** Four houses (plaster walls with an open doorway towards the road, windows, a
+  stepped roof and chimney; inside a made bed, a table and a chair), a stone church with its door
+  shut and a spire, two cars and a tractor. Snow lies on everything outside in winter but not in
+  the houses, and no rain or snow falls inside them (`town.in_house`).
+- **Sleeping in town** (action on a town bed): as in the cabin you need to have eaten; the town's
+  beds keep their thick quilts, so a winter night there needs no fire. You wake beside that bed and
+  the day's note lies on the house's table (state word 100: 0 the cabin, 1.. the house).
+- **Checked** by 12 more checks in `validate_test.axc`: the path is open from the clearing to the
+  bridge, the broken bridge (and four of five planks) cannot be crossed, the mended one can from
+  bank to bank, the river stops you elsewhere, the ice can be crossed anywhere, every bed, stack
+  and note can be walked up to, you wake on your feet, nothing floats or sinks, every doorway
+  leads in, and inside a house is sheltered.
+
 ## Performance tests
 
 The game times itself, in EXONOMS (`bench()` in `procrastinate.axc`), wherever it runs. Key B, or

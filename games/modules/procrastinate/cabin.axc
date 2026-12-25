@@ -56,7 +56,18 @@ export materials() : Seq[Mat] =
    {tone: 1300, r: 92, g: 128, b: 156, kind: 9, angle: 0},       # 44 pond water (kind 9: see-through by its depth)
    {tone: 1500, r: 196, g: 214, b: 230, kind: 0, angle: 3000},   # 45 ice
    {tone: 560, r: 150, g: 118, b: 62, kind: 0, angle: 900},      # 46 the lamp's brass
-   {tone: 1024, r: 255, g: 210, b: 130, kind: 10, angle: 0}]     # 47 the lamp's flame (moves, as fire does)
+   {tone: 1024, r: 255, g: 210, b: 130, kind: 10, angle: 0},     # 47 the lamp's flame (moves, as fire does)
+   # the river and the town across it (procrastinate.town)
+   {tone: 900, r: 214, g: 204, b: 186, kind: 0, angle: 700},     # 48 plastered walls
+   {tone: 480, r: 104, g: 66, b: 56, kind: 0, angle: 1500},      # 49 roof tiles
+   {tone: 780, r: 168, g: 162, b: 150, kind: 0, angle: 400},     # 50 church stone
+   {tone: 640, r: 136, g: 52, b: 46, kind: 0, angle: 1900},      # 51 a car's paint
+   {tone: 220, r: 40, g: 40, b: 42, kind: 0, angle: 2100},       # 52 tyres
+   {tone: 600, r: 72, g: 122, b: 70, kind: 0, angle: 2400},      # 53 the tractor's paint
+   {tone: 300, r: 70, g: 62, b: 52, kind: 0, angle: 1700},       # 54 the river's bed
+   {tone: 700, r: 140, g: 116, b: 86, kind: 0, angle: 100},      # 55 old planks (the bridge)
+   {tone: 640, r: 120, g: 116, b: 110, kind: 0, angle: 2200},    # 56 the road
+   {tone: 560, r: 108, g: 86, b: 64, kind: 0, angle: 900}]       # 57 earth (the river's banks)
 export ghost() : I = 21
 
 # The room and everything in it that never moves.
@@ -115,13 +126,7 @@ export room() : Seq[Box] =
 # door faces south; the ground lies 3 cm below the cabin's floor.
 export outside() : Seq[Box] =
   [{x: 0, y: -80, z: 0, hx: 15000, hy: 50, hz: 15000, yaw: 0, mat: 28, ink: 0, round: 0}] ++                 # the ground, 3 cm below the floor
-  # the forest's edge: two rows of dark spruces all round, each its own height and width
-  [{x: side < 2 ? true -> a | false -> b2, y: hy, z: side < 2 ? true -> b2 | false -> a, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
-   | side <- 0..3, row <- 0..1, i <- 0..9,
-     hv <- [(side * 389 + row * 211 + i * 157) * 7 % 1000],
-     a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
-     b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
-     r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]] ++
+  forest_edge() ++
   # the roof: boards stepped up to the ridge, overhanging the walls
   [{x: 0, y: 2775 + 150 * k, z: 0, hx: 2900, hy: 75, hz: 2500 - 420 * k, yaw: 0, mat: 24, ink: 10, round: 0} | k <- 0..5] ++
   [{x: 0, y: 3650, z: 0, hx: 2950, hy: 50, hz: 120, yaw: 0, mat: 2, ink: 8, round: 0}] ++
@@ -325,3 +330,15 @@ export spots() : Seq[{what:I, x:I, y:I, z:I, r:I}] =
    {what: 6, x: 0, y: 760, z: -300, r: 520},
    {what: 7, x: -1950, y: 520, z: 650, r: 800}]
 export reach() : I = 1900
+# The forest's edge: two rows of dark spruces all round, each its own height and width, with a gap
+# in the south where the path goes on through the woods to the river (see procrastinate.town).
+export path_x0() : I = 0 - 2500
+export path_x1() : I = 0 - 900
+export forest_edge() : Seq[Box] =
+  [{x: side < 2 ? true -> a | false -> b2, y: hy, z: side < 2 ? true -> b2 | false -> a, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
+   | side <- 0..3, row <- 0..1, i <- 0..9,
+     hv <- [(side * 389 + row * 211 + i * 157) * 7 % 1000],
+     a <- [3200 * i - 14400 + 1600 * row + hv % 500 - 250],
+     b2 <- [(side % 2 == 0 ? true -> 1 | false -> 0 - 1) * (15000 + 1300 * row + hv % 300)],
+     r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row],
+     side != 1 or a + r < path_x0() - 300 or a - r > path_x1() + 300]

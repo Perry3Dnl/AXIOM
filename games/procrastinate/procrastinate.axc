@@ -3,7 +3,8 @@ txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
 ph => axiom.game.physics#adb7f222d17af374
-cabin => procrastinate.cabin#3f743d6e4c893f29
+cabin => procrastinate.cabin#293ea7068d6ca637
+town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
@@ -104,9 +105,10 @@ do(what:I, b:I) =
     5 -> (st(9) == 0 ? true -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(9, 1); say(8))) | false -> say(0)) |
     6 -> (st(9) == 1 and st(10) == 0 ? true -> (fits(30) ? false -> say(5) | true -> (a = spend(30); c = put(9, 2); d = put(10, 1); say(4)))
            | false -> say(0)) |
-    7 -> sleep() |
+    7 -> sleep_in(0) |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
     16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() | 19 -> lamp() |
+    20 -> sleep_in(b + 1) | 21 -> take_plank(b) | 22 -> mend() |
     9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
 # The oil lamp on the table: a minute to light it or blow it out. Lit, it lights the room at night
@@ -180,7 +182,7 @@ clear_crown() =
 # At the chopping block: put down what you carry (2 minutes), or split what lies on it (5 minutes):
 # a round into two halves, a half into two quarters.
 at_block() =
-  st(64) > 0 ? true -> (st(65) > 0 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
+  st(64) > 0 ? true -> (st(65) > 0 or st(64) == 3 ? true -> say(12) | false -> (fits(2) ? false -> say(5) | true -> (
       a = spend(2); c = put(65, st(64)); d = put(64, 0); g = start(3, 0); native_set(6, 1)))) | false -> (
     st(65) > 0 ? true -> (fits(5) ? false -> say(5) | true -> (
       a = spend(5); c = st(65) == 1 ? true -> put(66, st(66) + 2) | false -> put(67, st(67) + 2);
@@ -193,26 +195,47 @@ take_half() =
 take_quarters() =
   n = m.imin(st(67), 3 - st(5));
   st(64) > 0 or n < 1 ? true -> say(1) | false -> (fits(2) ? false -> say(5) | true -> (a = spend(2); c = put(5, st(5) + n); d = put(67, st(67) - n); say(8)))
-# Going to bed ends the day. No dinner, or no fire in winter, and the night is the last one.
-sleep() =
+# Going to bed ends the day: the cabin's bed (where 0) or a bed in the town (where 1.. the house +
+# 1). No dinner, or no fire in the cabin in winter, and the night is the last one (the town's beds
+# keep their thick quilts: a night there is warm enough). You wake where you slept, and the day's
+# note lies nearby.
+sleep_in(where:I) =
   day = st(0);
   st(10) == 0 ? true -> (a = put(17, 1); b = put(11, 3); native_set(6, 1)) | false -> (
-    winter(day) and st(7) == 0 ? true -> (a = put(17, 2); b = put(11, 3); native_set(6, 1)) | false -> (
+    where == 0 and winter(day) and st(7) == 0 ? true -> (a = put(17, 2); b = put(11, 3); native_set(6, 1)) | false -> (
       late = shelved() < 3 ? true -> 1 | false -> 0;
       a = put(0, day + 1); b = put(1, 0); c = put(7, 0); d = put(6, 0); e = put(10, 0);
       f = put(9, st(9) == 2 ? true -> 0 | false -> st(9));
       g = put(22, st(22) + late);
       # in fall the wind blows leaves in under the door each night (up to three nights' worth)
       h = put(90, season(day + 1) == 2 ? true -> m.imin(st(90) + 1, 3) | false -> st(90));
-      i = native_set(0, cabin.start().x); j = native_set(1, cabin.start().z);
-      k = native_set(2, m.angle_of(520 - cabin.start().x, 0 - 260 - cabin.start().z)); l = native_set(3, 3940);
+      p = put(100, where);
+      w = wake_at(); nb = note_now();
+      i = native_set(0, w.x); j = native_set(1, w.z);
+      k = native_set(2, m.angle_of(nb.x - w.x, nb.z - w.z)); l = native_set(3, 3940);
       n = put(11, 2); o = put(12, native_us() // 1000);
       say(7)))
-
+# Where you wake, and where the note lies: in the cabin, or in the town's house you slept in
+# (state word 100).
+wake_at() = st(100) == 0 ? true -> cabin.start() | false -> town.wake_in(st(100) - 1)
+note_now() = st(100) == 0 ? true -> cabin.note_box() | false -> town.note_in(st(100) - 1)
+# ------------------------------------------------------------------------------ the bridge
+# Five planks of the bridge over the river are gone. Spare planks lie in a stack on each bank
+# (five in each): take one (2 minutes, both arms), lay it in the gap (10 minutes). With all five
+# back the bridge can be crossed; until then only the winter's ice takes you over. State: 97 planks
+# laid, 98 and 99 taken from the north and the south stack; 64 = 3 while carrying a plank.
+stack_left(k:I) = 5 - st(98 + k)
+take_plank(k:I) =
+  arms_full() ? true -> say(1) | false -> (stack_left(k) < 1 ? true -> say(6) | false -> (fits(2) ? false -> say(5) | true -> (
+    a = spend(2); c = put(98 + k, st(98 + k) + 1); d = put(64, 3); say(8))))
+mend() =
+  st(64) != 3 ? true -> say(12) | false -> (st(97) >= town.gap_planks() ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (
+    a = spend(10); c = put(64, 0); d = put(97, st(97) + 1); say(8))))
 # ------------------------------------------------------------------------------ what is in front of you
 # The thing nearest along the line of sight, within reach and within its radius of that line.
 spots_now() =
-  cabin.spots() ++
+  [s | s <- cabin.spots(), s.what != 1 or st(100) == 0] ++ town.spots(st(97)) ++
+  (st(100) > 0 ? true -> [(b = note_now(); {what: 1, x: b.x, y: b.y, z: b.z, r: 240})] | false -> []) ++
   [{what: 8 + 0 * i, x: b.x, y: b.y, z: b.z, r: 260} | i <- 0..2, book_loc(i) == 0, b <- [cabin.book_start(book_place(i))]] ++
   (st(9) == 0 ? true -> [{what: 5, x: cabin.tin_box().x, y: cabin.tin_box().y, z: cabin.tin_box().z, r: 220}] | false -> []) ++
   [{what: 9, x: t.x, y: 1300, z: t.z, r: 600} | k <- 0..len(cabin.trees()) - 1, t <- [cabin.trees()[k as N]], not felled(k)] ++
@@ -245,7 +268,9 @@ aim_g(px:I, pz:I, yaw:I, pitch:I) =
     along > 0 and along < cabin.reach() and perp2 <= s.r * s.r and along + 2 * s.r < b.along ? true -> {what: s.what, along: along + 2 * s.r, x: s.x, z: s.z} | false -> b));
   a = put(23, best.what);
   put(24, best.what == 8 ? true -> book_at(best.x, best.z) | false -> (best.what == 9 ? true -> tree_at(best.x, best.z) | false -> (
-    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> 0))))
+    best.what == 11 ? true -> section_at(best.x, best.z) | false -> (best.what == 17 ? true -> plot_at(best.x, best.z) | false -> (
+    best.what == 20 ? true -> bed_of(best.x, best.z) | false -> (best.what == 21 ? true -> (best.x == town.stack_at(0).x ? true -> 0 | false -> 1) | false -> 0))))))
+bed_of(x:I, z:I) = fold(0, 0..len(town.houses()) - 1, (a, i) -> (b = town.bed_at(i); b.x == x and b.z == z ? true -> i | false -> a))
 # The section whose middle is at x, z.
 section_at(x:I, z:I) =
   ax = trunk_axis();
@@ -253,7 +278,11 @@ section_at(x:I, z:I) =
     ax[0] + ax[3] * mid // 1024 == x and ax[2] + ax[5] * mid // 1024 == z ? true -> i | false -> q))
 
 # ------------------------------------------------------------------------------ moving
-free(x:I, z:I) = cabin.walkable(x, z)
+# The clearing, or the path and the valley beyond it (the river crossed on the mended bridge or the
+# winter ice).
+free(x:I, z:I) = cabin.walkable(x, z) or (z < 0 - 14000 and town.walkable(x, z, st(97), winter(st(0))))
+sheltered() = town.in_house(native_get(0), native_get(1))
+in_valley(z:I) = z < town.zone_z()
 walk(fwd:I, side:I, dt:I) =
   x = native_get(0); z = native_get(1); yaw = native_get(2);
   sp = 1500 * dt // 1000;
@@ -341,7 +370,8 @@ lighting() =
    pond_r: winter(st(0)) ? true -> 0 | false -> pond_r(), pond_deep: 1100, pond_y: 0 - 17,
    # the weather in the air: the card's rain (snow in winter: calm snow, a blizzard), wind that
    # moves the crowns (a breeze or more), fog
-   rain: winter(st(0)) ? true -> 0 | false -> w.rain, snowfall: card(st(0)) ? 12 -> 150 | 13 -> 256 | _ -> 0,
+   # (none falls inside the town's houses)
+   rain: winter(st(0)) or sheltered() ? true -> 0 | false -> w.rain, snowfall: sheltered() ? true -> 0 | false -> (card(st(0)) ? 12 -> 150 | 13 -> 256 | _ -> 0),
    wind: w.wind >= 70 ? true -> w.wind | false -> 0, fog: card(st(0)) ? 3 -> 110 | 10 -> 230 | 13 -> 150 | _ -> 0}
 # Light through the south window: the sky's, and the sun's when it stands in the south.
 # With the lamp lit the room's second light is the lamp's (by night the window gives nothing).
@@ -383,7 +413,7 @@ held_logs(x:I, z:I, yaw:I) =
 held_piece(x:I, z:I, yaw:I) =
   p = st(64);
   n = p > 0 ? true -> 1 | false -> 0;
-  [held_box(x, z, yaw, p) | i <- 0..n - 1]
+  [p == 3 ? true -> (si = m.sin(yaw); co = m.cos(yaw); town.carried(x + si * 420 // 16384, cabin.eye() - 1000, z + co * 420 // 16384, yaw)) | false -> held_box(x, z, yaw, p) | i <- 0..n - 1]
 held_box(x:I, z:I, yaw:I, p:I) =
   ey = cabin.eye(); si = m.sin(yaw); co = m.cos(yaw);
   {x: x + si * 420 // 16384, y: ey - 980, z: z + co * 420 // 16384, hx: 170, hy: 200, hz: 170, yaw: yaw, mat: 16, ink: 8, round: p}
@@ -628,7 +658,8 @@ cut_mark() =
 # Everything that moves this frame, and the felled pine lying where it fell. What you carry and
 # the cut ring follow the view, so they are movers too: in the scene they would change the shadow
 # lists' key every frame and rebuild them (300 ms a frame on the CPU).
-movers(x:I, z:I, yaw:I) =
+movers(x:I, z:I, yaw:I) = in_valley(z) ? true -> held_logs(x, z, yaw) ++ held_piece(x, z, yaw) | false -> clearing_movers(x, z, yaw)
+clearing_movers(x:I, z:I, yaw:I) =
   ts = cabin.trees();
   p = anim_at();
   held_logs(x, z, yaw) ++ held_piece(x, z, yaw) ++
@@ -646,9 +677,19 @@ movers(x:I, z:I, yaw:I) =
 pond_r() = season(st(0)) ? 0 -> 1560 | 1 -> 950 | 2 -> 1250 | _ -> 1450
 # Winter snow, 12 cm deep on the ground and on every open surface facing up.
 snow_depth() = 120
+# South of the woods (the player past the middle of the forest's edge): the valley with the river,
+# the bridge and the town, drawn instead of the clearing (the trees between hide either from the
+# other). In winter snow lies on all of it but the houses' insides, and the river is frozen.
+valley(x:I, z:I, yaw:I) =
+  outs = town.land() ++ town.corridor() ++ town.bridge(st(97)) ++ town.stack(0, stack_left(0)) ++ town.stack(1, stack_left(1)) ++ town.outdoors();
+  ins = town.indoors() ++ (st(100) > 0 ? true -> [note_now()] | false -> []) ++
+        (st(23) == 22 and st(64) == 3 ? true -> [town.gap_ghost(st(97), cabin.ghost())] | false -> []);
+  winter(st(0)) ? true -> outs ++ ins ++ town.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- outs, b.mat != 54], mats_now(), snow_depth(), 42, cabin.roof()) ++ town.ice(snow_depth() - 24)
+  | false -> outs ++ ins ++ town.water()
 scene(x:I, z:I, yaw:I) =
+  in_valley(z) ? true -> valley(x, z, yaw) | false -> (
   bs = scene_base(x, z, yaw);
-  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs
+  winter(st(0)) ? true -> bs ++ cabin.snow_ground(snow_depth()) ++ gfx.snow_caps([b | b <- bs, b.mat != 43, b.mat != 44], mats_now(), snow_depth(), 42, cabin.roof()) ++ cabin.pond_ice(snow_depth() - 24) | false -> bs)
 scene_base(x:I, z:I, yaw:I) =
   g = cabin.ghost();
   books = [bx | i <- 0..2, bx <- (book_loc(i) == 0 ? true -> [cabin.book_start(book_place(i))]
@@ -656,9 +697,9 @@ scene_base(x:I, z:I, yaw:I) =
   pb = pocket_book();
   ghosts = (st(23) == 2 and pb >= 0 ? true -> [(b = cabin.book_slot(pb, shelved()); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []) ++
            (st(23) == 3 and st(5) > 0 ? true -> [cabin.stove_log_ghost()] | false -> []) ++
-           (st(23) == 12 and st(64) > 0 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
+           (st(23) == 12 and st(64) > 0 and st(64) < 3 and st(65) == 0 ? true -> [(b = cabin.on_block(st(64)); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: b.yaw, mat: g, ink: 0, round: b.round})] | false -> []) ++
            (st(23) == 6 and st(9) == 1 and st(10) == 0 ? true -> [(b = cabin.tin_on_table(); {x: b.x, y: b.y, z: b.z, hx: b.hx, hy: b.hy, hz: b.hz, yaw: 0, mat: g, ink: 0, round: 0})] | false -> []);
-  cabin.room() ++ cabin.outside() ++ cabin.pond(pond_r()) ++ books ++ [cabin.note_box(), cabin.fire_box(st(7) == 1)] ++ cabin.lamp(st(96) == 1) ++
+  cabin.room() ++ cabin.outside() ++ town.corridor() ++ cabin.pond(pond_r()) ++ books ++ (st(100) == 0 ? true -> [cabin.note_box()] | false -> []) ++ [cabin.fire_box(st(7) == 1)] ++ cabin.lamp(st(96) == 1) ++
   (st(9) == 0 ? true -> [cabin.tin_box()] | false -> []) ++
   cabin.woodbox_logs(st(8)) ++ woodlot() ++ garden_now() ++ ghosts
 

@@ -1,0 +1,190 @@
+m => axiom.game.math#1abfcf65c1344e79
+cabin => procrastinate.cabin#293ea7068d6ca637
+# procrastinate.town: the river south of the cabin's clearing, its broken bridge and the abandoned
+# town across it, as data (Perry's design: "Repairing the bridge unlocks the abandoned town across
+# the river. Alternatively, players can walk across the frozen river in winter"; the town has
+# houses, a church, parked cars and a tractor, none of which work, as if everyone left the moment
+# the game began). Millimetres, as procrastinate.cabin: +z is north, the cabin's floor is the origin.
+#
+# The path leaves the clearing through a gap in the forest's edge (x -2500..-900), comes out in the
+# valley (z below -16900) and meets the river (z -24000..-21000). The bridge crosses it on two
+# beams at x -2400 and -1000; five of its planks are missing over the deepest water. The town lies
+# along a road at z -31000.
+Box = {x:I, y:I, z:I, hx:I, hy:I, hz:I, yaw:I, mat:I, ink:I, round:I}
+Rect = {x0:I, z0:I, x1:I, z1:I}
+House = {x:I, z:I, door:I}
+
+# Where the valley begins (the player is in it below this z: the game draws it instead of the
+# clearing), and the river's banks.
+export zone_z() : I = 0 - 15600
+export river_n() : I = 0 - 21000
+export river_s() : I = 0 - 24000
+export valley_s() : I = 0 - 42000
+export gap_planks() : I = 5
+# The bridge's deck: 21 planks across the beams, 20 cm apart, from the north bank (z -20600) to
+# the south one (z -24600); planks 8..12 are the missing ones (placed fills them from the north).
+plank_z(i:I) = 0 - 20600 - 200 * i
+export deck() : Rect = {x0: 0 - 2350, z0: 0 - 24700, x1: 0 - 1050, z1: 0 - 20500}
+
+# ------------------------------------------------------------------------------ the land
+# The path through the woods (in both the clearing and the valley): a strip of ground and stones.
+export corridor() : Seq[Box] =
+  [{x: 0 - 1700, y: 0 - 80, z: 0 - 15950, hx: 1300, hy: 50, hz: 1100, yaw: 0, mat: 28, ink: 0, round: 0}] ++
+  [{x: 0 - 1700 + 140 * (i % 2) - 70, y: 15, z: 0 - 14400 - 700 * i, hx: 260, hy: 15, hz: 200, yaw: 180 * i + 90, mat: 29, ink: 6, round: 0} | i <- 0..3]
+# The valley's ground, thick: its edges along the river are its banks, 40 cm of earth down to the
+# water and 70 cm to the bed. A road through the town.
+export land() : Seq[Box] =
+  [{x: 0, y: 0 - 430, z: (0 - 14800 + river_n()) // 2, hx: 15000, hy: 400, hz: (river_n() + 14800) // 2 * (0 - 1), yaw: 0, mat: 28, ink: 0, round: 0},
+   {x: 0, y: 0 - 430, z: (river_s() + valley_s() - 600) // 2, hx: 15000, hy: 400, hz: (river_s() - valley_s() + 600) // 2, yaw: 0, mat: 28, ink: 0, round: 0},
+   {x: 0, y: 0 - 750, z: (river_n() + river_s()) // 2, hx: 15000, hy: 50, hz: (river_n() - river_s()) // 2 + 20, yaw: 0, mat: 54, ink: 0, round: 0},
+   {x: 0, y: 0 - 25, z: 0 - 31000, hx: 13000, hy: 8, hz: 800, yaw: 0, mat: 56, ink: 0, round: 0}] ++
+  # a path of beaten earth from the woods down to the bridge, and from the bridge to the road
+  [{x: 0 - 1700, y: 0 - 26, z: 0 - 18950, hx: 700, hy: 5, hz: 1950, yaw: 0, mat: 57, ink: 0, round: 0},
+   {x: 0 - 1700, y: 0 - 26, z: 0 - 27350, hx: 700, hy: 5, hz: 2650, yaw: 0, mat: 57, ink: 0, round: 0}] ++
+  # stones along the banks
+  [{x: 0 - 9000 + 2300 * i + (i * 577) % 700, y: 0 - 60, z: (i % 2 == 0 ? true -> river_n() - 120 | false -> river_s() + 120), hx: 300 + (i * 131) % 200, hy: 140, hz: 220, yaw: 300 * i, mat: 29, ink: 6, round: 0}
+   | i <- 0..8, i != 3, i != 4] ++
+  # the woods round the valley: the clearing's south edge (shared, so nothing changes where they
+  # meet) and two rows of spruces down both sides and across the far end
+  [b | b <- cabin.forest_edge(), b.z < 0 - 14000] ++
+  [{x: (side == 0 ? true -> 0 - 1 | false -> 1) * (15000 + 1300 * row + hv % 300), y: hy, z: 0 - 18600 - 3200 * i - 1600 * row + hv % 500, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
+   | side <- 0..1, row <- 0..1, i <- 0..7, hv <- [(side * 431 + row * 223 + i * 167) * 7 % 1000], r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]] ++
+  [{x: 3200 * i - 14400 + 1600 * row + hv % 500 - 250, y: hy, z: valley_s() - 1000 - 1300 * row - hv % 300, hx: r, hy: hy, hz: r, yaw: hv * 3, mat: 30, ink: 0, round: 5 + 16 * 64}
+   | row <- 0..1, i <- 0..9, hv <- [(row * 239 + i * 151) * 7 % 1000], r <- [1300 + hv % 600], hy <- [2600 + hv * 2 + 600 * row]]
+# The river's water (see-through, kind 9), 33 cm below the ground; in winter ice over it instead.
+export water() : Seq[Box] = [{x: 0, y: 0 - 340, z: (river_n() + river_s()) // 2, hx: 15000, hy: 10, hz: (river_n() - river_s()) // 2, yaw: 0, mat: 44, ink: 0, round: 0}]
+export ice(top:I) : Seq[Box] = [{x: 0, y: top - 40, z: (river_n() + river_s()) // 2, hx: 15000, hy: 40, hz: (river_n() - river_s()) // 2, yaw: 0, mat: 45, ink: 0 - 1, round: 0}]
+# The bridge: stone footings on both banks, two beams, the planks there are (placed of the five
+# missing ones are back), and a rail on posts along the west side.
+export bridge(placed:I) : Seq[Box] =
+  [{x: 0 - 1700, y: 0 - 200, z: z, hx: 900, hy: 230, hz: 300, yaw: 0, mat: 29, ink: 8, round: 0} | z <- [river_n() + 250, river_s() - 250]] ++
+  [{x: bx, y: 40, z: 0 - 22600, hx: 90, hy: 60, hz: 2100, yaw: 0, mat: 55, ink: 8, round: 0} | bx <- [0 - 2400, 0 - 1000]] ++
+  [{x: 0 - 1700, y: 120, z: plank_z(i), hx: 800 + (i * 37) % 60 - 30, hy: 20, hz: 90, yaw: (i * 13) % 30 - 15, mat: 55, ink: 6, round: 0}
+   | i <- 0..20, i < 8 or i > 12 or i < 8 + placed] ++
+  [{x: 0 - 2480, y: 600, z: 0 - 20700 - 1000 * k, hx: 40, hy: 520, hz: 40, yaw: 0, mat: 55, ink: 6, round: 0} | k <- 0..3, k != 2] ++
+  [{x: 0 - 2480, y: 1050, z: 0 - 21200, hx: 35, hy: 30, hz: 520, yaw: 0, mat: 55, ink: 6, round: 0},
+   {x: 0 - 2480, y: 1050, z: 0 - 23700, hx: 35, hy: 30, hz: 520, yaw: 0, mat: 55, ink: 6, round: 0}]
+# Spare planks: a stack on each bank (five each, so the bridge can be mended from either side).
+export stack_at(k:I) : {x:I, y:I, z:I} = k == 0 ? true -> {x: 0 - 3700, y: 60, z: 0 - 20100} | false -> {x: 0 - 300, y: 60, z: 0 - 25100}
+export stack(k:I, n:I) : Seq[Box] =
+  p = stack_at(k);
+  [{x: p.x + 20 * (i % 2), y: 20 + 42 * i, z: p.z, hx: 820, hy: 20, hz: 90, yaw: 1024 + 40 * i - 40, mat: 55, ink: 6, round: 0} | i <- 0..n - 1]
+# A plank carried across the arms, low in front.
+export carried(x:I, y:I, z:I, yaw:I) : Box = {x: x, y: y, z: z, hx: 800, hy: 20, hz: 90, yaw: yaw, mat: 55, ink: 6, round: 0}
+
+# ------------------------------------------------------------------------------ the town
+# Four houses along the road (door to the road), each with a bed and a table, a church at the east
+# end, two cars left parked and a tractor at the west end by its field.
+export houses() : Seq[House] = [{x: 0 - 9600, z: 0 - 27600, door: 0}, {x: 0 - 5300, z: 0 - 27400, door: 0}, {x: 2700, z: 0 - 27700, door: 0}, {x: 0 - 6200, z: 0 - 34600, door: 1}]
+hw() = 2400
+hd() = 1900
+# A house's shell: floor, four walls (the one to the road with its doorway), windows, a stepped
+# roof. door 0: the road is south of the house, 1: north.
+shell(h:House) =
+  ds = h.door == 0 ? true -> 0 - 1 | false -> 1;
+  wz = h.z + ds * hd();
+  bz = h.z - ds * hd();
+  [{x: h.x, y: 0 - 20, z: h.z, hx: hw() + 75, hy: 30, hz: hd() + 75, yaw: 0, mat: 1, ink: 0, round: 0},
+   {x: h.x, y: 1300, z: bz, hx: hw() + 75, hy: 1300, hz: 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   {x: h.x - hw(), y: 1300, z: h.z, hx: 75, hy: 1300, hz: hd() + 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   {x: h.x + hw(), y: 1300, z: h.z, hx: 75, hy: 1300, hz: hd() + 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   # the front: west of the doorway (x -1300..-300 from the middle), east of it, above it
+   {x: h.x - (hw() + 1300) // 2 - 75 // 2, y: 1300, z: wz, hx: (hw() - 1300) // 2 + 75, hy: 1300, hz: 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   {x: h.x + (hw() - 300) // 2 - 150, y: 1300, z: wz, hx: (hw() + 300) // 2 + 75, hy: 1300, hz: 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   {x: h.x - 800, y: 2350, z: wz, hx: 500, hy: 250, hz: 75, yaw: 0, mat: 48, ink: 0, round: 0},
+   # a door left standing open, and the windows (panes on the walls, either side and at the back)
+   {x: h.x - 1300 + 30, y: 1050, z: wz - ds * 470, hx: 25, hy: 1050, hz: 450, yaw: 0, mat: 20, ink: 8, round: 0}] ++
+  [{x: h.x + 900, y: 1400, z: wz + ds * 80, hx: 450, hy: 380, hz: 6, yaw: 0, mat: 34, ink: 6, round: 0},
+   {x: h.x - 300, y: 1400, z: bz - ds * 80, hx: 450, hy: 380, hz: 6, yaw: 0, mat: 34, ink: 6, round: 0},
+   {x: h.x - hw() - 80, y: 1400, z: h.z, hx: 6, hy: 380, hz: 450, yaw: 0, mat: 34, ink: 6, round: 0},
+   {x: h.x + hw() + 80, y: 1400, z: h.z, hx: 6, hy: 380, hz: 450, yaw: 0, mat: 34, ink: 6, round: 0}] ++
+  [{x: h.x, y: 2675 + 150 * k, z: h.z, hx: hw() + 300, hy: 75, hz: hd() + 350 - 380 * k, yaw: 0, mat: 49, ink: 10, round: 0} | k <- 0..5] ++
+  [{x: h.x + 1200, y: 3400, z: h.z - ds * 500, hx: 250, hy: 500, hz: 250, yaw: 0, mat: 50, ink: 8, round: 0}]
+# What stands inside: a bed against the back wall (head to the west), a table and a chair; the
+# beds were made, the chairs pushed in.
+export bed_at(i:I) : {x:I, z:I} !Oob !Range = (h = houses()[i as N]; {x: h.x - 1200, z: h.z - (h.door == 0 ? true -> 0 - 1 | false -> 1) * (hd() - 600)})
+export table_at(i:I) : {x:I, z:I} !Oob !Range = (h = houses()[i as N]; {x: h.x + 1000, z: h.z + 150})
+inside(i:I) =
+  b = bed_at(i); t = table_at(i);
+  [{x: b.x, y: 200, z: b.z, hx: 1000, hy: 200, hz: 480, yaw: 0, mat: 3, ink: 14, round: 0},
+   {x: b.x, y: 460, z: b.z, hx: 970, hy: 60, hz: 450, yaw: 0, mat: 4, ink: 10, round: 0},
+   {x: b.x + 230, y: 532, z: b.z, hx: 720, hy: 12, hz: 465, yaw: 0, mat: 5, ink: 10, round: 0},
+   {x: b.x - 760, y: 560, z: b.z, hx: 170, hy: 50, hz: 330, yaw: 0, mat: 6, ink: 8, round: 0},
+   {x: t.x, y: 745, z: t.z, hx: 600, hy: 25, hz: 420, yaw: 0, mat: 7, ink: 10, round: 0}] ++
+  [{x: t.x + sx * 520, y: 360, z: t.z + sz * 340, hx: 40, hy: 360, hz: 40, yaw: 0, mat: 7, ink: 6, round: 0} | sx <- [0 - 1, 1], sz <- [0 - 1, 1]] ++
+  [{x: t.x - 300, y: 230, z: t.z - 560, hx: 210, hy: 20, hz: 200, yaw: 0, mat: 7, ink: 6, round: 0},
+   {x: t.x - 300, y: 560, z: t.z - 750, hx: 210, hy: 330, hz: 20, yaw: 0, mat: 7, ink: 6, round: 0}]
+# The church: a nave of stone, its door shut, a tower with a spire at the end by the road.
+church() =
+  cx = 9800; cz = 0 - 37200;
+  [{x: cx, y: 2250, z: cz, hx: 3000, hy: 2250, hz: 5000, yaw: 0, mat: 50, ink: 10, round: 0}] ++
+  [{x: cx, y: 4700 + 300 * k, z: cz, hx: 3200 - 520 * k, hy: 150, hz: 5250, yaw: 0, mat: 49, ink: 10, round: 0} | k <- 0..5] ++
+  [{x: cx, y: 4000, z: cz + 6100, hx: 1200, hy: 4000, hz: 1100, yaw: 0, mat: 50, ink: 10, round: 0},
+   {x: cx, y: 10400, z: cz + 6100, hx: 1150, hy: 2400, hz: 1150, yaw: 512, mat: 49, ink: 8, round: 4 + 16 * 64},
+   {x: cx, y: 1300, z: cz + 7220, hx: 600, hy: 1300, hz: 30, yaw: 0, mat: 20, ink: 10, round: 0},
+   {x: cx, y: 6200, z: cz + 7210, hx: 450, hy: 450, hz: 20, yaw: 0, mat: 22, ink: 0, round: 0}] ++
+  [{x: cx + sx * 3010, y: 2400, z: cz - 3000 + 2000 * k, hx: 8, hy: 900, hz: 400, yaw: 0, mat: 34, ink: 6, round: 0} | sx <- [0 - 1, 1], k <- 0..3]
+# A point fw ahead and sd to the side of (x, z) for a thing turned by yaw.
+turned(x:I, z:I, yaw:I, fw:I, sd:I) = (co = m_cos(yaw); si = m_sin(yaw); {x: x + (co * fw + si * sd) // 16384, z: z + (0 - si * fw + co * sd) // 16384})
+# A car: its body, the cabin with windows, four wheels (lying cylinders across it).
+car(x:I, z:I, yaw:I) =
+  [{x: x, y: 620, z: z, hx: 2100, hy: 330, hz: 880, yaw: yaw, mat: 51, ink: 10, round: 0},
+   (c = turned(x, z, yaw, 0 - 200, 0); {x: c.x, y: 1290, z: c.z, hx: 1150, hy: 340, hz: 820, yaw: yaw, mat: 34, ink: 8, round: 0})] ++
+  [(w = turned(x, z, yaw, fw, sd); {x: w.x, y: 330, z: w.z, hx: 110, hy: 330, hz: 330, yaw: yaw + 1024, mat: 52, ink: 8, round: 1 + 8})
+   | fw <- [0 - 1350, 1350], sd <- [0 - 820, 820]]
+tractor(x:I, z:I, yaw:I) =
+  [(c = turned(x, z, yaw, 500, 0); {x: c.x, y: 1050, z: c.z, hx: 1250, hy: 380, hz: 480, yaw: yaw, mat: 53, ink: 10, round: 0}),
+   (c = turned(x, z, yaw, 0 - 700, 0); {x: c.x, y: 1900, z: c.z, hx: 650, hy: 650, hz: 700, yaw: yaw, mat: 34, ink: 8, round: 0}),
+   (c = turned(x, z, yaw, 0 - 700, 0); {x: c.x, y: 2600, z: c.z, hx: 750, hy: 50, hz: 800, yaw: yaw, mat: 53, ink: 8, round: 0}),
+   (c = turned(x, z, yaw, 1300, 300); {x: c.x, y: 1900, z: c.z, hx: 50, hy: 500, hz: 50, yaw: 0, mat: 52, ink: 6, round: 1})] ++
+  [(w = turned(x, z, yaw, 0 - 800, sd); {x: w.x, y: 800, z: w.z, hx: 230, hy: 800, hz: 800, yaw: yaw + 1024, mat: 52, ink: 10, round: 1 + 8}) | sd <- [0 - 950, 950]] ++
+  [(w = turned(x, z, yaw, 1350, sd); {x: w.x, y: 430, z: w.z, hx: 140, hy: 430, hz: 430, yaw: yaw + 1024, mat: 52, ink: 8, round: 1 + 8}) | sd <- [0 - 700, 700]]
+m_cos(a:I) = m.cos(a)
+m_sin(a:I) = m.sin(a)
+vehicles() = car(0 - 5600, 0 - 31350, 30) ++ car(6600, 0 - 30600, 4040) ++ tractor(0 - 11500, 0 - 34600, 900)
+# The town as a whole: what stands outside (it takes snow), and what is inside the houses.
+export outdoors() : Seq[Box] = [b | h <- houses(), b <- shell(h)] ++ church() ++ vehicles()
+export indoors() : Seq[Box] !Oob !Range = [b | i <- 0..len(houses()) - 1, b <- inside(i)]
+# Inside a house (no rain or snow falls there).
+export in_house(x:I, z:I) : B = len([h | h <- houses(), x > h.x - hw(), x < h.x + hw(), z > h.z - hd(), z < h.z + hd()]) > 0
+# Where the note lies after a night in house i, and where you wake (beside the bed, facing the room).
+export note_in(i:I) : Box !Oob !Range = (t = table_at(i); {x: t.x - 100, y: 773, z: t.z, hx: 110, hy: 3, hz: 150, yaw: 200, mat: 8, ink: 4, round: 0})
+export wake_in(i:I) : {x:I, z:I} !Oob !Range = (b = bed_at(i); h = houses()[i as N]; {x: b.x + 200, z: (b.z + h.z) // 2 + (h.z - b.z) // 4})
+# Snow on the valley's ground in winter (as on the clearing's: slabs with no ink at their tops).
+export snow_ground(dp:I) : Seq[Box] =
+  [{x: 0, y: dp // 2 - 30, z: (0 - 14800 + river_n()) // 2, hx: 15000, hy: dp // 2, hz: (river_n() + 14800) // 2 * (0 - 1), yaw: 0, mat: 42, ink: 0 - 1, round: 0},
+   {x: 0, y: dp // 2 - 30, z: (river_s() + valley_s() - 600) // 2, hx: 15000, hy: dp // 2, hz: (river_s() - valley_s() + 600) // 2, yaw: 0, mat: 42, ink: 0 - 1, round: 0}]
+
+# ------------------------------------------------------------------------------ walking
+# What you cannot walk through: the houses' walls (their doorways open), beds and tables, the
+# church, the cars, the tractor, the plank stacks.
+rect_of(b:Box) =
+  co = m_cos(b.yaw); si = m_sin(b.yaw);
+  ex = (b.hx * (co < 0 ? true -> 0 - co | false -> co) + b.hz * (si < 0 ? true -> 0 - si | false -> si)) // 16384;
+  ez = (b.hx * (si < 0 ? true -> 0 - si | false -> si) + b.hz * (co < 0 ? true -> 0 - co | false -> co)) // 16384;
+  {x0: b.x - ex, z0: b.z - ez, x1: b.x + ex, z1: b.z + ez}
+export blockers() : Seq[Rect] !Oob !Range =
+  [rect_of(b) | h <- houses(), b <- shell(h), b.y > 600, b.y < 2000, b.mat != 34] ++
+  [rect_of(b) | i <- 0..len(houses()) - 1, b <- inside(i), b.y < 300 or b.y == 745] ++
+  [rect_of(b) | b <- church(), b.y < 4500, b.mat == 50] ++
+  [rect_of(b) | b <- vehicles(), b.y < 1100] ++
+  [{x0: p.x - 150, z0: p.z - 900, x1: p.x + 150, z1: p.z + 900} | k <- 0..1, p <- [stack_at(k)]] ++
+  [{x0: 0 - 2620, z0: river_s() - 560, x1: 0 - 2420, z1: river_n() + 560}]
+# The river can be crossed on the bridge's deck (where its planks are) or, in winter, on the ice.
+export walkable(x:I, z:I, placed:I, frozen:B) : B !Oob !Range =
+  r = cabin.body();
+  valley_here = x - r >= 0 - 14400 and x + r <= 14400 and z - r >= valley_s() and z + r <= 0 - 16900;
+  in_path = x - r >= cabin.path_x0() and x + r <= cabin.path_x1() and z <= 0 - 14000 and z >= 0 - 17200;
+  dk = deck();
+  on_river = z + r > river_s() and z - r < river_n();
+  hole_n = plank_z(8 + placed) + 100; hole_s = plank_z(12) - 100;
+  on_deck = x - r >= dk.x0 and x + r <= dk.x1 and (placed >= gap_planks() or z > hole_n or z < hole_s);
+  (valley_here or in_path) and (not on_river or frozen or on_deck) and
+  len([b | b <- blockers(), x + r > b.x0 and x - r < b.x1 and z + r > b.z0 and z - r < b.z1]) < 1
+# Things to act on in the valley: what 20 a town bed, 21 a plank stack, 22 the bridge's gap.
+export spots(placed:I) : Seq[{what:I, x:I, y:I, z:I, r:I}] !Oob !Range =
+  [{what: 20, x: b.x, y: 520, z: b.z, r: 800} | i <- 0..len(houses()) - 1, b <- [bed_at(i)]] ++
+  [{what: 21, x: p.x, y: 120, z: p.z, r: 700} | k <- 0..1, p <- [stack_at(k)]] ++
+  (placed < gap_planks() ? true -> [{what: 22, x: 0 - 1700, y: 120, z: (plank_z(8 + placed) + plank_z(12)) // 2, r: 700}] | false -> [])
+# Where the next plank goes, drawn as a ghost (material g) while you carry one and look at the gap.
+export gap_ghost(placed:I, g:I) : Box = {x: 0 - 1700, y: 120, z: plank_z(8 + placed), hx: 800, hy: 20, hz: 90, yaw: 0, mat: g, ink: 0, round: 0}
