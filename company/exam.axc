@@ -1,0 +1,169 @@
+# exam: how well a model writes EXONOMS, and which help makes it better (owner 12-25: find out what
+# helps our own model to understand EXONOMS code). It gives the model small tasks (company/exam/*.axc),
+# puts its answer in the task's program, and lets the checker, the compiler and the task's own checks
+# judge it. A wrong answer goes back with what was wrong, a few times, so every kind of help is
+# measured with and without such corrections.
+#
+#   exam run FOLDER TOOLS WORK URL AUTH HELP TASKS      FOLDER is company/exam, TOOLS holds axcheck
+#                    and axs1, WORK gets every answer, the model answers at URL with the
+#                    header line in the file AUTH; HELP is a list such as plain,sheet,example,
+#                    sheet+example, each with +think for a model that reasons first; TASKS is the
+#                    start of the task names (a: to learn from, b: to test on), or all
+#   exam self FOLDER TOOLS WORK      judges the solutions in the task files themselves
+#
+# A task file is a program without its main: #task and #sign say what is asked, #given is shown,
+# #now is the present code of a change (behind #|), #answer a right solution and #check the checks.
+# The program that runs an answer can only write its output: the checks sit behind declared results
+# without effects, so an answer that reads, writes or starts anything is refused by the checker.
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+num(n:I) : Seq[N] = tb(enc(Dec, n))
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+startsw(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+find(bs:Seq[N], p:Seq[N], i:N) : N =
+  until(j -> j + len(p) > len(bs) or slice(bs, j, j + len(p)) == p, j -> j + 1, i, len(bs) + 1) + 0
+has(bs:Seq[N], p:Seq[N]) : B = find(bs, p, 0) + len(p) <= len(bs)
+lines(bs:Seq[N]) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == 10]; ends = ps ++ [len(bs)]; starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+unlines(ls:Seq[Seq[N]]) : Seq[N] = [b | l <- ls, b <- l ++ [10]]
+pieces(bs:Seq[N], c:N) : Seq[Seq[N]] = lines([(b == c ? true -> 10 | false -> b) | b <- bs])
+
+# ============================================================== a task
+Task = {name:Text, ask:Seq[N], sign:Seq[Seq[N]], given:Seq[Seq[N]], now:Seq[Seq[N]], answer:Seq[Seq[N]], check:Seq[Seq[N]]}
+after(l:Seq[N], n:N) : Seq[N] = n <= len(l) ? true -> slice(l, n, len(l)) | false -> []
+# The lines between one mark and the next; now's lines are behind "#|".
+part(ls:Seq[Seq[N]], mark:Text) : Seq[Seq[N]] =
+  marks = [tb("#given"), tb("#now"), tb("#answer"), tb("#check")];
+  fold({on: false, out: ([] : Seq[Seq[N]])}, ls, (s, l) ->
+    (len([1 | m <- marks, m == l]) > 0 ? true -> {on: l == tb(mark), out: s.out} | false ->
+     (s.on ? true -> {on: true, out: s.out ++ [l]} | false -> s))).out
+task(folder:Text, name:Text) : Task !Io !Deny @File =
+  ls = lines([b | b <- @Bytes[folder ++ "/" ++ name]]);
+  {name: name, ask: [b | l <- ls, startsw(l, tb("#task ")), b <- after(l, 6)], sign: [after(l, 6) | l <- ls, startsw(l, tb("#sign "))],
+   given: part(ls, "#given"), now: [after(l, 2) | l <- part(ls, "#now")], answer: part(ls, "#answer"), check: part(ls, "#check")}
+shared() : Seq[Seq[N]] = [tb("# the decimal digits of n as bytes"), tb("num(n:N) : Seq[N] = enc(Utf8, enc(Dec, n))")]
+ending() = "main = (r = results(); w = wanted(); >Out join([(enc(Utf8, w[k]) == r[k] ? true -> \"ok\" | false -> \"check \" ++ enc(Dec, k + 1) ++ \" gave \" ++ (dec(Utf8, [(b as U8) | b <- r[k]]) ? !_ -> \"no text\" | t -> \"\\\"\" ++ t ++ \"\\\"\") ++ \" but must give \\\"\" ++ w[k] ++ \"\\\"\") | k <- 0..len(w) - 1, k < len(r)], \"\\n\") ++ \"\\n\")\n"
+
+# ============================================================== judging an answer
+# nobody: run the answer as the user nobody, which only root can.
+Work = {tools:Text, dir:Text, nobody:B}
+Verdict = {ok:B, step:Text, says:Seq[N]}
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc = run_process("/usr/bin/timeout", args, input)
+# A line of output without the name of the file it is about.
+nofile(l:Seq[N], f:Seq[N]) : Seq[N] = startsw(l, f ++ tb(": ")) ? true -> after(l, len(f) + 2) | false -> l
+number(bs:Seq[N]) : N = fold({n: 0, go: true}, bs, (s, b) -> (s.go and b >= 48 and b <= 57 ? true -> {n: s.n * 10 + (b >= 48 ? true -> b - 48 | false -> 0), go: true} | false -> {n: s.n, go: false})).n
+# What the checker said, with the line it means instead of a line number the model cannot know.
+complaint(out:Seq[N], f:Seq[N], prog:Seq[Seq[N]]) : Seq[N] =
+  ls = [nofile(l, f) | l <- lines(out), len(l) > 0];
+  unlines([ls[i] | i <- 0..len(ls) - 1, i < 6]) ++
+  [b | l <- ls, startsw(l, tb("line ")), n <- [number(after(l, 5))], n > 0, n <= len(prog), b <- tb("in this line:\n") ++ prog[(n - 1) as N] ++ [10]]
+# A whole definition of the task that the answer gives again, on one line: no fault, left out.
+repeated(given:Seq[Seq[N]], l:Seq[N]) : B = len(l) > 0 and at(l, 0) > 35 and at(l, (len(l) > 0 ? true -> len(l) - 1 | false -> 0)) != 61 and len([1 | g <- given, g == l]) > 0
+judge(w:Work, t:Task, name:Text, code:Seq[Seq[N]]) : Verdict !Io !Deny !Parse !Range !Oob @Proc >File =
+  prog = shared() ++ t.given ++ [l | l <- code, not repeated(shared() ++ t.given, l)] ++ t.check ++ [tb(ending())];
+  f = w.dir ++ "/" ++ name; src = f ++ ".axc"; exe = f ++ ".out";
+  >File[src] txt(unlines(prog));
+  c = sh(["-k", "5", "60", "/usr/bin/qemu-aarch64", w.tools ++ "/axcheck", src], "");
+  c.exit != 0 ? true -> {ok: false, step: "checker", says: complaint(tb(c.out ++ c.err), tb(src), prog)} | false ->
+  (x = sh(["-k", "5", "60", "/usr/bin/qemu-aarch64", w.tools ++ "/axs1"], src ++ "\n" ++ exe ++ "\n");
+   x.exit != 0 ? true -> {ok: false, step: "compiler", says: complaint(tb(x.out ++ x.err), tb(src), prog)} | false ->
+   (m = sh(["5", "/usr/bin/chmod", "0755", exe], "");
+    r = sh(["-k", "5", "20"] ++ (w.nobody ? true -> ["/usr/bin/setpriv", "--reuid", "65534", "--regid", "65534", "--clear-groups", "--no-new-privs"] | false -> []) ++ ["/usr/bin/qemu-aarch64", exe], "");
+    z = sh(["5", "/usr/bin/rm", "-f", exe], "");
+    bad = [l | l <- lines(tb(r.out)), len(l) > 0, l != tb("ok")];
+    r.exit != 0 ? true -> {ok: false, step: "run", says: tb("The program stopped with a failure or took too long.\n")} | false ->
+    (len(bad) > 0 ? true -> {ok: false, step: "result", says: unlines(bad) ++ tb("The checks are:\n") ++ unlines(t.check)} | false -> {ok: true, step: "right", says: []})))
+
+# ============================================================== asking the model
+hexd(v:N) : N = v < 10 ? true -> 48 + v | false -> 87 + v
+esc1(b:N) =
+  b == 34 ? true -> [92, 34] | false -> (b == 92 ? true -> [92, 92] | false -> (b == 10 ? true -> [92, 110] | false ->
+  (b < 32 ? true -> [92, 117, 48, 48, hexd(b // 16), hexd(b % 16)] | false -> [b])))
+quoted(bs:Seq[N]) : Seq[N] = [34] ++ [x | b <- bs, x <- esc1(b)] ++ [34]
+hexv(b:N) : N = b >= 97 ? true -> b - 87 | false -> (b >= 65 ? true -> b - 55 | false -> (b >= 48 ? true -> b - 48 | false -> 0))
+strstep(bs:Seq[N], s:{j:N, out:Seq[N]}) =
+  b = at(bs, s.j); e = at(bs, s.j + 1);
+  b != 92 ? true -> {j: s.j + 1, out: s.out ++ [b]} | false ->
+  (e == 117 ? true -> (v = hexv(at(bs, s.j + 4)) * 16 + hexv(at(bs, s.j + 5)); {j: s.j + 6, out: s.out ++ [(v < 128 ? true -> v | false -> 63)]}) | false ->
+   {j: s.j + 2, out: s.out ++ [(e == 110 ? true -> 10 | false -> (e == 116 ? true -> 32 | false -> e))]})
+# The text value of the first "key" in JSON text ([] when it is missing), and its number.
+value(bs:Seq[N], key:Text) : Seq[N] =
+  k = tb("\"" ++ key ++ "\":");
+  p = find(bs, k, 0) + len(k);
+  p >= len(bs) or at(bs, p) != 34 ? true -> [] | false ->
+  until(s -> s.j >= len(bs) or at(bs, s.j) == 34, s -> strstep(bs, s), {j: p + 1, out: ([] : Seq[N])}, len(bs) + 1).out
+count(bs:Seq[N], key:Text) : N = (k = tb("\"" ++ key ++ "\":"); p = find(bs, k, 0) + len(k); p >= len(bs) ? true -> 0 | false -> number(slice(bs, p, len(bs))))
+Said = {me:B, text:Seq[N]}
+request(says:Seq[Said], think:B) : Seq[N] =
+  tb("{\"messages\":[") ++ [b | i <- 0..len(says) - 1, b <- (i > 0 ? true -> [44] | false -> []) ++ tb("{\"role\":\"" ++ (says[i].me ? true -> "assistant" | false -> "user") ++ "\",\"content\":") ++ quoted(says[i].text) ++ [125]] ++
+  tb("],\"temperature\":" ++ (len(says) > 1 ? true -> "0.4" | false -> "0") ++ ",\"max_tokens\":" ++ (think ? true -> "9000" | false -> "1500") ++ ",\"stream\":false,\"chat_template_kwargs\":{\"enable_thinking\":" ++ (think ? true -> "true" | false -> "false") ++ "}}")
+Asked = {text:Seq[N], tokens:N, seconds:I}
+clock() : N !Io !Deny !Parse @Proc = number(tb(run_process("/usr/bin/date", ["+%s"], "").out))
+ask(url:Text, auth:Text, says:Seq[Said], think:B) : Asked !Io !Deny !Parse !Range !Bound @Proc =
+  a = clock();
+  r = tb(run_process("/usr/bin/curl", ["-ksS", "--noproxy", "*", "-m", "2400", "-H", "Content-Type: application/json", "-H", "@" ++ auth, "-d", "@-", url ++ "/v1/chat/completions"], txt(request(says, think))).out);
+  {text: value(r, "content"), tokens: count(r, "completion_tokens"), seconds: clock() - a}
+# The code of an answer: what stands in its last block between ``` lines, or the whole answer.
+code(a:Seq[N]) : Seq[Seq[N]] =
+  ls = lines(a);
+  ms = [i | i <- 0..len(ls) - 1, startsw(ls[i], tb("```"))];
+  n = len(ms);
+  n < 2 ? true -> [l | l <- ls, not startsw(l, tb("```"))] | false ->
+  (lo = at(ms, (n - 2) as N); hi = at(ms, (n - 1) as N); [ls[i] | i <- lo + 1..hi - 1])
+
+# ============================================================== the exam
+Help = {name:Text, text:Seq[N], think:B}
+file(f:Text) : Seq[N] !Io !Deny @File = [b | b <- @Bytes[f]]
+help(folder:Text, name:Seq[N]) : Help !Io !Deny !Parse !Range @File =
+  ps = pieces(name, 43);
+  got = [p | p <- ps, p != tb("plain"), p != tb("think")];
+  {name: txt(name), text: [b | p <- got, b <- file(folder ++ "/" ++ txt(p) ++ ".md") ++ [10, 10]], think: len(got) < len([p | p <- ps, p != tb("plain")])}
+block(ls:Seq[Seq[N]]) : Seq[N] = tb("```\n") ++ unlines(ls) ++ tb("```\n")
+question(h:Help, t:Task) : Seq[N] =
+  h.text ++ tb("You write code in EXONOMS, a small functional language. Do this task.\n\n") ++ t.ask ++
+  tb("\n\nThe program already has this, do not repeat it:\n") ++ block(shared() ++ t.given) ++
+  (len(t.now) > 0 ? true -> tb("This is the code now:\n") ++ block(t.now) | false -> []) ++
+  tb("Give these definitions, exactly with these names and types, and your own helper functions where you need them:\n") ++ block(t.sign) ++
+  tb("Answer with only the code, in one block between ``` lines.")
+again(v:Verdict) : Seq[N] =
+  (v.step == "result" or v.step == "run" ? true -> tb("The code is valid EXONOMS, but its result is wrong.\n") | false -> tb("The ") ++ tb(v.step) ++ tb(" refuses this code:\n")) ++ v.says ++
+  tb("Correct it, do not give the same code again. Answer with only the whole corrected code, in one block between ``` lines.")
+most() : N = 4
+State = {says:Seq[Said], n:N, ok:B, end:B}
+turn(h:Help, t:Task, w:Work, url:Text, auth:Text, s:State) : State !Io !Deny !Parse !Range !Bound !Oob @Proc >File >Out =
+  a = ask(url, auth, s.says, h.think);
+  name = h.name ++ "-" ++ t.name ++ "-" ++ enc(Dec, s.n);
+  v = len(a.text) == 0 ? true -> {ok: false, step: "no answer", says: []} | false -> judge(w, t, name, code(a.text));
+  >Out h.name ++ "\t" ++ t.name ++ "\t" ++ enc(Dec, s.n) ++ "\t" ++ v.step ++ "\t" ++ enc(Dec, a.tokens) ++ " tokens\t" ++ enc(Dec, a.seconds) ++ " s\t" ++ txt([(b == 10 ? true -> 32 | false -> b) | b <- firstof(v.says, 240)]) ++ "\n";
+  p = v.ok ? true -> >Out "" | false -> >Out txt([b | l <- code(a.text), b <- tb("    | ") ++ l ++ [10]]);
+  {says: s.says ++ [{me: true, text: a.text}, {me: false, text: again(v)}], n: s.n + 1, ok: v.ok, end: v.ok or len(a.text) == 0 or s.n >= most()}
+# At most n bytes of a text, cut at a whole line when it is longer.
+firstof(bs:Seq[N], n:N) : Seq[N] =
+  len(bs) <= n ? true -> bs | false -> (es = [i | i <- 0..n, bs[i] == 10]; len(es) > 0 ? true -> slice(bs, 0, es[len(es) - 1]) | false -> [b | b <- slice(bs, 0, n), b < 128])
+one(h:Help, t:Task, w:Work, url:Text, auth:Text) : N !Io !Deny !Parse !Range !Bound !Oob @Proc >File >Out =
+  s = until(s -> s.end, s -> turn(h, t, w, url, auth, s), {says: [{me: false, text: question(h, t)}], n: 0, ok: false, end: false}, 9);
+  s.ok ? true -> s.n | false -> 0
+# How many tasks were right at the first answer, after one correction, and so on.
+score(h:Help, ts:Seq[Task], w:Work, url:Text, auth:Text) =
+  rs = [one(h, t, w, url, auth) | t <- ts];
+  >Out "== " ++ h.name ++ ": right at once " ++ enc(Dec, len([1 | r <- rs, r == 1])) ++ ", after corrections 1.." ++ enc(Dec, most()) ++ ": " ++
+    join([enc(Dec, len([1 | r <- rs, r > 0, r <= k])) | k <- 2..most() + 1], " ") ++ ", of " ++ enc(Dec, len(ts)) ++ "\n"
+tasks(folder:Text, begins:Text) : Seq[Task] !Io !Deny !Parse !Range @File =
+  ns = sort(n -> n, [n | n <- @Dir[folder], len(n) > 4, slice(tb(n), (len(tb(n)) - 4) as N, len(tb(n))) == tb(".axc"), begins == "all" or startsw(tb(n), tb(begins))]);
+  [task(folder, n) | n <- ns]
+self(ts:Seq[Task], w:Work) =
+  vs = [judge(w, t, "self-" ++ t.name, t.answer) | t <- ts];
+  >Out join([ts[i].name ++ ": " ++ vs[i].step ++ (vs[i].ok ? true -> "" | false -> " " ++ txt(vs[i].says)) | i <- 0..len(ts) - 1, i < len(vs)], "\n") ++ "\n";
+  need len([1 | v <- vs, not v.ok]) == 0 !WrongSolution;
+  >Out ""
+main =
+  a = program_args();
+  need len(a) >= 4 !Usage;
+  w = {tools: a[2], dir: a[3], nobody: a[0] == "run"};
+  a[0] == "self" ? true -> self(tasks(a[1], "all"), w) | false ->
+  (need a[0] == "run" and len(a) == 8 !Usage;
+   ts = tasks(a[1], a[7]);
+   n = fold(0, pieces(tb(a[6]), 44), (n, h) -> (score(help(a[1], h), ts, w, a[4], a[5]); n + 1));
+   >Out "done\n")

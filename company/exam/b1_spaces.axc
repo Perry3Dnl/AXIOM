@@ -1,0 +1,14 @@
+#task Write `tidy`: the text bs with every tab (9) and line end (10) turned into a space (32), and then every row of spaces made one space. Spaces at the start and the end are left out.
+#sign tidy(bs:Seq[N]) : Seq[N]
+#given
+tb(t:Text) = enc(Utf8, t)
+#answer
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 32
+tidy(bs:Seq[N]) : Seq[N] =
+  t = [(b == 9 or b == 10 ? true -> 32 | false -> b) | b <- bs];
+  ks = [i | i <- 0..len(t) - 1, t[i] != 32 or at(t, i + 1) != 32];
+  one = [t[i] | i <- ks];
+  len(one) > 0 and at(one, 0) == 32 ? true -> slice(one, 1, len(one)) | false -> one
+#check
+results() : Seq[Seq[N]] = [tidy(tb("  a \n\t b  c ")), tidy([]), tidy(tb("  ")), tidy(tb("x"))]
+wanted() : Seq[Text] = ["a b c", "", "", "x"]

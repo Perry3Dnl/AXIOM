@@ -1,0 +1,18 @@
+#task Change `queue`. It must give at most n ids: first the items that are not held, the highest value first, and items of equal value in the order they have now. Items that are held come after all others, also the highest value first.
+#sign queue(items:Seq[Item], n:N) : Seq[Seq[N]]
+#given
+# value is 0 to 100
+Item = {id:Seq[N], value:N, held:B}
+tb(t:Text) = enc(Utf8, t)
+#now
+#|queue(items:Seq[Item], n:N) : Seq[Seq[N]] = [i.id | i <- items]
+#answer
+queue(items:Seq[Item], n:N) : Seq[Seq[N]] =
+  s = sort(i -> (i.held ? true -> 1000 - i.value | false -> 100 - i.value), items);
+  [s[k].id | k <- 0..len(s) - 1, k < n]
+#check
+it(id:Text, v:N, h:B) : Item = {id: tb(id), value: v, held: h}
+flat(xs:Seq[Seq[N]]) : Seq[N] = [b | x <- xs, b <- x ++ [44]]
+some() : Seq[Item] = [it("a", 5, false), it("b", 90, true), it("c", 50, false), it("d", 5, false), it("e", 95, true)]
+results() : Seq[Seq[N]] = [flat(queue(some(), 9)), flat(queue(some(), 2)), flat(queue([], 3)), flat(queue(some(), 0))]
+wanted() : Seq[Text] = ["c,a,d,e,b,", "c,a,", "", ""]

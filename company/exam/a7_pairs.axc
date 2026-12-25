@@ -1,0 +1,20 @@
+#task Write `pairs`: read a text such as "a=1;b;c=x=2" into fields. Pieces are separated by ";" (byte 59). A piece without "=" (byte 61) is left out; the value is everything after the first "=".
+#sign pairs(bs:Seq[N]) : Seq[Field]
+#given
+Field = {k:Seq[N], v:Seq[N]}
+tb(t:Text) = enc(Utf8, t)
+# The pieces of bs between the separator byte c (empty pieces kept).
+cut(bs:Seq[N], c:N) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == c];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+#answer
+pair(p:Seq[N]) : Seq[Field] =
+  es = [i | i <- 0..len(p) - 1, p[i] == 61];
+  len(es) < 1 ? true -> [] | false -> [{k: slice(p, 0, es[0]), v: slice(p, es[0] + 1, len(p))}]
+pairs(bs:Seq[N]) : Seq[Field] = [f | p <- cut(bs, 59), f <- pair(p)]
+#check
+flat(fs:Seq[Field]) : Seq[N] = [b | f <- fs, b <- f.k ++ [58] ++ f.v ++ [44]]
+results() : Seq[Seq[N]] = [flat(pairs(tb("a=1;b;c=x=2"))), flat(pairs([])), flat(pairs(tb("=;k=")))]
+wanted() : Seq[Text] = ["a:1,c:x=2,", "", ":,k:,"]

@@ -1,0 +1,11 @@
+#task Write `unique`: the texts of xs in the same order, each only once (the first time it occurs).
+#sign unique(xs:Seq[Seq[N]]) : Seq[Seq[N]]
+#given
+tb(t:Text) = enc(Utf8, t)
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
+#answer
+unique(xs:Seq[Seq[N]]) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, len([1 | j <- 0..i - 1, xs[j] == xs[i]]) == 0]
+#check
+flat(xs:Seq[Seq[N]]) : Seq[N] = [b | x <- xs, b <- x ++ [44]]
+results() : Seq[Seq[N]] = [flat(unique([tb("b"), tb("a"), tb("b"), tb("c"), tb("a")])), flat(unique([])), flat(unique([tb("x")]))]
+wanted() : Seq[Text] = ["b,a,c,", "", "x,"]
