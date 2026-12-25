@@ -1,0 +1,4 @@
+# checker case: settle's table of text is refused
+#> line 4:26: settle keeps a table of integer keys: the initial value must be Seq[I], got Seq[Text]
+#exit 1
+main = >Out enc(Dec, len(settle(["a"], [{k: 1, i: 0}], (t, k, i) -> [{k: 1, i: 0}], 1))) ++ "\n"

@@ -1,0 +1,4 @@
+# checker case: settle's table must be Seq[I]
+#> line 4:26: settle keeps a table of integer keys: the initial value must be Seq[I], got N
+#exit 1
+main = >Out enc(Dec, len(settle(5, [{k: 1, i: 0}], (t, k, i) -> [{k: 1, i: 0}], 1))) ++ "\n"

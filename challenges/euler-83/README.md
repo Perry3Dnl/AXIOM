@@ -47,7 +47,7 @@ It is **compiler-only, no new opcode**: the compiler emits a binary heap inline 
 value kept in an `until` state record would be copied on every push and pop, because the record and
 the call both hold it.
 
-Tests: `compiler/tests/test_settle.py` (22 checks: Dijkstra on 40 random digraphs against `heapq`, a
+Tests: `compiler/tests/native/settle_test.axc` and `settle_order_test.axc` in EXONOMS since 12-25 (against settle's definition written step by step), checker cases `core/native/self/checks/settle_*`. Before that the Python test (22 checks: Dijkstra on 40 random digraphs against `heapq`, a
 case where any other pop or tie order gives another table, seeds, `!Oob`, `!Bound` at exactly m,
 negative cycles, failures of g, budgets, value semantics, big-integer keys, a 300 × 300 grid in
 0.6 s, and the checker's errors). Also clean under ASan+UBSan.

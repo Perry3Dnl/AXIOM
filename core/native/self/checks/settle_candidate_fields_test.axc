@@ -1,0 +1,4 @@
+# checker case: settle's candidates must be {k, i} records
+#> line 4:26: settle's candidates must be {k: I, i: N} records (integer key and index), got N
+#exit 1
+main = >Out enc(Dec, len(settle([1], [{k: 1, i: 0}], (t, k, i) -> [i], 1))) ++ "\n"
