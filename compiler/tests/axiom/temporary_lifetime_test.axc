@@ -1,0 +1,27 @@
+t => axiom.test#fffa9012b3381fdb >Out
+
+# The last read of the fold accumulator can move it into concatenation, before its slot is replaced.
+append_all(n:N) = fold([0], 1..n, (acc, i) -> acc ++ [i])
+
+# The first read must retain, even though the second can move. Concatenation must leave the
+# aliased sequence unchanged, including across the call and return.
+keep_snapshot(xs:Seq[I]) = (saved = xs; {extended: xs ++ [9], original: saved})
+
+# The read before the branch must not move: one successor still needs the sequence. The other
+# successor exercises the untaken edge; the chosen value survives the join.
+choose(xs:Seq[I], keep:B) =
+  n = len(xs);
+  (keep and n > 0 ? true -> xs | false -> [n]) ++ [7]
+
+# Repeatedly reading a captured value must not consume its reference on the first iteration.
+repeat(xs:Seq[I]) = fold(0, 1..4, (total, i) -> total + len(xs) + i)
+
+main = (
+  pair = keep_snapshot([2, 3]);
+  t.report("temporary lifetimes", [
+    t.eq_ints("accumulator replacement", append_all(8192), [i | i <- 0..8192]),
+    t.eq_ints("extension after aliasing", pair.extended, [2, 3, 9]),
+    t.eq_ints("original retains its value", pair.original, [2, 3]),
+    t.eq_ints("branch still reads the slot", choose([2, 3], true), [2, 3, 7]),
+    t.eq_ints("branch does not read the slot", choose([2, 3], false), [2, 7]),
+    t.eq_int("capture stays live across backedge", repeat([2, 3]), 18)]))
