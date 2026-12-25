@@ -2901,7 +2901,8 @@ Src = {label:Seq[N], path:Seq[N], bs:Seq[N], ts:Seq[Tok], ns:Seq[Node], rw:Seq[S
 # An exported definition (source name, internal name, declared effects) or type (source, internal).
 XN = {n:Seq[N], i:Seq[N], effs:Seq[Seq[N]]}
 XT = {n:Seq[N], i:Seq[N]}
-Md = {k:N, path:Seq[N], disp:Seq[N], ident:Seq[N], ex:Seq[XN], tx:Seq[XT], priv:Seq[Seq[N]]}
+DU = {p:Seq[N], id:Seq[N]}
+Md = {k:N, path:Seq[N], disp:Seq[N], ident:Seq[N], us:Seq[DU], ex:Seq[XN], tx:Seq[XT], priv:Seq[Seq[N]]}
 PM = {p:Seq[N], m:N}
 LS = {srcs:Seq[Src], mods:Seq[Md], bp:Seq[PM], disps:Seq[Seq[N]], err:Seq[N], skip:Seq[N],
       home:Seq[N], cwd:Seq[N], roots:Seq[Seq[N]], shown:Seq[Seq[N]], pre:Seq[Seq[N]]}
@@ -3106,6 +3107,7 @@ finish(st:MS2, s:Src, k:N, pc:Pc, path:Seq[N], root:B, full:Seq[N]) : LR =
           {ls: {srcs: ls.srcs, mods: ls.mods, bp: ls.bp ++ [{p: path, m: same[0]}], disps: ls.disps, err: ls.err, skip: ls.skip, home: ls.home, cwd: ls.cwd, roots: ls.roots, shown: ls.shown, pre: ls.pre}, m: same[0]} | false ->
         (rw = [rwname(st, pc, dn, tn, root, disp, j) | j <- 0..len(pc.ns) - 1];
          md = {k: k, path: path, disp: disp, ident: ident,
+               us: [{p: tokval(s.bs, s.ts[d.t]), id: d.id} | d <- st.dep, d.t < len(s.ts), s.ts[d.t].k == 4] ++ [{p: h.name, id: mdof(st.ls, h.m).ident} | h <- st.hm],
                ex: [{n: x.name, i: (root ? true -> x.name | false -> disp ++ [46] ++ x.name), effs: x.effs} | x <- pc.defs, x.export],
                tx: [{n: t.n, i: (root ? true -> t.n | false -> disp ++ [46] ++ t.n)} | t <- pc.tys, nd(pc, t.i).v == 1],
                priv: [x.name | x <- pc.defs, not x.export] ++ [t.n | t <- pc.tys, nd(pc, t.i).v != 1]};
@@ -3196,7 +3198,7 @@ pwdof() : Seq[N] =
 # axc.py --interface: a module checked on its own (no main needed; every fully annotated definition is
 # judged at its declared types; the loader already wants a type on each exported parameter), then one line per
 # export: its parameters, its judged result, failures and effects.
-CK = {msg:Seq[N], pc:Pc, g:G}
+CK = {msg:Seq[N], pc:Pc, g:G, ident:Seq[N], us:Seq[DU]}
 checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
   bs = [(b as N) | b <- @Bytes[txt(path)]];
   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(path)));
@@ -3208,19 +3210,37 @@ checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
          pre: [x.name | x <- spc(pre).defs]};
   lr = loadm(64, ls0, normp(path), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
   pc0 = {bs: ([] : Seq[N]), ts: ([] : Seq[Tok]), ns: ([] : Seq[Node]), plen: 0, defs: ([] : Seq[Def]), tys: ([] : Seq[TyDef]), rg: ([] : Seq[Seq[Seq[N]]]), segs: ([] : Seq[Seg]), ulen: 0};
-  len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero()} | false ->
-  (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero()} | false ->
-   (pc = link(lr.ls, pre); g = analyse(pc, needmain);
-    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g} | false ->
-    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g} | false -> {msg: ([] : Seq[N]), pc: pc, g: g})))
+  len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
+  (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
+   (pc = link(lr.ls, pre); g = analyse(pc, needmain); rm = mdof(lr.ls, lr.m);
+    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g, ident: rm.ident, us: rm.us} | false ->
+    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g, ident: rm.ident, us: rm.us} | false -> {msg: ([] : Seq[N]), pc: pc, g: g, ident: rm.ident, us: rm.us})))
 ifaceline(pc:Pc, g:G, df:Def) : Seq[N] =
   ts = [ta(pc, pann(pc, p)).t | p <- df.ps];
   k = findspec(g, df.name, ts);
   ps = [b | j <- 0..len(df.ps) - 1, b <- (j > 0 ? true -> tb(", ") | false -> ([] : Seq[N])) ++ pname(pc, df.ps[j]) ++ tb(":") ++ sh(ts[j])];
   head = tb("export ") ++ shownm(df) ++ tb("(") ++ ps ++ tb(")");
-  k < 0 ? true -> head | false ->
-  (sp = g.specs[k];
-   head ++ tb(" : ") ++ sh(sp.res) ++ [b | x <- sorts(sp.Fall), b <- tb(" !") ++ x] ++ [b | x <- sorts(sp.E), b <- tb(" ") ++ x])
+  tl = [b | x <- sorts(df.fails), b <- tb(" !") ++ x] ++ [b | x <- sorts(df.effs), b <- tb(" ") ++ x];
+  k < 0 ? true -> head ++ tl | false -> head ++ tb(" : ") ++ sh(g.specs[k].res) ++ tl
+# axc.py interface(): the leading needs on the parameters, as written, which a caller can prove.
+ifacereq(pc:Pc, df:Def) : Seq[Seq[N]] =
+  names = [pname(pc, p) | p <- df.ps];
+  lead = len(until(xs -> len(xs) >= len(df.body) or not leadneed(pc, df.body[len(xs)], names), xs -> xs ++ [1], ([] : Seq[N]), len(df.body) + 1));
+  [(n = nd(pc, df.body[j]); e = (n.t >= 0 and n.t < len(pc.ts) ? true -> pc.ts[(n.t as N)].e | false -> n.p); slice(pc.bs, n.p, e)) | j <- 0..lead - 1]
+lastseg(n:Seq[N]) : Seq[N] = (h = [j | j <- 0..len(n) - 1, n[j] == 46]; len(h) < 1 ? true -> n | false -> slice(n, h[len(h) - 1] + 1, len(n)))
+# One module as axc.py --interface describes it: identity, full name and the header line to copy (when
+# named), what it uses, each export with its requires lines, and the exported types.
+ifacemod(n:Seq[N], named:B, ck:CK) : Seq[N] =
+  pc = ck.pc;
+  xds = [df | df <- pc.defs, df.user and df.export];
+  effs = sorts(setof([e | df <- xds, e <- df.effs]));
+  tln = tb("module identity ") ++ ck.ident ++ [10] ++
+        (named ? true -> tb("  name ") ++ n ++ [10] ++ tb("  header ") ++ lastseg(n) ++ tb(" => ") ++ n ++ [35] ++ slice(ck.ident, 0, 16) ++
+                         (len(effs) > 0 ? true -> tb("   (add the effects of the exports you use: ") ++ joinsp(effs) ++ tb(")") | false -> ([] : Seq[N])) ++ [10]
+         | false -> ([] : Seq[N])) ++
+        [b | u <- ck.us, b <- tb("  uses ") ++ u.p ++ tb("  ") ++ u.id ++ [10]];
+  tln ++ [b | df <- xds, b <- ifaceline(pc, ck.g, df) ++ [10] ++ [c | r <- ifacereq(pc, df), c <- tb("    requires  ") ++ r ++ [10]]] ++
+  [b | t <- pc.tys, nd(pc, t.i).v == 1, len([1 | c <- t.n, c == 46]) < 1, b <- tb("export type ") ++ t.n ++ tb(" = ") ++ sh(ta(pc, kidat(pc, t.i, 0)).t) ++ [10]]
 ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
   pwd0 = pwdof();
   based = len(cwd) > 0 ? true -> absp(pwd0, cwd) | false -> pwd0;
@@ -3231,9 +3251,10 @@ ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
   len(ms) < 1 ? true -> (>Out "axcheck: no module or namespace named " ++ txt(target) ++ "\n"; need false !Rejected; 0) | false ->
   (rs = [{m: m, ck: checkone(av, cwd, m.f, false)} | m <- ms];
    bad = [r | r <- rs, len(r.ck.msg) > 0];
-   >Out txt([b | r <- rs, b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
-                                 | false -> tb("module ") ++ r.m.n ++ [10] ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
-                                            [c | df <- r.ck.pc.defs, df.user and df.export, c <- tb("  ") ++ ifaceline(r.ck.pc, r.ck.g, df) ++ [10]])]);
+   good = [j | j <- 0..len(rs) - 1, len(rs[j].ck.msg) < 1];
+   >Out txt([b | j <- 0..len(rs) - 1, r <- [rs[j]], b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
+                                 | false -> (len(good) > 0 and good[0] < j ? true -> [10] | false -> ([] : Seq[N])) ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
+                                            ifacemod(r.m.n, not isf, r.ck))]);
    len(bad) > 0 ? true -> (need false !Rejected; 0) | false -> 0)
 main =
   av = program_args();
