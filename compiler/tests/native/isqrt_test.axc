@@ -1,0 +1,38 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# isqrt(n) (axs prelude) is the exact integer square root of n >= 0: the largest r with r * r <= n.
+# Checked by that identity on k^2 - 1, k^2, k^2 + 1 for k = 2^j, 2^j - 1 and 3^(j/2) + j up to 2^150,
+# the 63- and 64-bit limits, pseudo-random values up to 1,000 bits, 2^2048 and 3^1000 + 12345, and
+# every n in 0..20000. (Moved from compiler/tests/test_isqrt.py; the checker rules are checker cases
+# in core/native/self/checks/isqrt_*. The Python test went to 2^65536; axs's big division is too slow
+# for that yet, see the speed follow-up in core/native/NATIVE_GAPS.md.)
+
+pn(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+sqok(n:N) : B = (r = isqrt(n); r * r <= n and n < (r + 1) * (r + 1))
+roots() : Seq[N] = [x | j <- 0..150, x <- [pn(2, j), (pn(2, j) - 1) as N, pn(3, j // 2) + j]]
+near(r:N) : Seq[N] = [(r * r - 1) as N | i <- 0..0, r >= 1] ++ [r * r, r * r + 1]
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+# A pseudo-random value of 1 to 1,000 bits.
+rnd(k:N) : N =
+  bits = 1 + lcg(k * 31 + 7) % 999;
+  fold(lcg(k + 1), 1..(bits // 64 + 1), (a, i) -> a * 18446744073709551616 + lcg(k * 7919 + i)) % pn(2, bits)
+f(n:N) : N = isqrt(n) + isqrt(n // 3)
+s(n:N) : N = fold(0, 0..n, (a, i) -> a + isqrt(i))
+# The same sum counted by roots: r is the root of 2r + 1 numbers, the last root of fewer.
+s2(n:N) : N = (m = isqrt(n); (fold(0, 0..m - 1, (a, r) -> a + r * (2 * r + 1)) + m * (n - m * m + 1)) as N)
+d(x:N, y:N) : N = isqrt(x * x + y * y)
+tbl(n:N) = (tt = [10 * i | i <- 0..n]; tt[isqrt(n)])
+g(n:N) : N = n >= 1 ? true -> isqrt(n) - 1 | false -> 0
+
+main =
+  vals = [v | r <- roots(), v <- near(r)] ++ [(pn(2, 63) - 1) as N, pn(2, 63), (pn(2, 64) - 1) as N, pn(2, 64), 3037000499 * 3037000499, (3037000500 * 3037000500 - 1) as N];
+  big = pn(3, 1000) + 12345;
+  t.report("isqrt", [
+    t.eq_int("k^2 - 1, k^2, k^2 + 1 up to 2^300 and the 63- and 64-bit limits", len([v | v <- vals, not sqok(v)]), 0),
+    t.eq_int("60 pseudo-random values up to 1,000 bits", len([k | k <- 0..59, not sqok(rnd(k))]), 0),
+    t.is_true("2^2048, 2^2049 and 3^1000 + 12345", isqrt(shl(1, 2048)) == shl(1, 1024) and sqok(shl(1, 2049)) and sqok(big)),
+    t.is_true("r^2 <= n < (r + 1)^2 for n in 0..20000", len([n | n <- 0..20000, not sqok(n)]) == 0),
+    t.eq_ints("values", [isqrt(0), isqrt(1), isqrt(15), isqrt(16), isqrt(17), isqrt((pn(2, 63) - 1) as N), isqrt(pn(2, 63)), d(3, 4), d(5, 12), d(pn(2, 40), pn(2, 40))],
+              [0, 1, 3, 4, 4, 3037000499, 3037000499, 5, 13, 1554944255987]),
+    t.eq_ints("sums and a computed argument", [s(100000), f(pn(2, 100) + 7), d(3037000499, 3037000499)],
+              [s2(100000), isqrt(pn(2, 100) + 7) + isqrt((pn(2, 100) + 7) // 3), 4294967294]),
+    t.eq_ints("a result indexes a table of n + 1; isqrt(n) - 1 is N for n >= 1", [tbl(0), tbl(1), tbl(8), tbl(100), g(8)], [0, 10, 20, 100, 1])])

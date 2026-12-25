@@ -1,0 +1,3 @@
+# checker case: isqrt(n) with n : N is N
+f(n:N) : N = isqrt(n)
+main = >Out enc(Dec, f(3))

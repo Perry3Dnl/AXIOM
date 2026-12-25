@@ -1,0 +1,4 @@
+# checker case: isqrt takes one argument
+#> line 4:22: isqrt takes 1 argument(s)
+#exit 1
+main = >Out enc(Dec, isqrt(1, 2))

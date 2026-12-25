@@ -934,13 +934,16 @@ rt_bcond(cc, s) = cc ? 0 -> s == 0 | 1 -> s != 0 | 10 -> s >= 0 | 11 -> s < 0 | 
 rt_bfdiv(na, ma, nb, mb, isq) =
   need len(mb) > 0 !Div0;
   qr = rt_bdivm(ma, mb);
-  na == nb ? true -> (isq ? true -> rt_bnorm(false, qr.q) | false -> rt_bnorm(nb, qr.r)) | false ->
-  (len(qr.r) == 0 ? true -> (isq ? true -> rt_bnorm(true, qr.q) | false -> 0)
-   | false -> (isq ? true -> rt_bnorm(true, rt_baddm(qr.q, [1])) | false -> rt_bnorm(nb, rt_bsubm(mb, qr.r))))
+  up = na and len(qr.r) > 0;
+  isq ? true -> rt_bnorm(na != nb, (up ? true -> rt_baddm(qr.q, [1]) | false -> qr.q))
+      | false -> rt_bnorm(false, (up ? true -> rt_bsubm(mb, qr.r) | false -> qr.r))
 rt_bshift(na, ma, k, left) =
-  need __bigsign(k) == 0 and k >= 0 !Range;
+  need k >= 0 !Range;
+  len(ma) == 0 ? true -> 0 | false ->
+  (not left and (__bigsign(k) != 0 or k > 30 * len(ma)) ? true -> (na ? true -> 0 - 1 | false -> 0) | false ->
+  (need __bigsign(k) == 0 !Range;
   left ? true -> rt_bnorm(na, rt_bshlm(ma, k)) | false ->
-  (q = rt_bshrm(ma, k); na and rt_blost(ma, k) ? true -> rt_bnorm(true, rt_baddm(q, [1])) | false -> rt_bnorm(na, q))
+  (q = rt_bshrm(ma, k); na and rt_blost(ma, k) ? true -> rt_bnorm(true, rt_baddm(q, [1])) | false -> rt_bnorm(na, q))))
 rt_btc(neg, m, i) = neg ? true -> xor(rt_bat(m, i), rt_bb() - 1) | false -> rt_bat(m, i)
 rt_bbits(op, na, ma, nb, mb) =
   ta = na ? true -> rt_bsubm(ma, [1]) | false -> ma;
