@@ -14,7 +14,7 @@ Prefix it: `direct.py APP.axc --source-prefix core/exact/root2.axc`. The quantum
 | `w_rot(a, b, c, d, m, e)` | a point x + iy kept as a + bω + cω² + dω³ (ω = 45°), turned by m·45°: coefficient e |
 | `w_x`, `w_y` | that point's exact pixel column and row |
 
-What it buys over floats, with cases from `test_root2.py`:
+What it buys over floats, with cases from `tests/root2_test.axc`:
 
 - **Comparisons you can trust.** Floats call 131836323 and 93222358·√2 equal; the first is
   larger (131836323² − 2·93222358² = 1). `r2_cmp` says so. Geometry code that asks "is this point
@@ -39,9 +39,9 @@ realization, `MIN // -1` fails because the quotient does not fit, while `MIN % -
 This does not implement arbitrary-precision native promotion. Existing `r2_div` is a compatibility
 helper over the ordinary operator, rather than a separate signed arithmetic implementation.
 
-Verification: `PYTHONPATH=<unicorn-install> python3 -m unittest core/exact/test_root2.py` executes the
-AXIOM assertions in `tests/native_arithmetic.axc` and independent Euclidean-oracle cases on emitted
-ARM64 and x64 code, with optimization enabled and disabled. Existing exact algebra checks and the
+Verification: `tests/root2_test.axc` (EXONOMS, run by axiom-test as a native ARM64 executable) runs the
+AXIOM assertions in `tests/native_arithmetic.axc` and checks every function against independent exact
+references: Euclidean division at the 64-bit edges, signs, Pell pairs, floors and ceilings, exact turns. Existing exact algebra checks and the
 quantum suite remain independent regressions. The shared harness rejects instruction-budget exhaustion.
 
 Local ARM64 instruction counts against main `05c0259`, optimized scalar lowering, including function
