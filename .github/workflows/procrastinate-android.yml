@@ -1,6 +1,6 @@
 name: Procrastinate on Android (emulator)
 # The game as an Android app: axs writes the whole library (no NDK, no Java, no C), Android's own
-# tools package it, and an emulator with ARM64 translation starts it, takes a touch and a picture.
+# tools package it, and an emulator with ARM64 translation starts it, checks that the cabin is drawn. Also puts the APK at a fixed download address.
 on:
   pull_request:
     paths:
@@ -8,9 +8,16 @@ on:
       - 'compiler/modules/axiom/game/**'
       - 'core/native/self/axs.axc'
       - '.github/workflows/procrastinate-android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'games/**'
+      - 'compiler/modules/axiom/game/**'
+      - 'core/native/self/axs.axc'
+      - '.github/workflows/procrastinate-android.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: procrastinate-android-${{ github.ref }}
   cancel-in-progress: true
@@ -35,6 +42,15 @@ jobs:
         run: |
           keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=EXONOMS-CI
           ui/platforms/android-native/package.sh games/procrastinate/build/libprocrastinate.so procrastinate.apk ci.jks games/procrastinate/android/AndroidManifest.xml
+      - name: Put the APK at a fixed download address
+        # https://github.com/Perry3Dnl/AXIOM/releases/download/procrastinate-android/procrastinate.apk, for a
+        # phone's browser (a run's artifact is a zip behind a GitHub sign-in). Not from forks.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view procrastinate-android >/dev/null 2>&1 || gh release create procrastinate-android --prerelease --title "Procrastinate for Android" --notes "The newest build of the game as an Android app, made by the workflow Procrastinate on Android. Download procrastinate.apk on the phone and open it to install. Each build is signed with a new key, so uninstall the old one first."
+          gh release upload procrastinate-android procrastinate.apk --clobber
       - name: Boot Android with ARM64 translation
         env:
           ANDROID_USER_HOME: ${{ runner.temp }}/android
