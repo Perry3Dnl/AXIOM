@@ -146,15 +146,15 @@ Tests of AXIOM code are written in AXIOM: a test program names `axiom.test` and 
 
 ## Development roadmap
 
-The checked-in [objective registry](docs/development-roadmap.json) records 357 objectives in 31 groups at the current snapshot:
+The checked-in [objective registry](docs/development-roadmap.json) records 360 objectives in 31 groups at the current snapshot:
 
 | Recorded status | Objectives |
 |---|---:|
-| Verified | 44 |
-| Implemented (not recorded as verified) | 81 |
-| In development | 9 |
-| Planned | 57 |
-| Research | 166 |
+| Verified | 46 |
+| Implemented (not recorded as verified) | 91 |
+| In development | 15 |
+| Planned | 45 |
+| Research | 163 |
 
 These are objective counts, not percentages of engineering effort or production readiness. The [EAM development programme](docs/EAM_DEVELOPMENT_PROGRAMME.md) organizes 108 milestones across eleven research tracks using canonical objective IDs. See the [interactive roadmap](https://exonoms.com/roadmap/) and [native roadmap](core/native/ROADMAP.md) for the full scope and evidence.
 
