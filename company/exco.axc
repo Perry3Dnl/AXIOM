@@ -1009,7 +1009,10 @@ cmd_next(cfg:Cfg) =
   (st = state(cfg);
    rv = reqviews(st, cfg);
    miss = [v | v <- rv, len(v.ms) > 0];
-   cool = [i | i <- st.items, cooling(cfg, st, i)];
+   # Cooling is asked only of items that could start (W-0824 made it scan every session of every
+   # ordinary item, and the gate went from about 40 seconds to past its 5-minute limit).
+   wids = [v.id | v <- rv, len(v.ms) == 0, c.workable(v.state)];
+   cool = [i | i <- st.items, member(wids, c.get(i, "id")) ? true -> cooling(cfg, st, i) | false -> false];
    g = gateview(st, [{id: v.id, state: v.state, cost: v.cost, active: v.active} | v <- rv, len(v.ms) == 0, len([j | j <- cool, c.get(j, "id") == v.id]) == 0]);
    g0 = (len(miss) > 0 and not g.launch) ? true -> gate(st) | false -> g;
    say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
