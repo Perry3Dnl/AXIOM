@@ -1,0 +1,88 @@
+name: Procrastinate on Android (emulator)
+# The game as an Android app: axs writes the whole library (no NDK, no Java, no C), Android's own
+# tools package it, and an emulator with ARM64 translation starts it, takes a touch and a picture.
+on:
+  pull_request:
+    paths:
+      - 'games/**'
+      - 'compiler/modules/axiom/game/**'
+      - 'core/native/self/axs.axc'
+      - '.github/workflows/procrastinate-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: procrastinate-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the game as an Android library (axs runs under qemu)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          sh games/procrastinate/build.sh --android
+          ls -la games/procrastinate/build/libprocrastinate.so
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=EXONOMS-CI
+          ui/platforms/android-native/package.sh games/procrastinate/build/libprocrastinate.so procrastinate.apk ci.jks games/procrastinate/android/AndroidManifest.xml
+      - name: Boot Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name game --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/game.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd game -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82; exit 0
+            fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Start the game, touch it, take a picture
+        timeout-minutes: 10
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a procrastinate.apk
+          adb shell am start -W -n com.exonoms.procrastinate/android.app.NativeActivity
+          for i in $(seq 1 60); do
+            adb logcat -d -s axiom:I > axiom.txt || true
+            grep -q "graphics ready" axiom.txt && break
+            sleep 3
+          done
+          cat axiom.txt
+          grep -q "graphics ready" axiom.txt
+          sleep 20
+          adb exec-out screencap -p > first.png
+          adb shell input swipe 1400 500 1700 500 400
+          adb shell input tap 1200 600
+          sleep 15
+          adb exec-out screencap -p > touched.png
+          adb shell pidof com.exonoms.procrastinate
+      - name: Diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > logcat.txt || true
+          grep -n "axiom\|DEBUG\|FATAL\|libprocrastinate\|libaxiom" logcat.txt | tail -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: procrastinate-android
+          path: |
+            procrastinate.apk
+            first.png
+            touched.png
+            logcat.txt
+            emulator.log

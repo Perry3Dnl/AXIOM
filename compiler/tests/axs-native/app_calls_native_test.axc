@@ -8,7 +8,6 @@
 #> regions true true
 #> range 7
 #> imports none
-#wasm-refused native_c
 put(i:I, v:I) = native_set(i, v)
 caught(f) = (r = f() ? !Range -> 1 | _ -> 0; r)
 main =

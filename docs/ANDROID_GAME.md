@@ -1,6 +1,6 @@
 # Procrastinate as a native Android app: the plan
 
-Status: steps 1 (installable web app) and 2 (app calls on ARM64) done; steps 3 to 6 planned. Perry asked for "an Android build"
+Status: steps 1 to 5 done, step 6 (the APK and an emulator test) in CI. Perry asked for "an Android build"
 (2026-12-21). The first answer is the play page installed as an app (SymbiosisAgents PR 205): an icon
 on the home screen, full screen, landscape. This file plans the second answer: an APK that axs writes
 itself, with no Java, no C and no browser in between.
@@ -8,9 +8,9 @@ itself, with no Java, no C and no browser in between.
 ## What exists
 
 - **axs writes AArch64 Linux executables** (`core/native/self/axs.axc`, section "the executable"):
-  static ELF, code at `base()` 0x400000, data after it, then fixed regions: eval stack, the app
-  buffer (`native_load`/`native_store`, at 0x14001000), heap 0x20000000..0x60000000. Every address is
-  absolute. App calls other than load, store, ms and us are refused for this target.
+  static ELF, code at `base()` (0xFF0400000 since step 4), data after it, then fixed regions: eval stack, the app
+  buffer (`native_load`/`native_store`), the heap. Every address is
+  absolute.
 - **axs writes GLSL ES 3.00** for `ui_pixel` and its callees (section "GPU pixel functions"). WebGL2
   is GLSL ES 3.00, so the same shader runs on Android's OpenGL ES 3.
 - **The browser host** (`web/wasm/gpu.mjs`, JavaScript) sets the GPU up, uploads the scene words
@@ -24,37 +24,50 @@ itself, with no Java, no C and no browser in between.
 1. **Installable web app.** Done (site PR 205, AXIOM `site.axc` copies the manifest and icons).
 2. **App calls on ARM64.** Done. `native_get`/`native_set` (32 slots), `native_fill`/
    `native_clear`/`native_frame` (one RGBA frame of up to 2048 x 2048) compile to machine routines
-   over fixed regions in the BSS gap (0x14400000 .. 0x15700000), with the bounds of the
-   WebAssembly target. One new app call, `native_c(f, a1 .. a7)` (registry code 24, effect
-   `>Platform`), reaches everything else: f 0 sets the frame size, 1 gives the address of the app
-   buffer, the frame or a 1 MiB byte scratch area (so GL can read them where they are), 2 and 4
-   write and read a scratch byte, 5 and 6 a 32-bit scratch word, 3 sets an extra C argument (the
-   eighth and later), 7 reads a frame pixel. From 16 it calls imported platform function f - 16
-   with AAPCS64 (seven arguments in registers, extra ones from function 3); a Linux executable
-   imports none, so those are a Range failure there. The WebAssembly target refuses `native_c`.
-   Test: `compiler/tests/axs-native/app_calls_native_test.axc`.
-3. **Return kinds for C calls.** An int-returning C function leaves the upper half of x0
-   undefined; the import table that step 4 adds records each function's return kind (pointer,
-   int32, void) so `native_c` hands AXIOM a correct whole number.
-4. **An Android shared library from axs.** An output path ending in `.so` gives an ELF shared
-   object: a small position-independent start (written by axs) maps the program image at its fixed
-   addresses (`mmap` with `MAP_FIXED_NOREPLACE`), so the rest of the compiler stays as it is; a
-   dynamic section names libandroid, libEGL, libGLESv3 and liblog, and their functions fill the
-   table that `native_c` calls through; `ANativeActivity_onCreate` is exported and stores each
-   callback's arguments for the program (window created, input queue, pause, resume, destroy).
-   The game runs on its own thread, started with `clone`, as the direct path does.
-5. **The host in AXIOM.** A module `axiom.game.android` does what `gpu.mjs` and `play.js` do:
-   EGL display, context (ES 3) and window surface; compiles axs's GLSL; uploads the scene words
-   and the overlay frame each frame; reads touches from the input queue and calls `ui_touch`,
-   `ui_move`, `ui_key`; calls `ui_gpu(w, h)` with the window size; sound later.
-6. **Package and test.** `games/procrastinate/apk.sh` (or a step of `build.sh`): manifest with
-   `hasCode=false`, the library at `lib/arm64-v8a/`, aapt2, zipalign, apksigner (build-time
-   tools, as the direct path uses). A CI workflow starts an emulator, installs the APK, takes a
-   screenshot and checks that the game drew. Perry then tries it on a phone.
+   over fixed regions after the app buffer, with the bounds of the WebAssembly target. One new app
+   call, `native_c(f, a1 .. a7)` (registry code 24, effect `>Platform`), reaches everything else:
+   f 0 sets the frame size, 1 gives the address of the app buffer, the frame or a 1 MiB scratch
+   area (so GL can read them where they are), 2 and 4 write and read a scratch byte, 5 and 6 a
+   32-bit scratch word, 10 and 11 a 64-bit one, 3 sets an extra C argument (the eighth and later),
+   7 reads a frame pixel, 8 and 9 read and write a mailbox word (what the library's callbacks
+   left, see step 4). From 16 it calls imported platform function f - 16 with AAPCS64 (seven
+   arguments in registers, extra ones from function 3); a Linux executable imports none, so those
+   are a Range failure there. On WebAssembly `native_c` compiles and faults when it runs (a page
+   never reaches it: the game calls it only from `main`, and only inside the library). Test:
+   `compiler/tests/axs-native/app_calls_native_test.axc`.
+3. **Return kinds for C calls.** Done. The import table records each function's return kind: the
+   whole x0 (pointers, sizes), a 32-bit integer (sign-extended) or a float (s0, truncated: the
+   touch positions).
+4. **An Android shared library from axs.** Done (section "the Android library" of axs.axc). An
+   output path ending in `.so` gives an ELF shared object around the unchanged executable image.
+   Every ARM64 program now keeps its fixed memory above 64 GiB (code at 0xFF0400000, the regions
+   from 0x1000000000), out of the way of Android's own heap in the low 4 GiB, and its data starts
+   on a 16 KiB page. A small position-independent start, `ANativeActivity_onCreate`, maps the
+   image at its addresses (`mmap` with `MAP_FIXED_NOREPLACE`), makes the code pages executable,
+   copies the 84 imported functions (libc, liblog, libandroid, libEGL, libGLESv3, bound at load
+   time) into the table `native_c` calls through, starts the program on its own thread (64 MiB
+   stack) and returns. Its callbacks write a mailbox: the window, the input queue, resumed and
+   focused, destroy; when the window or the queue goes away the callback waits (up to 3 s) until
+   the program says it let go. The game's GLSL travels in the library; mailbox words 9 and 10 give
+   its address and length.
+5. **The host in AXIOM.** Done, not yet seen on a device: `compiler/modules/axiom/game/android.axc`
+   (`axiom.game.android`) does what `gpu.mjs` and `app.html` do. `start()` takes a looper and EGL
+   (ES 3, 24-bit depth); `poll()` sleeps until there is a window and the app is in front, makes the
+   surface (the frame keeps the window's shape, at most 720 rows; the screen scales it), compiles
+   the shaders and answers the new frame size, whether to call `ui_init`, and the touches in frame
+   coordinates; `show()` draws as `gpu.mjs` draws: the buffer words as an RG32I texture straight
+   from the app buffer, the scene's polygons as integer vertices, a depth pass, the pixel function,
+   the see-through faces blended, a moving scene again every 33 ms, then the app's frame on top.
+   Procrastinate's `main` runs `poll`, the `ui_*` entries and `show` in a loop when
+   `droid.here()` (inside the library only); elsewhere `main` still does nothing.
+6. **Package and test.** `sh games/procrastinate/build.sh --android` writes
+   `build/libprocrastinate.so`; `ui/platforms/android-native/package.sh` with
+   `games/procrastinate/android/AndroidManifest.xml` (`hasCode=false`, landscape, GLES 3) makes the
+   APK. The workflow "Procrastinate on Android (emulator)" builds, packages, starts an Android 11
+   emulator with ARM64 translation, waits for "graphics ready" in the log, swipes and taps, and
+   keeps two screenshots and the log as an artifact. Perry then tries it on a phone.
 
-Each step is reviewed and merged on its own. Step 2 added the one app call to
-`registry/registry.json` (and so to the checkers); step 4 is new compiler output; step 5 is the
-largest in lines but is ordinary AXIOM.
+Sound (`ui_audio` through AAudio) comes after the picture works.
 
 ## Open questions
 

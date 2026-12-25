@@ -7,6 +7,7 @@ cabin => procrastinate.cabin#293ea7068d6ca637
 town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
+droid => axiom.game.android#e85786002015253c @AppState @Clock >AppState >Platform
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -1024,4 +1025,15 @@ touch(x:I, y:I, phase:I) =
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))
 # Sound: the host asks for n samples at app-buffer word at.
 ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))
-main = 0
+# On Android (an axs .so) the game runs itself: axiom.game.android waits for the window, hands over
+# the touches and shows each frame on the graphics card. Everywhere else main does nothing (the
+# browser and the tests call the ui_ entries).
+android_step() =
+  p = droid.poll();
+  a = (p.fresh ? true -> ui_gpu(p.w, p.h) | false -> 0);
+  b = (p.init ? true -> (z = ui_init(); 0) | false -> 0);
+  c = fold(0, p.touches, (z, t) -> (y = ui_touch(t.x, t.y, t.phase); z + 1));
+  d = ui_frame();
+  droid.show(0)
+android_play() = (a = droid.start(); s = until(k -> false, k -> (z = android_step(); k + 1), 0, droid.forever()); 0)
+main = droid.here() ? true -> android_play() | false -> 0
