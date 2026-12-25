@@ -1,0 +1,3 @@
+# checker case: powmod(b, e, m + 1) with m : N is N (0 <= r), so the declared result N is accepted
+f(b:I, e:N, m:N) : N = powmod(b, e, m + 1)
+main = >Out enc(Dec, f(0 - 2, 3, 4))

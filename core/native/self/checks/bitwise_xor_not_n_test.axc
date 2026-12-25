@@ -1,0 +1,5 @@
+# checker case: xor(N, I) is not N
+#> line 4:1: f: result is I, which is not within the declared N
+#exit 1
+f(a:N, b:I) : N = xor(a, b)
+main = >Out enc(Dec, f(6, 0 - 3))

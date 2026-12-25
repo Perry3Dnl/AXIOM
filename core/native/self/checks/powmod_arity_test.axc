@@ -1,0 +1,4 @@
+# checker case: powmod takes three arguments
+#> line 4:22: powmod takes 3 argument(s)
+#exit 1
+main = >Out enc(Dec, powmod(2, 3))

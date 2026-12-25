@@ -1,0 +1,5 @@
+# checker case: isqrt of a negative literal is refused
+#> line 5:22: isqrt's argument must be N (not proven >= 0), got I
+#>   needs 0 <= -4; known: nothing about these names
+#exit 1
+main = >Out enc(Dec, isqrt(0 - 4))

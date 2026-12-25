@@ -54,7 +54,7 @@ budget, is host resource exhaustion, like a huge `*`.
 - **Checker** (`compiler/axc.py`): the types are as in the table. Each call is its own linear atom with facts:
   `0 ≤ band(a, b) ≤ a` for a ≥ 0 (and ≤ b), and `0 ≤ shr(a, k) ≤ a`. So `xs[band(i, 7)]` on a table of
   length 8 is proven free of `!Oob`.
-- **Tests** (`compiler/tests/test_bitwise.py`): 16 checks. They compare against Python on about 4,000
+- **Tests** (`compiler/tests/native/bitwise_test.axc` in EXONOMS since 12-25, against a bit-by-bit reference; checker cases `core/native/self/checks/bitwise_*`). The earlier Python test had 16 checks. They compared against Python on about 4,000
   operand pairs and shift cases, covering zero, ±1, the int64 boundaries and big values of both signs.
   They also check identities over a grid inside AXIOM, the Nim condition for n ≤ 4096, the checker's
   types, facts and errors, huge shift counts, and a clean failure for `shl(1, 2^40)`. The tests pass

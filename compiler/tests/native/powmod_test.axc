@@ -1,0 +1,52 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# powmod(b, e, m) (axs prelude) is b^e mod m with AXIOM's Euclidean %: 0 <= r < |m|, for any integer b,
+# m != 0 and e : N; 0^0 = 1, so powmod(b, 0, m) = 1 % |m|. Checked against square-and-multiply written
+# here, over zero, +-1, the 63- and 64-bit boundaries and big values on both sides, for b, e and m.
+# m = 0 is !Div0. (Moved from compiler/tests/test_powmod.py; the checker rules are checker cases in
+# core/native/self/checks/powmod_*.)
+
+pw(b:I, e:N) : I = fold(1, 1..e, (a, i) -> a * b)
+pn(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+absv(m:I) : N = (m < 0 ? true -> 0 - m | false -> m) as N
+# The reference: square-and-multiply on e // 2.
+ref(b:I, e:N, m:N) : N =
+  e == 0 ? true -> (1 % m) as N | false ->
+  (h = ref(b, e // 2, m); r = (h * h) % m; (even(e) ? true -> r | false -> (r * b) % m) as N)
+safe(b:I, e:N, m:I) : I = powmod(b, e, m) ? v -> v as I | !Div0 -> 0 - 1
+edges() : Seq[I] = [0, 1, 0 - 1, 2, 0 - 2, 3, 7, 0 - 7, 255, pw(2, 31) - 1, 0 - pw(2, 31), pw(2, 32) + 15, pw(2, 62) - 57,
+                    pw(2, 63) - 25, pw(2, 63) - 1, 0 - pw(2, 63), pw(2, 63), 0 - pw(2, 63) - 1, pw(2, 64) - 59, pw(2, 89) - 1,
+                    3 - pw(2, 100), pw(10, 30) + 57]
+exps() : Seq[N] = [0, 1, 2, 3, 63, 64, 65, 1000, pn(2, 31) + 11, (pn(2, 63) - 1) as N, pn(2, 64) + 1, pn(10, 40) + 3]
+# Pseudo-random values of 8 to 200 bits, both signs.
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+rnd(k:N) : I =
+  bits = [8, 31, 40, 62, 63, 64, 65, 100, 200][k % 9];
+  x = fold(lcg(k + 1), 1..4, (a, i) -> a * 18446744073709551616 + lcg(k * 7919 + i)) % pn(2, bits);
+  k % 2 == 0 ? true -> x | false -> 0 - x
+vals() : Seq[I] = edges() ++ [rnd(k) | k <- 0..35]
+# A sample of about one in s of all (b, e, m), spread over the lists.
+wrong(bs:Seq[I], es:Seq[N], ms:Seq[I], s:N) : N =
+  len([i | i <- 0..len(bs) - 1, j <- 0..len(es) - 1, k <- 0..len(ms) - 1, (i * 7 + j * 13 + k * 29) % s == 0, ms[k] != 0,
+           powmod(bs[i], es[j], ms[k]) != ref(bs[i], es[j], absv(ms[k]))])
+twos(m:N) : N = m > 0 and even(m) ? true -> 1 + twos(m // 2) | false -> 0
+at8(xs:Seq[N], b:N, e:N) = need len(xs) == 8 !Range; xs[powmod(b, e, 8)]
+p127() : N = (pn(2, 127) - 1) as N
+fe() : N = (p127() - 1) as N
+
+main =
+  small = [v | v <- vals(), v >= 0 - pw(2, 63), v < pw(2, 63)];
+  t.report("powmod", [
+    t.eq_int("within 64 bits: every b, m of the small values, e up to 2^63 - 1", wrong(small, [e | e <- exps(), e < pn(2, 63)], [m | m <- small, m != 0], 13), 0),
+    t.eq_int("beyond 64 bits: big b, e or m", wrong(vals(), exps(), [m | m <- vals(), absv(m) >= pn(2, 63)], 17) + wrong([v | v <- vals(), absv(v) >= pn(2, 63)], exps(), [7, 0 - 1000003, pw(2, 89) - 1], 5), 0),
+    t.eq_ints("edges: 0^0, modulus +-1, e = 0, negative b and m",
+              [powmod(0, 0, 7), powmod(0, 0, 1), powmod(5, 0, 0 - 1), powmod(0, 5, 7), powmod(0 - 1, 3, 10), powmod(0 - 1, 4, 10),
+               powmod(pw(10, 22) + 2345678901234567890123, 0, 1000), powmod(2, 10, 0 - 1000), powmod(0 - 2, 3, 0 - 5)],
+              [1, 0, 0, 0, 9, 1, 1, 24, 2]),
+    t.is_true("powmod(b, e, m) = b^e % m for b in -12..12, e in 0..20, seven moduli",
+              len([b | b <- 0 - 12..12, e <- 0..20, m <- [1, 2, 3, 10, 97, 1000003, 0 - 7], powmod(b, e, m) != pw(b, e) % m]) == 0),
+    t.eq_ints("Fermat on 2^127 - 1; 2047 = 23 * 89 fails base 3",
+              [powmod(2, fe(), p127()), powmod(3, fe(), p127()), powmod(pw(10, 20) + 1, fe(), p127()), powmod(3, 2046, 2047)],
+              [1, 1, 1, ref(3, 2046, 2047)]),
+    t.eq_ints("m = 0 is !Div0", [safe(3, 5, 0), safe(3, 5, 7), safe(pw(10, 29) + 23456789012345678901234567890, 3, 0)], [0 - 1, 5, 0 - 1]),
+    t.eq_ints("a result indexes a table; recursion on m // 2", [at8([10, 11, 12, 13, 14, 15, 16, 17], 3, 3)] ++ [twos(m) | m <- [1, 2, 12, 1024, 0]], [13, 0, 1, 2, 10, 0]),
+    t.eq_int("a huge exponent with a small modulus", powmod(7, pn(10, 200), 1000000007), ref(7, pn(10, 200), 1000000007))])
