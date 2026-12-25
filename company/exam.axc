@@ -42,7 +42,7 @@ task(folder:Text, name:Text) : Task !Io !Deny @File =
   ls = lines([b | b <- @Bytes[folder ++ "/" ++ name]]);
   {name: name, ask: [b | l <- ls, startsw(l, tb("#task ")), b <- after(l, 6)], sign: [after(l, 6) | l <- ls, startsw(l, tb("#sign "))],
    given: part(ls, "#given"), now: [after(l, 2) | l <- part(ls, "#now")], answer: part(ls, "#answer"), check: part(ls, "#check")}
-shared() : Seq[Seq[N]] = [tb("num(n:N) : Seq[N] = enc(Utf8, enc(Dec, n))     # the decimal digits of n as bytes")]
+shared() : Seq[Seq[N]] = [tb("# the decimal digits of n as bytes"), tb("num(n:N) : Seq[N] = enc(Utf8, enc(Dec, n))")]
 ending() = "main = (r = results(); w = wanted(); >Out join([(enc(Utf8, w[k]) == r[k] ? true -> \"ok\" | false -> \"check \" ++ enc(Dec, k + 1) ++ \" gave \" ++ (dec(Utf8, [(b as U8) | b <- r[k]]) ? !_ -> \"no text\" | t -> \"\\\"\" ++ t ++ \"\\\"\") ++ \" but must give \\\"\" ++ w[k] ++ \"\\\"\") | k <- 0..len(w) - 1, k < len(r)], \"\\n\") ++ \"\\n\")\n"
 
 # ============================================================== judging an answer
