@@ -145,7 +145,7 @@ judge(a:All, s:Rec) : Todo =
    known: c.get(s, "state") ++ tb(": ") ++ short([b | d <- last([[{k: tb("d"), v: d}] | d <- c.getall(s, "decision")], 1), b <- c.get(d, "d")], 500), plus: 0, less: 0}
 
 # ---- report: the hourly update for the owner
-reportrules() = "You write the hourly update for the owner of a software company whose workers are AI sessions. The owner is not reading the records: write plain, short English, name each thing by what it is and never by an id. Use only the events given. Say what got finished, what got merged, what went wrong and what needs the owner, the most important first. Leave out routine. At most five sentences. When little happened, one or two sentences are enough. Do not add praise or guesses."
+reportrules() = "You write the hourly update for the owner of a software company whose workers are AI sessions. The owner is not reading the records: write plain, short English, name each thing by what it is and never by an id. Use only the events given. Say what got finished, what got merged, what went wrong and what needs the owner, the most important first. Leave out routine. Say merged only for an event that says merged, and finished only for work that was finished and passed its check. At most five sentences. When little happened, one or two sentences are enough. Do not add praise or guesses."
 reportschema() = object(prop("text", 1100), "\"text\"")
 since(a:All) : Seq[N] =
   rs = [c.get(i, "id") | i <- a.items, c.get(i, "report") == tb("yes")];
@@ -156,7 +156,12 @@ titled(a:All, line:Seq[N]) : Seq[N] =
 word(l:Seq[N], n:N) : Seq[N] = ws = c.words(l); n < len(ws) ? true -> ws[n] | false -> []
 # Checks and reviews are routine: their outcome is told by the event of the task itself.
 minor(a:All, l:Seq[N]) : B = word(l, 2) != tb("verify") and (contains(titled(a, l), tb("[Independently verify")) or contains(titled(a, l), tb("[Review blocked work")))
-told() = [tb(x) | x <- ["complete", "verify", "block", "deferred", "published", "decide", "objective", "budget", "unblock"]]
+# What an event means, for those the model misread. Decisions about suggestions are left out: it called accepted ones merged (12-25).
+meaning(l:Seq[N]) : Seq[N] =
+  w = word(l, 2);
+  w == tb("complete") and contains(l, tb("awaiting")) ? true -> tb(" (handed in, not checked yet)") | false ->
+  (w == tb("published") and contains(l, tb("merged")) ? true -> tb(" (this change is now really in the product)") | false -> [])
+told() = [tb(x) | x <- ["complete", "verify", "block", "deferred", "published", "objective", "budget", "unblock"]]
 # The hour of the last event: an update that was refused is asked again an hour later, not never.
 hourof(ls:Seq[Seq[N]]) : Seq[N] = tb("asked ") ++ [b | x <- last8(ls, 1), len(x) > 13, b <- slice(x, 0, 13)]
 # This program's own unfinished session on an update.
@@ -167,7 +172,7 @@ report(a:All, i:Rec, past1:Seq[Seq[N]]) : Todo =
   big = last([[{k: tb("l"), v: l}] | l <- ls, member(told(), word(l, 2)), not contains(l, tb(" open PR ")), not contains(l, tb("unpublished")), not minor(a, l)], 45);
   q = tb("Since the last update at ") ++ from ++ tb(": ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("start")])) ++ tb(" sessions started, ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("complete")])) ++ tb(" finished a task, ") ++
       c.num(len([1 | l <- ls, word(l, 2) == tb("checkpoint")])) ++ tb(" saved unfinished work.\nEvents, oldest first (time, who, what, details, [title]):") ++
-      [b | x <- big, b <- nl() ++ short(c.get(x, "l"), 260) ++ titled(a, c.get(x, "l"))];
+      [b | x <- big, b <- nl() ++ short(c.get(x, "l"), 260) ++ meaning(c.get(x, "l")) ++ titled(a, c.get(x, "l"))];
   {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: hourof(past1), q: request(reportrules(), reportschema(), 6000, true, q), known: mineof(a, c.get(i, "id")), plus: 0, less: 0}
 
 # ============================================================== the answer
@@ -302,7 +307,7 @@ due(cfg:Cfg, a:All) =
   open = [c.get(o, "id") | o <- a.objs, c.get(o, "state") == tb("open")];
   live = [i | i <- a.items, not c.has(i, "state") or c.get(i, "state") == tb("blocked"), member(open, c.get(i, "objective"))];
   busy = [c.get(k, "item") | k <- a.cons, c.get(k, "state") == tb("active"), c.get(k, "by") != tb("local")];
-  blocked = [i | i <- live, c.get(i, "state") == tb("blocked")];
+  blocked = [i | i <- live, c.get(i, "state") == tb("blocked"), not c.hostrequired(i)];
   reps = [i | i <- live, c.get(i, "report") == tb("yes"), not c.has(i, "state"), not member(busy, c.get(i, "id"))];
   h = len(reps) > 0 ? true -> events(cfg) | false -> [];
   [report(a, i, h) | i <- reps] ++ [score(a, i) | i <- live, not c.has(i, "priority"), whole(i)] ++
