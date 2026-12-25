@@ -302,7 +302,7 @@ event(q:I, ev:I) : Seq[Touch] =
   (ac = band(c1(f_motion_action(), ev), 255);
    x = c2(f_motion_x(), ev, 0); y = c2(f_motion_y(), ev, 0);
    b = c3(f_queue_finish(), q, ev, 1);
-   ww = hv(h_ww()); wh = hv(h_wh());
+   ww = c1(f_win_w(), hv(h_win())); wh = c1(f_win_h(), hv(h_win()));
    ph = (ac == 0 ? true -> 0 | false -> (ac == 1 ? true -> 1 | false -> (ac == 2 ? true -> 2 | false -> (ac == 3 ? true -> 3 | false -> 9))));
    ph == 9 or ww == 0 or wh == 0 ? true -> notouch() | false -> [{x: x * hv(h_fw()) // ww, y: y * hv(h_fh()) // wh, phase: ph}])
 Ev = {more:B, got:Seq[Touch]}
@@ -453,5 +453,5 @@ export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
    t2 = native_set(28, 0 - 1 - s);
    nd = hv(h_drawn()) + 1;
    u2 = sethv(h_drawn(), nd);
-   w2 = (nd == 1 or nd % 100 == 0 ? true -> say("drew " ++ num(nd) ++ " frames, scene " ++ num(s) ++ ", " ++ num(hv(h_solid())) ++ " solid vertices") | false -> 0);
+   w2 = (nd <= 3 or nd % 100 == 0 ? true -> say("drew " ++ num(nd) ++ " frames, scene " ++ num(s) ++ ", " ++ num(hv(h_solid())) ++ " solid vertices") | false -> 0);
    1)

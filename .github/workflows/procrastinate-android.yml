@@ -70,15 +70,16 @@ jobs:
             adb shell pidof com.exonoms.procrastinate || echo "the app is not running"
             adb logcat -d -s axiom:I | tail -3
           done
-          adb shell screencap -p /sdcard/first.png && adb pull /sdcard/first.png first.png
+          # A tap puts the day's card away: the next frames are the cabin, drawn on the graphics card.
+          # (No screenshot: screencap makes this emulator's GL translator fail and the device drop.)
           adb shell input tap 1200 600
-          sleep 10
+          sleep 20
           adb shell input swipe 1400 500 1700 500 400
           sleep 10
-          adb shell screencap -p /sdcard/touched.png && adb pull /sdcard/touched.png touched.png
-          adb logcat -d -s axiom:I | tail -8
-          ls -la first.png touched.png
+          adb logcat -d -s axiom:I > axiom.txt
+          tail -8 axiom.txt
           adb shell pidof com.exonoms.procrastinate
+          grep -q "drew 2 frames" axiom.txt
       - name: Diagnostics
         if: always()
         run: |
