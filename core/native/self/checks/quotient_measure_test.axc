@@ -1,0 +1,3 @@
+# checker case: recursion on m // 2 is accepted (strictly decreasing for m >= 1; Euler 60)
+twos(m:N) : N = m > 0 and even(m) ? true -> 1 + twos(m // 2) | false -> 0
+main = >Out enc(Dec, twos(12))

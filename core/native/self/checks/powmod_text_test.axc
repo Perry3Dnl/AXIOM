@@ -1,0 +1,4 @@
+# checker case: powmod rejects a text argument
+#> line 4:22: powmod expects integers, got Text
+#exit 1
+main = >Out enc(Dec, powmod(2, 3, "a"))

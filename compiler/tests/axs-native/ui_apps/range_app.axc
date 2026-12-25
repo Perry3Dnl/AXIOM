@@ -1,0 +1,4 @@
+# A device argument out of range (axis 6) is an AXIOM failure on every target.
+ui_init() = 0
+ui_touch(x:I,y:I) = native_set(1, x)
+ui_frame() = native_set(0, device_sensor(1, native_get(1) + 6))

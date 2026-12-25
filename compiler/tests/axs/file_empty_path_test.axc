@@ -1,0 +1,6 @@
+# An empty path is !Io.
+#fresh
+#> a
+#exit 1
+main =
+  >Out "a\n"; >Out @File[""]

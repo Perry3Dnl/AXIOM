@@ -201,7 +201,8 @@ hints(text:Seq[N]) = [q(tb(e.h)) | e <- hinttable(), contains(text, tb(e.p))]
 Chk = {ok:B, json:Seq[N], prog:Seq[N], warns:Seq[Seq[N]]}
 check(cfg:Cfg, src:Seq[N], work:Seq[N]) : Chk =
   prog = work ++ tb("/program.axiom");
-  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "-o", txt(prog), "--annex"], "");
+  r0 = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--modules=" ++ rp(cfg, "/compiler/modules"), txt(src)]), "");
+  r = {exit: r0.exit, out: r0.out, err: r0.out ++ r0.err};
   ms = msgs(src ++ tb(": "), r.err);
   errs = [msgjson(m) | m <- ms, not m.w];
   warns = [msgjson(m) | m <- ms, m.w];
@@ -209,11 +210,14 @@ check(cfg:Cfg, src:Seq[N], work:Seq[N]) : Chk =
   {ok: r.exit == 0, prog: prog, warns: warns,
    json: obj([fld("ok", jb(r.exit == 0)), fld("errors", arr(e2)), fld("warnings", arr(warns)), fld("hints", arr(hints(r.err)))])}
 
-# Native compilation: bytecode_native first, then axs (it reads the source and output paths as lines).
+# Native compilation: bytecode_native first (it reads the engine bytecode compiler/axc.py writes; both
+# are the Python native path, group A2 of docs/NO_PYTHON.md), then axs (it reads the source and output
+# paths as lines).
 Nat = {ok:B, backend:Text, refusals:Seq[Seq[N]], text:Seq[N]}
 arm(cfg:Cfg, prog:Seq[Text]) = cfg.qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
 native(cfg:Cfg, src:Seq[N], prog:Seq[N], exe:Seq[N]) : Nat =
-  b = sh(["python3", rp(cfg, "/core/native/arm64/bytecode_native.py"), txt(prog), "-o", txt(exe)], "");
+  bc = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "-o", txt(prog), "--annex"], "");
+  b = (bc.exit != 0 ? true -> bc | false -> sh(["python3", rp(cfg, "/core/native/arm64/bytecode_native.py"), txt(prog), "-o", txt(exe)], ""));
   b.exit == 0 ? true -> {ok: true, backend: "bytecode_native", refusals: [], text: []} | false ->
   (a = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axs1")]), axsin(cfg, src, exe));
    r1 = obj([fld("compiler", qt("bytecode_native")), fld("message", q(trimend(b.err)))]);
@@ -323,6 +327,7 @@ runtests(cfg:Cfg, src:Seq[N], lim:Lim) : Seq[N] =
   lim.wasm and not hasnode() ? true -> obj([fld("ok", jb(false)), fld("kind", qt("unavailable")), fld("message", qt("the WebAssembly target needs node on the server's PATH; nothing was run"))]) | false ->
   (r = sh(bounded({secs: 900, bytes: 67108864, wasm: false},
                   arm(cfg, [rp(cfg, "/tools/mcp/build/axiom-test"), "--root=" ++ txt(cfg.root), "--axs=" ++ rp(cfg, "/tools/mcp/build/axs1"),
+                            "--axcheck=" ++ rp(cfg, "/tools/mcp/build/axcheck"),
                             "--timeout=" ++ enc(Dec, lim.secs)] ++ (lim.wasm ? true -> ["--wasm"] | false -> []) ++ [txt(src)])), "");
    ts = fold([] : Seq[TP], lines(r.out), (a, l) -> tstep(a, l));
    bad = [t | t <- ts, not t.ok];

@@ -1,0 +1,5 @@
+# The smallest 63-bit integer divided by -1 leaves 63 bits: exact natively.
+#> 4611686018427387904
+#wasm-exit 3
+main =
+  >Out enc(Dec, (-4611686018427387903 - 1) // -1) ++ "\n"

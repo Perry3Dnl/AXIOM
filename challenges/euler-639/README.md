@@ -6,7 +6,7 @@ f_k is multiplicative with f_k(p^e) = p^k, so f_k(n) = rad(n)^k. With S_k(n) = f
 find S_1(10^12) + … + S_50(10^12) modulo 1,000,000,007.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --full --show` prints it after the full comparison passes.
+`sum(e639S(1000000000000, 50)) % 1000000007` in a one-line `main` prints it.
 
 ## Derivation
 
@@ -48,18 +48,21 @@ was a `fold` that appends to its own list state, which copies the list on every 
 sums took **107 s**. `scan(s0, xs, f)` returns every state `fold` passes through,
 `[s0, f(s0,x0), f(f(s0,x0),x1), …]`; its loop owns its output list, so the append happens in place:
 the same 200,000 prefix sums take **0.04 s**. It is compiler-only (no new opcode), with fold's failures,
-effects and step rule. Tests: `compiler/tests/test_scan.py`. The solver also uses it to number the
+effects and step rule. Tests: `compiler/tests/native/grow_scan_test.axc` (EXONOMS, since 12-25). The solver also uses it to number the
 large-x nodes and to build binomial rows.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-- `oracle.brute`: rad(n) by trial division, summed directly.
-- `oracle.solve`: a different algorithm. Powerful numbers as a²b³ with b squarefree (not layers);
-  h_k(a²b³) = φ_k(a)·φ_k(b / gcd(a, b)) from a distinct-prime table in numpy (not parent chains);
-  G_k by numpy cumulative sums up to 10^6 and by exact-integer Lagrange interpolation above
-  (not the binomial recurrence mod M). It reproduces the problem's published values, including
-  Σ_{k=1..3} S_k(10^8) ≡ 338787512.
-- `verify.py` compiles `solver.axc` with a generated `main`, runs it on the C engine and compares:
-  39 brute-force cases up to n = 10^5 (k up to 8), cases on both sides of the 10^5 table bound,
-  and oracle cases up to n = 10^10, k = 12 (about 10 s in all). `--full` adds n = 10^12, k = 1..50,
-  compared term by term (all 50 agree).
+Two references, both different from the solver:
+- brute force: rad(i) by trial division for every i ≤ 10^4, then Σ rad(i)^k mod M;
+- a second method that shares only f_k = id^k * h_k: powerful numbers listed as a²·b³ with b squarefree
+  (one form each), h_k(a²b³) = φ_k(a)·φ_k(b / gcd(a, b)) with φ_k(n) = Π_{p | n} (p^k − p^{2k}) from
+  trial division, and G_k(x) by Lagrange interpolation through k + 2 points with Fermat inverses.
+
+`axiom-test challenges/euler-639/verify_test.axc` (6 checks) checks the references on the statement's
+S_1(10) = 41, S_2(100) = 208090 and S_1(10^4) = 35252550, Lagrange against direct sums, the second
+reference against brute force, `e639S` against brute force at 38 values of n up to 10^4 (k ≤ 6),
+`e639S` against the second reference across the 10^5 table bound up to 10^8, and the statement's
+Σ_{k=1..3} S_k(10^8) = 338787512 on both. Breaking the (k+1)·G_k recurrence, or p^k, makes checks fail.
+CI runs it (workflow challenges.yml). The Python `verify.py` and `oracle.py` were removed on 12-24
+(EXONOMS-only rule).

@@ -1,0 +1,7 @@
+# A write replaces the whole file and leaves no temporary file (docs/FILES.md).
+#fresh
+#> new
+#absent keep.txt.tmp
+#kept keep.txt 110,101,119
+main =
+  >File["keep.txt"] "older and longer"; >File["keep.txt"] "new"; >Out @File["keep.txt"] ++ "\n"

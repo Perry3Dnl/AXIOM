@@ -1,0 +1,12 @@
+u => axiom.units#fd6683dbaea8503f
+p => axiom.units_physics#cbf061e4f55779a4
+
+# kinetic_energy with a length where mass is required must fail
+# !IncompatibleDimension.
+main = (
+  c = u.catalog();
+  m = u.lookup(c, "m");
+  ms = u.lookup(c, "m/s");
+  e = p.kinetic_energy(u.quantity(1, 1, m), u.quantity(10, 1, ms));
+  >Out "unexpected success")
+#exit 1

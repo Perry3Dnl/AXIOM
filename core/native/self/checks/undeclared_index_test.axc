@@ -1,0 +1,7 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 6:1: f can fail with !Oob, which its signature does not declare (declared: !Bad; inferred: !Oob)
+#>   !Oob: from `[3]` at line 6:27
+#>   fix: add !Oob to the signature, handle the failure inside, or prove the check
+#exit 1
+f(xs:Seq[N]) : N !Bad = xs[3]
+main = >Out enc(Dec, f([1]))

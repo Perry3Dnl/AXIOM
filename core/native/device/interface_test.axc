@@ -1,0 +1,52 @@
+# Parity test for core/native/device/interface.axc against core/native/device/interface.py and
+# Run from the repository root: axiom-test --path=. core/native/device/interface_test.axc
+# compiler/axc_registry.py APP_CALLS device_* entries. Every expected value is written out here.
+t => axiom.test#fffa9012b3381fdb >Out
+iface => core.native.device.interface#7f0f9788a5593f88
+
+main = t.report("device.interface", [
+  t.eq_int("call_count", iface.call_count(), 14),
+  t.eq_texts("call_names", iface.call_names(), [
+    "device_sensor_on", "device_sensor", "device_sensor_state", "device_screen_state",
+    "device_file_state", "device_place_state", "device_screen", "device_file_size",
+    "device_file_read", "device_file_next", "device_file_write", "device_file_delete",
+    "device_place_on", "device_place"]),
+  t.eq_ints("call_arities", iface.call_arities(), [2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 3, 1, 1, 1]),
+  t.eq_texts("call_effects", iface.call_effects(), [
+    "@Sensor", "@Sensor", "@Sensor", "@Screen", "@File", "@Place", "@Screen",
+    "@File", "@File", "@File", ">File", ">File", "@Place", "@Place"]),
+  t.eq_texts("effects", iface.effects(), ["@Sensor", "@Screen", "@File", "@Place", ">File"]),
+  t.eq_int("state_fields", iface.state_fields(), 3),
+  t.eq_texts("state field 0 support", iface.state_names(0), ["unknown", "supported", "unsupported"]),
+  t.eq_texts("state field 1 availability", iface.state_names(1), ["unknown", "ready", "temporarily unavailable"]),
+  t.eq_texts("state field 2 permission", iface.state_names(2),
+    ["unknown", "not required", "granted", "promptable", "denied", "restricted"]),
+  t.eq_texts("state unknown field", iface.state_names(3), []),
+  t.eq_int("sensor_kind_count", iface.sensor_kind_count(), 12),
+  t.eq_texts("sensor_names", iface.sensor_names(), [
+    "accelerometer", "gyroscope", "magnetometer", "light", "pressure", "proximity",
+    "gravity", "linear_acceleration", "rotation", "steps", "humidity", "temperature"]),
+  t.eq_texts("sensor_units", iface.sensor_units(), [
+    "m/s^2, includes gravity: lying flat face up reads z = +9.81",
+    "rad/s, counter-clockwise positive around each axis",
+    "microtesla",
+    "lux, axis 0",
+    "hPa, axis 0",
+    "cm, axis 0",
+    "m/s^2, gravity alone",
+    "m/s^2, without gravity",
+    "unit quaternion x, y, z, w (axes 0..3) of the device relative to east-north-up",
+    "steps since the device started, axis 0",
+    "percent, axis 0",
+    "degrees Celsius of the air, axis 0"]),
+  t.eq_int("file_limit", iface.file_limit(), 999999999),
+  t.eq_int("word_limit", iface.word_limit(), 1048576),
+  t.eq_texts("screen_fields", iface.screen_fields(), ["width", "height", "orientation", "density", "scale"]),
+  t.eq_text("orientation 0", iface.orientation_name(0), "unknown"),
+  t.eq_text("orientation 1", iface.orientation_name(1), "portrait"),
+  t.eq_text("orientation 2", iface.orientation_name(2), "landscape"),
+  t.eq_text("orientation unknown", iface.orientation_name(9), ""),
+  t.eq_int("ui_optional_count", iface.ui_optional_count(), 5),
+  t.eq_texts("ui_optional_names", iface.ui_optional_names(),
+    ["ui_move", "ui_cancel", "ui_lost", "ui_lifecycle", "ui_key"]),
+  t.eq_ints("ui_optional_arities", iface.ui_optional_arities(), [3, 0, 0, 1, 4])])

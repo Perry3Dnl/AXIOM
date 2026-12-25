@@ -1,0 +1,26 @@
+# Exact fractions stored as integer fields; no dependence on native Q lowering.
+export Fraction = {num:I, den:N}
+
+fgcd(a:N, b:N) : N = b ? 0 -> a | m -> fgcd(m, a % m)
+magnitude(v:I) : N = v >= 0 ? true -> v as N | false -> (0 - v) as N
+
+# Divide by the signed gcd so the denominator is positive. Taking the
+# remainder first avoids taking abs of either original input.
+export normalize(n:I, d:I) : Fraction !Div0 = (
+  need d != 0 !Div0;
+  r = n % d;
+  r ? 0 -> {num:n // d, den:1} | m -> (
+    g = fgcd(m, d % m);
+    divisor = d < 0 ? true -> 0 - g | false -> g;
+    {num:n // divisor, den:magnitude(d // divisor)}))
+
+# Check both denominators even if the product is zero. Reduce internally
+# and across the two fractions before making either product.
+export multiply(a:I, b:I, c:I, d:I) : Fraction !Div0 = (
+  need b != 0 and d != 0 !Div0;
+  a == 0 or c == 0 ? true -> {num:0, den:1} | false -> (
+    left = normalize(a, b);
+    right = normalize(c, d);
+    x = normalize(left.num, right.den);
+    y = normalize(right.num, left.den);
+    {num:x.num * y.num, den:x.den * y.den}))

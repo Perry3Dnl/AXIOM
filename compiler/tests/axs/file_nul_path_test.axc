@@ -1,0 +1,7 @@
+# A path with a NUL inside cannot name a file and never means another file.
+#fresh
+#> a
+#exit 1
+#absent a
+main =
+  >Out "a\n"; p = dec(Utf8, [97 as U8, 0 as U8, 98 as U8]); >File[p] "x"; >Out "never\n"

@@ -1,0 +1,30 @@
+# axs as WebAssembly: axs1 (the native axs that axiom-test uses) compiles axs.axc to a WebAssembly
+# module; node runs that module on axs.axc, with files and input lines through web/wasm/run.mjs, and it
+# must write axs1 byte for byte and itself byte for byte (the fixed point on the web target).
+# Run from the repository root (axiom-test does).
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P =
+  r = run_process("/usr/bin/env", args, input);
+  {exit: r.exit, out: r.out, err: r.err}
+arm(qemu:B, prog:Seq[Text]) : Seq[Text] = qemu ? true -> ["qemu-aarch64"] ++ prog | false -> prog
+same(a:Text, b:Text) = sh(["cmp", "-s", a, b], "").exit == 0
+report(ok:B, what:Text, detail:Text) : B =
+  >Out (ok ? true -> "PASS " | false -> "FAIL ") ++ what ++ "\n" ++ (ok ? true -> "" | false -> detail);
+  ok
+main =
+  u = sh(["uname", "-m"], "");
+  qemu = u.out != "aarch64\n";
+  mk = sh(["mktemp", "-d"], "");
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  src = "core/native/self/axs.axc";
+  axs1 = "tools/test/build/axs1";
+  c = sh(arm(qemu, [axs1]), src ++ "\n" ++ work ++ "/axs.wasm\n");
+  a = report(c.exit == 0, "axs as WebAssembly (builds)", c.out ++ c.err);
+  e = sh(["node", "web/wasm/run.mjs", work ++ "/axs.wasm"], src ++ "\n" ++ work ++ "/web.elf\n");
+  b = report(e.exit == 0 and same(work ++ "/web.elf", axs1), "axs as WebAssembly writes axs1 byte for byte", e.out ++ e.err);
+  w = sh(["node", "web/wasm/run.mjs", work ++ "/axs.wasm"], src ++ "\n" ++ work ++ "/web.wasm\n");
+  d = report(w.exit == 0 and same(work ++ "/web.wasm", work ++ "/axs.wasm"), "axs as WebAssembly writes itself (fixed point)", w.out ++ w.err);
+  rm = sh(["rm", "-r", work], "");
+  need a and b and d !Failed;
+  >Out ""

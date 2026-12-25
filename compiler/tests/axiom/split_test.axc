@@ -1,0 +1,19 @@
+# The axs prelude's split(t, c), with c a codepoint separator: the pieces of empty input,
+# no separator, consecutive and trailing separators, and UTF-8 text.
+# Run: tools/test/build/axiom-test --axs=/work/tools/build/axs3 compiler/tests/axiom/split_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+parts(x:Text, sep:Text) : Seq[Text] = split(x, sep[0])
+
+main = t.report("axs split", [
+  t.eq_texts("empty text gives one empty part", parts("", ","), [""]),
+  t.eq_texts("no separator gives the whole text", parts("abc", ","), ["abc"]),
+  t.eq_texts("adjacent separators give an empty part", parts("a,,b", ","), ["a", "", "b"]),
+  t.eq_texts("separators at both edges", parts(",a,", ","), ["", "a", ""]),
+  t.eq_texts("text that is just a separator", parts(",", ","), ["", ""]),
+  t.eq_texts("Unicode parts and separator", parts("é,猫,🙂", ","), ["é", "猫", "🙂"]),
+  t.eq_texts("Unicode separator", parts("é猫🙂猫", "猫"), ["é", "🙂", ""]),
+  t.eq_int("number of parts over a mixed-width text", len(split("aé中🙂b中", "中"[0])), 3),
+  t.eq_texts("colon separators at both edges", parts(":a:b:", ":"), ["", "a", "b", ""]),
+  t.eq_texts("colon-separated UTF-8 text", parts("é:中:é", ":"), ["é", "中", "é"]),
+  t.eq_int("number of parts of a,,b", len(split("a,,b", ","[0])), 3)])

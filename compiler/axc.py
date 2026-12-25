@@ -247,7 +247,7 @@ class Facts:
 
 # ====================================================================== code building
 # Opcodes, failure codes, representations, devices, services and builtin names come from
-# registry/registry.json (generated: python3 tools/gen_registry.py). Shared with the engine.
+# registry/registry.json (generated: sh tools/registry/build.sh). Shared with the engine.
 from axc_registry import OPS, BUILTIN_FAIL, USER_FAILURE_BASE, REPS, DEVICES, SERVICES, BUILTINS, REGISTRY_DIGEST, BUILTIN_SIGS, FORMS, APP_CALLS, APP_CONTRACTS, KNOWN_EFFECTS
 
 def uv(n):
@@ -616,8 +616,8 @@ class Compiler:
                 r = self.expr(it.expr, sc)
                 F |= r.F; E |= r.E
                 b = Bind(r.t, r.reg, self.fresh(), r.fn)
+                self.bind_facts(sc, b, it.expr)     # facts about the value, read before the name is (re)bound
                 sc.env[it.name] = b
-                self.bind_facts(sc, b, it.expr)
             else:
                 r = self.expr(it.expr, sc)
                 F |= r.F; E |= r.E

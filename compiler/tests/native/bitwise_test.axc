@@ -1,0 +1,47 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# band, bor, xor, shl and shr on integers of any size, two's complement for negative values: checked
+# against a bit-by-bit reference written here (floor halving), over the 63- and 64-bit edges, values to
+# 300 bits of both signs, and shift counts to 1000. Also identities over a range and the Nim condition
+# of Euler 301. (Moved from compiler/tests/test_bitwise.py; the checker rules are checker cases in
+# core/native/self/checks/bitwise_*.)
+
+pw(b:I, e:N) : I = fold(1, 1..e, (a, i) -> a * b)
+pn(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+bit(op:N, x:I, y:I) : I = op ? 0 -> x * y | 1 -> (x + y > 0 ? true -> 1 | false -> 0) | _ -> (x + y) % 2
+# Bit by bit from the low end; a value of only sign bits (0 or -1) ends it. d bounds the length.
+ref(op:N, a:I, b:I, d:N) : I =
+  d ? 0 -> 0 | m ->
+  ((a == 0 or a == 0 - 1) and (b == 0 or b == 0 - 1) ? true -> 0 - bit(op, 0 - a, 0 - b) | false ->
+   2 * ref(op, a // 2, b // 2, m - 1) + bit(op, a % 2, b % 2))
+real(op:N, a:I, b:I) : I = op ? 0 -> band(a, b) | 1 -> bor(a, b) | _ -> xor(a, b)
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+rnd(k:N) : I =
+  bits = [5, 31, 33, 63, 64, 65, 100, 300][k % 8];
+  x = fold(lcg(k + 1), 1..5, (a, i) -> a * 18446744073709551616 + lcg(k * 7919 + i)) % pn(2, bits);
+  lcg(k * 3 + 1) % 2 == 0 ? true -> x | false -> 0 - x
+ops() : Seq[I] = [0, 1, 0 - 1, 2, 0 - 2, 3, 255, 0 - 256, pw(2, 31) - 1, 0 - pw(2, 31), pw(2, 32), 0 - pw(2, 32) - 1,
+                  pw(2, 62) - 1, 0 - pw(2, 62), pw(2, 63) - 1, 0 - pw(2, 63), pw(2, 63), 0 - pw(2, 63) - 1, pw(2, 64) - 1, 0 - pw(2, 64),
+                  pw(2, 64), pw(2, 96) + 12345, 7 - pw(2, 96), pw(2, 200) - 1, 0 - pw(2, 200)] ++ [rnd(k) | k <- 0..47]
+wrongbits(op:N, xs:Seq[I]) : N = len([i | i <- 0..len(xs) - 1, j <- 0..len(xs) - 1, (i * 3 + j * 5 + op) % 4 == 0, real(op, xs[i], xs[j]) != ref(op, xs[i], xs[j], 400)])
+counts() : Seq[N] = [0, 1, 2, 31, 32, 33, 61, 62, 63, 64, 65, 95, 96, 97, 200, 301, 1000]
+wrongshift(xs:Seq[I]) : N =
+  len([i | i <- 0..len(xs) - 1, j <- 0..len(counts()) - 1, (i + j * 3) % 3 == 0,
+           shl(xs[i], counts()[j]) != xs[i] * pw(2, counts()[j]) or shr(xs[i], counts()[j]) != xs[i] // pw(2, counts()[j])])
+idok(a:I, b:I) : B = xor(xor(a, b), b) == a and band(a, b) + bor(a, b) == a + b and xor(a, b) == bor(a, b) - band(a, b)
+                     and xor(a, 0 - 1) == 0 - a - 1 and shr(shl(a, 7), 7) == a and shr(a, 3) == a // 8
+nim(n:N) : B = xor(xor(n, 2 * n), 3 * n) == 0
+# n has no two adjacent 1 bits, counted from its binary digits.
+noadj(n:N, d:N) : B = d ? 0 -> true | m -> (n < 3 ? true -> true | false -> not (n % 4 == 3) and noadj(n // 2, m - 1))
+at(xs:Seq[N], i:N) = need len(xs) == 8 !Range; xs[band(i, 7)]
+
+main =
+  xs = ops();
+  t.report("bitwise", [
+    t.eq_int("band on pairs of 73 values (63/64-bit edges, to 300 bits, both signs)", wrongbits(0, xs), 0),
+    t.eq_int("bor on pairs", wrongbits(1, xs), 0),
+    t.eq_int("xor on pairs", wrongbits(2, xs), 0),
+    t.eq_int("shl and shr against * 2^k and // 2^k, counts 0..1000", wrongshift(xs), 0),
+    t.is_true("identities for a in -300..300, b in -40..40", len([a | a <- 0 - 300..300, b <- 0 - 40..40, not idok(a, b)]) == 0),
+    t.is_true("Nim condition for n in 0..4096", len([n | n <- 0..4096, nim(n) != noadj(n, 64)]) == 0),
+    t.eq_ints("shr by a huge count; band(i, 7) indexes a table of 8", [shr(12345, pn(2, 100)), shr(0 - 5, pn(2, 100)), shl(0, pn(2, 100)), at([10, 11, 12, 13, 14, 15, 16, 17], 21)],
+              [0, 0 - 1, 0, 15])])

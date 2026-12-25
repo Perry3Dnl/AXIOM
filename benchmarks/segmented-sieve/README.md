@@ -53,7 +53,7 @@ mark is interpreted; it is kept as the program that shows why the representation
 
 Before the engine changes (PR #64, byte slots, no native sequence reads): 39.2 s at 10^10, 2.6× C.
 
-Reproduce: `python3 benchmarks/segmented-sieve/benchmark.py` (bounded, about 2 min); `--full` adds 10^8–10^9;
+The Python driver that produced these numbers was removed (2026-12-24, EXONOMS only); a driver in EXONOMS is still to come;
 `--full --1e10` adds 10^10.
 
 ## What changed in the engine, and what is left

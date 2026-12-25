@@ -6,8 +6,8 @@ compiler `axs` (`core/native/self/axs.axc`) writes a `.wasm` module when the out
 AXIOM. No LLVM, Emscripten, Binaryen, wat2wasm, Python or C takes part in compiling.
 
 ```
-python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom     # the checker, as for ARM64
-printf 'prog.axc\nprog.wasm\n' | axiom_adapter/axiom-host axs.axiom
+sh core/native/self/seed/build.sh axs1                              # axs, from the seed
+printf 'prog.axc\nprog.wasm\n' | ./axs1
 node web/wasm/run.mjs prog.wasm                                     # command line
 # browser: serve this folder and open run.html?wasm=prog.wasm
 ```
@@ -32,7 +32,7 @@ calls) compile to WebAssembly too. axs exports their entries, and `app.html` sho
 
 ```
 cat core/physics/dddb/dynamic.axc ui/apps/buoyancy/particles.axc > particles.axc
-printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
+printf 'particles.axc\nparticles.wasm\n' | ./axs1
 # serve web/wasm with the module, open app.html?wasm=particles.wasm&w=512&h=896&words=147456
 ```
 
@@ -43,7 +43,9 @@ printf 'particles.axc\nparticles.wasm\n' | axiom_adapter/axiom-host axs.axiom
 - **Pointer.** A three-parameter `ui_touch(x, y, phase)` gets 0 down, 2 move, 1 up and 3 cancel. A two-parameter one gets the up, alongside `ui_move` and `ui_cancel` when the app has them. Positions are logical pixels.
 - **Device.** `device_*` calls (core/native/device/INTERFACE.md) go to one import, `axiom.device`. AXIOM checks every argument's range first, with the Android limits (kind 1..12, axis 0..5, field 0..2, file 0..999,999,999, word 0..2^20-1), so an out-of-range argument is a fault (exit 1) before the host sees it. `device.mjs` is the browser's backend: motion sensors 1, 2, 7 and 8 from `devicemotion` (gyroscope converted to rad/s), the screen from the window (width and height in device pixels, orientation, dpi, device pixels per logical pixel), place from `navigator.geolocation` (the browser asks the person), and files as words in `localStorage` under the app's name. It reports state codes the way INTERFACE.md says. On iOS the first tap asks for motion permission. Hosts without a device use `noDevice` in `axiom-wasm.mjs`: everything missing (0, -1, state unsupported).
 
-Evidence: `test_axs.py` drives the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 18 FPS. Under node, a particle frame went from 301 ms with the first version (every instruction through the memory value stack) to 65 ms with the value stack in locals and inline reference-count checks. Next: frame slots in locals and structured loops instead of the `br_table` dispatch.
+Evidence: the old harness (test_axs.py, until 12-24) drove the lab app through 15 steps (frames, touches, clock jumps) as WebAssembly and as the ARM64 Android build in Unicorn. After every step the frame bytes and all 32 state slots are equal. With `--apps-full` it does the same for the particle water app (`dynamic.axc` + `particles.axc`, 512×896, 147,456 buffer words) over 9 steps, and they are equal there too. In headless Chromium 158 the lab app ran at about 59 FPS and the particle app at about 18 FPS. Under node, a particle frame went from 301 ms with the first version (every instruction through the memory value stack) to 65 ms with the value stack in locals and inline reference-count checks. Next: frame slots in locals and structured loops instead of the `br_table` dispatch. Since 12-24, `compiler/tests/axs-native/ui_apps_wasm_test.axc` checks the lab, device and device-range apps step by step against the recorded frames and slots (recorded while they still equalled the ARM64 build).
+
+Since 12-24, `compiler/tests/axs-native/ui_apps_wasm_test.axc` drives the lab, device and device-range apps step by step and compares every step with the recorded frames and slots. The recordings were made while they still matched the ARM64 build.
 
 The device app (`ui/apps/device/device.axc`) is checked the same way, over 4 steps: `drive.mjs`
 answers its `device_*` calls the way the ARM64 test machine's stubbed Android services answer them,
@@ -94,7 +96,7 @@ run a module that it wrote.
 way, so axs itself runs as WebAssembly:
 
 ```
-printf 'core/native/self/axs.axc\naxs.wasm\n' | axiom_adapter/axiom-host axs.axiom
+printf 'core/native/self/axs.axc\naxs.wasm\n' | ./axs1
 printf 'prog.axc\nprog.wasm\n' | node web/wasm/run.mjs axs.wasm          # axs on node
 # browser: run.html?wasm=axs.wasm&files=prog.axc&input=prog.axc%0Aprog.wasm, then "use as module"
 ```
@@ -103,11 +105,12 @@ Network access will come through DHMP (see `docs/AXIOM_DHMP.md`) as a further im
 
 ## Evidence
 
-`python3 core/native/self/test_axs.py` compiles every targeted program and every fuzz program to
-both ARM64 and WebAssembly. It runs the module under node and applies the ARM64 rule: exit 0 means
-the same output as the interpreter, exit 1 means the interpreter failed too, and exit 3 means
-beyond 63 bits. It also checks that the self-compiled axs (axs3) writes the same module bytes as
-the engine-run axs.
+The case programs in `compiler/tests/axs` run as ARM64 executables and as WebAssembly modules under
+node (`axiom-test` and `axiom-test --wasm`, workflow self-hosting.yml); a case says with `#wasm-exit 3`
+where the web realization stops at 63 bits. `compiler/tests/axs-native/axs_fuzz_test.axc` compiles 60
+random programs to both targets and compares them with the results it works out itself. Until
+2026-12-24 a Python harness (test_axs.py) compared both targets with the interpreter; the results below
+are from that harness.
 
 Results on 2026-12-15:
 
@@ -116,7 +119,7 @@ Results on 2026-12-15:
 - Chromium 158.0.8127.88 (Playwright, headless) ran `run.html` with `fib(20)`, recursion to depth 9,998 (exit 0) and depth 10,001 (exit 3).
 - The ARM64 executables that axs writes are byte-identical to those of main before this change, including axs compiling itself.
 
-Input lines and files, 2026-12-15: `test_axs.py` runs `stdin-and-files`, `crlf-line`, `end-of-input`
+Input lines and files, 2026-12-15: the harness ran `stdin-and-files`, `crlf-line`, `end-of-input`
 and `missing-file` on both targets. axs as WebAssembly (521 KB) compiles `axs.axc` under node into the
 same ARM64 executable as the engine-run axs (axs1), byte for byte, and into itself (fixed point). In
 headless Chromium it compiled a fib program in 67 ms and itself in 0.48 s. The module it wrote ran

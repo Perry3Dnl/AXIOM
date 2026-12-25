@@ -1,0 +1,177 @@
+# codex: OpenAI's Codex CLI as a worker of the company (Perry, 2026-12-24). It runs on the company's
+# server beside the other workers; the scheduler and the reporting stay in the company's manager.
+#
+#   codex setup                 the gateway that holds the OpenAI key, the Codex image, the ready mark
+#   codex check                 one tiny request: prints ok, credits, rate_limit, authentication,
+#                               configuration, transient or nokey; without credit it costs nothing
+#   codex model                 the model Codex uses
+#   codex run USER DIR NAME CENTS SECONDS BASE ITEM OBJECTIVE ALONE LEDGER
+#                               one session in the worker folder DIR: DIR/in/task.md is the task,
+#                               DIR/in/wrap.md the wrap-up message, DIR/axiom the working copy. It
+#                               spends at most about CENTS and wraps up after SECONDS, or sooner when
+#                               the folder BASE says the company stops or holds new work (ALONE: yes
+#                               for the check that runs during a stop). LEDGER is a file that always
+#                               holds "NANODOLLARS TOKENS" so far. Prints "status PHASE" lines and at
+#                               the end: spent CENTS, tokens N, requests N, issue WORD, exit N.
+#
+# Codex runs in its own rootless container without network. Its only way out is a socket to the
+# gateway, which adds the key and passes nothing but model requests to api.openai.com. The key never
+# enters the container. Codex's own sandbox is off because the container is the sandbox.
+x => exonoms.codex#36e9e7ff173d0e24
+c => exonoms.company#ddc54318ba5b95c0
+
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc = run_process("/usr/bin/env", args, input)
+member(ls:Seq[Seq[N]], l:Seq[N]) : B = len([1 | y <- ls, y == l]) > 0
+# The value of KEY=value in a settings file ([] when it is missing).
+setting(bs:Seq[N], key:Text) : Seq[N] =
+  k = tb(key ++ "=");
+  vs = [slice(l, len(k), len(l)) | l <- c.cut(bs, 10), len(l) >= len(k), slice(l, 0, len(k)) == k];
+  len(vs) < 1 ? true -> [] | false -> vs[0]
+
+# ============================================================== versions
+model() = "gpt-6.2-sol"
+version() = "0.180.0"
+digest() = "27834356eb39a264c22bea2737e6bc28551c5e63f675d737141fc53e292b1907c8539789c8c67fe60bb96efa78f7ef696dbbf1d98c0ee950ccaa64fe6ab73242"
+worker() = "localhost/exonoms-company-worker:v1"
+image() = "localhost/exonoms-company-codex:" ++ version()
+caddy() = "docker.io/library/caddy:2.10-alpine"
+
+# ============================================================== the gateway (Docker, as root)
+etc() = "/etc/exonoms-company"
+conf() = etc() ++ "/codex"
+sockets() = "/var/lib/exonoms-gateway-openai"
+socket() = sockets() ++ "/openai.sock"
+box() = "exonoms-company-gateway-openai"
+caddyfile() = "{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\nhttp:// {\n\tbind unix//run/gw/openai.sock|0666\n\trequest_body {\n\t\tmax_size 32MB\n\t}\n\t@model {\n\t\tmethod POST\n\t\tpath /v1/responses\n\t}\n\thandle @model {\n\t\treverse_proxy https://api.openai.com {\n\t\t\theader_up Host api.openai.com\n\t\t\theader_up Authorization \"Bearer {env.OPENAI_API_KEY}\"\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\thandle {\n\t\trespond 403\n\t}\n\tlog {\n\t\toutput stdout\n\t\tformat json\n\t}\n}\n"
+openaikey() : Seq[N] = (k = setting([b | b <- @Bytes[etc() ++ "/secrets.env"]], "OPENAI_API_KEY"); len(k) >= 16 ? true -> k | false -> [])
+has(folder:Text, name:Text) : B !Io !Deny !Parse @File = len([1 | n <- @Dir[folder], n == name]) > 0
+same(name:Text, bs:Seq[N]) : B = has(conf(), name) ? true -> [b | b <- @Bytes[conf() ++ "/" ++ name]] == bs | false -> false
+running() : B = c.trim(tb(sh(["docker", "inspect", "-f", "{{.State.Running}} {{.State.Restarting}}", box()], "").out)) == tb("true false")
+# Starts the gateway when it is not there, or again when the key or its settings changed.
+gateway(k:Seq[N]) : B =
+  a = sh(["install", "-d", "-m", "0700", conf()], "");
+  b = sh(["install", "-d", "-m", "0755", sockets()], "");
+  need a.exit == 0 and b.exit == 0 !Setup;
+  vars = tb("OPENAI_API_KEY=") ++ k ++ [10];
+  same("Caddyfile", tb(caddyfile())) and same("env", vars) and running() ? true -> true | false ->
+  (w = >File[conf() ++ "/Caddyfile"] caddyfile();
+   v = >File[conf() ++ "/env"] txt(vars);
+   m = sh(["chmod", "0600", conf() ++ "/env"], "");
+   old = sh(["docker", "rm", "-f", box()], "");
+   gone = sh(["rm", "-f", socket()], "");
+   r = sh(["docker", "run", "-d", "--name", box(), "--restart", "unless-stopped", "--read-only", "--cap-drop=ALL", "--cap-add=NET_BIND_SERVICE",
+     "--security-opt=no-new-privileges", "--memory=256m", "--pids-limit=64", "--log-opt", "max-size=16m", "--log-opt", "max-file=3",
+     "--env-file", conf() ++ "/env", "-v", conf() ++ "/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", sockets() ++ ":/run/gw", "--tmpfs", "/data", "--tmpfs", "/config", caddy()], "");
+   up = until(s -> s.up or s.n >= 30, s -> (z = sh(["sleep", "1"], ""); {up: has(sockets(), "openai.sock"), n: s.n + 1}), {up: false, n: 0}, 31);
+   r.exit == 0 and up.up)
+
+# ============================================================== is there credit?
+check() : Text =
+  k = openaikey();
+  len(k) == 0 ? true -> "nokey" | false ->
+  (not gateway(k) ? true -> "configuration" | false ->
+   (r = sh(["curl", "-sS", "-m", "25", "--unix-socket", socket(), "-w", "\n%{http_code}", "-H", "Content-Type: application/json", "-d",
+       "{\"model\":\"" ++ model() ++ "\",\"input\":\"Say ok.\",\"max_output_tokens\":16,\"store\":false}", "http://gateway/v1/responses"], "");
+    x.answer(tb(r.out))))
+
+# ============================================================== the image (rootless Podman, as the worker user)
+home() = "/var/lib/exonoms-ci"
+# Runs a program as the user the containers belong to.
+asuser(user:Text, args:Seq[Text], input:Text) : P =
+  user == "root" ? true -> sh(args, input) | false ->
+  (uid = txt(c.trim(tb(sh(["id", "-u", user], "").out)));
+   sh(["-C", home(), "runuser", "-u", user, "--", "env", "HOME=" ++ home(), "XDG_RUNTIME_DIR=/run/user/" ++ uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" ++ uid ++ "/bus"] ++ args, input))
+recipe() = "FROM " ++ worker() ++ "\nRUN set -eu; curl -fsSL -o /tmp/codex.tgz https://registry.npmjs.org/@openai/codex/-/codex-" ++ version() ++ "-linux-x64.tgz; echo '" ++ digest() ++
+  "  /tmp/codex.tgz' | sha512sum -c -; mkdir -p /opt/codex; tar -xzf /tmp/codex.tgz -C /opt/codex --strip-components=3 --no-same-owner --exclude='*/voice' package/vendor/x86_64-unknown-linux-musl; rm /tmp/codex.tgz; ln -s /opt/codex/bin/codex /opt/codex/codex-path/rg /usr/local/bin/; codex --version\n"
+build(user:Text) : B =
+  asuser(user, ["podman", "image", "exists", image()], "").exit == 0 ? true -> true | false ->
+  (r = asuser(user, ["timeout", "1200", "podman", "build", "-q", "-t", image(), "-"], recipe());
+   say = r.exit == 0 ? true -> >Out "built " ++ image() ++ "\n" | false -> >Out "the Codex image was not built: " ++ r.err ++ "\n";
+   r.exit == 0)
+ready() = etc() ++ "/codex-ready"
+setup(user:Text) =
+  k = openaikey();
+  # Not ready until everything below worked, so no worker starts on a half-made setup.
+  off = sh(["rm", "-f", ready()], "");
+  len(k) == 0 ? true -> >Out "Codex: no OpenAI key (secret COMPANY_OPENAI_API_KEY)\n" | false ->
+  (need build(user) !Setup;
+   need gateway(k) !Setup;
+   w = >File[ready()] version() ++ "\n";
+   >Out "Codex " ++ version() ++ " is ready; it gets work once OpenAI accepts a request\n")
+
+# ============================================================== one session
+Run = {user:Text, dir:Text, name:Text, cap:N, limit:N, base:Text, item:Seq[N], obj:Seq[N], alone:B, ledger:Text, began:N}
+settings() = "model = \"" ++ model() ++ "\"\nmodel_provider = \"gateway\"\nmodel_reasoning_effort = \"medium\"\nmodel_auto_compact_token_limit = 120000\napproval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\n\n[model_providers.gateway]\nname = \"OpenAI through the company gateway\"\nbase_url = \"http://127.0.0.1:8080/v1\"\nwire_api = \"responses\"\nsupports_websockets = false\nrequest_max_retries = 2\nstream_max_retries = 2\n\n[agents]\nenabled = false\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+now() : N !Io !Deny !Parse @Proc = c.digits(tb(sh(["date", "+%s"], "").out))
+# The container holds only the bridge from Codex's web address to the gateway socket; Codex starts in it.
+open(r:Run) : P =
+  asuser(r.user, ["podman", "run", "-d", "--rm", "--pull=never", "--label", "exonoms.company=worker", "--name", r.name, "--network=none", "--cap-drop=ALL",
+    "--security-opt=no-new-privileges", "--user", "0:0", "--cpus=2", "--cpu-shares=256", "--memory=6g", "--memory-swap=6g", "--pids-limit=1024",
+    "-v", socket() ++ ":/gw/openai.sock", "-v", r.dir ++ ":/work:rw", "-w", "/work/axiom", "-e", "HOME=/tmp", "-e", "CODEX_HOME=/work/codex", "--entrypoint", "/usr/bin/timeout", image(),
+    "3900", "socat", "TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr", "UNIX-CONNECT:/gw/openai.sock"], "")
+close(r:Run) : P = asuser(r.user, ["podman", "rm", "-f", "-t", "2", r.name], "")
+part(round:N) = enc(Dec, round)
+# Round 1 is the task, round 2 the wrap-up in the same conversation.
+begin(r:Run, round:N) : B =
+  o = open(r);
+  what = round == 1 ? true -> "exec --json - < /work/in/task.md" | false -> "exec resume --last --json - < /work/in/wrap.md";
+  s = asuser(r.user, ["podman", "exec", "-d", r.name, "/bin/sh", "-c",
+    "codex " ++ what ++ " > /work/codex/events-" ++ part(round) ++ " 2> /work/codex/errors-" ++ part(round) ++ "; echo $? > /work/codex/ended-" ++ part(round)], "");
+  bad = o.exit == 0 and s.exit == 0 ? true -> >Out "" | false -> >Out "log Codex did not start: " ++ txt(c.oneline(tb(o.err ++ " " ++ s.err))) ++ "\n";
+  o.exit == 0 and s.exit == 0
+# The usage of every answered request, from Codex's own session file, in both rounds.
+used(r:Run) : Seq[x.Use] =
+  us = x.uses(tb(asuser(r.user, ["grep", "-rhoE", "\"usage\":\\{[^}]*\\}", r.dir ++ "/codex/sessions"], "").out));
+  w = >File[r.ledger] enc(Dec, x.total(us)) ++ " " ++ enc(Dec, x.tokens(us)) ++ "\n";
+  us
+# The company stops for a check, or holds new work and this item is not excepted.
+held(r:Run) : B =
+  ns = @Dir[r.base];
+  stop = len([1 | n <- ns, n == "stop.txt"]) > 0 and not r.alone;
+  stop or (len([1 | n <- ns, n == "hold.txt"]) > 0 ? true ->
+    (ls = c.cut([b | b <- @Bytes[r.base ++ "/hold.txt"]], 10); not member(ls, r.item) and not member(ls, r.obj)) | false -> false)
+Look = {us:Seq[x.Use], round:N, at:N, done:B, ended:B}
+look(r:Run, l:Look) : Look =
+  z = sh(["sleep", "4"], "");
+  # Ended when Codex left its exit code, or when the container is gone (time limit, memory).
+  e = asuser(r.user, ["podman", "exec", r.name, "test", "-e", "/work/codex/ended-" ++ part(l.round)], "").exit != 1;
+  us = used(r);
+  new = len(us) > len(l.us);
+  say = new ? true -> >Out "status tool execution " ++ enc(Dec, len(us)) ++ " · " ++ enc(Dec, x.cents(x.total(us))) ++ " cents so far\n" | false -> >Out "";
+  seconds = (now() - r.began) as N;
+  over = x.spent(r.cap, us) or seconds > 3300 or (l.round == 2 and len(us) >= l.at + x.extra());
+  e or over ? true -> {us: us, round: l.round, at: l.at, done: true, ended: e} | false ->
+  # The wrap-up comes right after an answer, so no request in progress is paid for and lost.
+  (l.round == 1 and new and (x.wrapdue(r.cap, us, seconds, r.limit) or held(r)) ? true ->
+    (say2 = >Out "status wrapping up\n";
+     q = close(r);
+     ok = begin(r, 2);
+     {us: us, round: 2, at: len(us), done: not ok, ended: false})
+   | false -> {us: us, round: l.round, at: l.at, done: false, ended: false})
+session(r:Run) =
+  a = asuser(r.user, ["mkdir", "-p", r.dir ++ "/codex"], "");
+  b = asuser(r.user, ["tee", r.dir ++ "/codex/config.toml"], settings());
+  need a.exit == 0 and b.exit == 0 !Setup;
+  first = >Out "status model request 1\n";
+  ok = begin(r, 1);
+  l = until(l -> l.done, l -> look(r, l), {us: ([] : Seq[x.Use]), round: 1, at: 0, done: not ok, ended: false}, 2000);
+  q = close(r);
+  us = used(r);
+  code = c.trim(tb(asuser(r.user, ["cat", r.dir ++ "/codex/ended-" ++ part(l.round)], "").out));
+  failed = asuser(r.user, ["grep", "-hF", "\"type\":\"turn.failed\"", r.dir ++ "/codex/events-" ++ part(l.round)], "").out;
+  # A session this program ended itself did not fail: what it saved counts.
+  fine = ok and (not l.ended or code == tb("0"));
+  issue = not ok ? true -> "configuration" | false -> (l.ended and len(failed) > 0 ? true -> x.issue(tb(failed)) | false -> "none");
+  >Out "spent " ++ enc(Dec, x.cents(x.total(us))) ++ "\ntokens " ++ enc(Dec, x.tokens(us)) ++ "\nrequests " ++ enc(Dec, len(us)) ++ "\nissue " ++ issue ++ "\nexit " ++ (fine ? true -> "0" | false -> "1") ++ "\n"
+
+main =
+  args = program_args();
+  need len(args) >= 1 !Usage;
+  args[0] == "model" ? true -> >Out model() ++ "\n" | false ->
+  (args[0] == "check" ? true -> >Out check() ++ "\n" | false ->
+   (args[0] == "setup" ? true -> setup(len(args) > 1 ? true -> args[1] | false -> "exonoms-ci") | false ->
+    (need args[0] == "run" and len(args) == 11 !Usage;
+     session({user: args[1], dir: args[2], name: args[3], cap: c.digits(tb(args[4])), limit: c.digits(tb(args[5])), base: args[6], item: tb(args[7]), obj: tb(args[8]), alone: args[9] == "yes", ledger: args[10], began: now()}))))

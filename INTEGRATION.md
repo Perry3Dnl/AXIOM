@@ -20,6 +20,6 @@ Contents (2026-12-01): #1–#14, #16–#30 at their latest heads, plus `gpt/netw
 
 ## Tests run on this tree (Linux, 2026-12-01)
 
-- Every `compiler/tests/*.py` passes (21 suites). Also passing: `make -C axiom_adapter test` and `sanitize`, `make -C axiom_memory test`, `test-dhmp`, `test-dhmp-psk`, `test-dhmp-mailbox`, `test-dhmp-trace`, `conformance/run_conformance.py` (56/56), `tools/gen_registry.py --check`, the 24-game challenge (`verify.py`), and Day 9 parts 1 (`--large`) and 2 against their oracles.
+- Every `compiler/tests/*.py` passes (21 suites). Also passing: `make -C axiom_adapter test` and `sanitize`, `make -C axiom_memory test`, `test-dhmp`, `test-dhmp-psk`, `test-dhmp-mailbox`, `test-dhmp-trace`, `conformance/run_conformance.py` (56/56), `sh tools/registry/build.sh --check`, the 24-game challenge (`verify.py`), and Day 9 parts 1 (`--large`) and 2 against their oracles.
 - `test-dhmp-carrier` and `test-dhmp-session` SKIP (no IPv6 loopback here).
 - With an AddressSanitizer + UBSan host, all those Python suites except `run_tests.py` and `test_lincert.py` pass with 0 findings. `run_tests.py`'s deep-recursion case exceeds the stack under ASan, as it did before any of this work.

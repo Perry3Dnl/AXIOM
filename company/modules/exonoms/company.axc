@@ -1,0 +1,213 @@
+# exonoms.company: the EXONOMS company's records and its deterministic rules, written in AXIOM.
+#
+# The company (company/README.md) keeps its state as plain text records, one file per record, each
+# line "key: value". This module reads and writes those records and decides, without any model
+# call, the state of a work item, whether a completion carries its evidence, and the launch gate
+# (design v0.4 sections 3, 5, 9, 10 and 11). The tool company/exco.axc does the file work.
+#
+# Written for the subset axs compiles: text is handled as bytes (Seq[N]).
+
+export Field = {k:Seq[N], v:Seq[N]}
+export View = {id:Seq[N], state:Seq[N], cost:N, active:N}
+export Gate = {launch:B, why:Seq[N], eligible:Seq[Seq[N]], host:Seq[Seq[N]]}
+
+tb(t:Text) = enc(Utf8, t)
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+isws(c:N) = c == 32 or c == 9 or c == 13 or c == 10
+isdigit(c:N) = c >= 48 and c <= 57
+dv(c:N) : N = c >= 48 and c <= 57 ? true -> c - 48 | false -> 0
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+findat(bs:Seq[N], c:N, i:N) : N = (ps = [j | j <- i..len(bs) - 1, bs[j] == c]; len(ps) < 1 ? true -> len(bs) | false -> ps[0])
+
+# ============================================================== text pieces
+# The text without spaces at either end.
+export trim(bs:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(bs) - 1, not isws(bs[i])];
+  len(ks) < 1 ? true -> [] | false -> slice(bs, ks[0], ks[len(ks) - 1] + 1)
+# The pieces of bs between the separator byte c (empty pieces kept).
+export cut(bs:Seq[N], c:N) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == c];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+# The words of bs (separated by spaces or commas).
+export words(bs:Seq[N]) : Seq[Seq[N]] =
+  [w | w <- cut([(c == 44 ? true -> 32 | false -> c) | c <- bs], 32), len(w) > 0]
+# A value on one line: line ends become spaces.
+export oneline(bs:Seq[N]) : Seq[N] = trim([(c == 10 or c == 13 ? true -> 32 | false -> c) | c <- bs])
+export digits(bs:Seq[N]) : N = fold(0, [c | c <- bs, isdigit(c)], (a, c) -> a * 10 + dv(c))
+export num(n:I) : Seq[N] = tb(enc(Dec, n))
+
+# ============================================================== records
+# A record: every "key: value" line, in order. Blank lines and lines starting with # are notes.
+# One pass over each line that stops early (12-23: parsing every record was 6 of the 8 seconds of
+# each exco start, so every worker waited minutes for the records lock): the same fields as before.
+export parse(bs:Seq[N]) : Seq[Field] =
+  [f | l <- cut(bs, 10), f <- linefield(l)]
+# n counts the bytes left to look at (the measure that ends each recursion).
+skipf(bs:Seq[N], i:N, n:N) : N = n ? 0 -> i | m -> (isws(at(bs, i)) ? true -> skipf(bs, i + 1, m - 1) | false -> i)
+skipb(bs:Seq[N], lo:N, n:N) : N = n ? 0 -> lo | m -> (isws(at(bs, lo + (m - 1))) ? true -> skipb(bs, lo, m - 1) | false -> lo + m)
+colonat(bs:Seq[N], i:N, n:N) : N = n ? 0 -> i | m -> (at(bs, i) == 58 ? true -> i | false -> colonat(bs, i + 1, m - 1))
+linefield(l:Seq[N]) : Seq[Field] =
+  a = skipf(l, 0, len(l));
+  e = skipb(l, 0, len(l));
+  a >= e or at(l, a) == 35 ? true -> [] | false ->
+  (t = slice(l, a, e);
+   p = colonat(t, 0, len(t));
+   p >= len(t) ? true -> [] | false ->
+   (rest = slice(t, p + 1, len(t));
+    [{k: slice(t, 0, skipb(t, 0, p)), v: slice(rest, skipf(rest, 0, len(rest)), len(rest))}]))
+export render(fs:Seq[Field]) : Seq[N] = [c | f <- fs, c <- f.k ++ tb(": ") ++ f.v ++ [10]]
+# The first value of key, or nothing.
+export get(fs:Seq[Field], key:Text) : Seq[N] =
+  vs = getall(fs, key);
+  len(vs) < 1 ? true -> [] | false -> vs[0]
+export getall(fs:Seq[Field], key:Text) : Seq[Seq[N]] = [f.v | f <- fs, f.k == tb(key)]
+export has(fs:Seq[Field], key:Text) : B = len(getall(fs, key)) > 0
+# The record with key set to v: the first line of key is replaced, later ones removed; a new key is added at the end.
+export setf(fs:Seq[Field], key:Text, v:Seq[N]) : Seq[Field] =
+  k = tb(key);
+  hits = [i | i <- 0..len(fs) - 1, fs[i].k == k];
+  first = (len(hits) < 1 ? true -> len(fs) | false -> hits[0]);
+  first >= len(fs) ? true -> fs ++ [{k: k, v: oneline(v)}] | false ->
+  [(i == first ? true -> {k: k, v: oneline(v)} | false -> fs[i]) | i <- 0..len(fs) - 1, i == first or fs[i].k != k]
+export addf(fs:Seq[Field], key:Text, v:Seq[N]) : Seq[Field] = fs ++ [{k: tb(key), v: oneline(v)}]
+
+# ============================================================== identities
+# "W-0007": a prefix and a number of at least four digits.
+export fmtid(prefix:Text, n:N) : Seq[N] =
+  d = num(n);
+  tb(prefix ++ "-") ++ [48 | i <- 1..4 - len(d)] ++ d
+# The number after the last record file "PREFIX-NNNN.txt" in a folder listing, plus one.
+export nextid(prefix:Text, names:Seq[Text]) : N =
+  p = tb(prefix ++ "-");
+  fold(0, [digits(slice(tb(n), len(p), len(tb(n)))) | n <- names, startsw(tb(n), p)], (m, v) -> v > m ? true -> v | false -> m) + 1
+# An identity is letters, digits and "-" only, so it is safe as a file name.
+export okid(bs:Seq[N]) : B =
+  len(bs) > 0 and len(bs) <= 32 and len([c | c <- bs, not (isdigit(c) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45)]) == 0
+
+# ============================================================== time
+# Minutes since 2000-01-01T00:00 of "YYYY-MM-DDTHH:MM" (seconds and zone after it are ignored; UTC).
+export minutes(bs:Seq[N]) : I =
+  y = digits(slice(bs, 0, 4)); m = digits(slice(bs, 5, 7)); d = digits(slice(bs, 8, 10));
+  h = digits(slice(bs, 11, 13)); mi = digits(slice(bs, 14, 16));
+  (civil(y, m, d) - civil(2000, 1, 1)) * 1440 + h * 60 + mi
+# Days since 0000-03-01 of a date (the proleptic Gregorian calendar).
+civil(y:N, m:N, d:N) : I =
+  yy = (m <= 2 ? true -> y - 1 | false -> y + 0);
+  mm = (m > 2 ? true -> m - 3 | false -> m + 9);
+  yy * 365 + yy // 4 - yy // 100 + yy // 400 + (153 * mm + 2) // 5 + d - 1
+# "YYYY-MM-DDTHH:MMZ" is well formed.
+export oktime(bs:Seq[N]) : B =
+  len(bs) >= 16 and at(bs, 4) == 45 and at(bs, 7) == 45 and at(bs, 10) == 84 and at(bs, 13) == 58 and
+  len([i | i <- [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15], not isdigit(at(bs, i))]) == 0
+
+# ============================================================== work items
+# The words of the item's --requires= lines: "environment:host", "artifact:C-0001:...", "path:...".
+export reqwords(item:Seq[Field]) : Seq[Seq[N]] = [w | r <- getall(item, "requires"), w <- words(r)]
+# The execution environments the requirements ask for: the words starting with "environment:".
+export envs(item:Seq[Field]) : Seq[Seq[N]] = [w | w <- reqwords(item), startsw(w, tb("environment:"))]
+# An ordinary worker image provides these, so a requirement for one never needs the host.
+export workerenv(e:Seq[N]) : B = e == tb("environment:worker") or e == tb("environment:linux-x64") or e == tb("environment:linux-arm64")
+# The environments an ordinary worker cannot provide: the item waits for the owner or an authorized
+# host operator instead of an ordinary worker.
+export hostenvs(item:Seq[Field]) : Seq[Seq[N]] = [e | e <- envs(item), not workerenv(e)]
+export hostrequired(item:Seq[Field]) : B = len(hostenvs(item)) > 0
+# The state of a work item (design section 5): verified, withdrawn, deferred and blocked are kept in
+# the record; awaiting_verification after a completion that asked for an independent check; queued
+# while a dependency is not verified; in_progress while a contribution is active; host_required while
+# the item needs an execution environment an ordinary worker cannot provide; otherwise ready.
+# A canonical work item number: "W-" with at least one digit, exactly fmtid("W", n), otherwise 0.
+# Every id the company writes is canonical ("W-0007"), so callers can index dense per-load tables by
+# this number and keep a scan as the fallback for any other text.
+export wnum(bs:Seq[N]) : N =
+  t = slice(bs, 2, len(bs));
+  startsw(bs, tb("W-")) and len([x | x <- t, x < 48 or x > 57]) == 0 ? true ->
+  (n = digits(t); bs == fmtid("W", n) ? true -> n | false -> 0) | false -> 0
+# The 0/1 table of verified work item numbers: each id writes once, so a lookup is one read. Only
+# canonical ids write, so the table never answers for a text that is not one of them.
+export vidx(verified:Seq[Seq[N]]) : Seq[N] =
+  ws = [wnum(v) | v <- verified];
+  mx = fold(0, ws, (m, v) -> v > m ? true -> v | false -> m);
+  [len([x | x <- ws, x > 0, x == j]) > 0 ? true -> 1 | false -> 0 | j <- 0..mx]
+# Whether id is a verified id: canonical ids read the table, other texts scan the list as before.
+export isverify(vt:Seq[N], verified:Seq[Seq[N]], id:Seq[N]) : B =
+  w = wnum(id);
+  (w > 0 and w < len(vt)) ? true -> vt[w] > 0 | false -> len([v | v <- verified, v == id]) > 0
+# The state of a work item; itemstatev runs its dependency checks one read per id through vt.
+export itemstate(item:Seq[Field], verified:Seq[Seq[N]], active:N) : Seq[N] = itemstatev(item, vidx(verified), verified, active)
+export itemstatev(item:Seq[Field], vt:Seq[N], verified:Seq[Seq[N]], active:N) : Seq[N] =
+  s = get(item, "state");
+  s == tb("verified") or s == tb("withdrawn") or s == tb("deferred") or s == tb("blocked") or s == tb("awaiting_verification") ? true -> s | false ->
+  (len([d | d <- getall(item, "depends"), w <- words(d), not isverify(vt, verified, w)]) > 0 ? true -> tb("queued") | false ->
+   (active > 0 ? true -> tb("in_progress") | false ->
+    (hostrequired(item) ? true -> tb("host_required") | false -> tb("ready"))))
+# Work a model may pick up now: ready, in progress (parallel work is allowed and visible) or awaiting verification.
+export workable(state:Seq[N]) : B = state == tb("ready") or state == tb("in_progress") or state == tb("awaiting_verification")
+export open(state:Seq[N]) : B = not (state == tb("verified") or state == tb("withdrawn"))
+
+# ============================================================== required inputs
+# Structured inputs a work item needs before a worker starts (W-0307, S-0002), one "requires:" line
+# each: source:REPO:COMMIT, artifact:C-NNNN:64-hex-SHA256, path:REL, context:NAME, environment:NAME.
+rqnamech(c:N) : B = isdigit(c) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 95 or c == 46
+rqhex(c:N) : B = isdigit(c) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+# A name: letters, digits, "-", "_" and ".", at most 64 bytes.
+export okreqname(bs:Seq[N]) : B =
+  len(bs) > 0 and len(bs) <= 64 and len([c | c <- bs, not rqnamech(c)]) == 0
+# A repository name: one or more names separated by "/".
+rqrepo(bs:Seq[N]) : B = len(bs) > 0 and len([p | p <- cut(bs, 47), not okreqname(p)]) == 0
+# Hex digits between lo and hi bytes long.
+rqhexn(bs:Seq[N], lo:N, hi:N) : B = len(bs) >= lo and len(bs) <= hi and len([c | c <- bs, not rqhex(c)]) == 0
+# A contribution id "C-NNNN": "C-" and at least four digits.
+export okreqcid(bs:Seq[N]) : B =
+  startsw(bs, tb("C-")) and len(bs) >= 6 and len([c | c <- slice(bs, 2, len(bs)), not isdigit(c)]) == 0
+# A relative path: not absolute, no empty, "." or ".." part, and only name bytes and "/".
+export okreqpath(bs:Seq[N]) : B =
+  len(bs) > 0 and at(bs, 0) != 47 and
+  len([p | p <- cut(bs, 47), len(p) < 1 or p == tb(".") or p == tb("..")]) == 0 and
+  len([c | c <- bs, not (rqnamech(c) or c == 47)]) == 0
+rqpart(ps:Seq[Seq[N]], i:N) : Seq[N] = i < len(ps) ? true -> ps[i] | false -> []
+# The kind ("source", "artifact", "path", "context" or "environment") of a valid requires value, or empty.
+export reqkind(bs:Seq[N]) : Seq[N] = okreq(bs) ? true -> rqpart(cut(bs, 58), 0) | false -> []
+# The environment name of a valid "environment:NAME" requires value, or empty (host routing, W-0390).
+export reqenv(bs:Seq[N]) : Seq[N] = reqkind(bs) == tb("environment") ? true -> rqpart(cut(bs, 58), 1) | false -> []
+# A complete requires value is well formed: one of the five forms, every field non-empty and valid.
+export okreq(bs:Seq[N]) : B =
+  ps = cut(bs, 58); k = rqpart(ps, 0); a = rqpart(ps, 1); b = rqpart(ps, 2);
+  k == tb("source") ? true -> len(ps) == 3 and rqrepo(a) and rqhexn(b, 7, 40) | false ->
+  (k == tb("artifact") ? true -> len(ps) == 3 and okreqcid(a) and rqhexn(b, 64, 64) | false ->
+  (k == tb("path") ? true -> len(ps) == 2 and okreqpath(a) | false ->
+  (k == tb("context") ? true -> len(ps) == 2 and okreqname(a) | false ->
+  (k == tb("environment") ? true -> len(ps) == 2 and okreqname(a) | false -> false))))
+
+# Acceptance evidence: a completion names each acceptance condition by its number ("2: test log ...").
+# The condition numbers 1..n that no evidence line names.
+export missing(n:N, evidence:Seq[Seq[N]]) : Seq[N] =
+  [k | k <- 1..n, len([e | e <- evidence, evnum(e) == k, len(trim(evtext(e))) > 0]) == 0]
+evnum(e:Seq[N]) : N = c = findat(e, 58, 0); c < len(e) ? true -> digits(slice(e, 0, c)) | false -> 0
+evtext(e:Seq[N]) : Seq[N] = c = findat(e, 58, 0); slice(e, (c + 1 <= len(e) ? true -> c + 1 | false -> len(e)), len(e))
+
+# ============================================================== the launch gate
+# Design section 11: the deterministic manager decides whether to start a model, with no model call.
+# A worker is launched only for a ready item nobody is working on. Items in progress are shown,
+# never hidden, but they are not a reason to start another worker. Nor is an item awaiting
+# verification: its check is made by another model or the owner, and a worker launched for it
+# would only complete the same work again.
+export gate(paused:B, pausewhy:Seq[N], items:Seq[View], workers:N, maxworkers:N, available:I) : Gate =
+  live = [v | v <- items, open(v.state)];
+  fresh = [v | v <- items, v.state == tb("ready") and v.active == 0];
+  fits = [v | v <- fresh, v.cost <= available];
+  host = [v.id | v <- items, v.state == tb("host_required")];
+  paused ? true -> {launch: false, why: tb("paused: ") ++ pausewhy, eligible: [], host: host} | false ->
+  (len(live) < 1 ? true -> {launch: false, why: tb("no actionable backlog items"), eligible: [], host: host} | false ->
+  (len(fresh) < 1 ? true -> {launch: false, why: tb("no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred, waiting on dependencies or waiting on a stated precondition"), eligible: [], host: host} | false ->
+  (workers >= maxworkers ? true -> {launch: false, why: tb("worker limit reached: ") ++ num(workers) ++ tb(" of ") ++ num(maxworkers) ++ tb(" active"), eligible: [], host: host} | false ->
+  (len(fits) < 1 ? true -> {launch: false, why: tb("resource exhausted: ") ++ num(available) ++ tb(" available, the cheapest eligible item needs ") ++ num(cheapest(fresh)), eligible: [], host: host} | false ->
+   {launch: true, why: tb("eligible work and resources"), eligible: [v.id | v <- fits], host: host}))))
+cheapest(vs:Seq[View]) : N = fold(at([v.cost | v <- vs], 0), vs, (m, v) -> v.cost < m ? true -> v.cost | false -> m)
+
+# ============================================================== suggestions
+# Suggestion states (design section 6). The ones that change what the company may do are the owner's.
+export sstate(s:Seq[N]) : B =
+  len([x | x <- ["open", "under_discussion", "approved_for_experiment", "accepted", "rejected", "withdrawn", "superseded"], tb(x) == s]) > 0
+export ownerstate(s:Seq[N]) : B = s == tb("approved_for_experiment") or s == tb("accepted") or s == tb("rejected")

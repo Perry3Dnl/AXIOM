@@ -1,0 +1,3 @@
+# checker case: shr(N, N) is N
+f(a:N, k:N) : N = shr(a, k)
+main = >Out enc(Dec, f(100, 3))

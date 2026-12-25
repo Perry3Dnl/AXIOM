@@ -31,7 +31,7 @@ and [native-only execution](../core/native/NATIVE_ONLY.md). The former C-generat
 
 ```sh
 python3 compiler/axc.py --modules
-python3 compiler/axc.py --interface axiom.stats
+tools/test/build/axcheck --interface axiom.stats
 ```
 
 ## Verification

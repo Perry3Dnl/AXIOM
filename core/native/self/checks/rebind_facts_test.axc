@@ -1,0 +1,6 @@
+# checker case: a rebinding relates the new value to the old one (x = x - 2 is no contradiction)
+#> line 6:31: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs x >= 0; known: nothing about these names; not ruled out: x = -1
+#exit 1
+main =
+  x = 1; x = x - 2; y = [1, 2][x]; >Out enc(Dec, y)

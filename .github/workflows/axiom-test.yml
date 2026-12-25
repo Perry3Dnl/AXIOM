@@ -4,7 +4,10 @@ on:
     paths:
       - 'tools/test/**'
       - 'compiler/tests/axiom/**'
+      - 'compiler/tests/native/**'
       - 'compiler/modules/**'
+      - 'core/exact/tests/**'
+      - 'core/physics/spatial/**'
       - 'core/native/self/axs.axc'
       - 'web/wasm/**'
       - '.github/workflows/axiom-test.yml'
@@ -16,12 +19,12 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build the test runner (bootstraps axs, then axs compiles the runner)
         run: sh tools/test/build.sh
       - name: AXIOM tests as native ARM64 executables
-        run: tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom
+        run: tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom compiler/tests/native core/exact/tests core/physics/spatial/tests
       - name: The same tests as WebAssembly
         run: tools/test/build/axiom-test --wasm --path=tools/test/fixtures tools/test/tests compiler/tests/axiom

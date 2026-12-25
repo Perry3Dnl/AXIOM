@@ -163,7 +163,7 @@ perry.ginor  /…/compiler/modules/perry/ginor.axc
 axiom.stats  /…/compiler/modules/axiom/stats.axc
 axiom.text  /…/compiler/modules/axiom/text.axc
 
-$ python3 compiler/axc.py --interface axiom         # a whole namespace (or one module: axiom.stats)
+$ tools/test/build/axcheck --interface axiom         # a whole namespace (or one module: axiom.stats)
 module identity 45fc4585c10e206fca7027427e85d6e9c8802d8628c4abe547a476bcc17a253d
   name axiom.stats
   header stats => axiom.stats#45fc4585c10e206f

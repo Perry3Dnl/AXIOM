@@ -1,0 +1,19 @@
+# Tests for join(xs, sep) in the axs prelude, over axiom.test.
+# Run: tools/test/build/axiom-test --axs=/work/tools/build/axs3 compiler/tests/axiom/join_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+joined(parts:Seq[Text], sep:Text) : Text = join(parts, sep)
+
+main = t.report("axs prelude join", [
+  t.eq_text("join three parts", join(["a", "b", "c"], ","), "a,b,c"),
+  t.eq_text("join with a multi-character separator", join(["x", "y", "z"], "::"), "x::y::z"),
+  t.eq_text("join empty list", join(slice(["x"], 0, 0), ","), ""),
+  t.eq_text("join one part uses no separator", join(["only"], "-"), "only"),
+  t.eq_text("join empty parts", join(["", ""], ","), ","),
+  t.eq_text("join empty separator", join(["a", "b"], ""), "ab"),
+  t.eq_text("empty sequence", joined([] : Seq[Text], ","), ""),
+  t.eq_text("one element, no separator", joined(["only"], ","), "only"),
+  t.eq_text("multi-character separator", joined(["a", "b", "c"], " <> "), "a <> b <> c"),
+  t.eq_text("empty elements still have separators", joined(["", "a", "", ""], "|"), "|a||"),
+  t.eq_text("empty separator, checked signature", joined(["ab", "", "cd"], ""), "abcd"),
+  t.eq_text("Unicode input and separator", joined(["é", "猫", "𐍈"], "→"), "é→猫→𐍈")])

@@ -1,0 +1,35 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# Function values passed to the program's own definitions: lambdas with and without captured names,
+# definitions passed by name, function parameters passed on, nested lambdas, recursion and loops.
+
+inc(x:N) : N = x + 1
+mul3(a:N, b:N, c:N) : N = a * b * c
+twice(f, x:N) : N = f(f(x))
+four(f, x:N) : N = twice(f, twice(f, x))
+apply2(g, a:N, b:N) : N = g(a, b)
+apply3(g, a:N) : N = g(a, a + 1, a + 2)
+konst(f) : N = f()
+sumby(f, xs:Seq[N]) : N = fold(0, xs, (s, x) -> s + f(x))
+mapby(f, xs:Seq[N]) : Seq[N] = [f(x) | x <- xs]
+steps(f, n:N) : N = n == 0 ? true -> 0 | false -> f(n) + steps(f, n - 1)
+pick(f, g, b:B) : N = b ? true -> f(1) | false -> g(1)
+texts(f, xs:Seq[Text]) : Text = join([f(x) | x <- xs], ",")
+safe(f, x:N) : I = f(x) ? v -> v as I | !Div0 -> 0 - 1
+many(n:N) : N = fold(0, 1..n, (s, i) -> s + twice(y -> y + i, 0))
+
+main =
+  k = 10;
+  g = y -> y * k + 1;
+  w = "ab";
+  xs = [3, 4];
+  t.report("function values", [
+    t.eq_ints("lambdas without captured names", [twice(y -> y + 3, 1), apply2((a, b) -> a * b, 6, 7), konst(() -> 5)], [7, 42, 5]),
+    t.eq_ints("lambdas with captured names", [twice(y -> y * k, 2), apply2((a, b) -> a * b + k, 6, 7), konst(() -> len(w) + k)], [200, 52, 12]),
+    t.eq_ints("a lambda bound to a name, passed on twice", [four(g, 0), twice(g, 1)], [1111, 111]),
+    t.eq_ints("definitions by name", [twice(inc, 1), apply3(mul3, 2), sumby(inc, [1, 2])], [3, 24, 5]),
+    t.eq_ints("inside fold and comprehensions", [sumby(x -> x * x, [1, 2, 3]), sumby(x -> x * k, xs)] ++ mapby(x -> x + k, xs), [14, 70, 13, 14]),
+    t.eq_ints("recursion keeps the function value", [steps(x -> x * x, 4), steps(inc, 3)], [30, 9]),
+    t.eq_ints("nested lambdas capture through", [twice(y -> twice(z -> z + k, y), 0), pick(y -> y + k, inc, true), pick(y -> y + k, inc, false)], [40, 11, 2]),
+    t.eq_text("captured text and sequences", texts(s -> s ++ w ++ enc(Dec, len(xs)), ["x", "y"]), "xab2,yab2"),
+    t.eq_ints("a failure inside a function value", [safe(y -> 10 // y, 2), safe(y -> 10 // y, 0)], [5, 0 - 1]),
+    t.eq_int("20000 function values made and called", many(20000), 400020000)])

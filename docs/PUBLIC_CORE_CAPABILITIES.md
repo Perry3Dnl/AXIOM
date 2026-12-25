@@ -11,7 +11,7 @@ The bundled modules below expose existing registered app/device operations, usin
 - `axiom.clock`: `milliseconds`, `microseconds`
 - `axiom.device`: `sensor_enable`, `sensor_read`, `sensor_status`, `screen_status`, `screen_read`, `file_status`, `file_size`, `file_read`, `file_next`, `file_write`, `file_delete`, `location_status`, `location_enable`, `location_read`
 
-Discover interfaces with `python3 compiler/axc.py --interface axiom.app_state` (or any of the names above). Use the compiler-provided pin in the header and declare exactly the effects of the methods used. For example, the following schematic header requires the actual compiler-provided pin:
+Discover interfaces with `tools/test/build/axcheck --interface axiom.app_state` (or any of the names above). Use the compiler-provided pin in the header and declare exactly the effects of the methods used. For example, the following schematic header requires the actual compiler-provided pin:
 
 ```text
 state => axiom.app_state#<pin> @AppState

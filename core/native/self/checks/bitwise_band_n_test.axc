@@ -1,0 +1,3 @@
+# checker case: band(N, I) is N (0 <= band(a, b) <= a)
+f(a:N, b:I) : N = band(a, b)
+main = >Out enc(Dec, f(6, 0 - 3))

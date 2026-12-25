@@ -3,9 +3,8 @@
 ## Tests written in AXIOM: axiom.test and axiom-test
 
 AXIOM code is tested by AXIOM code, compiled to native code. Nothing in the framework or its runner
-is Python or C; the one Python step left is the shared checker (`compiler/axc.py`, AGENTS.md rule 3),
-which the runner calls before compiling, until axs checks programs itself (stage 4 of
-`core/native/self/README.md`).
+is Python or C. The shared checker (AGENTS.md rule 3) the runner calls before compiling is axcheck,
+the checker written in AXIOM (`core/native/self/axcheck.axc`, stage 4 of `core/native/self/README.md`).
 
 A test is an ordinary program. It names the module `axiom.test`, lists checks and reports them:
 
@@ -22,13 +21,24 @@ main = t.report("axiom.structured", [
 Checks (each makes a record `Check = {name, ok, got, want}`): `is_true`, `is_false`, `eq_int`, `eq_bool`,
 `eq_text`, `eq_ints`, `eq_texts`. `report(suite, checks)` prints `PASS name` or `FAIL name` with what
 it got and expected, then `suite: P passed, F failed`, and ends with the failure `!Failed` (exit
-code 1) when a check failed. Get the current header with `python3 compiler/axc.py --interface axiom.test`.
+code 1) when a check failed. Get the current header with `tools/test/build/axcheck --interface axiom.test`.
 
 A test can also say what the whole program must do, with comment lines (the format of
 `docs/ai/examples`): `#< line` is a line of its input, `#> line` a line of its expected output
 (then the output must be exactly those lines), `#exit N` its exit code (default 0). That tests
 programs that read input, that must fail (`#exit 1`), or the report itself
-(`tools/test/tests/report_fails_test.axc`).
+(`tools/test/tests/report_fails_test.axc`). More lines, used by the axs case programs in
+`compiler/tests/axs`:
+
+- `#arg text`: an argument for the program (one line each).
+- `#fresh`: run it in an empty folder of its own instead of the current folder.
+- `#with path/to/file.axc` (from the repository root, repeatable): compile the test program followed by that file. For definitions that are not a module (no `export`), such as the physics kernels in `core/physics/spatial/`.
+- `#absent name` and `#kept name 1,2,3`: afterwards that file must not exist, or must hold exactly
+  these bytes (none after the name: an empty file).
+- `#wasm-exit N`: the exit code for WebAssembly, where it differs (`3` where the web realization
+  stops at 63 bits). With exit 3 the output only has to be a start of the `#>` lines.
+- `#refused text`, `#native-refused text`, `#wasm-refused text`: axs must refuse the program (on every
+  target, for ARM64 or for WebAssembly) with a message that holds the text.
 
 ### Running tests
 
@@ -58,6 +68,29 @@ come from plain definitions written out in the test, never from the module's own
 What a test can use is what axs compiles (`core/native/self/README.md`): integers within 63 bits,
 records, sequences, text, files and input, modules. Not yet: rationals, big integers, failure arms
 (so a test cannot catch a failure in-process; give it its own program with `#exit 1`), `sort`.
+
+### Native app calls (native_load and friends): WebAssembly and setup
+
+axs compiles app calls (`native_*`, `device_*`) for the WebAssembly target only; an ARM64 `.elf`
+build is refused with "app calls (native_*, device_*) are compiled for the WebAssembly target only".
+The host sets the app buffer with `setup(width, height, words)` before `run`; with no `setup` the
+buffer has 0 words and `native_load` fails (exit 1, an AXIOM failure). `axiom-test --wasm` and `web/wasm/run.mjs` do
+not call `setup` (S-0040), so a `native_load` test needs a small host script:
+
+    const app = await loadAxiom(readFileSync("prog.wasm"), (fd, b) => process.stdout.write(b));
+    app.exports.setup(4, 4, 16);          // width, height, app buffer words
+    process.exit(app.enter("run") ?? 0);  // or runAxiom(bytes, write) when setup is not needed
+
+axiom-test compiles one file. To compose several production `.axc` files into one test program,
+concatenate them with their single `main` last, then compile and run:
+
+    cat part1.axc part2.axc main.axc > test.axc
+    printf "test.axc\ntest.wasm\n" | tools/test/build/axs1   # .elf when no app calls are used
+    node web/wasm/run.mjs test.wasm                          # no setup; use the host above for app calls
+
+axs1 does not set the execute bit on the ELF output: run `chmod +x test.elf` before executing it or
+under `qemu-aarch64` on x86-64. `tools/test/build/axiom-test --timeout=S test.axc` compiles, sets the
+mode and runs it for you; a program with app calls gets the same "WebAssembly target only" refusal.
 
 ## The engine runner (transitional)
 
@@ -142,3 +175,13 @@ Everything a test checks is AXIOM, but these pieces are not AXIOM yet:
 
 ## Native scalar checks (transitional)
 `make -C tools/check native` reads `tools/check/native-manifest.txt`. Each entry composes actual production AXIOM source with an AXIOM `native_test()` entry returning zero on success or a diagnostic code on failure. The temporary Python adapter only compiles and executes emitted ARM64 instructions via the existing Unicorn harness and reports status. No mathematical oracle resides in the adapter. This is not yet a native implementation of `run_program`; native result collection is still transitional. Existing independent Python reference tests remain active until equivalent AXIOM coverage is verified. Do not extend the interpreted execution backend.
+
+## Challenge verifiers written in AXIOM
+
+`axiom-test --timeout=60` runs each challenge's `verify_test.axc` as a separate invocation, for
+example `challenges/euler-78/verify_test.axc` and `challenges/euler-14/verify_test.axc`. Build oracle
+state with `grow`/`scan` so each row is replaced or appended in place: a fold-over-sequences oracle
+(carrying the growing sequence in a `fold` state or rebuilding the sequence at each fold step) copies
+the list every step and is too slow for n=2000 challenge oracles under the 60 s CI timeout. The
+euler-78 coin-change oracle (one `grow` per coin row) and the euler-14 plain-walk oracle (one `grow`
+per start) both reach n=2000 in a few seconds.

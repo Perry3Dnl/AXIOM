@@ -1,0 +1,5 @@
+# @Dir lists names sorted by their bytes, folders with a final /.
+#fresh
+#> 9 A/,Ab,a,a b,a.txt,b,sub/,zz/,é,
+main =
+  make_dir("dirt"); >File["dirt/b"] ""; >File["dirt/a"] ""; >File["dirt/Ab"] ""; >File["dirt/é"] ""; >File["dirt/a b"] ""; >File["dirt/a.txt"] ""; make_dir("dirt/sub"); make_dir("dirt/zz"); make_dir("dirt/A"); ns = @Dir["dirt"]; >Out enc(Dec, len(ns)) ++ " " ++ fold("", ns, (a, n) -> a ++ n ++ ",") ++ "\n"

@@ -1,0 +1,223 @@
+# AXIOM Calculator: the shared exact arithmetic engine (pure AXIOM, no UI, no platform).
+#
+# This module is the only place calculator arithmetic happens. It has no effects: no reading or
+# writing of files, no clock, no device or UI calls, no foreign code and no `direct.py`.
+#
+# REPRESENTATION
+#   Value = {num:I, den:N} is an exact rational: the value is num / den with
+#     * den >= 1 (den is a natural; a Value with den 0 is never produced and is reported as a
+#       zero-divisor error by the operations that can see it),
+#     * gcd(|num|, den) = 1 (lowest terms), so equal values have identical fields,
+#     * |num| <= LIMIT and den <= LIMIT, LIMIT = 1 000 000 000 (value_limit()).
+#   There is no floating point anywhere: every result is exact.
+#
+# 64-BIT LIMITS (documented, checked, never wrapped)
+#   Every value that this module produces or accepts satisfies |num| <= 10^9 and den <= 10^9.
+#   The largest intermediate any operation forms is then bounded:
+#     add/sub:  |a.num * b.den| + |b.num * a.den| <= 2 * 10^18,  a.den * b.den <= 10^18
+#     mul:      |a.num * b.num| <= 10^18,                        a.den * b.den <= 10^18
+#     div:      |a.num * b.den| <= 10^18,                        a.den * |b.num| <= 10^18
+#     compare:  |a.num * b.den| <= 10^18
+#     format:   2 * |num| * 10^places <= 2 * 10^18 (places <= max_places() = 9)
+#   all below 2^63 - 1 = 9 223 372 036 854 775 807, so no signed 64-bit intermediate can wrap.
+#   A result whose reduced numerator or denominator would exceed LIMIT is refused as !Overflow,
+#   never truncated or wrapped. Input text may carry at most max_digits() = 18 digits (sign and
+#   decimal point excluded) so that the unreduced parse intermediate stays inside the same bound.
+#
+# API
+#   Total, testable form: every operation returns Result = {ok:B, code:N, val:Value}, with
+#   code_ok() = 0 on success and the named codes below on failure. Nothing here can crash or
+#   raise, so the whole engine is testable in-process with axiom.test.
+#   Checked form: the *_c exports return the Value directly and state the failure in their
+#   checked signature (!Div0, !Overflow, !Parse) for callers that prefer failure arms.
+#
+#   zero()                       the value 0
+#   of_int(n)                    from an integer; !Overflow when |n| > LIMIT
+#   parse_text(t)                from decimal text  "-?[0-9]+(\.[0-9]+)?"; !Parse, !Overflow
+#   add(a, b), sub(a, b)         exact; !Overflow
+#   mul(a, b)                    exact; !Overflow
+#   div(a, b)                    exact; !Div0 when b is zero, !Overflow
+#   negate(a)                    exact sign change (cannot overflow)
+#   cmp(a, b)                    -1, 0 or 1 (exact cross multiplication); equal(a, b) : B
+#   format(a, places)            display text rounded half away from zero to at most `places`
+#                                decimals (clamped to 0..max_places()), trailing zeros and the
+#                                trailing point dropped, "-0" shown as "0"
+#   why(r)                       "ok", "div0", "overflow" or "parse" for a Result
+
+export Value = {num:I, den:N}
+export Result = {ok:B, code:N, val:Value}
+
+export code_ok() : N = 0
+export code_div0() : N = 1
+export code_overflow() : N = 2
+export code_parse() : N = 3
+
+export value_limit() : I = 1000000000
+export max_digits() : N = 18
+export max_places() : N = 9
+
+limit_n() : N = 1000000000
+
+# One parse step of decimal text.
+Scan = {num:I, den:N, dot:B, ld:B, count:N, code:N}
+
+gcdf(a:N, b:N) : N = b ? 0 -> a | m -> gcdf(m, a % m)
+mag(v:I) : N = v >= 0 ? true -> v as N | false -> (0 - v) as N
+
+good(v:Value) : Result = {ok: true, code: 0, val: v}
+bad(c:N) : Result = {ok: false, code: c, val: {num: 0, den: 1}}
+
+# Quotient and remainder guarded so that a zero divisor is reported, never divided by.
+qdiv_i(n:I, d:N) : I = d ? 0 -> 0 | _ -> n // (d as I)
+qdiv_n(n:N, d:N) : N = d ? 0 -> 0 | _ -> n // d
+qrem(n:N, d:N) : N = d ? 0 -> 0 | _ -> n % d
+
+# Reduce n/d to lowest terms and enforce the limits. Total: d = 0 is reported, not divided by.
+finish(n:I, d:N) : Result =
+  d ? 0 -> bad(code_div0())
+  | _ -> (m = mag(n);
+          r = qrem(m, d);
+          g = r ? 0 -> d | k -> gcdf(k, d % k);
+          g ? 0 -> bad(code_div0())
+          | _ -> (nn = qdiv_i(n, g);
+                  nd = qdiv_n(d, g);
+                  mag(nn) > limit_n() or nd > limit_n() ? true -> bad(code_overflow())
+                  | false -> good({num: nn, den: nd})))
+
+export zero() : Value = {num: 0, den: 1}
+
+export of_int(n:I) : Result =
+  n > value_limit() or n < 0 - value_limit() ? true -> bad(code_overflow())
+  | false -> good({num: n, den: 1})
+
+# Value of a one-character text: 0 when it is not a decimal digit, k + 1 for digit k.
+dcode(c:Text) : I = sum([k + 1 | k <- 0..9, enc(Dec, k) == c])
+
+stuck(s:Scan, c:N) : Scan = {num: s.num, den: s.den, dot: s.dot, ld: s.ld, count: s.count, code: c}
+
+# Fold one character into the parse state.
+step(s:Scan, c:Text) : Scan =
+  s.code != 0 ? true -> s
+  | false -> (d = dcode(c);
+              c == "." ? true -> (s.dot ? true -> stuck(s, code_parse())
+                                  | false -> (s.count == 0 ? true -> stuck(s, code_parse())
+                                              | false -> {num: s.num, den: s.den, dot: true,
+                                                          ld: true, count: s.count, code: 0}))
+              | false -> (d == 0 ? true -> stuck(s, code_parse())
+                          | false -> (s.count >= max_digits() ? true -> stuck(s, code_overflow())
+                                      | false -> {num: s.num * 10 + (d - 1),
+                                                  den: s.dot ? true -> s.den * 10 | false -> s.den,
+                                                  dot: s.dot, ld: false,
+                                                  count: s.count + 1, code: 0})))
+
+walk(rem:N, t:Text, i:N, s:Scan) : Scan =
+  rem ? 0 -> s | m -> walk(m - 1, t, i + 1, step(s, slice(t, i, i + 1)))
+
+export parse_text(t:Text) : Result !Div0 =
+  n = len(t);
+  neg = n ? 0 -> false | _ -> slice(t, 0, 1) == "-";
+  body = neg ? true -> slice(t, 1, n) | false -> t;
+  s = walk(len(body), body, 0, {num: 0, den: 1, dot: false, ld: false, count: 0, code: 0});
+  s.code != 0 ? true -> bad(s.code)
+  | false -> (s.count == 0 or s.ld ? true -> bad(code_parse())
+              | false -> (neg ? true -> finish(0 - s.num, s.den) | false -> finish(s.num, s.den)))
+
+export add(a:Value, b:Value) : Result !Div0 = finish(a.num * b.den + b.num * a.den, a.den * b.den)
+
+export sub(a:Value, b:Value) : Result !Div0 = finish(a.num * b.den - b.num * a.den, a.den * b.den)
+
+export mul(a:Value, b:Value) : Result !Div0 = finish(a.num * b.num, a.den * b.den)
+
+# a / b: the sign of b moves to the numerator so the denominator stays positive.
+export div(a:Value, b:Value) : Result !Div0 =
+  b.den ? 0 -> bad(code_div0())
+  | _ -> (b.num == 0 ? true -> bad(code_div0())
+          | false -> (b.num > 0 ? true -> finish(a.num * b.den, a.den * mag(b.num))
+                      | false -> finish(0 - (a.num * b.den), a.den * mag(b.num))))
+
+export negate(a:Value) : Value = {num: 0 - a.num, den: a.den}
+
+export cmp(a:Value, b:Value) : I =
+  l = a.num * b.den;
+  r = b.num * a.den;
+  l < r ? true -> 0 - 1 | false -> (l > r ? true -> 1 | false -> 0)
+
+export equal(a:Value, b:Value) : B = cmp(a, b) == 0
+
+export why(r:Result) : Text =
+  r.code ? 0 -> "ok"
+  | k -> (k == 1 ? true -> "div0" | false -> (k == 2 ? true -> "overflow" | false -> "parse"))
+
+# ---- display text -------------------------------------------------------------------------
+
+pow10(p:N) : N = p ? 0 -> 1 | m -> 10 * pow10(m - 1)
+
+# Left-pad a digit text with zeros up to `width` digits.
+pad0n(t:Text, width:N, n:N) : Text =
+  n ? 0 -> t
+  | k -> (len(t) >= width ? true -> t | false -> pad0n("0" ++ t, width, k - 1))
+
+pad0(t:Text, width:N) : Text = pad0n(t, width, width)
+
+# Drop trailing zeros, but never the last remaining digit.
+trim0m(t:Text, n:N) : Text =
+  n ? 0 -> t
+  | k -> (k > 1 ? true -> (slice(t, k - 1, k) == "0" ? true -> trim0m(slice(t, 0, k - 1), k - 1)
+                                                        | false -> t)
+          | false -> t)
+
+trim0(t:Text) : Text = trim0m(t, len(t))
+
+# Round half away from zero to at most `places` decimals (clamped to 0..max_places()) and print.
+export format(a:Value, places:N) : Text !Div0 =
+  pl = places > max_places() ? true -> max_places() | false -> places;
+  a.den ? 0 -> "0"
+  | _ -> (sc = pow10(pl) as I;
+          m = mag(a.num);
+          q = (2 * m * sc + a.den) // (2 * a.den);
+          q ? 0 -> "0"
+          | _ -> (ip = q // sc;
+                  fp = q % sc;
+                  sign = a.num < 0 ? true -> "-" | false -> "";
+                  fp ? 0 -> sign ++ enc(Dec, ip)
+                  | _ -> sign ++ enc(Dec, ip) ++ "."
+                         ++ trim0(pad0(enc(Dec, fp), pl))))
+
+# ---- checked (failure-carrying) exports ----------------------------------------------------
+
+export of_int_c(n:I) : Value !Overflow =
+  r = of_int(n);
+  need r.ok !Overflow;
+  r.val
+
+export parse_text_c(t:Text) : Value !Parse !Overflow !Div0 =
+  r = parse_text(t);
+  need r.code != code_parse() !Parse;
+  need r.ok !Overflow;
+  r.val
+
+export add_c(a:Value, b:Value) : Value !Overflow !Div0 =
+  r = add(a, b);
+  need r.code != code_div0() !Div0;
+  need r.ok !Overflow;
+  r.val
+
+export sub_c(a:Value, b:Value) : Value !Overflow !Div0 =
+  r = sub(a, b);
+  need r.code != code_div0() !Div0;
+  need r.ok !Overflow;
+  r.val
+
+export mul_c(a:Value, b:Value) : Value !Overflow !Div0 =
+  r = mul(a, b);
+  need r.code != code_div0() !Div0;
+  need r.ok !Overflow;
+  r.val
+
+export div_c(a:Value, b:Value) : Value !Div0 !Overflow =
+  r = div(a, b);
+  need r.code != code_div0() !Div0;
+  need r.ok !Overflow;
+  r.val
+
+export negate_c(a:Value) : Value = negate(a)

@@ -1,0 +1,8 @@
+u => axiom.units#fd6683dbaea8503f
+
+# Unknown symbol must fail with !InvalidInput, never return a unit.
+main = (
+  c = u.catalog();
+  x = u.lookup(c, "furlong");
+  >Out x.symbol)
+#exit 1

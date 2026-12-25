@@ -1,0 +1,4 @@
+# checker case: scan runs over a sequence
+#> line 4:26: scan runs over a sequence, got N
+#exit 1
+main = >Out enc(Dec, len(scan(0, 5, (s, x) -> s + x))) ++ "\n"

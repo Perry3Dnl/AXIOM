@@ -7,7 +7,7 @@ prime (7109 and 1097 both are). Their sum, 792, is the lowest for a set of four 
 lowest sum for a set of five primes in which any two concatenate to a prime.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published).
-`verify.py --show` prints it after every comparison passes.
+`e60solve(5, 30000)` in a one-line `main` prints it.
 
 ## Method (`solver.axc`)
 
@@ -60,22 +60,19 @@ Also in this change, for the checker only: **a quotient by a constant is a linea
 a ≥ 1. So `twos(m) = m > 0 and even(m) ? true -> 1 + twos(m // 2) | ...` is accepted as structural
 recursion (manual §8) without an `until`, which keeps those functions native.
 
-Tests: `compiler/tests/test_powmod.py` (int64 path 1,161 cases and big path 1,590 cases against Python's
+Tests: `compiler/tests/native/powmod_test.axc` in EXONOMS (since 12-25; checked against square-and-multiply) and checker cases `core/native/self/checks/powmod_*`. Before that the Python test `test_powmod.py` (int64 path 1,161 cases and big path 1,590 cases against Python's
 `pow`, edges, the definition `b^e % m` in AXIOM itself, Fermat on 2¹²⁷ − 1, `!Div0`, checker rules, the
 table-index fact, a 10²⁰⁰ exponent, the `// 2` measure). Also under ASan+UBSan. `test_native.py` gains
 a `powmod` case and the Euler 60 solver.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references share no code or method with the solver.
-
-- `oracle.is_prime`: Miller–Rabin with the seven bases 2, 325, 9375, 28178, 450775, 9780504,
-  1795265022 (exact below 2⁶⁴) on Python's built-in `pow`. `oracle.trial_prime`: trial division.
-- `oracle.min_clique`: every pair among the primes below lim tested up front (adjacency sets), then
-  every k-clique listed by intersecting neighbour sets, no sum pruning; the least sum.
-- `oracle.brute_force`: every k-subset of the primes below a small limit, with trial division.
-- `verify.py` checks primality of 0..5,000 and of 321 large numbers (random, strong pseudoprimes such as
-  3,215,031,751, Carmichael numbers, semiprimes) and `!Unproven` at the proof bound; 286 prime pairs; the
-  least sum for k = 2, 3, 4 at ten limits, including the statement's 792 and `!NotFound` when the limit is
-  too small; the powmod-free AXIOM search on the small limits (`--full`: all); and the problem itself
-  against `oracle.min_clique(5, 30000)`.
+The oracle tests primality by trial division over 6k ± 1 (no Miller–Rabin, no `powmod`) and finds the
+least sum by listing every set of primes that pair up, level by level. `axiom-test
+challenges/euler-60/verify_test.axc` checks `e60prime` on 0..5,000 and on 114 large numbers (strong
+pseudoprimes to bases 2, 3, 5, 7 such as 3,215,031,751, Carmichael numbers, semiprimes near 10^12, primes
+and random values), `!Unproven` at and past 2,152,302,898,747, `e60pair` on 206 prime pairs, the least
+sums for k = 2, 3, 4 at seven limits with both `e60solve` and the powmod-free `e60tdsolve`, and the
+statement's 792. Raising the proof limit by one, or accepting n − 2 in the strong-probable-prime test,
+makes checks fail. CI runs it (workflow challenges.yml). The Python `verify.py` and `oracle.py` were
+removed on 12-24 (EXONOMS-only rule). `powmod` is in the axs prelude since 12-24.

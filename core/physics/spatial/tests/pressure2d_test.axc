@@ -1,0 +1,74 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/pressure2d.axc
+# The AAM 2D contact and pressure primitives (pressure2d.axc) against independent references written
+# here with exact integers: the swept contact test by the closest point of the motion
+# (t = -(r.v)/(v.v) clamped to [0, 1]), contact signs, wide products and floor(a*b/c) by exact
+# integers, and the water and air pressure equations. Random cases come from a fixed linear
+# congruential sequence. (Moved from core/physics/spatial/test_pressure2d.py, which ran the Android
+# direct compiler's code in an emulator.)
+
+# Safe (1) when the relative motion from (x, y) to (ex, ey) never comes closer than d: the closest
+# point is at t = n/vv with n = -(r.v) clamped to 0..vv, and |r + t v|^2 >= d^2 multiplied out by vv^2.
+sweep(x:I, y:I, ex:I, ey:I, d:I) : I =
+  vx = ex - x; vy = ey - y; vv = vx * vx + vy * vy;
+  n0 = 0 - (x * vx + y * vy);
+  n = (n0 < 0 ? true -> 0 | false -> (n0 > vv ? true -> vv | false -> n0));
+  vv == 0 ? true -> (x * x + y * y >= d * d ? true -> 1 | false -> 0) | false ->
+  (px = x * vv + n * vx; py = y * vv + n * vy;
+   px * px + py * py >= d * d * vv * vv ? true -> 1 | false -> 0)
+sign(v:I) : I = v > 0 ? true -> 1 | false -> (v < 0 ? true -> 0 - 1 | false -> 0)
+lcg(seed:I, n:N) : Seq[I] = scan(seed, 1..n, (s, _) -> (s * 1103515245 + 12345) % 2147483648)
+# Values in lo..hi from a sequence of 31-bit values, two at a time for wide ranges.
+pick(r:Seq[I], k:N, lo:I, hi:I) : I = lo + (r[2 * k] * 2147483648 + r[2 * k + 1]) % (hi - lo + 1)
+Case = {x:I, y:I, ex:I, ey:I, d:I}
+cases(seed:I, n:N, m:I) : Seq[Case] =
+  r = lcg(seed, 10 * n);
+  [{x: pick(r, 5 * i, 0 - m, m), y: pick(r, 5 * i + 1, 0 - m, m), ex: pick(r, 5 * i + 2, 0 - m, m), ey: pick(r, 5 * i + 3, 0 - m, m), d: pick(r, 5 * i + 4, 1, m)} | i <- 0..n - 1]
+cs(xs:Seq[Seq[I]]) : Seq[Case] = [{x: v[0], y: v[1], ex: v[2], ey: v[3], d: v[4]} | v <- xs, len(v) == 5]
+# The cases whose sweep or contact differ from the reference.
+wrong(xs:Seq[Case]) : Seq[Case] =
+  [c | c <- xs, pc_sweep(c.x, c.y, c.ex, c.ey, c.d) != sweep(c.x, c.y, c.ex, c.ey, c.d) or pc_contact(c.x, c.y, c.d) != sign(c.x * c.x + c.y * c.y - c.d * c.d)]
+lim() : I = 4611686018427387903
+quads(seed:I, n:N) : Seq[Seq[I]] =
+  r = lcg(seed, 8 * n);
+  [[pick(r, 4 * i + j, 0, lim()) | j <- 0..3] | i <- 0..n - 1]
+ge(a:I, b:I, c:I, d:I) : I = a * b >= c * d ? true -> 1 | false -> 0
+wrongprod(qs:Seq[Seq[I]]) : Seq[Seq[I]] =
+  [q | q <- qs, len(q) == 4, pc_product_ge(q[0], q[1], q[2], q[3]) != ge(q[0], q[1], q[2], q[3]) or pc_product_ge(q[2], q[3], q[0], q[1]) != ge(q[2], q[3], q[0], q[1])]
+wrongmd(seed:I, n:N) : Seq[I] =
+  r = lcg(seed, 6 * n);
+  [i | i <- 0..n - 1, a <- [pick(r, 3 * i, 1, lim() - 1)], b <- [pick(r, 3 * i + 1, 1, 100202650)], c <- [pick(r, 3 * i + 2, 1, lim() - 1)],
+       q <- [a * b // c], pc_muldiv_floor(a, b, c, 100202650) != (q <= 100202650 ? true -> q | false -> 0 - 1)]
+# Truncation toward zero of a rational, and the two pressure equations by it.
+truncq(n:I, d:I) : I = n < 0 ? true -> 0 - ((0 - n) // d) | false -> n // d
+wrongpress(seed:I, n:N) : Seq[I] =
+  r = lcg(seed, 4 * n);
+  ps = [[1, 134217728], [134217728, 1], [1000000, 1000000]] ++ [[pick(r, 2 * i, 1, 134217728), pick(r, 2 * i + 1, 1, 134217728)] | i <- 0..n - 1];
+  [k | k <- 0..len(ps) - 1, a <- [ps[k][0]], a0 <- [ps[k][1]], w <- [truncq(2200000000 * (a0 - a), a0)],
+       pc_water_pressure(a, a0) != (w > 0 ? true -> w | false -> 0) or pc_air_pressure(a, a0) != truncq(101325 * (a0 - a), a)]
+# Compression of one axis from 4100 toward a 4096 diameter: never inside, pressures never fall.
+Comp = {x:I, last:I, bad:N}
+compress() : Comp =
+  fold({x: 4100, last: 0, bad: 0}, [4100 - k | k <- 0..19], (s, target) ->
+    (x = pc_axis_approach(s.x, target, 4096);
+     p = pc_water_pressure(x * x, 4100 * 4100);
+     gas = pc_air_pressure(x * x, 4100 * 4100);
+     {x: x, last: p, bad: s.bad + (x >= 4096 and p >= s.last and p >= gas and gas >= 0 ? true -> 0 | false -> 1)}))
+
+main =
+  small = cs([[0 - 200, 0, 200, 0, 128], [0 - 200, 128, 200, 128, 128], [0 - 200, 127, 200, 127, 128], [128, 0, 128, 0, 128], [127, 0, 127, 0, 128], [8192, 8192, 0 - 8192, 0 - 8192, 8192]]);
+  large = cs([[0 - 400000000, 50000000, 400000000, 50000000, 50000000], [0 - 400000000, 49999999, 400000000, 49999999, 50000000], [500000000, 500000000, 0 - 500000000, 0 - 500000000, 500000000]]);
+  edges = [[lim(), lim(), lim(), lim()], [lim(), lim() - 1, lim() - 1, lim() - 1], [lim(), lim() - 1, lim(), lim()], [2147483648, 2147483648, 2147483647, 2147483649], [0, lim(), 1, 1], [0, 0, 0, 0]];
+  cm = compress();
+  vt.report("pressure2d", [
+    vt.eq_int("tangency, one unit inside, coincident and big sweeps", len(wrong(small)), 0),
+    vt.eq_int("4000 random sweeps and contacts within 8192", len(wrong(cases(9217, 4000, 8192))), 0),
+    vt.eq_int("near-tangent sweeps at half a billion", len(wrong(large)), 0),
+    vt.eq_int("4000 random sweeps and contacts within 500000000", len(wrong(cases(4513, 4000, 500000000))), 0),
+    vt.eq_int("wide products a*b >= c*d up to 2^62, edges", len(wrongprod(edges)), 0),
+    vt.eq_int("2000 random wide products, both ways", len(wrongprod(quads(77, 2000))), 0),
+    vt.eq_int("1000 floor(a*b/c) with the bound", len(wrongmd(31, 1000)), 0),
+    vt.eq_int("water and air pressure, 1003 areas", len(wrongpress(5, 1000)), 0),
+    vt.eq_ints("refused inputs", [pc_contact(500000001, 0, 1), pc_sweep(0, 0, 500000001, 0, 1), pc_water_pressure(0, 1), pc_air_pressure(0, 1)], [0 - 2, 0 - 1, 0 - 1, 0 - 200000]),
+    vt.eq_ints("gas and water are fluids, rigid is not", [pc_fluid(i) | i <- 0..2], [1, 1, 0]),
+    vt.eq_ints("compression to contact: ends at the diameter, pressure never falls", [cm.x, cm.bad], [4096, 0])])

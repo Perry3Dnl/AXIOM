@@ -9,7 +9,7 @@ weight of a minimum spanning tree.
 The answer is not stored in this public repository (Project Euler asks that answers not be published),
 and neither is the network file. Download it from
 https://projecteuler.net/resources/documents/0107_network.txt into this folder (or pass `--network PATH`).
-`verify.py --full --show` prints the answer after every comparison passes.
+`e107file("0107_network.txt")` in a one-line `main` prints the answer.
 
 ## Method (`solver.axc`)
 
@@ -45,22 +45,21 @@ A fold over `xs` whose state is a table plus a value, where the loop owns the ta
   different values, and a running total.
 - **Compiler-only, no new opcode** (LEN, IDX, GET, SETX, CALL, REC), so the native backend has nothing to add.
 
-Tests: `compiler/tests/test_amend.py` (21 checks: 40 random programs where order is observable against a
-Python reference of the definition, union-find on 30 random graphs against a DFS, no steps, no writes,
-Text tables, `!Oob` for indices 2 and -1, failures of `f`, budgets, value semantics including a state
-that holds the table, big integers, the 200,000-element scale case, agreement with the plain fold, and six
-checker errors). Also clean under ASan+UBSan.
+Tests: `compiler/tests/native/amend_test.axc` (13 checks, in AXIOM: 40 random cases where order is observable against
+the definition written as a plain fold, union-find on 30 random graphs against a components count, no
+steps, no writes, Text tables, `!Oob` for indices 2 and -1, failures of `f`, value semantics including a
+state that holds the table, big integers, 30,000 unions on 20,000 elements, agreement with the plain fold)
+and six checker cases `core/native/self/checks/amend_*_test.axc`.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references use neither union-find nor a sorted edge list.
-
-- `oracle.saving`: Prim's algorithm on the adjacency matrix (dense, O(n²)).
-- `oracle.brute_force`: every set of n − 1 edges that connects all vertices, for networks of at most
-  7 vertices and 12 edges.
-- `verify.py` compiles `solver.axc` with a generated `main` and runs it on the C engine; AXIOM reads every
-  file itself. It checks the statement's 7-vertex example (saving 150, printed in the problem), 60 random
-  connected networks of 1 to 60 vertices (spanning tree plus edges with chance 0 to 1, weights 1..3 for
-  many ties up to 1..999), 40 tiny networks against the brute force, disconnected networks (`!Disconnected`),
-  four layouts, ten malformed files and a missing one, and the real network. `--full` also runs AXIOM's
-  `e107prim` on every valid network.
+The oracle uses neither union-find nor a sorted edge list: each step it scans every edge that leaves the
+tree so far and takes the lightest. Tiny networks are also checked against every set of n − 1 edges that
+connects all vertices. `axiom-test challenges/euler-107/verify_test.axc` checks the statement's 7-vertex
+example (saving 150, printed in the problem), 40 random connected networks of 1 to 40 vertices (weights
+1..3 for many ties up to 1..999) with both Kruskal and `e107prim`, 30 tiny networks against every edge
+subset, disconnected networks and networks in exactly two connected pieces (`!Disconnected`), four file
+layouts (LF, CRLF, no final newline, spaces and blank lines), nine malformed files (failure arms tell
+`!Shape`, `!Parse`/`!Range` and `!Empty` apart) and a missing file (`!Io`). Changing the solver's
+`need r.s.k + 1 == g.n` to `need r.s.k + 2 >= g.n` makes four checks fail. CI runs it (workflow
+challenges.yml). The Python `verify.py` and `oracle.py` were removed on 12-24 (EXONOMS-only rule).

@@ -8,8 +8,8 @@ value.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published),
 and neither is the data file. Download it from
-https://projecteuler.net/resources/documents/0099_base_exp.txt into this folder as `base_exp.txt` (or pass
-`--data PATH`). `verify.py --show` prints the answer after every comparison passes.
+https://projecteuler.net/resources/documents/0099_base_exp.txt into this folder as `base_exp.txt`.
+`e99file("challenges/euler-99/base_exp.txt")` in a one-line `main` prints the answer.
 
 ## Method (`solver.axc`)
 
@@ -54,26 +54,23 @@ the interpreter.
 - **Native backend:** translated directly (`axn_bitlen`); it bails only on n < 0, which the checker rejects.
 - Before this, the bit length of a big integer took a loop of `shr` (one big shift per bit) or a search.
 
-Tests: `compiler/tests/test_bitlen.py` (10 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
+Tests: `compiler/tests/native/bitlen_test.axc` in EXONOMS since 12-25 (checker cases `core/native/self/checks/bitlen_*`). Before that the Python test (10 checks: 662 values including every 2^k − 1, 2^k, 2^k + 1 up to
 2^200 and random values to 10,000 bits, a 2^20-bit value, the identity 2^(r−1) ≤ n < 2^r in AXIOM, checker
 rules, facts, native agreement), also under ASan+UBSan. `test_native.py` has a bitlen case and this solver.
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The oracle is **provisional**: written by the solver's author, independent in method only. GPT offered
-an independent oracle on PR #15 (primitive perfect-power normalization, Decimal intervals, adversarial
-near-ties); it can replace or extend this one.
+The oracle computes b^e exactly with AXIOM's big integers (exponents up to 60, bases up to 10^6, so up
+to about 1200 bits) and compares the integers; it uses no logarithms. `axiom-test
+challenges/euler-99/verify_test.axc` checks:
+- `e99best` on 60 lists of 1 to 40 pairs, and `e99exact`, against the exact powers;
+- `e99cmp` on 200 random pairs, on equal values written differently and on adjacent values;
+- near ties from the continued fractions of log2 3 and log2 5 (up to 3^665 against 2^1054), both orders,
+  with `e99cmp` and `e99best`;
+- log2 intervals: 2^lo <= b^(2^p) <= 2^hi exactly, at most 4 units apart, for b 1..300 and p 1..7;
+- `e99iroot`, four file layouts and five malformed files (failure arms tell `!Parse`, `!Empty` and
+  `!Range` apart).
 
-- `oracle.compare`: exact equality by **prime factorization** (b^e = ∏ p^(a·e)), otherwise Decimal natural
-  logs with a margin of a few units in the last place, doubling the precision until they separate.
-  `oracle.best_exact`: Python's exact powers. `oracle.near_ties`: exponent pairs from the continued
-  fraction of ln b2 / ln b1.
-- `verify.py` checks: 400 log2 intervals contain the true 2^p · log2(b) (exactly decided for powers of
-  two) and are at most 4 units wide; 355 three-way comparisons (a family of equal powers, ones, zero
-  exponents, the statement's example, random pairs and 79 near-tie pairs needing up to ~48 bits, both
-  orders); `e99best` on 63 small files against exact powers in Python and in AXIOM (including files whose
-  greatest value occurs several times) and on up to 8 files with planted near-ties; the parser on five layouts
-  and nine malformed files; the real file's parse and answer against the oracle. `--full` also compares
-  every pair of adjacent lines; `--native` reruns every call with the native library.
-- Wrong bounds are caught: with the up path's `+ 1` removed, intervals miss the true value and a planted
-  near-tie file picks the wrong line.
+With the up path's `+ 1` removed the interval check fails. CI runs it (workflow challenges.yml). The
+Python `verify.py` and `oracle.py` were removed on 12-24 (EXONOMS-only rule); the real file is not
+checked in (see above).

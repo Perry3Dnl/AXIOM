@@ -4,12 +4,14 @@
 #
 # Every PATH is a test program (.axc) or a folder; a folder means every file ending in _test.axc in
 # it and below it. For each program the runner
-#   1. checks it with the shared checker (compiler/axc.py: AGENTS.md rule 3, until axs checks itself),
+#   1. checks it with the shared checker, axcheck (written in AXIOM, core/native/self/axcheck.axc),
 #   2. compiles it with axs, the AXIOM compiler written in AXIOM, to a native Linux ARM64 executable
 #      (or a WebAssembly module with --wasm),
 #   3. runs it under a time limit with the input from its "#< " lines, and
 #   4. judges it: the exit code must be the one its "#exit N" line names (0 when none), and when the
-#      program has "#> " lines its output must be exactly those lines.
+#      program has "#> " lines its output must be exactly those lines. More lines (docs/TESTING.md):
+#      "#arg", "#fresh", "#absent", "#kept", "#with", "#wasm-exit", "#refused", "#native-refused",
+#      "#wasm-refused".
 # A program that uses axiom.test prints PASS/FAIL per check and exits 1 when one fails, so it needs
 # no "#> " lines. The runner prints one line per program (with its own PASS/FAIL lines when it
 # fails) and a summary, and ends with !Failed, exit code 1, if anything failed.
@@ -25,7 +27,8 @@
 #   --checker      the programs are checker cases: run axcheck (the checker written in AXIOM) on each
 #                  instead of compiling it, and judge what it prints ("#> " lines, without the leading
 #                  "path: ") and its exit code ("#exit 1" for a program it must refuse)
-#   --axcheck=PATH the axcheck executable (default ROOT/tools/test/build/axcheck)
+#   --axcheck=PATH the axcheck executable, the checker of every program (default
+#                  ROOT/tools/test/build/axcheck)
 # On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
 #
 # Written for the subset axs compiles: text is handled as bytes (Seq[N]).
@@ -53,7 +56,7 @@ alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
 indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
 
 # ============================================================== options
-Cfg = {root:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text}
+Cfg = {root:Text, absroot:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text, cwd:Text}
 opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
 optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
 isopt(a:Text) = startsw(tb(a), tb("--"))
@@ -78,15 +81,36 @@ expandpath(p:Text) : Seq[Text] =
   isdir(q) ? true -> found(32, q) | false -> [p]
 
 # ============================================================== one test program
-# What the program's comment lines ask for: its input, its expected output and exit code.
-Want = {input:Seq[N], out:Seq[N], hasout:B, exit:I}
+# What the program's comment lines ask for: its input, its expected output and exit code, its
+# arguments, the files its folder must or must not hold afterwards, and where axs must refuse it.
+Kept = {name:Seq[N], bytes:Seq[N]}
+Want = {input:Seq[N], out:Seq[N], hasout:B, exit:I, wexit:I, args:Seq[Text], absent:Seq[Seq[N]], kept:Seq[Kept],
+        refused:Seq[Seq[N]], nrefused:Seq[Seq[N]], wrefused:Seq[Seq[N]], fresh:B, with:Seq[Seq[N]]}
+# The bytes after the first space of l (the name in "#kept NAME 1,2,3" is before it).
+spacepos(l:Seq[N]) = [i | i <- 0..len(l) - 1, l[i] == 32]
+keptof(l:Seq[N]) : Kept =
+  sp = spacepos(l);
+  len(sp) < 1 ? true -> {name: l, bytes: []} | false ->
+  (  name = slice(l, 0, sp[0]);
+  rest = after(l, sp[0] + 1);
+  cs = [i | i <- 0..len(rest) - 1, rest[i] == 44];
+  starts = [0] ++ [c + 1 | c <- cs];
+  ends = cs ++ [len(rest)];
+  {name: name, bytes: [digitsval(slice(rest, starts[k], ends[k])) | k <- 0..len(ends) - 1, starts[k] < ends[k]]})
+numof(ls:Seq[Seq[N]], key:Text) : I =
+  ex = [after(l, len(tb(key))) | l <- ls, startsw(l, tb(key))];
+  len(ex) < 1 ? true -> 0 - 1 | false -> (alldigits(trimend(ex[0])) ? true -> digitsval(trimend(ex[0])) | false -> 0 - 2)
+tails(ls:Seq[Seq[N]], key:Text) : Seq[Seq[N]] = [trimend(after(l, len(tb(key)))) | l <- ls, startsw(l, tb(key))]
 wantof(src:Seq[N]) : Want =
   ls = lines(src);
   ins = [x | l <- ls, startsw(l, tb("#<")), x <- after(l, 3) ++ [10]];
   outs = [l | l <- ls, startsw(l, tb("#>"))];
-  ex = [after(l, 6) | l <- ls, startsw(l, tb("#exit "))];
+  ex = numof(ls, "#exit ");
   {input: ins, out: [x | l <- outs, x <- after(l, 3) ++ [10]], hasout: len(outs) > 0,
-   exit: (len(ex) < 1 ? true -> 0 | false -> (alldigits(trimend(ex[0])) ? true -> digitsval(trimend(ex[0])) | false -> 0 - 1))}
+   exit: (ex == 0 - 1 ? true -> 0 | false -> ex), wexit: numof(ls, "#wasm-exit "),
+   args: [txt(a) | a <- tails(ls, "#arg ")], absent: tails(ls, "#absent "), kept: [keptof(k) | k <- tails(ls, "#kept ")],
+   refused: tails(ls, "#refused "), nrefused: tails(ls, "#native-refused "), wrefused: tails(ls, "#wasm-refused "),
+   fresh: len([l | l <- ls, trimend(l) == tb("#fresh")]) > 0, with: tails(ls, "#with ")}
 # A result: passed or not, the number of PASS / FAIL lines the program printed, and what to show.
 Res = {ok:B, checks:N, failed:N, show:Seq[N]}
 fail(why:Text, detail:Seq[N]) : Res = {ok: false, checks: 0, failed: 0, show: tb("  " ++ why) ++ [10] ++ indent(trimend(detail))}
@@ -102,32 +126,66 @@ meaning(e:I) : Text =
   e == 1 ? true -> " (an AXIOM failure reached main)" | false ->
   (e == 3 ? true -> " (beyond this native realization: 63-bit integers, stack or memory)" | false ->
   (e == 124 ? true -> " (time limit)" | false -> (e == 127 ? true -> " (could not start)" | false -> (e < 0 ? true -> " (signal)" | false -> ""))))
+# The exit code wanted on this target: "#wasm-exit N" replaces "#exit N" for WebAssembly.
+wantexit(cfg:Cfg, w:Want) : I = cfg.wasm and w.wexit >= 0 ? true -> w.wexit | false -> w.exit
+# Exit 3 (beyond this realization) stops early: what was printed until then must start the expected output.
 judge(cfg:Cfg, w:Want, r:P) : Res =
   checks = counted(r.out, "PASS ") + counted(r.out, "FAIL ");
   failed = counted(r.out, "FAIL ");
-  outok = not w.hasout or r.out == w.out;
-  r.exit == w.exit and outok ? true -> {ok: true, checks: checks, failed: failed, show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
+  e = wantexit(cfg, w);
+  outok = not w.hasout or r.out == w.out or (e == 3 and r.exit == 3 and startsw(w.out, r.out));
+  r.exit == e and outok ? true -> {ok: true, checks: checks, failed: failed, show: (cfg.verbose ? true -> indent(r.out ++ r.err) | false -> [])} | false ->
   {ok: false, checks: checks, failed: failed,
-   show: (r.exit != w.exit ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, w.exit) ++ "\n") | false -> []) ++
+   show: (r.exit != e ? true -> tb("  exit " ++ enc(Dec, r.exit) ++ meaning(r.exit) ++ ", expected " ++ enc(Dec, e) ++ "\n") | false -> []) ++
          (outok ? true -> [] | false -> tb("  output differs, ") ++ firstdiff(r.out, w.out) ++ [10]) ++ indent(r.out ++ r.err)}
 pathopts(cfg:Cfg) = ["--path=" ++ p | p <- cfg.paths]
+# axcheck also gets the current folder, so a root given twice (absolute and relative) counts once.
+checkopts(cfg:Cfg) = pathopts(cfg) ++ (len(cfg.cwd) > 0 ? true -> ["--cwd=" ++ cfg.cwd] | false -> ([] : Seq[Text]))
 # A checker case: axcheck's lines, each without the leading "src: ", judged like a program's output.
 unprefix(l:Seq[N], p:Seq[N]) : Seq[N] = startsw(l, p) ? true -> after(l, len(p)) | false -> l
 checkone(cfg:Cfg, w:Want, src:Text) : Res =
   r = sh(arm(cfg, [cfg.axcheck] ++ pathopts(cfg) ++ [src]), "");
   judge(cfg, w, {exit: r.exit, out: [x | l <- lines(r.out), x <- unprefix(l, tb(src ++ ": ")) ++ [10]], err: r.err})
+# Where axs must refuse the program on this target, with a message holding one of these texts.
+refusals(cfg:Cfg, w:Want) : Seq[Seq[N]] = w.refused ++ (cfg.wasm ? true -> w.wrefused | false -> w.nrefused)
+holds(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and len([i | i <- 0..len(bs) - len(p), slice(bs, i, i + len(p)) == p]) > 0
+exists(p:Text) = sh(["test", "-e", p], "").exit == 0
+# The files the program's folder must not hold, or must hold with exactly these bytes, after it ran.
+filesbad(dir:Text, w:Want) : Seq[N] =
+  gone = [x | a <- w.absent, exists(dir ++ "/" ++ txt(a)), x <- tb("  left behind: ") ++ a ++ [10]];
+  kept = [x | k <- w.kept, not exists(dir ++ "/" ++ txt(k.name)) or [(b as N) | b <- @Bytes[dir ++ "/" ++ txt(k.name)]] != k.bytes,
+              x <- tb("  not kept as expected: ") ++ k.name ++ [10]];
+  gone ++ kept
+withfiles(r:Res, bad:Seq[N]) : Res = len(bad) < 1 ? true -> r | false -> {ok: false, checks: r.checks, failed: r.failed, show: bad ++ r.show}
+# With "#fresh" the program runs in a folder of its own, made empty for it; otherwise in the current folder.
+runit(cfg:Cfg, w:Want, exe:Text, fdir:Text) : Res =
+  x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
+  m = (w.fresh ? true -> sh(["mkdir", fdir], "").exit | false -> 0);
+  dir = (w.fresh ? true -> fdir | false -> ".");
+  x != 0 or m != 0 ? true -> fail("could not mark it executable or make its folder", []) | false ->
+  (r = sh(["-C", dir, "timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", cfg.absroot ++ "/web/wasm/run.mjs", exe] | false -> arm(cfg, [exe])) ++ w.args, txt(w.input));
+   withfiles(judge(cfg, w, r), filesbad(dir, w)))
+# With "#with PATH" lines (PATH from the repository root) the program compiled is the test program
+# followed by those files: for definitions that are not a module (no exports), such as the physics kernels.
+combined(cfg:Cfg, w:Want, src:Text, out:Text) : Text =
+  len(w.with) < 1 ? true -> src | false ->
+  (>File[out] txt(tb(@File[src]) ++ [x | p <- w.with, x <- [10] ++ tb(@File[cfg.root ++ "/" ++ txt(p)])]);
+   out)
 runone(cfg:Cfg, k:N, src:Text) : Res =
   w = wantof(tb(@File[src]));
   cfg.checker ? true -> checkone(cfg, w, src) | false ->
   (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
-  c = sh(["python3", rp(cfg, "compiler/axc.py"), src, "-o", base ++ ".axiom"] ++ pathopts(cfg), "");
+  hints = base ++ ".hints";
+  prog = combined(cfg, w, src, base ++ ".axc");
+  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ ["--hints=" ++ hints, prog]), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
-  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
-   a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false ->
-   (x = (cfg.wasm ? true -> 0 | false -> sh(["chmod", "+x", exe], "").exit);
-    r = sh(["timeout", enc(Dec, cfg.secs)] ++ (cfg.wasm ? true -> ["node", rp(cfg, "web/wasm/run.mjs"), exe] | false -> arm(cfg, [exe])), txt(w.input));
-    x != 0 ? true -> fail("could not mark it executable", []) | false -> judge(cfg, w, r))))
+  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ "--hints=" ++ hints ++ "\n" ++ prog ++ "\n" ++ exe ++ "\n");
+   rs = refusals(cfg, w);
+   len(rs) > 0 ? true ->
+     (a.exit != 0 and len([p | p <- rs, holds(a.out ++ a.err, p)]) > 0 ? true -> {ok: true, checks: 0, failed: 0, show: []}
+      | false -> fail("axs must refuse it, with: " ++ txt(rs[0]), a.out ++ a.err)) | false ->
+   (a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false -> runit(cfg, w, exe, base ++ ".d"))))
 
 # ============================================================== main
 Tally = {files:N, failed:N, checks:N}
@@ -143,14 +201,17 @@ main =
   uname = sh(["uname", "-m"], "");
   mk = sh(["mktemp", "-d"], "");
   need mk.exit == 0 !Io;
+  here = sh(["pwd"], "");
   secs = optone(args, "--timeout=", "60");
   need alldigits(tb(secs)) !Usage;
-  cfg = {root: root, axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
+  hd = (here.exit == 0 ? true -> txt(trimend(here.out)) | false -> ".");
+  cfg = {root: root, absroot: (startsw(tb(root), [47]) ? true -> root | false -> hd ++ "/" ++ root), axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
          paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
          qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
          files: [f | a <- args, not isopt(a), f <- expandpath(a)], checker: len([a | a <- args, a == "--checker"]) > 0,
-         axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck")};
+         axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck"),
+         cwd: (here.exit == 0 ? true -> txt(trimend(here.out)) | false -> "")};
   >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] [--checker] [--axcheck=PATH] PATH...\n");
   need len(cfg.files) > 0 !Usage;
   s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));

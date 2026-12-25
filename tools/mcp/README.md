@@ -34,7 +34,7 @@ shared checker checks the server, and `axs1` compiles it. The same steps are in
 
 | Tool | What it does |
 |---|---|
-| `axiom_check` | the shared checker (`compiler/axc.py`): ok, or errors with line:column, plus a hint for the usual fix |
+| `axiom_check` | the shared checker (axcheck, written in AXIOM: `core/native/self/axcheck.axc`): ok, or errors with line:column, plus a hint for the usual fix |
 | `axiom_run` | check, compile to native ARM64 code (or WebAssembly with `target: "wasm"`), run under bounds; stdout, stderr, exit code, `kind` and meaning, which compiler built it |
 | `axiom_test` | run test programs (`axiom.test`, or `#>`/`#<`/`#exit` lines) with the AXIOM test runner `tools/test/axiom_test.axc`; per program `ok`, `kind`, checks and every failed check with got/expected |
 | `axiom_context` | what can be written at a line:column (`axc.py --at`): names, domains, facts, callables, unproven checks |
@@ -99,9 +99,11 @@ Run the server only for programs you are willing to run on that machine.
 
 ## What is still not AXIOM
 
-The server is AXIOM. The tools it starts are not all AXIOM yet. The checker is `compiler/axc.py`
-until self-hosting stage 4, and `bytecode_native.py` is the first native compiler. When `axs`
-contains the checker, the server calls `axs` alone. Starting the tools now goes through
+The server is AXIOM. The tools it starts are not all AXIOM yet. The checker is axcheck, written in
+AXIOM. `bytecode_native.py` is still the first native compiler, and it reads the engine bytecode that
+`compiler/axc.py` writes; `axiom_context`, `axiom_modules` and `axiom_interface` still start
+`compiler/axc.py` (`--at`, `--modules`, `--interface`). These go with the native code generator and
+the module tools (docs/NO_PYTHON.md). Starting the tools now goes through
 `run_process`, so nothing in the server has to change except the command it starts.
 
 ## Protocol

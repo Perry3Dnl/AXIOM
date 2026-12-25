@@ -1,0 +1,146 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 639 in AXIOM.
+# Two references, both different from the solver:
+# - brute force: rad(i) by trial division for every i <= n, then sum of rad(i)^k mod M (n <= 10^4);
+# - a second method that shares only f_k = id^k * h_k with the solver: powerful numbers listed as
+#   a^2 * b^3 with b squarefree (one form each), h_k(a^2 b^3) = phi_k(a) * phi_k(b / gcd(a, b)) with
+#   phi_k(n) = product over primes p | n of (p^k - p^2k) (primes by trial division), and
+#   G_k(x) = 1^k + ... + x^k by Lagrange interpolation through k + 2 points, mod M with Fermat inverses.
+
+# ----- solver (kept from solver.axc) -----
+E639Pw = {e:N, b:N, v:N}
+E639Node = {m:N, t:N, par:N, pi:N}
+E639Bs = {lo:N, hi:N}
+E639G = {g:Seq[N], pw:N}
+E639K = {pk:Seq[N], ik:Seq[N], out:Seq[N]}
+e639M() = 1000000007
+e639pow(b:N, e:N) =
+  s = until(s -> s.e == 0,
+            s -> {e:s.e // 2, b:(s.b * s.b) % e639M(),
+                  v:(even(s.e) ? true -> s.v | false -> (s.v * s.b) % e639M())},
+            {e:e, b:b % e639M(), v:1} : E639Pw, 64);
+  s.v
+e639isqrt(n:N) =
+  r = until(x -> x * x <= n, x -> (x + n // x) // 2, n, 128);
+  r
+e639primes(lim:N) =
+  r = e639isqrt(lim);
+  small = [p | p <- 2..r, len([d | d <- 2..p-1, d * d <= p, p % d == 0]) == 0];
+  tags = sort(v -> v, [2 * n | n <- 2..lim] ++ [2 * (p * q) + 1 | p <- small, q <- p..lim // p]);
+  [t // 2 | i <- 0..len(tags)-1, t <- [tags[i]], even(t),
+            i + 1 == len(tags) or not (tags[(i + 1) as N] == t + 1)]
+e639hi(ps:Seq[N], lo:N, q:N) =
+  s = until(s -> s.lo >= s.hi,
+            s -> (mid = (s.lo + s.hi + 1) // 2;
+                  ps[mid] * ps[mid] <= q ? true -> {lo:mid, hi:s.hi} | false -> {lo:s.lo, hi:(mid - 1) as N}),
+            {lo:lo, hi:(len(ps) - 1) as N} : E639Bs, 64);
+  s.lo
+e639pows(p:N, lim:N) =
+  until(s -> s[(len(s) - 1) as N] * p > lim, s -> s ++ [s[(len(s) - 1) as N] * p], [p * p], 64)
+e639layer(n:N, ps:Seq[N], ns:Seq[E639Node], base:N) =
+  [{m:a.m * pe, t:u + 1, par:base + i, pi:u} : E639Node
+     | i <- 0..len(ns)-1, a <- [ns[i]], a.t < len(ps), a.m * ps[a.t] * ps[a.t] <= n,
+       v <- a.t..e639hi(ps, a.t, n // a.m), u <- [v as N], pe <- e639pows(ps[u], n // a.m)]
+e639powerful(n:N, ps:Seq[N]) =
+  root = [{m:1, t:0, par:0, pi:0} : E639Node];
+  ls = until(s -> len(s[(len(s) - 1) as N]) == 0,
+             s -> (prev = s[(len(s) - 1) as N];
+                   base = sum([len(l) | l <- s]) - len(prev);
+                   s ++ [e639layer(n, ps, prev, base as N)]),
+             [root], 64);
+  ls
+e639gvec(x:N, kmax:N, cs:Seq[Seq[N]], inv:Seq[N]) =
+  M = e639M();
+  x1 = (x + 1) % M;
+  r = fold({g:[x % M], pw:x1} : E639G, 1..kmax,
+           (s, k) -> (pw = (s.pw * x1) % M;
+                      c = sum([(cs[(k + 1) as N][j] * s.g[j]) % M | j <- 0..k-1]);
+                      {g:s.g ++ [(((pw - 1 - c) % M) * inv[(k + 1) as N]) % M], pw:pw}));
+  [r.g[k] | k <- 1..kmax]
+e639S(n:N, kmax:N) =
+  need n >= 1 and kmax >= 1 !Bound;
+  M = e639M();
+  ps = e639primes(e639isqrt(n));
+  ls = e639powerful(n, ps);
+  nodes = [a | l <- ls, a <- l];
+  bounds = scan(0, ls, (c, l) -> c + len(l));
+  par = [a.par | a <- nodes];
+  pi = [a.pi | a <- nodes];
+  xs = [n // a.m | a <- nodes];
+  # G_k(x) for x <= x0 from a per-k prefix table; larger x (few m) from e639gvec, once for all k.
+  x0 = n < 100000 ? true -> n | false -> 100000;
+  big = [x | x <- xs, x > x0];
+  rank = scan(0, xs, (c, x) -> x > x0 ? true -> c + 1 | false -> c);
+  gi = [xs[i] > x0 ? true -> x0 + 1 + rank[i] | false -> xs[i] | i <- 0..len(xs)-1];
+  cs = [[c % M | c <- scan(1, 1..r, (c, j) -> (c * (r - j + 1) // j) as N)] | r <- 0..kmax+1];
+  inv = [0] ++ [e639pow(j, (M - 2) as N) | j <- 1..kmax+1];
+  gv = [e639gvec(x, kmax, cs, inv) | x <- big];
+  gb = [[v[k] | v <- gv] | k <- 0..kmax-1];
+  r = fold({pk:[1 | p <- ps], ik:[1 | i <- 0..x0], out:[]} : E639K, 1..kmax,
+    (s, k) -> (
+      pk = [(s.pk[u] * ps[u]) % M | u <- 0..len(ps)-1];
+      vk = [(a - (a * a) % M) % M | a <- pk];
+      ik = [(s.ik[i] * i) % M | i <- 0..x0];
+      tk = scan(0, [ik[i] | i <- 1..x0], (t, a) -> (t + a) % M) ++ gb[(k - 1) as N];
+      h = fold([1], 1..len(ls)-1,
+               (h, j) -> h ++ [(h[par[i]] * vk[pi[i]]) % M | v <- bounds[j as N]..bounds[(j + 1) as N]-1, i <- [v as N]]);
+      sk = sum([(h[i] * tk[gi[i]]) % M | i <- 0..len(h)-1]) % M;
+      {pk:pk, ik:ik, out:s.out ++ [sk]}));
+  r.out
+
+# ----- references -----
+o639M() : N = 1000000007
+orad(n:N) : N =
+  s = until(s -> s.p * s.p > s.r, s -> s.r % s.p == 0 ? true -> {r: s.r // s.p, p: s.p, f: (s.f % s.p == 0 ? true -> s.f | false -> s.f * s.p)}
+                                                       | false -> {r: s.r, p: s.p + 1, f: s.f},
+            {r: n, p: 2, f: 1}, 1000000);
+  s.r > 1 and s.f % s.r != 0 ? true -> s.f * s.r | false -> s.f
+obrute(n:N, kmax:N) : Seq[N] = (rs = [orad(i) | i <- 1..n]; [sum([powmod(r, k, o639M()) | r <- rs]) % o639M() | k <- 1..kmax])
+olast(xs:Seq[N]) : N = (k = len(xs); k >= 1 ? true -> xs[k - 1] | false -> 0)
+odistinct(n:N) : Seq[N] =
+  s = until(s -> s.p * s.p > s.r, s -> s.r % s.p == 0 ? true -> {r: s.r // s.p, p: s.p, ps: (olast(s.ps) == s.p ? true -> s.ps | false -> s.ps ++ [s.p])}
+                                                       | false -> {r: s.r, p: s.p + 1, ps: s.ps},
+            {r: n, p: 2, ps: ([] : Seq[N])}, 1000000);
+  s.r > 1 and olast(s.ps) != s.r ? true -> s.ps ++ [s.r] | false -> s.ps
+osqfree(b:N) : B = len([q | q <- 2..b, q * q <= b, b % (q * q) == 0]) == 0
+ogcd(a:N, b:N) : N = b == 0 ? true -> a | false -> ogcd(b, a % b)
+ophi(ps:Seq[N], k:N) : N = fold(1, ps, (v, p) -> (pk = powmod(p, k, o639M()); v * ((pk + o639M() - pk * pk % o639M()) % o639M()) % o639M()))
+oinv(v:N) : N = powmod(v, 1000000005, o639M())
+# G_k(x) mod M: direct for x <= k + 1, else Lagrange through 0..d, d = k + 1.
+olag(k:N, x:N) : N =
+  M = o639M(); d = k + 1;
+  ys = scan(0, 1..d, (s, i) -> (s + powmod(i, k, M)) % M);
+  x <= d ? true -> ys[x] | false ->
+  (pre = scan(1, 0..d, (p, i) -> p * ((x - i) % M) % M);
+   suf = [fold(1, j + 1..d, (p, i) -> p * ((x - i) % M) % M) | j <- 0..d];
+   fs = scan(1, 1..d, (f, i) -> f * i % M);
+   sum([(t = ys[j] * pre[j] % M * suf[j] % M * oinv(fs[j] * fs[(d - j) as N] % M) % M;
+         even((d - j) as N) ? true -> t | false -> (M - t) % M) | j <- 0..d]) % M)
+odirect(k:N, x:N) : N = sum([powmod(i, k, o639M()) | i <- 1..x]) % o639M()
+osolve(n:N, kmax:N) : Seq[N] =
+  M = o639M(); amax = isqrt(n);
+  dp = [odistinct(a) | a <- 0..amax];
+  bs = [b | b <- 1..amax, b * b * b <= n, osqfree(b)];
+  prs = [{a: a, b: b // ogcd(a, b), x: n // (a * a * b * b * b)} | b <- bs, a <- 1..isqrt(n // (b * b * b))];
+  [(ph = [ophi(ps, k) | ps <- dp]; sum([ph[q.a] * ph[q.b] % M * olag(k, q.x) % M | q <- prs]) % M) | k <- 1..kmax]
+
+pick(xs:Seq[N], i:N) : N = i < len(xs) ? true -> xs[i] | false -> 0
+bcases() : Seq[N] = [1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 16, 24, 25, 27, 32, 36, 49, 64, 72, 100, 128, 1000, 1024, 4096, 7919, 10000]
+bfrom(rs:Seq[N], n:N, kmax:N) : Seq[N] = [sum([powmod(r, k, o639M()) | r <- slice(rs, 0, n)]) % o639M() | k <- 1..kmax]
+ocases() : Seq[N] = [100001, 100002, 199999, 1000000, 123456789, 100000000]
+
+main =
+  rs = [orad(i) | i <- 1..10000];
+  vt.report("Euler 639", [
+    vt.eq_ints("references: S_1(10), S_2(100), S_1(10^4) from the statement",
+               [pick(obrute(10, 1), 0), pick(obrute(100, 2), 1), pick(bfrom(rs, 10000, 1), 0)], [41, 208090, 35252550]),
+    vt.is_true("Lagrange G_k(x) = direct sum, k 1..8, x 0..60 and 997",
+               len([k | k <- 1..8, x <- [x as N | x <- 0..60] ++ [997], olag(k, x) != odirect(k, x)]) == 0),
+    vt.is_true("second reference = brute force, n in 26 values up to 10^4, k 1..4",
+               len([n | n <- bcases(), osolve(n, 4) != bfrom(rs, n, 4)]) == 0),
+    vt.is_true("e639S = brute force, n in 26 values up to 10^4 and 12 more, k 1..6",
+               len([n | n <- bcases() ++ [37, 211, 999, 2310, 3333, 4999, 5040, 6561, 8191, 9240, 9973, 9999], e639S(n, 6) != bfrom(rs, n, 6)]) == 0),
+    vt.is_true("e639S = second reference across the 10^5 table bound and up to 10^8",
+               len([n | n <- ocases(), e639S(n, 3) != osolve(n, 3)]) == 0),
+    vt.eq_ints("statement: sum of S_k(10^8), k 1..3, mod M (solver, reference)",
+               [sum(e639S(100000000, 3)) % o639M(), sum(osolve(100000000, 3)) % o639M()], [338787512, 338787512])])

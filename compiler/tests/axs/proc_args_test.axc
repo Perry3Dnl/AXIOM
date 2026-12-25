@@ -1,0 +1,8 @@
+# program_args gives the program its arguments.
+#arg one
+#arg two words
+#arg é
+#> 3[one][two words][é]
+#wasm-refused Linux executables only
+main =
+  a = program_args(); >Out enc(Dec, len(a)) ++ fold("", a, (s, x) -> s ++ "[" ++ x ++ "]") ++ "\n"

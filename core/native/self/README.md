@@ -63,18 +63,21 @@ stage 4. The test framework (`axiom.test`, `tools/test`, [TESTING.md](../../../d
 **Stage 3: the fixed point.** Reached. The engine runs axs on its own source once and writes `axs1`,
 a native executable. `axs1` compiles `axs.axc` into `axs2`; `axs2` compiles it into `axs3`. All three
 are the same bytes, and the native axs writes the same executable as the engine-run axs for every test
-program (test_axs.py checks both). From here compiling AXIOM (the part axs covers) needs no Python and
+program (the Python harness checked both until 12-24; seed/build.sh checks the fixed point). From here compiling AXIOM (the part axs covers) needs no Python and
 no C: the engine is only needed to build the first `axs1`, or to check that anyone rebuilding from the
 source gets the same bytes. Under qemu on x86-64, axs1 compiles its own 1,040 lines in about 2 seconds.
 
-**Stage 4: the checker in AXIOM.** In progress: `axcheck.axc` (slice 4a: lexer, parser to a tree,
-header lines, with axc.py's messages; plan and progress in [NO_PYTHON.md](../../../docs/NO_PYTHON.md)). The rest: domains, failures and effects, linear facts (Fourier–Motzkin),
-recursion measures, match coverage, modules with pinned full names. Until then axc.py stays the gate
-in front of axs: a program goes to axs only after axc.py accepts it, and axs adds run-time checks
-where it does not prove something itself (N and U8 parameters, `as`, declared results). Parity test
-(tools/parity, written in AXIOM):
-axs accepts and refuses the same programs as axc.py on the conformance suite and the test corpus,
-with the same messages. Then axc.py is retired.
+**Stage 4: the checker in AXIOM.** Done as `axcheck.axc` (slices 4a to 4g: parsing, domains, linear
+facts (Fourier–Motzkin), failures and effects, recursion measures, match coverage, modules with
+pinned full names, screen observations, app calls; plan and progress in
+[NO_PYTHON.md](../../../docs/NO_PYTHON.md)). It is the gate in front of axs: `compile-checked.sh`,
+the test runner, the tool server and the build scripts send a program to axs only after axcheck
+accepts it, and axs adds run-time checks where it does not prove something itself (N and U8
+parameters, `as`, declared results). What it does not judge yet (artifact declarations) it refuses.
+Parity (tools/parity, written in AXIOM) keeps comparing it with axc.py on every program in the
+repository: same verdicts, same messages. The first `axs1` comes from the checked-in seed
+(`seed/build.sh`, stage 2 of NO_PYTHON.md, done 12-24); axc.py still writes engine bytecode for the
+Python native path (group A2).
 
 **Stage 5: proofs and speed.** The facts of axfacts.py (intervals, loop summaries, liveness,
 ownership) in AXIOM, register allocation instead of the value stack, check removal only where a proof
@@ -102,14 +105,13 @@ refused for ARM64 executables (those apps go through the Android backend). See `
 ## Running axs
 
 ```
-make -C axiom_adapter axiom-host
-python3 compiler/axc.py core/native/self/axs.axc -o axs.axiom      # the checker (stage 4 retires it)
-printf 'core/native/self/axs.axc\naxs1\n' | axiom_adapter/axiom-host axs.axiom
-chmod +x axs1
+sh core/native/self/seed/build.sh axs1                              # from the seed, checked by the fixed point
+printf 'core/native/self/axcheck.axc\naxcheck\n' | ./axs1 && chmod +x axcheck   # the checker
+./axcheck prog.axc                                                  # accepted: exit 0
 printf 'prog.axc\nprog\n' | ./axs1 && chmod +x prog && ./prog       # or: qemu-aarch64 ./axs1 / ./prog
 printf 'prog.axc\nprog.wasm\n' | ./axs1 && node web/wasm/run.mjs prog.wasm   # WebAssembly
 printf -- '--path=more/modules\nprog.axc\nprog\n' | ./axs1   # an extra module root
-python3 core/native/self/test_axs.py     # fixed point + every program against the interpreter (qemu on x86-64)
+sh tools/test/build.sh && tools/test/build/axiom-test compiler/tests/axs compiler/tests/axs-native   # the axs tests (qemu on x86-64)
 ```
 
 Exit codes of the executables: 0 success; 1 an AXIOM failure (need, !Div0, !Oob, !Range, !Parse,
@@ -141,3 +143,18 @@ failure in the middle never prints half a line.
 
 Stage 0 to 3 keep the code generator simple on purpose (stack machine, one instruction kind at a time).
 It is correct first; the register allocator and proofs of stage 5 make it fast.
+
+### ARM64 singleton-append regression
+
+The ARM64 emitter transfers the accumulator slot's reference only for the contiguous
+`LOAD s; LOAD i; SEQNEW 1; CAT; STORE s` window with `i != s`. The shared instruction
+list and the WebAssembly emitter are unchanged.
+
+To compare builds, check and compile `compiler/tests/axiom/accumulator_append_test.axc`
+and `accumulator_alias_test.axc` from that same directory with both the baseline and
+candidate `axs` (use `compile-checked.sh`, with a qemu wrapper for `axs` on x86-64).
+Run the executables and compare their output with the `#>` lines. Use `readelf -lW`
+to compare the file sizes of the executable `LOAD` segments, not the ELF file sizes:
+subtract the 512-byte code offset and divide by four to count instruction words.
+The append case loses three words (a four-word retain becomes a one-word slot clear).
+The near miss reads `s` again to compute `len(s)` and must remain byte-identical.

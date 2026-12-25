@@ -12,9 +12,11 @@ sp_round(x:I,d:I) : I !Range !Div0 =
   x<0 ? true -> 0-ans | false -> ans
 # Exact nearest integer to a*b/d, ties away from zero. The result is
 # rounded by contract; the quotient/remainder calculation itself is exact.
+# A zero divisor fails with !Div0; a negative divisor fails with !Range.
 # Process the shorter factor in binary without constructing a*b.
 # All remainder updates use subtraction comparisons to avoid 2*d.
 export rounded_product_quotient(a:I,b:I,d:I) : I !Range !Div0 =
+  need d!=0 !Div0;
   need d>0 !Range;
   aa=sp_abs(a); bb=sp_abs(b);
   aa==0 or bb==0 ? true -> 0 | false -> (

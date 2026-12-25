@@ -5,7 +5,7 @@ Owner-approved identity (2026-12-08): EXONOMS is the project name; EAM is EXONOM
 Owner-adopted, effective 2026-12-08. Applies to every directory, agent, model,
 compiler, backend, library, application and test. Read this before development.
 
-0. **EXONOMS-only implementation (owner decision, 2026-12-16):** write all new implementation, compiler, core, platform, application, test, generator and benchmark-driver code in EXONOMS (`.axc`). Do not introduce new Python or any other implementation language, including inline CI code, temporary fallback implementations or generated substitutes. Existing foreign-language code is migration debt; migrate complete functions and callers, verify parity, then remove it. Missing capabilities must be implemented in EXONOMS or reported as blockers. Any new unavoidable foreign-language implementation requires explicit owner approval. Declarative configuration, documentation, minimal build orchestration and independent comparison programs are not alternative implementations.
+0. **EXONOMS only: a hard rule (owner, 2026-12-16; made hard 2026-12-24).** Every agent and model (Claude, GPT, company workers, anyone) writes code only in EXONOMS (`.axc`). Do not add or grow code in any other language: no Python, C, JavaScript, shell, Java or other files, no inline Python in CI or scripts, no `python`/`pip` calls, no "temporary" stopgaps, generated substitutes or test helpers. The only exception is code that a compiler, build or platform truly cannot do without; each such file is listed by path, with its reason, in `tools/lang/allowed.txt`, and adding a line there needs the owner's explicit approval in that pull request. Existing foreign-language code is migration debt: it may only shrink or be deleted, after its function is done in EXONOMS and verified. If something cannot be written in EXONOMS yet, report it as a blocker instead of writing it in another language. The check `tools/lang/langcheck.axc` (workflow "EXONOMS only") refuses every pull request that breaks this rule; never bypass, weaken or skip it. Documentation and declarative configuration (Markdown, JSON, YAML settings) are not code; independent comparison programs of a benchmark are listed in `tools/lang/allowed.txt`.
 1. Follow [the uniform function contract](docs/FUNCTION_CONTRACTS.md). It is
    normative for new work and migration of existing definitions. Backend-specific
    syntax or reduced checking must not create another version of AXIOM semantics.
@@ -15,7 +15,7 @@ compiler, backend, library, application and test. Read this before development.
 3. Use the existing shared checker before native lowering. Unsupported native
    realizations are rejected explicitly; never skip validation to make a build pass.
 4. Registry capability contracts are defined in `registry/registry.json`. Change
-   the source and regenerate tables with `python3 tools/gen_registry.py`; do not
+   the source and regenerate tables with `sh tools/registry/build.sh`; do not
    hand-edit generated files or duplicate contracts in a backend.
 5. Ordinary local functions may infer their domains, failures and effects.
    Exported functions have complete checked signatures. Explicit local contracts
@@ -42,3 +42,10 @@ New official AXIOM framework libraries and themes use `axiom.*` names. Existing 
 ## Public core capability boundary
 
 Follow [external module integration](docs/EXTERNAL_MODULE_INTEGRATION.md). Publish reusable core behavior through ordinary pinned modules with checked public contracts. First-party and third-party integrations use the same interfaces; keep framework-specific adaptation outside core. Extend generic capabilities only where existing methods are insufficient. Preserve native execution, exact semantics, ownership and declared authority. Flutter is an optional ecosystem module, not a platform layer or compiler target. Module privacy alone is not a sandbox for foreign native code.
+
+## Shell editing in worker containers
+
+Worker shells provide GNU `patch` and `git apply`, not `apply_patch`. Make edits with
+`git apply` or `patch -p1` (for example `patch -p1 <<'EOF' ... EOF`), and chain the build with
+`&&` (or check `git diff --quiet`) so a failed edit stops the sequence instead of building
+unchanged sources. Confirm the edit landed with `git diff --stat` before running tests.

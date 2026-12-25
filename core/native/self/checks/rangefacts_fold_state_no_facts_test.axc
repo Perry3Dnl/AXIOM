@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): the state parameter of fold gets no range facts
+#> line 5:30: unreachable arm: the subject cannot fail !Div0 (its failures: ['!Oob', '!Range'])
+#exit 1
+f(xs:Seq[N]) = fold(0 - 1, 0..len(xs) - 1, (s, i) -> s + xs[i] + xs[(s + 1) as N])
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))

@@ -1,0 +1,12 @@
+u => axiom.units#fd6683dbaea8503f
+p => axiom.units_physics#cbf061e4f55779a4
+
+# Absolute temperatures have no multiplicative algebra: multiply must fail
+# !UnsupportedAffine instead of scaling an affine offset.
+main = (
+  c = u.catalog();
+  degC = u.lookup(c, "degC");
+  s = u.lookup(c, "s");
+  q = p.multiply(u.quantity(5, 1, degC), u.quantity(2, 1, s));
+  >Out "unexpected success")
+#exit 1

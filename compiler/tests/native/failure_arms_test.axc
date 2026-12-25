@@ -1,0 +1,26 @@
+t => axiom.test#fffa9012b3381fdb >Out
+# Failure arms (e ? v -> ... | !F -> ... | !_ -> ...) as native ARM64 code: built-in and own failure
+# names, a failure raised deep in calls and recursion, a failure no arm takes raised again to an
+# outer match, catch-all, failures from machine routines (index, division, files) and from the
+# prelude (dec), inside a fold. Not yet on the WebAssembly leg: axs refuses failure arms there.
+chk(x:I) : I !Small !Big = need x >= 0 !Small; need x < 100 !Big; x
+inner(x:I) = chk(x) ? !Small -> 0 - 1 | v -> v
+outer(x:I) = inner(x) ? !Big -> 999 | v -> v
+deep(n:N) : I !Small = n == 0 ? true -> chk(0 - 5) | false -> deep(n - 1) + 1
+sumsafe(xs:Seq[I]) = fold(0, xs, (a, x) -> a + (chk(x) ? !_ -> 0 | v -> v))
+at(xs:Seq[N], i:N) = xs[i] + 1
+dv(a:I, b:I) = a // b
+h(x:N) = need x > 2 !Empty; x * 2
+pick(x:N) = h(x) ? v -> v | !Empty -> 0
+main =
+  t.report("failure arms", [
+    t.eq_ints("own names, raised again outward", [outer(x) | x <- [0 - 3, 5, 500]], [0 - 1, 5, 999]),
+    t.eq_int("through 50 recursive calls", deep(50) ? !Small -> 0 - 7 | v -> v, 0 - 7),
+    t.eq_int("catch-all inside a fold", sumsafe([1, 0 - 2, 300, 4]), 5),
+    t.eq_ints("value and failure in one comprehension", [pick(n) | n <- [1, 5, 2, 9]], [0, 10, 0, 18]),
+    t.eq_int("!Oob from indexing", at([1, 2], 7) ? !Oob -> 100 | v -> v, 100),
+    t.eq_int("!Div0 from division", dv(7, 0) ? !Div0 -> 55 | v -> v, 55),
+    t.eq_int("nested matches", (at([1, 2], 9) ? !Oob -> 2 | v -> v) ? 2 -> 77 | v -> v, 77),
+    t.eq_int("!Parse from dec", dec(Dec, "x1") ? !Parse -> 0 - 9 | v -> v, 0 - 9),
+    t.eq_text("!Io from a missing file", @File["/nonexistent/axiom/file"] ? !Io -> "io" | s -> s, "io"),
+    t.eq_int("a value passes through", at([1, 2], 1) ? !Oob -> 100 | v -> v, 3)])

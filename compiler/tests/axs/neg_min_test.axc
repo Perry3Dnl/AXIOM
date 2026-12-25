@@ -1,0 +1,5 @@
+# Negating the smallest 63-bit integer.
+#> 4611686018427387904
+#wasm-exit 3
+main =
+  >Out enc(Dec, 0 - (-4611686018427387903 - 1)) ++ "\n"

@@ -1,0 +1,122 @@
+# langcheck: refuse code in another language than EXONOMS (AGENTS.md rule 0, owner rule 2026-12-24).
+#
+#   tools/lang/build/langcheck [--base=REF] [--root=DIR]
+#
+# Compares the current commit with REF (default origin/main; the merge base, as `git diff REF...`)
+# and refuses, with exit code 1 (!Foreign), when a change
+#   1. adds a file in another language (by its ending: .py .c .h .js .mjs .rs .go .java .sh, ...),
+#   2. makes such a file longer (more lines added than removed), or
+#   3. adds a line that starts Python or installs a Python package (python, python3, pip),
+# unless the file matches a pattern in tools/lang/allowed.txt (rules 1 and 2 only: no file may add
+# a Python call). Markdown and this folder are not searched for Python calls, since they name them.
+# Deleting foreign code, or making it shorter, is always allowed.
+
+tb(t:Text) = enc(Utf8, t)
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+startsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+endsw(bs:Seq[N], p:Seq[N]) = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+after(bs:Seq[N], n:N) = slice(bs, (n < len(bs) ? true -> n | false -> len(bs)), len(bs))
+opt(av:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- av, startsw(tb(a), tb(key))]
+optone(av:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(av, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
+
+P = {exit:I, out:Seq[N], err:Seq[N]}
+sh(av:Seq[Text], input:Text) : P = (r = run_process("/usr/bin/env", av, input); {exit: r.exit, out: tb(r.out), err: tb(r.err)})
+
+# The lines of bs, without their line ends.
+lines(bs:Seq[N]) : Seq[Seq[N]] =
+  e = [i | i <- 0..len(bs) - 1, bs[i] == 10];
+  st = [0] ++ [i + 1 | i <- e];
+  en = e ++ [len(bs)];
+  [slice(bs, st[k], en[k]) | k <- 0..len(e), st[k] < en[k]]
+# The fields of a line split at tabs or spaces (runs count once).
+fields(l:Seq[N]) : Seq[Seq[N]] =
+  sp = [i | i <- 0..len(l) - 1, l[i] == 9 or l[i] == 32];
+  st = [0] ++ [i + 1 | i <- sp];
+  en = sp ++ [len(l)];
+  [slice(l, st[k], en[k]) | k <- 0..len(sp), st[k] < en[k]]
+digits(bs:Seq[N]) = len(bs) > 0 and len([b | b <- bs, b < 48 or b > 57]) < 1
+val(bs:Seq[N]) : N = fold(0, bs, (a, b) -> a * 10 + (b >= 48 ? true -> (b - 48) as N | false -> 0))
+contains(h:Seq[N], n:Seq[N]) = len(n) <= len(h) and len([k | k <- 0..len(h) - len(n), slice(h, k, k + len(n)) == n]) > 0
+
+# ---------------------------------------------------------- path patterns
+# A pattern item: 0 a byte (b), 1 `*` (any bytes but /), 2 `**` (any bytes).
+It = {k:N, b:N}
+items(p:Seq[N]) : Seq[It] =
+  r = until(s -> s.i >= len(p),
+            s -> (p[s.i] == 42 and s.i + 1 < len(p) and p[s.i + 1] == 42 ?
+                    true -> {i: s.i + (s.i + 2 < len(p) and p[s.i + 2] == 47 ? true -> 3 | false -> 2), out: s.out ++ [{k: 2, b: 0}]}
+                  | false -> (p[s.i] == 42 ? true -> {i: s.i + 1, out: s.out ++ [{k: 1, b: 0}]} | false -> {i: s.i + 1, out: s.out ++ [{k: 0, b: p[s.i]}]})),
+            {i: 0, out: ([] : Seq[It])}, len(p) + 1);
+  r.out
+# The item positions reachable from xs without reading a byte (past stars).
+close(its:Seq[It], xs:Seq[N]) : Seq[N] =
+  r = until(s -> len(s.new) < 1,
+            s -> (nx = [x + 1 | x <- s.new, x < len(its), its[x].k != 0, not inlistn(s.all, x + 1)];
+                  {all: s.all ++ uniqn(nx), new: uniqn(nx)}),
+            {all: xs, new: xs}, len(its) + 2);
+  r.all
+inlistn(xs:Seq[N], x:N) = len([1 | y <- xs, y == x]) > 0
+uniqn(xs:Seq[N]) : Seq[N] = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j] == xs[i]]) < 1]
+step(its:Seq[It], xs:Seq[N], c:N) : Seq[N] =
+  uniqn([y | x <- xs, x < len(its), y <- (its[x].k == 0 ? true -> (its[x].b == c ? true -> [x + 1] | false -> ([] : Seq[N]))
+                                         | false -> (its[x].k == 1 and c == 47 ? true -> ([] : Seq[N]) | false -> [x]))])
+# Does path s match pattern p? (`**/x` also matches x at the top.)
+globm(p:Seq[N], s:Seq[N]) =
+  its = items(p);
+  end = fold(close(its, [0]), s, (xs, c) -> close(its, step(its, xs, c)));
+  inlistn(end, len(its))
+
+# ---------------------------------------------------------- what counts as another language
+foreign(path:Seq[N]) =
+  len([e | e <- [".py", ".pyw", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".rs", ".go", ".java", ".kt", ".kts", ".js", ".mjs", ".cjs",
+                 ".ts", ".tsx", ".jsx", ".cs", ".rb", ".pl", ".php", ".lua", ".swift", ".m", ".mm", ".sh", ".bash", ".zsh", ".ps1",
+                 ".bat", ".cmd", ".s", ".S", ".asm", ".gradle", ".groovy", ".scala", ".dart", ".zig", ".nim", ".r", ".jl"],
+       endsw(path, tb(e))]) > 0
+# A line that starts Python or installs a Python package.
+pycall(l:Seq[N]) =
+  ks = [k | k <- 0..len(l) - 1, k + 6 <= len(l), slice(l, k, k + 6) == tb("python")];
+  len([k | k <- ks, (k == 0 or not word(l[k - 1])) and (k + 6 >= len(l) or not alpha(l[k + 6]) or l[k + 6] == 51)]) > 0 or
+  contains(l, tb("pip install")) or contains(l, tb("pip3 "))
+alpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+word(b:N) = alpha(b) or (b >= 48 and b <= 57)
+searched(path:Seq[N]) = not endsw(path, tb(".md")) and not startsw(path, tb("tools/lang/"))
+
+# ---------------------------------------------------------- the change
+Ch = {path:Seq[N], st:Seq[N], add:N, del:N}
+Ad = {path:Seq[N], line:Seq[N]}
+# The added lines of a unified diff (git diff -U0), each with its file.
+addedlines(bs:Seq[N]) : Seq[Ad] =
+  r = fold({path: ([] : Seq[N]), out: ([] : Seq[Ad])}, lines(bs), (s, l) ->
+        (startsw(l, tb("+++ ")) ? true -> {path: (startsw(l, tb("+++ b/")) ? true -> after(l, 6) | false -> ([] : Seq[N])), out: s.out}
+         | false -> (startsw(l, [43]) and len(s.path) > 0 ? true -> {path: s.path, out: s.out ++ [{path: s.path, line: after(l, 1)}]} | false -> s)));
+  r.out
+Pat = {p:Seq[N]}
+allowedp(pats:Seq[Pat], path:Seq[N]) = len([1 | x <- pats, globm(x.p, path)]) > 0
+
+main =
+  av = program_args();
+  root = optone(av, "--root=", ".");
+  base = optone(av, "--base=", "origin/main");
+  rng = base ++ "...HEAD";
+  ns = sh(["git", "-C", root, "diff", "--no-renames", "--name-status", rng], "");
+  nm = sh(["git", "-C", root, "diff", "--no-renames", "--numstat", rng], "");
+  df = sh(["git", "-C", root, "diff", "--no-renames", "--no-color", "-U0", rng], "");
+  >Out (ns.exit == 0 and nm.exit == 0 and df.exit == 0 ? true -> "" | false -> "langcheck: git diff " ++ rng ++ " failed: " ++ txt(ns.err ++ nm.err ++ df.err) ++ "\n");
+  need ns.exit == 0 and nm.exit == 0 and df.exit == 0 !Git;
+  pats = [{p: f[0]} | l <- lines(tb(@File[root ++ "/tools/lang/allowed.txt"])), f <- [fields(l)], len(f) > 0, not startsw(l, [35])];
+  sts = [{path: f[1], st: f[0]} | l <- lines(ns.out), f <- [fields(l)], len(f) >= 2];
+  chs = [{path: f[2], st: ([] : Seq[N]), add: (digits(f[0]) ? true -> val(f[0]) | false -> 0), del: (digits(f[1]) ? true -> val(f[1]) | false -> 0)}
+         | l <- lines(nm.out), f <- [fields(l)], len(f) >= 3];
+  news = [x.path | x <- sts, x.st == tb("A"), foreign(x.path), not allowedp(pats, x.path)];
+  grows = [c | c <- chs, foreign(c.path), c.add > c.del, not inlistp(news, c.path), not allowedp(pats, c.path)];
+  calls = [a | a <- addedlines(df.out), searched(a.path), pycall(a.line)];
+  msgs = [tb("new code in another language: ") ++ p | p <- news] ++
+         [c.path ++ tb(": grows by ") ++ tb(enc(Dec, c.add - c.del)) ++ tb(" lines (code in another language may only shrink)") | c <- grows] ++
+         [a.path ++ tb(": adds a Python call: ") ++ a.line | a <- calls];
+  >Out (len(msgs) < 1 ? true -> "langcheck: ok, " ++ enc(Dec, len(sts)) ++ " changed files, no new or growing code in another language\n"
+        | false -> txt([b | m <- msgs, b <- tb("langcheck: ") ++ m ++ [10]]) ++
+                   "langcheck: refused (AGENTS.md rule 0): write it in EXONOMS, or ask the owner to list the file in tools/lang/allowed.txt\n");
+  need len(msgs) < 1 !Foreign;
+  >Out ""
+inlistp(xs:Seq[Seq[N]], x:Seq[N]) = len([1 | y <- xs, y == x]) > 0

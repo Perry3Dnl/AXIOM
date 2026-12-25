@@ -1,0 +1,62 @@
+diff --git a/deploy/company/test-pack-buffer.sh b/deploy/company/test-pack-buffer.sh
+new file mode 100755
+index 0000000..7466daa
+--- /dev/null
++++ b/deploy/company/test-pack-buffer.sh
+@@ -0,0 +1,38 @@
++#!/bin/bash
++# S-0038: the worker pack text carries the native buffer recipe (concat, .wasm-only app calls,
++# setup(W,H,WORDS), the 0-word default without setup, S-0040 hosts, chmod +x for axs1 ELF) and
++# the verified probe evidence.
++set -euo pipefail
++script_dir="$(cd "$(dirname "$0")" && pwd)"
++worker="$script_dir/worker.sh"
++block=$(awk '/^  cat >> "\$dir\/in\/task\.md" <<'"'"'TOOLS'"'"'$/{c=1; next} c && /^TOOLS$/{exit} c{print}' "$worker")
++fail=0
++n=0
++check() {
++  n=$((n+1))
++  if ! grep -qF -- "$1" <<<"$block"; then echo "missing: $1"; fail=1; fi
++}
++check '## Ready-built AXIOM tools'
++check 'export magic() = 119734787'
++check 'Concatenate the .axc files into ONE source with a single main last'
++check '--path=compiler/modules'
++check 'native_load/device_* compile only to .wasm'
++check 'A Linux .elf build is refused'
++check 'app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)'
++check 'call setup(W,H,WORDS) on the wasm instance before run'
++check 'With setup omitted the app buffer is 0 words'
++check 'native_load fails (exit 1)'
++check 'axiom-test --wasm and web/wasm/run.mjs do NOT call setup (S-0040)'
++check 'axs1 leaves .elf non-executable (mode 644)'
++check 'chmod +x OUT before qemu-aarch64'
++check 'host-manager 3496f73588f19a266b5a9deabc16b4170008123b'
++check 'AXIOM 39e973d94f6ed49c4a68c189f204c1d7e970d0b2'
++check '.elf with native_load refused exit 1'
++check '.wasm with setup(4,4,16) printed 0 exit 0'
++check 'same .wasm without setup exit 1'
++check 'axiom-test --wasm without setup exit 1'
++check 'plain .elf mode 644, qemu-aarch64 exit 1 before chmod +x (mode 755) and 0 after'
++check 'docs/TESTING.md (C-1009/C-1260)'
++check 'company/host-manager/S-0038-native-buffer-recipe.patch (W-0386/C-1524)'
++if [ "$fail" -ne 0 ]; then echo "pack buffer recipe: FAILED"; exit 1; fi
++echo "pack buffer recipe: $n checks passed"
+diff --git a/deploy/company/worker.sh b/deploy/company/worker.sh
+index b524835..73f612f 100755
+--- a/deploy/company/worker.sh
++++ b/deploy/company/worker.sh
+@@ -573,6 +573,13 @@ OUT
+ ' | /work/tools/bin/axs1, then qemu-aarch64 OUT
+ These are ARM64 programs: call them through /work/tools/bin (or qemu-aarch64), never directly.
+ Common checker refusal: export takes a function. Write export magic() = 119734787, not export MAGIC = 119734787.
++
++## Native app buffers (S-0038): native_load/device_* need WebAssembly and setup(W,H,WORDS)
++- Concatenate the .axc files into ONE source with a single main last (modules compile too: put the module root on an axs1 stdin line before SRC and OUT: printf -- '--path=compiler/modules\nSRC.axc\nOUT.wasm\n' | /work/tools/bin/axs1).
++- native_load/device_* compile only to .wasm. A Linux .elf build is refused: axs1 exits 1 with "app calls (native_*, device_*) are compiled for the WebAssembly target only (.wasm output)".
++- The host must call setup(W,H,WORDS) on the wasm instance before run. With setup omitted the app buffer is 0 words, so native_load fails (exit 1). /work/tools/bin/axiom-test --wasm and web/wasm/run.mjs do NOT call setup (S-0040).
++- axs1 leaves .elf non-executable (mode 644): chmod +x OUT before qemu-aarch64 (qemu-aarch64 exits 1 before chmod, 0 after).
++- Verified 2026-12-23 on host-manager 3496f73588f19a266b5a9deabc16b4170008123b and AXIOM 39e973d94f6ed49c4a68c189f204c1d7e970d0b2: .elf with native_load refused exit 1; .wasm with setup(4,4,16) printed 0 exit 0; same .wasm without setup exit 1; axiom-test --wasm without setup exit 1; plain .elf mode 644, qemu-aarch64 exit 1 before chmod +x (mode 755) and 0 after. Recipe in docs/TESTING.md (C-1009/C-1260), patch company/host-manager/S-0038-native-buffer-recipe.patch (W-0386/C-1524).
+ TOOLS
+ fi
+ 

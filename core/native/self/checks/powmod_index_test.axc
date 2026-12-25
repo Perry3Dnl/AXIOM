@@ -1,0 +1,3 @@
+# checker case: powmod(b, e, 8) is 0..7, so it indexes a table of 8 entries (need len(xs) == 8)
+f(xs:Seq[N], b:N, e:N) = need len(xs) == 8 !Range; xs[powmod(b, e, 8)]
+main = >Out enc(Dec, f([10, 11, 12, 13, 14, 15, 16, 17], 3, 3))

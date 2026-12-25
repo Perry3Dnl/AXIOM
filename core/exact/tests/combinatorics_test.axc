@@ -1,0 +1,64 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+combinatorics => axiom.combinatorics#fb90525afb9e7b97
+# Exact-math checks for the axiom.* modules (EAM), each against an independent reference; run by axiom-test.
+same(xs:Seq[N],ys:Seq[N]) =
+  len(xs)==len(ys) and fold(true,0..len(xs)-1,(ok,i)->ok and xs[i as N]==ys[i as N])
+ok(b:B) : I = b ? true -> 0 | false -> 1
+# Independent reference: Pascal's triangle by additions only.
+pascal(n:N) : Seq[N] =
+  fold([1 as N],1..n,(row,m)->[k==0 or k==m ? true -> 1 | false -> row[(k-1) as N]+row[k as N] | k<-0..m])
+check_binomial() =
+  fold(0 as I,0..40,(f,n)->(
+    want=pascal(n);
+    row=combinatorics.binomial_row(n);
+    g=f+ok(same(row,want));
+    fold(g,0..n+2,(h,k)->h+ok(combinatorics.binomial(n,k)==(k<=n ? true -> want[k as N] | false -> 0)))))
+check_catalan() =
+  # Catalan by the convolution recurrence C(m+1) = sum C(i) C(m-i).
+  cat=fold([1 as N],0..14,(cs,m)->cs++[fold(0 as N,0..m,(s,i)->s+cs[i as N]*cs[(m-i) as N])]);
+  fold(0 as I,0..15,(f,n)->f+ok(combinatorics.catalan(n)==cat[n as N]))
+# Independent reference: Stirling row n by the table recurrence
+# S(m,k) = k S(m-1,k) + S(m-1,k-1).
+stirling_table(n:N) : Seq[N] =
+  fold([1 as N],1..n,(row,m)->[k==0 ? true -> 0 | false -> (k<m ? true -> k*row[k as N] | false -> 0)+row[(k-1) as N] | k<-0..m])
+check_stirling() =
+  # The inclusion-exclusion terms reach k^n; n<=13 keeps them in int64.
+  fold(0 as I,0..13,(f,n)->(
+    row=stirling_table(n);
+    fold(f,0..n+1,(g,k)->g+ok(combinatorics.stirling_second(n,k)==(k<=n ? true -> row[k as N] | false -> 0)))))
+check_bell() =
+  # Bell numbers by B(m+1) = sum_i C(m,i) B(i), binomials from Pascal's triangle.
+  bs=fold([1 as N],0..12,(b,m)->(
+    row=pascal(m);
+    b++[fold(0 as N,0..m,(s,i)->s+row[i as N]*b[i as N])]));
+  fold(0 as I,0..13,(f,n)->f+ok(combinatorics.bell(n)==bs[n as N]))
+check_derangements() =
+  # Derangements by D(n) = (n-1)(D(n-1)+D(n-2)).
+  dd=fold([1 as N,0 as N],2..18,(ds,n)->ds++[(n-1)*(ds[(n-1) as N]+ds[(n-2) as N])]);
+  fold(0 as I,0..18,(f,n)->f+ok(combinatorics.derangements(n)==dd[n as N]))
+check_multinomial() =
+  # Multinomial against the factorial formula.
+  fact=scan(1 as N,1..20,(p,i)->p*i);
+  fold(0 as I,0..5,(f,a1)->fold(f,0..5,(g,a2)->fold(g,0..5,(h,a3)->
+    h+ok(combinatorics.multinomial([a1,a2,a3])==fact[(a1+a2+a3) as N]//(fact[a1 as N]*fact[a2 as N]*fact[a3 as N])))))
+check_lucas() =
+  # Small n: Lucas against the exact binomial reduced mod p.
+  small=fold(0 as I,[2,3,5,7,13],(f,p)->
+    fold(f,0..40,(g,n)->fold(g,0..n+1,(h,k)->h+ok(combinatorics.binomial_mod_prime(n,k,p)==combinatorics.binomial(n,k)%p))));
+  # Large n: C(p^a * x + y, p^a * u + v) mod p by digit identity.
+  big=fold(small,[3,5,7],(f,p)->(
+    q=p*p*p*p*p*p*p*p*p*p*p*p;
+    fold(f,0..p-1,(g,x)->fold(g,0..p-1,(h,u)->
+      h+ok(combinatorics.binomial_mod_prime(q*x+3,q*u+1,p)==(combinatorics.binomial(x,u)*combinatorics.binomial(3,1))%p)))));
+  refused=combinatorics.binomial_mod_prime(5,2,1) ? !Range -> 0 | _ -> 1;
+  big+refused
+
+main =
+  vt.report("combinatorics", [
+    vt.eq_int("check_binomial", check_binomial(), 0),
+    vt.eq_int("check_catalan", check_catalan(), 0),
+    vt.eq_int("check_stirling", check_stirling(), 0),
+    vt.eq_int("check_bell", check_bell(), 0),
+    vt.eq_int("check_derangements", check_derangements(), 0),
+    vt.eq_int("check_multinomial", check_multinomial(), 0),
+    vt.eq_int("check_lucas", check_lucas(), 0)])

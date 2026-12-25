@@ -1,0 +1,36 @@
+t => axiom.test#fffa9012b3381fdb >Out
+r => axiom.rotation3#4306015f0c49c3ec
+
+# Compare rational matrices exactly, without requiring a particular scale.
+agrees(actual:r.Matrix, nums:Seq[I], den:N) : B =
+  [v * den | v <- actual.nums] == [v * actual.den | v <- nums]
+
+main =
+  id = r.identity();
+  units = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  # Z fixes z, with cos = 3/5 and sin = 4/5 from the 3-4-5 triangle.
+  zrot = {w:2, x:0, y:0, z:1};
+  zmat = [3, 0 - 4, 0, 4, 3, 0, 0, 0, 5];
+  # X is a quarter turn: (x, y, z) -> (x, -z, y).
+  xrot = {w:1, x:1, y:0, z:0};
+  zi = r.inverse(zrot);
+  # Large common scale: this cyclically permutes (x, y, z) -> (z, x, y).
+  big = {w:32767, x:32767, y:32767, z:32767};
+  bigmat = r.matrix(big);
+  t.report("axiom.rotation3", [
+    t.is_true("identity fixes all axes", agrees(r.matrix(id), units, 1)),
+    t.is_true("left identity", agrees(r.matrix(r.compose(id, zrot)), zmat, 5)),
+    t.is_true("right identity", agrees(r.matrix(r.compose(zrot, id)), zmat, 5)),
+    t.is_true("right-handed rotation with noninteger entries", agrees(r.matrix(zrot), zmat, 5)),
+    t.is_true("inverse reverses the geometric angle", agrees(r.matrix(zi), [3, 4, 0, 0 - 4, 3, 0, 0, 0, 5], 5)),
+    t.is_true("forward then inverse", agrees(r.matrix(r.compose(zi, zrot)), units, 1)),
+    t.is_true("inverse then forward", agrees(r.matrix(r.compose(zrot, zi)), units, 1)),
+    # Z then X swaps the second and third rows of the Z matrix and negates the new second row.
+    t.is_true("Z then X", agrees(r.matrix(r.compose(xrot, zrot)), [3, 0 - 4, 0, 0, 0, 0 - 5, 4, 3, 0], 5)),
+    # X then Z substitutes -z for y and y for z in the Z transform.
+    t.is_true("X then Z differs", agrees(r.matrix(r.compose(zrot, xrot)), [3, 0, 4, 4, 0, 0 - 3, 0, 5, 0], 5)),
+    t.is_true("negative common scale leaves rotation unchanged",
+      agrees(r.matrix({w:0 - 6, x:0, y:0, z:0 - 3}), zmat, 5)),
+    t.eq_int("exact maximum denominator", bigmat.den, 4294705156),
+    t.is_true("maximum components still permute axes exactly", agrees(bigmat, [0, 0, 1, 1, 0, 0, 0, 1, 0], 1)),
+    t.is_true("large inverse product reduces before bound check", agrees(r.matrix(r.compose(big, r.inverse(big))), units, 1))])

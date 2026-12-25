@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): the totient sieve needs no need p >= 1; only !Oob from the writes
+#> line 5:30: unreachable arm: the subject cannot fail !Range (its failures: ['!Oob'])
+#exit 1
+f(xs:Seq[N]) = scatter(0..30, 2..30, (t, p) -> t[p] == p ? true -> p..30 by p | false -> [], (v, p) -> v - v // p)
+main = >Out (f([5, 7, 11]) ? !Range -> "x" | v -> enc(Json, v))

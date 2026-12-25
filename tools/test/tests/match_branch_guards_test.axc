@@ -1,0 +1,23 @@
+# The guard in each arm justifies its own signed index without leaking to the other arm.
+# The right arm excludes index zero: omitting its guard would let the last call finish.
+select_item(left:B, i:I, xs:Seq[N]) : Unit !BadIndex !Io >Out =
+  left ? true -> (
+    >Out "left\n";
+    need i >= 0 and i < len(xs) !BadIndex;
+    >Out enc(Dec, xs[i]) ++ "\n")
+  | false -> (
+    >Out "right\n";
+    need -i > 0 and -i < len(xs) !BadIndex;
+    >Out enc(Dec, xs[-i]) ++ "\n")
+
+main =
+  select_item(true, 0, [7, 8]);
+  select_item(false, -1, [7, 8]);
+  select_item(false, 0, [7, 8]);
+  >Out "unreachable sentinel\n"
+#> left
+#> 7
+#> right
+#> 8
+#> right
+#exit 1

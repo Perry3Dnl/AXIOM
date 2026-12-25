@@ -1,0 +1,10 @@
+# Native file-effect probe for the registry generator port (S-0017 / W-0168).
+# Reads registry/registry.json with @File and writes/reads back a derived file with >File.
+# Run from the repository root, where CI runs axiom-test.
+main = t = @File["registry/registry.json"];
+  w = "bytes=" ++ enc(Dec, len(t)) ++ "\n";
+  >File["/tmp/axiom_registry_file_probe.out"] w;
+  b = @File["/tmp/axiom_registry_file_probe.out"];
+  >Out ((len(t) > 40000 ? true -> "PASS read " | false -> "FAIL read ") ++
+        (b == w ? true -> "PASS write" | false -> "FAIL write") ++ "\n")
+#> PASS read PASS write

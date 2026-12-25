@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:32: recursion through f has no strictly decreasing N measure (manual 8): use until
+#exit 1
+f(n:N) : N = n ? 0 -> 0 | k -> f(k)
+main = >Out enc(Dec, f(3))

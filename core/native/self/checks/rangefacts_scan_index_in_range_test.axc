@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): scan over 0..len(xs)-1: the index is proven in range
+#> line 5:30: unreachable arm: the subject cannot fail !Div0 (its failures: none)
+#exit 1
+f(xs:Seq[N]) = scan(0, 0..len(xs) - 1, (s, i) -> s + xs[i])
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))

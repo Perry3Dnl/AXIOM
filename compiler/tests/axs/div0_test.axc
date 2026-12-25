@@ -1,0 +1,5 @@
+# Division by zero is an AXIOM failure after the output before it.
+#> a
+#exit 1
+main =
+  >Out "a\n"; >Out enc(Dec, 7 // (3 - 3)) ++ "\n"

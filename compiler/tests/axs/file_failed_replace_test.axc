@@ -1,0 +1,7 @@
+# A failed replacement leaves the old file as it was and no temporary file behind.
+#fresh
+#exit 1
+#absent ..tmp
+#kept keep.txt 111,108,100
+main =
+  >File["keep.txt"] "old"; >File["."] "x"; >Out "never\n"

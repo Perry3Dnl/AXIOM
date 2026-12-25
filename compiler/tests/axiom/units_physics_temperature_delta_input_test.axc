@@ -1,0 +1,12 @@
+u => axiom.units#fd6683dbaea8503f
+p => axiom.units_physics#cbf061e4f55779a4
+
+# temperature_difference on a delta-kelvin operand must fail !UnsupportedAffine,
+# because a delta temperature is not an absolute reference point.
+main = (
+  c = u.catalog();
+  degC = u.lookup(c, "degC");
+  dK = u.lookup(c, "dK");
+  d = p.temperature_difference(u.quantity(10, 1, dK), u.quantity(0, 1, degC));
+  >Out "unexpected success")
+#exit 1

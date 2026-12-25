@@ -1,0 +1,135 @@
+t => axiom.test#fffa9012b3381fdb >Out
+e => ui.apps.calculator.engine#0017aca41a1e1bfa
+
+# Tests for the shared calculator arithmetic engine (ui/apps/calculator/engine.axc).
+# The engine exposes two faces of the same code: a total Result-returning API (ok/code/val) and
+# checked exports that fail with !Div0 / !Overflow / !Parse. Failure arms cannot be caught inside
+# an AXIOM test program (docs/TESTING.md), so every failure path is checked through the Result API:
+# r.ok, r.code against e.code_div0()/e.code_overflow()/e.code_parse(), and e.why(r) for its text.
+
+# Parse decimal text with the engine.
+p(txt:Text) : e.Result = e.parse_text(txt)
+
+# A successful value: it must be ok and equal to num/den in lowest terms.
+val(name:Text, r:e.Result, n:I, d:N) : Seq[t.Check] = [
+  t.is_true(name ++ ": ok", r.ok),
+  t.eq_int(name ++ ": code", r.code, e.code_ok()),
+  t.eq_ints(name ++ ": num/den", [r.val.num, r.val.den as I], [n, d as I])]
+
+# A failed operation: not ok, the expected failure code, and its diagnostic text.
+fail(name:Text, r:e.Result, code:N, word:Text) : Seq[t.Check] = [
+  t.is_false(name ++ ": not ok", r.ok),
+  t.eq_int(name ++ ": code", r.code, code),
+  t.eq_text(name ++ ": why", e.why(r), word)]
+
+engine_checks() : Seq[t.Check] = [
+  # ---- documented limits ---------------------------------------------------------------
+  t.eq_int("value limit", e.value_limit(), 1000000000),
+  t.eq_int("max digits", e.max_digits() as I, 18),
+  t.eq_int("max places", e.max_places() as I, 9),
+  t.eq_text("why(ok)", e.why(e.of_int(1)), "ok"),
+  t.eq_ints("zero", [e.zero().num, e.zero().den as I], [0, 1])
+]
+  # ---- construction from integers ------------------------------------------------------
+  ++ val("of_int 0", e.of_int(0), 0, 1)
+  ++ val("of_int 7", e.of_int(7), 7, 1)
+  ++ val("of_int -7", e.of_int(0 - 7), 0 - 7, 1)
+  ++ val("of_int limit", e.of_int(1000000000), 1000000000, 1)
+  ++ val("of_int -limit", e.of_int(0 - 1000000000), 0 - 1000000000, 1)
+  ++ fail("of_int over limit", e.of_int(1000000001), e.code_overflow(), "overflow")
+  ++ fail("of_int under limit", e.of_int(0 - 1000000001), e.code_overflow(), "overflow")
+  # ---- construction from decimal text --------------------------------------------------
+  ++ val("parse 0", p("0"), 0, 1)
+  ++ val("parse 42", p("42"), 42, 1)
+  ++ val("parse -42", p("-42"), 0 - 42, 1)
+  ++ val("parse -0", p("-0"), 0, 1)
+  ++ val("parse 12.5", p("12.5"), 25, 2)
+  ++ val("parse -0.25", p("-0.25"), 0 - 1, 4)
+  ++ val("parse 0.1", p("0.1"), 1, 10)
+  ++ val("parse 1.50", p("1.50"), 3, 2)
+  ++ val("parse 0.125", p("0.125"), 1, 8)
+  ++ val("parse 3.14", p("3.14"), 157, 50)
+  ++ val("parse 123.456", p("123.456"), 15432, 125)
+  ++ val("parse 0.000000001", p("0.000000001"), 1, 1000000000)
+  ++ val("parse 1000000000", p("1000000000"), 1000000000, 1)
+  ++ fail("parse 1000000001", p("1000000001"), e.code_overflow(), "overflow")
+  ++ fail("parse 18 digits", p("999999999999999999"), e.code_overflow(), "overflow")
+  ++ fail("parse 21 digits", p("999999999999999999999"), e.code_overflow(), "overflow")
+  ++ fail("parse 10 places", p("0.0000000001"), e.code_overflow(), "overflow")
+  ++ fail("parse empty", p(""), e.code_parse(), "parse")
+  ++ fail("parse minus", p("-"), e.code_parse(), "parse")
+  ++ fail("parse dot", p("."), e.code_parse(), "parse")
+  ++ fail("parse trailing dot", p("1."), e.code_parse(), "parse")
+  ++ fail("parse leading dot", p(".5"), e.code_parse(), "parse")
+  ++ fail("parse two dots", p("1.2.3"), e.code_parse(), "parse")
+  ++ fail("parse letters", p("abc"), e.code_parse(), "parse")
+  ++ fail("parse digit then letter", p("12a"), e.code_parse(), "parse")
+  ++ fail("parse space", p("1 2"), e.code_parse(), "parse")
+  ++ fail("parse plus sign", p("+5"), e.code_parse(), "parse")
+  # ---- exact addition ------------------------------------------------------------------
+  ++ val("0.1 + 0.2 exact", e.add(p("0.1").val, p("0.2").val), 3, 10)
+  ++ val("0.5 + 0.25", e.add(p("0.5").val, p("0.25").val), 3, 4)
+  ++ val("1 + -3", e.add(p("1").val, p("-3").val), 0 - 2, 1)
+  ++ val("1/3 + 1/6", e.add(e.div(p("1").val, p("3").val).val, e.div(p("1").val, p("6").val).val), 1, 2)
+  ++ val("500000000 + 499999999", e.add(p("500000000").val, p("499999999").val), 999999999, 1)
+  ++ fail("add overflow", e.add(p("1000000000").val, p("1").val), e.code_overflow(), "overflow")
+  ++ fail("add overflow two limits", e.add(p("1000000000").val, p("1000000000").val), e.code_overflow(), "overflow")
+  # ---- exact subtraction ---------------------------------------------------------------
+  ++ val("0.5 - 1", e.sub(p("0.5").val, p("1").val), 0 - 1, 2)
+  ++ val("1 - 0.125", e.sub(p("1").val, p("0.125").val), 7, 8)
+  ++ val("1/3 - 1/3", e.sub(e.div(p("1").val, p("3").val).val, e.div(p("1").val, p("3").val).val), 0, 1)
+  ++ fail("sub overflow", e.sub(p("-1000000000").val, p("1").val), e.code_overflow(), "overflow")
+  # ---- exact multiplication ------------------------------------------------------------
+  ++ val("0.25 * 0.4", e.mul(p("0.25").val, p("0.4").val), 1, 10)
+  ++ val("-3 * 0.5", e.mul(p("-3").val, p("0.5").val), 0 - 3, 2)
+  ++ val("2 * 3.5", e.mul(p("2").val, p("3.5").val), 7, 1)
+  ++ val("large * small cancels", e.mul(p("1000000000").val, p("0.000000001").val), 1, 1)
+  ++ fail("mul overflow", e.mul(p("1000000000").val, p("1000000000").val), e.code_overflow(), "overflow")
+  # ---- exact division ------------------------------------------------------------------
+  ++ val("1 / 3", e.div(p("1").val, p("3").val), 1, 3)
+  ++ val("1 / 0.001", e.div(p("1").val, p("0.001").val), 1000, 1)
+  ++ val("-1 / 4", e.div(p("-1").val, p("4").val), 0 - 1, 4)
+  ++ val("1 / -4", e.div(p("1").val, p("-4").val), 0 - 1, 4)
+  ++ val("-1 / -4", e.div(p("-1").val, p("-4").val), 1, 4)
+  ++ val("1/3 of 3", e.div(e.div(p("1").val, p("3").val).val, e.div(p("1").val, p("3").val).val), 1, 1)
+  ++ fail("1 / 0", e.div(p("1").val, e.zero()), e.code_div0(), "div0")
+  ++ fail("1 / 0.0", e.div(p("1").val, p("0.0").val), e.code_div0(), "div0")
+  ++ fail("0 / 0", e.div(e.zero(), e.zero()), e.code_div0(), "div0")
+  ++ fail("div overflow", e.div(p("1000000000").val, p("0.000000001").val), e.code_overflow(), "overflow")
+  # ---- negation ------------------------------------------------------------------------
+  ++ [t.is_true("negate 5", e.negate(p("5").val) == {num: 0 - 5, den: 1})]
+  ++ [t.eq_ints("negate 0.25", [e.negate(p("0.25").val).num, e.negate(p("0.25").val).den as I], [0 - 1, 4])]
+  ++ [t.eq_ints("negate twice", [e.negate(e.negate(p("0.25").val)).num,
+                                e.negate(e.negate(p("0.25").val)).den as I], [1, 4])]
+  ++ [t.eq_int("negate zero", e.negate(e.zero()).num, 0)]
+  # ---- comparison and equality ---------------------------------------------------------
+  ++ [t.eq_int("cmp 1/2 1/3", e.cmp(p("0.5").val, e.div(p("1").val, p("3").val).val), 1)]
+  ++ [t.eq_int("cmp 1/3 1/2", e.cmp(e.div(p("1").val, p("3").val).val, p("0.5").val), 0 - 1)]
+  ++ [t.eq_int("cmp equal forms", e.cmp(p("0.5").val, p("0.50").val), 0)]
+  ++ [t.eq_int("cmp negatives", e.cmp(p("-0.5").val, p("-0.4").val), 0 - 1)]
+  ++ [t.is_true("equal 0.5 = 1/2", e.equal(p("0.5").val, e.div(p("1").val, p("2").val).val))]
+  ++ [t.is_true("equal 0.1+0.2 = 0.3", e.equal(e.add(p("0.1").val, p("0.2").val).val, p("0.3").val))]
+  ++ [t.is_false("equal 1/3 != 0.333333333", e.equal(e.div(p("1").val, p("3").val).val, p("0.333333333").val))]
+  # ---- display formatting, rounding and the place limit --------------------------------
+  ++ [t.eq_text("format 12.5 at 2", e.format(p("12.5").val, 2), "12.5")]
+  ++ [t.eq_text("format 12.5 at 0 rounds up", e.format(p("12.5").val, 0), "13")]
+  ++ [t.eq_text("format -12.5 at 0 rounds away", e.format(p("-12.5").val, 0), "-13")]
+  ++ [t.eq_text("format 12.4 at 0", e.format(p("12.4").val, 0), "12")]
+  ++ [t.eq_text("format 1/3 at 2", e.format(e.div(p("1").val, p("3").val).val, 2), "0.33")]
+  ++ [t.eq_text("format 2/3 at 2", e.format(e.div(p("2").val, p("3").val).val, 2), "0.67")]
+  ++ [t.eq_text("format 2/3 at 0", e.format(e.div(p("2").val, p("3").val).val, 0), "1")]
+  ++ [t.eq_text("format -2/3 at 0", e.format(e.div(p("-2").val, p("3").val).val, 0), "-1")]
+  ++ [t.eq_text("format 0.005 at 2", e.format(p("0.005").val, 2), "0.01")]
+  ++ [t.eq_text("format 1/8 at 3", e.format(e.div(p("1").val, p("8").val).val, 3), "0.125")]
+  ++ [t.eq_text("format 7 at 3 drops zeros", e.format(p("7").val, 3), "7")]
+  ++ [t.eq_text("format 0.25 at 4 drops zeros", e.format(p("0.25").val, 4), "0.25")]
+  ++ [t.eq_text("format 0.5 at 1", e.format(p("0.5").val, 1), "0.5")]
+  ++ [t.eq_text("format zero at 5", e.format(e.zero(), 5), "0")]
+  ++ [t.eq_text("format -0.000000001 at 0", e.format(p("-0.000000001").val, 0), "0")]
+  ++ [t.eq_text("format -0.000000001 at 9", e.format(p("-0.000000001").val, 9), "-0.000000001")]
+  ++ [t.eq_text("format 1e-9 at 9", e.format(p("0.000000001").val, 9), "0.000000001")]
+  ++ [t.eq_text("format 1/3 at 9", e.format(e.div(p("1").val, p("3").val).val, 9), "0.333333333")]
+  ++ [t.eq_text("format 1/3 at 12 clamps to 9", e.format(e.div(p("1").val, p("3").val).val, 12), "0.333333333")]
+  ++ [t.eq_text("format 1000000000 at 9", e.format(p("1000000000").val, 9), "1000000000")]
+  ++ [t.eq_text("format 999999999 at 0", e.format(p("999999999").val, 0), "999999999")]
+main = t.report("calculator engine", engine_checks())

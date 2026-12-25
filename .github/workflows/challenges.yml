@@ -1,0 +1,23 @@
+name: Challenge verification (EXONOMS)
+on:
+  pull_request:
+    paths:
+      - 'challenges/**'
+      - 'core/native/self/**'
+      - 'compiler/modules/axiom/test.axc'
+      - '.github/workflows/challenges.yml'
+permissions:
+  contents: read
+concurrency:
+  group: challenges-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build axs1, axcheck and axiom-test
+        run: sh tools/test/build.sh
+      - name: Every challenge's independent verification, as native ARM64 executables
+        run: tools/test/build/axiom-test --timeout=300 $(git ls-files 'challenges/*_test.axc')

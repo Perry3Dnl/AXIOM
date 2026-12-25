@@ -1,0 +1,38 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# grow(p, f, xs0, m): while p(xs) is false, append f(xs), at most m times, else !Bound.
+# scan(s0, xs, f): [s0, f(s0, x0), f(f(s0, x0), x1), ...]. Both checked against their definitions,
+# with fold as the reference, and at 300,000 entries (linear, not quadratic).
+# (Moved from compiler/tests/test_grow.py and test_scan.py; the checker rules are checker cases in
+# core/native/self/checks/grow_* and scan_*. Their step-count and budget cases wait for budgets in axs.)
+
+St = {a:I, b:I}
+stp(s:St, x:I) : St = {a: s.b, b: (s.a * 3 + x) % 1000}
+nth(xs:Seq[N], k:N) : N = xs[k]
+fibby(xs:Seq[N]) : N = (n = len(xs); nth(xs, (n - 1) as N) + nth(xs, (n - 2) as N))
+sq(xs:Seq[N]) : N = (n = len(xs); (nth(xs, (n - 1) as N) + nth(xs, (n - 2) as N) * nth(xs, (n - 2) as N)) % 1000000007)
+# The same sequence built one by one with fold, as the reference for 300,000 entries.
+Two = {p:N, q:N}
+sqref(k:N) : Two = fold({p: 1, q: 2}, 3..k, (s, i) -> {p: s.q, q: (s.q + s.p * s.p) % 1000000007})
+
+main =
+  xs = [(i * i * 7 + 5) % 91 | i <- 0..60];
+  s0 = {a: 1, b: 2};
+  ys = scan(s0, xs, (s, x) -> stp(s, x));
+  big = grow(v -> len(v) == 300000, v -> sq(v), [1, 2], 300000);
+  ps = scan(0, [i * i % 1000000007 | i <- 1..300000], (s, x) -> (s + x) % 1000000007);
+  vt.report("grow and scan", [
+    vt.eq_ints("grow: Fibonacci from the prefix", grow(v -> len(v) == 12, v -> fibby(v), [0, 1], 100), [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]),
+    vt.eq_ints("grow: p true at once gives xs0, f never called", grow(v -> true, v -> 1 // 0, [4, 5], 0), [4, 5]),
+    vt.eq_ints("grow: every earlier entry is visible", grow(v -> len(v) == 10, v -> sum(v) + 1, [] : Seq[N], 10), [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]),
+    vt.eq_ints("grow: m appends allowed, m + 1 needed is !Bound",
+               [(grow(v -> len(v) == 10, v -> 0, [] : Seq[N], 9) ? !Bound -> 0 - 1 | r -> len(r)), (grow(v -> len(v) == 10, v -> 0, [] : Seq[N], 10) ? !Bound -> 0 - 1 | r -> len(r))], [0 - 1, 10]),
+    vt.eq_ints("grow: failures of f and p propagate",
+               [(grow(v -> len(v) == 5, v -> 10 // (3 - len(v)), [] : Seq[N], 5) ? !Div0 -> 0 - 1 | !Bound -> 0 - 2 | r -> len(r)),
+                (grow(v -> 10 // (2 - len(v)) == 0, v -> 1, [] : Seq[N], 5) ? !Div0 -> 0 - 1 | !Bound -> 0 - 2 | r -> len(r))], [0 - 1, 0 - 1]),
+    vt.eq_ints("grow: elements may go below zero", grow(v -> len(v) == 3, v -> 0 - len(v), [] : Seq[I], 3), [0, 0 - 1, 0 - 2]),
+    vt.eq_ints("grow: 300,000 entries", [big[299999], big[1234], len(big)], [sqref(300000).q, sqref(1235).q, 300000]),
+    vt.eq_ints("scan: prefix sums with s0", scan(10, [1, 2, 3, 0 - 4], (s, x) -> s + x), [10, 11, 13, 16, 12]),
+    vt.eq_int("scan: empty input gives [s0]", len(scan(7, [] : Seq[N], (s, x) -> s + x)), 1),
+    vt.eq_int("scan: record state agrees with fold on every prefix", len([k | k <- 0..len(xs), fold(s0, [xs[j] | j <- 0..len(xs) - 1, j < k], (s, x) -> stp(s, x)) == ys[k]]), 62),
+    vt.eq_ints("scan: state may go below zero", scan(0, [3, 4], (s, x) -> s - x), [0, 0 - 3, 0 - 7]),
+    vt.eq_ints("scan: 300,000 prefix sums", [ps[300000], len(ps)], [fold(0, 1..300000, (s, i) -> (s + i * i % 1000000007) % 1000000007), 300001])])

@@ -1,0 +1,5 @@
+# @Bytes reads a file's bytes as they are.
+#fresh
+#> 4:104,0,255,10,
+main =
+  >File["raw.bin"] [104 as U8, 0 as U8, 255 as U8, 10 as U8]; bs = @Bytes["raw.bin"]; >Out enc(Dec, len(bs)) ++ ":" ++ fold("", bs, (a, b) -> a ++ enc(Dec, b) ++ ",") ++ "\n"

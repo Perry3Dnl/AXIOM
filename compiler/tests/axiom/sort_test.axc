@@ -1,0 +1,15 @@
+# Tests for sort(key, xs) in axs: stable ordering over numeric and Text keys.
+# Run: tools/test/build/axiom-test compiler/tests/axiom/sort_test.axc
+t => axiom.test#fffa9012b3381fdb >Out
+
+unchanged_keys() = xs = [5, 3, 4, 6, 1]; ys = sort(x -> x % 3, xs); xs
+
+main = t.report("axs sort", [
+  t.eq_ints("stable numeric key keeps equal keys in input order", sort(x -> x % 3, [5, 3, 4, 6, 1]), [3, 6, 4, 1, 5]),
+  t.eq_ints("negative numeric keys", sort(x -> 0 - x, [3, 0 - 1, 2, 0 - 1]), [3, 2, 0 - 1, 0 - 1]),
+  t.eq_ints("range source", sort(x -> x % 3, 10..16), [12, 15, 10, 13, 16, 11, 14]),
+  t.eq_ints("empty sequence", sort(x -> x % 3, [] : Seq[N]), []),
+  t.eq_ints("one element", sort(x -> x, [7]), [7]),
+  t.eq_texts("Text keys sort by codepoint, stable for equal keys", sort(u -> u, ["bb", "a", "é", "aa", "b", "e", "ab"]), ["a", "aa", "ab", "b", "bb", "e", "é"]),
+  t.eq_ints("stable order of records with Text keys", [r.n | r <- sort(r -> r.t, [{t: "bb", n: 1}, {t: "a", n: 2}, {t: "b", n: 3}, {t: "a", n: 4}, {t: "aa", n: 5}, {t: "b", n: 6}])], [2, 4, 5, 3, 6, 1]),
+  t.eq_ints("input sequence is unchanged", unchanged_keys(), [5, 3, 4, 6, 1])])

@@ -1,0 +1,26 @@
+name: EXONOMS only (no new code in other languages)
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: foreign-code-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  foreign-code:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build axs1 and axcheck
+        run: sh tools/test/build.sh
+      - name: Build langcheck (checked by axcheck, compiled by axs)
+        run: |
+          mkdir -p tools/lang/build
+          sh core/native/self/compile-checked.sh "$PWD/tools/test/build/axs1" tools/lang/langcheck.axc tools/lang/build/langcheck
+          chmod +x tools/lang/build/langcheck
+      - name: Refuse new or growing code in another language (AGENTS.md rule 0, tools/lang/allowed.txt)
+        run: tools/lang/build/langcheck --base=${{ github.event.pull_request.base.sha }}

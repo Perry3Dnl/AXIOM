@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:21: 'len' names a built-in capability; import it with 'as' under another name
+#exit 1
+use "mods/geo.axc" (area as len)
+main = >Out "x"

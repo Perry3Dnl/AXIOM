@@ -1,0 +1,3 @@
+# checker case: bor(N, N) is N
+f(a:N, b:N) : N = bor(a, b)
+main = >Out enc(Dec, f(6, 3))

@@ -1,0 +1,133 @@
+t => axiom.test#fffa9012b3381fdb >Out
+u => axiom.units#fd6683dbaea8503f
+
+# Independent SI oracle values derived by hand from the SI definitions:
+# 1 in = 0.0254 m = 127/5000 m; 1 ft = 12 in = 381/1250 m;
+# 36 km/h = 36 * 1000/3600 m/s = 10 m/s; 0 degC = 273.15 K = 27315/100 K;
+# 100 degC = 212 degF; -40 degC = -40 degF; 300 K = 537/20 degC.
+main = (
+  c = u.catalog();
+  m = u.lookup(c, "m");
+  km = u.lookup(c, "km");
+  inch = u.lookup(c, "in");
+  ft = u.lookup(c, "ft");
+  kg = u.lookup(c, "kg");
+  g = u.lookup(c, "g");
+  s = u.lookup(c, "s");
+  min = u.lookup(c, "min");
+  h = u.lookup(c, "h");
+  ms = u.lookup(c, "m/s");
+  kmh = u.lookup(c, "km/h");
+  k = u.lookup(c, "K");
+  degC = u.lookup(c, "degC");
+  degF = u.lookup(c, "degF");
+  dK = u.lookup(c, "dK");
+  ddegC = u.lookup(c, "ddegC");
+  ddegF = u.lookup(c, "ddegF");
+  pa = u.lookup(c, "Pa");
+  kpa = u.lookup(c, "kPa");
+  j = u.lookup(c, "J");
+  kj = u.lookup(c, "kJ");
+
+  r36 = u.convert({num:36, den:1}, kmh, ms);
+  r36b = u.convert({num:10, den:1}, ms, kmh);
+  rin = u.convert({num:1, den:1}, inch, m);
+  rinb = u.convert({num:1, den:1}, m, inch);
+  rneg = u.convert({num:0 - 5, den:1}, inch, m);
+  rft = u.convert({num:1, den:1}, ft, m);
+  rkm = u.convert({num:1, den:1}, km, m);
+  rkg = u.convert({num:1, den:1}, kg, g);
+  rs = u.convert({num:1, den:1}, h, s);
+  rmin = u.convert({num:1, den:1}, min, s);
+  rpa = u.convert({num:1, den:1}, kpa, pa);
+  rj = u.convert({num:1, den:1}, kj, j);
+
+  r0c = u.convert({num:0, den:1}, degC, k);
+  r100c = u.convert({num:100, den:1}, degC, degF);
+  r32f = u.convert({num:32, den:1}, degF, degC);
+  r40c = u.convert({num:0 - 40, den:1}, degC, degF);
+  r300k = u.convert({num:300, den:1}, k, degC);
+
+  rd1 = u.convert({num:100, den:1}, ddegC, dK);
+  rd2 = u.convert({num:180, den:1}, ddegF, dK);
+  rd3 = u.convert({num:10, den:1}, dK, ddegF);
+
+  same = u.convert({num:7, den:13}, m, m);
+  rt1 = u.convert(u.convert({num:72, den:1}, kmh, ms), ms, kmh);
+  rt2 = u.convert(u.convert({num:1, den:1}, inch, m), m, inch);
+  rt3 = u.convert(u.convert({num:25, den:1}, degC, k), k, degC);
+  rt4 = u.convert(u.convert({num:50, den:1}, degF, degC), degC, degF);
+  rt5 = u.convert(u.convert({num:1234, den:1}, ddegC, dK), dK, ddegC);
+
+  # Extensible catalog: 1 bar = 100000 Pa exactly; 1 furlong = 25146/125 m.
+  bar = u.unit("bar", u.pressure_dim(), 100000, 1, 0, 1, false);
+  c2 = u.add_unit(c, bar);
+  c3 = u.add_unit(c2, u.unit("furlong", u.length_dim(), 25146, 125, 0, 1, false));
+  rbar = u.convert({num:2, den:1}, u.lookup(c3, "bar"), kpa);
+  rfur = u.convert({num:1, den:1}, u.lookup(c3, "furlong"), m);
+
+  q = u.quantity(36, 1, kmh);
+  q2 = u.convert_quantity(q, ms);
+
+  t.report("axiom.units", [
+    t.eq_int("36 km/h -> m/s num", r36.num, 10),
+    t.eq_int("36 km/h -> m/s den", r36.den as I, 1),
+    t.eq_int("10 m/s -> km/h num", r36b.num, 36),
+    t.eq_int("10 m/s -> km/h den", r36b.den as I, 1),
+    t.eq_int("1 in -> m num", rin.num, 127),
+    t.eq_int("1 in -> m den", rin.den as I, 5000),
+    t.eq_int("1 m -> in num", rinb.num, 5000),
+    t.eq_int("1 m -> in den", rinb.den as I, 127),
+    t.eq_int("-5 in -> m num", rneg.num, 0 - 127),
+    t.eq_int("-5 in -> m den", rneg.den as I, 1000),
+    t.eq_int("1 ft -> m num", rft.num, 381),
+    t.eq_int("1 ft -> m den", rft.den as I, 1250),
+    t.eq_int("1 km -> m num", rkm.num, 1000),
+    t.eq_int("1 km -> m den", rkm.den as I, 1),
+    t.eq_int("1 kg -> g num", rkg.num, 1000),
+    t.eq_int("1 kg -> g den", rkg.den as I, 1),
+    t.eq_int("1 h -> s num", rs.num, 3600),
+    t.eq_int("1 h -> s den", rs.den as I, 1),
+    t.eq_int("1 min -> s num", rmin.num, 60),
+    t.eq_int("1 min -> s den", rmin.den as I, 1),
+    t.eq_int("1 kPa -> Pa num", rpa.num, 1000),
+    t.eq_int("1 kPa -> Pa den", rpa.den as I, 1),
+    t.eq_int("1 kJ -> J num", rj.num, 1000),
+    t.eq_int("1 kJ -> J den", rj.den as I, 1),
+    t.eq_int("0 degC -> K num (273.15 reduced)", r0c.num, 5463),
+    t.eq_int("0 degC -> K den", r0c.den as I, 20),
+    t.eq_int("100 degC -> degF num", r100c.num, 212),
+    t.eq_int("100 degC -> degF den", r100c.den as I, 1),
+    t.eq_int("32 degF -> degC num", r32f.num, 0),
+    t.eq_int("32 degF -> degC den", r32f.den as I, 1),
+    t.eq_int("-40 degC -> degF num", r40c.num, 0 - 40),
+    t.eq_int("-40 degC -> degF den", r40c.den as I, 1),
+    t.eq_int("300 K -> degC num", r300k.num, 537),
+    t.eq_int("300 K -> degC den", r300k.den as I, 20),
+    t.eq_int("100 ddegC -> dK num", rd1.num, 100),
+    t.eq_int("100 ddegC -> dK den", rd1.den as I, 1),
+    t.eq_int("180 ddegF -> dK num", rd2.num, 100),
+    t.eq_int("180 ddegF -> dK den", rd2.den as I, 1),
+    t.eq_int("10 dK -> ddegF num", rd3.num, 18),
+    t.eq_int("10 dK -> ddegF den", rd3.den as I, 1),
+    t.eq_int("same unit keeps num", same.num, 7),
+    t.eq_int("same unit keeps den", same.den as I, 13),
+    t.is_true("round trip km/h", rt1.num == 72 and rt1.den as I == 1),
+    t.is_true("round trip inch", rt2.num == 1 and rt2.den as I == 1),
+    t.is_true("round trip degC/K", rt3.num == 25 and rt3.den as I == 1),
+    t.is_true("round trip degF/degC", rt4.num == 50 and rt4.den as I == 1),
+    t.is_true("round trip delta", rt5.num == 1234 and rt5.den as I == 1),
+    t.eq_int("custom bar -> kPa num", rbar.num, 200),
+    t.eq_int("custom bar -> kPa den", rbar.den as I, 1),
+    t.eq_int("custom furlong -> m num", rfur.num, 25146),
+    t.eq_int("custom furlong -> m den", rfur.den as I, 125),
+    t.eq_int("quantity 36 km/h -> m/s num", q2.num, 10),
+    t.eq_int("quantity 36 km/h -> m/s den", q2.den as I, 1),
+    t.is_true("quantity unit is m/s", q2.unit.symbol == "m/s"),
+    t.is_true("dimension division velocity", u.dim_same(u.dim_div(u.length_dim(), u.time_dim()), u.velocity_dim())),
+    t.is_true("dimension multiplication force", u.dim_same(u.dim_mul(u.mass_dim(), u.acceleration_dim()), u.force_dim())),
+    t.is_true("dimension pressure", u.dim_same(u.dim_div(u.force_dim(), u.dim_mul(u.length_dim(), u.length_dim())), u.pressure_dim())),
+    t.is_true("dimension energy", u.dim_same(u.dim_mul(u.force_dim(), u.length_dim()), u.energy_dim())),
+    t.is_true("dimension power", u.dim_same(u.dim_div(u.energy_dim(), u.time_dim()), u.power_dim())),
+    t.is_false("length differs from velocity", u.dim_same(u.length_dim(), u.velocity_dim()))
+  ]))

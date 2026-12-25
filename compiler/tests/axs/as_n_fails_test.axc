@@ -1,0 +1,4 @@
+# A negative number as N is an AXIOM failure.
+#exit 1
+main =
+  >Out enc(Dec, (3 - 5) as N) ++ "\n"

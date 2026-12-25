@@ -1,0 +1,8 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 7:1: the header does not match the modules it names:
+#>   line 7: axiom.stats is not the module that was pinned: the pin is #0123456789abcdef, its identity is now #45fc4585c10e206f… (check what changed in axiom.stats before updating the pin)
+#> Replace the header with:
+#> stats => axiom.stats#45fc4585c10e206f
+#exit 1
+stats => axiom.stats#0123456789abcdef
+main = >Out enc(Dec, stats.summarize([1, 2]).count)

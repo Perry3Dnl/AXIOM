@@ -1,0 +1,6 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 5:1: 'stats' is both defined here and a header alias (for axiom.stats); choose another name
+#exit 1
+stats => axiom.stats#45fc4585c10e206f
+stats(x:N) = x
+main = >Out enc(Dec, 1)

@@ -1,0 +1,153 @@
+# W-0019 qualification fixture. No production renderer or shared-core dependency.
+test => axiom.test#fffa9012b3381fdb >Out
+
+# Renderer snapshot: run.sh checks these definitions against the private originals.
+gk() = 1073741824
+grelu(x:I) = x * (1 + x // gk())
+gmin(a:I, b:I) = a - grelu(a - b)
+gabs(x:I) = x * (1 + 2 * (x // gk()))
+gsep(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
+  mx = 2 * lx + vx; my = 2 * ly + vy; mz = 2 * lz + vz;
+  sx = vx * 39 // 40; sy = vy * 39 // 40; sz = vz * 39 // 40;
+  ax = gabs(sx); ay = gabs(sy); az = gabs(sz);
+  sep = grelu(gabs(mx) - hx - ax) + grelu(gabs(my) - hy - ay) + grelu(gabs(mz) - hz - az) +
+        grelu(gabs(my * sz - mz * sy) - hy * az - hz * ay) +
+        grelu(gabs(mz * sx - mx * sz) - hz * ax - hx * az) +
+        grelu(gabs(mx * sy - my * sx) - hx * ay - hy * ax);
+  1 - gmin(sep, 1)
+
+# Closed segment l + t*v, 0 <= t <= 1, and centered AABB [-h,+h]. h >= 0.
+# Translate l by the box center before calling. Zero-length segments and zero extents
+# are valid. No length normalization, division, or positional tolerance.
+closed(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) =
+  mx = 2 * lx + vx; my = 2 * ly + vy; mz = 2 * lz + vz;
+  ax = abs_i(vx); ay = abs_i(vy); az = abs_i(vz);
+  abs_i(mx) <= 2 * hx + ax and abs_i(my) <= 2 * hy + ay and abs_i(mz) <= 2 * hz + az and
+  abs_i(my * vz - mz * vy) <= 2 * (hy * az + hz * ay) and
+  abs_i(mz * vx - mx * vz) <= 2 * (hz * ax + hx * az) and
+  abs_i(mx * vy - my * vx) <= 2 * (hx * ay + hy * ax) ? true -> 1 | false -> 0
+abs_i(x:I) = x < 0 ? true -> 0 - x | false -> x
+
+# Independent slab oracle: clip the parameter interval by a pair of rational bounds
+# per axis. Keep unreduced exact fractions with positive denominator, using only
+# cross multiplication for order. Parallel outside is an empty interval, not a
+# made-up nonzero divisor. This deliberately does not use midpoint projections.
+Rat = {n:I, d:I}
+Interval = {lo:Rat, hi:Rat, ok:B}
+le(a:Rat, b:Rat) = a.n * b.d <= b.n * a.d
+clip(t:Interval, l:I, v:I, h:I) : Interval =
+  v == 0 ? true -> {lo: t.lo, hi: t.hi, ok: t.ok and l >= 0 - h and l <= h} | false -> (
+    p = v > 0 ? true -> {n: 0 - h - l, d: v} | false -> {n: l - h, d: 0 - v};
+    q = v > 0 ? true -> {n: h - l, d: v} | false -> {n: l + h, d: 0 - v};
+    lo = le(t.lo, p) ? true -> p | false -> t.lo;
+    hi = le(q, t.hi) ? true -> q | false -> t.hi;
+    {lo: lo, hi: hi, ok: t.ok and le(lo, hi)})
+Ray = {lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I}
+ray(lx:I, ly:I, lz:I, vx:I, vy:I, vz:I, hx:I, hy:I, hz:I) : Ray =
+  {lx: lx, ly: ly, lz: lz, vx: vx, vy: vy, vz: vz, hx: hx, hy: hy, hz: hz}
+oracle(r:Ray, lo:I, hi:I, den:I) =
+  t = {lo: {n: lo, d: den}, hi: {n: hi, d: den}, ok: true};
+  clip(clip(clip(t, r.lx, r.vx, r.hx), r.ly, r.vy, r.hy), r.lz, r.vz, r.hz).ok ? true -> 1 | false -> 0
+rev(r:Ray) = ray(r.lx + r.vx, r.ly + r.vy, r.lz + r.vz, 0 - r.vx, 0 - r.vy, 0 - r.vz, r.hx, r.hy, r.hz)
+# Slab oracle on the *actual* quantized segment, in doubled coordinates.
+quant(r:Ray) =
+  sx = r.vx * 39 // 40; sy = r.vy * 39 // 40; sz = r.vz * 39 // 40;
+  oracle(ray(2 * r.lx + r.vx - sx, 2 * r.ly + r.vy - sy, 2 * r.lz + r.vz - sz,
+             2 * sx, 2 * sy, 2 * sz, 2 * r.hx, 2 * r.hy, 2 * r.hz), 0, 1, 1)
+exact_hit(r:Ray) = closed(r.lx, r.ly, r.lz, r.vx, r.vy, r.vz, r.hx, r.hy, r.hz)
+shadow_hit(r:Ray) = gsep(r.lx, r.ly, r.lz, r.vx, r.vy, r.vz, 2 * r.hx, 2 * r.hy, 2 * r.hz)
+edge(name:Text, r:Ray, want:I) =
+  test.is_true(name, oracle(r, 0, 1, 1) == want and exact_hit(r) == want and
+                  oracle(rev(r), 0, 1, 1) == want and exact_hit(rev(r)) == want)
+
+# Deterministic synthetic light/caster queries, not a trace. The two independently
+# floored rotations are the gbox convention. Offsets and half sizes are in mm.
+project(dx:I, dy:I, dz:I, ex:I, ey:I, ez:I, hx:I, hy:I, hz:I, co:I, si:I) =
+  ray((dx * co - dz * si) // 1024, dy, (dx * si + dz * co) // 1024,
+      (ex * co - ez * si) // 1024, ey, (ex * si + ez * co) // 1024, hx, hy, hz)
+cases() = [project(i * 179 % 3601 - 1800, i * 127 % 2401 - 1200, i * 311 % 3601 - 1800,
+                   i * 773 % 7601 - 3800, i * 571 % 4801 - 2400, i * 431 % 7601 - 3800,
+                   50 + i * 47 % 1450, 50 + i * 53 % 1450, 50 + i * 37 % 1450,
+                   i % 3 == 0 ? true -> 1024 | false -> 724,
+                   i % 3 == 0 ? true -> 0 | false -> (i % 3 == 1 ? true -> 724 | false -> 0 - 724))
+           | i <- 0..4095]
+# Dense small-coordinate cases expose boundary and sign-rounding effects.
+tiny() = [ray(x - 2, y - 2, i % 3 - 1, u - 3, v - 3, i % 5 - 2, i % 2, 1, i % 3)
+          | x <- 0..4, y <- 0..4, u <- 0..6, v <- 0..6, i <- 0..5]
+
+# Sufficient bounds on source and GLSL integer intermediates, not a scene invariant.
+max_i(a:I, b:I) = a < b ? true -> b | false -> a
+mag3(x:I, y:I, z:I) = max_i(abs_i(x), max_i(abs_i(y), abs_i(z)))
+safe(r:Ray) =
+  l = mag3(r.lx, r.ly, r.lz); v = mag3(r.vx, r.vy, r.vz); h = mag3(r.hx, r.hy, r.hz);
+  m = 2 * l + v; k = gk();
+  39 * v + 39 <= 2147483647 and 2 * h + v < k and 4 * h * v < k and 3 * m + 6 * m * v < k
+
+check_set(name:Text, rs:Seq[Ray]) = [
+  test.eq_int(name ++ " exact/oracle mismatches", len([r | r <- rs, exact_hit(r) != oracle(r, 0, 1, 1)]), 0),
+  test.eq_int(name ++ " exact reversal mismatches", len([r | r <- rs, exact_hit(r) != exact_hit(rev(r))]), 0),
+  test.eq_int(name ++ " shadow/quantized-oracle mismatches", len([r | r <- rs, shadow_hit(r) != quant(r)]), 0),
+  test.eq_int(name ++ " reversed shadow/quantized-oracle mismatches", len([r | r <- rs, shadow_hit(rev(r)) != quant(rev(r))]), 0)]
+count_line(name:Text, rs:Seq[Ray]) =
+  c = fold({exact: 0, shadow: 0, lost: 0, gained: 0, trim: 0, round_lost: 0, round_gained: 0, reversed: 0}, rs, (a, r) -> (
+    e = oracle(r, 0, 1, 1); ideal = oracle(r, 1, 79, 80); s = shadow_hit(r);
+    {exact: a.exact + e, shadow: a.shadow + s, lost: a.lost + e * (1 - s), gained: a.gained + s * (1 - e),
+     trim: a.trim + e - ideal, round_lost: a.round_lost + ideal * (1 - s),
+     round_gained: a.round_gained + s * (1 - ideal), reversed: a.reversed + abs_i(s - shadow_hit(rev(r)))}));
+  >Out name ++ " N=" ++ enc(Dec, len(rs)) ++ " exact=" ++ enc(Dec, c.exact) ++ " shadow=" ++ enc(Dec, c.shadow) ++
+    " lost=" ++ enc(Dec, c.lost) ++ " gained=" ++ enc(Dec, c.gained) ++ " trim=" ++ enc(Dec, c.trim) ++
+    " round_lost=" ++ enc(Dec, c.round_lost) ++ " round_gained=" ++ enc(Dec, c.round_gained) ++ " reversed=" ++ enc(Dec, c.reversed) ++ "\n"
+
+# Matched prebuilt workload and loop shape; only the predicate differs. Each
+# checksum is consumed; the measurements exclude data creation and the oracle.
+run_exact(rs:Seq[Ray], rounds:N) = fold(0, 1..rounds, (a, i) -> fold(a, rs, (b, r) -> b + exact_hit(r)))
+run_shadow(rs:Seq[Ray], rounds:N) = fold(0, 1..rounds, (a, i) -> fold(a, rs, (b, r) -> b + shadow_hit(r)))
+timed_exact(rs:Seq[Ray], rounds:N, want:I) = (
+  start = native_us(); hits = run_exact(rs, rounds); stop = native_us();
+  need hits == want !BadChecksum;
+  >Out "closed us=" ++ enc(Dec, stop - start) ++ " hits=" ++ enc(Dec, hits) ++ "\n")
+timed_shadow(rs:Seq[Ray], rounds:N, want:I) = (
+  start = native_us(); hits = run_shadow(rs, rounds); stop = native_us();
+  need hits == want !BadChecksum;
+  >Out "shadow us=" ++ enc(Dec, stop - start) ++ " hits=" ++ enc(Dec, hits) ++ "\n")
+
+main = (
+  far = cases(); near = tiny();
+  reverse_round = ray(2, 0, 0, -1, 0, 0, 1, 1, 1);
+  rounding_miss = ray(-1, -2, 0, 3, 6, 0, 0, 0, 0);
+  trim = ray(0, 0, 0, 80, 0, 0, 1, 1, 1);
+  helper_over = ray(0, 20000, -20000, 0, 0, 40000, 1, 20000, 1);
+  test.report("closed segment-box", [
+    edge("parallel outside", ray(-3, 2, 0, 6, 0, 0, 1, 1, 1), 0),
+    edge("parallel on face", ray(-3, 1, 0, 6, 0, 0, 1, 1, 1), 1),
+    edge("point inside", ray(0, 0, 0, 0, 0, 0, 1, 1, 1), 1),
+    edge("point outside", ray(0, 0, 2, 0, 0, 0, 1, 1, 1), 0),
+    edge("endpoint at vertex", ray(4, 4, 4, -3, -3, -3, 1, 1, 1), 1),
+    edge("grazing interior at edge", ray(-2, 0, 0, 2, 2, 0, 1, 1, 1), 1),
+    edge("point box crossed", rounding_miss, 1),
+    edge("point box missed", ray(-1, -2, 0, 4, 6, 0, 0, 0, 0), 0),
+    edge("flat box crossed", ray(0, 0, -5, 0, 0, 9, 1, 2, 0), 1),
+    test.is_true("componentwise floor can create a hit outside the closed segment",
+      oracle(ray(-2, -1, 0, 7, 3, 0, 0, 0, 0), 0, 1, 1) == 0 and
+      shadow_hit(ray(-2, -1, 0, 7, 3, 0, 0, 0, 0)) == 1 and quant(ray(-2, -1, 0, 7, 3, 0, 0, 0, 0)) == 1),
+    test.is_true("floor rounding breaks reversal", shadow_hit(reverse_round) == 1 and shadow_hit(rev(reverse_round)) == 0 and
+      quant(reverse_round) == 1 and quant(rev(reverse_round)) == 0 and oracle(reverse_round, 1, 79, 80) == 0),
+    test.is_true("componentwise floor can lose exact inset hit", oracle(rounding_miss, 1, 79, 80) == 1 and
+      shadow_hit(rounding_miss) == 0 and quant(rounding_miss) == 0),
+    test.is_true("39/40 length trims 1/80 per end, not 1/40", shadow_hit(trim) == 1 and
+      oracle(trim, 1, 79, 80) == 1 and oracle(trim, 1, 39, 40) == 0),
+    test.is_true("helper range alone can break a grazing hit in Wasm",
+      1560000000 < 2147483647 and quant(helper_over) == 1 and shadow_hit(helper_over) != 1),
+    test.is_true("a single projection product can exceed signed 32 bits", 90000 * 29250 > 2147483647),
+    test.eq_int("out-of-envelope fixture integer inputs",
+      len([r | r <- far ++ near, not (safe(r) and safe(rev(r)))]), 0),
+    test.eq_int("scene workload size", len(far), 4096), test.eq_int("grid workload size", len(near), 7350)
+  ] ++ check_set("scene", far) ++ check_set("grid", near));
+  count_line("scene", far); count_line("grid", near);
+  rounds = 256;
+  ec = rounds * fold(0, far, (a, r) -> a + oracle(r, 0, 1, 1));
+  sc = rounds * fold(0, far, (a, r) -> a + quant(r));
+  need run_exact(far, 8) * 32 == ec and run_shadow(far, 8) * 32 == sc !BadChecksum;
+  timed_exact(far, rounds, ec); timed_shadow(far, rounds, sc);
+  timed_shadow(far, rounds, sc); timed_exact(far, rounds, ec);
+  timed_exact(far, rounds, ec); timed_shadow(far, rounds, sc))

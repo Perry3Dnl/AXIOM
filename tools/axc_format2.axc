@@ -1,0 +1,190 @@
+# axc_format2: EXONOMS (.axc) emitter for AXIOM engine binary format 2.
+#
+# Usage: axc_format2 SRC.axc OUT.axiom
+#
+# Emits runtime/examples/hello.axc and runtime/examples/input.axc byte-identical to
+# compiler/axc.py and refuses anything outside this subset with a message and exit 1.
+#
+# Accepted source subset (the format-2 layout of axiom_adapter/axiom_vm2.c run2() and
+# the opcodes of compiler/axc_registry.py OPS, encoded as compiler/axc.py FnCode.encode):
+#   main = statement (";" statement)*
+#   statement = ">Out" expr
+#   expr = term ("++" term)*        (left-associative, one opcode per term)
+#   term = "..." | "@In.line"
+# Text escapes: \n \t \" \' \\ only (any other escape is refused). Whitespace and # comments
+# are skipped. Emitted bytes: "AXM\x02", canonical uv(2) registry revision, uv(nconst)
+# const pool (UTF-8 bytes, first-use order, deduplicated by bytes), uv(0) failures,
+# uv(1) function, uv(0) params, uv(nregs), uv(codelen), code with opcodes
+# LTXT 2 "rc", INLINE 51 "r", CAT 22 "rrr", OUT 39 "r", RET 30 "r" (registers allocated
+# in the sequential order of compiler/axc.py, the unit result of the final >Out returned),
+# and uv(0) as the main function id.
+
+# ------------------------------------------------------------ bytes, whitespace, errors
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+ws(c:N) : B = c == 32 or c == 10 or c == 13 or c == 9
+bt(t:Text) : Seq[N] = [b + 0 | b <- enc(Utf8, t)]
+magic() : Seq[N] = [65, 88, 77, 2]
+kw_main() : Seq[N] = [109, 97, 105, 110]
+kw_out() : Seq[N] = [62, 79, 117, 116]
+kw_pp() : Seq[N] = [43, 43]
+kw_inline() : Seq[N] = [64, 73, 110, 46, 108, 105, 110, 101]
+say(what:Text, p:N) : N =
+  (>Out "axc_format2: " ++ what ++ " at byte " ++ enc(Dec, p) ++ "\n";
+   need false !Unsupported;
+   0)
+
+# ------------------------------------------------------------ lexing helpers
+# Whitespace and # comments to end of line. Bounded by the source length.
+skip(bs:Seq[N], p:N) : N =
+  r = until(i -> i >= len(bs) or (not ws(at(bs,i)) and at(bs,i) != 35),
+            i -> (at(bs,i) == 35 ? true ->
+                    until(j -> j >= len(bs) or at(bs,j) == 10, j -> j + 1, i + 1, len(bs) + 1) + 0
+                  | false -> i + 1),
+            p, len(bs) + 1);
+  r + 0
+
+Lit = {p:N, out:Seq[N]}
+escbyte(e:N) : I =
+  e == 110 ? true -> 10 | false ->
+  (e == 116 ? true -> 9 | false ->
+  (e == 34 or e == 39 or e == 92 ? true -> e | false -> 0 - 1))
+litstep(bs:Seq[N], s:Lit) : Lit =
+  c = at(bs, s.p);
+  c == 92 ? true ->
+    (v = escbyte(at(bs, s.p + 1));
+     v < 0 ? true -> (say("unknown escape in text literal", s.p); need false !Unsupported; s)
+       | false -> {p:s.p + 2, out:s.out ++ [v as N]})
+    | false -> {p:s.p + 1, out:s.out ++ [c]}
+lit(bs:Seq[N], p:N) : Lit =
+  need at(bs,p) == 34 !Unsupported;
+  r = until(s -> s.p >= len(bs) or at(bs,s.p) == 34,
+            s -> litstep(bs, s),
+            {p:p + 1, out:([] : Seq[N])}, len(bs) + 1);
+  r.p >= len(bs) ? true -> (say("unterminated text literal", p); need false !Unsupported; r)
+    | false -> {p:r.p + 1, out:r.out}
+
+# ------------------------------------------------------------ parsing
+Tr = {k:N, v:Seq[N]}
+RTr = {p:N, t:Tr}
+at_kw(bs:Seq[N], p:N, kw:Seq[N]) : B =
+  p + len(kw) <= len(bs) and slice(bs, p, p + len(kw)) == kw
+
+term(bs:Seq[N], p:N) : RTr =
+  q = skip(bs, p);
+  at(bs,q) == 34 ? true -> (l = lit(bs, q); {p:l.p, t:{k:0, v:l.out}})
+    | false ->
+    (at_kw(bs, q, kw_inline()) ? true -> {p:q + 8, t:{k:1, v:([] : Seq[N])}}
+      | false ->
+        (say("unsupported expression term (expected a text literal or @In.line)", q);
+         need false !Unsupported;
+         {p:q, t:{k:0, v:([] : Seq[N])}}))
+
+Ex = {p:N, terms:Seq[Tr]}
+has_pp(bs:Seq[N], s:Ex) : B =
+  q = skip(bs, s.p);
+  at_kw(bs, q, kw_pp())
+ppstep(bs:Seq[N], s:Ex) : Ex =
+  q = skip(bs, s.p);
+  r = term(bs, q + 2);
+  {p:r.p, terms:s.terms ++ [r.t]}
+expr(bs:Seq[N], p:N) : Ex =
+  r = term(bs, p);
+  until(s -> not has_pp(bs, s), s -> ppstep(bs, s), {p:r.p, terms:[r.t]}, len(bs) + 1)
+
+St = {p:N, terms:Seq[Tr]}
+stmt(bs:Seq[N], p:N) : St =
+  q = skip(bs, p);
+  at_kw(bs, q, kw_out()) ? true -> (e = expr(bs, q + 4); {p:e.p, terms:e.terms})
+    | false ->
+      (say("unsupported statement (only >Out is supported)", q);
+       need false !Unsupported;
+       {p:q, terms:([] : Seq[Tr])})
+
+SState = {p:N, all:Seq[Seq[Tr]], more:B}
+sstep(bs:Seq[N], s:SState) : SState =
+  st = stmt(bs, s.p);
+  q = skip(bs, st.p);
+  at(bs,q) == 59 ? true ->
+    (r = skip(bs, q + 1);
+     r >= len(bs)
+       ? true -> (say("expected a statement after ';'", q); need false !Unsupported; {p:r, all:s.all ++ [st.terms], more:false})
+       | false -> {p:r, all:s.all ++ [st.terms], more:true})
+    | false -> {p:q, all:s.all ++ [st.terms], more:false}
+
+prog(bs:Seq[N]) : Seq[Seq[Tr]] =
+  p = skip(bs, 0);
+  at_kw(bs, p, kw_main()) ? false ->
+    (say("unsupported program (only the single definition 'main = ...' is supported)", p);
+     need false !Unsupported;
+     ([] : Seq[Seq[Tr]]))
+    | true ->
+    (q = skip(bs, p + 4);
+     at(bs,q) == 61 ? false -> (say("expected '=' after main", q); need false !Unsupported; ([] : Seq[Seq[Tr]]))
+       | true ->
+       (b = skip(bs, q + 1);
+        b >= len(bs) ? true -> (say("expected a statement after '='", b); need false !Unsupported; ([] : Seq[Seq[Tr]]))
+          | false ->
+          (s0 = sstep(bs, {p:b, all:([] : Seq[Seq[Tr]]), more:true});
+           s1 = until(s -> not s.more, s -> sstep(bs, s), s0, len(bs) + 1);
+           e = skip(bs, s1.p);
+           e < len(bs) ? true ->
+             (say("unsupported construct after the main definition", e);
+              need false !Unsupported;
+              ([] : Seq[Seq[Tr]]))
+             | false -> s1.all)))
+
+# ------------------------------------------------------------ format-2 emission
+uv(n:N) : Seq[N] =
+  n < 128 ? true -> [n] | false -> [128 + n % 128] ++ uv(n // 128)
+
+E = {next:N, last:N, consts:Seq[Seq[N]], code:Seq[N]}
+estart() : E = {next:0, last:0, consts:([] : Seq[Seq[N]]), code:([] : Seq[N])}
+cidx_or(cs:Seq[Seq[N]], v:Seq[N], d:N) : N =
+  hits = [i | i <- 0..len(cs) - 1, cs[i] == v];
+  len(hits) > 0 ? true -> hits[0] | false -> d
+emit_term(t:Tr, e:E) : E =
+  r = e.next;
+  t.k == 0 ? true ->
+    (j = cidx_or(e.consts, t.v, len(e.consts));
+     cs = j >= len(e.consts) ? true -> e.consts ++ [t.v] | false -> e.consts;
+     {next:r + 1, last:r, consts:cs, code:e.code ++ uv(2) ++ uv(r) ++ uv(j)})
+    | false ->
+    {next:r + 1, last:r, consts:e.consts, code:e.code ++ uv(51) ++ uv(r)}
+
+ES = {e:E, left:N, open:B}
+pp_emit(s:ES, t:Tr) : ES =
+  e1 = emit_term(t, s.e);
+  s.open
+    ? true -> (c = e1.next;
+               {e:{next:c + 1, last:c, consts:e1.consts,
+                   code:e1.code ++ uv(22) ++ uv(c) ++ uv(s.left) ++ uv(e1.last)}, left:c, open:true})
+    | false -> {e:e1, left:e1.last, open:true}
+emit_expr(ts:Seq[Tr], e:E) : E =
+  s = fold({e:e, left:0, open:false}, ts, (s0, t) -> pp_emit(s0, t));
+  s.e
+emit_stmt(ts:Seq[Tr], e:E) : E =
+  e1 = emit_expr(ts, e);
+  outr = e1.last;
+  u = e1.next;
+  {next:u + 1, last:u, consts:e1.consts, code:e1.code ++ uv(39) ++ uv(outr)}
+emit_all(ss:Seq[Seq[Tr]]) : E =
+  fold(estart(), ss, (e, ts) -> emit_stmt(ts, e))
+pool(cs:Seq[Seq[N]]) : Seq[N] = fold(([] : Seq[N]), cs, (a, c) -> a ++ uv(len(c)) ++ c)
+build(ss:Seq[Seq[Tr]]) : Seq[N] =
+  e = emit_all(ss);
+  code = e.code ++ uv(30) ++ uv(e.last);
+  magic() ++ uv(2) ++ uv(len(e.consts)) ++ pool(e.consts) ++ uv(0) ++ uv(1) ++
+    uv(0) ++ uv(e.next) ++ uv(len(code)) ++ code ++ uv(0)
+
+# ------------------------------------------------------------ command line
+run(src:Text, dst:Text) =
+  (bs = [b + 0 | b <- @Bytes[src]];
+   ss = prog(bs);
+   img = build(ss);
+   >File[dst] [b as U8 | b <- img];
+   >Out "axc_format2: " ++ src ++ " -> " ++ dst ++ " (" ++ enc(Dec, len(img)) ++ " bytes)\n")
+
+main =
+  args = program_args();
+  len(args) == 2 ? true -> run(args[0], args[1])
+    | false -> (say("usage: axc_format2 SRC.axc OUT.axiom", 0); need false !Usage; >Out "")

@@ -8,8 +8,8 @@ report the sum of its ASCII values.
 
 The answer is not stored in this public repository (Project Euler asks that answers not be published),
 and neither is the cipher file. Download it from
-https://projecteuler.net/resources/documents/0059_cipher.txt into this folder (or pass `--cipher PATH`).
-`verify.py --full --show` prints the answer after every comparison passes.
+https://projecteuler.net/resources/documents/0059_cipher.txt into this folder.
+`e59file("challenges/euler-59/0059_cipher.txt")` in a one-line `main` prints the answer.
 
 ## Method (`solver.axc`)
 
@@ -53,15 +53,12 @@ list at every separator: quadratic. It is now one comprehension for the separato
 Tests: `compiler/tests/test_file_read.py` (24 checks: contents, every failure, signatures, record and
 replay, a 3 MB file, `slice` against Python on 300 cases, `split` against `str.split` on 110 cases).
 
-## Independent verification (`verify.py`, `oracle.py`; test code only)
+## Independent verification (`verify_test.axc`, EXONOMS)
 
-The references deliberately do not use the column decomposition or the same score.
-
-- `oracle.parse` parses with `str.split`/`int`. `oracle.best_key` searches all 26³ keys with a
-  different score (lowercase and space +1, control characters −5). `oracle.looks_english` checks the
-  plaintext is printable and full of common words.
-- `verify.py` compiles `solver.axc` with a generated `main` and runs it on the C engine. AXIOM reads
-  every input file itself. It checks five layouts of the same bytes (LF, CRLF, spaces, one per line),
-  eight malformed files and their failures, 12 synthetic ciphers (prose from this repository, random
-  keys, so the true key is known), and the real file's key and sum against the oracle. `--full` also
-  runs AXIOM's own 26³ search and compares AXIOM's parse with Python's.
+`axiom-test challenges/euler-59/verify_test.axc` encrypts 12 pieces of English prose (in the test) with
+12 known three-letter keys and requires `e59solve` to recover every key and the plain text's byte sum.
+It also checks the parser on five layouts (plain, LF, CRLF, spaces, one number per line), five malformed
+inputs (failure arms: `!Parse` for an empty field, a letter or an empty file, `!Range` for 256 and -2),
+a missing file (`!Io`), and that the exhaustive 26^3 search `e59all` finds the column-wise key. Leaving the
+last byte out of the sum makes the sum check fail. CI runs it (workflow challenges.yml). The Python
+`verify.py` and `oracle.py` were removed on 12-24 (EXONOMS-only rule).

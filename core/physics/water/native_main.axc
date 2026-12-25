@@ -1,0 +1,8 @@
+
+# Checked main driver for native.axc (W-0289). Build with native.axc + this file + the UI stubs
+# (ui_init() = 0 / ui_frame() = 0 / ui_touch(x:I, y:I) = 0) through direct.py's scalar backend.
+# Fixed tiny scene (3 x 2, one block), 3 ticks at k = 2; returns a state checksum in x0.
+main =
+  a = wnReset(); b = wnWalls(3, 2); c = wnBlock(1, 0, 0, 3, 2); d = wnFinish(24, 2, 128, 400000);
+  e = fold(0, 1..3, (s, t) -> wnTick(2));
+  hd(wnHticks()) * 64 + hd(wnHpairs()) * 8 + hd(wnHawake()) + hd(wnHmoved()) * 1024

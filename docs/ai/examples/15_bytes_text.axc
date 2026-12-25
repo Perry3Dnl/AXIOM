@@ -1,0 +1,9 @@
+# Bytes and Text: enc(Utf8, t) makes Bytes and dec(Utf8, bs) makes Text.
+# A literal list is Seq[N], so narrow it to U8 first: [(v as U8) | v <- bs].
+# tb, u8s and txt are local helpers of tools/mcp/axiom_mcp.axc, not capabilities.
+# chcode is not a capability and is not defined anywhere in the repository.
+main =
+  bs = enc(Utf8, "bytes hi");
+  narrow = dec(Utf8, [(v as U8) | v <- [104, 105]]);
+  >Out dec(Utf8, bs) ++ " " ++ narrow ++ "\n"
+#> bytes hi hi

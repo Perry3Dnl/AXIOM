@@ -1,0 +1,4 @@
+# checker case: amend's step must return {s, w}
+#> line 4:22: amend's step must return a record {s: S, w: Seq[{i: N, v: T}]}, got {s:N, writes:Seq[{i:N, v:N}]}
+#exit 1
+main = >Out enc(Dec, amend([1], 0, [1], (t, s, x) -> {s: s, writes: [{i: 0, v: 1}]}).s) ++ "\n"

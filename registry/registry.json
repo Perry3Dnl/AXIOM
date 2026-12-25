@@ -1,5 +1,5 @@
 {
-  "about": "Single source for AXIOM numbering shared by the engine and the compiler (manual section 13, issue 10). Edit this file, then run: python3 tools/gen_registry.py. Never edit the generated files by hand.",
+  "about": "Single source for AXIOM numbering shared by the engine and the compiler (manual section 13, issue 10). Edit this file, then run: sh tools/registry/build.sh. Never edit the generated files by hand.",
   "flow": "Per opcode, used by tools/flow.py. defs: operand positions (0-based) the instruction writes; every other register operand is read. calls: the operand (function index, or register holding a closure) it invokes. observes: the effect whose answer the written values carry. emits: where the read values leave the program. fails: the instruction itself can end evaluation with a semantic failure (failures of a called function are found through the call).",
   "operand_kinds": {"r": "register", "c": "constant index", "u": "unsigned varint", "i": "integer literal (zigzag varint, any length)", "f": "function index", "j": "jump target", "L": "register list", "P": "list of (constant, register) pairs"},
   "opcodes": [

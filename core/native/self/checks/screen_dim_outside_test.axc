@@ -1,0 +1,5 @@
+# checker case: axcheck must refuse this program with axc.py's message
+#> line 4:18: device dimensions are observations: write @s.w, or use them inside @…[…]
+#exit 1
+rg(s:Scr) : N = s.w
+main = >Out enc(Dec, rg(scr0))

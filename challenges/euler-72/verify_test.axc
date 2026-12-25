@@ -1,0 +1,30 @@
+x => axiom.test#fffa9012b3381fdb >Out
+# Independent verification for Project Euler 72 in AXIOM.
+# The oracle counts by definition: phi(d) is the number of 1 <= a <= d with gcd(a, d) = 1, with gcd
+# by Euclid's algorithm; no sieve, no product formula. The solver (copied from solver.axc) must agree.
+
+# ----- solver (kept from solver.axc) -----
+e72phi(n:N) =
+  scatter(0..n, 2..n,
+          (t, p) -> t[p] == p ? true -> p..n by p | false -> [],
+          (v, p) -> v - v // p)
+e72count(n:N) =
+  t = e72phi(n);
+  sum([t[d] | d <- 2..n])
+
+# ----- oracle -----
+o72gcd(a:N, b:N) = until(s -> s.b == 0, s -> {a: s.b, b: s.a % s.b}, {a: a, b: b}, 200).a
+o72phi(d:N) = len([a | a <- 1..d, o72gcd(a, d) == 1])
+# Fractions n/d with 0 < n < d <= m, gcd 1, for every m 0..k.
+o72counts(k:N) =
+  grow(cs -> len(cs) > k,
+       cs -> (m = len(cs); m < 2 ? true -> 0 | false -> cs[m - 1] + o72phi(m)),
+       [] : Seq[N], k + 1)
+
+main =
+  x.report("euler72", [
+    x.eq_ints("phi(0..2000) entry by entry (gcd counting)", e72phi(2000), [(d == 0 ? true -> 0 | false -> o72phi(d)) | d <- 0..2000]),
+    x.eq_ints("count for every limit 0..300 (gcd counting)", [e72count(n) | n <- 0..300], o72counts(300)),
+    x.eq_ints("edge tables phi(0..0), phi(0..1)", e72phi(0) ++ e72phi(1), [0, 0, 1]),
+    x.eq_int("published example: 21 for d <= 8", e72count(8), 21),
+    x.eq_ints("count at larger limits (gcd counting)", [e72count(n) | n <- [1000, 1999, 2000]], [o72counts(2000)[n] | n <- [1000, 1999, 2000]])])

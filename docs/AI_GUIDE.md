@@ -82,6 +82,12 @@ comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
 - Indexes and counts must be N: `xs[i]` needs `i : N` and fails `!Oob` when `i >= len(xs)`.
 - Text: `++` joins, `len(t)` counts characters, `t == u` compares, `enc(Dec, n)` writes a number,
   `dec(Dec, t)` reads one (fails `!Parse`), `enc(BoolText, b)` writes a Boolean.
+- Bytes: `enc(Utf8, t)` turns Text into Bytes (`Seq[U8]`); `dec(Utf8, bs)` turns Bytes into Text
+  (fails `!Parse` on invalid UTF-8). A literal list is `Seq[N]`, so narrow it first:
+  `dec(Utf8, [(v as U8) | v <- bs])`. `tb`, `u8s` and `txt` are local helpers of
+  `tools/mcp/axiom_mcp.axc` (`tb(t) = enc(Utf8, t)`, `txt(bs) = dec(Utf8, u8s(bs))`), not checker
+  capabilities; calling `txt`, `tb` or `chcode` gives `unknown capability`, and `chcode` is not
+  defined anywhere in the repository.
 
 ## 5. Lists and loops
 
@@ -95,9 +101,12 @@ comparisons · `not` · `and` · `or` · `?` · `->` · `;`.
 | `grow(stop, f, xs0, max)` | build a list where entry i reads earlier entries (dynamic programming) |
 | `scatter`, `amend`, `settle` | in-place tables, union-find, priority queues (manual §11b) |
 | `sort(key, xs)` | stable sort by key |
+| `powmod(b, e, m)`, `isqrt(n)` | exact modular power and integer square root (any size); `a..b by k` steps a range |
 | `split(t, c)`, `join(ts, sep)` | text pieces |
 
 Growing a list inside a `fold` state copies it each step; use `scan`/`grow`/`scatter` instead.
+
+Rebuilding a per-coin row with `fold` over the coins does the same quadratic work: as a challenge oracle for n=2000 in Euler 78 it timed out and was SIGKILLed under `axiom-test`, while building each row with `grow` (`challenges/euler-78/verify_test.axc`) completes in about 4 s under `axiom-test --timeout=60`.
 Loop state with several values is a record: `{n: …, k: …}`.
 
 ## 6. Failures and effects
@@ -132,7 +141,7 @@ When there is no such measure, use `until` with a step limit.
   `axc.py --modules` (tool `axiom_modules`).
 - Use one with a header line at the top of the file, pinned by its hash:
   `stats => axiom.stats#45fc4585c10e206f`, then call `stats.mean_of(xs)`. Get the exact line with
-  `axc.py --interface axiom.stats` (tool `axiom_interface`); when a pin or effect is wrong, the
+  `axcheck --interface axiom.stats` (tool `axiom_interface`); when a pin or effect is wrong, the
   compiler prints the correct header. Never invent a hash.
 - `export` makes a definition public. Exports declare every parameter, the result, all failures and
   all effects (none listed means none allowed):
@@ -142,18 +151,66 @@ When there is no such measure, use `until` with a step limit.
 ## 9. What runs natively today
 
 Native code is the only way programs run. Two native compilers are tried, in this order:
-`bytecode_native` (Python bootstrap, ARM64) and `axs` (written in AXIOM). Current coverage:
+`bytecode_native` (Python bootstrap, ARM64) and `axs` (written in AXIOM). They cover different
+subsets of the language, and the shared checker `axcheck` accepts programs that neither compiler
+lowers. The rows below say which compiler runs what; `unverified` means the combination has not
+been measured. Measured by W-0232 with `axcheck`, `axs1` and `bytecode_native` on this commit.
 
-| Works natively | Not yet (the run reports it) |
-|---|---|
-| integers and rationals that fit 64 bits; beyond that the program stops with exit 3 | big integers (e.g. 30!) |
-| functions, recursion, match, need, failures and failure arms | `sort`, `budget`, `enc(Json, …)` |
-| text literals, `++`, `enc/dec(Dec)`, `len`, `==` of text | indexing or iterating over Text, `split`, `join` |
-| lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | |
-| `@In.line`, `>Out`, modules; lists of text, `@File`/`>File` through axs | |
+| Capability | `axs` | legacy `bytecode_native` |
+|---|---|---|
+| integers that fit 64 bits, `len`, `++`, `==` of Text, `enc`/`dec(Dec)`, `enc(BoolText)` | works | works |
+| values beyond 64 bits | works on Linux ARM64 (exact big integers): [big_integers_test.axc](../compiler/tests/native/big_integers_test.axc); WebAssembly stops with exit 3 | stops with exit 3 and a message |
+| rationals that fit 64 bits | refused: `not compiled yet` | works |
+| functions, recursion, match, `need`, modules (`@In.line`, `>Out`, imports) | works: [structured_test.axc](../compiler/tests/axiom/structured_test.axc) | module imports and calls refused: `calls interpreted function`; `@In.line` and `>Out` alone work |
+| failure arms (`x ? !Neg -> ...`) | works on Linux ARM64: [failure_arms_test.axc](../compiler/tests/native/failure_arms_test.axc); refused for WebAssembly | works |
+| lists of numbers, records, comprehensions, `fold`, `until`, `scan`, `grow` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | works (W-0232 probe; no committed test linked) |
+| Text indexing, `slice`, `fold` over Text, UTF-8 `len` | works: [native_axs_test.axc](../compiler/tests/axiom/native_axs_test.axc) | refused: `uses SLICE`, `indexing Text` |
+| Ch literals in source (`','`, `'b'`) | works: [char_test.axc](../compiler/tests/axiom/char_test.axc) | accepted (W-0232 probe) |
+| `split`, `join` | works: [split_test.axc](../compiler/tests/axiom/split_test.axc), [join_test.axc](../compiler/tests/axiom/join_test.axc) | refused: not native (`calls interpreted function` / Text index) |
+| `sort` | works (stable, key function inline) | refused: `uses SORT` |
+| `@File`, `>File` | works (W-0232 probe) | refused: `uses FWRITE` |
+| function values passed to your own definitions (`twice(y -> y + k, 1)`, `twice(inc, 1)`) | works on Linux ARM64: [function_values_test.axc](../compiler/tests/native/function_values_test.axc); refused for WebAssembly | unverified |
+| `budget`, `enc(Json, …)`, lists of text | unverified | unverified |
 
-The current measurement is [core/native/NATIVE_GAPS.md](../core/native/NATIVE_GAPS.md); trust the
-tool's answer over this table when they differ.
+### Network, relay and environment built-ins (not native in `axs`)
+
+`axs` does not lower these built-ins yet. `axcheck` accepts checked programs that call them, so a
+program can pass the checker and still fail its `axs1` build (measured on this commit: each bare
+name is refused as `unknown definition`, and the common failure-arm form
+`mbox_send(...) ? s -> … | !Pending -> …` is refused earlier by the parser as
+`expected a pattern`, like every failure arm in the table above):
+
+| Built-in | Effect | `axs1` | How tests run it today |
+|---|---|---|---|
+| `dhmp_open`, `dhmp_close`, `dhmp_answer`, `dhmp_connect`, `dhmp_recv`, `dhmp_request`, `dhmp_send`, `dhmp_serve` | `@Net` | not native: `unknown definition` | legacy `.axiom` under `axiom_adapter/axiom-host` (`test_dhmp_programs.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`, `test_internet.py`, `test_dhmp_native.py`) |
+| `http` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_internet.py`, `test_dhmp_request.py`, `test_dhmp_protect.py`) |
+| `net_send`, `net_recv` | `@Net` | not native: `unknown definition` | `axiom_adapter/axiom-host` with `AXIOM_LOOPBACK=1` (`test_network.py`) |
+| `offers` | `@Env` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_offers.py`, `test_internet.py`, `test_file_read.py`) |
+| `mbox_open`, `mbox_send`, `mbox_recv` | `@Relay` | not native: `unknown definition` | `axiom_adapter/axiom-host` (`test_remote_compute.py`, `test_relay_programs.py`) |
+
+The test files named above are in `compiler/tests/`. Until one of these calls gets a native
+realization, an `axs`-compiled AXIOM test drives the host through `run_process` (which `axs` does
+lower) on a `.axiom` program built by the legacy compiler `compiler/axc.py`:
+
+```text
+make -C axiom_adapter axiom-host
+python3 compiler/axc.py prog.axc -o prog.axiom
+```
+
+```text
+main =
+  r = run_process("axiom_adapter/axiom-host", ["prog.axiom"], "");
+  >Out "exit=" ++ enc(Dec, r.exit) ++ " out=" ++ r.out ++ " err=[" ++ r.err ++ "]\n"
+```
+
+`run_process` takes the host path, its argument list and the standard input text, and answers
+`{err:[Ch], exit:I, out:[Ch]}`. Compile the driver with
+`printf 'drive.axc\nOUT\n' | tools/test/build/axs1`, `chmod +x OUT`, then `qemu-aarch64 OUT`.
+Measured on this commit: a probe program printing `offers("Out")` and `offers("Net")` ran under the
+host as `Out=true Net=false`, and the `axs1` driver printed `host exit=0 out=Out=true Net=false`.
+
+To check an `axs` row, run its test:
+`tools/test/build/axiom-test compiler/tests/axiom/native_axs_test.axc`.
 
 ## 10. Common errors and their fixes
 
@@ -171,6 +228,7 @@ tool's answer over this table when they differ.
 | `'sum' defined twice` | do not redefine a built-in or prelude name (`sum`, `mean`, `split`, `join`) |
 | `'f' names a capability` | a local name may not equal a definition name: rename the local |
 | `enc(Dec, …) does not accept B` | `enc(BoolText, b)` |
+| `unknown capability 'txt'` (or `'tb'`, `'chcode'`) | bytes to text: `dec(Utf8, [(v as U8) \| v <- bs])` (section 4); `txt`/`tb` are local helpers of `axiom_mcp.axc`, `chcode` is not defined |
 | `unexpected character "'"` | text uses double quotes; `'a'` is one character |
 | `expected ')', found '.'` | no decimals: `7/2` |
 | warning `rebuilds the indexed capability even(n)` | write `even(n)` / `not even(n)` |
@@ -202,3 +260,4 @@ Each file in [ai/examples](ai/examples) ends with its expected output (`#> line`
 | 12_module | a pinned module header |
 | 13_export | an exported contract |
 | 14_files | `>File` and `@File` |
+| 15_bytes_text | `enc`/`dec(Utf8, …)`, narrowing to U8, MCP local helpers |

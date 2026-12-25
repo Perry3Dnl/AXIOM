@@ -1,0 +1,18 @@
+{
+  "expect": "duplicate code 3",
+  "operand_kinds": {"r": "register", "i": "integer literal", "f": "function index"},
+  "user_failure_base": 16,
+  "opcodes": [
+    {"code": 1, "name": "LINT", "operands": "ri", "evidence": "tested", "defs": [0]},
+    {"code": 2, "name": "CALL", "operands": "rf", "evidence": "tested", "defs": [0], "calls": [1]},
+    {"code": 3, "name": "RND", "operands": "r", "evidence": "tested", "defs": [0], "observes": "@Rnd"},
+    {"code": 3, "name": "DUPE", "operands": "r", "status": "provisional", "source": "test", "evidence": "proposed", "defs": [0]}
+  ],
+  "failures": [{"code": 1, "name": "Bounds"}],
+  "representations": [],
+  "devices": [],
+  "services": [{"code": 6, "name": "Clock", "c_name": "AX_SERVICE_CLOCK"}],
+  "app_calls": [{"code": 1, "name": "native_get", "arity": 1, "sig": "native_get(a0:I) : I", "effects": ["@Clock"], "fails": [], "ownership": "caller", "precision": "exact", "contract": "returns a value", "domain": "integers", "note": "test"}],
+  "builtins": [{"name": "len", "sig": "len(x) : N", "effects": [], "fails": []}],
+  "forms": []
+}

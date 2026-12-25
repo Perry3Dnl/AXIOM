@@ -1,0 +1,4 @@
+# checker case: amend runs over a sequence
+#> line 4:22: amend runs over a sequence, got N
+#exit 1
+main = >Out enc(Dec, amend([1], 0, 3, (t, s, x) -> {s: s, w: [{i: 0, v: 1}]}).s) ++ "\n"

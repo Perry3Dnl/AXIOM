@@ -1,0 +1,4 @@
+# checker case: grow's condition must return B
+#> line 4:26: grow's condition must return B, got N
+#exit 1
+main = >Out enc(Dec, len(grow(xs -> 1, xs -> 1, [] : Seq[N], 3))) ++ "\n"

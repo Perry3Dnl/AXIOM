@@ -1,0 +1,32 @@
+t => axiom.test#fffa9012b3381fdb >Out
+f => axiom.fractions#402711c57e1f44f9
+
+# Independent small-value oracle: equal by cross multiplication, positive
+# denominator, and no common divisor by trial division (not Euclid's algorithm).
+canonical(x:f.Fraction, n:I, d:I) : B =
+  x.den > 0 and x.num * d == n * x.den and
+  len([k | k <- 2..x.den, (need k >= 2 !Oracle; x.num % k == 0 and x.den % k == 0)]) == 0
+
+parts(x:f.Fraction) : Seq[I] = [x.num, x.den]
+
+# These factors fit the 63-bit native realization, but the unreduced
+# products do not. The expected result follows by symbolic cancellation.
+large() = 4000000007
+min_native() = 0 - 4611686018427387903 - 1
+
+main = t.report("axiom.fractions", [
+  t.is_true("normalize agrees with trial division", fold(true,
+    [canonical(f.normalize(n, d), n, d) | n <- -8..8, d <- -8..8, d != 0],
+    (ok, valid) -> ok and valid)),
+  t.is_true("multiply agrees with trial division of the raw product", fold(true,
+    [canonical(f.multiply(a, b, c, d), a * c, b * d) |
+      a <- -3..3, b <- -3..3, b != 0, c <- -3..3, d <- -3..3, d != 0],
+    (ok, valid) -> ok and valid)),
+  t.eq_ints("zero has denominator one", parts(f.normalize(0, -13)), [0, 1]),
+  t.eq_ints("minimum native numerator reduces without abs", parts(f.normalize(min_native(), 6)),
+    [-2305843009213693952, 3]),
+  t.eq_ints("minimum native denominator reduces without abs", parts(f.normalize(2, min_native())),
+    [-1, 2305843009213693952]),
+  t.eq_ints("cancel factors with a negative denominator", parts(f.multiply(large(), -3, 6, large())), [-2, 1]),
+  t.eq_ints("cancel both ways before forming large products", parts(f.multiply(large(), large() + 2, -(large() + 2), large())), [-1, 1]),
+  t.eq_ints("zero product need not normalize an unrepresentable intermediate", parts(f.multiply(0, 1, min_native(), -1)), [0, 1])])

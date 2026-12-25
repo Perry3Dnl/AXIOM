@@ -1,0 +1,27 @@
+name: Registry (generator written in EXONOMS)
+on:
+  pull_request:
+    paths:
+      - 'registry/**'
+      - 'tools/gen_registry.axc'
+      - 'tools/registry/**'
+      - 'axiom_adapter/axiom_registry.h'
+      - 'compiler/axc_registry.py'
+      - '.github/workflows/registry.yml'
+permissions:
+  contents: read
+concurrency:
+  group: registry-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  registry:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build axs1 and axcheck
+        run: sh tools/test/build.sh
+      - name: registry.json is valid and every generated file matches it
+        run: sh tools/registry/build.sh --check
+      - name: Every invalid fixture is rejected with its reason
+        run: sh tools/registry/build.sh --fixtures=registry/fixtures
