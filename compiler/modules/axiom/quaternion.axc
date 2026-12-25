@@ -1,0 +1,117 @@
+# Exact quaternions over axiom.fractions (public roadmap aam.types.006).
+#
+# Semantic contract:
+#  * Quaternion {w, x, y, z} is the Hamilton quaternion w + x i + y j + z k:
+#    i*j = k, j*i = -k, i*i = j*j = k*k = -1.
+#  * Each component is an axiom.fractions.Fraction with a positive denominator.
+#    Every exported construction and operation returns normalized components
+#    (positive denominator, lowest terms), including conjugate and inverse of
+#    an unreduced input. A component with den == 0 is not a rational and every
+#    algebra operation rejects it with !Div0; equal reports false rather than
+#    accepting it.
+#  * add and subtract are componentwise; multiply is the Hamilton product;
+#    conjugate(q) = w - x i - y j - z k; norm(q) is the exact squared norm
+#    w*w + x*x + y*y + z*z as a Fraction (no square root is taken).
+#  * inverse(q) = conjugate(q) / norm(q), with !ZeroQuaternion when q is zero.
+#  * equal compares exact rational values, so unreduced fractions compare equal.
+#  * The operations follow the same Hamilton sign convention as
+#    axiom.rotation3.compose, without changing rotation3. Arithmetic is exact
+#    in the 63-bit native realization up to its intermediate-integer limit.
+
+f => axiom.fractions#402711c57e1f44f9
+
+export Quaternion = {w:f.Fraction, x:f.Fraction, y:f.Fraction, z:f.Fraction}
+
+# A quaternion is usable exactly when every component is a rational, i.e. every
+# denominator is positive (den > 0).
+export valid(q:Quaternion) : B =
+  q.w.den > 0 and q.x.den > 0 and q.y.den > 0 and q.z.den > 0
+
+# Exact integer quaternion: every component has denominator one.
+export from_ints(w:I, x:I, y:I, z:I) : Quaternion =
+  {w:{num:w, den:1}, x:{num:x, den:1}, y:{num:y, den:1}, z:{num:z, den:1}}
+
+# Greatest common divisor of positive naturals.
+gcd_nat(a:N, b:N) : N = b ? 0 -> a | m -> gcd_nat(m, a % m)
+
+# Reduce signed numerator over positive denominator with one gcd.
+reduce(n:I, d:N) : f.Fraction !Div0 = f.normalize(n, d as I)
+
+neg(a:f.Fraction) : f.Fraction = {num:0 - a.num, den:a.den}
+
+# Exact rational sum, cancelling the common denominator factor before forming
+# the lcm numerator and denominator.
+ratio_sum(a:f.Fraction, b:f.Fraction) : f.Fraction !Div0 = (
+  need a.den > 0 and b.den > 0 !Div0;
+  g = gcd_nat(a.den, b.den);
+  aq = a.den // g;
+  bq = b.den // g;
+  reduce(a.num * (bq as I) + b.num * (aq as I), aq * b.den))
+
+ratio_diff(a:f.Fraction, b:f.Fraction) : f.Fraction !Div0 =
+  ratio_sum(a, neg(b))
+
+ratio_mul(a:f.Fraction, b:f.Fraction) : f.Fraction !Div0 =
+  f.multiply(a.num, a.den as I, b.num, b.den as I)
+
+ratio_equal(a:f.Fraction, b:f.Fraction) : B =
+  a.den > 0 and b.den > 0 and
+  a.num * (b.den as I) == b.num * (a.den as I)
+
+export add(a:Quaternion, b:Quaternion) : Quaternion !Div0 = (
+  need valid(a) and valid(b) !Div0;
+  {w:ratio_sum(a.w, b.w), x:ratio_sum(a.x, b.x),
+   y:ratio_sum(a.y, b.y), z:ratio_sum(a.z, b.z)})
+
+export subtract(a:Quaternion, b:Quaternion) : Quaternion !Div0 = (
+  need valid(a) and valid(b) !Div0;
+  {w:ratio_diff(a.w, b.w), x:ratio_diff(a.x, b.x),
+   y:ratio_diff(a.y, b.y), z:ratio_diff(a.z, b.z)})
+
+export multiply(a:Quaternion, b:Quaternion) : Quaternion !Div0 = (
+  need valid(a) and valid(b) !Div0;
+  ww = ratio_mul(a.w, b.w);
+  xx = ratio_mul(a.x, b.x);
+  yy = ratio_mul(a.y, b.y);
+  zz = ratio_mul(a.z, b.z);
+  wx = ratio_mul(a.w, b.x);
+  wy = ratio_mul(a.w, b.y);
+  wz = ratio_mul(a.w, b.z);
+  xy = ratio_mul(a.x, b.y);
+  xz = ratio_mul(a.x, b.z);
+  yz = ratio_mul(a.y, b.z);
+  xw = ratio_mul(a.x, b.w);
+  yw = ratio_mul(a.y, b.w);
+  zw = ratio_mul(a.z, b.w);
+  yx = ratio_mul(a.y, b.x);
+  zx = ratio_mul(a.z, b.x);
+  zy = ratio_mul(a.z, b.y);
+  {w:ratio_sum(ratio_sum(ww, neg(xx)), ratio_sum(neg(yy), neg(zz))),
+   x:ratio_sum(ratio_sum(ratio_sum(wx, xw), yz), neg(zy)),
+   y:ratio_sum(ratio_sum(ratio_sum(wy, yw), zx), neg(xz)),
+   z:ratio_sum(ratio_sum(ratio_sum(wz, zw), xy), neg(yx))})
+
+export conjugate(q:Quaternion) : Quaternion !Div0 = (
+  need valid(q) !Div0;
+  {w:reduce(q.w.num, q.w.den), x:reduce(0 - q.x.num, q.x.den),
+   y:reduce(0 - q.y.num, q.y.den), z:reduce(0 - q.z.num, q.z.den)})
+
+export norm(q:Quaternion) : f.Fraction !Div0 = (
+  need valid(q) !Div0;
+  ww = ratio_mul(q.w, q.w);
+  xx = ratio_mul(q.x, q.x);
+  yy = ratio_mul(q.y, q.y);
+  zz = ratio_mul(q.z, q.z);
+  ratio_sum(ratio_sum(ww, xx), ratio_sum(yy, zz)))
+
+export inverse(q:Quaternion) : Quaternion !Div0 !ZeroQuaternion = (
+  need valid(q) !Div0;
+  need q.w.num != 0 or q.x.num != 0 or q.y.num != 0 or q.z.num != 0 !ZeroQuaternion;
+  n = norm(q);
+  recip = f.normalize(n.den as I, n.num);
+  {w:ratio_mul(q.w, recip), x:ratio_mul(neg(q.x), recip),
+   y:ratio_mul(neg(q.y), recip), z:ratio_mul(neg(q.z), recip)})
+
+export equal(a:Quaternion, b:Quaternion) : B =
+  ratio_equal(a.w, b.w) and ratio_equal(a.x, b.x) and
+  ratio_equal(a.y, b.y) and ratio_equal(a.z, b.z)

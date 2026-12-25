@@ -1,0 +1,5 @@
+q => axiom.quaternion#b79f13823c6b3c1d
+
+# inverse of the zero quaternion must report the named ZeroQuaternion failure.
+main = q.inverse(q.from_ints(0, 0, 0, 0)); >Out "unexpected success"
+#exit 1
