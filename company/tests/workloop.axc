@@ -719,6 +719,13 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
   d1 = x(cfg, ["decide", "S-0001", "--by=local", "--state=rejected"]);
   d2 = x(cfg, ["decide", "S-0001", "--by=local", "--state=approved_for_experiment", "--note=x"]);
   d3 = x(cfg, ["decide", "S-0001", "--by=local", "--state=rejected", "--note=One line in one task."]);
+  sh1 = x(cfg, ["suggest", "--by=gpt", "--title=Pack the notes", "--problem=p", "--approach=change worker.sh"]);
+  d4 = x(cfg, ["decide", "S-0002", "--by=local", "--state=accepted", "--note=It failed twice.", "--requires=environment:host"]);
+  hi = x(cfg, ["start", "W-0006", "--by=gpt", "--approach=port", "--rules=v4"]);
+  hm = x(cfg, ["require", "W-0003", "W-0006", "--by=local", "--environment=host", "--reason=It changes worker.sh."]);
+  hn = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=port", "--rules=v4"]);
+  hr = x(cfg, ["require", "W-0003", "--by=gpt", "--environment=host"]);
+  ho = x(cfg, ["require", "W-0003", "--by=local", "--environment=host", "--off=yes"]);
   [ok("a blocked item can be advised about", w1, "W-0001\n"),
    refused("open work gets no advice", a0, "advice is for a blocked item"),
    refused("an unknown cause is refused", a1, "--cause= is sessions_died, too_big, waits_for_other_work, needs_access, technical_problem, nearly_done or already_done"),
@@ -735,7 +742,14 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("another model without the owner's request does not", p2.exit != 0),
    ok("a suggestion to judge", sg, "S-0001\n"),
    t.is_true("our own model declines only with a reason and approves no experiment", d1.exit != 0 and d2.exit != 0),
-   ok("our own model judges a suggestion", d3, "S-0001 is rejected\n")]
+   ok("our own model judges a suggestion", d3, "S-0001 is rejected\n"),
+   ok("a server change becomes an item", d4, "S-0002 is accepted, work item W-0006\n"),
+   refused("no worker starts a server change", hi, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
+   ok("our own model marks a server change", hm, "W-0003 requires environment:host\nW-0006 requires environment:host\n"),
+   refused("a marked item is not started", hn, "the item requires environment:host (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
+   t.is_true("another model does not mark items", hr.exit != 0),
+   ok("the mark can be taken away", ho, "W-0003 no longer requires environment:host\n"),
+   t.is_true("without the mark nothing is left of it", not contains(file(cfg, "records/items/W-0003.txt"), "requires"))]
 freshroot(cfg:Cfg) =
   a = sh(["rm", "-rf", "--", cfg.root]);
   b = sh(["cp", "-r", "--", cfg.src, cfg.root]);
