@@ -41,7 +41,7 @@ outside(k:Rec) : B =
   contains(note, tb("unavailable (")) or contains(note, tb("worker interrupted")) or contains(note, tb("stopped without reporting"))
 
 # ============================================================== the question
-rules() = "You look at one stalled task of a software company whose workers are AI sessions. Decide why it is stalled and what the next step is. Use only the text given; no research. The block note only says that sessions failed. The real cause is in the session notes: what did they finish, and what stopped them? Look at all sessions shown, not only the last. Sessions that crashed are already left out, so do not blame crashes or providers.\n\nCauses:\n- too_big: the sessions worked properly but ran out of room; they mostly read and planned, or finished only a part, and much is still to do.\n- waits_for_other_work: a tool, language feature or other task that is not finished must come first, and the notes show that.\n- needs_access: the work needs files, a server, logs or permission that a worker does not have.\n- technical_problem: a specific error or failing check that the sessions could not explain.\n- nearly_done: the work itself is finished or almost; only a check or handing in the result is left.\n- already_done: a linked finished task already delivered this.\n\nNext steps:\n- retry: start it again as it is\n- split: cut it into smaller tasks and name the first small one\n- wait: keep it closed until the named work is finished\n- ask_owner: a person must give access or decide\n- close: nothing useful is left\n\nAnswer in JSON. evidence is a short exact quote from a session note. why is one plain sentence. first_step is one concrete sentence: the smallest useful piece that one session can finish. done_when is one condition that shows this step is finished."
+rules() = "You look at one stalled task of a software company whose workers are AI sessions. Decide why it is stalled and what the next step is. Use only the text given; no research. The block note only says that sessions failed. The real cause is in the session notes: what did they finish, and what stopped them? Look at all sessions shown, not only the last. Sessions that crashed are already left out, so do not blame crashes or providers.\n\nCauses:\n- too_big: the sessions worked properly but ran out of room; they mostly read and planned, or finished only a part, and much is still to do.\n- waits_for_other_work: a tool, language feature or other task that is not finished must come first, and the notes show that.\n- needs_access: the work needs files, a server, logs or permission that a worker does not have.\n- technical_problem: a specific error or failing check that the sessions could not explain.\n- nearly_done: the work itself is finished or almost; only a check or handing in the result is left.\n- already_done: a linked finished task already delivered this.\n\nNext steps:\n- retry: start it again as it is\n- split: cut it into smaller tasks and name the first small one\n- wait: keep it closed until the named work is finished\n- ask_owner: the owner must decide something, or give money or an account; never for missing files, which the owner does not have (choose wait)\n- close: nothing useful is left\n\nAnswer in JSON. evidence is a short exact quote from a session note. why is one plain sentence. first_step is one concrete sentence: the smallest useful piece that one session can finish. done_when is one condition that shows this step is finished."
 schema() = "{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\",\"maxLength\":220},\"why\":{\"type\":\"string\",\"maxLength\":260},\"cause\":{\"enum\":[\"too_big\",\"waits_for_other_work\",\"needs_access\",\"technical_problem\",\"nearly_done\",\"already_done\"]},\"next\":{\"enum\":[\"retry\",\"split\",\"wait\",\"ask_owner\",\"close\"]},\"first_step\":{\"type\":\"string\",\"maxLength\":260},\"done_when\":{\"type\":\"string\",\"maxLength\":220}},\"required\":[\"evidence\",\"why\",\"cause\",\"next\",\"first_step\",\"done_when\"],\"additionalProperties\":false}"
 
 session(k:Rec) : Seq[N] =
@@ -133,8 +133,8 @@ target(i:Rec) : Seq[N] =
   len(ws) > 0 ? true -> ws[0] | false -> []
 
 # ---- judge: an open suggestion of a worker
-judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. First say what it touches: company for such a change; axiom when it asks for something in the AXIOM language, compiler, checker, library, tests or documentation, or in the program code the company builds, and also when it only wants to write down what the AXIOM compiler or tools cannot do, wherever that note would go; one_task when it is about how one named task or its parts should be done. Decide: accept only when it touches the company itself and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it touches axiom or one_task, however useful (it belongs on the task where it was met), when it needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. note is one or two plain sentences with the reason, without questions."
-judgeschema() = object(prop("about", 160) ++ ",\"touches\":{\"enum\":[\"company\",\"axiom\",\"one_task\"]}," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"touches\",\"note\",\"decision\"")
+judgerules() = "You judge one suggestion that a worker posted on the board of a software company run by AI sessions. The board is only for changes to the company itself: the runner, the instructions and files workers get, the records, the scheduler, how tasks are made and checked. First say what it touches: company for such a change; axiom when it asks for something in the AXIOM language, compiler, checker, library, tests or documentation, or in the program code the company builds, and also when it only wants to write down what the AXIOM compiler or tools cannot do, wherever that note would go; one_task when it is about how one named task or its parts should be done. Decide: accept only when it touches the company itself and it prevents a failure that really happened or saves clearly more than it costs; each accepted suggestion becomes a paid task, so accept few. reject when it touches axiom or one_task, however useful (it belongs on the task where it was met), when it needs a phone, an emulator or a program that is not in the workers' image, or brings too little. duplicate when another suggestion or task listed below already covers it; name it. owner when it changes rules, spending, keys, accounts or access to the server. place says where the change is made: server for the scripts that start the workers and give them their files, tools and instructions (worker.sh, company.sh, the worker pack, the task text, the scheduler, the preflight, the publisher); records for the company tool exco and its records. No worker can change the server, a person has to, so accept a server change only when the failure happened more than once. note is one or two plain sentences with the reason, without questions."
+judgeschema() = object(prop("about", 160) ++ ",\"touches\":{\"enum\":[\"company\",\"axiom\",\"one_task\"]}," ++ "\"place\":{\"enum\":[\"server\",\"records\"]}," ++ prop("note", 320) ++ ",\"decision\":{\"enum\":[\"accept\",\"reject\",\"duplicate\",\"owner\"]}", "\"about\",\"touches\",\"place\",\"note\",\"decision\"")
 judge(a:All, s:Rec) : Todo =
   id = c.get(s, "id");
   before = [x | x <- a.sugs, c.num(c.wnum(c.get(x, "id"))) != c.num(c.wnum(id)), c.get(x, "created") <= c.get(s, "created"), c.get(x, "state") == tb("accepted")];
@@ -157,6 +157,10 @@ word(l:Seq[N], n:N) : Seq[N] = ws = c.words(l); n < len(ws) ? true -> ws[n] | fa
 # Checks and reviews are routine: their outcome is told by the event of the task itself.
 minor(a:All, l:Seq[N]) : B = word(l, 2) != tb("verify") and (contains(titled(a, l), tb("[Independently verify")) or contains(titled(a, l), tb("[Review blocked work")))
 told() = [tb(x) | x <- ["complete", "verify", "block", "deferred", "published", "decide", "objective", "budget", "unblock"]]
+# The hour of the last event: an update that was refused is asked again an hour later, not never.
+hourof(ls:Seq[Seq[N]]) : Seq[N] = tb("asked ") ++ [b | x <- last8(ls, 1), len(x) > 13, b <- slice(x, 0, 13)]
+# This program's own unfinished session on an update.
+mineof(a:All, id:Seq[N]) : Seq[N] = ks = [c.get(k, "id") | k <- a.cons, c.get(k, "item") == id, c.get(k, "by") == tb("local"), c.get(k, "state") == tb("active")]; len(ks) > 0 ? true -> ks[0] | false -> []
 report(a:All, i:Rec, past1:Seq[Seq[N]]) : Todo =
   from = since(a);
   ls = [l | l <- past1, len(l) > 20, c.oktime(word(l, 0)), len(from) > 0, c.minutes(word(l, 0)) > c.minutes(from)];
@@ -164,7 +168,7 @@ report(a:All, i:Rec, past1:Seq[Seq[N]]) : Todo =
   q = tb("Since the last update at ") ++ from ++ tb(": ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("start")])) ++ tb(" sessions started, ") ++ c.num(len([1 | l <- ls, word(l, 2) == tb("complete")])) ++ tb(" finished a task, ") ++
       c.num(len([1 | l <- ls, word(l, 2) == tb("checkpoint")])) ++ tb(" saved unfinished work.\nEvents, oldest first (time, who, what, details, [title]):") ++
       [b | x <- big, b <- nl() ++ short(c.get(x, "l"), 260) ++ titled(a, c.get(x, "l"))];
-  {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: tb("asked"), q: request(reportrules(), reportschema(), 6000, true, q), known: [], plus: 0, less: 0}
+  {kind: "report", id: c.get(i, "id"), title: tb("The hourly update for the owner"), key: c.get(i, "id"), sig: hourof(past1), q: request(reportrules(), reportschema(), 6000, true, q), known: mineof(a, c.get(i, "id")), plus: 0, less: 0}
 
 # ============================================================== the answer
 at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
@@ -210,7 +214,8 @@ show(cfg:Cfg, s:Show, phase:Text) : Show !Io !Deny !Parse !Range @Proc @File >Fi
   e = phase == s.phase ? true -> [] | false -> [event(cfg, now, (len(t.item) > 0 ? true -> t.item ++ tb(": ") | false -> []) ++ tb(phase))];
   t
 begin(cfg:Cfg, item:Seq[N], about:Seq[N], phase:Text) = (now = clock(); show(cfg, {item: item, about: about, started: now, at: now, phase: ""}, phase))
-idle(cfg:Cfg, about:Seq[N]) = begin(cfg, [], about, "waiting for blocked tasks")
+resting() = "waiting for new work"
+idle(cfg:Cfg, about:Seq[N]) = begin(cfg, [], tb("Looks for work every 10 minutes. ") ++ about, resting())
 
 # ============================================================== the model and the company
 b64c(v:N) : N = v < 26 ? true -> 65 + v | false -> (v < 52 ? true -> 71 + v | false -> (v < 62 ? true -> v - 4 | false -> (v == 62 ? true -> 43 | false -> 47))) as N
@@ -271,18 +276,23 @@ use(cfg:Cfg, t:Todo, a:Seq[N]) =
      tell(cfg, t, [tb("advise"), t.id, tb("--cause=") ++ v("cause"), tb("--next=") ++ v("next"), tb("--why=") ++ v("why")] ++ opt("first", first) ++
        (v("next") == tb("split") and len(first) > 0 and len(done) > 0 ? true -> [tb("--task=") ++ short(first, 110), tb("--accept=") ++ done] | false -> []))) | false ->
   (t.kind == "score" ? true -> tell(cfg, t, [tb("priority"), t.id, tb("--level=") ++ c.num(value0(t, v("importance"))), tb("--reason=") ++ v("importance") ++ tb(": ") ++ v("reason")]) | false ->
-  (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(settled(v("decision"), v("touches")))), tb("--note=") ++ v("note")]) | false ->
+  (t.kind == "judge" ? true -> tell(cfg, t, [tb("decide"), t.id, tb("--state=" ++ verdict(settled(v("decision"), v("touches")))), tb("--note=") ++ v("note")] ++ (settled(v("decision"), v("touches")) == tb("accept") and v("place") == tb("server") ? true -> [tb("--requires=environment:host")] | false -> [])) | false ->
    deliver(cfg, t, v("text"))))
 # The board is only for the company itself, so nothing else is accepted, whatever the answer says.
 settled(d:Seq[N], touches:Seq[N]) = d == tb("accept") and touches != tb("company") ? true -> tb("reject") | false -> d
 verdict(d:Seq[N]) : Text = d == tb("accept") ? true -> "accepted" | false -> (d == tb("reject") ? true -> "rejected" | false -> (d == tb("duplicate") ? true -> "superseded" | false -> "under_discussion"))
-# The hourly update is a work item: it is started and completed with the text as its evidence.
+# The hourly update is a work item: it is started and completed with the text as its evidence. A
+# busy records lock is tried again; an update this program started but could not complete (12-25: it
+# hung for hours) is completed by the next look, with a new text.
 deliver(cfg:Cfg, t:Todo, text:Seq[N]) =
   rv = c.trim([b | b <- @Bytes[cfg.records ++ "/../rules/CURRENT"]]);
-  r = exco(cfg, [tb("start"), t.id, tb("--approach=The local AI writes it from the history"), tb("--model=" ++ cfg.name ++ " (our own server)"), tb("--reserve=1"), tb("--rules=") ++ rv]);
-  ks = [w | w <- c.words(tb(r.out)), startsw(w, tb("C-"))];
-  r.exit != 0 or len(ks) < 1 ? true -> (>Out txt(t.key) ++ ": " ++ r.out ++ r.err; save(cfg, t)) | false ->
-  tell(cfg, t, [tb("complete"), ks[0], tb("--evidence=1:") ++ text, tb("--reflection=no suggestion"), tb("--spent=0")])
+  k = len(t.known) > 0 ? true -> t.known | false ->
+    (r = exco(cfg, [tb("start"), t.id, tb("--approach=The local AI writes it from the history"), tb("--model=" ++ cfg.name ++ " (our own server)"), tb("--reserve=1"), tb("--rules=") ++ rv]);
+     ks = [w | w <- c.words(tb(r.out)), startsw(w, tb("C-"))];
+     r.exit == 0 and len(ks) > 0 ? true -> ks[0] | false ->
+     (>Out txt(t.key) ++ ": not started: " ++ r.out ++ r.err; (contains(tb(r.out ++ r.err), tb("refused:")) ? true -> save(cfg, t) | false -> >Out ""); []));
+  len(k) == 0 ? true -> >Out "" | false ->
+  tell(cfg, t, [tb("complete"), k, tb("--evidence=1:") ++ text, tb("--reflection=no suggestion"), tb("--spent=0")])
 most() : N = 10
 read(cfg:Cfg) : All !Io !Deny !Parse @File = {items: load(cfg.records ++ "/items"), cons: load(cfg.records ++ "/contributions"), objs: load(cfg.records ++ "/objectives"), sugs: load(cfg.records ++ "/suggestions")}
 events(cfg:Cfg) = last8([l | l <- c.cut([b | b <- @Bytes[cfg.records ++ "/history.txt"]], 10), len(l) > 0], 900)
@@ -291,7 +301,7 @@ last8(xs:Seq[Seq[N]], n:N) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, i + n >
 due(cfg:Cfg, a:All) =
   open = [c.get(o, "id") | o <- a.objs, c.get(o, "state") == tb("open")];
   live = [i | i <- a.items, not c.has(i, "state") or c.get(i, "state") == tb("blocked"), member(open, c.get(i, "objective"))];
-  busy = [c.get(k, "item") | k <- a.cons, c.get(k, "state") == tb("active")];
+  busy = [c.get(k, "item") | k <- a.cons, c.get(k, "state") == tb("active"), c.get(k, "by") != tb("local")];
   blocked = [i | i <- live, c.get(i, "state") == tb("blocked")];
   reps = [i | i <- live, c.get(i, "report") == tb("yes"), not c.has(i, "state"), not member(busy, c.get(i, "id"))];
   h = len(reps) > 0 ? true -> events(cfg) | false -> [];
@@ -322,11 +332,14 @@ run(cfg:Cfg) =
   g = fold(0, [given[k] | k <- 0..len(given) - 1, k < 20], (n, x) -> (r = exco(cfg, [tb("priority"), x.id, tb("--level=") ++ x.v, tb("--reason=the value of the item it belongs to")]); >Out r.out ++ r.err; n + 1));
   crashed = fold(0, [t | t <- new, t.kind == "crashed"], (n, t) -> (tell(cfg, t, [tb("advise"), t.id, tb("--cause=sessions_died"), tb("--next=retry"), tb("--why=Every session ended for a reason outside the work, so nothing is known against the task.")]); n + 1));
   len(asks) == 0 ? true -> (>Out "nothing to ask\n"; calm(cfg)) | false -> round(cfg, asks, most())
-# Nothing to do: keep the last answer on the dashboard, unless an earlier run was cut off or this is the first.
+# Nothing to do: keep the last answer on the dashboard and show that this look took place, so that
+# a quiet hour does not read as a stopped program.
 calm(cfg:Cfg) =
   f = "activity-local.tsv";
-  seen = len([1 | n <- @Dir[cfg.view], n == f]) > 0 ? true -> contains([b | b <- @Bytes[cfg.view ++ "/" ++ f]], tb("waiting for blocked tasks")) | false -> false;
-  seen ? true -> >Out "" | false -> (y = idle(cfg, []); >Out "")
+  old = len([1 | n <- @Dir[cfg.view], n == f]) > 0 ? true -> [b | b <- @Bytes[cfg.view ++ "/" ++ f], b != 10] | false -> [];
+  fs = c.cut(old, 9);
+  len(fs) > 8 ? true -> (fs[6] == tb(resting()) ? true -> (y = show(cfg, {item: [], about: fs[8], started: fs[4], at: fs[5], phase: resting()}, resting()); >Out "") | false -> (y = idle(cfg, []); >Out "")) | false ->
+  (y = idle(cfg, []); >Out "")
 main =
   args = program_args();
   need len(args) >= 9 !Usage;

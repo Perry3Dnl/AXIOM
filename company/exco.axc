@@ -901,6 +901,25 @@ cmd_priority(cfg:Cfg) =
    save(cfg, c.setf(c.setf(c.setf(load(cfg, id), "priority", v), "priority_by", (cfg.who == tb("owner") ? true -> tb("owner") | false -> cfg.who)), "priority_reason", r));
    record(cfg, tb("priority"), id, v ++ (len(r) > 0 ? true -> tb(" ") ++ r | false -> []));
    say(id ++ tb(" priority ") ++ v))
+# require W-.. [W-..] --environment=host [--reason=]: the item is a change that no worker can make
+# (the scripts on the server), so it is shown as waiting for the host and never started for a worker
+# (12-25: sessions searched for files they never get). --off=yes takes the mark away again.
+cmd_require(cfg:Cfg) =
+  env = one(cfg, "environment");
+  wk = startsw(cfg.who, tb("worker-"));
+  bad = [x | x <- cfg.pos, not (startsw(x, tb("W-")) and exists(cfg, x))];
+  why = reasons([needby(cfg), chk(len(cfg.pos) > 0 and len(bad) == 0, "name existing work items"),
+                 chk(env == tb("host"), "--environment= is host"),
+                 chk(cfg.who == tb("owner") or (len(one(cfg, "owner-request")) > 0 and not wk) or ownmodel(cfg), "only the owner (--by=owner), a model at the owner's request (--owner-request=WHERE) or the company's own model marks this")]);
+  len(why) > 0 ? true -> refuse(why) | false -> requireall(cfg, cfg.pos, tb("environment:") ++ env, len(one(cfg, "off")) > 0, len(cfg.pos))
+requireall(cfg:Cfg, ids:Seq[Seq[N]], mark:Seq[N], off:B, k:N) =
+  k < 1 or k > len(ids) ? true -> true | false ->
+  (id = ids[len(ids) - k];
+   i = [x | x <- load(cfg, id), not (x.k == tb("requires") and x.v == mark)];
+   save(cfg, off ? true -> i | false -> c.addf(i, "requires", mark));
+   record(cfg, tb("require"), id, mark ++ (off ? true -> tb(" no longer") | false -> []) ++ (len(one(cfg, "reason")) > 0 ? true -> [32] ++ c.oneline(one(cfg, "reason")) | false -> []));
+   say(id ++ (off ? true -> tb(" no longer requires ") | false -> tb(" requires ")) ++ mark);
+   requireall(cfg, ids, mark, off, k - 1))
 # published W- --state=merged|open|closed|unpublished [--pr=N]: where a work item's change stands on
 # AXIOM main, set by the company publisher (manager) or the owner. Verified only means the change was
 # checked; the dashboard counts code work as done once it is on main (owner 12-24).
@@ -1107,7 +1126,7 @@ cmd_decide(cfg:Cfg) =
    note = (len(one(cfg, "note")) > 0 ? true -> tb(": ") ++ one(cfg, "note") | false -> []) ++
           (len(dn) > 0 ? true -> tb(" (already done: ") ++ dn ++ tb(")") | false -> []) ++
           (makes ? true -> tb(" (work item ") ++ wid ++ tb(")") | false -> []);
-   (makes ? true -> sugitem(cfg, r, id, wid, obj, (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 100)) | false -> c.num(learned(state(cfg), cfg.now))), cfg.who) | false -> 0);
+   (makes ? true -> sugitem(cfg, r, id, wid, obj, (len(one(cfg, "cost")) > 0 ? true -> c.num(numopt(cfg, "cost", 100)) | false -> c.num(learned(state(cfg), cfg.now))), cfg.who, opt(cfg, "requires")) | false -> 0);
    dec = c.addf(c.setf(r, "state", s), "decision", cfg.now ++ [32] ++ who ++ [32] ++ s ++ note);
    marked = (len(donev) > 0 ? true -> c.addf(dec, "done", donev) | false -> dec);
    save(cfg, (makes ? true -> c.addf(marked, "item", wid) | false -> marked));
@@ -1115,12 +1134,14 @@ cmd_decide(cfg:Cfg) =
    say(id ++ tb(" is ") ++ s ++ (makes ? true -> tb(", work item ") ++ wid | false -> [])))
 
 # The work item an accepted suggestion becomes (by decide, or by tidy for one accepted without one).
-sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N], who:Seq[N]) : N =
+# reqs: what it needs, such as environment:host for a change to the scripts on the server, which no worker can make.
+sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N], who:Seq[N], reqs:Seq[Seq[N]]) : N =
   save(cfg, [{k: tb("id"), v: wid}, {k: tb("objective"), v: obj}, {k: tb("title"), v: tb("Suggestion ") ++ id ++ tb(": ") ++ c.get(r, "title")},
              {k: tb("intent"), v: c.oneline(c.get(r, "approach") ++ tb(" (Problem: ") ++ c.get(r, "problem") ++ tb(")"))},
              {k: tb("cost"), v: cost}, {k: tb("created"), v: cfg.now}, {k: tb("by"), v: who},
              {k: tb("scope"), v: tb("suggestion:") ++ id},
-             {k: tb("accept"), v: tb("the problem described in ") ++ id ++ tb(" no longer occurs, shown with evidence (a test, a measurement or a record)")}]);
+             {k: tb("accept"), v: tb("the problem described in ") ++ id ++ tb(" no longer occurs, shown with evidence (a test, a measurement or a record)")}] ++
+            [{k: tb("requires"), v: c.oneline(q)} | q <- reqs]);
   record(cfg, tb("item"), wid, obj ++ tb(" Suggestion ") ++ id);
   0
 # Owner 12-22: an accepted suggestion becomes work the workers pick up, and leaves the board. One
@@ -1128,7 +1149,7 @@ sugitem(cfg:Cfg, r:Seq[c.Field], id:Seq[N], wid:Seq[N], obj:Seq[N], cost:Seq[N],
 sugbacklog(cfg:Cfg) : Seq[Seq[N]] =
   ss = [s | s <- loadall(cfg, suggestions()), c.get(s, "state") == tb("accepted"), not handled(s)];
   fold(([] : Seq[Seq[N]]), ss, (made, s) -> (wid = newid(cfg, items());
-                                               sugitem(cfg, s, c.get(s, "id"), wid, maintobj(state(cfg)), c.num(learned(state(cfg), cfg.now)), tb("manager"));
+                                               sugitem(cfg, s, c.get(s, "id"), wid, maintobj(state(cfg)), c.num(learned(state(cfg), cfg.now)), tb("manager"), ([] : Seq[Seq[N]]));
                                                save(cfg, c.addf(s, "item", wid));
                                                record(cfg, tb("decide"), c.get(s, "id"), tb("accepted, work item ") ++ wid);
                                                made ++ [wid]))
@@ -2020,6 +2041,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  context [ID]                  what to read before choosing work, or one record in detail\n" ++
   "  next [--inputs=DIR]           the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  advise W- --cause= --next= --why= [--first=] [--task= --accept=]  why a blocked item is stalled; may add its first small task\n" ++
+  "  require W- [W-] --environment=host [--reason=] [--off=yes]   no worker can make this change: it waits for the host\n" ++
   "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
@@ -2036,13 +2058,13 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  tidy                          mark contributions without a recent heartbeat stale\n" ++
   "  pause --reason= | resume | budget --left=N | capacity --max=N   owner only\n" ++
   "  suggest --title= --problem= --approach= [--evidence= --benefit= --cost= --risk=]\n" ++
-  "  reply S- --text=    decide S- --state= [--note=] [--done=WHERE]    history [--last=N]    dashboard (HTML)    public (HTML without money, notes or controls)\n"
+  "  reply S- --text=    decide S- --state= [--note=] [--done=WHERE] [--requires=]    history [--last=N]    dashboard (HTML)    public (HTML without money, notes or controls)\n"
 
 dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
     | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
-    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "advise" -> cmd_advise(cfg) | "priority" -> cmd_priority(cfg)
+    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "advise" -> cmd_advise(cfg) | "priority" -> cmd_priority(cfg) | "require" -> cmd_require(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg) | "move" -> cmd_move(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
