@@ -1,0 +1,39 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+count(n:N) = until(s -> s == n, s -> s + 1, 0, n)
+gcd(a:N, b:N) : N = b ? 0 -> a | m -> gcd(m, a % m)
+inner(n:N) : I = budget({steps: 1000000}, () -> count(n)) ? !_ -> 0 | v -> v
+inner2(n:N) : I = budget({steps: 10}, () -> count(n)) ? !Budget -> 7 | v -> v
+st(k:N, n:N) : I = budget({steps: k}, () -> count(n)) ? !Budget -> 0 - 1 | v -> v
+pk(f, k:N, c:N) : Text = (budget({steps: k}, () -> f()) ? !Budget -> "x" | _ -> "o") ++ (budget({cells: c}, () -> f()) ? !Budget -> "x" | _ -> "o")
+tight(f) : Text =
+  r = cost(() -> f());
+  a = pk(f, r.steps, r.cells);
+  b = r.steps > 0 ? true -> pk(f, (r.steps - 1) as N, r.cells) | false -> "xo";
+  c = r.cells > 0 ? true -> pk(f, r.steps, (r.cells - 1) as N) | false -> "ox";
+  a ++ b ++ c
+main =
+  r = cost(() -> count(10));
+  vt.report("budget and cost in axs", [
+    vt.eq_int("33 steps suffice for count(10)", st(33, 10), 10),
+    vt.eq_int("32 steps do not", st(32, 10), 0 - 1),
+    vt.eq_int("cost: value", r.value, 10),
+    vt.eq_int("cost: steps", r.steps, 33),
+    vt.eq_int("outer !Budget passes through inner handlers, even !_",
+              budget({steps: 50}, () -> inner(100)) ? !Budget -> 0 - 1 | v -> v, 0 - 1),
+    vt.eq_int("inner !Budget is handled inside, the outer budget goes on",
+              budget({steps: 1000}, () -> inner2(100) + count(5)) ? !Budget -> 0 - 1 | v -> v, 12),
+    vt.eq_int("steps inside an inner budget count for the outer one",
+              budget({steps: 40}, () -> budget({steps: 1000}, () -> count(10)) + count(10)) ? !Budget -> 0 - 1 | v -> v, 0 - 1),
+    vt.eq_int("a failure inside stays that failure",
+              budget({steps: 1000}, () -> 1 // 0) ? !Budget -> 0 - 1 | !Div0 -> 0 - 2 | v -> v, 0 - 2),
+    vt.eq_int("cells: 1..100000 does not fit 1,000 cells", budget({cells: 1000}, () -> len(1..100000)) ? !Budget -> 0 - 1 | v -> v, 0 - 1),
+    vt.eq_int("cells: 1..1000 fits 1,100,000 cells", budget({cells: 1100000}, () -> len(1..1000)) ? !Budget -> 0 - 1 | v -> v, 1000),
+    vt.eq_int("cells freed inside the budget are available again",
+              budget({cells: 2000}, () -> fold(0, 1..100, (s, x) -> s + len(1..x * 3))) ? !Budget -> 0 - 1 | v -> v, 15150),
+    vt.eq_int("time: a long loop runs out", budget({ms: 30}, () -> count(1000000000)) ? !Budget -> 0 - 1 | v -> v, 0 - 1),
+    vt.eq_int("time: a short loop completes", budget({ms: 600000}, () -> count(1000)) ? !Budget -> 0 - 1 | v -> v, 1000),
+    vt.eq_texts("cost gives the smallest budgets that suffice", [
+      tight(() -> count(25)), tight(() -> sum(1..40)), tight(() -> len([x * y | x <- 1..20, y <- 1..x, even(x + y)])),
+      tight(() -> len(sort(x -> 0 - x, [x * 7 % 13 | x <- 1..60]))), tight(() -> len(join([enc(Dec, x) | x <- 1..50], ","))),
+      tight(() -> gcd(1071, 462)), tight(() -> len(fold([], 1..30, (s, x) -> s ++ [x, x]))), tight(() -> len(split("a,bb,,ccc,d", ','))),
+      tight(() -> len(1..5000)), tight(() -> 1)], ["ooxoox" | i <- 1..10])])
