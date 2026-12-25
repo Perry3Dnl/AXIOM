@@ -1,0 +1,37 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+g => perry.ginor#405e274f2bfb97ce
+# perry.ginor (Ginor syllable numerals, from Perry's Ginor/site/app.js) against encodeNameInteger
+# transcribed here line by line, and checked to be a bijection: names of 0..2000 and of big numbers,
+# ginor_value inverting ginor_name, non-names refused with !Parse, Cantor pairing, and every word of
+# one or two syllables being a name. (Moved from compiler/tests/test_ginor.py.)
+
+syl() : Seq[Text] = [c ++ v | c <- ["b", "d", "f", "g", "k", "l", "m", "n"], v <- ["a", "e", "i", "o", "u"]]
+pw(b:N, e:N) : N = fold(1, 1..e, (a, i) -> a * b)
+# encodeNameInteger: the length and the ordinal among names of that length, then the digits, where a
+# later digit at or above the previous one is shifted up by one (no syllable follows itself).
+Shape = {len:N, ord:N, block:N}
+Dig = {out:Text, ord:N, place:N, prev:I}
+refname(value:N) : Text =
+  sh = until(s -> s.ord < s.block, s -> {len: s.len + 1, ord: (s.ord - s.block) as N, block: s.block * 39}, {len: 1, ord: value, block: 40}, value + 1);
+  d = fold({out: "", ord: sh.ord, place: pw(39, (sh.len - 1) as N), prev: 0 - 1}, 0..sh.len - 1,
+           (st, pos) -> (rank = st.ord // st.place;
+                         digit = (pos == 0 ? true -> rank | false -> (rank >= st.prev ? true -> rank + 1 | false -> rank));
+                         {out: st.out ++ syl()[digit as N], ord: st.ord % st.place, place: (pos + 1 < sh.len ? true -> st.place // 39 | false -> st.place), prev: digit}));
+  d.out
+tryv(t:Text) : Text = g.ginor_value(t) ? v -> enc(Dec, v) | !Parse -> "!Parse"
+lcg(s:N) : N = (s * 6364136223846793005 + 1442695040888963407) % 18446744073709551616
+bigs() : Seq[N] = [pw(40, 20), pw(10, 50), (pw(39, 30) - 1) as N] ++ [(lcg(k + 1) * 18446744073709551616 + lcg(k + 99)) % pw(10, 30) | k <- 0..19]
+words() : Seq[Text] = syl() ++ [a ++ b | a <- syl(), b <- syl(), a != b]
+distinct(xs:Seq[Text]) : B = len([i | i <- 0..len(xs) - 1, j <- 0..i - 1, xs[i] == xs[j]]) == 0
+
+main =
+  names = [g.ginor_name(n) | n <- 0..2000];
+  ps = [g.pair(a, b) | a <- 0..11, b <- 0..11];
+  vt.report("perry.ginor", [
+    vt.is_true("names of 0..2000 match encodeNameInteger", names == [refname(n) | n <- 0..2000]),
+    vt.is_true("names of 0..2000 are distinct", distinct(names)),
+    vt.is_true("names of big numbers match", [g.ginor_name(n) | n <- bigs()] == [refname(n) | n <- bigs()]),
+    vt.is_true("ginor_value inverts ginor_name on 0..2000", [g.ginor_value(t) | t <- names] == [n | n <- 0..2000]),
+    vt.eq_texts("non-names are refused with !Parse", [tryv(t) | t <- ["", "b", "bab", "baba", "xa", "Ba", "banunu", "ba be"]], ["!Parse" | k <- 1..8]),
+    vt.eq_ints("pair is Cantor pairing", ps, [(a + b) * (a + b + 1) // 2 + b | a <- 0..11, b <- 0..11]),
+    vt.is_true("all words of one or two syllables are names (round trip)", [g.ginor_name(g.ginor_value(w)) | w <- words()] == words())])
