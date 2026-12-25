@@ -3,7 +3,7 @@ on:
   push:
     branches: ['claude/axui-golden-*']
 permissions:
-  contents: read
+  contents: write
 jobs:
   golden:
     runs-on: ubuntu-24.04
@@ -51,8 +51,8 @@ jobs:
           muted     light: raw(oklch(0.45 0.02 255))~muted     light: raw(oklch(0.80 0.02 255))
           EDITS
           ls -R $g | head -50
-      - uses: actions/upload-artifact@v4
-        with:
-          name: axui-golden
-          path: golden-out
-          retention-days: 5
+      - name: Commit the outputs to this throwaway branch
+        run: |
+          mkdir -p ui/axui/golden/out && cp -r golden-out/. ui/axui/golden/out/
+          git config user.name "github-actions" && git config user.email "github-actions@users.noreply.github.com"
+          git add ui/axui/golden/out && git commit -qm "axui golden outputs [skip ci]" && git push -q origin HEAD:${{ github.ref_name }}
