@@ -17,7 +17,7 @@
 # _ arms; and / or / not, comparisons (== and != on any values), + - * // %, band / bor / xor / shr,
 # as N / as U8, ++, indexing, len, slice, list literals and comprehensions (generators over sequences
 # and ranges a..b, predicates), record literals and fields, fold / until / scan / grow / scatter / amend with
-# function values written in place, join, enc / dec with Dec, Utf8 and BoolText, @In.line, @File[path],
+# function values written in place, join, enc / dec with Dec, Utf8, BoolText and Json (section JSON), @In.line, @File[path],
 # @Bytes[path], @Dir[path], >Out, >File[path], make_dir, remove_file, remove_dir and rename.
 # Anything else is refused with a message and a line:column.
 #
@@ -697,9 +697,222 @@ encdec(d:N, c, sc, p:N, l:N) : R =
   isenc = iskw(c, p, "enc"); r = p + 2;
   id = (isenc ? true -> (iskw(c, r, "Dec") ? true -> 3 | false -> (iskw(c, r, "Utf8") ? true -> 1 | false -> (iskw(c, r, "BoolText") ? true -> 4 | false -> 0)))
                | false -> (iskw(c, r, "Dec") ? true -> 5 | false -> (iskw(c, r, "Utf8") ? true -> 2 | false -> 0)));
-  id == 0 or not issym(c, r + 1, 44) ? true -> bad(c, r, l, 12) | false ->
+  iskw(c, r, "Json") ? true -> jsoncall(d - 1, c, sc, p, l, isenc) | false ->
+  (id == 0 or not issym(c, r + 1, 44) ? true -> bad(c, r, l, 12) | false ->
   (e = expr(d - 1, c, sc, r + 2, l);
-   issym(c, e.p, 41) ? false -> badr(c, e, 7) | true -> res(e.p + 1, e.l, e.code ++ [op(61, id, 1)]))
+   issym(c, e.p, 41) ? false -> badr(c, e, 7) | true -> res(e.p + 1, e.l, e.code ++ [op(61, id, 1)])))
+# The JSON library the generated encoders (jlibe) and readers (jlibd) use; added only to a program that
+# has a JSON site, after its source. Byte codes instead of quotes: 34 is a quote, 92 a backslash.
+jlibe() = "
+rt_jind(d) = [10] ++ [32 | k <- 1..2 * d]
+rt_jhx(v) = v < 10 ? true -> 48 + v | false -> 87 + v
+rt_jesc(b) =
+  b == 34 ? true -> [92, 34] | false -> (b == 92 ? true -> [92, 92] | false -> (b == 10 ? true -> [92, 110] | false ->
+  (b == 13 ? true -> [92, 114] | false -> (b == 9 ? true -> [92, 116] | false ->
+  (b < 32 ? true -> [92, 117, 48, 48, rt_jhx(b // 16), rt_jhx(b % 16)] | false -> [b])))))
+rt_jt(t) = [34] ++ [y | b <- enc(Utf8, t), y <- rt_jesc(b)] ++ [34]
+rt_jc(c) = rt_jt(__text([c]))
+rt_jn(v) = (s = enc(Utf8, enc(Dec, v)); __kind(v) == 7 ? true -> [34] ++ s ++ [34] | false -> s)
+rt_jb(v) = v ? true -> [116, 114, 117, 101] | false -> [102, 97, 108, 115, 101]
+rt_ja(v) = (need false !Range; [])
+rt_jits(xs, d) = [y | k <- 0..len(xs) - 1, y <- (k == 0 ? true -> [] | false -> [44]) ++ rt_jind(d + 1) ++ xs[k]]
+rt_jl(xs, d) = len(xs) == 0 ? true -> [91, 93] | false -> [91] ++ rt_jits(xs, d) ++ rt_jind(d) ++ [93]
+rt_jr(xs, d) = [123] ++ rt_jits(xs, d) ++ rt_jind(d) ++ [125]
+rt_jk(t) = rt_jt(t) ++ [58, 32]
+"
+jlibd() = "
+rt_jws(b, p) = until(q -> q >= len(b) or not (b[q] == 32 or b[q] == 9 or b[q] == 10 or b[q] == 13), q -> q + 1, p, len(b) + 1)
+rt_jat(b, p) = (need p < len(b) !Parse; b[p])
+rt_jlit(b, q, w) = (need q + len(w) <= len(b) and slice(b, q, q + len(w)) == w !Parse; q + len(w))
+rt_jnd(k, a, e, v, s, xs, ks) = {k: k, a: a, e: e, v: v, s: s, xs: xs, ks: ks}
+rt_jval(b, p, d) =
+  need d < 256 !Parse;
+  q = rt_jws(b, p);
+  c = rt_jat(b, q);
+  c ? 123 -> rt_jobj(b, q, d) | 91 -> rt_jarr(b, q, d)
+    | 34 -> (r = rt_jstr(b, q); {n: rt_jnd(3, q, r.p, 0, r.s, [], []), p: r.p})
+    | 116 -> (e = rt_jlit(b, q, [116, 114, 117, 101]); {n: rt_jnd(1, q, e, 0, [], [], []), p: e})
+    | 102 -> (e = rt_jlit(b, q, [102, 97, 108, 115, 101]); {n: rt_jnd(2, q, e, 0, [], [], []), p: e})
+    | 110 -> (e = rt_jlit(b, q, [110, 117, 108, 108]); {n: rt_jnd(0, q, e, 0, [], [], []), p: e})
+    | _ -> (r = rt_jnum(b, q); {n: rt_jnd(4, q, r.p, r.v, [], [], []), p: r.p})
+rt_jarr(b, q, d) =
+  p1 = rt_jws(b, q + 1);
+  rt_jat(b, p1) == 93 ? true -> {n: rt_jnd(6, q, p1 + 1, 0, [], [], []), p: p1 + 1} | false ->
+  (s = until(s -> s.done, s -> (r = rt_jval(b, s.p, d + 1); p2 = rt_jws(b, r.p); c = rt_jat(b, p2);
+                                need c == 44 or c == 93 !Parse;
+                                {xs: s.xs ++ [r.n], p: p2 + 1, done: c == 93}), {xs: [], p: p1, done: false}, len(b) + 1);
+   {n: rt_jnd(6, q, s.p, 0, [], s.xs, []), p: s.p})
+rt_jobj(b, q, d) =
+  p1 = rt_jws(b, q + 1);
+  rt_jat(b, p1) == 125 ? true -> {n: rt_jnd(7, q, p1 + 1, 0, [], [], []), p: p1 + 1} | false ->
+  (s = until(s -> s.done, s -> (p0 = rt_jws(b, s.p); need rt_jat(b, p0) == 34 !Parse;
+                                kr = rt_jstr(b, p0); pc = rt_jws(b, kr.p); need rt_jat(b, pc) == 58 !Parse;
+                                r = rt_jval(b, pc + 1, d + 1); p2 = rt_jws(b, r.p); c = rt_jat(b, p2);
+                                need c == 44 or c == 125 !Parse;
+                                {xs: s.xs ++ [r.n], ks: s.ks ++ [kr.s], p: p2 + 1, done: c == 125}), {xs: [], ks: [], p: p1, done: false}, len(b) + 1);
+   {n: rt_jnd(7, q, s.p, 0, [], s.xs, s.ks), p: s.p})
+rt_jhv(c) = c >= 48 and c <= 57 ? true -> c - 48 | false -> (c >= 97 and c <= 102 ? true -> c - 87 | false -> (c >= 65 and c <= 70 ? true -> c - 55 | false -> (need false !Parse; 0)))
+rt_jh4(b, p) = (need p + 4 <= len(b) !Parse; fold(0, p..p + 3, (a, i) -> a * 16 + rt_jhv(b[i])))
+rt_ju8(u) =
+  u < 128 ? true -> [u] | false -> (u < 2048 ? true -> [192 + u // 64, 128 + u % 64] | false ->
+  (u < 65536 ? true -> [224 + u // 4096, 128 + u // 64 % 64, 128 + u % 64] | false -> [240 + u // 262144, 128 + u // 4096 % 64, 128 + u // 64 % 64, 128 + u % 64]))
+rt_jesc1(b, p) =
+  e = rt_jat(b, p + 1);
+  e == 34 or e == 92 or e == 47 ? true -> {o: [e], p: p + 2} | false ->
+  (e == 98 ? true -> {o: [8], p: p + 2} | false -> (e == 102 ? true -> {o: [12], p: p + 2} | false ->
+  (e == 110 ? true -> {o: [10], p: p + 2} | false -> (e == 114 ? true -> {o: [13], p: p + 2} | false ->
+  (e == 116 ? true -> {o: [9], p: p + 2} | false ->
+  (need e == 117 !Parse;
+   u = rt_jh4(b, p + 2);
+   need u < 56320 or u > 57343 !Parse;
+   u >= 55296 and u <= 56319 ?
+     true -> (need rt_jat(b, p + 6) == 92 and rt_jat(b, p + 7) == 117 !Parse;
+              l = rt_jh4(b, p + 8); need l >= 56320 and l <= 57343 !Parse;
+              {o: rt_ju8(65536 + (u - 55296) * 1024 + (l - 56320)), p: p + 12})
+   | false -> {o: rt_ju8(u), p: p + 6}))))))
+rt_jstr(b, q) =
+  s = until(s -> s.done, s -> (c = rt_jat(b, s.p);
+                               c == 34 ? true -> {o: s.o, p: s.p + 1, done: true} | false ->
+                               (need c >= 32 !Parse;
+                                c == 92 ? true -> (r = rt_jesc1(b, s.p); {o: s.o ++ r.o, p: r.p, done: false})
+                                        | false -> {o: s.o ++ [c], p: s.p + 1, done: false})), {o: [], p: q + 1, done: false}, len(b) + 1);
+  {s: s.o, p: s.p}
+rt_jdig(b, p) = until(q -> q >= len(b) or b[q] < 48 or b[q] > 57, q -> q + 1, p, len(b) + 1)
+rt_jpow10(e) = fold(1, 1..e, (a, i) -> a * 10)
+rt_jnum(b, q) =
+  neg = rt_jat(b, q) == 45;
+  i0 = (neg ? true -> q + 1 | false -> q);
+  c0 = rt_jat(b, i0);
+  need c0 >= 48 and c0 <= 57 !Parse;
+  i1 = (c0 == 48 ? true -> i0 + 1 | false -> rt_jdig(b, i0));
+  hasf = i1 < len(b) and b[i1] == 46;
+  f1 = (hasf ? true -> rt_jdig(b, i1 + 1) | false -> i1);
+  need not hasf or f1 > i1 + 1 !Parse;
+  fs = (hasf ? true -> slice(b, i1 + 1, f1) | false -> []);
+  hase = f1 < len(b) and (b[f1] == 101 or b[f1] == 69);
+  es = (hase ? true -> (f1 + 1 < len(b) and (b[f1 + 1] == 43 or b[f1 + 1] == 45) ? true -> f1 + 2 | false -> f1 + 1) | false -> f1);
+  eneg = hase and es == f1 + 2 and b[f1 + 1] == 45;
+  e1 = (hase ? true -> rt_jdig(b, es) | false -> f1);
+  need not hase or e1 > es !Parse;
+  ex = fold(0, slice(b, es, e1), (a, c) -> (a < 1000000000 ? true -> a * 10 + c - 48 | false -> a));
+  ds0 = slice(b, i0, i1) ++ fs;
+  lead = until(k -> k >= len(ds0) or ds0[k] != 48, k -> k + 1, 0, len(ds0) + 1);
+  ds1 = slice(ds0, lead, len(ds0));
+  sc0 = (eneg ? true -> 0 - ex | false -> ex) - len(fs);
+  trail = (sc0 >= 0 ? true -> 0 | false -> (z = len(ds1) - until(k -> k == 0 or ds1[k - 1] != 48, k -> k - 1, len(ds1), len(ds1) + 1); z < 0 - sc0 ? true -> z | false -> 0 - sc0));
+  ds = slice(ds1, 0, len(ds1) - trail);
+  sc = sc0 + trail;
+  len(ds) == 0 ? true -> {v: 0, p: e1} | false ->
+  (need sc <= 100000 and sc >= 0 - 100000 and len(ds) + (sc > 0 ? true -> sc | false -> 0) <= 100000 !Parse;
+   m = fold(0, ds, (a, c) -> a * 10 + c - 48);
+   sm = (neg ? true -> 0 - m | false -> m);
+   {v: (sc >= 0 ? true -> sm * rt_jpow10(sc) | false -> sm / rt_jpow10(0 - sc)), p: e1})
+rt_jisint(v) = __kind(v) != 7
+rt_jdi(n) = (need n.k == 4 and rt_jisint(n.v) !Parse; n.v)
+rt_jdN(n) = (v = rt_jdi(n); need v >= 0 !Parse; v)
+rt_jdu(n) = (v = rt_jdi(n); need v >= 0 and v <= 255 !Parse; v)
+rt_jdq(n) =
+  n.k == 4 ? true -> n.v | false ->
+  (need n.k == 3 !Parse;
+   s = n.s; neg = len(s) > 0 and s[0] == 45; a = (neg ? true -> 1 | false -> 0);
+   sl = rt_jdig(s, a);
+   need sl > a and sl < len(s) and s[sl] == 47 and sl + 1 < len(s) and rt_jdig(s, sl + 1) == len(s) and len(s) <= 100000 !Parse;
+   num = fold(0, slice(s, a, sl), (x, c) -> x * 10 + c - 48);
+   den = fold(0, slice(s, sl + 1, len(s)), (x, c) -> x * 10 + c - 48);
+   need den != 0 !Parse;
+   (neg ? true -> 0 - num | false -> num) / den)
+rt_jdb(n) = (need n.k == 1 or n.k == 2 !Parse; n.k == 1)
+rt_jdt(n) = (need n.k == 3 !Parse; dec(Utf8, n.s))
+rt_jdc(n) = (t = rt_jdt(n); need len(t) == 1 !Parse; t[0])
+rt_jdJ(n, b) = dec(Utf8, slice(b, n.a, n.e))
+rt_jdl(n) = (need n.k == 6 !Parse; n.xs)
+rt_jget(n, key) = (need n.k == 7 !Parse; h = [i | i <- 0..len(n.ks) - 1, n.ks[i] == key]; need len(h) == 1 !Parse; n.xs[h[0]])
+rt_jtop(t) = (b = enc(Utf8, t); r = rt_jval(b, 0, 0); need rt_jws(b, r.p) == len(b) !Parse; {n: r.n, b: b})
+"
+# ============================================================== JSON (enc(Json, …), dec(Json[T], …))
+# axs has no domains, so the shared checker gives them: axcheck --hints=FILE writes the JSON
+# descriptor of each enc(Json, …) / dec(Json[T], …) site of the program's own source (E or D, the
+# site's number in source order, the descriptor: t Text, n integer, q Q, b B, c Ch, a Any, [X], {f:X,...};
+# reading: N, i, u (U8) and J (any value kept as its JSON text)), and axs gets the file on a
+# "--hints=FILE" input line. For each site axs writes an AXIOM definition from its descriptor
+# (rt_jse<k>(v) or rt_jsd<k>(t)) over the library jlibe / jlibd, and compiles it with the program.
+# The output is axc.py's: indented by two spaces, fields in alphabetical order, a non-integral Q as
+# the string "n/d"; reading takes RFC 8259 JSON, skips fields the domain does not name, and fails
+# with !Parse on anything else. A site without a hint (no hints given, or inside a module) is refused.
+Hint = {id:N, desc:Seq[U8]}
+GJ = {s:Text, p:N, n:N}
+jname(ds:Seq[U8], p:N) : N = until(q -> q >= len(ds) or ds[q] == 58, q -> q + 1, p, len(ds) + 1)
+# The encoder expression (bytes) of descriptor ds at p for the value v at indentation level lv.
+jge(d:N, ds:Seq[U8], p:N, v:Text, lv:N, n:N) : GJ =
+  need d >= 1 !Bound;
+  c = at(ds, p);
+  c == 91 ? true -> (x = "x" ++ enc(Dec, n); r = jge(d - 1, ds, p + 1, x, lv + 1, n + 1);
+                    {s: "rt_jl([" ++ r.s ++ " | " ++ x ++ " <- " ++ v ++ "], " ++ enc(Dec, lv) ++ ")", p: r.p + 1, n: r.n}) | false ->
+  (c == 123 ? true -> (r = jgef(d - 1, ds, p + 1, v, lv, n, []); {s: "rt_jr([" ++ join(r.its, ", ") ++ "], " ++ enc(Dec, lv) ++ ")", p: r.p, n: r.n}) | false ->
+   {s: (c == 116 ? true -> "rt_jt(" | false -> (c == 110 or c == 113 ? true -> "rt_jn(" | false -> (c == 98 ? true -> "rt_jb(" | false ->
+        (c == 99 ? true -> "rt_jc(" | false -> "rt_ja(")))) ++ v ++ ")", p: p + 1, n: n})
+GF = {its:Seq[Text], p:N, n:N}
+jgef(d:N, ds:Seq[U8], p:N, v:Text, lv:N, n:N, its:Seq[Text]) : GF =
+  need d >= 1 !Bound;
+  at(ds, p) == 125 or p >= len(ds) ? true -> {its: its, p: p + 1, n: n} | false ->
+  (e = jname(ds, p); nm = dec(Utf8, slice(ds, p, e)); y = "y" ++ enc(Dec, n);
+   r = jge(d - 1, ds, e + 1, y, lv + 1, n + 1);
+   it = "(" ++ y ++ " = " ++ v ++ "." ++ nm ++ "; rt_jk(\"" ++ nm ++ "\") ++ " ++ r.s ++ ")";
+   jgef(d - 1, ds, (at(ds, r.p) == 44 ? true -> r.p + 1 | false -> r.p), v, lv, r.n, its ++ [it]))
+# The reader expression of descriptor ds at p for the parsed JSON node v (b: the input's bytes).
+jgd(d:N, ds:Seq[U8], p:N, v:Text, n:N) : GJ =
+  need d >= 1 !Bound;
+  c = at(ds, p);
+  c == 91 ? true -> (z = "z" ++ enc(Dec, n); r = jgd(d - 1, ds, p + 1, z, n + 1);
+                    {s: "[" ++ r.s ++ " | " ++ z ++ " <- rt_jdl(" ++ v ++ ")]", p: r.p + 1, n: r.n}) | false ->
+  (c == 123 ? true -> (r = jgdf(d - 1, ds, p + 1, v, n, []); {s: "(need " ++ v ++ ".k == 7 !Parse; {" ++ join(r.its, ", ") ++ "})", p: r.p, n: r.n}) | false ->
+   (c == 74 ? true -> {s: "rt_jdJ(" ++ v ++ ", b)", p: p + 1, n: n} | false ->
+    {s: (c == 78 ? true -> "rt_jdN(" | false -> (c == 105 ? true -> "rt_jdi(" | false -> (c == 117 ? true -> "rt_jdu(" | false ->
+         (c == 113 ? true -> "rt_jdq(" | false -> (c == 98 ? true -> "rt_jdb(" | false -> (c == 99 ? true -> "rt_jdc(" | false -> "rt_jdt(")))))) ++ v ++ ")", p: p + 1, n: n}))
+jgdf(d:N, ds:Seq[U8], p:N, v:Text, n:N, its:Seq[Text]) : GF =
+  need d >= 1 !Bound;
+  at(ds, p) == 125 or p >= len(ds) ? true -> {its: its, p: p + 1, n: n} | false ->
+  (e = jname(ds, p); nm = dec(Utf8, slice(ds, p, e)); w = "w" ++ enc(Dec, n);
+   r = jgd(d - 1, ds, e + 1, w, n + 1);
+   it = nm ++ ": (" ++ w ++ " = rt_jget(" ++ v ++ ", enc(Utf8, \"" ++ nm ++ "\")); " ++ r.s ++ ")";
+   jgdf(d - 1, ds, (at(ds, r.p) == 44 ? true -> r.p + 1 | false -> r.p), v, r.n, its ++ [it]))
+# The definition for one hinted site.
+jdef(h:Hint) : Text =
+  h.id >= 2000 ? true -> "rt_jsd" ++ enc(Dec, h.id - 2000) ++ "(t) = (top = rt_jtop(t); b = top.b; n0 = top.n; " ++ jgd(64, h.desc, 0, "n0", 1).s ++ ")\n"
+               | false -> "rt_jse" ++ enc(Dec, h.id - 1000) ++ "(v) = dec(Utf8, " ++ jge(64, h.desc, 0, "v", 0, 1).s ++ ")\n"
+# The hints file: "sites N", then one line per site: E or D, its number, a space, the descriptor. The
+# checker analyses a definition once per use, so a site may come more than once; the last line counts.
+hintline(b:Seq[U8]) : Seq[Hint] =
+  sp = [i | i <- 0..len(b) - 1, b[i] == 32];
+  len(b) < 3 or len(sp) < 1 or (b[0] != 69 and b[0] != 68) ? true -> ([] : Seq[Hint]) | false ->
+  (k = (dec(Dec, dec(Utf8, slice(b, 1, sp[0]))) as N);
+   [{id: (b[0] == 68 ? true -> 2000 | false -> 1000) + k, desc: slice(b, sp[0] + 1, len(b))}])
+readhints(path:Text) : Seq[Hint] =
+  len(bytes(path)) < 1 ? true -> ([] : Seq[Hint]) | false ->
+  (bs = bytes(@File[path]); nl = [0 - 1] ++ [i | i <- 0..len(bs) - 1, bs[i] == 10] ++ [len(bs)];
+   ls = [slice(bs, (nl[k] + 1) as N, (nl[k + 1]) as N) | k <- 0..len(nl) - 2];
+   hs = [h | l <- ls, h <- hintline(l)];
+   [hs[i] | i <- 0..len(hs) - 1, len([j | j <- i + 1..len(hs) - 1, hs[j].id == hs[i].id]) == 0])
+jsontext(hs:Seq[Hint]) : Text =
+  len(hs) < 1 ? true -> "" | false ->
+  join([jdef(h) | h <- hs], "") ++ jlibe() ++ (len([h | h <- hs, h.id >= 2000]) > 0 ? true -> jlibd() | false -> "")
+# The number of JSON sites (enc ( Json / dec ( Json) before token p.
+jsonat(c, j:N) = (iskw(c, j, "enc") or iskw(c, j, "dec")) and issym(c, j + 1, 40) and iskw(c, j + 2, "Json")
+jsonsite(c, p:N) : N = len([j | j <- 0..p - 1, jsonat(c, j)])
+# After dec(Json[T]: the token after the bracketed domain.
+skipdom(c, p:N) : N =
+  issym(c, p, 91) ? false -> p | true ->
+  (s = until(s -> s.d == 0 or s.p >= len(c.ts), s -> {p: s.p + 1, d: s.d + (issym(c, s.p, 91) ? true -> 1 | false -> (issym(c, s.p, 93) ? true -> 0 - 1 | false -> 0))},
+             {p: p + 1, d: 1}, len(c.ts) + 1);
+   s.p)
+jsoncall(d:N, c, sc, p:N, l:N, isenc:B) : R =
+  need d >= 1 !Bound;
+  id = (isenc ? true -> 1000 | false -> 2000) + jsonsite(c, p);
+  q = skipdom(c, p + 3);
+  len([h | h <- c.hk, h == id]) < 1 ? true -> bad(c, p, l, 40) | false ->
+  (issym(c, q, 44) ? false -> bad(c, q, l, 26) | true ->
+   (e = expr(d - 1, c, sc, q + 1, l);
+    issym(c, e.p, 41) ? false -> badr(c, e, 7) | true -> res(e.p + 1, e.l, e.code ++ [op(61, id, 1)])))
 # >Out e · >File[path] e
 write(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
@@ -997,8 +1210,9 @@ isqrt(n) =
    s.x)
 "
 rtname(id:I) =
-  id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
-     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | 13 -> "rt_qdiv" | _ -> "rt_inline"
+  id >= 2000 ? true -> "rt_jsd" ++ enc(Dec, id - 2000) | false -> (id >= 1000 ? true -> "rt_jse" ++ enc(Dec, id - 1000) | false ->
+  (id ? 1 -> "rt_utf8enc" | 2 -> "rt_utf8dec" | 3 -> "rt_encdec" | 4 -> "rt_encbool" | 5 -> "rt_decdec"
+     | 6 -> "rt_out" | 7 -> "rt_fileread" | 8 -> "rt_filewrite" | 10 -> "rt_dirlist" | 11 -> "rt_bytesread" | 12 -> "rt_sortby" | 13 -> "rt_qdiv" | _ -> "rt_inline"))
 
 # ============================================================== resolve: calls, records, fields
 # Definitions are found by name hash, then the name itself is compared (a collision is refused).
@@ -2348,14 +2562,18 @@ dirof(src:Text) : Text =
   b = bytes(src); sl = [i | i <- 0..len(b) - 1, b[i] == 47];
   len(sl) < 1 ? true -> "." | false -> (sl[len(sl) - 1] ? 0 -> "/" | k -> dec(Utf8, slice(b, 0, k)))
 # The input lines before the source path: module roots, one "--path=DIR" line each (at most 64),
-# and at most one "--map=FILE" line naming the ELF label map to write (core/physics/water/NATIVE.md).
+# at most one "--map=FILE" line naming the ELF label map to write (core/physics/water/NATIVE.md), and at
+# most one "--hints=FILE" line: the checker's JSON hints (section "JSON").
 # Options are input lines, not program arguments: program_args is native-only (the engine denies
 # it), so axs runs unchanged where the engine runs it.
-Opts = {paths:Seq[Text], src:Text, map:Text}
-readopts(d:N, paths:Seq[Text], mp:Text) : Opts =
+Opts = {paths:Seq[Text], src:Text, map:Text, hints:Text}
+readopts(d:N, o:Opts) : Opts =
   l = @In.line; b = bytes(l);
-  d ? 0 -> {paths: paths, src: l, map: mp} | m ->
-  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, paths ++ [dec(Utf8, slice(b, 7, len(b)))], mp) | false -> (len(b) > 6 and slice(b, 0, 6) == bytes("--map=") ? true -> readopts(m - 1, paths, dec(Utf8, slice(b, 6, len(b)))) | false -> {paths: paths, src: l, map: mp}))
+  d ? 0 -> {paths: o.paths, src: l, map: o.map, hints: o.hints} | m ->
+  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, {paths: o.paths ++ [dec(Utf8, slice(b, 7, len(b)))], src: o.src, map: o.map, hints: o.hints}) | false ->
+  (len(b) > 6 and slice(b, 0, 6) == bytes("--map=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: dec(Utf8, slice(b, 6, len(b))), hints: o.hints}) | false ->
+  (len(b) > 8 and slice(b, 0, 8) == bytes("--hints=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: o.map, hints: dec(Utf8, slice(b, 8, len(b)))}) | false ->
+   {paths: o.paths, src: l, map: o.map, hints: o.hints})))
 # One source and, after it, every module it names (each preceded by a newline), with segments.
 expand(d:N, roots:Seq[Text], label:Text, raw:Seq[U8], pre:Seq[U8]) : Ex =
   d ? 0 -> {bs: [], segs: [], err: label ++ ": modules nested more than 16 deep"} | m ->
@@ -2393,7 +2611,7 @@ message(m:I) =
     | 5 -> "expected '->' after the pattern" | 6 -> "expected a name" | 7 -> "expected ')'" | 8 -> "expected '='"
     | 9 -> "expected ';' (a body ends with an expression)" | 10 -> "expected '!' and a failure name"
     | 11 -> "devices compiled: @In.line, @File[path], @Bytes[path], @Dir[path], >Out, >File[path]"
-    | 12 -> "representations compiled: enc Dec, Utf8, BoolText; dec Dec, Utf8"
+    | 12 -> "representations compiled: enc Dec, Utf8, BoolText, Json; dec Dec, Utf8, Json"
     | 13 -> "integer literal beyond 63 bits: compiled for Linux executables only for now" | 14 -> "expected a type"
     | 15 -> "not compiled yet" | 16 -> "unknown definition" | 17 -> "wrong number of arguments"
     | 19 -> "too many values in one definition" | 20 -> "no main definition" | 21 -> "expected a type"
@@ -2410,16 +2628,17 @@ message(m:I) =
     | 35 -> "unknown failure name" | 36 -> "a failure arm outside a match"
     | 37 -> "failure arms (? !F ->) are compiled for Linux executables only for now"
     | 38 -> "function values are compiled for Linux executables only for now"
-    | 39 -> "exact rationals (a / b) are compiled for Linux executables only for now" | _ -> "error"
+    | 39 -> "exact rationals (a / b) are compiled for Linux executables only for now"
+    | 40 -> "enc(Json, ...) and dec(Json[T], ...) need the domains from the checker: compile with compile-checked.sh or axiom-test, which give axs the hints of axcheck --hints=FILE (sites inside a module are not compiled yet)" | _ -> "error"
 where(bs:Seq[U8], s:N) =
   nl = [i | i <- 0..len(bs) - 1, i < s, bs[i] == 10];
   col = (len(nl) == 0 ? true -> s + 1 | false -> s - lastt(nl));
   "line " ++ enc(Dec, len(nl) + 1) ++ ":" ++ enc(Dec, col)
 
 # ============================================================== main
-compile(bs:Seq[U8], wasm:B, mk:B) =
+compile(bs:Seq[U8], wasm:B, mk:B, hk:Seq[N]) =
   ts = lex(bs);
-  c = {bs: bs, ts: ts};
+  c = {bs: bs, ts: ts, hk: hk};
   lexerr = [op(30, i, 1) | i <- 0..len(ts) - 1, ts[i].k == 9];
   ds = defs(c);
   dh = [hash(word(c, df.name)) | df <- ds];
@@ -2437,15 +2656,16 @@ compile(bs:Seq[U8], wasm:B, mk:B) =
    {ok: true, err: op(0, 0, 0), out: r.out, map: r.map})
 
 main =
-  o = readopts(64, [], "");
+  o = readopts(64, {paths: [], src: "", map: "", hints: ""});
+  hs = readhints(o.hints);
   src = o.src;
   dst = @In.line;
   mk = len(bytes(o.map)) > 0;
   x = withmods(o.paths, src, enc(Utf8, @File[src]));
   len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
-  (bs = x.bs ++ enc(Utf8, "\n" ++ prelude());
+  (bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ prelude());
   db = bytes(dst);
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk);
+  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), mk, [h.id | h <- hs]);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";

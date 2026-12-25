@@ -1,0 +1,63 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# enc(Json, …) and dec(Json[T], …) compiled by axs (manual §6, §11b): the checker gives axs each site's
+# domain (axcheck --hints=FILE), axs writes the encoder or reader in AXIOM. The expected texts are the
+# engine's (axiom_adapter/axiom_vm2.c json_value / jval): two-space indentation, fields in alphabetical
+# order, a non-integral Q as "n/d", RFC 8259 input, unnamed fields skipped, anything else !Parse.
+
+P = {name: Text, age: N, tags: Seq[Text], ok: B}
+nl() : Text = dec(Utf8, [(10 as U8)])
+q() : Text = dec(Utf8, [(34 as U8)])
+lines(xs:Seq[Text]) : Text = join(xs, nl())
+qt(t:Text) : Text = q() ++ t ++ q()
+encp(p:P) : Text = enc(Json, p)
+encn(xs:Seq[I]) : Text = enc(Json, xs)
+encq(x:Q) : Text = enc(Json, x)
+encs(t:Text) : Text = enc(Json, t)
+encnest(xs:Seq[Seq[{k: Ch, v: Seq[B]}]]) : Text = enc(Json, xs)
+
+R = {a: N, b: Seq[Json], c: Q, d: Text}
+rd(t:Text) : Text = dec(Json[R], t) ? !Parse -> "Parse" | v -> enc(Dec, v.a) ++ "|" ++ join(v.b, ";") ++ "|" ++ enc(Dec, v.c) ++ "|" ++ v.d
+rdi(t:Text) : Text = dec(Json[Seq[I]], t) ? !Parse -> "Parse" | v -> join([enc(Dec, x) | x <- v], ",")
+rdn(t:Text) : Text = dec(Json[Seq[N]], t) ? !Parse -> "Parse" | v -> join([enc(Dec, x) | x <- v], ",")
+rdu(t:Text) : Text = dec(Json[Seq[U8]], t) ? !Parse -> "Parse" | v -> join([enc(Dec, x) | x <- v], ",")
+rdb(t:Text) : Text = dec(Json[{x: B, y: Ch}], t) ? !Parse -> "Parse" | v -> enc(BoolText, v.x) ++ "," ++ (v.y == 'A' ? true -> "A" | false -> "other")
+rdt(t:Text) : Text = dec(Json[Text], t) ? !Parse -> "Parse" | v -> v
+roundp(p:P) : B = (dec(Json[P], encp(p)) ? !Parse -> false | v -> v == p)
+k(t:Text) : Text = q() ++ t ++ q() ++ ": "
+
+main =
+  vt.report("JSON in axs", [
+    vt.eq_text("a record: fields alphabetical, nested list indented", encp({name: "Ada", age: 36, tags: ["x", "y"], ok: true}),
+               lines(["{", "  " ++ k("age") ++ "36,", "  " ++ k("name") ++ qt("Ada") ++ ",", "  " ++ k("ok") ++ "true,", "  " ++ k("tags") ++ "[", "    " ++ qt("x") ++ ",", "    " ++ qt("y"), "  ]", "}"])),
+    vt.eq_text("empty list and false", encp({name: "", age: 0, tags: [], ok: false}),
+               lines(["{", "  " ++ k("age") ++ "0,", "  " ++ k("name") ++ qt("") ++ ",", "  " ++ k("ok") ++ "false,", "  " ++ k("tags") ++ "[]", "}"])),
+    vt.eq_text("integers, negative and big", encn([0, 0 - 7, 12345678901234567890123]), lines(["[", "  0,", "  -7,", "  12345678901234567890123", "]"])),
+    vt.eq_text("an empty list of integers", encn([]), "[]"),
+    vt.eq_text("a fraction is the string n/d", encq(0 - 3 / 4), qt("-3/4")),
+    vt.eq_text("an integral Q is a number", encq(6 / 3), "2"),
+    vt.eq_text("text escapes: quote, backslash, line end, tab, control", encs("a" ++ q() ++ "b" ++ dec(Utf8, [(92 as U8), (10 as U8), (9 as U8), (1 as U8), (13 as U8)]) ++ "é"),
+               qt("a" ++ dec(Utf8, [(92 as U8), (34 as U8)]) ++ "b" ++ dec(Utf8, [(92 as U8), (92 as U8), (92 as U8), (110 as U8), (92 as U8), (116 as U8), (92 as U8)]) ++ "u0001" ++ dec(Utf8, [(92 as U8), (114 as U8)]) ++ "é")),
+    vt.eq_text("nested lists of records with characters and Booleans", encnest([[{k: 'z', v: [true, false]}], []]),
+               lines(["[", "  [", "    {", "      " ++ k("k") ++ qt("z") ++ ",", "      " ++ k("v") ++ "[", "        true,", "        false", "      ]", "    }", "  ],", "  []", "]"])),
+    vt.eq_text("read: fields, Json kept as text, decimal Q, escapes, unnamed field skipped",
+               rd("{" ++ k("a") ++ "5, " ++ k("b") ++ "[1, {" ++ k("x") ++ "[true, null]}, " ++ qt("s") ++ "], " ++ k("c") ++ "2.50, " ++ k("d") ++ qt(dec(Utf8, [(92 as U8)]) ++ "u00e9") ++ ", " ++ k("zz") ++ "null}"),
+               "5|1;{" ++ qt("x") ++ ": [true, null]};" ++ qt("s") ++ "|5/2|é"),
+    vt.eq_text("read: exponent gives an integer, n/d text gives a Q", rd("{" ++ k("a") ++ "5e2, " ++ k("b") ++ "[], " ++ k("c") ++ qt("-3/4") ++ ", " ++ k("d") ++ qt("") ++ "}"), "500||-3/4|"),
+    vt.eq_text("read: whitespace around the value", rd("  {" ++ k("a") ++ "1," ++ k("b") ++ "[]," ++ k("c") ++ "1e-2," ++ k("d") ++ qt("x") ++ "}" ++ nl()), "1||1/100|x"),
+    vt.eq_texts("read: !Parse for a wrong domain, a missing or doubled field, trailing text, bad syntax", [
+      rd("[]"), rd("{" ++ k("a") ++ "-1, " ++ k("b") ++ "[], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "}"),
+      rd("{" ++ k("a") ++ "2.5, " ++ k("b") ++ "[], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "}"),
+      rd("{" ++ k("a") ++ "1, " ++ k("a") ++ "2, " ++ k("b") ++ "[], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "}"),
+      rd("{" ++ k("a") ++ "1, " ++ k("b") ++ "[], " ++ k("c") ++ "1}"),
+      rd("{" ++ k("a") ++ "1, " ++ k("b") ++ "[], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "} x"),
+      rd("{" ++ k("a") ++ "01, " ++ k("b") ++ "[], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "}"),
+      rd("{" ++ k("a") ++ "1, " ++ k("b") ++ "[1,], " ++ k("c") ++ "1, " ++ k("d") ++ qt("") ++ "}"),
+      rd("{" ++ k("a") ++ "1, " ++ k("b") ++ "[], " ++ k("c") ++ qt("1/0") ++ ", " ++ k("d") ++ qt("") ++ "}")], ["Parse" | i <- 1..9]),
+    vt.eq_texts("read integers: I takes negatives, N and U8 do not, 2.0 is integral", [rdi("[1, -2, 2.0, 3e1]"), rdn("[1, -2]"), rdu("[255, 0]"), rdu("[256]"), rdi("[1.5]")],
+                ["1,-2,2,30", "Parse", "255,0", "Parse", "Parse"]),
+    vt.eq_texts("read Booleans and characters", [rdb("{" ++ k("x") ++ "true, " ++ k("y") ++ qt("A") ++ "}"), rdb("{" ++ k("x") ++ "1, " ++ k("y") ++ qt("A") ++ "}"), rdb("{" ++ k("x") ++ "false, " ++ k("y") ++ qt("AB") ++ "}")],
+                ["true,A", "Parse", "Parse"]),
+    vt.eq_texts("read text: surrogate pairs, escapes, raw control characters refused",
+                [rdt(qt(dec(Utf8, [(92 as U8)]) ++ "ud83d" ++ dec(Utf8, [(92 as U8)]) ++ "ude00")), rdt(qt(dec(Utf8, [(92 as U8)]) ++ "ud800")), rdt(qt(dec(Utf8, [(92 as U8), (47 as U8), (92 as U8), (110 as U8)]))), rdt(qt(dec(Utf8, [(9 as U8)])))],
+                ["😀", "Parse", "/" ++ nl(), "Parse"]),
+    vt.is_true("a record round-trips through enc and dec", roundp({name: "Zoë " ++ q(), age: 99, tags: ["", "a,b"], ok: true}))])

@@ -122,11 +122,7 @@ cases are now correct. Rationals in the Android library mode are rejected at com
    mailboxes and the other platform services. Measured 2026-12-22 for the axs path (W-0168):
    `@File` and `>File` are native there; `tools/test/tests/registry_file_test.axc` reads the
    43453-byte `registry/registry.json` and writes and reads back a derived file under `axiom-test`
-   (native ARM64). Typed JSON decode is still missing: `axcheck` accepts
-   `dec(Json[{about: Text, user_failure_base: N}], text)` on registry.json, but `axs1` refuses it
-   with `representations compiled: enc Dec, Utf8, BoolText; dec Dec, Utf8`. So a generator port
-   cannot parse registry.json with `dec(Json[T], ...)` yet and needs a positional EXONOMS reader
-   or axs JSON support.
+   (native ARM64). Since 12-25 `enc(Json, …)` and `dec(Json[T], …)` are native too (see the JSON row).
 4. **Exact integers beyond int64** (#145/#146): such results stop with exit 3.
 5. **Budgets** (`budget(...)`, steps and cells) are not counted natively.
 6. **Character literal syntax**: axs has no character literal (like `,`), so a Ch
@@ -174,7 +170,7 @@ below were accepted by the checker; observations are from the ARM64 runner. Wher
 | Function values | Native ARM64 since 12-24: lambdas (with captured names) and definitions passed by name to the program's own definitions, called there, passed on, used in loops and recursion (`compiler/tests/native/function_values_test.axc`). WebAssembly refuses them (message 38). axcheck does not judge a function parameter handed to a built-in loop (`fold(0, xs, f)`) yet. | Assert values returned from definitions once axcheck accepts calling them. |
 | Budgets | `budget({steps: 32}, () -> until(...))` now compiles the function value, but `budget` itself is an unknown definition in axs. | Assert limits at and just below exact step/cell costs, nested accounting and effect order on `!Budget`. Audit timed budgets separately from deterministic costs. |
 | Remaining Text profile | Character literals compile since 12-24 (`compiler/tests/axiom/char_test.axc`: ASCII, non-ASCII, escapes, patterns, split). Before, `main = >Out enc(BoolText, 'x' == 'x')` was refused with "unexpected character". | Assert character literals and patterns with ASCII and non-ASCII input, including malformed-literal rejection; audit historical codec and Text lifetime gaps independently of `split`. |
-| JSON | `main = >Out enc(Json, "a")` is refused at the codec selector. | Assert scalar escaping, empty Text vs. empty list, nested lists and sorted record fields; cover exact rationals once supported. Track `dec(Json[T], t)` as a separate capability. |
+| JSON | Native ARM64 since 12-25: `axcheck --hints=FILE` writes each site's JSON descriptor, axs (given a `--hints=FILE` input line; `compile-checked.sh` and `axiom-test` pass it) writes the encoder or reader in EXONOMS over a small library it adds only to programs with a JSON site. Escaping, empty Text vs. empty list, nested lists, sorted fields, `"n/d"` fractions, reading with skipped fields, `Json` parts kept as text, `!Parse` cases (`compiler/tests/native/json_test.axc`, 16 checks). A site inside a module is refused (message 40) until hints cover modules. | Cover JSON sites in modules; WebAssembly reading (it refuses `/`, which the reader uses for decimals). |
 | Structured values | A helper accepting a sequence and returning it in a record compiled; comparing the extracted sequence to `[1, 2]` returned `true`. | Port or explicitly account for the remaining historical cross-function cases before claiming parity, including mixed result kinds. |
 | Platform effects | Historical interpreter gaps, not a current axs inventory. | Audit each service on the relevant targets. Do not infer JSON, random, device or mailbox support from already-working file operations. |
 

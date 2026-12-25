@@ -170,9 +170,10 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
   cfg.checker ? true -> checkone(cfg, w, src) | false ->
   (  base = cfg.work ++ "/t" ++ enc(Dec, k);
   exe = base ++ (cfg.wasm ? true -> ".wasm" | false -> "");
-  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ [src]), "");
+  hints = base ++ ".hints";
+  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ ["--hints=" ++ hints, src]), "");
   c.exit != 0 ? true -> fail("the checker refused it", c.out ++ c.err) | false ->
-  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ src ++ "\n" ++ exe ++ "\n");
+  (a = sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ "--hints=" ++ hints ++ "\n" ++ src ++ "\n" ++ exe ++ "\n");
    rs = refusals(cfg, w);
    len(rs) > 0 ? true ->
      (a.exit != 0 and len([p | p <- rs, holds(a.out ++ a.err, p)]) > 0 ? true -> {ok: true, checks: 0, failed: 0, show: []}
