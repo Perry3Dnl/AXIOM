@@ -1,0 +1,2 @@
+ghost -> color.accent | danger -> color.on_danger
+ghost -> color.accent

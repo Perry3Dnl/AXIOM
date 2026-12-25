@@ -1,0 +1,2 @@
+ui/axui/golden/cases/label.axu:7: label: Slider has no label
+  fix: add a text "…" or a11y: "…"

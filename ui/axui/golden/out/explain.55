@@ -1,0 +1,25 @@
+ui/apps/perry/ui_test.axu:55: Switch "WIFI" uses switch (the theme default for Switch)
+  switch(value: off) rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  light     fill=#94999e  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  dark      fill=#232933  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  contrast  fill=#5d5d5d  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled light     fill=#d0d4d9  ink=#636971  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled dark      fill=#2c333d  ink=#8b9096  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled contrast  fill=#3d3d3d  ink=#808080  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     light     fill=#0961bb  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     dark      fill=#6bb9f8  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     contrast  fill=#ffff00  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  light     fill=#003d94  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  dark      fill=#4593d0  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  contrast  fill=#d8d600  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  light     fill=#0961bb  ink=#141b24  ring=#141b24  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  dark      fill=#6bb9f8  ink=#eceff2  ring=#eceff2  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  contrast  fill=#ffff00  ink=#ffffff  ring=#ffffff  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled light     fill=#719dd6  ink=#636971  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled dark      fill=#447299  ink=#8b9096  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled contrast  fill=#808000  ink=#808080  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48

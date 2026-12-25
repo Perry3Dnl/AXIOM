@@ -1,0 +1,2 @@
+min_size size.tap\n    states\n      pressed   fill: shade(fill, -2)  ink: ink
+states\n      pressed   fill: shade(fill, -2)  ink: ink

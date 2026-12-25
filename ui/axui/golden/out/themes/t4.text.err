@@ -1,0 +1,2 @@
+/home/runner/work/AXIOM/AXIOM/golden-out/themes/t4/test/theme.axt:17: color.panel has no value for mode contrast
+  fix: add contrast: raw(…), or give one raw(…) for every mode

@@ -1,0 +1,12 @@
+{
+ "ok": false,
+ "errors": [
+  {
+   "file": "ui/axui/golden/cases/badpin.axu",
+   "line": 2,
+   "kind": "error",
+   "message": "theme axiom.theme pin does not match: the theme changed",
+   "fix": "theme => axiom.theme#bdb702cbe140a3c8"
+  }
+ ]
+}

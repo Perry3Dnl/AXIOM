@@ -1,0 +1,2 @@
+ui/axui/golden/cases/overflow.axu:7: overflow: row needs 442u but gets 320u; say what happens (at width 320u, font scale 1.0)
+  fix: overflow: wrap  (or clip, scroll)

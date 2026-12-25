@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:36: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0

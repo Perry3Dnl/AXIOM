@@ -1,0 +1,12 @@
+{
+ "ok": false,
+ "errors": [
+  {
+   "file": "ui/axui/golden/cases/look.axu",
+   "line": 7,
+   "kind": "error",
+   "message": "ink cannot be set on an element: the look comes from the theme",
+   "fix": "add a variant to the style in axiom.theme"
+  }
+ ]
+}

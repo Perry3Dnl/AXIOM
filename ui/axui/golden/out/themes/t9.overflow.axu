@@ -1,0 +1,10 @@
+app t.app
+theme => test.theme#0000000000000000
+state
+  n 0..9 = 0
+screen
+  column
+    row gap: space.m
+      Button "FIRST ONE"
+      Button "SECOND ONE"
+      Button "THIRD ONE"

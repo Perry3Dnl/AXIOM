@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:131: Text "ON TOP OF EVERYTHING" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0

@@ -1,0 +1,15 @@
+checks for axiom.web_demo with theme axiom.theme#bdb702cbe140a3c8
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Proven       contrast: 28 ink/background pairs over every mode, variant and state
+  Proven       layout: every whole width 320u..1440u at font scale 1.0, 1.5, 2.0: 49 intervals, 279 layout passes instead of 3363
+  Proven       system values: 
+  unused in theme: link, space.none, space.xs, size.knob, radius.none, font.ui, width.compact
+
+invalidation (what each state change costs)
+
+ui report for axiom.web_demo (native target 180x320 px = 360u x 640u)
+  nodes 48   elements drawn 19   beyond the first screen 0
+  style uses 5 (style x variant x state)   distinct rows 4   modes 3
+  style table 192 bytes of colors   glyph runs 32
+  state values 0 of 16 slots   allocations per idle frame 0   idle frames redraw nothing

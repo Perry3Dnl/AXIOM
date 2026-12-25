@@ -1,0 +1,2 @@
+ui/axui/golden/cases/badpin.axu:2: theme axiom.theme pin does not match: the theme changed
+  fix: theme => axiom.theme#bdb702cbe140a3c8

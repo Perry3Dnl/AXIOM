@@ -1,0 +1,42 @@
+{
+ "ok": false,
+ "checks": [
+  {
+   "check": "state ranges",
+   "outcome": "Proven",
+   "detail": "every assignment stays inside its declared range"
+  },
+  {
+   "check": "labels",
+   "outcome": "Proven",
+   "detail": "every control has a label"
+  },
+  {
+   "check": "contrast",
+   "outcome": "Proven",
+   "detail": "27 ink/background pairs over every mode, variant and state"
+  },
+  {
+   "check": "layout",
+   "outcome": "Invalid",
+   "detail": "every whole width 320u..1440u at font scale 1.0: 2 intervals, 13 layout passes instead of 1121"
+  },
+  {
+   "check": "system values",
+   "outcome": "Proven",
+   "detail": ""
+  }
+ ],
+ "errors": [
+  {
+   "file": "ui/axui/golden/cases/overflow.axu",
+   "line": 7,
+   "kind": "overflow",
+   "element": "row",
+   "message": "row needs 442u but gets 320u; say what happens (at width 320u, font scale 1.0)",
+   "fix": "overflow: wrap  (or clip, scroll)",
+   "width": 320,
+   "font_scale": 1.0
+  }
+ ]
+}

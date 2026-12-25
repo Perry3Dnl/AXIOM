@@ -1,0 +1,2 @@
+ui/axui/golden/cases/overlap.axu:8: overlap: Button "A" (ui/axui/golden/cases/overlap.axu:8) and Button "B" (ui/axui/golden/cases/overlap.axu:9) overlap by 48u at width 320u, font scale 1.0
+  fix: separate them: a row or column instead of a stack, or a gap

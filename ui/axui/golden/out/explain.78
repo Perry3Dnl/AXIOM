@@ -1,0 +1,16 @@
+ui/apps/perry/ui_test.axu:78: Button "OPEN DIALOG" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48

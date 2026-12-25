@@ -1,0 +1,10 @@
+ui/axui/golden/cases/mixed.axu:9: contrast: Text "SOME TEXT HERE" has no background in mode light: give a container a fill
+ui/axui/golden/cases/mixed.axu:9: contrast: Text "SOME TEXT HERE" has no background in mode dark: give a container a fill
+ui/axui/golden/cases/mixed.axu:9: contrast: Text "SOME TEXT HERE" has no background in mode contrast: give a container a fill
+ui/axui/golden/cases/mixed.axu:11: contrast: Text "A LONG LINE OF TEXT THAT NEEDS ROOM" has no background in mode light: give a container a fill
+ui/axui/golden/cases/mixed.axu:11: contrast: Text "A LONG LINE OF TEXT THAT NEEDS ROOM" has no background in mode dark: give a container a fill
+ui/axui/golden/cases/mixed.axu:11: contrast: Text "A LONG LINE OF TEXT THAT NEEDS ROOM" has no background in mode contrast: give a container a fill
+ui/axui/golden/cases/mixed.axu:7: overflow: row needs 374u but gets 320u; say what happens (at width 320u, font scale 1.0)
+  fix: overflow: wrap  (or clip, scroll)
+ui/axui/golden/cases/mixed.axu:11: overflow: Text "A LONG LINE OF TEXT THAT NEEDS ROOM" is 418u wide but gets 320u; say what happens (at width 320u, font scale 1.0)
+  fix: overflow: wrap  (or ellipsis, clip)

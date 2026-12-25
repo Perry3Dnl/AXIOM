@@ -1,0 +1,2 @@
+ui/axui/golden/cases/look.axu:7: ink cannot be set on an element: the look comes from the theme
+  fix: add a variant to the style in axiom.theme

@@ -1,0 +1,2 @@
+/home/runner/work/AXIOM/AXIOM/golden-out/themes/t6/test/theme.axt:127: transition button.pressed must say what happens under reduced motion
+  fix: add  reduced: instant

@@ -1,0 +1,2 @@
+ui/axui/golden/cases/range.axu:7: range: n = n + 1 can reach 10, outside n's range 0..9
+  fix: n = min(n + 1, 9)

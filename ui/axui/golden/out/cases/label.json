@@ -1,0 +1,40 @@
+{
+ "ok": false,
+ "checks": [
+  {
+   "check": "state ranges",
+   "outcome": "Proven",
+   "detail": "every assignment stays inside its declared range"
+  },
+  {
+   "check": "labels",
+   "outcome": "Invalid",
+   "detail": "every control has a label"
+  },
+  {
+   "check": "contrast",
+   "outcome": "Proven",
+   "detail": "9 ink/background pairs over every mode, variant and state"
+  },
+  {
+   "check": "layout",
+   "outcome": "Proven",
+   "detail": "every whole width 320u..1440u at font scale 1.0: 1 intervals, 2 layout passes instead of 1121"
+  },
+  {
+   "check": "system values",
+   "outcome": "Proven",
+   "detail": ""
+  }
+ ],
+ "errors": [
+  {
+   "file": "ui/axui/golden/cases/label.axu",
+   "line": 7,
+   "kind": "label",
+   "element": "Slider",
+   "message": "Slider has no label",
+   "fix": "add a text \"\u2026\" or a11y: \"\u2026\""
+  }
+ ]
+}

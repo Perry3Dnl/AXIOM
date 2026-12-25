@@ -1,0 +1,78 @@
+theme test.theme#f510dd4be268923c
+modes light, dark, contrast
+
+tokens
+  space.none = 0u
+  space.xs = 2u
+  space.s = 4u
+  space.m = 8u
+  space.l = 16u
+  space.xl = 24u
+  size.tap = 48u
+  size.knob = 20u
+  size.swatch = 40u
+  radius.none = 0u
+  radius.s = 2u
+  radius.m = 4u
+  radius.pill = round
+  text.body = 14t
+  text.title = 28t
+  font.ui = builtin.sans
+  motion.quick = 160ms ease_out
+  motion.calm = 400ms ease_in_out
+  motion.blink = 60ms linear
+  width.compact = 0u..599u
+  width.regular = 600u..1023u
+  width.wide = 1024u..
+  color.surface = light: #f3f5f8  dark: #10171f  contrast: #000000
+  color.panel = light: #e0e5eb  dark: #1c2735  contrast: #000000
+  color.ink = light: #141b24  dark: #eceff2  contrast: #ffffff
+  color.muted = light: #b5bfcb  dark: #aeb9c4  contrast: #ffff00
+  color.accent = light: #0961bb  dark: #6bb9f8  contrast: #ffff00
+  color.on_accent = light: #ffffff  dark: #08121f  contrast: #000000
+  color.danger = light: #be2323  dark: #f6857a  contrast: #ff8000
+  color.on_danger = light: #ffffff  dark: #1d0c0a  contrast: #000000
+  color.track = light: #b9bec4  dark: #414853  contrast: #808080
+  color.cold = #0f74c5
+  color.hot = #e54533
+
+scales
+  heat: 0..100 -> color.cold .. color.hot
+
+styles
+  screen  (no axes)
+    states: rest, -
+  card  (no axes)
+    states: rest, -
+  title  (no axes)
+    states: rest, -
+  body  (tone: plain | muted)
+    states: rest, -
+  button  (tone: primary | ghost | danger  size: m | l)
+    states: rest, pressed, focused, disabled, loading
+  link extends button  (tone: primary | ghost | danger  size: m | l)
+    states: rest, pressed, focused, disabled, loading
+  checkbox  (value: off | on)
+    states: rest, pressed, focused, disabled
+  switch  (value: off | on)
+    states: rest, pressed, focused, disabled
+  slider  (no axes)
+    states: rest, pressed, focused, disabled
+  swatch  (no axes)
+    states: rest, -
+
+defaults
+  Panel -> card()
+  Text -> body(tone: plain)
+  Button -> button(tone: primary, size: m)
+  Checkbox -> checkbox()
+  Switch -> switch()
+  Slider -> slider()
+  Box -> swatch()
+
+transitions
+  button.pressed  duration motion.calm  reduced instant
+  checkbox.pressed  duration motion.quick  reduced instant
+  switch.pressed  duration motion.quick  reduced motion.blink
+  slider.pressed  duration motion.quick  reduced instant
+0

@@ -1,0 +1,8 @@
+golden-out/themes/t10.overflow.axu:7: overflow: row needs 442u but gets 320u; say what happens (at width 320u, font scale 1.0)
+  fix: overflow: wrap  (or clip, scroll)
+golden-out/themes/t10.overflow.axu:8: tap: Button "FIRST ONE" is 138u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap
+golden-out/themes/t10.overflow.axu:9: tap: Button "SECOND ONE" is 150u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap
+golden-out/themes/t10.overflow.axu:10: tap: Button "THIRD ONE" is 138u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap

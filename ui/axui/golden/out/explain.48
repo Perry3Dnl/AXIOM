@@ -1,0 +1,16 @@
+ui/apps/perry/ui_test.axu:48: Button "MINUS" uses button (its own style)
+  button(tone: danger, size: m) rest     light     fill=#be2323  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) rest     dark      fill=#f6857a  ink=#1d0c0a  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) rest     contrast  fill=#ff8000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  light     fill=#940000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  dark      fill=#cc6057  ink=#1d0c0a  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  contrast  fill=#d55900  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  light     fill=#be2323  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  dark      fill=#f6857a  ink=#1d0c0a  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  contrast  fill=#ff8000  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled light     fill=#dc8279  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled dark      fill=#925755  ink=#191113  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled contrast  fill=#803d00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) loading  light     fill=#dc8279  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: danger, size: m) loading  dark      fill=#925755  ink=#191113  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: danger, size: m) loading  contrast  fill=#803d00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48

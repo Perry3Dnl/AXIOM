@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:130: Text "DIALOG" uses title (its own style)
+  title() rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0

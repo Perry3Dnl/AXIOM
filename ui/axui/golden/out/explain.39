@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:39: Text "MUTED TEXT, ALSO CHECKED FOR CONTRAST" uses body (its own style)
+  body(tone: muted) rest     light     fill=none  ink=#4e5661  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: muted) rest     dark      fill=none  ink=#aeb9c4  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: muted) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0

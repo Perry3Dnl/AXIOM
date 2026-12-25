@@ -1,0 +1,3 @@
+/home/runner/work/AXIOM/AXIOM/golden-out/themes/t2/test/theme.axt:58: raw values belong in tokens; a style is built from tokens only
+  fix: add a token and use it here
+1

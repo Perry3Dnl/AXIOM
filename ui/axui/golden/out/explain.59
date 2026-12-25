@@ -1,0 +1,13 @@
+ui/apps/perry/ui_test.axu:59: Slider uses slider (the theme default for Slider)
+  slider() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  light     fill=#b9bec4  ink=#141b24  ring=#0961bb  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  dark      fill=#414853  ink=#eceff2  ring=#6bb9f8  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  contrast  fill=#808080  ink=#ffffff  ring=#ffff00  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled light     fill=#b9bec4  ink=#636971  ring=none  mark=#719dd6  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled dark      fill=#414853  ink=#8b9096  ring=none  mark=#447299  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled contrast  fill=#808080  ink=#808080  ring=none  mark=#808000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48

@@ -1,0 +1,16 @@
+ui/apps/perry/ui_test.axu:93: Button "COLDER" uses button (its own style)
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48

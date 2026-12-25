@@ -1,0 +1,2 @@
+button.pressed    duration: motion.calm   reduced: instant
+button.pressed    duration: motion.calm

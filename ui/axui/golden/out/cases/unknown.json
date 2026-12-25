@@ -1,0 +1,11 @@
+{
+ "ok": false,
+ "errors": [
+  {
+   "file": "ui/axui/golden/cases/unknown.axu",
+   "line": 7,
+   "kind": "error",
+   "message": "no style buton in theme axiom.theme. Did you mean: button?"
+  }
+ ]
+}

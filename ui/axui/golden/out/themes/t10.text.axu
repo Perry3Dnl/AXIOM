@@ -1,0 +1,7 @@
+app t.app
+theme => test.theme#6b87f1ac875d1357
+state
+  n 0..9 = 0
+screen
+  column theme.screen
+    Text theme.body(tone: muted) "LOW"

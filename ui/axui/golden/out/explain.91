@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:91: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40

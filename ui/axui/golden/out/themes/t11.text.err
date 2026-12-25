@@ -1,0 +1,2 @@
+golden-out/themes/t11.text.axu:7: contrast: Text "LOW": text #b5bfcb on #f3f5f8 is 1.70:1, needs 4.5:1 (body(tone: muted) state rest mode light)
+  fix: change a color token or the rest look of body

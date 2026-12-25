@@ -1,0 +1,9 @@
+checks for t.app with theme test.theme#f510dd4be268923c
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Invalid      contrast: 3 ink/background pairs over every mode, variant and state
+  Proven       layout: every whole width 320u..1440u at font scale 1.0: 1 intervals, 2 layout passes instead of 1121
+  Proven       system values: 
+  unused in theme: title, link, space.none, space.xs, space.xl, size.knob, radius.none, font.ui, width.compact, width.regular, width.wide
+
+invalidation (what each state change costs)

@@ -1,0 +1,4 @@
+ui/apps/perry/ui_test.axu:25: column uses screen (its own style)
+  screen() rest     light     fill=#f3f5f8  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  screen() rest     dark      fill=#10171f  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  screen() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
