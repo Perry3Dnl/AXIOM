@@ -381,6 +381,7 @@ draw_scene(used:I, solid:I, nv:I) =
 quad(p:I) =
   a = c2(f_gl_bind_buffer(), 34962, hv(h_qbo()));
   b = c6(f_gl_attrib_int(), 0, 2, 5124, 8, 0, 0);
+  b2 = c1(f_gl_attrib_on(), 0);
   d = c1(f_gl_use(), p);
   e = fold(0, [1, 2], (z, k) -> c1(f_gl_disable_attrib(), k));
   c3(f_gl_draw(), 4, 0, 6)
