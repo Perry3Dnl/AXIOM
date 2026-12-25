@@ -1541,14 +1541,17 @@ exits() =
   [lab(200)] ++ W([movz(0, 3, 0), movz(1, 0, 0)]) ++ [jb(197)] ++ stops()
 # The program stops with exit code x0 (x1 the failure that reached main, 0 for none): mailbox words 11
 # and 12 keep both, and where the program has platform functions (an Android library) the system log
-# gets "stop E K" (tag axiom; E and K as one character from '0' on). Then the whole process ends
+# gets "stop E K WHERE" (tag axiom; E and K as one character from '0' on, WHERE the return
+# address in x30 less base(), 8 hex digits: near the call that failed). Then the whole process ends
 # (exit_group: in an Android library the program is one thread of the app).
 stops() =
   [lab(197)] ++ W(imm64(12, mailat()) ++ [str(0, 12, 88), str(1, 12, 96), dmb()] ++ imm64(12, importsn()) ++ [ldr(13, 12, 0)]) ++ [jcbz(13, 196)] ++
-  W([movr(19, 0), movr(20, 1), addi(9, 31, 0), ubfx(10, 9, 0, 4), subr(9, 9, 10), addi(31, 9, 0), subi(31, 31, 32)] ++
+  W([movr(19, 0), movr(20, 1)] ++ imm64(12, base()) ++ [subr(21, 30, 12), addi(9, 31, 0), ubfx(10, 9, 0, 4), subr(9, 9, 10), addi(31, 9, 0), subi(31, 31, 48)] ++
     imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0), addi(11, 19, 48), lsli(11, 11, 40)] ++ imm64(10, hx("20706F7473")) ++
     [orrr(10, 10, 11), movz(11, 32, 0), lsli(11, 11, 48), orrr(10, 10, 11), addi(11, 20, 48), lsli(11, 11, 56), orrr(10, 10, 11),
-     str(10, 31, 16), movz(11, 0, 0), str(11, 31, 24), str(11, 31, 8), movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)] ++
+     str(10, 31, 16), movz(11, 0, 0), str(11, 31, 32), str(11, 31, 8), movz(11, 32, 0), strb(11, 31, 24)] ++
+    [x | i <- 0..7, x <- [ubfx(11, 21, 28 - 4 * i, 4), addi(11, 11, 48), addi(12, 11, 7), cmpi(11, 58), csel(11, 12, 11, 10), strb(11, 31, 25 + i)]] ++
+    [movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)] ++
     imm64(12, importsat()) ++ [ldr(16, 12, 32), blr(16), movr(0, 19)]) ++
   [lab(196)] ++ W([movz(8, 94, 0), svc()])
 # Budgets (section budgets): the cells an allocation takes (2^class words) count in word 4 and raise the
@@ -1870,7 +1873,7 @@ r_fill() =
 # the Android library), 9 mailbox word k := v, 10 scratch 64-bit word i, 11 scratch 64-bit word i := v;
 # from 16 imported
 # function f - 16: x1 .. x7 become its first seven arguments, extra argument 0 the eighth, 1 .. 7 the
-# ones after it on the stack (AAPCS64; x19 .. x28 survive the call there). The answer follows the
+# ones after it on the stack (AAPCS64, the stack aligned to 16 bytes; x19 .. x28 survive the call there). The answer follows the
 # function's return kind (word 256 + i of the table): 0 the whole x0, 1 a 32-bit integer (sign
 # extended), 2 a float, truncated to a whole number.
 r_native_c() =
@@ -1894,10 +1897,10 @@ r_native_c() =
   [lab(5114)] ++ W(imm64(9, 131072) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), str(2, 9, 0), movz(0, 0, 0), ret()]) ++
   [lab(5110)] ++ W(imm64(9, importsn()) ++ [ldr(10, 9, 0), subi(0, 0, 16), cmpr(0, 10)]) ++ [jbc(2, 104)] ++
   W(imm64(9, importsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), ldr(16, 9, 0), stpre(29, 30), movr(0, 1), movr(1, 2), movr(2, 3), movr(3, 4),
-     movr(4, 5), movr(5, 6), movr(6, 7), movr(11, 9)] ++ imm64(9, extraat()) ++ [ldr(7, 9, 0), subi(31, 31, 80), str(11, 31, 64)] ++
+     movr(4, 5), movr(5, 6), movr(6, 7), movr(11, 9), addi(29, 31, 0), addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0)] ++ imm64(9, extraat()) ++ [ldr(7, 9, 0), subi(31, 31, 80), str(11, 31, 64)] ++
     [x | k <- 1..7, x <- [ldr(10, 9, 8 * k), str(10, 31, 8 * (k - 1))]] ++ [blr(16), ldr(9, 31, 64), ldr(10, 9, 2048), cmpi(10, 1)]) ++
   [jbc(1, 5115)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5115), wd(cmpi(10, 2)), jbc(1, 5116)] ++ W([hx("9E380000")]) ++
-  [lab(5116)] ++ W([addi(31, 31, 80), ldpost(29, 30), ret()])
+  [lab(5116)] ++ W([addi(31, 29, 0), ldpost(29, 30), ret()])
 # LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
 # Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
 # Other references, including aliases in other slots, still count toward CAT's uniqueness check.
@@ -2132,7 +2135,7 @@ strpost(t:N, n:N) = hx("F8008400") + n * 32 + t      # str xt, [xn], #8
 callimp(i:I) = [aadr(16, agot() + 8 * i)] ++ W([ldr(16, 16, 0), blr(16)])
 mmapfix(at:I, n:I, fl:I) =
   W(imm64(0, at) ++ imm64(1, n) ++ [movz(2, 3, 0)] ++ imm64(3, fl) ++ [movz(4, 0, 0), subi(4, 4, 1), movz(5, 0, 0), movz(8, 222, 0), svc()] ++
-    imm64(9, at) ++ [cmpr(0, 9)]) ++ [jbc(1, 6090)]
+    imm64(9, at) ++ [cmpr(0, 9)]) ++ [jbc(1, 6091)]
 # Wait (1 ms naps, at most 3000) until mailbox word 5 reaches x10.
 await() =
   W([movz(12, 3000, 0)]) ++ [lab(6181)] ++ W(imm64(9, mailat()) ++ [ldr(11, 9, 40), cmpr(11, 10)]) ++ [jbc(2, 6182)] ++
@@ -2171,6 +2174,8 @@ astart(n:I, codeend:I, nimp:I, glo:I, gln:I) =
   [lab(6050)] ++ W(imm64(11, base() + glo - aimg()) ++ imm64(9, mailat()) ++ [str(19, 9, 0), str(11, 9, 72)] ++ imm64(11, gln) ++ [str(11, 9, 80), ldr(10, 19, 0)]) ++
   [x | e <- cbtab(), x <- [adrl(11, e.l), wd(str(11, 10, e.o))]] ++
   [lab(6090)] ++ rest3() ++ W([ret()]) ++
+  [lab(6091)] ++ W([subi(31, 31, 32)] ++ imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0)] ++ imm64(10, hx("70616D206F6E")) ++
+    [str(10, 31, 16), movz(0, 6, 0), addi(1, 31, 0), addi(2, 31, 16)]) ++ callimp(4) ++ W([addi(31, 31, 32)]) ++ [jb(6090)] ++
   cbbit(6100, 1, 1) ++ cbbit(6110, 1, 0) ++ cbbit(6120, 2, 2) ++ [lab(6130), wd(movz(1, 1, 0))] ++ cbset(6131, 6, 0 - 1) ++ cbset(6140, 1, 7) ++ cbtake(6150, 1) ++
   cbset(6160, 2, 8) ++ cbtake(6170, 2) ++ [lab(6180)] ++ await() ++
   [lab(6190)] ++ W([str(31, 1, 0), movz(0, 0, 0), ret()]) ++
