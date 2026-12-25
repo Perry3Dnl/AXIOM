@@ -55,7 +55,7 @@ division-by-zero conservatism and a real compiled 100-digit expression exported
 without clipping. Run the existing tests:
 
 ```
-python3 -m unittest compiler/tests/test_axrepresentation.py compiler/tests/test_unbounded_intervals.py compiler/tests/test_semantic_intervals.py
+python3 -m unittest compiler/tests/test_semantic_intervals.py
 python3 compiler/tests/test_axfacts.py
 ```
 
